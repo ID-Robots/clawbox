@@ -1,0 +1,72 @@
+/* Clawdle (TASK-3907): the tools, the paper and what floats over it. Only --k-* colours; the ink's own colours are the drawing's. */
+.cd { position: relative; background: var(--k-ground), var(--k-solid); display: flex; flex-direction: column; height: 100%; min-height: 0; outline: none; container: cd / inline-size; }
+.cd-top { position: relative; z-index: 20; flex: none; border-bottom: 1px solid var(--k-line); }
+.cd-bar { display: flex; align-items: center; gap: 4px 8px; padding: 6px 10px; }
+.cd-tools { flex: 1; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 2px; }
+.cd-group { display: contents; }
+.cd-line { width: 1px; height: 22px; margin: 0 5px; background: var(--k-edge); }
+.cd-end { flex: none; display: flex; align-items: center; gap: 2px; margin-inline-start: auto; }
+.cd-which { width: 172px; margin-inline-end: 4px; }
+.cd-refused { position: absolute; inset-block-start: calc(100% + 8px); inset-inline-end: 10px; max-width: 300px; padding: 8px 12px; border-radius: 10px; background: var(--k-pop); box-shadow: var(--k-pop-shadow); color: var(--k-bad); font-size: 13px; }
+
+.cd-tool { position: relative; display: grid; place-items: center; width: 40px; height: 40px; flex: none; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--k-ink-2); cursor: pointer; }
+.cd-tool > .k-i { font-size: 20px; }
+.cd-tool:hover { background: var(--k-over); color: var(--k-ink); }
+.cd .cd-tool[aria-pressed="true"] { background: var(--k-chosen); box-shadow: var(--k-chosen-edge); color: var(--k-chosen-ink); }
+.cd-tool[aria-expanded="true"] { background: var(--k-over); color: var(--k-ink); }
+.cd .cd-tool[aria-disabled="true"] { background: none; color: var(--k-ink-3); opacity: 0.5; cursor: default; }
+.cd-ink { position: absolute; inset: auto 10px 4px; height: 4px; border-radius: 9px; box-shadow: 0 0 0 1px var(--k-edge); }
+/* What a tool is called, under the pointer or the keyboard. */
+.cd-word { position: absolute; z-index: 30; inset-block-start: calc(100% + 5px); inset-inline-start: 50%; translate: -50% 0; padding: 4px 9px; border-radius: 8px; background: var(--k-pop); box-shadow: var(--k-pop-shadow); color: var(--k-ink); font-size: 12.5px; font-weight: 500; white-space: nowrap; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 90ms 260ms, visibility 0s 350ms; }
+.cd-tool:is(:hover, :focus-visible):not([aria-expanded="true"]) > .cd-word { opacity: 1; visibility: visible; transition: opacity 90ms 260ms, visibility 0s 260ms; }
+.cd-tools > .cd-group:first-child > .cd-tool > .cd-word { inset-inline-start: 0; translate: none; }
+.cd-end .cd-word { inset-inline: auto 0; translate: none; }
+
+.cd-panel { position: absolute; min-width: 200px; padding: 6px; border-radius: 13px; background: var(--k-pop); box-shadow: var(--k-pop-shadow); }
+.cd-row { display: flex; gap: 2px; }
+.cd-width { width: 20px; border-radius: 9px; background: currentColor; }
+.cd-colours { display: grid; grid-template-columns: repeat(6, 32px); gap: 8px; padding: 6px; }
+.cd-colour { position: relative; width: 32px; height: 32px; padding: 0; overflow: hidden; border: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--k-edge); cursor: pointer; }
+.cd-colour[aria-pressed="true"] { outline: 2px solid var(--k-ring); outline-offset: 2px; }
+.cd-any { background: conic-gradient(#ef4444, #facc15, #22c55e, #06b6d4, #3b82f6, #a855f7, #ef4444); }
+.cd-any > input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.cd-any:focus-within { outline: 2px solid var(--k-ring); outline-offset: 2px; }
+.cd .cd-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 6px 12px 6px 8px; border: 0; border-radius: 9px; background: none; color: var(--k-ink); font-weight: 500; text-align: start; cursor: pointer; }
+.cd-item > .k-i { font-size: 19px; color: var(--k-ink-3); }
+.cd-item:hover { background: var(--k-over); }
+.cd .cd-item[aria-pressed="true"] { background: var(--k-chosen); box-shadow: var(--k-chosen-edge); color: var(--k-chosen-ink); }
+.cd .cd-item[aria-pressed="true"] > .k-i { color: inherit; }
+.cd-stamps { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; margin-top: 2px; padding: 4px; border-radius: 10px; background: var(--k-well); }
+.cd-stamp { min-height: 36px; padding: 0; border: 0; border-radius: 8px; background: none; font-size: 19px; line-height: 1; cursor: pointer; }
+.cd-stamp:hover { background: var(--k-over); }
+.cd .cd-stamp[aria-pressed="true"] { background: var(--k-chosen); box-shadow: var(--k-chosen-edge); }
+
+/* The paper on its table. */
+.cd-ground { position: relative; flex: 1; min-height: 0; display: flex; overflow: auto; background: var(--k-well); }
+.cd-page { flex: none; margin: auto; padding: 16px; }
+.cd-paper { position: relative; background: #fff; box-shadow: var(--k-pop-shadow); }
+.cd-paper > canvas { display: block; width: 100%; height: 100%; }
+.cd-crop { position: absolute; border: 1px solid #fff; box-shadow: 0 0 0 100000px rgb(0 0 0 / 0.55); pointer-events: none; }
+.cd-typing { position: absolute; overflow: hidden; resize: none; border: 1px dashed #64748b; border-radius: 6px; outline: none; white-space: pre; }
+.cd-typing::placeholder { color: inherit; opacity: 0.6; }
+.cd-wait { width: min(460px, 100%); margin: auto; padding: 24px; text-align: center; color: var(--k-ink-2); }
+.cd-float { position: sticky; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 7px 8px 7px 14px; border-radius: 13px; background: var(--k-pop); box-shadow: var(--k-pop-shadow); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.cd-cut.cd-float { position: absolute; inset-block-start: 12px; inset-inline-start: 50%; translate: -50% 0; max-width: calc(100% - 20px); width: max-content; }
+.cd-again.cd-float { position: absolute; inset-block-start: 12px; inset-inline-end: 12px; padding: 6px 13px; color: var(--k-warn); }
+.cd-said { flex: none; padding: 10px 12px; border-top: 1px solid var(--k-line); }
+.cd-said .k-note > div { display: flex; align-items: center; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; }
+.cd-said .k-note .k-btns { margin: 0; }
+.cd-view.cd-view { flex: 1; min-height: 0; padding: 10px; background: var(--k-well); }
+
+@container cd (max-width: 860px) {
+  .cd-bar { flex-direction: column-reverse; align-items: stretch; }
+  .cd-end { width: 100%; margin: 0; }
+  .cd-which { flex: 1; width: auto; min-width: 0; }
+}
+/* Two full rows of tools on a phone, no lonely one in a third. */
+@container cd (max-width: 420px) { .cd-line { display: none; } }
+@media (pointer: coarse) {
+  .cd-tool { width: 44px; height: 44px; } .k.cd .cd-item, .k.cd .cd-stamp { min-height: 44px; } .cd-stamp { min-width: 40px; }
+  .cd-colours { grid-template-columns: repeat(5, 44px); gap: 6px; } .cd-colour { width: 44px; height: 44px; }
+  .cd-word { display: none; }
+}

@@ -9,11 +9,14 @@ import { settingsBox } from "@/lib/holiday-demo/settings-box";
 import { appBoxes } from "@/lib/holiday-demo/app-boxes";
 import { setPageReplySource } from "@/lib/chat-reply-suggestions";
 import { resolveChatTheme, useChatTheme, writeChatTheme } from "@/lib/chat-theme";
-import { setMockWindowContent } from "@/lib/desktop-style";
+import { setMockOwnWindow, setMockWindowContent } from "@/lib/desktop-style";
 import { demoScene, type DemoAsk, type DemoDress, type DemoProgress } from "@/lib/holiday-demo/protocol";
 import { FREE, layOut, talker } from "@/lib/holiday-demo/talk";
 import { dispatchOpenApp, dispatchOpenChat, dispatchOpenSettingsSection } from "@/lib/ui-events";
 import { installOneBox } from "./one-box";
+import SystemUpdateApp from "@/components/SystemUpdateApp";
+import { OnePage } from "@/components/kit";
+import "@/components/settings/settings.css";
 import { todayApp } from "./DemoApp";
 import DemoSettings from "./DemoSettings";
 import "@/components/desk-mockup/mockup.css";
@@ -41,14 +44,16 @@ function raise(ask: DemoAsk) {
   // Every app is the real one, on the pretend box: Settings and the other apps have their own. While a scene plays, the scene's box is the one that is right.
   const free = scene === FREE;
   const who = { person: ask.who ?? "owner", locale, harness, monitors: ask.monitors === "2" } as const;
-  installOneBox(box, locale, free ? settingsBox({ ...who, state: ask.box === "new" || !ask.box ? "calm" : ask.box }) : undefined, free ? appBoxes({ ...who, state: ask.box ?? "calm" }) : undefined, free ? appsBox(harness) : undefined);
+  installOneBox(box, locale, free ? settingsBox({ ...who, state: ask.box === "new" || !ask.box ? "calm" : ask.box }) : undefined, free ? appBoxes({ ...who, state: ask.box ?? "calm" }) : undefined, free ? appsBox() : undefined);
   document.documentElement.dataset.demoLocale = locale;
   writeChatTheme(ask.theme);
   setMockWindowContent((app, settings, own = {}) => {
     if (app.type === "settings" && settings) return <DemoSettings ui={settings} />;
     // While a scene plays the windows hold samples; the capture layer is no window.
     if (!free) return app.type === "screenshot_overlay" ? null : mockWindowFor(app);
-    return own.pack ? null : todayApp(app.type, own);
+    if (!own.pack) return todayApp(app.type, own);
+    // Opened under "Today", still open in the new look, where it is a page of Settings.
+    return app.type === "system_update" ? <OnePage label="System Update"><SystemUpdateApp embedded /></OnePage> : null;
   });
   setPageReplySource(box.replies);
   layOut(box);
@@ -102,6 +107,7 @@ export default function DemoDesktop({ ask, dress, onProgress, onTheme }: DemoDes
     void (async () => {
       const pack = await import("@/components/desk/pack");
       const apply = ({ look, theme }: DemoDress) => {
+        setMockOwnWindow(() => look === "current");
         pack.activateDesktopStyle(look === "current" ? null : { style: look, theme });
         writeChatTheme(theme);
       };

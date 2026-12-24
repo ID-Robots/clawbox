@@ -61,9 +61,9 @@ import {
   takePendingCodingRun,
   takePendingCodingTeam,
 } from "@/lib/ui-events";
-import { NEW_APP_NAME_MAX } from "@/components/NewAppWizardCard";
+import { NEW_APP_NAME_MAX } from "./NewAppWizardCard";
 import TerminalApp from "@/components/TerminalApp";
-import VNCApp from "@/components/VNCApp";
+import VNCApp from "./VNCApp";
 import CodingProjectWorkspace, { type WorkspaceTab } from "@/components/CodingProjectWorkspace";
 import CodingTeamPage, { isTeamActive, TEAM_STATUS_TONE, type TeamView } from "@/components/CodingTeamPage";
 import { mergeSlimRuns, mergeSlimTeams, runsSettledSinceHeld, teamsSettledSinceHeld } from "@/lib/coding-agent-slim";

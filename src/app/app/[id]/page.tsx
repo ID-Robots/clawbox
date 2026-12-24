@@ -22,6 +22,7 @@ import {
 import { apps } from "@/lib/desktop-apps";
 import { I18nProvider, useT } from "@/lib/i18n";
 import { handoffCodingDecision, handoffCodingRun, handoffCodingTeam, handoffSettingsSection, STANDALONE_SETTINGS_SECTION_PARAM } from "@/lib/ui-events";
+import { UPDATES_APP_ID, UPDATES_SECTION } from "@/lib/updates-in-settings";
 import { DECISION_ID_RE } from "@/lib/coding-decision-state";
 import { RUN_ID_RE, TEAM_ID_SHAPE } from "@/lib/coding-team-messages";
 import { attachWebappKvBridge } from "@/lib/webapp-kv-bridge";
@@ -36,7 +37,6 @@ import WebappFrame from "@/components/WebappFrame";
 const TerminalTabs = dynamic(() => import("@/components/TerminalTabs"), { ssr: false });
 const ChatApp = dynamic(() => import("@/components/ChatApp"), { ssr: false });
 const ClawKeepApp = dynamic(() => import("@/components/ClawKeepApp"), { ssr: false });
-const SystemUpdateApp = dynamic(() => import("@/components/SystemUpdateApp"), { ssr: false });
 const VaultApp = dynamic(() => import("@/components/VaultApp"), { ssr: false });
 const SetupWizard = dynamic(() => import("@/components/SetupWizard"), { ssr: false });
 const InstalledAppSettings = dynamic(() => import("@/components/InstalledAppSettings"), { ssr: false });
@@ -408,7 +408,7 @@ export default function StandaloneAppPage() {
   // which is not the same question as the app gate's `harness` above. See the
   // desktop's copy of this pair.
   const [wallpaperHarness, setWallpaperHarness] = useState<string | null>(null);
-  const appearance = useAppearance(id === "settings", wallpaperHarness);
+  const appearance = useAppearance(id === "settings" || id === UPDATES_APP_ID, wallpaperHarness);
   // The chat's fullscreen mode on a phone folds this page's title bar away
   // too; the chat then carries the link back to the desktop (TASK-1157).
   const [chatChromeHidden, setChatChromeHidden] = useState(false);
@@ -459,6 +459,10 @@ export default function StandaloneAppPage() {
   // not: the dynamic import usually resolves after this effect, and reads the
   // pending value; if it beat us, it hears the event.
   useEffect(() => {
+    if (id === UPDATES_APP_ID) {
+      handoffSettingsSection(UPDATES_SECTION);
+      return;
+    }
     if (id !== "settings") return;
     const section = new URLSearchParams(window.location.search).get(STANDALONE_SETTINGS_SECTION_PARAM);
     if (section) handoffSettingsSection(section);
@@ -600,8 +604,6 @@ export default function StandaloneAppPage() {
           : <ChatApp chatUser={chatUserState && !chatUserState.isOwner ? chatUserState.username : null} onPhoneChromeHiddenChange={setChatChromeHidden} />;
       case "clawkeep":
         return <ClawKeepApp />;
-      case "system_update":
-        return <SystemUpdateApp />;
       case "vault":
         return <VaultApp />;
       case "setup":
@@ -628,6 +630,8 @@ export default function StandaloneAppPage() {
         return <LiveActivityApp />;
       case "clawdle":
         return <ClawdleApp />;
+      // System Update is a page of Settings: the old address opens it there.
+      case "system_update":
       case "settings":
         return (
           <div className="h-full overflow-y-auto">

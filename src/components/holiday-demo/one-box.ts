@@ -4,11 +4,13 @@ import pantry from "../../../scripts/desktop-mockups/icons/pantry-list.png";
 import plant from "../../../scripts/desktop-mockups/icons/plant-watch.png";
 import { installDemoBox, type DemoBox } from "@/lib/chat-demo/backend";
 import { installMockBox, mockToast } from "@/components/desk-mockup/mock-box";
-import { DrawingLine, type appsBox } from "@/lib/holiday-demo/apps-box";
+import type { appsBox } from "@/lib/holiday-demo/apps-box";
 import type { settingsBox } from "@/lib/holiday-demo/settings-box";
 import type { AppBox } from "@/lib/holiday-demo/app-boxes";
 import { AppStream } from "@/lib/holiday-demo/app-stream";
 import { ON_THE_BOX } from "@/lib/holiday-demo/store-box";
+import { canvasPicture } from "@/lib/holiday-demo/clawdle-box";
+import { ScreenLine } from "@/lib/holiday-demo/screen-line";
 import { heldAddress } from "@/lib/holiday-demo/screenshot-box";
 
 /**
@@ -52,8 +54,13 @@ export function installOneBox(box: DemoBox, locale: string, settings?: ReturnTyp
       let body: Record<string, unknown> = {};
       if (typeof init?.body === "string") try { body = JSON.parse(init.body) as Record<string, unknown>; } catch { /* not JSON */ }
       const raw = init?.body ?? null;
-      const said = (await apps?.({ method, url, body, raw, signal: init?.signal })) ?? (await rest?.(method, url, body)) ?? (await settings(method, url, body));
+      const said = (await apps?.({ method, url, body, raw, signal: init?.signal })) ?? (await rest?.(method, url)) ?? (await settings(method, url, body));
       if (init?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      if (said && method === "GET" && url.pathname === "/setup-api/clawdle" && box.canvas) {
+        const all = await said.json() as { canvases: unknown[] };
+        const drawn = await (await chat.fetch(input, init)).json() as { canvases: object[] };
+        return Response.json({ ...all, canvases: [...drawn.canvases.map((one) => ({ updatedAt: box.canvasSince, ...one })), ...all.canvases] });
+      }
       if (said) return said;
     }
     if (here && CHAT.test(url.pathname)) return chat.fetch(input, init);
@@ -73,8 +80,11 @@ export function installOneBox(box: DemoBox, locale: string, settings?: ReturnTyp
     return Response.json({ ...was, ...more, ...skills });
   });
   const terminal = (url: string) => url.includes("terminal-ws") || url.includes(":3006");
-  put("WebSocket", Object.assign(function DemoLine(url: string) { return new (terminal(String(url)) ? desk : chat).Socket(url); }, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 }));
-  put("EventSource", Object.assign(function DemoStream(url: string) { if (rest && String(url).includes("/setup-api/clawdle/")) return new DrawingLine(url); return apps && String(url).includes("/setup-api/prime-radiant/") ? new AppStream(String(url), apps) : new (String(url).includes("/setup-api/clawdle/") ? chat : desk).Events(url); }, { CONNECTING: 0, OPEN: 1, CLOSED: 2 }));
+  put("WebSocket", Object.assign(function DemoLine(url: string) { return String(url).includes("/novnc-ws") ? new ScreenLine(String(url)) : new (terminal(String(url)) ? desk : chat).Socket(url); }, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 }));
+  // The canvas the pretend assistant draws in the chat is the chat's; every other one is Clawdle's own.
+  const chats = (url: string) => !!box.canvas && url.includes(`/setup-api/clawdle/${box.canvas.id}/`);
+  const live = (url: string) => !!apps && !chats(url) && /\/setup-api\/(?:prime-radiant|clawdle)\//.test(url);
+  put("EventSource", Object.assign(function DemoStream(url: string) { return apps && live(String(url)) ? new AppStream(String(url), apps) : new (chats(String(url)) ? chat : desk).Events(url); }, { CONNECTING: 0, OPEN: 1, CLOSED: 2 }));
   recordTheScreen(screen.Recorder, screen.devices);
   keepAddressesHere(locale === "bg", nativeClick);
 }
@@ -114,13 +124,13 @@ function keepAddressesHere(bg: boolean, nativeClick: () => void): void {
   const set = Element.prototype.setAttribute;
   Element.prototype.setAttribute = function (name: string, value: string) {
     const address = String(value);
-    const held = name === "src" && (this instanceof HTMLImageElement || this instanceof HTMLMediaElement) ? heldAddress(address) : undefined;
+    const held = name === "src" && (this instanceof HTMLImageElement || this instanceof HTMLMediaElement) ? canvasPicture(address) ?? heldAddress(address) : undefined;
     if (held instanceof Promise) { void held.then((ready) => set.call(this, name, ready)); return; }
     if (held) { set.call(this, name, held); return; }
     set.call(this, name, name !== "src" ? value : this instanceof HTMLImageElement ? appPicture(address) ?? value : this instanceof HTMLIFrameElement && away(address) ? still : this instanceof HTMLIFrameElement && address.startsWith("/apps/clawbox-vault") ? "/holiday-demo/vault" : value);
   };
   const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
-  if (src?.set) Object.defineProperty(HTMLImageElement.prototype, "src", { ...src, set(this: HTMLImageElement, value: string) { const held = heldAddress(String(value)); src.set?.call(this, typeof held === "string" ? held : appPicture(String(value)) ?? value); } });
+  if (src?.set) Object.defineProperty(HTMLImageElement.prototype, "src", { ...src, set(this: HTMLImageElement, value: string) { const held = canvasPicture(String(value)) ?? heldAddress(String(value)); src.set?.call(this, typeof held === "string" ? held : appPicture(String(value)) ?? value); } });
 
   const opens = (what: string) => mockToast(bg ? `Демо: това отваря ${what} в нов раздел.` : `Demo: this opens ${what} in a new tab.`);
   const leaves = (link: HTMLAnchorElement) => {

@@ -89,6 +89,7 @@
 @media (pointer: coarse) {
   .k-app.k-app :is(.k-week > button, .k-btn, .k-back, .k-seg > button, .k-box, .k-select, .k-pop > button, .k-tabs button, .k-fold > button) { min-height: 44px; }
   .k-app.k-app .k-btn[data-only] { width: 44px; }
+  .k-app.k-app .k-range { height: 44px; }
 }
 
 /* Drawings made for the old look take the kit's colours. */

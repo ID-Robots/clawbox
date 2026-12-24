@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, waitFor } from "@/tests/helpers/test-utils";
 import BrowserApp from "@/components/BrowserApp";
@@ -45,8 +46,10 @@ vi.mock("@/lib/i18n", () => ({
 vi.mock("@novnc/novnc", () => ({
   default: class {
     disconnect = vi.fn();
-    addEventListener = vi.fn();
+    // The screen connects as soon as somebody listens for it: Paste waits for a screen to paste to.
+    addEventListener = vi.fn((type: string, heard: () => void) => { if (type === "connect") setTimeout(heard, 0); });
     removeEventListener = vi.fn();
+    sendKey = vi.fn();
     focus = vi.fn();
     blur = vi.fn();
     constructor(target: HTMLElement) { target.appendChild(document.createElement("canvas")); }
@@ -58,7 +61,7 @@ const json = (body: unknown) => ({
   status: 200,
   redirected: false,
   url: "http://localhost/",
-  json: async () => body,
+  json: async (): Promise<unknown> => body,
 });
 
 /**
@@ -309,7 +312,7 @@ describe("BrowserApp", () => {
     }
   });
 
-  it("carries ONE header: the state, Close, Paste to VNC, Open in VNC and Settings in a row, and no title bar above it", async () => {
+  it("carries ONE header: the state, Close, Paste, Full screen and Settings in a row, and no title bar above it", async () => {
     const { findByTestId, queryByText, getByTestId } = render(<BrowserApp />);
     const header = await findByTestId("browser-header");
     for (const id of ["browser-state", "browser-close", "browser-paste", "browser-open-vnc", "browser-open-settings"]) {
@@ -317,8 +320,6 @@ describe("BrowserApp", () => {
     }
     // The title bar repeated the window's own title; it is gone.
     expect(queryByText("Browser Integration")).toBeNull();
-    // Its mark is the app's own desktop icon, not a Chrome-style roundel.
-    expect(header.contains(getByTestId("agent-browser-icon"))).toBe(true);
     // The paste button no longer floats over the screen.
     expect(document.querySelectorAll('[title="vnc.pasteToRemote"]')).toHaveLength(1);
   });
@@ -330,16 +331,18 @@ describe("BrowserApp", () => {
     // on a phone is 390 px of `overflow-hidden` with nothing scrollable in
     // between: Open in VNC was cut in half and Settings — the reason the
     // settings live in this app at all — was off the screen entirely.
-    expect(header.className).toContain("flex-wrap");
-    expect(header.className).not.toContain("flex-nowrap");
+    expect(header).toHaveClass("br-top");
+    const css = readFileSync("src/components/browser/browser.css", "utf8");
+    expect(css).toMatch(/\.br-top \{[^}]*flex-wrap: wrap/);
+    expect(css).toMatch(/\.br-do \{[^}]*flex-wrap: wrap/);
   });
 
   /**
    * The x64 laptop test (2026-11-10): the header said "● Running · PID
    * 1339876" beside four 44 px buttons. A PID is nothing an owner acts on, and
    * the buttons were a phone's touch size on a 1150 px window. The header now
-   * says nothing while the browser simply runs, its buttons are compact at
-   * every width, and the ones that drop their label on a narrow window are
+   * says one word while the browser simply runs, its buttons are the kit's small
+   * ones, and the ones that drop their label on a narrow window are
    * still named — by aria-label and title — for a screen reader and a hover.
    */
   it("shows no PID for a running browser, and compact, named buttons", async () => {
@@ -352,9 +355,8 @@ describe("BrowserApp", () => {
     expect(buttons.map((b) => b.dataset.testid)).toEqual(["browser-close", "browser-paste", "browser-open-vnc", "browser-open-settings"]);
     for (const button of buttons) {
       expect(button, button.dataset.testid).toHaveAccessibleName();
-      // 32 px tall at every width: not the shared 44-px-below-@md geometry.
-      expect(button.className, button.dataset.testid).toMatch(/(^|\s)h-8(\s|$)/);
-      expect(button.className, button.dataset.testid).not.toContain("min-h-[44px]");
+      // The kit's small button: compact on a desktop, a finger's size on a phone.
+      expect(button, button.dataset.testid).toHaveAttribute("data-small");
     }
     expect(getByTestId("browser-close")).toHaveAccessibleName("Close Browser");
     // The three that go icon-only on a narrow window keep their names.
@@ -366,31 +368,39 @@ describe("BrowserApp", () => {
 
     fireEvent.click(getByTestId("browser-open-settings"));
     const back = await findByTestId("browser-settings-back");
-    expect(back).toHaveAccessibleName("Back");
-    expect(back).toHaveAttribute("title", "Back");
-    expect(back.className).toMatch(/(^|\s)h-8(\s|$)/);
+    // Back says where it goes: the app's own name.
+    expect(back).toHaveAccessibleName(/app\.browser/);
   });
 
-  it("names the Open Browser button too, and keeps it compact", async () => {
+  it("says that the browser is closed, over the screen, with one button that opens it", async () => {
     stubDevice({ ...READY_STATUS, browser: { running: false, cdpReady: false }, autoOpen: false });
-    const { findByTestId } = render(<BrowserApp />);
+    const { findByTestId, findByRole, queryByTestId } = render(<BrowserApp />);
     const open = await findByTestId("browser-open");
     expect(open).toHaveAccessibleName("Open Browser");
-    expect(open.className).toMatch(/(^|\s)h-8(\s|$)/);
     expect(await findByTestId("browser-state")).toHaveTextContent("Not running");
+    expect((await findByTestId("browser-closed")).contains(open)).toBe(true);
+    expect(document.querySelectorAll('[data-testid="browser-open"]')).toHaveLength(1);
+
+    // The card can be put aside to look at the screen under it; the button is in the header then.
+    fireEvent.click(await findByRole("button", { name: "browser.lookAtScreen" }));
+    expect(queryByTestId("browser-closed")).toBeNull();
+    expect((await findByTestId("browser-header")).contains(await findByTestId("browser-open"))).toBe(true);
   });
 
   it("opens the screen's paste dialog from the header's Paste to VNC button", async () => {
     const { findByTestId, findByRole } = render(<BrowserApp />);
-    fireEvent.click(await findByTestId("browser-paste"));
+    const paste = await findByTestId("browser-paste");
+    // Nothing to paste to until the screen is there.
+    await waitFor(() => expect(paste).toBeEnabled());
+    fireEvent.click(paste);
     expect(await findByRole("dialog")).toBeInTheDocument();
   });
 
   it("shows Back where Settings was on the settings page, and none of the browser controls", async () => {
     const { findByTestId, queryByTestId } = render(<BrowserApp />);
     fireEvent.click(await findByTestId("browser-open-settings"));
-    const header = await findByTestId("browser-header");
-    expect(header.contains(await findByTestId("browser-settings-back"))).toBe(true);
+    expect(await findByTestId("browser-settings-back")).toBeInTheDocument();
+    expect(queryByTestId("browser-header")).toBeNull();
     expect(queryByTestId("browser-paste")).toBeNull();
     expect(queryByTestId("browser-close")).toBeNull();
     expect(queryByTestId("browser-open-vnc")).toBeNull();
@@ -424,6 +434,20 @@ describe("BrowserApp", () => {
     fireEvent.click(await findByTestId("browser-open"));
     // The stable code, said in the owner's language — not the route's English.
     expect((await findAllByText("Only the snap build is installed.")).length).toBeGreaterThan(0);
+  });
+
+  it("says that the box does not answer, and offers to install nothing on the strength of that", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/setup-api/browser/manage")) return { ok: false, status: 502, json: async (): Promise<unknown> => null };
+      if (url.includes("/setup-api/vnc")) return json({ available: true, wsPort: 6080 });
+      return json({});
+    }));
+    const { findByTestId, queryByTestId } = render(<BrowserApp />);
+    expect(await findByTestId("browser-no-answer")).toHaveTextContent("browser.errorUnreachable");
+    expect(await findByTestId("browser-state")).toHaveTextContent("browser.noAnswer");
+    expect(queryByTestId("browser-cannot-run")).toBeNull();
+    expect(queryByTestId("browser-closed")).toBeNull();
   });
 
   /**

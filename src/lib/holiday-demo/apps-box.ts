@@ -1,43 +1,15 @@
-import { applyOps, blankDoc, type CanvasContent, type ClawdleDoc, type History } from "@/lib/clawdle/model";
-
 /**
- * What the pretend box of /holiday-demo answers to the apps that have no file of
- * their own yet (`app-boxes.ts` is asked first, TASK-3907): Coding Agent, Live
- * activity, the browser windows and Clawdle. All of it invented;
+ * What the pretend box of /holiday-demo answers to Coding Agent, until it has a
+ * file of its own (`app-boxes.ts` is asked first, TASK-3907). All of it invented;
  * nothing reaches a server, and a reload starts over.
  */
 
 type Body = Record<string, unknown>;
 const json = (body: unknown, status = 200) => Response.json(body, { status });
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const HOME = "~/Projects";
 
-function drawing(): ClawdleDoc {
-  const doc = blankDoc("garden-plan", { title: "Garden plan", width: 960, height: 560 });
-  const box = (id: string, x: number, y: number, width: number, height: number, color: string) => ({ op: "add", object: { id, type: "rect", rect: { x, y, width, height }, color, strokeWidth: 4 } });
-  const word = (id: string, x: number, y: number, text: string) => ({ op: "add", object: { id, type: "text", at: { x, y }, text, color: "#111827", strokeWidth: 4, fontSize: 26 } });
-  const ops = [box("bed", 80, 90, 360, 180, "#16a34a"), word("bed-name", 110, 130, "Tomatoes"), box("shed", 560, 90, 300, 220, "#ea580c"), word("shed-name", 600, 130, "Shed"), box("path", 80, 340, 780, 90, "#2563eb"), word("path-name", 110, 372, "Path, 80 cm")];
-  const done = applyOps(doc, ops);
-  return done.ok ? done.doc : doc;
-}
-
-/** The one drawing: for the window that asks, and for the line (`EventSource`) that window follows it on. */
-const canvas = { doc: null as ClawdleDoc | null, history: undefined as History<CanvasContent> | undefined, lines: new Set<DrawingLine>() };
-const canvasNow = () => ({ doc: (canvas.doc ??= drawing()), canUndo: !!canvas.history?.past.length, canRedo: !!canvas.history?.future.length });
-export class DrawingLine {
-  readyState = 1;
-  onopen: ((e: Event) => void) | null = null;
-  onerror: ((e: Event) => void) | null = null;
-  private heard = new Map<string, Set<(e: MessageEvent) => void>>();
-  constructor(readonly url: string) { canvas.lines.add(this); setTimeout(() => { this.onopen?.(new Event("open")); this.tell(); }, 30); }
-  tell(): void { for (const cb of this.heard.get("doc") ?? []) cb(new MessageEvent("doc", { data: JSON.stringify(canvasNow()) })); }
-  addEventListener(name: string, cb: (e: MessageEvent) => void): void { this.heard.set(name, (this.heard.get(name) ?? new Set()).add(cb)); }
-  removeEventListener(name: string, cb: (e: MessageEvent) => void): void { this.heard.get(name)?.delete(cb); }
-  close(): void { this.readyState = 2; canvas.lines.delete(this); }
-}
-
-export function appsBox(harness: "openclaw" | "hermes") {
+export function appsBox() {
   const start = Date.now();
   const ago = (ms: number) => start - ms;
   const iso = (ms: number) => new Date(ago(ms)).toISOString();
@@ -65,20 +37,8 @@ export function appsBox(harness: "openclaw" | "hermes") {
   };
 
   /** Null: not one of these apps' questions. */
-  return async (method: string, url: URL, body: Body): Promise<Response | null> => {
-    const path = url.pathname, q = url.searchParams, get = method === "GET";
-    if (path === "/setup-api/clawdle" || path.startsWith("/setup-api/clawdle/")) {
-      const { doc } = canvasNow();
-      if (path.endsWith("/ops")) {
-        const done = applyOps(doc, body.ops, { history: canvas.history });
-        if (!done.ok) return json({ error: "That cannot be drawn." }, 400);
-        canvas.doc = done.doc;
-        canvas.history = done.history;
-        for (const line of canvas.lines) line.tell();
-        return json({ rev: done.doc.rev, applied: done.applied });
-      }
-      return json(path === "/setup-api/clawdle" ? { current: doc.id, canvases: [{ id: doc.id, title: doc.title, updatedAt: ago(HOUR), objects: doc.objects.length }], doc } : canvasNow());
-    }
+  return async (_method: string, url: URL): Promise<Response | null> => {
+    const path = url.pathname, q = url.searchParams;
     switch (path) {
       case "/setup-api/coding-agent/status": return json(coding);
       case "/setup-api/coding-agent/runs": { const id = q.get("id"); return json(id ? { run: runs.find((one) => one.id === id) ?? null, runs: runs.filter((one) => one.id === id) } : { runs: q.get("history") ? [] : runs, starting: [] }); }
@@ -88,14 +48,6 @@ export function appsBox(harness: "openclaw" | "hermes") {
       case "/setup-api/coding-agent/decisions": return json({ decisions: [], items: [], open: 0 });
       case "/setup-api/coding-agent/run-notes": return json({ notes: [] });
 
-      case "/setup-api/activity": return json({ runtime: harness, sources: { gateway: "ok", coding: "ok", tasks: "ok", automations: "ok" }, rows: [
-        { id: "coding:run-tide", kind: "coding", runtime: harness, agent: "deepseek-v4-flash", title: "Tide Table: show high and low water for the week", state: "running", step: "Drawing the week", startedAt: ago(6 * MINUTE), stop: { kind: "run", runId: "run-tide" } },
-        { id: "automations:morning", kind: "automation", runtime: harness, agent: "main", title: "Morning summary", state: "running", step: "Reading the calendar", startedAt: ago(40_000), stop: null },
-      ] });
-
-      case "/setup-api/browser/manage": return json({ chromium: { installed: true, path: "google-chrome", version: "148.0", serviceSafe: true }, browser: { running: true, cdpReady: true, shared: true }, sharedWithAssistant: true, enabled: true, alwaysOn: false, ownProfile: false, setupComplete: true, autoOpen: false, startUrl: "https://example.com" });
-      // There is no second screen behind a page of a demo: the window says so, as it does on a box without one.
-      case "/setup-api/vnc": return json({ available: false, error: "This demo has no remote screen to show. On a ClawBox it stands here." });
       default: return null;
     }
   };

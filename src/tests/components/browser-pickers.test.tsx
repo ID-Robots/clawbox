@@ -49,6 +49,9 @@ const posts = (fetchMock: ReturnType<typeof stub>, route: string) =>
     .filter(([url, init]) => String(url).includes(route) && (init as RequestInit | undefined)?.method === "POST")
     .map(([, init]) => JSON.parse(String((init as RequestInit).body)));
 
+/** The profiles are folded under one line, which names the one in use. */
+const openProfiles = async () => { fireEvent.click(await screen.findByTestId("browser-session-fold")); };
+
 describe("BrowserPickers", () => {
   beforeEach(() => {
     vi.unstubAllGlobals();
@@ -133,6 +136,7 @@ describe("BrowserPickers", () => {
   it("lists the sessions with what is open now and on which port, and posts the one picked", async () => {
     const fetchMock = stub(CHOICES, { restartOffered: false, portTaken: 9222 });
     render(<BrowserPickers onChanged={() => {}} />);
+    await openProfiles();
     const chrome = await screen.findByTestId("browser-session-google-chrome");
     expect(chrome).toHaveTextContent("browser.picker.sessionOpenDebug");
     expect(screen.getByTestId("browser-session-chromium")).toHaveTextContent("browser.picker.sessionOpen");
@@ -144,9 +148,25 @@ describe("BrowserPickers", () => {
     expect(screen.getByTestId("browser-picker-saved")).toHaveTextContent("browser.picker.sessionPortTaken");
   });
 
+  it("names the profile in use on the fold, and keeps the list and its answers out of the way until it is opened", async () => {
+    stub(CHOICES);
+    render(<BrowserPickers onChanged={() => {}} />);
+    expect(await screen.findByTestId("browser-session-fold")).toHaveTextContent("browser.picker.sessionOwn");
+    expect(screen.queryByTestId("browser-session-default")).toBeNull();
+  });
+
+  it("can ask again when the browsers could not be read", async () => {
+    const fetchMock = stub(CHOICES);
+    fetchMock.mockImplementationOnce(async () => json({ error: "no", code: "read_failed" }, 500) as never);
+    render(<BrowserPickers onChanged={() => {}} />);
+    fireEvent.click(await screen.findByTestId("browser-pickers-retry"));
+    expect(await screen.findByTestId("browser-picker")).toBeInTheDocument();
+  });
+
   it("takes a folder of the owner's only when they save it", async () => {
     const fetchMock = stub(CHOICES);
     render(<BrowserPickers onChanged={() => {}} />);
+    await openProfiles();
     const field = await screen.findByTestId("browser-session-custom-path");
     fireEvent.change(field, { target: { value: "~/.config/my-profile" } });
     expect(posts(fetchMock, "/setup-api/browser/setup")).toEqual([]);
@@ -164,6 +184,7 @@ describe("BrowserPickers", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     render(<BrowserPickers onChanged={() => {}} />);
+    await openProfiles();
     const field = await screen.findByTestId("browser-session-custom-path");
     fireEvent.change(field, { target: { value: "~/.config/my-profile" } });
     fireEvent.keyDown(field, { key: "Enter" });
@@ -193,6 +214,7 @@ describe("BrowserPickers", () => {
         : json({ error: "Google Chrome does not let the assistant control its default profile.", code: "chrome_default_profile" }, 400));
     vi.stubGlobal("fetch", fetchMock);
     render(<BrowserPickers onChanged={() => {}} />);
+    await openProfiles();
     const row = await screen.findByTestId("browser-session-google-chrome");
     expect(row.querySelector("input")).toBeDisabled();
     expect(screen.getByTestId("browser-session-reason-chrome_default_profile")).toHaveTextContent("browser.picker.chromeDefaultProfile");
@@ -208,6 +230,7 @@ describe("BrowserPickers", () => {
     const saved = { path: "/h/chrome-link", dir: "/h/chrome-link", name: "/h/chrome-link", kind: "custom" as const, usable: false, reason: "chrome_default_profile" as const, open: false, debugPort: null, inUse: true };
     stub({ ...CHOICES, sessions: [{ ...CHOICES.sessions![0], inUse: false }, saved] });
     render(<BrowserPickers onChanged={() => {}} />);
+    await openProfiles();
     const row = await screen.findByTestId("browser-session-custom");
     expect(row).toHaveTextContent("browser.picker.chromeDefaultProfile");
     expect(screen.getByTestId("browser-session-custom-path")).toHaveValue("/h/chrome-link");
@@ -216,6 +239,7 @@ describe("BrowserPickers", () => {
   it("shows the session locked when the environment sets the profile", async () => {
     stub({ ...CHOICES, locked: { executable: false, profileDir: true, cdpPort: false } });
     render(<BrowserPickers onChanged={() => {}} />);
+    await openProfiles();
     expect(await screen.findByTestId("browser-session-locked")).toHaveTextContent("CLAWBOX_BROWSER_PROFILE_DIR");
     expect(screen.getByTestId("browser-session-google-chrome").querySelector("input")).toBeDisabled();
     expect(screen.getByTestId("browser-session-custom-path")).toBeDisabled();

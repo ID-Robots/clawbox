@@ -16,6 +16,7 @@
 import { useSyncExternalStore, type ReactNode } from "react";
 import type { StoreApp } from "@/components/AppStore";
 import type { UISettings } from "@/components/SettingsApp";
+import type { SavedTerminalTabs } from "@/lib/desktop-state";
 
 /** The second round (TASK-3837): each lives in its own folder, src/components/desk/styles/<id>. */
 export const SECOND_STYLE_IDS = ["glass", "clay", "chrome", "station", "neon", "pixel", "aurora", "comic", "sticker", "shell",
@@ -90,7 +91,14 @@ export function builtInDesktopStyle(): DesktopStyleChoice | null {
  * ask the box for the owner's real data). Never set on a desktop.
  */
 /** What the window's own app would be given, for a demo that draws it itself; `pack` is the look that is on. */
-export interface MockWindow { pack?: DesktopStylePack | null; meta?: Record<string, string>; installedApps?: string[]; storeApp?: StoreApp; icon?: ReactNode; actions?: { installApp: (app: StoreApp) => void; requestUninstall: (appId: string) => void } }
+export interface MockWindow { pack?: DesktopStylePack | null; meta?: Record<string, string>; installedApps?: string[]; storeApp?: StoreApp; icon?: ReactNode; terminal?: SavedTerminalTabs; onTerminalState?: (state: SavedTerminalTabs) => void; close?: () => void;
+  actions?: { openApp: (appId: string, forceNew?: boolean, meta?: Record<string, string>) => void; installApp: (app: StoreApp) => void; requestUninstall: (appId: string) => void } }
+/** An app this look still opens in a window of its own, where the desktop would open a page of Settings (`updates-in-settings.ts`). */
+let mockOwnWindow: ((appId: string) => boolean) | null = null;
+export function setMockOwnWindow(keeps: ((appId: string) => boolean) | null): void {
+  mockOwnWindow = keeps;
+}
+export const keepsOwnWindow = (appId: string): boolean => mockOwnWindow?.(appId) ?? false;
 type MockWindowContent = (app: { id: string; type: string; name: string }, settings?: UISettings, own?: MockWindow) => ReactNode | null;
 let mockContent: MockWindowContent | null = null;
 export function setMockWindowContent(render: MockWindowContent | null): void {
