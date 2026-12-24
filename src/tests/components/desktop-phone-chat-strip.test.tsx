@@ -54,8 +54,10 @@ class FakeGatewayWs {
 }
 
 let saved: DesktopState | null = null;
+let transcribes = false;
 
 beforeEach(() => {
+  transcribes = false;
   resetHarnessCache();
   _resetSessionUserForTest();
   resetMobileBackForTests();
@@ -77,6 +79,7 @@ beforeEach(() => {
     if (url.includes("/setup-api/setup/status")) return answer({ setup_complete: true });
     if (url.includes("/setup-api/harness/active")) return answer({ active: "openclaw", edition: "openclaw", activeKnown: true });
     if (url.includes("/setup-api/chat/model")) return answer({ options: [], activeOptionId: "" });
+    if (transcribes && url.includes("/setup-api/chat/capabilities")) return answer({ harness: "openclaw", facts: { hasClawaiToken: true, hermesSupportsImages: false } });
     if (url.includes("/setup-api/gateway/ws-config")) return answer({ wsUrl: "ws://127.0.0.1:1/gw", token: "test-token" });
     return answer({});
   }));
@@ -191,6 +194,28 @@ describe("the phone's strip under the main chat", () => {
     expect(screen.getByTestId("settings-app-stub")).toBeInTheDocument();
   });
 
+  it("opening Recents stops a recording in the chat under it", async () => {
+    const stop = vi.fn();
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [{ stop }] }) } });
+    vi.stubGlobal("MediaRecorder", class {
+      static isTypeSupported = () => true;
+      state = "inactive";
+      start() { this.state = "recording"; }
+      stop() { this.state = "inactive"; }
+    });
+    transcribes = true;
+    await openChat();
+    const record = await screen.findByTestId("voice-record");
+    await waitFor(() => expect(record).toBeEnabled());
+    fireEvent.click(record);
+    await screen.findByTestId("voice-stop");
+    await recents();
+    await waitFor(() => expect(stop).toHaveBeenCalled());
+    expect(screen.getByTestId("chat-popup")).toBeInTheDocument();
+    expect(screen.queryByTestId("voice-stop")).toBeNull();
+    Reflect.deleteProperty(navigator, "mediaDevices");
+  });
+
   it("with the on-screen keyboard up the chat ends on the keyboard, over the strip", async () => {
     const view = Object.assign(new EventTarget(), { height: 800, offsetTop: 0, scale: 1 });
     vi.stubGlobal("visualViewport", view);
@@ -203,9 +228,10 @@ describe("the phone's strip under the main chat", () => {
     // Where the rest does not fit, it is the top that gives way.
     expect(chat.style.justifyContent).toBe("flex-end");
     expect(Number(chat.style.zIndex)).toBeGreaterThan(Number(bar().style.zIndex));
-    // Zoomed in, the keyboard is as tall as it was.
-    resize({ height: 250, scale: 2 });
-    expect(chat.style.paddingBottom).toBe("300px");
+    // Zoomed in, it ends where the part on screen does.
+    resize({ height: 250, scale: 2, offsetTop: 200 });
+    expect(chat.style.paddingBottom).toBe("350px");
+    resize({ offsetTop: 0 });
     resize({ height: 500, scale: 1 });
     // The browser panned the page up behind the keyboard: only what is still covered.
     resize({ offsetTop: 300 });

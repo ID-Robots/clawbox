@@ -446,6 +446,18 @@ describe("chat voice recording", () => {
     expect(transcribeCalls()).toBe(0);
   });
 
+  it("abandons a running recording when the phone's Recents covers the chat", async () => {
+    installFetch("hello");
+    const { rerender } = render(<ChatPopup isOpen onClose={() => {}} />);
+    await pressRecord(await readyToRecord());
+
+    rerender(<ChatPopup isOpen covered onClose={() => {}} />);
+    await waitFor(() => expect(micTrackStop).toHaveBeenCalled());
+    expect(transcribeCalls()).toBe(0);
+    rerender(<ChatPopup isOpen onClose={() => {}} />);
+    expect(screen.queryByTestId("voice-status")).toBeNull();
+  });
+
   it("shows no error for a permission denied after the panel closed", async () => {
     // The other half of the same window: a prompt still open when the panel
     // closes can be DENIED afterwards. An error pinned to a panel nobody is

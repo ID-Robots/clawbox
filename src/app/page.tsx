@@ -5094,6 +5094,7 @@ function ChromeDesktopInner() {
         <div className="contents" ref={isMobile && chatOpen ? phoneWindowRef(PHONE_CHAT_CARD) : undefined}>
         <ChatPopup
           isOpen={chatOpen}
+          covered={phoneRecentsOpen}
           onClose={closeChat}
           chatUser={chatUser}
           orgMember={orgMember}

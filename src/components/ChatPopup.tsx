@@ -337,6 +337,11 @@ const TURN_SPINNER_STYLE: React.CSSProperties = { width: 12, height: 12, border:
 
 interface ChatPopupProps {
   isOpen: boolean
+  /**
+   * Open, but under the phone's Recents: the conversation and a running answer
+   * go on, while the microphone and the unasked voice stop as on a close.
+   */
+  covered?: boolean
   onClose: () => void
   /**
    * The ClawBox user this chat belongs to when it is not the owner's. Every
@@ -1075,7 +1080,7 @@ function shownCodingCardIds(transcript: HTMLElement | null): string[] {
   return Array.from(transcript.querySelectorAll(CODING_CARD_SELECTOR), el => el.getAttribute('data-run-id') ?? '')
 }
 
-function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow, onTabGone }: ChatPopupProps) {
+function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow, onTabGone }: ChatPopupProps) {
   const { t, locale } = useT()
   // A tab opened in a window of its own (see `windowSession`). Fixed for the
   // popup's life: the desktop mounts one popup per window.
@@ -1127,8 +1132,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     if (!isOpen || !mobile || !view) return
     const measure = () => {
       // Scaled back to the page's own pixels: a pinch-zoom is not a keyboard.
-      const covered = document.documentElement.clientHeight - view.height * view.scale
-      setKeyboardPx(covered > KEYBOARD_MIN_PX ? Math.max(0, Math.round(covered - view.offsetTop)) : null)
+      const hidden = document.documentElement.clientHeight - view.height * view.scale
+      // The room to leave is in the page's pixels as they are, zoomed or not.
+      const below = document.documentElement.clientHeight - view.height - view.offsetTop
+      setKeyboardPx(hidden > KEYBOARD_MIN_PX ? Math.max(0, Math.round(below)) : null)
     }
     measure()
     view.addEventListener('resize', measure)
@@ -5328,15 +5335,16 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // speakFromStream). Off until the box says otherwise, by the same rule as the
   // two switches above, so a box that predates it reads the whole reply out.
   const voiceShortSpokenRef = useRef(false)
-  // Whether the owner is at the chat right now: the popup open and its tab
-  // the one on screen. Auto-play asks twice — when a typed question's reply
+  // Whether the owner is at the chat right now: the popup open, not under
+  // Recents, and its tab the one on screen. Auto-play asks twice — when a typed question's reply
   // lands, and again the moment its sound would start — because a turn
   // outlives both: this surface stays mounted behind the desktop with its
   // socket open after the popup closes, and a hidden tab keeps receiving. A
   // reply that lands without the owner keeps its clip on the bubble to press.
-  const chatOpenRef = useRef(isOpen)
-  useEffect(() => { chatOpenRef.current = isOpen }, [isOpen])
-  const ownerAtTheChat = useCallback(() => chatOpenRef.current && document.visibilityState === 'visible', [])
+  const inFront = isOpen && !covered
+  const chatInFrontRef = useRef(inFront)
+  useEffect(() => { chatInFrontRef.current = inFront }, [inFront])
+  const ownerAtTheChat = useCallback(() => chatInFrontRef.current && document.visibilityState === 'visible', [])
   // Whether the box has a voice to speak WITH, as it last said. `null` while
   // nothing is known — see speechEngineAvailable. A ref rather than state:
   // nothing renders it, and a reply arriving reads it from a callback.
@@ -6270,7 +6278,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // On the window's CAPTURE phase, ahead of the chat's own Escape (which would
   // close the panel) and of anything a focused app does with the key.
   useEffect(() => {
-    if (!isOpen || !caps.canTranscribe) return
+    if (!inFront || !caps.canTranscribe) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (!holdRef.current) return
@@ -6315,7 +6323,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // the panel's own close abandons the capture.
       applyHold({ type: 'interrupt' })
     }
-  }, [isOpen, caps.canTranscribe, applyHold, pinned])
+  }, [inFront, caps.canTranscribe, applyHold, pinned])
   useEffect(() => () => {
     if (holdArmTimerRef.current !== null) window.clearTimeout(holdArmTimerRef.current)
     releasePointerListenersRef.current?.()
@@ -6357,14 +6365,14 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     return () => clearTimeout(deadline)
   }, [voice.state, stopRecording])
 
-  // Closing the panel, navigating away or unmounting must not leave the
+  // Closing or covering the panel, navigating away or unmounting must not leave the
   // microphone running or let its queued stop event upload abandoned audio.
   useEffect(() => () => abandonRecording(), [abandonRecording])
   useEffect(() => {
-    if (isOpen) return
+    if (inFront) return
     abandonRecording()
     setVoice(IDLE_STATUS)
-  }, [isOpen, abandonRecording])
+  }, [inFront, abandonRecording])
 
   // Losing the credential mid-capture is the other way a recording can be
   // orphaned: the entry point disappears, and without this the `MediaRecorder`
