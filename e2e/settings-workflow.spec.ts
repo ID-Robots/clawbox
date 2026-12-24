@@ -91,7 +91,7 @@ test("settings covers home, AI and its box tab, chat apps, voice, internet, look
 
   await expect(localAi.getByTestId("local-ai-group-tts")).toContainText("Speaks");
   const kokoroRow = localAi.getByTestId("local-model-kokoro");
-  await expect(kokoroRow.getByText("On", { exact: true })).toBeVisible();
+  await expect(kokoroRow.getByRole("switch")).toHaveAttribute("aria-checked", "true");
   // Cloud-first is the standing voice order, so the voice on the box is the
   // fallback. The Voice tab below flips that, and this row is read again.
   await expect(kokoroRow.getByTestId("local-model-role-kokoro")).toHaveText(/Stands in/);
