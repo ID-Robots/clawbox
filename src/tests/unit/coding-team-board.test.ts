@@ -769,6 +769,17 @@ describe("readOnlyDenial", () => {
     ]) expect(lib.readOnlyDenial(action), action).toBe(false);
   });
 
+  // Past the kept five only the runner's count speaks for a refusal: it may not take one of these for a look.
+  it("knows file and rg by their options: neither when it writes a file or runs a program", () => {
+    for (const action of ["Bash: file src/app.js", "Bash: file -b --mime-type src/*.png | head", "Bash: rg --hidden TODO src"]) {
+      expect(lib.readOnlyDenial(action), action).toBe(true);
+    }
+    for (const action of [
+      "Bash: file -C -m magic", "Bash: file -bC -m magic", "Bash: file --compile -m magic", "Bash: ls src; file $ARGS",
+      "Bash: rg --hostname-bin ./x TODO", "Bash: rg --hostname-bin=./x TODO",
+    ]) expect(lib.readOnlyDenial(action), action).toBe(false);
+  });
+
   it("calls anything that may write a write: the file tools, a redirection, a writing command, a command it cannot read to the end", () => {
     for (const action of [
       "Write: /home/clawbox/Projects/site/index.html",

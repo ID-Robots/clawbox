@@ -168,10 +168,12 @@ export function readOnlyDenial(action: string): boolean {
       return READ_ONLY_GIT.has(rest[0]) && !rest.some((w) => w.startsWith("--output") || unseen(w));
     }
     if (!READ_ONLY_COMMANDS.has(word)) return false;
-    // `find . $ARGS` or `rg $ARGS` may hold `-delete` or `--pre=…`.
-    if ((word === "find" || word === "rg") && rest.some(unseen)) return false;
-    // `rg --pre <cmd>` runs <cmd> on every file it searches.
-    if (word === "rg") return !rest.some((w) => w.startsWith("--pre"));
+    // `find . $ARGS`, `rg $ARGS` or `file $ARGS` may hold `-delete`, `--pre=…` or `-C`.
+    if ((word === "find" || word === "rg" || word === "file") && rest.some(unseen)) return false;
+    // `rg --pre <cmd>` runs <cmd> on every file it searches, `--hostname-bin <cmd>` once.
+    if (word === "rg") return !rest.some((w) => /^--(?:pre|hostname-bin)/.test(w));
+    // `file -C` (`-bC`, `--compile`) writes a compiled magic file.
+    if (word === "file") return !rest.some((w) => /^(?:--co|-[^-]*C)/.test(w));
     return word !== "find" || !rest.some((w) => FIND_WRITES.test(w));
   });
 }

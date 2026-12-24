@@ -246,11 +246,12 @@ describe("the refusals that only looked (TASK-3930)", () => {
       { id: "t_w", name: "Write", input: { file_path: `${project}/x.css`, content: "x" } },
       { id: "t_long", name: "Bash", input: { command: probe } },
       { id: "t_long_w", name: "Bash", input: { command: `${probe} rm -rf src` } },
+      { id: "t_magic", name: "Bash", input: { command: "file -C -m magic" } },
     ], 1);
     const run = await lib.startRun({ task: "style it", directory: project, source: "owner" });
     const settled = await finished(run.id);
-    expect(settled.permissionDenials).toBe(9);
-    // Six reads and the long probe; neither the write nor the probe that ends in one.
+    expect(settled.permissionDenials).toBe(10);
+    // Six reads and the long probe; neither the write, the probe that ends in one, nor `file -C`.
     expect(settled.readOnlyRefusals).toBe(7);
     expect(settled.denials).toHaveLength(5);
     expect(settled.deniedActions).toHaveLength(5);
