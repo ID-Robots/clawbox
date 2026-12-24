@@ -34,7 +34,7 @@ const NOT_KNOWN: MemoryShardSettingsState = { enabled: false, setupComplete: fal
  */
 export default function MemoryShardApp() {
   const { t } = useT();
-  const { state, setState, resolved, firstStatus, setFirstStatus, loadState } = useShard();
+  const { state, setState, resolved, firstStatus, firstAskedAt, setFirstStatus, loadState } = useShard();
   /** The settings page sits over whichever face was up — the wizard included. */
   const [inSettings, setInSettings] = useState(false);
 
@@ -74,7 +74,7 @@ export default function MemoryShardApp() {
       ) : state !== null && !state.setupComplete ? (
         <MemoryShardWizard onDone={() => { void loadState(); }} onSettings={settings} />
       ) : (
-        <Home initial={firstStatus} shard={state} turn={turn} onSettings={settings} />
+        <Home initial={firstStatus} askedAt={firstAskedAt} shard={state} turn={turn} onSettings={settings} />
       )}
     </AppFrame>
   );

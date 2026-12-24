@@ -470,6 +470,36 @@ describe("the Memory Shard app", () => {
     expect(await screen.findByRole("button", { name: "Look for new files" })).toBeTruthy();
   });
 
+  it("goes on saying what went wrong while the shard is switched off", async () => {
+    memory = { ...LOCAL_MEMORY, enabled: false, run: { ...LOCAL_MEMORY.run, status: "failed", error: "The disk is full." } };
+    mount();
+    expect(await screen.findByTestId("memory-shard-paused")).toBeTruthy();
+    expect(screen.getByTestId("memory-shard-untold")).toHaveTextContent("The disk is full.");
+  });
+
+  it("does not let an answer that comes a minute late bring back a pass that is over", async () => {
+    mount();
+    await screen.findByRole("button", { name: "Look for new files" });
+    // The window asks again when it comes to the front; the box takes its time over that one.
+    let release = () => {};
+    const slow = new Promise<void>((done) => { release = done; });
+    statusGate = slow;
+    fireEvent(document, new Event("visibilitychange"));
+    statusGate = null;
+    await new Promise((done) => setTimeout(done, 5));
+    // Meanwhile a look is asked for here, begun and over.
+    const over = memory;
+    fireEvent.click(screen.getByRole("button", { name: "Look for new files" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Look for new files" })).toBeEnabled());
+    expect(indexCalls).toHaveLength(1);
+    // The slow answer was drawn up while the pass ran.
+    memory = { ...memory, run: { ...memory.run, status: "running" } };
+    await act(async () => { release(); await slow; await new Promise((done) => setTimeout(done, 20)); });
+    memory = over;
+    expect(screen.queryByTestId("memory-shard-progress")).toBeNull();
+    expect(screen.getByRole("button", { name: "Look for new files" })).toBeEnabled();
+  });
+
   it("carries the switch it just flipped back to the index card, without waiting on the status probe", async () => {
     mount();
     await screen.findByRole("button", { name: "Look for new files" });

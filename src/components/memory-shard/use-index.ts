@@ -23,7 +23,7 @@ const SETTLE_READS = 3;
  * The index as the page draws it: read again every 3 s while the box works and
  * every 30 s otherwise, a pass started by hand, and the schedule.
  */
-export function useIndex(initial: ClawKeepMemoryStatus | null, /** Says something to the owner; null takes it away. */ say: (message: string | null, tone?: "bad" | "info") => void) {
+export function useIndex(initial: ClawKeepMemoryStatus | null, /** When `initial` was asked for. */ askedAt: number, /** Says something to the owner; null takes it away. */ say: (message: string | null, tone?: "bad" | "info") => void) {
   const { t } = useT();
   const [status, setStatus] = useState<ClawKeepMemoryStatus | null>(initial);
   const [busy, setBusy] = useState<MemoryIndexMode | null>(null);
@@ -40,13 +40,20 @@ export function useIndex(initial: ClawKeepMemoryStatus | null, /** Says somethin
   // The window reads the box too (the switch was flipped, the owner came back
   // to this page): its newer answer is drawn at once instead of at the next poll.
   const [seen, setSeen] = useState(initial);
+  /** When the reading on screen was asked for. */
+  const [readAt, setReadAt] = useState(askedAt);
   if (initial !== seen) {
     setSeen(initial);
     if (initial) {
       // Only the switch moved: the figures here are newer than the window's copy of them.
       const onlySwitch = seen !== null && initial.run === seen.run && initial.schedule === seen.schedule;
-      setStatus((prev) => (onlySwitch && prev ? { ...prev, enabled: initial.enabled } : initial));
-      if (!onlySwitch && !savingSchedule) setDraft(initial.schedule);
+      // Asked for before the figures here were, and answered after them: the pass it says is running may be over.
+      const late = !onlySwitch && askedAt < readAt;
+      setStatus((prev) => (prev && (onlySwitch || late) ? { ...prev, enabled: initial.enabled } : initial));
+      if (!onlySwitch && !late) {
+        setReadAt(askedAt);
+        if (!savingSchedule) setDraft(initial.schedule);
+      }
     }
   }
 
@@ -78,6 +85,7 @@ export function useIndex(initial: ClawKeepMemoryStatus | null, /** Says somethin
       setSilent(!isMemoryStatus(body));
       if (!isMemoryStatus(body)) return;
       setStatus(body);
+      setReadAt(sentAt);
       // Only adopt the server's schedule while the user is not mid-edit, or a
       // poll landing between two clicks would throw their change away.
       setDraft((prev) => (prev && savesInFlightRef.current > 0 ? prev : body.schedule));
@@ -100,9 +108,11 @@ export function useIndex(initial: ClawKeepMemoryStatus | null, /** Says somethin
    */
   const passStartedSince = useCallback(async (beforeStartedAtMs: number): Promise<boolean> => {
     try {
+      const sentAt = Date.now();
       const body = await jsonOrError<unknown>(await fetch("/setup-api/clawkeep/memory"));
       if (!isMemoryStatus(body)) return false;
       setStatus(body);
+      setReadAt(sentAt);
       return body.run.status === "running" || body.run.startedAtMs > beforeStartedAtMs;
     } catch {
       return false;

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { documentFolder } from "@/lib/document-folder";
 import { useT } from "@/lib/i18n";
+import { useSettledSessionUser } from "@/lib/use-session-user";
 import { dispatchOpenApp, dispatchOpenChat, onStandaloneAppPage } from "@/lib/ui-events";
 import { Button, Note, Row, SearchBox, Section, Tag } from "../kit";
 import { useTry, type Found } from "./use-try";
@@ -20,7 +21,10 @@ export default function Try({ on }: { on: boolean }) {
   const { by, asked, found, error, looking, ask, clear } = useTry(on);
   // A page of its own has no chat beside it to send the question to.
   const alone = onStandaloneAppPage();
+  // Passages out of the owner's own documents: never drawn for a second user, nor before it is known who is asking.
+  const user = useSettledSessionUser();
   if (!on || (by === "chat" && alone)) return null;
+  if (by !== "chat" && (user === undefined || (user && !user.isOwner))) return null;
   const inChat = by === "chat";
   const go = () => { if (inChat) dispatchOpenChat(text.trim() ? { draft: text.trim() } : {}); else void ask(text); };
   const open = async (hit: Found) => {
