@@ -55,10 +55,8 @@ test("browser app walks its setup once, then shows the device's screen", async (
     await expect(header.getByTestId(id)).toBeVisible();
   }
   await expect(browserWindow.getByRole("heading", { name: "Browser Integration" })).toHaveCount(0);
-  await browserWindow.getByTestId("browser-paste").click();
-  await expect(page.getByTestId("vnc-paste")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("vnc-paste")).toHaveCount(0);
+  // No box behind this test, so no screen: there is nothing to paste into yet.
+  await expect(browserWindow.getByTestId("browser-paste")).toBeDisabled();
   await browserWindow.getByTestId("browser-open-vnc").click();
   await expect(page.getByTestId("chrome-window-vnc")).toBeVisible();
 });

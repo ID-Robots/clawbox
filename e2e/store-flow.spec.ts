@@ -69,7 +69,7 @@ test("an unreachable store shows the error panel, and Retry recovers", async ({ 
   await page.getByTestId("shelf-app-store").click();
   const storeWindow = page.getByTestId("chrome-window-store");
   await expect(storeWindow.getByText("Couldn't reach the ClawBox Store. Check the internet connection and try again.")).toBeVisible();
-  const retry = storeWindow.getByRole("button", { name: "Retry" });
+  const retry = storeWindow.getByRole("button", { name: "Try again" });
   await expect(retry).toBeVisible();
 
   await page.unroute("**/setup-api/apps/store**");
