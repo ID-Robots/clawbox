@@ -7,7 +7,7 @@ import { snapshotDesktop, type DesktopState } from "@/lib/desktop-state";
 import { resetMobileBackForTests } from "@/lib/mobile-back";
 import { PHONE_WINDOW_LAYER } from "@/lib/notice-layer";
 import { resetPhoneSnapshotsForTests } from "@/components/PhoneRecents";
-import { OPEN_CHAT_EVENT } from "@/lib/ui-events";
+import { CHAT_ATTACH_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT } from "@/lib/ui-events";
 
 // TASK-3949: every full-screen app on a phone has the bar's strip under it —
 // Back, the Home handle, the open-apps button — but the chat was drawn over
@@ -177,6 +177,13 @@ describe("the phone's strip under the main chat", () => {
     act(() => { window.dispatchEvent(new Event(OPEN_CHAT_EVENT)); });
     await screen.findByTestId("chat-popup");
     expect(screen.queryByTestId("phone-recents")).toBeNull();
+    // So does one that was open under the overview all along, for every way of asking for it.
+    for (const event of [OPEN_CHAT_EVENT, CHAT_MESSAGE_EVENT, CHAT_ATTACH_EVENT]) {
+      await recents();
+      act(() => { window.dispatchEvent(new CustomEvent(event, { detail: {} })); });
+      await waitFor(() => expect(screen.queryByTestId("phone-recents")).toBeNull());
+      expect(screen.getByTestId("chat-popup")).toBeInTheDocument();
+    }
 
     fireEvent.click(within((await recents())[1].card).getByTestId("phone-recents-switch"));
     await waitFor(() => expect(screen.queryByTestId("chat-popup")).toBeNull());

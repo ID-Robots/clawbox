@@ -1665,6 +1665,7 @@ function ChromeDesktopInner() {
 
   // ─── Chat (mascot click toggles chat popup) ───
   const [chatOpen, setChatOpen] = useState(false);
+  const [recentsOpen, setRecentsOpen] = useState(false);
   const [chatPanelWidth, setChatPanelWidth] = useState(0);
   // The edge the chat docks to (TASK-3648), remembered as `ui_chat_dock_side`.
   const [chatDockSide, setChatDockSide] = useState<"left" | "right">("right");
@@ -1807,7 +1808,7 @@ function ChromeDesktopInner() {
   // Open chat on skill-install, fix-error or handed-over-message events so
   // the user can watch the agent's response.
   useEffect(() => {
-    const handler = () => setChatOpen(true);
+    const handler = () => { setChatOpen(true); setRecentsOpen(false); };
     window.addEventListener(SKILL_CHANGE_EVENT, handler);
     window.addEventListener(FIX_ERROR_EVENT, handler);
     window.addEventListener(CHAT_MESSAGE_EVENT, handler);
@@ -1827,7 +1828,7 @@ function ChromeDesktopInner() {
   // Clawdle's Ask in chat: the popup opens ON TOP of the window the picture
   // came from (an open chat stayed behind it), and ChatPopup attaches it, unsent.
   useEffect(() => {
-    const handler = () => { setChatOpen(true); raiseChat(); };
+    const handler = () => { setChatOpen(true); setRecentsOpen(false); raiseChat(); };
     window.addEventListener(CHAT_ATTACH_EVENT, handler);
     return () => window.removeEventListener(CHAT_ATTACH_EVENT, handler);
   }, [raiseChat]);
@@ -1840,7 +1841,7 @@ function ChromeDesktopInner() {
   const roleChatMounted = ownerApis && settledSessionUser !== undefined;
   useEffect(() => {
     if (!roleChatMounted) return;
-    const handler = (event: Event) => { event.preventDefault(); setChatOpen(true); raiseChat(); };
+    const handler = (event: Event) => { event.preventDefault(); setChatOpen(true); setRecentsOpen(false); raiseChat(); };
     window.addEventListener(OPEN_AGENT_ROLE_CHAT_EVENT, handler);
     return () => window.removeEventListener(OPEN_AGENT_ROLE_CHAT_EVENT, handler);
   }, [raiseChat, roleChatMounted]);
@@ -3227,6 +3228,7 @@ function ChromeDesktopInner() {
 
     if (app.type === "chat") {
       setChatOpen(true);
+      setRecentsOpen(false);
       // Also when it is ALREADY open: the chat now takes its turn in the focus
       // order like a window, so the shelf's chat button has to be able to pull
       // it out from under one — `setChatOpen(true)` on an open chat is a no-op
@@ -3325,9 +3327,10 @@ function ChromeDesktopInner() {
   // with Next's error page and made the back gesture do nothing at all).
   const inAppBackDepth = useMobileBackDepth();
   // The phone's Recents overview (PhoneRecents) is one level of its own.
-  const [recentsOpen, setRecentsOpen] = useState(false);
   const phoneRecentsOpen = isMobile && recentsOpen;
   // A chat opened meanwhile (the agent, a handed-over message) comes in front.
+  // One already open under the overview changes nothing here, so whatever asks
+  // for the chat closes the overview itself too.
   useEffect(() => { if (chatOpen) setRecentsOpen(false); }, [chatOpen]);
   const visibleWindowCount = openWindows.filter(w => !w.minimized).length;
   const backDepth = (launcherOpen ? 1 : 0) + (trayOpen ? 1 : 0) + (isMobile && chatOpen ? 1 : 0)
@@ -3567,6 +3570,7 @@ function ChromeDesktopInner() {
         // has to be open before the card inside it can be seen, and the card
         // takes what it should open on — a project, the team switch.
         setChatOpen(true);
+        setRecentsOpen(false);
         openNewAppCard({
           ...(typeof action.project === "string" && action.project ? { project: action.project } : {}),
           ...(action.team === true ? { team: true } : {}),
