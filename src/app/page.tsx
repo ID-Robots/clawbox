@@ -5510,6 +5510,7 @@ function ChromeDesktopInner() {
             // is not something anyone asks for, and it used to open a broken
             // page. Webapps and built-ins keep the entry.
             const isSkill = allApps.find((a) => a.id === resolvedAppId)?.type === "installed";
+            const inPhoneDock = phoneDockApps.some((app) => app.id === resolvedAppId);
             return (
             <>
               <button onClick={() => openApp(resolvedAppId)} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
@@ -5537,7 +5538,8 @@ function ChromeDesktopInner() {
                   <span className="material-symbols-rounded" style={{ fontSize: 16 }}>keep</span> {t("shelf.pinToShelf")}
                 </button>
               )}
-              <div className="border-t border-white/10 my-1" />
+              {/* A dock app has no position upright to reset: its menu ends here. */}
+              {!inPhoneDock && <div className="border-t border-white/10 my-1" />}
               {ownerApis && !ctxMenu.appId!.startsWith("desktop-") && !!installedMeta[ctxMenu.appId!]?.webappUrl && (
                 <>
                   <PublicLinkMenuItems
@@ -5559,8 +5561,7 @@ function ChromeDesktopInner() {
                   <div className="border-t border-white/10 my-1" />
                 </>
               )}
-              {/* A dock app has no position upright to reset. */}
-              {!phoneDockApps.some((app) => app.id === resolvedAppId) && (
+              {!inPhoneDock && (
               <button onClick={() => {
                 if (ctxMenu.appId) setIconPositions(prev => {
                   const next = { ...prev };
