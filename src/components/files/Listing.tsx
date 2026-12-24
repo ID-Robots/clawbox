@@ -2,9 +2,9 @@
 
 import type { DragEvent, HTMLAttributes, MouseEvent, TouchEvent } from "react";
 import { useT } from "@/lib/i18n";
-import { formatSize } from "@/components/file-icons";
 import { Icon } from "@/components/kit";
 import { entryId, formatDate, kindOf, parentDirOf, type FileEntry, type ViewMode } from "./model";
+import { useSizes } from "./size";
 
 /** What both views take: the listing, the selection, and every gesture on an item. */
 export interface ListingProps {
@@ -74,6 +74,7 @@ function GridView(p: ListingProps) {
 
 function ListView({ narrow, ...p }: ListingProps & { /** The window, not the screen. */ narrow?: boolean }) {
   const { t, locale } = useT();
+  const formatSize = useSizes();
   // 80 px of size and 160 px of date are fixed, so in a 300 px-wide window
   // they left the name one letter. The date is the column that goes: it is the
   // widest and the least of the three, and it is still in the tooltip.

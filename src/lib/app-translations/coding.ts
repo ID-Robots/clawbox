@@ -524,6 +524,7 @@ export const codingWords = words({
   "codingAgent.noProjects": ["No projects yet. Ask your assistant to build something in {folder}.", "Още няма проекти. Помолете асистента да построи нещо в {folder}."],
   "codingAgent.openaiNoCodex": ["The Codex CLI is not installed on this ClawBox, so nothing can be started on OpenAI. Run: sudo bash install.sh --step codex_cli", "Codex CLI не е инсталиран на този ClawBox, затова нищо не може да започне с OpenAI. Изпълни: sudo bash install.sh --step codex_cli"],
   "codingAgent.openaiSignInExpired": ["The sign-in code ran out. Start again.", "Кодът за влизане изтече. Започнете отначало."],
+  "codingAgent.diagram.liveTitle": ["At work now", "В работа сега"],
   "codingAgent.pickDiff": ["Choose a file to see what changed in it.", "Изберете файл, за да видите какво е променено."],
   "codingAgent.pickFile": ["Choose a file to read it.", "Изберете файл, за да го прочетете."],
   "codingAgent.prBlocked": ["Needs you", "Чака вас"],

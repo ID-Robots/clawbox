@@ -178,7 +178,7 @@ export const storeWords = words({
   "skills.catalogStale": ["The list was last downloaded {when}", "Списъкът е свален за последно {when}"],
   "skills.facetCountsLoaded": ["The numbers are for the {n} skills on this page, not for all of them.", "Числата са за {n} умения на тази страница, не за всички."],
   "skills.facetSafetyBrowseNote": ["The box checks a skill while it goes in, so what the check found can be picked only under Installed.", "Кутията проверява умението, докато влиза, затова по резултата от проверката можете да избирате само в „Инсталирани“."],
-  "skills.ambiguousPickFirst": ["Pick one below first", "Първо избери едно отдолу"],
+  "skills.ambiguousPickFirst": ["Pick one below first", "Първо изберете едно отдолу"],
   "skills.platformWarning": ["It needs {platforms}, so it will not work on your ClawBox.", "Нужен му е {platforms}, затова няма да работи на вашия ClawBox."],
   "skills.sectionRequirements": ["What it needs", "Какво му трябва"],
   "skills.sectionAbout": ["What it does", "Какво прави"],

@@ -4,16 +4,18 @@ import { useState } from "react";
 import { useT } from "@/lib/i18n";
 import { formatLimitBytes } from "@/lib/limit-bytes";
 import { isInsideOrSame, parentOf } from "@/lib/files-selection";
-import { formatSize } from "@/components/file-icons";
 import type { Folder, Say } from "./use-folder";
 import { downloadViaLink, filesUrl, isMoveConflictItem, refusalWords, topName, type FileEntry, type MoveConflict } from "./model";
+import { formatBytesApart } from "@/lib/format-bytes";
+import { useSizes } from "./size";
 
 type Answer = Record<string, unknown> & { code?: unknown; error?: unknown };
 const JSON_BODY = { "Content-Type": "application/json" };
 
 /** Everything the Files app does to files: get them, put them, move, name and remove them. What came of it goes to `say`. */
 export function useActions(folder: Folder, say: Say) {
-  const { t } = useT();
+  const { t, locale } = useT();
+  const formatSize = useSizes();
   const { path, relPath, refreshView, refreshLatest, announce, clearSelection, load } = folder;
   /** A move waiting on the owner's answer about names the destination already holds. */
   const [conflict, setConflict] = useState<MoveConflict | null>(null);
@@ -124,7 +126,8 @@ export function useActions(folder: Folder, say: Say) {
       if (checkRes.ok) {
         const checkData = await checkRes.json();
         if (checkData.availableSpace && totalSize > checkData.availableSpace) {
-          bad(t("files.noDiskSpace", { need: formatSize(totalSize), available: formatSize(checkData.availableSpace) }));
+          const [need, available] = formatBytesApart(totalSize, checkData.availableSpace, locale);
+          bad(t("files.noDiskSpace", { need, available }));
           return;
         }
       }

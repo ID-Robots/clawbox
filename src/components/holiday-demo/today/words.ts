@@ -1334,6 +1334,7 @@ const TODAY: Partial<Record<string, Record<string, string>>> = {
     "users.username": "Username",
   },
   bg: {
+    "codingAgent.diagram.liveTitle": "Работят сега",
     "clawkeep.inHours": "след {hours}ч {mins}мин",
     "clawkeep.inMinutes": "след {mins}мин",
     "clawkeep.progress.backupTitle": "Защита на твоя {agent}…",

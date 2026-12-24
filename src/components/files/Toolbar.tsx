@@ -2,12 +2,12 @@
 
 import type { KeyboardEvent, RefObject } from "react";
 import { useT } from "@/lib/i18n";
-import { formatSize } from "@/components/file-icons";
 import { Button, Icon, Menu, SearchBox } from "@/components/kit";
 import { formatDate, placesFor, topName, type FileEntry, type ViewMode } from "./model";
 import type { Doing } from "./doings";
 import type { Drops } from "./use-drops";
 import type { Folder } from "./use-folder";
+import { useSizes } from "./size";
 
 /** The places one press away: a column beside the files, or, in a small window, a page over them. */
 export function Places({ folder, drops, over, away, onOpen, onClose }: { folder: Folder; drops: Drops; over: boolean; /** A file is open over it. */ away: boolean; onOpen: (path: string) => void; onClose: () => void }) {
@@ -157,6 +157,7 @@ export function SelectionBar({ count, total, words, doings, onAll, onClear }: { 
 /** One file chosen in a window without room for the panel: what it is, open it, and the rest behind the dots. */
 export function ChosenOne({ entry, doings, onClear }: { entry: FileEntry; doings: readonly Doing[]; onClear: () => void }) {
   const { t, locale } = useT();
+  const formatSize = useSizes();
   const [open, ...rest] = doings;
   return (
     <div className="fl-tools fl-chosen" data-testid="files-detail" role="toolbar" aria-label={t("files.actionsFor", { name: entry.name })}>

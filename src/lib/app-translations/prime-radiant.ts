@@ -8,7 +8,7 @@ export const primeRadiantWords = words({
 
   // The start page
   "primeRadiant.home.about": ["What your documents say, written as pages you can check.", "Какво казват документите ви, написано на страници, които можете да проверите."],
-  "primeRadiant.home.box": ["Ask or look for anything in the wiki", "Попитай или потърси нещо в уикито"],
+  "primeRadiant.home.box": ["Ask or look for anything in the wiki", "Попитайте или потърсете нещо в уикито"],
   "primeRadiant.home.clear": ["Clear the search", "Изчисти търсенето"],
   "primeRadiant.home.go": ["Search", "Търси"],
   "primeRadiant.home.waiting": ["{n} waiting", "чакат: {n}"],
@@ -396,7 +396,7 @@ export const primeRadiantWords = words({
   "primeRadiant.settings.excludeBody": ["One name a line. * and ? stand for any letters.", "По едно име на ред. * и ? заместват всякакви букви."],
   "primeRadiant.settings.excludeDefaults": ["Put the usual list back", "Върни обичайния списък"],
   "primeRadiant.settings.parallel": ["Requests to the model at once", "Заявки към модела наведнъж"],
-  "primeRadiant.settings.parallelBody": ["Usually {n}. Make it smaller if the model says there are too many.", "Обикновено {n}. Намали ги, ако моделът казва, че са твърде много."],
+  "primeRadiant.settings.parallelBody": ["Usually {n}. Make it smaller if the model says there are too many.", "Обикновено {n}. Намалете ги, ако моделът казва, че са твърде много."],
   "primeRadiant.settings.badParallel": ["Requests at once must be a whole number from {min} to {max}.", "Заявките наведнъж трябва да са цяло число от {min} до {max}."],
   "primeRadiant.settings.searchIndexLimit": ["Room for searching", "Място за търсенето"],
   "primeRadiant.settings.searchIndexLimitBody": ["Usually {n} MB, safe on a box with 8 GB. With more, more of a large wiki can be searched, and about as much more memory is used.", "Обикновено {n} MB, безопасно за кутия с 8 GB. С повече може да се търси в по-голяма част от голямо уики и се използва приблизително толкова повече памет."],
