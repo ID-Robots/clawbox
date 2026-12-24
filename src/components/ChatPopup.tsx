@@ -2275,7 +2275,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // again. Set once: a later read of the list (the menu, a change) does not move
   // an open tab to the new install, only asking for the role's chat does.
   const tabInstallsRef = useRef<Map<string, number>>(new Map())
-  // The read a role's chat was asked for with, by tab key, until it answers: that
+  // The read a role's chat was asked for with, by tab key, until it answers with the role's install: that
   // answer is what the tab is bound to, and what its reset, Stop and close wait for.
   const roleAsksRef = useRef<Map<string, Promise<ReadonlyMap<string, number> | null>>>(new Map())
   const bindRoleTabs = useCallback(() => {
@@ -4819,10 +4819,11 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     const boundKey = key
     roleAsksRef.current.set(boundKey, asked)
     void asked.then(installs => {
-      if (roleAsksRef.current.get(boundKey) !== asked) return
-      roleAsksRef.current.delete(boundKey)
       const install = installs?.get(agentId)
-      if (install !== undefined) tabInstallsRef.current.set(boundKey, install)
+      // One that failed stays: whose chat the tab is stays unknown, whatever another read says, until it is asked for again.
+      if (install === undefined || roleAsksRef.current.get(boundKey) !== asked) return
+      roleAsksRef.current.delete(boundKey)
+      tabInstallsRef.current.set(boundKey, install)
     })
     const firstTask = detail.firstTask
     if (sessionKeyRef.current === key) {

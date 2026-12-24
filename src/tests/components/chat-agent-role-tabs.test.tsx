@@ -528,6 +528,43 @@ describe("a role chat on Hermes", () => {
     }
   });
 
+  it.each(["failed", "said the role is not installed"])("a close after the read of a reopened chat %s names no install another read answered with, until it is asked for again", async (ended) => {
+    installRoles();
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    await settle(50);
+    const base = globalThis.fetch;
+    const reads: Array<(answer: object | null) => void> = [];
+    const named: Array<[string, string | null]> = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "DELETE" && url.includes("agent=")) named.push([url.split("?")[0], new URL(url, "http://box").searchParams.get("install")]);
+      if (url !== "/setup-api/agent-roles") return base(input, init);
+      return new Promise((resolve) => { reads.push((answer) => resolve({ ok: answer !== null, status: answer ? 200 : 503, json: async () => answer })); });
+    }));
+    const list = (installed: boolean) => ({ ...structuredClone(listing(installed)), runtime: "hermes" });
+    await openRole();
+    await act(async () => { reads[0](ended === "failed" ? null : list(false)); });
+    // Installed again, and an ordinary refresh reads the new install.
+    roleInstall = 1_700_000_900_000;
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    await act(async () => { reads[1](list(true)); });
+    await settle(50);
+    const close = () => fireEvent.click(within(activeTab()!.parentElement!).getByTestId("chat-tab-close"));
+    close();
+    await waitFor(() => expect(named).toEqual([["/setup-api/hermes/chat", null], ["/setup-api/chat/history", null]]));
+
+    // Asked for again, and answered: that tab is the new install's chat.
+    named.length = 0;
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    await act(async () => { reads[2](list(true)); });
+    await settle(50);
+    close();
+    await waitFor(() => expect(named).toEqual([["/setup-api/hermes/chat", "1700000900000"], ["/setup-api/chat/history", "1700000900000"]]));
+  });
+
   it("offers no chat with a role that is still being removed, and does not call its open tab's role gone", async () => {
     installRoles();
     await mountHermesChat(box);
