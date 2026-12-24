@@ -896,8 +896,9 @@ export function buildAnthropicLimitNotice(notice: AnthropicLimitNotice, timeZone
 /**
  * The coding Machines' monthly cloud budget (TASK-3655,
  * src/lib/coding-machines-budget.ts) passed 80% of its cap, or the cap — said
- * once a month, the way the account-limit notices below are: a plain desktop
- * notice (its ring entry lives 60 s) and the owner's Telegram.
+ * once a month, the way the account-limit notices below are: on the owner's
+ * Telegram, and on their desktop, which asks for the pending notice itself
+ * (ToastHost) rather than being pushed one.
  */
 export function buildCloudBudgetNotice(status: CloudBudgetStatus): string {
   const eur = (n: number) => `EUR ${n.toFixed(2)}`;
@@ -909,23 +910,22 @@ export function buildCloudBudgetNotice(status: CloudBudgetStatus): string {
   return `${head} Forecast for the month: ${eur(status.forecastEur)}. At the cap no new EC2 machines start. Coding Agent Settings → Machines has the cap and the prices.`;
 }
 
-/** Answers whether the notice reached at least one channel (none: the caller tries again later). */
+/**
+ * The notice's Telegram leg: answers whether it reached the owner's chat — no
+ * bot, nobody approved or every send refused is no delivery, and the notice
+ * stays pending. There is no desktop leg to push: the owner-notice ring keeps
+ * an entry for 60 s and nothing acknowledges it, so with no desktop open the
+ * warning was lost while it counted as delivered. The desktop shows the
+ * pending notice next time it is open and acknowledges it
+ * (`pendingCloudBudgetNotice`, `acknowledgeCloudBudgetNotice`).
+ */
 export async function announceCloudBudget(status: CloudBudgetStatus): Promise<boolean> {
-  const message = buildCloudBudgetNotice(status);
-  let delivered = false;
   try {
-    await pushPendingAction({ type: "notify", message: message.slice(0, MAX_TOAST_CHARS) });
-    delivered = true;
-  } catch (err) {
-    console.error("[coding-machines] desktop notice failed:", err instanceof Error ? err.message : err);
-  }
-  try {
-    // No bot, nobody approved or every send refused is no delivery.
-    if (await notifyTelegram(message)) delivered = true;
+    return await notifyTelegram(buildCloudBudgetNotice(status));
   } catch (err) {
     console.error("[coding-machines] telegram notice failed:", err instanceof Error ? err.message : err);
+    return false;
   }
-  return delivered;
 }
 
 export async function announceAnthropicLimit(notice: AnthropicLimitNotice): Promise<void> {
