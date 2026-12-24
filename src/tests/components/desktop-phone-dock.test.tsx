@@ -138,9 +138,12 @@ describe("the phone's dock", () => {
     for (const id of DOCK) expect(storedCells()!.cells[`desktop-${id}`], id).toEqual(cells[`desktop-${id}` as keyof typeof cells]);
   });
 
-  it("swaps a dock app's saved cell with an icon that had none, dropped on it", async () => {
-    // Terminal has no saved cell: it stands in the first free one, Settings holds the one it is dropped on.
-    window.localStorage.setItem(phoneCellsKey("clawbox"), JSON.stringify({ cols: 4, rows: 6, cells: { ...cells, "desktop-terminal": undefined, "desktop-settings": { row: 4, col: 0 } } }));
+  it.each([
+    ["the cell the icon stood in", cells["desktop-clawbox"], { row: 0, col: 0 }],
+    ["a free one when another dock app holds that", { row: 0, col: 0 }, null],
+  ])("gives a dock app whose saved cell an icon is dropped on %s", async (_name, chat, settings) => {
+    // Terminal has no saved cell: it is drawn in the first one, and dropped on the one Settings holds.
+    window.localStorage.setItem(phoneCellsKey("clawbox"), JSON.stringify({ cols: 4, rows: 6, cells: { ...cells, "desktop-terminal": undefined, "desktop-clawbox": chat, "desktop-settings": { row: 4, col: 0 } } }));
     await home();
     expect([icon("terminal")!.style.left, icon("terminal")!.style.top]).toEqual(["0%", "0%"]);
     const terminal = icon("terminal")!.querySelector("button")!;
@@ -150,7 +153,12 @@ describe("the phone's dock", () => {
     finger(window, "pointermove", 60, 560);
     finger(window, "pointerup", 60, 560);
     await waitFor(() => expect(storedCells()!.cells["desktop-terminal"]).toEqual({ row: 4, col: 0 }));
-    expect(storedCells()!.cells["desktop-settings"]).toEqual({ row: 0, col: 0 });
+    const now = storedCells()!.cells;
+    if (settings) expect(now["desktop-settings"]).toEqual(settings);
+    for (const id of DOCK) expect(now[`desktop-${id}`], id).toBeDefined();
+    expect(now["desktop-clawbox"]).toEqual(chat);
+    const taken = Object.values(now).map((cell) => JSON.stringify(cell));
+    expect(new Set(taken).size).toBe(taken.length);
   });
 });
 

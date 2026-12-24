@@ -2389,15 +2389,20 @@ function ChromeDesktopInner() {
   // its page; on its side, also the stored rows and the upright-only cells.
   // Upright the dock's apps are not on the pages: their own cells, which the
   // phone on its side still draws them in, are kept as landscape keeps those of
-  // the pages' apps. One an icon is dropped on swaps with that icon, also when
-  // the icon stood in a cell never stored (unless another dock app holds it).
+  // the pages' apps. One an icon is dropped on takes the cell that icon stood
+  // in, or the first free one where that is held: it never loses its own.
   const phoneCellsToStore = useCallback(
     (cells: IconLayout, dropped?: string): PhoneIconCells => {
       if (!phonePortrait) return landscapeCellsToStore(phoneCells, cells, GRID_COLS, dropped);
       const kept = Object.entries(rebasePhoneCells(phoneCells, phonePageRowCount)?.cells ?? {})
         .filter(([id]) => id in cells || PHONE_DOCK_APP_IDS.some((app) => id === `desktop-${app}`));
       const from = dropped !== undefined ? phoneIconLayout?.[dropped] : undefined;
-      if (dropped !== undefined && from && !kept.some(([id, cell]) => id === dropped || (cell.row === from.row && cell.col === from.col))) kept.push([dropped, from]);
+      if (dropped !== undefined && from) {
+        const held = new Set([...Object.values(cells), ...kept.filter(([id]) => !(id in cells)).map(([, cell]) => cell)].map((cell) => `${cell.row}:${cell.col}`));
+        let free = from;
+        for (let i = 0; held.has(`${free.row}:${free.col}`); i++) free = { row: Math.floor(i / GRID_COLS), col: i % GRID_COLS };
+        kept.push([dropped, free]);
+      }
       return landscapeCellsToStore({ cols: GRID_COLS, rows: phonePageRowCount, cells: Object.fromEntries(kept) }, cells, GRID_COLS, dropped);
     },
     [phonePortrait, GRID_COLS, phonePageRowCount, phoneCells, phoneIconLayout],
