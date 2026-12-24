@@ -257,8 +257,6 @@ describe("a role chat on OpenClaw", () => {
     await mountGatewayChat(onClose);
     const toggle = await screen.findByTestId("chat-new-tab-roles");
     await waitFor(() => expect(toggle).not.toBeDisabled());
-    // The chat focuses its message box shortly after it opens: not in the middle of what follows.
-    await waitFor(() => expect(screen.getByRole("textbox")).toHaveFocus());
     fireEvent.click(toggle);
     await screen.findByTestId("chat-role-research");
     expect(toggle).toHaveAttribute("aria-expanded", "true");
@@ -267,6 +265,9 @@ describe("a role chat on OpenClaw", () => {
     expect(screen.queryAllByRole("menuitem")).toHaveLength(0);
     fireEvent.keyDown(toggle, { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("chat-role-menu")).toBeNull());
+    expect(document.activeElement).toBe(toggle);
+    // Nor does the chat take the focus from it when it focuses its message box, shortly after it opened.
+    await settle(150);
     expect(document.activeElement).toBe(toggle);
     expect(onClose).not.toHaveBeenCalled();
     // With the menu closed, Escape is the chat's again.

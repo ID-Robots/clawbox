@@ -8109,7 +8109,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   useEffect(() => {
     if (!(isOpen && visible && status === 'connected')) return
     if (!shouldAutoFocusChatInput(readChatFirstEnvironment(window))) return
-    setTimeout(() => inputRef.current?.focus(), 100)
+    setTimeout(() => {
+      // The role menu may be in use by now, from the keyboard too: the focus stays in it.
+      if (!roleMenuRef.current?.contains(document.activeElement)) inputRef.current?.focus()
+    }, 100)
   }, [isOpen, visible, status])
 
   // Close on Escape — but only when nothing is open ON TOP of the chat, since
