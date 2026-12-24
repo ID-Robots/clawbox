@@ -210,7 +210,7 @@ async function assertPortraitComposer(
       };
     });
     // Send keeps its place whether or not anything is typed, the microphone too.
-    expect(geometry.order).toEqual(["TEXTAREA", "composer-options-toggle", "DIV", "voice-record", "chat-send"]);
+    expect(geometry.order).toEqual(["TEXTAREA", "composer-options-toggle", "chat-camera", "DIV", "voice-record", "chat-send"]);
     expect(geometry.rows).toBe(1);
     expect(geometry.pills).toBe(0);
     expect(geometry.fieldWidth).toBeGreaterThan(geometry.rowWidth * 0.8);
@@ -353,7 +353,7 @@ for (const locale of ["bg", "de"]) {
           expect(geometry.rows).toBe(unfolded ? 2 : 1);
           // Landscape only from here: upright has its own layout (above).
           expect(geometry.voiceRow).toBeNull();
-          expect(geometry.primaryOrder[2]).toBe(typing ? "chat-send" : "voice-record");
+          expect(geometry.primaryOrder.slice(1)).toEqual(["chat-camera", "TEXTAREA", typing ? "chat-send" : "voice-record"]);
           expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.width);
           for (const box of geometry.buttons) {
             expect(box.x).toBeGreaterThanOrEqual(0);

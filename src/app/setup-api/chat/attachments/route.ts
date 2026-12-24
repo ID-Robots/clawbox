@@ -250,6 +250,25 @@ async function readHead(file: string): Promise<Buffer> {
   }
 }
 
+/**
+ * A phone held on its side leaves the photo's pixels lying down and says so in
+ * EXIF. Hermes' own resizing drops that note, so the model would look at the
+ * picture sideways: the turn is made in the pixels here. Best effort — a photo
+ * that cannot be turned stays as it was sent.
+ */
+async function standUpright(staged: string): Promise<void> {
+  const turned = `${staged}.upright`;
+  try {
+    const { default: sharp } = await import("sharp");
+    const { format, orientation = 1 } = await sharp(staged).metadata();
+    if (format !== "jpeg" || orientation === 1) return;
+    await sharp(staged).rotate().jpeg({ quality: 90 }).toFile(turned);
+    await fsp.rename(turned, staged);
+  } catch {
+    await fsp.unlink(turned).catch(() => {});
+  }
+}
+
 /** One message for both halves of the gate: the customer's fix is the same. */
 const IMAGE_ONLY_MESSAGE = "This device can only attach images";
 
@@ -690,6 +709,8 @@ export async function POST(req: NextRequest) {
     if (!documentsAllowed && !looksLikeImage(await readHead(result.path))) {
       throw new BadUpload(IMAGE_ONLY_MESSAGE, 415);
     }
+    // A dropped folder's files are the owner's own and stay byte for byte.
+    if (!result.root && isImageMedia(result.path)) await standUpright(result.path);
     const textPath = documentsAllowed && isOfficeDocumentName(result.path) ? await stageOfficeText(result.path) : undefined;
     // Staged for a ClawBox user other than the owner: theirs, so the media
     // route serves it back to them on an organisation box and to no other
