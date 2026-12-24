@@ -6,6 +6,9 @@ import { Icon } from "@/components/kit";
 import { entryId, formatDate, kindOf, parentDirOf, type FileEntry, type ViewMode } from "./model";
 import { useSizes } from "./size";
 
+/** The name without its ending: a long one breaks before ".mp4", not inside it. */
+const beforeEnding = (name: string) => name.slice(0, name.lastIndexOf(".") > 0 ? name.lastIndexOf(".") : name.length);
+
 /** What both views take: the listing, the selection, and every gesture on an item. */
 export interface ListingProps {
   files: FileEntry[];
@@ -64,7 +67,7 @@ function GridView(p: ListingProps) {
         <div key={entryId(entry)} {...itemProps(p, entry)} className="fl-tile" title={p.showLocation && entry.path ? entry.path : entry.name}>
           {p.checkmarks && <span className="fl-tick" aria-hidden="true"><Icon name="check" /></span>}
           <Glyph entry={entry} open={p.isDropTarget(entry)} />
-          <span className="fl-name">{entry.name}</span>
+          <span className="fl-name">{beforeEnding(entry.name)}<wbr />{entry.name.slice(beforeEnding(entry.name).length)}</span>
           {p.showLocation && <span className="fl-where">{parentDirOf(entry.path) || t("files.home")}</span>}
         </div>
       ))}
