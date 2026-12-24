@@ -96,7 +96,9 @@ describe("VNCApp", () => {
     await waitFor(() => {
       expect(getByRole("button", { name: "vnc.refreshSignIn" })).toBeInTheDocument();
     });
-    expect(queryByText(SETUP_AUTH_EXPIRED_MESSAGE)).toBeInTheDocument();
+    // Said in the owner's language, not as the English sentence of the fetch helper.
+    expect(queryByText("vnc.why.signedOut")).toBeInTheDocument();
+    expect(queryByText(SETUP_AUTH_EXPIRED_MESSAGE)).not.toBeInTheDocument();
     expect(queryByText("vnc.repairButton")).not.toBeInTheDocument();
     expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("Accept")).toBe("application/json");
   });
@@ -119,8 +121,11 @@ describe("VNCApp", () => {
       });
     vi.stubGlobal("fetch", fetchMock);
 
-    const { findByRole, getByRole } = render(<VNCApp />);
+    const { findByRole, getByRole, getByTestId } = render(<VNCApp />);
     fireEvent.click(await findByRole("button", { name: /vnc\.repairButton/ }));
+    // It restarts the whole box, so it is asked first.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(getByTestId("vnc-repair-confirm"));
 
     await waitFor(() => {
       expect(getByRole("button", { name: "vnc.refreshSignIn" })).toBeInTheDocument();
