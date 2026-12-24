@@ -11,6 +11,7 @@ import { attachWebappAiBridge } from "@/lib/webapp-ai-bridge";
 import TierUpgradeCelebration from "@/components/TierUpgradeCelebration";
 import WhatsNewCard from "@/components/WhatsNewCard";
 import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp, handoffCodingDecision, notifyCodingDecisionChanged } from "@/lib/ui-events";
+import { OPEN_AGENT_ROLE_CHAT_EVENT } from "@/lib/agent-roles";
 import { CodingDecisionNotice, DECISIONS_ROUTE, readDecisionNotice, type DecisionNoticeView } from "@/components/CodingDecisionInbox";
 // Not split off: the desktop reads its count for the icon's badge from the
 // same module, which draws with the decision inbox the desktop already loads.
@@ -1828,6 +1829,19 @@ function ChromeDesktopInner() {
     window.addEventListener(CHAT_ATTACH_EVENT, handler);
     return () => window.removeEventListener(CHAT_ATTACH_EVENT, handler);
   }, [raiseChat]);
+  // An agent role's "Chat with" in the store (TASK-3711): the chat opens on top
+  // of the store, and ChatPopup opens the role's tab with its first task in
+  // the composer, unsent. Taken (preventDefault), so the store knows a chat
+  // answered — the standalone store page has none. Only while ChatPopup is
+  // mounted (the condition it is drawn under below): before that nothing
+  // takes the request, and the store shows its hint instead.
+  const roleChatMounted = ownerApis && settledSessionUser !== undefined;
+  useEffect(() => {
+    if (!roleChatMounted) return;
+    const handler = (event: Event) => { event.preventDefault(); setChatOpen(true); raiseChat(); };
+    window.addEventListener(OPEN_AGENT_ROLE_CHAT_EVENT, handler);
+    return () => window.removeEventListener(OPEN_AGENT_ROLE_CHAT_EVENT, handler);
+  }, [raiseChat, roleChatMounted]);
 
   // Chat-first on a phone and in the installed home-screen app: the page lands
   // in the chat, with the desktop one tap behind it (the chat's Desktop button,

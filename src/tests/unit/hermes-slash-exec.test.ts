@@ -295,6 +295,8 @@ describe("runHermesSlashCommand", () => {
       expect(answer).not.toBeNull();
       expect(answer?.sessionId).toBe("20260917_090000_aabbcc");
       expect(answer?.output).toMatch(/still running/i);
+      // Marked, so a caller that holds something for the command's length can tell (TASK-3711).
+      expect(answer?.stillRunning).toBe(true);
     } finally {
       vi.useRealTimers();
     }
@@ -316,6 +318,7 @@ describe("runHermesSlashCommand", () => {
     expect(answer).not.toBeNull();
     expect(answer?.sessionId).toBe("20260917_090000_aabbcc");
     expect(answer?.output).toMatch(/still running/i);
+    expect(answer?.stillRunning).toBe(true);
   });
 
   it("answers null when there is no dashboard to reach, so the caller can fall back", async () => {

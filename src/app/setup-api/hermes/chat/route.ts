@@ -24,6 +24,7 @@ import {
   type HermesLocalBackend,
 } from "@/lib/hermes-reasoning";
 import { getConfiguredLocalAiBackend } from "@/lib/local-ai-backend";
+import { readHermesConfigValue } from "@/lib/hermes-config-yaml";
 import {
   isSmallLocalModel,
   slimLocalProfileEnabled,
@@ -44,8 +45,10 @@ import {
 import { appendTranscript, clearTranscript } from "@/lib/harness/transcript-store";
 import {
   beginLiveTurn,
+  hasLiveTurn,
   liveTurnResponse,
   liveTurnResponseFor,
+  holdEarlyStop,
   stopLiveTurns,
   type LiveTurn,
   type LiveTurnFrame,
@@ -54,11 +57,15 @@ import {
 import { FRESH_SESSION_NOTICE, isSlashCommandMessage, typedResetCommand } from "@/lib/chat-slash-commands";
 import { runHermesSlashCommand, withSessionModelNote } from "@/lib/hermes-slash-exec";
 import { hermesSessionFor, noteHermesSession, transcriptKeyFor } from "@/lib/chat-scope-server";
+import { processStore } from "@/lib/process-store";
 import { chatKeyUser } from "@/lib/chat-scope";
 import { isMediaOwnedBy, recordMediaOwner } from "@/lib/chat-media-owners";
 import { orgMemberStrictOf, readOrgMode } from "@/lib/org-mode-server";
 import { staffCommandRefusal, staffMessageVerdict } from "@/lib/org-staff-policy";
 import { ensureStaffHermesProfile, staffGuardLoaded, staffHermesProfilePaths, type StaffHermesProfile } from "@/lib/hermes-staff-profile";
+import { roleIdFromAgentId } from "@/lib/agent-roles";
+import { admitRoleOnHermes, type RoleHermesProfile } from "@/lib/agent-roles-hermes";
+import { releaseAfterTimedOutCommand } from "@/lib/agent-roles-server";
 import { recordMemberReplyMedia } from "@/lib/chat-reply-media";
 import { personSession } from "@/lib/owner-session";
 import { sessionExpiredHeaders } from "@/lib/session-expiry";
@@ -68,6 +75,7 @@ import { boundedFiles, mediaUrl, splitAssistantMedia, splitMediaDirectives } fro
 import { splitEmailRefs } from "@/lib/chat-email-refs";
 import { extractReasoningPanels, stripAgentStatusFrames } from "@/lib/hermes-reasoning-panel";
 import {
+  hermesSessionStored,
   readHermesBillingProvider,
   readHermesTurn,
   withHermesStateHome,
@@ -467,6 +475,8 @@ async function settleTurn(
   served: { model?: string; provider?: string } = {},
   /** When this turn began (`LiveTurn.startedAt`): the files its reply names are a member's only if written since. */
   turnStartedAt: number | null = null,
+  /** An agent role's profile home (TASK-3711): the pictures it draws are in that profile's image cache. */
+  roleHome?: string,
 ): Promise<TurnPayload> {
   // Which person's conversation this Hermes session now carries, so only
   // they may resume it (src/lib/chat-scope-server.ts).
@@ -499,7 +509,7 @@ async function settleTurn(
     // The SAME root the caption was judged against, so the two halves cannot
     // disagree about which tree is already servable.
     servableRoot,
-    { cacheOnly: memberTurn },
+    { cacheOnly: memberTurn, profileHome: roleHome },
   );
   // A picture the AGENT drew, said the way every other picture in this chat is
   // said. Hermes has no `MEDIA:` convention of its own — the backend saves the
@@ -885,11 +895,12 @@ function streamTurn(
   requestNamedProvider: boolean,
   live: LiveTurn,
   listening: LiveTurnListenerOptions,
+  roleHome?: string,
 ): Response {
   // Attach BEFORE the run starts, so the response hears the first frame live
   // rather than out of the replay. Either would be correct; this is cheaper.
   const response = liveTurnResponse((listener) => live.attach(listener), listening);
-  runStreamedTurn(turn, fallbackSessionId, sessionKey, requestNamedProvider, live).catch((err) => {
+  runStreamedTurn(turn, fallbackSessionId, sessionKey, requestNamedProvider, live, roleHome).catch((err) => {
     // Nobody awaits the turn any more, so nothing above may escape as an
     // unhandled rejection — a transcript write failing on the error path is
     // the one way left to get here. The turn has ended either way.
@@ -915,13 +926,14 @@ async function settledTurnResponse(
   requestNamedProvider: boolean,
   live: LiveTurn,
   listening: LiveTurnListenerOptions,
+  roleHome?: string,
 ): Promise<Response> {
   const ending: { frame: LiveTurnFrame | null } = { frame: null };
   const detach = live.attach((frame) => {
     if (frame && (frame.event === "done" || frame.event === "error" || frame.event === "stopped")) ending.frame = frame;
   });
   try {
-    await runStreamedTurn(turn, fallbackSessionId, sessionKey, requestNamedProvider, live);
+    await runStreamedTurn(turn, fallbackSessionId, sessionKey, requestNamedProvider, live, roleHome);
   } catch (err) {
     // The same last resort `streamTurn` has: a transcript write failing on the
     // error path. The turn has ended either way.
@@ -949,6 +961,7 @@ async function runStreamedTurn(
   sessionKey: string,
   requestNamedProvider: boolean,
   live: LiveTurn,
+  roleHome?: string,
 ): Promise<void> {
   const send = (event: string, data: unknown) => live.emit(event, data);
   const threaded = turn.sessionId || fallbackSessionId;
@@ -1055,6 +1068,7 @@ async function runStreamedTurn(
           final.reasoning,
           await servedPair(final, turn, threaded, usageBefore),
           live.startedAt,
+          roleHome,
         ),
       );
     }
@@ -1117,6 +1131,7 @@ async function runStreamedTurn(
             "",
             await servedPair(null, turn, threaded, usageBefore),
             live.startedAt,
+            roleHome,
           ),
         );
         return;
@@ -1217,15 +1232,23 @@ async function cliServedPair(
   model: string,
   provider: string,
   resuming: boolean,
+  /** An agent role's profile home (TASK-3711): its run took what argv did not name from THAT config.yaml (`--profile`). */
+  profileHome?: string,
 ): Promise<{ model?: string; provider?: string }> {
   const complete = Boolean(model && provider);
-  const current = complete || resuming ? null : await readCurrentFromCli();
+  const current = complete || resuming ? null : profileHome ? await profileModelPair(profileHome) : await readCurrentFromCli();
   const servedModel = model || current?.model || "";
   const servedProvider = provider || current?.provider || "";
   return {
     ...(servedModel ? { model: servedModel } : {}),
     ...(servedProvider ? { provider: servedProvider } : {}),
   };
+}
+
+/** A Hermes profile's own pairing from its config.yaml, under the guards `readCurrentFromCli` applies. */
+async function profileModelPair(home: string): Promise<{ model: string; provider: string }> {
+  const [model, provider] = await Promise.all([readHermesConfigValue("model.default", home), readHermesConfigValue("model.provider", home)]);
+  return { model: model && isSafeHermesModelId(model) ? model : "", provider: provider && isPlausibleHermesProviderId(provider) ? provider : "" };
 }
 
 // GET /setup-api/hermes/chat?sessionKey=… → the turn still running for that
@@ -1263,13 +1286,14 @@ async function listenerSession(request: Request): Promise<LiveTurnListenerOption
   return { stillSignedIn: async () => (await personSession(request)) !== null };
 }
 
-// DELETE /setup-api/hermes/chat?sessionKey=…[&turnId=…] → { stopped }
+// DELETE /setup-api/hermes/chat?sessionKey=…[&turnId=…[&only=1]] → { stopped }
 //
 // The owner's Stop. The ONLY thing that ends a running turn early: a request
 // going away (a reload, a closed window) no longer does. Answers once the
 // stopped turn has written down what was streamed and the "Stopped." marker,
 // within `STOP_SETTLE_TIMEOUT_MS`, so a caller that deletes the conversation
-// next cannot have that write land after it.
+// next cannot have that write land after it. Every turn under the key is
+// stopped; with `only=1` (Live activity, whose row shows one turn) the named one.
 export async function DELETE(request: Request) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
@@ -1281,11 +1305,114 @@ export async function DELETE(request: Request) {
   }
   const rawTurnId = params.get("turnId") || "";
   const turnId = TURN_ID_RE.test(rawTurnId) ? rawTurnId : undefined;
-  const stopped = await stopLiveTurns(which.key, { turnId });
-  return NextResponse.json({ stopped });
+  // An agent role's tab names its agent and the install it was opened on
+  // (TASK-3711): the key it stops turns under is shared by every install of the
+  // role, so a Stop from a page older than the install is refused, not guessed
+  // at. One that names the turn running now is that turn's own page: an older
+  // tab may still send to the replacement, and has to be able to stop it.
+  // The install is held while the turns settle, as a reset holds it.
+  let release = () => {};
+  // Said with a Stop that was taken: the chat under this key is a newer install's,
+  // not this tab's, so the turn it names is the only one it may stop.
+  let roleChanged = false;
+  const agent = params.get("agent");
+  if (agent) {
+    const admitted = await admitRoleRequest(request, agent, params.get("install"), () => !turnId || !hasLiveTurn(which.key, turnId));
+    if ("refusal" in admitted) {
+      // Its own turn may still be on its way here (an older tab's message runs on
+      // the install there is): the Stop waits for that one and touches no other.
+      if (turnId && admitted.refusal.status === 409) holdEarlyStop(which.key, turnId);
+      return admitted.refusal;
+    }
+    release = admitted.release;
+    roleChanged = namedInstall(params.get("install")) !== admitted.install;
+  }
+  try {
+    const stopped = await stopLiveTurns(which.key, { turnId, onlyNamed: roleChanged || params.get("only") === "1" });
+    return NextResponse.json({ stopped, ...(roleChanged ? { roleChanged } : {}) });
+  } finally {
+    release();
+  }
+}
+
+/**
+ * The role install each session a slash command answered on belongs to, newest
+ * last (TASK-3711): one a command alone opened is in no store to be found in.
+ * In memory: after a restart such a session starts anew.
+ */
+const roleSessionInstalls = processStore("hermes-chat.role-sessions", () => new Map<string, number>());
+
+function noteRoleSession(sessionId: string, install: number): void {
+  roleSessionInstalls.delete(sessionId);
+  roleSessionInstalls.set(sessionId, install);
+  if (roleSessionInstalls.size > 500) roleSessionInstalls.delete(roleSessionInstalls.keys().next().value!);
+}
+
+/** The install a role tab's request names (`install`, a number in the body, text in a query), or null. */
+function namedInstall(raw: unknown): number | null {
+  const named = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
+  return typeof named === "number" && Number.isSafeInteger(named) && named >= 0 ? named : null;
+}
+
+/**
+ * Admit one request of an agent role's tab (TASK-3711): the owner's alone, for
+ * a role installed on Hermes, whose install is then HELD (`admitRoleOnHermes`).
+ * A typed reset or a Stop also names the install the tab was opened on
+ * (`mustNameInstall`, asked once the install is held: the turn it looks at can
+ * end, and the role be installed again, until then), and is refused 409
+ * `role_changed` — before anything is stopped or cleared — when that is not the
+ * install now recorded.
+ */
+async function admitRoleRequest(
+  request: Request,
+  agent: unknown,
+  install: unknown,
+  mustNameInstall: () => boolean,
+): Promise<{ role: RoleHermesProfile; install: number; release: () => void } | { refusal: NextResponse }> {
+  const roleId = roleIdFromAgentId(agent);
+  if (!roleId) {
+    return { refusal: NextResponse.json({ error: "That is not an agent role.", code: "invalid_agent" }, { status: 400 }) };
+  }
+  if (!(await personSession(request))?.isOwner) {
+    return { refusal: NextResponse.json({ error: "Only the owner of this ClawBox can chat with an agent role.", code: "owner_only" }, { status: 403 }) };
+  }
+  const admitted = await admitRoleOnHermes(roleId);
+  if (!admitted) {
+    return { refusal: NextResponse.json({ error: "That agent role is not installed on this ClawBox.", code: "role_not_installed" }, { status: 404 }) };
+  }
+  if (mustNameInstall() && namedInstall(install) !== admitted.install) {
+    admitted.release();
+    return {
+      refusal: NextResponse.json(
+        { error: "This agent role was installed again after this chat was opened, so nothing was stopped or cleared. Reload the page and try again.", code: "role_changed" },
+        { status: 409 },
+      ),
+    };
+  }
+  return { role: admitted, install: admitted.install, release: admitted.release };
+}
+
+/**
+ * An agent role's turn holds the role's install from its admission until the
+ * turn ends (TASK-3711, `holdRoleTurn`). Given back here on every way out
+ * before the live turn begins — a refusal, a throw, a typed reset — and by
+ * the live turn's end after that.
+ */
+interface RoleTurnHold {
+  release: () => void;
+  byLiveTurn: boolean;
 }
 
 export async function POST(request: Request) {
+  const roleTurn: RoleTurnHold = { release: () => {}, byLiveTurn: false };
+  try {
+    return await chatTurn(request, roleTurn);
+  } finally {
+    if (!roleTurn.byLiveTurn) roleTurn.release();
+  }
+}
+
+async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
   }
@@ -1324,6 +1451,13 @@ export async function POST(request: Request) {
      * Stop reaches the box before the turn does (see `stopLiveTurns`).
      */
     turnId?: string;
+    /**
+     * An installed agent role's agent, `clawbox-role-<id>` (TASK-3711,
+     * src/lib/agent-roles.ts): the owner's turn runs on that role's profile.
+     */
+    agent?: unknown;
+    /** The install of that role the tab was opened on (TASK-3711): a typed reset must name the one now recorded. */
+    install?: unknown;
   };
   try {
     body = await request.json();
@@ -1334,6 +1468,26 @@ export async function POST(request: Request) {
   const message = typeof body.message === "string" ? body.message.trim() : "";
   if (!message) {
     return NextResponse.json({ error: "message is required" }, { status: 400 });
+  }
+
+  // ── An agent role's chat (TASK-3711) ──────────────────────────────────────
+  //
+  // The owner talks to an installed role: the turn runs on the role's own
+  // profile (src/lib/agent-roles-hermes.ts) — created AND resumed there, so
+  // the dashboard's profile check (src/lib/hermes-dashboard-turn.ts) holds —
+  // with the owner's tools, model and approvals. Only the owner's own browser
+  // may name one; a role that is not installed is refused before anything is
+  // recorded or run.
+  let role: RoleHermesProfile | null = null;
+  let roleInstall = 0;
+  if (body.agent !== undefined && body.agent !== null && body.agent !== "") {
+    // Read, proven and held in one section of the role lock, so no install or
+    // uninstall falls between them; held until this turn ends (see POST), so
+    // none runs while it does: they answer 409 role_busy. A typed /new or
+    // /reset must name the install its tab was opened on.
+    const admitted = await admitRoleRequest(request, body.agent, body.install, () => typedResetCommand(message) !== null);
+    if ("refusal" in admitted) return admitted.refusal;
+    ({ role, install: roleInstall, release: roleTurn.release } = admitted);
   }
 
   // ── A member of staff on an organisation box (TASK-2444, TASK-2445) ──────
@@ -1405,7 +1559,14 @@ export async function POST(request: Request) {
   }
   // A Hermes session another person's chat opened is not resumed: the turn
   // starts a fresh one instead.
-  const rawSessionId = hermesSessionFor(which.principal, requestedSessionId);
+  let rawSessionId = hermesSessionFor(which.principal, requestedSessionId);
+  // Nor one a role's removed install left in its tab and transcript: the
+  // profile installed since never held it, and Hermes would refuse the turn. One
+  // noted under this install is its own, also while it is not stored: a slash
+  // command alone opens a session Hermes keeps in memory, with what it set there.
+  if (role && rawSessionId && roleSessionInstalls.get(rawSessionId) !== roleInstall && (await withHermesStateHome(role.home, () => hermesSessionStored(rawSessionId))) === false) {
+    rawSessionId = "";
+  }
 
   // Every value below reaches argv. No shell is involved (spawn takes an array)
   // but a value starting with "-" would still be parsed by hermes as a flag, so
@@ -1467,8 +1628,11 @@ export async function POST(request: Request) {
     // The provider this turn will ACTUALLY run on: the override when one is
     // given, otherwise config.yaml's model.provider — because that is exactly
     // what hermes falls back to. `current` comes from `hermes config get`, so
-    // it is accurate even when the model lists themselves are stale.
-    const effectiveProvider = wantsProvider ? rawProvider : payload.current.provider;
+    // it is accurate even when the model lists themselves are stale. An agent
+    // role's turn falls back to ITS profile's config.yaml (TASK-3711), a copy
+    // of the owner's taken at install that the main model can since have left.
+    const current = role ? await profileModelPair(role.home) : payload.current;
+    const effectiveProvider = wantsProvider ? rawProvider : current.provider;
     // Which runtime hosts the on-device model, when that is what this turn runs
     // on. It decides WHICH pair the two-state switch has: llama.cpp's off is
     // `minimal`, Ollama's is `none`, and Ollama answers `minimal` with HTTP 400
@@ -1530,7 +1694,7 @@ export async function POST(request: Request) {
       !staff
       && effectiveProvider === HERMES_LOCAL_REASONING_PROVIDER
       && slimLocalProfileEnabled()
-      && isSmallLocalModel({ modelId: rawModel || payload.current.model })
+      && isSmallLocalModel({ modelId: rawModel || current.model })
     ) {
       // `-t` bypasses the platform selection `hermes tools disable` wrote, so
       // an operator's CLAWBOX_SMALL_MODEL_TOOLSETS naming computer_use must not
@@ -1566,8 +1730,8 @@ export async function POST(request: Request) {
     if (
       wantsProvider
       && !rawModel
-      && payload.current.provider
-      && payload.current.provider !== rawProvider
+      && current.provider
+      && current.provider !== rawProvider
     ) {
       return NextResponse.json(
         { error: `No model is available for provider "${rawProvider}"` },
@@ -1743,6 +1907,14 @@ export async function POST(request: Request) {
   // later page load waiting on an answer that is not coming.
   const turnId = typeof body.turnId === "string" && TURN_ID_RE.test(body.turnId) ? body.turnId : undefined;
   const live = beginLiveTurn(sessionKey, { turnId });
+  // An agent role's hold is the live turn's from here: given back when the turn
+  // ends, which for a streamed or settled turn is after this handler returns.
+  if (role) {
+    roleTurn.byLiveTurn = true;
+    live.attach((frame) => {
+      if (frame === null) roleTurn.release();
+    });
+  }
   let handedOff = false;
   try {
     // ── A slash command ─────────────────────────────────────────────────────
@@ -1780,13 +1952,18 @@ export async function POST(request: Request) {
     if (slashCommand) {
       const ran = await runHermesSlashCommand({
         command: message.trim(),
-        ...(staff ? { profile: staff.profile } : {}),
+        ...(staff ? { profile: staff.profile } : role ? { profile: role.profile } : {}),
         ...(rawSessionId ? { sessionId: rawSessionId } : {}),
         ...(rawModel ? { model: rawModel } : {}),
         ...(wantsProvider ? { provider: rawProvider } : {}),
         signal: live.signal,
       });
       if (ran) {
+        // A command ClawBox stopped waiting for may still be running in the
+        // role's profile: its install stays held a while after this turn ends
+        // (TASK-3711), so an Update or Uninstall does not take the profile
+        // apart under it.
+        if (role && ran.stillRunning) roleTurn.release = releaseAfterTimedOutCommand(roleTurn.release);
         // A command that changed THIS CONVERSATION's model is a change this
         // surface cannot keep, and the owner is told so rather than left to find
         // out: the next ordinary turn re-points a resumed session at the model
@@ -1808,6 +1985,7 @@ export async function POST(request: Request) {
         // would be the same false success one reload later.
         const text = withSessionModelNote(ran, rawModel);
         noteHermesSession(ran.sessionId, sessionKey);
+        if (role && ran.sessionId) noteRoleSession(ran.sessionId, roleInstall);
         await appendTranscript(
           { role: "assistant", text, timestamp: Date.now(), ...(ran.sessionId ? { sessionId: ran.sessionId } : {}) },
           sessionKey,
@@ -1892,7 +2070,7 @@ export async function POST(request: Request) {
           ...(reportedUserDefined === undefined ? {} : { providerIsUserDefined: reportedUserDefined }),
           ...(rawReasoning ? { reasoning: rawReasoning } : {}),
           ...(rawSessionId ? { sessionId: rawSessionId } : {}),
-          ...(staff ? { profile: staff.profile, cwd: staff.folder, denyApprovals: true } : {}),
+          ...(staff ? { profile: staff.profile, cwd: staff.folder, denyApprovals: true } : role ? { profile: role.profile } : {}),
           signal: live.signal,
           onOpenFailure: (failure) => {
             lastOpen.failure = failure;
@@ -1918,10 +2096,10 @@ export async function POST(request: Request) {
           + `its own model ${turn.model || "(unnamed)"} answers`);
       }
       // A member's session, record and billing rows are in their own
-      // profile's state.db: every read the turn makes opens that one.
-      return withHermesStateHome(staff?.home, () => (streamed
-        ? streamTurn(turn, rawSessionId, sessionKey, wantsProvider, live, listening)
-        : settledTurnResponse(turn, rawSessionId, sessionKey, wantsProvider, live, listening)));
+      // profile's state.db (a role's in the role's): every read the turn makes opens that one.
+      return withHermesStateHome(staff?.home ?? role?.home, () => (streamed
+        ? streamTurn(turn, rawSessionId, sessionKey, wantsProvider, live, listening, role?.home)
+        : settledTurnResponse(turn, rawSessionId, sessionKey, wantsProvider, live, listening, role?.home)));
     };
     // ── The one retry ───────────────────────────────────────────────────────
     //
@@ -1971,6 +2149,7 @@ export async function POST(request: Request) {
     // global `--profile`, ahead of the subcommand, where Hermes reads it before
     // anything else (hermes_cli/main.py).
     if (staff) args.unshift(`--profile=${staff.profile}`);
+    else if (role) args.unshift(`--profile=${role.profile}`);
     if (firstImage) args.push("--image", firstImage);
     // The creation flags below go on a NEW conversation only. From Hermes v0.22.4
     // `hermes chat` runs through the gateway, and a resume keeps the session's
@@ -2013,6 +2192,7 @@ export async function POST(request: Request) {
       creating ? rawModel : "",
       creating && wantsProvider ? rawProvider : "",
       !creating,
+      role?.home,
     );
 
     try {
@@ -2032,7 +2212,7 @@ export async function POST(request: Request) {
       // config.yaml's pairing, which is the same read the validation above makes
       // when it has a reason to: recorded too, because a blank under a reply the
       // box knows the model of is a false unknown, not modesty.
-      const answered = await withHermesStateHome(staff?.home, () => settleTurn(threaded, sessionKey, text, "", cliServed, live.startedAt));
+      const answered = await withHermesStateHome(staff?.home ?? role?.home, () => settleTurn(threaded, sessionKey, text, "", cliServed, live.startedAt, role?.home));
       live.emit("done", answered);
       // The one-shot answer is held to the same rule as the stream: a session
       // that ran out while the CLI was answering is signed out rather than

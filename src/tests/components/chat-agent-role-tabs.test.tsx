@@ -1,0 +1,670 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import type { ReactNode } from "react";
+import ChatPopup from "@/components/ChatPopup";
+import { AGENT_ROLES_CHANGED_EVENT } from "@/components/AgentRolesSection";
+import { resetHarnessCache } from "@/lib/client-harness";
+import { OPEN_AGENT_ROLE_CHAT_EVENT, type OpenAgentRoleChatDetail } from "@/lib/agent-roles";
+import { installHermesBox, mountHermesChat, type HermesBox } from "@/tests/helpers/hermes-chat-box";
+import { translations } from "@/lib/translations";
+
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+vi.mock("@/lib/i18n", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/i18n")>();
+  return {
+    ...actual,
+    useT: () => ({
+      t: (key: string, params?: Record<string, string | number>) => {
+        let str = translations.en[key] ?? key;
+        for (const [k, v] of Object.entries(params ?? {})) str = str.replaceAll(`{${k}}`, String(v));
+        return str;
+      },
+    }),
+    I18nProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+  };
+});
+
+/**
+ * Chatting with an installed agent role (TASK-3711).
+ *
+ * The store's "Chat with <role>" fires OPEN_AGENT_ROLE_CHAT_EVENT; the chat
+ * opens (page.tsx) and the popup opens a tab bound to that role's agent, named
+ * after the role, with its first task in the composer and nothing sent.
+ *
+ *  - OpenClaw: the tab's key names the role's agent —
+ *    `agent:clawbox-role-<id>:clawbox-<tab>` — which is how the gateway routes it;
+ *  - Hermes: the key is the usual `desktop-<tab>` and the tab carries the agent,
+ *    which every turn sends in the /setup-api/hermes/chat body;
+ *  - a role tab whose role has since been uninstalled says so and sends nothing.
+ */
+
+const ROLE: OpenAgentRoleChatDetail = {
+  agentId: "clawbox-role-research",
+  roleId: "research",
+  name: "Research",
+  firstTask: "Find three recent reviews of the Jetson Orin Nano and sum them up.",
+};
+const listing = (installed: boolean) => ({
+  runtime: "openclaw",
+  roles: [{
+    id: ROLE.roleId,
+    version: 1,
+    name: ROLE.name,
+    tagline: "Finds and sums up what you need to know.",
+    description: "Searches, reads and reports back with sources.",
+    icon: "travel_explore",
+    persona: { name: "Rhea", instructions: "You are Rhea." },
+    skills: [],
+    connections: [],
+    firstTask: ROLE.firstTask,
+    agentId: ROLE.agentId,
+    installed,
+    ...(installed ? { install: roleInstall } : {}),
+    ...(roleRemoving ? { removing: true } : {}),
+    needs: { skills: [], connections: [] },
+  }],
+});
+
+/** Whether the box lists the role as installed right now. */
+let roleInstalled = true;
+/** Whether the box says that role's removal was cut short. */
+let roleRemoving = false;
+/** The identity of the install the box lists (src/lib/agent-roles.ts `install`). */
+let roleInstall = 1_700_000_000_000;
+/** Bodies POSTed to /setup-api/chat/tabs, so what the box is told about a tab can be read. */
+let tabPosts: Array<{ upsert?: Array<Record<string, unknown>> }> = [];
+/** While true /setup-api/chat/tabs answers 503: the strip comes from the browser's cache alone. */
+let tabsDown = false;
+
+const tabs = () => screen.getAllByTestId("chat-tab");
+const activeTab = () => tabs().find((el) => el.getAttribute("aria-selected") === "true");
+const openRole = () => act(async () => {
+  window.dispatchEvent(new CustomEvent(OPEN_AGENT_ROLE_CHAT_EVENT, { detail: ROLE, cancelable: true }));
+});
+
+async function settle(ms = 30) {
+  await act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+}
+
+// ── OpenClaw: one gateway ──
+const MAIN = "agent:main:main";
+const ROLE_TAB_KEY = /^agent:clawbox-role-research:clawbox-[a-z0-9]{12}$/;
+const sent: Array<Record<string, unknown>> = [];
+const sockets: FakeGatewayWs[] = [];
+
+class FakeGatewayWs {
+  static readonly OPEN = 1;
+  readyState = FakeGatewayWs.OPEN;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+
+  constructor(public url: string) {
+    sockets.push(this);
+    setTimeout(() => this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "n" } }), 0);
+  }
+
+  send(raw: string) {
+    let frame: Record<string, unknown>;
+    try { frame = JSON.parse(raw) as Record<string, unknown>; } catch { return; }
+    if (frame.type !== "req") return;
+    sent.push(frame);
+    const id = frame.id as string;
+    const params = (frame.params ?? {}) as Record<string, unknown>;
+    switch (frame.method) {
+      case "connect":
+        this.respond(id, { snapshot: { sessionDefaults: { mainSessionKey: MAIN } } });
+        return;
+      case "chat.history":
+        this.respond(id, { messages: [] });
+        return;
+      case "chat.send": {
+        const key = String(params.sessionKey);
+        this.respond(id, { runId: params.idempotencyKey, status: "started" });
+        setTimeout(() => this.emit({
+          type: "event",
+          event: "chat",
+          payload: { sessionKey: key, runId: params.idempotencyKey, state: "final", message: { role: "assistant", content: [{ type: "text", text: "Here are three." }], timestamp: 700 } },
+        }), 5);
+        return;
+      }
+      default:
+        this.respond(id, {});
+    }
+  }
+
+  close() {}
+  addEventListener() {}
+  removeEventListener() {}
+
+  private respond(id: string, payload: unknown) {
+    setTimeout(() => this.emit({ type: "res", id, ok: true, payload }), 0);
+  }
+
+  emit(data: unknown) {
+    this.onmessage?.({ data: JSON.stringify(data) } as MessageEvent);
+  }
+}
+
+function installGateway() {
+  vi.stubGlobal("WebSocket", FakeGatewayWs as unknown as typeof WebSocket);
+  vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "/setup-api/agent-roles") return { ok: true, json: async () => listing(roleInstalled) };
+    if (url.includes("/setup-api/chat/tabs")) {
+      tabPosts.push(JSON.parse(String(init?.body ?? "{}")));
+      return { ok: true, json: async () => ({ tabs: tabPosts[tabPosts.length - 1].upsert ?? [] }) };
+    }
+    if (url.includes("/setup-api/gateway/ws-config")) return { ok: true, json: async () => ({ token: "t", wsUrl: "ws://localhost/gw" }) };
+    if (url.includes("/setup-api/harness/active")) return { ok: true, json: async () => ({ active: "openclaw", edition: "openclaw" }) };
+    if (url.includes("/setup-api/chat/model")) return { ok: true, json: async () => ({ options: [], activeOptionId: "" }) };
+    if (url.includes("/setup-api/chat/spoken-history")) return { ok: true, json: async () => ({ items: [] }) };
+    return { ok: true, json: async () => ({}) };
+  }));
+}
+
+beforeEach(() => {
+  resetHarnessCache();
+  window.localStorage.clear();
+  Element.prototype.scrollIntoView = vi.fn();
+  roleInstalled = true;
+  roleRemoving = false;
+  roleInstall = 1_700_000_000_000;
+  tabPosts = [];
+  tabsDown = false;
+  sent.length = 0;
+  sockets.length = 0;
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+  resetHarnessCache();
+});
+
+describe("a role chat on OpenClaw", () => {
+  async function mountGatewayChat(onClose: () => void = () => {}) {
+    installGateway();
+    render(<ChatPopup isOpen onClose={onClose} />);
+    await waitFor(() => expect(sockets.length).toBeGreaterThan(0));
+    await waitFor(() => expect(sent.some((f) => f.method === "chat.history")).toBe(true));
+    await settle();
+  }
+
+  it("opens a tab keyed to the role's agent, named after the role, with the first task unsent", async () => {
+    await mountGatewayChat();
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    const tab = activeTab()!;
+    expect(tab.getAttribute("data-session-key")).toMatch(ROLE_TAB_KEY);
+    expect(tab.textContent).toBe("Research");
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    await waitFor(() => expect(textarea.value).toBe(ROLE.firstTask));
+    await settle(80);
+    expect(sent.some((f) => f.method === "chat.send")).toBe(false);
+    // The box's strip learns of it under the same key.
+    await waitFor(() => expect(tabPosts.some((p) => p.upsert?.some((t) => ROLE_TAB_KEY.test(String(t.key)) && t.label === "Research"))).toBe(true));
+
+    // Send goes to the role's agent, on the tab's own key.
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(sent.filter((f) => f.method === "chat.send")).toHaveLength(1));
+    const send = sent.find((f) => f.method === "chat.send")!;
+    expect((send.params as Record<string, unknown>).sessionKey).toBe(tab.getAttribute("data-session-key"));
+    expect((send.params as Record<string, unknown>).message).toBe(ROLE.firstTask);
+  });
+
+  it("asked for before the chat has connected, opens the tab once it has", async () => {
+    installGateway();
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    expect(activeTab()!.getAttribute("data-session-key")).toMatch(ROLE_TAB_KEY);
+  });
+
+  it("a second ask shows the tab already open with that role instead of a new one", async () => {
+    await mountGatewayChat();
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    const key = activeTab()!.getAttribute("data-session-key");
+    fireEvent.click(tabs()[0]);
+    await waitFor(() => expect(activeTab()).toBe(tabs()[0]));
+    await openRole();
+    await waitFor(() => expect(activeTab()!.getAttribute("data-session-key")).toBe(key));
+    expect(tabs()).toHaveLength(2);
+  });
+
+  it("the New chat button offers a chat with each installed role", async () => {
+    await mountGatewayChat();
+    const toggle = await screen.findByTestId("chat-new-tab-roles");
+    await waitFor(() => expect(toggle).not.toBeDisabled());
+    fireEvent.click(toggle);
+    const item = await screen.findByTestId("chat-role-research");
+    expect(item).toHaveTextContent("Chat with Research");
+    fireEvent.click(item);
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    expect(activeTab()!.getAttribute("data-session-key")).toMatch(ROLE_TAB_KEY);
+    expect(screen.queryByTestId("chat-role-menu")).toBeNull();
+    // The plain + still opens a plain tab under the owner's agent.
+    fireEvent.click(screen.getByTestId("chat-new-tab"));
+    await waitFor(() => expect(tabs()).toHaveLength(3));
+    expect(activeTab()!.getAttribute("data-session-key")).toMatch(/^agent:main:clawbox-[a-z0-9]{12}$/);
+  });
+
+  it("the role menu is a disclosure, and Escape closes it without closing the chat", async () => {
+    const onClose = vi.fn();
+    await mountGatewayChat(onClose);
+    const toggle = await screen.findByTestId("chat-new-tab-roles");
+    await waitFor(() => expect(toggle).not.toBeDisabled());
+    fireEvent.click(toggle);
+    await screen.findByTestId("chat-role-research");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).not.toHaveAttribute("aria-haspopup");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.queryAllByRole("menuitem")).toHaveLength(0);
+    fireEvent.keyDown(toggle, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("chat-role-menu")).toBeNull());
+    expect(document.activeElement).toBe(toggle);
+    // Nor does the chat take the focus from it when it focuses its message box, shortly after it opened.
+    await settle(150);
+    expect(document.activeElement).toBe(toggle);
+    expect(onClose).not.toHaveBeenCalled();
+    // With the menu closed, Escape is the chat's again.
+    fireEvent.keyDown(toggle, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("Escape is the chat's again when the last role left while its menu was open", async () => {
+    const onClose = vi.fn();
+    await mountGatewayChat(onClose);
+    const toggle = await screen.findByTestId("chat-new-tab-roles");
+    await waitFor(() => expect(toggle).not.toBeDisabled());
+    fireEvent.click(toggle);
+    await screen.findByTestId("chat-role-research");
+    await settle(50);
+    roleInstalled = false;
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    await waitFor(() => expect(screen.queryByTestId("chat-new-tab-roles")).toBeNull());
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("with the role menu open, Escape in a pinned chat window is that window's", async () => {
+    const onClose = vi.fn();
+    const pinnedClose = vi.fn();
+    await mountGatewayChat(onClose);
+    const main = screen.getByTestId("chat-popup");
+    const { container } = render(<ChatPopup isOpen onClose={pinnedClose} windowSession="agent:main:clawbox-abcdefabcdef" />);
+    const pinnedWindow = container.querySelector<HTMLElement>('[data-testid="chat-popup"]')!;
+    const pinnedComposer = await within(pinnedWindow).findByRole("textbox");
+    await settle(50);
+    const toggle = await within(main).findByTestId("chat-new-tab-roles");
+    await waitFor(() => expect(toggle).not.toBeDisabled());
+    fireEvent.click(toggle);
+    await within(main).findByTestId("chat-role-research");
+
+    fireEvent.keyDown(pinnedComposer, { key: "Escape" });
+    expect(pinnedClose).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(within(main).getByTestId("chat-role-menu")).toBeInTheDocument();
+    // Pressed in the main chat, it still closes the menu and only the menu.
+    fireEvent.keyDown(toggle, { key: "Escape" });
+    await waitFor(() => expect(within(main).queryByTestId("chat-role-menu")).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("keeps the newest answer when an older read of the roles arrives after it", async () => {
+    await mountGatewayChat();
+    await screen.findByTestId("chat-new-tab-roles");
+    const base = globalThis.fetch;
+    const held: Array<(installed: boolean) => void> = [];
+    vi.stubGlobal("fetch", vi.fn((input: unknown, init?: RequestInit) => (
+      String(input) === "/setup-api/agent-roles"
+        ? new Promise((resolve) => { held.push((installed) => resolve({ ok: true, json: async () => listing(installed) })); })
+        : base(input as RequestInfo, init)
+    )));
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    expect(held).toHaveLength(2);
+    // The newer read says installed; the older one, answering last, said not.
+    await act(async () => { held[1](true); });
+    await act(async () => { held[0](false); });
+    await settle(30);
+    expect(screen.getByTestId("chat-new-tab-roles")).toBeInTheDocument();
+  });
+
+  it("offers no role menu when no role is installed", async () => {
+    roleInstalled = false;
+    await mountGatewayChat();
+    await settle(50);
+    expect(screen.queryByTestId("chat-new-tab-roles")).toBeNull();
+  });
+
+  it("a role tab whose role was uninstalled says so and sends nothing", async () => {
+    await mountGatewayChat();
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    await waitFor(() => expect(textarea.value).toBe(ROLE.firstTask));
+
+    roleInstalled = false;
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    expect(await screen.findByTestId("chat-role-gone")).toHaveTextContent("Research is no longer installed on this ClawBox");
+    expect(screen.getByTestId("chat-send")).toBeDisabled();
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await settle(80);
+    expect(sent.some((f) => f.method === "chat.send")).toBe(false);
+    // The words stay where they were.
+    expect(textarea.value).toBe(ROLE.firstTask);
+    // Main is unaffected.
+    fireEvent.click(tabs()[0]);
+    await waitFor(() => expect(screen.queryByTestId("chat-role-gone")).toBeNull());
+  });
+});
+
+describe("a role chat on Hermes", () => {
+  let box: HermesBox;
+
+  function installRoles() {
+    box = installHermesBox();
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/setup-api/agent-roles") return { ok: true, json: async () => ({ ...listing(roleInstalled), runtime: "hermes" }) };
+      if (url.includes("/setup-api/chat/tabs")) {
+        if (tabsDown) return { ok: false, status: 503, json: async () => ({ error: "down" }) };
+        tabPosts.push(JSON.parse(String(init?.body ?? "{}")));
+        return { ok: true, json: async () => ({ tabs: tabPosts[tabPosts.length - 1].upsert ?? [] }) };
+      }
+      return base(input, init);
+    }));
+  }
+
+  it("opens a desktop tab that carries the role's agent, and every turn in it sends that agent", async () => {
+    installRoles();
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    const tab = activeTab()!;
+    const key = tab.getAttribute("data-session-key")!;
+    expect(key).toMatch(/^desktop-[a-z0-9]{12}$/);
+    expect(tab.textContent).toBe("Research");
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    await waitFor(() => expect(textarea.value).toBe(ROLE.firstTask));
+    await settle(80);
+    expect(box.chatPosts).toHaveLength(0);
+    // The box keeps the tab with its agent, for every device.
+    await waitFor(() => expect(tabPosts.some((p) => p.upsert?.some((t) => t.key === key && t.agent === ROLE.agentId))).toBe(true));
+
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(1));
+    // …and names the install the page read from the box's list (what a typed reset and a Stop are held to).
+    expect(box.chatPosts[0]).toMatchObject({ message: ROLE.firstTask, sessionKey: key, agent: ROLE.agentId, install: roleInstall });
+    await screen.findAllByText("hello back");
+
+    // The main conversation sends no agent.
+    fireEvent.click(tabs()[0]);
+    await waitFor(() => expect(activeTab()).toBe(tabs()[0]));
+    await waitFor(() => expect(textarea).not.toBeDisabled());
+    fireEvent.change(textarea, { target: { value: "and you?" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(2));
+    expect(box.chatPosts[1]).not.toHaveProperty("agent");
+    expect(box.chatPosts[1]).not.toHaveProperty("install");
+    expect(box.chatPosts[1].sessionKey).toBe("desktop");
+  });
+
+  it.each(["the change event", "the role menu"])("keeps the install its tab was opened on when %s reads a newer one, until the role's chat is asked for again", async (by) => {
+    installRoles();
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    await waitFor(() => expect(textarea.value).toBe(ROLE.firstTask));
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(1));
+    expect(box.chatPosts[0].install).toBe(1_700_000_000_000);
+    await screen.findAllByText("hello back");
+
+    // The role is removed and installed again, and the page reads the list again.
+    roleInstall = 1_700_000_900_000;
+    if (by === "the role menu") {
+      const toggle = screen.getByTestId("chat-new-tab-roles");
+      fireEvent.click(toggle);
+      await settle(50);
+      fireEvent.click(toggle);
+    } else {
+      await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    }
+    await settle(50);
+    fireEvent.change(textarea, { target: { value: "/reset" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(2));
+    expect(box.chatPosts[1]).toMatchObject({ message: "/reset", agent: ROLE.agentId, install: 1_700_000_000_000 });
+
+    // "Chat with" shows the same tab, now as the chat of the install that is there.
+    await openRole();
+    await settle(50);
+    expect(tabs()).toHaveLength(2);
+    fireEvent.change(textarea, { target: { value: "/reset" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(3));
+    expect(box.chatPosts[2]).toMatchObject({ message: "/reset", agent: ROLE.agentId, install: 1_700_000_900_000 });
+  });
+
+  it("binds a tab asked for again to what that ask read, although another read began before it was answered", async () => {
+    installRoles();
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    await settle(50);
+    const base = globalThis.fetch;
+    const reads: Array<() => void> = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => (
+      String(input) === "/setup-api/agent-roles"
+        ? new Promise((resolve) => { reads.push(() => resolve({ ok: true, json: async () => ({ ...listing(true), runtime: "hermes" }) })); })
+        : base(input, init)
+    )));
+    // Installed again on another device; this page has not read the list since.
+    roleInstall = 1_700_000_900_000;
+    await openRole();
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    expect(reads).toHaveLength(2);
+    await act(async () => { reads[0](); });
+    await act(async () => { reads[1](); });
+    await settle(50);
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "/reset" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(1));
+    expect(box.chatPosts[0]).toMatchObject({ message: "/reset", install: 1_700_000_900_000 });
+  });
+
+  it.each([
+    ["a reset", "answers", 1_700_000_000_000],
+    ["a close", "answers", 1_700_000_000_000],
+    ["a close", "fails", null],
+  ])("%s while the read a reopened chat was asked for with is out waits for it, and names only what it says when it %s", async (act_, _ends, answered) => {
+    installRoles();
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    await settle(50);
+    const base = globalThis.fetch;
+    const reads: Array<(install: number | null) => void> = [];
+    const stops: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "DELETE" && url.startsWith("/setup-api/hermes/chat?")) stops.push(url);
+      if (url !== "/setup-api/agent-roles") return base(input, init);
+      return new Promise((resolve) => {
+        reads.push((install) => {
+          roleInstall = install ?? roleInstall;
+          const body = { ...listing(true), runtime: "hermes" };
+          resolve({ ok: install !== null, status: install === null ? 503 : 200, json: async () => body });
+        });
+      });
+    }));
+    await openRole();
+    // The role is installed again, and an ordinary refresh that began later answers first.
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    await act(async () => { reads[1](1_700_000_900_000); });
+    await settle(50);
+    if (act_ === "a close") {
+      fireEvent.click(within(activeTab()!.parentElement!).getByTestId("chat-tab-close"));
+    } else {
+      const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+      fireEvent.change(textarea, { target: { value: "/reset" } });
+      fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    }
+    await settle(50);
+    expect(stops).toEqual([]);
+    expect(box.chatPosts).toEqual([]);
+    await act(async () => { reads[0](answered); });
+    if (act_ === "a close") {
+      await waitFor(() => expect(stops).toHaveLength(1));
+      expect(new URL(stops[0], "http://box").searchParams.get("install")).toBe(answered === null ? null : String(answered));
+    } else {
+      await waitFor(() => expect(box.chatPosts).toHaveLength(1));
+      expect(box.chatPosts[0]).toMatchObject({ message: "/reset", install: answered });
+    }
+  });
+
+  it.each(["failed", "said the role is not installed"])("a close after the read of a reopened chat %s names no install another read answered with, until it is asked for again", async (ended) => {
+    installRoles();
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    await settle(50);
+    const base = globalThis.fetch;
+    const reads: Array<(answer: object | null) => void> = [];
+    const named: Array<[string, string | null]> = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "DELETE" && url.includes("agent=")) named.push([url.split("?")[0], new URL(url, "http://box").searchParams.get("install")]);
+      if (url !== "/setup-api/agent-roles") return base(input, init);
+      return new Promise((resolve) => { reads.push((answer) => resolve({ ok: answer !== null, status: answer ? 200 : 503, json: async () => answer })); });
+    }));
+    const list = (installed: boolean) => ({ ...structuredClone(listing(installed)), runtime: "hermes" });
+    await openRole();
+    await act(async () => { reads[0](ended === "failed" ? null : list(false)); });
+    // Installed again, and an ordinary refresh reads the new install.
+    roleInstall = 1_700_000_900_000;
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    await act(async () => { reads[1](list(true)); });
+    await settle(50);
+    const close = () => fireEvent.click(within(activeTab()!.parentElement!).getByTestId("chat-tab-close"));
+    close();
+    await waitFor(() => expect(named).toEqual([["/setup-api/hermes/chat", null], ["/setup-api/chat/history", null]]));
+
+    // Asked for again, and answered: that tab is the new install's chat.
+    named.length = 0;
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    await act(async () => { reads[2](list(true)); });
+    await settle(50);
+    close();
+    await waitFor(() => expect(named).toEqual([["/setup-api/hermes/chat", "1700000900000"], ["/setup-api/chat/history", "1700000900000"]]));
+  });
+
+  it("offers no chat with a role that is still being removed, and does not call its open tab's role gone", async () => {
+    installRoles();
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    await screen.findByTestId("chat-new-tab-roles");
+    roleRemoving = true;
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    await waitFor(() => expect(screen.queryByTestId("chat-new-tab-roles")).toBeNull());
+    expect(screen.queryByTestId("chat-role-gone")).toBeNull();
+  });
+
+  it.each([
+    ["keeps the transcript when the role was installed again since", true],
+    ["deletes the transcript otherwise", false],
+  ])("closing a role's tab names that tab's agent and install, and %s", async (_what, changed) => {
+    installRoles();
+    const base = globalThis.fetch;
+    const stops: string[] = [];
+    const clears: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "DELETE" && url.startsWith("/setup-api/hermes/chat?")) {
+        stops.push(url);
+        const payload = changed ? { code: "role_changed", error: "installed again" } : { stopped: 0 };
+        return { ok: !changed, status: changed ? 409 : 200, json: async () => payload };
+      }
+      if (init?.method === "DELETE" && url.startsWith("/setup-api/chat/history?")) {
+        clears.push(url);
+        // The box's own check: it clears for the install it records, and no other.
+        if (changed) return { ok: false, status: 409, json: async () => ({ code: "role_changed" }) };
+      }
+      return base(input, init);
+    }));
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    await settle(50);
+    const key = activeTab()!.getAttribute("data-session-key")!;
+    if (changed) {
+      roleInstall = 1_700_000_900_000;
+      await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+      await settle(50);
+    }
+    // The tab on screen: the chat moves to its neighbour before the tab is disposed of.
+    fireEvent.click(within(activeTab()!.parentElement!).getByTestId("chat-tab-close"));
+    await waitFor(() => expect(stops).toEqual([`/setup-api/hermes/chat?sessionKey=${key}&agent=${ROLE.agentId}&install=1700000000000`]));
+    await settle(50);
+    expect(tabs()).toHaveLength(1);
+    expect(clears).toEqual([`/setup-api/chat/history?sessionKey=${key}&agent=${ROLE.agentId}&install=1700000000000`]);
+    expect(box.deletedKeys).toEqual(changed ? [] : [key]);
+  });
+
+  it("keeps sending the agent after a reload before the box has answered, and from the tab's own window", async () => {
+    installRoles();
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    const key = activeTab()!.getAttribute("data-session-key")!;
+    await settle(50);
+
+    // A reload while the box cannot answer for the strip: the cached copy is all there is.
+    cleanup();
+    resetHarnessCache();
+    tabsDown = true;
+    const textarea = await mountHermesChat(box);
+    await waitFor(() => expect(activeTab()!.getAttribute("data-session-key")).toBe(key));
+    fireEvent.change(textarea, { target: { value: "start with the first one" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(1));
+    expect(box.chatPosts[0]).toMatchObject({ sessionKey: key, agent: ROLE.agentId });
+
+    // The tab moved to a window of its own: it never syncs, and still talks to the role.
+    cleanup();
+    resetHarnessCache();
+    render(<ChatPopup isOpen onClose={() => {}} windowSession={key} />);
+    const inWindow = await screen.findByRole("textbox");
+    await waitFor(() => expect(inWindow).not.toBeDisabled());
+    await settle(50);
+    fireEvent.change(inWindow, { target: { value: "and the second" } });
+    fireEvent.keyDown(inWindow, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(2));
+    expect(box.chatPosts[1]).toMatchObject({ sessionKey: key, agent: ROLE.agentId });
+  });
+
+  it("a role tab whose role was uninstalled says so and sends nothing", async () => {
+    installRoles();
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    await waitFor(() => expect(textarea.value).toBe(ROLE.firstTask));
+    roleInstalled = false;
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    await screen.findByTestId("chat-role-gone");
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await settle(80);
+    expect(box.chatPosts).toHaveLength(0);
+  });
+});

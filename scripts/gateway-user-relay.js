@@ -32,6 +32,8 @@
 //     the user was shown) pass as they are; everything else is refused with
 //     the gateway's own error frame shape, so the chat reports it like any
 //     other refusal.
+//   * An agent role's agent (`clawbox-role-<id>`, TASK-3711) is the owner's
+//     alone: a key on it, or a request that names it, is refused.
 //   * `sessions.reset` (the chat's "new chat" button) is the one exception to
 //     "never admin": OpenClaw requires `operator.admin` from any caller that
 //     declares scopes before it resets a session, so the user's socket can
@@ -135,6 +137,14 @@ const KEYED_EVENTS = Object.freeze({
   "session.approval": ["sessionKey", "sourceSessionKey"],
   "question.requested": ["sessionKey"],
 });
+
+/** The agents ClawBox's agent roles become (ROLE_AGENT_PREFIX in src/lib/agent-roles.ts, TASK-3711): the owner's alone. */
+const ROLE_AGENT_PREFIX = "clawbox-role-";
+
+/** Does `agentId` name an agent role's agent? */
+function isRoleAgent(agentId) {
+  return typeof agentId === "string" && agentId.trim().toLowerCase().startsWith(ROLE_AGENT_PREFIX);
+}
 
 /** The refusal the chat sees for a request this relay will not pass: the gateway's own `res` shape. */
 function refusalFrame(id, message) {
@@ -322,6 +332,13 @@ function filterClientFrame(state, frame) {
   }
   const params = isRecord(frame.params) ? frame.params : {};
   const keyParam = KEYED_METHODS[method];
+  // An agent role is the owner's alone, as the chat offers it: no user's
+  // chat reaches one, by a key on its agent (read case-blind, as the user's
+  // own keys are) or by naming it.
+  const roleKey = keyParam && typeof params[keyParam] === "string" && isRoleAgent(agentIdOfKey(params[keyParam].trim().toLowerCase()));
+  if (roleKey || (params.agentId !== undefined && (typeof params.agentId !== "string" || isRoleAgent(params.agentId)))) {
+    return { toClient: refusalFrame(id, "Agent roles are only for the owner of this ClawBox.") };
+  }
   let forwarded = frame;
   if (state.staffAgent && (keyParam || KEYLESS_METHODS.has(method))) {
     if (keyParam && !mayUseKey(state, params[keyParam])) {

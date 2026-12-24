@@ -111,7 +111,9 @@ import { extractText, type GatewayLink } from '@/lib/harness/openclaw-gateway-ad
 import { advanceChatStream, createChatStreamCursor } from '@/lib/chat-stream-message'
 import { chatKeyUser, defaultTranscriptKeyFor } from '@/lib/chat-scope'
 import { useSessionUser } from '@/lib/use-session-user'
-import { CHAT_TABS_ROUTE, chatOriginKey, conversationToFollow, isChatTabKey, nextTabSeq, parseActiveRecord, parseTabList, sortTabs, tabLabelFromText, type ChatActiveRecord, type ChatTabRecord } from '@/lib/chat-tabs'
+import { CHAT_TABS_ROUTE, chatOriginKey, cleanTabLabel, conversationToFollow, isChatTabKey, nextTabSeq, parseActiveRecord, parseTabList, sortTabs, tabLabelFromText, tabRoleAgentId, type ChatActiveRecord, type ChatTabRecord } from '@/lib/chat-tabs'
+import { isRoleAgentId, OPEN_AGENT_ROLE_CHAT_EVENT, roleAgentId, type OpenAgentRoleChatDetail } from '@/lib/agent-roles'
+import { AGENT_ROLES_CHANGED_EVENT, readAgentRoles, roleChatDetail } from '@/components/AgentRolesSection'
 import { HarnessError, type HarnessStatus, type TurnEvent, type TurnResult, type HarnessAdapter } from '@/lib/harness/transport'
 import { splitMediaDirectives, mediaFileName, mediaUrl, isImageMedia, boundedAudio } from '@/lib/chat-media'
 import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
@@ -860,7 +862,9 @@ function readStoredTabs(storageKey: string): StoredTabs {
         // main session binds (`bindMainSession`), not here.
         && typeof (t as ChatTab).key === 'string' && (t as ChatTab).key.length > 0
         && typeof (t as ChatTab).label === 'string')
-      .map(t => ({ key: t.key, label: t.label, createdAt: typeof t.createdAt === 'number' ? t.createdAt : 0, autoLabel: t.autoLabel === true, seq: typeof t.seq === 'number' ? t.seq : undefined }))
+      // A role tab's agent too (TASK-3711): a tab's own window never syncs, and
+      // a Hermes turn sent before the first sync must still reach the role.
+      .map(t => ({ key: t.key, label: t.label, createdAt: typeof t.createdAt === 'number' ? t.createdAt : 0, autoLabel: t.autoLabel === true, seq: typeof t.seq === 'number' ? t.seq : undefined, ...(isRoleAgentId(t.agent) ? { agent: t.agent } : {}) }))
     const active = typeof parsed.active === 'string' && tabs.some(t => t.key === parsed.active) ? parsed.active : null
     const closed = (Array.isArray(parsed.closed) ? parsed.closed : [])
       .filter((k): k is string => typeof k === 'string' && k.length > 0)
@@ -882,7 +886,7 @@ function sameTabList(a: readonly ChatTab[], b: readonly ChatTab[]): boolean {
   return a.length === b.length && a.every((tab, i) => {
     const other = b[i]
     return tab.key === other.key && tab.label === other.label && tab.createdAt === other.createdAt
-      && !!tab.autoLabel === !!other.autoLabel && tab.seq === other.seq
+      && !!tab.autoLabel === !!other.autoLabel && tab.seq === other.seq && tab.agent === other.agent
   })
 }
 
@@ -2256,6 +2260,53 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // The adapter, for the two stable callbacks below that run inside the socket
   // handshake and cannot re-create themselves when it changes.
   const adapterRef = useRef<HarnessAdapter | null>(null)
+  // ── Agent roles (TASK-3711) ──
+  // The roles installed on this box, which the + offers a chat with and which
+  // a role's tab needs to still be there to send. null until the box has
+  // answered (or when it cannot: not the owner, an older build) — and then no
+  // tab is ever said to have lost its role.
+  const [installedRoles, setInstalledRoles] = useState<Array<{ id: string; agentId: string; name: string; firstTask: string; icon: string; removing?: boolean }> | null>(null)
+  // Those a chat is offered with: not one whose removal was cut short, which the box refuses.
+  const chatRoles = useMemo(() => installedRoles?.filter(r => !r.removing), [installedRoles])
+  // The install of each role this page last read, by agent.
+  const roleInstallsRef = useRef<ReadonlyMap<string, number>>(new Map())
+  // The install each Hermes role tab was opened on, by tab key: what it names in
+  // its reset and Stop, so the box refuses them once the role was installed
+  // again. Set once: a later read of the list (the menu, a change) does not move
+  // an open tab to the new install, only asking for the role's chat does.
+  const tabInstallsRef = useRef<Map<string, number>>(new Map())
+  // The read a role's chat was asked for with, by tab key, until it answers with the role's install: that
+  // answer is what the tab is bound to, and what its reset, Stop and close wait for.
+  const roleAsksRef = useRef<Map<string, Promise<ReadonlyMap<string, number> | null>>>(new Map())
+  const bindRoleTabs = useCallback(() => {
+    for (const tab of tabsRef.current) {
+      const install = tab.agent ? roleInstallsRef.current.get(tab.agent) : undefined
+      if (install !== undefined && !tabInstallsRef.current.has(tab.key) && !roleAsksRef.current.has(tab.key)) tabInstallsRef.current.set(tab.key, install)
+    }
+  }, [])
+  // Reads overlap (mount, the change event, a role chat, the menu): only the newest one's answer is kept.
+  const rolesReadSeqRef = useRef(0)
+  // Resolves to the installs ITS read answered with, also when a newer one's is the list kept.
+  const loadRoles = useCallback(async (): Promise<ReadonlyMap<string, number> | null> => {
+    const seq = ++rolesReadSeqRef.current
+    bindRoleTabs() // tabs that came after the last read, before a newer one
+    const listed = await readAgentRoles()
+    if (!listed) return null
+    const installed = listed.filter(r => r.installed)
+    const installs = new Map(installed.flatMap(r => typeof r.install === 'number' ? [[r.agentId, r.install] as const] : []))
+    if (seq === rolesReadSeqRef.current) {
+      roleInstallsRef.current = installs
+      bindRoleTabs()
+      setInstalledRoles(installed.map(r => ({ id: r.id, agentId: r.agentId, name: r.name, firstTask: r.firstTask, icon: r.icon, removing: r.removing })))
+    }
+    return installs
+  }, [bindRoleTabs])
+  useEffect(() => {
+    void loadRoles()
+    const onChanged = () => { void loadRoles() }
+    window.addEventListener(AGENT_ROLES_CHANGED_EVENT, onChanged)
+    return () => window.removeEventListener(AGENT_ROLES_CHANGED_EVENT, onChanged)
+  }, [loadRoles])
 
   // ── The strip on every device (TASK-1159) ──
   // Every sync sends the whole cached list and the closes the box has not
@@ -2670,11 +2721,25 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // Read at send time, exactly as the refs behind it always were: a header pill
   // changed mid-run therefore applies to the NEXT turn, never retroactively to
   // the one in flight.
+  const roleTabIdentity = useCallback((key: string) => {
+    // A Hermes key names no agent: a role's tab carries its own (TASK-3711).
+    const agent = tabsRef.current.find(tb => tb.key === key)?.agent
+    const pending = roleAsksRef.current.get(key)
+    const install = agent && !pending ? tabInstallsRef.current.get(key) ?? roleInstallsRef.current.get(agent) : undefined
+    return {
+      ...(agent ? { agent } : {}),
+      ...(install !== undefined ? { install } : {}),
+      ...(agent && install === undefined
+        ? { readInstall: async () => (pending ? await pending : await loadRoles() ?? roleInstallsRef.current)?.get(agent) }
+        : {}),
+    }
+  }, [loadRoles])
   const hermesContext = useCallback(() => ({
     devicePairing: hermesDeviceRef.current,
     modelsReady: hermesScopeReadyRef.current,
     sessionKey: sessionKeyRef.current,
-  }), [])
+    ...roleTabIdentity(sessionKeyRef.current),
+  }), [roleTabIdentity])
   // Stable by construction — see HarnessWiring. Everything that moves is read
   // through a ref inside these callbacks, so the object itself never changes
   // and the adapter keeps one identity for the life of the resolved harness.
@@ -4718,6 +4783,138 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   useEffect(() => { newTabRef.current = newTab }, [newTab])
 
   /**
+   * A chat with an installed agent role (TASK-3711): its tab is opened — or
+   * the one already open with it is shown — named after the role, with the
+   * role's first task waiting in the composer, unsent. On OpenClaw the key
+   * names the role's agent (`agent:clawbox-role-<id>:clawbox-…`), which is
+   * how the gateway routes it; a Hermes key cannot, so the tab carries the
+   * agent and every turn sends it (hermes-adapter.ts).
+   */
+  const openRoleChat = useCallback(async (detail: OpenAgentRoleChatDetail): Promise<void> => {
+    const main = mainSessionKeyRef.current
+    // The main chat's, and the owner's alone: only the owner talks to a role.
+    if (pinned || !main || chatKeyUser(main) !== null) return
+    let agentId: string
+    try { agentId = roleAgentId(detail.roleId) } catch { return }
+    if (detail.agentId !== agentId) return
+    // Asked for from the store, so it is installed — whatever the last read said.
+    setInstalledRoles(prev => prev && !prev.some(r => r.agentId === agentId)
+      ? [...prev, { id: detail.roleId, agentId, name: detail.name, firstTask: detail.firstTask, icon: 'smart_toy' }]
+      : prev)
+    const asked = loadRoles()
+    // What an older read said is not what is asked for now: no other read binds the tab to it.
+    roleInstallsRef.current = new Map([...roleInstallsRef.current].filter(([agent]) => agent !== agentId))
+    const onGateway = adapter.id === 'openclaw'
+    let key = [...tabsRef.current].reverse().find(tb => tabRoleAgentId(tb) === agentId)?.key ?? null
+    // Asked for now: the tab is the chat of the install that read answers with.
+    if (key) tabInstallsRef.current.delete(key)
+    if (!key) {
+      key = onGateway ? adapter.newSessionKey(`agent:${agentId}:main`) : adapter.newSessionKey(main)
+      const record: ChatTab = { key, label: cleanTabLabel(detail.name) || agentId, createdAt: Date.now(), ...(onGateway ? {} : { agent: agentId }) }
+      markTabsDirty()
+      // On the ref at once: the Hermes context reads the tab's agent from it.
+      tabsRef.current = [...tabsRef.current, record]
+      setTabs(prev => [...prev, record])
+    }
+    const boundKey = key
+    roleAsksRef.current.set(boundKey, asked)
+    void asked.then(installs => {
+      const install = installs?.get(agentId)
+      // One that failed stays: whose chat the tab is stays unknown, whatever another read says, until it is asked for again.
+      if (install === undefined || roleAsksRef.current.get(boundKey) !== asked) return
+      roleAsksRef.current.delete(boundKey)
+      tabInstallsRef.current.set(boundKey, install)
+    })
+    const firstTask = detail.firstTask
+    if (sessionKeyRef.current === key) {
+      setInput(prev => prev.trim() ? prev : firstTask)
+    } else {
+      // Words the owner already left in that tab stay; an empty composer gets the task.
+      const stash = tabStashRef.current.get(key)
+      if (!stash?.input.trim()) {
+        tabStashRef.current.set(key, { ...(stash ?? { queuedSends: [], attachments: [], runId: null, voiceTurnKey: null, askedTurnKey: null }), input: firstTask })
+      }
+      await switchSession(key)
+    }
+    if (sessionKeyRef.current !== key) return
+    setTimeout(() => {
+      const el = inputRef.current
+      if (!el) return
+      el.focus()
+      try { el.setSelectionRange(el.value.length, el.value.length) } catch { /* a textarea mid-remount */ }
+    }, 50)
+  }, [adapter, pinned, switchSession, markTabsDirty, loadRoles])
+  // The store's "Chat with": taken now, opened once the chat is connected
+  // (page.tsx has just opened it, and it may still be binding its session).
+  const pendingRoleChatRef = useRef<OpenAgentRoleChatDetail | null>(null)
+  const [roleChatAsked, setRoleChatAsked] = useState(0)
+  useEffect(() => {
+    if (pinned) return
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent<OpenAgentRoleChatDetail>).detail
+      if (!detail || typeof detail.roleId !== 'string' || typeof detail.agentId !== 'string') return
+      pendingRoleChatRef.current = {
+        agentId: detail.agentId,
+        roleId: detail.roleId,
+        name: typeof detail.name === 'string' ? detail.name : '',
+        firstTask: typeof detail.firstTask === 'string' ? detail.firstTask : '',
+      }
+      setRoleChatAsked(n => n + 1)
+    }
+    window.addEventListener(OPEN_AGENT_ROLE_CHAT_EVENT, handler)
+    return () => window.removeEventListener(OPEN_AGENT_ROLE_CHAT_EVENT, handler)
+  }, [pinned])
+  useEffect(() => {
+    const pending = pendingRoleChatRef.current
+    if (!pending || status !== 'connected' || !mainSessionKey) return
+    pendingRoleChatRef.current = null
+    void openRoleChat(pending)
+  }, [roleChatAsked, status, mainSessionKey, openRoleChat])
+  // A role's tab whose role has since been uninstalled says so and sends
+  // nothing: its agent is gone from the box, and a turn would reach no one.
+  const goneRole = useMemo(() => {
+    if (activeTabKey === null || installedRoles === null) return null
+    const tab = tabs.find(tb => tb.key === activeTabKey)
+    const agent = tabRoleAgentId(tab ?? { key: activeTabKey })
+    if (!agent || installedRoles.some(r => r.agentId === agent)) return null
+    return { label: tab?.label || agent }
+  }, [activeTabKey, tabs, installedRoles])
+  const roleGoneRef = useRef(false)
+  useEffect(() => { roleGoneRef.current = goneRole !== null }, [goneRole])
+  // The menu beside the + : a chat with each installed role. Closed by a pick,
+  // a press outside it, or Escape (which hands focus back to its button).
+  const [roleMenuOpen, setRoleMenuOpen] = useState(false)
+  // Its last role left while it was open: closed with it, or its Escape listener would stay.
+  if (roleMenuOpen && !chatRoles?.length) setRoleMenuOpen(false)
+  const roleMenuRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!roleMenuOpen) return
+    void loadRoles()
+    const onDown = (e: PointerEvent) => {
+      if (roleMenuRef.current && e.target instanceof Node && roleMenuRef.current.contains(e.target)) return
+      setRoleMenuOpen(false)
+    }
+    // At the document's capture phase, and stopped there: the chat's own
+    // Escape (on window) must not close the whole chat with the menu. A key
+    // pressed in another chat's window (a pinned tab, TASK-3648) is that
+    // window's, and passes untouched.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      const inChat = e.target instanceof Element ? e.target.closest('[data-testid="chat-popup"]') : null
+      if (inChat !== null && inChat !== popupRef.current) return
+      e.stopPropagation()
+      setRoleMenuOpen(false)
+      roleMenuRef.current?.querySelector<HTMLButtonElement>('[data-testid="chat-new-tab-roles"]')?.focus()
+    }
+    document.addEventListener('pointerdown', onDown)
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('pointerdown', onDown)
+      document.removeEventListener('keydown', onKey, true)
+    }
+  }, [roleMenuOpen, loadRoles])
+
+  /**
    * Close a tab: the popup forgets it and the transport deletes the session
    * behind it — a closed tab cannot be reopened from here, so a session kept
    * would only clutter it. Main can never be closed.
@@ -4731,6 +4928,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // lives in sendingRef alone. Decide BEFORE switching away, which resets
     // both.
     const running = busyKeysRef.current.has(key) || (sessionKeyRef.current === key && sendingRef.current)
+    // Likewise whose chat it is: read while the tab is still in the list.
+    const role = roleTabIdentity(key)
     const remaining = tabs.filter(tb => tb.key !== key)
     // Closed on EVERY device, not just this one: the box keeps the key as
     // closed, so no other browser's cached copy can bring the tab back.
@@ -4762,7 +4961,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // switchSession marks the key busy on the way out when its run is
       // live; the tab is gone now, so the mark must go too.
       if (busyKeysRef.current.delete(key)) setBusyKeys(new Set(busyKeysRef.current))
-      await adapter.deleteSession(key, { running })
+      await adapter.deleteSession(key, { running, ...role })
       noteConversationModel(key)
     }
     if (sessionKeyRef.current === key) {
@@ -4776,7 +4975,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       void dispose()
     }
     setDroppedStashes(n => n + 1)
-  }, [tabs, switchSession, adapter, markTabsDirty, noteConversationModel, onTabGone])
+  }, [tabs, switchSession, adapter, markTabsDirty, noteConversationModel, onTabGone, roleTabIdentity])
 
   // A new tab is named after the first thing the owner says in it, once —
   // and everywhere: the name goes to the box with the next sync, and a tab
@@ -6924,6 +7123,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   useEffect(() => { attachTurnRef.current = attachTurn }, [attachTurn])
 
   const startRun = useCallback((text: string, sendAttachments: ChatAttachment[], origin: TurnOrigin = {}) => {
+    // A role's tab whose role is gone sends nothing, whichever way the turn came (TASK-3711).
+    if (roleGoneRef.current) return
     // On Local AI, a conversation too long for the local window holds the
     // message on its card for the owner's choice instead of starting a
     // minutes-long compaction on the box (TASK-2127).
@@ -7118,6 +7319,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const sendMessage = useCallback(() => {
     const text = input.trim()
     if (!text && attachments.length === 0) return
+    // An uninstalled role's tab: the words stay in the composer, nothing goes out.
+    if (roleGoneRef.current) return
     // The owner's own words: shown, and the reply followed — see enqueueRun.
     scrollToBottom()
     // A new prompt: the reply still speaking stops. Its text and its clip stay
@@ -7906,7 +8109,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   useEffect(() => {
     if (!(isOpen && visible && status === 'connected')) return
     if (!shouldAutoFocusChatInput(readChatFirstEnvironment(window))) return
-    setTimeout(() => inputRef.current?.focus(), 100)
+    setTimeout(() => {
+      // The role menu may be in use by now, from the keyboard too: the focus stays in it.
+      if (!roleMenuRef.current?.contains(document.activeElement)) inputRef.current?.focus()
+    }, 100)
   }, [isOpen, visible, status])
 
   // Close on Escape — but only when nothing is open ON TOP of the chat, since
@@ -8247,15 +8453,15 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     ) : (
       <button
         onClick={sendMessage}
-        disabled={(!input.trim() && attachments.length === 0) || status === 'error'}
+        disabled={(!input.trim() && attachments.length === 0) || status === 'error' || goneRole !== null}
         title={t("chat.send")}
         aria-label={t("chat.send")}
         data-testid="chat-send"
         style={{
           width: 36, height: 36, borderRadius: 10, border: 'none',
-          background: (input.trim() || attachments.length > 0) ? 'linear-gradient(135deg, #f97316, #ea580c)' : 'rgba(255,255,255,0.06)',
-          color: (input.trim() || attachments.length > 0) ? '#fff' : 'rgba(255,255,255,0.2)',
-          cursor: (input.trim() || attachments.length > 0) ? 'pointer' : 'default',
+          background: (input.trim() || attachments.length > 0) && !goneRole ? 'linear-gradient(135deg, #f97316, #ea580c)' : 'rgba(255,255,255,0.06)',
+          color: (input.trim() || attachments.length > 0) && !goneRole ? '#fff' : 'rgba(255,255,255,0.2)',
+          cursor: (input.trim() || attachments.length > 0) && !goneRole ? 'pointer' : 'default',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           flexShrink: 0, transition: 'all 0.15s',
         }}
@@ -9151,6 +9357,64 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           </svg>
         </button>
         )}
+        {/* Beside the +: a chat with an installed agent role (TASK-3711). */}
+        {!pinned && chatRoles && chatRoles.length > 0 && (
+          <div ref={roleMenuRef} style={{ position: 'relative', display: 'flex', marginLeft: -6 }}>
+            <button
+              onPointerDown={stopHeaderDrag}
+              onClick={() => setRoleMenuOpen(open => !open)}
+              disabled={status !== 'connected'}
+              aria-expanded={roleMenuOpen}
+              title={t('agentRoles.chatMenu')}
+              aria-label={t('agentRoles.chatMenu')}
+              data-testid="chat-new-tab-roles"
+              style={{
+                background: roleMenuOpen ? 'rgba(255,255,255,0.1)' : 'none', border: 'none', color: roleMenuOpen ? '#fff' : 'rgba(255,255,255,0.4)',
+                cursor: 'pointer', padding: '4px 2px', borderRadius: 6,
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+              }}
+              onMouseEnter={(e) => { e.currentTarget.style.color = '#fff'; e.currentTarget.style.background = 'rgba(255,255,255,0.1)' }}
+              onMouseLeave={(e) => { if (roleMenuOpen) return; e.currentTarget.style.color = 'rgba(255,255,255,0.4)'; e.currentTarget.style.background = 'none' }}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M6 9l6 6 6-6" />
+              </svg>
+            </button>
+            {roleMenuOpen && (
+              <div
+                role="group"
+                aria-label={t('agentRoles.chatMenu')}
+                data-testid="chat-role-menu"
+                onPointerDown={stopHeaderDrag}
+                style={{
+                  position: 'absolute', top: 'calc(100% + 6px)', right: 0, zIndex: 30,
+                  minWidth: 210, maxWidth: 280, maxHeight: 320, overflowY: 'auto', padding: 4,
+                  background: '#161b22', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 10,
+                  boxShadow: '0 8px 24px rgba(0,0,0,0.45)', cursor: 'default',
+                }}
+              >
+                {chatRoles.map(role => (
+                  <button
+                    key={role.id}
+                    type="button"
+                    data-testid={`chat-role-${role.id}`}
+                    onClick={() => { setRoleMenuOpen(false); void openRoleChat(roleChatDetail(role)) }}
+                    style={{
+                      width: '100%', display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px',
+                      border: 'none', borderRadius: 7, background: 'none', color: 'rgba(255,255,255,0.85)',
+                      fontFamily: 'inherit', fontSize: 13, textAlign: 'left', cursor: 'pointer',
+                    }}
+                    onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.08)' }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = 'none' }}
+                  >
+                    <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 18, color: '#f97316', flexShrink: 0 }}>{role.icon}</span>
+                    <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{t('agentRoles.chatWith', { name: role.name })}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         {/* The dock is the main chat's; a tab's own window floats. Floating,
             the chat docks to either side (TASK-3648); docked, the one button
             undocks it, from whichever side. */}
@@ -9930,6 +10194,19 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         </div>
       )}
 
+      {/* A role's tab whose role was uninstalled (TASK-3711): said once, over
+          the composer, and Send stays off — there is no agent to answer. */}
+      {goneRole && (
+        <div
+          data-testid="chat-role-gone"
+          role="status"
+          style={{ padding: '6px 14px 0', display: 'flex', alignItems: 'flex-start', gap: 6, background: 'rgba(0,0,0,0.2)', fontSize: 11.5, color: '#fcd34d' }}
+        >
+          <span className="material-symbols-rounded" aria-hidden style={{ fontSize: 15, flexShrink: 0 }}>person_off</span>
+          <span style={{ flex: 1 }}>{t('agentRoles.roleGone', { name: goneRole.label })}</span>
+        </div>
+      )}
+
 
       {/* Desktop keeps the full-width text box over its action/settings row.
           Phones put attachment and mic/send beside the text, settings below. */}
@@ -10298,6 +10575,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           textSizeId={TEXT_SIZE_BAR_ID}
           textScale={textScalePref}
           onTextScaleChange={setTextScalePref}
+          roles={pinned ? undefined : chatRoles}
+          onRoleChat={(id) => {
+            closePhoneMenu()
+            const role = installedRoles?.find(r => r.id === id)
+            if (role && status === 'connected') void openRoleChat(roleChatDetail(role))
+          }}
         />
       )}
       {portraitComposer && plusSheetOpen && (
