@@ -1,0 +1,104 @@
+/**
+ * A voice call's engine: the part that turns an open microphone into a spoken
+ * conversation. Everything else — asking for the microphone, the timer, the
+ * card, the order things close in — belongs to the shell (`src/hooks/useCall.ts`),
+ * so every engine is started, muted and stopped the same way.
+ *
+ * `openclaw-live` is GPT-Live through OpenClaw Talk, `simple` is the box's own
+ * transcription, the normal chat turn and the box's own voice.
+ * `clawbox-ai-live` is a RESERVED id: nothing builds it yet and nothing may
+ * offer it.
+ */
+
+export type CallEngineId = "openclaw-live" | "clawbox-ai-live" | "simple";
+
+/** Why a call could not start, or ended by itself. Worded by the `call.*` texts. */
+export type CallErrorCode =
+  | "insecure"
+  | "mic_denied"
+  | "mic_lost"
+  | "no_engine"
+  | "chatgpt_required"
+  | "auth_failed"
+  | "limit"
+  | "busy"
+  | "network";
+
+export type CallEvent =
+  | { t: "state"; s: "listening" | "speaking" | "working" }
+  | { t: "transcript"; role: "user" | "assistant"; text: string; final: boolean }
+  | { t: "usage"; seconds: number }
+  /**
+   * Who opens the conversation: the assistant greets by voice (`spoken`), or
+   * the owner has to speak first and the screen says so.
+   */
+  | { t: "greeting"; spoken: boolean }
+  | { t: "error"; code: CallErrorCode; detail?: string }
+  | { t: "closed" };
+
+export interface CallStartOptions {
+  /** The conversation the call belongs to, for its whole life — also after the owner opens another tab. */
+  sessionKey: string;
+  mic: MediaStream;
+  output: HTMLAudioElement;
+  signal: AbortSignal;
+  on: (event: CallEvent) => void;
+}
+
+export interface CallEngine {
+  readonly id: CallEngineId;
+  /** False when the owner has to interrupt by hand: the screen says how. */
+  readonly fullDuplex: boolean;
+  /** The provider's id for this call, once there is one: its transcript rows are filed under it. */
+  readonly voiceSessionId?: string | null;
+  /** Resolves when the engine is listening. */
+  start(options: CallStartOptions): Promise<void>;
+  setMuted(muted: boolean): void;
+  /** A tap on the crab. Nothing to do on an engine whose provider hears interruptions itself. */
+  interrupt(): void;
+  /** How loud the assistant is right now, 0 to 1: the crab moves with it. */
+  outputLevel(): number;
+  /**
+   * Idempotent. Everything the ENGINE opened is closed before this returns;
+   * the promise only covers the goodbye to the other side. Never touches the
+   * microphone or the audio element: those are the shell's.
+   */
+  stop(reason: "hangup" | "error" | "pagehide"): Promise<void>;
+}
+
+/** A failure an engine already knows the owner's words for. */
+export class CallError extends Error {
+  constructor(readonly code: CallErrorCode, readonly detail?: string) {
+    super(detail ?? code);
+    this.name = "CallError";
+  }
+}
+
+/** The chat's own live gateway socket, as the live engine needs it. */
+export interface CallGateway {
+  request(method: string, params: Record<string, unknown>): Promise<unknown>;
+  /** Every event frame, of every session: the engine keeps only its own. */
+  onEvent(listener: (event: string, payload: Record<string, unknown>) => void): () => void;
+}
+
+export interface CallTurn {
+  text: string;
+  idempotencyKey: string;
+  sessionKey: string;
+}
+
+/** `acknowledged`: the turn was only accepted; its answer comes over the gateway socket. */
+export type CallTurnAnswer = { acknowledged: true } | { acknowledged: false; text: string };
+
+/** The Codex voices of GPT-Live (OpenClaw docs, nodes/talk.md). */
+export const CALL_VOICES = ["arbor", "breeze", "cove", "ember", "juniper", "maple", "sol", "spruce", "vale"] as const;
+export type CallVoice = (typeof CALL_VOICES)[number];
+export const DEFAULT_CALL_VOICE: CallVoice = "cove";
+export function isCallVoice(value: unknown): value is CallVoice {
+  return typeof value === "string" && (CALL_VOICES as readonly string[]).includes(value);
+}
+
+export const CALL_LIVE_PROVIDER = "openai";
+export const CALL_LIVE_MODEL = "gpt-live-1.1-codex";
+/** Where the browser posts its SDP offer; `src/app/plugins/openai/realtime/calls/route.ts` answers. */
+export const CALL_OFFER_PATH = "/plugins/openai/realtime/calls";

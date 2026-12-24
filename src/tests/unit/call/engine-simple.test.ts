@@ -1,0 +1,272 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CallEvent, CallTurn, CallTurnAnswer } from "@/lib/call/engine";
+import { createSimpleCallEngine, OTHER_RUN_GRACE_MS, SIMPLE_ANSWER_MAX_MS, spokenSentences, type SimpleCallMedia } from "@/lib/call/engine-simple";
+import { gatewayFromSocket } from "@/hooks/useCall";
+import { FakeGatewaySocket, FakeMic } from "@/tests/helpers/fake-call";
+
+/** The call made of the box's own parts: a level goes in, an utterance, a turn and a voice come out. */
+
+const KEY = "agent:main:main";
+const LOUD = 0.1;
+const QUIET = 0.0005;
+
+function rig({ gateway = false }: { gateway?: boolean } = {}) {
+  const socket = new FakeGatewaySocket();
+  let onLevel: ((rms: number, at: number) => void) | null = null;
+  const recordings: { finished: boolean; discarded: boolean }[] = [];
+  const played: { clip: Blob; end: () => void; stopped: boolean }[] = [];
+  const media: SimpleCallMedia = {
+    watchLevel: (_mic, listener) => { onLevel = listener; return () => { onLevel = null; }; },
+    record: () => {
+      const recording = { finished: false, discarded: false };
+      recordings.push(recording);
+      return {
+        finish: async () => { recording.finished = true; return new Blob(["utterance"], { type: "audio/webm" }); },
+        discard: () => { recording.discarded = true; },
+      };
+    },
+    play: (_output, clip, signal) => new Promise((resolve) => {
+      const playing = { clip, end: resolve, stopped: false };
+      played.push(playing);
+      signal.addEventListener("abort", () => { playing.stopped = true; resolve(); });
+    }),
+  };
+  const heard: string[] = [];
+  let status = 200;
+  const requests: { url: string; body: unknown }[] = [];
+  const doFetch = vi.fn(async (url: string, init?: RequestInit) => {
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : init?.body;
+    requests.push({ url, body });
+    if (url.endsWith("/chat/transcribe")) return new Response(JSON.stringify({ text: heard.shift() ?? "" }), { status });
+    if (url.endsWith("/tts/speak")) return new Response(new Blob([(body as { text: string }).text]), { status });
+    return new Response("{}");
+  });
+  const turns: CallTurn[] = [];
+  let reply: (turn: CallTurn) => Promise<CallTurnAnswer> = async () => ({ acknowledged: false, text: "Fine." });
+  const settledTurns: string[] = [];
+  const events: CallEvent[] = [];
+  const engine = createSimpleCallEngine({
+    sendTurn: (turn) => { turns.push(turn); return reply(turn); },
+    gateway: gateway ? gatewayFromSocket(socket as unknown as WebSocket, vi.fn()) : null,
+    onTurnSettled: (key) => settledTurns.push(key),
+    newId: () => `turn-${turns.length + 1}`,
+    media,
+    fetch: doFetch as unknown as typeof fetch,
+  });
+  const mic = new FakeMic();
+  let clock = 0;
+  const flush = () => vi.advanceTimersByTimeAsync(0);
+  /** The microphone at one level for a while. */
+  const hear = async (rms: number, ms: number) => {
+    for (let t = 0; t < ms; t += 20) onLevel?.(rms, clock += 20);
+    await flush();
+  };
+  return {
+    engine, events, turns, recordings, played, requests, settledTurns, socket, mic, hear, flush,
+    start: () => engine.start({ sessionKey: KEY, mic: mic as unknown as MediaStream, output: {} as HTMLAudioElement, signal: new AbortController().signal, on: (event) => events.push(event) }),
+    /** The owner says something, whole: 1 s of voice and the pause after it. */
+    say: async (text: string) => { heard.push(text); await hear(QUIET, 1_200); await hear(LOUD, 1_000); await hear(QUIET, 800); },
+    answerWith: (next: typeof reply) => { reply = next; },
+    failWith: (next: number) => { status = next; },
+    watching: () => onLevel !== null,
+    states: () => events.flatMap((event) => (event.t === "state" ? [event.s] : [])),
+    said: () => events.flatMap((event) => (event.t === "transcript" ? [`${event.role}: ${event.text}`] : [])),
+    spoken: () => requests.filter((request) => request.url.endsWith("/tts/speak")).map((request) => request.body as { text: string; purpose: string }),
+  };
+}
+
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => { vi.useRealTimers(); });
+
+describe("a turn", () => {
+  it("goes utterance, transcription, chat turn, spoken answer, and back to listening", async () => {
+    const call = rig();
+    await call.start();
+    expect(call.requests[0].url).toBe("/setup-api/tts/warm");
+    expect(call.events).toContainEqual({ t: "greeting", spoken: false });
+    await call.say("How are you?");
+    expect(call.recordings).toEqual([{ finished: true, discarded: false }]);
+    expect(call.turns).toEqual([{ text: "How are you?", idempotencyKey: "turn-1", sessionKey: KEY }]);
+    expect(call.spoken()).toMatchObject([{ text: "Fine.", purpose: "call" }]);
+    expect(call.states()).toEqual(["listening", "working", "speaking"]);
+    call.played[0].end();
+    await call.flush();
+    expect(call.states()).toEqual(["listening", "working", "speaking", "listening"]);
+    expect(call.said()).toEqual(["user: How are you?", "assistant: Fine."]);
+    expect(call.settledTurns).toEqual([KEY]);
+  });
+
+  it("goes nowhere when nothing was understood", async () => {
+    const call = rig();
+    await call.start();
+    await call.say("");
+    expect(call.turns).toEqual([]);
+    expect(call.states()).toEqual(["listening", "listening"]);
+  });
+
+  describe("on a harness that only acknowledges the turn", () => {
+    async function asked() {
+      const call = rig({ gateway: true });
+      call.answerWith(async () => ({ acknowledged: true }));
+      await call.start();
+      await call.say("What is on today?");
+      const final = async (sessionKey: string, runId: string, text: string) => {
+        call.socket.frame("chat", { sessionKey, runId, state: "final", message: { role: "assistant", content: [{ type: "text", text }] } });
+        await call.flush();
+      };
+      return { ...call, final, begins: (runId: string) => call.socket.frame("agent", { sessionKey: KEY, runId, stream: "lifecycle", data: { phase: "start" } }) };
+    }
+
+    it("speaks the answer of its own conversation and run", async () => {
+      const call = await asked();
+      await call.final("agent:main:other", "turn-1", "Another tab.");
+      await call.final(KEY, "typed-1", "The typed one.");
+      expect(call.spoken()).toEqual([]);
+      await call.final(KEY, "turn-1", "Two meetings.");
+      expect(call.spoken()).toMatchObject([{ text: "Two meetings." }]);
+    });
+
+    it("lets a run that was in the way end, and waits for its own however long that takes", async () => {
+      const call = await asked();
+      await call.final(KEY, "typed-1", "The typed one.");
+      await vi.advanceTimersByTimeAsync(OTHER_RUN_GRACE_MS - 100);
+      call.begins("turn-1");
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(call.spoken()).toEqual([]);
+      await call.final(KEY, "turn-1", "Two meetings.");
+      expect(call.spoken()).toMatchObject([{ text: "Two meetings." }]);
+    });
+
+    it("takes the answer of the run it was folded into, when none of its own ever begins", async () => {
+      const call = await asked();
+      await call.final(KEY, "typed-1", "Both at once: two meetings.");
+      await vi.advanceTimersByTimeAsync(OTHER_RUN_GRACE_MS);
+      expect(call.spoken()).toMatchObject([{ text: "Both at once: two meetings." }]);
+    });
+  });
+
+  it("stops waiting for an answer after two minutes and listens again", async () => {
+    const call = rig();
+    call.answerWith(() => new Promise(() => {}));
+    await call.start();
+    await call.say("Something long");
+    await vi.advanceTimersByTimeAsync(SIMPLE_ANSWER_MAX_MS - 1);
+    expect(call.states().at(-1)).toBe("working");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(call.states().at(-1)).toBe("listening");
+  });
+
+  it("holds the line through one that broke, and gives up at the third in a row", async () => {
+    const call = rig();
+    call.failWith(503);
+    await call.start();
+    await call.say("one");
+    await call.say("two");
+    expect(call.events.some((event) => event.t === "error")).toBe(false);
+    expect(call.states().at(-1)).toBe("listening");
+    await call.say("three");
+    expect(call.events).toContainEqual(expect.objectContaining({ t: "error", code: "network" }));
+  });
+});
+
+describe("interrupting", () => {
+  const speaking = async () => {
+    const call = rig();
+    call.answerWith(async () => ({ acknowledged: false, text: `${"This is a long first sentence about the weather and what to wear. "}${"This is the second one, which nobody wants to hear any more."}` }));
+    await call.start();
+    await call.say("Tell me about the weather");
+    expect(call.states().at(-1)).toBe("speaking");
+    return call;
+  };
+
+  it("by a tap: silent at once, listening, and the next sentence never plays", async () => {
+    const call = await speaking();
+    call.engine.interrupt();
+    expect(call.played[0].stopped).toBe(true);
+    expect(call.states().at(-1)).toBe("listening");
+    await call.flush();
+    expect(call.played).toHaveLength(1);
+    // The answer stays in the chat, whole.
+    expect(call.said().at(-1)).toContain("the second one");
+  });
+
+  it("by a quarter of a second of voice, already recording what is said", async () => {
+    const call = await speaking();
+    const before = call.recordings.length;
+    await call.hear(LOUD, 240);
+    expect(call.played[0].stopped).toBe(false);
+    await call.hear(LOUD, 60);
+    expect(call.played[0].stopped).toBe(true);
+    expect(call.recordings).toHaveLength(before + 1);
+    expect(call.recordings.at(-1)).toEqual({ finished: false, discarded: false });
+    expect(call.states().at(-1)).toBe("listening");
+    await call.hear(LOUD, 600);
+    await call.hear(QUIET, 800);
+    expect(call.recordings.at(-1)!.finished).toBe(true);
+  });
+
+  it("while it thinks: the turn goes on in the chat, only the wait is over", async () => {
+    const call = rig();
+    let answer!: (value: CallTurnAnswer) => void;
+    call.answerWith(() => new Promise((resolve) => { answer = resolve; }));
+    await call.start();
+    await call.say("Look something up");
+    call.engine.interrupt();
+    expect(call.states().at(-1)).toBe("listening");
+    answer({ acknowledged: false, text: "Found it." });
+    await call.flush();
+    expect(call.spoken()).toEqual([]);
+    expect(call.settledTurns).toEqual([KEY]);
+  });
+});
+
+it("plays sentence after sentence, fetching the next while one plays", async () => {
+  const call = rig();
+  call.answerWith(async () => ({ acknowledged: false, text: "This is the first sentence, and it is long enough to stand alone. This is the second sentence, and it is long enough as well." }));
+  await call.start();
+  await call.say("Go on");
+  expect(call.played).toHaveLength(1);
+  expect(call.spoken()).toHaveLength(2);
+  call.played[0].end();
+  await call.flush();
+  expect(call.played).toHaveLength(2);
+  expect(call.states().filter((state) => state === "speaking")).toHaveLength(1);
+});
+
+it("drops what was being said when the owner mutes, and hears nothing until unmuted", async () => {
+  const call = rig();
+  await call.start();
+  await call.hear(QUIET, 1_200);
+  await call.hear(LOUD, 600);
+  call.engine.setMuted(true);
+  expect(call.recordings).toEqual([{ finished: false, discarded: true }]);
+  await call.hear(LOUD, 2_000);
+  await call.hear(QUIET, 1_000);
+  expect(call.recordings).toHaveLength(1);
+  call.engine.setMuted(false);
+  await call.say("Back again");
+  expect(call.turns).toHaveLength(1);
+});
+
+it("stops listening, recording and speaking when the call is over, and never touches the microphone", async () => {
+  const call = rig();
+  await call.start();
+  await call.say("Hello");
+  const events = call.events.length;
+  await call.engine.stop("hangup");
+  await call.engine.stop("hangup");
+  expect(call.played[0].stopped).toBe(true);
+  expect(call.watching()).toBe(false);
+  await call.flush();
+  expect(call.events).toHaveLength(events);
+  expect(call.mic.tracks[0].readyState).toBe("live");
+});
+
+it("cuts an answer where a voice would breathe, short ones together", () => {
+  expect(spokenSentences("Yes. It is. The report is ready and I have put it in your Documents folder. Shall I send it?")).toEqual([
+    "Yes. It is. The report is ready and I have put it in your Documents folder.",
+    "Shall I send it?",
+  ]);
+  expect(spokenSentences("")).toEqual([]);
+  expect(spokenSentences("One line\nand another")).toEqual(["One line and another"]);
+});

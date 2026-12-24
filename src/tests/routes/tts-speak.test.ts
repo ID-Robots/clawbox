@@ -15,6 +15,7 @@ const inventoryMock = vi.fn();
 const stateMock = vi.fn();
 const autoReplyMock = vi.fn();
 const speakReplyMock = vi.fn();
+const ownerMock = vi.fn();
 
 vi.mock("@/lib/openclaw-config", () => ({
   openclawIsAbsent: () => false,
@@ -28,6 +29,10 @@ vi.mock("@/lib/voice-output-store", () => ({
   readVoiceState: (...a: unknown[]) => stateMock(...a),
   readLocalVoice: async () => null,
 }));
+vi.mock("@/lib/owner-session", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/owner-session")>();
+  return { ...actual, hasOwnerSession: (...a: unknown[]) => ownerMock(...a) };
+});
 vi.mock("@/lib/voice-reply", () => ({ getVoiceAutoReply: (...a: unknown[]) => autoReplyMock(...a) }));
 vi.mock("@/lib/voice-speak", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/voice-speak")>();
@@ -90,6 +95,28 @@ describe("POST /setup-api/tts/speak", () => {
     expect(res.status).toBe(409);
     expect((await res.json()).code).toBe("switched_off");
     expect(speakReplyMock).not.toHaveBeenCalled();
+  });
+
+  it("speaks in the owner's call while the switch is off, and still not for another site or another person", async () => {
+    autoReplyMock.mockResolvedValue(false);
+    ownerMock.mockResolvedValue(true);
+    const { POST } = await route();
+    expect((await POST(post({ text: "hello", purpose: "call" }))).status).toBe(200);
+    expect(speakReplyMock).toHaveBeenCalledTimes(1);
+
+    const elsewhere = new Request("http://box.local/setup-api/tts/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", host: "box.local", origin: "https://evil.example" },
+      body: JSON.stringify({ text: "hello", purpose: "call" }),
+    });
+    const res = await POST(elsewhere);
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe("cross_origin");
+
+    expect((await POST(post({ text: "hello", purpose: "other" }))).status).toBe(409);
+    ownerMock.mockResolvedValue(false);
+    expect((await POST(post({ text: "hello", purpose: "call" }))).status).toBe(409);
+    expect(speakReplyMock).toHaveBeenCalledTimes(1);
   });
 
   it("speaks Opus for a browser that said it plays Opus", async () => {

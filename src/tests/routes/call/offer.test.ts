@@ -1,0 +1,179 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+
+/**
+ * POST /plugins/openai/realtime/calls — the page's SDP offer on its way to the
+ * gateway. The real `proxyGatewayRequest` runs underneath, so what is asserted
+ * is what leaves the box: only the offer, its type and the one-use secret.
+ */
+
+const owner = vi.fn();
+const absent = vi.fn();
+const harness = vi.fn();
+vi.mock("@/lib/owner-session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/owner-session")>()),
+  hasOwnerSession: (...args: unknown[]) => owner(...args),
+}));
+vi.mock("@/lib/openclaw-config", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/openclaw-config")>()),
+  openclawIsAbsent: () => absent(),
+}));
+vi.mock("@/lib/harness", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/harness")>()),
+  getActiveHarness: async () => harness(),
+}));
+
+import * as route from "@/app/plugins/openai/realtime/calls/route";
+
+const SECRET = "ek_one_use_secret";
+const OFFER = "v=0\r\no=- 1 2 IN IP4 192.0.2.7\r\ns=private-sdp\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
+const URL_ = "https://box.example/plugins/openai/realtime/calls";
+
+let upstream: { url: string; init: RequestInit; body: string } | null;
+let answer: () => Response | Promise<Response>;
+const logged: unknown[][] = [];
+
+function offer({ headers = {}, body = OFFER, drop = [] }: { headers?: Record<string, string>; body?: BodyInit; drop?: string[] } = {}) {
+  const all = new Headers({
+    host: "box.example",
+    origin: "https://box.example",
+    cookie: "clawbox_session=owner-cookie",
+    authorization: `Bearer ${SECRET}`,
+    "content-type": "application/sdp",
+    "x-forwarded-for": "203.0.113.9",
+    "x-forwarded-host": "box.example",
+    "x-forwarded-proto": "https",
+    "x-real-ip": "203.0.113.9",
+    ...headers,
+  });
+  for (const name of drop) all.delete(name);
+  return new NextRequest(URL_, { method: "POST", headers: all, body, ...(typeof body === "string" ? {} : { duplex: "half" }) } as ConstructorParameters<typeof NextRequest>[1]);
+}
+
+beforeEach(() => {
+  owner.mockResolvedValue(true);
+  absent.mockReturnValue(false);
+  harness.mockReturnValue("openclaw");
+  upstream = null;
+  answer = () => new Response("v=0 the answer", { status: 201, headers: { "Content-Type": "application/sdp" } });
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+    upstream = { url: String(url), init, body: await new Response(init.body).text() };
+    return answer();
+  }));
+  logged.length = 0;
+  for (const level of ["log", "info", "warn", "error", "debug"] as const) {
+    vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logged.push(args); });
+  }
+});
+afterEach(() => { vi.unstubAllGlobals(); });
+
+describe("the offer that goes through", () => {
+  it("reaches the gateway's own route with the offer, its type and the secret, and nothing else of the request", async () => {
+    const res = await route.POST(offer());
+    expect(res.status).toBe(201);
+    expect(await res.text()).toBe("v=0 the answer");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+
+    expect(upstream!.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/plugins\/openai\/realtime\/calls$/);
+    expect(upstream!.body).toBe(OFFER);
+    const headers = new Headers(upstream!.init.headers);
+    expect(headers.get("authorization")).toBe(`Bearer ${SECRET}`);
+    expect(headers.get("content-type")).toBe("application/sdp");
+    expect(headers.get("cookie")).toBeNull();
+    const names = [...headers.keys()];
+    expect(names.filter((name) => name.startsWith("x-forwarded") || name === "x-real-ip" || name === "forwarded")).toEqual([]);
+    // `accept-encoding` and `origin` are the proxy's own, the same for every request.
+    expect(names.filter((name) => !["accept-encoding", "authorization", "content-type", "origin"].includes(name))).toEqual([]);
+  });
+
+  it("never carries a query of the page's along", async () => {
+    const request = new NextRequest(`${URL_}?token=x`, { method: "POST", headers: offer().headers, body: OFFER });
+    await route.POST(request);
+    expect(upstream!.url).not.toContain("?");
+  });
+
+  it("hands the gateway's refusal back as it is", async () => {
+    answer = () => new Response("ChatGPT authentication failed", { status: 403 });
+    const res = await route.POST(offer());
+    expect(res.status).toBe(403);
+    expect(await res.text()).toBe("ChatGPT authentication failed");
+  });
+});
+
+describe("the offer that is refused", () => {
+  const refused = async (request: NextRequest, status: number, code: string) => {
+    const res = await route.POST(request);
+    expect(res.status).toBe(status);
+    expect((await res.json()).code).toBe(code);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(fetch).not.toHaveBeenCalled();
+  };
+
+  it("from anyone but the owner", async () => {
+    owner.mockResolvedValue(false);
+    await refused(offer(), 403, "owner_only");
+  });
+
+  it("from another site's page", async () => {
+    await refused(offer({ headers: { origin: "https://evil.example" } }), 403, "cross_origin");
+    await refused(offer({ drop: ["origin"], headers: { "sec-fetch-site": "cross-site" } }), 403, "cross_origin");
+  });
+
+  it("of another content type", async () => {
+    await refused(offer({ headers: { "content-type": "application/json" } }), 415, "bad_type");
+    await refused(offer({ drop: ["content-type"], body: new Blob([OFFER]).stream() as unknown as BodyInit }), 415, "bad_type");
+  });
+
+  it("without the one-use secret", async () => {
+    await refused(offer({ drop: ["authorization"] }), 401, "no_secret");
+    await refused(offer({ headers: { authorization: "Basic abc" } }), 401, "no_secret");
+  });
+
+  it("over 64 KB, with a stated length and without one", async () => {
+    const big = "a".repeat(64 * 1024 + 1);
+    await refused(offer({ body: big, headers: { "content-length": String(big.length) } }), 413, "too_large");
+    const chunks = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let i = 0; i < 5; i++) controller.enqueue(new Uint8Array(16 * 1024));
+        controller.close();
+      },
+    });
+    await refused(offer({ body: chunks as unknown as BodyInit }), 413, "too_large");
+  });
+
+  it("empty", async () => {
+    await refused(offer({ body: "  \r\n" }), 400, "bad_offer");
+  });
+
+  it("on a box that runs no gateway", async () => {
+    harness.mockReturnValue("hermes");
+    await refused(offer(), 404, "not_found");
+    harness.mockReturnValue("openclaw");
+    absent.mockReturnValue(true);
+    await refused(offer(), 404, "not_found");
+  });
+});
+
+it("takes exactly 64 KB", async () => {
+  expect((await route.POST(offer({ body: "a".repeat(64 * 1024) }))).status).toBe(201);
+});
+
+it("answers POST alone", () => {
+  const methods = ["GET", "HEAD", "PUT", "PATCH", "DELETE", "OPTIONS", "POST"].filter((method) => method in route);
+  expect(methods).toEqual(["POST"]);
+});
+
+it("never writes the secret or the SDP to the log, whatever happens", async () => {
+  await route.POST(offer());
+  answer = () => { throw new Error(`connect failed for ${SECRET}`); };
+  expect((await route.POST(offer())).status).toBe(502);
+  owner.mockResolvedValue(false);
+  await route.POST(offer());
+  owner.mockResolvedValue(true);
+  await route.POST(offer({ body: `${OFFER}${"a".repeat(70_000)}` }));
+  await route.POST(offer({ headers: { "content-type": "text/plain" } }));
+  const text = JSON.stringify(logged);
+  expect(text).not.toContain(SECRET);
+  expect(text).not.toContain("private-sdp");
+  expect(text).not.toContain("192.0.2.7");
+});

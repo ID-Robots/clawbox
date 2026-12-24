@@ -1,0 +1,130 @@
+import type { CallErrorCode } from "./engine";
+
+/**
+ * What a voice call is doing, as one pure function: no timers, no media, no
+ * React. `src/hooks/useCall.ts` feeds it and acts on what comes out.
+ *
+ *   idle → connecting → listening ⇄ speaking
+ *                       listening | speaking → working → listening | speaking
+ *   any live phase → ended | error → idle
+ *
+ * `muted` and `minimised` are flags beside the phase, not phases: a muted call
+ * still speaks and a minimised one still listens.
+ */
+
+export type CallPhase = "idle" | "connecting" | "listening" | "speaking" | "working" | "ended" | "error";
+
+/** Why a call is over without anything having gone wrong. */
+export type CallEndReason = "hangup" | "closed" | "pagehide" | "signed_out" | "time_limit";
+
+export interface CallState {
+  phase: CallPhase;
+  muted: boolean;
+  minimised: boolean;
+  /** The press on Call: the timer counts from here, so it shows 00:00 at once. */
+  startedAt: number | null;
+  /** When it stopped, whichever way. The timer stands still from here. */
+  endedAt: number | null;
+  endReason: CallEndReason | null;
+  error: { code: CallErrorCode; detail?: string } | null;
+}
+
+export const IDLE_CALL: CallState = Object.freeze({
+  phase: "idle",
+  muted: false,
+  minimised: false,
+  startedAt: null,
+  endedAt: null,
+  endReason: null,
+  error: null,
+});
+
+/** How long a call may take to connect before it is given up. */
+export const CALL_CONNECT_TIMEOUT_MS = 20_000;
+/** The gateway ends a realtime voice session after 30 minutes; the page stops at the same mark. */
+export const CALL_MAX_MS = 30 * 60_000;
+/** How long an ended or failed call stays before a new one may start. */
+export const CALL_SETTLE_MS = 1_500;
+
+export type CallAction =
+  | { type: "press"; at: number }
+  | { type: "ready" }
+  | { type: "engine"; state: "listening" | "speaking" | "working" }
+  | { type: "mute"; muted: boolean }
+  | { type: "minimise"; minimised: boolean }
+  | { type: "end"; at: number; reason: CallEndReason }
+  | { type: "fail"; at: number; code: CallErrorCode; detail?: string }
+  | { type: "settle" };
+
+/** Is there a call to hang up: it holds the microphone, or is about to. */
+export function isCallLive(phase: CallPhase): boolean {
+  return phase === "connecting" || phase === "listening" || phase === "speaking" || phase === "working";
+}
+
+export function callReducer(state: CallState, action: CallAction): CallState {
+  switch (action.type) {
+    case "press":
+      // Only the owner's press starts a call, and only when none is there.
+      return state.phase === "idle" ? { ...IDLE_CALL, phase: "connecting", startedAt: action.at } : state;
+    case "ready":
+      return state.phase === "connecting" ? { ...state, phase: "listening" } : state;
+    case "engine":
+      // Not before `ready`: a level or a tool event that arrives while the
+      // line is still opening must not announce a call nobody can talk in.
+      if (!isCallLive(state.phase) || state.phase === "connecting" || state.phase === action.state) return state;
+      return { ...state, phase: action.state };
+    case "mute":
+      return isCallLive(state.phase) && state.muted !== action.muted ? { ...state, muted: action.muted } : state;
+    case "minimise":
+      return isCallLive(state.phase) && state.minimised !== action.minimised
+        ? { ...state, minimised: action.minimised }
+        : state;
+    case "end":
+      return isCallLive(state.phase)
+        ? { ...state, phase: "ended", endedAt: action.at, endReason: action.reason, minimised: false, muted: false }
+        : state;
+    case "fail":
+      return isCallLive(state.phase)
+        ? {
+            ...state,
+            phase: "error",
+            endedAt: action.at,
+            minimised: false,
+            muted: false,
+            error: { code: action.code, ...(action.detail ? { detail: action.detail } : {}) },
+          }
+        : state;
+    case "settle":
+      return state.phase === "ended" || state.phase === "error" ? IDLE_CALL : state;
+  }
+}
+
+/** How long the call has lasted, for the timer and the card. */
+export function callDurationMs(state: Pick<CallState, "startedAt" | "endedAt">, now: number): number {
+  if (state.startedAt === null) return 0;
+  return Math.max(0, (state.endedAt ?? now) - state.startedAt);
+}
+
+/** The live timer: `00:38`, and `1:02:07` past the hour. */
+export function formatCallTimer(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const two = (n: number) => String(n).padStart(2, "0");
+  const hours = Math.floor(total / 3600);
+  const rest = `${two(Math.floor((total % 3600) / 60))}:${two(total % 60)}`;
+  return hours ? `${hours}:${rest}` : rest;
+}
+
+/* ── One call at a time ────────────────────────────────────────────────────
+ * Several chats can be mounted in one page (the desktop's popup and every
+ * window opened beside it), each with a hook of its own, so "is there a call"
+ * cannot be component state. */
+
+let lineHolder: symbol | null = null;
+
+/** Take the page's one line, or null when another chat's call has it. */
+export function claimCallLine(): { release: () => void } | null {
+  if (lineHolder) return null;
+  const me = Symbol("call");
+  lineHolder = me;
+  return { release: () => { if (lineHolder === me) lineHolder = null; } };
+}

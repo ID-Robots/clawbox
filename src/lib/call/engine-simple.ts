@@ -1,0 +1,431 @@
+import { isInterSessionEnvelope, isSentinel } from "@/lib/chat-sentinels";
+import { readLiveReply } from "@/lib/chat-transcript-reconcile";
+import { pickRecordingMimeType, recordingFileName } from "@/lib/chat-voice-input";
+import { speechTextFor } from "@/lib/speech-text";
+import { playableReplyFormats } from "@/lib/voice-reply-format";
+import {
+  CallError,
+  type CallEngine,
+  type CallEvent,
+  type CallGateway,
+  type CallStartOptions,
+  type CallTurn,
+  type CallTurnAnswer,
+} from "./engine";
+import { createVad, VAD_BARGE_IN_MS, VAD_FRAME_MS, VAD_START_MS, type Vad } from "./vad";
+
+/**
+ * A call out of the parts every ClawBox already has: listen for an utterance,
+ * transcribe it on the box, send it as an ordinary chat turn, speak the answer
+ * sentence by sentence. A turn takes a few seconds, so the screen says it is
+ * the slower kind — but it works on OpenClaw and Hermes alike, and with no
+ * ChatGPT sign-in.
+ *
+ * Half duplex: the box cannot tell the owner's voice from its own while it
+ * speaks, beyond what the browser's echo canceller does. So a tap on the crab
+ * stops it, and so does a quarter of a second of clear speech.
+ */
+
+/** The longest wait for one answer. It still lands in the chat, just unspoken. */
+export const SIMPLE_ANSWER_MAX_MS = 120_000;
+const TRANSCRIBE_TIMEOUT_MS = 90_000;
+/** Sentences shorter than this are spoken together with the next: one request each would stutter. */
+const MIN_SPOKEN_CHARS = 60;
+/**
+ * How long another run's answer waits for ours to show up before it is taken
+ * for ours. A turn sent while the conversation is busy either gets its own run
+ * the moment the other is over, or was folded into that one and never will.
+ */
+export const OTHER_RUN_GRACE_MS = 4_000;
+/** Exchanges in a row that broke — not transcribed, not answered, not spoken — before the call gives up. */
+const MAX_FAILURES = 3;
+
+export interface CallRecording {
+  /** The finished recording; null when nothing was caught. */
+  finish(): Promise<Blob | null>;
+  discard(): void;
+}
+
+/** What the engine needs from the browser, apart so a test can speak and listen without one. */
+export interface SimpleCallMedia {
+  /** Reads the microphone's level on every frame until the returned function is called. */
+  watchLevel(mic: MediaStream, onLevel: (rms: number, at: number) => void): () => void;
+  record(mic: MediaStream): CallRecording;
+  /** Resolves when the clip has played to its end or `signal` aborts; rejects when it cannot play. */
+  play(output: HTMLAudioElement, clip: Blob, signal: AbortSignal, onLevel?: (level: number) => void): Promise<void>;
+}
+
+export interface SimpleCallOptions {
+  sendTurn(turn: CallTurn): Promise<CallTurnAnswer>;
+  /** Where an acknowledged turn's answer arrives; absent on a harness that answers directly. */
+  gateway: CallGateway | null;
+  /** A turn of this call has settled, one way or another. */
+  onTurnSettled?: (sessionKey: string) => void;
+  newId: () => string;
+  media?: SimpleCallMedia;
+  fetch?: typeof fetch;
+}
+
+/** The answer cut into what is said in one breath. */
+export function spokenSentences(text: string): string[] {
+  const parts: string[] = [];
+  for (const line of text.split("\n")) {
+    if (typeof Intl !== "undefined" && "Segmenter" in Intl) {
+      for (const { segment } of new Intl.Segmenter(undefined, { granularity: "sentence" }).segment(line)) parts.push(segment);
+    } else {
+      parts.push(...(line.match(/[^.!?。！？]+[.!?。！？]*\s*/g) ?? [line]));
+    }
+  }
+  const out: string[] = [];
+  for (const part of parts.map((p) => p.trim()).filter(Boolean)) {
+    const last = out[out.length - 1];
+    if (last !== undefined && last.length < MIN_SPOKEN_CHARS) out[out.length - 1] = `${last} ${part}`;
+    else out.push(part);
+  }
+  return out;
+}
+
+/** `signal`, or `ms` from now, whichever is first. By hand: `AbortSignal.any` is missing on phones still in use. */
+function withDeadline(signal: AbortSignal, ms: number): { signal: AbortSignal; done: () => void } {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal.aborted) abort();
+  signal.addEventListener("abort", abort, { once: true });
+  const timer = setTimeout(abort, ms);
+  return { signal: controller.signal, done: () => { clearTimeout(timer); signal.removeEventListener("abort", abort); } };
+}
+
+const LEVEL_STEP_S = 0.05;
+
+/** How loud a clip is over its length, read ahead of playing it: the output itself is never rerouted. */
+async function clipLevels(clip: Blob): Promise<number[]> {
+  const decoded = await new OfflineAudioContext(1, 1, 24_000).decodeAudioData(await clip.arrayBuffer());
+  const samples = decoded.getChannelData(0);
+  const step = Math.max(1, Math.round(decoded.sampleRate * LEVEL_STEP_S));
+  const levels: number[] = [];
+  for (let from = 0; from < samples.length; from += step) {
+    let sum = 0;
+    const to = Math.min(samples.length, from + step);
+    for (let i = from; i < to; i++) sum += samples[i] * samples[i];
+    levels.push(Math.sqrt(sum / (to - from)));
+  }
+  return levels;
+}
+
+export const browserCallMedia: SimpleCallMedia = {
+  watchLevel(mic, onLevel) {
+    const Context = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const context = new Context();
+    // Suspended until the page has been touched; a call only starts from a press.
+    if (context.state === "suspended") void context.resume().catch(() => {});
+    const source = context.createMediaStreamSource(mic);
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 1024;
+    source.connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    const timer = setInterval(() => {
+      analyser.getFloatTimeDomainData(samples);
+      let sum = 0;
+      for (const sample of samples) sum += sample * sample;
+      onLevel(Math.sqrt(sum / samples.length), performance.now());
+    }, VAD_FRAME_MS);
+    return () => {
+      clearInterval(timer);
+      source.disconnect();
+      void context.close().catch(() => {});
+    };
+  },
+  record(mic) {
+    const mimeType = pickRecordingMimeType();
+    const recorder = new MediaRecorder(mic, mimeType ? { mimeType } : undefined);
+    const chunks: Blob[] = [];
+    recorder.ondataavailable = (event) => { if (event.data.size > 0) chunks.push(event.data); };
+    const stopped = new Promise<void>((resolve) => { recorder.onstop = () => resolve(); recorder.onerror = () => resolve(); });
+    recorder.start();
+    const stop = () => { if (recorder.state !== "inactive") { try { recorder.stop(); } catch { /* the microphone went first */ } } };
+    return {
+      async finish() {
+        stop();
+        await stopped;
+        return chunks.length ? new Blob(chunks, { type: recorder.mimeType || mimeType || "audio/webm" }) : null;
+      },
+      discard() { recorder.ondataavailable = null; stop(); },
+    };
+  },
+  play(output, clip, signal, onLevel) {
+    return new Promise<void>((resolve, reject) => {
+      if (signal.aborted) { resolve(); return; }
+      const url = URL.createObjectURL(clip);
+      let meter: ReturnType<typeof setInterval> | undefined;
+      let over = false;
+      if (onLevel) {
+        void clipLevels(clip).then((levels) => {
+          if (!over) meter = setInterval(() => onLevel(levels[Math.floor(output.currentTime / LEVEL_STEP_S)] ?? 0), LEVEL_STEP_S * 1000);
+        }).catch(() => { /* the crab keeps still; the voice does not need this */ });
+      }
+      const settle = (done: () => void) => {
+        over = true;
+        clearInterval(meter);
+        onLevel?.(0);
+        signal.removeEventListener("abort", onAbort);
+        output.onended = null;
+        output.onerror = null;
+        output.pause();
+        output.removeAttribute("src");
+        URL.revokeObjectURL(url);
+        done();
+      };
+      const onAbort = () => settle(resolve);
+      signal.addEventListener("abort", onAbort, { once: true });
+      output.onended = () => settle(resolve);
+      output.onerror = () => settle(() => reject(new Error("The spoken answer could not be played.")));
+      output.src = url;
+      Promise.resolve(output.play()).catch((err) => { if (!signal.aborted) settle(() => reject(err)); });
+    });
+  },
+};
+
+export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
+  const doFetch = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+  const media = options.media ?? browserCallMedia;
+
+  let call: CallStartOptions | null = null;
+  let stopped = false;
+  let muted = false;
+  let offLevel: (() => void) | null = null;
+  let recording: CallRecording | null = null;
+  let failures = 0;
+  let loudness = 0;
+  const vad: Vad = createVad();
+
+  /**
+   * `listening` hears the owner; `speaking` too, for an interruption; from the
+   * end of an utterance to its answer nobody is listened to (`busy`).
+   */
+  let ears: "listening" | "speaking" | "busy" = "listening";
+  /** The utterance being worked on, or the answer being spoken: aborted by an interruption. */
+  let exchange: AbortController | null = null;
+
+  const emit = (event: CallEvent) => { if (!stopped) call?.on(event); };
+
+  const dropRecording = () => { recording?.discard(); recording = null; };
+
+  const listen = () => {
+    if (stopped) return;
+    ears = "listening";
+    vad.setStartMs(VAD_START_MS);
+    emit({ t: "state", s: "listening" });
+  };
+
+  /** Stop what is being said (or thought about) and hear the owner again. */
+  const cutShort = () => {
+    exchange?.abort();
+    exchange = null;
+    listen();
+  };
+
+  const transcribe = async (clip: Blob, signal: AbortSignal): Promise<string> => {
+    const form = new FormData();
+    form.append("file", clip, recordingFileName(clip.type));
+    const limit = withDeadline(signal, TRANSCRIBE_TIMEOUT_MS);
+    try {
+      const res = await doFetch("/setup-api/chat/transcribe", { method: "POST", body: form, signal: limit.signal });
+      if (!res.ok) throw new Error(`transcribe ${res.status}`);
+      const payload = (await res.json().catch(() => null)) as { text?: unknown } | null;
+      return typeof payload?.text === "string" ? payload.text.trim() : "";
+    } finally {
+      limit.done();
+    }
+  };
+
+  /** The answer to a turn the gateway only acknowledged, off the call's own conversation. */
+  const answerOverGateway = (sessionKey: string, runId: string, signal: AbortSignal) => {
+    let off: (() => void) | undefined;
+    let standIn: ReturnType<typeof setTimeout> | undefined;
+    const answer = new Promise<string>((resolve) => {
+      // The gateway names a turn's run after the key it was sent with. A run of
+      // another name is a message typed during the call, or a question of this
+      // call the owner talked over: its answer is not this one's.
+      let ownSeen = false;
+      off = options.gateway?.onEvent((name, payload) => {
+        if (payload.sessionKey !== sessionKey || (name !== "chat" && name !== "agent")) return;
+        const own = payload.runId === runId;
+        if (own) { ownSeen = true; clearTimeout(standIn); }
+        if (name !== "chat" || (!own && ownSeen)) return;
+        if (payload.state === "final") {
+          const reply = readLiveReply(payload.message);
+          const text = isInterSessionEnvelope(reply.raw, payload.message) ? "" : reply.text;
+          if (own) resolve(text);
+          else if (text) {
+            clearTimeout(standIn);
+            standIn = setTimeout(() => resolve(text), OTHER_RUN_GRACE_MS);
+          }
+        } else if (own && (payload.state === "error" || payload.state === "aborted")) resolve("");
+      });
+      signal.addEventListener("abort", () => resolve(""), { once: true });
+    });
+    return { answer, off: () => { clearTimeout(standIn); off?.(); } };
+  };
+
+  const askAssistant = async (text: string, signal: AbortSignal): Promise<string> => {
+    if (!call) return "";
+    const { sessionKey } = call;
+    const idempotencyKey = options.newId();
+    const limit = withDeadline(signal, SIMPLE_ANSWER_MAX_MS);
+    const patience = limit.signal;
+    // Subscribed before the send: a short answer can beat its own receipt.
+    const pending = answerOverGateway(sessionKey, idempotencyKey, patience);
+    try {
+      // Only the wait is cut short by an interruption, never the turn: what the
+      // owner asked is answered in the chat either way.
+      const sent = options.sendTurn({ text, idempotencyKey, sessionKey });
+      void sent
+        .then((answer) => (answer.acknowledged ? pending.answer : undefined))
+        .catch(() => {})
+        .then(() => options.onTurnSettled?.(sessionKey));
+      const gaveUp = new Promise<null>((resolve) => { patience.addEventListener("abort", () => resolve(null), { once: true }); });
+      const answer = await Promise.race([sent, gaveUp]);
+      if (!answer) return "";
+      return answer.acknowledged ? await pending.answer : answer.text;
+    } finally {
+      limit.done();
+      pending.off();
+    }
+  };
+
+  const fetchSpeech = async (text: string, signal: AbortSignal): Promise<Blob | null> => {
+    const res = await doFetch("/setup-api/tts/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, formats: playableReplyFormats(), purpose: "call" }),
+      signal,
+    });
+    return res.ok ? await res.blob() : null;
+  };
+
+  /** Sentence by sentence, the next one fetched while this one plays. */
+  const speak = async (text: string, signal: AbortSignal): Promise<void> => {
+    if (!call) return;
+    const { output } = call;
+    const sentences = spokenSentences(text);
+    let next = sentences.length ? fetchSpeech(sentences[0], signal) : null;
+    for (let i = 0; next; i++) {
+      const clip = await next;
+      if (signal.aborted) return;
+      next = i + 1 < sentences.length ? fetchSpeech(sentences[i + 1], signal) : null;
+      // Awaited a sentence later: a refusal meanwhile must not go unhandled.
+      next?.catch(() => {});
+      if (!clip) throw new Error("speak");
+      if (ears !== "speaking") {
+        ears = "speaking";
+        vad.reset();
+        vad.setStartMs(VAD_BARGE_IN_MS);
+        emit({ t: "state", s: "speaking" });
+      }
+      await media.play(output, clip, signal, (level) => { loudness = level; });
+      if (signal.aborted) return;
+    }
+  };
+
+  const answerUtterance = async (utterance: CallRecording) => {
+    ears = "busy";
+    const mine = new AbortController();
+    exchange = mine;
+    const { signal } = mine;
+    try {
+      const clip = await utterance.finish();
+      if (signal.aborted) return;
+      const said = clip ? await transcribe(clip, signal) : "";
+      if (signal.aborted) return;
+      if (said) {
+        emit({ t: "transcript", role: "user", text: said, final: true });
+        emit({ t: "state", s: "working" });
+        const answer = await askAssistant(said, signal);
+        if (signal.aborted) return;
+        if (answer.trim() && !isSentinel(answer)) {
+          emit({ t: "transcript", role: "assistant", text: answer.trim(), final: true });
+          await speak(speechTextFor(answer), signal);
+        }
+      }
+      failures = 0;
+    } catch (err) {
+      // One that broke is a sentence to say again; the line itself holds.
+      if (!signal.aborted && ++failures >= MAX_FAILURES) {
+        emit({ t: "error", code: "network", detail: err instanceof Error ? err.message : undefined });
+      }
+    } finally {
+      if (exchange === mine) {
+        exchange = null;
+        if (!signal.aborted) { vad.reset(); dropRecording(); listen(); }
+      }
+    }
+  };
+
+  const onLevel = (rms: number, at: number) => {
+    if (stopped || muted || ears === "busy" || !call) return;
+    const heard = vad.push(rms, at);
+    if (!heard) return;
+    switch (heard.t) {
+      case "onset":
+        dropRecording();
+        recording = media.record(call.mic);
+        return;
+      case "start":
+        // Talking over the assistant: it stops at once, and this utterance is
+        // already being recorded.
+        if (ears === "speaking") cutShort();
+        return;
+      case "cancel":
+        dropRecording();
+        return;
+      case "end": {
+        const utterance = recording;
+        recording = null;
+        if (utterance) void answerUtterance(utterance);
+        return;
+      }
+    }
+  };
+
+  return {
+    id: "simple",
+    fullDuplex: false,
+    async start(startOptions) {
+      call = startOptions;
+      if (startOptions.signal.aborted) throw new DOMException("The call was ended.", "AbortError");
+      // The box's voice sleeps when unused and takes a quarter of a minute to
+      // wake: long enough to be ready by the first answer. Refused on a box
+      // that speaks through the cloud, which has nothing to wake.
+      void doFetch("/setup-api/tts/warm", { method: "POST" }).catch(() => {});
+      try {
+        offLevel = media.watchLevel(startOptions.mic, onLevel);
+      } catch (err) {
+        throw new CallError("mic_lost", err instanceof Error ? err.message : undefined);
+      }
+      listen();
+      emit({ t: "greeting", spoken: false });
+    },
+    setMuted(on) {
+      muted = on;
+      // Nothing said before or during a mute may be sent once it is over.
+      vad.reset();
+      dropRecording();
+    },
+    interrupt() {
+      if (stopped || ears === "listening") return;
+      vad.reset();
+      dropRecording();
+      cutShort();
+    },
+    outputLevel: () => loudness,
+    async stop() {
+      if (stopped) return;
+      stopped = true;
+      offLevel?.();
+      offLevel = null;
+      dropRecording();
+      exchange?.abort();
+      exchange = null;
+    },
+  };
+}

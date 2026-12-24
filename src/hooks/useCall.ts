@@ -1,0 +1,391 @@
+"use client";
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import {
+  CALL_CONNECT_TIMEOUT_MS,
+  CALL_MAX_MS,
+  CALL_SETTLE_MS,
+  callReducer,
+  claimCallLine,
+  IDLE_CALL,
+  isCallLive,
+  type CallEndReason,
+  type CallState,
+} from "@/lib/call/call-state";
+import {
+  CallError,
+  type CallEngine,
+  type CallEngineId,
+  type CallErrorCode,
+  type CallEvent,
+  type CallGateway,
+  type CallTurn,
+  type CallTurnAnswer,
+  type CallVoice,
+} from "@/lib/call/engine";
+import { createOpenclawLiveEngine } from "@/lib/call/engine-openclaw-live";
+import { createSimpleCallEngine } from "@/lib/call/engine-simple";
+import type { EndedCall } from "@/lib/call/ended-call";
+import { uuid } from "@/lib/chat-history-cache";
+import { readCaptureAvailability } from "@/lib/chat-voice-input";
+
+/**
+ * The shell of a voice call: it owns the microphone, the sound, the clock and
+ * the order things close in, and is the same for every engine.
+ *
+ * THE MICROPHONE IS RELEASED FIRST, ON EVERY WAY OUT. There is one way out —
+ * `finish` below — and hanging up, a failure, a refused offer, the page going
+ * away, the owner signing out, a lost gateway, the time limit and the chat
+ * closing all take it. It never waits for the network.
+ */
+
+/** What the chat lends a call. Every function reads the chat's live state when it is called. */
+export interface CallHost {
+  /** The conversation on screen: the one a new call belongs to. */
+  sessionKey(): string;
+  /** The chat's own gateway socket; null on a harness that has none. The connection that opens a live call owns it. */
+  socket(): WebSocket | null;
+  request(method: string, params: Record<string, unknown>): Promise<unknown>;
+  sendTurn(turn: CallTurn): Promise<CallTurnAnswer>;
+  /** A turn the call sent has settled in `sessionKey`. */
+  onTurnSettled?(sessionKey: string): void;
+  onEnded(call: EndedCall): void;
+}
+
+export interface UseCallOptions {
+  /** The owner's session, and nothing else: false ends a call that is up. */
+  allowed: boolean;
+  engine: CallEngineId | null;
+  voice: CallVoice;
+  /** What the assistant opens the call with, where it can. */
+  greeting: string;
+  host: CallHost;
+  /** Test seam. */
+  createEngine?: (id: CallEngineId, parts: EngineParts) => CallEngine;
+}
+
+export interface EngineParts {
+  gateway: CallGateway | null;
+  voice: CallVoice;
+  greeting: string;
+  host: CallHost;
+}
+
+export interface CallControls {
+  state: CallState;
+  engine: CallEngineId | null;
+  fullDuplex: boolean;
+  /** The assistant waits for the owner's first words: the screen says so. */
+  sayHello: boolean;
+  /** The last failure, until the owner closes it or calls again: 1.5 s is no time to read a sentence. */
+  failure: { code: CallErrorCode; detail?: string } | null;
+  dismissFailure(): void;
+  start(): void;
+  hangUp(): void;
+  toggleMute(): void;
+  setMinimised(minimised: boolean): void;
+  interrupt(): void;
+  outputLevel(): number;
+  /** The sound's own element, for the Speaker button. */
+  output(): HTMLAudioElement | null;
+}
+
+/** A call's events and requests over the chat's socket, seen before the chat filters them by conversation. */
+export function gatewayFromSocket(socket: WebSocket, request: CallHost["request"]): CallGateway {
+  return {
+    request,
+    onEvent(listener) {
+      const onMessage = (message: MessageEvent) => {
+        let frame: { type?: unknown; event?: unknown; payload?: unknown };
+        try { frame = JSON.parse(String(message.data)); } catch { return; }
+        if (frame?.type !== "event" || typeof frame.event !== "string") return;
+        if (!frame.payload || typeof frame.payload !== "object") return;
+        listener(frame.event, frame.payload as Record<string, unknown>);
+      };
+      socket.addEventListener("message", onMessage);
+      return () => socket.removeEventListener("message", onMessage);
+    },
+  };
+}
+
+function defaultEngine(id: CallEngineId, { gateway, voice, greeting, host }: EngineParts): CallEngine {
+  if (id === "openclaw-live") {
+    if (!gateway) throw new CallError("network", "no gateway");
+    return createOpenclawLiveEngine({ gateway, voice, greeting });
+  }
+  if (id === "simple") {
+    return createSimpleCallEngine({
+      gateway,
+      sendTurn: (turn) => host.sendTurn(turn),
+      onTurnSettled: (key) => host.onTurnSettled?.(key),
+      newId: uuid,
+    });
+  }
+  // `clawbox-ai-live` is a reserved id with nothing behind it.
+  throw new CallError("no_engine");
+}
+
+interface LiveCall {
+  sessionKey: string;
+  engineId: CallEngineId;
+  engine: CallEngine | null;
+  mic: MediaStream | null;
+  output: HTMLAudioElement;
+  abort: AbortController;
+  line: { release: () => void };
+  muted: boolean;
+  startedAt: number;
+  /** It got as far as listening: only then is there a call to put a card up for. */
+  connected: boolean;
+  lines: EndedCall["lines"];
+  cleanups: (() => void)[];
+}
+
+export function useCall(options: UseCallOptions): CallControls {
+  const [state, dispatch] = useReducer(callReducer, IDLE_CALL);
+  const [engine, setEngine] = useState<CallEngineId | null>(null);
+  const [fullDuplex, setFullDuplex] = useState(true);
+  const [sayHello, setSayHello] = useState(false);
+  const [failure, setFailure] = useState<CallControls["failure"]>(null);
+  const callRef = useRef<LiveCall | null>(null);
+  const phaseRef = useRef(state.phase);
+  const optionsRef = useRef(options);
+  useLayoutEffect(() => {
+    optionsRef.current = options;
+    phaseRef.current = state.phase;
+  });
+
+  const finish = useCallback((how: { reason: CallEndReason } | { code: CallErrorCode; detail?: string }) => {
+    const call = callRef.current;
+    if (!call) return;
+    callRef.current = null;
+    // The order is the contract: the microphone, the line, the sound, and only
+    // then the goodbye to the gateway, which `stop` sends and nothing waits for.
+    for (const track of call.mic?.getTracks() ?? []) track.stop();
+    const failed = "code" in how;
+    void call.engine?.stop(failed ? "error" : how.reason === "pagehide" ? "pagehide" : "hangup").catch(() => {});
+    call.abort.abort();
+    for (const cleanup of call.cleanups) cleanup();
+    call.output.pause();
+    call.output.srcObject = null;
+    call.output.remove();
+    call.line.release();
+    const at = Date.now();
+    setSayHello(false);
+    if (failed) {
+      setFailure({ code: how.code, detail: how.detail });
+      dispatch({ type: "fail", at, code: how.code, detail: how.detail });
+    } else {
+      dispatch({ type: "end", at, reason: how.reason });
+    }
+    if (call.connected) {
+      optionsRef.current.host.onEnded({
+        sessionKey: call.sessionKey,
+        engine: call.engineId,
+        voiceSessionId: call.engine?.voiceSessionId ?? null,
+        startedAt: call.startedAt,
+        durationMs: Math.max(0, at - call.startedAt),
+        lines: call.lines,
+      });
+    }
+  }, []);
+
+  /** A press on Call that cannot even begin: the reason, and no line held. */
+  const refuse = useCallback((code: CallErrorCode) => {
+    const at = Date.now();
+    setFailure({ code });
+    dispatch({ type: "press", at });
+    dispatch({ type: "fail", at, code });
+  }, []);
+
+  const start = useCallback(() => {
+    if (callRef.current || phaseRef.current !== "idle") return;
+    const { allowed, engine: engineId, host, voice, greeting, createEngine } = optionsRef.current;
+    if (!allowed) return;
+    setFailure(null);
+    if (readCaptureAvailability() === "insecure") { refuse("insecure"); return; }
+    if (!engineId) { refuse("no_engine"); return; }
+    if (typeof navigator.mediaDevices?.getUserMedia !== "function") { refuse("mic_denied"); return; }
+    const line = claimCallLine();
+    if (!line) { refuse("busy"); return; }
+
+    const startedAt = Date.now();
+    const output = new Audio();
+    output.autoplay = true;
+    const call: LiveCall = {
+      sessionKey: host.sessionKey(),
+      engineId,
+      engine: null,
+      mic: null,
+      output,
+      abort: new AbortController(),
+      line,
+      muted: false,
+      startedAt,
+      connected: false,
+      lines: [],
+      cleanups: [],
+    };
+    callRef.current = call;
+    setEngine(engineId);
+    setSayHello(false);
+    dispatch({ type: "press", at: startedAt });
+    const mine = () => callRef.current === call;
+    const stopIf = (how: Parameters<typeof finish>[0]) => { if (mine()) finish(how); };
+
+    const connectTimer = setTimeout(() => {
+      // Nobody answered the browser's question about the microphone, or the
+      // other side did not pick up: two different things to tell the owner.
+      if (!call.connected) stopIf(call.mic ? { code: "network", detail: "timeout" } : { code: "mic_denied", detail: "timeout" });
+    }, CALL_CONNECT_TIMEOUT_MS);
+    const longest = setTimeout(() => stopIf({ reason: "time_limit" }), CALL_MAX_MS);
+    const onPageHide = () => stopIf({ reason: "pagehide" });
+    window.addEventListener("pagehide", onPageHide);
+    call.cleanups.push(() => {
+      clearTimeout(connectTimer);
+      clearTimeout(longest);
+      window.removeEventListener("pagehide", onPageHide);
+    });
+
+    const on = (event: CallEvent) => {
+      if (!mine()) return;
+      switch (event.t) {
+        case "state":
+          if (event.s !== "listening") setSayHello(false);
+          dispatch({ type: "engine", state: event.s });
+          return;
+        case "transcript":
+          setSayHello(false);
+          if (event.final) call.lines.push({ role: event.role, text: event.text, at: Date.now() });
+          return;
+        case "greeting": setSayHello(!event.spoken); return;
+        case "error": finish({ code: event.code, detail: event.detail }); return;
+        case "closed": finish({ reason: "closed" }); return;
+        case "usage": return;
+      }
+    };
+
+    void (async () => {
+      let mic: MediaStream;
+      try {
+        // Before anything is asked of the gateway: an owner who takes their
+        // time over the browser's question must not use up a one-minute secret.
+        mic = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
+      } catch {
+        stopIf({ code: "mic_denied" });
+        return;
+      }
+      if (!mine()) {
+        // Answered after the call was given up: nobody else can reach this stream.
+        for (const track of mic.getTracks()) track.stop();
+        return;
+      }
+      call.mic = mic;
+      for (const track of mic.getAudioTracks()) {
+        track.enabled = !call.muted;
+        track.addEventListener("ended", () => stopIf({ code: "mic_lost" }));
+      }
+      try {
+        const socket = host.socket();
+        if (socket) {
+          const onLost = () => stopIf({ code: "network", detail: "gateway" });
+          if (socket.readyState !== WebSocket.OPEN) { onLost(); return; }
+          socket.addEventListener("close", onLost);
+          call.cleanups.push(() => socket.removeEventListener("close", onLost));
+        }
+        const gateway = socket ? gatewayFromSocket(socket, (method, params) => host.request(method, params)) : null;
+        const built = (createEngine ?? defaultEngine)(engineId, { gateway, voice, greeting, host });
+        call.engine = built;
+        setFullDuplex(built.fullDuplex);
+        built.setMuted(call.muted);
+        await built.start({
+          sessionKey: call.sessionKey,
+          mic,
+          output,
+          signal: call.abort.signal,
+          on: (event) => {
+            // The engine says "listening" a moment before `start` resolves;
+            // the phases leave `connecting` through `ready` alone.
+            if (mine() && event.t === "state" && !call.connected) {
+              call.connected = true;
+              clearTimeout(connectTimer);
+              dispatch({ type: "ready" });
+            }
+            on(event);
+          },
+        });
+        if (mine() && !call.connected) {
+          call.connected = true;
+          clearTimeout(connectTimer);
+          dispatch({ type: "ready" });
+        }
+      } catch (err) {
+        if (!mine()) return;
+        finish(err instanceof CallError ? { code: err.code, detail: err.detail } : { code: "network" });
+      }
+    })();
+  }, [finish, refuse]);
+
+  const hangUp = useCallback(() => finish({ reason: "hangup" }), [finish]);
+
+  const toggleMute = useCallback(() => {
+    const call = callRef.current;
+    if (!call) return;
+    call.muted = !call.muted;
+    for (const track of call.mic?.getAudioTracks() ?? []) track.enabled = !call.muted;
+    call.engine?.setMuted(call.muted);
+    dispatch({ type: "mute", muted: call.muted });
+  }, []);
+
+  const setMinimised = useCallback((minimised: boolean) => dispatch({ type: "minimise", minimised }), []);
+  const interrupt = useCallback(() => callRef.current?.engine?.interrupt(), []);
+  const outputLevel = useCallback(() => callRef.current?.engine?.outputLevel() ?? 0, []);
+  const output = useCallback(() => callRef.current?.output ?? null, []);
+  const dismissFailure = useCallback(() => {
+    setFailure(null);
+    dispatch({ type: "settle" });
+  }, []);
+
+  // The owner signed out, or somebody else signed in: their call is over.
+  useEffect(() => {
+    // At once and not a render later: their microphone is still open.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (!options.allowed) finish({ reason: "signed_out" });
+  }, [options.allowed, finish]);
+
+  // The chat that placed the call is gone: closing its window hangs up.
+  useEffect(() => () => finish({ reason: "pagehide" }), [finish]);
+
+  const over = state.phase === "ended" || state.phase === "error";
+  useEffect(() => {
+    if (!over) return;
+    const timer = setTimeout(() => dispatch({ type: "settle" }), CALL_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [over]);
+
+  // Space stops the assistant's voice where the crab has to be tapped for it —
+  // except where Space already means something: a field, a button, a link.
+  const spaceInterrupts = isCallLive(state.phase) && !fullDuplex;
+  useEffect(() => {
+    if (!spaceInterrupts) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.code !== "Space" || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+      const at = event.target instanceof Element ? event.target : null;
+      if (at?.closest("input, textarea, select, button, a, [contenteditable], [role='button'], [role='textbox']")) return;
+      event.preventDefault();
+      interrupt();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [spaceInterrupts, interrupt]);
+
+  return useMemo(
+    () => ({
+      state, engine, fullDuplex, sayHello, failure,
+      dismissFailure, start, hangUp, toggleMute, setMinimised, interrupt, outputLevel, output,
+    }),
+    [state, engine, fullDuplex, sayHello, failure, dismissFailure, start, hangUp, toggleMute, setMinimised, interrupt, outputLevel, output],
+  );
+}

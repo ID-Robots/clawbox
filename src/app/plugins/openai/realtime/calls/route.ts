@@ -1,0 +1,66 @@
+import { NextRequest, NextResponse } from "next/server";
+import { boundedBody } from "@/lib/bounded-body";
+import { CALL_OFFER_PATH } from "@/lib/call/engine";
+import { proxyGatewayRequest } from "@/lib/gateway-proxy";
+import { getActiveHarness } from "@/lib/harness";
+import { openclawIsAbsent } from "@/lib/openclaw-config";
+import { hasOwnerSession } from "@/lib/owner-session";
+import { isSameOriginRequest } from "@/lib/same-origin";
+
+export const dynamic = "force-dynamic";
+
+/** An SDP offer with one audio track is a few KB; the gateway itself would take four times this. */
+const MAX_OFFER_BYTES = 64 * 1024;
+
+/**
+ * Refusals carry a code and nothing of the request: the offer holds the page's
+ * network addresses and the header a one-use secret. Neither is ever logged.
+ */
+function refuse(error: string, code: string, status: number, headers: Record<string, string> = {}) {
+  return NextResponse.json({ error, code }, { status, headers: { "Cache-Control": "no-store", ...headers } });
+}
+
+/**
+ * POST /plugins/openai/realtime/calls — the page's SDP offer for a live call,
+ * on its way to the gateway's own route of that name.
+ *
+ * It cannot go through the `fallback` rewrite: Next stamps `x-forwarded-*` on
+ * those, and the gateway answers a request with client attribution 403. And it
+ * is not handed over as it came: the gateway gets a fresh request holding the
+ * offer, its content type and the one-use secret `talk.client.create` gave the
+ * page — never the owner's ClawBox cookie.
+ */
+export async function POST(request: NextRequest) {
+  if (openclawIsAbsent() || (await getActiveHarness()) !== "openclaw") return refuse("Not found", "not_found", 404);
+  if (!(await hasOwnerSession(request))) return refuse("Only the owner can call the assistant.", "owner_only", 403);
+  if (!isSameOriginRequest(request)) return refuse("Calls only work from this ClawBox's own pages.", "cross_origin", 403);
+
+  const type = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  if (type !== "application/sdp") return refuse("A call offer has to be SDP.", "bad_type", 415);
+  const authorization = request.headers.get("authorization") ?? "";
+  if (!/^Bearer \S+$/i.test(authorization)) return refuse("The call was not set up.", "no_secret", 401);
+
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_OFFER_BYTES) return refuse("The call offer is too large.", "too_large", 413);
+  if (!request.body) return refuse("The call offer is empty.", "bad_offer", 400);
+  // Metered as it arrives: a chunked body states no length.
+  const metered = boundedBody(request.body, { limit: MAX_OFFER_BYTES });
+  let offer: string;
+  try {
+    offer = await new Response(metered.stream).text();
+  } catch {
+    return metered.overflowed()
+      ? refuse("The call offer is too large.", "too_large", 413)
+      : refuse("The call offer did not arrive.", "bad_offer", 400);
+  }
+  if (!offer.trim()) return refuse("The call offer is empty.", "bad_offer", 400);
+
+  const answer = await proxyGatewayRequest(
+    new NextRequest(new URL(CALL_OFFER_PATH, request.url), {
+      method: "POST",
+      headers: { Authorization: authorization, "Content-Type": "application/sdp" },
+      body: offer,
+    }),
+  );
+  answer.headers.set("Cache-Control", "no-store");
+  return answer;
+}

@@ -2,13 +2,14 @@ export const dynamic = "force-dynamic";
 
 import { speechTextFor, SPEECH_MAX_CHARS } from "@/lib/speech-text";
 import { getVoiceAutoReply } from "@/lib/voice-reply";
+import { hasOwnerSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { refuse, speakReply, withSpeechQueue } from "@/lib/voice-speak";
 import { pickReplyFormat } from "@/lib/voice-reply-format";
 
 /**
- * POST /setup-api/tts/speak {text, formats?} → the reply, spoken, for the
- * desktop chat.
+ * POST /setup-api/tts/speak {text, formats?, purpose?} → the reply, spoken, for
+ * the desktop chat.
  *
  * A message in the desktop chat reaches the gateway as TEXT — a recording is
  * transcribed on the box first — so `tts.auto: "inbound"` can never fire on a
@@ -26,6 +27,10 @@ import { pickReplyFormat } from "@/lib/voice-reply-format";
  * is off: the chat does not ask then, and nothing else should get a spoken
  * reply out of a box whose owner turned them off.
  *
+ * `purpose: "call"` is the one exception to that switch, and to nothing else:
+ * in a voice call the owner started by hand the voice IS the answer
+ * (src/lib/call/engine-simple.ts). Only the owner's own browser may say it.
+ *
  * COMPRESSED, never WAV unless nothing else can be made: `formats` is what the
  * page's browser said it can play (`playableReplyFormats`), and the answer is
  * Ogg Opus when Opus is on that list and MP3 otherwise — a request that states
@@ -35,19 +40,24 @@ import { pickReplyFormat } from "@/lib/voice-reply-format";
  */
 
 export async function POST(req: Request) {
-  if (!(await getVoiceAutoReply())) return refuse("Spoken replies are switched off in Settings → Voice.", "switched_off", 409);
   // From OUR page only: the owner's cookie rides on a POST any other site
   // fires at the box, and a spoken reply through the cloud voice is billed
   // per character (same-origin.ts). curl and the MCP server send no Origin
   // and pass; they are gated by their own credential.
   if (!isSameOriginRequest(req)) return refuse("Spoken replies only work from this ClawBox's own pages.", "cross_origin", 403);
+  // Read before the switch is asked about, because only the body can say this
+  // is a call; an unreadable one is refused after it, as it always was.
   let body: unknown;
+  let readable = true;
   try {
     body = await req.json();
   } catch {
-    return refuse("Invalid request body", "bad_request", 400);
+    readable = false;
   }
-  const { text: raw, formats } = (body ?? {}) as { text?: unknown; formats?: unknown };
+  const { text: raw, formats, purpose } = (body ?? {}) as { text?: unknown; formats?: unknown; purpose?: unknown };
+  const inCall = purpose === "call" && (await hasOwnerSession(req));
+  if (!inCall && !(await getVoiceAutoReply())) return refuse("Spoken replies are switched off in Settings → Voice.", "switched_off", 409);
+  if (!readable) return refuse("Invalid request body", "bad_request", 400);
   const text = typeof raw === "string" ? speechTextFor(raw, SPEECH_MAX_CHARS) : "";
   if (!text) return refuse("Nothing to say.", "bad_text", 400);
   const format = pickReplyFormat(formats);

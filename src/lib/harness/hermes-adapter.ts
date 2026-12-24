@@ -418,7 +418,8 @@ export class HermesAdapter implements HarnessAdapter {
 
   constructor(
     readonly capabilities: HarnessCapabilities,
-    private readonly context: () => HermesTurnContext,
+    /** `sessionKey`: the conversation asked about; the one on screen when absent. */
+    private readonly context: (sessionKey?: string) => HermesTurnContext,
     /** See the note on the gateway adapter: the narrow call, not `typeof fetch`. */
     private readonly fetchImpl: FetchLike = (input, init) => fetch(input, init),
   ) {}
@@ -481,8 +482,9 @@ export class HermesAdapter implements HarnessAdapter {
     // Read NOW, once, for both requests: the owner may be in another tab by
     // the time the box has answered the first, and the words after the command
     // belong to the conversation the command was typed in — not to whichever
-    // one is on screen by then.
-    const ctx = this.context();
+    // one is on screen by then. A caller that names its conversation (a voice
+    // call goes on while the owner opens another tab) gets that one.
+    const ctx = this.context(req.sessionKey);
     const typed = req.attachments.length === 0 ? typedResetCommand(req.text) : null;
     if (!typed?.tail) return (await this.postTurn(ctx, req, onEvent)).result;
     const started = await this.postTurn(ctx, req);
