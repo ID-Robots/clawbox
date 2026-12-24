@@ -807,8 +807,9 @@ export class HermesAdapter implements HarnessAdapter {
    * describe the conversation that just ended, and a stale pair would make the
    * first turn of the new one announce a "switch" that never happened.
    *
-   * Idempotent, and never rejects — the (+) button is double-clickable, and
-   * there is no request here that could fail.
+   * Idempotent — the (+) button is double-clickable. Rejects only when the box
+   * refused it because the role was installed again (TASK-3711): that chat is
+   * the new install's and is still there, so it is not reported as cleared.
    */
   async resetSession(): Promise<void> {
     const ctx = this.context();
@@ -821,13 +822,20 @@ export class HermesAdapter implements HarnessAdapter {
     running?.controller.abort();
     const role = await this.roleQuery(ctx);
     await this.stopOnBox(key, running?.turnId, role);
+    const [session, model] = [this.sessions.get(key), this.sessionModels.get(key)];
     this.sessions.delete(key);
     this.sessionModels.delete(key);
     // …and the replay log with it. Clearing only the session id would make the
     // agent forget while the screen refilled with the old conversation on the
     // next refresh — the worst of both, and exactly the split the durable
     // transcript could introduce if the two halves of "forget" ever drifted.
-    await this.deleteTranscript(key, role);
+    const refused = await this.deleteTranscript(key, role);
+    if (!refused) return;
+    if (session !== undefined && !this.sessions.has(key)) {
+      this.sessions.set(key, session);
+      if (model) this.sessionModels.set(key, model);
+    }
+    throw new Error(refused);
   }
 
   /**
@@ -966,9 +974,10 @@ export class HermesAdapter implements HarnessAdapter {
    * Deliberately not fatal. The agent has ALREADY forgotten by the time this
    * runs (dropping the session id is the reset that matters), so throwing here
    * would report a failed reset that in fact succeeded — and a restart is a
-   * double-clickable button, so this stays idempotent.
+   * double-clickable button, so this stays idempotent. One the box refused as
+   * another install's is answered with its words: nothing was cleared.
    */
-  private async deleteTranscript(key: string, role: string): Promise<void> {
+  private async deleteTranscript(key: string, role: string): Promise<string | undefined> {
     try {
       const res = await this.fetchImpl(`${TRANSCRIPT_ROUTE}?sessionKey=${encodeURIComponent(key)}${role}`, {
         method: "DELETE",
@@ -976,6 +985,8 @@ export class HermesAdapter implements HarnessAdapter {
       });
       if (!res.ok) {
         console.warn("[hermes-adapter] could not clear the stored transcript:", res.status);
+        const body = (res.status === 409 ? await res.json().catch(() => null) : null) as { code?: string; error?: string } | null;
+        if (body?.code === "role_changed") return body.error ?? "This agent role was installed again.";
       }
     } catch {
       console.warn("[hermes-adapter] could not reach the transcript store to clear it");

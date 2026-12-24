@@ -286,6 +286,26 @@ describe("stopping a turn", () => {
     expect(readInstall).toHaveBeenCalledTimes(1);
   });
 
+  it("a reset the box refuses because the role was installed again rejects and keeps the session; any other failure, and a close, do not", async () => {
+    let answer = { status: 409, body: { code: "role_changed", error: "This agent role was installed again." } as object };
+    const reply = () => ({ ok: false, status: answer.status, headers: { get: () => "application/json" }, body: null, json: async () => answer.body }) as unknown as Response;
+    const { adapter, setKey } = makeAdapter((call) => {
+      if (call.method === "DELETE") return call.url.startsWith("/setup-api/chat/history") ? reply() : json({ ok: true, stopped: 0 });
+      return json({ reply: "hi", sessionId: "s1", model: "m" });
+    }, { agent: "clawbox-role-research", install: 1766 });
+    setKey("desktop-abc123def456");
+    await adapter.sendTurn({ text: "Hello", attachments: [], idempotencyKey: "turn-9" });
+    const before = adapter.conversationModel("desktop-abc123def456");
+    expect(before).toMatchObject({ model: "m" });
+    await expect(adapter.resetSession()).rejects.toThrow("installed again");
+    expect(adapter.conversationModel("desktop-abc123def456")).toEqual(before);
+    await expect(adapter.deleteSession("desktop-abc123def456", { running: false, agent: "clawbox-role-research", install: 1766 })).resolves.toBeUndefined();
+    await adapter.sendTurn({ text: "Hello", attachments: [], idempotencyKey: "turn-10" });
+    answer = { status: 500, body: { error: "no" } };
+    await expect(adapter.resetSession()).resolves.toBeUndefined();
+    expect(adapter.conversationModel("desktop-abc123def456")).toBeNull();
+  });
+
   it("stops on the box before the transcript of a closed tab is deleted", async () => {
     const { adapter, calls, setKey } = makeAdapter((call, init) => {
       if (isStop(call) || call.method === "DELETE") return json({ ok: true, stopped: 1 });
