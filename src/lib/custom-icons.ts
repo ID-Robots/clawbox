@@ -62,7 +62,8 @@ export async function readCustomIcon(id: string) {
 /** Replaces by rename, so a write that fails leaves the icon that was there. */
 export async function saveCustomIcon(id: string, bytes: Buffer): Promise<void> {
   const target = customIconPath(id);
-  const tmp = `${target}.${randomUUID()}.tmp`;
+  // Not named after the app: a long id leaves no room for more in a file name.
+  const tmp = path.join(CUSTOM_ICONS_DIR, `${randomUUID()}.tmp`);
   await fsp.mkdir(CUSTOM_ICONS_DIR, { recursive: true });
   try {
     await fsp.writeFile(tmp, bytes);

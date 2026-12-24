@@ -30,6 +30,8 @@ let drawings: { body: Record<string, unknown>; signal: AbortSignal; finish: (sta
 let restoreFails = false;
 /** When set, a restore answers only once this has its resolver called, in the order the test picks. */
 let heldRestores: (() => void)[] | null = null;
+/** The same for reads of the list. */
+let heldReads: (() => void)[] | null = null;
 
 const answer = (body: unknown, status = 200) => ({
   ok: status < 400, status, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body),
@@ -52,7 +54,9 @@ const fetchStub = vi.fn(async (input: unknown, init?: RequestInit) => {
       const held = heldRestores;
       if (held) return new Promise((resolve) => held.push(() => resolve(now)));
     }
-    return answer({ icons });
+    const now = answer({ icons });
+    const held = heldReads;
+    return held ? new Promise((resolve) => held.push(() => resolve(now))) : now;
   }
   if (url.includes("/setup-api/users/me")) return answer({ username: isOwner ? "clawbox" : "alice", isOwner, multiUser: true });
   if (url.includes("/setup-api/setup/status")) return answer({ setup_complete: true });
@@ -74,6 +78,7 @@ beforeEach(() => {
   drawings = [];
   restoreFails = false;
   heldRestores = null;
+  heldReads = null;
   // `mockReset` between cases keeps the implementation a vi.fn was made with.
   vi.stubGlobal("fetch", fetchStub);
   vi.stubGlobal("matchMedia", (query: string) => ({
@@ -226,6 +231,24 @@ describe("restoring", () => {
     await act(async () => first());
     expect(pictureOf("desktop-settings")).toBeNull();
     expect(pictureOf("settings")).toBe("/setup-api/apps/icon/settings");
+  });
+});
+
+describe("a change made on another device", () => {
+  it("is not undone by an older list that lands later", async () => {
+    icons = { settings: 7 };
+    render(<ChromeDesktop />);
+    await waitFor(() => expect(pictureOf("desktop-settings")).toBe(customUrl("settings")));
+    heldReads = [];
+    fireEvent(document, new Event("visibilitychange"));
+    icons = {};
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(heldReads).toHaveLength(2));
+    const [older, newer] = heldReads;
+    await act(async () => newer());
+    expect(pictureOf("desktop-settings")).toBeNull();
+    await act(async () => older());
+    expect(pictureOf("desktop-settings")).toBeNull();
   });
 });
 

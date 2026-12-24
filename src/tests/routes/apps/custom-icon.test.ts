@@ -106,7 +106,8 @@ describe("what it refuses before drawing", () => {
 
 describe("changing and restoring", () => {
   it("takes an app installed before ids had a length limit", async () => {
-    const old = "x".repeat(80);
+    // Its picture's own name still fits in the 255 bytes a file name may have.
+    const old = "x".repeat(210);
     const config = path.join(session.root, "data", "config.json");
     fs.writeFileSync(config, JSON.stringify({ ...JSON.parse(fs.readFileSync(config, "utf8")), "pref:installed_apps": [old] }));
     const id = `installed-${old}`;

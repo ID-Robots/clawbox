@@ -14,6 +14,9 @@ const ROUTE = "/setup-api/apps/custom-icon";
 let icons: Record<string, number> = {};
 /** Changes made from this page: a list asked for before one of them is out of date when it lands. */
 let changes = 0;
+/** Lists asked for, and the newest one shown: an older one that lands after it is out of date. */
+let reads = 0;
+let shownRead = 0;
 const listeners = new Set<() => void>();
 
 function show(next: unknown): void {
@@ -38,11 +41,14 @@ export function useCustomIcon(id: string | undefined): string | undefined {
 
 export async function loadCustomIcons(): Promise<void> {
   const asked = changes;
+  const read = ++reads;
   try {
     const res = await fetch(ROUTE, { cache: "no-store" });
     const body = res.ok ? await res.json() : null;
     if (asked !== changes) return await loadCustomIcons();
-    show(body?.icons);
+    if (!body?.icons || read < shownRead) return;
+    shownRead = read;
+    show(body.icons);
   } catch {
     // The icons on screen stay; the next look at the page asks again.
   }
