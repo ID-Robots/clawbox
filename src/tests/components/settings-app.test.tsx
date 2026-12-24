@@ -668,7 +668,7 @@ describe("SettingsApp — the AI section never doubles the provider hero", () =>
   /** The connect panel is behind one press now; the accounts in use stand over it. */
   const openConnect = async () => fireEvent.click(await screen.findByTestId("settings-ai-connect"));
 
-  it.each(["hermes", "openclaw"])("says once which AI answers, on %s", async (edition) => {
+  it.each(["hermes", "openclaw"] as const)("says once which AI answers, on %s", async (edition) => {
     stubForEdition(edition);
     render(<SettingsApp ui={defaultUi} />);
     await openConnect();
