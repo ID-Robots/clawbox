@@ -521,7 +521,10 @@ const HERMES_HIDDEN_RE = new RegExp(`^\\.(${[
 ].join("|")})$`, "i");
 
 async function isLock(file: string): Promise<boolean> {
-  return (await fsp.lstat(file)).size <= 4096 && HERMES_LOCK_TEXT_RE.test(await fsp.readFile(file, "utf-8"));
+  // One read of one open file: a longer one is no lock.
+  const handle = await fsp.open(file, "r");
+  const { buffer, bytesRead } = await handle.read(Buffer.alloc(4097), 0, 4097, 0).finally(() => handle.close());
+  return bytesRead <= 4096 && HERMES_LOCK_TEXT_RE.test(buffer.toString("utf-8", 0, bytesRead));
 }
 
 /** Is `rel`, a file or a `folder` in the role's profile `home`, Hermes' own rather than one the role or the owner made? A folder: with all it holds. */
