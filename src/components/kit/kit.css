@@ -14,7 +14,7 @@
   --k-solid: #0d1636; --k-side: linear-gradient(#0a1230, #060a1c);
   --k-plate: linear-gradient(rgba(126, 160, 255, 0.135), rgba(104, 138, 255, 0.065)); --k-plate-shadow: inset 0 1px 0 var(--k-top), 0 10px 28px -14px rgba(0, 2, 18, 0.8);
   --k-raise: linear-gradient(#1b2a5e, #131f49); --k-over: rgba(140, 172, 255, 0.09);
-  --k-key: linear-gradient(rgba(146, 176, 255, 0.26), rgba(100, 136, 255, 0.14)); --k-key-over: linear-gradient(rgba(146, 176, 255, 0.4), rgba(100, 136, 255, 0.24)); --k-key-edge: inset 0 0 0 1px rgba(150, 180, 255, 0.27), inset 0 1px 0 rgba(214, 226, 255, 0.28);
+  --k-key: linear-gradient(rgba(146, 176, 255, 0.26), rgba(100, 136, 255, 0.14)); --k-key-over: linear-gradient(rgba(146, 176, 255, 0.33), rgba(100, 136, 255, 0.2)); --k-key-edge: inset 0 0 0 1px rgba(150, 180, 255, 0.27), inset 0 1px 0 rgba(214, 226, 255, 0.28);
   --k-well: rgba(3, 7, 28, 0.55); --k-well-edge: rgba(126, 162, 255, 0.36); --k-well-in: inset 0 1px 4px rgba(0, 0, 14, 0.65);
   --k-main: radial-gradient(90% 130% at 50% 122%, #f2660f, rgba(234, 90, 8, 0) 72%), linear-gradient(#cc4703, #a83300); --k-main-edge: inset 0 0 0 1px rgba(255, 178, 118, 0.55), inset 0 1px 0 rgba(255, 226, 200, 0.5), 0 6px 18px -5px rgba(255, 96, 10, 0.6);
   --k-chosen: radial-gradient(90% 130% at 50% 122%, #4c78ff, rgba(76, 120, 255, 0) 74%), linear-gradient(#2c49b4, #203689); --k-chosen-edge: inset 0 0 0 1px rgba(150, 180, 255, 0.55), inset 0 1px 0 rgba(222, 232, 255, 0.42), 0 5px 16px -6px rgba(62, 104, 255, 0.75);
