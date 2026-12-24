@@ -1532,8 +1532,8 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.decisions.replyLabel": "Your reply",
   "codingAgent.decisions.replyPlaceholder": "Type your answer to the run…",
   "codingAgent.decisions.answerFailed": "The answer could not be sent. Please try again.",
-  "codingAgent.decisions.ownerAnswers": "The box's owner answers this decision.",
-  "codingAgent.decisions.answerOwnerOnly": "Only the box's owner can answer this decision.",
+  "codingAgent.decisions.ownerAnswers": "You can't answer this decision. The box's owner chooses who can.",
+  "codingAgent.decisions.answerOwnerOnly": "Your answer was not taken: the box's owner has not let you answer decisions.",
   "codingAgent.decisions.answerNotOpen": "This decision is no longer open, so it could not be answered.",
   "codingAgent.decisions.outcomeFailed": "The last answer could not be carried out, so this is open again.",
   "codingAgent.decisions.outcomeNotDone": "The answer could not be carried out.",
@@ -1591,6 +1591,10 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.decisions.noticeOpen": "Open the inbox",
   "codingAgent.decisions.noticeAnswered": "Answered: {choice}",
   "codingAgent.decisions.noticeAlready": "Already answered: {choice}",
+  "codingAgent.decisionAnswerers.title": "Who else may answer decisions",
+  "codingAgent.decisionAnswerers.hint": "A person you switch on can answer every open decision from their own login, as you can. This includes merging code.",
+  "codingAgent.decisionAnswerers.failed": "The people who may answer decisions could not be saved.",
+  "codingAgent.decisionAnswerers.readFailed": "The people who may answer decisions could not be read just now.",
   // The Approvals app (TASK-3701): the inbox above with every other action an
   // agent waits on — an OpenClaw or Hermes command, an email to send, a draft —
   // as rows with Approve and Reject. `source.email` is a row's chip (OpenClaw

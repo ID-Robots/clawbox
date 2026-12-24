@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import ChromeDesktop from "@/app/page";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { _resetSessionUserForTest } from "@/lib/use-session-user";
@@ -25,6 +25,11 @@ vi.mock("@/components/CodingAgentApp", () => ({ default: () => <div data-testid=
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
 
 const OWNER = { username: "clawbox", isOwner: true, multiUser: false };
+let viewer = OWNER;
+/** What GET /setup-api/coding-agent/decisions says of the viewer. */
+let canAnswer = true;
+/** Holds that GET's answer back until it settles. */
+let readHeld: Promise<void> | null = null;
 
 /** The owner-notice ring (`ui:pending-actions`) the desktop polls. */
 let ring: unknown[] = [];
@@ -45,8 +50,9 @@ function installFetch() {
   vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
     if (url.includes("/setup-api/coding-agent/decisions") && (init?.method ?? "GET").toUpperCase() === "POST") return reply(answer.body, answer.status);
+    if (url.includes("/setup-api/coding-agent/decisions")) { const body = { decisions: [], canAnswer }; await readHeld; return reply(body); }
     if (url.includes("/setup-api/kv?key=ui:pending-actions")) return reply({ value: JSON.stringify(ring) });
-    if (url.includes("/setup-api/users/me")) return reply(OWNER);
+    if (url.includes("/setup-api/users/me")) return reply(viewer);
     if (url.includes("/setup-api/setup/status")) return reply({ setup_complete: true });
     if (url.includes("/setup-api/harness/active")) return reply({ active: "openclaw", edition: "openclaw", activeKnown: true });
     return reply({});
@@ -102,6 +108,9 @@ beforeEach(() => {
   _resetSessionUserForTest();
   ring = [];
   answer = { status: 200, body: {} };
+  viewer = OWNER;
+  canAnswer = true;
+  readHeld = null;
   ts = Date.now();
   localStorage.clear();
   installFetch();
@@ -170,6 +179,7 @@ describe("the desktop's decision card", () => {
       message: "Coding team team-k3x9q2ab stopped at the fix-round cap: task t2 used 2 fix rounds of 2 and still was not accepted. Give it one more round?",
     })];
     const card = await screen.findByTestId("coding-decision-notice", {}, { timeout: 6_000 });
+    await within(card).findByTestId("coding-decision-notice-choice-leave");
     expect(within(card).getByTestId("coding-decision-notice-line")).toHaveTextContent(
       "Team team-k3x9q2ab stopped at the fix-round cap: task t2 used 2 of 2 fix rounds and still was not accepted. Give it one more round?",
     );
@@ -196,10 +206,56 @@ describe("the desktop's decision card", () => {
     ring = [notice("opened")];
     const card = await screen.findByTestId("coding-decision-notice", {}, { timeout: 6_000 });
     answer = { status: 200, body: { decision: { ...ENTRY, id: "dec-merge001", key: "review:run-k3x9q2ab", taskId: null, ask: ENTRY.message, unblocks: "", freeText: false, status: "closed", createdAt: ts, closedAt: ts, closedReason: "answered", answer: { choiceId: "leave", text: null, by: "assistant", via: "assistant", name: null, at: ts }, outcome: null, effect: "reviewLoop" }, already: true } };
-    fireEvent.click(within(card).getByTestId("coding-decision-notice-choice-mergeNow"));
+    fireEvent.click(await within(card).findByTestId("coding-decision-notice-choice-mergeNow"));
     expect(await screen.findByText("Already answered: Leave it to me")).toBeInTheDocument();
     expect(cards()).toHaveLength(0);
     expect(screen.queryByTestId("coding-decision-notice-failed")).toBeNull();
+  });
+
+  it("follows the server's word, not the page's: a picked user gets the choices, and taken off, the refusal and no buttons (TASK-3892)", async () => {
+    viewer = { username: "alice", isOwner: false, multiUser: true };
+    render(<ChromeDesktop />);
+    await desktopDrawn();
+    ring = [notice("opened")];
+    const card = await screen.findByTestId("coding-decision-notice", {}, { timeout: 6_000 });
+    const merge = await within(card).findByTestId("coding-decision-notice-choice-mergeNow");
+    expect(within(card).queryByTestId("coding-decision-notice-owner-answers")).toBeNull();
+    answer = { status: 403, body: { error: "Only the box owner can do this.", code: "owner_only" } };
+    fireEvent.click(merge);
+    expect(await within(card).findByTestId("coding-decision-notice-failed")).toHaveTextContent("the box's owner has not let you answer decisions");
+    expect(within(card).getByTestId("coding-decision-notice-owner-answers")).toBeInTheDocument();
+    expect(within(card).queryByTestId("coding-decision-notice-choice-mergeNow")).toBeNull();
+  });
+
+  it("a read that left before a refused answer does not bring the buttons back (TASK-3892)", async () => {
+    viewer = { username: "alice", isOwner: false, multiUser: true };
+    render(<ChromeDesktop />);
+    await desktopDrawn();
+    ring = [notice("opened")];
+    const merge = await screen.findByTestId("coding-decision-notice-choice-mergeNow", {}, { timeout: 6_000 });
+    // A second card starts a new read, which still says yes and is slow to land.
+    let land = () => {};
+    readHeld = new Promise<void>((r) => { land = r; });
+    const reads = () => fetchStub.mock.calls.filter(([u, i]) => String(u).includes("decisions?limit=1") && !i?.method).length;
+    const before = reads();
+    ring = [...ring, notice("opened", { id: "n-later", decisionId: "dec-later001" })];
+    await waitFor(() => expect(reads()).toBe(before + 1), { timeout: 6_000 });
+    answer = { status: 403, body: { error: "Only the box owner can do this.", code: "owner_only" } };
+    fireEvent.click(merge);
+    await waitFor(() => expect(screen.queryByTestId("coding-decision-notice-choice-mergeNow")).toBeNull());
+    await act(async () => { land(); await new Promise((r) => setTimeout(r, 50)); });
+    expect(screen.queryByTestId("coding-decision-notice-choice-mergeNow")).toBeNull();
+    expect(screen.getAllByTestId("coding-decision-notice-owner-answers").length).toBeGreaterThan(0);
+  });
+
+  it("a user who is not picked gets no choices, and the line that the owner answers", async () => {
+    viewer = { username: "alice", isOwner: false, multiUser: true };
+    canAnswer = false;
+    render(<ChromeDesktop />);
+    await desktopDrawn();
+    ring = [notice("opened")];
+    expect(await screen.findByTestId("coding-decision-notice-owner-answers", {}, { timeout: 6_000 })).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-decision-notice-choice-mergeNow")).toBeNull();
   });
 
   it("keeps the card and says so when the answer could not be sent", async () => {
@@ -208,7 +264,7 @@ describe("the desktop's decision card", () => {
     ring = [notice("opened")];
     const card = await screen.findByTestId("coding-decision-notice", {}, { timeout: 6_000 });
     answer = { status: 500, body: { error: "boom" } };
-    fireEvent.click(within(card).getByTestId("coding-decision-notice-choice-leave"));
+    fireEvent.click(await within(card).findByTestId("coding-decision-notice-choice-leave"));
     expect(await within(card).findByTestId("coding-decision-notice-failed")).toBeInTheDocument();
     expect(within(card).getByTestId("coding-decision-notice-choice-leave")).not.toBeDisabled();
   });

@@ -12959,7 +12959,7 @@ function reviewAnswerRefusal(run: CodingRun | null | undefined, runId: string): 
  * A loop that watches again takes the pull request back into its pending
  * phase, so its next ending settles it the way the first one did.
  */
-export async function answerReviewDecision(runId: string, choice: string): Promise<{ ok: boolean; detail: string | null }> {
+export async function answerReviewDecision(runId: string, choice: string, answerer = "the owner"): Promise<{ ok: boolean; detail: string | null }> {
   const run = loadRuns().find((r) => r.id === runId);
   const refused = reviewAnswerRefusal(run, runId);
   if (refused || !run?.review) return { ok: false, detail: refused };
@@ -13009,6 +13009,7 @@ export async function answerReviewDecision(runId: string, choice: string): Promi
       detail: null,
       // Its own merge, when it comes, is bound to the head its checks were read on.
       rearmedByAnswer: true,
+      anotherRoundBy: choice === "anotherRound" && answerer !== "the owner" ? answerer : null,
     };
     if (run.pr) run.pr = { ...run.pr, phase: "review", detail: null, endedAt: null };
     persist(true);
@@ -13305,6 +13306,7 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot): Promise<"st
     // one of the two readers has never seen this branch.
     fresh: fixPath.mode === "fresh",
     reviewBots: snapshot.reviewBots,
+    givenBy: live.review.anotherRoundBy,
   });
 
   try {
@@ -13332,6 +13334,7 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot): Promise<"st
         roundStartedAt: Date.now(),
         fixMode: fixPath.mode,
         fixDetail: fixPath.detail,
+        anotherRoundBy: null,
       };
       // One more round against the change's cap (TASK-3448). A record from
       // before the count starts it from the loop's own rounds.
@@ -13515,7 +13518,7 @@ function fixCapRefusal(run: CodingRun | null | undefined, runId: string): string
  * checker judges it again when it settles, and the next finding stops it again. A resume that does not go
  * through gives the round back, so the stop and its entry stay as they were.
  */
-export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean; detail: string | null }> {
+export async function answerFixCapDecision(runId: string, answerer = "the owner"): Promise<{ ok: boolean; detail: string | null }> {
   const run = loadRuns().find((r) => r.id === runId);
   const refused = fixCapRefusal(run, runId);
   if (refused || !run?.fixRounds?.stop) return { ok: false, detail: refused };
@@ -13538,7 +13541,7 @@ export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean
   capAnswerLaunching.add(runId);
   try {
     // A resume that found the run no longer waiting (stopped meanwhile) answers without throwing.
-    const resumed = await resumeRun(runId);
+    const resumed = await resumeRun(runId, { answerer });
     if (resumed.status !== "running") return giveBack(`it is ${resumed.status}.`);
     // The spawn returned, but the harness may still not start (its "error"
     // comes after): then the run settles failed, and is put back as below.
@@ -13565,7 +13568,7 @@ export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean
   }
   // What is still open goes as a message: a resume carries no checker's output.
   // Part of this answer (`answersDecision`): the run's own questions stay open, unanswered.
-  try { queueRunMessage(runId, `The owner gave this change one more fix round. Still open: ${stop.openPoint}`, { answersDecision: true }); } catch { /* the resume already carries the run on */ }
+  try { queueRunMessage(runId, `${answerer === "the owner" ? "The owner" : answerer} gave this change one more fix round. Still open: ${stop.openPoint}`, { answersDecision: true }); } catch { /* the resume already carries the run on */ }
   const resumed = loadRuns().find((r) => r.id === runId);
   if (resumed) {
     pushProgress(resumed, RUNNER_STEP.fixRound(max, max, stop.source));
@@ -13597,7 +13600,8 @@ function runInMotion(run: CodingRun): boolean {
  * branch. A checker, a review pass or a review round on its pull request (it
  * delivers nothing of the run's own) does not, nor one no model has answered
  * yet: it waits in the queue, or its launch can still fail (a session id alone
- * comes before a refused sign-in).
+ * comes before a refused sign-in). A fork leaves an entry of the review loop
+ * alone: that waits on the run's own pull request, which is still open.
  */
 function laterRunCarriedOn(run: CodingRun, entry: DecisionEntry): boolean {
   const branches = [run.worktree?.branch, run.pr?.branch].filter((b): b is string => typeof b === "string" && b !== "");
@@ -13607,7 +13611,7 @@ function laterRunCarriedOn(run: CodingRun, entry: DecisionEntry): boolean {
     && r.status !== "failed" && r.status !== "stopped"
     && (r.status === "completed" || r.tokenBreakdown.output > 0 || live.get(r.id)?.sawModelAnswer === true)
     && (r.resumedFrom === run.id
-      || (!!r.worktree?.base && branches.includes(r.worktree.base) && r.worktree.project === projectDirectoryOf(run))));
+      || (entry.effect !== "reviewLoop" && !!r.worktree?.base && branches.includes(r.worktree.base) && r.worktree.project === projectDirectoryOf(run))));
 }
 
 /** A folder certainly not there: one that cannot be read, or whose parent is away too (a drive not mounted), says nothing. */
@@ -19413,8 +19417,8 @@ function singleFlight(id: string, transition: () => Promise<CodingRun>): Promise
  * where the transcript left off. Runs through the same gates a start does —
  * the owner's switch, readiness, the capability drop, one run at a time.
  */
-export function resumeRun(id: string, opts: { automatic?: boolean; acceptanceFix?: AcceptanceFixRound } = {}): Promise<CodingRun> {
-  return singleFlight(id, () => resumeRunOnce(id, opts.automatic === true, opts.acceptanceFix ?? null));
+export function resumeRun(id: string, opts: { automatic?: boolean; acceptanceFix?: AcceptanceFixRound; answerer?: string } = {}): Promise<CodingRun> {
+  return singleFlight(id, () => resumeRunOnce(id, opts.automatic === true, opts.acceptanceFix ?? null, opts.answerer));
 }
 
 /**
@@ -19441,9 +19445,10 @@ function resumableInPlace(status: CodingRunStatus, acceptanceRound: boolean): bo
  * limit to reset (TASK-902) — not the owner pressing Resume. So it is not an
  * attempt of theirs (the attempt count stays what it was), the permission rules
  * the run was started with stay frozen, and the run is told the limit reset
- * rather than that somebody resumed it.
+ * rather than that somebody resumed it. `answerer`: whose answer in the decision
+ * inbox resumed it, as the run is told.
  */
-async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRound | null = null): Promise<CodingRun> {
+async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRound | null = null, answerer = "the owner"): Promise<CodingRun> {
   // The pause's own settle first — its commit and what it decides about the
   // worktree — for the reason `startRun` waits for a resumed run's (see there).
   await waitForRunSettled(id);
@@ -19619,9 +19624,10 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
       run.acceptance.fixRounds += 1;
       run.acceptance.state = "fixing";
     }
+    const byOwner = answerer === "the owner";
     pushProgress(run, fix
       ? (fix.draft ? RUNNER_STEP.acceptanceDraftRound(fix.round.round, fix.round.max) : RUNNER_STEP.acceptanceFixRound(fix.round.round, fix.round.max))
-      : automatic ? RUNNER_STEP.resumedAfterLimit : RUNNER_STEP.resumedByOwner);
+      : automatic ? RUNNER_STEP.resumedAfterLimit : byOwner ? RUNNER_STEP.resumedByOwner : RUNNER_STEP.resumedBy(answerer));
     persist(true);
     console.error(`[coding-agent] ${run.id} resumed ${fix?.draft ? "to write its acceptance checks" : `from ${fix ? "failed acceptance checks" : gaveUp ? "giving up" : automatic ? "waiting for an Anthropic limit to reset" : "pause"}`}`);
     // Resumed, however it came about: its "try again?" is answered.
@@ -19646,12 +19652,12 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
       : fix
         ? `${fix.nudge}${evidenceNote(run, "\n\n")}`
       : failedOnChecks.length
-        ? `${acceptanceNudge(failedOnChecks)}\n\nThe owner resumed this run themselves.${evidenceNote(run)}`
+        ? `${acceptanceNudge(failedOnChecks)}\n\n${byOwner ? "The owner" : answerer} resumed this run themselves.${evidenceNote(run)}`
       : missing && deliverable
-        ? `${completionNudge(deliverable, missing)}\n\nThe owner resumed this run themselves.${evidenceNote(run)}`
+        ? `${completionNudge(deliverable, missing)}\n\n${byOwner ? "The owner" : answerer} resumed this run themselves.${evidenceNote(run)}`
         : automatic
           ? `You were paused because every Anthropic account on this ClawBox had reached its usage limit. The limit has reset and you are resumed in the same session. Continue the task where the transcript leaves off; do not start over.${evidenceNote(run)}`
-          : `You were ${gaveUp ? "stopped short and have been resumed by the owner" : "paused by the owner and are now resumed"} in the same session. Continue the task where the transcript leaves off; do not start over.${evidenceNote(run)}`;
+          : `You were ${gaveUp ? `stopped short and have been resumed by ${answerer}` : `paused by the owner and are now resumed${byOwner ? "" : ` by ${answerer}`}`} in the same session. Continue the task where the transcript leaves off; do not start over.${evidenceNote(run)}`;
     spawnOrSettle(run, run.sessionId, tools, { effort: run.effort, maxTurns: run.maxTurns }, continuation);
     return cloneRun(run);
   } finally {

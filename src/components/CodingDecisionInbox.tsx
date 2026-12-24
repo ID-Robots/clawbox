@@ -259,6 +259,8 @@ export interface CodingDecisionInboxProps {
   onRetry?: () => void;
   /** Whether the signed-in user may answer, as the route said (default: yes, for a route that does not say). */
   canAnswer?: boolean;
+  /** The route refused this user's answer (`owner_only`): they may not answer any more. */
+  onRefused?: () => void;
   /** The entry the desktop's card handed off: drawn marked and brought on screen. */
   focusId?: string | null;
   /** The entry as the route answered it, for the list the caller holds. */
@@ -294,7 +296,7 @@ interface ApprovalDone {
   left: boolean;
 }
 
-export default function CodingDecisionInbox({ decisions, readState = "ok", canAnswer = true, onRetry, focusId = null, onAnswered, onOpenRun, onOpenTeam, onOpenProject, approvals, approvalsFailed, approvalsReadAt = 0, onApprovalAnswered }: CodingDecisionInboxProps) {
+export default function CodingDecisionInbox({ decisions, readState = "ok", canAnswer = true, onRefused, onRetry, focusId = null, onAnswered, onOpenRun, onOpenTeam, onOpenProject, approvals, approvalsFailed, approvalsReadAt = 0, onApprovalAnswered }: CodingDecisionInboxProps) {
   const { t } = useT();
   const [approvalBusy, setApprovalBusy] = useState<Record<string, ApprovalChoice>>({});
   const [approvalFailed, setApprovalFailed] = useState<Record<string, { error: string | null; code: string | null }>>({});
@@ -378,6 +380,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
     setBusy((b) => { const next = { ...b }; delete next[entry.id]; return next; });
     if (!result.ok || !result.decision) {
       setNotes((n) => ({ ...n, [entry.id]: result.ok ? "failed" : refusalOf(result.code) }));
+      if (!result.ok && result.code === "owner_only") onRefused?.();
       return;
     }
     const decision = result.decision;
@@ -731,8 +734,13 @@ export interface CodingDecisionNoticeProps {
   /** Open: the app's inbox, at this entry. */
   onOpen: (decisionId: string) => void;
   onDismiss: (decisionId: string) => void;
-  /** Whether the signed-in user may answer (default: yes); anyone else is told the owner does. */
-  canAnswer?: boolean;
+  /**
+   * Whether the signed-in user may answer, as the route said (default: yes);
+   * anyone else is told the owner does. `null`: not known yet, so neither.
+   */
+  canAnswer?: boolean | null;
+  /** The route refused this user's answer (`owner_only`): they may not answer any more. */
+  onRefused?: () => void;
 }
 
 /**
@@ -742,7 +750,7 @@ export interface CodingDecisionNoticeProps {
  * and the words are read in the inbox. A reply needs a box to type in, which
  * the inbox has: `reply` is never a button on the card.
  */
-export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss, canAnswer = true }: CodingDecisionNoticeProps) {
+export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss, canAnswer = true, onRefused }: CodingDecisionNoticeProps) {
   const { t } = useT();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<Refusal | "outcome" | null>(null);
@@ -761,7 +769,11 @@ export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss, ca
     const result = await postDecisionAnswer(notice.decisionId, choice.id, null, "desktop");
     inFlight.current = false;
     setBusy(false);
-    if (!result.ok || !result.decision) { setFailed(result.ok ? "failed" : refusalOf(result.code)); return; }
+    if (!result.ok || !result.decision) {
+      setFailed(result.ok ? "failed" : refusalOf(result.code));
+      if (!result.ok && result.code === "owner_only") onRefused?.();
+      return;
+    }
     const decision = result.decision;
     if (decision.status === "open") { setFailed("outcome"); return; }
     if (result.already && decision.closedReason === "superseded") {
@@ -812,7 +824,7 @@ export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss, ca
           {failed === "outcome" ? t("codingAgent.decisions.outcomeFailed") : t(REFUSAL_TEXT[failed])}
         </div>
       )}
-      {!canAnswer && (
+      {canAnswer === false && (
         <div className="px-4 pb-2 text-[11px] text-white/50" data-testid="coding-decision-notice-owner-answers">{t("codingAgent.decisions.ownerAnswers")}</div>
       )}
       {choices.length > 0 && (
