@@ -4,6 +4,9 @@ import { SCENES, sceneFits } from "@/lib/chat-demo/scenes";
 import { DESKTOP_STYLE_IDS, type DesktopStyleId } from "@/lib/desktop-style";
 import { BOX_PEOPLE, BOX_STATES, type BoxPerson, type BoxState } from "./settings-box";
 
+/** `new` is for the apps alone: a box on its first day, nothing in it yet. Settings is `calm` then. */
+export type DemoBoxState = BoxState | "new";
+
 /** What the bar of /holiday-demo and the desktop under it say to each other. */
 
 /** "classic" and "jewel" are the new interface in its two colour sets; "current" is today's. */
@@ -14,7 +17,7 @@ export interface DemoDress { look: DemoLook; theme: DemoTheme }
 export interface DemoProgress { at: number; total: number; label: string; state: "playing" | "paused" | "done" }
 
 /** Which box Settings finds, and who looks at it: by the address only, the bar stays small. */
-export interface DemoBoxAsk { box?: BoxState; who?: BoxPerson; lang?: "bg"; engine?: "hermes"; monitors?: "2"; open?: string }
+export interface DemoBoxAsk { box?: DemoBoxState; who?: BoxPerson; lang?: "bg"; engine?: "hermes"; monitors?: "2"; /** Settings, on this page. */ open?: string; /** This app: its id on the desktop. */ app?: string }
 export interface DemoAsk extends DemoDress, DemoBoxAsk { scene: string | null; run: string }
 export type DemoWord = { holiday: "dress"; dress: DemoDress } | { holiday: "progress"; run: string; progress: DemoProgress } | { holiday: "theme"; theme: DemoTheme };
 export const isDemoWord = (value: unknown): value is DemoWord => typeof (value as { holiday?: unknown } | null)?.holiday === "string";
@@ -32,15 +35,16 @@ export function readAsk(params: URLSearchParams): DemoAsk {
 /** Only what was asked for: the bare address stays bare. */
 function boxAsk(params: URLSearchParams): DemoBoxAsk {
   const open = params.get("open");
-  const box = BOX_STATES.find((id) => id === params.get("box"));
+  const app = params.get("app");
+  const box = ([...BOX_STATES, "new"] as const).find((id) => id === params.get("box"));
   const who = BOX_PEOPLE.find((id) => id === params.get("who"));
   return {
     ...(box && box !== "calm" ? { box } : {}), ...(who && who !== "owner" ? { who } : {}), ...(params.get("lang") === "bg" ? { lang: "bg" as const } : {}),
-    ...(params.get("engine") === "hermes" ? { engine: "hermes" as const } : {}), ...(params.get("monitors") === "2" ? { monitors: "2" as const } : {}), ...(open && /^[\w-]{1,40}$/.test(open) ? { open } : {}),
+    ...(params.get("engine") === "hermes" ? { engine: "hermes" as const } : {}), ...(params.get("monitors") === "2" ? { monitors: "2" as const } : {}), ...(open && /^[\w-]{1,40}$/.test(open) ? { open } : {}), ...(app && /^[\w-]{1,60}$/.test(app) ? { app } : {}),
   };
 }
 export function askQuery(ask: DemoAsk): string {
-  return new URLSearchParams({ look: ask.look, theme: ask.theme, run: ask.run, ...(ask.scene ? { scene: ask.scene } : {}), ...Object.fromEntries((["box", "who", "lang", "engine", "monitors", "open"] as const).flatMap((key) => (ask[key] ? [[key, ask[key]]] : []))) }).toString();
+  return new URLSearchParams({ look: ask.look, theme: ask.theme, run: ask.run, ...(ask.scene ? { scene: ask.scene } : {}), ...Object.fromEntries((["box", "who", "lang", "engine", "monitors", "open", "app"] as const).flatMap((key) => (ask[key] ? [[key, ask[key]]] : []))) }).toString();
 }
 
 /**

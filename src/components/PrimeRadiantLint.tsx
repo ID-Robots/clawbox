@@ -2,11 +2,12 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useT } from "@/lib/i18n";
-import { CARD_SURFACE, INSET_SURFACE } from "./coding-agent-ui";
-import { API, errorText, pageLabel, prJson, type LintFinding, type LintReport, useStableT } from "./prime-radiant-ui";
+import { Fold, Icon, Loading, Note, Row, Section, Tag } from "./kit";
+import { ruleText } from "./prime-radiant/rules";
+import { API, errorText, formatCount, pageLabel, prJson, type LintFinding, type LintReport, useStableT } from "./prime-radiant-ui";
 
 /**
- * Lint: the whole vault against its rules — size caps, summaries, orphans,
+ * Checks: the whole vault against its rules — size caps, summaries, orphans,
  * sources, staleness, secrets and the claim-id namespace. An error holds the
  * nightly merge; a "blocks saving" rule refuses the change outright. A page
  * over its cap carries the split the rule suggests: headings as child pages,
@@ -35,57 +36,37 @@ export default function PrimeRadiantLint({ revision, onOpenPage }: { revision: n
     return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b));
   }, [report]);
 
+  const errors = report?.errors ?? 0;
   return (
-    <div className="space-y-3" data-testid="prime-radiant-lint">
-      {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
-      {report && (
-        <div className="grid grid-cols-3 gap-2">
-          {([
-            ["primeRadiant.lint.checked", report.checked],
-            ["primeRadiant.lint.errors", report.errors],
-            ["primeRadiant.lint.warnings", report.warnings],
-          ] as const).map(([key, n]) => (
-            <div key={key} className={`${INSET_SURFACE} px-3 py-2`}>
-              <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">{t(key)}</div>
-              <div className="mt-0.5 text-base font-semibold text-[var(--text-primary)] tabular-nums">{n.toLocaleString(locale)}</div>
-            </div>
-          ))}
-        </div>
-      )}
-      {report && report.findings.length === 0 && (
-        <p className="py-6 text-center text-sm text-emerald-300" data-testid="prime-radiant-lint-clean">{t("primeRadiant.lint.clean")}</p>
-      )}
-      <ul className="space-y-2">
+    <Section title={t("primeRadiant.tab.lint")} about={t("primeRadiant.lint.about")} testId="prime-radiant-review-checks">
+      <div data-testid="prime-radiant-lint">
+        {error && <div className="k-pad"><Note tone="bad">{error}</Note></div>}
+        {!report && !error && <Loading label={t("primeRadiant.loading")} rows={2} />}
+        {report && report.findings.length === 0 && <Row icon="task_alt" label={<span data-testid="prime-radiant-lint-clean">{t("primeRadiant.lint.clean")}</span>} help={t("primeRadiant.lint.checkedN", { n: formatCount(report.checked, locale) })} />}
+        {report && report.findings.length > 0 && <Row icon={errors > 0 ? "error" : "info"} label={t("primeRadiant.lint.open", { n: formatCount(byPage.length, locale) })} help={t("primeRadiant.lint.tally", { checked: formatCount(report.checked, locale), errors: formatCount(errors, locale), warnings: formatCount(report.warnings, locale) })} />}
         {byPage.map(([path, findings]) => (
-          <li key={path} className={`${CARD_SURFACE} p-3`} data-testid="prime-radiant-lint-page">
-            <button type="button" onClick={() => onOpenPage(path)} className="text-sm text-[var(--coral-bright)] hover:underline cursor-pointer text-left break-all">
-              {pageLabel(path)}
-            </button>
-            <ul className="mt-1.5 space-y-1.5">
-              {findings.map((f, i) => (
-                <li key={`${f.rule}:${i}`} className="text-xs">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className={`text-[10px] font-semibold uppercase tracking-wider rounded-full px-2 py-0.5 border ${f.severity === "error" ? "text-red-300 border-red-400/30" : "text-amber-200 border-amber-300/30"}`}>
-                      {f.severity === "error" ? t("primeRadiant.lint.error") : t("primeRadiant.lint.warning")}
-                    </span>
-                    <span className="font-mono text-[var(--text-muted)]">{f.rule}</span>
-                    {f.blocksCommit && <span className="text-[10px] text-red-300">{t("primeRadiant.lint.blocks")}</span>}
+          <Fold key={path} plain title={pageLabel(path)} open={findings.some((f) => f.severity === "error")} about={t("primeRadiant.lint.onPage", { n: findings.length })} testId="prime-radiant-lint-page">
+            <div className="k-pad pr-rules">
+              {findings.map((f, i) => {
+                const { says, more } = ruleText(t, f);
+                return (
+                  <div key={`${f.rule}:${i}`}>
+                    <p className="k-plain"><Tag tone={f.severity === "error" ? "bad" : "warn"}>{f.severity === "error" ? t("primeRadiant.lint.error") : t("primeRadiant.lint.warning")}</Tag> {says}{f.blocksCommit && <span className="k-small"> · {t("primeRadiant.lint.blocks")}</span>}</p>
+                    {more && <p className="k-small">{more} <code className="k-code">{f.rule}</code></p>}
+                    {f.split && f.split.children.length > 0 && (
+                      <div className="k-small">
+                        <p>{t("primeRadiant.lint.split", { n: f.split.children.length })}</p>
+                        <ul className="k-list">{f.split.children.map((c) => <li key={c.path}>{c.title}</li>)}</ul>
+                      </div>
+                    )}
                   </div>
-                  <p className="mt-0.5 text-[var(--text-secondary)]">{f.message}</p>
-                  {f.split && f.split.children.length > 0 && (
-                    <div className="mt-1 text-[11px] text-[var(--text-muted)]">
-                      <p>{t("primeRadiant.lint.split", { n: f.split.children.length })}</p>
-                      <ul className="mt-0.5 list-disc pl-4">
-                        {f.split.children.map((c) => <li key={c.path}>{c.title}</li>)}
-                      </ul>
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </li>
+                );
+              })}
+              <button type="button" className="pr-chip" onClick={() => onOpenPage(path)}><Icon name="description" />{t("primeRadiant.history.openPage")}</button>
+            </div>
+          </Fold>
         ))}
-      </ul>
-    </div>
+      </div>
+    </Section>
   );
 }

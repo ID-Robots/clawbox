@@ -1,16 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "@/lib/i18n";
-import StatusMessage from "./StatusMessage";
-import { BTN_SECONDARY } from "./coding-agent-ui";
+import { Button, Note, Row, Section } from "./kit";
+import FolderPicker, { type BrowseAnswer } from "./memory-shard/FolderPicker";
+import "./memory-shard/memory-shard.css";
 
 /**
  * The folders Memory Shard reads beside the box's own notes and conversations:
  * the list, Remove per row, and "Add a folder" with the picker behind it.
  *
- * ONE component for the wizard's folders step and the settings page's Folders
- * card, so the two cannot drift — before this the list lived only in the
+ * ONE component for the wizard's folders step and the app's own page, so the
+ * two cannot drift — before this the list lived only in the
  * wizard, and once setup was over there was no way to see or change it
  * (ms-findings F-D).
  *
@@ -24,17 +25,13 @@ import { BTN_SECONDARY } from "./coding-agent-ui";
  * (F-G) — the route's own sentence when it sent one.
  */
 
-interface BrowseAnswer {
-  root: string;
-  path: string;
-  parent: string | null;
-  entries: { name: string; path: string }[];
-}
-
 /** What is in flight, if anything: the add, or the remove of ONE folder. */
 type Busy = { kind: "add" } | { kind: "remove"; folder: string };
 
-interface SourcesAnswer { paths?: string[]; error?: string }
+interface SourcesAnswer { paths?: string[]; error?: string; kind?: string }
+
+/** The refusals the route names, in the owner's language; any other keeps the route's own sentence. */
+const REFUSED: Record<string, string> = { read_failed: "mem.folders.readFailed", write_failed: "mem.folders.writeFailed", not_found: "mem.folders.notFound", hidden: "mem.folders.hidden" };
 
 /**
  * `onBusyChange` tells a host whether a write is in flight, so a control the
@@ -42,12 +39,21 @@ interface SourcesAnswer { paths?: string[]; error?: string }
  * leave the step while an add was still being answered and never see its
  * refusal.
  */
-export default function MemoryShardFolders({ onBusyChange }: { onBusyChange?: (busy: boolean) => void } = {}) {
+export default function MemoryShardFolders({ onBusyChange, onChanged, under, note }: {
+  onBusyChange?: (busy: boolean) => void;
+  /** The box took a folder in, or let one go. */
+  onChanged?: () => void;
+  /** What is read beside the folders, in rows of its own. */
+  under?: ReactNode;
+  note?: ReactNode;
+} = {}) {
   const { t } = useT();
   const [sources, setSources] = useState<string[]>([]);
   const [browse, setBrowse] = useState<BrowseAnswer | null>(null);
   const [busy, setBusy] = useState<Busy | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** The list could not be read, which is not the same as a list with nothing in it. */
+  const [unread, setUnread] = useState(false);
   const browseAbort = useRef<AbortController | null>(null);
   // Bumped by every write that landed. A read that BEGAN before a write is
   // answered from the list as it was then, and applied late it would put that
@@ -60,11 +66,13 @@ export default function MemoryShardFolders({ onBusyChange }: { onBusyChange?: (b
     const revision = sourcesRevision.current;
     try {
       const res = await fetch("/setup-api/clawkeep/memory/sources");
-      if (!res.ok) return;
+      if (!res.ok) { setUnread(true); return; }
       const paths = ((await res.json()) as SourcesAnswer).paths ?? [];
+      setUnread(false);
       if (revision === sourcesRevision.current) setSources(paths);
     } catch {
-      // An unreadable list is an empty one here; the controls still work.
+      // The controls still work; the page says that the list is not known.
+      setUnread(true);
     }
   }, []);
   useEffect(() => { void loadSources(); }, [loadSources]);
@@ -92,7 +100,7 @@ export default function MemoryShardFolders({ onBusyChange }: { onBusyChange?: (b
       setBrowse((await res.json()) as BrowseAnswer);
     } catch (err) {
       if ((err as Error)?.name === "AbortError") return;
-      setError(err instanceof Error ? err.message : t("clawkeep.memory.setup.browseFailed"));
+      setError(t("clawkeep.memory.setup.browseFailed"));
     }
   }, [t]);
 
@@ -105,12 +113,15 @@ export default function MemoryShardFolders({ onBusyChange }: { onBusyChange?: (b
         body: JSON.stringify({ path: folder }),
       });
       const out = (await res.json().catch(() => null)) as SourcesAnswer | null;
-      if (!res.ok) throw new Error(out?.error || t(fallbackKey));
+      if (!res.ok) throw new Error((out?.kind && REFUSED[out.kind] ? t(REFUSED[out.kind]) : out?.error) || t(fallbackKey));
       sourcesRevision.current += 1;
       setSources(out?.paths ?? []);
+      setUnread(false);
+      onChanged?.();
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : t(fallbackKey));
+      // No answer at all: the browser's own English is not a sentence for the owner.
+      setError(err instanceof Error && !(err instanceof TypeError) ? err.message : t(fallbackKey));
       return false;
     }
   };
@@ -142,80 +153,27 @@ export default function MemoryShardFolders({ onBusyChange }: { onBusyChange?: (b
   const removing = (folder: string) => busy?.kind === "remove" && busy.folder === folder;
 
   return (
-    <div data-testid="memory-shard-folders">
-      <ul className="mt-3 space-y-1.5" data-testid="memory-shard-sources">
+    <Section title={t("clawkeep.memory.folders.title")} about={t("clawkeep.memory.folders.hint")} testId="memory-shard-folders-card"
+      action={<Button icon="create_new_folder" disabled={locked} onClick={() => void openBrowse()} testId="memory-shard-browse">{t("clawkeep.memory.setup.addFolder")}</Button>}>
+      <div data-testid="memory-shard-sources">
         {sources.map((folder) => (
-          <li key={folder} className="flex items-center gap-2 rounded-lg bg-[var(--fill-1)] border border-[var(--border-subtle)] px-3 py-2">
-            <span className="material-symbols-rounded text-[var(--text-muted)]" style={{ fontSize: 15 }} aria-hidden="true">folder</span>
-            <span className="flex-1 truncate font-mono text-[11px] text-[var(--text-secondary)]">{folder}</span>
-            <button
-              type="button"
-              onClick={() => void removeSource(folder)}
-              disabled={locked}
-              aria-busy={removing(folder)}
-              data-testid="memory-shard-folder-remove"
-              className={BTN_SECONDARY}
-            >
+          <Row key={folder} icon="folder" label={folder.slice(folder.lastIndexOf("/") + 1) || folder} help={<span className="ms-from">{folder}</span>} wrap>
+            <Button kind="quiet" small busy={removing(folder)} disabled={locked} aria-label={t("mem.folders.stop", { name: folder.slice(folder.lastIndexOf("/") + 1) || folder })} onClick={() => void removeSource(folder)} testId="memory-shard-folder-remove">
               {removing(folder) ? t("clawkeep.memory.folders.removing") : t("clawkeep.memory.setup.removeFolder")}
-            </button>
-          </li>
+            </Button>
+          </Row>
         ))}
-        {sources.length === 0 && (
-          <li className="text-[11px] text-[var(--text-muted)]">{t("clawkeep.memory.setup.noFolders")}</li>
-        )}
-      </ul>
-
-      <button
-        type="button"
-        onClick={() => void openBrowse()}
-        disabled={locked}
-        className={`${BTN_SECONDARY} mt-3`}
-        data-testid="memory-shard-browse"
-      >
-        <span className="material-symbols-rounded" style={{ fontSize: 15 }} aria-hidden="true">create_new_folder</span>
-        {t("clawkeep.memory.setup.addFolder")}
-      </button>
-
-      {browse && (
-        <div className="mt-2 rounded-xl bg-[var(--fill-1)] border border-[var(--border-subtle)] p-2" data-testid="memory-shard-picker">
-          <div className="flex items-center justify-between gap-2 px-1 pb-1">
-            <span className="font-mono text-[11px] text-[var(--text-muted)] truncate">{browse.path}</span>
-            <button type="button" onClick={() => setBrowse(null)} disabled={locked} className={BTN_SECONDARY}>
-              {t("clawkeep.memory.setup.close")}
-            </button>
-          </div>
-          <ul className="max-h-48 overflow-y-auto">
-            {browse.parent && (
-              <li>
-                <button type="button" onClick={() => void openBrowse(browse.parent as string)} disabled={locked}
-                  className="w-full text-left px-2 py-1 rounded-lg text-xs text-[var(--text-secondary)] hover:bg-white/5 disabled:opacity-50 disabled:cursor-not-allowed">
-                  {t("clawkeep.memory.setup.up")}
-                </button>
-              </li>
-            )}
-            {browse.entries.map((entry) => (
-              <li key={entry.path}>
-                <button type="button" onClick={() => void openBrowse(entry.path)} disabled={locked}
-                  className="w-full text-left px-2 py-1 rounded-lg text-xs text-[var(--text-primary)] hover:bg-white/5 disabled:opacity-50 disabled:cursor-not-allowed">
-                  {entry.name}
-                </button>
-              </li>
-            ))}
-          </ul>
-          <button
-            type="button"
-            onClick={() => void addSource(browse.path)}
-            disabled={locked}
-            aria-busy={busy?.kind === "add"}
-            data-testid="memory-shard-pick"
-            className={`${BTN_SECONDARY} mt-1 w-full`}
-          >
-            {busy?.kind === "add" ? t("clawkeep.memory.folders.adding") : t("clawkeep.memory.setup.useFolder")}
-          </button>
+        {sources.length === 0 && !unread && <Row icon="folder_off" label={t("mem.folders.none")} help={t("clawkeep.memory.setup.noFolders")} />}
+      </div>
+      {under}
+      {(unread || (error && !browse) || note) && (
+        <div className="k-pad ms-notes">
+          {unread && <Note tone="warn" testId="memory-shard-folders-unread" action={<Button small onClick={() => void loadSources()}>{t("mem.tryAgain")}</Button>}>{t("mem.folders.readFailed")}</Note>}
+          {error && !browse && <Note tone="bad">{error}</Note>}
+          {note}
         </div>
       )}
-
-      {error && <StatusMessage type="error" message={error} />}
-    </div>
+      {browse && <FolderPicker at={browse} locked={locked} adding={busy?.kind === "add"} error={error} onGo={(dir) => void openBrowse(dir)} onPick={(dir) => void addSource(dir)} onClose={() => { setError(null); setBrowse(null); }} />}
+    </Section>
   );
 }

@@ -14,6 +14,7 @@
  */
 
 import { useSyncExternalStore, type ReactNode } from "react";
+import type { StoreApp } from "@/components/AppStore";
 import type { UISettings } from "@/components/SettingsApp";
 
 /** The second round (TASK-3837): each lives in its own folder, src/components/desk/styles/<id>. */
@@ -88,11 +89,13 @@ export function builtInDesktopStyle(): DesktopStyleChoice | null {
  * What the mockup page puts inside a window in place of the app (which would
  * ask the box for the owner's real data). Never set on a desktop.
  */
-type MockWindowContent = (app: { id: string; type: string; name: string }, settings?: UISettings) => ReactNode | null;
+/** What the window's own app would be given, for a demo that draws it itself; `pack` is the look that is on. */
+export interface MockWindow { pack?: DesktopStylePack | null; meta?: Record<string, string>; installedApps?: string[]; storeApp?: StoreApp; icon?: ReactNode; actions?: { installApp: (app: StoreApp) => void; requestUninstall: (appId: string) => void } }
+type MockWindowContent = (app: { id: string; type: string; name: string }, settings?: UISettings, own?: MockWindow) => ReactNode | null;
 let mockContent: MockWindowContent | null = null;
 export function setMockWindowContent(render: MockWindowContent | null): void {
   mockContent = render;
 }
-export function mockWindowContent(app: { id: string; type: string; name: string }, settings?: UISettings): ReactNode | null {
-  return mockContent?.(app, settings) ?? null;
+export function mockWindowContent(app: { id: string; type: string; name: string }, settings?: UISettings, own?: MockWindow): ReactNode | null {
+  return mockContent?.(app, settings, own) ?? null;
 }

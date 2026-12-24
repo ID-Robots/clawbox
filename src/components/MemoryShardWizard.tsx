@@ -5,9 +5,9 @@ import { useT } from "@/lib/i18n";
 import MemoryShardArt from "./MemoryShardArt";
 import MemoryShardFolders from "./MemoryShardFolders";
 import PaidFeatureGate, { PAID_GATE_POLL_MS, paidGateFace } from "./PaidFeatureGate";
-import StatusMessage from "./StatusMessage";
-import HelpTip from "./HelpTip";
-import { BTN_PRIMARY, BTN_SECONDARY, CARD, FIELD, SEGMENT_OFF, SEGMENT_ON, SEGMENTED_TRACK } from "./coding-agent-ui";
+import { Button, Buttons, Choices, Fold, Note, PageHeader, Section, Working } from "./kit";
+import { Hours } from "./memory-shard/Timetable";
+import "./memory-shard/memory-shard.css";
 import {
   cloudEmbedderPickable,
   cloudUnavailableNoteKey,
@@ -15,7 +15,6 @@ import {
   type EmbeddingSource,
   parseEmbedderChoiceStatus,
   type ProvisionPhase,
-  TIME_OF_DAY,
 } from "@/lib/memory-shard-state";
 import { localEmbeddingOffered } from "@/lib/local-embedding-gating";
 import { useClawboxLogin } from "@/lib/use-clawbox-login";
@@ -25,9 +24,9 @@ import { useClawboxLogin } from "@/lib/use-clawbox-login";
  * run, and then — the part nothing in ClawBox could do before — getting the
  * embedding model onto the box and pointing the index at it.
  *
- * Same shape as the coding agent's wizard, deliberately: an intro face with no
- * card chrome and the artwork on top, then carded steps, and a completion flag
- * that is only written at the very end.
+ * Same shape as ClawKeep's and the coding agent's, deliberately: an intro with
+ * the artwork on top, then a step a page, and a completion flag that is only
+ * written at the very end.
  */
 
 type Step = "intro" | "folders" | "schedule" | "provision";
@@ -36,7 +35,7 @@ type Step = "intro" | "folders" | "schedule" | "provision";
 /** One NDJSON line from /setup-api/embed/install: a status while the root step runs, then success or error. */
 interface PullLine { status?: string; success?: boolean; error?: string }
 
-export default function MemoryShardWizard({ onDone }: { onDone: () => void }) {
+export default function MemoryShardWizard({ onDone, onSettings }: { onDone: () => void; /** The app's settings, which are there before the setup is. */ onSettings?: () => void }) {
   const { t } = useT();
   // The paid-plan gate (owner's decision, 2026-09-14). Same shape and same
   // reason as the coding agent's wizard: polled, so an owner who subscribes in
@@ -356,6 +355,8 @@ export default function MemoryShardWizard({ onDone }: { onDone: () => void }) {
 
   const stepNumber = step === "folders" ? 1 : step === "schedule" ? 2 : 3;
   const TOTAL = 3;
+  const to = (next: Step) => { setError(null); setStep(next); };
+  const working = busy === "provision";
 
   const phaseLine = (): string => {
     switch (phase) {
@@ -369,133 +370,73 @@ export default function MemoryShardWizard({ onDone }: { onDone: () => void }) {
     }
   };
 
-  return (
-    <div className={step === "intro" ? "mt-4 flex-1 flex flex-col" : `${CARD} mt-4`} data-testid="memory-shard-wizard">
-      {step !== "intro" && (
-        <p className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-          {t("clawkeep.memory.setup.stepOf", { n: stepNumber, total: TOTAL })}
-        </p>
-      )}
-
-      {step === "intro" && (
-        <div className="flex-1 flex flex-col items-center justify-center px-4 pb-8">
-          <div className="w-full max-w-[26rem] text-left">
-            <MemoryShardArt className="mb-7" />
-            <h2 className="text-base font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
-              {t("clawkeep.memory.setup.introTitle")}
-            </h2>
-            <p className="mt-2.5 text-xs leading-[1.7] text-[var(--text-secondary)]">
-              {t("clawkeep.memory.setup.introBody")}
-            </p>
-            {/* See CodingAgentSetupWizard for the whole of the reasoning: the
-                gate takes the place the first step would have led to, and the
-                button stays on screen, disabled, so the card underneath is
-                the answer to "why can I not start this". */}
-            {gated && (
-              <div className="mt-6">
-                <PaidFeatureGate feature="memory_shard" login={clawboxLogin} />
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={() => setStep("folders")}
-              data-testid="memory-shard-enable"
-              disabled={gated}
-              aria-disabled={gated}
-              title={gated ? t("paidGate.buttonBlocked") : undefined}
-              className={`${BTN_PRIMARY} mt-7 disabled:opacity-50 disabled:cursor-default`}
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">rocket_launch</span>
-              {t("clawkeep.memory.setup.enable")}
-            </button>
-          </div>
+  if (step === "intro") {
+    return (
+      <div className="k-center" data-testid="memory-shard-wizard">
+        <div className="k-intro">
+          <div className="k-art"><MemoryShardArt /></div>
+          <PageHeader title={t("clawkeep.memory.setup.introTitle")} about={t("clawkeep.memory.setup.introBody")} />
+          {/* The gate takes the place the first step would have led to, and the
+              button stays on screen, disabled, so what stands above it is
+              the answer to "why can I not start this". */}
+          {gated && <PaidFeatureGate feature="memory_shard" login={clawboxLogin} />}
+          <Buttons>
+            <Button kind={gated ? "key" : "main"} disabled={gated} aria-disabled={gated} title={gated ? t("paidGate.buttonBlocked") : undefined} onClick={() => to("folders")} testId="memory-shard-enable">{t("clawkeep.memory.setup.enable")}</Button>
+            {onSettings && <Button kind="quiet" onClick={onSettings} testId="memory-shard-open-settings">{t("clawkeep.memory.settings.open")}</Button>}
+          </Buttons>
         </div>
-      )}
+      </div>
+    );
+  }
 
+  const top = (title: string, about: string, aboutId?: string) => (
+    <header>
+      <p className="k-small">{t("clawkeep.memory.setup.stepOf", { n: stepNumber, total: TOTAL })}</p>
+      <PageHeader title={title} about={<span data-testid={aboutId}>{about}</span>} />
+    </header>
+  );
+  const back = (to_: Step, held = false) => <Button kind="quiet" icon="chevron_left" disabled={held} onClick={() => to(to_)}>{t("clawkeep.memory.setup.back")}</Button>;
+
+  return (
+    <div className="k-form k-wizard" data-testid="memory-shard-wizard">
       {step === "folders" && (
         <>
-          <h2 className="mt-1 text-sm font-semibold text-[var(--text-primary)]">{t("clawkeep.memory.setup.foldersTitle")}</h2>
-          <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">{t("clawkeep.memory.setup.foldersBody")}</p>
-
+          {top(t("clawkeep.memory.setup.foldersTitle"), t("clawkeep.memory.setup.foldersBody"))}
           <MemoryShardFolders onBusyChange={setFoldersBusy} />
-
-          <div className="mt-5 flex items-center gap-2">
-            <button type="button" onClick={() => setStep("schedule")} disabled={foldersBusy} className={BTN_PRIMARY} data-testid="memory-shard-next-schedule">
-              {t("clawkeep.memory.setup.next")}
-            </button>
-            <span className="text-[11px] text-[var(--text-muted)]">{t("clawkeep.memory.setup.foldersOptional")}</span>
+          <div className="k-foot">
+            {back("intro", foldersBusy)}
+            <span className="ms-optional"><span className="k-small">{t("clawkeep.memory.setup.foldersOptional")}</span>
+              <Button kind="main" disabled={foldersBusy} onClick={() => to("schedule")} testId="memory-shard-next-schedule">{t("clawkeep.memory.setup.next")}</Button></span>
           </div>
         </>
       )}
 
       {step === "schedule" && (
         <>
-          <h2 className="mt-1 text-sm font-semibold text-[var(--text-primary)]">{t("clawkeep.memory.setup.scheduleTitle")}</h2>
-          <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">{t("clawkeep.memory.setup.scheduleBody")}</p>
-
-          <div className={`${SEGMENTED_TRACK} mt-3`}>
-            {(["daily", "weekly"] as const).map((f) => (
-              <button key={f} type="button" onClick={() => setFrequency(f)}
-                aria-pressed={frequency === f}
-                data-testid={`memory-shard-freq-${f}`}
-                className={frequency === f ? SEGMENT_ON : SEGMENT_OFF}>
-                {t(`clawkeep.memory.setup.${f}`)}
-              </button>
-            ))}
-          </div>
-
-          <div className="mt-3 flex items-center gap-3">
-            <label className="text-xs text-[var(--text-secondary)]" htmlFor="ms-time">{t("clawkeep.memory.setup.time")}</label>
-            <input
-              id="ms-time"
-              type="time"
-              value={timeText ?? time}
-              onChange={(e) => {
-                const next = e.target.value;
-                if (TIME_OF_DAY.test(next)) { setTime(next); setTimeText(null); }
-                else setTimeText(next);
-              }}
-              onBlur={() => setTimeText(null)}
-              data-testid="memory-shard-time"
-              className={`${FIELD} font-mono`}
-            />
-          </div>
-
-          {frequency === "weekly" && (
-            <div className="mt-3 flex flex-wrap gap-1" role="group" aria-label={t("clawkeep.memory.setup.day")}>
-              {[0, 1, 2, 3, 4, 5, 6].map((d) => (
-                <button key={d} type="button" onClick={() => setDayOfWeek(d)}
-                  aria-pressed={dayOfWeek === d}
-                  className={dayOfWeek === d ? SEGMENT_ON : SEGMENT_OFF}>
-                  {t(`clawkeep.memory.setup.day${d}`)}
-                </button>
-              ))}
-            </div>
-          )}
-
-          <div className="mt-5 flex items-center gap-2">
-            <button type="button" onClick={() => setStep("folders")} className={BTN_SECONDARY}>{t("clawkeep.memory.setup.back")}</button>
-            <button type="button" onClick={() => setStep("provision")} className={BTN_PRIMARY} data-testid="memory-shard-next-provision">
-              {t("clawkeep.memory.setup.next")}
-            </button>
+          {top(t("clawkeep.memory.setup.scheduleTitle"), t("clawkeep.memory.setup.scheduleBody"))}
+          <Section>
+            <Hours schedule={{ frequency, timeOfDay: time, weekday: dayOfWeek }} timeText={timeText} setTimeText={setTimeText} testIds={{ daily: "memory-shard-freq-daily", weekly: "memory-shard-freq-weekly", time: "memory-shard-time" }}
+              onChange={(next) => {
+                if (next.frequency) setFrequency(next.frequency);
+                if (next.weekday !== undefined) setDayOfWeek(next.weekday);
+                if (next.timeOfDay) { setTime(next.timeOfDay); setTimeText(null); }
+              }} />
+          </Section>
+          <div className="k-foot">
+            {back("folders")}
+            <Button kind="main" onClick={() => to("provision")} testId="memory-shard-next-provision">{t("clawkeep.memory.setup.next")}</Button>
           </div>
         </>
       )}
 
       {step === "provision" && (
         <>
-          <div className="mt-1 flex items-center gap-1.5">
-            <h2 className="text-sm font-semibold text-[var(--text-primary)]">{t("clawkeep.memory.setup.provisionTitle")}</h2>
-            <HelpTip text={t("clawkeep.memory.setup.provisionHint")} label={t("clawkeep.memory.setup.provisionTitle")} testId="memory-shard-provision-help" />
-          </div>
-          <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]" data-testid="memory-shard-provision-body">
-            {/* Where the model on the box is not offered (a cloud VM), the cloud
-                body without its "switch to the model on this box" sentence —
-                and, when the cloud cannot be picked either, that neither can
-                be used (the lines under the picker say why). */}
-            {t(source !== "cloud" ? (localOffered ? "clawkeep.memory.setup.provisionBody" : "clawkeep.memory.setup.provisionBodyUnavailable")
-              : localOffered ? "clawkeep.memory.setup.provisionBodyCloud" : "clawkeep.memory.setup.provisionBodyCloudOnly")}
-          </p>
+          {/* Where the model on the box is not offered (a cloud VM), the cloud
+              body without its "switch to the model on this box" sentence —
+              and, when the cloud cannot be picked either, that neither can
+              be used (the lines under the picker say why). */}
+          {top(t("clawkeep.memory.setup.provisionTitle"), t(source !== "cloud" ? (localOffered ? "clawkeep.memory.setup.provisionBody" : "clawkeep.memory.setup.provisionBodyUnavailable")
+            : localOffered ? "clawkeep.memory.setup.provisionBodyCloud" : "clawkeep.memory.setup.provisionBodyCloudOnly"), "memory-shard-provision-body")}
 
           {/* The choice is drawn only where both halves exist. Every edition
               can offer the cloud model since 2026-09-18, so the server this
@@ -505,87 +446,43 @@ export default function MemoryShardWizard({ onDone }: { onDone: () => void }) {
               picker over a route that cannot honour it would be worse than
               drawing nothing. */}
           {embedder?.cloudSupported && (
-            <div className="mt-3" data-testid="memory-shard-source">
-              <div className={SEGMENTED_TRACK} role="radiogroup" aria-label={t("clawkeep.memory.embedder.title")}>
-                {(localOffered ? (["cloud", "local"] as const) : (["cloud"] as const)).map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    role="radio"
-                    aria-checked={source === option}
-                    disabled={busy === "provision" || (option === "cloud" && !cloudPickable)}
-                    onClick={() => setPickedSource(option)}
-                    data-testid={`memory-shard-source-${option}`}
-                    className={`${source === option ? SEGMENT_ON : SEGMENT_OFF} disabled:opacity-50 disabled:cursor-not-allowed`}
-                  >
-                    {t(`clawkeep.memory.embedder.${option}`)}
-                  </button>
-                ))}
-              </div>
-              <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid="memory-shard-source-hint">
-                {t(!localOffered && source === "local"
-                  ? "localModels.embed.unavailable.cloudVm"
-                  : source === "cloud" ? "clawkeep.memory.embedder.cloudHint" : "clawkeep.memory.embedder.localHint")}
-              </p>
-              {!localOffered && source === "cloud" && (
-                <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid="memory-shard-source-local-not-offered">
-                  {t("localModels.embed.unavailable.cloudVm")}
-                </p>
-              )}
-              {!cloudPickable && (
-                <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid="memory-shard-source-cloud-unavailable">
-                  {/* A cloud VM has no model on the box to work meanwhile. */}
-                  {t(!localOffered && embedder.cloudReason === "route_unavailable"
-                    ? "clawkeep.memory.embedder.cloudRouteDownCloudVm"
-                    : cloudUnavailableNoteKey(embedder.cloudReason))}
-                </p>
-              )}
-              {!cloudPickable && !localOffered && (
-                <button type="button" onClick={() => setProviderReads((n) => n + 1)} disabled={busy === "provision"}
-                  className={`${BTN_SECONDARY} mt-2`} data-testid="memory-shard-source-retry">
-                  {t("clawkeep.retry")}
-                </button>
-              )}
-            </div>
+            <Section testId="memory-shard-source">
+              <Choices<EmbeddingSource>
+                label={t("clawkeep.memory.embedder.title")} name="memory-shard-source" value={!localOffered && source === "local" ? null : source} disabled={working} onPick={setPickedSource}
+                options={[
+                  ...(localOffered ? [{ id: "local" as const, label: t("clawkeep.memory.embedder.local"), help: t("clawkeep.memory.embedder.localHint"), testId: "memory-shard-source-local" }] : []),
+                  {
+                    id: "cloud" as const, label: t("clawkeep.memory.embedder.cloud"), disabled: !cloudPickable, testId: "memory-shard-source-cloud",
+                    help: cloudPickable ? t("clawkeep.memory.embedder.cloudHint") : (
+                      <span data-testid="memory-shard-source-cloud-unavailable">
+                        {/* A cloud VM has no model on the box to work meanwhile. */}
+                        {t(!localOffered && embedder.cloudReason === "route_unavailable" ? "clawkeep.memory.embedder.cloudRouteDownCloudVm" : cloudUnavailableNoteKey(embedder.cloudReason))}
+                      </span>
+                    ),
+                  },
+                ]}
+              />
+              {!localOffered && <div className="k-pad k-small" data-testid="memory-shard-source-local-not-offered">{t("localModels.embed.unavailable.cloudVm")}</div>}
+              {!cloudPickable && !localOffered && <div className="k-pad"><Button small icon="refresh" disabled={working} onClick={() => setProviderReads((n) => n + 1)} testId="memory-shard-source-retry">{t("mem.tryAgain")}</Button></div>}
+            </Section>
           )}
 
           {phase !== "idle" && phase !== "failed" && (
-            <div className="mt-4 rounded-xl bg-[var(--fill-1)] border border-[var(--border-subtle)] px-3 py-3" data-testid="memory-shard-progress">
-              <div className="flex items-center gap-2">
-                <span aria-hidden="true"
-                  className="inline-block w-3 h-3 rounded-full border-2 border-[var(--coral-bright)] border-t-transparent motion-safe:animate-spin" />
-                <span className="text-xs text-[var(--text-secondary)]" data-testid="memory-shard-phase">{phaseLine()}</span>
-              </div>
-              {phase === "pulling-model" && progress !== null && (
-                <div className="mt-2 h-1.5 w-full rounded-full bg-[var(--bg-deep)] overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-[var(--coral-bright)] transition-[width] duration-300"
-                    style={{ width: `${Math.round(progress * 100)}%` }}
-                  />
-                </div>
-              )}
-              {detail && <p className="mt-1.5 font-mono text-[10px] text-[var(--text-muted)] truncate">{detail}</p>}
+            <div role="status" data-testid="memory-shard-progress">
+              <Working percent={phase === "pulling-model" && progress !== null ? progress * 100 : null} label={phaseLine()} />
+              <p className="k-small ms-under" data-testid="memory-shard-phase">{phaseLine()}</p>
+              {detail && <p className="ms-from">{detail}</p>}
             </div>
           )}
+          {source === "local" && localOffered && !working && <Fold title={t("mem.setup.whatModel")}><div className="k-pad">{t("clawkeep.memory.setup.provisionHint")}</div></Fold>}
+          {error && <Note tone="bad">{error}</Note>}
 
-          <div className="mt-5 flex items-center gap-2">
-            <button type="button" onClick={() => setStep("schedule")} disabled={busy === "provision"} className={BTN_SECONDARY}>
-              {t("clawkeep.memory.setup.back")}
-            </button>
-            <button
-              type="button"
-              onClick={() => void provision()}
-              disabled={busy === "provision" || !embedderSettled}
-              data-testid="memory-shard-index-now"
-              className={BTN_PRIMARY}
-            >
-              {busy === "provision" ? t("clawkeep.memory.setup.working") : t("clawkeep.memory.indexNow")}
-            </button>
+          <div className="k-foot">
+            {back("schedule", working)}
+            <Button kind="main" busy={working} disabled={working || !embedderSettled} onClick={() => void provision()} testId="memory-shard-index-now">{working ? t("clawkeep.memory.setup.working") : t("mem.setup.start")}</Button>
           </div>
         </>
       )}
-
-      {error && <StatusMessage type="error" message={error} />}
     </div>
   );
 }

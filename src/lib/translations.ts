@@ -9,6 +9,7 @@ import { chatStepTranslations } from "./chat-step-translations";
 import { mailDraftTranslations } from "./mail-draft-translations";
 import { linkedBoxesTranslations } from "./linked-boxes-translations";
 import { settingsTranslations } from "./settings-translations";
+import { appTranslations } from "./app-translations";
 
 // Merge setup + desktop + clawkeep + edition translations per locale.
 // Order matters: later sources override earlier ones, so a clawkeep-specific
@@ -27,6 +28,7 @@ function mergeTranslations(
   mailDraft: Record<Locale, Record<string, string>>,
   linkedBoxes: Record<Locale, Record<string, string>>,
   settings: Record<Locale, Record<string, string>>,
+  apps: Record<Locale, Record<string, string>>,
 ): Record<Locale, Record<string, string>> {
   const merged = {} as Record<Locale, Record<string, string>>;
   for (const locale of Object.keys(setup) as Locale[]) {
@@ -49,6 +51,8 @@ function mergeTranslations(
       ...linkedBoxes[locale],
       // Settings' own pages and words (TASK-3907); English and Bulgarian so far.
       ...settings[locale],
+      // The other apps on the kit (TASK-3907): one module an app.
+      ...apps[locale],
     };
   }
   return merged;
@@ -10456,4 +10460,5 @@ export const translations = mergeTranslations(
   mailDraftTranslations,
   linkedBoxesTranslations,
   settingsTranslations,
+  appTranslations,
 );

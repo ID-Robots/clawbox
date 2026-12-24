@@ -6,13 +6,15 @@ import { Director } from "@/lib/chat-demo/director";
 import { mockWindowFor } from "@/components/desk-mockup/MockWindow";
 import { appsBox } from "@/lib/holiday-demo/apps-box";
 import { settingsBox } from "@/lib/holiday-demo/settings-box";
+import { appBoxes } from "@/lib/holiday-demo/app-boxes";
 import { setPageReplySource } from "@/lib/chat-reply-suggestions";
 import { resolveChatTheme, useChatTheme, writeChatTheme } from "@/lib/chat-theme";
 import { setMockWindowContent } from "@/lib/desktop-style";
 import { demoScene, type DemoAsk, type DemoDress, type DemoProgress } from "@/lib/holiday-demo/protocol";
 import { FREE, layOut, talker } from "@/lib/holiday-demo/talk";
-import { dispatchOpenChat, dispatchOpenSettingsSection } from "@/lib/ui-events";
+import { dispatchOpenApp, dispatchOpenChat, dispatchOpenSettingsSection } from "@/lib/ui-events";
 import { installOneBox } from "./one-box";
+import { todayApp } from "./DemoApp";
 import DemoSettings from "./DemoSettings";
 import "@/components/desk-mockup/mockup.css";
 import "./demo-phone.css";
@@ -36,12 +38,18 @@ function raise(ask: DemoAsk) {
   const box = new DemoBox(harness);
   demoBrowser.microphone = "granted";
   demoBrowser.autoplay = true;
-  // Every app is the real one, on the pretend box; Settings has a box of its own. While a scene plays,
-  // the scene's box is the one that is right, and the windows beside the chat hold samples.
-  installOneBox(box, locale, ...(scene === FREE ? [settingsBox({ state: ask.box ?? "calm", person: ask.who ?? "owner", locale, harness, monitors: ask.monitors === "2" }), appsBox(harness)] as const : []));
+  // Every app is the real one, on the pretend box: Settings and the other apps have their own. While a scene plays, the scene's box is the one that is right.
+  const free = scene === FREE;
+  const who = { person: ask.who ?? "owner", locale, harness, monitors: ask.monitors === "2" } as const;
+  installOneBox(box, locale, free ? settingsBox({ ...who, state: ask.box === "new" || !ask.box ? "calm" : ask.box }) : undefined, free ? appBoxes({ ...who, state: ask.box ?? "calm" }) : undefined, free ? appsBox(harness) : undefined);
   document.documentElement.dataset.demoLocale = locale;
   writeChatTheme(ask.theme);
-  setMockWindowContent((app, settings) => (app.type === "settings" && settings ? <DemoSettings ui={settings} /> : scene === FREE ? null : mockWindowFor(app)));
+  setMockWindowContent((app, settings, own = {}) => {
+    if (app.type === "settings" && settings) return <DemoSettings ui={settings} />;
+    // While a scene plays the windows hold samples; the capture layer is no window.
+    if (!free) return app.type === "screenshot_overlay" ? null : mockWindowFor(app);
+    return own.pack ? null : todayApp(app.type, own);
+  });
   setPageReplySource(box.replies);
   layOut(box);
   scene.prepare?.(box);
@@ -67,10 +75,13 @@ async function openChat(): Promise<void> {
   }
 }
 
-/** `?open=` in the address: Settings, on that page, once the desktop is up. */
-async function openSettings(section: string): Promise<void> {
+/** `?open=` in the address: Settings, on that page, once the desktop is up. `?app=`: that app. */
+async function openAsked({ open, app }: DemoAsk): Promise<void> {
   for (let i = 0; i < 100 && !document.querySelector('[data-testid="desktop-surface"]'); i++) await new Promise((go) => setTimeout(go, 100));
-  dispatchOpenSettingsSection(section);
+  if (open) dispatchOpenSettingsSection(open);
+  // An app from the Store is known only once the box has said what is on it: asked again until its window is there.
+  const up = () => document.querySelector('[data-desk-part="window"], [data-testid="mobile-app-window"]');
+  for (let i = 0; app && i < 60 && !up(); i++) { dispatchOpenApp(app); await new Promise((go) => setTimeout(go, app.startsWith("installed-") ? 250 : 1500)); }
 }
 
 /**
@@ -100,7 +111,7 @@ export default function DemoDesktop({ ask, dress, onProgress, onTheme }: DemoDes
       setDressUp(() => apply);
       setDesktop(() => Page);
       if (first.current.scene) await openChat();
-      else if (first.current.open) void openSettings(first.current.open);
+      else if (first.current.open || first.current.app) void openAsked(first.current);
       if (live) void director.play();
     })();
     return () => { live = false; };

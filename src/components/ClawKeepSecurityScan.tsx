@@ -6,19 +6,15 @@ import { refreshClawkeepStatus } from "@/hooks/useClawkeepShieldStatus";
 import { useT } from "@/lib/i18n";
 import type { RepairReport, RepairStep } from "@/lib/gateway-repair";
 import type { SecurityScanResult, SecurityScanStatus } from "@/lib/security-scan";
-import { BTN_PRIMARY, BTN_SECONDARY } from "./coding-agent-ui";
-import { CARD, formatBytes, timeAgo } from "./clawkeep-ui";
+import { formatBytes, timeAgo } from "./clawkeep-ui";
+import { Button, Fold, Note, Pad, Row, Section, Status, Switch, type Tone } from "./kit";
 
 const SCAN_URL = "/setup-api/clawkeep/security-scan";
 /** While a scan or a repair runs, how often the card asks how it is going. */
 const RUNNING_POLL_MS = 3_000;
 const IDLE_POLL_MS = 30_000;
 
-const RISK_STYLE = {
-  ok: "border-emerald-500/30 bg-emerald-500/10 text-emerald-200",
-  warning: "border-amber-500/30 bg-amber-500/10 text-amber-200",
-  attention: "border-red-500/30 bg-red-500/10 text-red-200",
-} as const;
+const RISK_TONE = { ok: "good", warning: "warn", attention: "bad" } as const;
 
 const RISK_KEY = {
   ok: "clawkeep.securityScan.riskOk",
@@ -45,14 +41,13 @@ const STEP_STATUS_KEY: Record<RepairStep["status"], string> = {
 };
 
 /**
- * ClawKeep → Security scan (TASK-3301): the last result, "Scan now", "Enable
- * auto fixes" and, on OpenClaw, "Repair now". Asks on mount, after a press,
- * every 3 s while something runs and every 30 s otherwise (a scan the timer or
- * another tab started, a first look that failed); the desktop's corner
- * spinner reads the ClawKeep status poll instead.
+ * What the box knows of its security scan and its last repair (TASK-3301).
+ * Asks on mount, after a press, every 3 s while something runs and every 30 s
+ * otherwise (a scan the timer or another tab started, a first look that
+ * failed); the desktop's corner spinner reads the ClawKeep status poll instead.
  */
-export default function ClawKeepSecurityScan({ scanOn = true }: { scanOn?: boolean }) {
-  const { t, locale } = useT();
+export function useSecurityScan() {
+  const { t } = useT();
   const [status, setStatus] = useState<SecurityScanStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pressed, setPressed] = useState<"scan" | "repair" | null>(null);
@@ -139,99 +134,51 @@ export default function ClawKeepSecurityScan({ scanOn = true }: { scanOn?: boole
     }
   };
 
+  return { status, error, pressed, press, toggleAutoFix, toggleAiReview };
+}
+export type SecurityScan = ReturnType<typeof useSecurityScan>;
+
+/** The scan, "Fix by itself", who reads the findings, and, on OpenClaw, "Repair now". */
+export default function ClawKeepSecurityScan({ scanOn = true }: { scanOn?: boolean }) {
+  return <SecurityScanView scan={useSecurityScan()} scanOn={scanOn} />;
+}
+
+export function SecurityScanView({ scan, scanOn = true }: { scan: SecurityScan; scanOn?: boolean }) {
+  const { t, locale } = useT();
+  const { status, error, pressed } = scan;
   const running = !!status?.running;
   const repairing = !!status?.repairRunning;
   const last = status?.last ?? null;
+  const trouble = error && <Note tone="bad">{error}</Note>;
+  const repair = (
+    <RepairSection available={!!status?.repairAvailable} repairing={repairing} disabled={!status || repairing || pressed !== null} report={status?.lastRepair ?? null} onRepair={() => { void scan.press("repair"); }} />
+  );
 
   // The scan is an experiment (TASK-3477); "Repair now", its progress and its
-  // last report are not, so with the switch off they are all this card draws.
+  // last report are not, so with the switch off they are all that is drawn.
   if (!scanOn) {
     if (!status?.repairAvailable) return null;
-    return (
-      <div className={`${CARD} space-y-3`} data-testid="clawkeep-repair-card">
-        {error && <p className="text-sm text-red-300" role="alert">{error}</p>}
-        <RepairSection
-          available
-          repairing={repairing}
-          disabled={repairing || pressed !== null}
-          report={status.lastRepair ?? null}
-          onRepair={() => { void press("repair"); }}
-          first
-        />
-      </div>
-    );
+    return <div className="k-form" data-testid="clawkeep-repair-card">{trouble}{repair}</div>;
   }
 
   return (
-    <div className={`${CARD} space-y-3`} data-testid="clawkeep-security-scan">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="flex items-center gap-2 text-sm font-semibold">
-            <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">security</span>
-            {t("clawkeep.securityScan.title")}
-          </h2>
-          <p className="mt-1 text-xs text-[var(--text-muted)] leading-relaxed">{t("clawkeep.securityScan.intro")}</p>
-        </div>
-        <button
-          type="button"
-          className={`${BTN_PRIMARY} shrink-0`}
-          disabled={!status || running || pressed !== null}
-          onClick={() => { void press("scan"); }}
-          data-testid="clawkeep-security-scan-now"
-        >
-          {running ? t("clawkeep.securityScan.scanning") : t("clawkeep.securityScan.scanNow")}
-        </button>
-      </div>
-
-      <label className="flex items-start gap-2 text-sm cursor-pointer">
-        <input
-          type="checkbox"
-          className="mt-0.5"
-          checked={!!status?.autoFix}
-          disabled={!status}
-          onChange={(e) => { void toggleAutoFix(e.target.checked); }}
-          data-testid="clawkeep-security-autofix"
-        />
-        <span>
-          {t("clawkeep.securityScan.autoFix")}
-          <span className="block text-xs text-[var(--text-muted)] leading-relaxed">{t("clawkeep.securityScan.autoFixHint")}</span>
-        </span>
-      </label>
-
-      <label className="flex items-start gap-2 text-sm cursor-pointer">
-        <input
-          type="checkbox"
-          className="mt-0.5"
-          checked={!!status?.aiReview}
-          disabled={!status}
-          onChange={(e) => { void toggleAiReview(e.target.checked); }}
-          data-testid="clawkeep-security-ai-review"
-        />
-        <span>
-          {t("clawkeep.securityScan.aiReview")}
-          <span className="block text-xs text-[var(--text-muted)] leading-relaxed" data-testid="clawkeep-security-ai-review-hint">
-            {status?.aiReview && status.aiReviewer
-              ? t("clawkeep.securityScan.aiReviewBy", { ai: t(AI_REVIEWER_KEY[status.aiReviewer]) })
-              : t("clawkeep.securityScan.aiReviewOff")}
-          </span>
-        </span>
-      </label>
-
-      {error && <p className="text-sm text-red-300" role="alert">{error}</p>}
-
-      {!last ? (
-        <p className="text-sm text-[var(--text-muted)]">{running ? t("clawkeep.securityScan.running") : t("clawkeep.securityScan.none")}</p>
-      ) : (
-        <ScanResult result={last} locale={locale} />
-      )}
-
-      <RepairSection
-        available={!!status?.repairAvailable}
-        repairing={repairing}
-        disabled={!status || repairing || pressed !== null}
-        report={status?.lastRepair ?? null}
-        onRepair={() => { void press("repair"); }}
-      />
+    <div className="k-stack" data-testid="clawkeep-security-scan">
+      <Section>
+        <Row icon="security" wrap label={t("clawkeep.securityScan.title")} help={last ? t("clawkeep.securityScan.lastRun", { ago: timeAgo(last.finishedAtMs, t) }) : running ? t("clawkeep.securityScan.running") : t("clawkeep.securityScan.none")}>
+          <Button kind="main" busy={running} disabled={!status || running || pressed !== null} onClick={() => { void scan.press("scan"); }} testId="clawkeep-security-scan-now">{running ? t("clawkeep.securityScan.scanning") : t("clawkeep.securityScan.scanNow")}</Button>
+        </Row>
+      </Section>
+      {trouble}
+      {last && <ScanResult result={last} locale={locale} />}
+      <Section title={t("ck.care.how")} about={t("clawkeep.securityScan.intro")}>
+        <Row label={t("clawkeep.securityScan.autoFix")} help={t("clawkeep.securityScan.autoFixHint")}>
+          <Switch on={!!status?.autoFix} disabled={!status} label={t("clawkeep.securityScan.autoFix")} onChange={(on) => { void scan.toggleAutoFix(on); }} testId="clawkeep-security-autofix" />
+        </Row>
+        <Row label={t("clawkeep.securityScan.aiReview")} help={<span data-testid="clawkeep-security-ai-review-hint">{status?.aiReview && status.aiReviewer ? t("clawkeep.securityScan.aiReviewBy", { ai: t(AI_REVIEWER_KEY[status.aiReviewer]) }) : t("clawkeep.securityScan.aiReviewOff")}</span>}>
+          <Switch on={!!status?.aiReview} disabled={!status} label={t("clawkeep.securityScan.aiReview")} onChange={(on) => { void scan.toggleAiReview(on); }} testId="clawkeep-security-ai-review" />
+        </Row>
+      </Section>
+      {repair}
     </div>
   );
 }
@@ -243,120 +190,75 @@ function ScanResult({ result, locale }: { result: SecurityScanResult; locale: st
   const firewallOn = fw.ufw.active === true || fw.nftables.active === true || fw.iptables.active === true;
   // ufw and nftables answer null only when their state could not be read; iptables' null is "inactive".
   const firewallUnknown = !firewallOn && (fw.ufw.active === null || fw.nftables.active === null);
+  const { updates } = result.facts;
+  const { fixes, failures, status: fixing } = result.autoFix;
+  const found: { id: string; says: string; tone?: Tone; testId?: string }[] = [
+    { id: "updates", says: updates.checked ? t("clawkeep.securityScan.updates", { total: updates.total, security: updates.security }) : t("clawkeep.securityScan.updatesUnchecked"), tone: !updates.checked ? undefined : updates.security > 0 ? "warn" : "good" },
+    ...(result.facts.portsChecked ? [{ id: "ports", says: t("clawkeep.securityScan.ports", { exposed, total: result.facts.ports.length }) }] : []),
+    { id: "firewall", says: firewallOn ? t("clawkeep.securityScan.firewallOn") : firewallUnknown ? t("clawkeep.securityScan.firewallUnknown") : t("clawkeep.securityScan.firewallOff"), tone: firewallOn ? "good" : firewallUnknown ? undefined : "warn" },
+    { id: "freed", says: t("clawkeep.securityScan.freed", { size: formatBytes(result.cleanup.freedBytes, locale), count: result.cleanup.fileCount }), testId: "clawkeep-security-scan-freed" },
+    ...(result.gateway.available ? [{ id: "gateway", says: result.gateway.stuck ? t("clawkeep.securityScan.gatewayStuck") : t("clawkeep.securityScan.gatewayOk"), tone: result.gateway.stuck ? "bad" as const : "good" as const, testId: "clawkeep-security-scan-gateway" }] : []),
+  ];
   return (
-    <div className="space-y-2 text-sm" data-testid="clawkeep-security-scan-result">
-      <p className="text-xs text-[var(--text-muted)]">{t("clawkeep.securityScan.lastRun", { ago: timeAgo(result.finishedAtMs, t) })}</p>
+    <div className="k-stack" data-testid="clawkeep-security-scan-result">
       {result.review ? (
-        <div className={`rounded-md border p-3 space-y-2 ${RISK_STYLE[result.review.risk]}`} data-testid="clawkeep-security-scan-review">
-          <p className="font-semibold" data-testid="clawkeep-security-scan-risk">
-            {t(RISK_KEY[result.review.risk])}
-          </p>
-          <p className="leading-relaxed">{result.review.summary}</p>
-          {result.review.cause && <p className="leading-relaxed">{t("clawkeep.securityScan.cause", { cause: result.review.cause })}</p>}
-          {result.review.recommendations.length > 0 && (
-            <ul className="list-disc pl-5 space-y-1">
-              {result.review.recommendations.map((r) => <li key={r}>{r}</li>)}
-            </ul>
-          )}
-        </div>
+        <Note tone={RISK_TONE[result.review.risk]} live={false} testId="clawkeep-security-scan-review">
+          <p><strong data-testid="clawkeep-security-scan-risk">{t(RISK_KEY[result.review.risk])}</strong></p>
+          <p>{result.review.summary}</p>
+          {result.review.cause && <p>{t("clawkeep.securityScan.cause", { cause: result.review.cause })}</p>}
+          {result.review.recommendations.length > 0 && <ul className="k-list">{result.review.recommendations.map((r) => <li key={r}>{r}</li>)}</ul>}
+        </Note>
       ) : result.reviewUnavailable === "off" ? null : (
-        <p className="text-[var(--text-muted)]" data-testid="clawkeep-security-scan-review-unavailable">{t("clawkeep.securityScan.aiUnavailable")}</p>
+        <p className="k-small" data-testid="clawkeep-security-scan-review-unavailable">{t("clawkeep.securityScan.aiUnavailable")}</p>
       )}
-      <ul className="space-y-1 text-xs text-[var(--text-secondary,inherit)]">
-        <li>
-          {result.facts.updates.checked
-            ? t("clawkeep.securityScan.updates", { total: result.facts.updates.total, security: result.facts.updates.security })
-            : t("clawkeep.securityScan.updatesUnchecked")}
-        </li>
-        {result.facts.portsChecked && <li>{t("clawkeep.securityScan.ports", { exposed, total: result.facts.ports.length })}</li>}
-        <li>{firewallOn ? t("clawkeep.securityScan.firewallOn") : firewallUnknown ? t("clawkeep.securityScan.firewallUnknown") : t("clawkeep.securityScan.firewallOff")}</li>
-        <li data-testid="clawkeep-security-scan-freed">
-          {t("clawkeep.securityScan.freed", { size: formatBytes(result.cleanup.freedBytes, locale), count: result.cleanup.fileCount })}
-        </li>
-        {result.autoFix.status !== "off" && (
-          <li data-testid="clawkeep-security-scan-fixed">
-            {result.autoFix.fixes.length > 0 ? (
+      <Section title={t("ck.care.last")}>
+        {found.map((one) => <div key={one.id} className="k-row" data-testid={one.testId}><span className="k-row-text">{one.tone ? <Status tone={one.tone}><span className="k-plain">{one.says}</span></Status> : <Status><span className="k-plain">{one.says}</span></Status>}</span></div>)}
+        {fixing !== "off" && (
+          <div data-testid="clawkeep-security-scan-fixed">
+            {fixes.length > 0 ? (
               // Folded: a box far behind can take hundreds in one go.
-              <details>
-                <summary className="cursor-pointer">{t("clawkeep.securityScan.fixed", { count: result.autoFix.fixes.length })}</summary>
-                <ul className="mt-1 max-h-48 overflow-auto pl-4 space-y-0.5 font-mono">
-                  {result.autoFix.fixes.map((f) => <li key={f.package}>{f.package}: {f.from} → {f.to}</li>)}
-                </ul>
-              </details>
-            ) : (
-              t("clawkeep.securityScan.fixed", { count: 0 })
+              <Fold plain title={t("clawkeep.securityScan.fixed", { count: fixes.length })}><Pad><ul className="k-log">{fixes.map((f) => <li key={f.package}>{f.package}: {f.from} → {f.to}</li>)}</ul></Pad></Fold>
+            ) : <Row label={t("clawkeep.securityScan.fixed", { count: 0 })} />}
+            {(fixing === "busy" || failures.length > 0) && (
+              <Pad>
+                {fixing === "busy" && <p className="k-small">{t("clawkeep.securityScan.fixBusy")}</p>}
+                {failures.map((f) => <Status key={f} tone="warn">{f}</Status>)}
+              </Pad>
             )}
-            {result.autoFix.status === "busy" && ` — ${t("clawkeep.securityScan.fixBusy")}`}
-            {result.autoFix.failures.map((f) => <span key={f} className="block text-amber-300">{f}</span>)}
-          </li>
+          </div>
         )}
-        {result.gateway.available && (
-          <li data-testid="clawkeep-security-scan-gateway">
-            {result.gateway.stuck ? t("clawkeep.securityScan.gatewayStuck") : t("clawkeep.securityScan.gatewayOk")}
-          </li>
-        )}
-      </ul>
-      {result.gateway.logs.length > 0 && (
-        <details className="text-xs">
-          <summary className="cursor-pointer text-[var(--text-muted)]">{t("clawkeep.securityScan.logs", { count: result.gateway.logs.length })}</summary>
-          <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono opacity-80">{result.gateway.logs.join("\n")}</pre>
-        </details>
-      )}
+        {result.gateway.logs.length > 0 && <Fold plain title={t("clawkeep.securityScan.logs", { count: result.gateway.logs.length })}><Pad><pre className="k-log">{result.gateway.logs.join("\n")}</pre></Pad></Fold>}
+      </Section>
     </div>
   );
 }
 
-function RepairSection({
-  available,
-  repairing,
-  disabled,
-  report,
-  onRepair,
-  first = false,
-}: {
-  available: boolean;
-  repairing: boolean;
-  disabled: boolean;
-  report: RepairReport | null;
-  onRepair: () => void;
-  /** The card's only section (the scan switched off): no rule above it. */
-  first?: boolean;
-}) {
+function RepairSection({ available, repairing, disabled, report, onRepair }: { available: boolean; repairing: boolean; disabled: boolean; report: RepairReport | null; onRepair: () => void }) {
   const { t } = useT();
-  if (!available) {
-    return <p className="text-xs text-[var(--text-muted)]" data-testid="clawkeep-repair-unavailable">{t("clawkeep.securityScan.repairUnavailable")}</p>;
-  }
+  if (!available) return <p className="k-small" data-testid="clawkeep-repair-unavailable">{t("clawkeep.securityScan.repairUnavailable")}</p>;
   const health = (ok: boolean) => (ok ? t("clawkeep.securityScan.healthy") : t("clawkeep.securityScan.unhealthy"));
   return (
-    <div className={`space-y-2 text-sm ${first ? "" : "border-t border-white/10 pt-3"}`} data-testid="clawkeep-repair">
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-xs text-[var(--text-muted)]">{t("clawkeep.securityScan.repairIntro")}</span>
-        <button type="button" className={`${BTN_SECONDARY} shrink-0`} disabled={disabled} onClick={onRepair} data-testid="clawkeep-repair-now">
-          {repairing ? t("clawkeep.securityScan.repairing") : t("clawkeep.securityScan.repairNow")}
-        </button>
-      </div>
+    <Section title={t("ck.repair.title")} testId="clawkeep-repair">
+      <Row icon="build" wrap label={t("clawkeep.securityScan.repairIntro")}>
+        <Button busy={repairing} disabled={disabled} onClick={onRepair} testId="clawkeep-repair-now">{repairing ? t("clawkeep.securityScan.repairing") : t("clawkeep.securityScan.repairNow")}</Button>
+      </Row>
       {report && (
-        <div className="text-xs space-y-1" data-testid="clawkeep-repair-report">
-          <p>
-            {t("clawkeep.securityScan.repairHealth", { before: health(report.healthyBefore), after: health(report.healthyAfter) })}
-            {" · "}
-            {timeAgo(report.atMs, t)}
-          </p>
+        <Pad testId="clawkeep-repair-report">
+          <p><strong>{t("ck.repair.last")}</strong> · {timeAgo(report.atMs, t)}</p>
+          <p className="k-small">{t("clawkeep.securityScan.repairHealth", { before: health(report.healthyBefore), after: health(report.healthyAfter) })}</p>
           {report.steps.length === 0 ? (
-            <p className="text-[var(--text-muted)]">
-              {t(report.note === "restart_in_flight" ? "clawkeep.securityScan.repairDeferred" : "clawkeep.securityScan.repairNotNeeded")}
-            </p>
+            <p className="k-small">{t(report.note === "restart_in_flight" ? "clawkeep.securityScan.repairDeferred" : "clawkeep.securityScan.repairNotNeeded")}</p>
           ) : (
-            <ol className="list-decimal pl-5 space-y-0.5">
+            <ol className="k-form">
               {report.steps.map((s) => (
-                <li key={s.id} data-testid={`clawkeep-repair-step-${s.id}`}>
-                  {t(STEP_KEY[s.id])}: <span className={s.status === "failed" ? "text-red-300" : s.status === "ok" ? "text-emerald-300" : ""}>{t(STEP_STATUS_KEY[s.status])}</span>
+                <li key={s.id} className="k-split" data-testid={`clawkeep-repair-step-${s.id}`}>
+                  <span>{t(STEP_KEY[s.id])}</span><Status tone={s.status === "failed" ? "bad" : s.status === "ok" ? "good" : undefined}>{t(STEP_STATUS_KEY[s.status])}</Status>
                 </li>
               ))}
             </ol>
           )}
-        </div>
+        </Pad>
       )}
-    </div>
+    </Section>
   );
 }

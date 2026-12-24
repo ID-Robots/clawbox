@@ -11,8 +11,8 @@ import { I18nProvider } from "@/lib/i18n";
  */
 
 const HOUR = 60 * 60 * 1000;
-const PAUSED_COPY = "Paused while the ClawKeep account is full — it switches back on by itself once backups can run again.";
-const OFF_COPY = "Off — back up only when you click Back up now.";
+const PAUSED_COPY = "Paused while your space is full. It starts again by itself once there is room.";
+const OFF_COPY = "Off. A copy is made only when you press “Back up now”.";
 
 const SCHEDULE = { enabled: false, frequency: "daily", timeOfDay: "02:00", weekday: 0, retentionKeepLast: 10 };
 
@@ -60,6 +60,7 @@ function installFetch() {
  *  before that it renders catalogue keys. */
 async function scheduleSummary(): Promise<HTMLElement> {
   render(<I18nProvider><ClawKeepApp /></I18nProvider>);
+  fireEvent.click(await screen.findByTestId("clawkeep-nav-when", {}, { timeout: 5000 }));
   const summary = await screen.findByTestId("clawkeep-schedule-summary", {}, { timeout: 5000 });
   await waitFor(() => expect(summary.textContent).not.toMatch(/^clawkeep\./), { timeout: 5000 });
   return summary;
@@ -104,8 +105,8 @@ describe("the ClawKeep schedule card during a quota pause", () => {
     const summary = await scheduleSummary();
     expect(summary.textContent).toBe(PAUSED_COPY);
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "Auto-backup" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Back up by itself" }));
 
-    await waitFor(() => expect(screen.getByTestId("clawkeep-schedule-summary").textContent).toMatch(/^Next run/));
+    await waitFor(() => expect(screen.getByTestId("clawkeep-schedule-summary").textContent).toMatch(/^Next one/));
   });
 });

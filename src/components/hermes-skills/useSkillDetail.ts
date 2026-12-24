@@ -168,6 +168,8 @@ export function useSkillDetail(inspectId: string | null, fromInstalled = false):
             if (isCliFailureCode(data?.code)) metaCode = data.code;
             throw new Error(data?.error || `HTTP ${res.status}`);
           }
+          // An answer with no skill in it is a failed answer: kept, it took the whole store down with it.
+          if (!data?.skill) throw new Error('No skill in the answer');
           base = data.skill as HermesSkillDetail;
           if (cancelled) return;
           setHeld({ key: cacheKey, skill: base });

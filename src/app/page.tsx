@@ -569,6 +569,12 @@ const NO_APP_IDS: string[] = [];
 /** Clawdle's mini mode: a small floating window on the same canvas. */
 const CLAWDLE_MINI_SIZE = { width: 420, height: 340 };
 
+/** The Screenshot app's layer over the desktop; the demo draws today's in its place. */
+function CaptureLayer() {
+  const pack = useDesktopStylePack();
+  return mockWindowContent({ id: "screenshot", type: "screenshot_overlay", name: "" }, undefined, { pack }) ?? <ScreenshotOverlay />;
+}
+
 interface WindowContentProps {
   app: AppDef;
   meta?: Record<string, string>;
@@ -596,7 +602,8 @@ const WindowContent = memo(function WindowContent({ app, meta, windowId, termina
     (state: SavedTerminalTabs) => actions.terminalState(windowId, state),
     [actions, windowId],
   );
-  const mocked = mockWindowContent(app, settingsUi);
+  const pack = useDesktopStylePack();
+  const mocked = mockWindowContent(app, settingsUi, { pack, meta, installedApps, actions, storeApp: app.storeApp, icon: app.storeApp && <InstalledAppIcon appId={app.storeApp.id} iconUrl={app.storeApp.iconUrl} name={app.storeApp.name} size="w-12 h-12" /> });
   if (mocked) return mocked;
 
   switch (app.type) {
@@ -4516,7 +4523,7 @@ function ChromeDesktopInner() {
       {/* The Screenshot app's capture keys and its region overlay (TASK-1475),
           mounted with the desktop so they work with the app's window closed.
           Owner-only like the app: its saves go through an owner-only route. */}
-      {boxApis && <ScreenshotOverlay />}
+      {boxApis && <CaptureLayer />}
       {deskScreens && <MonitorIdentifyOverlay screens={deskScreens} />}
       {boxApis && <PowerApprovalPrompt />}
       <BoxSwitcherIndicator indicator={boxSwitcher.indicator} top={kioskBarInset + trialBannerInset + mainIns.top} onDone={boxSwitcher.dismiss} />

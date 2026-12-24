@@ -179,10 +179,9 @@ describe("app store install confirmation — keyboard access", () => {
   it("hides the page behind the dialog from assistive tech, and restores it on close", async () => {
     const { panel } = await openInstallConfirmation();
 
-    // The store's own content is a sibling of the dialog's backdrop.
-    const store = screen.getByTestId("app-store");
-    const hiddenBehind = Array.from(store.children).filter((el) => !el.contains(panel));
-    expect(hiddenBehind.length).toBeGreaterThan(0);
+    // The question sits on the page itself, over every window: what is beside it there is what must go quiet.
+    const hiddenBehind = Array.from(document.body.children).filter((el) => !el.contains(panel));
+    expect(hiddenBehind.some((el) => el.contains(screen.getByTestId("app-store")))).toBe(true);
     for (const el of hiddenBehind) {
       expect(el).toHaveAttribute("inert");
       expect(el).toHaveAttribute("aria-hidden", "true");
@@ -205,8 +204,7 @@ describe("app store install confirmation — keyboard access", () => {
     // unreachable to assistive tech and to any role-based query.
     const { panel, unmount } = await openInstallConfirmation();
 
-    const store = screen.getByTestId("app-store");
-    const hiddenBehind = Array.from(store.children).filter((el) => !el.contains(panel));
+    const hiddenBehind = Array.from(document.body.children).filter((el) => !el.contains(panel));
     expect(hiddenBehind.length).toBeGreaterThan(0);
     expect(hiddenBehind[0]).toHaveAttribute("aria-hidden", "true");
     // Hold the nodes across the unmount so they can be inspected afterwards.

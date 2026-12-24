@@ -31,9 +31,11 @@ const BASE_STATUS = {
   nextRunAtMs: 0,
 };
 
-// The offset form the box actually writes, which the name parser does not
-// recognise — so the metadata line carries the filename itself.
+// The offset form the box actually writes.
 const SNAPSHOT = "2026-09-04T10-35-23.004+00-00-openclaw-backup.tar.gz.enc";
+// A name with no day in it that can be read: shown whole.
+const ODD = "copied-by-hand-from-the-old-box-before-the-big-move-openclaw-backup.tar.gz.enc";
+let snapshot = SNAPSHOT;
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
@@ -41,7 +43,7 @@ beforeEach(() => {
     const ok = (json: unknown) => ({ ok: true, status: 200, json: async () => json });
     if (url.includes("/setup-api/clawkeep/snapshots")) {
       return ok({
-        snapshots: [{ name: SNAPSHOT, label: "test", size_bytes: 8_178_892, last_modified_ms: Date.now() - 2 * 86_400_000 }],
+        snapshots: [{ name: snapshot, label: "test", size_bytes: 8_178_892, last_modified_ms: Date.now() - 2 * 86_400_000 }],
       });
     }
     if (url.includes("/setup-api/clawkeep")) return ok(BASE_STATUS);
@@ -54,31 +56,33 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("ClawKeep restore picker — a labelled snapshot's metadata line", () => {
-  it("truncates the timestamp and keeps the size and the age whole", async () => {
-    render(<I18nProvider><ClawKeepApp /></I18nProvider>);
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Restore from snapshot/i }, { timeout: 5000 }),
-    );
+const openCopies = async () => {
+  render(<I18nProvider><ClawKeepApp /></I18nProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: /Go back to a copy/i }, { timeout: 5000 }));
+};
 
-    const timestamp = await screen.findByText(SNAPSHOT, {}, { timeout: 5000 });
-    expect(timestamp.tagName).toBe("SPAN");
-    // The one part of the line that may be long is the one that gives way —
-    // and its full text stays reachable.
-    expect(timestamp.classList.contains("truncate")).toBe(true);
-    expect(timestamp.classList.contains("min-w-0")).toBe(true);
-    expect(timestamp.getAttribute("title")).toBe(SNAPSHOT);
-
-    const line = timestamp.parentElement!;
-    expect(line.classList.contains("min-w-0")).toBe(true);
-
-    const size = screen.getByText("7.8 MB");
-    const age = screen.getByText("2d ago");
-    expect(size.parentElement).toBe(line);
-    expect(age.parentElement).toBe(line);
-    for (const span of [size, age]) {
-      expect(span.classList.contains("whitespace-nowrap")).toBe(true);
-      expect(span.classList.contains("shrink-0")).toBe(true);
+describe("ClawKeep's copies: the line under a named one", () => {
+  it("lets the file name give way and keeps the size and the age whole", async () => {
+    snapshot = ODD;
+    await openCopies();
+    const stamp = await screen.findByText(ODD, {}, { timeout: 5000 });
+    // The one part of the line that may be long is the one that gives way (clawkeep.css, `.ck-stamp`), and its full text stays reachable.
+    expect(stamp.className).toBe("ck-stamp");
+    expect(stamp.getAttribute("title")).toBe(ODD);
+    const line = stamp.parentElement!;
+    expect(line.classList.contains("ck-when")).toBe(true);
+    for (const span of [screen.getByText("7.8 MB"), screen.getByText("2d ago")]) {
+      expect(span.parentElement).toBe(line);
+      expect(span.classList.contains("ck-stamp")).toBe(false);
     }
+  });
+
+  it("shows the day of a copy named the way the box names them, not its file name", async () => {
+    // `…+00-00-…` was not understood, so the owner read the whole file name.
+    snapshot = SNAPSHOT;
+    await openCopies();
+    await screen.findByText("7.8 MB", {}, { timeout: 5000 });
+    expect(screen.queryByText(SNAPSHOT)).toBeNull();
+    expect(document.querySelector(".ck-stamp")?.textContent).toMatch(/Sep 4/);
   });
 });

@@ -2,11 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
-import { BTN_PRIMARY, BTN_QUIET, BTN_SECONDARY, CARD_SURFACE, FIELD, INSET_SURFACE, SEGMENTED_TRACK, SEGMENT_OFF, SEGMENT_ON } from "./coding-agent-ui";
+import { Button, Field, Icon, Loading, Note, PageHeader, Section, Segments, State, Tag } from "./kit";
+import PrimeRadiantLint from "./PrimeRadiantLint";
 import {
   API,
   errorText,
   evidenceLine,
+  formatCount,
   formatWhen,
   jsonInit,
   keyPart,
@@ -45,12 +47,17 @@ export default function PrimeRadiantReview({ revision, onChanged, onOpenPage, on
   onOpenPage: (path: string) => void;
   onOpenSettings: () => void;
 }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const stableT = useStableT();
   const [status, setStatus] = useState<ReviewStatus>("open");
-  const [list, setList] = useState<ReviewList | null>(null);
+  /** The last answer, and for which filter: its counts stand while the next one is read. */
+  const [answer, setAnswer] = useState<{ status: ReviewStatus; list: ReviewList } | null>(null);
+  const list = answer?.status === status ? answer.list : null;
+  const counts = answer?.list.counts;
   const [held, setHeld] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  /** What the last answer did, since the question itself is gone from the list. */
+  const [said, setSaid] = useState<string | null>(null);
 
   /** Bumped by every read; only the newest one may draw (a filter change or a resolve overtakes the rest). */
   const latest = useRef(0);
@@ -62,9 +69,9 @@ export default function PrimeRadiantReview({ revision, onChanged, onOpenPage, on
     // The banner is a pointer; without the nightly list there is nothing to point at.
     const nightly = prJson<{ runs: RunRecord[] }>(`${API}/nightly`, { signal }).catch(() => null);
     return Promise.all([queue, nightly])
-      .then(([answer, night]) => {
+      .then(([queued, night]) => {
         if (id !== latest.current) return;
-        setList(answer);
+        setAnswer({ status, list: queued });
         setError(null);
         if (night) setHeld((night.runs ?? []).filter((r) => r.status === "held" && r.branch).length);
       })
@@ -82,54 +89,38 @@ export default function PrimeRadiantReview({ revision, onChanged, onOpenPage, on
     return () => ctl.abort();
   }, [load, revision]);
 
+  const shown = list?.items.length ?? 0;
   return (
-    <div className="space-y-3" data-testid="prime-radiant-review">
+    <div className="k-stack" data-testid="prime-radiant-review">
+      <PageHeader title={t("primeRadiant.tab.review")} about={t("primeRadiant.review.about")} />
       {held > 0 && (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs text-amber-100" data-testid="prime-radiant-held-banner">
-          <span>{t("primeRadiant.review.heldNights", { n: held })}</span>
-          <button type="button" className={BTN_SECONDARY} onClick={onOpenSettings}>{t("primeRadiant.review.openNightly")}</button>
-        </div>
+        <Note tone="warn" live={false} icon="bedtime" title={t("primeRadiant.home.held")} testId="prime-radiant-held-banner" action={<Button onClick={onOpenSettings}>{t("primeRadiant.review.openNightly")}</Button>}>
+          {t("primeRadiant.home.heldHelp")}
+        </Note>
       )}
-
-      <div className={SEGMENTED_TRACK} role="radiogroup" aria-label={t("primeRadiant.review.filter")}>
-        {STATUSES.map((s) => (
-          <button
-            key={s}
-            type="button"
-            role="radio"
-            aria-checked={status === s}
-            className={status === s ? SEGMENT_ON : SEGMENT_OFF}
-            onClick={() => setStatus(s)}
-            data-testid={`prime-radiant-review-status-${s}`}
-          >
-            {t(`primeRadiant.review.status.${s}`)}
-            {list && <span className="tabular-nums text-[var(--text-muted)]">{list.counts[s] ?? 0}</span>}
-          </button>
-        ))}
-      </div>
-
-      {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
-
+      <Segments label={t("primeRadiant.review.filter")} value={status} onPick={(next) => { setSaid(null); setError(null); setStatus(next); }}
+        options={STATUSES.map((s) => ({ id: s, label: `${t(`primeRadiant.review.status.${s}`)}${counts ? ` ${formatCount(counts[s] ?? 0, locale)}` : ""}`, testId: `prime-radiant-review-status-${s}` }))} />
+      {error && <Note tone="bad">{error}</Note>}
+      {said && <Note tone="good" testId="prime-radiant-review-said">{said}</Note>}
+      {!list && !error && <Section><Loading label={t("primeRadiant.loading")} rows={3} /></Section>}
       {list && list.items.length === 0 && (
-        <p className="py-8 text-center text-sm text-[var(--text-muted)]" data-testid="prime-radiant-review-empty">
-          {status === "open" ? t("primeRadiant.review.emptyOpen") : t("primeRadiant.review.empty")}
-        </p>
+        <State icon={status === "open" ? "task_alt" : "inbox"} title={t("primeRadiant.review.empty")} testId="prime-radiant-review-empty">{status === "open" ? t("primeRadiant.review.emptyOpen") : undefined}</State>
       )}
-
-      <ul className="space-y-3">
-        {list?.items.map((item) => (
-          <li key={item.id}>
-            <ReviewCard item={item} onSettled={onChanged} onOpenPage={onOpenPage} />
-          </li>
-        ))}
-      </ul>
+      {list?.items.map((item) => <ReviewCard key={item.id} item={item} onSettled={(what) => { setSaid(what); onChanged(); }} onOpenPage={onOpenPage} />)}
+      {list && list.total > shown && <p className="k-small">{t("primeRadiant.browse.shown", { shown: formatCount(shown, locale), total: formatCount(list.total, locale) })}</p>}
+      <PrimeRadiantLint revision={revision} onOpenPage={onOpenPage} />
     </div>
   );
 }
 
+/** A page of the wiki, by name, in the middle of a text. */
+function PageLink({ path, onOpen }: { path: string; onOpen: (path: string) => void }) {
+  return <button type="button" className="pr-chip" onClick={() => onOpen(path)}><Icon name="description" />{pageLabel(path)}</button>;
+}
+
 function ReviewCard({ item, onSettled, onOpenPage }: {
   item: ReviewItem;
-  onSettled: () => void;
+  onSettled: (said: string) => void;
   onOpenPage: (path: string) => void;
 }) {
   const { t, locale } = useT();
@@ -150,7 +141,7 @@ function ReviewCard({ item, onSettled, onOpenPage }: {
     setError(null);
     try {
       await prJson(`${API}/review/${encodeURIComponent(item.id)}/resolve`, jsonInit("POST", body));
-      onSettled();
+      onSettled(t(`primeRadiant.review.done.${String(body.action)}`));
     } catch (err) {
       setError(errorText(err, t));
     } finally {
@@ -159,82 +150,32 @@ function ReviewCard({ item, onSettled, onOpenPage }: {
   };
 
   return (
-    <article className={`${CARD_SURFACE} p-4 space-y-3`} data-testid="prime-radiant-review-item" data-kind={item.kind}>
-      <header className="flex flex-wrap items-center gap-2">
-        <span className="text-[10px] font-semibold uppercase tracking-wider rounded-full border border-white/15 px-2 py-0.5 text-[var(--text-secondary)]">
-          {t(`primeRadiant.review.kind.${keyPart(item.kind)}`)}
-        </span>
-        <span className="text-[11px] text-[var(--text-muted)]">{formatWhen(item.createdAt, locale)}</span>
-        {item.status === "resolved" && item.resolution && (
-          <span className="ml-auto text-[11px] text-emerald-300">{t(`primeRadiant.review.resolved.${item.resolution.action}`)}</span>
-        )}
-      </header>
-
-      <div>
-        <h3 className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">{t("primeRadiant.review.disputed")}</h3>
-        {/* The fact in words; its id (a slug of the words it was first written with) only on hover. */}
-        <p
-          className={`mt-0.5 text-[var(--text-primary)] ${claimText ? "text-sm" : "font-mono text-xs break-all"}`}
-          title={claimText && item.claimId ? item.claimId : undefined}
-          data-testid="prime-radiant-review-claim"
-          data-claim-id={item.claimId ?? undefined}
-        >
-          {claimText ?? item.claimId ?? t("primeRadiant.review.noClaim")}
+    <article className="k-plate pr-ask-owner" data-testid="prime-radiant-review-item" data-kind={item.kind}>
+      <div className="k-pad">
+        <p className="k-split k-small">
+          <span><Tag tone="warn">{t(`primeRadiant.review.kind.${keyPart(item.kind)}`)}</Tag> {formatWhen(item.createdAt, locale)}</span>
+          {item.status === "resolved" && item.resolution && <Tag tone="good">{t(`primeRadiant.review.resolved.${item.resolution.action}`)}</Tag>}
         </p>
-        {item.pages.length > 0 && (
-          <p className="mt-1 flex flex-wrap gap-2 text-[11px]">
-            {item.pages.map((p) => (
-              <button key={p} type="button" onClick={() => onOpenPage(p)} className="text-[var(--coral-bright)] hover:underline cursor-pointer">
-                {pageLabel(p)}
-              </button>
-            ))}
-          </p>
-        )}
+        {/* The fact in words; its id (a slug of the words it was first written with) only on hover. */}
+        <h3 className="k-sec-title pr-claim" title={claimText && item.claimId ? item.claimId : undefined} data-testid="prime-radiant-review-claim" data-claim-id={item.claimId ?? undefined}>
+          {claimText ?? item.claimId ?? t("primeRadiant.review.noClaim")}
+        </h3>
+        {item.evidence.length > 0 && <ul className="k-small pr-from">{item.evidence.map((e, i) => <li key={i}>{evidenceLine(t, e, ["kind", "verdict", "note", "page", "source"])}</li>)}</ul>}
+        {item.pages.length > 0 && <div className="pr-links">{item.pages.map((p) => <PageLink key={p} path={p} onOpen={onOpenPage} />)}</div>}
       </div>
 
-      {item.evidence.length > 0 && (
-        <ul className="text-[11px] text-[var(--text-secondary)] space-y-0.5">
-          {item.evidence.map((e, i) => (
-            <li key={i}>{evidenceLine(t, e, ["kind", "verdict", "note", "page", "source"])}</li>
-          ))}
-        </ul>
-      )}
-
       {item.candidates.length > 0 && (
-        <div>
-          <h3 className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">{t("primeRadiant.review.candidates")}</h3>
-          <ol className="mt-1.5 space-y-2">
+        <div className="k-pad">
+          <p className="k-small">{t("primeRadiant.review.candidates")}</p>
+          <ol className="pr-answers">
             {item.candidates.map((c, i) => (
-              <li key={i} className={`${INSET_SURFACE} px-3 py-2`} title={c.claimId ?? undefined} data-testid="prime-radiant-review-candidate" data-claim-id={c.claimId ?? undefined}>
-                <p className="text-sm text-[var(--text-primary)]">{c.text}</p>
-                <p className="mt-1 text-[11px] text-[var(--text-muted)] flex flex-wrap gap-x-3">
-                  {c.page ? (
-                    <button type="button" onClick={() => onOpenPage(c.page as string)} className="text-[var(--coral-bright)] hover:underline cursor-pointer">
-                      {pageLabel(c.page)}
-                    </button>
-                  ) : (
-                    <span>{t("primeRadiant.review.newAnswer")}</span>
-                  )}
-                </p>
-                {c.evidence.length > 0 && (
-                  <ul className="mt-1 text-[11px] text-[var(--text-secondary)] space-y-0.5">
-                    {c.evidence.map((e, j) => (
-                      <li key={j}>{evidenceLine(t, e, ["kind", "verdict", "note", "source"])}</li>
-                    ))}
-                  </ul>
-                )}
-                {canVerify && (
-                  <button
-                    type="button"
-                    className={`${BTN_SECONDARY} mt-2`}
-                    disabled={busy !== null}
-                    onClick={() => void resolve({ action: "pick", candidate: i }, `pick-${i}`)}
-                    data-testid="prime-radiant-review-pick"
-                  >
-                    <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">check</span>
-                    {busy === `pick-${i}` ? t("primeRadiant.review.saving") : t("primeRadiant.review.pick")}
-                  </button>
-                )}
+              <li key={i} title={c.claimId ?? undefined} data-testid="prime-radiant-review-candidate" data-claim-id={c.claimId ?? undefined}>
+                <div>
+                  <p className="k-plain">{c.text}</p>
+                  {c.evidence.length > 0 && <ul className="k-small pr-from">{c.evidence.map((e, j) => <li key={j}>{evidenceLine(t, e, ["kind", "verdict", "note", "source"])}</li>)}</ul>}
+                  {c.page ? <PageLink path={c.page} onOpen={onOpenPage} /> : <span className="k-small">{t("primeRadiant.review.newAnswer")}</span>}
+                </div>
+                {canVerify && <Button busy={busy === `pick-${i}`} disabled={busy !== null} onClick={() => void resolve({ action: "pick", candidate: i }, `pick-${i}`)} testId="prime-radiant-review-pick">{busy === `pick-${i}` ? t("primeRadiant.review.saving") : t("primeRadiant.review.pick")}</Button>}
               </li>
             ))}
           </ol>
@@ -242,56 +183,28 @@ function ReviewCard({ item, onSettled, onOpenPage }: {
       )}
 
       {open && writing && canVerify && (
-        <form
-          className="space-y-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const text = answer.trim();
-            if (text) void resolve({ action: "new", text }, "new");
-          }}
-        >
-          <label className="block text-[11px] text-[var(--text-muted)]" htmlFor={`pr-answer-${item.id}`}>
-            {t("primeRadiant.review.answerLabel")}
-          </label>
-          <input
-            id={`pr-answer-${item.id}`}
-            className={`${FIELD} w-full text-sm`}
-            value={answer}
-            maxLength={MAX_ANSWER}
-            onChange={(e) => setAnswer(e.target.value)}
-            data-testid="prime-radiant-review-answer"
-          />
-          <div className="flex gap-2">
-            <button type="submit" className={BTN_PRIMARY} disabled={busy !== null || !answer.trim()} data-testid="prime-radiant-review-save-new">
-              {busy === "new" ? t("primeRadiant.review.saving") : t("primeRadiant.review.saveNew")}
-            </button>
-            <button type="button" className={BTN_QUIET} onClick={() => setWriting(false)}>{t("primeRadiant.cancel")}</button>
+        <form className="k-pad k-form" onSubmit={(e) => { e.preventDefault(); const text = answer.trim(); if (text) void resolve({ action: "new", text }, "new"); }}>
+          <Field autoFocus label={t("primeRadiant.review.answerLabel")} value={answer} maxLength={MAX_ANSWER} onChange={(e) => setAnswer(e.target.value)} testId="prime-radiant-review-answer" />
+          <div className="k-btns">
+            <Button type="submit" kind="main" busy={busy === "new"} disabled={busy !== null || !answer.trim()} testId="prime-radiant-review-save-new">{busy === "new" ? t("primeRadiant.review.saving") : t("primeRadiant.review.saveNew")}</Button>
+            <Button kind="quiet" onClick={() => setWriting(false)}>{t("primeRadiant.cancel")}</Button>
           </div>
         </form>
       )}
 
-      {open && (
-        <div className="flex flex-wrap gap-2 pt-1">
-          {canVerify && !writing && (
-            <button type="button" className={BTN_SECONDARY} onClick={() => setWriting(true)} disabled={busy !== null} data-testid="prime-radiant-review-add-new">
-              <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">add</span>
-              {t("primeRadiant.review.addNew")}
-            </button>
+      {(open || error) && (
+        <div className="k-pad">
+          {error && <Note tone="bad">{error}</Note>}
+          {open && (
+            <div className="k-btns">
+              {canVerify && !writing && <Button icon="edit" onClick={() => setWriting(true)} disabled={busy !== null} testId="prime-radiant-review-add-new">{t("primeRadiant.review.addNew")}</Button>}
+              {item.status === "open" && <Button kind="quiet" icon="schedule" busy={busy === "later"} onClick={() => void resolve({ action: "later" }, "later")} disabled={busy !== null} testId="prime-radiant-review-later">{t("primeRadiant.review.later")}</Button>}
+              <Button kind="quiet" busy={busy === "dismiss"} onClick={() => void resolve({ action: "dismiss" }, "dismiss")} disabled={busy !== null} testId="prime-radiant-review-dismiss">{t("primeRadiant.review.dismiss")}</Button>
+            </div>
           )}
-          {item.status === "open" && (
-            <button type="button" className={BTN_SECONDARY} onClick={() => void resolve({ action: "later" }, "later")} disabled={busy !== null} data-testid="prime-radiant-review-later">
-              <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">schedule</span>
-              {t("primeRadiant.review.later")}
-            </button>
-          )}
-          <button type="button" className={BTN_QUIET} onClick={() => void resolve({ action: "dismiss" }, "dismiss")} disabled={busy !== null} data-testid="prime-radiant-review-dismiss">
-            {t("primeRadiant.review.dismiss")}
-          </button>
+          {open && canVerify && <p className="k-small pr-note">{t("primeRadiant.review.verifyNote")}</p>}
         </div>
       )}
-      {open && canVerify && <p className="text-[11px] text-[var(--text-muted)]">{t("primeRadiant.review.verifyNote")}</p>}
-
-      {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
     </article>
   );
 }

@@ -59,7 +59,7 @@ function installFetch() {
 async function restore() {
   render(<I18nProvider><ClawKeepApp /></I18nProvider>);
   fireEvent.click(
-    await screen.findByRole("button", { name: /Restore from snapshot/i }, { timeout: 5000 }),
+    await screen.findByRole("button", { name: /Go back to a copy/i }, { timeout: 5000 }),
   );
   // The snapshot rows arrive after the modal's own fetch; the row's action and
   // the confirm dialog's are both labelled "Restore", so the dialog is scoped.
