@@ -79,9 +79,9 @@ export default function VNCApp({ viewOnly = false, pasteButton = "overlay", onSt
               icon={authExpired ? "lock_clock" : why === "notAllowed" ? "lock" : "desktop_windows"} alert title={t(`vnc.why.${why}`)}
               action={authExpired
                 ? <Button kind="main" icon="refresh" onClick={() => window.location.reload()}>{t("vnc.refreshSignIn")}</Button>
-                : why !== "notAllowed" && (
+                : (
                   <>
-                    <Button kind="main" icon="refresh" onClick={reconnect}>{t("vnc.retryConnection")}</Button>
+                    <Button kind={why === "notAllowed" ? "key" : "main"} icon="refresh" onClick={reconnect}>{t("vnc.retryConnection")}</Button>
                     {mayRepair && <Button icon="build" onClick={() => setAsked(true)}>{t("vnc.repairButton")}</Button>}
                   </>
                 )}

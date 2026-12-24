@@ -387,6 +387,21 @@ describe("BrowserApp", () => {
     expect((await findByTestId("browser-header")).contains(await findByTestId("browser-open"))).toBe(true);
   });
 
+  it("shows the card about a closed browser again after it was open in between", async () => {
+    const box = { ...READY_STATUS, browser: { running: false, cdpReady: false } as Record<string, unknown>, autoOpen: false };
+    stubDevice(box);
+    const { findByTestId, findByRole, queryByTestId } = render(<BrowserApp />);
+    fireEvent.click(await findByRole("button", { name: "browser.lookAtScreen" }));
+    expect(queryByTestId("browser-closed")).toBeNull();
+    // Opened, and closed again: that is news, and not what was put aside.
+    box.browser = READY_STATUS.browser;
+    fireEvent.click(await findByTestId("browser-open"));
+    await findByTestId("browser-close");
+    box.browser = { running: false, cdpReady: false };
+    fireEvent.click(await findByTestId("browser-close"));
+    expect(await findByTestId("browser-closed")).toBeInTheDocument();
+  });
+
   it("opens the screen's paste dialog from the header's Paste to VNC button", async () => {
     const { findByTestId, findByRole } = render(<BrowserApp />);
     const paste = await findByTestId("browser-paste");
