@@ -36,6 +36,12 @@ export default function Home({ link, onSettings, onOpenVnc }: { link: BrowserLin
               : [undefined, t("browser.settings.notRunning")];
 
   const over = !statusReadable || starting || browserRunning || screen === "error" ? null : agentBrowsing ? "agent" : canRunBrowser ? "closed" : "cannot";
+  // Put aside for this once: opened, or about something else in the meantime, the next card is news again.
+  const [seen, setSeen] = useState(over);
+  if (over !== seen) {
+    setSeen(over);
+    if (over !== null || browserRunning || starting) setAside(null);
+  }
   const card = over && over !== aside ? over : null;
   const lookAside = <Button kind="quiet" onClick={() => setAside(card)}>{t("browser.lookAtScreen")}</Button>;
 

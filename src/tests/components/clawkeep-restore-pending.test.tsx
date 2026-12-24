@@ -195,4 +195,13 @@ describe("ClawKeep's restore result card", () => {
     expect(block.textContent).not.toContain("⚠️");
     expect(screen.queryByText(/could not be restored/)).toBeNull();
   });
+
+  it("shows that it goes back, and leaves the copies alone until it is done", async () => {
+    // Deleting the very copy the box is reading was two presses away.
+    const answered = vi.mocked(fetch).getMockImplementation()!;
+    vi.stubGlobal("fetch", vi.fn((input: unknown) => (String(input).includes("/setup-api/clawkeep/restore") ? new Promise(() => {}) : answered(input as string))));
+    await restore();
+    expect(await screen.findByTestId("clawkeep-progress")).toBeInTheDocument();
+    for (const more of screen.getAllByRole("button", { name: /^More for/ })) expect(more).toBeDisabled();
+  });
 });

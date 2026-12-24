@@ -109,6 +109,6 @@ export function usePairing(onPaired: () => Promise<void> | void) {
     setError(null);
   }, [stopPolling]);
 
-  return { challenge, phase, starting, error, start, cancel };
+  return { challenge, phase, starting, error, start, cancel, forget: () => setError(null) };
 }
 export type Pairing = ReturnType<typeof usePairing>;

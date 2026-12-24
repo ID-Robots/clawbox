@@ -173,7 +173,7 @@ export function useClawKeep() {
     });
   }, [refresh, t]);
 
-  const runBackupNow = useCallback(async (label?: string) => {
+  const runBackupNow = useCallback(async (label?: string, onKept?: () => void) => {
     setBusy("backup");
     setError(null);
     setBackupResult(null);
@@ -198,7 +198,7 @@ export function useClawKeep() {
         if (body.code === "needs_passphrase") {
           // There is a modal for exactly this, reached today only by a status
           // check that can be seconds stale. The failure itself can open it.
-          setPassphraseSetup({ onSaved: () => { void runBackupNowRef.current(label); } });
+          setPassphraseSetup({ onSaved: () => { void runBackupNowRef.current(label, onKept); } });
           return;
         }
         // The run changed what the page should say — a refusal lapses it, and
@@ -209,6 +209,7 @@ export function useClawKeep() {
         return;
       }
       setBackupResult((await res.json()) as BackupResponse);
+      onKept?.();
       await refresh();
     } catch (e) {
       setError(failureText(e, t));
@@ -244,16 +245,17 @@ export function useClawKeep() {
     });
   }, [refresh, t]);
 
-  const onBackup = useCallback(async (label?: string) => {
+  /** `onKept` is called once the copy is made: a refused one still needs its name. */
+  const onBackup = useCallback(async (label?: string, onKept?: () => void) => {
     // First-backup gate: encryption must be configured before we let the
     // runner upload anything. Without a device-local passphrase the runner
     // exits early with NEED_PASSPHRASE, but we'd rather surface that as a
     // friendly modal than as a red error banner.
     if (!status?.encryptionConfigured) {
-      setPassphraseSetup({ onSaved: () => { void runBackupNow(label); } });
+      setPassphraseSetup({ onSaved: () => { void runBackupNow(label, onKept); } });
       return;
     }
-    void runBackupNow(label);
+    void runBackupNow(label, onKept);
   }, [status?.encryptionConfigured, runBackupNow]);
 
   // Inner restore call shared between the regular confirm flow and the

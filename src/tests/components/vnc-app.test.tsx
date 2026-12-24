@@ -502,4 +502,11 @@ describe("VNCApp", () => {
 
     expect(document.body.textContent).not.toContain("vnc.why.lost");
   });
+
+  it("lets a refused person ask again, without the button that restarts the box", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 403, redirected: false, url: "https://example.test/setup-api/vnc", json: async () => ({ error: "no" }) })));
+    const { findByRole, queryByRole } = render(<VNCApp />);
+    expect(await findByRole("button", { name: "vnc.retryConnection" })).toBeEnabled();
+    expect(queryByRole("button", { name: "vnc.repairButton" })).toBeNull();
+  });
 });

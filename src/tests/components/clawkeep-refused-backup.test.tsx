@@ -279,6 +279,15 @@ describe("the shelf's shield, for the same refused run", () => {
 });
 
 describe("\"Back up now\", when the daemon turns the run away", () => {
+  it("keeps the name of the copy the box refused to make", async () => {
+    mount({ status: BASE, statusAfterBackup: refusedStatus(NO_ROOM), backup: { status: 507, body: { error: SERVER_SENTENCE, code: "quota_full", exitCode: 2, refusal: NO_ROOM } } });
+    fireEvent.click(await screen.findByRole("button", { name: /Give the next backup a name/ }, { timeout: 5000 }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Before the move" } });
+    fireEvent.click(screen.getByRole("button", { name: "Back up now" }));
+    expect(await screen.findByTestId("clawkeep-error", {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toHaveValue("Before the move");
+  }, 15_000);
+
   it("puts the sizes in the banner AND leaves them on the card once the banner is gone", async () => {
     mount({
       status: BASE,

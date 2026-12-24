@@ -390,4 +390,47 @@ describe("FilesApp — when the box does not play along", () => {
     render(<FilesApp />);
     expect(await screen.findByTestId("files-list")).toBeInTheDocument();
   });
+
+  it("leaves Upload where it is when one file is clicked in a narrow window", async () => {
+    stubWindowWidth(507);
+    render(<FilesApp />);
+    fireEvent.click(await screen.findByTitle("notes.txt"));
+    expect(await screen.findByTestId("files-detail")).toHaveTextContent("notes.txt");
+    expect(screen.getByTestId("files-upload")).toBeEnabled();
+    expect(screen.getByTestId("files-select-all")).toBeEnabled();
+  });
+
+  it("keeps the field in sight while it filters, when the window gets narrow", async () => {
+    let measure: (width: number) => void = () => {};
+    class RO {
+      constructor(cb: ResizeObserverCallback) { measure = (width) => cb([{ contentRect: { width } } as ResizeObserverEntry], this as unknown as ResizeObserver); }
+      observe() { measure(1000); }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", RO);
+    render(<FilesApp />);
+    await screen.findByTestId("files-grid");
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "notes" } });
+    act(() => measure(400));
+    expect(screen.getByTestId("files-app")).toHaveAttribute("data-narrow");
+    expect(screen.getByRole("searchbox")).toHaveValue("notes");
+    // And the glyph takes it away again, with what it filtered.
+    fireEvent.click(screen.getByRole("button", { name: t("files.search") }));
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(screen.queryByText(t("files.onlyHere"))).toBeNull();
+  });
+
+  it("does not tell a second user how much room the whole box has", async () => {
+    const free = t("files.freeSpace", { size: "" }).trim();
+    stubWindowWidth(507);
+    const { unmount } = render(<FilesApp />);
+    await screen.findByTestId("files-grid");
+    expect(document.body.textContent).toContain(free);
+    unmount();
+    answer(() => ({ ok: true, status: 200, statusText: "OK", json: async () => ({ view: "member", files: HOME, availableSpace: 1e9 }) }));
+    render(<FilesApp />);
+    await screen.findByTestId("files-grid");
+    expect(document.body.textContent).not.toContain(free);
+  });
 });

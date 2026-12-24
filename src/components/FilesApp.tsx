@@ -216,10 +216,8 @@ export default function FilesApp({ initialPath = "" }: { initialPath?: string } 
 
         <div className="fl-main" inert={placesOver || !!viewer || undefined}>
           <Head folder={folder} drops={drops} narrow={narrow} searchRef={searchBox} onOpen={openFolder} onUp={goUp} onPlaces={() => setPlacesOpen(true)} onRefresh={() => { say(null); folder.refreshView(); }} />
-          {size !== "roomy" && chosen.length > 0
-            ? multi
-              ? <SelectionBar count={chosen.length} total={shown.length} words={!narrow} doings={doings(chosen, false)} onAll={folder.allChosen ? undefined : selectShown} onClear={clear} />
-              : <ChosenOne entry={chosen[0]} doings={doings(chosen, false)} onClear={clear} />
+          {size !== "roomy" && multi
+            ? <SelectionBar count={chosen.length} total={shown.length} words={!narrow} doings={doings(chosen, false)} onAll={folder.allChosen ? undefined : selectShown} onClear={clear} />
             : <Tools folder={folder} view={view} onView={setView} narrow={narrow} onUpload={() => ask({ is: "upload" })} onNewFolder={() => ask({ is: "folder" })} onToggleAll={() => (folder.allChosen ? clearSelection() : selectShown())} />}
 
           <Found folder={folder} />
@@ -251,6 +249,9 @@ export default function FilesApp({ initialPath = "" }: { initialPath?: string } 
             )}
           </div>
 
+          {/* Under the listing: one clicked file is no reason to take Upload away. */}
+          {size !== "roomy" && !multi && chosen.length > 0 && <ChosenOne entry={chosen[0]} doings={doings(chosen, false)} onClear={clear} />}
+
           <footer className="fl-foot" data-tone={said?.tone}>
             {said?.at && <Working percent={(said.at.done / said.at.total) * 100} label={said.text} />}
             {said && <Icon name={said.tone === "bad" ? "error" : said.tone === "good" ? "check_circle" : ""} spin={said.tone === "busy"} />}
@@ -262,7 +263,7 @@ export default function FilesApp({ initialPath = "" }: { initialPath?: string } 
               {!said && chosen.length > 0 && <span data-testid="files-status-selected"> · {t("files.selectedCount", { count: chosen.length })}</span>}
             </span>
             {said?.tone === "bad" && <Button kind="quiet" small only icon="close" aria-label={t("files.dismiss")} title={t("files.dismiss")} onClick={() => say(null)} />}
-            {!said && size !== "roomy" && chosen.length === 0 && folder.free !== null && <span className="fl-free">{t("files.freeSpace", { size: formatSize(folder.free) })}</span>}
+            {!said && size !== "roomy" && chosen.length === 0 && folder.free !== null && !folder.memberView && <span className="fl-free">{t("files.freeSpace", { size: formatSize(folder.free) })}</span>}
           </footer>
         </div>
 

@@ -22,12 +22,14 @@ const NEEDS_ALL = new Set(["index_identity_mismatched", "index_identity_missing"
 interface Said { text: string; tone: "bad" | "info" }
 
 /** How much it knows, a question to try it with, the folders it reads and when it reads them. */
-export default function Home({ initial, shard, turn, onSettings }: {
+export default function Home({ initial, askedAt, shard, turn, onSettings }: {
   /** The status the window already read on the way in, when it recognised one.
    *  The page used to throw that payload away and probe again, which cost the
    *  owner a second CLI-backed read — up to 90s on a cold box — to be shown the
    *  figures the window was holding. Its own poll carries on as before. */
   initial: ClawKeepMemoryStatus | null;
+  /** When it was asked for. */
+  askedAt: number;
   shard: MemoryShardSettingsState | null;
   turn: ReturnType<typeof useSwitch>;
   onSettings: () => void;
@@ -35,11 +37,17 @@ export default function Home({ initial, shard, turn, onSettings }: {
   const { t, locale } = useT();
   const [said, setSaid] = useState<Said | null>(null);
   const say = useCallback((text: string | null, tone: Said["tone"] = "bad") => setSaid(text ? { text, tone } : null), []);
-  const index = useIndex(initial, say);
+  const index = useIndex(initial, askedAt, say);
   const { status, running, busy } = index;
   const [sure, setSure] = useState(false);
   /** A folder was added or taken away: it is read, or left, at the next look. */
   const [changed, setChanged] = useState(false);
+  // Whoever starts the look, this button or the clock, it reads the folders as they are now.
+  const [wasRunning, setWasRunning] = useState(running);
+  if (running !== wasRunning) {
+    setWasRunning(running);
+    if (running) setChanged(false);
+  }
 
   const top = <PageHeader title={t("clawkeep.memory.title")} about={t("mem.about")} action={<Button kind="quiet" icon="settings" onClick={onSettings} testId="memory-shard-open-settings">{t("clawkeep.memory.settings.open")}</Button>} />;
   if (!status) {
@@ -140,6 +148,13 @@ export default function Home({ initial, shard, turn, onSettings }: {
     };
   }
 
+  // The big sentence is about the switch, or about the pass that runs. What was wrong before it is still so, and stays said:
+  // but not what this very pass is there to mend.
+  const untold = [
+    (paused || (running && !advised)) && status.error ? worded("error", status.errorCode, status.error) : null,
+    paused && !running && failed ? runFailed() : null,
+  ].filter((line) => line !== null);
+
   const next = index.schedule?.enabled && !paused ? formatNextRun(status.nextRunAtMs, t) : t("mem.fact.nextNone");
   const facts: Fact[] = [
     // Beside a trouble or a pass the count is not the title, so it is said here.
@@ -156,6 +171,7 @@ export default function Home({ initial, shard, turn, onSettings }: {
       {top}
       <Hero tone={hero.tone} title={hero.title} actions={hero.actions} testId="memory-shard-hero">{hero.says}</Hero>
       {turn.error && <Note tone="bad">{turn.error}</Note>}
+      {untold.map((line) => <Note key={line} tone="warn" live={false} testId="memory-shard-untold">{line}</Note>)}
       {said && <Note tone={said.tone === "bad" ? "bad" : undefined} testId="memory-shard-said" action={<Button kind="quiet" small only icon="close" aria-label={t("clawkeep.memory.dismiss")} onClick={() => setSaid(null)} />}>{said.text}</Note>}
       <Facts facts={facts} testId="memory-shard-facts" />
       {!nothing && <Try on={!paused && status.files > 0} />}

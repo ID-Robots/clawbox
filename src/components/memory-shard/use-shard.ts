@@ -24,6 +24,8 @@ export function useShard() {
   /** The whole status of that first read, when it was one, so the index card
    *  can paint from it instead of asking the box the same question again. */
   const [firstStatus, setFirstStatus] = useState<ClawKeepMemoryStatus | null>(null);
+  /** When that reading was asked for: it can take a minute and a half, and an answer that late is no longer news. */
+  const [firstAskedAt, setFirstAskedAt] = useState(0);
   const loadState = useCallback(async (signal?: AbortSignal) => {
     try {
       const sentAt = Date.now();
@@ -33,7 +35,7 @@ export function useShard() {
       if (!res.ok) throw new Error("status");
       const status = await res.json() as { enabled?: boolean; setupComplete?: boolean; planGate?: unknown };
       if (signal?.aborted) return;
-      if (isMemoryStatus(status)) setFirstStatus(status);
+      if (isMemoryStatus(status)) { setFirstStatus(status); setFirstAskedAt(sentAt); }
       // ONLY an explicit boolean opens the wizard.
       //
       // A status this app cannot recognise — the e2e mock answers `{}` with a
@@ -82,5 +84,5 @@ export function useShard() {
     };
   }, [loadState]);
 
-  return { state, setState, resolved, firstStatus, setFirstStatus, loadState };
+  return { state, setState, resolved, firstStatus, firstAskedAt, setFirstStatus, loadState };
 }

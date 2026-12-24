@@ -41,6 +41,7 @@
 .fl-view > button { flex: none; width: 34px; min-height: 28px; padding: 0; }
 .fl-view > button .k-i { font-size: 18px; }
 .fl-chosen > strong { min-width: 0; font-weight: 600; font-size: 13.5px; }
+.fl-one-chosen { padding-block: 8px; border-top: 1px solid var(--k-line); border-bottom: 0; }
 .fl-chosen-name { flex: 1; min-width: 0; display: grid; }
 .fl-chosen-name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fl-chosen-name > strong { font-weight: 600; font-size: 14px; line-height: 1.3; }

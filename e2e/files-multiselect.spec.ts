@@ -33,6 +33,9 @@ const entry = (win: Locator, name: string) => win.locator(`[data-testid="files-e
 
 test("selects many items and downloads, moves and deletes them together", async ({ page }) => {
   await installClawboxMocks(page, {
+    // The line under the listing says a thing for three seconds: capped at the
+    // usual 50 ms it is gone before the test can look.
+    timeoutCapMs: 3_000,
     initialSetup: SETUP,
     files: {
       "": [folder("Documents"), folder("Downloads"), file("notes.txt"), file("todo.txt"), file("draft.md")],
@@ -73,7 +76,7 @@ test("selects many items and downloads, moves and deletes them together", async 
   await expect(picker.getByTestId("files-picker-destination")).toHaveText("~/Documents");
   await picker.getByTestId("files-move-dialog-confirm").click();
   const conflict = page.getByTestId("files-conflict-dialog");
-  await expect(conflict).toContainText("“notes.txt” already exists there.");
+  await expect(conflict).toContainText("“notes.txt” is already there.");
   await conflict.getByTestId("files-conflict-keep-both").click();
   await expect(win.getByTestId("files-status")).toContainText("Moved to Documents: 3");
   await expect(entry(win, "notes.txt")).toHaveCount(0);
@@ -96,6 +99,9 @@ test("selects many items and downloads, moves and deletes them together", async 
 
 test("drags items onto a folder, and back up onto a breadcrumb", async ({ page }) => {
   await installClawboxMocks(page, {
+    // The line under the listing says a thing for three seconds: capped at the
+    // usual 50 ms it is gone before the test can look.
+    timeoutCapMs: 3_000,
     initialSetup: SETUP,
     files: {
       "": [folder("Archive"), folder("Projects"), file("a.txt"), file("b.txt")],
@@ -128,6 +134,9 @@ test("drags items onto a folder, and back up onto a breadcrumb", async ({ page }
 
 test("uploads into the folder chosen in the upload dialog", async ({ page }) => {
   await installClawboxMocks(page, {
+    // The line under the listing says a thing for three seconds: capped at the
+    // usual 50 ms it is gone before the test can look.
+    timeoutCapMs: 3_000,
     initialSetup: SETUP,
     files: {
       "": [folder("Documents"), folder("Downloads")],

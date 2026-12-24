@@ -1,3 +1,4 @@
+import { isBackupRunning } from "@/lib/clawkeep-protection";
 import { saidBy } from "@/lib/failure-words";
 import { formatBytesApart } from "@/lib/format-bytes";
 import { formatBytes } from "../clawkeep-ui";
@@ -333,3 +334,12 @@ export function copyTitle(copy: Pick<CloudSnapshot, "name" | "label">, locale?: 
 
 /** The one install command this card may print — see the note in SystemCard. */
 export const OPENCLAW_INSTALL_COMMAND = "sudo bash ~/clawbox/install.sh --step openclaw_install";
+
+/**
+ * What the box is doing with the copies. A run that goes on without this window
+ * is just as busy: `busy` only knows the press that was made here, before the
+ * box has said "running".
+ */
+export function workingOn(busy: string, status: ClawKeepStatus, nowMs: number): "backup" | "restore" | null {
+  return busy === "restore" ? "restore" : busy === "backup" || isBackupRunning(status, nowMs) ? "backup" : null;
+}

@@ -159,7 +159,8 @@ test.describe("Prime Radiant", () => {
       await app.getByTestId("prime-radiant-app-back").click();
     }
     await app.getByTestId("prime-radiant-app-nav-home").click();
-    await expect(app.getByTestId("prime-radiant-count-verified")).toContainText("1 of 3 pages");
+    // Five: the nightly pass wrote two overview pages beside the three documents.
+    await expect(app.getByTestId("prime-radiant-count-verified")).toContainText("1 of 5 pages");
   });
 
   test("previews the home folder before importing it, leaving out code, boilerplate, temporary files and logs", async ({ page }) => {
@@ -228,10 +229,11 @@ test.describe("Prime Radiant", () => {
     await expect(app.getByTestId("prime-radiant-accuracy")).toContainText("Not measured yet");
     await expect(app.getByTestId("prime-radiant-golden-empty")).toBeVisible();
     await app.getByTestId("prime-radiant-golden-add").click();
-    await app.getByTestId("prime-radiant-golden-question").fill("How many crates of sprockets does the warehouse store?");
-    await app.getByTestId("prime-radiant-golden-expected").fill("950 crates");
-    await app.getByTestId("prime-radiant-golden-domain").fill("general");
-    await app.getByTestId("prime-radiant-golden-save").click();
+    // The form is a dialog over the whole desktop, so it is looked for on the page.
+    await page.getByTestId("prime-radiant-golden-question").fill("How many crates of sprockets does the warehouse store?");
+    await page.getByTestId("prime-radiant-golden-expected").fill("950 crates");
+    await page.getByTestId("prime-radiant-golden-domain").fill("general");
+    await page.getByTestId("prime-radiant-golden-save").click();
     const row = app.getByTestId("prime-radiant-golden-row");
     await expect(row).toHaveCount(1);
     await expect(row).toHaveAttribute("data-verdict", "none");
@@ -243,7 +245,7 @@ test.describe("Prime Radiant", () => {
     await app.getByTestId("prime-radiant-app-nav-home").click();
     await app.getByTestId("prime-radiant-refresh").click();
     await app.getByTestId("prime-radiant-app-nav-questions").click();
-    await expect(app.getByTestId("prime-radiant-accuracy-percent")).toHaveText("100% right");
+    await expect(app.getByTestId("prime-radiant-accuracy-percent")).toContainText("100% right");
     await expect(row).toHaveAttribute("data-verdict", "correct");
     // No domain has an owner yet: no daily questions, and sending is off.
     await expect(app.getByTestId("prime-radiant-daily-none")).toBeVisible();

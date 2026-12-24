@@ -50,6 +50,8 @@ export function Head({ folder, drops, narrow, onOpen, onUp, onPlaces, onRefresh,
   // Which crumbs are drawn: all of them, or — in a window too narrow for the
   // trail — the folder itself with its ancestors folded behind one "…".
   const shown = narrow && crumbs.length > 2 ? [crumbs.length - 2, crumbs.length - 1] : crumbs.map((_, i) => i);
+  // What was typed in a wide window still filters a narrow one, so its field stays in sight.
+  const looking = search.open || !!search.query;
   const box = (
     <SearchBox
       value={search.query} onChange={search.type} label={t("files.searchPlaceholder")} clear={t("files.clearSearch")} busy={search.searching ? t("files.searching") : null} inputRef={searchRef} autoFocus={narrow}
@@ -85,10 +87,10 @@ export function Head({ folder, drops, narrow, onOpen, onUp, onPlaces, onRefresh,
         </nav>
         <Button kind="quiet" only icon="refresh" title={t("files.refresh")} aria-label={t("files.refresh")} onClick={onRefresh} />
         {narrow
-          ? <Button kind="quiet" only icon="search" title={t("files.search")} aria-label={t("files.search")} aria-pressed={search.open} onClick={() => (search.open ? search.close() : search.setOpen(true))} />
+          ? <Button kind="quiet" only icon="search" title={t("files.search")} aria-label={t("files.search")} aria-pressed={looking} onClick={() => (looking ? search.close() : search.setOpen(true))} />
           : <div className="fl-search">{box}</div>}
       </div>
-      {narrow && search.open && <div className="fl-search-row">{box}</div>}
+      {narrow && looking && <div className="fl-search-row">{box}</div>}
     </>
   );
 }
@@ -160,7 +162,7 @@ export function ChosenOne({ entry, doings, onClear }: { entry: FileEntry; doings
   const formatSize = useSizes();
   const [open, ...rest] = doings;
   return (
-    <div className="fl-tools fl-chosen" data-testid="files-detail" role="toolbar" aria-label={t("files.actionsFor", { name: entry.name })}>
+    <div className="fl-tools fl-chosen fl-one-chosen" data-testid="files-detail" role="toolbar" aria-label={t("files.actionsFor", { name: entry.name })}>
       <Button kind="quiet" small only icon="close" title={t("files.clearSelection")} aria-label={t("files.clearSelection")} onClick={onClear} />
       <span className="fl-chosen-name"><strong>{entry.name}</strong><span>{[entry.type === "file" ? formatSize(entry.size) : null, formatDate(entry.modified, locale)].filter(Boolean).join(" · ")}</span></span>
       <Button small icon={open.icon} onClick={open.run}>{open.label}</Button>

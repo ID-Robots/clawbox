@@ -1,6 +1,6 @@
 "use client";
 
-import { lazy, Suspense, useCallback, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { useTr } from "@/lib/i18n-floor";
 import { AppFrame, Button, Loading, Note } from "./kit";
@@ -17,7 +17,7 @@ import Start, { type Asked } from "./prime-radiant/Start";
 import type { Draft } from "./prime-radiant/settings-draft";
 import { useNeeds } from "./prime-radiant/use-needs";
 import { usePages } from "./prime-radiant/use-pages";
-import { useVault } from "./prime-radiant/use-vault";
+import { rememberRepairNotice, useVault } from "./prime-radiant/use-vault";
 import "./prime-radiant/prime-radiant.css";
 
 /** The Map (WebGL, a layout worker) is fetched only when its page is first drawn. */
@@ -67,6 +67,10 @@ export default function PrimeRadiantApp() {
   const ready = phase === "ready" && !!status?.initialised;
   const needs = useNeeds(revision, ready);
   const pages = usePages(revision, ready && tab === "browse");
+
+  // On screen once is enough, and never again on this browser: on screen is the start page, where the note is drawn.
+  const repairSaid = !!vault.repaired && ready && tab === "home" && !open;
+  useEffect(() => { if (repairSaid) rememberRepairNotice(); }, [repairSaid]);
 
   const showTab = useCallback((id: Tab) => { setOpen(null); setLeft(null); setMapFocus(false); setTab(id); }, []);
   /** From a list, or from inside another page: Back retraces it. */
@@ -145,7 +149,10 @@ export default function PrimeRadiantApp() {
             <PrimeRadiantMap revision={revision} onOpenPage={openPage} onIngest={() => showTab("ingest")} focusMode={focused} onFocusModeChange={setMapFocus} />
           </Suspense>
         ) : tab === "browse" ? (
+          <>
+          {wiring}
           <PrimeRadiantBrowse domains={status.vault.domains} pages={pages} left={left} onOpen={openPage} onIngest={() => showTab("ingest")} />
+          </>
         ) : tab === "review" ? (
           <PrimeRadiantReview revision={revision} onChanged={changed} onOpenPage={openPage} onOpenSettings={() => showTab("settings")} />
         ) : tab === "questions" ? (

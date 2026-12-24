@@ -1658,6 +1658,7 @@ const table: Record<string, string> = {
   "codingAgent.app.signOutAsk": "Да изляза ли от GitHub?",
   "codingAgent.app.signOutChatgptAbout": "Задачите няма да могат да ползват този акаунт, докато не влезете пак.",
   "codingAgent.app.signOutChatgptAsk": "Да изляза ли от ChatGPT?",
+  "codingAgent.app.stale": "Настройките не можаха да се прочетат отново. Това, което виждате, може да е старо.",
   "codingAgent.app.start": "Първи стъпки",
   "codingAgent.app.startNamed": "Започни {task}",
   "codingAgent.app.startOver": "Започни отначало",

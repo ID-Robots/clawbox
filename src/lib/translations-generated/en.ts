@@ -1658,6 +1658,7 @@ const table: Record<string, string> = {
   "codingAgent.app.signOutAsk": "Sign out of GitHub?",
   "codingAgent.app.signOutChatgptAbout": "Tasks can no longer use this account until you sign in again.",
   "codingAgent.app.signOutChatgptAsk": "Sign out of ChatGPT?",
+  "codingAgent.app.stale": "The settings could not be read again. What you see may be old.",
   "codingAgent.app.start": "Get started",
   "codingAgent.app.startNamed": "Start {task}",
   "codingAgent.app.startOver": "Start over",
