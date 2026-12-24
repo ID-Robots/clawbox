@@ -24,6 +24,7 @@ import TelegramConfiguringOverlay from "./TelegramConfiguringOverlay";
 import RemoteControlPanel from "./RemoteControlPanel";
 import LocalAiPanel from "./LocalAiPanel";
 import VoiceOutputPanel from "./VoiceOutputPanel";
+import CallSettings from "./CallSettings";
 import SystemProfilePanel from "./SystemProfilePanel";
 import FreeTierUpgradeCard from "./FreeTierUpgradeCard";
 import ClawboxAiPitchCard from "./ClawboxAiPitchCard";
@@ -4786,7 +4787,10 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
 
         {/* ─── Voice ─── */}
         {activeSection === "voice" && (
-          <VoiceOutputPanel active={activeSection === "voice"} />
+          <>
+            <VoiceOutputPanel active={activeSection === "voice"} />
+            {sessionUser?.isOwner === true && <CallSettings />}
+          </>
         )}
 
         {/* ─── Accounts (the hub) ───

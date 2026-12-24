@@ -96,6 +96,8 @@ describe("translations", () => {
       const knownPrefixes = new Set([
         // Agent roles in the App Store (TASK-3711).
         "agentRoles",
+        // The voice call with the assistant: button, call views, ended card, its settings (TASK-3941).
+        "call",
         // The setup wizard's "Choose your assistant" step (TASK-1149).
         "assistant",
         "wifi",

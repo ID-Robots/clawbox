@@ -2,7 +2,7 @@
 
 import { useClawaiUsageSnapshot } from "@/hooks/useClawaiUsageSnapshot"
 import type { ChatFailureWords } from "@/lib/chat-error-text"
-import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, memo, useSyncExternalStore } from 'react'
+import React, { Fragment, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, memo, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 
 // ── Gateway WebSocket chat widget ──
@@ -111,6 +111,7 @@ import { extractText, type GatewayLink } from '@/lib/harness/openclaw-gateway-ad
 import { advanceChatStream, createChatStreamCursor } from '@/lib/chat-stream-message'
 import { chatKeyUser, defaultTranscriptKeyFor } from '@/lib/chat-scope'
 import { useSessionUser } from '@/lib/use-session-user'
+import { CallButton, useChatCall } from '@/components/ChatCall'
 import { CHAT_TABS_ROUTE, chatOriginKey, cleanTabLabel, conversationToFollow, isChatTabKey, nextTabSeq, parseActiveRecord, parseTabList, sortTabs, tabLabelFromText, tabRoleAgentId, type ChatActiveRecord, type ChatTabRecord } from '@/lib/chat-tabs'
 import { isRoleAgentId, OPEN_AGENT_ROLE_CHAT_EVENT, roleAgentId, type OpenAgentRoleChatDetail } from '@/lib/agent-roles'
 import { AGENT_ROLES_CHANGED_EVENT, readAgentRoles, roleChatDetail } from '@/components/AgentRolesSection'
@@ -2734,11 +2735,11 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         : {}),
     }
   }, [loadRoles])
-  const hermesContext = useCallback(() => ({
+  const hermesContext = useCallback((key: string = sessionKeyRef.current) => ({
     devicePairing: hermesDeviceRef.current,
     modelsReady: hermesScopeReadyRef.current,
-    sessionKey: sessionKeyRef.current,
-    ...roleTabIdentity(sessionKeyRef.current),
+    sessionKey: key,
+    ...roleTabIdentity(key),
   }), [roleTabIdentity])
   // Stable by construction — see HarnessWiring. Everything that moves is read
   // through a ref inside these callbacks, so the object itself never changes
@@ -7617,6 +7618,25 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // it moved the owner's chat with it (the server refuses them as well —
   // src/lib/non-owner-scope.ts). An answer that could not be had is not one.
   const ownerConfirmed = useSessionUser()?.isOwner === true
+  // "Call your assistant" (ChatCall.tsx): the button, the call's own view and
+  // the cards calls leave behind. The call reads the socket by itself, before
+  // the filters above drop what belongs to another tab.
+  const chatCall = useChatCall({
+    isOwner: ownerConfirmed && chatUser === null,
+    ready: isOpen && harnessLoaded && status === 'connected',
+    activeKey: activeTabKey ?? mainSessionKey,
+    messages,
+    adapter,
+    sessionKey: () => sessionKeyRef.current,
+    socket: () => wsRef.current,
+    request: wsRequest,
+    reload: () => { void loadHistory() },
+    turnOptions: () => ({
+      provider: hermesProviderRef.current,
+      model: hermesModelRef.current,
+      ...(hermesReasoningKnownRef.current ? { reasoning: hermesReasoningRef.current } : {}),
+    }),
+  })
   const flashModelAttemptRef = useRef<string | null>(null)
   useEffect(() => {
     if (!isOpen) {
@@ -8363,7 +8383,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // The SAME element at the same place in both returns (the first child of a
   // fragment), so opening or closing the chat never remounts the planner and
   // never throws away what is being typed in it.
-  if (!isOpen) return <><NewAppCardSlot card={newApp} /></>
+  // The call goes on without the chat it was placed from: same place in both.
+  if (!isOpen) return <><NewAppCardSlot card={newApp} />{chatCall.view}</>
 
   // Default position: centred above the mascot when there is room, clamped to
   // an 8px viewport gutter when the mascot is near an edge. This must follow
@@ -8943,6 +8964,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   return (
     <>
     <NewAppCardSlot card={newApp} />
+    {chatCall.view}
     <div
       data-testid="chat-popup"
       // A window the Screenshot overlay can pick, like an app window (TASK-3648)
@@ -9097,6 +9119,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           activity={stripActivity}
           summary={!composerOptionsOpen ? pillSummary : undefined}
         >
+          <CallButton call={chatCall} size={32} />
           {renderViewControls(32)}
         </ChatHeaderStrip>
       )}
@@ -9109,6 +9132,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           onOpenMenu={() => setPhoneMenuOpen(true)}
           title={messages.length > 0 ? activeTabLabel : undefined}
           activity={stripActivity}
+          action={chatCall.available ? <CallButton call={chatCall} size={44} /> : undefined}
         />
       )}
       <div
@@ -9333,6 +9357,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             </svg>
           </button>
         )}
+        {/* On a phone's strip the button is up there already. */}
+        {!fullscreenChat && <CallButton call={chatCall} size={mobile ? 40 : undefined} onPointerDown={stopHeaderDrag} />}
         {/* New tabs open on the main chat's strip; a tab's own window holds one. */}
         {!pinned && (
         <button
@@ -9613,6 +9639,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             popup — a keystroke, a streamed chunk, a clock — no longer parses
             the Markdown of the whole conversation again. Keyed by position,
             as the bubbles always were, so their own state stays put. */}
+        {!reloadingSkill && chatCall.cardsAfter(-1)}
         {!reloadingSkill && messages.map((msg, i) => {
           const longKey = `${i}:${msg.timestamp}`;
           // Which model actually answered, as the turn recorded it. The header
@@ -9625,8 +9652,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             : null;
           const hasAudio = (msg.audio?.length ?? 0) > 0;
           return (
+            <Fragment key={i}>
             <ChatMessageRow
-              key={i}
               msg={msg}
               longKey={longKey}
               expanded={expandedLong.has(longKey)}
@@ -9643,6 +9670,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
               onSwitchTo={switchFromNotice}
               terminal={terminal}
             />
+            {chatCall.cardsAfter(i)}
+            </Fragment>
           );
         })}
 

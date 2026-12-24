@@ -2,11 +2,12 @@
 
 import { useClawaiUsageSnapshot } from "@/hooks/useClawaiUsageSnapshot"
 import type { ChatFailureWords } from "@/lib/chat-error-text"
-import React, { useState, useEffect, useRef, useCallback, useMemo, memo } from 'react'
+import React, { Fragment, useState, useEffect, useRef, useCallback, useMemo, memo } from 'react'
 import Link from 'next/link'
 import { buildDeviceConnectParams } from '@/lib/gateway-device-identity'
 import * as kv from '@/lib/client-kv'
 import { useSettledSessionUser } from '@/lib/use-session-user'
+import { CallButton, useChatCall } from '@/components/ChatCall'
 import { chatFailureNote, describeChatFailure, describeFallbackReply, EMPTY_RUN_TEXT, TRIAL_CLAWAI_NOT_READY_TEXT } from '@/lib/chat-error-text'
 import { TrialClawaiNotReadyError, waitForTrialClawai } from '@/lib/trial-client'
 import {
@@ -798,10 +799,10 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // out on the box's own configured pairing and the adapter's mid-switch guard —
   // the only reader of the first two fields — is unreachable from here. The
   // session key is the one that matters: it names the transcript on the box.
-  const hermesContext = useCallback(() => ({
+  const hermesContext = useCallback((key: string = sessionKeyRef.current) => ({
     devicePairing: { provider: '', model: '' },
     modelsReady: true,
-    sessionKey: sessionKeyRef.current,
+    sessionKey: key,
   }), [])
   // Stable by construction — see `HarnessWiring`. Everything that moves is read
   // through a ref inside these callbacks, so the object itself never changes and
@@ -2152,6 +2153,20 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     await adapterRef.current.abortTurn()
   }, [])
 
+  // "Call your assistant" (ChatCall.tsx), as the desktop's chat has it. Without
+  // a live connection this page is always on the box's own main thread.
+  const chatCall = useChatCall({
+    isOwner: viewer?.isOwner === true && chatUser === null,
+    ready: harnessLoaded && status === 'connected',
+    activeKey: caps.hasLiveConnection ? boundSessionKey : defaultTranscriptKeyFor(null),
+    messages,
+    adapter,
+    sessionKey: () => sessionKeyRef.current,
+    socket: () => wsRef.current,
+    request: wsRequest,
+    reload: () => { void loadHistory() },
+  })
+
   // Bring the transport up, GATED ON THE HARNESS RESOLVING. Connecting before
   // that is exactly what opened a gateway socket on a box that runs no gateway.
   useEffect(() => {
@@ -2415,6 +2430,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           onToggleHeader={setHeaderPeek}
           label={t("chat.title")}
         >
+          <CallButton call={chatCall} size={32} />
           <ChatTextSizeButton open={textSizeOpen} onToggle={() => setTextSizeOpen(open => !open)} controls={TEXT_SIZE_BAR_ID} size={32} />
           <ChatFullscreenButton fullscreen onToggle={() => setFullscreenPref(false)} size={32} />
         </ChatHeaderStrip>
@@ -2462,6 +2478,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
               }}
             >{t("chat.reconnect")}</button>
           )}
+          {!fullscreenChat && <CallButton call={chatCall} size={phone ? 32 : undefined} />}
           {/* A phone outside fullscreen: the text size and the way in. */}
           {phone && !fullscreenChat && (
             <>
@@ -2589,8 +2606,12 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
 
         {/* One memoised row per message: a render of this page no longer
             parses the conversation — see ChatAppMessageRow. */}
+        {chatCall.cardsAfter(-1)}
         {messages.map((msg, i) => (
-          <ChatAppMessageRow key={i} msg={msg} t={t} onOpenEmail={setOpenEmailUid} onOpenProviders={openProvidersSettings} onSwitchTo={switchFromNotice} />
+          <Fragment key={i}>
+            <ChatAppMessageRow msg={msg} t={t} onOpenEmail={setOpenEmailUid} onOpenProviders={openProvidersSettings} onSwitchTo={switchFromNotice} />
+            {chatCall.cardsAfter(i)}
+          </Fragment>
         ))}
 
         <ToolCallPills toolCalls={toolCalls} runningLabel={t("chat.running")} />
@@ -2951,6 +2972,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       {openEmailUid !== null && (
         <EmailFullView key={openEmailUid} uid={openEmailUid} onClose={closeEmail} t={t} />
       )}
+      {chatCall.view}
     </div>
   )
 }

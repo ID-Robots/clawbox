@@ -946,6 +946,13 @@ export function onCodingTeamChanged(listener: () => void): () => void {
 export const VOICE_SETTINGS_CHANGED_EVENT = "clawbox:voice-settings-changed";
 
 /**
+ * The owner chose another call engine or call voice in Settings → Voice. The
+ * open chats re-read what a call would use (src/hooks/useCallReadiness.ts), so
+ * the Call button comes and goes without a reload. No detail.
+ */
+export const CALL_SETTINGS_CHANGED_EVENT = "clawbox:call-settings-changed";
+
+/**
  * The ClawBox AI plan this box records moved — an upgrade or downgrade on the
  * portal while the box was running, seen by the status poll
  * (`use-clawbox-login`). What follows the plan re-reads on it: Settings → Voice

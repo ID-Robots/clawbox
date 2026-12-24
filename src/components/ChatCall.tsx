@@ -1,0 +1,181 @@
+"use client";
+
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import CallCard from "@/components/CallCard";
+import CallEndedCard from "@/components/CallEndedCard";
+import { PhoneIcon } from "@/components/CallParts";
+import CallScreen from "@/components/CallScreen";
+import { useCall, type CallHost } from "@/hooks/useCall";
+import { useCallReadiness } from "@/hooks/useCallReadiness";
+import { callLinesFromHistory, type CallLine, type EndedCall } from "@/lib/call/ended-call";
+import { DEFAULT_CALL_VOICE } from "@/lib/call/engine";
+import { readCaptureAvailability } from "@/lib/chat-voice-input";
+import type { ChatMessage } from "@/lib/chat-history-cache";
+import type { HarnessAdapter, TurnRequest } from "@/lib/harness/transport";
+import { useTr } from "@/lib/i18n-floor";
+
+/**
+ * "Call your assistant", as a chat uses it: a button for its header, the view
+ * of the call that is up, and the cards of the calls that were. Both chats —
+ * the desktop's popup and the full page — mount this one hook; everything a
+ * call does is behind `useCall`.
+ */
+
+/** Phones, upright and on their side; everything else gets the floating card. */
+const PHONE_QUERY = "(max-width: 768px), (max-height: 500px) and (pointer: coarse)";
+
+function subscribePhone(onChange: () => void): () => void {
+  const query = window.matchMedia?.(PHONE_QUERY);
+  query?.addEventListener?.("change", onChange);
+  return () => query?.removeEventListener?.("change", onChange);
+}
+const readPhone = () => window.matchMedia?.(PHONE_QUERY)?.matches ?? false;
+
+const noSubscription = () => () => {};
+/** The microphone exists here at all: https, or the box's own screen. Never changes while the page lives. */
+const readCanCall = () => readCaptureAvailability() === "ok";
+
+export interface ChatCallOptions {
+  /** The box's owner, confirmed. Nobody else has a call button. */
+  isOwner: boolean;
+  /** The chat knows its harness and is on screen. */
+  ready: boolean;
+  /** The conversation on screen, for the button; the call itself reads `host.sessionKey()`. */
+  activeKey: string;
+  /** What the chat shows, for the place of a finished call's card in it. */
+  messages: readonly ChatMessage[];
+  adapter: HarnessAdapter;
+  sessionKey: () => string;
+  socket: () => WebSocket | null;
+  request: (method: string, params: unknown) => Promise<unknown>;
+  /** Read the conversation again: a turn of the call has settled in it. */
+  reload: () => void;
+  /** What the chat's own turns go out with (provider, model, reasoning), read when a turn of the call is sent. */
+  turnOptions?: () => Pick<TurnRequest, "provider" | "model" | "reasoning">;
+}
+
+export interface ChatCall {
+  /** Whether a Call button belongs in the header. */
+  available: boolean;
+  /** A call is up, or its end is still on screen: the button waits. */
+  busy: boolean;
+  label: string;
+  start: () => void;
+  view: React.ReactNode;
+  /** The cards of the calls that ended after message `index` and before the next; -1 for before them all. */
+  cardsAfter: (index: number) => React.ReactNode;
+}
+
+/** Which message each finished call comes after, by the clock. */
+export function placeEndedCalls<Call extends EndedCall>(messages: readonly Pick<ChatMessage, "timestamp">[], calls: readonly Call[]): Map<number, Call[]> {
+  const places = new Map<number, Call[]>();
+  for (const call of calls) {
+    const endedAt = call.startedAt + call.durationMs;
+    let index = -1;
+    messages.forEach((message, i) => { if (message.timestamp <= endedAt) index = i; });
+    places.set(index, [...(places.get(index) ?? []), call]);
+  }
+  return places;
+}
+
+export function useChatCall(options: ChatCallOptions): ChatCall {
+  const tr = useTr();
+  const optionsRef = useRef(options);
+  useLayoutEffect(() => { optionsRef.current = options; });
+  const { isOwner, ready, activeKey, messages } = options;
+
+  const canCall = useSyncExternalStore(noSubscription, readCanCall, () => false);
+  const phone = useSyncExternalStore(subscribePhone, readPhone, () => false);
+  const readiness = useCallReadiness({ enabled: isOwner && ready && canCall, sessionKey: activeKey });
+  /** With the name the call was placed to: another tab may belong to another assistant. */
+  const [ended, setEnded] = useState<(EndedCall & { name: string })[]>([]);
+  const [called, setCalled] = useState("ClawBox");
+  const calledRef = useRef(called);
+
+  const host = useMemo<CallHost>(() => ({
+    sessionKey: () => optionsRef.current.sessionKey(),
+    socket: () => optionsRef.current.socket(),
+    request: (method, params) => optionsRef.current.request(method, params),
+    sendTurn: async ({ text, idempotencyKey, sessionKey }) => {
+      // The header's picks are the conversation's on screen: once the owner has
+      // moved on, the call's own goes by what its session already holds.
+      const picks = optionsRef.current.sessionKey() === sessionKey ? optionsRef.current.turnOptions?.() : undefined;
+      const result = await optionsRef.current.adapter.sendTurn({ text, attachments: [], idempotencyKey, sessionKey, ...picks });
+      return result.acknowledgedOnly ? { acknowledged: true } : { acknowledged: false, text: result.text };
+    },
+    // Only the conversation on screen is read again; another one is read when it is opened.
+    onTurnSettled: (key) => { if (optionsRef.current.sessionKey() === key) optionsRef.current.reload(); },
+    onEnded: (call) => setEnded((prev) => [...prev, { ...call, name: calledRef.current }]),
+  }), []);
+
+  const call = useCall({
+    allowed: isOwner,
+    engine: readiness?.engine ?? null,
+    voice: readiness?.voice ?? DEFAULT_CALL_VOICE,
+    greeting: tr("call.greeting", "Hi! What can I do for you?"),
+    host,
+  });
+
+  const loadTranscript = useCallback(async (which: EndedCall): Promise<CallLine[]> => {
+    // Only a live call is filed under an id of its own; a simple one IS the
+    // chat's turns, and the page heard every one of them.
+    if (which.engine !== "openclaw-live") return which.lines;
+    return callLinesFromHistory(await optionsRef.current.request("chat.history", { sessionKey: which.sessionKey, limit: 200 }), which);
+  }, []);
+
+  const name = readiness?.assistantName ?? "ClawBox";
+  const { start } = call;
+  const startCall = useCallback(() => {
+    calledRef.current = name;
+    setCalled(name);
+    start();
+  }, [name, start]);
+  const places = useMemo(
+    () => placeEndedCalls(messages, ended.filter((one) => one.sessionKey === activeKey)),
+    [messages, ended, activeKey],
+  );
+  const label = tr("call.start", "Call {name}", { name });
+
+  return {
+    available: isOwner && ready && canCall && Boolean(readiness?.engine),
+    busy: call.state.phase !== "idle",
+    label,
+    start: startCall,
+    view: phone ? <CallScreen call={call} name={called} /> : <CallCard call={call} name={called} />,
+    cardsAfter: (index) => places.get(index)?.map((one) => (
+      <CallEndedCard key={one.startedAt} call={one} name={one.name} loadTranscript={loadTranscript} />
+    )) ?? null,
+  };
+}
+
+/** The header's Call button. `size` is the finger target on a phone; without one it is a desktop header icon. */
+export function CallButton({ call, size, onPointerDown }: {
+  call: ChatCall;
+  size?: number;
+  /** The popup's header drags the window: a press on the button must not. */
+  onPointerDown?: (event: React.PointerEvent<HTMLElement>) => void;
+}) {
+  if (!call.available) return null;
+  const phone = size !== undefined;
+  return (
+    <button
+      type="button"
+      onPointerDown={onPointerDown}
+      onClick={call.start}
+      disabled={call.busy}
+      aria-label={call.label}
+      title={call.label}
+      data-testid="chat-call"
+      className={phone ? undefined : "text-white/40 hover:text-white hover:bg-white/10"}
+      style={{
+        border: "none", cursor: call.busy ? "default" : "pointer", flexShrink: 0,
+        display: "flex", alignItems: "center", justifyContent: "center",
+        ...(phone
+          ? { width: size, height: size, padding: 0, borderRadius: 12, background: "none", color: call.busy ? "rgba(255,255,255,0.3)" : "rgba(255,255,255,0.75)" }
+          : { padding: 4, borderRadius: 6, opacity: call.busy ? 0.4 : 1 }),
+      }}
+    >
+      <PhoneIcon size={phone ? (size >= 40 ? 21 : 17) : 14} />
+    </button>
+  );
+}
