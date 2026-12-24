@@ -6,6 +6,8 @@
 .k-app[data-one]:not([data-deep]) .k-frame[data-narrow] .k-page { padding-top: 18px; }
 .k-back-in { margin: -8px 0 0 -8px; min-height: 32px; }
 .k-back-in + * { margin-top: 10px !important; }
+/* A button under a sentence is as clear as any other. */
+.k-app .k-state .k-btns { color: var(--k-ink); }
 /* A state is one or two words: it takes the line it needs and never breaks inside a word. */
 .k-app .k-status, .k-app .k-tag { overflow-wrap: normal; }
 .k-app .k-row-side:has(> .k-status:only-child) { min-width: min-content; }

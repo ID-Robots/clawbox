@@ -4504,6 +4504,8 @@ const table: Record<string, string> = {
   "screenshot.newPicture": "New picture",
   "screenshot.noPreview": "No preview",
   "screenshot.notCaptured": "キャプチャされていません",
+  "screenshot.notYours": "Only the owner keeps pictures on this box",
+  "screenshot.notYoursHelp": "You can still take one, then copy it or download it to your own device.",
   "screenshot.open": "開く",
   "screenshot.openFailed": "その画像を開けませんでした。",
   "screenshot.openHint": "ClawBox に保存された画像は「ファイル」アプリから開けます。画像で「注釈を付ける」を選んでください。",

@@ -115,7 +115,7 @@ function ScreenshotEditor({ image, onBack, onDirtyChange, onSaved, canUseBrowser
             ? tooLargeText(blob.size)
             : data?.code === "disk_full"
               ? t("screenshot.diskFull")
-              : t("screenshot.saveFailed");
+              : t(response.status === 403 ? "screenshot.notYoursHelp" : "screenshot.saveFailed");
         setStatus({ kind: "error", text });
         return;
       }

@@ -185,6 +185,7 @@ export const clawkeepWords = words({
   "clawkeep.inHours": ["in {hours}h {mins}m", "след {hours} ч {mins} мин"],
   "clawkeep.inMinutes": ["in {mins}m", "след {mins} мин"],
   "clawkeep.progress.backupTitle": ["Protecting your {agent}…", "Пазя вашия {agent}…"],
+  "clawkeep.memory.setup.artCaption": ["Everything you keep, in one place", "Всичко ваше, събрано на едно място"],
   "clawkeep.setup.artCaption": ["Sealed here, kept in your cloud", "Заключено тук, пазено във вашето място"],
   "clawkeep.system.notOnPath": ["is missing on this box. Install it with", "липсва на тази кутия. Инсталирайте го с"],
   "clawkeep.system.notOnPathFrom": ["is missing on this box. It comes from", "липсва на тази кутия. Идва от"],

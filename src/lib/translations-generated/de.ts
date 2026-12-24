@@ -4504,6 +4504,8 @@ const table: Record<string, string> = {
   "screenshot.newPicture": "New picture",
   "screenshot.noPreview": "No preview",
   "screenshot.notCaptured": "Nicht aufgenommen",
+  "screenshot.notYours": "Only the owner keeps pictures on this box",
+  "screenshot.notYoursHelp": "You can still take one, then copy it or download it to your own device.",
   "screenshot.open": "Öffnen",
   "screenshot.openFailed": "Dieses Bild konnte nicht geöffnet werden.",
   "screenshot.openHint": "Ein auf der ClawBox gespeichertes Bild öffnen Sie aus der Dateien-App: Wählen Sie dort „Beschriften“.",

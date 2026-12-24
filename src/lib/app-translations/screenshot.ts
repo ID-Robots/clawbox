@@ -41,6 +41,8 @@ export const screenshotWords = words({
   "screenshot.showInFiles": ["Show in Files", "Покажи във Файлове"],
   "screenshot.recent": ["Pictures", "Снимки"],
   "screenshot.recentEmpty": ["Take one above. What you save appears here.", "Направете една горе. Запазеното се появява тук."],
+  "screenshot.notYours": ["Only the owner keeps pictures on this box", "Само собственикът пази снимки на тази кутия"],
+  "screenshot.notYoursHelp": ["You can still take one, then copy it or download it to your own device.", "Можете да снимате и после да копирате снимката или да я изтеглите на своето устройство."],
   "screenshot.recentLoadError": ["The pictures could not be read from the box.", "Снимките не можаха да се прочетат от кутията."],
   "screenshot.refresh": ["Refresh", "Опресни"],
   "screenshot.open": ["Open", "Отвори"],

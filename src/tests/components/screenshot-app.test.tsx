@@ -22,13 +22,15 @@ let overlay: OverlayRegistration | null = null;
 /** What the box answers to a read of the pictures, and to a delete. */
 let list: () => Promise<Response>;
 let removed: () => Promise<Response>;
+let recordings: () => Response;
 
 beforeEach(() => {
   list = async () => json({ files: [entry()] });
   removed = async () => json({ ok: true });
+  recordings = () => json({ files: [] });
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => ({ drawImage: () => {} }) as never);
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-    if (url.startsWith("/setup-api/screenshots/recordings")) return json({ files: [] });
+    if (url.startsWith("/setup-api/screenshots/recordings")) return recordings();
     if (url.startsWith("/setup-api/screenshots")) return init?.method === "DELETE" ? removed() : list();
     return json({}, 404);
   }));
@@ -94,6 +96,16 @@ describe("the saved pictures", () => {
     await screen.findByTestId("screenshot-recent-empty");
     await act(async () => answer(json({ files: [entry()] })));
     expect(screen.queryByTestId("screenshot-recent")).toBeNull();
+  });
+
+  it("tells a second user whose the pictures are, instead of asking them to try again", async () => {
+    recordings = () => json({ error: "Only the owner can do this.", code: "owner_only" }, 403);
+    list = async () => recordings();
+    render(<ScreenshotApp />);
+    expect(await screen.findByTestId("screenshot-not-yours")).toHaveTextContent("Only the owner keeps pictures on this box");
+    expect(screen.queryByText("The pictures could not be read from the box.")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Try again/ })).toBeNull();
+    expect(screen.queryByTestId("screenshot-recordings-section")).toBeNull();
   });
 
   it("says that it could not be read also when older ones are on screen, and that a delete did not work", async () => {

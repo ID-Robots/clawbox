@@ -4504,6 +4504,8 @@ const table: Record<string, string> = {
   "screenshot.newPicture": "New picture",
   "screenshot.noPreview": "No preview",
   "screenshot.notCaptured": "Inte fångat",
+  "screenshot.notYours": "Only the owner keeps pictures on this box",
+  "screenshot.notYoursHelp": "You can still take one, then copy it or download it to your own device.",
   "screenshot.open": "Öppna",
   "screenshot.openFailed": "Bilden kunde inte öppnas.",
   "screenshot.openHint": "En bild som finns på ClawBox öppnar du från appen Filer: välj Kommentera på den.",
