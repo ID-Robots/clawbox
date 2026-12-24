@@ -2024,16 +2024,16 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     expect(lib.getRun(id)?.capWake ?? null).toBeNull();
   });
 
-  it("what the assistant says to fix leaves the run's own question to the owner open", async () => {
+  it.each([["the assistant", "open"], ["the owner", "superseded"]] as const)("a message to the capped run from %s: the run's own question is %s", async (from, status) => {
     announceCodingAgent.mockResolvedValueOnce(true);
     const { id } = await capped("agent");
     const { openDecision } = await import("@/lib/coding-decisions");
     const { runQuestionDecision } = await import("@/lib/coding-decision-state");
     openDecision(runQuestionDecision({ runId: id, projectId: "site", text: "Which colour?" }));
     const revision = lib.runMessageRevision(id);
-    lib.queueRunMessage(id, "Make GET /health answer 200.");
-    expect(await entries()).toEqual([expect.objectContaining({ reason: "runQuestion", runId: id, status: "open" })]);
-    expect(lib.runMessageRevision(id)).toBe(revision);
+    lib.queueRunMessage(id, "Make GET /health answer 200.", { fromAssistant: from === "the assistant" });
+    expect(await entries()).toEqual([expect.objectContaining({ reason: "runQuestion", runId: id, ...(status === "open" ? { status } : { closedReason: status }) })]);
+    expect(lib.runMessageRevision(id)).toBe(from === "the assistant" ? revision : revision + 1);
   });
 });
 

@@ -19331,8 +19331,10 @@ export function runMessageRevision(runId: string): number {
  *
  * `fromTeammate`: a coding team's sibling message (coding-team.ts) — words from
  * another run, which answer nothing the run asked the owner.
+ *
+ * `fromAssistant`: the box's own assistant sent it, not a person signed in.
  */
-export function queueRunMessage(id: string, text: unknown, opts: { fromTeammate?: boolean; answersDecision?: boolean } = {}): { run: CodingRun; delivered: boolean; delivery: RunMessageDelivery; messageId: string } {
+export function queueRunMessage(id: string, text: unknown, opts: { fromTeammate?: boolean; answersDecision?: boolean; fromAssistant?: boolean } = {}): { run: CodingRun; delivered: boolean; delivery: RunMessageDelivery; messageId: string } {
   const run = loadRuns().find((r) => r.id === id);
   if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
   if (!holdsResumableSession(run.status)) {
@@ -19354,7 +19356,7 @@ export function queueRunMessage(id: string, text: unknown, opts: { fromTeammate?
   // An inbox answer (`answersDecision`) is the answer to ONE entry, which its
   // claim already closed: the run's other questions are still open. So they are
   // when the assistant says what one more round is to fix (`capWake`).
-  if (!opts.fromTeammate && !opts.answersDecision && !run.capWake) {
+  if (!opts.fromTeammate && !opts.answersDecision && !(opts.fromAssistant && run.capWake)) {
     supersedeDecisions({ runId: id, reasons: ["runQuestion", "teamQuestion"] });
     runMessageRevisions.set(id, (runMessageRevisions.get(id) ?? 0) + 1);
   }

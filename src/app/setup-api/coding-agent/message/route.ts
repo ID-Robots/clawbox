@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { awaitRunMessageDelivery, getRun, queueRunMessage } from "@/lib/coding-agent";
 import { runLifecycleRoute } from "@/lib/coding-agent-route";
+import { hasPersonSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import {
   MAX_QUEUED_RUN_MESSAGES,
@@ -76,7 +77,7 @@ export const POST = runLifecycleRoute({
     }
     const text = (body as { text?: unknown } | null)?.text;
     try {
-      const queued = queueRunMessage(id, text);
+      const queued = queueRunMessage(id, text, { fromAssistant: !(await hasPersonSession(request)) });
       let { run, delivery } = queued;
       if (delivery === "after_tool_call") {
         const taken = await awaitRunMessageDelivery(id, queued.messageId, DELIVERY_WAIT_MS);
