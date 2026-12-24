@@ -28,6 +28,9 @@ export interface AppDef {
   kioskOnly?: boolean;
 }
 
+/** The longest description "Change icon" takes: the dialog's field and its route hold the same limit. */
+export const MAX_ICON_PROMPT_CHARS = 300;
+
 export const apps: AppDef[] = [
   { id: "settings", name: "app.settings", color: "#6b7280", type: "settings", pinned: true, defaultWidth: 800, defaultHeight: 600 },
   { id: "clawbox", name: "app.chat", color: "#0a0f1a", type: "chat", pinned: true },
