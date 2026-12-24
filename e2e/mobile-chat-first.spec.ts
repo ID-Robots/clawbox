@@ -630,7 +630,7 @@ test.describe("on a phone", () => {
     await expect(page.getByTestId("desktop-root")).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("phone-desktop.png") });
 
-    const crab = page.getByTestId("shelf-chat-button");
+    const crab = page.getByTestId("phone-dock-clawbox");
     await expect(crab).toBeVisible();
     await crab.click();
     await chatOpen(page);

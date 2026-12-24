@@ -1223,6 +1223,8 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "shelf.recentsEmpty": "No recent apps",
     "shelf.recentsSwitchTo": "Switch to {name}",
     "shelf.recentsClose": "Close {name}",
+    "shelf.systemPanel": "System panel",
+    "shelf.dock": "Main apps",
     "launcher.page": "Page {n}",
     "mascot.openChat": "Open chat",
     "mascot.menuSleep": "Sleep",

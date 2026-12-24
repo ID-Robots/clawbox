@@ -15,11 +15,11 @@ import { installFakeGatewaySocket } from "./helpers/fake-gateway";
 const W = 390;
 const H = 844;
 // 844 px tall: 6 rows on a page between the 24 px top and the dots (28 px)
-// over the bar (56 px); 4 columns across the page.
+// over the dock (80 px); 4 columns across the page.
 const COLS = 4;
 const ROWS = 6;
 const CELL_W = W / COLS;
-const CELL_H = (H - 24 - 28 - 56) / ROWS;
+const CELL_H = (H - 24 - 28 - 80) / ROWS;
 const CELLS_KEY = "clawbox:phone-icon-cells:v1:clawbox";
 
 const SETUP = {
@@ -38,6 +38,8 @@ const SETUP = {
   // Not a fresh install: the one-time greeting is not what opens the chat.
   preferences: { desktop_apps: ["settings", "files", "store"], wp_id: "clawbox" },
 };
+
+const DOCK = ["clawbox", "browser", "files", "settings"];
 
 type Point = { x: number; y: number };
 
@@ -71,9 +73,9 @@ test.describe("on a phone held upright", () => {
   test.use({ viewport: { width: W, height: H }, hasTouch: true, isMobile: true });
 
   test("every app on pages: swipe, snap and dots, no launcher, and the home screen on the load after closing the chat", async ({ page }, testInfo) => {
-    // Files kept alone on the second page (TASK-3302's free cells, per page).
+    // The Terminal kept alone on the second page (TASK-3302's free cells, per page).
     await page.addInitScript((key) => {
-      if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ cols: 4, rows: 6, cells: { "desktop-files": { row: 6, col: 0 } } }));
+      if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ cols: 4, rows: 6, cells: { "desktop-terminal": { row: 6, col: 0 } } }));
     }, CELLS_KEY);
     await installFakeGatewaySocket(page);
     await installClawboxMocks(page, SETUP);
@@ -82,14 +84,21 @@ test.describe("on a phone held upright", () => {
     await leaveChat(page);
 
     // Every app is a home icon — also the built-ins the desktop does not show.
-    for (const id of ["desktop-settings", "desktop-store", "desktop-clawbox", "desktop-terminal", "desktop-system_update", "desktop-vnc"]) {
+    for (const id of ["desktop-store", "desktop-terminal", "desktop-system_update", "desktop-vnc"]) {
       await expect(page.locator(`[data-desktop-icon-id="${id}"]`), id).toHaveCount(1);
     }
-    // No launcher: no button on the bar, no drawer with its search.
+    // Four of them in the dock instead (TASK-3946), under the grid's columns.
+    const dockLefts = () => page.locator("[data-dock-app]").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().left)));
+    await expect.poll(() => page.locator("[data-dock-app]").evaluateAll((els) => els.map((el) => el.getAttribute("data-dock-app")))).toEqual(DOCK);
+    for (const id of DOCK) await expect(page.locator(`[data-desktop-icon-id="desktop-${id}"]`), id).toHaveCount(0);
+    const docked = await dockLefts();
+    expect(docked).toEqual([0, 1, 2, 3].map((col) => Math.round(col * CELL_W + (CELL_W - 56) / 2)));
+    // No bar, and no launcher: no button, no drawer with its search.
+    await expect(page.getByTestId("shelf-tray")).toHaveCount(0);
     await expect(page.getByTestId("shelf-launcher-button")).toHaveCount(0);
     await expect(page.getByPlaceholder("Search apps and files...")).toHaveCount(0);
 
-    // Two pages; the dots stand above the bar, the first one current.
+    // Two pages; the dots stand above the dock, the first one current.
     await expect(dots(page)).toHaveCount(2);
     await expect(dots(page).nth(0)).toHaveAttribute("aria-current", "true");
     const dotsBox = (await page.getByTestId("phone-page-dots").boundingBox())!;
@@ -98,16 +107,16 @@ test.describe("on a phone held upright", () => {
     expect(dotsBox.y + dotsBox.height).toBeGreaterThan(barBox.y - 2);
     // The grid fills the screen: the first icon in the first cell, the
     // fourth at the right edge's cell.
-    const settings = (await page.locator('[data-desktop-icon-id="desktop-settings"]').boundingBox())!;
-    expect(settings.x).toBeCloseTo(0, 0);
-    expect(settings.width).toBeCloseTo(CELL_W, 0);
-    expect(settings.height).toBeCloseTo(CELL_H, 0);
-    const files = page.locator('[data-desktop-icon-id="desktop-files"]');
-    expect((await files.boundingBox())!.x).toBeGreaterThanOrEqual(W - 0.5);
+    const first = (await page.locator('[data-desktop-icon-id="desktop-store"]').boundingBox())!;
+    expect(first.x).toBeCloseTo(0, 0);
+    expect(first.width).toBeCloseTo(CELL_W, 0);
+    expect(first.height).toBeCloseTo(CELL_H, 0);
+    const terminal = page.locator('[data-desktop-icon-id="desktop-terminal"]');
+    expect((await terminal.boundingBox())!.x).toBeGreaterThanOrEqual(W - 0.5);
     await page.screenshot({ path: testInfo.outputPath("1-home-page-1.png") });
 
     // A finger flick to the left — starting on an icon — turns to the second
-    // page, where Files stands alone. The pages follow the finger, then glide
+    // page, where the Terminal stands alone. The pages follow the finger, then glide
     // the rest of the way: every frame's place is kept to see both.
     await page.evaluate(() => {
       const w = window as unknown as { __pagerFrames: number[] };
@@ -129,7 +138,9 @@ test.describe("on a phone held upright", () => {
     expect(frames.some((x) => x > 100 && x <= fingerEnd + 1)).toBe(true);
     // …then the snap, eased over frames rather than a jump.
     expect(frames.filter((x) => x > fingerEnd + 1 && x < W - 1).length).toBeGreaterThanOrEqual(2);
-    await expect.poll(async () => (await files.boundingBox())!.x).toBeCloseTo(0, 0);
+    await expect.poll(async () => (await terminal.boundingBox())!.x).toBeCloseTo(0, 0);
+    // The dock stays put while the pages turn.
+    expect(await dockLefts()).toEqual(docked);
     // A swipe opens nothing.
     await expect(page.getByTestId("mobile-app-window")).toHaveCount(0);
     await page.waitForTimeout(400);
@@ -162,7 +173,7 @@ test.describe("on a phone held upright", () => {
     // The chat was closed: the next load is the home screen, not the chat.
     await page.reload();
     await expect(page.locator("[data-desktop-icon-id]").first()).toBeVisible();
-    await expect(page.getByTestId("shelf-chat-button")).toBeVisible();
+    await expect(page.getByTestId("phone-dock")).toBeVisible();
     await page.waitForTimeout(1500);
     await expect(page.getByTestId("chat-popup")).toHaveCount(0);
     await expect(dots(page)).toHaveCount(2);
@@ -180,7 +191,7 @@ test.describe("on a phone held upright", () => {
     await expect(page.getByTestId("chat-popup")).toHaveCount(0);
 
     // Opened again, the chat is where the next load lands.
-    await page.getByTestId("shelf-chat-button").click();
+    await page.getByTestId("phone-dock-clawbox").click();
     await chatOpen(page);
     await page.reload();
     await chatOpen(page);
@@ -192,12 +203,12 @@ test.describe("on a phone held upright", () => {
     await page.goto("/");
     await leaveChat(page);
     // Every app fits the first page: one page, no dots.
-    await expect(page.locator('[data-desktop-icon-id="desktop-settings"]')).toBeVisible();
+    await expect(page.locator('[data-desktop-icon-id="desktop-store"]')).toBeVisible();
     await expect(page.getByTestId("phone-page-dots")).toHaveCount(0);
 
     const cdp = await page.context().newCDPSession(page);
     const from = { x: CELL_W / 2, y: 24 + CELL_H / 2 };
-    const wrapper = page.locator('[data-desktop-icon-id="desktop-settings"]');
+    const wrapper = page.locator('[data-desktop-icon-id="desktop-store"]');
     await touch(cdp, "touchStart", from);
     await expect.poll(() => wrapper.evaluate((el) => (el as HTMLElement).style.position), { timeout: 3000 }).toBe("fixed");
     // Carried to the right side and held there: a new, empty page turns in.
@@ -214,7 +225,7 @@ test.describe("on a phone held upright", () => {
 
     await expect.poll(() => wrapper.evaluate((el) => [(el as HTMLElement).style.left, (el as HTMLElement).style.top].join(" "))).toBe("150% 33.333%");
     const stored = await page.evaluate((key) => localStorage.getItem(key), CELLS_KEY);
-    expect(JSON.parse(stored ?? "null")).toMatchObject({ cols: COLS, rows: ROWS, cells: { "desktop-settings": { row: ROWS + 2, col: 2 } } });
+    expect(JSON.parse(stored ?? "null")).toMatchObject({ cols: COLS, rows: ROWS, cells: { "desktop-store": { row: ROWS + 2, col: 2 } } });
     await expect(dots(page).nth(1)).toHaveAttribute("aria-current", "true");
     await page.waitForTimeout(400);
     await page.screenshot({ path: testInfo.outputPath("5-icon-dropped-on-page-2.png") });
@@ -223,6 +234,48 @@ test.describe("on a phone held upright", () => {
     await swipe(page, cdp, { x: 100, y: 700 }, { x: 330, y: 700 }, 8, 12);
     await expect(dots(page).nth(0)).toHaveAttribute("aria-current", "true");
     await expect.poll(() => surfaceScroll(page)).toBe(0);
+  });
+
+  test("a swipe down opens the system panel with what the bar held; a sideways one, one on a held icon and one on the dock do not", async ({ page }, testInfo) => {
+    await installFakeGatewaySocket(page);
+    await installClawboxMocks(page, SETUP);
+    await page.goto("/");
+    await leaveChat(page);
+    await expect(page.getByTestId("phone-dock")).toBeVisible();
+    const cdp = await page.context().newCDPSession(page);
+    const panel = page.getByRole("dialog", { name: "System panel" });
+
+    await swipe(page, cdp, { x: 200, y: 300 }, { x: 60, y: 360 }, 8, 12);
+    await swipe(page, cdp, { x: 200, y: H - 45 }, { x: 200, y: H - 8 }, 6, 12);
+    await touch(cdp, "touchStart", { x: CELL_W / 2, y: 24 + CELL_H / 2 });
+    await expect.poll(() => page.locator('[data-desktop-icon-id="desktop-store"]').evaluate((el) => (el as HTMLElement).style.position), { timeout: 3000 }).toBe("fixed");
+    for (let y = 150; y <= 500; y += 50) await touch(cdp, "touchMove", { x: CELL_W / 2, y });
+    await touch(cdp, "touchEnd");
+    await page.waitForTimeout(300);
+    await expect(panel).toHaveCount(0);
+
+    // Started on an icon, which does not open.
+    await swipe(page, cdp, { x: 300, y: 90 }, { x: 310, y: 330 }, 8, 12);
+    await expect(panel).toBeVisible();
+    await expect(page.getByTestId("mobile-app-window")).toHaveCount(0);
+    for (const id of ["tray-session-user", "tray-clawkeep", "tray-fullscreen", "tray-screenshot"]) await expect(panel.getByTestId(id), id).toBeVisible();
+    for (const name of [/Restart$/, /Shut Down$/, /Lock$/]) await expect(panel.getByRole("button", { name })).toBeVisible();
+    const box = (await page.getByTestId("system-tray").boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(W);
+    expect(box.y).toBeLessThan(24);
+    await page.screenshot({ path: testInfo.outputPath("9-system-panel.png") });
+    await panel.getByRole("button", { name: "Close" }).click();
+    await expect(panel).toHaveCount(0);
+
+    // The tap that follows at once is a tap: Chrome's fling after a fast swipe
+    // used to take it. Beside the panel it closes it.
+    await swipe(page, cdp, { x: 200, y: 200 }, { x: 200, y: 460 }, 8, 12);
+    await expect(panel).toBeVisible();
+    await touch(cdp, "touchStart", { x: 200, y: H - 200 });
+    await touch(cdp, "touchEnd");
+    await expect(panel).toHaveCount(0);
+    await expect(page.getByTestId("mobile-app-window")).toHaveCount(0);
   });
 
   test("the composer's microphone is a ghost and Send takes the accent only with text, in 44px targets", async ({ page }, testInfo) => {

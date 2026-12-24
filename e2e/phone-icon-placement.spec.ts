@@ -110,11 +110,11 @@ test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
   // 390 px wide: 4 columns across the page; 844 px tall: 6 rows on a page,
-  // between the 24 px top and the dots (28 px) over the bar (56 px).
+  // between the 24 px top and the dots (28 px) over the dock (80 px).
   const COLS = 4;
   const ROWS = 6;
   const CELL_W = 390 / COLS;
-  const PAGE_CELL_H = (844 - 24 - 28 - 56) / ROWS;
+  const PAGE_CELL_H = (844 - 24 - 28 - 80) / ROWS;
   const PAGES = { cols: COLS, rows: ROWS };
 
   test("a long-pressed icon goes to any cell, alone, stays there across a reload, and swaps with an icon it is dropped on", async ({ page }, testInfo) => {
@@ -137,9 +137,10 @@ test.describe("on a phone", () => {
     expect(Object.values(before).some((c) => c.row === corner.row && c.col === corner.col)).toBe(false);
     const wrapper = page.locator(`[data-desktop-icon-id="${first}"]`);
 
-    // A finger that moves before the long press is not a drag.
+    // A finger that moves before the long press is not a drag (sideways: down,
+    // it would open the system panel).
     await touch(cdp, "touchStart", center(before[first]));
-    for (let i = 1; i <= 6; i++) await touch(cdp, "touchMove", { x: center(before[first]).x + i * 12, y: center(before[first]).y + i * 30 });
+    for (let i = 1; i <= 6; i++) await touch(cdp, "touchMove", { x: center(before[first]).x + i * 30, y: center(before[first]).y + i * 12 });
     await touch(cdp, "touchEnd");
     await page.waitForTimeout(600);
     expect(await iconCells(page, CELL_W, PAGES)).toEqual(before);

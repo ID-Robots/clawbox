@@ -83,9 +83,9 @@ import { claimTrialPasswordPrompt, trialDesktopFirstRender } from "@/lib/trial-c
 import { UPDATE_LOCK_HEADER, UPDATING_PAGE } from "@/lib/update-constants";
 import { chooseDeviceLayout, keptDesktopDockWidth, readChatFirstEnvironment, rememberPhoneChatClosed, shouldOpenChatFirst, tabletChatPanelWidth, type DeviceLayout } from "@/lib/mobile-chat-first";
 import { CHAT_MOBILE_BACK, MobileBackSuspended, runMobileBack, useMobileBackDepth } from "@/lib/mobile-back";
-import PhoneGestureLayer from "@/components/PhoneGestureLayer";
+import PhoneGestureLayer, { useConsumedTouchMoves } from "@/components/PhoneGestureLayer";
 import PhoneRecents, { phoneWindowRef } from "@/components/PhoneRecents";
-import { PHONE_HANDLE_PX } from "@/lib/phone-gestures";
+import { PHONE_HANDLE_PX, panelSwipeOpens, type Sample } from "@/lib/phone-gestures";
 import { isBoxOwnScreen, setVisibleInterval } from "@/lib/visible-interval";
 import { pairingPollCadence } from "@/lib/pairing-poll-cadence";
 import { confirmSessionStillValid } from "@/lib/session-expiry";
@@ -122,7 +122,8 @@ import {
 import {
   PAGE_EDGE_HOLD_MS,
   PAGE_SWIPE_SLOP_PX,
-  PHONE_BAR_PX,
+  PHONE_DOCK_APP_IDS,
+  PHONE_DOCK_PX,
   PHONE_PAGE_DOTS_PX,
   easeOutCubic,
   edgeTurn,
@@ -2310,6 +2311,12 @@ function ChromeDesktopInner() {
       setCtxMenu({ x: e.clientX, y: e.clientY, appId });
     }
   }, [selectedIcons]);
+  // The same menu, for an icon in the phone's dock.
+  const handleDockMenu = useCallback((id: string, x: number, y: number) => {
+    ctxMenuOpenedAt.current = Date.now();
+    setSelectedIcons((prev) => (prev.size ? new Set() : prev));
+    setCtxMenu({ x, y, appId: `desktop-${id}` });
+  }, []);
 
 
 
@@ -2359,9 +2366,13 @@ function ChromeDesktopInner() {
     () => (!phonePortrait ? visibleDesktopApps : [
       ...visibleDesktopApps,
       ...apps.filter((a) => !harnessHiddenAppIds.includes(a.id) && !visibleDesktopApps.includes(a.id)).map((a) => a.id),
-    ]),
+    ].filter((id) => !PHONE_DOCK_APP_IDS.includes(id))),
     [phonePortrait, visibleDesktopApps, harnessHiddenAppIds],
   );
+  // The dock's apps: the same built-in apps, less any this person does not have.
+  const phoneDockApps = phonePortrait
+    ? PHONE_DOCK_APP_IDS.filter((id) => !harnessHiddenAppIds.includes(id)).map((id) => apps.find((a) => a.id === id)).filter((a): a is AppDef => !!a)
+    : [];
   const phoneHomeIds = useMemo(
     () => (!phonePortrait ? allIconIds : [...phoneHomeInstalledIds, ...phoneHomeBuiltinIds.map((id) => `desktop-${id}`)]),
     [phonePortrait, allIconIds, phoneHomeInstalledIds, phoneHomeBuiltinIds],
@@ -2376,9 +2387,25 @@ function ChromeDesktopInner() {
   );
   // What a drop keeps: upright, the rows of a page too, so each icon stays on
   // its page; on its side, also the stored rows and the upright-only cells.
+  // Upright the dock's apps are not on the pages: their own cells, which the
+  // phone on its side still draws them in, are kept as landscape keeps those of
+  // the pages' apps. One an icon is dropped on takes the cell that icon stood
+  // in, or the first free one where that is held: it never loses its own.
   const phoneCellsToStore = useCallback(
-    (cells: IconLayout, dropped?: string): PhoneIconCells => (phonePortrait ? { cols: GRID_COLS, rows: phonePageRowCount, cells } : landscapeCellsToStore(phoneCells, cells, GRID_COLS, dropped)),
-    [phonePortrait, GRID_COLS, phonePageRowCount, phoneCells],
+    (cells: IconLayout, dropped?: string): PhoneIconCells => {
+      if (!phonePortrait) return landscapeCellsToStore(phoneCells, cells, GRID_COLS, dropped);
+      const kept = Object.entries(rebasePhoneCells(phoneCells, phonePageRowCount)?.cells ?? {})
+        .filter(([id]) => id in cells || PHONE_DOCK_APP_IDS.some((app) => id === `desktop-${app}`));
+      const from = dropped !== undefined ? phoneIconLayout?.[dropped] : undefined;
+      if (dropped !== undefined && from) {
+        const held = new Set([...Object.values(cells), ...kept.filter(([id]) => !(id in cells)).map(([, cell]) => cell)].map((cell) => `${cell.row}:${cell.col}`));
+        let free = from;
+        for (let i = 0; held.has(`${free.row}:${free.col}`); i++) free = { row: Math.floor(i / GRID_COLS), col: i % GRID_COLS };
+        kept.push([dropped, free]);
+      }
+      return landscapeCellsToStore({ cols: GRID_COLS, rows: phonePageRowCount, cells: Object.fromEntries(kept) }, cells, GRID_COLS, dropped);
+    },
+    [phonePortrait, GRID_COLS, phonePageRowCount, phoneCells, phoneIconLayout],
   );
 
   // What gets SAVED. Always the column encoding, even while a phone draws the
@@ -2543,6 +2570,8 @@ function ChromeDesktopInner() {
       runPager(target, 0, max);
     }
   }, [phonePortrait, phonePage, pagerPages, gridDims, desktopDrawn, placePager, runPager, stopPager]);
+  // The tap after a swipe is a tap, not the end of the browser's fling.
+  useConsumedTouchMoves(() => [phonePortrait ? surfaceRef.current : null], undefined, phonePortrait && desktopDrawn);
   // Fewer pages (an app gone, an icon carried back): never past the last one.
   useEffect(() => {
     if (phonePortrait && !draggingIcon && phonePage > Math.max(0, phonePages - 1)) setPhonePage(Math.max(0, phonePages - 1));
@@ -2570,6 +2599,8 @@ function ChromeDesktopInner() {
     const startY = e.clientY;
     const pointerId = e.pointerId;
     const samples: PageSample[] = [{ x: e.clientX, t: e.timeStamp }];
+    // A drag down is followed to its release instead: the system panel.
+    let pull: Sample[] | null = null;
     let swiping = false;
     const detach = () => {
       window.removeEventListener("pointermove", onMove);
@@ -2584,11 +2615,20 @@ function ChromeDesktopInner() {
       if (ev.pointerId !== pointerId) return;
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
+      if (pull) {
+        pull.push({ x: ev.clientX, y: ev.clientY, t: ev.timeStamp });
+        return;
+      }
       if (!swiping) {
-        // An icon the long press lifted is the finger's now; an upward or
-        // downward drag is not a page turn.
+        // An icon the long press lifted is the finger's now; an upward drag
+        // is nobody's, and a downward one is not a page turn.
         const lifted = longPressFired.current;
         if (!lifted && Math.abs(dx) < PAGE_SWIPE_SLOP_PX && Math.abs(dy) < PAGE_SWIPE_SLOP_PX) return;
+        if (!lifted && e.isPrimary && dy > 0 && dy >= Math.abs(dx)) {
+          pagerSwiped.current = true;
+          pull = [{ x: startX, y: startY, t: samples[0].t }, { x: ev.clientX, y: ev.clientY, t: ev.timeStamp }];
+          return;
+        }
         if (lifted || Math.abs(dy) >= Math.abs(dx)) {
           detach();
           if (caught) settle(fromPage, 0);
@@ -2607,6 +2647,13 @@ function ChromeDesktopInner() {
       // A tap: pages caught on their way go on to where they were going.
       if (!swiping) {
         if (caught) settle(fromPage, 0);
+        if (!pull) return;
+        pull.push({ x: ev.clientX, y: ev.clientY, t: ev.timeStamp });
+        if (panelSwipeOpens(pull)) {
+          setLauncherOpen(false);
+          setTrayOpen(true);
+        }
+        setTimeout(() => { pagerSwiped.current = false; }, 0);
         return;
       }
       samples.push({ x: ev.clientX, t: ev.timeStamp });
@@ -2619,6 +2666,7 @@ function ChromeDesktopInner() {
     const onCancel = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
       detach();
+      pagerSwiped.current = false;
       if (swiping || caught) settle(fromPage, 0);
     };
     window.addEventListener("pointermove", onMove);
@@ -4284,6 +4332,11 @@ function ChromeDesktopInner() {
   // life, for the same memo.
   const closeLauncher = useCallback(() => setLauncherOpen(false), []);
   const closeTray = useCallback(() => setTrayOpen(false), []);
+  // For the shelf's shield and the phone's system panel.
+  const clawkeepStatus = { protection: clawkeepProtection, unconfigured: clawkeepUnconfigured, busy: clawkeepBusy, restoring: clawkeepRestoring, refusal: clawkeepRefusal, repairRunning: clawkeepRepairRunning };
+  const phonePanel = phonePortrait
+    ? { top: kioskIconReserve, clawkeepStatus, clawAiAuthenticated, onClawKeep: orgMember ? undefined : openClawKeepOrAiProvider }
+    : undefined;
 
   // ─── Global drag-and-drop file upload ───
   // The overlay comes down on any drop in the page, also one an app's own
@@ -4840,8 +4893,8 @@ function ChromeDesktopInner() {
       {/* Desktop icon grid — draggable + right-click surface */}
       {/* Upright on a phone (TASK-3386) the surface is the home screen's pager:
           the pages side by side in the grid, scrolled by `placePager` alone,
-          the dots' strip and the bar kept clear below. */}
-      <div ref={surfaceRef} data-testid="desktop-surface" className="absolute inset-0 z-[1] flex justify-center" style={{ paddingBottom: 56, paddingTop: PHONE_HOME_TOP_PX + kioskIconReserve, overflowY: isMobile || (showCreateTile && allIconIds.length >= GRID_COLS * gridDims.rowsPerColumn) ? "auto" : "visible", ...(mainRect ? { left: mainRect.x, top: mainRect.y, width: mainRect.width, height: mainRect.height, right: "auto", bottom: "auto" } : {}), ...(phonePortrait ? { paddingBottom: `calc(${PHONE_BAR_PX + PHONE_PAGE_DOTS_PX}px + env(safe-area-inset-bottom))`, overflowX: "hidden", overflowY: "hidden", touchAction: "none" } : {}) }} onContextMenu={handleDesktopContextMenu} onPointerDown={handleGridPointerDown} onPointerDownCapture={phonePortrait ? handlePagerPointerDown : undefined} onClickCapture={phonePortrait ? handlePagerClick : undefined} onFocusCapture={phonePortrait ? handlePagerFocus : undefined} onScroll={phonePortrait ? handlePagerScroll : undefined}>
+          the dots' strip and the dock kept clear below. */}
+      <div ref={surfaceRef} data-testid="desktop-surface" className="absolute inset-0 z-[1] flex justify-center" style={{ paddingBottom: 56, paddingTop: PHONE_HOME_TOP_PX + kioskIconReserve, overflowY: isMobile || (showCreateTile && allIconIds.length >= GRID_COLS * gridDims.rowsPerColumn) ? "auto" : "visible", ...(mainRect ? { left: mainRect.x, top: mainRect.y, width: mainRect.width, height: mainRect.height, right: "auto", bottom: "auto" } : {}), ...(phonePortrait ? { paddingBottom: `calc(${PHONE_DOCK_PX + PHONE_PAGE_DOTS_PX}px + env(safe-area-inset-bottom))`, overflowX: "hidden", overflowY: "hidden", touchAction: "none" } : {}) }} onContextMenu={handleDesktopContextMenu} onPointerDown={handleGridPointerDown} onPointerDownCapture={phonePortrait ? handlePagerPointerDown : undefined} onClickCapture={phonePortrait ? handlePagerClick : undefined} onFocusCapture={phonePortrait ? handlePagerFocus : undefined} onScroll={phonePortrait ? handlePagerScroll : undefined}>
       <div ref={gridRef} data-testid={phonePortrait ? "phone-home-pages" : undefined} className="relative" style={phonePortrait ? { width: "100%", height: "100%" } : { width: GRID_COLS * CELL_W, maxWidth: "100%", height: isMobile ? `${phoneRows * CELL_H}px` : undefined, minHeight: isMobile ? "100%" : undefined }}>
         {/* The last page's width, so the pager can stand on it even where its icons end early. */}
         {phonePortrait && <div aria-hidden="true" className="pointer-events-none absolute top-0" style={{ left: `${(pagerPages - 1) * 100}%`, width: "100%", height: 1 }} />}
@@ -5045,13 +5098,13 @@ function ChromeDesktopInner() {
         )}
       </div>
 
-      {/* The home pages' dots, above the bar (TASK-3386): where you are, and a
+      {/* The home pages' dots, above the dock (TASK-3386): where you are, and a
           tap on one turns to its page. */}
       {phonePortrait && pagerPages > 1 && (
         <div
           data-testid="phone-page-dots"
           className="absolute left-0 right-0 z-[1] flex items-center justify-center pointer-events-none"
-          style={{ bottom: `calc(${PHONE_BAR_PX}px + env(safe-area-inset-bottom))`, height: PHONE_PAGE_DOTS_PX }}
+          style={{ bottom: `calc(${PHONE_DOCK_PX}px + env(safe-area-inset-bottom))`, height: PHONE_PAGE_DOTS_PX }}
         >
           {Array.from({ length: pagerPages }, (_, i) => (
             <button
@@ -5263,6 +5316,7 @@ function ChromeDesktopInner() {
       <SystemTray
         isOpen={trayOpen}
         onClose={closeTray}
+        phone={phonePanel}
       />
 
       {/* Shelf (taskbar) */}
@@ -5338,7 +5392,7 @@ function ChromeDesktopInner() {
         }}
         // ClawKeep (backups) is the owner's on an organisation box: no shield.
         onClawKeepShieldClick={orgMember ? undefined : openClawKeepOrAiProvider}
-        clawkeepStatus={{ protection: clawkeepProtection, unconfigured: clawkeepUnconfigured, busy: clawkeepBusy, restoring: clawkeepRestoring, refusal: clawkeepRefusal, repairRunning: clawkeepRepairRunning }}
+        clawkeepStatus={clawkeepStatus}
         onPowerClick={() => {
           setLauncherOpen(false);
           setTrayOpen((prev) => !prev);
@@ -5359,6 +5413,20 @@ function ChromeDesktopInner() {
         clawAiAuthenticated={clawAiAuthenticated}
         sessionUser={sessionUser && (sessionUser.multiUser || !sessionUser.isOwner) ? sessionUser : null}
         phoneAppOpen={!!phoneWindow || phoneRecentsOpen}
+        phoneDock={phonePortrait ? {
+          cols: GRID_COLS,
+          apps: phoneDockApps.map((app) => ({
+            id: app.id,
+            name: resolveAppName(app),
+            icon: (
+              <div className="w-14 h-14 rounded-2xl flex items-center justify-center shadow-lg ring-1 ring-black/20" style={{ backgroundColor: app.color }}>
+                <AppIcon id={app.id} size="w-7 h-7" />
+              </div>
+            ),
+          })),
+          onOpen: openAppStable,
+          onMenu: handleDockMenu,
+        } : undefined}
         phoneRecentsOpen={phoneRecentsOpen}
         onPhoneHome={goPhoneHome}
         onPhoneRecents={togglePhoneRecents}
@@ -5450,6 +5518,7 @@ function ChromeDesktopInner() {
             // is not something anyone asks for, and it used to open a broken
             // page. Webapps and built-ins keep the entry.
             const isSkill = allApps.find((a) => a.id === resolvedAppId)?.type === "installed";
+            const inPhoneDock = phoneDockApps.some((app) => app.id === resolvedAppId);
             return (
             <>
               <button onClick={() => openApp(resolvedAppId)} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
@@ -5477,7 +5546,8 @@ function ChromeDesktopInner() {
                   <span className="material-symbols-rounded" style={{ fontSize: 16 }}>keep</span> {t("shelf.pinToShelf")}
                 </button>
               )}
-              <div className="border-t border-white/10 my-1" />
+              {/* A dock app has no position upright to reset: its menu ends here. */}
+              {!inPhoneDock && <div className="border-t border-white/10 my-1" />}
               {ownerApis && !ctxMenu.appId!.startsWith("desktop-") && !!installedMeta[ctxMenu.appId!]?.webappUrl && (
                 <>
                   <PublicLinkMenuItems
@@ -5499,6 +5569,7 @@ function ChromeDesktopInner() {
                   <div className="border-t border-white/10 my-1" />
                 </>
               )}
+              {!inPhoneDock && (
               <button onClick={() => {
                 if (ctxMenu.appId) setIconPositions(prev => {
                   const next = { ...prev };
@@ -5509,6 +5580,7 @@ function ChromeDesktopInner() {
               }} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
                 <span className="material-symbols-rounded" style={{ fontSize: 16 }}>grid_view</span> {t("desktop.ctx.resetPosition")}
               </button>
+              )}
               {/* Upright on a phone every app is on the home pages
                   (TASK-3386): there is no desktop to remove it from. */}
               {!phonePortrait && <>

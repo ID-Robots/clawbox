@@ -18,7 +18,7 @@ vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
 
 const answer = (body: unknown) => ({ ok: true, status: 200, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) });
 const prefs = {
-  desktop_apps: ["settings", "files"], icon_grid: { "desktop-settings": { row: 0, col: 0 }, "desktop-files": { row: 1, col: 0 } },
+  desktop_apps: ["settings", "terminal"], icon_grid: { "desktop-settings": { row: 0, col: 0 }, "desktop-terminal": { row: 1, col: 0 } },
   installed_apps: ["solar-system"], installed_meta: { "solar-system": { name: "Solar System", color: "#0b1d3a", iconUrl: "", webappUrl: "/apps/solar-system/" } }, wp_live: "solar-system",
 };
 const size = (width: number, height: number) => {
@@ -54,7 +54,7 @@ const live = () => document.querySelector('iframe[src*="solar-system"]');
 
 async function home() {
   render(<ChromeDesktop />);
-  await waitFor(() => expect(icon("desktop-files")).toBeTruthy());
+  await waitFor(() => expect(icon("desktop-terminal")).toBeTruthy());
   await waitFor(() => expect(live()).toBeTruthy());
 }
 
@@ -94,8 +94,8 @@ describe("the phone's home screen behind the chat", () => {
 
   it("does not fly its icons into place, until one is picked up", async () => {
     await home();
-    expect(icon("desktop-files").style.transition).toBe("none");
-    act(() => { icon("desktop-files").querySelector("button")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 10, clientY: 10 })); });
-    expect(icon("desktop-files").style.transition).toContain("top");
+    expect(icon("desktop-terminal").style.transition).toBe("none");
+    act(() => { icon("desktop-terminal").querySelector("button")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 10, clientY: 10 })); });
+    expect(icon("desktop-terminal").style.transition).toContain("top");
   });
 });

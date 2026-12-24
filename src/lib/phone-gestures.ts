@@ -1,7 +1,8 @@
 /**
  * The phone layout's navigation gestures (TASK-3302): an edge swipe is Back, a
- * swipe up from the bottom handle is Home, a swipe up that pauses is Recents,
- * and a recents card swiped up closes its window.
+ * swipe up from the bottom handle or the dock is Home, a swipe up that pauses is
+ * Recents, a swipe down the home screen is the system panel, and a recents card
+ * swiped up closes its window.
  *
  * Recognised here from pointer samples alone — position and time, no DOM — so
  * the thresholds are tested in one place and the components that feed them
@@ -180,6 +181,20 @@ export class HandleSwipe {
     if (this.lift >= FLICK_MIN_PX && recentSpeed(this.samples, upward) >= FLICK_SPEED) return "home";
     return "cancel";
   }
+}
+
+/**
+ * Whether a drag down the home screen, let go, opens the system panel: the Home
+ * swipe's distance or flick, downwards, and more down than sideways. `samples`
+ * is the drag, oldest first, ending where it was let go.
+ */
+export function panelSwipeOpens(samples: readonly Sample[]): boolean {
+  const start = samples[0];
+  const end = samples[samples.length - 1];
+  if (!start || !end) return false;
+  const drop = -upward(start, end);
+  if (drop <= Math.abs(end.x - start.x)) return false;
+  return drop >= HOME_LIFT_PX || (drop >= FLICK_MIN_PX && -recentSpeed(samples, upward) >= FLICK_SPEED);
 }
 
 /** A recents card's drag is vertical — the card's to close — rather than the strip's scroll. */

@@ -4,7 +4,7 @@
  * Held upright (a viewport under 768 px, at least as tall as it is wide) the
  * home screen shows EVERY app as icons on pages of a fixed number of rows that
  * fill the screen; a swipe left or right turns the page, with dots above the
- * bar for where you are. Landscape, a tablet and the desktop keep the scrolling
+ * dock for where you are. Landscape, a tablet and the desktop keep the scrolling
  * grid as before.
  *
  * The icons keep their free cells (src/lib/phone-icon-grid.ts) in ONE row space
@@ -20,10 +20,19 @@
 import type { IconLayout, IconSlot } from "@/lib/desktop-icon-layout";
 import { MAX_PHONE_ROWS, phoneGridRows, type PhoneIconCells } from "@/lib/phone-icon-grid";
 
-/** The page dots' strip between the icons and the bar. */
+/** The page dots' strip between the icons and the dock. */
 export const PHONE_PAGE_DOTS_PX = 28;
-/** The bar under the home screen (ChromeShelf's phone bar, without the safe-area inset). */
+/**
+ * What a page's rows are counted over at the bottom: the height of the bar that
+ * stood there before the dock. The dock is taller, and that comes out of the
+ * cells' height, never out of the row count: a page saved with N rows keeps
+ * them, and every icon its place (`rebasePhoneCells`).
+ */
 export const PHONE_BAR_PX = 56;
+/** The dock under the home pages, without the safe-area inset (TASK-3946): a 72px row and 8px under it. */
+export const PHONE_DOCK_PX = 80;
+/** The dock's apps, left to right: built-in app ids. One this desktop does not have is left out. */
+export const PHONE_DOCK_APP_IDS: readonly string[] = ["clawbox", "browser", "files", "settings"];
 /** Travel before a press on the home screen is a swipe rather than a tap (as an icon's lift slop). */
 export const PAGE_SWIPE_SLOP_PX = 10;
 /** A flick: the finger's speed (px/ms) over the swipe's last moments that turns the page whatever the distance. */
