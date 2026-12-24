@@ -38,7 +38,8 @@ function rig({ gateway = false }: { gateway?: boolean } = {}) {
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : init?.body;
     requests.push({ url, body });
     if (url.endsWith("/chat/transcribe")) return new Response(JSON.stringify({ text: heard.shift() ?? "" }), { status });
-    if (url.endsWith("/tts/speak")) return new Response(new Blob([(body as { text: string }).text]), { status });
+    // Not a Response: from Node 24 on, reading a Blob out of one takes a real turn of the event loop, which fake timers never give.
+    if (url.endsWith("/tts/speak")) return { ok: status === 200, status, blob: async () => new Blob([(body as { text: string }).text]) };
     return new Response("{}");
   });
   const turns: CallTurn[] = [];
