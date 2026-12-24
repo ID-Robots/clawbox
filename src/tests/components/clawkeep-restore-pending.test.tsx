@@ -211,5 +211,6 @@ describe("ClawKeep's restore result card", () => {
       delete (Element.prototype as Partial<Element>).scrollIntoView;
     }
     for (const more of screen.getAllByRole("button", { name: /^More for/ })) expect(more).toBeDisabled();
+    for (const copy of screen.getAllByTestId("clawkeep-copy")) for (const button of within(copy).getAllByRole("button")) expect(button).toBeDisabled();
   });
 });

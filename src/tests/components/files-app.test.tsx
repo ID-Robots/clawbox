@@ -433,4 +433,14 @@ describe("FilesApp — when the box does not play along", () => {
     await screen.findByTestId("files-grid");
     expect(document.body.textContent).not.toContain(free);
   });
+
+  it("does not tell a second user that in the details of a wide window either", async () => {
+    stubWindowWidth(1200);
+    const { unmount } = render(<FilesApp />);
+    expect(await screen.findByTestId("files-detail")).toHaveTextContent(t("files.free"));
+    unmount();
+    answer(() => ({ ok: true, status: 200, statusText: "OK", json: async () => ({ view: "member", files: HOME, availableSpace: 1e9 }) }));
+    render(<FilesApp />);
+    expect(await screen.findByTestId("files-detail")).not.toHaveTextContent(t("files.free"));
+  });
 });
