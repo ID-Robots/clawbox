@@ -156,7 +156,8 @@ describe("VNC desktop config", () => {
       expect(read("install.sh")).toMatch(vncPackages);
       expect(read("install-x64.sh")).toMatch(vncPackages);
       expect(read("scripts", "x64-migration", "clawbox-x64-step.sh")).toMatch(vncPackages);
-      expect(read("install.sh")).toMatch(/step_vnc_refresh\(\) \{[\s\S]*?apt-get install -y -qq tint2 \|\| true\n[\s\S]*?\n\}\n/);
+      const refresh = /^step_vnc_refresh\(\) \{[\s\S]*?^\}$/m.exec(read("install.sh"))?.[0];
+      expect(refresh).toContain("apt-get install -y -qq tint2 || true\n");
     });
   });
 });
