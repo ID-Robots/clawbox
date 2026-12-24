@@ -673,8 +673,8 @@ async function sendHermesChatNotice(key: string, notice: { message: string; disp
  * same transport the chat's turns used — sent the JSON way, `hermes chat
  * --resume` refused a session the dashboard had opened (SESSION_NOT_OWNED, on
  * a board) — and the open chat follows the turn live. The answer is read to
- * its end: the stream's `done` or `error` frame is the only word on how the
- * turn went, its status being spent on the first byte. A JSON answer is the
+ * its end: the stream's `done`, `stopped` or `error` frame is the only word on
+ * how the turn went, its status being spent on the first byte. A JSON answer is the
  * route's CLI fallback when the dashboard is not up.
  */
 async function hermesChatTurn(body: Record<string, unknown>): Promise<"sent" | "late"> {
@@ -700,6 +700,8 @@ async function hermesChatTurn(body: Record<string, unknown>): Promise<"sent" | "
   for (const block of text.split("\n\n")) {
     const frame = /^event: (\S+)$/m.exec(block)?.[1];
     if (frame === "done") return "sent";
+    // Stopped before it answered: nobody decided, so the notice does not count as told.
+    if (frame === "stopped") throw new Error("the chat's turn was stopped");
     if (frame === "error") throw new Error(`the chat's turn failed${errorOf(parseJson(/^data: (.*)$/m.exec(block)?.[1] ?? ""))}`);
   }
   // Cut off before it said how the turn went: the turn is the box's and goes on.

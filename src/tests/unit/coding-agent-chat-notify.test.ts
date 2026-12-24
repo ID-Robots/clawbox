@@ -508,6 +508,14 @@ describe("a run of the assistant's that the fix-round cap stopped (TASK-3924)", 
     expect(kvGet("ui:pending-actions")).toContain("run-k3x9q2ab");
   });
 
+  it("on Hermes tells the owner when the chat's turn was stopped before it answered", async () => {
+    getActiveHarness.mockResolvedValue("hermes");
+    recordRunChatOrigin("run-k3x9q2ab", { harness: "hermes", key: HERMES_TAB, at: 1 });
+    fetchMock.mockResolvedValueOnce(sse(["delta", { text: "Let me look" }], ["stopped", {}]));
+    await expect(announceCodingAgent(capped())).resolves.toBeUndefined();
+    expect(kvGet("ui:pending-actions")).toContain("run-k3x9q2ab");
+  });
+
   it.each([
     ["the owner's run", { source: "owner" as const }],
     ["a stop by the review loop", { fixRounds: stop("review_loop") }],

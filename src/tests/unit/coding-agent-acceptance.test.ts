@@ -1934,6 +1934,64 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     expect(await entries()).toEqual([expect.objectContaining({ reason: "fixRoundsOut", runId: id, status: "open" })]);
     expect(lib.getRun(id)?.capWake ?? null).toBeNull();
   });
+
+  it("the ending and the wake's marker reach the disk in one write", async () => {
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    const rename = fs.renameSync;
+    const seen: unknown[] = [];
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      rename(from, to);
+      if (String(to) !== runsFile) return;
+      const run = (JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Run[]).find((r) => r.status === "gave_up");
+      if (run) seen.push(run.capWake ?? null);
+    });
+    announceCodingAgent.mockResolvedValueOnce(true);
+    try { await capped("agent"); } finally { spy.mockRestore(); }
+    expect(seen[0]).toEqual({ at: expect.any(Number), told: false });
+  });
+
+  it("a wake this boot sent itself is left to its own announce by the boot sweep", async () => {
+    let told: (value: boolean) => void = () => {};
+    announceCodingAgent.mockImplementationOnce(() => new Promise<boolean>((resolve) => { told = resolve; }));
+    const { id } = await capped("agent");
+    lib.watchStaleDecisions();
+    expect(await entries()).toEqual([]);
+    told(true);
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    expect(await entries()).toEqual([]);
+  });
+
+  it("an owner's entry that could not be written is asked again by the next boot", async () => {
+    const decisionsFile = path.join(root, "data", "coding-decisions.json");
+    fs.mkdirSync(decisionsFile, { recursive: true });
+    const { id } = await capped("agent");
+    await vi.waitFor(() => expect(noticesOf(id)).toHaveLength(1));
+    expect(lib.getRun(id)?.capWake).toMatchObject({ told: false });
+    fs.rmSync(decisionsFile, { recursive: true });
+    await lib._resetCodingAgentStateForTests();
+    lib.watchStaleDecisions();
+    expect(await entries()).toEqual([expect.objectContaining({ reason: "fixRoundsOut", runId: id, status: "open" })]);
+  });
+
+  it.each(["throws", "never starts"] as const)("the assistant's resume whose launch never starts keeps the unverified copy unmerged and the run as it waited (launch %s)", async (fault) => {
+    initGitRepo(projectDir);
+    newestCommitSince.mockResolvedValue("abc1234");
+    builderDoes(1, "echo work > work.txt && git add -A && git -c user.email=t@example.com -c user.name=T commit -qm work\n");
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    const run = lib.getRun(id)!;
+    if (fault === "throws") spawnFault.once = true;
+    else childStartFault.once = true;
+    await expect(lib.resumeRun(id)).rejects.toMatchObject({ kind: "not_ready" });
+    expect(await lib.waitForRunSettled(id, 20_000)).toBe(true);
+    const kept = lib.getRun(id)!;
+    expect(kept).toMatchObject({ status: "gave_up", resumable: true, fixRounds: run.fixRounds, capWake: run.capWake });
+    expect(kept.attempts).toEqual(run.attempts);
+    expect(kept.worktree?.removed).toBe(false);
+    expect(fs.existsSync(kept.worktree!.path)).toBe(true);
+    expect(fs.existsSync(path.join(projectDir, "work.txt"))).toBe(false);
+  });
 });
 
 describe("One more round on a checker's cap stop whose launch never starts (TASK-3449)", () => {
