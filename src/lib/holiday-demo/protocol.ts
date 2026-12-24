@@ -1,3 +1,4 @@
+import { toPage } from "@/components/settings/map";
 import type { DemoScene } from "@/lib/chat-demo/director";
 import type { DemoTheme } from "@/lib/chat-demo/protocol";
 import { SCENES, sceneFits } from "@/lib/chat-demo/scenes";
@@ -17,7 +18,7 @@ export interface DemoDress { look: DemoLook; theme: DemoTheme }
 export interface DemoProgress { at: number; total: number; label: string; state: "playing" | "paused" | "done" }
 
 /** Which box Settings finds, and who looks at it: by the address only, the bar stays small. */
-export interface DemoBoxAsk { box?: DemoBoxState; who?: BoxPerson; lang?: "bg"; engine?: "hermes"; monitors?: "2"; /** Settings, on this page. */ open?: string; /** This app: its id on the desktop. */ app?: string }
+export interface DemoBoxAsk { box?: DemoBoxState; who?: BoxPerson; lang?: "bg"; engine?: "hermes"; monitors?: "2"; /** A page of Settings, or an app by its id on the desktop. */ open?: string; /** This app: its id on the desktop. */ app?: string }
 export interface DemoAsk extends DemoDress, DemoBoxAsk { scene: string | null; run: string }
 export type DemoWord = { holiday: "dress"; dress: DemoDress } | { holiday: "progress"; run: string; progress: DemoProgress } | { holiday: "theme"; theme: DemoTheme };
 export const isDemoWord = (value: unknown): value is DemoWord => typeof (value as { holiday?: unknown } | null)?.holiday === "string";
@@ -42,6 +43,12 @@ function boxAsk(params: URLSearchParams): DemoBoxAsk {
     ...(box && box !== "calm" ? { box } : {}), ...(who && who !== "owner" ? { who } : {}), ...(params.get("lang") === "bg" ? { lang: "bg" as const } : {}),
     ...(params.get("engine") === "hermes" ? { engine: "hermes" as const } : {}), ...(params.get("monitors") === "2" ? { monitors: "2" as const } : {}), ...(open && /^[\w-]{1,40}$/.test(open) ? { open } : {}), ...(app && /^[\w-]{1,60}$/.test(app) ? { app } : {}),
   };
+}
+/** What an address opens: a page of Settings only when `open` names one of its pages; every other name is an app's. */
+export function askedToOpen({ open, app }: DemoBoxAsk): { section?: string; app?: string } {
+  const section = open && toPage(open) ? open : undefined;
+  const named = app ?? (section ? undefined : open);
+  return { ...(section ? { section } : {}), ...(named ? { app: named } : {}) };
 }
 export function askQuery(ask: DemoAsk): string {
   return new URLSearchParams({ look: ask.look, theme: ask.theme, run: ask.run, ...(ask.scene ? { scene: ask.scene } : {}), ...Object.fromEntries((["box", "who", "lang", "engine", "monitors", "open", "app"] as const).flatMap((key) => (ask[key] ? [[key, ask[key]]] : []))) }).toString();
