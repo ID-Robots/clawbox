@@ -5033,7 +5033,7 @@ const table: Record<string, string> = {
   "shelf.clawkeepUsageUnverified": "ClawKeep kon de cloudopslag niet controleren, dus de laatste back-up is niet geüpload — open om te zien waarom",
   "shelf.close": "Sluiten",
   "shelf.connectClawBoxAI": "Verbind ClawBox AI",
-  "shelf.dock": "Dock",
+  "shelf.dock": "Belangrijkste apps",
   "shelf.focus": "Focus",
   "shelf.fullscreen": "Volledig scherm",
   "shelf.home": "Startscherm",

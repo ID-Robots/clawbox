@@ -362,10 +362,7 @@ function SystemTray({
   if (!isOpen && !closing) return null;
 
   return (
-    <div
-      ref={dialogRef}
-      {...(phone ? { role: "dialog", "aria-modal": true, "aria-label": t("shelf.systemPanel") } : {})}
-    >
+    <div ref={dialogRef}>
       {/* Backdrop */}
       <div
         className={`fixed inset-0 z-[10020] transition-opacity duration-150 ${
@@ -384,6 +381,7 @@ function SystemTray({
             : "opacity-100 translate-y-0 scale-100"
         }`}
         data-testid="system-tray"
+        {...(phone ? { role: "dialog", "aria-modal": true, "aria-label": t("shelf.systemPanel") } : {})}
         style={phone
           ? { transformOrigin: "top", top: `calc(${phone.top + 8}px + env(safe-area-inset-top))` }
           : { transformOrigin: "bottom right", ...(mainIns ? { right: 8 + mainIns.right, bottom: 64 + mainIns.bottom } : {}) }}

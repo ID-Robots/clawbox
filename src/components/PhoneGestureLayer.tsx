@@ -45,9 +45,10 @@ const sampleOf = (e: ReactPointerEvent): Sample => ({ x: e.clientX, y: e.clientY
  * already keeps the browser from scrolling, but Chrome still starts a fling
  * when a fast swipe lets go, and the next tap — Recents right after Home, an
  * app's button right after Back — went to stopping that fling: no click.
- * A move the page cancelled starts no fling.
+ * A move the page cancelled starts no fling. The zones are looked up at mount,
+ * and again when `drawn` changes.
  */
-export function useConsumedTouchMoves(zones: () => Array<HTMLElement | null>, when: () => boolean = () => true) {
+export function useConsumedTouchMoves(zones: () => Array<HTMLElement | null>, when: () => boolean = () => true, drawn = true) {
   const zonesRef = useRef(zones);
   const whenRef = useRef(when);
   useEffect(() => {
@@ -59,7 +60,7 @@ export function useConsumedTouchMoves(zones: () => Array<HTMLElement | null>, wh
     const stop = (e: TouchEvent) => { if (e.cancelable && whenRef.current()) e.preventDefault(); };
     for (const el of els) el.addEventListener("touchmove", stop, { passive: false });
     return () => { for (const el of els) el.removeEventListener("touchmove", stop); };
-  }, []);
+  }, [drawn]);
 }
 
 /**
@@ -259,7 +260,13 @@ export function PhoneNavHandle({ dock, onPanel, compact = false, recentsOpen = f
   };
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || pointerRef.current !== null) return;
+    if (e.button !== 0) return;
+    if (pointerRef.current !== null) {
+      // A second finger is not a second press. A new first one is: the last
+      // press ended unheard, its button gone from under it.
+      if (!e.isPrimary) return;
+      finish();
+    }
     swallowClick.current = false;
     pointerRef.current = e.pointerId;
     swipeRef.current = new HandleSwipe(sampleOf(e));
@@ -338,7 +345,8 @@ export function PhoneNavHandle({ dock, onPanel, compact = false, recentsOpen = f
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
-        onClickCapture={(e) => { if (dragClick()) { e.preventDefault(); e.stopPropagation(); } }}
+        // A key's click (`detail` 0) is never the end of a drag.
+        onClickCapture={(e) => { if (dragClick() && e.detail !== 0) { e.preventDefault(); e.stopPropagation(); } }}
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();

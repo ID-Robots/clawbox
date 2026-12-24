@@ -5033,7 +5033,7 @@ const table: Record<string, string> = {
   "shelf.clawkeepUsageUnverified": "ClawKeep kunde inte kontrollera molnlagringen, så den senaste säkerhetskopian laddades inte upp — öppna för att se varför",
   "shelf.close": "Stäng",
   "shelf.connectClawBoxAI": "Anslut ClawBox AI",
-  "shelf.dock": "Docka",
+  "shelf.dock": "Huvudappar",
   "shelf.focus": "Fokus",
   "shelf.fullscreen": "Helskärm",
   "shelf.home": "Hemskärm",

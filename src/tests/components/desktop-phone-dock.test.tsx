@@ -67,7 +67,7 @@ const icon = (id: string) => document.querySelector<HTMLElement>(`[data-desktop-
 const dockIds = () => [...document.querySelectorAll<HTMLElement>("[data-dock-app]")].map((el) => el.dataset.dockApp);
 const storedCells = () => JSON.parse(window.localStorage.getItem(phoneCellsKey("clawbox")) ?? "null") as { cells: Record<string, unknown> } | null;
 const finger = (target: EventTarget, type: string, x: number, y: number) =>
-  act(() => { target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType: "touch", button: 0, clientX: x, clientY: y })); });
+  act(() => { target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, isPrimary: true, pointerType: "touch", button: 0, clientX: x, clientY: y })); });
 const swipe = (from: [number, number], to: [number, number]) => {
   const on = icon("terminal")!.querySelector("button")!;
   finger(on, "pointerdown", ...from);
@@ -164,6 +164,19 @@ describe("the swipe down on the phone's home screen", () => {
     finger(window, "pointermove", 40, 400);
     finger(window, "pointerup", 40, 400);
     expect(screen.queryByTestId("system-tray")).not.toBeInTheDocument();
+  });
+
+  it("consumes the finger's moves on the pages, upright only, so the next tap is a tap", async () => {
+    await home();
+    const move = () => {
+      const e = new Event("touchmove", { bubbles: true, cancelable: true });
+      screen.getByTestId("desktop-surface").dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(move()).toBe(true);
+    turn(740, 360);
+    await waitFor(() => expect(screen.queryByTestId("phone-dock")).not.toBeInTheDocument());
+    expect(move()).toBe(false);
   });
 
   it("opens from the dock's button without a gesture, and Escape puts the focus back", async () => {

@@ -5033,7 +5033,7 @@ const table: Record<string, string> = {
   "shelf.clawkeepUsageUnverified": "ClawKeep konnte den Cloud-Speicher nicht prüfen, die letzte Sicherung wurde nicht hochgeladen — öffnen, um zu sehen warum",
   "shelf.close": "Schließen",
   "shelf.connectClawBoxAI": "ClawBox AI verbinden",
-  "shelf.dock": "Dock",
+  "shelf.dock": "Haupt-Apps",
   "shelf.focus": "Fokus",
   "shelf.fullscreen": "Vollbild",
   "shelf.home": "Startbildschirm",

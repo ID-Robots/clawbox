@@ -5033,7 +5033,7 @@ const table: Record<string, string> = {
   "shelf.clawkeepUsageUnverified": "ClawKeep не успя да провери облачното пространство и последното резервно копие не беше качено — отвори, за да видиш защо",
   "shelf.close": "Затвори",
   "shelf.connectClawBoxAI": "Свържи ClawBox AI",
-  "shelf.dock": "Док",
+  "shelf.dock": "Основни приложения",
   "shelf.focus": "Фокус",
   "shelf.fullscreen": "Цял екран",
   "shelf.home": "Начален екран",

@@ -159,7 +159,7 @@ test("an edge swipe is Back — from either edge, over the chat too — cancels 
   expect(atEdge).toBeNull();
   await edgeBack(page);
   await expect(appWindow(page)).toHaveCount(0);
-  await expect(page.getByTestId("shelf-home-handle")).toBeVisible();
+  await expect(page.getByTestId("phone-dock")).toBeVisible();
 });
 
 test("Recents: cards newest first, opened by the button or a held swipe, tap to switch, swipe up to close, one Back level, and no remount", async ({ page }, testInfo) => {

@@ -5033,7 +5033,7 @@ const table: Record<string, string> = {
   "shelf.clawkeepUsageUnverified": "ClawKeep がクラウドストレージを確認できず、前回のバックアップはアップロードされませんでした — 開いて原因を確認",
   "shelf.close": "閉じる",
   "shelf.connectClawBoxAI": "ClawBox AIに接続",
-  "shelf.dock": "ドック",
+  "shelf.dock": "メインアプリ",
   "shelf.focus": "フォーカス",
   "shelf.fullscreen": "全画面表示",
   "shelf.home": "ホーム",

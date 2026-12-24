@@ -83,7 +83,7 @@ import { claimTrialPasswordPrompt, trialDesktopFirstRender } from "@/lib/trial-c
 import { UPDATE_LOCK_HEADER, UPDATING_PAGE } from "@/lib/update-constants";
 import { chooseDeviceLayout, keptDesktopDockWidth, readChatFirstEnvironment, rememberPhoneChatClosed, shouldOpenChatFirst, tabletChatPanelWidth, type DeviceLayout } from "@/lib/mobile-chat-first";
 import { CHAT_MOBILE_BACK, MobileBackSuspended, runMobileBack, useMobileBackDepth } from "@/lib/mobile-back";
-import PhoneGestureLayer from "@/components/PhoneGestureLayer";
+import PhoneGestureLayer, { useConsumedTouchMoves } from "@/components/PhoneGestureLayer";
 import PhoneRecents, { phoneWindowRef } from "@/components/PhoneRecents";
 import { PHONE_HANDLE_PX, panelSwipeOpens, type Sample } from "@/lib/phone-gestures";
 import { isBoxOwnScreen, setVisibleInterval } from "@/lib/visible-interval";
@@ -2562,6 +2562,8 @@ function ChromeDesktopInner() {
       runPager(target, 0, max);
     }
   }, [phonePortrait, phonePage, pagerPages, gridDims, desktopDrawn, placePager, runPager, stopPager]);
+  // The tap after a swipe is a tap, not the end of the browser's fling.
+  useConsumedTouchMoves(() => [phonePortrait ? surfaceRef.current : null], undefined, phonePortrait && desktopDrawn);
   // Fewer pages (an app gone, an icon carried back): never past the last one.
   useEffect(() => {
     if (phonePortrait && !draggingIcon && phonePage > Math.max(0, phonePages - 1)) setPhonePage(Math.max(0, phonePages - 1));
@@ -2614,7 +2616,7 @@ function ChromeDesktopInner() {
         // is nobody's, and a downward one is not a page turn.
         const lifted = longPressFired.current;
         if (!lifted && Math.abs(dx) < PAGE_SWIPE_SLOP_PX && Math.abs(dy) < PAGE_SWIPE_SLOP_PX) return;
-        if (!lifted && dy > 0 && dy >= Math.abs(dx)) {
+        if (!lifted && e.isPrimary && dy > 0 && dy >= Math.abs(dx)) {
           pagerSwiped.current = true;
           pull = [{ x: startX, y: startY, t: samples[0].t }, { x: ev.clientX, y: ev.clientY, t: ev.timeStamp }];
           return;
@@ -4324,6 +4326,9 @@ function ChromeDesktopInner() {
   const closeTray = useCallback(() => setTrayOpen(false), []);
   // For the shelf's shield and the phone's system panel.
   const clawkeepStatus = { protection: clawkeepProtection, unconfigured: clawkeepUnconfigured, busy: clawkeepBusy, restoring: clawkeepRestoring, refusal: clawkeepRefusal, repairRunning: clawkeepRepairRunning };
+  const phonePanel = phonePortrait
+    ? { top: kioskIconReserve, clawkeepStatus, clawAiAuthenticated, onClawKeep: orgMember ? undefined : openClawKeepOrAiProvider }
+    : undefined;
 
   // ─── Global drag-and-drop file upload ───
   // The overlay comes down on any drop in the page, also one an app's own
@@ -5303,12 +5308,7 @@ function ChromeDesktopInner() {
       <SystemTray
         isOpen={trayOpen}
         onClose={closeTray}
-        phone={phonePortrait ? {
-          top: kioskIconReserve,
-          clawkeepStatus,
-          clawAiAuthenticated,
-          onClawKeep: orgMember ? undefined : openClawKeepOrAiProvider,
-        } : undefined}
+        phone={phonePanel}
       />
 
       {/* Shelf (taskbar) */}

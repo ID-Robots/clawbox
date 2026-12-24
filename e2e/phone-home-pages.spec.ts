@@ -267,6 +267,15 @@ test.describe("on a phone held upright", () => {
     await page.screenshot({ path: testInfo.outputPath("9-system-panel.png") });
     await panel.getByRole("button", { name: "Close" }).click();
     await expect(panel).toHaveCount(0);
+
+    // The tap that follows at once is a tap: Chrome's fling after a fast swipe
+    // used to take it. Beside the panel it closes it.
+    await swipe(page, cdp, { x: 200, y: 200 }, { x: 200, y: 460 }, 8, 12);
+    await expect(panel).toBeVisible();
+    await touch(cdp, "touchStart", { x: 200, y: H - 200 });
+    await touch(cdp, "touchEnd");
+    await expect(panel).toHaveCount(0);
+    await expect(page.getByTestId("mobile-app-window")).toHaveCount(0);
   });
 
   test("the composer's microphone is a ghost and Send takes the accent only with text, in 44px targets", async ({ page }, testInfo) => {

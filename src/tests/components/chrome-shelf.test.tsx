@@ -354,7 +354,7 @@ describe("the phone bar", () => {
           fireEvent(files, at("pointermove", 200, 700));
           act(() => { vi.advanceTimersByTime(hold); });
           fireEvent(files, at("pointerup", 200, 700));
-          fireEvent.click(files);
+          fireEvent.click(files, { detail: 1 });
         };
         swipe(0);
         expect(onPhoneHome).toHaveBeenCalledTimes(1);
@@ -363,7 +363,29 @@ describe("the phone bar", () => {
         expect(onPhoneRecents).toHaveBeenCalledTimes(1);
         expect(onPhoneHome).toHaveBeenCalledTimes(1);
         expect(dock.onOpen).not.toHaveBeenCalled();
+        // A finger's drag ends in no click: the next Enter is not that one.
+        fireEvent(files, at("pointerdown", 200, 800));
+        fireEvent(files, at("pointermove", 200, 700));
+        fireEvent(files, at("pointerup", 200, 700));
+        fireEvent.click(files, { detail: 0 });
+        expect(dock.onOpen).toHaveBeenCalledTimes(1);
       } finally { vi.useRealTimers(); }
+    });
+
+    it("takes the next press after one that ended unheard, not a second finger", () => {
+      const onPhoneHome = vi.fn();
+      render(<ChromeShelf {...baseProps} phoneDock={dockOf(["files"])} onPhoneHome={onPhoneHome} />);
+      const files = screen.getByTestId("phone-dock-files");
+      const up = (pointerId: number, isPrimary: boolean) => {
+        fireEvent(files, at("pointerdown", 200, 800, { pointerId, isPrimary }));
+        fireEvent(files, at("pointermove", 200, 700, { pointerId, isPrimary }));
+        fireEvent(files, at("pointerup", 200, 700, { pointerId, isPrimary }));
+      };
+      fireEvent(files, at("pointerdown", 200, 800, { isPrimary: true }));
+      up(2, false);
+      expect(onPhoneHome).not.toHaveBeenCalled();
+      up(3, true);
+      expect(onPhoneHome).toHaveBeenCalledTimes(1);
     });
 
     it("opens the icon's menu for a held touch and a right click, not the shelf's", () => {
@@ -378,7 +400,7 @@ describe("the phone bar", () => {
         expect(dock.onMenu).not.toHaveBeenCalled();
         act(() => { vi.advanceTimersByTime(TAP_MAX_MS + 50); });
         fireEvent(files, at("pointerup", 200, 800));
-        fireEvent.click(files);
+        fireEvent.click(files, { detail: 1 });
         expect(dock.onMenu.mock.calls).toEqual([["files", 200, 800]]);
         expect(dock.onOpen).not.toHaveBeenCalled();
         fireEvent.contextMenu(files, { clientX: 30, clientY: 40 });

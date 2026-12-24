@@ -5033,7 +5033,7 @@ const table: Record<string, string> = {
   "shelf.clawkeepUsageUnverified": "ClawKeep 无法确认云存储用量，上次备份未上传 — 打开查看原因",
   "shelf.close": "关闭",
   "shelf.connectClawBoxAI": "连接 ClawBox AI",
-  "shelf.dock": "程序坞",
+  "shelf.dock": "主要应用",
   "shelf.focus": "聚焦",
   "shelf.fullscreen": "全屏",
   "shelf.home": "主屏幕",

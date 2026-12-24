@@ -642,7 +642,7 @@ export default function ChromeShelf({
           reads it on OpenClaw: the crab keeps the desktop floor. */}
       <div
         data-mascot-ground
-        className={`fixed bottom-0 left-0 right-0 flex items-center justify-center ${dock ? "" : "px-2"}`}
+        className="fixed bottom-0 left-0 right-0 flex items-center justify-center px-2"
         style={{
           // On the main monitor when the desktop is spread over several.
           ...(mainIns ? { left: mainIns.left, right: mainIns.right, bottom: mainIns.bottom } : {}),
@@ -660,9 +660,10 @@ export default function ChromeShelf({
           // one on a phone, where the icon grid scrolls under the bar.
           background: isMobile ? PHONE_BAR_FILL : SHELF_FILL,
           borderTop: "1px solid rgba(255, 255, 255, 0.1)",
-          // Under a full-screen app the handle strip is see-through, no
-          // hairline; the dock draws its own panel.
-          ...(dock || (isMobile && phoneAppOpen) ? { background: "transparent", borderTop: "none" } : {}),
+          // Under a full-screen app the handle strip is see-through, no hairline.
+          ...(isMobile && phoneAppOpen ? { background: "transparent", borderTop: "none" } : {}),
+          // The dock draws its own panel, as wide as the grid above it.
+          ...(dock ? { background: "transparent", borderTop: "none", paddingInline: 0 } : {}),
         }}
         onContextMenu={(e) => {
           e.preventDefault();
