@@ -181,3 +181,5 @@
 .set-logo { flex: none; border-radius: 10px; object-fit: contain; }
 .set-dots.set-dots { padding-inline-start: 18px; list-style: disc; color: var(--k-ink-2); } .set-dots > li + li { margin-top: 6px; } .set-dots > li::marker { color: var(--k-ink-3); }
 .set-says { display: grid; gap: 3px; }
+/* The colour and its number stay on one line. */
+.k-row-side:has(> .set-colour) { flex: none; flex-wrap: nowrap; }

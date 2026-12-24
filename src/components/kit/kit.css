@@ -199,7 +199,7 @@ html[data-desk-theme="light"] .k {
 /* ── One of several: side by side, or a list with a word on each ── */
 .k-seg { display: flex; gap: 3px; padding: 3px; border-radius: 12px; background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-line), var(--k-well-in); }
 .k-seg > button { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 4px 12px; border: 0; border-radius: 9px; background: none; color: var(--k-ink-2); font-size: 13px; font-weight: 550; line-height: 1.2; cursor: pointer; }
-@container k-main (max-width: 300px) { .k-seg { flex-wrap: wrap; } .k-seg > button { flex: 1 1 auto; } }
+@container k-main (max-width: 340px) { .k-seg { flex-wrap: wrap; max-width: 100%; } .k-seg > button { flex: 1 1 auto; } }
 .k-seg > button:hover { color: var(--k-ink); background: var(--k-over); }
 .k-seg > button:is([aria-pressed="true"], [aria-selected="true"]) { background: var(--k-chosen); box-shadow: var(--k-chosen-edge); color: var(--k-chosen-ink); }
 .k-pick { display: flex; align-items: flex-start; gap: 12px; padding: 11px 18px; cursor: pointer; }
