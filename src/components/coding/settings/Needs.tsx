@@ -67,7 +67,8 @@ export function Accounts({ s }: { s: SettingsState }) {
             {/* Which connected account a task on its own, and a role left on Default, runs on. */}
             {connected && !first && <Button small disabled={saving} onClick={() => void s.saveSetting({ provider: id }, "providers", t("codingAgent.providerFailed"))} testId={`coding-agent-provider-default-${id}`}>{t("codingAgent.providers.makeDefault")}</Button>}
             {connected && !last && <Button small kind="quiet" disabled={saving} onClick={() => void s.disconnectProvider(id)} testId={`coding-agent-provider-disconnect-${id}`}>{t("codingAgent.providers.disconnect")}</Button>}
-            {!connected && !setUp && <Button small onClick={() => (Card ? setOwn(id) : dispatchOpenSettingsSection("ai"))} testId={`coding-agent-provider-setup-${id}`}>{t("codingAgent.app.accountSetUp")}</Button>}
+            {/* In use and broken too: its own card is where a new key goes in. */}
+            {!setUp && <Button small onClick={() => (Card ? setOwn(id) : dispatchOpenSettingsSection("ai"))} testId={`coding-agent-provider-setup-${id}`}>{t("codingAgent.app.accountSetUp")}</Button>}
             {!connected && setUp && <Button small disabled={saving} onClick={() => void s.saveSetting({ providers: [...connectedProviders, id] }, "providers", t("codingAgent.providerFailed"))} testId={`coding-agent-provider-connect-${id}`}>{t("codingAgent.providers.connect")}</Button>}
           </Row>
           {Card && (setUp || own === id) && <Card open={own === id} onToggle={(open) => setOwn(open ? id : null)} onChanged={() => void s.refreshStatus()} />}

@@ -1009,6 +1009,49 @@ describe("the two reads on mount", () => {
   });
 });
 
+describe("a page that could not be read, or not again", () => {
+  /** The status route answers 500 for as long as `broken` says so. */
+  function breakable() {
+    const state = { broken: false };
+    const answers = vi.mocked(fetch).getMockImplementation()!;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/setup-api/coding-agent/anthropic") { const kept = init?.method === "POST"; return Response.json({ connected: kept, hasKey: kept, hasLogin: false, source: kept ? "key" : null }); }
+      return state.broken && String(input).startsWith("/setup-api/coding-agent/status") ? new Response("{}", { status: 500 }) : answers(input, init);
+    }));
+    return state;
+  }
+
+  it("still offers the folders and the secrets, which have an address of their own", async () => {
+    stubFetch({ enabled: true, readiness: READY });
+    breakable().broken = true;
+    render(<CodingAgentSettingsPanel />);
+    expect(await screen.findByTestId("coding-agent-settings-again")).toBeInTheDocument();
+    expect(screen.getByTestId("coding-agent-settings-rules")).toBeInTheDocument();
+    expect(screen.getByTestId("coding-agent-settings-secrets")).toBeInTheDocument();
+  });
+
+  it("opens the card of an account in use whose key went bad, and says when what stands there may be old", async () => {
+    const MISSING = "Anthropic is not connected.";
+    stubFetch({ enabled: true, readiness: { ...READY, anthropicConnected: false, providers: [{ id: "clawbox-ai", ready: true, problems: [] }, { id: "anthropic", ready: false, problems: [MISSING] }] } }, { providers: ["clawbox-ai", "anthropic"], connectedProviders: ["clawbox-ai", "anthropic"] });
+    const state = breakable();
+    render(<CodingAgentSettingsPanel />);
+    expect(await screen.findByTestId("coding-agent-provider-anthropic-connected")).toBeInTheDocument();
+    // Its own card is where a new key goes in, and it opens from its row.
+    fireEvent.click(screen.getByTestId("coding-agent-provider-setup-anthropic"));
+    expect(await screen.findByTestId("coding-agent-anthropic-card")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-agent-settings-stale")).toBeNull();
+
+    // The new key is saved, and the page could not be read again after it.
+    state.broken = true;
+    fireEvent.change(await screen.findByTestId("coding-agent-anthropic-key"), { target: { value: "placeholder-key" } });
+    fireEvent.click(screen.getByTestId("coding-agent-anthropic-save"));
+    const stale = await screen.findByTestId("coding-agent-settings-stale");
+    state.broken = false;
+    fireEvent.click(within(stale).getByRole("button"));
+    await waitFor(() => expect(screen.queryByTestId("coding-agent-settings-stale")).toBeNull());
+  });
+});
+
 describe("a GitHub read that failed is asked again", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });

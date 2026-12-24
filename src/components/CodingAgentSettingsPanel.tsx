@@ -18,7 +18,7 @@ import CodingAgentJanitorSection from "./CodingAgentJanitorSection";
 import CodingAgentRulesCard from "./CodingAgentRulesCard";
 import CodingAgentSecretsCard from "./CodingAgentSecretsCard";
 import CodingRunHistoryCard from "./CodingRunHistoryCard";
-import { Button, Fold, Loading, Note, Row, Section, Switch } from "./kit";
+import { Button, Fold, Loading, Note, Pad, Row, Section, Switch } from "./kit";
 import { PaidPlanNotice } from "./PaidFeatureGate";
 import { Accounts, Folder, GitHub } from "./coding/settings/Needs";
 import { Refused } from "./coding/settings/parts";
@@ -49,6 +49,8 @@ export default function CodingAgentSettingsPanel() {
         <PaidPlanNotice gate={status?.planGate} pad />
         <Refused s={s} place="top" />
         {!status && s.unread && <Unread s={s} />}
+        {/* A later read that failed: what stands here may be old, and is said to be. */}
+        {status && s.unread && <Pad><Note tone="warn" testId="coding-agent-settings-stale" action={<Button small icon="refresh" onClick={() => void s.refreshStatus()}>{t("codingAgent.app.again")}</Button>}>{t("codingAgent.app.stale")}</Note></Pad>}
       </Section>
       {/* While the box puts its missing coding tool back by itself: one calm line; after a failed attempt the sentence with a Retry. */}
       {stuck && s.claudeInstalling && <Note icon="progress_activity" testId="coding-agent-settings-claude-installing">{t("codingAgent.claudeInstalling")}</Note>}
@@ -65,9 +67,10 @@ export default function CodingAgentSettingsPanel() {
         </>
       )}
       <GitHub s={s} />
-      {status && (
+      {(status || s.unread) && (
         <Section title={t("codingAgent.app.more")} testId="coding-agent-settings-advanced" bare>
           <div className="co-folds">
+            {status && <>
             <HowItWorks s={s} />
             <PullRequests s={s} />
             <ManyAtOnce s={s} />
@@ -78,7 +81,9 @@ export default function CodingAgentSettingsPanel() {
               )}
               <CodingAgentJanitorSection />
             </Fold>
-            {/* Their own routes and their own writes: a list with its own add and remove does not belong in this page's write chain. */}
+            </>}
+            {/* Their own routes and their own writes: a list with its own add and remove does not belong in this page's write chain,
+                and is there when the rest of the page could not be read. */}
             <Fold icon="folder_shared" title={t("codingAgent.rulesTitle")} about={t("codingAgent.app.rulesAbout")} buttonTestId="coding-agent-settings-rules"><CodingAgentRulesCard /></Fold>
             <Fold icon="key" title={t("codingAgent.secretsTitle")} about={t("codingAgent.app.secretsAbout")} buttonTestId="coding-agent-settings-secrets"><CodingAgentSecretsCard /></Fold>
           </div>

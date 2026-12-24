@@ -16,6 +16,7 @@ export const codingWords = words({
   "codingAgent.app.waits": ["{n} waiting for you", "{n} ви чакат"],
   "codingAgent.app.reading": ["Reading…", "Чета…"],
   "codingAgent.app.again": ["Try again", "Опитай пак"],
+  "codingAgent.app.stale": ["The settings could not be read again. What you see may be old.", "Настройките не можаха да се прочетат отново. Това, което виждате, може да е старо."],
   "codingAgent.app.noAnswer": ["The Coding Agent does not answer", "Кодиращият агент не отговаря"],
   "codingAgent.app.noAnswerAbout": ["Your work is safe. This is asked again by itself; you can also ask now.", "Работата ви е на сигурно място. Питам пак и сам, но можете да опитате и сега."],
   "codingAgent.app.failed": ["That did not work.", "Не се получи."],
