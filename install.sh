@@ -15873,7 +15873,11 @@ step_vnc_install() {
   # Install x11vnc, Xvfb (virtual framebuffer fallback), websockify, a lightweight
   # WM, and xclip (the VNC clipboard bridge — setup-api/vnc/clipboard shells out
   # to it; without it the paste modal 503s).
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq x11vnc xvfb websockify dbus-x11 openbox xterm x11-xserver-utils autocutsel xclip tint2
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq x11vnc xvfb websockify dbus-x11 openbox xterm x11-xserver-utils autocutsel xclip
+  # The virtual desktop's taskbar, on its own line and non-fatal: the desktop
+  # starts without it.
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tint2 \
+    || echo "  Warning: tint2 install failed (non-fatal)"
 
   # The scripts are the clawbox user's files, so it sets their mode, after
   # anything an earlier root run left root-owned in scripts/ is handed back;

@@ -993,7 +993,11 @@ PY
     as_owner /bin/bash -c 'cd "$1"; bunx playwright install chromium' _ "$PROJECT_DIR"
     ;;
   vnc_install|vnc_refresh)
-    DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -y -qq x11vnc xvfb websockify dbus-x11 openbox xterm x11-xserver-utils autocutsel xclip tint2
+    DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -y -qq x11vnc xvfb websockify dbus-x11 openbox xterm x11-xserver-utils autocutsel xclip
+    # The virtual desktop's taskbar, on its own line and non-fatal: the desktop
+    # starts without it.
+    DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -y -qq tint2 \
+      || echo "Warning: tint2 install failed (non-fatal)"
     ;;
   ffmpeg_install) DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -y -qq ffmpeg ;;
   openclaw_install|openclaw_setup|openclaw_config) with_gateway_stopped ;;

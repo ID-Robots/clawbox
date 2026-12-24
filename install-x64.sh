@@ -2015,7 +2015,11 @@ step_ai_tools_install() {
 step_vnc_install() {
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
     x11vnc xvfb websockify dbus-x11 openbox xterm x11-xserver-utils \
-    autocutsel xclip tint2
+    autocutsel xclip
+  # The virtual desktop's taskbar, on its own line and non-fatal: the desktop
+  # starts without it.
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tint2 \
+    || echo "  Warning: tint2 install failed (non-fatal)"
 
   chmod +x "$PROJECT_DIR/scripts/start-vnc.sh"
   chown "$CLAWBOX_USER:$CLAWBOX_USER" "$PROJECT_DIR/scripts/start-vnc.sh"

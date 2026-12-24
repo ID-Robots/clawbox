@@ -86,8 +86,9 @@ describe("VNC desktop config", () => {
     expect(installScript).toContain("clawbox-desktop-theme.desktop");
   });
 
+  const read = (...file: string[]) => fs.readFileSync(path.join(process.cwd(), ...file), "utf8");
+
   describe("taskbar (tint2)", () => {
-    const read = (...file: string[]) => fs.readFileSync(path.join(process.cwd(), ...file), "utf8");
     const script = read("scripts", "start-vnc.sh");
     const block = /^if command -v tint2 [\s\S]*?^fi$/m.exec(script)?.[0] ?? "";
 
@@ -153,14 +154,66 @@ describe("VNC desktop config", () => {
       expect(runBlock("crashes").stdout).toBe("desktop goes on\n");
       expect(runBlock("missing")).toEqual({ stdout: "desktop goes on\n", calls: [], config: "" });
     });
+  });
 
-    it("is installed wherever the VNC packages are, and without failing an update", () => {
-      const vncPackages = /apt-get install -y -qq[\s\\]+x11vnc xvfb [^\n]*(?:\\\n[^\n]*)?\btint2\n/;
-      expect(read("install.sh")).toMatch(vncPackages);
-      expect(read("install-x64.sh")).toMatch(vncPackages);
-      expect(read("scripts", "x64-migration", "clawbox-x64-step.sh")).toMatch(vncPackages);
-      const refresh = /^step_vnc_refresh\(\) \{[\s\S]*?^\}$/m.exec(read("install.sh"))?.[0];
-      expect(refresh).toContain("apt-get install -y -qq tint2 || true\n");
+  describe("packages of the virtual desktop", () => {
+    /** What `text` holds between two marks: the apt lines of one step, without the work after them. */
+    const between = (text: string, from: string, to: string) => {
+      const start = text.indexOf(from);
+      const end = text.indexOf(to, start);
+      expect(start, from).toBeGreaterThan(-1);
+      expect(end, to).toBeGreaterThan(start);
+      return text.slice(start + from.length, end);
+    };
+    const MAIN = "x11vnc xvfb websockify dbus-x11 openbox xterm x11-xserver-utils autocutsel xclip";
+    const OPTIONAL = ["tint2"];
+    const installs: [string, string][] = [
+      ["install.sh", between(read("install.sh"), "step_vnc_install() {\n", "  hand_over_checkout\n")],
+      ["install-x64.sh", between(read("install-x64.sh"), "step_vnc_install() {\n", "  chmod +x ")],
+      [
+        "clawbox-x64-step.sh",
+        between(read("scripts", "x64-migration", "clawbox-x64-step.sh"), "  vnc_install|vnc_refresh)\n", "    ;;\n"),
+      ],
+    ];
+    const refresh = between(read("install.sh"), "step_vnc_refresh() {\n", "  local firstboot_unit=");
+
+    /** Run a step's apt lines under the scripts' own `set -e`, with an apt-get that cannot install `broken`. */
+    function runApt(lines: string, broken: string[]) {
+      const r = spawnSync("bash", ["-c", [
+        "set -euo pipefail",
+        "wait_for_apt() { :; }",
+        'broken() { case " $BROKEN " in *" $1 "*) return 0 ;; esac; return 1; }',
+        'dpkg_installed() { ! broken "$1"; }',
+        'apt-get() { echo "apt-get $*"; local p; for p in "$@"; do if broken "$p"; then return 100; fi; done; }',
+        lines.replaceAll("/usr/bin/apt-get", "apt-get"),
+        "echo step goes on",
+      ].join("\n")], { encoding: "utf8", env: { ...process.env, BROKEN: broken.join(" ") } });
+      const out = r.stdout.split("\n");
+      return {
+        rc: r.status,
+        installs: out.filter((l) => l.startsWith("apt-get ")).map((l) => l.replace("apt-get install -y -qq ", "")),
+        warnings: out.filter((l) => l.includes("Warning: ")).length,
+        goesOn: out.includes("step goes on"),
+      };
+    }
+
+    it.each(installs)("%s: a desktop extra that cannot be installed fails neither the step nor another extra", (_file, lines) => {
+      const all = [MAIN, ...OPTIONAL];
+      expect(runApt(lines, [])).toEqual({ rc: 0, installs: all, warnings: 0, goesOn: true });
+      for (const pkg of OPTIONAL) {
+        expect(runApt(lines, [pkg])).toEqual({ rc: 0, installs: all, warnings: 1, goesOn: true });
+      }
+      expect(runApt(lines, OPTIONAL)).toEqual({ rc: 0, installs: all, warnings: OPTIONAL.length, goesOn: true });
+    });
+
+    it.each(installs)("%s: the VNC packages themselves must still install", (_file, lines) => {
+      expect(runApt(lines, ["x11vnc"])).toEqual({ rc: 100, installs: [MAIN], warnings: 0, goesOn: false });
+    });
+
+    it("install.sh vnc_refresh brings the same extras to an updated box, each non-fatal", () => {
+      const all = ["autocutsel", ...OPTIONAL];
+      expect(runApt(refresh, [])).toEqual({ rc: 0, installs: all, warnings: 0, goesOn: true });
+      expect(runApt(refresh, OPTIONAL)).toEqual({ rc: 0, installs: all, warnings: OPTIONAL.length, goesOn: true });
     });
   });
 });
