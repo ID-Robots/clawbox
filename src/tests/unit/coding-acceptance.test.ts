@@ -279,7 +279,8 @@ describe("what the builder and the checker are told", () => {
     expect(task).toContain("- src/retry.ts (changed by its review pass)");
     expect(task).toContain("The run's final diff, its review pass's changes included (git diff abc1234):");
     expect(task).toContain("+export const retries = 3;");
-    expect(task).toContain('add "outside": [{"file": "path", "change": "what it changes"}] naming every change in these files that none of the checks covers');
+    expect(task).toContain('add "outside": [{"file": "path", "change": "what it changes"}] naming the changes in these files that none of the checks covers');
+    expect(task).toContain(`at most ${MAX_OUTSIDE} entries, the most important first`);
     expect(task).toContain("favicon.png and favicon.ico are drawn by this device, not by the run: leave them out.");
     // A long diff is cut, and the checker told how to read the rest.
     const long = checkerTask({
@@ -342,6 +343,40 @@ describe("parseCheckerAnswer — the changes outside the list (TASK-3515)", () =
     expect(none.ok && none.outside).toEqual([]);
     const many = parseCheckerAnswer(answer(Array.from({ length: 30 }, (_, i) => ({ file: `f${i}`, change: "c" }))), checks());
     expect(many.ok && many.outside.length).toBe(MAX_OUTSIDE);
+  });
+
+  // TASK-3930: the answer that listed 285 files was dropped whole, and the run read NOT CHECKED.
+  it("keeps every check and the first MAX_OUTSIDE of an answer far longer than it was asked for", () => {
+    const outside = Array.from({ length: 285 }, (_, i) => ({ file: `src/lib/module-${i}.ts`, change: `change ${i}: ${"x".repeat(105)}` }));
+    const text = answer(outside);
+    expect(text.length).toBeGreaterThan(45_000);
+    const read = parseCheckerAnswer(text, checks());
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    expect(read.results).toEqual(checks().map((c) => ({ id: c.id, result: "pass", evidence: "ok" })));
+    expect(read.outside).toEqual(outside.slice(0, MAX_OUTSIDE));
+    // As strict on the checks as with a short one.
+    const left = JSON.stringify({ checks: [{ id: "c1", result: "pass", evidence: "ok" }], outside });
+    expect(parseCheckerAnswer(left, checks())).toMatchObject({ ok: false, reason: expect.stringContaining("did not answer for") });
+  });
+
+  it.each([
+    ["braces that never close", "{".repeat(2_000_000)],
+    ["braces each a whole object from its end", "{\"a\":".repeat(300_000) + "1" + "}".repeat(300_000)],
+    ["braces before a string that never closes", `${"{".repeat(1_000)}"${"x".repeat(2_000_000)}`],
+  ])("gives up on a hostile answer after a bounded scan: %s", (_label, hostile) => {
+    // A quadratic scan of any of these reads more than 10^9 characters.
+    let read = 0;
+    const text = new Proxy(new String(hostile), {
+      get(target, key) {
+        if (typeof key === "string" && /^\d+$/.test(key)) read += 1;
+        const value = Reflect.get(target, key, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }) as unknown as string;
+    expect(parseCheckerAnswer(text, checks())).toMatchObject({ ok: false });
+    expect(read).toBeGreaterThan(0);
+    expect(read).toBeLessThanOrEqual(1_000_000);
   });
 
   it("is kept on the record, and a record from before it reads as none and no draft rounds", () => {

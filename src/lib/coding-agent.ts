@@ -220,6 +220,7 @@ import { DATA_DIR_PUBLIC_SUBTREES, isInside, isProtectedFilePath, PROTECTED_HOME
 import { chosenProjectFolderFrom, defaultProjectFolder, ensureDefaultProjectFolder, PROJECT_FOLDER_CONFIG_KEY, projectFolderFrom } from "@/lib/project-folder";
 import { beginRunStart, isProjectBeingRemoved } from "@/lib/coding-project-removal-lock";
 import { readClawboxManifest } from "@/lib/clawbox-manifest";
+import { readOnlyDenial } from "@/lib/coding-refusals";
 import { isSettledTeamStatus } from "@/lib/coding-team-status";
 import { registerServerApp } from "@/lib/app-proxy";
 import { registerOrStartServerApp } from "@/lib/app-server-start";
@@ -2131,6 +2132,13 @@ export interface CodingRun {
    * them as soft: a note, not an alert, and never a rejection on their own.
    */
   worktreeHints: number;
+  /**
+   * How many of the refusals (all of them, not the kept few) only LOOKED
+   * (`readOnlyDenial`), those `worktreeHints` counts left out: how a coding
+   * team tells a refused read the record did not keep from a write. Absent on
+   * a record from before the count, whose unkept refusals may be writes.
+   */
+  readOnlyRefusals?: number;
   /**
    * The owner's permission rules as they stood when this run STARTED.
    *
@@ -5751,6 +5759,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
         }))
       : [],
     worktreeHints: typeof raw.worktreeHints === "number" && Number.isFinite(raw.worktreeHints) && raw.worktreeHints > 0 ? Math.floor(raw.worktreeHints) : 0,
+    ...(typeof raw.readOnlyRefusals === "number" && Number.isInteger(raw.readOnlyRefusals) && raw.readOnlyRefusals > 0 ? { readOnlyRefusals: raw.readOnlyRefusals } : {}),
     // Re-validated rather than trusted: this list is what a resume hands to the
     // CLI, and the floor it had to clear when the run started may have risen.
     allowRules: normalizeAllowRules(raw.allowRules, allowRuleHomeContext()),
@@ -10223,7 +10232,7 @@ interface StreamEvent {
 /** How many refused actions a run keeps. Enough to see the pattern. */
 const MAX_DENIALS_KEPT = 5;
 const MAX_DENIAL_CHARS = 160;
-/** The bound on a refused action's whole text (`CodingDenial.fullText`); mirrored by DENIAL_FULL_TEXT_CUT in coding-team-board.ts. */
+/** The bound on a refused action's whole text (`CodingDenial.fullText`); mirrored by DENIAL_FULL_TEXT_CUT in coding-refusals.ts. */
 const MAX_DENIAL_FULL_CHARS = 2000;
 
 /**
@@ -10927,15 +10936,21 @@ function handleEvent(run: CodingRun, state: LiveRun, event: StreamEvent): void {
       // next turn. Counted whole, not in the kept few: a team reads every one
       // of them as a note, never as a rejection.
       let hinted = 0;
+      // Those that only looked, judged by the whole text and counted whole too.
+      let looked = 0;
       event.permission_denials.forEach((entry, i) => {
         const e = (entry && typeof entry === "object" ? entry : {}) as { tool_name?: unknown; tool_input?: unknown };
         const counterpart = worktreeHintFor(run.directory, e.tool_name, e.tool_input);
-        if (!counterpart) return;
+        if (!counterpart) {
+          if (readOnlyDenial(wholeDenial(entry))) looked += 1;
+          return;
+        }
         hinted += 1;
         parsed[i].worktreePath = counterpart;
         hintWorktree(run, state, e.tool_name as string, counterpart, false);
       });
       run.worktreeHints = (continuation ? run.worktreeHints : 0) + hinted;
+      run.readOnlyRefusals = (continuation ? run.readOnlyRefusals ?? 0 : 0) + looked;
       const described = parsed.map((d) => d.text);
       run.permissionDenials = (continuation ? run.permissionDenials : 0) + event.permission_denials.length;
       run.deniedActions = (continuation ? [...run.deniedActions, ...described] : described).slice(0, MAX_DENIALS_KEPT);
