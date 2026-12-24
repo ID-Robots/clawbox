@@ -14,15 +14,6 @@ import {
   roleTurnRunning,
   withRoleLock,
 } from "@/lib/agent-roles-server";
-import { resolveConfigRoot } from "@/lib/config-store";
-import { processStore } from "@/lib/process-store";
-
-/**
- * Every install a role's files were named for in a `files_to_confirm`, as `<runtime> <installedAt>`, by role id
- * (process-local: after a restart it is asked again). None is ever dropped: any of them may be the one that a
- * confirmation which names no install was shown for, by another client too.
- */
-const askedAbout = () => processStore(`agent-roles.asked-about:${resolveConfigRoot()}`, () => new Map<string, Set<string>>());
 
 const roleChanged = () =>
   roleFailure(409, "role_changed", "The role was removed or installed again, or the assistant was switched, in the meantime, so nothing was removed. Look at the store again.", false);
@@ -38,11 +29,9 @@ const roleChanged = () =>
  * exactly those in `deleteFiles`. What the owner confirmed holds for the install
  * and runtime it was shown for, which the request names (`install`, `runtime`, as
  * the listing gave them): another one there by now, installed again or switched
- * to, is 409 `role_changed`, nothing removed. Files confirmed without both named
- * are taken only while the install that is there now is the one and only the
- * role's files were ever asked about here; else they may have been shown for
- * another: `role_changed` too, until the request names it. A role whose file
- * is gone can still be removed while it is recorded. The owner's own browser only.
+ * to, is 409 `role_changed`, nothing removed, and so is a list of files that does
+ * not name both. A role whose file is gone can still be removed while it is
+ * recorded. The owner's own browser only.
  * A Hermes profile whose marker does not name the role is left, recorded: 409
  * `profile_conflict`. A record that changed while the request waited for the lock
  * is left: `role_changed` too.
@@ -71,10 +60,7 @@ export async function POST(req: Request) {
     }
     // What the owner confirmed was shown for one install on one runtime: no other one is removed for it.
     if ((shownRuntime ?? active) !== active || (shownInstall ?? record.installedAt) !== record.installedAt) return roleChanged();
-    if (confirmed.length > 0 && (shownRuntime == null || shownInstall == null)) {
-      const asked = askedAbout().get(id);
-      if (asked?.size !== 1 || !asked.has(`${active} ${record.installedAt}`)) return roleChanged();
-    }
+    if (confirmed.length > 0 && (shownRuntime == null || shownInstall == null)) return roleChanged();
     const available = await availableRoleRuntime(active);
     if (!available) return roleFailure(503, "runtime_unavailable", "The assistant is not installed on this ClawBox yet.", true);
     [runtime, installedAt] = [available, record.installedAt];
@@ -124,8 +110,6 @@ export async function POST(req: Request) {
     } catch (err) {
       if (err instanceof Error && err.name === "RoleFilesToConfirmError") {
         const { files } = err as Error & { files: string[] };
-        const asked = askedAbout();
-        asked.set(id, (asked.get(id) ?? new Set()).add(`${runtime} ${installedAt}`));
         return roleFailure(409, "files_to_confirm", "Some of the role's files seem to hold a password, a key or a sign-in and would be deleted, so nothing was removed yet. Confirm exactly the files named here to go on.", false, { files });
       }
       console.error(`[agent-roles] could not uninstall ${id}:`, err instanceof Error ? err.message : err);

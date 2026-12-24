@@ -356,7 +356,8 @@ describe.each(["openclaw", "hermes"] as const)("the files a role made, on %s", (
     expect(await res.json()).toEqual({ ok: false, code: "files_to_confirm", retryable: false, files: ["notes/meeting.md"], error: expect.stringContaining("nothing was removed yet") });
     expect(box.store.agent_roles).toEqual(before);
     expect(await roleInstalledOn("customer-support", runtime)).toBe(true);
-    expect((await uninstall({ id: "customer-support", deleteFiles: ["notes/meeting.md"] })).status).toBe(200);
+    const { installedAt: install } = (box.store.agent_roles as Record<string, Record<string, { installedAt: number }>>)["customer-support"][runtime];
+    expect((await uninstall({ id: "customer-support", deleteFiles: ["notes/meeting.md"], runtime, install })).status).toBe(200);
     expect(remover().mock.lastCall!.at(-1)).toEqual(["notes/meeting.md"]);
     expect(box.store.agent_roles).toEqual({});
   });
@@ -392,53 +393,45 @@ describe.each(["openclaw", "hermes"] as const)("the files a role made, on %s", (
     const now = box.harness as keyof typeof removers;
     removers[now].mockRejectedValueOnce(new RoleFilesToConfirmError(["notes/meeting.md"]));
     expect(await (await uninstall({ id: "customer-support" })).json()).toMatchObject({ code: "files_to_confirm", files: ["notes/meeting.md"] });
-    // Which of the two that were asked about it is for, a confirmation says by naming it.
-    expect(await (await uninstall({ id: "customer-support", deleteFiles: ["notes/meeting.md"] })).json()).toMatchObject({ code: "role_changed" });
     expect((await uninstall({ id: "customer-support", deleteFiles: ["notes/meeting.md"], runtime: now, install: stored()[now].installedAt })).status).toBe(200);
   });
 
-  it.each([
-    ["installed again", "asks", "none"], ["installed again", "asks", "both"], ["installed again", "confirms", "none"], ["installed again", "confirms", "both"],
-    ["on the other runtime by now", "asks", "none"], ["on the other runtime by now", "asks", "both"], ["on the other runtime by now", "confirms", "none"], ["on the other runtime by now", "confirms", "both"],
-  ])("one page's confirmation, for a role that is %s, is refused although another page was asked about the same file there since (the other %s first, naming: %s)", async (since, first, names) => {
+  it.each(["the same", "installed again", "on the other runtime by now"])("a list of files that does not name both the install and the runtime it was shown for is refused, whatever was asked before (%s)", async (since) => {
     const { RoleFilesToConfirmError } = await import("@/lib/agent-role-files");
-    const other = runtime === "openclaw" ? "hermes" : "openclaw";
     const removers = { openclaw: uninstallOpenclaw, hermes: uninstallHermes };
-    const stored = () => (box.store.agent_roles as Record<string, Record<string, { runtime: string; installedAt: number }>>)["customer-support"];
-    const files = ["home/.env"];
-    const now = since === "installed again" ? runtime : other;
+    const stored = () => (box.store.agent_roles as Record<string, Record<string, { installedAt: number }>>)["customer-support"];
     const shown = () => ({ runtime: box.harness, install: stored()[box.harness].installedAt });
-    const named = () => (names === "both" ? shown() : {});
-    // The first page is asked about one install; the second removes it, with or without having been asked itself.
+    const files = ["home/.env"];
+    const ask = async () => {
+      removers[box.harness].mockRejectedValueOnce(new RoleFilesToConfirmError(files));
+      expect(await (await uninstall({ id: "customer-support" })).json()).toMatchObject({ code: "files_to_confirm", files });
+    };
     stored()[runtime].installedAt = 2000;
-    const stale = shown();
-    remover().mockRejectedValueOnce(new RoleFilesToConfirmError(files));
-    expect(await (await uninstall({ id: "customer-support" })).json()).toMatchObject({ code: "files_to_confirm", files });
-    if (first === "asks") {
-      remover().mockRejectedValueOnce(new RoleFilesToConfirmError(files));
-      expect((await uninstall({ id: "customer-support", ...named() })).status).toBe(409);
+    const first = shown();
+    await ask();
+    if (since !== "the same") {
+      // Another page removes it, it is installed anew, and the server restarts: what it held in memory is gone.
+      expect((await uninstall({ id: "customer-support", deleteFiles: files, ...first })).status).toBe(200);
+      if (since !== "installed again") box.harness = runtime === "openclaw" ? "hermes" : "openclaw";
+      expect((await install({ id: "customer-support" })).status).toBe(200);
+      stored()[box.harness].installedAt = 3000;
+      (globalThis as unknown as Record<symbol, Map<string, unknown> | undefined>)[Symbol.for("clawbox.process-store")]?.clear();
+      // The other page is asked about the same file there.
+      await ask();
     }
-    expect((await uninstall({ id: "customer-support", deleteFiles: files, ...named() })).status).toBe(200);
-    // Another install, that the second page is asked about.
-    box.harness = now;
-    expect((await install({ id: "customer-support" })).status).toBe(200);
-    stored()[now].installedAt = 3000;
-    removers[now].mockRejectedValueOnce(new RoleFilesToConfirmError(files));
-    expect(await (await uninstall({ id: "customer-support", ...named() })).json()).toMatchObject({ code: "files_to_confirm", files });
+    const now = shown();
     const before = structuredClone(box.store.agent_roles);
     const calls = () => Object.values(removers).map((one) => one.mock.calls.length);
     const called = calls();
-    // The first page confirms what it was shown, naming all of it, a part or nothing, as often as it likes.
-    for (const as of [{}, {}, { runtime: stale.runtime }, { install: stale.install }, { runtime: null, install: null }, stale]) {
+    for (const as of [{}, { runtime: now.runtime }, { install: now.install }, { runtime: null, install: null }, ...(since === "the same" ? [] : [first])]) {
       const res = await uninstall({ id: "customer-support", deleteFiles: files, ...as });
       expect(res.status).toBe(409);
-      expect(await res.json()).toMatchObject({ code: "role_changed" });
+      expect(await res.json()).toMatchObject({ ok: false, code: "role_changed", retryable: false });
     }
     expect(calls()).toEqual(called);
     expect(box.store.agent_roles).toEqual(before);
-    // The second page's, for the install that is there, is good.
-    expect((await uninstall({ id: "customer-support", deleteFiles: files, ...shown() })).status).toBe(200);
-    expect(removers[now].mock.lastCall!.at(-1)).toEqual(files);
+    expect((await uninstall({ id: "customer-support", deleteFiles: files, ...now })).status).toBe(200);
+    expect(removers[box.harness].mock.lastCall!.at(-1)).toEqual(files);
   });
 });
 
