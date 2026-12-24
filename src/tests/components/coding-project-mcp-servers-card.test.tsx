@@ -116,11 +116,11 @@ describe("the MCP servers card", () => {
     }
   });
 
-  it("renders nothing for a signed-in user who is not the owner", async () => {
+  it("tells a signed-in user who is not the owner that only the owner sets them, and offers nothing", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({ error: "Only the owner of this ClawBox can choose a project's MCP servers.", code: "owner_only" }, 403)));
     const { container } = render(<CodingProjectMcpServersCard project="site" />);
-    await waitFor(() => expect(container).toBeEmptyDOMElement());
-    expect(screen.queryByTestId("coding-project-mcp-servers-retry")).toBeNull();
+    expect(await screen.findByText(t("codingAgent.app.ownerOnly"))).toBeInTheDocument();
+    expect(container.querySelectorAll("button, input, select")).toHaveLength(0);
   });
 
   it("renders nothing for a folder that is no project scope", () => {

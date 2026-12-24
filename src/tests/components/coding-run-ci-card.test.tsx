@@ -43,12 +43,12 @@ const chip = (id: string) => <span data-testid={`chip-${id}`}>{id}</span>;
 describe("CodingRunCiCard", () => {
   it("says what failed — checks, tests, files, the unread, the log — in the owner's words", () => {
     render(<CodingRunCiCard runId="run-k3x9q2ab" ci={CI} settled onStarted={() => {}} runChip={chip} />);
-    expect(screen.getByTestId("coding-agent-run-ci")).toHaveTextContent("CI failed on pull request #7");
+    expect(screen.getByTestId("coding-agent-run-ci")).toHaveTextContent("The checks failed on pull request #7");
     expect(screen.getByTestId("coding-agent-ci-checks")).toHaveTextContent("Failing checks: test (20.x), lint");
     expect(screen.getByTestId("coding-agent-ci-tests")).toHaveTextContent("Failing tests (1):src/tests/unit/cart.test.ts > cart > adds the tax");
     // Labelled, so the list is never read as one more failing test.
     expect(screen.getByTestId("coding-agent-ci-files")).toHaveTextContent("Files the failure names: src/lib/cart.ts");
-    expect(screen.getByText("No log could be read for: lint")).toBeInTheDocument();
+    expect(screen.getByText("Could not read the log of: lint")).toBeInTheDocument();
     expect(screen.getByTestId("coding-agent-ci-log")).toHaveTextContent("AssertionError: expected 10 to be 11");
   });
 
@@ -57,7 +57,7 @@ describe("CodingRunCiCard", () => {
     render(<CodingRunCiCard runId="run-k3x9q2ab" ci={CI} settled onStarted={(id) => started.push(id)} runChip={chip} />);
     fireEvent.click(screen.getByTestId("coding-agent-ci-fix"));
     await waitFor(() => expect(started).toEqual(["run-fixfix01"]));
-    expect(screen.getByTestId("coding-agent-ci-fix")).toHaveTextContent("Fix CI (1 of 2)");
+    expect(screen.getByTestId("coding-agent-ci-fix")).toHaveTextContent("Fix the checks (1 of 2)");
     expect(posts).toEqual([{ url: "/setup-api/coding-agent/run", body: { task: "Fix the failing CI checks on pull request #7.", resumeRunId: "run-k3x9q2ab", fixCi: true } }]);
   });
 
@@ -69,6 +69,6 @@ describe("CodingRunCiCard", () => {
     expect(screen.getByTestId("chip-run-fixfix01")).toBeInTheDocument();
     rerender(<CodingRunCiCard runId="run-k3x9q2ab" ci={{ ...CI, attempt: 2 }} settled onStarted={() => {}} runChip={chip} />);
     expect(screen.queryByTestId("coding-agent-ci-fix")).toBeNull();
-    expect(screen.getByTestId("coding-agent-ci-exhausted")).toHaveTextContent("The 2 Fix CI attempts are used up");
+    expect(screen.getByTestId("coding-agent-ci-exhausted")).toHaveTextContent("The 2 tries to fix the checks are used up");
   });
 });

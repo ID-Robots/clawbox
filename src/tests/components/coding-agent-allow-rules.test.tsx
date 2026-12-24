@@ -283,7 +283,10 @@ describe("Settings → the rules card", () => {
     render(<CodingAgentRulesCard />);
     await screen.findByTestId("coding-agent-rules-empty");
     fireEvent.change(screen.getByTestId("coding-agent-rule-input"), { target: { value: OTHER } });
-    fireEvent.keyDown(screen.getByTestId("coding-agent-rule-input"), { key: "Enter" });
+    // The field and its button are one form, which is what Enter sends (jsdom does not press it by itself).
+    const form = (screen.getByTestId("coding-agent-rule-input") as HTMLInputElement).form!;
+    expect(screen.getByTestId("coding-agent-rule-add")).toHaveAttribute("type", "submit");
+    fireEvent.submit(form);
     await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
   });
 
