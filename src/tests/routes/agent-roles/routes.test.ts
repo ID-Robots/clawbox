@@ -392,7 +392,53 @@ describe.each(["openclaw", "hermes"] as const)("the files a role made, on %s", (
     const now = box.harness as keyof typeof removers;
     removers[now].mockRejectedValueOnce(new RoleFilesToConfirmError(["notes/meeting.md"]));
     expect(await (await uninstall({ id: "customer-support" })).json()).toMatchObject({ code: "files_to_confirm", files: ["notes/meeting.md"] });
-    expect((await uninstall({ id: "customer-support", deleteFiles: ["notes/meeting.md"] })).status).toBe(200);
+    // Which of the two that were asked about it is for, a confirmation says by naming it.
+    expect(await (await uninstall({ id: "customer-support", deleteFiles: ["notes/meeting.md"] })).json()).toMatchObject({ code: "role_changed" });
+    expect((await uninstall({ id: "customer-support", deleteFiles: ["notes/meeting.md"], runtime: now, install: stored()[now].installedAt })).status).toBe(200);
+  });
+
+  it.each([
+    ["installed again", "asks", "none"], ["installed again", "asks", "both"], ["installed again", "confirms", "none"], ["installed again", "confirms", "both"],
+    ["on the other runtime by now", "asks", "none"], ["on the other runtime by now", "asks", "both"], ["on the other runtime by now", "confirms", "none"], ["on the other runtime by now", "confirms", "both"],
+  ])("one page's confirmation, for a role that is %s, is refused although another page was asked about the same file there since (the other %s first, naming: %s)", async (since, first, names) => {
+    const { RoleFilesToConfirmError } = await import("@/lib/agent-role-files");
+    const other = runtime === "openclaw" ? "hermes" : "openclaw";
+    const removers = { openclaw: uninstallOpenclaw, hermes: uninstallHermes };
+    const stored = () => (box.store.agent_roles as Record<string, Record<string, { runtime: string; installedAt: number }>>)["customer-support"];
+    const files = ["home/.env"];
+    const now = since === "installed again" ? runtime : other;
+    const shown = () => ({ runtime: box.harness, install: stored()[box.harness].installedAt });
+    const named = () => (names === "both" ? shown() : {});
+    // The first page is asked about one install; the second removes it, with or without having been asked itself.
+    stored()[runtime].installedAt = 2000;
+    const stale = shown();
+    remover().mockRejectedValueOnce(new RoleFilesToConfirmError(files));
+    expect(await (await uninstall({ id: "customer-support" })).json()).toMatchObject({ code: "files_to_confirm", files });
+    if (first === "asks") {
+      remover().mockRejectedValueOnce(new RoleFilesToConfirmError(files));
+      expect((await uninstall({ id: "customer-support", ...named() })).status).toBe(409);
+    }
+    expect((await uninstall({ id: "customer-support", deleteFiles: files, ...named() })).status).toBe(200);
+    // Another install, that the second page is asked about.
+    box.harness = now;
+    expect((await install({ id: "customer-support" })).status).toBe(200);
+    stored()[now].installedAt = 3000;
+    removers[now].mockRejectedValueOnce(new RoleFilesToConfirmError(files));
+    expect(await (await uninstall({ id: "customer-support", ...named() })).json()).toMatchObject({ code: "files_to_confirm", files });
+    const before = structuredClone(box.store.agent_roles);
+    const calls = () => Object.values(removers).map((one) => one.mock.calls.length);
+    const called = calls();
+    // The first page confirms what it was shown, naming all of it, a part or nothing, as often as it likes.
+    for (const as of [{}, {}, { runtime: stale.runtime }, { install: stale.install }, { runtime: null, install: null }, stale]) {
+      const res = await uninstall({ id: "customer-support", deleteFiles: files, ...as });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: "role_changed" });
+    }
+    expect(calls()).toEqual(called);
+    expect(box.store.agent_roles).toEqual(before);
+    // The second page's, for the install that is there, is good.
+    expect((await uninstall({ id: "customer-support", deleteFiles: files, ...shown() })).status).toBe(200);
+    expect(removers[now].mock.lastCall!.at(-1)).toEqual(files);
   });
 });
 
@@ -530,6 +576,24 @@ describe("a Hermes role whose profile is gone while its record says installed", 
     expect((await install({ id: "customer-support" })).status).toBe(200);
     expect(await roleInstalledOn("customer-support", "hermes")).toBe(true);
     expect(record().installedAt).toBeGreaterThan(first);
+  });
+
+  it("the owner's uninstall puts what the role made in its home and its skills aside, unasked, and says where", async () => {
+    vi.stubEnv("FILES_ROOT", path.join(box.root, "owner"));
+    fs.mkdirSync(path.join(box.root, "owner"));
+    dashboardMainPid.mockResolvedValue(null);
+    await install({ id: "customer-support" });
+    const files = ["home/work/requirements.prod.lock", "skills/.drafts/api/requirements.dev.lock", "skills/custom/DESCRIPTION.md", "home/.cache/uv/reports-v1/budget.csv", "skills/.hub/index-cache/my_project_notes.json"];
+    for (const rel of files) {
+      fs.mkdirSync(path.dirname(path.join(profile(), rel)), { recursive: true });
+      fs.writeFileSync(path.join(profile(), rel), "my own work\n");
+    }
+    const res = await uninstall({ id: "customer-support" });
+    expect(res.status).toBe(200);
+    const { kept } = (await res.json()) as { kept: string };
+    for (const rel of files) expect(fs.readFileSync(path.join(box.root, "owner", kept, rel), "utf-8")).toBe("my own work\n");
+    expect(fs.existsSync(profile())).toBe(false);
+    vi.unstubAllEnvs();
   });
 
   it("keeps its record as it was when the folder is somebody else's", async () => {
