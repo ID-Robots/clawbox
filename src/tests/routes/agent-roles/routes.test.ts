@@ -298,6 +298,25 @@ describe.each(["openclaw", "hermes"] as const)("install and uninstall on %s", (r
     expect(remover()).not.toHaveBeenCalled();
     expect(box.store.agent_roles).toEqual({ "customer-support": { [runtime]: replacement } });
   });
+
+  it("removes nothing when the assistant is switched while the request waits for the lock", async () => {
+    await install({ id: "customer-support" });
+    const { withRoleLock } = await import("@/lib/agent-roles-server");
+    const before = structuredClone(box.store.agent_roles);
+    let release = () => {};
+    const held = withRoleLock(() => new Promise<void>((resolve) => { release = resolve; }));
+    const readsBefore = box.reads;
+    const pending = uninstall({ id: "customer-support" });
+    await vi.waitFor(() => expect(box.reads).toBeGreaterThan(readsBefore));
+    box.harness = runtime === "openclaw" ? "hermes" : "openclaw";
+    release();
+    await held;
+    const res = await pending;
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "role_changed" });
+    expect(remover()).not.toHaveBeenCalled();
+    expect(box.store.agent_roles).toEqual(before);
+  });
 });
 
 describe.each(["openclaw", "hermes"] as const)("the files a role made, on %s", (runtime) => {
@@ -340,6 +359,40 @@ describe.each(["openclaw", "hermes"] as const)("the files a role made, on %s", (
     expect((await uninstall({ id: "customer-support", deleteFiles: ["notes/meeting.md"] })).status).toBe(200);
     expect(remover().mock.lastCall!.at(-1)).toEqual(["notes/meeting.md"]);
     expect(box.store.agent_roles).toEqual({});
+  });
+
+  it.each([["installed again", true], ["installed again", false], ["on the other runtime by now", true], ["on the other runtime by now", false]])("a confirmation shown for a role that is %s is refused, nothing is removed, and the next request is asked anew (named: %s)", async (since, names) => {
+    const { RoleFilesToConfirmError } = await import("@/lib/agent-role-files");
+    const other = runtime === "openclaw" ? "hermes" : "openclaw";
+    const removers = { openclaw: uninstallOpenclaw, hermes: uninstallHermes };
+    const stored = () => (box.store.agent_roles as Record<string, Record<string, { runtime: string; installedAt: number }>>)["customer-support"];
+    // What the page's list named: the dialog was shown for it.
+    const shown = names ? { runtime, install: stored()[runtime].installedAt } : {};
+    remover().mockRejectedValueOnce(new RoleFilesToConfirmError(["notes/meeting.md"]));
+    expect((await uninstall({ id: "customer-support", ...shown })).status).toBe(409);
+    const records = stored();
+    if (since === "installed again") records[runtime].installedAt += 5000;
+    else {
+      // Even with the very same install time.
+      records[other] = { ...records[runtime], runtime: other };
+      box.harness = other;
+    }
+    const before = structuredClone(box.store.agent_roles);
+    const calls = () => Object.values(removers).map((one) => one.mock.calls.length);
+    const called = calls();
+    // With the list, and without one: the first question is held to the install it named too.
+    for (const files of names ? [{ deleteFiles: ["notes/meeting.md"] }, {}] : [{ deleteFiles: ["notes/meeting.md"] }]) {
+      const res = await uninstall({ id: "customer-support", ...files, ...shown });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ ok: false, code: "role_changed", retryable: false });
+    }
+    expect(calls()).toEqual(called);
+    expect(box.store.agent_roles).toEqual(before);
+    // The same files in the install that is there now: asked anew, then removed.
+    const now = box.harness as keyof typeof removers;
+    removers[now].mockRejectedValueOnce(new RoleFilesToConfirmError(["notes/meeting.md"]));
+    expect(await (await uninstall({ id: "customer-support" })).json()).toMatchObject({ code: "files_to_confirm", files: ["notes/meeting.md"] });
+    expect((await uninstall({ id: "customer-support", deleteFiles: ["notes/meeting.md"] })).status).toBe(200);
   });
 });
 

@@ -14,6 +14,13 @@ import {
   roleTurnRunning,
   withRoleLock,
 } from "@/lib/agent-roles-server";
+import { processStore } from "@/lib/process-store";
+
+/** The install of each role whose files were last named in a `files_to_confirm`, by role id (process-local: after a restart it is asked again). */
+const askedAbout = processStore("agent-roles.asked-about", () => new Map<string, { runtime: AgentRoleRuntime; install: number }>());
+
+const roleChanged = () =>
+  roleFailure(409, "role_changed", "The role was removed or installed again, or the assistant was switched, in the meantime, so nothing was removed. Look at the store again.", false);
 
 /**
  * POST /setup-api/agent-roles/uninstall `{ id }` — remove the role's agent
@@ -23,10 +30,15 @@ import {
  * there: 500 `files_not_kept`, none of them removed, asking again tries again.
  * Files that would be deleted as credentials (by name, folder or text) are named first:
  * 409 `files_to_confirm` with `files`, nothing removed, until the request names
- * exactly those in `deleteFiles`. A role whose file is gone can still be removed while it is
- * recorded. The owner's own browser only. A Hermes profile whose marker does
- * not name the role is left, recorded: 409 `profile_conflict`. A record that
- * changed while the request waited for the lock is left: 409 `role_changed`.
+ * exactly those in `deleteFiles`. What the owner confirmed holds for the install
+ * and runtime it was shown for, which the request names (`install`, `runtime`, as
+ * the listing gave them): another one there by now, installed again or switched
+ * to, is 409 `role_changed`, nothing removed. Files confirmed with neither named
+ * hold for the install those files were last asked about here. A role whose file
+ * is gone can still be removed while it is recorded. The owner's own browser only.
+ * A Hermes profile whose marker does not name the role is left, recorded: 409
+ * `profile_conflict`. A record that changed while the request waited for the lock
+ * is left: `role_changed` too.
  * On Hermes, while a turn of the role's chat runs: 409 `role_busy`. On OpenClaw,
  * when the gateway restart that applies the withdrawal is refused or does not
  * come back: 503 `not_live`, the role's files kept, asking again restarts again.
@@ -37,7 +49,7 @@ export async function POST(req: Request) {
   const copy = req.clone();
   const id = await roleIdOfBody(req);
   if (!id) return roleFailure(400, "invalid_role_id", "That is not an agent role id.", false);
-  const { deleteFiles } = (await copy.json()) as { deleteFiles?: unknown };
+  const { deleteFiles, runtime: shownRuntime, install: shownInstall } = (await copy.json()) as { deleteFiles?: unknown; runtime?: unknown; install?: unknown };
   const confirmed = Array.isArray(deleteFiles) ? deleteFiles.filter((file) => typeof file === "string") : [];
 
   let runtime: AgentRoleRuntime;
@@ -50,6 +62,9 @@ export async function POST(req: Request) {
       if (!(await findAgentRole(id))) return roleFailure(404, "unknown_role", "There is no agent role with that id on this ClawBox.", false);
       return roleFailure(409, "not_installed", "That agent role is not installed.", false);
     }
+    // What the owner confirmed was shown for one install on one runtime: no other one is removed for it.
+    const asked = confirmed.length > 0 ? askedAbout.get(id) : { runtime: active, install: record.installedAt };
+    if ((shownRuntime ?? asked?.runtime) !== active || (shownInstall ?? asked?.install) !== record.installedAt) return roleChanged();
     const available = await availableRoleRuntime(active);
     if (!available) return roleFailure(503, "runtime_unavailable", "The assistant is not installed on this ClawBox yet.", true);
     [runtime, installedAt] = [available, record.installedAt];
@@ -66,11 +81,12 @@ export async function POST(req: Request) {
     }
     try {
       // Read again under the lock: a removal and a new install that finished
-      // while this request waited made another install, which is not removed.
+      // while this request waited made another install, which is not removed;
+      // nor is one on a runtime that was switched away from meanwhile.
+      const { getActiveHarness } = await import("@/lib/harness");
+      if ((await getActiveHarness()) !== runtime) return roleChanged();
       const record = (await readInstalledRoles())[id]?.[runtime];
-      if (!record || record.installedAt !== installedAt) {
-        return roleFailure(409, "role_changed", "The role was removed or installed again in the meantime, so nothing was removed. Look at the store again.", false);
-      }
+      if (!record || record.installedAt !== installedAt) return roleChanged();
       if (runtime === "openclaw") {
         const { uninstallRoleFromOpenclaw } = await import("@/lib/agent-roles-openclaw");
         kept = await uninstallRoleFromOpenclaw(id, confirmed);
@@ -98,6 +114,7 @@ export async function POST(req: Request) {
     } catch (err) {
       if (err instanceof Error && err.name === "RoleFilesToConfirmError") {
         const { files } = err as Error & { files: string[] };
+        askedAbout.set(id, { runtime, install: installedAt });
         return roleFailure(409, "files_to_confirm", "Some of the role's files seem to hold a password, a key or a sign-in and would be deleted, so nothing was removed yet. Confirm exactly the files named here to go on.", false, { files });
       }
       console.error(`[agent-roles] could not uninstall ${id}:`, err instanceof Error ? err.message : err);

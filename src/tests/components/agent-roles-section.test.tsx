@@ -308,7 +308,7 @@ describe.each(HOSTS)("Agent roles in $name", ({ open }) => {
     dialog = await screen.findByRole("dialog");
     const readsBefore = listReads;
     fireEvent.click(within(dialog).getByRole("button", { name: "Uninstall" }));
-    await waitFor(() => expect(posts).toEqual([{ url: "/setup-api/agent-roles/uninstall", body: { id: "research" } }]));
+    await waitFor(() => expect(posts).toEqual([{ url: "/setup-api/agent-roles/uninstall", body: { id: "research", runtime: "openclaw" } }]));
     // The box's answer: no longer installed, so the detail offers Install again.
     expect(await within(el).findByTestId("agent-role-install-research")).toBeInTheDocument();
     expect(within(el).queryByTestId("agent-role-uninstall-research")).toBeNull();
@@ -373,7 +373,7 @@ describe.each(HOSTS)("Agent roles in $name", ({ open }) => {
     expect(within(el).queryByTestId("agent-role-error-research")).toBeNull();
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(posts.map((p) => p.body)).toEqual([{ id: "research" }]);
+    expect(posts.map((p) => p.body)).toEqual([{ id: "research", runtime: "openclaw" }]);
     expect(within(el).getByTestId("agent-role-uninstall-research")).not.toBeDisabled();
 
     posts = [];
@@ -384,9 +384,41 @@ describe.each(HOSTS)("Agent roles in $name", ({ open }) => {
     expect(await within(el).findByTestId("agent-role-install-research")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(posts.map((p) => p.body)).toEqual([
-      { id: "research" },
-      { id: "research", deleteFiles: ["notes/meeting.md", "scripts/import.py"] },
-      { id: "research", deleteFiles: ["notes/late.md"] },
+      { id: "research", runtime: "openclaw" },
+      { id: "research", runtime: "openclaw", deleteFiles: ["notes/meeting.md", "scripts/import.py"] },
+      { id: "research", runtime: "openclaw", deleteFiles: ["notes/late.md"] },
+    ]);
+  });
+
+  it("a confirmation names the install and runtime its dialog was shown for; one the box refuses is said, and the next is asked anew", async () => {
+    roles = roles.map((r) => (r.id === "research" ? { ...r, install: 1000 } : r));
+    const answers = [
+      { code: "files_to_confirm", error: "Confirm.", files: ["notes/meeting.md"] },
+      { code: "role_changed", error: "The role was installed again, so nothing was removed." },
+    ];
+    actionReply = (kind) => {
+      const answer = kind === "uninstall" ? answers.shift() : undefined;
+      // Installed again on another device while the dialog was open.
+      if (answer) roles = roles.map((r) => (r.id === "research" ? { ...r, install: 2000 } : r));
+      return answer ? reply(409, { ok: false, retryable: false, ...answer }) : null;
+    };
+    await open();
+    const el = await section();
+    fireEvent.click(within(el).getByTestId("agent-role-card-research"));
+    const uninstall = async () => {
+      fireEvent.click(await within(el).findByTestId("agent-role-uninstall-research"));
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Uninstall" }));
+    };
+    await uninstall();
+    fireEvent.click(await screen.findByRole("button", { name: "Delete and uninstall" }));
+    expect(await within(el).findByTestId("agent-role-error-research")).toHaveTextContent("installed again");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await uninstall();
+    expect(await within(el).findByTestId("agent-role-install-research")).toBeInTheDocument();
+    expect(posts.map((p) => p.body)).toEqual([
+      { id: "research", runtime: "openclaw", install: 1000 },
+      { id: "research", runtime: "openclaw", deleteFiles: ["notes/meeting.md"], install: 1000 },
+      { id: "research", runtime: "openclaw", install: 2000 },
     ]);
   });
 
@@ -406,7 +438,7 @@ describe.each(HOSTS)("Agent roles in $name", ({ open }) => {
     expect(await within(el).findByTestId("agent-role-install-research")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(within(el).queryByTestId("agent-role-error-research")).toBeNull();
-    expect(posts.map((p) => p.body)).toEqual([{ id: "research" }, { id: "research", deleteFiles: ["notes/meeting.md"] }, { id: "research" }]);
+    expect(posts.map((p) => p.body)).toEqual([{ id: "research", runtime: "openclaw" }, { id: "research", runtime: "openclaw", deleteFiles: ["notes/meeting.md"] }, { id: "research", runtime: "openclaw" }]);
   });
 
   it("keeps the dialog that is open when another role's uninstall is refused too; that one asks after it", async () => {

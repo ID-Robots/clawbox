@@ -40,7 +40,7 @@
  *     → { runtime: "openclaw" | "hermes", roles: AgentRoleListing[] }
  *   POST /setup-api/agent-roles/install   { id }
  *     → { ok: true, id, agentId, needs: AgentRoleNeeds }
- *   POST /setup-api/agent-roles/uninstall { id, deleteFiles? }
+ *   POST /setup-api/agent-roles/uninstall { id, deleteFiles?, runtime?, install? }
  *     → { ok: true, id, removed: true, kept? } — `kept` names the folder (as the
  *     Files app shows it, under {@link KEPT_ROLE_FILES_DIR}) the files the role
  *     or the owner made in the role's folder were put in; absent when there were none
@@ -53,7 +53,9 @@
  *   409 files_to_confirm (uninstall: `files`, by their path in the role's folder,
  *   seem to hold a credential (by name, folder or text) and would be deleted:
  *   nothing was removed; asked again with exactly those in `deleteFiles` it goes
- *   on, and a list that changed since is answered the same way),
+ *   on, and a list that changed since is answered the same way), 409 role_changed
+ *   (uninstall: another install or runtime is there than the `runtime` and
+ *   `install` of the listing the confirmation was shown for),
  *   500 files_not_kept (those files could not be put aside: none was removed;
  *   retryable), 500 install_failed /
  *   uninstall_failed / list_failed (retryable).

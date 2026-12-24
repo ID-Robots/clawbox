@@ -49,7 +49,7 @@ export async function readAgentRoles(): Promise<AgentRoleListing[] | null> {
   return (await fetchListing()).roles ?? null;
 }
 
-type ListAnswer = { roles: AgentRoleListing[]; error?: undefined } | { roles?: undefined; error: string };
+type ListAnswer = { roles: AgentRoleListing[]; runtime?: string; error?: undefined } | { roles?: undefined; error: string };
 
 /** The list, or the route's own words for why not (empty when it gave none). Never throws. */
 async function fetchListing(): Promise<ListAnswer> {
@@ -57,7 +57,10 @@ async function fetchListing(): Promise<ListAnswer> {
   try {
     const res = await fetch(ROLES_ROUTE, { cache: 'no-store' });
     answer = await res?.json().catch(() => null);
-    if (res?.ok && answer && Array.isArray((answer as { roles?: unknown }).roles)) return { roles: parseListing(answer) };
+    if (res?.ok && answer && Array.isArray((answer as { roles?: unknown }).roles)) {
+      const { runtime } = answer as { runtime?: unknown };
+      return { roles: parseListing(answer), ...(typeof runtime === 'string' ? { runtime } : {}) };
+    }
   } catch {
     // Offline or signed out: no words from the route.
   }
@@ -94,6 +97,8 @@ const CONNECTION_NAMES: Record<Exclude<ConnectionId, 'email'>, string> = {
 };
 
 type Busy = 'install' | 'uninstall';
+/** What the owner confirms: the install the dialog was shown for, as the list named it, and the files the box refused to delete unnamed. */
+interface Shown { runtime?: string; install?: number; files?: string[] }
 
 function RoleTile({ icon, large }: { icon: string; large?: boolean }) {
   return (
@@ -118,6 +123,8 @@ function InstalledBadge({ label }: { label: string }) {
 export default function AgentRolesSection({ query = '' }: { query?: string }) {
   const { t } = useT();
   const [roles, setRoles] = useState<AgentRoleListing[]>([]);
+  /** The runtime that list is of. */
+  const [runtime, setRuntime] = useState<string>();
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading');
   /** Why the last list read failed (empty when the route gave no words); null when it did not. */
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -126,9 +133,9 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   /** Per role, the folder its last uninstall put its files in (src/lib/agent-role-files.ts). */
   const [kept, setKept] = useState<Record<string, string | undefined>>({});
-  const [confirmUninstall, setConfirmUninstall] = useState<string | null>(null);
+  const [confirmUninstall, setConfirmUninstall] = useState<(Shown & { id: string }) | null>(null);
   /** Per role, the files its uninstall would delete as credentials: refused until the owner confirms exactly these. */
-  const [toDelete, setToDelete] = useState<Record<string, string[]>>({});
+  const [toDelete, setToDelete] = useState<Record<string, Shown & { files: string[] }>>({});
   /** A role whose Chat found no chat on this page to open (the standalone store page). */
   const [chatHint, setChatHint] = useState<string | null>(null);
   const rootRef = useRef<HTMLElement | null>(null);
@@ -152,6 +159,7 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
     if (!mounted.current || seq !== loadSeq.current) return;
     if (answer.roles) {
       setRoles(answer.roles);
+      setRuntime(answer.runtime);
       setLoadError(null);
       setPhase('ready');
       return;
@@ -169,7 +177,7 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
     void fetchListing().then(answer => apply(seq, answer));
   }, [apply]);
 
-  const act = useCallback(async (role: AgentRoleListing, kind: Busy, deleteFiles?: string[]) => {
+  const act = useCallback(async (role: AgentRoleListing, kind: Busy, shown?: Shown) => {
     setBusy(prev => ({ ...prev, [role.id]: kind }));
     setErrors(prev => {
       if (!(role.id in prev)) return prev;
@@ -180,17 +188,19 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
     setChatHint(null);
     let failure: string | null = null;
     let folder: string | undefined;
-    let files: string[] | null = null;
+    let refused: (Shown & { files: string[] }) | null = null;
     try {
       const res = await fetch(`${ROLES_ROUTE}/${kind}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: role.id, deleteFiles }),
+        body: JSON.stringify({ id: role.id, deleteFiles: shown?.files, runtime: shown?.runtime, install: shown?.install }),
       });
       const data = (await res.json().catch(() => null)) as { ok?: unknown; error?: unknown; kept?: unknown; code?: unknown; files?: unknown } | null;
       if (typeof data?.kept === 'string') folder = data.kept;
-      if (data?.code === 'files_to_confirm' && Array.isArray(data.files)) files = data.files.filter(file => typeof file === 'string');
-      if (!files && (!res.ok || data?.ok !== true)) {
+      if (data?.code === 'files_to_confirm' && Array.isArray(data.files)) {
+        refused = { ...shown, files: data.files.filter(file => typeof file === 'string') };
+      }
+      if (!refused && (!res.ok || data?.ok !== true)) {
         failure = typeof data?.error === 'string' && data.error ? data.error : t('agentRoles.actionFailed');
       }
     } catch {
@@ -208,7 +218,7 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
     });
     setKept(prev => ({ ...prev, [role.id]: folder }));
     if (failure) setErrors(prev => ({ ...prev, [role.id]: failure as string }));
-    if (files) setToDelete(prev => ({ ...prev, [role.id]: files as string[] }));
+    if (refused) setToDelete(prev => ({ ...prev, [role.id]: refused as Shown & { files: string[] } }));
   }, [load, t]);
 
   const chat = useCallback((role: AgentRoleListing) => {
@@ -270,8 +280,9 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
     return next;
   });
   // None of the files that were confirmed is left: asked again without a list.
-  const confirmId = confirmUninstall ?? (deleteRole && toDelete[deleteRole.id].length === 0 ? deleteRole.id : null);
-  const confirmRole = roles.find(r => r.id === confirmId) ?? null;
+  const emptied = deleteRole && toDelete[deleteRole.id].files.length === 0 ? { ...toDelete[deleteRole.id], id: deleteRole.id, files: undefined } : null;
+  const confirmed: (Shown & { id: string }) | null = confirmUninstall ?? emptied;
+  const confirmRole = roles.find(r => r.id === confirmed?.id) ?? null;
   const closeConfirm = (id: string) => {
     setConfirmUninstall(null);
     closeDelete(id);
@@ -284,7 +295,7 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
       confirmLabel={t('agentRoles.uninstall')}
       onConfirm={() => {
         closeConfirm(confirmRole.id);
-        void act(confirmRole, 'uninstall');
+        void act(confirmRole, 'uninstall', confirmed ?? undefined);
       }}
       onCancel={() => closeConfirm(confirmRole.id)}
     >
@@ -313,7 +324,7 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
         data-testid={`agent-role-delete-files-${deleteRole.id}`}
         className={`max-h-[30vh] overflow-y-auto list-none px-3 py-2 space-y-1 rounded-lg border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] ${FOCUS_RING}`}
       >
-        {toDelete[deleteRole.id].map(file => <li key={file} className="break-words">{file}</li>)}
+        {toDelete[deleteRole.id].files.map(file => <li key={file} className="break-words">{file}</li>)}
       </ul>
       {!deleteRole.removing && <p>{t('agentRoles.deleteSave', { name: deleteRole.name })}</p>}
     </ConfirmDialog>
@@ -454,7 +465,7 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
                     data-testid={`agent-role-uninstall-${role.id}`}
                     disabled={!!working}
                     aria-busy={working === 'uninstall' || undefined}
-                    onClick={(e) => { e.stopPropagation(); setConfirmUninstall(role.id); }}
+                    onClick={(e) => { e.stopPropagation(); setConfirmUninstall({ id: role.id, runtime, install: role.install }); }}
                     className={`px-4 py-2 rounded-md text-sm font-medium bg-red-500/10 text-red-300 hover:bg-red-500/20 transition-colors disabled:opacity-60 disabled:cursor-wait ${FOCUS_RING}`}
                   >
                     {working === 'uninstall' ? t('agentRoles.uninstalling') : t('agentRoles.uninstall')}
