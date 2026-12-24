@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getTrackedVncKey, type TrackedKey } from "@/lib/vnc-keys";
 import { fetchSetupJson, type SetupFetchOutcome } from "@/lib/fetch-setup-json";
+import { loadViewer } from "./viewer";
 
 type ConnectionStatus = "connecting" | "connected" | "disconnected" | "error";
 
@@ -179,10 +180,15 @@ export function useScreen(viewOnly: boolean) {
     let rfb: InstanceType<typeof import("@novnc/novnc").default> | null = null;
     let canvas: HTMLCanvasElement | null = null;
     let handleContextMenu: ((event: Event) => void) | null = null;
+    // Set when a newer connection takes over. Without it a viewer that was
+    // still loading was drawn all the same: two pictures in one window, each
+    // pulling the focus back from the other until the stack ran out.
+    let replaced = false;
 
     const connect = async () => {
       try {
-        const { default: RFB } = await import("@novnc/novnc");
+        const RFB = await loadViewer();
+        if (replaced) return;
         // Same-origin WebSocket path: the production server proxies
         // /novnc-ws upgrades to 127.0.0.1:${vncInfo.wsPort} (websockify).
         // This keeps the flow working on the LAN, under HTTPS (no mixed
@@ -214,6 +220,8 @@ export function useScreen(viewOnly: boolean) {
         });
 
         rfb.addEventListener("disconnect", (e: CustomEvent) => {
+          // The goodbye of the old connection is no news about the new one.
+          if (replaced) return;
           setStatus("disconnected");
           deactivateVncInput();
           if (e.detail?.clean === false) setTrouble({ why: "lost" });
@@ -232,6 +240,7 @@ export function useScreen(viewOnly: boolean) {
 
         rfbRef.current = rfb;
       } catch (err) {
+        if (replaced) return;
         setStatus("error");
         setTrouble({ why: "viewer", said: err instanceof Error ? err.message : undefined });
       }
@@ -240,6 +249,7 @@ export function useScreen(viewOnly: boolean) {
     connect();
 
     return () => {
+      replaced = true;
       if (canvas && handleContextMenu) {
         canvas.removeEventListener("contextmenu", handleContextMenu);
       }
