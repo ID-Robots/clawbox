@@ -94,13 +94,14 @@ describe("VNC desktop config", () => {
 
     /** The taskbar block, run with tint2 and pkill as stubs: no real process is started or stopped. */
     function runBlock(tint2: "ok" | "crashes" | "missing") {
-      const home = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-taskbar-"));
+      const home = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox+taskbar-"));
       try {
         const calls = path.join(home, "calls");
         const r = spawnSync("bash", ["-c", [
           "set -uo pipefail",
           'tint2() { echo "tint2 $*" >> "$CALLS"; return "$TINT2_RC"; }',
-          'pkill() { echo "pkill $*" >> "$CALLS"; return 1; }',
+          // Matches as pkill -f does, against the command line of the bar an earlier run left.
+          'pkill() { [[ "tint2 -c $TINT2_CONFIG" =~ $3 ]] && echo "pkill $1 $2 the earlier bar" >> "$CALLS"; return 1; }',
           tint2 === "missing" ? "command() { return 1; }" : "",
           block,
           "echo desktop goes on",
@@ -132,7 +133,7 @@ describe("VNC desktop config", () => {
       const { calls, config } = runBlock("ok");
 
       expect(calls).toEqual([
-        "pkill -KILL -f ^tint2 -c ~/.config/clawbox/taskbar.tint2rc$",
+        "pkill -KILL -f the earlier bar",
         "tint2 -c ~/.config/clawbox/taskbar.tint2rc",
       ]);
       for (const line of [

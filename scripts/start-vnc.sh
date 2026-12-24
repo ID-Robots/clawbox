@@ -270,7 +270,8 @@ clock_background_id = 0
 TINT2RC
 
   # An Xvfb that outlived a previous run can still show that run's bar.
-  pkill -KILL -f "^tint2 -c $TINT2_CONFIG$" 2>/dev/null || true
+  # pkill reads a regular expression, so the path is escaped.
+  pkill -KILL -f "^tint2 -c $(sed 's/[][\.*^$+?(){}|]/\\&/g' <<<"$TINT2_CONFIG")$" 2>/dev/null || true
   tint2 -c "$TINT2_CONFIG" &
 fi
 
