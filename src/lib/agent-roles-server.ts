@@ -25,7 +25,7 @@ import fs from "fs";
 import { promises as fsp } from "fs";
 import { NextResponse } from "next/server";
 import path from "@/lib/runtime-path";
-import { get, resolveConfigRoot, set } from "@/lib/config-store";
+import { get, getKnown, resolveConfigRoot, set } from "@/lib/config-store";
 import { personSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { processStore } from "@/lib/process-store";
@@ -147,10 +147,12 @@ function readRecord(raw: unknown): InstalledRoleRecord | null {
 /**
  * The installed roles as recorded, per runtime; entries with an id that is no
  * role id are dropped. An entry in the older one-record shape reads as
- * installed on that record's runtime.
+ * installed on that record's runtime. A store that cannot be read is no roles,
+ * or, `strict`, throws.
  */
-export async function readInstalledRoles(): Promise<InstalledRoles> {
-  const raw = await get(AGENT_ROLES_KEY);
+export async function readInstalledRoles(strict = false): Promise<InstalledRoles> {
+  const { value: raw, known } = strict ? await getKnown(AGENT_ROLES_KEY) : { value: await get(AGENT_ROLES_KEY), known: true };
+  if (!known) throw new Error("The installed agent roles could not be read.");
   const out: InstalledRoles = Object.create(null);
   if (!isRecord(raw)) return out;
   for (const [id, value] of Object.entries(raw)) {

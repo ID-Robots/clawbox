@@ -182,6 +182,17 @@ describe("/setup-api/chat/history", () => {
       expect(await clear(query, { research: { openclaw: record({ runtime: "openclaw", installedAt: 5 }) } })).toMatchObject({ status: 200, left: 0 });
     });
 
+    it("clears nothing while the record of installs cannot be read", async () => {
+      writeTranscript([{ role: "user", text: "the new install's", timestamp: 2 }], tab);
+      const { DELETE, GET } = await load();
+      fs.writeFileSync(path.join(root, "data", "config.json"), "{ not json");
+      const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const res = await DELETE(new NextRequest(`http://localhost/setup-api/chat/history?sessionKey=${tab}&agent=clawbox-role-research&install=${NOW - 500}`, { method: "DELETE" }));
+      logged.mockRestore();
+      expect(res.status).toBe(500);
+      expect((await (await GET(request(undefined, tab))).json()).messages).toHaveLength(1);
+    });
+
     it("that names no role is refused, and an ordinary chat's clears as before", async () => {
       expect(await clear("&agent=main", { research: { hermes: record() } })).toEqual({ status: 400, code: "invalid_agent", left: 1 });
       expect(await clear("", { research: { hermes: record() } })).toMatchObject({ status: 200, left: 0 });

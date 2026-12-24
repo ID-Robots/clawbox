@@ -136,7 +136,7 @@ export async function GET(req: NextRequest) {
  * section of the role lock, which an install and an uninstall take too: the key
  * outlives an install, so the transcript of a role that was installed again is
  * the new install's. Answers false when it is. With no install recorded there is
- * none it could be, and a closed tab is cleaned up.
+ * none it could be, and a closed tab is cleaned up; when that cannot be read, it throws.
  */
 async function clearFor(key: string, roleId: string | null, install: string | null): Promise<boolean> {
   if (roleId === null) {
@@ -145,7 +145,7 @@ async function clearFor(key: string, roleId: string | null, install: string | nu
   }
   const { readInstalledRoles, withRoleLock } = await import("@/lib/agent-roles-server");
   return withRoleLock(async () => {
-    const record = (await readInstalledRoles())[roleId]?.hermes;
+    const record = (await readInstalledRoles(true))[roleId]?.hermes;
     if (record && String(record.installedAt) !== install) return false;
     await clearTranscript(key);
     return true;
