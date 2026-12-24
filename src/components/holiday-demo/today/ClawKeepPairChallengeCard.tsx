@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useT } from "./words";
-import { CARD } from "@/components/clawkeep-ui";
+import { CARD } from "./clawkeep-ui";
 
 /** What POST /setup-api/clawkeep/pair/start answers: the device code to type. */
 export interface PairStartResponse {

@@ -4,8 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { onCodingAgentChanged } from "@/lib/ui-events";
 import { ALLOW_RULE_REFUSAL_KEYS, isAllowRuleRefusal, MAX_ALLOW_RULES } from "@/lib/coding-permission-rules";
-import { BTN_QUIET, BTN_SECONDARY, CARD, FIELD, INSET_SURFACE } from "./coding-agent-ui";
-import HelpTip from "./HelpTip";
+import { Button, Field, Note, Pad } from "./kit";
 
 /**
  * Settings → Coding Agent → "Allowed from now on": the owner's standing
@@ -70,6 +69,8 @@ export default function CodingAgentRulesCard() {
     }
   }, [t]);
 
+  // The card has no other moment to ask, and each answer is one render.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
   // A rule saved from a run's page is the commonest way this list grows, and
   // it happens in another window.
@@ -126,100 +127,34 @@ export default function CodingAgentRulesCard() {
   const full = rules.length >= max;
 
   return (
-    <div className={CARD} data-testid="coding-agent-rules-card">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span className="text-xs font-medium text-[var(--text-secondary)]">{t("codingAgent.rulesTitle")}</span>
-          <HelpTip
-            text={t("codingAgent.rulesHint")}
-            label={t("codingAgent.rulesTitle")}
-            testId="coding-agent-rules-help"
+    <Pad testId="coding-agent-rules-card">
+      <div className="co-fold">
+        <p className="k-small">{t("codingAgent.rulesHint")}</p>
+        {/* A run was refused a file, so where does the file go? Not a rule — the folder below needs none, and the assistant's own media
+            folder can never be opened by one however the rule is written. */}
+        {sharedInputs && <p className="k-small co-text" data-testid="coding-agent-rules-inputs">{t("codingAgent.rulesInputs", { shared: sharedInputs })}</p>}
+        {loaded && rules.length === 0 ? (
+          <p data-testid="coding-agent-rules-empty">{t("codingAgent.rulesEmpty")}</p>
+        ) : (
+          <ul className="co-plain co-rows">
+            {rules.map((rule) => (
+              <li key={rule} data-testid="coding-agent-rule-row">
+                <span className="k-mono co-text co-grow">{rule}</span>
+                <Button small kind="quiet" onClick={() => void remove(rule)} disabled={busy} aria-label={t("codingAgent.rulesRemoveOne", { rule })} testId="coding-agent-rule-remove">{t("codingAgent.rulesRemove")}</Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {/* Typing one by hand. Off when the list is full rather than hidden, so the count beside it explains why nothing can be added. */}
+        <form className="co-key" onSubmit={(e) => { e.preventDefault(); if (!busy && !full) void add(); }}>
+          <Field
+            label={t("codingAgent.rulesLabel")} value={draft} spellCheck={false} autoCapitalize="off" autoCorrect="off" placeholder={t("codingAgent.rulesPlaceholder")}
+            onChange={(e) => setDraft(e.target.value)} disabled={busy || full} testId="coding-agent-rule-input" help={<span data-testid="coding-agent-rules-count">{t("codingAgent.rulesCount", { n: rules.length, max })}</span>}
           />
-        </div>
-        <span className="text-[11px] text-[var(--text-muted)] shrink-0" data-testid="coding-agent-rules-count">
-          {t("codingAgent.rulesCount", { n: rules.length, max })}
-        </span>
+          <Button type="submit" disabled={busy || full} testId="coding-agent-rule-add">{t("codingAgent.rulesAdd")}</Button>
+        </form>
+        {error && <Note tone="bad" testId="coding-agent-rules-error">{error}</Note>}
       </div>
-
-      {sharedInputs && (
-        // The question this card raises and never answered: a run was refused
-        // a file, so where does the file go? Not a rule — the folder below
-        // needs none, and the assistant's own media folder can never be opened
-        // by one however the rule is written.
-        <p
-          className="mt-2 text-[11px] text-[var(--text-muted)] leading-relaxed break-all"
-          data-testid="coding-agent-rules-inputs"
-        >
-          {t("codingAgent.rulesInputs", { shared: sharedInputs })}
-        </p>
-      )}
-
-      {loaded && rules.length === 0 ? (
-        <p className="mt-2 text-[11px] text-[var(--text-muted)] leading-relaxed" data-testid="coding-agent-rules-empty">
-          {t("codingAgent.rulesEmpty")}
-        </p>
-      ) : (
-        <ul className="mt-2 space-y-1.5">
-          {rules.map((rule) => (
-            <li
-              key={rule}
-              className={`${INSET_SURFACE} px-3 py-2 flex items-center justify-between gap-3`}
-              data-testid="coding-agent-rule-row"
-            >
-              <code className="text-[11px] font-mono text-[var(--text-secondary)] break-all min-w-0">{rule}</code>
-              <button
-                type="button"
-                onClick={() => void remove(rule)}
-                disabled={busy}
-                aria-label={t("codingAgent.rulesRemoveOne", { rule })}
-                data-testid="coding-agent-rule-remove"
-                className={`${BTN_QUIET} shrink-0`}
-              >
-                {t("codingAgent.rulesRemove")}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {/* Typing one by hand. Disabled at the cap rather than hidden, so the
-          count beside the title explains why nothing can be added. */}
-      <div className="mt-3">
-        <label htmlFor="coding-agent-rule-input" className="text-xs font-medium text-[var(--text-secondary)]">
-          {t("codingAgent.rulesLabel")}
-        </label>
-        <div className="mt-1.5 flex items-center gap-1.5">
-          <input
-            id="coding-agent-rule-input"
-            type="text"
-            value={draft}
-            spellCheck={false}
-            autoCapitalize="off"
-            autoCorrect="off"
-            placeholder={t("codingAgent.rulesPlaceholder")}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") void add(); }}
-            disabled={busy || full}
-            data-testid="coding-agent-rule-input"
-            className={`flex-1 min-w-0 text-base sm:text-xs ${FIELD}`}
-          />
-          <button
-            type="button"
-            onClick={() => void add()}
-            disabled={busy || full}
-            data-testid="coding-agent-rule-add"
-            className={`${BTN_SECONDARY} shrink-0`}
-          >
-            {t("codingAgent.rulesAdd")}
-          </button>
-        </div>
-      </div>
-
-      {/* Announced for the same reason as the run panel's: a refused Add or
-          Remove is only ever rendered after the route has answered. */}
-      {error && (
-        <p role="alert" className="mt-2 text-[11px] text-red-300" data-testid="coding-agent-rules-error">{error}</p>
-      )}
-    </div>
+    </Pad>
   );
 }

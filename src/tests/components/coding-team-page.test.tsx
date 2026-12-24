@@ -10,7 +10,7 @@
  */
 import { useState, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { translations } from "@/lib/translations";
 import CodingTeamPage, { activeRunOf, type TeamView } from "@/components/CodingTeamPage";
 import type { DiagramRun } from "@/components/CodingAgentDiagram";
@@ -125,7 +125,9 @@ describe("the Team page", () => {
     expect(screen.getByTestId("coding-team-goal")).toHaveTextContent("Build the invoice app");
     // One line of a goal that is one line: no "Show the whole goal".
     expect(screen.queryByTestId("coding-team-goal-open")).toBeNull();
-    expect(screen.getByTestId("coding-team-meta")).toHaveTextContent("clawbox/team-k3x9q2ab");
+    // The branch is a technical name: under Details, not in the header.
+    expect(screen.getByTestId("coding-team-branch")).toHaveTextContent("clawbox/team-k3x9q2ab");
+    expect(screen.getByTestId("coding-team-branch")).not.toBeVisible();
     expect(screen.getByTestId("coding-team-meta")).toHaveTextContent(t("codingAgent.chatAgents", { n: 4 }));
     // Working · 1 of 3 tasks done: t1 is complete and accepted.
     const phase = screen.getByTestId("coding-team-phase");
@@ -168,37 +170,38 @@ describe("the Team page", () => {
     expect(activeRunOf({ ...WORKING.tasks[0], review: null })).toBe("run-00000004");
   });
 
-  it("stops the team in two taps — the first arms, the second posts — and an armed Stop disarms itself", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+  it("asks before it stops the team: Stop posts nothing, keeping going posts nothing, only the answer does, once", async () => {
     const onChanged = vi.fn();
     render(<Page team={WORKING} onChanged={onChanged} />);
     const stop = screen.getByTestId("coding-team-stop");
     expect(stop).toHaveTextContent(t("codingAgent.team.stop"));
     fireEvent.click(stop);
     expect(posts).toEqual([]);
-    expect(stop).toHaveAttribute("data-armed", "true");
-    expect(stop).toHaveTextContent(t("codingAgent.team.stopConfirm"));
-    // Left alone, the offer is taken back.
-    act(() => { vi.advanceTimersByTime(5_100); });
-    expect(stop).not.toHaveAttribute("data-armed");
-    expect(stop).toHaveTextContent(t("codingAgent.team.stop"));
-    // Two taps post the team's id, once, and the host re-reads.
+    const ask = screen.getByRole("alertdialog");
+    expect(ask).toHaveAccessibleName(t("codingAgent.app.stopTeamAsk"));
+    expect(ask).toHaveTextContent(t("codingAgent.app.stopTeamAbout"));
+    // Said no to, nothing was asked of the box.
+    fireEvent.click(within(ask).getByText(t("codingAgent.app.keepGoing")));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(posts).toEqual([]);
+    // Said yes to, the team's id is posted, once, and the host re-reads.
     fireEvent.click(stop);
-    fireEvent.click(stop);
+    fireEvent.click(screen.getByTestId("coding-team-stop-yes"));
     await waitFor(() => expect(posts).toEqual([{ url: "/setup-api/coding-agent/team/stop", body: { id: WORKING.id } }]));
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     // Not for a page with no chat, not for anyone but a tap: no confirm() dialog.
     expect(screen.queryByTestId("coding-team-cancel")).toBeNull();
   });
 
-  it("offers Cancel — the same two taps — to a team still in line, and says its place", () => {
+  it("offers Cancel — behind the same question — to a team still in line, and says its place", () => {
     render(<Page team={{ ...WORKING, status: "queued", queuePosition: 2, tasks: [], runs: [], agents: undefined }} />);
-    expect(screen.getByTestId("coding-team-queue-position")).toHaveTextContent(t("codingAgent.team.queuePosition", { n: 2 }));
+    expect(screen.getByTestId("coding-team-status")).toHaveTextContent(t("codingAgent.team.queuePosition", { n: 2 }));
     expect(screen.getByTestId("coding-team-phase")).toHaveTextContent(t("codingAgent.team.phase.queued", { done: 0, total: 0 }));
     const cancel = screen.getByTestId("coding-team-cancel");
     expect(screen.queryByTestId("coding-team-stop")).toBeNull();
     fireEvent.click(cancel);
-    expect(cancel).toHaveTextContent(t("codingAgent.team.cancelConfirm"));
+    expect(screen.getByRole("alertdialog")).toHaveAccessibleName(t("codingAgent.app.cancelTeamAsk"));
+    expect(screen.getByTestId("coding-team-stop-yes")).toHaveTextContent(t("codingAgent.team.cancel"));
     expect(posts).toEqual([]);
   });
 
@@ -258,8 +261,8 @@ describe("the Team page", () => {
     const onOpenRun = vi.fn();
     render(<Page team={{ ...WORKING, advice: { reason: "overlap", overlap: 60 } }} onOpenRun={onOpenRun} />);
     const details = screen.getByTestId("coding-team-details");
-    expect(details.tagName).toBe("DETAILS");
-    expect(details).not.toHaveAttribute("open");
+    expect(screen.getByTestId("coding-team-branch")).not.toBeVisible();
+    fireEvent.click(within(details).getByTestId("coding-team-details-toggle"));
     expect(within(details).getByTestId("coding-team-branch")).toHaveTextContent(t("codingAgent.team.branch", { branch: "clawbox/team-k3x9q2ab", base: "master" }));
     expect(within(details).getByTestId("coding-team-advice")).toHaveAttribute("data-reason", "overlap");
     fireEvent.click(within(details).getByTestId("coding-team-planner"));
@@ -304,7 +307,7 @@ describe("the Team page", () => {
   it("reads a board the list lacks by id, and says it is reading meanwhile", async () => {
     whole["team-older0001"] = { ...WORKING, id: "team-older0001", status: "done" };
     render(<Page team={null} teamId="team-older0001" />);
-    expect(screen.getByTestId("coding-team-loading")).toHaveTextContent(t("codingAgent.team.loading"));
+    expect(within(screen.getByTestId("coding-team-loading")).getByRole("status")).toHaveAccessibleName(t("codingAgent.team.loading"));
     await waitFor(() => expect(screen.getByTestId("coding-team-status")).toHaveTextContent(t("codingAgent.team.status.done")));
     expect(reads).toEqual(["/setup-api/coding-agent/team?id=team-older0001"]);
     expect(screen.getByTestId("coding-agent-team-page")).toHaveAttribute("data-team-id", "team-older0001");
@@ -322,7 +325,7 @@ describe("the models the team runs on (the owner, 2026-11-01)", () => {
     // The run record's answer beats the cast list's.
     const runs = RUNS.map((r) => (r.id === "run-00000003" ? { ...r, model: "gpt-5.6-sol" } : r));
     render(<Page team={team} runs={runs} />);
-    expect(screen.getByTestId("coding-team-model")).toHaveTextContent("Sonnet 5 · GPT 5.6 Sol +1");
+    expect(screen.getByTestId("coding-team-model")).toHaveTextContent("Sonnet 5, GPT 5.6 Sol +1");
     expect(screen.getByTestId("coding-team-task-model-t1")).toHaveTextContent("Sonnet 5");
     expect(screen.getByTestId("coding-team-task-model-t2")).toHaveTextContent("GPT 5.6 Sol");
     expect(screen.getByTestId("coding-team-task-model-t2")).toHaveAttribute("title", "gpt-5.6-sol");
@@ -348,9 +351,8 @@ describe("a team the fix-round cap stopped (TASK-3448)", () => {
     const card = screen.getByTestId("coding-team-fix-cap");
     expect(card).toHaveAttribute("data-source", "team_review");
     expect(card).toHaveTextContent(t("codingAgent.fixCap.title"));
-    expect(card).toHaveTextContent(t("codingAgent.reviewState.needsOwner"));
-    expect(within(card).getByTestId("coding-team-fix-cap-count")).toHaveTextContent("1 of 1 fix rounds used");
-    expect(within(card).getByTestId("coding-team-fix-cap-reason")).toHaveTextContent("The reviewer still rejected task t2 after the last round.");
+    expect(within(card).getByTestId("coding-team-fix-cap-count")).toHaveTextContent("1 of 1 tries used");
+    expect(within(card).getByTestId("coding-team-fix-cap-reason")).toHaveTextContent("The second look still turned down part t2 after the last try.");
     expect(within(card).getByTestId("coding-team-fix-cap-choices")).toHaveTextContent(t("codingAgent.fixCap.choices"));
   });
 

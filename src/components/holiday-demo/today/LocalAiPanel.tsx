@@ -8,7 +8,7 @@ import type { LocalModelEntry, LocalModelsSnapshot, RunState } from "@/lib/local
 import { fetchBackgroundTasks, followBackgroundTask, isLiveTask, notifyBackgroundTaskStarted, readTaskStream } from "@/lib/background-task-client";
 import { EMBED_MODEL_DOWNLOAD_KIND, KOKORO_INSTALL_KIND, LLAMACPP_INSTALL_KIND, WHISPER_ENGINE_INSTALL_KIND } from "@/lib/background-task-kinds";
 import { isConfigBusyPayload } from "@/lib/config-conflict";
-import { ConfirmDialog } from "@/components/clawkeep-ui";
+import { ConfirmDialog } from "./clawkeep-ui";
 import { BUTTON, FOCUS_RING as PANEL_FOCUS_RING, PRIMARY_BUTTON } from "./local-ai__ui";
 import { BackgroundTaskInline, queuedLine } from "@/components/BackgroundTaskProgress";
 import EmbeddingModelCard from "./local-ai__EmbeddingModelCard";

@@ -28,7 +28,7 @@ import {
   formatNextRun,
   jsonOrError,
   timeAgo,
-} from "@/components/clawkeep-ui";
+} from "./clawkeep-ui";
 
 /**
  * Memory Shard — the box's memory index as its own desktop app.

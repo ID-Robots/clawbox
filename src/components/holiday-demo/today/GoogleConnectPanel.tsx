@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { ConfirmDialog } from "@/components/clawkeep-ui";
+import { ConfirmDialog } from "./clawkeep-ui";
 import { useT } from "./words";
 
 // The route's shape, declared here rather than imported: the server module

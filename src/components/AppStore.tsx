@@ -33,7 +33,7 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
   const leave = () => setOpen(null);
   return (
     <AppFrame
-      label={t("store.appStore")} testId="app-store" page={store.category} onPage={(page) => { leave(); store.setCategory(page); }}
+      label={t("app.store")} testId="app-store" page={store.category} onPage={(page) => { leave(); store.setCategory(page); }}
       groups={[
         { id: "main", items: [{ id: "All", label: t("st.browse"), icon: "storefront" }, { id: "Installed", label: t("store.installed"), icon: "check_circle", note: installedAppIds.length ? String(installedAppIds.length) : null }] },
         ...(store.categories.length ? [{ id: "kinds", label: t("st.kinds"), items: store.categories.map((c) => ({ id: c.id, label: c.name, icon: PICTURES[c.id.toLowerCase()] ?? "category" })) }] : []),

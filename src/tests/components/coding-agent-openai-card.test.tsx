@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { openFolds } from "@/tests/helpers/open-folds";
 import { translations } from "@/lib/translations";
 import CodingAgentOpenAICard from "@/components/CodingAgentOpenAICard";
 
@@ -83,6 +84,7 @@ describe("what the card says about the account", () => {
   it("says when the Codex CLI is missing, and offers no sign-in it could not start", async () => {
     stub({ get: { ...NOTHING, codexInstalled: false } });
     render(<CodingAgentOpenAICard />);
+    await openFolds();
     await screen.findByTestId("coding-agent-openai-no-codex");
     expect(screen.getByTestId("coding-agent-openai-signin")).toBeDisabled();
   });
@@ -93,6 +95,7 @@ describe("the key", () => {
     const onChanged = vi.fn();
     stub({ get: NOTHING, post: () => json({ ...VIA_KEY, verified: true }) });
     render(<CodingAgentOpenAICard onChanged={onChanged} />);
+    await openFolds();
     const field = await screen.findByTestId("coding-agent-openai-key") as HTMLInputElement;
     expect(field.type).toBe("password");
     fireEvent.change(field, { target: { value: KEY } });
@@ -107,6 +110,7 @@ describe("the key", () => {
   it("says a key it could not check was saved unchecked, and shows the route's own refusal", async () => {
     stub({ get: NOTHING, post: () => json({ ...VIA_KEY, verified: false }) });
     const { unmount } = render(<CodingAgentOpenAICard />);
+    await openFolds();
     fireEvent.change(await screen.findByTestId("coding-agent-openai-key"), { target: { value: KEY } });
     fireEvent.click(screen.getByTestId("coding-agent-openai-save"));
     await screen.findByText(t("codingAgent.openaiSavedUnchecked"));
@@ -114,19 +118,21 @@ describe("the key", () => {
 
     stub({ get: NOTHING, post: () => json({ error: "OpenAI did not accept that API key.", kind: "rejected" }, 400) });
     render(<CodingAgentOpenAICard />);
+    await openFolds();
     fireEvent.change(await screen.findByTestId("coding-agent-openai-key"), { target: { value: KEY } });
     fireEvent.click(screen.getByTestId("coding-agent-openai-save"));
     await screen.findByText("OpenAI did not accept that API key.");
   });
 
-  it("needs a second tap to remove", async () => {
+  it("asks before it removes the key", async () => {
     stub({ get: VIA_KEY, del: () => json(NOTHING) });
     render(<CodingAgentOpenAICard />);
+    await openFolds();
     const remove = await screen.findByTestId("coding-agent-openai-remove");
     fireEvent.click(remove);
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
-    expect(remove).toHaveTextContent(t("codingAgent.openaiRemoveConfirm"));
-    fireEvent.click(remove);
+    expect(screen.getByRole("alertdialog")).toHaveAccessibleName(t("codingAgent.app.removeKeyAsk", { name: "OpenAI" }));
+    fireEvent.click(screen.getByTestId("coding-agent-openai-remove-yes"));
     await waitFor(() => expect(calls.find((c) => c.method === "DELETE")?.url).toBe(ROUTE));
   });
 });
@@ -145,6 +151,7 @@ describe("the ChatGPT sign-in", () => {
       },
     });
     render(<CodingAgentOpenAICard onChanged={onChanged} />);
+    await openFolds();
     fireEvent.click(await screen.findByTestId("coding-agent-openai-signin"));
     expect(await screen.findByTestId("coding-agent-openai-device-value")).toHaveTextContent("AB1C-DEFGH");
     expect(screen.getByTestId("coding-agent-openai-device-open")).toHaveAttribute("href", "https://auth.openai.com/codex/device");
@@ -164,30 +171,35 @@ describe("the ChatGPT sign-in", () => {
   it("says why a sign-in failed, and cancels one the owner gives up on", async () => {
     stub({ get: NOTHING, post: (body) => json(body.action === "login-start" ? { ...NOTHING, login: { ...PENDING, status: "failed", error: "Codex did not print a sign-in link." } } : NOTHING) });
     const { unmount } = render(<CodingAgentOpenAICard />);
+    await openFolds();
     fireEvent.click(await screen.findByTestId("coding-agent-openai-signin"));
     await screen.findByText("Codex did not print a sign-in link.");
     unmount();
 
     stub({ get: NOTHING, post: (body) => json(body.action === "login-start" ? { ...NOTHING, login: PENDING } : NOTHING) });
     render(<CodingAgentOpenAICard />);
+    await openFolds();
     fireEvent.click(await screen.findByTestId("coding-agent-openai-signin"));
     fireEvent.click(await screen.findByTestId("coding-agent-openai-signin-cancel"));
     await waitFor(() => expect(calls.some((c) => (c.body as { action?: string } | null)?.action === "login-cancel")).toBe(true));
     expect(screen.queryByTestId("coding-agent-openai-device")).toBeNull();
   });
 
-  it("signs out on a second tap, through its own DELETE", async () => {
+  it("asks before it signs out, through its own DELETE", async () => {
     stub({ get: VIA_CHATGPT, del: () => json(NOTHING) });
     render(<CodingAgentOpenAICard />);
+    await openFolds();
     const out = await screen.findByTestId("coding-agent-openai-signout");
     fireEvent.click(out);
-    fireEvent.click(out);
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    fireEvent.click(screen.getByTestId("coding-agent-openai-signout-yes"));
     await waitFor(() => expect(calls.find((c) => c.method === "DELETE")?.url).toBe(`${ROUTE}?what=login`));
   });
 
   it("says which credential a run uses when both are there", async () => {
     stub({ get: { ...VIA_KEY, hasLogin: true } });
     render(<CodingAgentOpenAICard />);
+    await openFolds();
     expect(await screen.findByTestId("coding-agent-openai-both-note")).toHaveTextContent(t("codingAgent.openaiBothNote"));
   });
 });

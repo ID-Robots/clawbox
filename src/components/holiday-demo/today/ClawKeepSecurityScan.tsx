@@ -7,7 +7,7 @@ import { useT } from "./words";
 import type { RepairReport, RepairStep } from "@/lib/gateway-repair";
 import type { SecurityScanResult, SecurityScanStatus } from "@/lib/security-scan";
 import { BTN_PRIMARY, BTN_SECONDARY } from "@/components/coding-agent-ui";
-import { CARD, formatBytes, timeAgo } from "@/components/clawkeep-ui";
+import { CARD, formatBytes, timeAgo } from "./clawkeep-ui";
 
 const SCAN_URL = "/setup-api/clawkeep/security-scan";
 /** While a scan or a repair runs, how often the card asks how it is going. */

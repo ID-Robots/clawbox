@@ -26,7 +26,7 @@ import {
   formatNextRun,
   jsonOrError,
   timeAgo,
-} from "@/components/clawkeep-ui";
+} from "./clawkeep-ui";
 import { formatBytesApart } from "@/lib/format-bytes";
 
 /**

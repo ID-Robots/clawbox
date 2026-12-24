@@ -3,10 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { formatBytes } from "@/lib/format-bytes";
-import StatusMessage from "./StatusMessage";
-import Switch from "./CodingAgentSwitch";
-import HelpTip from "./HelpTip";
-import { BTN_SECONDARY, FIELD } from "./coding-agent-ui";
+import Ask from "./coding/Ask";
+import { Button, Buttons, Field, Note, Pad, Row, Switch } from "./kit";
 
 /**
  * "Clean up old run folders" in the Coding Agent settings — the folder
@@ -108,6 +106,7 @@ export default function CodingAgentJanitorSection() {
   const [error, setError] = useState<string | null>(null);
   const [plan, setPlan] = useState<JanitorView["plan"] | null>(null);
   const [result, setResult] = useState<PassSummary | null>(null);
+  const [asking, setAsking] = useState(false);
 
   const load = useCallback(async (withPlan: boolean) => {
     const res = await fetch(withPlan ? `${ROUTE}?plan=1` : ROUTE, { cache: "no-store" });
@@ -202,99 +201,52 @@ export default function CodingAgentJanitorSection() {
   const last = view?.lastPass ?? null;
 
   return (
-    <div data-testid="coding-agent-janitor">
-      <div className="flex items-start justify-between gap-4 mt-4">
-        <div className="min-w-0 flex items-center gap-1.5">
-          <span className="text-xs font-medium text-[var(--text-secondary)]">{t("codingAgent.janitorLabel")}</span>
-          <HelpTip text={t("codingAgent.janitorHint")} label={t("codingAgent.janitorLabel")} testId="coding-agent-janitor-help" />
+    <div data-testid="coding-agent-janitor" className="co-block">
+      <Row label={t("codingAgent.janitorLabel")} help={t("codingAgent.janitorHint")}>
+        <Switch on={view?.settings.enabled ?? true} busy={busy === "enabled"} disabled={!view || busy !== null} label={t("codingAgent.janitorLabel")} testId="coding-agent-janitor-enabled" onChange={(next) => void save({ enabled: next }, "enabled")} />
+      </Row>
+      <Row label={t("codingAgent.janitorRetentionLabel")} wrap>
+        <div className="co-number">
+          <Field
+            quiet label={t("codingAgent.janitorRetentionLabel")} type="number" inputMode="numeric" min={view?.limits.minRetentionDays ?? 1} max={view?.limits.maxRetentionDays ?? 365} value={days}
+            disabled={!view || busy !== null} testId="coding-agent-janitor-days" onChange={(e) => setDays(e.target.value)} onBlur={commitDays} onKeyDown={(e) => { if (e.key === "Enter") commitDays(); }}
+          />
         </div>
-        <Switch
-          checked={view?.settings.enabled ?? true}
-          busy={busy === "enabled"}
-          disabled={!view || busy !== null}
-          label={t("codingAgent.janitorLabel")}
-          testId="coding-agent-janitor-enabled"
-          onChange={(next) => void save({ enabled: next }, "enabled")}
-        />
-      </div>
-      <div className="flex items-center justify-between gap-4 mt-3">
-        <label htmlFor="coding-agent-janitor-days" className="min-w-0 text-xs font-medium text-[var(--text-secondary)]">
-          {t("codingAgent.janitorRetentionLabel")}
-        </label>
-        <input
-          id="coding-agent-janitor-days"
-          type="number"
-          inputMode="numeric"
-          min={view?.limits.minRetentionDays ?? 1}
-          max={view?.limits.maxRetentionDays ?? 365}
-          value={days}
-          disabled={!view || busy !== null}
-          data-testid="coding-agent-janitor-days"
-          onChange={(e) => setDays(e.target.value)}
-          onBlur={commitDays}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") commitDays();
-          }}
-          className={`text-base sm:text-xs ${FIELD} w-28`}
-        />
-      </div>
-      <div className="flex flex-wrap gap-2 mt-3">
-        <button type="button" className={BTN_SECONDARY} disabled={!view || busy !== null} onClick={() => void preview()} data-testid="coding-agent-janitor-preview">
-          {busy === "plan" ? t("codingAgent.janitorChecking") : t("codingAgent.janitorPreview")}
-        </button>
-        <button type="button" className={BTN_SECONDARY} disabled={!view || busy !== null} onClick={() => void clean()} data-testid="coding-agent-janitor-clean">
-          {busy === "clean" ? t("codingAgent.janitorCleaning") : t("codingAgent.janitorCleanNow")}
-        </button>
-      </div>
-      {last && !result && (
-        <p className="mt-2 text-[11px] text-[var(--text-muted)]" data-testid="coding-agent-janitor-last">
-          {t("codingAgent.janitorLastPass", { when: new Date(last.at).toLocaleString(locale), removed: last.removed, trashed: last.trashed })}
-        </p>
-      )}
-      {result && (
-        <p className="mt-2 text-[11px] text-[var(--text-secondary)]" data-testid="coding-agent-janitor-result">
-          {t("codingAgent.janitorResult", {
-            removed: result.removed,
-            trashed: result.trashed,
-            pruned: result.pruned,
-            kept: result.kept,
-            size: formatBytes(result.freedBytes, locale) ?? "0 B",
-          })}
-        </p>
-      )}
-      {error && <StatusMessage type="error" message={error} />}
-      {plan && (
-        <div className="mt-3" data-testid="coding-agent-janitor-plan">
-          <p className="text-[11px] text-[var(--text-muted)]">
-            {plan.entries.length === 0
-              ? t("codingAgent.janitorNothing")
-              : t("codingAgent.janitorPlanSummary", { go: going, kept: plan.entries.length - going })}
-          </p>
-          {plan.entries.length > 0 && (
-            <ul className="mt-2 max-h-64 overflow-y-auto space-y-1 pr-1">
-              {plan.entries.map((e) => (
-                <li
-                  key={e.path}
-                  className="flex items-baseline justify-between gap-3 text-[11px]"
-                  data-testid="coding-agent-janitor-entry"
-                  data-action={e.action}
-                  data-reason={e.reason}
-                >
-                  <span className="min-w-0 truncate font-mono text-[var(--text-secondary)]" title={e.path}>
-                    {shortPath(e.path, plan.projectFolder)}
-                  </span>
-                  <span className={`shrink-0 ${e.action === "keep" ? "text-[var(--text-muted)]" : "text-[var(--coral-bright)]"}`}>
-                    {t(ACTION_KEY[e.action])}
-                    {" · "}
-                    {t(REASON_KEY[e.reason] ?? REASON_KEY.unknown)}
-                    {e.idleDays !== null ? ` · ${t("codingAgent.janitorIdle", { days: e.idleDays })}` : ""}
-                  </span>
-                </li>
-              ))}
-            </ul>
+      </Row>
+      <Pad>
+        <div className="co-fold">
+          {last && !result && <p className="k-small" data-testid="coding-agent-janitor-last">{t("codingAgent.janitorLastPass", { when: new Date(last.at).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }), removed: last.removed, trashed: last.trashed })}</p>}
+          <Buttons>
+            <Button small busy={busy === "plan"} disabled={!view || busy !== null} onClick={() => void preview()} testId="coding-agent-janitor-preview">{busy === "plan" ? t("codingAgent.janitorChecking") : t("codingAgent.janitorPreview")}</Button>
+            <Button small kind="quiet" busy={busy === "clean"} disabled={!view || busy !== null} onClick={() => setAsking(true)} testId="coding-agent-janitor-clean">{busy === "clean" ? t("codingAgent.janitorCleaning") : t("codingAgent.janitorCleanNow")}</Button>
+          </Buttons>
+          {result && (
+            <Note tone="good" testId="coding-agent-janitor-result">
+              {t("codingAgent.janitorResult", { removed: result.removed, trashed: result.trashed, pruned: result.pruned, kept: result.kept, size: formatBytes(result.freedBytes, locale) ?? "0 B" })}
+            </Note>
+          )}
+          {error && <Note tone="bad" testId="coding-agent-janitor-error">{error}</Note>}
+          {plan && (
+            <div className="co-plan-of" data-testid="coding-agent-janitor-plan">
+              <p className="k-small">{plan.entries.length === 0 ? t("codingAgent.janitorNothing") : t("codingAgent.janitorPlanSummary", { go: going, kept: plan.entries.length - going })}</p>
+              {plan.entries.length > 0 && (
+                <ul className="co-log">
+                  {plan.entries.map((e) => (
+                    <li key={e.path} data-testid="coding-agent-janitor-entry" data-action={e.action} data-reason={e.reason}>
+                      <span className="k-mono co-grow" title={e.path}>{shortPath(e.path, plan.projectFolder)}</span>
+                      <span className={e.action === "keep" ? "k-help" : "co-warn"}>
+                        {t(ACTION_KEY[e.action])}{" · "}{t(REASON_KEY[e.reason] ?? REASON_KEY.unknown)}
+                        {e.idleDays !== null ? ` · ${t("codingAgent.janitorIdle", { days: e.idleDays })}` : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
         </div>
-      )}
+      </Pad>
+      <Ask open={asking} title={t("codingAgent.app.cleanAsk")} yes={t("codingAgent.janitorCleanNow")} onNo={() => setAsking(false)} onYes={() => { setAsking(false); void clean(); }} testId="coding-agent-janitor-clean">{t("codingAgent.app.cleanAbout")}</Ask>
     </div>
   );
 }

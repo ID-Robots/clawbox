@@ -21,7 +21,7 @@ export function useCopy() {
   const { t, locale } = useT();
   return useMemo(
     () => ({
-      title: t('skills.title'),
+      title: t('app.skills'),
       subtitleWithCount: (n: number) =>
         t('skills.subtitleWithCount', { n: n.toLocaleString() }),
       subtitleFallback: t('skills.subtitleFallback'),

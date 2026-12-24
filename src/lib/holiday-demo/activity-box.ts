@@ -1,6 +1,7 @@
 "use client";
 
 import { json, wait, type AppAsk, type AppBox } from "./app-boxes";
+import { codingDesk } from "./coding-box";
 
 const URL_NOW = "/setup-api/activity";
 const TASKS = "/setup-api/background-jobs/tasks";
@@ -19,7 +20,6 @@ export function activityBox({ state, person, locale, harness }: AppAsk): AppBox 
   // A job in the background also has the desktop's own card in the corner, over the windows: not on an ordinary day.
   let running: Running[] = state === "new" ? [] : [
     { id: `${harness === "hermes" ? "hermes" : "gateway"}:main`, kind: "chat", agent: "main", title: say("What to sow in January", "Какво се сее през януари"), state: "running", step: steps[0], startedAt: born - 40_000, stop: chat("main"), ends: born + 90_000 },
-    { id: "run:watering", kind: "coding", agent: "claude-sonnet-5-6", title: say("Add a watering diary to the garden planner", "Дневник за поливане в градинския планер"), state: state === "attention" ? "paused" : "running", step: say("Running the tests", "Пуска тестовете"), startedAt: born - 26 * MIN, stop: { kind: "run", runId: "watering" } },
     { id: "automation:morning", kind: "automation", agent: null, title: say("Morning summary", "Сутрешно обобщение"), state: "running", step: null, startedAt: born - 3 * MIN, stop: null, ends: born + 3 * MIN },
     ...(state === "attention" ? [{ id: "task:voice", kind: "job" as const, agent: "clawbox", title: say("Downloading a new voice", "Изтегляне на нов глас"), state: "running" as const, step: say("Fetching the files", "Сваля файловете"), startedAt: born - 2 * MIN, stop: { kind: "task", taskId: "voice" }, ends: born + DOWNLOAD_MS }, { id: "automation:tidy", kind: "automation" as const, agent: null, title: say("Tidy up the downloads folder, sort the pictures by year and tell me what can be deleted", "Подреждане на папката с изтегленото, сортиране на снимките по години и списък какво може да се изтрие"), state: "queued" as const, step: null, startedAt: born - MIN, stop: null }] : []),
   ];
@@ -30,6 +30,8 @@ export function activityBox({ state, person, locale, harness }: AppAsk): AppBox 
     ...(state === "attention" ? [task("image", say("Drawing model", "Модел за рисуване"), "failed", born - 90 * MIN, 40)] : []),
   ];
   const far = () => Math.min(100, Math.round(34 + (66 * (Date.now() - born)) / DOWNLOAD_MS));
+  /** The Coding Agent's own tasks, as its box has them: stopped here, they are stopped there. */
+  const tasks = (): Running[] => (codingDesk()?.atWork() ?? []).filter((run) => !run.team).map((run) => ({ id: `run:${run.id}`, kind: "coding", agent: run.model ?? null, title: run.task.split("\n")[0], state: run.status === "paused" ? "paused" : "running", step: run.todos?.find((step) => step.status === "in_progress")?.content ?? null, startedAt: run.startedAt, stop: { kind: "run", runId: run.id } }));
   const settle = () => {
     const now = Date.now();
     for (const row of running) if (row.id === "task:voice" && row.ends && row.ends <= now) done.unshift(task("voice", row.title!, "succeeded", now, 100));
@@ -54,12 +56,11 @@ export function activityBox({ state, person, locale, harness }: AppAsk): AppBox 
       if (state === "trouble") return json({ runtime: harness, rows: [], sources: {}, error: "read_failed" });
       settle();
       return json({
-        runtime: harness, rows: running.map((row) => ({ id: row.id, kind: row.kind, runtime: harness, agent: row.agent, title: row.title, state: row.state, step: row.step, startedAt: row.startedAt, stop: row.stop })),
+        runtime: harness, rows: [...running, ...tasks()].map((row) => ({ id: row.id, kind: row.kind, runtime: harness, agent: row.agent, title: row.title, state: row.state, step: row.step, startedAt: row.startedAt, stop: row.stop })),
         sources: { [harness === "hermes" ? "hermes" : "gateway"]: "ok", coding: "ok", tasks: "ok", automations: state === "attention" ? "unavailable" : "ok" },
       });
     }
     if (path === "/setup-api/hermes/chat" && method === "DELETE" && url.searchParams.get("sessionKey") === "main" && running.some((row) => row.id === "hermes:main")) return drop("hermes:main");
-    if (path === "/setup-api/coding-agent/stop" && body.runId === "watering") return drop("run:watering");
     if (path === TASKS) {
       if (method === "POST") {
         const id = String(body.id ?? "");

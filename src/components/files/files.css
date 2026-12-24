@@ -20,11 +20,12 @@
 .fl-crumbs { flex: 1 1 auto; display: flex; align-items: center; overflow: hidden; font-size: 15px; }
 .fl-crumbs > span { display: flex; align-items: center; }
 .fl-crumbs .k-i { color: var(--k-ink-3); font-size: 17px; }
-.fl-crumbs span > button { min-width: 4ch; max-width: 260px; min-height: 32px; padding: 3px 7px; overflow: hidden; border: 0; border-radius: 8px; background: none; color: var(--k-ink-2); text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.fl-crumbs span > button { min-width: calc(5ch + 14px); max-width: 260px; min-height: 32px; padding: 3px 7px; overflow: hidden; border: 0; border-radius: 8px; background: none; color: var(--k-ink-2); text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .fl-crumbs span > button:hover { background: var(--k-over); color: var(--k-ink); }
 .fl-crumbs span > button:focus-visible { outline-offset: -2px; }
 .fl-crumbs span > button[aria-current] { color: var(--k-ink); font-weight: 640; }
-.fl-search { flex: 0 4 216px; min-width: 132px; margin-inline-start: 4px; }
+.fl-search { flex: 0 20 216px; min-width: 108px; margin-inline-start: 4px; }
+.fl-search input { text-overflow: ellipsis; }
 .fl-search-row { flex: none; padding: 4px 14px; }
 .fl-found { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; min-height: 44px; padding: 6px 16px; border-bottom: 1px solid var(--k-line); color: var(--k-ink-2); font-size: 13px; }
 .fl-found > span { flex: 1 1 200px; overflow-wrap: anywhere; }

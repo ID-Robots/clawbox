@@ -5,7 +5,7 @@ import { useT } from "./words";
 import { buildHarnessTestPrompt, dispatchChatMessage, notifyCodingAgentChanged } from "@/lib/ui-events";
 import StatusMessage from "@/components/StatusMessage";
 import DeviceCodeCard from "./DeviceCodeCard";
-import CodingAgentFolderPicker from "@/components/CodingAgentFolderPicker";
+import CodingAgentFolderPicker from "./CodingAgentFolderPicker";
 import Switch from "@/components/CodingAgentSwitch";
 import PaidFeatureGate, { PAID_GATE_POLL_MS, paidGateFace } from "./PaidFeatureGate";
 import { isPaidPlan } from "@/lib/paid-plan-gate";

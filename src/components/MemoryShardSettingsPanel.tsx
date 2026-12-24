@@ -5,7 +5,7 @@ import { useT } from "@/lib/i18n";
 import { enableBlockedBy } from "@/lib/paid-plan-gate";
 import MemoryShardEmbedderCard from "./MemoryShardEmbedderCard";
 import { PaidPlanNotice } from "./PaidFeatureGate";
-import { Button, DangerZone, Dialog, Note, PageHeader, Row, Section, Switch } from "./kit";
+import { Button, DangerZone, Dialog, Note, PageHeader, Pad, Row, Section, Switch } from "./kit";
 import InMemory from "./memory-shard/InMemory";
 import type { MemoryShardSettingsState } from "./memory-shard/model";
 import { useSwitch } from "./memory-shard/use-switch";
@@ -76,8 +76,7 @@ export default function MemoryShardSettingsPanel({ state, onChanged, onReset }: 
       <InMemory />
 
       <DangerZone title={t("clawkeep.memory.reset.title")}>
-        <p>{t("clawkeep.memory.reset.hint")}</p>
-        <Button kind="danger" disabled={turn.busy !== null} onClick={() => { turn.clearReset(); setSure(true); }} testId="memory-shard-reset">{t("clawkeep.memory.reset.button")}</Button>
+        <Pad><div className="k-split"><span>{t("clawkeep.memory.reset.hint")}</span><Button tone="bad" disabled={turn.busy !== null} onClick={() => { turn.clearReset(); setSure(true); }} testId="memory-shard-reset">{t("clawkeep.memory.reset.button")}</Button></div></Pad>
       </DangerZone>
       <Dialog open={sure} alert locked={turn.busy === "reset"} onClose={() => setSure(false)} title={t("mem.reset.question")} testId="memory-shard-reset-question"
         actions={<><Button kind="quiet" disabled={turn.busy !== null} onClick={() => setSure(false)}>{t("cancel")}</Button><Button kind="danger" busy={turn.busy === "reset"} onClick={() => void reset()} testId="memory-shard-reset-confirm">{t("clawkeep.memory.reset.button")}</Button></>}>

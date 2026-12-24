@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
-import StatusMessage from "./StatusMessage";
+import Ask from "./coding/Ask";
 import DeviceCodeCard from "./DeviceCodeCard";
-import { BTN_SECONDARY, CARD, FIELD } from "./coding-agent-ui";
+import { Button, Fold, InKit, Note, Pad, SecretField, Status } from "./kit";
 
 /**
  * Settings → Coding Agent: the owner's OWN OpenAI account, for runs set to
@@ -43,7 +43,6 @@ export interface OpenAIState {
   login?: CodexLogin | null;
 }
 
-const CONFIRM_MS = 5_000;
 /** How often a pending sign-in is asked about. */
 const POLL_MS = 3_000;
 
@@ -60,9 +59,12 @@ function clock(at: number): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-export default function CodingAgentOpenAICard({ onChanged }: {
+export default function CodingAgentOpenAICard({ onChanged, open, onToggle }: {
   /** Fired after any change, so the panel re-reads readiness. */
   onChanged?: () => void;
+  /** Opened from outside, by the button beside the account's name. */
+  open?: boolean;
+  onToggle?: (open: boolean) => void;
 }) {
   const { t } = useT();
   const [state, setState] = useState<OpenAIState | null>(null);
@@ -71,28 +73,12 @@ export default function CodingAgentOpenAICard({ onChanged }: {
   const [busy, setBusy] = useState<"save" | "remove" | "login" | "signout" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<"remove" | "signout" | null>(null);
+  const [asking, setAsking] = useState<"key" | "login" | null>(null);
   const [login, setLogin] = useState<CodexLogin | null>(null);
-  const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onChangedRef = useRef(onChanged);
   useEffect(() => { onChangedRef.current = onChanged; }, [onChanged]);
   /** Writes started; a read issued before the latest one is dropped (see the Anthropic card). */
   const writes = useRef(0);
-
-  const disarm = useCallback(() => {
-    if (confirmTimer.current) clearTimeout(confirmTimer.current);
-    confirmTimer.current = null;
-    setConfirm(null);
-  }, []);
-  const arm = (what: "remove" | "signout") => {
-    if (confirmTimer.current) clearTimeout(confirmTimer.current);
-    confirmTimer.current = setTimeout(() => {
-      confirmTimer.current = null;
-      setConfirm(null);
-    }, CONFIRM_MS);
-    setConfirm(what);
-  };
-  useEffect(() => () => { if (confirmTimer.current) clearTimeout(confirmTimer.current); }, []);
 
   const load = useCallback(async () => {
     const issuedAt = writes.current;
@@ -108,6 +94,8 @@ export default function CodingAgentOpenAICard({ onChanged }: {
     }
   }, []);
 
+  // The card has no other moment to ask, and each answer is one render.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
 
   const readError = async (res: Response, fallback: string): Promise<string> => {
@@ -233,123 +221,51 @@ export default function CodingAgentOpenAICard({ onChanged }: {
     return () => { stopped = true; clearInterval(timer); };
   }, [pendingId, applyLogin, t]);
 
-  const stateLine = () => {
-    if (!read) return <span className="text-[11px] text-[var(--text-muted)]" data-testid="coding-agent-openai-state">{t("codingAgent.openaiUnknown")}</span>;
-    if (state?.status === "limited" && state.limitedUntil) {
-      return <span className="text-[11px] text-amber-400" data-testid="coding-agent-openai-state" data-status="limited">{t("codingAgent.openaiLimited", { time: clock(state.limitedUntil) })}</span>;
-    }
-    if (state?.source === "key") return <span className="text-[11px] text-emerald-400" data-testid="coding-agent-openai-state" data-status="connected">{t("codingAgent.openaiViaKey")}</span>;
-    if (state?.source === "chatgpt") return <span className="text-[11px] text-emerald-400" data-testid="coding-agent-openai-state" data-status="connected">{t("codingAgent.openaiViaChatgpt")}</span>;
-    return <span className="text-[11px] text-[var(--text-muted)]" data-testid="coding-agent-openai-state" data-status="disconnected">{t("codingAgent.openaiOff")}</span>;
-  };
-
+  const [tone, status, says] = !read ? ["busy", undefined, t("codingAgent.openaiUnknown")] as const
+    : state?.status === "limited" && state.limitedUntil ? ["warn", "limited", t("codingAgent.openaiLimited", { time: clock(state.limitedUntil) })] as const
+      : state?.source === "key" ? ["good", "connected", t("codingAgent.openaiViaKey")] as const
+        : state?.source === "chatgpt" ? ["good", "connected", t("codingAgent.openaiViaChatgpt")] as const
+          : [undefined, "disconnected", t("codingAgent.openaiOff")] as const;
   return (
-    <div className={CARD} data-testid="coding-agent-openai-card">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="material-symbols-rounded text-[var(--text-muted)]" style={{ fontSize: 16 }} aria-hidden="true">key</span>
-          <span className="text-xs text-[var(--text-secondary)]">{t("codingAgent.openaiTitle")}</span>
-          {stateLine()}
+    <Fold
+      plain open={open} onToggle={onToggle} icon="key" title={t("codingAgent.openaiTitle")} testId="coding-agent-openai-card" buttonTestId="coding-agent-openai-open"
+      about={<span data-testid="coding-agent-openai-state" data-status={status}>{tone ? <Status tone={tone}>{says}</Status> : says}</span>}
+    >
+      <Pad>
+        <div className="co-fold">
+          <p className="k-small">{t("codingAgent.openaiHint")}</p>
+          {read && state && !state.codexInstalled && <Note tone="warn" live={false} testId="coding-agent-openai-no-codex">{t("codingAgent.openaiNoCodex")}</Note>}
+          <form className="co-key" onSubmit={(e) => { e.preventDefault(); if (busy === null) void save(); }}>
+            <SecretField
+              label={t("codingAgent.openaiKeyLabel")} show={t("set.show")} hide={t("set.hide")} placeholder={t("codingAgent.openaiKeyPlaceholder")}
+              value={draft} onChange={(e) => setDraft(e.target.value)} disabled={busy !== null} testId="coding-agent-openai-key"
+            />
+            <Button type="submit" busy={busy === "save"} disabled={busy !== null || draft.trim() === ""} testId="coding-agent-openai-save">{busy === "save" ? t("codingAgent.openaiSaving") : t("codingAgent.openaiSave")}</Button>
+          </form>
+          {!login && !(read && state?.hasLogin) && (
+            <Button icon="login" busy={busy === "login"} disabled={busy !== null || (read && state?.codexInstalled === false)} onClick={() => void startLogin()} testId="coding-agent-openai-signin">{busy === "login" ? t("codingAgent.openaiSigningIn") : t("codingAgent.openaiSignIn")}</Button>
+          )}
+          {login?.verificationUrl && login.userCode && (
+            <div className="co-code" data-testid="coding-agent-openai-login">
+              <InKit value={true}><DeviceCodeCard code={login.userCode} verificationUrl={login.verificationUrl} polling testId="coding-agent-openai-device" actions={<Button kind="quiet" onClick={() => void cancelLogin()} testId="coding-agent-openai-signin-cancel">{t("codingAgent.openaiCancel")}</Button>} /></InKit>
+            </div>
+          )}
+          {/* Both are there: which one a task uses, so removing one is not a surprise. */}
+          {read && state?.hasKey && state.hasLogin && <p className="k-small" data-testid="coding-agent-openai-both-note">{t("codingAgent.openaiBothNote")}</p>}
+          {note && <Note testId="coding-agent-openai-note">{note}</Note>}
+          {error && <Note tone="bad" testId="coding-agent-openai-error">{error}</Note>}
+          {read && (state?.hasKey || state?.hasLogin) && (
+            <div className="co-refs">
+              {state.hasKey && <Button small kind="quiet" busy={busy === "remove"} disabled={busy !== null} onClick={() => setAsking("key")} testId="coding-agent-openai-remove">{t("codingAgent.openaiRemove")}</Button>}
+              {state.hasLogin && <Button small kind="quiet" busy={busy === "signout"} disabled={busy !== null} onClick={() => setAsking("login")} testId="coding-agent-openai-signout">{t("codingAgent.openaiSignOut")}</Button>}
+            </div>
+          )}
         </div>
-        {read && state?.hasKey && (
-          <button
-            type="button"
-            onClick={() => { if (confirm === "remove") { disarm(); void removeWhat("key"); } else arm("remove"); }}
-            onBlur={disarm}
-            disabled={busy !== null}
-            data-testid="coding-agent-openai-remove"
-            className={`text-[11px] px-2.5 py-1 rounded-lg border transition-colors disabled:opacity-50 shrink-0 ${
-              confirm === "remove" ? "border-red-400/40 text-red-300 hover:bg-red-400/10" : "border-white/10 text-[var(--text-muted)] hover:bg-white/5"
-            }`}
-          >
-            {confirm === "remove" ? t("codingAgent.openaiRemoveConfirm") : t("codingAgent.openaiRemove")}
-          </button>
-        )}
-      </div>
-
-      <p className="mt-2 text-[11px] text-[var(--text-muted)] leading-relaxed">{t("codingAgent.openaiHint")}</p>
-
-      {read && state && !state.codexInstalled && (
-        <p className="mt-2 text-[11px] text-amber-400 leading-relaxed" data-testid="coding-agent-openai-no-codex">{t("codingAgent.openaiNoCodex")}</p>
-      )}
-
-      <div className="flex items-center gap-2 mt-2.5">
-        <input
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          aria-label={t("codingAgent.openaiKeyLabel")}
-          placeholder={t("codingAgent.openaiKeyPlaceholder")}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") void save(); }}
-          disabled={busy !== null}
-          data-testid="coding-agent-openai-key"
-          className={`flex-1 min-w-0 text-base sm:text-xs ${FIELD}`}
-        />
-        <button
-          type="button"
-          onClick={() => void save()}
-          disabled={busy !== null || draft.trim() === ""}
-          data-testid="coding-agent-openai-save"
-          className={BTN_SECONDARY}
-        >
-          {busy === "save" ? t("codingAgent.openaiSaving") : t("codingAgent.openaiSave")}
-        </button>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 mt-2.5">
-        {!login && !(read && state?.hasLogin) && (
-          <button
-            type="button"
-            onClick={() => void startLogin()}
-            disabled={busy !== null || (read && state?.codexInstalled === false)}
-            data-testid="coding-agent-openai-signin"
-            className={BTN_SECONDARY}
-          >
-            <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">login</span>
-            {busy === "login" ? t("codingAgent.openaiSigningIn") : t("codingAgent.openaiSignIn")}
-          </button>
-        )}
-        {read && state?.hasLogin && (
-          <button
-            type="button"
-            onClick={() => { if (confirm === "signout") { disarm(); void removeWhat("login"); } else arm("signout"); }}
-            onBlur={disarm}
-            disabled={busy !== null}
-            data-testid="coding-agent-openai-signout"
-            className={`text-[11px] px-2.5 py-1 rounded-lg border transition-colors disabled:opacity-50 ${
-              confirm === "signout" ? "border-red-400/40 text-red-300 hover:bg-red-400/10" : "border-white/10 text-[var(--text-muted)] hover:bg-white/5"
-            }`}
-          >
-            {confirm === "signout" ? t("codingAgent.openaiSignOutConfirm") : t("codingAgent.openaiSignOut")}
-          </button>
-        )}
-      </div>
-
-      {login?.verificationUrl && login.userCode && (
-        <div className="mt-2.5" data-testid="coding-agent-openai-login">
-          <DeviceCodeCard
-            code={login.userCode}
-            verificationUrl={login.verificationUrl}
-            polling
-            testId="coding-agent-openai-device"
-            actions={(
-              <button type="button" onClick={() => void cancelLogin()} data-testid="coding-agent-openai-signin-cancel" className={BTN_SECONDARY}>
-                {t("codingAgent.openaiCancel")}
-              </button>
-            )}
-          />
-        </div>
-      )}
-
-      {/* Both are there: which one a run uses, so removing one is not a surprise. */}
-      {read && state?.hasKey && state.hasLogin && (
-        <p className="mt-2 text-[11px] text-[var(--text-muted)]" data-testid="coding-agent-openai-both-note">{t("codingAgent.openaiBothNote")}</p>
-      )}
-
-      {note && <StatusMessage type="info" message={note} />}
-      {error && <StatusMessage type="error" message={error} />}
-    </div>
+      </Pad>
+      <Ask
+        open={asking !== null} title={asking === "login" ? t("codingAgent.app.signOutChatgptAsk") : t("codingAgent.app.removeKeyAsk", { name: "OpenAI" })} yes={asking === "login" ? t("codingAgent.openaiSignOut") : t("codingAgent.openaiRemove")}
+        onNo={() => setAsking(null)} onYes={() => { const what = asking; setAsking(null); if (what) void removeWhat(what); }} testId={asking === "login" ? "coding-agent-openai-signout" : "coding-agent-openai-remove"}
+      >{t(asking === "login" ? "codingAgent.app.signOutChatgptAbout" : "codingAgent.app.removeKeyAbout")}</Ask>
+    </Fold>
   );
 }

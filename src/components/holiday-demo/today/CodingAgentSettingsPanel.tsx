@@ -16,15 +16,15 @@ import {
 import { codingModelName } from "@/lib/coding-model-names";
 import StatusMessage from "@/components/StatusMessage";
 import DeviceCodeCard from "./DeviceCodeCard";
-import CodingAgentRulesCard from "@/components/CodingAgentRulesCard";
-import CodingAgentSecretsCard from "@/components/CodingAgentSecretsCard";
-import CodingAgentJanitorSection from "@/components/CodingAgentJanitorSection";
+import CodingAgentRulesCard from "./CodingAgentRulesCard";
+import CodingAgentSecretsCard from "./CodingAgentSecretsCard";
+import CodingAgentJanitorSection from "./CodingAgentJanitorSection";
 // The toggle lives in its own module now — the secrets card draws one too.
 import Switch from "@/components/CodingAgentSwitch";
-import CodingAgentAnthropicCard from "@/components/CodingAgentAnthropicCard";
+import CodingAgentAnthropicCard from "./CodingAgentAnthropicCard";
 import CodingAgentOpenAICard from "./CodingAgentOpenAICard";
-import CodingRunHistoryCard from "@/components/CodingRunHistoryCard";
-import CodingAgentFolderPicker from "@/components/CodingAgentFolderPicker";
+import CodingRunHistoryCard from "./CodingRunHistoryCard";
+import CodingAgentFolderPicker from "./CodingAgentFolderPicker";
 import type { HistoryRetentionMode } from "@/lib/coding-run-history";
 import type { ClaudeRepair, ClaudeRepairReason } from "@/lib/coding-harness-repair";
 import type { PrBodyTaskMode } from "@/lib/coding-pr-body";

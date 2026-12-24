@@ -3,6 +3,7 @@ import type { DemoScene, Director } from "@/lib/chat-demo/director";
 import type { ReplyBook, ReplyPage } from "@/lib/chat-demo/reply-books";
 import { turnPage } from "@/lib/chat-demo/scenes";
 import { BOOKS, DRAFTS, type TalkLanguage } from "./books";
+import { codingReply } from "./coding-talk";
 
 /**
  * The free conversation of the demo desktop: what is typed or pressed is looked
@@ -112,6 +113,9 @@ export function talker(language: TalkLanguage): (stage: Director, turn: DemoTurn
   return async (stage, turn) => {
     const state = states.get(turn.key) ?? newTalk(language);
     states.set(turn.key, state);
+    // What the Coding Agent's own cards send is a task for it, not talk.
+    const coding = codingReply(turn.text, language);
+    if (coding) { await turnPage(stage, turn, BOOKS[language], { label: "", send: turn.text, reply: coding.reply, tools: coding.tools, next: [] }); return; }
     const { language: spoken, page } = reply(state, turn.text);
     await turnPage(stage, turn, BOOKS[spoken], page);
     if (page.builds) void build(stage).catch(() => undefined);

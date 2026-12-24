@@ -4,7 +4,6 @@ import { useEffect, useRef, useState, type ComponentType } from "react";
 import { DemoBox, demoBrowser } from "@/lib/chat-demo/backend";
 import { Director } from "@/lib/chat-demo/director";
 import { mockWindowFor } from "@/components/desk-mockup/MockWindow";
-import { appsBox } from "@/lib/holiday-demo/apps-box";
 import { settingsBox } from "@/lib/holiday-demo/settings-box";
 import { appBoxes } from "@/lib/holiday-demo/app-boxes";
 import { setPageReplySource } from "@/lib/chat-reply-suggestions";
@@ -44,7 +43,7 @@ function raise(ask: DemoAsk) {
   // Every app is the real one, on the pretend box: Settings and the other apps have their own. While a scene plays, the scene's box is the one that is right.
   const free = scene === FREE;
   const who = { person: ask.who ?? "owner", locale, harness, monitors: ask.monitors === "2" } as const;
-  installOneBox(box, locale, free ? settingsBox({ ...who, state: ask.box === "new" || !ask.box ? "calm" : ask.box }) : undefined, free ? appBoxes({ ...who, state: ask.box ?? "calm" }) : undefined, free ? appsBox() : undefined);
+  installOneBox(box, locale, free ? settingsBox({ ...who, state: ask.box === "new" || !ask.box ? "calm" : ask.box }) : undefined, free ? appBoxes({ ...who, state: ask.box ?? "calm" }) : undefined);
   document.documentElement.dataset.demoLocale = locale;
   writeChatTheme(ask.theme);
   setMockWindowContent((app, settings, own = {}) => {

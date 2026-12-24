@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useT } from "@/lib/i18n";
 import { ALLOW_RULE_REFUSAL_KEYS, isAllowRuleRefusal } from "@/lib/coding-permission-rules";
 import { type RunInputs } from "./CodingTaskDialog";
-import { BTN_QUIET, BTN_SECONDARY, INSET_SURFACE } from "./coding-agent-ui";
+import { Button, Buttons, Icon, Note, Section, Status } from "./kit";
 
 /**
  * The "Not allowed" panel on a run's page — and the one place the owner can
@@ -126,139 +126,50 @@ export default function CodingRunDenials({
   };
 
   return (
-    <div
-      className="mt-3 rounded-xl bg-amber-500/[0.05] border border-amber-500/30 px-4 py-3"
-      data-testid="coding-agent-denied"
-    >
-      <p className="text-[11px] font-medium text-amber-400">{t("codingAgent.deniedTitle")}</p>
-      <ul className="mt-1 space-y-1.5">
-        {rows.map((row, i) => {
-          // Saved is still keyed by the RULE, and deliberately: when one rule
-          // covers two refusals, allowing it answers both, and saying so on
-          // only one of them would be the less honest answer.
-          const isSaved = row.rule !== null && saved.includes(row.rule);
-          const isArmed = row.rule !== null && armed === i;
-          // A refusal only gets a sentence when there was a candidate rule to
-          // judge. `protected` — the owner's own case, a credential store or
-          // this box's state — gets the short note the panel is built around;
-          // every other code gets the validator's own wording.
-          const refusalKey = isAllowRuleRefusal(row.refusal)
-            ? (row.refusal === "protected" ? "codingAgent.allowProtected" : ALLOW_RULE_REFUSAL_KEYS[row.refusal])
-            : null;
-          return (
-            <li key={`${row.text}-${i}`} data-testid="coding-agent-denied-row">
-              <span className="text-[11px] font-mono text-[var(--text-muted)] break-all">{row.text}</span>
-
-              {/* Nothing to offer and nothing to explain: an older record, a
-                  refused command, a target that could not be read. */}
-              {row.rule === null && refusalKey !== null && (
-                <span
-                  className="block mt-0.5 text-[11px] text-[var(--text-muted)] opacity-70"
-                  data-testid="coding-agent-denied-protected"
-                >
-                  {t(refusalKey)}
-                </span>
-              )}
-
-              {row.rule !== null && !isSaved && !isArmed && (
-                <button
-                  type="button"
-                  onClick={() => { setError(null); setArmed(i); }}
-                  data-testid={`coding-agent-allow-${runId}-${i}`}
-                  className={`${BTN_QUIET} mt-1`}
-                >
-                  {t("codingAgent.allowNextTime")}
-                </button>
-              )}
-
-              {/* The confirmation. The rule is shown VERBATIM, because it is
-                  what will be stored and what the CLI will be started with —
-                  a paraphrase would be a different permission. */}
-              {row.rule !== null && isArmed && (
-                <div className={`${INSET_SURFACE} mt-1.5 px-3 py-2`} data-testid="coding-agent-allow-confirm">
-                  <p className="text-[11px] font-medium text-[var(--text-secondary)]">
-                    {t("codingAgent.allowConfirmTitle")}
-                  </p>
-                  <code className="block mt-1 text-[11px] font-mono text-amber-300 break-all">{row.rule}</code>
-                  <p className="mt-1 text-[11px] text-[var(--text-muted)] leading-relaxed">
-                    {t("codingAgent.allowConfirmHint")}
-                  </p>
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => void save(row.rule as string)}
-                      disabled={busy !== null}
-                      data-testid={`coding-agent-allow-save-${runId}-${i}`}
-                      className={BTN_SECONDARY}
-                    >
-                      {t("codingAgent.allowSave")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setArmed(null)}
-                      disabled={busy !== null}
-                      data-testid={`coding-agent-allow-cancel-${runId}-${i}`}
-                      className={BTN_QUIET}
-                    >
-                      {t("codingAgent.allowCancel")}
-                    </button>
-                  </div>
+    <div className="co-page" data-testid="coding-agent-denied">
+      <Section title={t("codingAgent.app.refusedTitle")} about={t("codingAgent.app.refusedAbout")}>
+        <ul className="co-results">
+          {rows.map((row, i) => {
+            // Saved is keyed by the RULE, and deliberately: when one rule covers two refusals, allowing it answers both.
+            const isSaved = row.rule !== null && saved.includes(row.rule);
+            const isArmed = row.rule !== null && armed === i;
+            // A refusal only gets a sentence when there was a candidate rule to judge. `protected` (a credential store, this box's
+            // state) gets the short note; every other code gets the validator's own wording. An older record gets nothing.
+            const refusalKey = isAllowRuleRefusal(row.refusal) ? (row.refusal === "protected" ? "codingAgent.allowProtected" : ALLOW_RULE_REFUSAL_KEYS[row.refusal]) : null;
+            return (
+              <li key={`${row.text}-${i}`} data-testid="coding-agent-denied-row">
+                <Icon name={isSaved ? "check_circle" : "block"} />
+                <div>
+                  <span className="k-mono">{row.text}</span>
+                  {row.rule === null && refusalKey !== null && <span className="k-small" data-testid="coding-agent-denied-protected">{t(refusalKey)}</span>}
+                  {/* The question shows the rule VERBATIM: it is what will be stored and what the tool will be started with. */}
+                  {isArmed && (
+                    <div className="co-ask-here" role="group" aria-label={t("codingAgent.allowConfirmTitle")} data-testid="coding-agent-allow-confirm">
+                      <strong>{t("codingAgent.allowConfirmTitle")}</strong>
+                      <code className="k-mono">{row.rule}</code>
+                      <span className="k-small">{t("codingAgent.allowConfirmHint")}</span>
+                      <Buttons>
+                        <Button small busy={busy !== null} onClick={() => void save(row.rule as string)} testId={`coding-agent-allow-save-${runId}-${i}`}>{t("codingAgent.allowSave")}</Button>
+                        <Button small kind="quiet" disabled={busy !== null} onClick={() => setArmed(null)} testId={`coding-agent-allow-cancel-${runId}-${i}`}>{t("codingAgent.allowCancel")}</Button>
+                      </Buttons>
+                    </div>
+                  )}
+                  {isSaved && <Status tone="good" live testId="coding-agent-allow-saved">{t("codingAgent.allowSaved")}</Status>}
                 </div>
-              )}
-
-              {isSaved && (
-                <span className="block mt-1 text-[11px] text-emerald-400" data-testid="coding-agent-allow-saved">
-                  {t("codingAgent.allowSaved")}
-                </span>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {/* `role="alert"`, the app's own pattern for an async refusal
-          (NewAppWizardCard, as the former ImportProjectPanel did): this paragraph appears only
-          after the save comes back, so with no live region a screen-reader
-          owner presses Allow and is told nothing at all. */}
-      {error && (
-        <p role="alert" className="mt-1.5 text-[11px] text-red-300" data-testid="coding-agent-allow-error">{error}</p>
-      )}
-
-      {/* ONE Resume for the run, under the whole list rather than inside a row:
-          it is about the run and not about the refusal, and two refusals
-          answered by one rule would otherwise have drawn it twice.
-          Only a PAUSED run can carry on in place, and it is offered at all
-          because the permission just granted is of no use to THIS run until it
-          does — a resume re-reads the owner's list. */}
-      {resumable && saved.length > 0 && (
-        <div className="mt-2">
-          <span className="block text-[11px] text-[var(--text-muted)] leading-relaxed">
-            {t("codingAgent.allowResumeHint")}
-          </span>
-          <button
-            type="button"
-            onClick={() => onResume?.()}
-            data-testid={`coding-agent-allow-resume-${runId}`}
-            className={`${BTN_SECONDARY} mt-1`}
-          >
-            {t("codingAgent.resume")}
-          </button>
-        </div>
-      )}
-      <p className="text-[11px] text-[var(--text-muted)] opacity-60 mt-1 leading-relaxed">
-        {t("codingAgent.deniedHelp")}
-      </p>
-      {/* Where a file a run may read actually lives. The refusal that brought
-          the owner here is very often a read of an asset the assistant made
-          for the task and left in its own media folder — which no rule can
-          ever open, so "Allow next time" is not the answer and this is. */}
-      {inputs?.dir && inputs?.shared && (
-        <p
-          className="text-[11px] text-[var(--text-muted)] opacity-60 mt-1 leading-relaxed break-all"
-          data-testid="coding-agent-denied-inputs"
-        >
-          {t("codingAgent.deniedInputs", { folder: inputs.dir, shared: inputs.shared })}
-        </p>
-      )}
+                {row.rule !== null && !isSaved && !isArmed && <Button small onClick={() => { setError(null); setArmed(i); }} testId={`coding-agent-allow-${runId}-${i}`}>{t("codingAgent.allowNextTime")}</Button>}
+              </li>
+            );
+          })}
+        </ul>
+        {error && <div className="co-in"><Note tone="bad" title={error} testId="coding-agent-allow-error" /></div>}
+        {/* ONE Resume for the run, under the whole list: it is about the run and not about the refusal. Only a PAUSED run can carry
+            on in place, and the permission just granted is of no use to THIS run until it does. */}
+        {resumable && saved.length > 0 && (
+          <div className="co-in"><Note live={false} action={<Button small icon="play_arrow" onClick={() => onResume?.()} testId={`coding-agent-allow-resume-${runId}`}>{t("codingAgent.resume")}</Button>}>{t("codingAgent.allowResumeHint")}</Note></div>
+        )}
+        {/* Where a file a run may read actually lives: a file the assistant left in its own media folder no rule can ever open. */}
+        {inputs?.dir && inputs?.shared && <p className="co-in k-small" data-testid="coding-agent-denied-inputs">{t("codingAgent.deniedInputs", { folder: inputs.dir, shared: inputs.shared })}</p>}
+      </Section>
     </div>
   );
 }

@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "./words";
-import ClawKeepArt from "@/components/ClawKeepArt";
+import ClawKeepArt from "./ClawKeepArt";
 import StatusMessage from "@/components/StatusMessage";
 import { PairChallengeCard, type PairStartResponse } from "./ClawKeepPairChallengeCard";
 import { BTN_PRIMARY, BTN_SECONDARY, CARD, FIELD } from "@/components/coding-agent-ui";
-import { WEEKDAY_LABEL_KEYS, jsonOrError } from "@/components/clawkeep-ui";
+import { WEEKDAY_LABEL_KEYS, jsonOrError } from "./clawkeep-ui";
 
 /**
  * ClawKeep's first-run wizard: what it is, pair the box with the portal, seal

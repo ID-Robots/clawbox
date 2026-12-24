@@ -2,6 +2,7 @@
 
 import type { ApiApp } from "@/components/store/model";
 import type { HermesSkill, HermesSkillDetail, InstalledHermesSkill } from "@/lib/hermes-skills";
+import { appAddress } from "./app-page";
 import { json, wait, type AppAsk, type AppBox, type AppCall } from "./app-boxes";
 import { askedOf, facetsOf, type Listed } from "./store-lists";
 
@@ -75,7 +76,7 @@ function openclawStore({ state }: AppAsk): AppBox {
         // Two people offer this one; the second try, with the name of one of them, goes through.
         if (id === "photo-sorter") return json({ ok: false, code: "ambiguous", matches: [{ ownerHandle: "darkroom", ref: "@darkroom/photo-sorter" }, { ownerHandle: "albumworks", ref: "@albumworks/photo-sorter" }] }, 409);
         if (state === "attention" && !tried.has(id)) { tried.add(id); return json({ ok: false, code: "rate_limited", retryable: true }, 429); }
-        if (body.source === "clawbox") return json({ ok: true, registered: true, webappUrl: "about:blank" });
+        if (body.source === "clawbox") return json({ ok: true, registered: true, webappUrl: appAddress(id) });
         if (id === "voice-channel") return json({ ok: true, enabled: false, detail: "It is installed but switched off until it has an address of your own. Set it with: openclaw config set plugins.voice-channel.url" });
         return json({ ok: true, clawhub: { success: true }, enabled: true });
       }

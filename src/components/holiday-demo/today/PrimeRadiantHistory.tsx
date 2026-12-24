@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useT } from "./words";
-import { ConfirmDialog } from "@/components/clawkeep-ui";
+import { ConfirmDialog } from "./clawkeep-ui";
 import { BTN_DANGER, BTN_SECONDARY, CARD_SURFACE, FIELD, INSET_SURFACE } from "@/components/coding-agent-ui";
 import {
   API,
