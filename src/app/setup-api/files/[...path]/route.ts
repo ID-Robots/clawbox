@@ -44,6 +44,8 @@ const MIME_TYPES: Record<string, string> = {
   pdf: 'application/pdf', txt: 'text/plain', html: 'text/html', css: 'text/css',
   js: 'text/javascript', json: 'application/json', md: 'text/markdown',
   mp4: 'video/mp4', webm: 'video/webm', mp3: 'audio/mpeg', wav: 'audio/wav',
+  // Without its own type a phone saves an .apk as .bin and will not install it.
+  apk: 'application/vnd.android.package-archive', zip: 'application/zip',
 };
 
 // The rename and delete handlers' answer for a directory that HOLDS the box's
