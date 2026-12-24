@@ -22,10 +22,14 @@ vi.mock("@/components/ChatPopup", () => ({
     windowTitle?: string;
     windowAt?: { x: number; y: number } | null;
     floatingZIndex?: number;
+    isOpen?: boolean;
     onClose: () => void;
     onFocus?: () => void;
     onOpenInWindow?: (session: string, title: string, at: { x: number; y: number } | null) => void;
     onTabGone?: (session: string) => void;
+    onBackToMain?: (session: string) => void;
+    windowedSessions?: readonly string[];
+    openTab?: { key: string; seq: number } | null;
   }) => props.windowSession ? (
     <div
       data-testid="chat-window-stub"
@@ -36,9 +40,15 @@ vi.mock("@/components/ChatPopup", () => ({
     >
       <button onClick={() => props.onFocus?.()}>focus</button>
       <button onClick={props.onClose}>close</button>
+      <button onClick={() => props.onBackToMain?.(props.windowSession!)}>back to main</button>
     </div>
   ) : (
-    <div data-testid="chat-main-stub">
+    <div
+      data-testid="chat-main-stub"
+      data-open={String(props.isOpen)}
+      data-windowed={JSON.stringify(props.windowedSessions)}
+      data-open-tab={JSON.stringify(props.openTab)}
+    >
       {props.onOpenInWindow && (
         <>
           <button onClick={() => props.onOpenInWindow?.(LISBON, "Lisbon trip", { x: 40, y: 60 })}>open lisbon</button>
@@ -153,6 +163,41 @@ describe("chat tabs in windows of their own, on the desktop", () => {
     fireEvent.click(within(main).getByText("close lisbon tab"));
     await waitFor(() => expect(chatWindows()).toHaveLength(1));
     expect(chatWindows()[0].getAttribute("data-session")).toBe(SINTRA);
+  });
+
+  it("a window's way back closes it, opens the chat if it was closed, and asks the chat for that tab — each time", async () => {
+    render(<ChromeDesktop />);
+    const main = await screen.findByTestId("chat-main-stub");
+    expect(main.getAttribute("data-open")).toBe("false");
+    fireEvent.click(within(main).getByText("open lisbon"));
+    fireEvent.click(within(main).getByText("open sintra"));
+    await waitFor(() => expect(chatWindows()).toHaveLength(2));
+    // The chat knows which tabs are in windows, so its strip can mark them.
+    expect(JSON.parse(main.getAttribute("data-windowed")!)).toEqual([LISBON, SINTRA]);
+
+    fireEvent.click(within(windowFor(LISBON)).getByText("back to main"));
+    await waitFor(() => expect(chatWindows()).toHaveLength(1));
+    expect(chatWindows()[0].getAttribute("data-session")).toBe(SINTRA);
+    expect(screen.getByTestId("chat-main-stub").getAttribute("data-open")).toBe("true");
+    expect(JSON.parse(screen.getByTestId("chat-main-stub").getAttribute("data-open-tab")!)).toEqual({ key: LISBON, seq: 1 });
+    expect(JSON.parse(screen.getByTestId("chat-main-stub").getAttribute("data-windowed")!)).toEqual([SINTRA]);
+
+    // Another window handed back is another request, so the chat shows it too.
+    fireEvent.click(within(windowFor(SINTRA)).getByText("back to main"));
+    await waitFor(() => expect(chatWindows()).toHaveLength(0));
+    expect(JSON.parse(screen.getByTestId("chat-main-stub").getAttribute("data-open-tab")!)).toEqual({ key: SINTRA, seq: 2 });
+  });
+
+  it("on a phone-size screen no tab counts as being in a window: none is drawn there", async () => {
+    render(<ChromeDesktop />);
+    const main = await screen.findByTestId("chat-main-stub");
+    fireEvent.click(within(main).getByText("open lisbon"));
+    await waitFor(() => expect(chatWindows()).toHaveLength(1));
+
+    Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
+    fireEvent(window, new Event("resize"));
+    await waitFor(() => expect(chatWindows()).toHaveLength(0));
+    expect(JSON.parse(screen.getByTestId("chat-main-stub").getAttribute("data-windowed") ?? "[]")).toEqual([]);
   });
 
   it("cascades a window the chat places where another of its windows already opened", async () => {

@@ -67,6 +67,8 @@ function Set() {
       else director.setPaused(event.data.do === "pause");
     };
     window.addEventListener("message", onMessage);
+    const ready: DemoReport = { demo: "ready", run: now.run };
+    window.parent.postMessage(ready, window.location.origin);
     // After the first paint, so the scene opens on a chat that is there.
     const start = setTimeout(() => { if (now.fits) void director.play(); }, 350);
     return () => { clearTimeout(start); window.removeEventListener("message", onMessage); };

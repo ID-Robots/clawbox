@@ -14,7 +14,7 @@
  * capture on the owner's box (core 2026.9.4).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ChatPopup from "@/components/ChatPopup";
 import SlashCommandMenu from "@/components/SlashCommandMenu";
 import { resetHarnessCache } from "@/lib/client-harness";
@@ -565,5 +565,32 @@ describe("the slash menu with the phone keyboard up", () => {
       />,
     );
     expect(screen.getByTestId("chat-slash-menu").style.maxHeight).toBe("66px");
+  });
+
+  it("keeps to where the visible part began when the reader pinches in", () => {
+    // 1000 tall, 300-808 of it seen, the composer at 450-480: more room below.
+    vi.stubGlobal("innerHeight", 1000);
+    const view = Object.assign(new EventTarget(), { offsetTop: 300, height: 508, scale: 1 });
+    vi.stubGlobal("visualViewport", view);
+    const anchor = document.createElement("textarea");
+    anchor.getBoundingClientRect = () => ({ top: 450, bottom: 480, left: 0, right: 300, width: 300, height: 30, x: 0, y: 450, toJSON: () => ({}) });
+    render(
+      <SlashCommandMenu
+        anchorRef={{ current: anchor }}
+        commands={[{ id: "/status", label: "/status", description: "" } as never]}
+        activeIndex={0}
+        listboxId="slash"
+        optionId={(i) => `slash-${i}`}
+        onPick={() => {}}
+        onHover={() => {}}
+        ariaLabel="Commands"
+        emptyLabel="None"
+      />,
+    );
+    const menu = screen.getByTestId("chat-slash-menu");
+    expect(menu.style.top).toBe("486px");
+    Object.assign(view, { height: 254, scale: 2, offsetTop: 400 });
+    act(() => { view.dispatchEvent(new Event("resize")); window.dispatchEvent(new Event("resize")); });
+    expect(menu.style.top).toBe("486px");
   });
 });

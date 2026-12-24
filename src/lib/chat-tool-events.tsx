@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState, type RefObject } from "react";
 import type { ChatToolSummary } from "@/lib/chat-history-cache";
 import AgentBrowserIcon from "@/components/AgentBrowserIcon";
 import PrimeRadiantIcon from "@/components/PrimeRadiantIcon";
@@ -21,6 +21,8 @@ export interface ChatToolCall {
   /** The row's English label: what it is grouped by, and the floor it is drawn from. */
   prettyName: string;
   phase: "running" | "done";
+  /** Its result said it went wrong. */
+  failed?: boolean;
   startedAt: number;
 }
 
@@ -537,10 +539,13 @@ export function isImageGenerationTool(raw: string): boolean {
 
 export function useChatToolCalls(): {
   toolCalls: ChatToolCall[];
+  /** The same steps as of the last event, before React has drawn it: what a final frame saves. */
+  toolCallsRef: RefObject<ChatToolCall[]>;
   applyToolEvent: (data: Record<string, unknown> | undefined) => void;
   clearToolCalls: () => void;
 } {
   const [toolCalls, setToolCalls] = useState<ChatToolCall[]>([]);
+  const toolCallsRef = useRef<ChatToolCall[]>([]);
 
   const applyToolEvent = useCallback((data: Record<string, unknown> | undefined) => {
     if (!data) return;
@@ -552,7 +557,7 @@ export function useChatToolCalls(): {
     // OUTPUT (Hermes hands its summary over as `detail`), and output that
     // happens to begin "openclaw memory …" did not run that command.
     const detail = phase === "result" ? undefined : eventDetail(data);
-    setToolCalls((prev) => {
+    const after = (prev: ChatToolCall[]): ChatToolCall[] => {
       const idx = prev.findIndex((t) => t.id === id);
       if (phase === "start") {
         if (idx === -1) {
@@ -571,7 +576,8 @@ export function useChatToolCalls(): {
       if (phase === "result") {
         if (idx === -1 || prev[idx].phase === "done") return prev;
         const next = prev.slice();
-        next[idx] = { ...next[idx], phase: "done" };
+        // `isError` is the gateway's word for it, `status` Hermes'.
+        next[idx] = { ...next[idx], phase: "done", ...(data.isError === true || data.status === "error" ? { failed: true } : {}) };
         return next;
       }
       if (phase === "update" && idx !== -1) {
@@ -583,14 +589,17 @@ export function useChatToolCalls(): {
         return next;
       }
       return prev;
-    });
+    };
+    toolCallsRef.current = after(toolCallsRef.current);
+    setToolCalls(toolCallsRef.current);
   }, []);
 
   const clearToolCalls = useCallback(() => {
-    setToolCalls((prev) => (prev.length === 0 ? prev : []));
+    if (toolCallsRef.current.length > 0) toolCallsRef.current = [];
+    setToolCalls(toolCallsRef.current);
   }, []);
 
-  return { toolCalls, applyToolEvent, clearToolCalls };
+  return { toolCalls, toolCallsRef, applyToolEvent, clearToolCalls };
 }
 
 /**
@@ -601,7 +610,7 @@ export function useChatToolCalls(): {
  */
 export function toolCallRecord(runId: string | undefined, calls: readonly ChatToolCall[]): { toolCalls?: ChatToolSummary[] } {
   if (!runId || calls.length === 0) return {};
-  return { toolCalls: calls.map(({ name, detail }) => ({ name, ...(detail ? { detail } : {}) })) };
+  return { toolCalls: calls.map(({ name, detail, failed }) => ({ name, ...(detail ? { detail } : {}), ...(failed ? { status: "error" as const } : {}) })) };
 }
 
 // ---------------------------------------------------------------------------
@@ -713,7 +722,7 @@ export function ToolCallPills({ toolCalls, runningLabel }: { toolCalls: ChatTool
   if (toolCalls.length === 0) return null;
   // Grouped by the English label, drawn in the owner's language: the two are
   // the same function of the call, so what groups is what reads alike.
-  const groups = groupConsecutiveBy(toolCalls, (tc) => tc.prettyName);
+  const groups = groupConsecutiveBy(toolCalls, (tc) => `${tc.prettyName}${tc.failed ? " failed" : ""}`);
   return (
     <div className="chat-steps">
       {groups.map((group) => {
@@ -725,7 +734,7 @@ export function ToolCallPills({ toolCalls, runningLabel }: { toolCalls: ChatTool
           <ToolChip
             // First member's id: stable while the group grows.
             key={group[0].id}
-            tone={running ? "running" : "done"}
+            tone={running ? "running" : group[0].failed ? "failed" : "done"}
             label={countedLabel(stepLabelFor(group[0].name, group[0].detail), group.length)}
             brand={toolBrand(group[0].name, group[0].detail)}
             detail={stepDetail(group)}

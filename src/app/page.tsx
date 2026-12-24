@@ -817,7 +817,7 @@ interface ChatTabWindowEntry {
  * the session once, the way DesktopWindow is, so a desktop render does not
  * re-render every conversation on screen.
  */
-const ChatTabWindow = memo(function ChatTabWindow({ entry, chatUser, orgMember, terminal, replySuggestions, onOpenSettingsSection, onRaise, onClose, rightInset, leftInset }: {
+const ChatTabWindow = memo(function ChatTabWindow({ entry, chatUser, orgMember, terminal, replySuggestions, onOpenSettingsSection, onRaise, onClose, onBackToMain, rightInset, leftInset }: {
   entry: ChatTabWindowEntry;
   chatUser: string | null;
   orgMember: boolean;
@@ -826,6 +826,8 @@ const ChatTabWindow = memo(function ChatTabWindow({ entry, chatUser, orgMember, 
   onOpenSettingsSection: (section: "ai" | "localAi") => void;
   onRaise: (session: string) => void;
   onClose: (session: string) => void;
+  /** The window's way back: its tab is shown in the main chat and the window goes. */
+  onBackToMain: (session: string) => void;
   /** The docked chat's strip, which a window snapped to an edge stays clear of. */
   rightInset: number;
   leftInset: number;
@@ -833,6 +835,7 @@ const ChatTabWindow = memo(function ChatTabWindow({ entry, chatUser, orgMember, 
   const { session } = entry;
   const focus = useCallback(() => onRaise(session), [onRaise, session]);
   const close = useCallback(() => onClose(session), [onClose, session]);
+  const back = useCallback((key: string) => onBackToMain(key), [onBackToMain]);
   return (
     <ChatPopup
       isOpen
@@ -847,6 +850,7 @@ const ChatTabWindow = memo(function ChatTabWindow({ entry, chatUser, orgMember, 
       windowSession={session}
       windowTitle={entry.title}
       windowAt={entry.at}
+      onBackToMain={back}
       rightInset={rightInset}
       leftInset={leftInset}
     />
@@ -1734,6 +1738,19 @@ function ChromeDesktopInner() {
     chatWindowsRef.current = chatWindowsRef.current.filter((w) => w.session !== session);
     setChatWindows(chatWindowsRef.current);
   }, []);
+  // The tabs that have a window: the chat's strip marks them and takes the owner there.
+  // A window handed back (its "Back to main chat", or its header dropped on the
+  // chat's strip): the window goes, and the chat opens on that tab with the
+  // composer the window had. `seq` makes the same tab asked twice two requests.
+  const [chatOpenTab, setChatOpenTab] = useState<{ key: string; seq: number } | null>(null);
+  const backToMainChat = useCallback((session: string) => {
+    closeChatWindow(session);
+    setChatOpen(true);
+    raiseChat();
+    setChatOpenTab((prev) => ({ key: session, seq: (prev?.seq ?? 0) + 1 }));
+  }, [closeChatWindow, raiseChat]);
+  const chatWindowKey = chatWindows.map((w) => w.session).join("\n");
+  const chatWindowSessions = useMemo(() => (chatWindowKey ? chatWindowKey.split("\n") : []), [chatWindowKey]);
 
   // ─── Where the top-right notice column stands among them ───
   //
@@ -5091,6 +5108,9 @@ function ChromeDesktopInner() {
           tabletPanelWidth={isTablet ? tabletChatWidth : undefined}
           onOpenInWindow={openChatWindow}
           onTabGone={closeChatWindow}
+          // A phone draws no windows: there every tab is the chat's own.
+          windowedSessions={isMobile ? undefined : chatWindowSessions}
+          openTab={chatOpenTab}
         />
       )}
       {/* Chat tabs in windows of their own — a desktop's: a phone shows one screen at a time. */}
@@ -5105,6 +5125,7 @@ function ChromeDesktopInner() {
           onOpenSettingsSection={openSettingsSection}
           onRaise={raiseChatWindow}
           onClose={closeChatWindow}
+          onBackToMain={backToMainChat}
           rightInset={chatRightInset}
           leftInset={chatLeftInset}
         />

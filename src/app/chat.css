@@ -462,3 +462,46 @@
 .chat-surface[data-chat-page="true"] .chat-progress-card > div { width: 100%; max-width: calc(var(--chat-measure) + 28px); margin-inline: auto; box-sizing: border-box; }
 .chat-surface[data-chat-page="true"] .chat-strip { padding-inline: max(var(--chat-gutter), calc((100% - var(--chat-measure)) / 2)); }
 .chat-surface[data-chat-page="true"] .chat-transcript { padding-top: 28px; }
+
+/* ── Two chats in the docked panel (TASK-3880) ──────────────────────────────
+   The divider stands in the gap between them. It is outside both chats'
+   roots, so it carries `.chat-surface` for the light tokens, and its hit area
+   reaches a little over the chats' own edges for a finger. */
+.chat-split-divider { display: flex; align-items: center; justify-content: center; cursor: row-resize; outline: none; background: transparent; }
+.chat-split-divider::before { content: ""; position: absolute; inset: -6px 0; }
+.chat-split-grip { width: 44px; height: 4px; border-radius: 2px; background: var(--chat-line-2); pointer-events: none; }
+.chat-split-divider:hover .chat-split-grip { background: var(--chat-ink-4); }
+.chat-split-divider:focus-visible .chat-split-grip,
+.chat-split-divider:active .chat-split-grip { background: var(--chat-accent); }
+.chat-split-divider:focus-visible .chat-split-grip { box-shadow: 0 0 0 3px var(--chat-accent-tint); }
+@media (prefers-reduced-motion: no-preference) { .chat-split-grip { transition: background var(--d-1, 120ms) ease, box-shadow var(--d-1, 120ms) ease; } }
+
+/* Half a panel is too short to keep the room for replies empty: with it the
+   newest answer stood out of sight. They make their own room when they come. */
+.chat-surface[data-chat-split-part] .chat-next { min-height: 0; }
+
+/* The tab being dragged out of the strip: the plate shows where a drop would land. */
+.chat-tab-drag { position: fixed; inset: 0; pointer-events: none; }
+.chat-drop-plate { position: fixed; display: none; align-items: center; justify-content: center; box-sizing: border-box; padding: 16px; border-radius: 18px; border: 1.5px solid var(--chat-accent-edge); background: var(--chat-accent-tint); color: var(--chat-accent-ink); font-size: 13px; font-weight: 600; text-align: center; }
+.chat-drop-plate:is([data-kind="split"], [data-kind="window"], [data-kind="blocked"]) { display: flex; }
+.chat-drop-plate[data-kind="window"] { border-style: dashed; background: var(--chat-accent-wash); }
+.chat-drop-plate[data-kind="blocked"] { border-color: var(--chat-bad-edge); background: var(--chat-bad-wash); color: var(--chat-bad-ink); }
+.chat-tab-ghost { position: fixed; left: 0; top: 0; max-width: 220px; padding: 4px 12px; border-radius: var(--chat-r-control); border: 1px solid var(--chat-line-2); background: var(--chat-raised-2); color: var(--chat-ink); box-shadow: var(--chat-shadow-pop); font-size: 13px; font-weight: 600; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; will-change: transform; }
+
+/* A tab's own window dragged by its header over the chat's strip: the strip
+   is where it goes back to. */
+.chat-surface [data-testid="chat-tabs"][data-drop-target] { outline: 2px solid var(--chat-accent-edge); outline-offset: 2px; background: var(--chat-accent-wash); border-radius: var(--chat-r-control); }
+
+/* ── A floating chat's resize edges (TASK-3880) ─────────────────────────────
+   Eight pixels along the sides, an L sixteen pixels long at each corner (so a
+   corner never reaches under the header's buttons), lit on hover. The
+   transcript keeps its own scrollbar eight pixels in from the right edge, out
+   from under the edge that sits there. */
+.chat-surface[data-chat-resizable] .chat-transcript { margin-inline-end: 8px; }
+.chat-resize-handle { touch-action: none; background: transparent; }
+.chat-resize-handle:is(:hover, :active) { background: var(--chat-accent-tint); }
+.chat-resize-handle[data-edge="tl"] { clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 50%, 50% 100%, 0 100%); border-top-left-radius: 18px; }
+.chat-resize-handle[data-edge="tr"] { clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 100%, 50% 50%, 0 50%); border-top-right-radius: 18px; }
+.chat-resize-handle[data-edge="bl"] { clip-path: polygon(0 0, 50% 0, 50% 50%, 100% 50%, 100% 100%, 0 100%); border-bottom-left-radius: 18px; }
+.chat-resize-handle[data-edge="br"] { clip-path: polygon(50% 0, 100% 0, 100% 100%, 0 100%, 0 50%, 50% 50%); border-bottom-right-radius: 18px; }
+@media (prefers-reduced-motion: no-preference) { .chat-resize-handle { transition: background-color var(--d-2, 150ms) ease; } }

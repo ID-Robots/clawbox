@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, waitFor } from "@/tests/helpers/test-utils";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import ChatPopup from "@/components/ChatPopup";
 import {
   GENERATED_IMAGE_PATH,
   HERMES_SESSION,
@@ -10,6 +11,8 @@ import {
 import { resetHarnessCache } from "@/lib/client-harness";
 import { translations } from "@/lib/translations";
 import type { ReactNode } from "react";
+
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 // The labels asserted below ("Chat 2", "Close tab") come from the real
 // tables; the provider loads them through a dynamic import that never settles
@@ -117,6 +120,16 @@ describe("the + on the Hermes edition", () => {
     expect(screen.queryByText(/Could not start a new chat/)).toBeNull();
     // It has a placeholder name until the owner says something.
     expect(tabs()[1].textContent).toBe("Chat 2");
+  });
+
+  it("a split saved with an OpenClaw conversation is dropped with its tab", async () => {
+    const session = "agent:main:clawbox-abcdefabcdef";
+    window.localStorage.setItem("clawbox-chat-tabs", JSON.stringify({ tabs: [{ key: session, label: "Lisbon trip", createdAt: 1, autoLabel: false }], active: null, closed: [], seenActiveAt: 0 }));
+    window.localStorage.setItem("clawbox-chat-split", JSON.stringify({ session, side: "below", ratio: 0.5 }));
+    render(<ChatPopup isOpen onClose={() => {}} initialPanelWidth={480} />);
+    await waitFor(() => expect(box.historyReads).toContain(DESKTOP));
+    await waitFor(() => expect(screen.getAllByTestId("chat-popup")).toHaveLength(1));
+    expect(window.localStorage.getItem("clawbox-chat-split")).toBeNull();
   });
 
   it("threads the tab's turns on their own session and transcript, apart from main's", async () => {
@@ -480,5 +493,96 @@ describe("what a screen reader is told about a tab", () => {
     fireEvent.click(tabs()[0]);
     await waitFor(() => expect(activeTabKey()).toBe(DESKTOP));
     expect(panel.getAttribute("aria-labelledby")).toBe(selected().id);
+  });
+});
+
+describe("a tab waiting for a picture", () => {
+  it("stays in the chat that asked for it until the picture is there, as one that is answering does", async () => {
+    const TAB = "desktop-abcdefabcdef";
+    window.localStorage.setItem("clawbox-chat-tabs", JSON.stringify({ tabs: [{ key: TAB, label: "Lisbon trip", createdAt: 1, autoLabel: false }], active: TAB, closed: [], seenActiveAt: 0 }));
+    box.facts.hasClawaiToken = true;
+    box.facts.hasClawaiImageRoute = true;
+    let release!: (answer: unknown) => void;
+    const held = new Promise<unknown>((resolve) => { release = resolve; });
+    box.imageReply = () => ({ ok: true, status: 200, payload: held });
+    const onOpenInWindow = vi.fn();
+    render(<ChatPopup isOpen onClose={() => {}} initialPanelWidth={480} onOpenInWindow={onOpenInWindow} />);
+    await waitFor(() => expect(box.historyReads).toContain(TAB));
+    await waitFor(() => expect(screen.getByRole("textbox")).not.toBeDisabled());
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "a red maple leaf" } });
+    const draw = await screen.findByTestId("generate-image");
+    await waitFor(() => expect(draw).not.toBeDisabled());
+    fireEvent.click(draw);
+    await screen.findByText(translations.en["chat.generatingImage"]);
+
+    const below = screen.getByTestId("chat-split-below");
+    expect(below).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(below);
+    expect(screen.getAllByTestId("chat-popup")).toHaveLength(1);
+    expect(screen.getByTestId("chat-open-in-window")).toBeDisabled();
+    const pointer = (type: string, target: Element | Window, x: number, y: number) =>
+      fireEvent(target, new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, pointerType: "mouse", pointerId: 1 }));
+    pointer("pointerdown", tabs()[1], 900, 30);
+    pointer("pointermove", window, 700, 400);
+    expect(screen.queryByTestId("chat-tab-drag")).toBeNull();
+    pointer("pointerup", window, 700, 400);
+    expect(onOpenInWindow).not.toHaveBeenCalled();
+
+    release({ ok: true, media: [] });
+    await waitFor(() => expect(below).not.toHaveAttribute("aria-disabled"));
+    fireEvent.click(below);
+    await waitFor(() => expect(screen.getAllByTestId("chat-popup")).toHaveLength(2));
+  });
+});
+
+describe("a tab back from the split's second chat, its answer not yet known to be over", () => {
+  const TAB = "desktop-abcdefabcdef";
+  const popups = () => screen.getAllByTestId("chat-popup");
+  const half = () => popups().find((el) => el.hasAttribute("data-chat-session"))!;
+  const main = () => popups().find((el) => !el.hasAttribute("data-chat-session"))!;
+  const tabEl = (key: string) => within(main()).getAllByTestId("chat-tab").find((el) => el.getAttribute("data-session-key") === key)!;
+  const say = async (text: string) => {
+    const box = half().querySelector("textarea")!;
+    await waitFor(() => expect(box.disabled).toBe(false));
+    fireEvent.change(box, { target: { value: text } });
+    fireEvent.keyDown(box, { key: "Enter", shiftKey: false });
+  };
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it.each(["split again", "left and opened again"] as const)("%s before its read answers: the queued message goes on waiting for that read", async (how) => {
+    window.localStorage.setItem("clawbox-chat-tabs", JSON.stringify({ tabs: [{ key: TAB, label: "Lisbon trip", createdAt: 1, autoLabel: false }], active: null, closed: [], seenActiveAt: 0 }));
+    window.localStorage.setItem("clawbox-chat-split", JSON.stringify({ session: TAB, side: "below", ratio: 0.5 }));
+    render(<ChatPopup isOpen onClose={() => {}} initialPanelWidth={480} onOpenInWindow={vi.fn()} />);
+    await waitFor(() => expect(popups()).toHaveLength(2));
+    box.chatResponse = () => new Promise(() => {});
+    await say("first question");
+    await waitFor(() => expect(box.chatPosts).toHaveLength(1));
+    await say("and then");
+    await within(half()).findByTestId("chat-queued-send");
+
+    // The half is closed mid-answer, and the box is slow to say whether that answer still runs.
+    box.historyDelayMs[TAB] = 1500;
+    fireEvent.click(within(half()).getByTestId("chat-popup-close"));
+    await waitFor(() => expect(popups()).toHaveLength(1));
+    box.chatResponse = null;
+    fireEvent.click(tabEl(TAB));
+    await within(main()).findByTestId("chat-queued-send");
+
+    if (how === "split again") {
+      fireEvent.click(within(main()).getByTestId("chat-split-below"));
+      await waitFor(() => expect(popups()).toHaveLength(2));
+    } else {
+      fireEvent.click(tabEl(DESKTOP));
+      await waitFor(() => expect(activeTabKey()).toBe(DESKTOP));
+      fireEvent.click(tabEl(TAB));
+      await waitFor(() => expect(activeTabKey()).toBe(TAB));
+    }
+    await pause(300);
+    expect(box.chatPosts).toHaveLength(1);
+    // The read answers: nothing runs any more, and the message goes out, once.
+    await waitFor(() => expect(box.chatPosts).toHaveLength(2), { timeout: 5000 });
+    expect(box.chatPosts[1]).toMatchObject({ message: "and then", sessionKey: TAB });
+    await pause(300);
+    expect(box.chatPosts).toHaveLength(2);
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { readReplySuggestions } from "@/lib/chat-reply-suggestions";
 import { FREE_REPLIES, offered, pageFor } from "@/lib/chat-demo/reply-books";
-import { fireEvent, render, screen } from "@/tests/helpers/test-utils";
+import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ChatDemo from "@/components/chat-demo/ChatDemo";
 import { DemoBox } from "@/lib/chat-demo/backend";
 import { Director } from "@/lib/chat-demo/director";
@@ -90,5 +90,23 @@ describe("the review console's address", () => {
     expect(params.get("harness")).toBe("openclaw");
     expect(params.get("surface")).toBe("popup");
     expect(params.get("locale")).toBe("en");
+  });
+
+  it("reads an unknown harness or surface as the stage does", async () => {
+    window.history.replaceState(null, "", "/chat-demo?scene=empty&harness=x&surface=x");
+    render(<ChatDemo />);
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get("harness")).toBe("openclaw"));
+    expect(screen.getByRole("button", { name: "Popup" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("tells a scene that has just loaded that it was paused meanwhile", () => {
+    window.history.replaceState(null, "", "/chat-demo");
+    render(<ChatDemo />);
+    const stage = (screen.getByTitle("The chat") as HTMLIFrameElement).contentWindow!;
+    const post = vi.spyOn(stage, "postMessage").mockImplementation(() => {});
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    post.mockClear();
+    fireEvent(window, new MessageEvent("message", { data: { demo: "ready", run: "1" }, origin: window.location.origin, source: stage }));
+    expect(post.mock.calls.map(([command]) => command)).toEqual([{ demo: "command", do: "speed", speed: 1 }, { demo: "command", do: "pause" }]);
   });
 });

@@ -5,7 +5,7 @@ import { ChatMessageRow, NO_AUDIO_NOTES } from "@/components/ChatMessageRow";
 import { ApprovalPrompt } from "@/lib/chat-approvals";
 import { renderText } from "@/lib/chat-markdown";
 import { CHAT_THEME_STORAGE_KEY, parseChatTheme, useChatTheme } from "@/lib/chat-theme";
-import { toolCallRecord } from "@/lib/chat-tool-events";
+import { toolCallRecord, useChatToolCalls } from "@/lib/chat-tool-events";
 import { mergeRestoredTranscript } from "@/lib/chat-transcript-reconcile";
 import type { ApprovalCard } from "@/lib/gateway-approvals";
 
@@ -129,6 +129,29 @@ describe("the steps a live turn took", () => {
     // The gateway's own history of the same reply has no record of them.
     const read = mergeRestoredTranscript(shown, [{ role: "assistant", text: "Earlier.", timestamp: 1, idempotencyKey: "run-0" }, { role: "assistant", text: "Done.", timestamp: 6, idempotencyKey: "run-1" }]);
     expect(read.map((m) => m.toolCalls?.length ?? 0)).toEqual([0, 1]);
+  });
+});
+
+describe("a live turn's steps as the final frame saves them", () => {
+  const event = (toolCallId: string, phase: string, more = {}) => ({ toolCallId, name: "exec", phase, ...more });
+
+  it("have the one applied just before it, drawn or not", () => {
+    const { result } = renderHook(() => useChatToolCalls());
+    act(() => {
+      result.current.applyToolEvent(event("a", "start", { detail: "ls" }));
+      expect(toolCallRecord("run-1", result.current.toolCallsRef.current)).toEqual({ toolCalls: [{ name: "exec", detail: "ls" }] });
+    });
+  });
+
+  it("say which one failed, in either harness' words", () => {
+    const { result } = renderHook(() => useChatToolCalls());
+    act(() => {
+      for (const id of ["a", "b", "c"]) result.current.applyToolEvent(event(id, "start"));
+      result.current.applyToolEvent(event("a", "result", { isError: true }));
+      result.current.applyToolEvent(event("b", "result", { status: "error" }));
+      result.current.applyToolEvent(event("c", "result", { isError: false, status: "completed" }));
+    });
+    expect(toolCallRecord("run-1", result.current.toolCalls).toolCalls?.map((c) => c.status)).toEqual(["error", "error", undefined]);
   });
 });
 
