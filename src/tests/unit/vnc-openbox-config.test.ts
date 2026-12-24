@@ -2,7 +2,10 @@ import { spawnSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// The taskbar tests start a real bash: both ceilings (test-timeout-hygiene.test.ts).
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 describe("VNC desktop config", () => {
   it("does not bind client-area left clicks in the generated Openbox config", () => {
