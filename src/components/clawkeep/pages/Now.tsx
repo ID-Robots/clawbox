@@ -3,10 +3,10 @@
 import { useState } from "react";
 import { PairChallengeCard } from "@/components/ClawKeepPairChallengeCard";
 import { Button, Facts, Field, Fold, Hero, Note, Pad, type Fact, type GemTone } from "@/components/kit";
-import { deriveProtection, isBackupRunning, type ProtectionState } from "@/lib/clawkeep-protection";
+import { deriveProtection, type ProtectionState } from "@/lib/clawkeep-protection";
 import { useT } from "@/lib/i18n";
 import { formatBytes, formatNextRun, timeAgo } from "../../clawkeep-ui";
-import { archiverReady, readRefusal, refusalText } from "../model";
+import { archiverReady, readRefusal, refusalText, workingOn } from "../model";
 import { BackupDone, LargeArchives, RestoreDone, SkippedLinks } from "../Notices";
 import Progress from "../Progress";
 import type { ClawKeepPageProps } from "../types";
@@ -39,9 +39,7 @@ export default function Now({ ck, status, pairing, go }: ClawKeepPageProps) {
     );
   }
 
-  // A run that goes on without this window is just as busy: `busy` only knows
-  // the press that was made here, before the box has said "running".
-  const working = busy === "restore" ? "restore" : busy === "backup" || isBackupRunning(status, nowMs) ? "backup" : null;
+  const working = workingOn(busy, status, nowMs);
   const blocked = !status.daemonInstalled || !archiverReady(status);
   const protection = deriveProtection(status, nowMs);
   const says = SAYS[protection.state];
@@ -69,7 +67,7 @@ export default function Now({ ck, status, pairing, go }: ClawKeepPageProps) {
       {working ? <Progress kind={working} status={status} agent={agent} onReset={ck.onResetStuck} /> : (
         <Hero tone={says.tone} title={t(says.title)} testId="clawkeep-hero"
           actions={<>
-            <Button kind="main" icon="backup" disabled={blocked} onClick={() => { void ck.onBackup(name); setName(""); }}>{protection.state === "protected" ? t("clawkeep.backupNow") : t("clawkeep.protectMyOpenclaw", { agent })}</Button>
+            <Button kind="main" icon="backup" disabled={blocked} onClick={() => void ck.onBackup(name, () => setName(""))}>{protection.state === "protected" ? t("clawkeep.backupNow") : t("clawkeep.protectMyOpenclaw", { agent })}</Button>
             {!blocked && status.snapshotCount > 0 && <Button icon="history" onClick={() => go("copies")}>{t("clawkeep.restoreFromSnapshot")}</Button>}
           </>}>
           <p data-testid={refusal ? "clawkeep-refusal" : undefined}>{refusal ? refusalText(refusal, t, locale) : t(about, { agent, when: timeAgo(status.lastBackupAtMs, t, nowMs) })}</p>
@@ -86,7 +84,7 @@ export default function Now({ ck, status, pairing, go }: ClawKeepPageProps) {
       {(status.skippedLinkCount ?? 0) > 0 && status.lastHeartbeatStatus === "ok" && <p className="k-small" data-testid="clawkeep-skipped-links-summary">{t("clawkeep.skippedLinks.summary", { count: status.skippedLinkCount ?? 0 })}</p>}
       {(status.leftOutCount ?? 0) > 0 && <p className="k-small" data-testid="clawkeep-left-out">{t("clawkeep.leftOut.summary", { count: status.leftOutCount ?? 0, size: formatBytes(status.leftOutBytes ?? 0, locale) })}</p>}
       {!blocked && !working && (
-        <Fold icon="label" title={t("ck.name")} about={t("ck.name.about")}>
+        <Fold icon="label" title={t("ck.name")} about={t("ck.name.about")} open={!!name}>
           <Pad><Field quiet label={t("clawkeep.backup.nameLabel")} placeholder={t("clawkeep.backup.namePlaceholder")} value={name} maxLength={120} onChange={(e) => setName(e.target.value)} /></Pad>
         </Fold>
       )}

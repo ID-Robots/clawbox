@@ -70,7 +70,8 @@ function Pages({ ck, status }: { ck: ClawKeep; status: ClawKeepStatus }) {
   const scan = useSecurityScan();
   const care = scanOn === true || (scanOn === false && scan.status?.repairAvailable === true);
   const page: ClawKeepPage = asked === "care" && scanOn !== null && !care ? "now" : !status.paired && ["copies", "when", "account"].includes(asked) ? "now" : asked;
-  const go = (next: ClawKeepPage) => { ck.setError(null); setPage(next); };
+  const forget = () => { ck.setError(null); pairing.forget(); };
+  const go = (next: ClawKeepPage) => { forget(); setPage(next); };
 
   const items: NavItem[] = [
     { id: "now", label: t("ck.nav.now"), icon: "verified_user" },
@@ -92,7 +93,7 @@ function Pages({ ck, status }: { ck: ClawKeep; status: ClawKeepStatus }) {
   return (
     <>
       <AppFrame label="ClawKeep" groups={[{ id: "all", items }]} page={page} onPage={go} testId="clawkeep">
-        {said && <Note tone="bad" testId="clawkeep-error" action={ck.error ? <Button small onClick={() => ck.setError(null)}>{t("ck.close")}</Button> : undefined}>{said}</Note>}
+        {said && <Note tone="bad" testId="clawkeep-error" action={<Button small onClick={forget}>{t("ck.close")}</Button>}>{said}</Note>}
         {ck.loadError && <Note tone="warn">{t("ck.stale")}</Note>}
         {(!archiverReady(status) || !status.daemonInstalled) && <MissingPart status={status} />}
         {pages[page]()}

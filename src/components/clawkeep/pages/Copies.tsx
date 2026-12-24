@@ -2,12 +2,12 @@
 
 import { useState } from "react";
 import { Button, Dialog, Field, Fold, Loading, Menu, Pad, PageHeader, Section, State, Tag, type MenuItem } from "@/components/kit";
-import { isBackupRunning } from "@/lib/clawkeep-protection";
 import { backupSourceFor } from "@/lib/harness/backup-source";
 import { useT } from "@/lib/i18n";
 import { formatBytes, timeAgo } from "../../clawkeep-ui";
-import { copyTitle, parseSnapshotName, type CloudSnapshot } from "../model";
+import { copyTitle, parseSnapshotName, workingOn, type CloudSnapshot } from "../model";
 import { RestoreDone } from "../Notices";
+import Progress from "../Progress";
 import type { ClawKeepPageProps } from "../types";
 import { useCopies } from "../use-copies";
 
@@ -17,7 +17,8 @@ export default function Copies({ ck, status, go }: ClawKeepPageProps) {
   const { copies, failed, busyName, load, rename, protect, remove } = useCopies(ck.setError);
   const [editing, setEditing] = useState<{ name: string; text: string } | null>(null);
   const [deleting, setDeleting] = useState<CloudSnapshot | null>(null);
-  const running = ck.busy !== "" || isBackupRunning(status, ck.nowMs);
+  const working = workingOn(ck.busy, status, ck.nowMs);
+  const running = ck.busy !== "" || working !== null;
   const total = (copies ?? []).reduce((sum, one) => sum + one.size_bytes, 0);
   const about = copies?.length ? (copies.length === 1 ? t("ck.copies.one", { size: formatBytes(total, locale) }) : t("ck.copies.count", { n: copies.length, size: formatBytes(total, locale) })) : undefined;
   const save = async (name: string, text: string) => { if (await rename(name, text)) setEditing(null); };
@@ -25,7 +26,9 @@ export default function Copies({ ck, status, go }: ClawKeepPageProps) {
   return (
     <>
       <PageHeader title={t("ck.nav.copies")} about={t("ck.copies.about")} />
-      {ck.restoreResult && <RestoreDone result={ck.restoreResult} />}
+      {/* Going back to a copy is started here, so how far it is stands here too. */}
+      {working && <Progress kind={working} status={status} agent={ck.agent} onReset={ck.onResetStuck} />}
+      {ck.restoreResult && !working && <RestoreDone result={ck.restoreResult} />}
       {failed !== null ? (
         <>
           <State icon="cloud_off" alert title={t("ck.copies.noAnswer")} action={<Button kind="main" icon="refresh" onClick={() => void load()}>{t("clawkeep.retry")}</Button>}>{t("ck.offlineAbout")}</State>
@@ -70,7 +73,7 @@ export default function Copies({ ck, status, go }: ClawKeepPageProps) {
                 </span>
                 <span className="k-row-side">
                   <Button small icon="settings_backup_restore" disabled={mine || running} title={running ? t("ck.copies.busy") : undefined} onClick={() => ck.onRestore(one.name, title)}>{t("clawkeep.restoreButton")}</Button>
-                  <Menu label={t("ck.copies.actions", { name: title })} items={items} busy={mine} />
+                  <Menu label={t("ck.copies.actions", { name: title })} items={items} busy={mine} disabled={running} />
                 </span>
               </div>
             );
@@ -81,7 +84,7 @@ export default function Copies({ ck, status, go }: ClawKeepPageProps) {
         <Pad><p>{t("ck.copies.asideAbout")} <code className="k-code">{`${backupSourceFor(status.agent === "hermes" ? "hermes" : "openclaw").stateDir}/*.bak-restore-*`}</code></p></Pad>
       </Fold>
       <Dialog open={deleting !== null} onClose={() => setDeleting(null)} title={t("ck.copies.deleteTitle", { name: deleting ? copyTitle(deleting, locale) : "" })} testId="clawkeep-delete-copy"
-        actions={<><Button onClick={() => setDeleting(null)}>{t("clawkeep.cancel")}</Button><Button kind="danger" onClick={() => { const name = deleting?.name; setDeleting(null); if (name) void remove(name); }}>{t("clawkeep.snapshot.delete")}</Button></>}>
+        actions={<><Button onClick={() => setDeleting(null)}>{t("clawkeep.cancel")}</Button><Button kind="danger" disabled={running} onClick={() => { const name = deleting?.name; setDeleting(null); if (name) void remove(name); }}>{t("clawkeep.snapshot.delete")}</Button></>}>
         <p>{t("ck.copies.deleteBody")}</p>
       </Dialog>
     </>
