@@ -58,13 +58,16 @@
 .cd-said .k-note .k-btns { margin: 0; }
 .cd-view.cd-view { flex: 1; min-height: 0; padding: 10px; background: var(--k-well); }
 
-@container cd (max-width: 860px) {
+/* A usual window: closer together, so no tool stands alone on a second line. */
+@container cd (max-width: 1040px) { .cd-tool { width: 36px; } .cd-line { margin: 0 2px; } .cd-which { width: 132px; } }
+@container cd (max-width: 920px) {
   .cd-bar { flex-direction: column-reverse; align-items: stretch; }
   .cd-end { width: 100%; margin: 0; }
   .cd-which { flex: 1; width: auto; min-width: 0; }
 }
 /* Two full rows of tools on a phone, no lonely one in a third. */
 @container cd (max-width: 420px) { .cd-line { display: none; } }
+@container cd (max-width: 340px) { .cd-tool { width: 34px; } }
 @media (pointer: coarse) {
   .cd-tool { width: 44px; height: 44px; } .k.cd .cd-item, .k.cd .cd-stamp { min-height: 44px; } .cd-stamp { min-width: 40px; }
   .cd-colours { grid-template-columns: repeat(5, 44px); gap: 6px; } .cd-colour { width: 44px; height: 44px; }
