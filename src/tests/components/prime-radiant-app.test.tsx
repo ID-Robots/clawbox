@@ -552,7 +552,7 @@ describe("PrimeRadiantApp", () => {
       String(input).endsWith("/init") ? { ok: true, status: 200, json: async () => ({ created: false }) } as Response : answers(input, init)
     )));
     await mount();
-    expect(await screen.findByTestId("prime-radiant-init-failed")).toHaveTextContent(translations.en["primeRadiant.initFailed"]);
+    expect(await screen.findByTestId("prime-radiant-init-failed")).toHaveTextContent("The wiki could not be made on this box");
   });
 
   it("says what the repair cleaned when the first open of an existing vault runs it", async () => {

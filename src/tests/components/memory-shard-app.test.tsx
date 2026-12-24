@@ -493,7 +493,7 @@ describe("the Memory Shard app", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Look for new files" })).toBeEnabled());
     expect(indexCalls).toHaveLength(1);
     // The slow answer was drawn up while the pass ran.
-    memory = { ...memory, run: { ...memory.run, status: "running" } };
+    memory = { ...memory, run: { ...(memory.run as object), status: "running" } };
     await act(async () => { release(); await slow; await new Promise((done) => setTimeout(done, 20)); });
     memory = over;
     expect(screen.queryByTestId("memory-shard-progress")).toBeNull();
