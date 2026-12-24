@@ -53,8 +53,8 @@ const SPACED_SETTING_RE = /^[^\S\r\n]*(?:[\w.-]*[_.-])?(requirepass|passwd|passw
 const TEXT_FIELD = "(?:access|refresh|auth|bearer|session|bot|api)[ _-]?token|client[ _-]?secret|(?:secret[ _-]?)?(?:api|access|private|secret)[ _-]?key|passwd|password|passphrase|passcode|pwd";
 /** The same in a text: a line of its own, `- Password: x`, `export API_KEY=x`. What stands before the field reads in one way only: a long line of dashes would hold the server up. */
 const TEXT_SETTING_RE = new RegExp(`^[ \\t>*_-]*(?![>*_-])(?:[\\w.-]+ ){0,3}(?:[\\w.-]*[_-])?(${TEXT_FIELD})[*_]*\\s*[:=][*_]*[^\\S\\r\\n]*[\`"']?([^\\s\`"']+)[\`"']?[^\\S\\r\\n]*$`, "gim");
-/** The same in program text: a quoted value with a digit in it. */
-const PROGRAM_SETTING_RE = new RegExp(`(?<![A-Za-z0-9])(${SECRET_FIELD})["']?\\s*[:=]\\s*(?:"([^"\\s]*\\d[^"\\s]*)"|'([^'\\s]*\\d[^'\\s]*)')`, "gi");
+/** The same in program text: a quoted value with a digit in it, looked for first: a long one with no closing quote is read once. */
+const PROGRAM_SETTING_RE = new RegExp(`(?<![A-Za-z0-9])(${SECRET_FIELD})["']?\\s*[:=]\\s*(?:"(?=[^"\\s\\d]*\\d)([^"\\s]*)"|'(?=[^'\\s\\d]*\\d)([^'\\s]*)')`, "gi");
 /** `smtp_password = "words"` there too; with a colon it may be a form's label. */
 const PROGRAM_PASSWORD_RE = /(?<![A-Za-z0-9])(passwd|password|passphrase)\s*=\s*(?:"([^"\s]{8,})"|'([^'\s]{8,})')/gi;
 /** A value that is none: a word of the format, a name of an environment variable, a blank to fill in. */

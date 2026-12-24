@@ -329,6 +329,19 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ runtime, home, ins
     expect(filesIn(path.join(kept(), NAME()))).toContain("work/wide.txt");
   });
 
+  it.each([["double", '"'], ["single", "'"]])("reads program text with a long run of digits in a %s quote that never closes in no time, and still finds a value that does close", async (_what, quote) => {
+    await madeFiles();
+    write("work/data.ts", `const token = ${quote}${"1".repeat(64 * 1024)}\n`);
+    write("work/login.ts", `const token = ${quote}placeholder-1${quote};\n`);
+    write("work/labels.ts", `const token = ${quote}placeholder${quote};\n`);
+    const { holdsSecret } = await import("@/lib/agent-role-secrets");
+    const from = performance.now();
+    expect(await holdsSecret(home(), "work/data.ts")).toBe(false);
+    expect(performance.now() - from).toBeLessThan(500);
+    expect(await holdsSecret(home(), "work/login.ts")).toBe(true);
+    expect(await holdsSecret(home(), "work/labels.ts")).toBe(false);
+  });
+
   it("refuses to delete work files for a line in them until exactly those are confirmed; a changed list is refused again", async () => {
     await madeFiles();
     write("notes/meeting.md", "# The bank\nA decision.\n- Password: placeholder1\n");
