@@ -197,6 +197,18 @@ for (const [name, scenario] of Object.entries(SCENARIOS)) {
     for (const [width, height] of SIZES) {
       await page.setViewportSize({ width, height });
       await settle(page);
+      const shoot = async () => {
+        const dir = process.env.SHELF_SHOTS_DIR;
+        if (dir) {
+          await page.screenshot({
+            path: `${dir}/shelf-${name}-${width}x${height}.png`,
+            clip: { x: 0, y: Math.max(0, height - 96), width, height: Math.min(96, height) },
+          });
+          if ((width === 880 && height === 1000) || (width === 1280 && height === 800)) {
+            await page.screenshot({ path: `${dir}/full-${name}-${width}x${height}.png` });
+          }
+        }
+      };
       // Upright a phone has the dock in the bar's place (TASK-3946): every icon
       // on screen, apart from the next, answering its own tap.
       if (width < 768 && height >= width) {
@@ -216,6 +228,7 @@ for (const [name, scenario] of Object.entries(SCENARIOS)) {
           expect(icon.b).toBeLessThanOrEqual(height);
         }
         await expect(page.getByTestId("shelf-tray")).toHaveCount(0);
+        await shoot();
         continue;
       }
       // The bar re-renders on `resize`; wait for the one this width asks for
@@ -306,16 +319,7 @@ for (const [name, scenario] of Object.entries(SCENARIOS)) {
         expect(Math.abs(group - (bar.l + bar.r) / 2), `${at}: launcher and apps are centred on the bar`).toBeLessThanOrEqual(2);
       }
 
-      const dir = process.env.SHELF_SHOTS_DIR;
-      if (dir) {
-        await page.screenshot({
-          path: `${dir}/shelf-${name}-${width}x${height}.png`,
-          clip: { x: 0, y: Math.max(0, height - 96), width, height: Math.min(96, height) },
-        });
-        if ((width === 880 && height === 1000) || (width === 1280 && height === 800)) {
-          await page.screenshot({ path: `${dir}/full-${name}-${width}x${height}.png` });
-        }
-      }
+      await shoot();
     }
   });
 }

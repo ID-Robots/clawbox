@@ -2389,15 +2389,18 @@ function ChromeDesktopInner() {
   // its page; on its side, also the stored rows and the upright-only cells.
   // Upright the dock's apps are not on the pages: their own cells, which the
   // phone on its side still draws them in, are kept as landscape keeps those of
-  // the pages' apps.
+  // the pages' apps. One an icon is dropped on swaps with that icon, also when
+  // the icon stood in a cell never stored (unless another dock app holds it).
   const phoneCellsToStore = useCallback(
     (cells: IconLayout, dropped?: string): PhoneIconCells => {
       if (!phonePortrait) return landscapeCellsToStore(phoneCells, cells, GRID_COLS, dropped);
       const kept = Object.entries(rebasePhoneCells(phoneCells, phonePageRowCount)?.cells ?? {})
         .filter(([id]) => id in cells || PHONE_DOCK_APP_IDS.some((app) => id === `desktop-${app}`));
+      const from = dropped !== undefined ? phoneIconLayout?.[dropped] : undefined;
+      if (dropped !== undefined && from && !kept.some(([id, cell]) => id === dropped || (cell.row === from.row && cell.col === from.col))) kept.push([dropped, from]);
       return landscapeCellsToStore({ cols: GRID_COLS, rows: phonePageRowCount, cells: Object.fromEntries(kept) }, cells, GRID_COLS, dropped);
     },
-    [phonePortrait, GRID_COLS, phonePageRowCount, phoneCells],
+    [phonePortrait, GRID_COLS, phonePageRowCount, phoneCells, phoneIconLayout],
   );
 
   // What gets SAVED. Always the column encoding, even while a phone draws the

@@ -134,8 +134,23 @@ describe("the phone's dock", () => {
     finger(window, "pointermove", 60, 400);
     finger(window, "pointermove", 60, 560);
     finger(window, "pointerup", 60, 560);
-    await waitFor(() => expect(storedCells()!.cells["desktop-terminal"]).not.toEqual(cells["desktop-terminal"]));
+    await waitFor(() => expect(storedCells()!.cells["desktop-terminal"]).toEqual({ row: 4, col: 0 }));
     for (const id of DOCK) expect(storedCells()!.cells[`desktop-${id}`], id).toEqual(cells[`desktop-${id}` as keyof typeof cells]);
+  });
+
+  it("swaps a dock app's saved cell with an icon that had none, dropped on it", async () => {
+    // Terminal has no saved cell: it stands in the first free one, Settings holds the one it is dropped on.
+    window.localStorage.setItem(phoneCellsKey("clawbox"), JSON.stringify({ cols: 4, rows: 6, cells: { ...cells, "desktop-terminal": undefined, "desktop-settings": { row: 4, col: 0 } } }));
+    await home();
+    expect([icon("terminal")!.style.left, icon("terminal")!.style.top]).toEqual(["0%", "0%"]);
+    const terminal = icon("terminal")!.querySelector("button")!;
+    finger(terminal, "pointerdown", 40, 60);
+    await act(async () => { await new Promise((r) => setTimeout(r, 700)); });
+    finger(window, "pointermove", 60, 400);
+    finger(window, "pointermove", 60, 560);
+    finger(window, "pointerup", 60, 560);
+    await waitFor(() => expect(storedCells()!.cells["desktop-terminal"]).toEqual({ row: 4, col: 0 }));
+    expect(storedCells()!.cells["desktop-settings"]).toEqual({ row: 0, col: 0 });
   });
 });
 
