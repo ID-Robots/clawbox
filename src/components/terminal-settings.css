@@ -29,3 +29,4 @@
 .ts-keys { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .ts-keys > kbd { padding: 1px 6px; border-radius: 6px; background: var(--k-over); font-family: ui-monospace, "DejaVu Sans Mono", monospace; font-size: 11.5px; }
 @media (max-width: 640px) { .ts-sheet { width: 100%; } }
+@media (pointer: coarse) { .k-app.k-app .ts-font { min-height: 44px; } }

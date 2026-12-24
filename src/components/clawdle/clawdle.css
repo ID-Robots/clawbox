@@ -66,7 +66,7 @@
 /* Two full rows of tools on a phone, no lonely one in a third. */
 @container cd (max-width: 420px) { .cd-line { display: none; } }
 @media (pointer: coarse) {
-  .cd-tool { width: 44px; height: 44px; } .cd .cd-item, .cd .cd-stamp { min-height: 44px; } .cd-stamp { min-width: 40px; }
+  .cd-tool { width: 44px; height: 44px; } .k.cd .cd-item, .k.cd .cd-stamp { min-height: 44px; } .cd-stamp { min-width: 40px; }
   .cd-colours { grid-template-columns: repeat(5, 44px); gap: 6px; } .cd-colour { width: 44px; height: 44px; }
   .cd-word { display: none; }
 }
