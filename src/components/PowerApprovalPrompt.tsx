@@ -103,8 +103,9 @@ const PowerApprovalPrompt = memo(function PowerApprovalPrompt() {
     finally { decisionPending.current = false; setBusy(false); }
   };
   if (!prompt && !error) return null;
+  // Above the shelf, and above the phone's dock, which is taller (PHONE_DOCK_PX).
   return <section role="alertdialog" aria-modal="false" aria-labelledby="power-approval-title"
-    className="fixed bottom-20 right-5 max-w-sm rounded-xl border border-white/20 bg-[var(--bg-elevated)] p-5 text-white shadow-xl"
+    className="fixed bottom-20 [body:has([data-phone-dock])_&]:bottom-[calc(104px+env(safe-area-inset-bottom))] right-5 max-w-sm rounded-xl border border-white/20 bg-[var(--bg-elevated)] p-5 text-white shadow-xl"
     style={{ zIndex: DESKTOP_LAYERS.notice }}>
     <h2 id="power-approval-title" className="font-semibold">{t("chat.approval.title")}</h2>
     {prompt && <p className="mt-2 text-lg">{t(prompt.action === "restart" ? "tray.restart" : prompt.action === "update" ? "settings.systemUpdate" : prompt.action === "coding_handoff" ? "chat.approval.handoff" : "tray.shutDown")}</p>}

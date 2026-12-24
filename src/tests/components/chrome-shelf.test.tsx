@@ -4,6 +4,8 @@ import { act, fireEvent, render, screen } from "@/tests/helpers/test-utils";
 import ChromeShelf from "@/components/ChromeShelf";
 import { desktopTranslations } from "@/lib/desktop-translations";
 import type { Protection } from "@/lib/clawkeep-protection";
+import { HOLD_MS, TAP_MAX_MS } from "@/lib/phone-gestures";
+import { PHONE_DOCK_PX } from "@/lib/phone-home-pages";
 
 // The shipped English strings, not a hand-copied set: a mock that drifts from
 // production turns "the shield announces X" into "the mock returns X".
@@ -300,16 +302,107 @@ describe("the phone bar", () => {
     Object.defineProperty(window, "innerHeight", { value: 768, configurable: true });
   });
 
-  it("has no launcher upright: the home screen is every app on pages (TASK-3386)", () => {
-    render(<ChromeShelf {...baseProps} showChatButton onChatClick={vi.fn()} />);
-    const nav = screen.getByTestId("shelf-phone-nav");
-    expect(screen.queryByTestId("shelf-launcher-button")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: EN["shelf.appLauncher"] })).not.toBeInTheDocument();
-    // The handle, the recents button, the chat crab and power stay.
-    expect(screen.getByTestId("shelf-home-handle")).toBeInTheDocument();
-    expect(screen.getByTestId("shelf-recents-button")).toBeInTheDocument();
-    for (const id of ["shelf-chat-button", "shelf-power-button"]) expect(screen.getByTestId(id)).toBeInTheDocument();
-    expect(nav.compareDocumentPosition(screen.getByTestId("shelf-tray")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  describe("upright (TASK-3946)", () => {
+    const at = (type: string, x: number, y: number, init = {}) => new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType: "touch", button: 0, clientX: x, clientY: y, ...init });
+    const dockOf = (ids: string[]) => ({
+      cols: 4,
+      apps: ids.map((id) => ({ id, name: id.toUpperCase(), icon: <span /> })),
+      onOpen: vi.fn(),
+      onMenu: vi.fn(),
+    });
+    const bar = () => document.querySelector<HTMLElement>("[data-mascot-ground]")!;
+
+    it("is a dock and nothing else of the bar: its apps in order, named, without labels", () => {
+      const dock = dockOf(["clawbox", "browser", "files", "settings"]);
+      render(<ChromeShelf {...baseProps} showChatButton onChatClick={vi.fn()} onPowerClick={vi.fn()} phoneDock={dock} />);
+      const icons = [...screen.getByTestId("phone-dock").querySelectorAll<HTMLElement>("[data-dock-app]")];
+      expect(icons.map((el) => el.dataset.dockApp)).toEqual(["clawbox", "browser", "files", "settings"]);
+      expect(icons.map((el) => el.getAttribute("aria-label"))).toEqual(["CLAWBOX", "BROWSER", "FILES", "SETTINGS"]);
+      expect(icons.map((el) => el.textContent)).toEqual(["", "", "", ""]);
+      // In the grid's columns, however many there are.
+      expect(icons.map((el) => el.parentElement!.style.width)).toEqual(["25%", "25%", "25%", "25%"]);
+      for (const id of ["shelf-tray", "shelf-launcher-button", "shelf-home-handle", "shelf-chat-button", "shelf-fullscreen-button", "shelf-power-button"]) {
+        expect(screen.queryByTestId(id), id).not.toBeInTheDocument();
+      }
+      expect(bar().style.background).toBe("transparent");
+      expect(bar().style.height).toContain(`${PHONE_DOCK_PX}px`);
+      expect(bar().style.height).toContain("safe-area-inset-bottom");
+      fireEvent.click(icons[2]);
+      expect(dock.onOpen).toHaveBeenCalledWith("files");
+    });
+
+    it("leaves no gap for an app that is not there", () => {
+      render(<ChromeShelf {...baseProps} phoneDock={dockOf(["clawbox", "files", "settings"])} />);
+      const cells = [...screen.getByTestId("phone-dock").querySelectorAll("[data-dock-app]")].map((el) => el.parentElement!);
+      expect(cells).toHaveLength(3);
+      expect(cells[0].nextElementSibling).toBe(cells[1]);
+      expect(cells[1].nextElementSibling).toBe(cells[2]);
+      expect(screen.getByTestId("phone-dock").className).toContain("justify-center");
+    });
+
+    it("swipes up to Home, and to Recents when held, without opening the icon under the finger", () => {
+      vi.useFakeTimers();
+      try {
+        const dock = dockOf(["clawbox", "browser", "files", "settings"]);
+        const onPhoneHome = vi.fn();
+        const onPhoneRecents = vi.fn();
+        render(<ChromeShelf {...baseProps} phoneDock={dock} onPhoneHome={onPhoneHome} onPhoneRecents={onPhoneRecents} />);
+        const files = screen.getByTestId("phone-dock-files");
+        const swipe = (hold: number) => {
+          fireEvent(files, at("pointerdown", 200, 800));
+          fireEvent(files, at("pointermove", 200, 760));
+          fireEvent(files, at("pointermove", 200, 700));
+          act(() => { vi.advanceTimersByTime(hold); });
+          fireEvent(files, at("pointerup", 200, 700));
+          fireEvent.click(files);
+        };
+        swipe(0);
+        expect(onPhoneHome).toHaveBeenCalledTimes(1);
+        expect(onPhoneRecents).not.toHaveBeenCalled();
+        swipe(HOLD_MS + 50);
+        expect(onPhoneRecents).toHaveBeenCalledTimes(1);
+        expect(onPhoneHome).toHaveBeenCalledTimes(1);
+        expect(dock.onOpen).not.toHaveBeenCalled();
+      } finally { vi.useRealTimers(); }
+    });
+
+    it("opens the icon's menu for a held touch and a right click, not the shelf's", () => {
+      vi.useFakeTimers();
+      try {
+        const dock = dockOf(["clawbox", "browser", "files", "settings"]);
+        render(<ChromeShelf {...baseProps} phoneDock={dock} />);
+        const files = screen.getByTestId("phone-dock-files");
+        fireEvent(files, at("pointerdown", 200, 800));
+        // Android's own long press comes while the finger is still down.
+        fireEvent.contextMenu(files, { clientX: 200, clientY: 800 });
+        expect(dock.onMenu).not.toHaveBeenCalled();
+        act(() => { vi.advanceTimersByTime(TAP_MAX_MS + 50); });
+        fireEvent(files, at("pointerup", 200, 800));
+        fireEvent.click(files);
+        expect(dock.onMenu.mock.calls).toEqual([["files", 200, 800]]);
+        expect(dock.onOpen).not.toHaveBeenCalled();
+        fireEvent.contextMenu(files, { clientX: 30, clientY: 40 });
+        expect(dock.onMenu).toHaveBeenLastCalledWith("files", 30, 40);
+        expect(screen.queryByText(EN["shelf.shelfSettings"])).not.toBeInTheDocument();
+      } finally { vi.useRealTimers(); }
+    });
+
+    it("has a button for Recents and for the system panel, for who cannot swipe", () => {
+      const onPhoneRecents = vi.fn();
+      const onPowerClick = vi.fn();
+      render(<ChromeShelf {...baseProps} phoneDock={dockOf(["files"])} onPhoneRecents={onPhoneRecents} onPowerClick={onPowerClick} />);
+      fireEvent.click(screen.getByRole("button", { name: EN["shelf.recents"] }));
+      expect(onPhoneRecents).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole("button", { name: EN["shelf.systemPanel"] }));
+      expect(onPowerClick).toHaveBeenCalledTimes(1);
+    });
+
+    it("gives way to the handle strip under a full-screen app", () => {
+      render(<ChromeShelf {...baseProps} phoneDock={dockOf(["files"])} phoneAppOpen />);
+      expect(screen.queryByTestId("phone-dock")).not.toBeInTheDocument();
+      expect(screen.getByTestId("shelf-phone-nav")).toHaveAttribute("data-compact");
+      expect(screen.getByTestId("shelf-back-button")).toBeInTheDocument();
+    });
   });
 
   it("draws the gesture handle and the recents button where the open-apps row was, between the launcher and the tray", () => {
@@ -522,20 +615,6 @@ describe("the phone bar", () => {
     expect(bar.style.background).toBe("rgba(17, 24, 39, 0.8)");
   });
 
-  it("draws the chat button on a portrait phone too — the way back to the chat from the desktop", () => {
-    // A phone lands in the chat (src/lib/mobile-chat-first.ts); once the owner
-    // has gone to the desktop, this crab is how they get back to it.
-    Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
-    Object.defineProperty(window, "innerHeight", { value: 844, configurable: true });
-    const onChatClick = vi.fn();
-    render(<ChromeShelf {...baseProps} apps={[makeApp("settings", "Settings")]} showChatButton onChatClick={onChatClick} />);
-
-    const chat = screen.getByTestId("shelf-chat-button");
-    expect(screen.getByTestId("shelf-phone-nav")).not.toContainElement(chat);
-    fireEvent.click(chat);
-    expect(onChatClick).toHaveBeenCalledTimes(1);
-  });
-
   it("keeps the chat button in the tray, out of the scrolling app row, in the desktop bar's order", () => {
     // A phone in landscape (or a small tablet): narrower than 768 and wider
     // than it is tall — the phone bar that also draws the clock. It sat
@@ -743,8 +822,8 @@ describe("the fullscreen button", () => {
   });
 
   it("follows the same rule on the phone bar", () => {
-    setWindowSize("innerWidth", 390);
-    setWindowSize("innerHeight", 844);
+    setWindowSize("innerWidth", 740);
+    setWindowSize("innerHeight", 360);
     render(<ChromeShelf {...baseProps} />);
     expect(screen.getByTestId("shelf-phone-nav")).toBeInTheDocument();
     expect(screen.getByTestId("shelf-fullscreen-button")).toBeInTheDocument();

@@ -13,6 +13,7 @@ import {
   cardSwipeOutcome,
   endEdgeSwipe,
   moveEdgeSwipe,
+  panelSwipeOpens,
   startEdgeSwipe,
   type Sample,
 } from "@/lib/phone-gestures";
@@ -201,5 +202,20 @@ describe("a recents card", () => {
     expect(cardSwipeOutcome([], 500)).toBe("cancel");
     // A card of no height still closes at the fixed distance.
     expect(cardSwipeOutcome([at(100, 500, 0), at(100, 500 - CARD_CLOSE_LIFT_PX, 600)], 0)).toBe("close");
+  });
+});
+
+describe("the swipe down for the system panel", () => {
+  it("opens past the Home distance, or on a shorter flick", () => {
+    expect(panelSwipeOpens([at(100, 200, 0), at(104, 200 + HOME_LIFT_PX, 600)])).toBe(true);
+    expect(panelSwipeOpens([at(100, 200, 0), at(100, 215, 20), at(100, 200 + FLICK_MIN_PX + 6, 40)])).toBe(true);
+  });
+
+  it("does not open for a short slow drag, one pulled back up, one more sideways than down, or a swipe up", () => {
+    expect(panelSwipeOpens([at(100, 200, 0), at(100, 230, 600)])).toBe(false);
+    expect(panelSwipeOpens([at(100, 200, 0), at(100, 320, 300), at(100, 210, 600)])).toBe(false);
+    expect(panelSwipeOpens([at(100, 200, 0), at(190, 280, 300)])).toBe(false);
+    expect(panelSwipeOpens([at(100, 300, 0), at(100, 200, 200)])).toBe(false);
+    expect(panelSwipeOpens([])).toBe(false);
   });
 });

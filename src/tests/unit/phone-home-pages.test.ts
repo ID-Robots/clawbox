@@ -8,6 +8,7 @@ import {
   PAGE_SNAP_MAX_MS,
   PAGE_SNAP_MIN_MS,
   PHONE_BAR_PX,
+  PHONE_DOCK_PX,
   PHONE_PAGE_DOTS_PX,
   easeOutCubic,
   edgeTurn,
@@ -69,6 +70,10 @@ describe("phonePageRows", () => {
     expect(phonePageRows(915, 24, 110)).toBe(7);
     expect(phonePageRows(667, 24, 110)).toBe(5);
     expect(PHONE_BAR_PX + PHONE_PAGE_DOTS_PX).toBe(84);
+    // The dock is taller than the bar was and takes no row: a page keeps the
+    // rows its saved cells were counted in (TASK-3946).
+    expect(PHONE_DOCK_PX).toBeGreaterThan(PHONE_BAR_PX);
+    expect(phonePageRows(800, 24, 110)).toBe(6);
   });
 
   it("gives up rows to a kiosk bar's reserve and never answers fewer than one", () => {

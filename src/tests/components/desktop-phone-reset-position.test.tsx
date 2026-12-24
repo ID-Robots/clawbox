@@ -22,8 +22,8 @@ function answer(body: unknown) {
 }
 
 const prefs = {
-  desktop_apps: ["settings", "files"],
-  icon_grid: { "desktop-settings": { row: 0, col: 0 }, "desktop-files": { row: 1, col: 0 } },
+  desktop_apps: ["store", "terminal"],
+  icon_grid: { "desktop-store": { row: 0, col: 0 }, "desktop-terminal": { row: 1, col: 0 } },
 };
 
 beforeEach(() => {
@@ -56,25 +56,25 @@ afterEach(() => {
 
 describe("Reset position on the phone", () => {
   it("forgets the icon's own phone cell, in the page and in storage", async () => {
-    // A phone drop keeps every icon's cell; Files was dragged to the fourth
+    // A phone drop keeps every icon's cell; Terminal was dragged to the fourth
     // row, second column. Upright (390x844) the home screen is pages of four
     // columns and six rows, each cell a share of its page (TASK-3386).
     window.localStorage.setItem(phoneCellsKey("clawbox"), JSON.stringify({
       cols: 4,
-      cells: { "desktop-settings": { row: 0, col: 0 }, "desktop-files": { row: 3, col: 1 } },
+      cells: { "desktop-store": { row: 0, col: 0 }, "desktop-terminal": { row: 3, col: 1 } },
     }));
     render(<ChromeDesktop />);
-    const files = () => document.querySelector<HTMLElement>('[data-desktop-icon-id="desktop-files"]');
-    await waitFor(() => expect(files()?.style.top).toBe("50%"));
-    expect(files()!.style.left).toBe("25%");
+    const terminal = () => document.querySelector<HTMLElement>('[data-desktop-icon-id="desktop-terminal"]');
+    await waitFor(() => expect(terminal()?.style.top).toBe("50%"));
+    expect(terminal()!.style.left).toBe("25%");
 
-    fireEvent.contextMenu(files()!.firstElementChild ?? files()!, { clientX: 200, clientY: 400 });
+    fireEvent.contextMenu(terminal()!.firstElementChild ?? terminal()!, { clientX: 200, clientY: 400 });
     fireEvent.click(await screen.findByText("Reset position"));
 
-    // Back in the first free cell, after Settings.
-    await waitFor(() => expect(files()!.style.top).toBe("0%"));
-    expect(files()!.style.left).toBe("25%");
+    // Back in the first free cell, after the store.
+    await waitFor(() => expect(terminal()!.style.top).toBe("0%"));
+    expect(terminal()!.style.left).toBe("25%");
     const kept = JSON.parse(window.localStorage.getItem(phoneCellsKey("clawbox")) ?? "null") as { cells: Record<string, unknown> } | null;
-    expect(kept?.cells).toEqual({ "desktop-settings": { row: 0, col: 0 } });
+    expect(kept?.cells).toEqual({ "desktop-store": { row: 0, col: 0 } });
   });
 });

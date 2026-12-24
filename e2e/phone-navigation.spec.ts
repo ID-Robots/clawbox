@@ -241,7 +241,7 @@ test("Recents: cards newest first, opened by the button or a held swipe, tap to 
   await expect(appWindow(page)).toHaveCount(0);
 });
 
-test("a swipe up from the handle is Home: every window minimized and kept in Recents, the home bar back at its height", async ({ page }, testInfo) => {
+test("a swipe up from the handle is Home: every window minimized and kept in Recents, over the dock", async ({ page }, testInfo) => {
   await openPhone(page, [
     { id: "settings-1700000000001", appId: "settings", minimized: false },
     { id: "files-1700000000002", appId: "files", minimized: false },
@@ -251,20 +251,21 @@ test("a swipe up from the handle is Home: every window minimized and kept in Rec
 
   await touchDrag(page, handleCentre, { x: W / 2, y: H - 140 }, { steps: 6, stepMs: 12 });
   await expect(appWindow(page)).toHaveCount(0);
-  // The home bar: its height, the chat crab and power, and the handle and
-  // recents button in place of the open-apps row. Upright it has no launcher:
-  // the home screen is every app on pages (TASK-3386).
-  await expect.poll(async () => Math.round((await bar(page).boundingBox())?.height ?? 0)).toBe(56);
-  for (const id of ["shelf-chat-button", "shelf-power-button", "shelf-home-handle", "shelf-recents-button"]) {
-    await expect(page.getByTestId(id)).toBeVisible();
-  }
+  // Upright the home screen has the dock (TASK-3946), and none of the bar's
+  // buttons: they are in the system panel.
+  await expect.poll(async () => Math.round((await bar(page).boundingBox())?.height ?? 0)).toBe(80);
+  for (const id of ["clawbox", "browser", "files", "settings"]) await expect(page.getByTestId(`phone-dock-${id}`)).toBeVisible();
+  for (const id of ["shelf-chat-button", "shelf-power-button", "shelf-home-handle"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(page.getByTestId("shelf-launcher-button")).toHaveCount(0);
   await expect(page.getByTestId("shelf-mobile-apps")).toHaveCount(0);
   await expect(page.getByTestId("phone-back-edge-left")).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("phone-6-home.png") });
 
-  // Both windows are still open, in Recents.
-  await page.getByTestId("shelf-recents-button").tap();
+  // Both windows are still open, in Recents: a swipe up from the dock, from
+  // one of its icons too, held.
+  const files = (await page.getByTestId("phone-dock-files").boundingBox())!;
+  const onFiles = { x: files.x + files.width / 2, y: files.y + files.height / 2 };
+  await touchDrag(page, onFiles, { x: onFiles.x, y: onFiles.y - 110 }, { holdMs: 700 });
   const cards = page.getByTestId("phone-recents-card");
   await expect(cards).toHaveCount(2);
   await expect(cards.nth(0)).toContainText("Files");
@@ -276,5 +277,5 @@ test("a swipe up from the handle is Home: every window minimized and kept in Rec
   // A tap on the handle is Home too.
   await page.getByTestId("shelf-home-handle").tap();
   await expect(appWindow(page)).toHaveCount(0);
-  await expect(page.getByTestId("shelf-recents-button")).toBeVisible();
+  await expect(page.getByTestId("phone-dock")).toBeVisible();
 });

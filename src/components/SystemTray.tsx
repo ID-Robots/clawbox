@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useState, useEffect, useCallback, useRef } from "react";
+import { memo, useState, useEffect, useCallback, useRef, useSyncExternalStore } from "react";
 import { useT } from "@/lib/i18n";
 import { useSessionUser, useSettledSessionUser } from "@/lib/use-session-user";
 import { isOrgMember } from "@/lib/org-mode";
@@ -9,12 +9,32 @@ import CrabWaitMark from "./CrabWaitMark";
 import { mainInsets } from "@/lib/desktop-screens";
 import { useDeskScreens } from "@/lib/use-desk-screens";
 import { useDesktopClock } from "@/lib/use-desktop-clock";
+import { useModalDialog } from "@/hooks/useModalDialog";
+import { desktopOverlayMounted, quickCaptureRequest, requestCapture, subscribeOverlays } from "@/lib/screenshot/session";
+import { useCanRequestFullscreen, useIsFullscreen } from "@/lib/use-is-fullscreen";
+import BatteryIndicator from "./BatteryIndicator";
+import { clawkeepShield, type ClawkeepShieldState } from "./ChromeShelf";
 
 const BRAND_ORANGE = "#fe6e00";
+
+/**
+ * What the tray carries for a phone held upright (TASK-3946): the dock there
+ * has no buttons of its own, so what the bar held is here.
+ */
+export interface PhonePanel {
+  /** px kept clear above the panel: the kiosk bar, a trial box's banner. */
+  top: number;
+  clawkeepStatus: ClawkeepShieldState;
+  clawAiAuthenticated: boolean;
+  /** Absent for a member of staff, whose ClawKeep it is not: no row then. */
+  onClawKeep?: () => void;
+}
 
 interface SystemTrayProps {
   isOpen: boolean;
   onClose: () => void;
+  /** Upright on a phone only: the tray comes down from the top with these in it. */
+  phone?: PhonePanel;
 }
 
 type RebootState =
@@ -41,9 +61,60 @@ function TrayClock() {
   );
 }
 
+/** The rows of the phone's panel that the bar has as buttons: ClawKeep, fullscreen, screenshot. */
+function PhoneControls({ phone, onClose }: { phone: PhonePanel; onClose: () => void }) {
+  const { t } = useT();
+  const canFullscreen = useCanRequestFullscreen();
+  const isFullscreen = useIsFullscreen();
+  const canCapture = useSyncExternalStore(subscribeOverlays, desktopOverlayMounted, () => false);
+  const { clawkeepStatus, clawAiAuthenticated, onClawKeep } = phone;
+  const shield = clawkeepShield(clawkeepStatus, clawAiAuthenticated, t);
+  const safe = clawAiAuthenticated && !clawkeepStatus.busy && !clawkeepStatus.restoring && clawkeepStatus.protection?.state === "protected";
+  const tile = "flex flex-1 items-center justify-center gap-2 h-12 rounded-lg transition-colors cursor-pointer bg-white/10 hover:bg-white/15";
+  return (
+    <>
+      {onClawKeep && (
+        <button
+          type="button"
+          onClick={() => { onClose(); onClawKeep(); }}
+          className="w-full px-4 py-3 border-b border-white/10 flex items-center gap-3 text-left hover:bg-white/5 cursor-pointer"
+          data-testid="tray-clawkeep"
+        >
+          <span aria-hidden="true" className={`material-symbols-rounded shrink-0 w-8 text-center ${shield.icon}`} style={{ fontSize: 24 }}>shield</span>
+          <span className="min-w-0 flex flex-col">
+            <span className="text-sm text-white/90 font-medium">ClawKeep</span>
+            <span className="text-xs text-white/60">
+              {clawkeepStatus.repairRunning ? t("clawkeep.repair.running") : safe ? t("clawkeep.status.protected") : shield.tooltip}
+            </span>
+          </span>
+        </button>
+      )}
+      {/* Closed first: the panel is not in the picture. Both act in the click
+          itself, which a browser asks of a fullscreen request. */}
+      {((canFullscreen && !isFullscreen) || canCapture) && (
+        <div className="px-4 pt-4 flex gap-2">
+          {canFullscreen && !isFullscreen && (
+            <button type="button" className={tile} data-testid="tray-fullscreen" onClick={() => { onClose(); document.documentElement.requestFullscreen?.()?.catch(() => {}); }}>
+              <span aria-hidden="true" className="material-symbols-rounded text-white/70 shrink-0" style={{ fontSize: 18 }}>fullscreen</span>
+              <span className="text-sm text-white/80">{t("shelf.fullscreen")}</span>
+            </button>
+          )}
+          {canCapture && (
+            <button type="button" className={tile} data-testid="tray-screenshot" onClick={() => { onClose(); requestCapture(quickCaptureRequest("region")); }}>
+              <span aria-hidden="true" className="material-symbols-rounded text-white/70 shrink-0" style={{ fontSize: 18 }}>screenshot_monitor</span>
+              <span className="text-sm text-white/80">{t("app.screenshot")}</span>
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 function SystemTray({
   isOpen,
   onClose,
+  phone,
 }: SystemTrayProps) {
   const { t } = useT();
   // Multi-user ClawBox OS: who is signed in. Every signed-in person gets the
@@ -161,6 +232,10 @@ function SystemTray({
       setClosing(false);
     }, 150);
   };
+
+  // On the phone the panel is a dialog: opened without a gesture too, so a
+  // keyboard and a screen reader land in it and come back from it.
+  const dialogRef = useModalDialog({ open: !!phone && isOpen && !rebootState, onClose: handleClose });
 
   const handlePower = async (action: "shutdown" | "restart") => {
     if (confirmAction !== action) {
@@ -287,7 +362,10 @@ function SystemTray({
   if (!isOpen && !closing) return null;
 
   return (
-    <>
+    <div
+      ref={dialogRef}
+      {...(phone ? { role: "dialog", "aria-modal": true, "aria-label": t("shelf.systemPanel") } : {})}
+    >
       {/* Backdrop */}
       <div
         className={`fixed inset-0 z-[10020] transition-opacity duration-150 ${
@@ -297,19 +375,23 @@ function SystemTray({
         onClick={handleClose}
       />
 
-      {/* Power menu panel — anchored above the power button (bottom-right) */}
+      {/* Power menu panel — anchored above the power button (bottom-right);
+          on a phone held upright, across the top, where it was pulled from. */}
       <div
-        className={`fixed bottom-16 right-2 w-72 z-[10020] transition-all duration-150 ${
+        className={`fixed ${phone ? "inset-x-2" : "bottom-16 right-2 w-72"} z-[10020] transition-all duration-150 ${
           closing
-            ? "opacity-0 translate-y-2 scale-95"
+            ? `opacity-0 ${phone ? "-translate-y-2" : "translate-y-2"} scale-95`
             : "opacity-100 translate-y-0 scale-100"
         }`}
         data-testid="system-tray"
-        style={{ transformOrigin: "bottom right", ...(mainIns ? { right: 8 + mainIns.right, bottom: 64 + mainIns.bottom } : {}) }}
+        style={phone
+          ? { transformOrigin: "top", top: `calc(${phone.top + 8}px + env(safe-area-inset-top))` }
+          : { transformOrigin: "bottom right", ...(mainIns ? { right: 8 + mainIns.right, bottom: 64 + mainIns.bottom } : {}) }}
       >
         <div
-          className="rounded-xl overflow-hidden"
+          className={phone ? "relative rounded-xl overflow-x-hidden overflow-y-auto" : "rounded-xl overflow-hidden"}
           style={{
+            ...(phone ? { maxHeight: `calc(100dvh - ${phone.top + 16}px - env(safe-area-inset-top) - env(safe-area-inset-bottom))` } : {}),
             // No backdrop blur, and a fill that much more opaque — the
             // launcher's panel, for its reason (ChromeLauncher.tsx): 5% of a
             // blurred desktop cost a pass over everything beneath on every
@@ -320,6 +402,20 @@ function SystemTray({
         >
           {/* Date and time */}
           <TrayClock />
+          {phone && (
+            <div className="absolute right-2 top-3 flex items-center gap-1">
+              <BatteryIndicator />
+              <button
+                type="button"
+                onClick={handleClose}
+                className="flex items-center justify-center w-10 h-10 rounded-full hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer"
+                aria-label={t("shelf.close")}
+                data-testid="tray-close"
+              >
+                <span aria-hidden="true" className="material-symbols-rounded text-white/60" style={{ fontSize: 20 }}>close</span>
+              </button>
+            </div>
+          )}
 
           {/* Internet status */}
           {internet && (
@@ -332,8 +428,9 @@ function SystemTray({
           )}
 
           {/* Who is signed in — only on a box with more than one user, so a
-              single-user box's tray looks exactly as it always did. */}
-          {showUser && sessionUser && (
+              single-user box's tray looks exactly as it always did. On a phone
+              held upright always: nothing else there says it. */}
+          {(showUser || phone) && sessionUser && (
             <div className="px-4 py-3 border-b border-white/10 flex items-center gap-3" data-testid="tray-session-user">
               <span
                 aria-hidden="true"
@@ -352,6 +449,8 @@ function SystemTray({
               </div>
             </div>
           )}
+
+          {phone && <PhoneControls phone={phone} onClose={onClose} />}
 
           {/* Bottom actions */}
           <div className="p-4 flex flex-col gap-2">
@@ -396,7 +495,7 @@ function SystemTray({
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 }
 

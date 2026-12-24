@@ -197,6 +197,27 @@ for (const [name, scenario] of Object.entries(SCENARIOS)) {
     for (const [width, height] of SIZES) {
       await page.setViewportSize({ width, height });
       await settle(page);
+      // Upright a phone has the dock in the bar's place (TASK-3946): every icon
+      // on screen, apart from the next, answering its own tap.
+      if (width < 768 && height >= width) {
+        const dock = page.getByTestId("phone-dock");
+        await expect(dock, `${name} apps at ${width}x${height}: the dock`).toBeVisible();
+        const icons = await dock.locator("[data-dock-app]").evaluateAll((els) => els.map((el) => {
+          const r = el.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return { id: el.getAttribute("data-dock-app"), l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, own: !!hit && el.contains(hit) };
+        }));
+        expect(icons.map((icon) => icon.id)).toEqual(["clawbox", "browser", "files", "settings"]);
+        for (const [i, icon] of icons.entries()) {
+          expect(icon.own, `${width}x${height}: ${icon.id} answers its own tap`).toBe(true);
+          expect(Math.round(icon.w)).toBe(56);
+          expect(icon.l).toBeGreaterThanOrEqual(i ? icons[i - 1].r : 0);
+          expect(icon.r).toBeLessThanOrEqual(width);
+          expect(icon.b).toBeLessThanOrEqual(height);
+        }
+        await expect(page.getByTestId("shelf-tray")).toHaveCount(0);
+        continue;
+      }
       // The bar re-renders on `resize`; wait for the one this width asks for
       // instead of assuming two frames were enough.
       await expect(page.getByTestId(width < 768 ? "shelf-phone-nav" : "shelf-desktop-apps"), `${name} apps at ${width}x${height}: the bar for this width`).toBeVisible();
@@ -206,18 +227,14 @@ for (const [name, scenario] of Object.entries(SCENARIOS)) {
       // The 768 switch: below it the phone bar, from it the desktop one.
       expect(m.flavour, `${at}: which bar`).toBe(width < 768 ? "phone" : "desktop");
       expect(m.bar, `${at}: the bar is drawn`).not.toBeNull();
-      // Upright the phone bar has no launcher: the home screen is every app on
-      // pages (TASK-3386). Its left edge stands where the launcher ended.
-      const upright = width < 768 && height >= width;
-      expect(m.row && m.tray && (upright ? m.launcher === null : m.launcher), `${at}: launcher (none upright), app row (the phone's handle) and tray are all there`).toBeTruthy();
+      expect(m.row && m.tray && m.launcher, `${at}: launcher, app row (the phone's handle) and tray are all there`).toBeTruthy();
 
       // The tray takes part in layout: nothing is drawn on top of the apps by
       // lifting the tray out of the row.
       expect(m.trayPosition, `${at}: the tray is in flow`).not.toBe("absolute");
       if (width >= 768) expect(m.rowOverflowX, `${at}: the app row scrolls instead of overflowing`).toBe("auto");
 
-      const { row, tray } = m as { row: Box; tray: Box };
-      const launcher: Box = m.launcher ?? { ...m.bar!, r: m.bar!.l };
+      const { launcher, row, tray } = m as { launcher: Box; row: Box; tray: Box };
       // Bounded on both sides: the launcher, then the apps, then the tray.
       expect(launcher.r, `${at}: the apps start after the launcher`).toBeLessThanOrEqual(row.l + 0.5);
       const firstTray = m.trayButtons[0];
@@ -242,7 +259,7 @@ for (const [name, scenario] of Object.entries(SCENARIOS)) {
           expect(overlaps(m.trayButtons[i], m.trayButtons[j]), `${at}: ${m.trayButtons[i].id} over ${m.trayButtons[j].id}`).toBe(false);
         }
       }
-      expect(m.launcherCovered, `${at}: what answers a click on the launcher instead of it`).toBe(upright ? "no launcher" : "");
+      expect(m.launcherCovered, `${at}: what answers a click on the launcher instead of it`).toBe("");
       for (const b of [...m.trayButtons, ...m.apps]) {
         expect(b.covered, `${at}: what answers a click on ${b.id} instead of it`).toBe("");
       }

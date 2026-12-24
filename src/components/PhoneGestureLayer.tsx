@@ -12,13 +12,14 @@
  *   pauses is Recents. Every gesture has a button too (a tap on the handle is
  *   Home, the recents button, a back button while an app is open), so a narrow
  *   desktop window driven by a mouse or a keyboard gets the same layout.
+ *   Upright, the home screen's dock is this same zone (`PhoneDock`).
  *
  * What counts as which gesture is src/lib/phone-gestures.ts; this file only
  * feeds it pointer samples and draws. Pointer Events throughout, with
  * `touch-action: none` on the gesture zones, so the browser neither scrolls
  * nor zooms under a swipe and a mouse drags the same way a finger does.
  */
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useT } from "@/lib/i18n";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
 import {
@@ -33,6 +34,7 @@ import {
   type EdgeSwipe,
   type Sample,
 } from "@/lib/phone-gestures";
+import { PHONE_DOCK_PX } from "@/lib/phone-home-pages";
 
 const sampleOf = (e: ReactPointerEvent): Sample => ({ x: e.clientX, y: e.clientY, t: performance.now() });
 
@@ -176,7 +178,25 @@ export default function PhoneGestureLayer({ onBack }: { onBack: () => void }) {
   );
 }
 
+/** The dock under the phone's home pages, held upright (TASK-3946). */
+export interface PhoneDock {
+  /** The home grid's columns: the dock's icons stand in them. */
+  cols: number;
+  apps: { id: string; name: string; icon: ReactNode }[];
+  onOpen: (id: string) => void;
+  /** The icon's menu: a held touch let go, a right click. */
+  onMenu: (id: string, x: number, y: number) => void;
+}
+
+/** The dock app a press or a click landed on. */
+const dockAppAt = (target: EventTarget) =>
+  (target instanceof Element ? target.closest("[data-dock-app]")?.getAttribute("data-dock-app") : null) ?? null;
+
 interface PhoneNavHandleProps {
+  /** The dock in place of the handle: a swipe up from it is the handle's. */
+  dock?: PhoneDock;
+  /** Opens the system panel; the dock's button for who cannot swipe. */
+  onPanel?: () => void;
   /** An app (or the overview) fills the screen: the bar is only the handle strip, with back and recents beside it. */
   compact?: boolean;
   recentsOpen?: boolean;
@@ -188,9 +208,10 @@ interface PhoneNavHandleProps {
 /**
  * The phone bar's gesture handle and the buttons that stand in for its
  * gestures. In the home bar it sits between the launcher and the tray, where
- * the open-apps row was; with an app open it is the whole bar.
+ * the open-apps row was; with an app open it is the whole bar. Upright, the
+ * home screen has the dock instead: a row of apps, no handle drawn.
  */
-export function PhoneNavHandle({ compact = false, recentsOpen = false, onHome, onRecents, onBack }: PhoneNavHandleProps) {
+export function PhoneNavHandle({ dock, onPanel, compact = false, recentsOpen = false, onHome, onRecents, onBack }: PhoneNavHandleProps) {
   const { t } = useT();
   const swipeRef = useRef<HandleSwipe | null>(null);
   const pointerRef = useRef<number | null>(null);
@@ -267,10 +288,18 @@ export function PhoneNavHandle({ compact = false, recentsOpen = false, onHome, o
     const swipe = swipeRef.current;
     if (!swipe || e.pointerId !== pointerRef.current) return;
     const outcome = swipe.end(sampleOf(e));
+    const dragged = swipe.dragging;
     finish();
     if (outcome === "home") onHome?.();
     else if (outcome === "recents") openRecents();
     // "tap" is the button's own click; "held" already opened Recents.
+    else if (outcome === "cancel" && !dragged && dock) {
+      // Held still past a tap: the icon's menu, as on the home grid.
+      const id = dockAppAt(e.target);
+      if (!id) return;
+      swallowClick.current = true;
+      dock.onMenu(id, e.clientX, e.clientY);
+    }
   };
   const onPointerCancel = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.pointerId === pointerRef.current) finish();
@@ -293,6 +322,57 @@ export function PhoneNavHandle({ compact = false, recentsOpen = false, onHome, o
       }}
     />
   );
+  if (dock) {
+    // Out of sight until the keyboard is on them; a screen reader always finds them.
+    const spare = "sr-only focus-visible:not-sr-only focus-visible:rounded-full focus-visible:bg-[#1e2939] focus-visible:px-4 focus-visible:py-2 text-sm text-white";
+    return (
+      <div
+        ref={zoneRef}
+        role="group"
+        aria-label={t("shelf.dock")}
+        data-testid="phone-dock"
+        data-phone-dock=""
+        className="relative flex w-full items-start justify-center select-none [-webkit-touch-callout:none]"
+        style={{ touchAction: "none", height: PHONE_DOCK_PX }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onClickCapture={(e) => { if (dragClick()) { e.preventDefault(); e.stopPropagation(); } }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          // A finger's own long press opens the menu as it is let go (above).
+          const id = pointerRef.current === null ? dockAppAt(e.target) : null;
+          if (id) dock.onMenu(id, e.clientX, e.clientY);
+        }}
+      >
+        <div aria-hidden="true" className="pointer-events-none absolute inset-x-2 top-0 h-[72px] rounded-[28px] bg-white/15" />
+        {dock.apps.map((app) => (
+          // As wide as a column of the grid above; narrower only where the
+          // screen has fewer columns than the dock has apps.
+          <div key={app.id} className="relative flex h-[72px] min-w-0 items-center justify-center" style={{ width: `${100 / Math.max(1, dock.cols)}%` }}>
+            <button
+              type="button"
+              onClick={() => dock.onOpen(app.id)}
+              className="rounded-2xl cursor-pointer transition-transform duration-200 hover:scale-105 active:scale-95"
+              title={app.name}
+              aria-label={app.name}
+              data-dock-app={app.id}
+              data-testid={`phone-dock-${app.id}`}
+            >
+              {app.icon}
+            </button>
+          </div>
+        ))}
+        <div className="absolute bottom-full right-3 flex gap-2">
+          <button type="button" onClick={onPanel} className={spare} data-testid="shelf-panel-button">{t("shelf.systemPanel")}</button>
+          <button type="button" onClick={onRecents} aria-expanded={recentsOpen} className={spare} data-testid="shelf-recents-button">{t("shelf.recents")}</button>
+        </div>
+      </div>
+    );
+  }
+
   const iconButton = "flex items-center justify-center rounded-full hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer text-white/70";
 
   return (

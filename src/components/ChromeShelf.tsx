@@ -13,9 +13,9 @@ import { desktopOverlayMounted, quickCaptureRequest, requestCapture, subscribeOv
 import { captureShortcutKeys } from "@/lib/screenshot/shortcuts";
 import { useCanRequestFullscreen, useIsFullscreen } from "@/lib/use-is-fullscreen";
 import BatteryIndicator from "./BatteryIndicator";
-import { PhoneNavHandle } from "./PhoneGestureLayer";
+import { PhoneNavHandle, type PhoneDock } from "./PhoneGestureLayer";
 import { PHONE_HANDLE_PX } from "@/lib/phone-gestures";
-import { usePortrait } from "@/lib/use-portrait";
+import { PHONE_DOCK_PX } from "@/lib/phone-home-pages";
 
 /** The reasons that put a shield in an at-risk state. `ok` is not among them. */
 type AtRiskReason = Exclude<ProtectionReason, "ok">;
@@ -157,6 +157,22 @@ interface ShelfApp {
   external?: boolean;
 }
 
+export interface ClawkeepShieldState {
+  /** The shared protection verdict (see `deriveProtection`), whole or not at
+   *  all — null while it is not yet known: on a box that is not paired, or
+   *  before the first status arrives. State and reason travel together so a
+   *  shield can never be at risk without a sentence to say why. */
+  protection?: Protection | null;
+  unconfigured?: boolean;
+  busy: boolean;
+  restoring: boolean;
+  /** Why the last backup was refused, when it was. Said only beside an
+   *  `error` verdict — it is that verdict's reason, not one of its own. */
+  refusal?: ShieldRefusal | null;
+  /** An OpenClaw repair is running: a small spinner in the tray. */
+  repairRunning?: boolean;
+}
+
 interface ChromeShelfProps {
   apps: ShelfApp[];
   onAppClick: (id: string) => void;
@@ -164,21 +180,7 @@ interface ChromeShelfProps {
   onLauncherClick: () => void;
   onTrayClick: () => void;
   onClawKeepShieldClick?: () => void;
-  clawkeepStatus?: {
-    /** The shared protection verdict (see `deriveProtection`), whole or not at
-     *  all — null while it is not yet known: on a box that is not paired, or
-     *  before the first status arrives. State and reason travel together so a
-     *  shield can never be at risk without a sentence to say why. */
-    protection?: Protection | null;
-    unconfigured?: boolean;
-    busy: boolean;
-    restoring: boolean;
-    /** Why the last backup was refused, when it was. Said only beside an
-     *  `error` verdict — it is that verdict's reason, not one of its own. */
-    refusal?: ShieldRefusal | null;
-    /** An OpenClaw repair is running: a small spinner in the tray. */
-    repairRunning?: boolean;
-  };
+  clawkeepStatus?: ClawkeepShieldState;
   onPinApp?: (id: string) => void;
   onUnpinApp?: (id: string) => void;
   onCloseApp?: (id: string) => void;
@@ -201,6 +203,9 @@ interface ChromeShelfProps {
    * open-apps row was.
    */
   phoneAppOpen?: boolean;
+  /** Upright, the home screen's bar is this dock instead (TASK-3946): what the
+   *  bar held is in the system panel (SystemTray), which `onPowerClick` opens. */
+  phoneDock?: PhoneDock;
   phoneRecentsOpen?: boolean;
   onPhoneHome?: () => void;
   onPhoneRecents?: () => void;
@@ -248,6 +253,94 @@ function ShelfScreenshotButton({ iconSize, className = "" }: { iconSize: number;
   );
 }
 
+/** ClawKeep's shield, said and drawn the same in the bar and in the phone's system panel. */
+export function clawkeepShield(
+  clawkeepStatus: ClawkeepShieldState,
+  clawAiAuthenticated: boolean,
+  t: (key: string, params?: Record<string, string | number>) => string,
+) {
+  // Priority: restoring (orange) > backup running (green) > lapsed (amber)
+  // > never-protected (red) > ok.
+  // Restore is the rarer, longer, more user-blocking operation, so it wins
+  // even if a backup heartbeat happens to be in flight at the same time.
+  const protection = clawkeepStatus.protection;
+  const atRisk = clawAiAuthenticated
+    && !!protection && protection.state !== "protected" && protection.reason !== "ok";
+  // Never-paired is not "overdue": nothing is late on a box that has never
+  // been set up. It gets its own invitation and a calm colour instead of the
+  // red alert a genuinely missed backup earns.
+  const needsSetup = clawAiAuthenticated && !atRisk && !!clawkeepStatus.unconfigured;
+  const refusal = atRisk && protection!.reason === "error" ? clawkeepStatus.refusal ?? null : null;
+  const baseTitle = !clawAiAuthenticated
+    ? t("shelf.connectClawBoxAI")
+    : refusal
+    ? refusalTitle(refusal, t)
+    : atRisk
+    ? t(AT_RISK_TITLE_KEY[protection!.reason as AtRiskReason])
+    : needsSetup
+    ? t("shelf.clawkeepNotSetUp")
+    : t("shelf.openClawKeep");
+  // A box that WAS protected and has drifted is not the same as one that
+  // never was — the card says so in amber, and the shelf has to agree or the
+  // distinction only exists on the screen the owner has not opened.
+  const lapsed = atRisk && protection!.state === "lapsed";
+  const mode: "restoring" | "busy" | "lapsed" | "alert" | "setup" | "ok" =
+    clawkeepStatus.restoring ? "restoring"
+    : clawkeepStatus.busy ? "busy"
+    : !clawAiAuthenticated ? "alert"
+    : lapsed ? "lapsed"
+    : atRisk ? "alert"
+    : needsSetup ? "setup"
+    : "ok";
+  // Tailwind JIT can only see *literal* class strings, so each variant
+  // ships its full pulse/icon class names rather than composing them.
+  const SHIELD_STYLE = {
+    restoring: {
+      icon: "text-amber-300 clawkeep-shelf-glow-orange",
+      pulse: "bg-amber-400/25",
+      pulseDelayed: "bg-amber-400/20",
+      tooltip: t("shelf.clawkeepRestoring"),
+    },
+    busy: {
+      icon: "text-emerald-300 clawkeep-shelf-glow",
+      pulse: "bg-emerald-400/20",
+      pulseDelayed: "bg-emerald-400/15",
+      tooltip: t("shelf.clawkeepBusy"),
+    },
+    // Was protected, has drifted. The colour is the only thing this entry
+    // changes: `baseTitle` already names the cause, so a screen reader is told
+    // amber from red rather than being left to see it.
+    lapsed: {
+      icon: "text-amber-400 clawkeep-shelf-glow-orange",
+      pulse: "bg-amber-400/25",
+      pulseDelayed: "bg-amber-400/20",
+      tooltip: baseTitle,
+    },
+    alert: {
+      icon: "text-red-500 clawkeep-shelf-glow-red",
+      pulse: "bg-red-500/25",
+      pulseDelayed: "bg-red-500/20",
+      tooltip: baseTitle,
+    },
+    // Never paired. It blinks so the invitation is noticed on a shelf the owner
+    // is not looking at — but ORANGE, not the red a genuinely missed backup
+    // earns: nothing is wrong yet, there is just something to set up.
+    setup: {
+      icon: "text-orange-300 clawkeep-shelf-glow-orange",
+      pulse: "bg-orange-400/25",
+      pulseDelayed: "bg-orange-400/20",
+      tooltip: baseTitle,
+    },
+    ok: {
+      icon: "text-emerald-300",
+      pulse: "",
+      pulseDelayed: "",
+      tooltip: baseTitle,
+    },
+  } as const;
+  return SHIELD_STYLE[mode];
+}
+
 export default function ChromeShelf({
   apps,
   onAppClick,
@@ -266,6 +359,7 @@ export default function ChromeShelf({
   clawAiAuthenticated = false,
   sessionUser = null,
   phoneAppOpen = false,
+  phoneDock,
   phoneRecentsOpen = false,
   onPhoneHome,
   onPhoneRecents,
@@ -278,8 +372,6 @@ export default function ChromeShelf({
   const isFullscreen = useIsFullscreen();
   const canFullscreen = useCanRequestFullscreen();
   const [isMobile, setIsMobile] = useState(false);
-  // Upright, the home screen is every app on pages (TASK-3386): no launcher.
-  const phonePortrait = usePortrait(isMobile) && isMobile;
   // The app whose name is showing, drawn below at the bar's level (see
   // `renderApp`): not inside the app row, which scrolls and so would clip it.
   const [appTip, setAppTip] = useState<{ id: string; name: string; x: number; y: number } | null>(null);
@@ -357,10 +449,6 @@ export default function ChromeShelf({
       <span className="material-symbols-rounded text-white/60" style={{ fontSize: iconSize }}>fullscreen</span>
     </button>
   );
-  // Priority: restoring (orange) > backup running (green) > lapsed (amber)
-  // > never-protected (red) > ok.
-  // Restore is the rarer, longer, more user-blocking operation, so it wins
-  // even if a backup heartbeat happens to be in flight at the same time.
   const renderUserBadge =(size: number) => sessionUser && (
     <button
       onClick={onPowerClick}
@@ -383,82 +471,8 @@ export default function ChromeShelf({
       </span>
     </button>
   );
-  const protection = clawkeepStatus.protection;
-  const atRisk = clawAiAuthenticated
-    && !!protection && protection.state !== "protected" && protection.reason !== "ok";
-  // Never-paired is not "overdue": nothing is late on a box that has never
-  // been set up. It gets its own invitation and a calm colour instead of the
-  // red alert a genuinely missed backup earns.
-  const needsSetup = clawAiAuthenticated && !atRisk && !!clawkeepStatus.unconfigured;
-  const refusal = atRisk && protection!.reason === "error" ? clawkeepStatus.refusal ?? null : null;
-  const baseTitle = !clawAiAuthenticated
-    ? t("shelf.connectClawBoxAI")
-    : refusal
-    ? refusalTitle(refusal, t)
-    : atRisk
-    ? t(AT_RISK_TITLE_KEY[protection!.reason as AtRiskReason])
-    : needsSetup
-    ? t("shelf.clawkeepNotSetUp")
-    : t("shelf.openClawKeep");
-  // A box that WAS protected and has drifted is not the same as one that
-  // never was — the card says so in amber, and the shelf has to agree or the
-  // distinction only exists on the screen the owner has not opened.
-  const lapsed = atRisk && protection!.state === "lapsed";
-  const mode: "restoring" | "busy" | "lapsed" | "alert" | "setup" | "ok" =
-    clawkeepStatus.restoring ? "restoring"
-    : clawkeepStatus.busy ? "busy"
-    : !clawAiAuthenticated ? "alert"
-    : lapsed ? "lapsed"
-    : atRisk ? "alert"
-    : needsSetup ? "setup"
-    : "ok";
-  // Tailwind JIT can only see *literal* class strings, so each variant
-  // ships its full pulse/icon class names rather than composing them.
-  const SHIELD_STYLE = {
-    restoring: {
-      icon: "text-amber-300 clawkeep-shelf-glow-orange",
-      pulse: "bg-amber-400/25",
-      pulseDelayed: "bg-amber-400/20",
-      tooltip: t("shelf.clawkeepRestoring"),
-    },
-    busy: {
-      icon: "text-emerald-300 clawkeep-shelf-glow",
-      pulse: "bg-emerald-400/20",
-      pulseDelayed: "bg-emerald-400/15",
-      tooltip: t("shelf.clawkeepBusy"),
-    },
-    // Was protected, has drifted. The colour is the only thing this entry
-    // changes: `baseTitle` already names the cause, so a screen reader is told
-    // amber from red rather than being left to see it.
-    lapsed: {
-      icon: "text-amber-400 clawkeep-shelf-glow-orange",
-      pulse: "bg-amber-400/25",
-      pulseDelayed: "bg-amber-400/20",
-      tooltip: baseTitle,
-    },
-    alert: {
-      icon: "text-red-500 clawkeep-shelf-glow-red",
-      pulse: "bg-red-500/25",
-      pulseDelayed: "bg-red-500/20",
-      tooltip: baseTitle,
-    },
-    // Never paired. It blinks so the invitation is noticed on a shelf the owner
-    // is not looking at — but ORANGE, not the red a genuinely missed backup
-    // earns: nothing is wrong yet, there is just something to set up.
-    setup: {
-      icon: "text-orange-300 clawkeep-shelf-glow-orange",
-      pulse: "bg-orange-400/25",
-      pulseDelayed: "bg-orange-400/20",
-      tooltip: baseTitle,
-    },
-    ok: {
-      icon: "text-emerald-300",
-      pulse: "",
-      pulseDelayed: "",
-      tooltip: baseTitle,
-    },
-  } as const;
-  const style = SHIELD_STYLE[mode];
+  const style = clawkeepShield(clawkeepStatus, clawAiAuthenticated, t);
+  const dock = isMobile && !phoneAppOpen ? phoneDock : undefined;
   const shieldInteractive = typeof onClawKeepShieldClick === "function";
   const renderShieldButton = (extraClass = "") => {
     if (!shieldInteractive) return null;
@@ -628,7 +642,7 @@ export default function ChromeShelf({
           reads it on OpenClaw: the crab keeps the desktop floor. */}
       <div
         data-mascot-ground
-        className="fixed bottom-0 left-0 right-0 flex items-center justify-center px-2"
+        className={`fixed bottom-0 left-0 right-0 flex items-center justify-center ${dock ? "" : "px-2"}`}
         style={{
           // On the main monitor when the desktop is spread over several.
           ...(mainIns ? { left: mainIns.left, right: mainIns.right, bottom: mainIns.bottom } : {}),
@@ -638,14 +652,17 @@ export default function ChromeShelf({
           // strip, see-through to the app's own background.
           height: isMobile && phoneAppOpen
             ? `calc(${PHONE_HANDLE_PX}px + env(safe-area-inset-bottom))`
+            : dock
+            ? `calc(${PHONE_DOCK_PX}px + env(safe-area-inset-bottom))`
             : "calc(56px + env(safe-area-inset-bottom))",
           paddingBottom: "env(safe-area-inset-bottom)",
           // A flat tint, not frosted glass (see SHELF_FILL), and a more opaque
           // one on a phone, where the icon grid scrolls under the bar.
           background: isMobile ? PHONE_BAR_FILL : SHELF_FILL,
           borderTop: "1px solid rgba(255, 255, 255, 0.1)",
-          // Under a full-screen app the handle strip is see-through, no hairline.
-          ...(isMobile && phoneAppOpen ? { background: "transparent", borderTop: "none" } : {}),
+          // Under a full-screen app the handle strip is see-through, no
+          // hairline; the dock draws its own panel.
+          ...(dock || (isMobile && phoneAppOpen) ? { background: "transparent", borderTop: "none" } : {}),
         }}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -662,13 +679,15 @@ export default function ChromeShelf({
           // A full-screen app: back, the handle (Home, or Recents held) and
           // the recents button, in a strip of PHONE_HANDLE_PX.
           <PhoneNavHandle compact recentsOpen={phoneRecentsOpen} onHome={onPhoneHome} onRecents={onPhoneRecents} onBack={onPhoneBack} />
+        ) : dock ? (
+          <PhoneNavHandle dock={dock} recentsOpen={phoneRecentsOpen} onHome={onPhoneHome} onRecents={onPhoneRecents} onPanel={onPowerClick} />
         ) : isMobile ? (
           <>
             {/* Every mobile bar button shares a 40×40 container for a single
                 baseline. Three in-flow flex items rather than two absolute
                 clusters around a centred one: the handle in the middle is
                 bounded by the launcher and the tray. */}
-            {!phonePortrait && <div className="flex-none flex items-center">
+            <div className="flex-none flex items-center">
               <button
                 onClick={onLauncherClick}
                 className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer"
@@ -680,7 +699,7 @@ export default function ChromeShelf({
                   <span className="material-symbols-rounded text-white/80" style={{ fontSize: 20 }}>apps</span>
                 </div>
               </button>
-            </div>}
+            </div>
             {/* The gesture handle and the recents button, where the open-apps
                 row was: every open app, minimized ones too, is a card in
                 Recents (PhoneRecents). */}
