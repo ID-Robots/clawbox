@@ -532,7 +532,10 @@ async function bundledSkills(home: string): Promise<(rel: string) => Promise<boo
         return b[at] === undefined || a[at] > b[at] ? 1 : -1;
       });
     const hash = createHash("md5");
-    for (const parts of files) hash.update(parts.join("/")).update(await fsp.readFile(path.join(dir, ...parts)));
+    for (const parts of files) {
+      hash.update(parts.join("/"));
+      for await (const chunk of fs.createReadStream(path.join(dir, ...parts))) hash.update(chunk as Buffer);
+    }
     return hashes.has(hash.digest("hex"));
   };
 }
