@@ -42,6 +42,8 @@
 .fl-view > button .k-i { font-size: 18px; }
 .fl-chosen > strong { min-width: 0; font-weight: 600; font-size: 13.5px; }
 .fl-one-chosen { padding-block: 8px; border-top: 1px solid var(--k-line); border-bottom: 0; }
+/* It stands at the foot of the window: its menu opens upwards, and fits the smallest window. */
+.fl-one-chosen .k-pop { bottom: calc(100% + 4px); max-height: 250px; }
 .fl-chosen-name { flex: 1; min-width: 0; display: grid; }
 .fl-chosen-name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fl-chosen-name > strong { font-weight: 600; font-size: 14px; line-height: 1.3; }
