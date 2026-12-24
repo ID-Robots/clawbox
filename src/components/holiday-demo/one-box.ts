@@ -6,6 +6,7 @@ import { installDemoBox, type DemoBox } from "@/lib/chat-demo/backend";
 import { installMockBox, mockToast } from "@/components/desk-mockup/mock-box";
 import type { settingsBox } from "@/lib/holiday-demo/settings-box";
 import type { AppBox } from "@/lib/holiday-demo/app-boxes";
+import { withChatRuns } from "@/lib/holiday-demo/coding-box";
 import { AppStream } from "@/lib/holiday-demo/app-stream";
 import { ON_THE_BOX } from "@/lib/holiday-demo/store-box";
 import { canvasPicture } from "@/lib/holiday-demo/clawdle-box";
@@ -34,6 +35,7 @@ export function installOneBox(box: DemoBox, locale: string, settings?: ReturnTyp
   // The chat's first: it also swaps localStorage for one in memory, so the
   // mockup clears and fills that and never the visitor's own.
   installDemoBox(box);
+  withChatRuns(box);
   const chat = taken();
   window.fetch = native;
   installMockBox("calm");
