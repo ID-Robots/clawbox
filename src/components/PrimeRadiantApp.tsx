@@ -56,6 +56,10 @@ export default function PrimeRadiantApp() {
   const { status, phase, revision, changed } = vault;
   const [tab, setTab] = useState<Tab>("home");
   const [open, setOpen] = useState<Open | null>(null);
+  /** What the pages opened here call themselves: the way back is named by the page's title, not by its file. */
+  const [titles, setTitles] = useState<Readonly<Record<string, string>>>({});
+  const named = useCallback((path: string, title: string) => setTitles((was) => (was[path] === title ? was : { ...was, [path]: title })), []);
+  const nameOf = (path: string) => titles[path] ?? pageLabel(path);
   /** The page Back came from: the list finds it again. */
   const [left, setLeft] = useState<string | null>(null);
   const [asked, setAsked] = useState<Asked>({ text: "", searched: null });
@@ -129,12 +133,12 @@ export default function PrimeRadiantApp() {
           { id: "you", items: (["review", "ingest", "questions"] as const).map(item) },
           { id: "set", items: [item("settings")] },
         ]}
-        back={path === null ? null : { label: open!.history ? pageLabel(path) : open!.trail.length > 1 ? pageLabel(open!.trail.at(-2)!) : t(`primeRadiant.tab.${tab}`), id: `${open!.history ? "history/" : ""}${path}`, onBack: back }}
+        back={path === null ? null : { label: open!.history ? nameOf(path) : open!.trail.length > 1 ? nameOf(open!.trail.at(-2)!) : t(`primeRadiant.tab.${tab}`), id: `${open!.history ? "history/" : ""}${path}`, onBack: back }}
       >
         {path !== null ? (
           open!.history
             ? <PrimeRadiantHistory key={path} initialPage={path} revision={revision} onChanged={changed} onOpenPage={openPage} />
-            : <PageView key={path} path={path} revision={revision} onOpen={openPage} onHistory={() => setOpen({ trail: open!.trail, history: true })} />
+            : <PageView key={path} path={path} revision={revision} onOpen={openPage} onTitle={named} onHistory={() => setOpen({ trail: open!.trail, history: true })} />
         ) : tab === "home" ? (
           <Start status={status} needs={needs} revision={revision} asked={asked} onAsked={setAsked} onTab={showTab} onOpenPage={openPage} onRefresh={changed}>
             {vault.repaired && (

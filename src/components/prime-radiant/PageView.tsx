@@ -29,7 +29,7 @@ const sure = (c: number): Tone => (c >= 0.8 ? "good" : c >= 0.5 ? "warn" : "bad"
 const FACTS = 12;
 
 /** One page of the wiki: what it says, its facts and who confirmed them, where it came from, and what it is linked with. */
-export default function PageView({ path, revision, onOpen, onHistory }: { path: string; revision: number; onOpen: (path: string) => void; onHistory: () => void }) {
+export default function PageView({ path, revision, onOpen, onHistory, onTitle }: { path: string; revision: number; onOpen: (path: string) => void; onHistory: () => void; /** Told once it is read: what the page calls itself. */ onTitle?: (path: string, title: string) => void }) {
   const { t, locale } = useT();
   const stableT = useStableT();
   const [page, setPage] = useState<PageDetail | null>(null);
@@ -44,13 +44,14 @@ export default function PageView({ path, revision, onOpen, onHistory }: { path: 
         if (ctl.signal.aborted) return;
         setPage(p);
         setError(null);
+        if (p.frontmatter?.title) onTitle?.(path, p.frontmatter.title);
       })
       .catch((err) => {
         if ((err as Error)?.name === "AbortError") return;
         setError(errorText(err, stableT));
       });
     return () => ctl.abort();
-  }, [path, revision, again, stableT]);
+  }, [path, revision, again, stableT, onTitle]);
 
   const fm = page?.frontmatter ?? null;
   const percent = (n: number) => new Intl.NumberFormat(locale, { style: "percent" }).format(Math.max(0, Math.min(1, n)));

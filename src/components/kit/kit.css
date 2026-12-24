@@ -223,6 +223,7 @@ html[data-desk-theme="light"] .k {
 .k-status[data-tone="busy"]::before { content: "progress_activity"; font: 400 14px/1 "Material Symbols Rounded"; width: auto; height: auto; border-radius: 0; background: none; box-shadow: none; color: var(--k-blue); font-feature-settings: "liga"; align-self: center; translate: none; }
 .k-tag { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: var(--k-tag); color: var(--k-tag-ink); font-size: 12px; font-weight: 580; line-height: 1.4; white-space: nowrap; }
 .k-tag[data-tone="good"] { background: var(--k-good-wash); color: var(--k-good); }
+html[data-desk-theme="light"] .k-tag[data-tone="good"] { color: color-mix(in srgb, var(--k-good) 80%, var(--k-ink)); }
 .k-tag[data-tone="warn"] { background: var(--k-warn-wash); color: var(--k-warn); }
 .k-tag[data-tone="bad"] { background: var(--k-bad-wash); color: var(--k-bad); }
 .k-note { display: flex; align-items: flex-start; gap: 12px; padding: 13px 16px; border-radius: 14px; background: var(--k-blue-wash); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k-blue) 24%, transparent); color: var(--k-ink); }

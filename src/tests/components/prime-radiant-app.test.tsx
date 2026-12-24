@@ -987,6 +987,8 @@ describe("PrimeRadiantApp", () => {
     fireEvent.click(await screen.findByTestId("prime-radiant-page-history"));
     const commit = await screen.findByTestId("prime-radiant-commit");
     expect(commit).toHaveTextContent("Read from acme-overview.md");
+    // The way back is named by the page's own title, in the wiki's language, not by its file.
+    expect(screen.getByTestId("prime-radiant-app-back")).toHaveTextContent(FM.title);
     fireEvent.click(within(commit).getByTestId("prime-radiant-revert"));
     const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(dialog).getAllByRole("button").at(-1) as HTMLElement);
