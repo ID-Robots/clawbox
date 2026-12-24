@@ -341,7 +341,7 @@ describe.each(HOSTS)("Agent roles in $name", ({ open }) => {
     await open();
     const el = await section();
     fireEvent.click(within(el).getByTestId("agent-role-card-research"));
-    fireEvent.click(await within(el).findByTestId("agent-role-uninstall-research"));
+    fireEvent.click(await within(el).findByRole("button", { name: "Uninstall" }));
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("moved to “Documents/Agent roles” in the Files app first");
     expect(dialog).toHaveTextContent("Your chats with it are not kept");
