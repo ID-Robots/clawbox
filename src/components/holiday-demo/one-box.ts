@@ -6,6 +6,7 @@ import { installDemoBox, type DemoBox } from "@/lib/chat-demo/backend";
 import { installMockBox, mockToast } from "@/components/desk-mockup/mock-box";
 import type { settingsBox } from "@/lib/holiday-demo/settings-box";
 import type { AppBox } from "@/lib/holiday-demo/app-boxes";
+import { appAddress, appPageAt } from "@/lib/holiday-demo/app-page";
 import { withChatRuns } from "@/lib/holiday-demo/coding-box";
 import { AppStream } from "@/lib/holiday-demo/app-stream";
 import { ON_THE_BOX } from "@/lib/holiday-demo/store-box";
@@ -71,7 +72,10 @@ export function installOneBox(box: DemoBox, locale: string, settings?: ReturnTyp
     const was = await said.json() as { installed_apps?: string[]; installed_meta?: object };
     // The Store's skills are icons on the desktop too, beside the two apps that were built here.
     const skills = apps && url.pathname === "/setup-api/preferences" && box.harness !== "hermes" ? { installed_apps: [...was.installed_apps ?? [], ...ON_THE_BOX.installed_apps], installed_meta: { ...was.installed_meta, ...ON_THE_BOX.installed_meta } } : {};
-    return Response.json({ ...was, ...more, ...skills });
+    const all = { ...was, ...more, ...skills } as { installed_meta?: Record<string, { webappUrl?: string }> };
+    // The two apps that were built here open on their own path, as they do on a box.
+    const meta = apps && all.installed_meta ? { installed_meta: Object.fromEntries(Object.entries(all.installed_meta).map(([id, one]) => [id, one.webappUrl === "about:blank" ? { ...one, webappUrl: appAddress(id) } : one])) } : {};
+    return Response.json({ ...all, ...meta });
   });
   const terminal = (url: string) => url.includes("terminal-ws") || url.includes(":3006");
   put("WebSocket", Object.assign(function DemoLine(url: string) { return String(url).includes("/novnc-ws") ? new ScreenLine(String(url)) : new (terminal(String(url)) ? desk : chat).Socket(url); }, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 }));
@@ -113,7 +117,7 @@ function keepAddressesHere(bg: boolean, nativeClick: () => void): void {
     const held = name === "src" && (this instanceof HTMLImageElement || this instanceof HTMLMediaElement) ? canvasPicture(address) ?? heldAddress(address) : undefined;
     if (held instanceof Promise) { void held.then((ready) => set.call(this, name, ready)); return; }
     if (held) { set.call(this, name, held); return; }
-    set.call(this, name, name !== "src" ? value : this instanceof HTMLImageElement ? appPicture(address) ?? value : this instanceof HTMLIFrameElement && away(address) ? still : value);
+    set.call(this, name, name !== "src" ? value : this instanceof HTMLImageElement ? appPicture(address) ?? value : this instanceof HTMLIFrameElement ? (away(address) ? still : appPageAt(address, bg ? "bg" : "en") ?? value) : value);
   };
   const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
   if (src?.set) Object.defineProperty(HTMLImageElement.prototype, "src", { ...src, set(this: HTMLImageElement, value: string) { const held = canvasPicture(String(value)) ?? heldAddress(String(value)); src.set?.call(this, typeof held === "string" ? held : appPicture(String(value)) ?? value); } });

@@ -1,6 +1,8 @@
 "use client";
 
 import { json, wait, type AppAsk, type AppBox } from "./app-boxes";
+import { projectFiles } from "./coding-files";
+import { sayIn } from "./coding-records";
 import { heldFile, screenshotAnswers } from "./screenshot-box";
 
 const KB = 1024;
@@ -21,7 +23,19 @@ const TEXTS: Record<string, string> = {
   "deploy.sh": "#!/bin/sh\nset -eu\ncp -r site/* /srv/garden/\necho \"done\"\n",
 };
 
-function tree(): Record<string, Entry[]> {
+/** A project as the Coding Agent shows it, so both windows hold the same folder. */
+function projectTree(folder: string, locale: string, doc: (name: string, size: number) => Entry, dir: (name: string) => Entry): Record<string, Entry[]> {
+  const top = `Projects/${folder}`, made: Record<string, Entry[]> = { [top]: [] };
+  for (const [path, text] of Object.entries(projectFiles(sayIn(locale))[folder] ?? {})) {
+    const steps = path.split("/"), name = steps.pop()!;
+    let at = top;
+    for (const step of steps) { if (!made[`${at}/${step}`]) { made[at].push(dir(step)); made[`${at}/${step}`] = []; } at = `${at}/${step}`; }
+    made[at].push({ ...doc(name, text.length), size: text.length, text });
+  }
+  return made;
+}
+
+function tree(locale: string): Record<string, Entry[]> {
   const now = Date.now();
   const at = (days: number) => new Date(now - days * DAY - 3 * 3_600_000).toISOString();
   const dir = (name: string, days = 3): Entry => ({ name, type: "directory", size: null, modified: at(days) });
@@ -46,7 +60,7 @@ function tree(): Record<string, Entry[]> {
     "Pictures/Summer": Array.from({ length: 480 }, (_, i) => doc(`IMG_${4100 + i}.jpg`, (2.1 + (i % 17) / 10) * MB, 160 - Math.floor(i / 30))),
     Music: [doc("evening.flac", 28 * MB, 80)],
     Projects: [dir("garden-planner", 1), dir("old-experiments", 300)],
-    "Projects/garden-planner": [doc("deploy.sh", 0, 8), doc("index.html", 3 * KB, 1), doc("style.css", 2 * KB, 1), doc("config.yaml", 640, 8)],
+    ...projectTree("garden-planner", locale, doc, dir),
     "Projects/old-experiments": [],
     Desktop: [], Screenshots: [], Recordings: [],
     ".config": [doc("settings.ini", 210, 90)], ".cache": [],
@@ -70,17 +84,18 @@ const parent = (path: string) => (path.includes("/") ? path.slice(0, path.lastIn
 const base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 /** The pretend box's answers for Files: a small home folder that is kept in memory and can be changed. */
-export function filesBox({ state, person, ...rest }: AppAsk): AppBox {
+export function filesBox({ state, person, locale, ...rest }: AppAsk): AppBox {
   const member = person === "member" || person === "staff";
-  let files = tree();
+  let files = tree(locale);
   if (state === "new") files = { "": [...files[""].filter((e) => ["Desktop", "Documents", "Downloads"].includes(e.name))], Desktop: [], Documents: [], Downloads: [] };
   if (member) {
     // Somebody on the team sees their own home and the shared folder, never the owner's.
-    const mine = tree();
+    const mine = tree(locale);
     const own = ["Documents", "Downloads", "Desktop"];
     files = { "": ["Home", "Shared"].map((name) => ({ name, type: "directory", size: null, modified: mine[""][0].modified })), Home: mine[""].filter((e) => own.includes(e.name) || e.name === "notes.md"), Shared: [...mine.Projects, ...mine["Documents/Recipes"]] };
     for (const name of own) files[`Home/${name}`] = name === "Documents" ? mine["Documents/Recipes"] : [];
-    files["Shared/garden-planner"] = mine["Projects/garden-planner"]; files["Shared/old-experiments"] = [];
+    for (const [path, list] of Object.entries(mine)) if (path.startsWith("Projects/garden-planner")) files[path.replace("Projects/", "Shared/")] = list;
+    files["Shared/old-experiments"] = [];
   }
   const free = () => (state === "attention" ? 640 * MB : 412 * GB);
   const tickets = new Map<string, string>();
@@ -100,7 +115,7 @@ export function filesBox({ state, person, ...rest }: AppAsk): AppBox {
     for (let n = 2; ; n++) if (!files[dir].some((e) => e.name === `${stem} (${n})${ext}`)) return `${stem} (${n})${ext}`;
   };
 
-  const pictures = screenshotAnswers(files, { state, person, ...rest });
+  const pictures = screenshotAnswers(files, { state, person, locale, ...rest });
 
   return async (call) => {
     const { method, url, body, raw } = call;

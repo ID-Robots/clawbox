@@ -4,6 +4,7 @@ import type { Project, Run } from "@/components/coding/model";
 import type { CodingStartView } from "@/lib/coding-start-phase";
 import type { DecisionEntry } from "@/lib/coding-decision-state";
 import { notifyCodingAgentChanged, notifyCodingDecisionChanged, notifyCodingRunStarted, notifyCodingTeamChanged } from "@/lib/ui-events";
+import { appAddress } from "./app-page";
 import { json, wait, type AppAsk, type AppBox } from "./app-boxes";
 import { codingAccounts } from "./coding-accounts";
 import { changesOf, commitsOf, diffOf, listing, oneFile, projectFiles } from "./coding-files";
@@ -83,9 +84,11 @@ export function codingBox(ask: AppAsk): AppBox {
     return teamAt(plan, plan.stoppedAt ?? (Number.isFinite(plan.before) ? plan.before + Date.now() - clock : Infinity));
   };
   const talked = (): Run[] => (chat?.runs ?? []).map((run) => { const folder = String(run.projectId ?? "tool-shelf"); return newRun({ directory: placeOf(folder), ...run, projectId: null, ...(run.directory ? {} : { directory: placeOf(folder) }) } as Run); });
+  /** When the history was last cleared: what a team's members had finished by then went with it. */
+  let cleared = 0;
   const list = (): Run[] => {
     settle();
-    return [...talked(), ...runs.map(seen), ...teams.flatMap((plan) => teamNow(plan).runs)].sort((a, b) => b.startedAt - a.startedAt);
+    return [...talked(), ...runs.map(seen), ...teams.flatMap((plan) => teamNow(plan).runs).filter((run) => !run.completedAt || run.completedAt > cleared)].sort((a, b) => b.startedAt - a.startedAt);
   };
 
   /** What a task without a story of its own writes down while it works. */
@@ -200,7 +203,7 @@ export function codingBox(ask: AppAsk): AppBox {
     const id = typeof body.runId === "string" ? body.runId : "";
     switch (path) {
       case "runs": {
-        if (method === "DELETE") { if (mayNot) return ownersOnly(); const before = runs.length; runs = runs.filter((run) => ["running", "paused", "queued", "draft"].includes(run.status)); return json({ cleared: before - runs.length }); }
+        if (method === "DELETE") { if (mayNot) return ownersOnly(); const before = runs.length; cleared = Date.now(); runs = runs.filter((run) => ["running", "paused", "queued", "draft"].includes(run.status)); return json({ cleared: before - runs.length }); }
         const all = list(), one = q.get("id");
         if (one) { const run = all.find((r) => r.id === one); return run ? json({ run }) : missing("There is no coding run with that id."); }
         starting = starting.filter((start) => !all.some((run) => run.id === start.id));
@@ -250,7 +253,7 @@ export function codingBox(ask: AppAsk): AppBox {
         const project = projects.find((one) => one.directory === body.directory);
         if (!project?.app?.port) return json({ error: say("This project does not say which door its app answers on.", "Този проект не казва на коя врата отговаря приложението му."), kind: "no_port" }, 409);
         projects = projects.map((one) => (one === project ? { ...one, onDesktop: true } : one));
-        ring.push({ id: `app-${project.folder}`, ts: Date.now(), type: "register_webapp", appId: project.folder, name: project.app.name, url: "about:blank", color: "#4f9d5d" });
+        ring.push({ id: `app-${project.folder}`, ts: Date.now(), type: "register_webapp", appId: project.folder, name: project.app.name, url: appAddress(project.folder), color: "#4f9d5d" });
         return json({ ok: true, folder: project.folder, url: `/apps/${project.folder}/` });
       }
       case "projects/delete": {
