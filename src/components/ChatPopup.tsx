@@ -8999,6 +8999,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                 // Above that, the bar's handle strip, as under every app
                 // window — or, with the keyboard up, only what it covers.
                 paddingBottom: keyboardPx ?? `calc(${PHONE_HANDLE_PX}px + env(safe-area-inset-bottom))`,
+                // Too little room above a keyboard cuts the header, never the message box.
+                justifyContent: keyboardPx === null ? undefined : 'flex-end',
                 boxSizing: 'border-box',
               }
             : {

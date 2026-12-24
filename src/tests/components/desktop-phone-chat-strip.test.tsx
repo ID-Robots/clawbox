@@ -193,6 +193,8 @@ describe("the phone's strip under the main chat", () => {
 
     resize({ height: 500 });
     expect(chat.style.paddingBottom).toBe("300px");
+    // Where the rest does not fit, it is the top that gives way.
+    expect(chat.style.justifyContent).toBe("flex-end");
     expect(Number(chat.style.zIndex)).toBeGreaterThan(Number(bar().style.zIndex));
     // Zoomed in, the keyboard is as tall as it was.
     resize({ height: 250, scale: 2 });
