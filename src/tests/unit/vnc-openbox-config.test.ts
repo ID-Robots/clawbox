@@ -175,7 +175,7 @@ describe("VNC desktop config", () => {
           { mode: 0o755 },
         );
         stub("xsetroot", "exit 0");
-        if (feh !== "missing") stub("feh", feh === "hang" ? "trap '' TERM\nwhile :; do sleep 0.05; done" : feh);
+        if (feh !== "missing") stub("feh", feh === "hang" ? "trap '' TERM\nfor _ in {1..100}; do sleep 0.05; done" : feh);
         for (const tool of ["dirname", "sleep", "timeout"]) {
           fs.symlinkSync(spawnSync("bash", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim(), path.join(bin, tool));
         }
@@ -193,6 +193,11 @@ describe("VNC desktop config", () => {
         fs.rmSync(project, { recursive: true, force: true });
       }
     }
+
+    it("is drawn on an Xvfb that keeps it once feh has left", () => {
+      const start = read("scripts", "start-vnc.sh");
+      expect(start).toMatch(/^ *Xvfb ":\$\{VDISPLAY\}" .* -noreset &$/m);
+    });
 
     it("shows the picture the repo ships, after the solid colour", () => {
       expect(fs.statSync(path.join(process.cwd(), "public", PICTURE)).size).toBeGreaterThan(0);

@@ -130,7 +130,9 @@ if display_ready ":${VDISPLAY}" \
 fi
 
 if ! display_ready ":${VDISPLAY}"; then
-  Xvfb ":${VDISPLAY}" -screen 0 "${VNC_RESOLUTION}x24" &
+  # -noreset: without it Xvfb resets when its last client leaves, which wipes
+  # the background the theme script draws before openbox connects.
+  Xvfb ":${VDISPLAY}" -screen 0 "${VNC_RESOLUTION}x24" -noreset &
   # Poll for Xvfb readiness instead of a fixed sleep
   for _ in $(seq 1 50); do
     if display_ready ":${VDISPLAY}"; then
