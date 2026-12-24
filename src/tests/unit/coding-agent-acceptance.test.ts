@@ -1912,6 +1912,10 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     expect(builderTurns()).toHaveLength(3);
     expect(builderTurns()[2].argv).toContain("--resume sess-builder");
     expect(builderTurns()[2].stdin).toContain("c2: GET /health answers 200");
+    // Named as who it was, in the run's history and to the run: the owner did nothing.
+    expect(builderTurns()[2].stdin).toContain("the assistant resumed this run themselves.");
+    expect(JSON.stringify(run.progress)).toContain("Resumed by the assistant");
+    expect(JSON.stringify(run.progress)).not.toContain("Resumed by the owner");
     expect(checkerTurns()).toHaveLength(3);
     if (how === "passes") expect(run).toMatchObject({ status: "completed", acceptance: { state: "passed" }, fixRounds: { stop: null } });
     else expect(run).toMatchObject({ status: "gave_up", fixRounds: { stop: { source: "checker" } } });
