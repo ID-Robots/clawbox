@@ -10,7 +10,8 @@ import { attachWebappKvBridge } from "@/lib/webapp-kv-bridge";
 import { attachWebappAiBridge } from "@/lib/webapp-ai-bridge";
 import TierUpgradeCelebration from "@/components/TierUpgradeCelebration";
 import WhatsNewCard from "@/components/WhatsNewCard";
-import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp, handoffCodingDecision, notifyCodingDecisionChanged } from "@/lib/ui-events";
+import { UPDATES_APP_ID, UPDATES_SECTION, updatesIntoSettings } from "@/lib/updates-in-settings";
+import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp, handoffSettingsSection, handoffCodingDecision, notifyCodingDecisionChanged } from "@/lib/ui-events";
 import { CodingDecisionNotice, readDecisionNotice, type DecisionNoticeView } from "@/components/CodingDecisionInbox";
 import { OPEN_SYSTEM_SETTINGS, toastDetailForNotice } from "@/lib/notify-action";
 import { noteBoxClock } from "@/lib/box-clock";
@@ -176,7 +177,6 @@ const PrimeRadiantApp = dynamic(() => import("@/components/PrimeRadiantApp"), { 
 const ScreenshotApp = dynamic(() => import("@/components/ScreenshotApp"), { ssr: false, loading: WindowLoading });
 const ClawdleApp = dynamic(() => import("@/components/ClawdleApp"), { ssr: false, loading: WindowLoading });
 const LiveActivityApp = dynamic(() => import("@/components/LiveActivityApp"), { ssr: false, loading: WindowLoading });
-const SystemUpdateApp = dynamic(() => import("@/components/SystemUpdateApp"), { ssr: false, loading: WindowLoading });
 const VaultApp = dynamic(() => import("@/components/VaultApp"), { ssr: false, loading: WindowLoading });
 const TerminalTabs = dynamic(() => import("@/components/TerminalTabs"), { ssr: false, loading: WindowLoading });
 const CodingAgentApp = dynamic(() => import("@/components/CodingAgentApp"), { ssr: false, loading: WindowLoading });
@@ -652,8 +652,6 @@ const WindowContent = memo(function WindowContent({ app, meta, windowId, termina
       return <MemoryShardApp />;
     case "prime_radiant":
       return <PrimeRadiantApp />;
-    case "system_update":
-      return <SystemUpdateApp />;
     case "vault":
       return <VaultApp />;
     case "browser":
@@ -1406,7 +1404,7 @@ function ChromeDesktopInner() {
     void loadDesktopState({ whoAmI: () => fetchSessionUser().then((u) => u?.username ?? null) }).then(({ user, state, resend }) => {
       if (!live) return;
       desktopSaverRef.current = createDesktopStateSaver({ user });
-      const restored: OpenWindow[] = state
+      const saved: OpenWindow[] = state
         ? restoreDesktopWindows(state, {
           viewport: { width: window.innerWidth, height: window.innerHeight, shelf: shelfHeight() },
           // A phone shows one window at a time, full screen: the desktop's
@@ -1414,6 +1412,8 @@ function ChromeDesktopInner() {
           clamp: window.innerWidth >= 768,
         })
         : [];
+      const { windows: restored, opened: updates } = updatesIntoSettings(saved);
+      if (updates) handoffSettingsSection(UPDATES_SECTION);
       lastSavedLayoutRef.current = resend ? null : desktopLayoutKey(snapshotDesktop(restored, { savedAt: 0 }));
       if (restored.length > 0) {
         const n = restored.length;
@@ -3158,7 +3158,7 @@ function ChromeDesktopInner() {
     return visibleWindows.reduce((a, b) => (a.zIndex > b.zIndex ? a : b)).id;
   }, [openWindows, getAllApps]);
 
-  const openApp = useCallback((appId: string, forceNew = false, meta?: Record<string, string>) => {
+  const openApp = useCallback((asked: string, forceNew = false, meta?: Record<string, string>) => {
     // `maximize` is a request, not a property of the window: the record
     // keeps a nonce ChromeWindow maximizes on, and the rest of `meta` rides
     // with the window (a Terminal's command).
@@ -3166,6 +3166,11 @@ function ChromeDesktopInner() {
     const wantMaximized = maximize === "true";
     const maxNonce = wantMaximized ? { maximizeNonce: Date.now() } : {};
     const allApps = getAllApps();
+    // System Update is drawn once, in Settings: its icon, the launcher and
+    // every link to it open that page — where that app is this person's at all.
+    const updates = asked === UPDATES_APP_ID && allApps.some((a) => a.id === asked);
+    if (updates) handoffSettingsSection(UPDATES_SECTION);
+    const appId = updates ? "settings" : asked;
     const app = allApps.find((a) => a.id === appId);
     if (!app) return;
 
