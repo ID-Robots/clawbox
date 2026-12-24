@@ -3327,6 +3327,8 @@ function ChromeDesktopInner() {
   // The phone's Recents overview (PhoneRecents) is one level of its own.
   const [recentsOpen, setRecentsOpen] = useState(false);
   const phoneRecentsOpen = isMobile && recentsOpen;
+  // A chat opened meanwhile (the agent, a handed-over message) comes in front.
+  useEffect(() => { if (chatOpen) setRecentsOpen(false); }, [chatOpen]);
   const visibleWindowCount = openWindows.filter(w => !w.minimized).length;
   const backDepth = (launcherOpen ? 1 : 0) + (trayOpen ? 1 : 0) + (isMobile && chatOpen ? 1 : 0)
     + (phoneRecentsOpen ? 1 : 0) + visibleWindowCount + inAppBackDepth;

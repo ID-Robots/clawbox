@@ -1126,10 +1126,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     const view = window.visualViewport
     if (!isOpen || !mobile || !view) return
     const measure = () => {
-      const page = document.documentElement.clientHeight
       // Scaled back to the page's own pixels: a pinch-zoom is not a keyboard.
-      const up = page - view.height * view.scale > KEYBOARD_MIN_PX
-      setKeyboardPx(up ? Math.max(0, Math.round(page - view.offsetTop - view.height)) : null)
+      const covered = document.documentElement.clientHeight - view.height * view.scale
+      setKeyboardPx(covered > KEYBOARD_MIN_PX ? Math.max(0, Math.round(covered - view.offsetTop)) : null)
     }
     measure()
     view.addEventListener('resize', measure)

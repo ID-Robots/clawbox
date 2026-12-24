@@ -173,9 +173,12 @@ describe("the phone's strip under the main chat", () => {
     await waitFor(() => expect(screen.queryByTestId("chat-popup")).toBeNull());
     expect(screen.getAllByTestId("phone-recents-card").map((c) => c.dataset.windowId)).toEqual(["settings-1"]);
 
+    // Opened while the overview is up, the chat comes in front of it.
     act(() => { window.dispatchEvent(new Event(OPEN_CHAT_EVENT)); });
     await screen.findByTestId("chat-popup");
-    fireEvent.click(within(screen.getAllByTestId("phone-recents-card")[1]).getByTestId("phone-recents-switch"));
+    expect(screen.queryByTestId("phone-recents")).toBeNull();
+
+    fireEvent.click(within((await recents())[1].card).getByTestId("phone-recents-switch"));
     await waitFor(() => expect(screen.queryByTestId("chat-popup")).toBeNull());
     expect(screen.queryByTestId("phone-recents")).toBeNull();
     expect(screen.getByTestId("settings-app-stub")).toBeInTheDocument();
@@ -191,6 +194,10 @@ describe("the phone's strip under the main chat", () => {
     resize({ height: 500 });
     expect(chat.style.paddingBottom).toBe("300px");
     expect(Number(chat.style.zIndex)).toBeGreaterThan(Number(bar().style.zIndex));
+    // Zoomed in, the keyboard is as tall as it was.
+    resize({ height: 250, scale: 2 });
+    expect(chat.style.paddingBottom).toBe("300px");
+    resize({ height: 500, scale: 1 });
     // The browser panned the page up behind the keyboard: only what is still covered.
     resize({ offsetTop: 300 });
     expect(chat.style.paddingBottom).toBe("0px");

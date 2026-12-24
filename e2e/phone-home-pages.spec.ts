@@ -264,9 +264,10 @@ test.describe("on its side and on the desktop", () => {
     await page.setViewportSize({ width: 740, height: 360 });
     await installClawboxMocks(page, SETUP);
     await page.goto("/");
-    // On its side the page lands in the chat as before; the bar under it keeps
-    // its launcher.
+    // On its side the page lands in the chat as before, with the app strip under
+    // it; Home brings back the bar, which keeps its launcher.
     await chatOpen(page);
+    await page.getByTestId("shelf-home-handle").click();
     await expect(page.getByTestId("shelf-launcher-button")).toHaveCount(1);
     await expect(page.getByTestId("phone-home-pages")).toHaveCount(0);
     await expect(page.getByTestId("phone-page-dots")).toHaveCount(0);
