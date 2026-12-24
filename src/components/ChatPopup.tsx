@@ -577,6 +577,7 @@ import { claimSpokenReply, releaseSpokenReply, spokenReplyInterruptions, stopSpo
 import { typedReplyAutoPlays } from '@/lib/spoken-reply-autoplay'
 import SnapPreviewOverlay from '@/components/SnapPreviewOverlay'
 import { DESKTOP_GAP, DESKTOP_LAYERS, clampFloatingRect, desktopTop, dockedChatMaxWidth, dockedChatWidth, getSnapRect, MIN_DOCKED_CHAT_WIDTH, getSnapZone, snapTargetAt, type SnapTarget } from '@/lib/window-snap'
+import { PHONE_HANDLE_PX } from '@/lib/phone-gestures'
 import { useKioskBarInset } from '@/lib/kiosk-bar-inset'
 import { useTrialBannerInset } from '@/lib/trial-banner'
 import { mainInsets, mainScreen } from '@/lib/desktop-screens'
@@ -924,6 +925,8 @@ const VIEWPORT_MARGIN = 8
 // The floating popup's height budget once it has been placed (dragged,
 // resized or snapped) rather than anchored above the mascot.
 const PLACED_MAX_HEIGHT = 'calc(100vh - 60px)'
+/** Less of the screen covered than this is a browser's own bar, not a keyboard. */
+const KEYBOARD_MIN_PX = 100
 
 /**
  * Put the floating popup where a drag or a resize has got to, straight onto
@@ -1115,6 +1118,27 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // (TASK-1157, below); the desktop keeps the one-row composer with everything
   // on show.
   const portraitComposer = usePortrait(mobile) && mobile
+  // The phone's on-screen keyboard lies over the page without resizing it
+  // (`resizes-visual`, layout.tsx): how much of this full-screen chat's bottom
+  // it covers, null while it is down.
+  const [keyboardPx, setKeyboardPx] = useState<number | null>(null)
+  useEffect(() => {
+    const view = window.visualViewport
+    if (!isOpen || !mobile || !view) return
+    const measure = () => {
+      const page = document.documentElement.clientHeight
+      // Scaled back to the page's own pixels: a pinch-zoom is not a keyboard.
+      const up = page - view.height * view.scale > KEYBOARD_MIN_PX
+      setKeyboardPx(up ? Math.max(0, Math.round(page - view.offsetTop - view.height)) : null)
+    }
+    measure()
+    view.addEventListener('resize', measure)
+    view.addEventListener('scroll', measure)
+    return () => {
+      view.removeEventListener('resize', measure)
+      view.removeEventListener('scroll', measure)
+    }
+  }, [isOpen, mobile])
   // Fullscreen chat (TASK-1157): on a phone the header folds into a slim strip
   // and the composer keeps only the text box and its send action, so the
   // conversation gets the screen. On until the owner leaves it, and remembered
@@ -8973,7 +8997,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                 // driver reaches for sits under the system's own. Under a
                 // trial box's banner (`barInset`) the banner already clears it.
                 paddingTop: barInset > 0 ? 0 : 'env(safe-area-inset-top, 0px)',
-                paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+                // Above that, the bar's handle strip, as under every app
+                // window — or, with the keyboard up, only what it covers.
+                paddingBottom: keyboardPx ?? `calc(${PHONE_HANDLE_PX}px + env(safe-area-inset-bottom))`,
                 boxSizing: 'border-box',
               }
             : {
@@ -9006,8 +9032,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         //
         // A PHONE is neither: the chat is full-screen there and so is the one
         // window the desktop draws (at z 200, above the whole window band), so
-        // a chat in the focus order would be opened and never seen.
-        zIndex: panelMode || mobile ? DESKTOP_LAYERS.chat : floatingZIndex ?? DESKTOP_LAYERS.chat,
+        // a chat in the focus order would be opened and never seen. It stands
+        // under the handle strip and Recents, and over them while the keyboard
+        // is up and the strip has no room of its own.
+        zIndex: mobile && keyboardPx === null
+          ? DESKTOP_LAYERS.phoneChat
+          : panelMode || mobile ? DESKTOP_LAYERS.chat : floatingZIndex ?? DESKTOP_LAYERS.chat,
         overflow: 'hidden',
         boxShadow: mobile ? 'none' : '0 8px 40px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.08)',
         background: '#0d1117',
