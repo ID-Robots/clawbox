@@ -747,7 +747,7 @@ it("Hermes: keeps the role's memory, its jobs' output, its pictures and its own 
     // Its folder is where the role works, so names like Hermes' own are the role's unless they are exactly that.
     "google_ads.csv", "gateway-notes.md", "gateway-routes.json", "gateway-costs.json", "price_cache.json", "telegram_flood_cooldown_notes.json", "expenses.log", "backups/books.csv", "tools/convert.py",
     "desktop/plan.md", "yarn.lock", "work/Cargo.lock", "work/package-lock.json",
-    "memories/MEMORY.md", "memories/USER.md", "cron/output/job1/2026-12-23.md", "cache/images/chart.png", "skills/my-skill/SKILL.md", "skills/office/edited/SKILL.md", "workspace/plan.md", "home/draft.txt",
+    "memories/MEMORY.md", "memories/USER.md", "cron/output/job1/2026-12-23.md", "cache/images/chart.png", "skills/my-skill/SKILL.md", "skills/office/edited/SKILL.md", "skills/office/DESCRIPTION.md", "workspace/plan.md", "home/draft.txt",
     // Hidden, and not one Hermes writes: a project the role works on.
     ".gitignore", ".github/workflows/ci.yml", ".git/HEAD", ".git/objects/1a/602d9bd07ce5272ddaa64e21da12dbca2b8c9f", ".hermes.md", ".notes/plan.md", ".update_plan.md",
   ];
@@ -756,7 +756,7 @@ it("Hermes: keeps the role's memory, its jobs' output, its pictures and its own 
     "state.db", "state.db-wal", "sessions/20261223_101500_0a1b2c.json", "logs/agent.log", "cron/jobs.json", "cache/model_catalog.json", "gateway_state.json", "google_token.json", "auth.json.bak",
     "backups/hermes-backup-2026-12-23.zip", "webapp/session-token", "desktop/interrupted_turns.json", "desktop/interrupted_turns.json.lock",
     "auth.lock", "config.yaml.lock", "cache/images/index.json.lock", "work/.sync.lock", "work/serve.pid", "hook_outputs/s1/0123456789abcdef0123456789abcdef.txt", "shared-state.db", "gateway.parked", "gateway-connection-tokens.json", "google_chat_user_token.json",
-    "memories/MEMORY.md.lock", "skills/.usage.json", "skills/office/DESCRIPTION.md", "home/.gitconfig", ".hermes_history", "models_dev_cache.json",
+    "memories/MEMORY.md.lock", "skills/.usage.json", "home/.gitconfig", ".hermes_history", "models_dev_cache.json",
   ]) write(rel, orLock(rel, "x"));
   write("mcp-tokens/docs.json", JSON.stringify({ access_token: "placeholder", token_type: "Bearer" }));
   write("platforms/pairing/telegram-approved.json", JSON.stringify({ 1: { user_name: "a", approved_at: 1 } }));
@@ -987,7 +987,7 @@ it("Hermes: a hidden or visible work file in home/ or skills/ is kept, or named 
     "home/.npm/_npx/8f497369b2d6166e/budget.csv", "home/.npm/_npx/8f497369b2d6166e/node_modules/invoices/budget.csv", "home/.cache/pnpm/v3/budget.csv", "home/.cache/pnpm/metadata/budget.json", "home/.cache/pnpm/dlx/budget.csv", "home/.cache/node-gyp/24.0.0/budget.csv",
     "home/.cache/node/corepack/v1/budget.csv", "home/.cache/ms-playwright/chromium-1200/budget.csv", "home/.cache/ms-playwright/.links/budget.csv", "home/.cache/huggingface/hub/budget.csv", "home/.cache/huggingface/datasets/sales/budget.csv", "home/.cache/huggingface/hub/models--acme--shop/snapshots/budget.csv",
     "home/.cache/gh/2026/budget.csv", "home/.cargo/registry/budget.csv", "home/.cargo/git/db/budget.csv", "home/.rustup/toolchains/budget.csv", "home/.rustup/update-hashes/budget.csv", "home/.bun/install/cache/budget.csv", "home/.bun/install/global/budget.csv",
-    "skills/.drafts/api/requirements.dev.lock", "skills/my-skill/uv.dev.lock", "skills/custom/DESCRIPTION.md", "skills/apple/DESCRIPTION.md", "skills/my-skill/__pycache__/budget.csv", "skills/.locks/plan.dev.lock",
+    "skills/.drafts/api/requirements.dev.lock", "skills/my-skill/uv.dev.lock", "skills/custom/DESCRIPTION.md", "skills/apple/DESCRIPTION.md", "skills/office/DESCRIPTION.md", "skills/my-skill/__pycache__/budget.csv", "skills/.locks/plan.dev.lock",
     "skills/.hub/index-cache/my_project_notes.json", "skills/.hub/index-cache/clawhub_search_notes.json", "skills/.hub/index-cache/my_order_list.json", "skills/.hub/quarantine/invoices-20261223/invoices/budget.csv",
     // What Hermes shipped, with a file of the role's in it, is the role's as a whole.
     "skills/office/slides/__pycache__/budget.csv", "skills/office/slides/SKILL.md",
@@ -1024,11 +1024,10 @@ it("Hermes: a hidden or visible work file in home/ or skills/ is kept, or named 
   write("home/.local/share/uv/tools/cowsay/lib/python3.12/site-packages/cowsay.dist-info/RECORD", "cowsay/main.py,sha256=a,1\n../../../bin/cowsay,sha256=a,1\n");
   // The listing of a repository's skills, by what is in it: its name has the repository's.
   write("skills/.hub/index-cache/acme_skills_skills_.json", '[{"name": "a", "description": "api_key: placeholder-value", "source": "github", "identifier": "acme/skills/a", "trust_level": "community"}]');
-  // One Hermes shipped, unchanged, that it moved away, and another in use, with the text of its category.
+  // One Hermes shipped, unchanged, that it moved away, and another in use, in a category the role wrote the text of.
   write("skills/.archive/notion/SKILL.md", "shipped");
   write("skills/office/excel/SKILL.md", "shipped");
   write("skills/office/excel/__pycache__/run.cpython-312.pyc", "\0");
-  write("skills/office/DESCRIPTION.md", "shipped");
   write("skills/office/slides/SKILL.md", "shipped");
   write("skills/.bundled_manifest", `notion:${createHash("md5").update("SKILL.md").update("shipped").digest("hex")}\n`);
   await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesToConfirmError", files: [...named].sort() });
@@ -1046,8 +1045,14 @@ it("Hermes: the text of a skill category is its own only while it is the one the
   }
   write("skills/apple/DESCRIPTION.md", "shipped\n");
   write("skills/email/DESCRIPTION.md", "How the owner sorts the mail.\n");
-  await uninstall();
-  expect(filesIn(path.join(kept(), NAME()))).toEqual(["skills/email/DESCRIPTION.md"]);
+  // One Hermes ships no text for, though a skill it shipped is in it.
+  write("skills/office/DESCRIPTION.md", "How the owner files the papers.\n");
+  write("skills/office/notion/SKILL.md", "shipped");
+  write("skills/.bundled_manifest", `notion:${createHash("md5").update("SKILL.md").update("shipped").digest("hex")}\n`);
+  write("skills/shop/DESCRIPTION.md", "password: placeholder-value\n");
+  await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesToConfirmError", files: ["skills/shop/DESCRIPTION.md"] });
+  await uninstall(["skills/shop/DESCRIPTION.md"]);
+  expect(filesIn(path.join(kept(), NAME()))).toEqual(["skills/email/DESCRIPTION.md", "skills/office/DESCRIPTION.md"]);
 });
 
 it("Hermes: a package npm put in the profile is not kept, another file in node_modules is", async () => {

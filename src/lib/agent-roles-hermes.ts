@@ -597,19 +597,16 @@ function pythonPackages(home: string): (rel: string) => Promise<boolean> {
  * its hash is one `skills/.bundled_manifest` records (`<name>:<md5>`, computed as
  * the pinned tools/skills_sync.py `dir_hash` does). A changed one is the role's.
  * And whether a category's DESCRIPTION.md is the text Hermes ships for it, as its
- * program in `agentDir` has it; where that has none to compare, whether a skill
- * Hermes put there is in that category.
+ * program in `agentDir` has it; where that ships none, the file is as any other there.
  */
 async function bundledSkills(home: string, agentDir: string): Promise<(rel: string) => Promise<boolean>> {
   const manifest = await fsp.readFile(path.join(home, "skills", ".bundled_manifest"), "utf-8").catch(() => "");
   const hashes = new Set(manifest.split("\n").map((l) => l.slice(l.indexOf(":") + 1).trim()).filter((h) => /^[0-9a-f]{32}$/.test(h)));
-  const bundled = async (rel: string): Promise<boolean> => {
+  return async (rel) => {
     const category = /^skills\/([^/.][^/]*)\/DESCRIPTION\.md$/.exec(rel)?.[1];
     if (category) {
       const [shipped, here] = await Promise.all([agentDir, home].map((dir) => fsp.readFile(path.join(dir, rel)).catch(() => null)));
-      if (shipped || !here) return Boolean(shipped && here?.equals(shipped));
-      for (const name of await fsp.readdir(path.join(home, "skills", category))) if (name !== "DESCRIPTION.md" && (await bundled(`skills/${category}/${name}`))) return true;
-      return false;
+      return shipped !== null && here !== null && here.equals(shipped);
     }
     const dir = path.join(home, rel);
     if (hashes.size === 0 || !rel.startsWith("skills/") || !fs.existsSync(path.join(dir, "SKILL.md"))) return false;
@@ -628,7 +625,6 @@ async function bundledSkills(home: string, agentDir: string): Promise<(rel: stri
     }
     return hashes.has(hash.digest("hex"));
   };
-  return bundled;
 }
 
 /** Thrown when the profile folder is there and is not this role's: nothing is written into it. */
