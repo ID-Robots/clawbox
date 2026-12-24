@@ -18,7 +18,7 @@ import type { ClawKeepPage, ClawKeepPageProps } from "./clawkeep/types";
 import { useClawKeep, type ClawKeep } from "./clawkeep/use-clawkeep";
 import { usePairing } from "./clawkeep/use-pairing";
 import { useSchedule } from "./clawkeep/use-schedule";
-import { AppFrame, Button, Loading, Note, OnePage, PageHeader, State, type NavItem } from "./kit";
+import { AppFrame, Button, Fold, Loading, Note, OnePage, Pad, PageHeader, State, type NavItem } from "./kit";
 import "./clawkeep/clawkeep.css";
 
 /**
@@ -35,7 +35,10 @@ export default function ClawKeepApp() {
     return (
       <OnePage label="ClawKeep" testId="clawkeep-panel">
         {loadError === null ? <Loading label={t("clawkeep.loading")} rows={4} /> : (
-          <State icon="cloud_off" alert title={t("ck.offline")} action={<Button icon="refresh" onClick={() => void refresh()}>{t("clawkeep.retry")}</Button>}>{loadError}</State>
+          <>
+            <State icon="cloud_off" alert title={t("ck.offline")} action={<Button kind="main" icon="refresh" onClick={() => void refresh()}>{t("clawkeep.retry")}</Button>}>{t("ck.offlineAbout")}</State>
+            {loadError && <Fold title={t("ck.said")}><Pad><p className="k-log">{loadError}</p></Pad></Fold>}
+          </>
         )}
       </OnePage>
     );

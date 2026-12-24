@@ -1,3 +1,4 @@
+import { saidBy } from "@/lib/failure-words";
 import { formatBytesApart } from "@/lib/format-bytes";
 import { formatBytes } from "../clawkeep-ui";
 
@@ -116,6 +117,8 @@ export function readRefusal(value: unknown): BackupRefusal | null {
   };
 }
 
+export const failureText = (e: unknown, t: Translate): string => saidBy(e, t("ck.silent"));
+
 export type Translate = (key: string, params?: Record<string, string | number>) => string;
 
 /**
@@ -127,19 +130,20 @@ export type Translate = (key: string, params?: Record<string, string | number>) 
  * snapshots, and telling the owner to delete some would cost them backups for
  * nothing.
  */
-export function refusalText(refusal: BackupRefusal, t: Translate): string {
+export function refusalText(refusal: BackupRefusal, t: Translate, locale = "en"): string {
   if (refusal.kind === "usage_unverified") return t("clawkeep.error.usageUnverified");
   // The two figures a sentence compares are printed apart: a backup that
   // misses by a little must not read "needs 1.2 GB, but only 1.2 GB is free".
   if (refusal.neededBytes > refusal.quotaBytes) {
-    const [needed, quota] = formatBytesApart(refusal.neededBytes, refusal.quotaBytes);
+    const [needed, quota] = formatBytesApart(refusal.neededBytes, refusal.quotaBytes, locale);
     return t("clawkeep.error.largerThanPlan", { needed, quota });
   }
   const [needed, free] = formatBytesApart(
     refusal.neededBytes,
     Math.max(0, refusal.quotaBytes - refusal.usedBytes),
+    locale,
   );
-  return t("clawkeep.error.noRoomFor", { needed, free, quota: formatBytes(refusal.quotaBytes) });
+  return t("clawkeep.error.noRoomFor", { needed, free, quota: formatBytes(refusal.quotaBytes, locale) });
 }
 
 // Map the daemon's phase id to an i18n key for the progress panel.
@@ -211,13 +215,14 @@ export function backupErrorText(
   serverSentence: string | undefined,
   t: Translate,
   refusal: BackupRefusal | null = null,
+  locale = "en",
 ): string {
   switch (code) {
     case "quota_full":
       // The daemon's own check knows what THIS backup needs and says so; the
       // portal refusing credentials for a full account knows only "full".
       return refusal?.kind === "quota_full"
-        ? refusalText(refusal, t)
+        ? refusalText(refusal, t, locale)
         : t("clawkeep.error.outOfSpace");
     case "usage_unverified":
       // Not "could not reach ClawKeep": the portal may be fine. The usage could

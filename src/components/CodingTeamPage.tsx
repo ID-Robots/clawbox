@@ -38,6 +38,7 @@ import CodingTaskDialog from "./CodingTaskDialog";
 import { memberModelFields, runModelId } from "@/lib/coding-model-names";
 import { timeAgo } from "./clawkeep-ui";
 import type { RunAcceptance } from "@/lib/coding-acceptance";
+import { saidBy } from "@/lib/failure-words";
 import { TeamTaskAcceptance } from "./CodingRunAcceptance";
 
 export interface TeamTaskView {
@@ -374,7 +375,7 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
       if (!res.ok || !data?.team) throw new Error(data?.error ?? t("codingAgent.team.stopFailed"));
       onChanged();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("codingAgent.team.stopFailed"));
+      setError(saidBy(err, t("codingAgent.team.stopFailed")));
     } finally {
       setBusy(false);
     }

@@ -5,7 +5,7 @@ import { useT } from "./words";
 import { TIME_OF_DAY } from "@/lib/memory-shard-state";
 import { onMemoryShardChanged } from "@/lib/ui-events";
 import { noteBoxClock } from "@/lib/box-clock";
-import MemoryShardArt from "@/components/MemoryShardArt";
+import MemoryShardArt from "./MemoryShardArt";
 import MemoryShardWizard from "./MemoryShardWizard";
 import MemoryShardSettingsPanel, { type MemoryShardSettingsState } from "./MemoryShardSettingsPanel";
 import PrimeRadiantShardSource from "./PrimeRadiantShardSource";

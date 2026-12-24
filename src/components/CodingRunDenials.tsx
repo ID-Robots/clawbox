@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useT } from "@/lib/i18n";
 import { ALLOW_RULE_REFUSAL_KEYS, isAllowRuleRefusal } from "@/lib/coding-permission-rules";
+import { saidBy } from "@/lib/failure-words";
 import { type RunInputs } from "./CodingTaskDialog";
 import { Button, Buttons, Icon, Note, Section, Status } from "./kit";
 
@@ -119,7 +120,7 @@ export default function CodingRunDenials({
       setArmed(null);
       onAllowed?.(rule);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("codingAgent.allowFailed"));
+      setError(saidBy(err, t("codingAgent.allowFailed")));
     } finally {
       setBusy(null);
     }

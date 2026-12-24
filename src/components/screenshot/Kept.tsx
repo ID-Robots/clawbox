@@ -53,8 +53,9 @@ export function Pictures({ saved, opening, onOpen, onDelete, onOpenFile, onShowF
   onShowFolder: (() => void) | null;
 }) {
   const { t } = useT();
-  const { files, failed, load } = saved;
+  const { files, failed, notYours, load } = saved;
   const again = <Button small icon="refresh" onClick={() => void load()}>{t("screenshot.tryAgain")}</Button>;
+  if (notYours) return <Section bare title={t("screenshot.recent")}><State icon="lock" title={t("screenshot.notYours")} testId="screenshot-not-yours">{t("screenshot.notYoursHelp")}</State></Section>;
   return (
     <Section
       bare title={t("screenshot.recent")} about={files && files.length > 0 ? t("screenshot.keptIn", { folder: SCREENSHOTS_DIR }) : undefined}
@@ -70,9 +71,9 @@ export function Pictures({ saved, opening, onOpen, onDelete, onOpenFile, onShowF
       {files === null ? (
         <Loading label={t("screenshot.loading")} rows={2} />
       ) : failed && files.length === 0 ? (
-        <div className="k-plate"><State icon="error" alert title={t("screenshot.recentLoadError")} action={again} /></div>
+        <State icon="error" alert title={t("screenshot.recentLoadError")} action={again} />
       ) : files.length === 0 ? (
-        <div className="k-plate"><State icon="photo_library" title={t("screenshot.emptyTitle")} testId="screenshot-recent-empty">{t("screenshot.recentEmpty")}</State></div>
+        <State icon="photo_library" title={t("screenshot.emptyTitle")} testId="screenshot-recent-empty">{t("screenshot.recentEmpty")}</State>
       ) : (
         <ul className="ss-pics" data-testid="screenshot-recent">
           {files.map((entry) => <Card key={`${entry.name}@${entry.modified}`} entry={entry} busy={opening === entry.name} onOpen={() => onOpen(entry)} onDelete={() => onDelete(entry.name)} />)}
@@ -86,8 +87,10 @@ export function Pictures({ saved, opening, onOpen, onDelete, onOpenFile, onShowF
 export function Videos({ saved, playing, onPlay, onDelete }: { saved: Saved; playing: SavedEntry | null; onPlay: (entry: SavedEntry | null) => void; onDelete: (name: string) => void }) {
   const { t } = useT();
   const when = useWhen();
-  const { files, failed, load } = saved;
+  const { files, failed, notYours, load } = saved;
   const again = <Button small icon="refresh" onClick={() => void load()}>{t("screenshot.tryAgain")}</Button>;
+  // Said once, above, for both.
+  if (notYours) return null;
   return (
     <Section
       testId="screenshot-recordings-section" bare title={t("screenshot.recordings")} about={files && files.length > 0 ? t("screenshot.keptIn", { folder: RECORDINGS_DIR }) : undefined}

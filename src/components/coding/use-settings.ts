@@ -10,6 +10,7 @@ import { MODEL_ROLES, ROLE_AUTO, type ModelRole } from "@/lib/coding-role-models
 import { CODING_PROVIDERS } from "@/lib/coding-provider";
 import { useT } from "@/lib/i18n";
 import { notifyCodingAgentChanged } from "@/lib/ui-events";
+import { saidBy } from "@/lib/failure-words";
 import type { AgentStatus, CodingProviderId, GitHubState } from "./settings-types";
 
 /**
@@ -303,7 +304,7 @@ export function useSettings() {
         notifyCodingAgentChanged();
         return next;
       } catch (err) {
-        setRefused({ place: PLACE_OF[key.split(".")[0]] ?? "top", message: err instanceof Error ? err.message : failMsg });
+        setRefused({ place: PLACE_OF[key.split(".")[0]] ?? "top", message: saidBy(err, failMsg) });
         return null;
       } finally {
         setBusy(null);
@@ -385,7 +386,7 @@ export function useSettings() {
       const data = await res.json() as { userCode: string; verificationUri: string; interval?: unknown };
       setDeviceLogin({ userCode: data.userCode, verificationUri: data.verificationUri, interval: devicePollSeconds(data.interval) });
     } catch (err) {
-      setRefused({ place: "github", message: err instanceof Error ? err.message : t("codingAgent.githubStartFailed") });
+      setRefused({ place: "github", message: saidBy(err, t("codingAgent.githubStartFailed")) });
     } finally {
       setBusy(null);
     }
@@ -419,7 +420,7 @@ export function useSettings() {
       setGithub(await res.json() as GitHubState);
       notifyCodingAgentChanged();
     } catch (err) {
-      setRefused({ place: "github", message: err instanceof Error ? err.message : t("codingAgent.githubOutFailed") });
+      setRefused({ place: "github", message: saidBy(err, t("codingAgent.githubOutFailed")) });
       // A logout that failed leaves the row showing whatever it showed
       // before, which may no longer be true.
       void loadGithub();
@@ -448,7 +449,7 @@ export function useSettings() {
         setStatus(await res.json() as AgentStatus);
         notifyCodingAgentChanged();
       } catch (err) {
-        setRefused({ place: "top", message: err instanceof Error ? err.message : t("codingAgent.claudeInstallRetryFailed") });
+        setRefused({ place: "top", message: saidBy(err, t("codingAgent.claudeInstallRetryFailed")) });
       } finally {
         setBusy(null);
         retryQueued.current = false;

@@ -11,6 +11,16 @@ export * from "@/lib/i18n";
 
 const TODAY: Partial<Record<string, Record<string, string>>> = {
   en: {
+    "clawkeep.contents.leftOutLast": "The last backup left out {count} such file(s), {size} in all. They are still on the box, untouched.",
+    "clawkeep.memory.setup.artCaption": "Everything you keep, condensed",
+    "clawkeep.result.manually": "manually.",
+    "clawkeep.result.restartFailed": "Could not auto-restart {count} service(s). Run",
+    "clawkeep.result.skippedLinks": "This snapshot does not include {count} symbolic link(s): its backup skipped them because they pointed outside the backed-up folders, or at nothing.",
+    "clawkeep.retry": "Retry",
+    "clawkeep.skippedLinks.body": "{count} symbolic link(s) point outside the backed-up folders, or at nothing, so the last backup left them out instead of failing. The snapshot carries neither the links nor what they point at; the links are still on this box, untouched:",
+    "clawkeep.skippedLinks.hint": "To back up what a link points at, keep the file itself inside the backed-up folders rather than a link to it.",
+    "clawkeep.skippedLinks.summary": "Backup finished · {count} symbolic link(s) skipped — they point outside the backed-up folders.",
+    "clawkeep.skippedLinks.title": "Links the last backup skipped",
     "clawkeep.restoreModal.fetching": "Fetching snapshots from your prefix…",
     "clawkeep.result.skipped": "{count} item(s) in the backup could not be restored and were skipped. This restore is incomplete — check the device logs.",
     "clawkeep.system.notOnPath": "is not on $PATH. Install with",
@@ -1334,6 +1344,16 @@ const TODAY: Partial<Record<string, Record<string, string>>> = {
     "users.username": "Username",
   },
   bg: {
+    "clawkeep.contents.leftOutLast": "Последното архивиране пропусна {count} такъв файл(а), общо {size}. Те са още на устройството, непокътнати.",
+    "clawkeep.memory.setup.artCaption": "Всичко запазено, уплътнено",
+    "clawkeep.result.manually": "ръчно.",
+    "clawkeep.result.restartFailed": "Не е възможно автоматично рестартиране на {count} услуга(и). Изпълни",
+    "clawkeep.result.skippedLinks": "Този архив не съдържа {count} символна(и) връзка(и): при архивирането те бяха пропуснати, защото сочеха извън архивираните папки или към нищо.",
+    "clawkeep.retry": "Опитай отново",
+    "clawkeep.skippedLinks.body": "{count} символна(и) връзка(и) сочат извън архивираните папки или към нищо, затова последното архивиране ги пропусна, вместо да се провали. Архивът не съдържа нито връзките, нито това, към което сочат; самите връзки са си на устройството, непокътнати:",
+    "clawkeep.skippedLinks.hint": "За да архивирате това, към което сочи една връзка, дръжте самия файл в архивираните папки, а не връзка към него.",
+    "clawkeep.skippedLinks.summary": "Архивирането завърши · пропуснати {count} символна(и) връзка(и) — сочат извън архивираните папки.",
+    "clawkeep.skippedLinks.title": "Връзки, пропуснати при последното архивиране",
     "codingAgent.diagram.liveTitle": "Работят сега",
     "clawkeep.inHours": "след {hours}ч {mins}мин",
     "clawkeep.inMinutes": "след {mins}мин",

@@ -27,7 +27,10 @@ export default function Copies({ ck, status, go }: ClawKeepPageProps) {
       <PageHeader title={t("ck.nav.copies")} about={t("ck.copies.about")} />
       {ck.restoreResult && <RestoreDone result={ck.restoreResult} />}
       {failed !== null ? (
-        <State icon="cloud_off" alert title={t("ck.copies.noAnswer")} action={<Button icon="refresh" onClick={() => void load()}>{t("clawkeep.retry")}</Button>}>{failed}</State>
+        <>
+          <State icon="cloud_off" alert title={t("ck.copies.noAnswer")} action={<Button kind="main" icon="refresh" onClick={() => void load()}>{t("clawkeep.retry")}</Button>}>{t("ck.offlineAbout")}</State>
+          {failed && <Fold title={t("ck.said")}><Pad><p className="k-log">{failed}</p></Pad></Fold>}
+        </>
       ) : copies === null ? (
         <Loading label={t("clawkeep.restoreModal.fetching")} rows={4} />
       ) : copies.length === 0 ? (

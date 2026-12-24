@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useT } from "@/lib/i18n";
 import { MAX_CI_FIX_ATTEMPTS } from "@/lib/coding-ci-limits";
+import { saidBy } from "@/lib/failure-words";
 import { Button, Fold, Note } from "./kit";
 
 /** A run's failed CI, as the record carries it (src/lib/coding-agent.ts RunCi). */
@@ -65,7 +66,7 @@ export default function CodingRunCiCard({
       if (!res.ok || !data?.run?.id) throw new Error(data?.error ?? t("codingAgent.ci.fixFailed"));
       onStarted(data.run.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("codingAgent.ci.fixFailed"));
+      setError(saidBy(err, t("codingAgent.ci.fixFailed")));
     } finally {
       setBusy(false);
     }

@@ -68,7 +68,7 @@ interface Fixture {
   status: Record<string, unknown>;
   statusAfterBackup?: Record<string, unknown>;
   /** What `POST /setup-api/clawkeep/backup` answers. */
-  backup?: { status: number; body: Record<string, unknown> };
+  backup?: { status: number; body: Record<string, unknown> } | "silent";
   locale?: string;
 }
 
@@ -100,6 +100,7 @@ function mount(fixture: Fixture, ui: ReactNode = <ClawKeepApp />) {
       }
       if (url.includes("/setup-api/clawkeep/backup")) {
         backedUp = true;
+        if (fixture.backup === "silent") throw new TypeError("Failed to fetch");
         const answer = fixture.backup ?? { status: 200, body: { ok: true, exitCode: 0 } };
         return { ok: answer.status < 400, status: answer.status, json: async () => answer.body };
       }
@@ -204,7 +205,7 @@ describe("the ClawKeep card, after a run nobody was watching was refused", () =>
 
     await waitFor(() => {
       expect(screen.getByTestId("clawkeep-refusal").textContent).toBe(
-        "Dieses Backup benötigt 1.2 GB, aber von Ihren 5.0 GB ClawKeep-Speicher sind nur 307 MB frei. "
+        "Dieses Backup benötigt 1,2 GB, aber von Ihren 5,0 GB ClawKeep-Speicher sind nur 307 MB frei. "
         + "Es wurde nichts hochgeladen. Um Platz zu schaffen, wurden möglicherweise ältere Snapshots gelöscht, "
         + "die über Ihre Einstellung „Letzte behalten“ hinausgehen; die neuesten, die diese Einstellung behält, "
         + "werden nicht gelöscht, und gesperrte Snapshots werden übersprungen. "
@@ -333,6 +334,15 @@ describe("\"Back up now\", when the daemon turns the run away", () => {
     )).toBeTruthy();
     expect(document.body.textContent).not.toContain("Could not reach ClawKeep");
     expect(document.body.textContent).not.toContain(SERVER_SENTENCE);
+  }, 15_000);
+
+  it("says that nobody answered, not what the browser calls it", async () => {
+    mount({ status: BASE, backup: "silent" });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Back up now" }, { timeout: 5000 }));
+
+    expect(await screen.findByText(/The box did not answer\. Try again in a moment\./, {}, { timeout: 5000 })).toBeTruthy();
+    expect(document.body.textContent).not.toContain("Failed to fetch");
   }, 15_000);
 
   it("says another backup is already running, not that this one failed", async () => {

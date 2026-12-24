@@ -4,6 +4,7 @@
 
 /* ── Making the wiki, before there is a page ── */
 .pr-hello.k-intro { justify-items: center; text-align: center; }
+.pr-full .k-note { text-align: start; }
 .pr-full { display: grid; gap: 12px; justify-items: center; width: min(420px, 100%); text-align: center; }
 .pr-full > :last-child { width: 100%; }
 .pr-mark { display: block; width: 104px; height: 104px; margin: 0 auto; }

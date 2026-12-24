@@ -39,6 +39,7 @@ import { languageForFile } from "@/lib/code-language";
 import { dispatchOpenApp } from "@/lib/ui-events";
 import { Button, Loading, Note, tabPanel, Tabs } from "./kit";
 import { setVisibleInterval } from "@/lib/visible-interval";
+import { saidBy } from "@/lib/failure-words";
 
 /** Three tabs. The Team tab went with the redesign's step 5: a team is a row in Activity and a page of its own (CodingTeamPage). */
 export type WorkspaceTab = "activity" | "files" | "changes";
@@ -141,7 +142,7 @@ function FilesPane({ query, directory, filesDirectory }: { query: string; direct
       setListings((prev) => ({ ...prev, [rel]: data.listing! }));
       setFailed(null);
     } catch (err) {
-      setFailed(err instanceof Error ? err.message : t("codingAgent.workspaceError"));
+      setFailed(saidBy(err, t("codingAgent.workspaceError")));
     }
   }, [query, t]);
 
@@ -172,7 +173,7 @@ function FilesPane({ query, directory, filesDirectory }: { query: string; direct
       setFailed(null);
     } catch (err) {
       if (opening.current !== mine) return;
-      setFailed(err instanceof Error ? err.message : t("codingAgent.workspaceError"));
+      setFailed(saidBy(err, t("codingAgent.workspaceError")));
     } finally {
       if (opening.current === mine) setFileBusy(null);
     }
@@ -195,7 +196,7 @@ function FilesPane({ query, directory, filesDirectory }: { query: string; direct
       if (!res.ok || typeof data?.relPath !== "string") throw new Error(t("codingAgent.openInFilesFailed"));
       dispatchOpenApp("files", { forceNew: true, meta: { path: data.relPath } });
     } catch (err) {
-      setFailed(err instanceof Error ? err.message : t("codingAgent.openInFilesFailed"));
+      setFailed(saidBy(err, t("codingAgent.openInFilesFailed")));
     } finally {
       setFilesBusy(false);
     }
@@ -316,7 +317,7 @@ function ChangesPane({ query, live, initialRef, active }: { query: string; live:
       }
     } catch (err) {
       if (mine !== generation.current) return;
-      setFailed(err instanceof Error ? err.message : t("codingAgent.workspaceError"));
+      setFailed(saidBy(err, t("codingAgent.workspaceError")));
     }
   }, [query, ref, live, initialRef, t]);
 
@@ -358,7 +359,7 @@ function ChangesPane({ query, live, initialRef, active }: { query: string; live:
     } catch (err) {
       if (mine !== wanted.current) return;
       setDiff(null);
-      setFailed(err instanceof Error ? err.message : t("codingAgent.workspaceError"));
+      setFailed(saidBy(err, t("codingAgent.workspaceError")));
     } finally {
       if (mine === wanted.current) setDiffBusy(false);
     }

@@ -20,12 +20,15 @@ export interface SavedEntry {
 export function useSaved(api: string, mayBe: (name: unknown) => boolean, again: unknown) {
   const [files, setFiles] = useState<SavedEntry[] | null>(null);
   const [failed, setFailed] = useState(false);
+  /** The box keeps them for its owner: asking again would change nothing. */
+  const [notYours, setNotYours] = useState(false);
   const read = useRef(0);
 
   const load = useCallback(async () => {
     const mine = ++read.current;
     try {
       const response = await fetch(api, { cache: "no-store" });
+      if (mine === read.current) setNotYours(response.status === 403);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = (await response.json()) as { files?: SavedEntry[] };
       if (mine !== read.current) return;
@@ -56,7 +59,7 @@ export function useSaved(api: string, mayBe: (name: unknown) => boolean, again: 
     }
   }, [api]);
 
-  return { files, failed, load, remove };
+  return { files, failed, notYours, load, remove };
 }
 
 export type Saved = ReturnType<typeof useSaved>;

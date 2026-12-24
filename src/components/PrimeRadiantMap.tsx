@@ -51,7 +51,7 @@ export default function PrimeRadiantMap({ revision, onOpenPage, onIngest, focusM
   const title = <h2 className="k-sr">{t("primeRadiant.tab.map")}</h2>;
 
   if (map.error && !model) {
-    return <State icon="cloud_off" alert title={t("primeRadiant.map.unread")} testId="prime-radiant-map-error" action={<Button icon="refresh" onClick={map.reload}>{t("primeRadiant.retry")}</Button>}>{map.error}</State>;
+    return <State icon="cloud_off" alert title={t("primeRadiant.map.unread")} testId="prime-radiant-map-error" action={<Button kind="main" icon="refresh" onClick={map.reload}>{t("primeRadiant.retry")}</Button>}>{map.error}</State>;
   }
   if (!model) return <div data-testid="prime-radiant-map-loading"><Loading label={t("primeRadiant.map.loading")} rows={4} /></div>;
   if (model.n === 0) {

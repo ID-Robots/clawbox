@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
+import { saidBy } from "@/lib/failure-words";
 import { Button, Dialog, Icon, Note } from "./kit";
 import "./coding/coding.css";
 
@@ -63,7 +64,7 @@ export default function CodingAgentFolderPicker({ initialDir, onPick, onClose, t
       setBrowse((await res.json()) as BrowseAnswer);
     } catch (err) {
       if ((err as Error)?.name === "AbortError") return;
-      setError(err instanceof Error ? err.message : t("codingAgent.wizardBrowseFailed"));
+      setError(saidBy(err, t("codingAgent.wizardBrowseFailed")));
     } finally {
       if (abort.current === ctl) setGoing(false);
     }

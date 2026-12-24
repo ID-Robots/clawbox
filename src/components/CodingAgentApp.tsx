@@ -102,7 +102,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
       <AppFrame label={t("app.codingAgent")} testId="coding-agent-panel" groups={groups} page={at} onPage={(id) => p.go(id as PageId)} back={back}>
         {a.trouble && <div ref={said}><TroubleNote trouble={a.trouble} /></div>}
         {c.loading ? <Loading label={t("codingAgent.app.reading")} rows={4} />
-          : !c.status ? <State alert icon="cloud_off" title={t("codingAgent.app.noAnswer")} testId="coding-agent-unread" action={<Button kind="main" onClick={() => { void c.load(); }}>{t("codingAgent.app.again")}</Button>}>{t("codingAgent.app.noAnswerAbout")}</State>
+          : !c.status ? <State alert icon="cloud_off" title={t("codingAgent.app.noAnswer")} testId="coding-agent-unread" action={<Button kind="main" icon="refresh" onClick={() => { void c.load(); }}>{t("codingAgent.app.again")}</Button>}>{t("codingAgent.app.noAnswerAbout")}</State>
             : at === "settings" ? <Settings app={app} />
               : fresh ? <CodingAgentSetupWizard status={c.status} onDone={() => { void c.load(); }} />
                 : open === "run" ? (run ? <RunPage key={run.id} app={app} run={run} />

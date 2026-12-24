@@ -5,6 +5,7 @@ import { useT } from "@/lib/i18n";
 import { useTr } from "@/lib/i18n-floor";
 import { announceSkillChange } from "@/lib/skill-change-message";
 import { CLAWBOX_APP_SOURCE } from "@/lib/store-categories";
+import { saidBy } from "@/lib/failure-words";
 import type { InstallProgress, PublisherMatch, StoreApp } from "./model";
 
 /** Putting an app on the box: the question first, then how it goes, kept per app. */
@@ -110,7 +111,7 @@ export function useInstall(installedAppIds: string[], onInstall: (app: StoreApp)
       if (!app.plugin) announceSkillChange({ action: 'install', name: app.name, id: app.id, kind: 'skill' });
       clearLater(2000);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Network error";
+      const msg = saidBy(err, t("store.installFailed"));
       setInstallProgress(prev => ({ ...prev, [app.id]: { appId: app.id, status: "error", message: msg } }));
       clearLater(6000);
     }

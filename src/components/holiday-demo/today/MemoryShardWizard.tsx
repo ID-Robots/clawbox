@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useT } from "./words";
-import MemoryShardArt from "@/components/MemoryShardArt";
+import MemoryShardArt from "./MemoryShardArt";
 import MemoryShardFolders from "./MemoryShardFolders";
 import PaidFeatureGate, { PAID_GATE_POLL_MS, paidGateFace } from "./PaidFeatureGate";
 import StatusMessage from "@/components/StatusMessage";

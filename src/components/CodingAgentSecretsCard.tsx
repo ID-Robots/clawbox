@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useT } from "@/lib/i18n";
 import { notifyCodingAgentChanged, onCodingAgentChanged } from "@/lib/ui-events";
 import { BOX_SCOPE, MIN_SECRET_VALUE_CHARS, SECRET_NAME_RE } from "@/lib/project-secrets-shape";
+import { saidBy } from "@/lib/failure-words";
 import Ask from "./coding/Ask";
 import { Button, Buttons, Field, Note, Pad, Row, SecretField, Select, Switch } from "./kit";
 
@@ -281,7 +282,7 @@ export default function CodingAgentSecretsCard() {
       notifyCodingAgentChanged();
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("codingAgent.secretsFailed"));
+      setError(saidBy(err, t("codingAgent.secretsFailed")));
       return false;
     } finally {
       setBusy(null);

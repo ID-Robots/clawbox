@@ -6,14 +6,14 @@ import { boxNowMs } from "@/lib/box-clock";
 import { isBackupRunning } from "@/lib/clawkeep-protection";
 import { useT } from "@/lib/i18n";
 import { jsonOrError } from "../clawkeep-ui";
-import { agentLabelFor, backupErrorText, readRefusal, type BackupResponse, type ClawKeepStatus, type RestoreResponse, type ScheduleSaveResponse } from "./model";
+import { agentLabelFor, backupErrorText, failureText, readRefusal, type BackupResponse, type ClawKeepStatus, type RestoreResponse, type ScheduleSaveResponse } from "./model";
 
 /**
  * What the ClawKeep window knows and can do: the box's status and its polling,
  * a backup, a restore, leaving the account, and the questions they ask first.
  */
 export function useClawKeep() {
-  const { t } = useT();
+  const { t, locale } = useT();
   const [status, setStatus] = useState<ClawKeepStatus | null>(null);
   // Which agent this box archives, for the strings that name it. Read before
   // the status has landed too, hence the optional chain — the default is the
@@ -165,7 +165,7 @@ export function useClawKeep() {
           );
           await refresh();
         } catch (e) {
-          setError((e as Error).message);
+          setError(failureText(e, t));
         } finally {
           setBusy("");
         }
@@ -205,17 +205,17 @@ export function useClawKeep() {
         // a run already in flight is the progress bar's to show — so the page
         // is brought up to date before the sentence goes up.
         await refresh();
-        setError(backupErrorText(body.code, body.error, t, readRefusal(body.refusal)));
+        setError(backupErrorText(body.code, body.error, t, readRefusal(body.refusal), locale));
         return;
       }
       setBackupResult((await res.json()) as BackupResponse);
       await refresh();
     } catch (e) {
-      setError((e as Error).message);
+      setError(failureText(e, t));
     } finally {
       setBusy("");
     }
-  }, [refresh, t]);
+  }, [refresh, t, locale]);
   // `needs_passphrase` re-runs the backup after the modal saves, and the
   // callback cannot name itself.
   const runBackupNowRef = useRef(runBackupNow);
@@ -238,7 +238,7 @@ export function useClawKeep() {
           );
           await refresh();
         } catch (e) {
-          setError((e as Error).message);
+          setError(failureText(e, t));
         }
       },
     });
@@ -290,13 +290,13 @@ export function useClawKeep() {
         await refresh();
         return { ok: true };
       } catch (e) {
-        setError((e as Error).message);
+        setError(failureText(e, t));
         return { ok: false };
       } finally {
         setBusy("");
       }
     },
-    [refresh],
+    [refresh, t],
   );
 
   const onRestore = useCallback(

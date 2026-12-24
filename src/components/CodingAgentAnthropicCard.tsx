@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
+import { saidBy } from "@/lib/failure-words";
 import Ask from "./coding/Ask";
 import { Button, Fold, Note, Pad, SecretField, Status } from "./kit";
 
@@ -124,7 +125,7 @@ export default function CodingAgentAnthropicCard({ onChanged, open, onToggle }: 
       setNote(next.verified === false ? t("codingAgent.anthropicSavedUnchecked") : null);
       onChangedRef.current?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("codingAgent.anthropicSaveFailed"));
+      setError(saidBy(err, t("codingAgent.anthropicSaveFailed")));
     } finally {
       setBusy(null);
     }
@@ -142,7 +143,7 @@ export default function CodingAgentAnthropicCard({ onChanged, open, onToggle }: 
       setRead(true);
       onChangedRef.current?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("codingAgent.anthropicRemoveFailed"));
+      setError(saidBy(err, t("codingAgent.anthropicRemoveFailed")));
     } finally {
       setBusy(null);
     }

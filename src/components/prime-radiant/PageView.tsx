@@ -60,7 +60,7 @@ export default function PageView({ path, revision, onOpen, onHistory }: { path: 
       <div className="k-stack" data-testid="prime-radiant-page">
         <PageHeader title={pageLabel(path)} />
         {error
-          ? <State icon="cloud_off" alert title={t("primeRadiant.page.unread")} action={<Button icon="refresh" onClick={() => { setError(null); setAgain((n) => n + 1); }}>{t("primeRadiant.retry")}</Button>}>{error}</State>
+          ? <State icon="cloud_off" alert title={t("primeRadiant.page.unread")} action={<Button kind="main" icon="refresh" onClick={() => { setError(null); setAgain((n) => n + 1); }}>{t("primeRadiant.retry")}</Button>}>{error}</State>
           : <Section><Loading label={t("primeRadiant.loading")} rows={6} /></Section>}
       </div>
     );

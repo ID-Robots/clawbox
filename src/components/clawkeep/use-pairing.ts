@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import type { PairStartResponse } from "../ClawKeepPairChallengeCard";
 import { jsonOrError } from "../clawkeep-ui";
-import type { PairPollResponse } from "./model";
+import { failureText, type PairPollResponse } from "./model";
 
 /**
  * Linking the box to a portal account: ask for a code, then ask until somebody
@@ -95,11 +95,11 @@ export function usePairing(onPaired: () => Promise<void> | void) {
       setChallenge(next);
       setPhase("pending");
     } catch (e) {
-      setError((e as Error).message);
+      setError(failureText(e, t));
     } finally {
       setStarting(false);
     }
-  }, [stopPolling]);
+  }, [stopPolling, t]);
 
   const cancel = useCallback(() => {
     invalidate.current();

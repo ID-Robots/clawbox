@@ -61,6 +61,7 @@ import { Button, Fold, Icon, Note } from "./kit";
 import "./coding/coding.css";
 import { dispatchOpenChat } from "@/lib/ui-events";
 import { boxNowMs } from "@/lib/box-clock";
+import { saidBy } from "@/lib/failure-words";
 
 /** What the chart and its panel read of a run — the app's own `Run` has all of it. */
 export interface DiagramRun extends GraphRun {
@@ -715,7 +716,7 @@ function AgentPanel({ id, node, team, supplied, parentRun, refreshKey, isCurrent
       }
       onChanged?.();
     } catch (err) {
-      setStopError(err instanceof Error ? err.message : t("codingAgent.diagram.stopFailed"));
+      setStopError(saidBy(err, t("codingAgent.diagram.stopFailed")));
     } finally {
       setStopping(false);
     }
