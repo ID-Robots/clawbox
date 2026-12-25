@@ -177,6 +177,26 @@ describe("installRoleOnHermes", () => {
     expect(fs.readdirSync(path.join(home(), "skills"))).toEqual(["himalaya"]);
   });
 
+  it("fails rather than looking behind a skill folder that was swapped for a link while they were read (TASK-3935)", async () => {
+    const elsewhere = path.join(root, "elsewhere");
+    fs.mkdirSync(path.join(elsewhere, "himalaya"), { recursive: true });
+    fs.writeFileSync(path.join(elsewhere, "himalaya", "SKILL.md"), "---\nname: himalaya\n---\n");
+    const readdir = fs.promises.readdir.bind(fs.promises);
+    let swapped = false;
+    vi.spyOn(fs.promises, "readdir").mockImplementation((async (dir: fs.PathLike, options?: unknown) => {
+      const entries = await readdir(dir, options as never);
+      if (!swapped && String(dir) === path.join(root, "skills")) {
+        swapped = true;
+        fs.renameSync(path.join(root, "skills/email"), path.join(root, "email-was"));
+        fs.symlinkSync(elsewhere, path.join(root, "skills/email"));
+      }
+      return entries;
+    }) as typeof fs.promises.readdir);
+    await expect(installRoleOnHermes(role(), NEEDS, ["himalaya"], root)).rejects.toThrow("is not a folder any more");
+    expect(swapped).toBe(true);
+    expect(fs.existsSync(path.join(home(), "skills", "himalaya"))).toBe(false);
+  });
+
   it("says so in the log when a skill it was given has no folder to link", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     await installRoleOnHermes(role(), NEEDS, ["himalaya", "no-such-skill"], root);

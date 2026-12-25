@@ -118,6 +118,7 @@ export async function ownerSkillDirs(root: string): Promise<Map<string, string>>
     if (depth > SKILL_WALK_DEPTH) return;
     let entries: fs.Dirent[];
     try {
+      if (depth > 0 && !(await fsp.lstat(dir)).isDirectory()) throw new Error(`${dir} is not a folder any more`);
       entries = await fsp.readdir(dir, { withFileTypes: true });
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;

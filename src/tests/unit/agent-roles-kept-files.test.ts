@@ -196,6 +196,31 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ runtime, home, ins
     expect(fs.readFileSync(path.join(outside, "private.txt"), "utf-8")).toBe("not the role's");
   });
 
+  it("fails rather than looking behind a folder that was swapped for a link while the files were read (TASK-3935)", async () => {
+    await madeFiles();
+    const outside = path.join(root, "outside");
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, "private.txt"), "not the role's");
+    const readdir = fs.promises.readdir.bind(fs.promises);
+    let swapped = false;
+    vi.spyOn(fs.promises, "readdir").mockImplementation((async (dir: fs.PathLike, options?: unknown) => {
+      const entries = await readdir(dir, options as never);
+      if (!swapped && path.resolve(String(dir)) === home() && (options as { withFileTypes?: boolean } | undefined)?.withFileTypes) {
+        swapped = true;
+        fs.renameSync(path.join(home(), "notes"), path.join(root, "notes-was"));
+        fs.symlinkSync(outside, path.join(home(), "notes"));
+      }
+      return entries;
+    }) as typeof fs.promises.readdir);
+    await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesNotKeptError" });
+    expect(swapped).toBe(true);
+    expect(installed()).toBe(true);
+    expect(filesIn(kept())).toEqual([]);
+    // Asked again it is a link like any other: not followed.
+    await uninstall();
+    expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv"]);
+  });
+
   it("puts no credential, token or session store in the folder, whatever folder it is in", async () => {
     await madeFiles();
     const byName = [
