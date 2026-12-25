@@ -2526,6 +2526,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.failed": "无法更改该技能。",
   "codingAgent.skills.intro": "技能是一组说明，运行会在适用时加载。运行只能使用在此处开启的技能，不会使用您自己的技能。通过 OpenAI 或在远程机器上的运行不使用技能。",
   "codingAgent.skills.title": "技能",
+  "codingAgent.skills.verificationBeforeCompletion.about": "最终报告会引用所运行的检查命令及其输出。",
+  "codingAgent.skills.verificationBeforeCompletion.name": "完成前验证",
   "codingAgent.start.failed": "无法启动",
   "codingAgent.start.starting": "正在启动…",
   "codingAgent.start.step.agent": "正在等待编码代理的第一步",

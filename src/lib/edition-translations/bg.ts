@@ -1238,6 +1238,8 @@ export const bg: Record<string, string> = {
   "codingAgent.skills.title": "Умения",
   "codingAgent.skills.intro": "Умението е набор от указания, които изпълнението зарежда, когато са приложими. Изпълненията получават само включените тук умения и нито едно от вашите собствени. Изпълненията с OpenAI или на отдалечена машина работят без умения.",
   "codingAgent.skills.failed": "Не можа да се промени умението.",
+  "codingAgent.skills.verificationBeforeCompletion.name": "Проверка преди завършване",
+  "codingAgent.skills.verificationBeforeCompletion.about": "Крайният отчет цитира командата за проверка, която е пусната, и нейния резултат.",
   "codingAgent.acceptanceTitle": "Проверки за приемане",
   "codingAgent.acceptanceStateDrafting": "Пишат се",
   "codingAgent.acceptanceStateReady": "Още не са проверени",

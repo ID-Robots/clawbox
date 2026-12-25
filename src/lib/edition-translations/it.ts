@@ -1263,6 +1263,8 @@ export const it: Record<string, string> = {
   "codingAgent.skills.title": "Competenze",
   "codingAgent.skills.intro": "Una competenza è un insieme di istruzioni che un'esecuzione carica quando serve. Le esecuzioni ricevono solo le competenze attivate qui e nessuna delle tue. Le esecuzioni con OpenAI o su una macchina remota funzionano senza competenze.",
   "codingAgent.skills.failed": "Impossibile modificare la competenza.",
+  "codingAgent.skills.verificationBeforeCompletion.name": "Verifica prima della conclusione",
+  "codingAgent.skills.verificationBeforeCompletion.about": "Il rapporto finale cita il comando di verifica eseguito e il suo output.",
   "codingAgent.acceptanceTitle": "Criteri di accettazione",
   "codingAgent.acceptanceStateDrafting": "In stesura",
   "codingAgent.acceptanceStateReady": "Non ancora verificati",

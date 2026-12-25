@@ -832,6 +832,8 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.skills.title": "Skills",
   "codingAgent.skills.intro": "A skill is a set of instructions a run loads when it applies. Runs get only the skills switched on here, and none of your own. Runs on OpenAI or on a remote machine work without skills.",
   "codingAgent.skills.failed": "Couldn't change the skill.",
+  "codingAgent.skills.verificationBeforeCompletion.name": "Verification before completion",
+  "codingAgent.skills.verificationBeforeCompletion.about": "The final report quotes the check command it ran and that command's output.",
   "codingAgent.acceptanceTitle": "Acceptance checks",
   "codingAgent.acceptanceStateDrafting": "Being drafted",
   "codingAgent.acceptanceStateReady": "Not checked yet",

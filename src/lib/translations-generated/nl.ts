@@ -2526,6 +2526,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.failed": "De skill kon niet worden gewijzigd.",
   "codingAgent.skills.intro": "Een skill is een set instructies die een run laadt wanneer die van toepassing is. Runs krijgen alleen de skills die hier aanstaan, en geen van je eigen skills. Runs via OpenAI of op een externe machine werken zonder skills.",
   "codingAgent.skills.title": "Skills voor runs",
+  "codingAgent.skills.verificationBeforeCompletion.about": "Het eindverslag citeert het uitgevoerde controlecommando en de uitvoer ervan.",
+  "codingAgent.skills.verificationBeforeCompletion.name": "Verificatie vóór afronding",
   "codingAgent.start.failed": "Kon niet starten",
   "codingAgent.start.starting": "Bezig met starten…",
   "codingAgent.start.step.agent": "Wacht op de eerste stap van de codeeragent",

@@ -126,6 +126,49 @@ describe("a run with no skill to give", () => {
   });
 });
 
+describe("a run with one bundled skill switched on", () => {
+  const ID = "verification-before-completion";
+
+  it("holds the Skill tool and a skills source with that skill alone, none of the user's", async () => {
+    const argv = await argvOf({ "pref:ui_coding_skills": true, coding_agent_skills: [ID] });
+    expect(valueOf(argv, "--tools").split(",")).toContain("Skill");
+    // The user's own skills, commands and plugins come with the `user` source and with nothing else on the line.
+    expect(valueOf(argv, "--setting-sources")).toBe("");
+    expect(argv.filter((arg) => arg === "--plugin-dir")).toHaveLength(1);
+    expect(fs.readdirSync(path.join(base, "plugin", "skills"))).toEqual([ID]);
+    expect(argv).toContain(`Skill(clawbox:${ID})`);
+    expect(valueOf(argv, "--append-system-prompt")).toContain(`part of the task: clawbox:${ID}. Load each one with the Skill tool`);
+    const given = fs.readdirSync(base, { recursive: true, encoding: "utf-8" }).filter((f) => /^(plugin|memory|settings)/.test(f));
+    expect(given.join("\n")).not.toMatch(/my-own-skill|my-command/);
+    const settings = JSON.parse(fs.readFileSync(path.join(base, "settings.json"), "utf-8"));
+    expect(settings).not.toHaveProperty("enabledPlugins");
+    // What the source also gave the run still reaches it.
+    expect(settings.permissions).toEqual({ deny: ["Bash(danger:*)"] });
+    expect(fs.readFileSync(path.join(base, "memory", "CLAUDE.md"), "utf-8")).toBe("Always answer in haiku.\n");
+    // Nothing of it outlives the run.
+    expect(fs.readdirSync(streams()).filter((f) => f.includes(".skills-"))).toEqual([]);
+    expect(fs.existsSync(path.join(root, "data", "coding-agent-artifacts", argv[argv.indexOf("--add-dir") + 1].split("/").pop()!, ".clawbox-memory"))).toBe(false);
+  });
+
+  it("starts as before with the experiment switched off again", async () => {
+    await argvOf({});
+    const off = await argvOf({});
+    expect(await argvOf({ "pref:ui_coding_skills": false, coding_agent_skills: [ID] })).toEqual(off);
+  });
+
+  it("is shipped with its MIT notice and source commit, and names no other Superpowers skill", () => {
+    const dir = path.join(process.cwd(), "config", "coding-skills", ID);
+    const skill = fs.readFileSync(path.join(dir, "SKILL.md"), "utf-8");
+    expect(skill).toMatch(new RegExp(`^---\\nname: ${ID}\\ndescription: .+\\n---\\n`));
+    expect(skill).not.toMatch(/superpowers/i);
+    expect(skill).toContain("once ONE verification pass (the build or tests you have) passes, report and stop");
+    const notice = fs.readFileSync(path.join(dir, "NOTICE"), "utf-8");
+    expect(notice).toMatch(/github\.com\/obra\/superpowers\nCommit: {2}[0-9a-f]{40}\n/);
+    expect(notice).toContain("MIT License");
+    expect(notice).toContain("Permission is hereby granted, free of charge");
+  });
+});
+
 describe("a run's own skills folder", () => {
   function make(hooks: string | null = null) {
     const bundled = path.join(base, "bundled");

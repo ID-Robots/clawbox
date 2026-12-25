@@ -2526,6 +2526,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.failed": "Det gick inte att ändra skillen.",
   "codingAgent.skills.intro": "En skill är en uppsättning instruktioner som en körning läser in när den passar. Körningar får bara de skills som är påslagna här, och inga av dina egna. Körningar via OpenAI eller på en fjärrmaskin arbetar utan skills.",
   "codingAgent.skills.title": "Skills för körningar",
+  "codingAgent.skills.verificationBeforeCompletion.about": "Slutrapporten citerar kontrollkommandot som kördes och dess utdata.",
+  "codingAgent.skills.verificationBeforeCompletion.name": "Verifiering före avslut",
   "codingAgent.start.failed": "Kunde inte starta",
   "codingAgent.start.starting": "Startar…",
   "codingAgent.start.step.agent": "Väntar på kodagentens första steg",

@@ -2526,6 +2526,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.failed": "Impossible de modifier la compétence.",
   "codingAgent.skills.intro": "Une compétence est un ensemble d'instructions qu'une exécution charge quand elle s'applique. Les exécutions ne reçoivent que les compétences activées ici, et aucune des vôtres. Les exécutions avec OpenAI ou sur une machine distante se font sans compétences.",
   "codingAgent.skills.title": "Compétences",
+  "codingAgent.skills.verificationBeforeCompletion.about": "Le rapport final cite la commande de vérification exécutée et sa sortie.",
+  "codingAgent.skills.verificationBeforeCompletion.name": "Vérification avant la fin",
   "codingAgent.start.failed": "Impossible de démarrer",
   "codingAgent.start.starting": "Démarrage…",
   "codingAgent.start.step.agent": "En attente de la première étape de l'agent de code",

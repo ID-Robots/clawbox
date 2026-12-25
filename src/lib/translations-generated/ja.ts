@@ -2526,6 +2526,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.failed": "スキルを変更できませんでした。",
   "codingAgent.skills.intro": "スキルは、該当するときに実行が読み込む手順書です。実行が使えるのはここでオンにしたスキルだけで、ご自身のスキルは使われません。OpenAI での実行とリモートマシンでの実行はスキルなしで動作します。",
   "codingAgent.skills.title": "スキル",
+  "codingAgent.skills.verificationBeforeCompletion.about": "最終報告に、実行した確認コマンドとその出力を引用します。",
+  "codingAgent.skills.verificationBeforeCompletion.name": "完了前の検証",
   "codingAgent.start.failed": "開始できませんでした",
   "codingAgent.start.starting": "開始中…",
   "codingAgent.start.step.agent": "コーディングエージェントの最初のステップを待機中",

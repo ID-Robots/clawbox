@@ -15,7 +15,12 @@ export const CODING_SKILLS_FLAG_PREF = "ui_coding_skills";
 export const CODING_SKILLS_FLAG_EVENT = "clawbox:coding-skills-flag";
 
 /** The bundled skills by folder name, each with the keys of its name and its one line. */
-export const CODING_SKILL_KEYS: Readonly<Record<string, { name: string; about: string }>> = {};
+export const CODING_SKILL_KEYS: Readonly<Record<string, { name: string; about: string }>> = {
+  "verification-before-completion": {
+    name: "codingAgent.skills.verificationBeforeCompletion.name",
+    about: "codingAgent.skills.verificationBeforeCompletion.about",
+  },
+};
 
 export const CODING_SKILLS: readonly string[] = Object.keys(CODING_SKILL_KEYS);
 

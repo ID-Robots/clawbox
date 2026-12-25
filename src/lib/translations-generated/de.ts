@@ -2526,6 +2526,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.failed": "Der Skill konnte nicht geändert werden.",
   "codingAgent.skills.intro": "Ein Skill ist eine Anleitung, die ein Lauf lädt, wenn sie passt. Läufe bekommen nur die hier eingeschalteten Skills und keine Ihrer eigenen. Läufe über OpenAI oder auf einer entfernten Maschine arbeiten ohne Skills.",
   "codingAgent.skills.title": "Skills für Läufe",
+  "codingAgent.skills.verificationBeforeCompletion.about": "Der Abschlussbericht zitiert den ausgeführten Prüfbefehl und dessen Ausgabe.",
+  "codingAgent.skills.verificationBeforeCompletion.name": "Prüfung vor dem Abschluss",
   "codingAgent.start.failed": "Konnte nicht starten",
   "codingAgent.start.starting": "Startet…",
   "codingAgent.start.step.agent": "Wartet auf den ersten Schritt des Coding-Agenten",

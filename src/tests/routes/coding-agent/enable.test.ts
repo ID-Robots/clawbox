@@ -378,6 +378,12 @@ describe("the body", () => {
     expect((await empty.json()).error as string).toContain("{ maxParallelRuns: number }");
   });
 
+  it("switches a bundled skill on for runs", async () => {
+    const res = await POST(request({ cookie: ownerCookie(), body: { skills: { "verification-before-completion": true } } }));
+    expect(res.status).toBe(200);
+    expect(configSet).toHaveBeenCalledWith("coding_agent_skills", ["verification-before-completion"]);
+  });
+
   it("refuses a skill this build does not ship, and a switch that is not one, before any setter runs", async () => {
     for (const skills of [{ "my-own-skill": true }, ["my-own-skill"], null, "all"]) {
       const res = await POST(request({ cookie: ownerCookie(), body: { effort: "high", skills } }));
