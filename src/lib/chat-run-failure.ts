@@ -59,6 +59,7 @@
 // Pure, so both chat surfaces share it and it is tested on the wire shapes.
 import type { ChatRunFailureContext } from "@/lib/chat-error-text";
 import { runIdOf, type ChatMessage } from "@/lib/chat-history-cache";
+import { isTrialAiCapRefusal, TRIAL_AI_CAP_CODE } from "@/lib/clawai-allowance";
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -74,6 +75,7 @@ function fromObservation(value: unknown): ChatRunFailureContext {
     ...(asText(observation.provider) ? { provider: asText(observation.provider) } : {}),
     ...(asText(observation.model) ? { model: asText(observation.model) } : {}),
     ...(asText(observation.failoverReason) ? { reason: asText(observation.failoverReason) } : {}),
+    ...(asText(observation.providerErrorCode) ? { code: asText(observation.providerErrorCode) } : {}),
   };
 }
 
@@ -128,6 +130,12 @@ export function runFailureFromChatError(payload: unknown): ChatRunFailureContext
   const frame = asRecord(payload);
   return frame ? fromObservation(frame.errorDetail) : {};
 }
+
+/**
+ * OpenClaw puts a provider that refused a credential on hold and answers the
+ * next turns itself, with no request sent and no word of the refusal.
+ */
+const PROVIDER_ON_HOLD_RE = /provider "?([\w-]+)"? (?:has auth(?:_permanent)? issue \(skipping all models\)|is temporarily disabled after a provider auth\/billing failure)/i;
 
 /** How many runs to keep: only the last few can still be named by a frame. */
 const LEDGER_CAP = 8;
@@ -193,6 +201,20 @@ export function withFailureNote<T extends ChatMessage>(transcript: T[], note: T 
  */
 export class RunFailureLedger {
   private readonly notes = new Map<string, RunNote>();
+  /** The provider the last run to end found a trial's AI allowance spent on (TASK-4016). */
+  private spentOn: string | undefined;
+
+  /** A turn refused by the hold that a spent allowance began failed for the same reason: say so. */
+  private withSpentAllowance(errorMessage: unknown, context: ChatRunFailureContext): ChatRunFailureContext {
+    const said = [asText(errorMessage), context.detail, context.code].join("\n");
+    if (isTrialAiCapRefusal(said)) {
+      this.spentOn = context.provider ?? this.spentOn;
+      return context;
+    }
+    if (this.spentOn && PROVIDER_ON_HOLD_RE.exec(said)?.[1] === this.spentOn) return { ...context, code: TRIAL_AI_CAP_CODE };
+    this.spentOn = undefined;
+    return context;
+  }
 
   /** Write a run's note as the most recently touched; the oldest go past the cap. */
   private keep(runId: string, note: RunNote): void {
@@ -256,7 +278,7 @@ export class RunFailureLedger {
     const frame = asRecord(chatPayload);
     const runId = frame ? asText(frame.runId) : undefined;
     const noted = runId ? this.notes.get(runId) : undefined;
-    const context = { ...noted?.context, ...runFailureFromChatError(chatPayload) };
+    const context = this.withSpentAllowance(frame?.errorMessage, { ...noted?.context, ...runFailureFromChatError(chatPayload) });
     const ended = noted?.ended ?? { errorMessage: frame?.errorMessage };
     if (runId) this.keep(runId, { context, ended });
     return { ...(runId ? { runId } : {}), context, errorMessage: ended.errorMessage, repeat: noted?.ended !== undefined };
@@ -271,6 +293,7 @@ export class RunFailureLedger {
   settle(chatPayload: unknown): ChatRunFailureContext {
     const frame = asRecord(chatPayload);
     if (frame?.state === "error") return this.settleError(chatPayload).context;
+    this.spentOn = undefined;
     const runId = frame ? asText(frame.runId) : undefined;
     const noted = runId ? this.notes.get(runId) : undefined;
     if (runId) this.notes.delete(runId);

@@ -7,7 +7,10 @@ import {
   EMPTY_RUN_TEXT,
   TRIAL_CLAWAI_FAILURE_TEXT,
 } from "@/lib/chat-error-text";
+import { RunFailureLedger } from "@/lib/chat-run-failure";
+import { TRIAL_AI_CAP_TEXT } from "@/lib/clawai-allowance";
 import { projectGatewayHistory } from "@/lib/harness/openclaw-gateway-adapter";
+import { CLAWBOX_BUY_URL } from "@/lib/trial-banner";
 import { translations } from "@/lib/translations";
 import {
   isAckOnlyReply,
@@ -196,6 +199,85 @@ describe("on a trial ClawBox", () => {
       ['Error code: 403 - {"code":"free_plan_not_activated"}', undefined],
     ] as const) {
       expect(chatFailureNote(raw, context, trial)).toEqual(chatFailureNote(raw, context, physical));
+    }
+  });
+
+  // The trial's AI allowance is spent (TASK-4016): the proxy's 403, as each
+  // pinned runtime hands it on. Neither line carries the code.
+  const CAP_MESSAGE = "ClawBox AI is paused: this trial's EUR 5 of AI usage is used up. Order your ClawBox (https://clawbox.com) or choose a plan in the portal (https://clawbox.com/portal/dashboard) to keep going.";
+  const OPENCLAW_AUTH_COPY = "⚠️ Couldn't sign in to the AI service. Sign in again under Models in the OpenClaw app or run `openclaw configure`.";
+  /** The frames one refused OpenClaw turn sent (2026.12.6), folded as the chat folds them. */
+  const openclawTurn = (detail: string, providerErrorCode?: string) => {
+    const observation = { provider: "deepseek", model: "deepseek-v4-flash", failoverReason: "auth", ...(providerErrorCode ? { providerErrorCode } : {}), httpStatus: 403 };
+    const ledger = new RunFailureLedger();
+    if (detail) ledger.observe({ runId: RUN_ID, stream: "lifecycle", data: { phase: "fallback_step", fallbackStepFromModel: "deepseek/deepseek-v4-flash", fallbackStepFromFailureReason: "auth", fallbackStepFromFailureDetail: detail } });
+    ledger.observe({ runId: RUN_ID, stream: "lifecycle", data: { phase: "error", errorObservation: observation, error: OPENCLAW_AUTH_COPY } });
+    const { errorMessage, context } = ledger.settleError({ runId: RUN_ID, state: "error", errorMessage: OPENCLAW_AUTH_COPY, errorDetail: observation });
+    return [errorMessage, context] as const;
+  };
+  const SPENT = [
+    ["OpenClaw, the words in the failure detail", ...openclawTurn(`403 ${CAP_MESSAGE}`)],
+    ["OpenClaw, the code alone", ...openclawTurn("", "trial_ai_cap_reached")],
+    ["Hermes, the message alone", `HTTP 403: ${CAP_MESSAGE}`, undefined],
+    ["Hermes, another amount", `HTTP 403: ${CAP_MESSAGE.replace("EUR 5 ", "EUR 2.50 ")}`, undefined],
+    ["Hermes, an amount with a space in it", `HTTP 403: ${CAP_MESSAGE.replace("EUR 5 ", "EUR 1 000 ")}`, undefined],
+    ["Hermes, as the box's chat route passes it on", "HTTP 403: trial_ai_cap_reached", undefined],
+  ] as const;
+
+  it.each(SPENT)("says the trial's AI allowance is used up, with the order link — %s", (_shape, raw, context) => {
+    const note = chatFailureNote(raw, context, trial);
+    expect(note).toEqual({ text: TRIAL_AI_CAP_TEXT });
+    expect(note.text).toContain("allowance is used up");
+    expect(note.text.endsWith(` ${CLAWBOX_BUY_URL}`)).toBe(true);
+    expect(note.text).not.toMatch(/try again|sign in|Settings/i);
+  });
+
+  it("keeps the same refusal as it was on a ClawBox that is not a trial", () => {
+    for (const [shape, raw, context] of SPENT.slice(0, 5)) {
+      expect(chatFailureNote(raw, context, physical), shape).toEqual(context
+        ? { text: expect.stringMatching(/ClawBox AI is not accepting this box's sign-in any more/), actions: { signInClawai: true } }
+        : { text: "That message did not go through. Send it again — the details stayed in this box's log." });
+    }
+  });
+
+  // After a refusal the pinned core holds the provider and answers the next
+  // turns itself, without the proxy's words or its code (captured on a board).
+  it("says so again for the message OpenClaw refuses itself while it holds the provider, and only then", () => {
+    const spent = { state: "error", errorMessage: OPENCLAW_AUTH_COPY, errorDetail: { provider: "deepseek", model: "deepseek-v4-flash", failoverReason: "auth", providerErrorCode: "trial_ai_cap_reached" } };
+    const refusedToken = { ...spent, errorDetail: { ...spent.errorDetail, providerErrorCode: "invalid_token" } };
+    const held = (provider = "deepseek") => ({ state: "error", errorMessage: `All models failed (1): ${provider}/m: Provider ${provider} has auth issue (skipping all models) (auth)` });
+    const inlineHeld = { state: "error", errorMessage: 'Inline API key for provider "deepseek" is temporarily disabled after a provider auth/billing failure. Retry after about 1 minute, or switch to a different auth profile/API key.' };
+    /** The last frame's line, after the ones before it in the same chat. */
+    const lastLine = (words: typeof physical, ...frames: Array<Record<string, unknown>>) => {
+      const ledger = new RunFailureLedger();
+      return frames.map((frame, i) => {
+        const { errorMessage, context } = ledger.settleError({ runId: `run-${i}`, ...frame });
+        return chatFailureNote(errorMessage, context, words);
+      }).pop();
+    };
+    expect(lastLine(trial, spent, held())).toEqual({ text: TRIAL_AI_CAP_TEXT });
+    expect(lastLine(trial, spent, inlineHeld, held())).toEqual({ text: TRIAL_AI_CAP_TEXT });
+    // No spent allowance before it, a refused token since, another provider's hold: as before.
+    expect(lastLine(trial, held())?.text).not.toContain("allowance is used up");
+    expect(lastLine(trial, spent, refusedToken, held())).toEqual(lastLine(trial, held()));
+    expect(lastLine(trial, spent, held("openai"))).toEqual(lastLine(trial, held("openai")));
+    expect(lastLine(physical, spent, held())).toEqual(lastLine(physical, held()));
+    // A turn that ended well: the hold after it is not this one.
+    const ledger = new RunFailureLedger();
+    ledger.settleError({ runId: "a", ...spent });
+    ledger.settle({ runId: "b", state: "final" });
+    expect(ledger.settleError({ runId: "c", ...held() }).context).toEqual({});
+  });
+
+  it("does not take a trial's other 403s for the spent allowance", () => {
+    for (const [raw, context] of [
+      ["HTTP 403: Invalid token", undefined],
+      [PROXY_403, undefined],
+      [PROXY_403, { provider: "deepseek", reason: "auth" }],
+      openclawTurn("403 Invalid token", "invalid_token"),
+      openclawTurn("403 Forbidden"),
+    ] as const) {
+      expect(chatFailureNote(raw, context, trial)).toEqual({ text: TRIAL_CLAWAI_FAILURE_TEXT });
     }
   });
 

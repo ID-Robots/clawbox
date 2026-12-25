@@ -22,7 +22,9 @@ import { redactCredentialShapes, redactQuotedCredentialValues } from "@/lib/inci
 import { sanitizeErrorMessage } from "@/lib/safe-error-text";
 import {
   formatFreesUpAt,
+  isTrialAiCapRefusal,
   parseClawaiAllowanceRefusal,
+  TRIAL_AI_CAP_TEXT,
   type ClawaiAllowanceKind,
 } from "@/lib/clawai-allowance";
 import { PORTAL_CREDITS_URL, type ClawaiUsage } from "@/lib/clawai-usage";
@@ -158,6 +160,8 @@ export interface ChatRunFailureContext {
   model?: string;
   /** The provider's refusal as the gateway logged it: `HTTP 400: {"type":"error",…}`. */
   detail?: string;
+  /** The provider's own error code, when the gateway passed it on: `trial_ai_cap_reached`. */
+  code?: string;
   /** Set when the turn ended WELL on a fallback: the provider that answered. */
   servedProvider?: string;
   /** Set when the turn ended WELL on a fallback: the model that answered. */
@@ -892,6 +896,8 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   // the provider's detail line when the gateway's own sentence is the generic one.
   const allowance = allowanceSentence(evidence, words);
   if (allowance) return allowance;
+  // Ahead of the ClawBox AI sign-in below, which its 403 also reads as.
+  if (words?.trial && isTrialAiCapRefusal(`${evidence}\n${context?.code ?? ""}`)) return TRIAL_AI_CAP_TEXT;
   // A 429 that states the account's limit as ZERO, ahead of the rate limit it
   // also is: "wait a minute and send it again" is the advice that cannot work
   // here, however long the owner waits (src/lib/zero-quota.ts). Read off the

@@ -91,6 +91,7 @@ import { capabilitiesFor, UNKNOWN_FACTS } from "@/lib/harness/capabilities";
 import { speakHermesReply } from "@/lib/harness/hermes-spoken-reply";
 import { hermesSpeaksReplies } from "@/lib/hermes-tts";
 import { isTrialBox } from "@/lib/trial";
+import { isTrialAiCapRefusal, TRIAL_AI_CAP_CODE, TRIAL_AI_CAP_TEXT } from "@/lib/clawai-allowance";
 import { getVoiceAutoReply } from "@/lib/voice-reply";
 import {
   DASHBOARD_PROVIDER_KIND,
@@ -159,7 +160,7 @@ const MAX_OUTPUT_BYTES = 2_000_000;
  * sentence made of it.
  */
 class HermesExitError extends Error {
-  constructor(message: string, readonly stderr: string) {
+  constructor(message: string, readonly stderr: string, readonly output = stderr) {
     super(message);
   }
 }
@@ -264,7 +265,7 @@ function runHermes(args: string[], signal?: AbortSignal): Promise<{ out: string;
       out += outDecoder.end();
       err += errDecoder.end();
       if (code === 0) resolve({ out: out.trim(), err });
-      else reject(new HermesExitError(hermesExitMessage(code, out, err), err));
+      else reject(new HermesExitError(hermesExitMessage(code, out, err), err, `${out}\n${err}`));
     });
   });
 }
@@ -1050,10 +1051,10 @@ async function runStreamedTurn(
       // route already uses: the diagnosis is not lost, it just stops being
       // published.
       if (final.error) console.error("[hermes chat] dashboard turn failed", final.error);
-      const detail = withoutErrorPrefix(safeHermesFailureMessage("", final.error || "")) || "Hermes chat failed";
+      const detail = await turnFailureDetail(final.error || "");
       await appendTranscript({
         role: "system",
-        text: `Error: ${detail}`,
+        text: await failureRowText(detail),
         timestamp: Date.now(),
         variant: "error",
       }, sessionKey);
@@ -1083,7 +1084,7 @@ async function runStreamedTurn(
     // Not for an abort: the socket died because the customer pressed Stop,
     // and a journal line per cancelled turn is noise, not diagnosis.
     if (raw && !isAbort(err)) console.error("[hermes chat] dashboard stream failed", raw);
-    const detail = withoutErrorPrefix(safeHermesFailureMessage("", raw)) || "Hermes chat failed";
+    const detail = await turnFailureDetail(raw);
     // ── Silence is not failure: ask the agent before saying so ─────────
     //
     // A quiet stream means this socket stopped hearing. It does NOT mean
@@ -1143,7 +1144,7 @@ async function runStreamedTurn(
     if (!isAbort(err)) {
       await appendTranscript({
         role: "system",
-        text: `Error: ${detail}`,
+        text: await failureRowText(detail),
         timestamp: Date.now(),
         variant: "error",
       }, sessionKey);
@@ -1163,6 +1164,28 @@ async function runStreamedTurn(
     turn.close();
     live.end();
   }
+}
+
+const TRIAL_AI_CAP_DETAIL = `HTTP 403: ${TRIAL_AI_CAP_CODE}`;
+
+/**
+ * A trial ClawBox's spent AI allowance, as its code (TASK-4016). Asked of the
+ * raw text, ahead of `safeHermesFailureMessage`: Hermes keeps only the proxy's
+ * sentence, and the two addresses in it would have the whole line dropped. The
+ * code is what the chat words; no other failure is let past that rule.
+ */
+async function trialAiCapDetail(raw: string): Promise<string | null> {
+  return isTrialAiCapRefusal(raw) && (await isTrialBox()) ? TRIAL_AI_CAP_DETAIL : null;
+}
+
+/** What a failed dashboard turn may tell the chat: `raw` is Python-authored text off a socket. */
+async function turnFailureDetail(raw: string): Promise<string> {
+  return (await trialAiCapDetail(raw)) ?? (withoutErrorPrefix(safeHermesFailureMessage("", raw)) || "Hermes chat failed");
+}
+
+/** The transcript's row for a failed turn. Shown as it stands on a reload, so the trial's spent allowance is written out. */
+async function failureRowText(detail: string): Promise<string> {
+  return detail === TRIAL_AI_CAP_DETAIL && (await isTrialBox()) ? TRIAL_AI_CAP_TEXT : `Error: ${detail}`;
 }
 
 function isAbort(err: unknown): boolean {
@@ -2250,14 +2273,15 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
       // the one turn the dashboard cannot carry, a turn with a picture on it.
       const detail = refused
         ? dashboardCarries ? SESSION_REFUSED_MESSAGE : SESSION_REFUSED_PICTURE_MESSAGE
-        : withoutErrorPrefix(err instanceof Error ? err.message : "") || "Hermes chat failed";
+        : (err instanceof HermesExitError ? await trialAiCapDetail(err.output) : null)
+          ?? (withoutErrorPrefix(err instanceof Error ? err.message : "") || "Hermes chat failed");
       // A failure is recorded too. Without this a refresh shows a question with
       // nothing under it and no hint that the box tried and failed — the same
       // screen a still-running turn produces, which is the worse of the two to
       // be wrong about.
       await appendTranscript({
         role: "system",
-        text: `Error: ${detail}`,
+        text: await failureRowText(detail),
         timestamp: Date.now(),
         variant: "error",
       }, sessionKey);
