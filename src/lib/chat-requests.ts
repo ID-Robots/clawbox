@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { upsertClarifyCard, type ClarifyCardState } from "@/lib/chat-clarify";
 import { plainTextForLabel } from "@/lib/chat-markdown";
+import { retryWhileAgentStarting } from "@/lib/chat-gateway-starting";
 import { chatKeyUser } from "@/lib/chat-scope";
 import { isChatTabKey } from "@/lib/chat-tabs";
 import { boxNowMs } from "@/lib/box-clock";
@@ -181,8 +182,9 @@ const APPROVALS_SUBSCRIPTION = "clawbox-request-bell";
  * Hear about the approvals of each of `sessionKeys` while `connected`: the
  * gateway sends `session.approval` only for a session the socket subscribed to
  * with `includeApprovals`, and answers with what is pending there. One at a
- * time, on a box that is still busy connecting. A gateway that refuses costs
- * the bell that chat's approvals and nothing else.
+ * time, on a box that is still busy connecting: one that is starting is asked
+ * again (as `subscribeSessionApprovals` does), and one that refuses costs the
+ * bell that chat's approvals, until the chats change or the socket is new.
  */
 export function useChatApprovals({ connected, sessionKeys, request, replayed }: {
   connected: boolean;
@@ -190,14 +192,23 @@ export function useChatApprovals({ connected, sessionKeys, request, replayed }: 
   request: (method: string, params: unknown) => Promise<unknown>;
   replayed: (replay: ApprovalReplay, sessionKey: string) => void;
 }): void {
-  // Per socket: a new connection starts with none.
+  // Per socket: a new connection starts with none, and ends the last one's waits.
   const subscribed = useRef(new Set<string>());
+  const socket = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (!connected) return;
+    const controller = new AbortController();
+    const held = subscribed.current;
+    socket.current = controller;
+    return () => {
+      controller.abort();
+      held.clear();
+    };
+  }, [connected]);
   useEffect(() => {
     const held = subscribed.current;
-    if (!connected) {
-      held.clear();
-      return;
-    }
+    const signal = socket.current?.signal;
+    if (!connected || !signal) return;
     for (const key of [...held]) {
       if (sessionKeys.includes(key)) continue;
       held.delete(key);
@@ -210,10 +221,18 @@ export function useChatApprovals({ connected, sessionKeys, request, replayed }: 
         if (held.has(key)) continue;
         held.add(key);
         try {
-          const answer = await request("sessions.messages.subscribe", { ...sessionApprovalSubscribeParams(key), subscriptionId: APPROVALS_SUBSCRIPTION });
+          const answer = await retryWhileAgentStarting(
+            () => request("sessions.messages.subscribe", { ...sessionApprovalSubscribeParams(key), subscriptionId: APPROVALS_SUBSCRIPTION }),
+            { signal },
+          );
+          if (signal.aborted) return;
           if (held.has(key)) replayed(readApprovalReplay((answer as { approvalReplay?: unknown } | null)?.approvalReplay), key);
+          // Its tab was closed, or came on screen, while this one waited.
+          else void request("sessions.messages.unsubscribe", { key, subscriptionId: APPROVALS_SUBSCRIPTION }).catch(() => {});
         } catch {
-          // No approvals from this chat in the bell; its card, in the chat itself, is another subscribe's.
+          if (signal.aborted) return;
+          // Not subscribed, so nothing would take that chat's approvals out of the bell again: they go.
+          if (held.delete(key)) replayed({ cards: [], truncated: false }, key);
         }
       }
     })();

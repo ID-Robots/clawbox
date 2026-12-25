@@ -14,6 +14,7 @@ import ChatPopup from "@/components/ChatPopup";
 import ChatApp from "@/components/ChatApp";
 import { I18nProvider } from "@/lib/i18n";
 import { resetHarnessCache } from "@/lib/client-harness";
+import { CHAT_MOBILE_BACK, runMobileBack } from "@/lib/mobile-back";
 import { _resetBoxClockForTests, noteBoxClock } from "@/lib/box-clock";
 import { formatTimeLeft, isTimeSensitive, ownChatOf, requestText, type ChatRequest } from "@/lib/chat-requests";
 
@@ -49,6 +50,9 @@ let listed: unknown[] = [];
 let mainKey = MAIN;
 /** The pending approvals each chat's subscribe answers with. */
 let approvals: Record<string, unknown[]> = {};
+/** How many of the bell's own subscribes the gateway refuses, and with what. */
+let refusals = 0;
+let refusal: Record<string, unknown> = {};
 
 class FakeGatewayWs {
   static readonly OPEN = 1;
@@ -63,6 +67,11 @@ class FakeGatewayWs {
   send(raw: string) {
     const { id, method, params = {} } = JSON.parse(raw) as { id: string; method: string; params?: Record<string, unknown> };
     sent.push({ method, params });
+    if (params.subscriptionId !== undefined && method === "sessions.messages.subscribe" && refusals > 0) {
+      refusals -= 1;
+      setTimeout(() => this.emit({ type: "res", id, ok: false, error: refusal }), 0);
+      return;
+    }
     const answer = method === "connect" ? { snapshot: { sessionDefaults: { mainSessionKey: mainKey } } }
       : method === "chat.history" ? { messages: [{ role: "assistant", content: [{ type: "text", text: `Transcript of ${String(params.sessionKey)}` }], timestamp: 500 }] }
       : method === "question.list" ? { questions: listed }
@@ -116,6 +125,7 @@ beforeEach(() => {
   sockets = [];
   listed = [];
   approvals = {};
+  refusals = 0;
   mainKey = MAIN;
   boxTabs = TABS;
   chimes = 0;
@@ -299,6 +309,33 @@ describe.each(["popup", "page"] as const)("the bell in the %s", (surface) => {
     expect(openList().textContent).toContain("rm -rf ./build");
     event("session.approval", { sessionKey: TAB, phase: "terminal", approval: { ...approval("ap_1"), status: "denied", decision: "deny" } });
     expect(count()).toBe(1);
+  });
+
+  it("asks again for a chat's approvals while the agent is starting", async () => {
+    refusal = { code: "UNAVAILABLE", message: "Agent main has not completed startup inspection and preparation" };
+    refusals = 1;
+    approvals = { [TAB]: [approval("ap_1")] };
+    await mountSurface();
+    await waitFor(() => expect(count()).toBe(1), { timeout: 5000 });
+  });
+
+  it("finds the approval of a chat opened on another device since", async () => {
+    await mountSurface();
+    const fresh = "agent:main:clawbox-dddddddddddd";
+    boxTabs = [...TABS, { key: fresh, label: "From the phone", createdAt: 2 }];
+    approvals = { [fresh]: [approval("ap_9")] };
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(count()).toBe(1));
+  });
+
+  it("closes the list, and nothing else, on a phone's Back", async () => {
+    vi.stubGlobal("innerWidth", 390);
+    await mountSurface();
+    expect(runMobileBack(CHAT_MOBILE_BACK)).toBe(false);
+    openList();
+    act(() => { expect(runMobileBack(CHAT_MOBILE_BACK)).toBe(true); });
+    expect(screen.queryByTestId("chat-request-list")).toBeNull();
+    expect(runMobileBack(CHAT_MOBILE_BACK)).toBe(false);
   });
 
   it("asks the box for its tabs when a request comes from one opened since", async () => {

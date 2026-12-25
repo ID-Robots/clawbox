@@ -219,6 +219,8 @@ const COMPOSER_OPTIONS_ID = 'chatapp-composer-options'
 // The pause before a dropped live chat opens a new socket — ChatPopup's
 // RETRY_DELAY: long enough that a gateway bouncing under it is not hammered.
 const DROP_RECONNECT_DELAY_MS = 3000
+/** How often the page reads the box's chat list again, for the bell. */
+const BOX_TABS_POLL_MS = 60_000
 
 /** The coding cards' poll here: no desktop ring tells this page of a run, so it keeps the slow idle beat (TASK-3060). */
 const CHAT_APP_CARD_OPTIONS = { idlePoll: true } as const
@@ -767,8 +769,19 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   }, [requestMainKey])
   useEffect(() => {
     if (!requestMainKey || status !== 'connected') return
+    const read = () => { if (document.visibilityState === 'visible') void readBoxTabs() }
     const timer = window.setTimeout(() => { void readBoxTabs() }, 0)
-    return () => window.clearTimeout(timer)
+    // And while the page stays open, as the mascot chat does: an approval of a
+    // chat opened on another device is only sent to who subscribed to that chat.
+    const tick = window.setInterval(read, BOX_TABS_POLL_MS)
+    document.addEventListener('visibilitychange', read)
+    window.addEventListener('focus', read)
+    return () => {
+      window.clearTimeout(timer)
+      window.clearInterval(tick)
+      document.removeEventListener('visibilitychange', read)
+      window.removeEventListener('focus', read)
+    }
   }, [requestMainKey, status, readBoxTabs])
   const boxTabKeyList = boxTabs.map(tab => tab.key).join('\n')
   const boxTabKeys = useMemo(() => boxTabKeyList ? boxTabKeyList.split('\n') : [], [boxTabKeyList])

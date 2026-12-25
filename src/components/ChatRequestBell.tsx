@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState
 import { createPortal } from 'react-dom'
 import { useT } from '@/lib/i18n'
 import { boxNowMs } from '@/lib/box-clock'
+import { CHAT_MOBILE_BACK, useMobileBack, usePhoneLayout } from '@/lib/mobile-back'
 import { formatTimeLeft, isTimeSensitive, requestText, useRequestSound, type ChatRequest, type OwnRequest } from '@/lib/chat-requests'
 
 /**
@@ -82,6 +83,10 @@ export function ChatRequestBell({ requests, chatName, onOpen, size = 28, onPoint
     setPlace(null)
     if (refocus) bellRef.current?.focus()
   }, [])
+
+  // On a phone, Back closes the list and not the chat behind it.
+  const phoneLayout = usePhoneLayout()
+  useMobileBack(open && phoneLayout, () => close(true), 1, CHAT_MOBILE_BACK)
 
   // The time left runs only while the list is there to be read.
   useEffect(() => {
