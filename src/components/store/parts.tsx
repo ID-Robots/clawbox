@@ -76,6 +76,7 @@ export function InstallAction({ app, installed, install, onUninstall, big }: { a
           <span className="st-says" data-tone="bad" role="alert">{at.message}</span>
           {/* No Retry on a definitive refusal: the same request cannot make ClawHub grow the app. */}
           {at.retryable !== false && <Button small icon="refresh" onClick={press(() => install.ask(app))}>{t("store.retry")}</Button>}
+          <Button kind="quiet" small onClick={press(() => install.clear(app.id))}>{t("window.close")}</Button>
         </>
       );
   }

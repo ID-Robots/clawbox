@@ -295,6 +295,27 @@ describe("app store — install failures", () => {
     expect(screen.queryByRole("button", { name: "store.retry" })).toBeNull();
   });
 
+  it("keeps a refusal's reason until it is closed", async () => {
+    installResponses = [{
+      status: 502,
+      body: { ok: false, code: "not_registered", retryable: true, error: "This release supports Linux x86_64 only." },
+    }];
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<AppStore installedAppIds={[]} onInstall={vi.fn()} onUninstall={vi.fn()} />);
+      await confirmInstall();
+      await screen.findByText("This release supports Linux x86_64 only.");
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(screen.getByText("This release supports Linux x86_64 only.")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "window.close" }));
+      expect(screen.queryByText("This release supports Linux x86_64 only.")).toBeNull();
+      expect(screen.getByRole("button", { name: "store.install" })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps Retry for a retryable failure", async () => {
     installResponses = [{
       status: 502,

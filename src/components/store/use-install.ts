@@ -75,9 +75,7 @@ export function useInstall(installedAppIds: string[], onInstall: (app: StoreApp)
           ? t("store.rateLimited")
           : (data?.clawhub?.error || data?.error || t("store.installFailed"));
         setInstallProgress(prev => ({ ...prev, [app.id]: { appId: app.id, status: "error", message: errMsg, rateLimited, retryable } }));
-        // Linger longer on rate-limit so the user has time to read it before
-        // hitting Retry — the typical ClawHub bucket refills within ~10s.
-        clearLater(rateLimited ? 12000 : 6000);
+        // A refusal stays until it is closed or tried again: its reason can be long.
         return;
       }
       if (app.source === CLAWBOX_APP_SOURCE) {
@@ -87,7 +85,6 @@ export function useInstall(installedAppIds: string[], onInstall: (app: StoreApp)
         // registration over the files already there.
         if (data?.registered === false) {
           setInstallProgress(prev => ({ ...prev, [app.id]: { appId: app.id, status: "error", message: typeof data?.detail === "string" && data.detail ? data.detail : t("store.installFailed"), retryable: true } }));
-          clearLater(12000);
           return;
         }
         setInstallProgress(prev => ({ ...prev, [app.id]: { appId: app.id, status: "success" } }));
@@ -113,7 +110,6 @@ export function useInstall(installedAppIds: string[], onInstall: (app: StoreApp)
     } catch (err) {
       const msg = saidBy(err, t("store.installFailed"));
       setInstallProgress(prev => ({ ...prev, [app.id]: { appId: app.id, status: "error", message: msg } }));
-      clearLater(6000);
     }
   }, [clearProgress, onInstall, t, tr]);
 
