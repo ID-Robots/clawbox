@@ -355,12 +355,14 @@ export function dockedChatMaxWidth(): number {
  * owner's width, held to the main monitor's cap while the desktop is spread
  * over monitors (`spread`), and on the windows' lattice (`devicePx`): a window
  * meets the chat edge to edge (TASK-4007), and an edge between two device
- * pixels left a line of wallpaper there. The owner's width itself is never
- * changed by it.
+ * pixels left a line of wallpaper there. Never under the lattice point above
+ * the panel's minimum, which the panel's own `min-width` would draw wider than
+ * the strip. The owner's width itself is never changed by it.
  */
 export function dockedChatWidth(width: number, spread: boolean): number {
-  if (!spread || width <= 0) return devicePx(width);
-  return devicePx(Math.min(width, Math.max(MIN_DOCKED_CHAT_WIDTH, Math.floor(dockedChatMaxWidth()))));
+  if (width <= 0) return width;
+  const held = spread ? Math.min(width, Math.max(MIN_DOCKED_CHAT_WIDTH, Math.floor(dockedChatMaxWidth()))) : width;
+  return Math.max(devicePx(MIN_DOCKED_CHAT_WIDTH, true), devicePx(held));
 }
 
 /**

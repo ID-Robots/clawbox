@@ -1962,7 +1962,8 @@ function ChromeDesktopInner() {
   const isMobile = gridDims.mobile;
   // The tablet (TASK-3705): this desktop, with the chat docked beside it at
   // `tabletChatWidth` while it is open, and finger-sized targets (globals.css).
-  const tabletChatWidth = gridDims.tabletChat;
+  // On the windows' lattice, like the desktop's own dock (`dockedChatWidth`).
+  const tabletChatWidth = dockedChatWidth(gridDims.tabletChat, false);
   const isTablet = tabletChatWidth > 0;
   // Read by the dock-width write, which a layout change alone must not run.
   const deviceLayout: DeviceLayout = isMobile ? "phone" : isTablet ? "tablet" : "desktop";

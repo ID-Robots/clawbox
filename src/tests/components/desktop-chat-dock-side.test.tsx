@@ -24,8 +24,9 @@ vi.mock("@/components/ChatPopup", () => ({
     onDockSideChange?: (side: "left" | "right") => void;
     onPanelModeChange?: (width: number) => void;
     onSplitShown?: (shown: boolean) => void;
+    tabletPanelWidth?: number;
   }) => props.windowSession ? null : (
-    <div data-testid="chat-main-stub" data-dock-side={props.dockSide}>
+    <div data-testid="chat-main-stub" data-dock-side={props.dockSide} data-tablet-width={props.tabletPanelWidth}>
       <button onClick={() => { props.onDockSideChange?.("left"); props.onPanelModeChange?.(PANEL); }}>dock left</button>
       <button onClick={() => { props.onDockSideChange?.("right"); props.onPanelModeChange?.(PANEL); }}>dock right</button>
       <button onClick={() => props.onSplitShown?.(true)}>split</button>
@@ -119,6 +120,21 @@ describe("the chat docked to the left or the right", () => {
     // The width that is saved never includes the gap.
     await act(async () => { await new Promise((r) => setTimeout(r, 1500)); });
     for (const write of prefWrites) expect(write.ui_chat_panel_width ?? PANEL).toBe(PANEL);
+  });
+
+  it("a tablet at 125 % scaling: the chat is drawn and reserved at one width, on the windows' lattice", async () => {
+    vi.stubGlobal("devicePixelRatio", 1.25);
+    Object.defineProperty(window, "innerWidth", { value: 820, configurable: true });
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("coarse"), media: query, onchange: null,
+      addListener: () => {}, removeListener: () => {}, addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false,
+    }));
+    prefs = { ...prefs, ui_chat_dock_side: "left", ui_chat_open: 1 };
+    render(<ChromeDesktop />);
+    // Half of 820 is 410; a window beside the chat starts on a multiple of 4.
+    await waitFor(() => expect(screen.getByTestId("chat-main-stub")).toHaveAttribute("data-tablet-width", "412"));
+    act(() => { window.dispatchEvent(new CustomEvent("clawbox:open-chat")); });
+    await waitFor(() => expect(mascot()).toHaveAttribute("data-left", "412"));
   });
 
   it("comes back docked on the side it was left on", async () => {

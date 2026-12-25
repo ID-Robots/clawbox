@@ -271,6 +271,16 @@ describe("on the CSS-and-device pixel lattice", () => {
     }
   });
 
+  it("never rounds the docked chat under its minimum width, which the panel draws anyway (TASK-4007)", () => {
+    // At 4/3 the lattice is every third pixel, and 340 is nearest to 339.
+    Object.defineProperty(window, "devicePixelRatio", { value: 4 / 3, configurable: true });
+    expect(dockedChatWidth(340, false)).toBe(342);
+    expect(dockedChatWidth(340, true)).toBe(342);
+    expect(dockedChatWidth(420, false)).toBe(420);
+    // No dock is no strip, not the minimum.
+    expect(dockedChatWidth(0, false)).toBe(0);
+  });
+
   it("clamps and fits a window onto the lattice: even CSS pixels at 1.5", () => {
     expect(clampWindowPosition({ x: 347.5, y: 101, width: 600, height: 400 })).toEqual({ x: 348, y: 102 });
     expect(fitWindowSize({ width: 801, height: 601 })).toEqual({ width: 802, height: 602 });
