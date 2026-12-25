@@ -7391,11 +7391,12 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // sendingRef guards the commit-lag case: a send that started between this
     // commit and now (stale-window Enter) is invisible to the `sending` state
     // this effect closed over, and draining on top of it would double-start.
-    if (sending || sendingRef.current || queuedSends.length === 0) return
+    // A role's tab whose role is gone sends nothing: its queue stays, to call off or for the role's return.
+    if (sending || sendingRef.current || queuedSends.length === 0 || goneRole) return
     const [next, ...rest] = queuedSends
     setQueuedSends(rest)
     startRun(next.text, next.attachments, { voice: next.voice === true, asked: next.asked === true })
-  }, [sending, queuedSends, startRun])
+  }, [sending, queuedSends, startRun, goneRole])
 
   const cancelQueuedSend = useCallback((id: string) => {
     setQueuedSends(prev => prev.filter(q => q.id !== id))

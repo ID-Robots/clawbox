@@ -655,6 +655,49 @@ describe("a role chat on Hermes", () => {
     expect(box.chatPosts[1]).toMatchObject({ sessionKey: key, agent: ROLE.agentId });
   });
 
+  it("messages queued behind a turn stay on screen when the role goes meanwhile, and are sent once it is back", async () => {
+    installRoles();
+    const base = globalThis.fetch;
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const reply = await base(input, init);
+      if (String(input) === "/setup-api/hermes/chat" && box.chatPosts.length === 1) await answered;
+      return reply;
+    }));
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    await settle(80);
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    for (const words of ["the first", "the second", "the third"]) {
+      fireEvent.change(textarea, { target: { value: words } });
+      fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+      await settle(30);
+    }
+    expect(box.chatPosts).toHaveLength(1);
+    expect(screen.getAllByTestId("chat-queued-send")).toHaveLength(2);
+
+    roleInstalled = false;
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    await screen.findByTestId("chat-role-gone");
+    await act(async () => { answer(); });
+    await screen.findAllByText("hello back");
+    await settle(80);
+    expect(box.chatPosts).toHaveLength(1);
+    const queued = screen.getAllByTestId("chat-queued-send");
+    expect(queued.map((chip) => chip.textContent)).toEqual([expect.stringContaining("the second"), expect.stringContaining("the third")]);
+    // Each can still be called off.
+    fireEvent.click(within(queued[0]).getByRole("button"));
+    await waitFor(() => expect(screen.getAllByTestId("chat-queued-send")).toHaveLength(1));
+
+    roleInstalled = true;
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(2));
+    expect(box.chatPosts[1]).toMatchObject({ message: "the third", agent: ROLE.agentId });
+    expect(screen.queryAllByTestId("chat-queued-send")).toHaveLength(0);
+  });
+
   /** The desktop (src/app/page.tsx): the chat, and the window of a tab it handed over. */
   function Desktop() {
     const [tab, setTab] = useState<Parameters<NonNullable<ComponentProps<typeof ChatPopup>["onOpenInWindow"]>> | null>(null);
