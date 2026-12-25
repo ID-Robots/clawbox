@@ -8186,6 +8186,11 @@ const HARNESS_STATE_SECRETS = [
  */
 const MAX_UNLOCKED_STATE_RULE_BYTES = 256 * 1024;
 
+/** All a project folder's name is made of under the harness's `projects/` (its
+ *  path, every other character turned into a dash). The dash stays last: in a
+ *  `[…]` class it would otherwise read as a range. */
+const PROJECT_SLUG_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
+
 /**
  * Claude Code's Read/Edit/Write rules for the paths a run must not open.
  * `//` = absolute path in that rule syntax (a single leading slash would mean
@@ -8210,8 +8215,14 @@ const MAX_UNLOCKED_STATE_RULE_BYTES = 256 * 1024;
  * The OAuth token, the settings and every OTHER project stay denied; exactly one
  * folder opens. `HARNESS_STATE_SECRETS` is listed even when absent, the same
  * belt-and-braces `DATA_SECRET_FILES` gets, so a store that has not been written
- * yet is still denied. `allowRules` must already be validated — `buildRunArgs`
- * is the only caller that passes any, and it normalises first.
+ * yet is still denied. When that list is too long for argv, the other projects
+ * are denied by where their name leaves the open one's instead (beside an open
+ * `app`: `[…]*` without the a, `a[…]*` without the p, … and `app[…]*`), which is
+ * as long as the open name however many folders there are. The characters are
+ * spelled out because Claude Code reads `[!a]` as `[a]`. Only when even that is
+ * too long is the whole tree denied after all. `allowRules` must already be
+ * validated — `buildRunArgs` is the only caller that passes any, and it
+ * normalises first.
  *
  * @param allowRules the owner's rules for THIS run, already validated; none
  *                   means the wholesale denials every other caller gets
@@ -8278,15 +8289,43 @@ export function fileDenyRules(allowRules: readonly string[] = []): string[] {
       continue;
     }
     const start = rules.length;
-    // Pass one: the harness's own state beside `projects` stays shut.
-    denyEntries(root, HARNESS_STATE_SECRETS, (entry) => open.some((o) => o.entry === entry));
-    // Pass two: every project EXCEPT the ones the owner named. A project that
-    // does not exist on disk yet gets no rule either way — there is nothing to
-    // deny, and the allow rule is what would open it once it appears.
-    for (const { dir } of open) denyEntries(dir, [], (entry) => unlocked.includes(path.join(dir, entry)));
-    // Too many entries to list: the whole tree is denied after all and the
+    const listState = (byName: boolean): number => {
+      rules.length = start;
+      // Pass one: the harness's own state beside `projects` stays shut.
+      denyEntries(root, HARNESS_STATE_SECRETS, (entry) => open.some((o) => o.entry === entry));
+      // Pass two: every project EXCEPT the ones the owner named. A project that
+      // does not exist on disk yet gets no rule either way — there is nothing to
+      // deny, and the allow rule is what would open it once it appears.
+      for (const { dir } of open) {
+        // By every beginning of an open name: the characters that lead away from
+        // all of them. Both cases of a letter count as one, as in the harness.
+        const away = new Map<string, string>();
+        for (const name of byName ? unlocked.filter((p) => path.dirname(p) === dir).map((p) => path.basename(p)) : []) {
+          for (let i = 0; i <= name.length; i++) {
+            const stem = name.slice(0, i);
+            const on = name.charAt(i).toLowerCase();
+            away.set(stem, [...(away.get(stem) ?? PROJECT_SLUG_CHARS)].filter((c) => c.toLowerCase() !== on).join(""));
+          }
+        }
+        for (const [stem, chars] of away) {
+          denyFile(path.join(dir, `${stem}[${chars}]*`));
+          denyTree(path.join(dir, `${stem}[${chars}]*`));
+        }
+        // What those miss is still listed: a name that IS such a beginning, or
+        // one that leaves by any other character.
+        denyEntries(dir, [], (entry) => {
+          if (unlocked.includes(path.join(dir, entry))) return true;
+          let i = 0;
+          while (i < entry.length && away.has(entry.slice(0, i + 1))) i++;
+          return i < entry.length && !!away.get(entry.slice(0, i))?.includes(entry[i]);
+        });
+      }
+      return rules.slice(start).reduce((sum, rule) => sum + Buffer.byteLength(rule) + 1, 0);
+    };
+    let bytes = listState(false);
+    if (bytes > MAX_UNLOCKED_STATE_RULE_BYTES) bytes = listState(true);
+    // Still too many entries to list: the whole tree is denied after all and the
     // owner's rule opens nothing this run (fail closed, never E2BIG).
-    const bytes = rules.slice(start).reduce((sum, rule) => sum + Buffer.byteLength(rule) + 1, 0);
     if (bytes > MAX_UNLOCKED_STATE_RULE_BYTES) {
       rules.length = start;
       denyTree(root);
