@@ -368,6 +368,26 @@ describe("a call engine chosen on a page this one has not heard from", () => {
     expect(chat.gateway.of("talk.client.create")).toHaveLength(0);
   });
 
+  it("is not swapped for Simple while it cannot be used: the owner reads why", async () => {
+    readiness = { engine: "simple" };
+    const sendTurn = vi.fn();
+    mountChat({ adapter: { sendTurn } as unknown as HarnessAdapter });
+    await screen.findByTestId("chat-call");
+    readiness = { engine: null, reason: "chatgpt_required", preference: "openclaw-live" };
+    fireEvent.click(screen.getByTestId("chat-call"));
+    await waitFor(() => expect(document.body.textContent).toContain("Live calls with gpt-live-1.1-codex need ChatGPT sign-in"));
+    expect(mics.flatMap((mic) => mic.tracks).every((track) => track.readyState === "ended")).toBe(true);
+  });
+
+  it("is tried itself while the box is still asking its gateway", async () => {
+    readiness = { engine: "simple" };
+    const chat = mountChat();
+    await screen.findByTestId("chat-call");
+    readiness = { engine: null, pending: true, preference: "openclaw-live" };
+    await chat.call();
+    expect(peers).toHaveLength(1);
+  });
+
   it("does not hold a call up when the box gives no answer", async () => {
     const chat = mountChat();
     await screen.findByTestId("chat-call");

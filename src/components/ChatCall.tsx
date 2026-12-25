@@ -66,7 +66,11 @@ export interface ChatCall {
   busy: boolean;
   label: string;
   start: () => void;
-  /** The chat is deleting this conversation: a call placed in it ends. True when one ever was: what it asked for may still be running. */
+  /**
+   * The chat is deleting or clearing this conversation: a call placed in it
+   * ends, and the cards of earlier ones go with it. True when one ever was:
+   * what it asked for may still be running.
+   */
   hangUpIn: (sessionKey: string) => boolean;
   view: React.ReactNode;
   /** The cards of the calls that ended after message `index` and before the next; -1 for before them all. */
@@ -116,7 +120,13 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     engineNow: async (sessionKey) => {
       const stop = new AbortController();
       const timer = setTimeout(() => stop.abort(), ENGINE_NOW_MS);
-      try { return (await askCallReadiness(sessionKey, { signal: stop.signal }))?.engine ?? null; } finally { clearTimeout(timer); }
+      try {
+        const now = await askCallReadiness(sessionKey, { signal: stop.signal });
+        if (now?.engine) return { engine: now.engine };
+        if (now?.reason) return { refused: now.reason };
+        // Still asking its gateway: an engine chosen by name is the one to try.
+        return now && now.preference !== "auto" ? { engine: now.preference } : null;
+      } finally { clearTimeout(timer); }
     },
     // Only the conversation on screen is read again; another one is read when it is opened.
     onTurnSettled: (key) => { if (optionsRef.current.sessionKey() === key) optionsRef.current.reload(); },
@@ -148,7 +158,11 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     setCalled(name);
     start();
   }, [name, start]);
-  const endIn = useCallback((key: string) => { hangUpIn(key); return calledIn.current.has(key); }, [hangUpIn]);
+  const endIn = useCallback((key: string) => {
+    hangUpIn(key);
+    setEnded((prev) => prev.filter((one) => one.sessionKey !== key));
+    return calledIn.current.has(key);
+  }, [hangUpIn]);
   const places = useMemo(
     () => placeEndedCalls(messages, ended.filter((one) => one.sessionKey === activeKey)),
     [messages, ended, activeKey],

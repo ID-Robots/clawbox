@@ -49,10 +49,11 @@ export interface CallHost {
   sendTurn(turn: CallTurn): Promise<CallTurnAnswer>;
   /**
    * The engine the box would use now, asked at the press: the owner may have
-   * chosen another one on a page this one has not heard from. Null when the box
-   * does not say: the engine on the button is tried.
+   * chosen another one on a page this one has not heard from. `refused` when
+   * their choice cannot be used: it is never swapped for another engine. Null
+   * when the box does not say: the engine on the button is tried.
    */
-  engineNow?(sessionKey: string): Promise<CallEngineId | null>;
+  engineNow?(sessionKey: string): Promise<{ engine: CallEngineId } | { refused: CallErrorCode } | null>;
   /** A turn the call sent has settled in `sessionKey`. */
   onTurnSettled?(sessionKey: string): void;
   onEnded(call: EndedCall): void;
@@ -296,9 +297,10 @@ export function useCall(options: UseCallOptions): CallControls {
       // Nothing has left the page yet: the engine that hears it is decided here.
       const now = await asked;
       if (!mine()) return;
-      if (now && now !== engineId) {
-        call.engineId = now;
-        setEngine(now);
+      if (now && "refused" in now) { finish({ code: now.refused }); return; }
+      if (now) {
+        call.engineId = now.engine;
+        setEngine(now.engine);
       }
       try {
         const socket = host.socket();

@@ -2349,7 +2349,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // the moment it is made, so no answer already in flight can undo it.
   const tabsRef = useRef<ChatTab[]>(storedTabs.tabs)
   const closedTabsRef = useRef<string[]>(storedTabs.closed)
-  /** Ends a call placed in a conversation that is closed (useChatCall, below). */
+  /** Ends a call placed in a conversation that is closed or cleared (useChatCall, below). */
   const hangUpInRef = useRef<(key: string) => boolean>(() => false)
   const tabSyncSeqRef = useRef(0)
   // ── Where the owner left off (TASK-1364) ──
@@ -4592,6 +4592,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // A send still waiting for a starting gateway belongs to the conversation
     // being cleared: it must not land in the fresh one.
     startingWaitsRef.current.get(key)?.abort()
+    // Nor may what is being said in a call placed in it.
+    hangUpInRef.current(key)
     await adapter.resetSession()
     // The next turn opens a fresh session on whatever the header names.
     noteConversationModel(key)

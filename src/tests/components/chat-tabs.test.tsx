@@ -76,7 +76,7 @@ const sent: Array<Record<string, unknown>> = [];
 const sockets: FakeGatewayWs[] = [];
 const socket = () => sockets[sockets.length - 1] ?? null;
 
-class FakeGatewayWs {
+class FakeGatewayWs extends EventTarget {
   static readonly OPEN = 1;
   readyState = FakeGatewayWs.OPEN;
   onmessage: ((event: MessageEvent) => void) | null = null;
@@ -84,6 +84,7 @@ class FakeGatewayWs {
   onerror: (() => void) | null = null;
 
   constructor(public url: string) {
+    super();
     sockets.push(this);
     setTimeout(() => this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "n" } }), 0);
   }
@@ -381,7 +382,8 @@ describe("chat tabs", () => {
     expect(tabKeys()).toEqual([MAIN]);
   });
 
-  it("closing a tab a call was placed in stops what the call asked for, also after it was hung up", async () => {
+  /** An owner on a secure page, with a box that can make a simple call. */
+  function callable() {
     const base = vi.mocked(fetch).getMockImplementation()!;
     vi.mocked(fetch).mockImplementation(async (input, init) => {
       const url = String(input);
@@ -392,7 +394,17 @@ describe("chat tabs", () => {
     Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
     Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia: async () => new FakeMic() }, configurable: true });
     vi.stubGlobal("MediaRecorder", class {});
+    vi.stubGlobal("AudioContext", class {
+      state = "running";
+      createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+      createAnalyser() { return { fftSize: 0, getFloatTimeDomainData() {} }; }
+      async close() {}
+    });
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  }
+
+  it("closing a tab a call was placed in stops what the call asked for, also after it was hung up", async () => {
+    callable();
     await mountReady();
     const key = await openNewTab();
     fireEvent.click(await screen.findByTestId("chat-call"));
@@ -404,6 +416,24 @@ describe("chat tabs", () => {
     const abortIdx = sent.findIndex((f) => f.method === "chat.abort" && params(f).sessionKey === key);
     expect(abortIdx).toBeGreaterThan(-1);
     expect(sent.findIndex((f) => f.method === "sessions.delete" && params(f).key === key)).toBeGreaterThan(abortIdx);
+  });
+
+  it("restarting the conversation ends the call placed in it first, and leaves nothing of it on screen", async () => {
+    callable();
+    await mountReady();
+    fireEvent.click(await screen.findByTestId("chat-call"));
+    await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Listening"));
+    fireEvent.click(screen.getByTestId("call-end"));
+    await screen.findByTestId("call-ended-card");
+    await waitFor(() => expect((screen.getByTestId("chat-call") as HTMLButtonElement).disabled).toBe(false), { timeout: 4000 });
+    fireEvent.click(screen.getByTestId("chat-call"));
+    await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Listening"));
+    fireEvent.click(screen.getByTestId("chat-tab-restart"));
+    // At once, not when the reset has been answered: an utterance may be on its way.
+    expect(screen.getByTestId("call-status").textContent).not.toBe("Listening");
+    await waitFor(() => expect(frames("sessions.reset")).toHaveLength(1));
+    await settle();
+    expect(screen.queryByTestId("call-ended-card")).toBeNull();
   });
 
   it("a closed tab's number is not minted again while a later one lives", async () => {
