@@ -262,11 +262,26 @@ describe("on a trial ClawBox", () => {
     expect(lastLine(trial, spent, refusedToken, held())).toEqual(lastLine(trial, held()));
     expect(lastLine(trial, spent, held("openai"))).toEqual(lastLine(trial, held("openai")));
     expect(lastLine(physical, spent, held())).toEqual(lastLine(physical, held()));
-    // A turn that ended well: the hold after it is not this one.
+    // Another provider in between, failing or answering, does not end the hold.
+    const otherFailed = { state: "error", errorMessage: "429 Too Many Requests", errorDetail: { provider: "openai", model: "gpt-6.2-astra", failoverReason: "rate_limit" } };
+    expect(lastLine(trial, spent, otherFailed, held())).toEqual({ text: TRIAL_AI_CAP_TEXT });
     const ledger = new RunFailureLedger();
     ledger.settleError({ runId: "a", ...spent });
     ledger.settle({ runId: "b", state: "final" });
-    expect(ledger.settleError({ runId: "c", ...held() }).context).toEqual({});
+    const { errorMessage, context } = ledger.settleError({ runId: "c", ...held() });
+    expect(chatFailureNote(errorMessage, context, trial)).toEqual({ text: TRIAL_AI_CAP_TEXT });
+  });
+
+  it("answers for the picked model when ClawBox AI was only its fallback", () => {
+    const chain = (...attempts: string[]) => `All models failed (${attempts.length}): ${attempts.join(" | ")}`;
+    const limited = "openai/gpt-6.2-astra: 429 Too Many Requests (rate_limit)";
+    const capped = `deepseek/deepseek-v4-flash: 403 ${CAP_MESSAGE} (auth)`;
+    const last = { provider: "deepseek", model: "deepseek-v4-flash", reason: "auth", code: "trial_ai_cap_reached" };
+    const note = chatFailureNote(chain(limited, capped), last, trial);
+    expect(note.text).not.toContain("allowance is used up");
+    expect(note).toEqual(chatFailureNote("429 Too Many Requests", { provider: "openai", reason: "rate_limit" }, trial));
+    // ClawBox AI picked, whatever its fallback died of.
+    expect(chatFailureNote(chain(capped, limited), { provider: "openai", reason: "rate_limit" }, trial)).toEqual({ text: TRIAL_AI_CAP_TEXT });
   });
 
   it("does not take a trial's other 403s for the spent allowance", () => {

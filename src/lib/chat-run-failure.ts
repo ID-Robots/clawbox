@@ -201,7 +201,11 @@ export function withFailureNote<T extends ChatMessage>(transcript: T[], note: T 
  */
 export class RunFailureLedger {
   private readonly notes = new Map<string, RunNote>();
-  /** The provider the last run to end found a trial's AI allowance spent on (TASK-4016). */
+  /**
+   * The provider a trial's AI allowance was found spent on (TASK-4016), until
+   * that provider fails for another reason. A reply does not end it: it may be
+   * another provider's, and a new hold begins with a refusal of its own.
+   */
   private spentOn: string | undefined;
 
   /** A turn refused by the hold that a spent allowance began failed for the same reason: say so. */
@@ -212,7 +216,7 @@ export class RunFailureLedger {
       return context;
     }
     if (this.spentOn && PROVIDER_ON_HOLD_RE.exec(said)?.[1] === this.spentOn) return { ...context, code: TRIAL_AI_CAP_CODE };
-    this.spentOn = undefined;
+    if (context.provider === this.spentOn) this.spentOn = undefined;
     return context;
   }
 
@@ -293,7 +297,6 @@ export class RunFailureLedger {
   settle(chatPayload: unknown): ChatRunFailureContext {
     const frame = asRecord(chatPayload);
     if (frame?.state === "error") return this.settleError(chatPayload).context;
-    this.spentOn = undefined;
     const runId = frame ? asText(frame.runId) : undefined;
     const noted = runId ? this.notes.get(runId) : undefined;
     if (runId) this.notes.delete(runId);

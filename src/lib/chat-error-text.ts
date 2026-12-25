@@ -896,8 +896,11 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   // the provider's detail line when the gateway's own sentence is the generic one.
   const allowance = allowanceSentence(evidence, words);
   if (allowance) return allowance;
-  // Ahead of the ClawBox AI sign-in below, which its 403 also reads as.
-  if (words?.trial && isTrialAiCapRefusal(`${evidence}\n${context?.code ?? ""}`)) return TRIAL_AI_CAP_TEXT;
+  // Ahead of the ClawBox AI sign-in below, which its 403 also reads as. Of a
+  // chain, only where ClawBox AI was picked: a fallback's is not why it failed.
+  const picked = requestedAttempt(text);
+  if (words?.trial && (!picked || isClawaiProviderId(providerFromRef(picked)))
+    && isTrialAiCapRefusal(`${evidence}\n${context?.code ?? ""}`)) return TRIAL_AI_CAP_TEXT;
   // A 429 that states the account's limit as ZERO, ahead of the rate limit it
   // also is: "wait a minute and send it again" is the advice that cannot work
   // here, however long the owner waits (src/lib/zero-quota.ts). Read off the

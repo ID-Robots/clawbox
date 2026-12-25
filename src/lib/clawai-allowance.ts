@@ -140,7 +140,7 @@ export function isTrialAiCapRefusal(raw: string): boolean {
   // OpenClaw's history escapes the provider's underscores; read them as written.
   const text = raw.replace(/\\(.)/g, "$1");
   return /\btrial_ai_cap_reached\b/.test(text)
-    || /ClawBox AI is paused:\s+this trial['\u2019]s\s+EUR\s+[\d.,\s]+of\s+AI\s+usage\s+is\s+used\s+up/i.test(text);
+    || /ClawBox AI is paused:\s+this trial['\u2019]s\s+EUR\s+\d[\d.,]*(?:\s\d[\d.,]*)*\s+of\s+AI\s+usage\s+is\s+used\s+up/i.test(text);
 }
 
 /** A refusal envelope is a few hundred bytes; past this a 429's body is not one. */
