@@ -425,7 +425,7 @@ export interface DashboardTurnRequest {
   readonly text: string;
   readonly model?: string;
   readonly provider?: string;
-  /** Switch a resumed session for this turn alone; Hermes puts its own model back after it. */
+  /** Lend the model, which the config names too: a resumed session gets its own back after the turn. */
   readonly modelForThisTurnOnly?: boolean;
   readonly reasoning?: string;
   /**
@@ -1111,8 +1111,11 @@ export async function openDashboardTurn(req: DashboardTurnRequest): Promise<Dash
           : {
               ...(req.profile ? { profile: req.profile } : {}),
               ...(req.cwd ? { cwd: req.cwd, cwd_explicit: true } : {}),
-              ...(req.model ? { model: req.model } : {}),
-              ...(req.provider ? { provider: req.provider } : {}),
+              // A session keeps the model it is created with. One that is only lent
+              // its model names none and follows the config, which has it now.
+              ...(req.modelForThisTurnOnly
+                ? { follow_profile_config: true }
+                : { ...(req.model ? { model: req.model } : {}), ...(req.provider ? { provider: req.provider } : {}) }),
               ...(req.reasoning ? { reasoning_effort: req.reasoning } : {}),
               source: "clawbox-chat",
             },

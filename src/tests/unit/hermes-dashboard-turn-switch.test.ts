@@ -265,6 +265,14 @@ describe("carrying the picked model onto a conversation already in progress", ()
     expect(turn?.model).toBe("gemma4-e2b-it-q4_0");
   });
 
+  it("starts a chat on a lent model as one that follows the config, so it does not keep it (TASK-3993)", async () => {
+    const { turn, socket } = await connect({ model: "gemma4-e2b-it-q4_0", provider: "clawlocal", modelForThisTurnOnly: true });
+    const created = socket.method("session.create")?.params as Record<string, unknown>;
+    expect(created).toMatchObject({ follow_profile_config: true });
+    expect([created.model, created.provider]).toEqual([undefined, undefined]);
+    expect(turn?.model).toBe("gemma4-e2b-it-q4_0");
+  });
+
   it("does not pay for a switch when the session already runs that model", async () => {
     // The switch rebuilds the agent's client — ~3.3s measured on the bench box,
     // most of a fast turn. Re-asserting it every turn would hand back the whole
