@@ -14,6 +14,7 @@ import ChatPopup from "@/components/ChatPopup";
 import ChatApp from "@/components/ChatApp";
 import { I18nProvider } from "@/lib/i18n";
 import { resetHarnessCache } from "@/lib/client-harness";
+import { _resetBoxClockForTests, noteBoxClock } from "@/lib/box-clock";
 import { formatTimeLeft, isTimeSensitive, ownChatOf, requestText, type ChatRequest } from "@/lib/chat-requests";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -120,6 +121,7 @@ beforeEach(() => {
   chimes = 0;
   audioAllowed = true;
   resetHarnessCache();
+  _resetBoxClockForTests();
   window.localStorage.clear();
   window.sessionStorage.clear();
   window.localStorage.setItem("clawbox-chat-tabs", JSON.stringify({ tabs: TABS, active: null, closed: [], seenActiveAt: 0 }));
@@ -266,12 +268,21 @@ describe.each(["popup", "page"] as const)("the bell in the %s", (surface) => {
     raise(question(TAB));
     const bell = screen.getByTestId("chat-request-bell");
     expect(bell.getAttribute("aria-expanded")).toBe("false");
+    // Past the moment in which the chat, just opened, takes the focus for its composer.
+    await settle(150);
     openList();
     expect(bell.getAttribute("aria-expanded")).toBe("true");
     await waitFor(() => expect(document.activeElement).toBe(rows()[0]));
     fireEvent.keyDown(rows()[0], { key: "ArrowDown" });
     expect(document.activeElement).toBe(rows()[1]);
     fireEvent.keyDown(rows()[1], { key: "Escape" });
+    expect(screen.queryByTestId("chat-request-list")).toBeNull();
+    expect(document.activeElement).toBe(bell);
+
+    openList();
+    const last = screen.getByTestId("chat-request-sound");
+    act(() => last.focus());
+    fireEvent.keyDown(last, { key: "Tab" });
     expect(screen.queryByTestId("chat-request-list")).toBeNull();
     expect(document.activeElement).toBe(bell);
 
@@ -298,6 +309,39 @@ describe.each(["popup", "page"] as const)("the bell in the %s", (surface) => {
     raise(question(fresh));
     await waitFor(() => expect(count()).toBe(1));
     expect(openList().textContent).toContain("From the phone");
+  });
+
+  it("asks again when the box does not list that tab yet", async () => {
+    await mountSurface();
+    const fresh = "agent:main:clawbox-eeeeeeeeeeee";
+    raise(question(fresh));
+    await settle();
+    expect(count()).toBe(0);
+    boxTabs = [...TABS, { key: fresh, label: "From the phone", createdAt: 2 }];
+    await waitFor(() => expect(count()).toBe(1), { timeout: 5000 });
+  });
+
+  it("runs a request out on the box's clock, not the browser's", async () => {
+    await mountSurface();
+    // The box is twenty minutes behind this browser.
+    const lag = 20 * MINUTE;
+    noteBoxClock({ headers: { get: () => new Date(Date.now() - lag).toUTCString() } }, Date.now());
+    const record = question(MAIN, {}, 2 * MINUTE);
+    raise({ ...record, createdAtMs: record.createdAtMs - lag, expiresAtMs: record.expiresAtMs - lag });
+    expect(count()).toBe(1);
+    openList();
+    expect(rows()[0].textContent).toMatch(/(2:0\d|1:5\d) left/);
+  });
+
+  it("keeps the focus in the list when the row that has it goes", async () => {
+    await mountSurface();
+    await settle(150);
+    const record = question(MAIN);
+    raise(record);
+    openList();
+    await waitFor(() => expect(document.activeElement).toBe(rows()[0]));
+    event("question.resolved", { id: record.id, status: "answered" });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("chat-request-sound")));
   });
 });
 
@@ -383,6 +427,16 @@ describe("one sound, however many chats are open", () => {
     expect(screen.getAllByTestId("chat-request-bell").map((bell) => bell.getAttribute("data-count"))).toEqual(["1", "1"]);
     expect(chimes).toBe(1);
   });
+
+  it("stays silent where the browser tabs have no way to agree on one", async () => {
+    await mount(SURFACES.page());
+    const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+    raise(question(MAIN, {}, MINUTE));
+    await settle(400);
+    blocked.mockRestore();
+    expect(count()).toBe(1);
+    expect(chimes).toBe(0);
+  });
 });
 
 describe("what the list is made of", () => {
@@ -397,6 +451,7 @@ describe("what the list is made of", () => {
   it("ties a request to a chat by its key, the bare main in its canonical form included", () => {
     expect(ownChatOf({ sessionKeys: [MAIN] }, ["main", TAB])).toBe("main");
     expect(ownChatOf({ sessionKeys: ["agent:main:subagent:x", TAB] }, [MAIN, TAB])).toBe(TAB);
+    expect(ownChatOf({ sessionKeys: ["agent:other:main"] }, ["main", MAIN])).toBeNull();
     expect(ownChatOf({ sessionKeys: [`agent:main:x:${MAIN}`, ""] }, [MAIN, "main"])).toBeNull();
     expect(ownChatOf({ sessionKeys: ["desktop-user-anna"] }, ["desktop"])).toBeNull();
   });

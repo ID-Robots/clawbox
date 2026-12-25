@@ -18,6 +18,7 @@ import {
 } from '@/lib/session-expiry'
 import { RunFailureLedger } from '@/lib/chat-run-failure'
 import { readChatFirstEnvironment, shouldAutoFocusChatInput } from '@/lib/mobile-chat-first'
+import { noteBoxClock } from '@/lib/box-clock'
 import { describeChatSwap, reportAnthropicChatFailure, TurnLedger } from '@/lib/anthropic-chat-swap'
 import { modelAvailabilityText, modelFallbackNotice, ModelFallbackWatch, openProvidersSettings, reportModelFallback, switchChatToProvider, type ModelFallbackSignal } from '@/lib/model-fallback-chat'
 import { useClawboxLogin } from '@/lib/use-clawbox-login'
@@ -756,7 +757,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   const [boxTabs, setBoxTabs] = useState<ChatTabRecord[]>([])
   const readBoxTabs = useCallback(async () => {
     try {
+      const sentAt = Date.now()
       const res = await fetch(CHAT_TABS_ROUTE, { signal: AbortSignal.timeout(10_000) })
+      noteBoxClock(res, sentAt)
       if (!res.ok) return
       const answer = await res.json() as { tabs?: unknown }
       setBoxTabs(parseTabList(answer.tabs).filter(tab => chatKeyUser(tab.key) === chatKeyUser(requestMainKey)))
@@ -767,7 +770,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     const timer = window.setTimeout(() => { void readBoxTabs() }, 0)
     return () => window.clearTimeout(timer)
   }, [requestMainKey, status, readBoxTabs])
-  const boxTabKeys = useMemo(() => boxTabs.map(tab => tab.key), [boxTabs])
+  const boxTabKeyList = boxTabs.map(tab => tab.key).join('\n')
+  const boxTabKeys = useMemo(() => boxTabKeyList ? boxTabKeyList.split('\n') : [], [boxTabKeyList])
   const bell = useChatRequests({ mainKey: requestMainKey, tabKeys: boxTabKeys, refreshTabs: readBoxTabs })
   const { approvalsReplayed } = bell
   useEffect(() => { bellRef.current = bell }, [bell])

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useT } from '@/lib/i18n'
+import { boxNowMs } from '@/lib/box-clock'
 import { formatTimeLeft, isTimeSensitive, requestText, useRequestSound, type ChatRequest, type OwnRequest } from '@/lib/chat-requests'
 
 /**
@@ -49,7 +50,7 @@ export function ChatRequestBell({ requests, chatName, onOpen, size = 28, onPoint
   const { t } = useT()
   const [open, setOpen] = useState(false)
   const [place, setPlace] = useState<React.CSSProperties | null>(null)
-  const [now, setNow] = useState(() => Date.now())
+  const [now, setNow] = useState(() => boxNowMs())
   const [soundOn, setSoundOn] = useRequestSound()
   const bellRef = useRef<HTMLButtonElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -66,7 +67,7 @@ export function ChatRequestBell({ requests, chatName, onOpen, size = 28, onPoint
   // The time left runs only while the list is there to be read.
   useEffect(() => {
     if (!open) return
-    const tick = window.setInterval(() => setNow(Date.now()), 1000)
+    const tick = window.setInterval(() => setNow(boxNowMs()), 1000)
     return () => window.clearInterval(tick)
   }, [open])
 
@@ -95,6 +96,10 @@ export function ChatRequestBell({ requests, chatName, onOpen, size = 28, onPoint
   useEffect(() => {
     if (open && placed) listRef.current?.querySelector<HTMLElement>('button')?.focus()
   }, [open, placed])
+  // A row that goes while it has the focus hands it on, instead of dropping it out of the list.
+  useEffect(() => {
+    if (open && document.activeElement === document.body) listRef.current?.querySelector<HTMLElement>('button')?.focus()
+  }, [open, requests])
 
   useEffect(() => {
     if (!open) return
@@ -116,9 +121,14 @@ export function ChatRequestBell({ requests, chatName, onOpen, size = 28, onPoint
   }, [open, close])
 
   const moveFocus = (event: React.KeyboardEvent) => {
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
     const all = [...(listRef.current?.querySelectorAll<HTMLElement>('button') ?? [])]
     const at = all.indexOf(document.activeElement as HTMLElement)
+    // Tab past either end leaves the list, back to the bell it hangs from.
+    if (event.key === 'Tab' && at === (event.shiftKey ? 0 : all.length - 1)) {
+      event.preventDefault()
+      close(true)
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
     if (at < 0) return
     event.preventDefault()
     all[(at + (event.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus()
@@ -143,7 +153,7 @@ export function ChatRequestBell({ requests, chatName, onOpen, size = 28, onPoint
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
         onPointerDown={onPointerDown}
-        onClick={() => { if (open) close(); else { setNow(Date.now()); setOpen(true) } }}
+        onClick={() => { if (open) close(); else { setNow(boxNowMs()); setOpen(true) } }}
       >
         <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: size > 40 ? 22 : 17 }}>notifications</span>
         {count > 0 && (
@@ -167,10 +177,6 @@ export function ChatRequestBell({ requests, chatName, onOpen, size = 28, onPoint
           onPointerUp={stop}
           onDoubleClick={stop}
           onKeyDown={moveFocus}
-          onBlur={(event) => {
-            const next = event.relatedTarget as Node | null
-            if (next && !listRef.current?.contains(next) && !bellRef.current?.contains(next)) close()
-          }}
         >
           <div className="chat-requests-title" aria-hidden="true">{t('chat.requests.title')}</div>
           {count === 0 ? <p className="chat-requests-none">{t('chat.requests.none')}</p> : (

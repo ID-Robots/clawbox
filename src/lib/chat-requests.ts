@@ -11,6 +11,7 @@ import { upsertClarifyCard, type ClarifyCardState } from "@/lib/chat-clarify";
 import { plainTextForLabel } from "@/lib/chat-markdown";
 import { chatKeyUser } from "@/lib/chat-scope";
 import { isChatTabKey } from "@/lib/chat-tabs";
+import { boxNowMs } from "@/lib/box-clock";
 import { readApprovalReplay, sessionApprovalSubscribeParams, type ApprovalCard, type ApprovalReplay } from "@/lib/gateway-approvals";
 import type { QuestionCard, QuestionResolution } from "@/lib/gateway-questions";
 
@@ -66,7 +67,7 @@ export function formatTimeLeft(ms: number): string {
  * when it names a chat on this person's own strip (`ownKeys`: their main and
  * their tabs, as the chat list holds them). A request that names no session, or
  * one that is not on the strip, is left out. The gateway spells a bare key in
- * its canonical `agent:<id>:` form, which is the one difference allowed.
+ * its canonical `agent:main:` form, which is the one difference allowed.
  */
 export function ownChatOf(request: Pick<ChatRequest, "sessionKeys">, ownKeys: readonly string[]): string | null {
   for (const raw of request.sessionKeys) {
@@ -75,7 +76,7 @@ export function ownChatOf(request: Pick<ChatRequest, "sessionKeys">, ownKeys: re
     for (const own of ownKeys) {
       const mine = own.trim().toLowerCase();
       if (!mine || chatKeyUser(key) !== chatKeyUser(mine)) continue;
-      if (key === mine || (!mine.includes(":") && key.replace(/^agent:[^:]+:/, "") === mine)) return own;
+      if (key === mine || (!mine.includes(":") && key === `agent:main:${mine}`)) return own;
     }
   }
   return null;
@@ -316,7 +317,8 @@ async function claimRing(id: string): Promise<boolean> {
     await wait(RUNG_SETTLE_MS);
     return store.getItem(key) === name;
   } catch {
-    return true;
+    // Nowhere to ask the other tabs: no sound rather than one from each.
+    return false;
   }
 }
 
@@ -380,7 +382,7 @@ export function useChatRequests({ mainKey, tabKeys, enabled = true, refreshTabs 
 }) {
   const [held, setHeld] = useState<ChatRequest[]>([]);
   const clarifies = useSyncExternalStore(subscribeClarifies, () => heldClarifies, () => NO_CLARIFIES);
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(() => boxNowMs());
 
   const waiting = useMemo(() => !enabled ? [] : [
     ...held,
@@ -409,7 +411,7 @@ export function useChatRequests({ mainKey, tabKeys, enabled = true, refreshTabs 
   useEffect(() => {
     const soonest = Math.min(...waiting.map((request) => request.expiresAtMs));
     if (!Number.isFinite(soonest)) return;
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(Math.max(0, soonest - Date.now()), 2 ** 31 - 1));
+    const timer = window.setTimeout(() => setNow(boxNowMs()), Math.min(Math.max(0, soonest - boxNowMs()), 2 ** 31 - 1));
     return () => window.clearTimeout(timer);
   }, [waiting]);
 
@@ -424,16 +426,19 @@ export function useChatRequests({ mainKey, tabKeys, enabled = true, refreshTabs 
   }, [requests]);
 
   // A tab of this person's own that this surface has not heard of: the list is
-  // read again, once per tab, and the request shows if the box lists it.
-  const askedFor = useRef(new Set<string>());
+  // read again, a few times at most, and the request shows once the box lists it.
+  const askedFor = useRef(new Map<string, number>());
+  const [askAgain, setAskAgain] = useState(0);
   useEffect(() => {
     if (!mainKey) return;
     const unheard = waiting.flatMap((request) => request.sessionKeys).filter((key) =>
-      isChatTabKey(key) && chatKeyUser(key) === chatKeyUser(mainKey) && !tabKeys.includes(key) && !askedFor.current.has(key));
+      isChatTabKey(key) && chatKeyUser(key) === chatKeyUser(mainKey) && !tabKeys.includes(key) && (askedFor.current.get(key) ?? 0) < 3);
     if (!unheard.length) return;
-    for (const key of unheard) askedFor.current.add(key);
+    for (const key of unheard) askedFor.current.set(key, (askedFor.current.get(key) ?? 0) + 1);
     refreshTabs?.();
-  }, [waiting, mainKey, tabKeys, refreshTabs]);
+    const timer = window.setTimeout(() => setAskAgain((times) => times + 1), 3_000);
+    return () => window.clearTimeout(timer);
+  }, [waiting, mainKey, tabKeys, refreshTabs, askAgain]);
 
   const drop = useCallback((id: string) => setHeld((prev) => without(prev, id)), []);
 
@@ -441,14 +446,14 @@ export function useChatRequests({ mainKey, tabKeys, enabled = true, refreshTabs 
     requests,
     /** `question.requested`, whichever chat it is for. */
     questionAsked: useCallback((card: QuestionCard) => {
-      setNow(Date.now());
+      setNow(boxNowMs());
       setHeld((prev) => card.status === "pending" ? put(prev, requestOfQuestion(card, true)) : without(prev, card.id));
     }, []),
     /** `question.resolved`, or the answer to this chat's own `question.resolve`. */
     questionEnded: useCallback((resolution: QuestionResolution | null) => { if (resolution) drop(resolution.id); }, [drop]),
     /** `question.list`: the whole pending set, so what it leaves out is over. */
     questionsReplayed: useCallback((pending: readonly QuestionCard[]) => {
-      setNow(Date.now());
+      setNow(boxNowMs());
       setHeld((prev) => pending.reduce<ChatRequest[]>(
         (list, card) => put(list, requestOfQuestion(card, false)),
         prev.filter((request) => request.kind !== "question" || pending.some((card) => card.id === request.id)),
@@ -456,12 +461,12 @@ export function useChatRequests({ mainKey, tabKeys, enabled = true, refreshTabs 
     }, []),
     /** `session.approval`, with the sessions its envelope names. */
     approvalChanged: useCallback((card: ApprovalCard, sessionKeys: readonly string[]) => {
-      setNow(Date.now());
+      setNow(boxNowMs());
       setHeld((prev) => card.status === "pending" ? put(prev, requestOfApproval(card, sessionKeys, true)) : without(prev, card.id));
     }, []),
     /** The pending approvals of one chat, from its subscribe. */
     approvalsReplayed: useCallback((replay: ApprovalReplay, sessionKey: string) => {
-      setNow(Date.now());
+      setNow(boxNowMs());
       const pending = replay.cards.filter((card) => card.status === "pending");
       setHeld((prev) => pending.reduce<ChatRequest[]>(
         (list, card) => put(list, requestOfApproval(card, [sessionKey], false)),

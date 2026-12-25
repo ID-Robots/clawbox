@@ -7150,6 +7150,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       setRestoreState(prev => (prev && prev.key === keyAtSend ? null : prev))
     }
     let result: TurnResult | null
+    let turnOver = false
     try {
       const onEvent = (event: TurnEvent) => {
         // The answer so far, for the streaming bubble — the same state the
@@ -7204,8 +7205,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           setClarifies(prev => upsertClarifyCard(prev, event))
           holdClarify(keyAtSend, idempotencyKey, event)
         }
-        // The same turn, asking in a tab the owner has left: the bell's to list.
-        else if (event.kind === 'clarify' && sessionKeyRef.current !== keyAtSend) {
+        // The same turn, asking in a tab the owner has left: the bell's to list, until the turn is over.
+        else if (event.kind === 'clarify' && !turnOver && sessionKeyRef.current !== keyAtSend) {
           holdClarify(keyAtSend, idempotencyKey, event)
         }
         // NOT gated on the run: an expiry is precisely the frame that can
@@ -7286,8 +7287,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           if (waitingSendRef.current?.idempotencyKey === idempotencyKey) waitingSendRef.current = null
           if (startingWaitsRef.current.get(keyAtSend) === startingWait) startingWaitsRef.current.delete(keyAtSend)
         })
+      turnOver = true
       dropHeldClarifies({ runId: idempotencyKey })
     } catch (err) {
+      turnOver = true
       dropHeldClarifies({ runId: idempotencyKey })
       // A user-initiated Stop shows nothing, not an error line. Never render a
       // harness's own error text: it is written for an operator reading a log
