@@ -125,6 +125,11 @@ function ToastHost({ onArrive, budgetNotice = false, birthdayNotice = false }: {
   useLayoutEffect(() => {
     onArriveRef.current = onArrive;
   }, [onArrive]);
+  // Read once the box has given the notice out: the gate may have closed since (What's new).
+  const askBirthdayRef = useRef(askBirthday);
+  useLayoutEffect(() => {
+    askBirthdayRef.current = askBirthday;
+  }, [askBirthday]);
   const birthdayText = useRef<(name: string, years: number) => string>(() => "");
   useLayoutEffect(() => {
     birthdayText.current = (name, years) => t("desktop.toast.birthday", { name, age: formatAge({ years, months: 0, days: 0 }, locale) });
@@ -218,8 +223,8 @@ function ToastHost({ onArrive, budgetNotice = false, birthdayNotice = false }: {
         const claim = await fetch(SYSTEM_AGE_URL, { method: "POST" });
         const notice = claim.ok ? (await claim.json())?.notice : null;
         if (typeof notice?.name !== "string" || typeof notice.years !== "number") return;
-        // Hidden or covered while the box answered: it is taken, so it is kept here until it can be seen.
-        while (!toastsInSight()) await new Promise((resolve) => setTimeout(resolve, 1000));
+        // Hidden, covered or held back while the box answered: it is taken, so it is kept here until it can be seen.
+        while (!askBirthdayRef.current || !toastsInSight()) await new Promise((resolve) => setTimeout(resolve, 1000));
         window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message: birthdayText.current(notice.name, notice.years) } }));
       } catch {
         // The next tick asks again.

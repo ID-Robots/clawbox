@@ -8,7 +8,7 @@ vi.mock("@/lib/config-store", () => ({
   setMany: vi.fn(),
 }));
 
-vi.mock("@/lib/system-birthday", () => ({ clockIsSet: vi.fn(async () => true) }));
+vi.mock("@/lib/system-birthday", () => ({ BIRTHDAY_NOTICE_KEY: "birthday_notice_years", clockIsSet: vi.fn(async () => true) }));
 
 vi.mock("@/lib/language-persona", () => ({
   retireOnboardingRitual: vi.fn(async () => false),

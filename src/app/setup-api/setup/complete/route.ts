@@ -9,7 +9,7 @@ import { pairedCookieSeconds } from "@/lib/session-identity";
 import { applyDeferredLanguagePersona, retireOnboardingRitual } from "@/lib/language-persona";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { runBrowserDefaultJob } from "@/lib/browser-default";
-import { clockIsSet } from "@/lib/system-birthday";
+import { BIRTHDAY_NOTICE_KEY, clockIsSet } from "@/lib/system-birthday";
 
 export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
@@ -43,6 +43,8 @@ export async function POST(request: Request) {
     await setMany({
       setup_complete: true,
       setup_completed_at: first,
+      // Years counted from another date (a claim that landed during a factory reset) say nothing about this one.
+      ...(completedAt ? {} : { [BIRTHDAY_NOTICE_KEY]: undefined }),
       setup_progress_step: undefined,
     });
 

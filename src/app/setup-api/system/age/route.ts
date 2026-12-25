@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { readFailureKind } from "@/lib/config-store";
 import { hasPersonSession, personSession } from "@/lib/owner-session";
 import { sessionRequiredResponse } from "@/lib/route-auth";
 import { isSameOriginRequest } from "@/lib/same-origin";
@@ -33,7 +34,7 @@ export async function POST(request: Request) {
   try {
     return NextResponse.json({ notice: await claimBirthdayNotice() }, { headers: NO_STORE });
   } catch (err) {
-    console.error("[system-age] the birthday notice could not be saved as shown:", err instanceof Error ? err.message : err);
+    console.error("[system-age] the birthday notice could not be saved as shown:", readFailureKind(err));
     return NextResponse.json({ error: "The birthday notice could not be saved as shown." }, { status: 500, headers: NO_STORE });
   }
 }

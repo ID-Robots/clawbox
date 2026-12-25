@@ -557,4 +557,23 @@ describe("ToastHost: the assistant's birthday (TASK-3940)", () => {
     }
     expect(await screen.findByText(text, undefined, { timeout: 3000 })).toBeInTheDocument();
   });
+
+  it("is kept until What's new is closed when that opens while it is taken", async () => {
+    const box = fetchMock.getMockImplementation()!;
+    let answer = () => {};
+    fetchMock.mockImplementation(async (url, init) => {
+      if (init?.method === "POST") await new Promise<void>((resolve) => { answer = resolve; });
+      return box(url, init);
+    });
+    const text = "Clawdia is 1 year old today. Happy birthday!";
+    const { rerender } = render(<ToastHost birthdayNotice />);
+    await settle();
+    expect(claims()).toHaveLength(1);
+    rerender(<ToastHost birthdayNotice={false} />);
+    answer();
+    await settle();
+    expect(screen.queryByText(text)).toBeNull();
+    rerender(<ToastHost birthdayNotice />);
+    expect(await screen.findByText(text, undefined, { timeout: 3000 })).toBeInTheDocument();
+  });
 });

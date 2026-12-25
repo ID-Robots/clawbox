@@ -7,10 +7,11 @@ import { signSessionCookie } from "@/tests/helpers/session";
 
 /** TASK-3940: how old the ClawBox is, and the birthday notice that is taken once a year. */
 
-const clock = vi.hoisted(() => ({ synchronized: "yes" as string | Error }));
+const clock = vi.hoisted(() => ({ synchronized: "yes" as string | Error, asked: () => {} }));
 vi.mock("child_process", async (importOriginal) => {
   const original = await importOriginal<typeof import("child_process")>();
   const execFile = (_cmd: string, _args: string[], _opts: unknown, done: (err: Error | null, out?: { stdout: string }) => void) => {
+    clock.asked();
     if (clock.synchronized instanceof Error) done(clock.synchronized);
     else done(null, { stdout: `${clock.synchronized}\n` });
   };
@@ -61,6 +62,7 @@ beforeEach(() => {
   fs.writeFileSync(IDENTITY, "# IDENTITY.md\n\n- **Name:** Clawdia\n- **Creature:** crab\n");
   saved({ setup_complete: true, setup_completed_at: "2026-02-01T09:00:00.000Z", timezone: "Europe/Sofia" });
   clock.synchronized = "yes";
+  clock.asked = () => {};
   harness.active = "openclaw";
   vi.useFakeTimers({ toFake: ["Date"] });
 });
@@ -159,6 +161,26 @@ describe("POST /setup-api/system/age (the birthday notice)", () => {
     expect(await claim(route)).toBeNull();
     clock.synchronized = "yes";
     expect(await claim(route)).toMatchObject({ years: 1 });
+  });
+
+  it("does not come for a day the clock leaves while it is being set", async () => {
+    at("2027-02-01T10:00:00Z");
+    clock.asked = () => at("2027-02-03T10:00:00Z");
+    expect(await claim(route)).toBeNull();
+    expect(JSON.parse(fs.readFileSync(CONFIG, "utf-8")).birthday_notice_years).toBeUndefined();
+  });
+
+  it("logs a store that turns unreadable without quoting it", async () => {
+    at("2027-02-01T10:00:00Z");
+    clock.asked = () => fs.writeFileSync(CONFIG, '{"token": "s3cret", "a": }');
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect((await route.POST(request("POST"))).status).toBe(500);
+      expect(logged.mock.calls.flat().join(" ")).toContain("invalid JSON");
+      expect(logged.mock.calls.flat().join(" ")).not.toContain("s3cret");
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it.each([

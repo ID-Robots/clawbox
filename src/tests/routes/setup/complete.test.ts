@@ -15,7 +15,7 @@ const persona = vi.hoisted(() => ({
 vi.mock("@/lib/language-persona", () => persona);
 // `timedatectl` on whatever machine runs this suite is not the box's.
 const clock = vi.hoisted(() => ({ clockIsSet: vi.fn(async (): Promise<boolean | null> => true) }));
-vi.mock("@/lib/system-birthday", () => clock);
+vi.mock("@/lib/system-birthday", () => ({ BIRTHDAY_NOTICE_KEY: "birthday_notice_years", ...clock }));
 
 const TEST_ROOT = path.join(os.tmpdir(), `clawbox-setup-complete-tests-${process.pid}-${Date.now()}`);
 const DATA_DIR = path.join(TEST_ROOT, "data");
@@ -162,6 +162,16 @@ describe("POST /setup-api/setup/complete", () => {
     const config = JSON.parse(await fs.readFile(CONFIG_PATH, "utf-8"));
     expect(config.setup_complete).toBe(true);
     expect(config.setup_completed_at).toBeUndefined();
+  });
+
+  it("starts the birthday notices anew with a new date, and keeps them with the first one", async () => {
+    await fs.writeFile(CONFIG_PATH, JSON.stringify({ birthday_notice_years: 3 }), "utf-8");
+    await completePost(ownerPost());
+    expect(JSON.parse(await fs.readFile(CONFIG_PATH, "utf-8")).birthday_notice_years).toBeUndefined();
+
+    await fs.writeFile(CONFIG_PATH, JSON.stringify({ setup_complete: true, setup_completed_at: "2026-02-01T09:00:00.000Z", birthday_notice_years: 3 }), "utf-8");
+    await completePost(ownerPost());
+    expect(JSON.parse(await fs.readFile(CONFIG_PATH, "utf-8")).birthday_notice_years).toBe(3);
   });
 
   it("saves the date when the system cannot say whether its clock is set", async () => {

@@ -68,12 +68,15 @@ export async function systemAge(): Promise<SystemAgeAnswer | null> {
   if (Number.isNaN(at.getTime())) return null;
   const zone = canonicalTimeZone(values[TIMEZONE_STORE_KEY]) ?? canonicalTimeZone(await readOsTimeZone()) ?? "UTC";
   const since = dayInZone(at, zone);
-  const age = ageBetween(since, dayInZone(new Date(), zone));
+  const today = dayInZone(new Date(), zone);
+  const age = ageBetween(since, today);
   if (!age) return null;
   const shown = values[BIRTHDAY_NOTICE_KEY];
   const birthday = age.years > 0 && age.months === 0 && age.days === 0
     && !(typeof shown === "number" && shown >= age.years)
-    && (await clockIsSet()) === true;
+    && (await clockIsSet()) === true
+    // Set while it was asked about, the clock may have left the day counted above.
+    && dayInZone(new Date(), zone) === today;
   return { since, ...age, birthday };
 }
 
