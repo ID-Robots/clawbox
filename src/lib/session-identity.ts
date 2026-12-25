@@ -38,6 +38,8 @@ export interface ClawboxUserRecord {
   sv: string;
   /** The owner picked this user to answer Coding Agent decisions (clawbox-users.ts `mayAnswerDecisions`). */
   answersDecisions?: true;
+  /** The owner made this user an admin: their own chat has the owner's rights (scripts/gateway-user-relay.js). */
+  admin?: true;
 }
 
 export interface SessionIdentity {
@@ -58,12 +60,12 @@ export function parseUserRegistry(raw: unknown, owner?: string): ClawboxUserReco
   const out: ClawboxUserRecord[] = [];
   for (const item of raw) {
     if (typeof item !== "object" || item === null) continue;
-    const { username, createdAt, sv, answersDecisions } = item as Record<string, unknown>;
+    const { username, createdAt, sv, answersDecisions, admin } = item as Record<string, unknown>;
     if (typeof username !== "string" || !USERNAME_RE.test(username)) continue;
     if (typeof sv !== "string" || !SV_RE.test(sv)) continue;
     if (username === owner || seen.has(username)) continue;
     seen.add(username);
-    out.push({ username, createdAt: typeof createdAt === "string" ? createdAt : "", sv, ...(answersDecisions === true ? { answersDecisions } : {}) });
+    out.push({ username, createdAt: typeof createdAt === "string" ? createdAt : "", sv, ...(answersDecisions === true ? { answersDecisions } : {}), ...(admin === true ? { admin } : {}) });
   }
   return out;
 }

@@ -42,6 +42,7 @@ import { HARNESSES, type Harness } from "@/lib/harness";
 import { hasClawaiEntitlementToken } from "@/lib/harness/credentials";
 import { applyClawaiToHermes } from "@/lib/hermes-clawai";
 import { ensureHermesGateway, retireHermesUserGateway, setHermesTelegramToken } from "@/lib/hermes-telegram";
+import { localAiTransitionMark } from "@/lib/local-ai-transition-lock";
 import { memAvailableMb } from "@/lib/mem-available";
 import { carryMemorySourcesTo } from "@/lib/memory-index-local";
 import { GATEWAY_COLD_START_WAIT_MS, findOpenclawBin, readConfig, restartGateway, setTelegramToken } from "@/lib/openclaw-config";
@@ -668,6 +669,13 @@ export async function preflightSwap(target: Harness, probes: Partial<SwapProbes>
   // Local-only mode is Hermes' own config layer there (TASK-3993): OpenClaw
   // would show it on over an AI it never moved. And OpenClaw's holds the cloud
   // AI lock (TASK-4000), which Hermes would keep behind a switch that says off.
+  if (localAiTransitionMark().running) {
+    return {
+      status: 409,
+      code: "local_ai_changing",
+      error: "Settings → Local AI is still applying a change. Wait for it to finish before changing the harness.",
+    };
+  }
   if ((await get("local_only_mode")) && (target === "hermes" || (await (await import("@/lib/hermes-local-only")).hermesLocalOnlyModel()))) {
     return {
       status: 409,

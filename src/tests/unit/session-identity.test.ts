@@ -19,6 +19,7 @@ const cjs = require("../../../scripts/session-cookie.js") as {
   identityFromClaims: typeof tsIdentity;
   pairedDeviceIds: typeof pairedDeviceIds;
   parseUserRegistry: (raw: unknown, owner: string) => Map<string, string>;
+  adminUsernames: (raw: unknown, owner: string) => Set<string>;
   sessionIdentityFromCookieHeader: (
     header: string | undefined,
     facts: { secret?: string; sessionGen: number; users: Map<string, string>; owner: string },
@@ -90,6 +91,24 @@ describe("parseUserRegistry", () => {
     ];
     expect(parseUserRegistry(raw, OWNER).map((u) => u.username)).toEqual(["alice"]);
     expect([...cjs.parseUserRegistry(raw, OWNER).keys()]).toEqual(["alice"]);
+  });
+
+  it("an admin mark counts only as exactly true, on the first entry of a name, in both copies", () => {
+    const raw = [
+      { username: "alice", createdAt: "x", sv: ALICE_SV, admin: true, answersDecisions: true },
+      { username: "bob", createdAt: "x", sv: ALICE_SV, admin: "true" },
+      { username: "carol", createdAt: "x", sv: ALICE_SV, admin: 1 },
+      { username: "dave", createdAt: "x", sv: ALICE_SV },
+      { username: "dave", createdAt: "x", sv: ALICE_SV, admin: true },
+      { username: "erin", createdAt: "x", sv: "abc", admin: true },
+      { username: OWNER, createdAt: "x", sv: ALICE_SV, admin: true },
+      null,
+    ];
+    const parsed = parseUserRegistry(raw, OWNER);
+    expect(parsed[0]).toEqual(raw[0]);
+    expect(parsed.filter((u) => u.admin).map((u) => u.username)).toEqual(["alice"]);
+    expect([...cjs.adminUsernames(raw, OWNER)]).toEqual(["alice"]);
+    for (const damaged of [undefined, null, {}, "alice"]) expect(cjs.adminUsernames(damaged, OWNER).size).toBe(0);
   });
 
   it("treats an absent or damaged key as no other users", () => {

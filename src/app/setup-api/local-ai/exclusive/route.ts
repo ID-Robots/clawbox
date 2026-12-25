@@ -404,6 +404,10 @@ async function postHermesLocalOnly(enabled: boolean) {
     // ON over a mode that is on has nothing to do; OFF always runs, so a
     // switch-on that never finished can be left too.
     if (enabled && (await hermesLocalOnlyOn())) return NextResponse.json({ enabled });
+    // The swap asked whether the mode is on before it started; OpenClaw would take over a layer it does not know.
+    if (enabled && (await (await import("@/lib/harness-swap")).swapInProgress()).inProgress) {
+      throw new HermesLocalOnlyError(409, "The harness is being changed on this ClawBox. Try again when that has finished.", "harness_swap_running");
+    }
     return NextResponse.json({ enabled, ...(await (enabled ? turnHermesLocalOnlyOn() : turnHermesLocalOnlyOff())) });
   } catch (err) {
     const refused = err instanceof HermesLocalOnlyError ? err : null;

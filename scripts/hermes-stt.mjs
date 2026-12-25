@@ -33,6 +33,7 @@ try {
   if (!res.ok || typeof body.text !== "string") throw new Error(body.error || `HTTP ${res.status}`);
   process.stdout.write(body.text);
 } catch (err) {
-  console.error(`hermes-stt: ${err instanceof Error ? err.message : err}`);
+  // One line: the reason can hold an answer from the owner's own speech server.
+  console.error(`hermes-stt: ${String(err instanceof Error ? err.message : err).replace(/\s+/g, " ")}`);
   process.exitCode = 1;
 }
