@@ -548,6 +548,11 @@ function fallbackSwitch(text: unknown): { model: string; provider: string; reaso
  */
 const fellBackFrom = new Map<string, { model: string; provider?: string }>();
 
+/** The owner changed this session's model themselves (`/model`): their choice stands. */
+export function forgetFallbackPick(sessionId: string): void {
+  fellBackFrom.delete(sessionId);
+}
+
 export interface DashboardTurn {
   /**
    * The durable session id this turn runs against — the same

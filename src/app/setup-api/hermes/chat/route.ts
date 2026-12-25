@@ -95,6 +95,7 @@ import { isTrialBox } from "@/lib/trial";
 import { getVoiceAutoReply } from "@/lib/voice-reply";
 import {
   DASHBOARD_PROVIDER_KIND,
+  forgetFallbackPick,
   isQuietStreamError,
   openDashboardTurn,
   type DashboardOpenFailure,
@@ -1991,6 +1992,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
         // would be the same false success one reload later.
         const text = withSessionModelNote(ran, rawModel);
         noteHermesSession(ran.sessionId, sessionKey);
+        if (/^\/model\s/i.test(message.trim())) forgetFallbackPick(ran.sessionId);
         if (role && ran.sessionId) noteRoleSession(ran.sessionId, roleInstall);
         await appendTranscript(
           { role: "assistant", text, timestamp: Date.now(), ...(ran.sessionId ? { sessionId: ran.sessionId } : {}) },

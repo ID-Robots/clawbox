@@ -11,6 +11,7 @@ import { readGatewayConfigBaseline, restartGatewayAnsweringEarly, settleConfigWr
 import { isOllamaRunning, standDownChatRuntimesForExternalEngine, startOllamaService, stopLocalAiProvider } from "@/lib/local-ai-runtime";
 import { patchHermesConfig, resolveHermesConfigValue } from "@/lib/hermes-config-yaml";
 import { applyLocalAiToHermes, HermesLocalRemovalError, removeLocalAiFromHermes } from "@/lib/hermes-local-ai";
+import { clearAutoFallbacks } from "@/lib/hermes-auto-fallbacks";
 import { invalidateModelOptions } from "@/lib/hermes-model-options";
 import { withProviderMcpRefresh } from "@/lib/provider-mcp-refresh";
 import { forgetProviderVerified } from "@/lib/provider-verified";
@@ -342,6 +343,7 @@ async function applyToHermes(
     } finally {
       invalidateModelOptions();
     }
+    await clearAutoFallbacks();
     await forgetProviderVerified(EXTERNAL_ENGINE_PROVIDER).catch(() => {});
     return snapshot;
   });

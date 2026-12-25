@@ -163,6 +163,36 @@ describe("POST /setup-api/hermes/models and Hermes' own fallback list (TASK-2522
     expect(writtenChain()).toBeUndefined();
   });
 
+  describe("on a box with Local AI", () => {
+    const local = { ...PAYLOAD.providers[0], id: "clawlocal", name: "Local AI", models: [{ id: "gemma4-e2b-it-q4_0", description: "" }] };
+    const ours = [{ provider: "clawai", model: "deepseek-v4-flash" }, { provider: "anthropic", model: "anthropic/claude-opus-5" }];
+    const remember = async (list: unknown) => vi.mocked((await import("@/lib/config-store")).get)
+      .mockImplementation(async (key) => (key === "hermes_auto_fallbacks" ? list : undefined));
+    beforeEach(() => {
+      getModelOptionsMock.mockResolvedValue({ ...structuredClone(PAYLOAD), providers: [PAYLOAD.providers[0], clawai, local] });
+    });
+
+    it("writes no list: the box's own model would be backed up by the cloud too", async () => {
+      writeFileSync(path.join(home, "config.yaml"), "model:\n  provider: anthropic\n");
+      expect(await save({ provider: "anthropic", model: "anthropic/claude-opus-5" })).toBe(200);
+      expect(writtenChain()).toBeUndefined();
+    });
+
+    it("takes ClawBox's own list back when the local model is picked", async () => {
+      await remember(ours);
+      writeFileSync(path.join(home, "config.yaml"), `fallback_providers: ${JSON.stringify(ours.slice(0, 1))}\n`);
+      expect(await save({ provider: "clawlocal", model: "gemma4-e2b-it-q4_0" })).toBe(200);
+      expect(writtenChain()).toEqual([]);
+    });
+
+    it("keeps a list the owner has added to", async () => {
+      await remember(ours);
+      writeFileSync(path.join(home, "config.yaml"), `fallback_providers: ${JSON.stringify([...ours, { provider: "nous", model: "hermes-4" }])}\n`);
+      expect(await save({ provider: "clawlocal", model: "gemma4-e2b-it-q4_0" })).toBe(200);
+      expect(writtenChain()).toBeUndefined();
+    });
+  });
+
   it("leaves the owner's own list alone", async () => {
     writeFileSync(path.join(home, "config.yaml"), "fallback_providers:\n  - provider: nous\n    model: hermes-4\n");
     expect(await save({ provider: "anthropic", model: "anthropic/claude-opus-5" })).toBe(200);

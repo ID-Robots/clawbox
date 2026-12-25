@@ -8,6 +8,7 @@ import {
   resolveHermesConfigValue,
   type HermesConfigRead,
 } from "@/lib/hermes-config-yaml";
+import { clearAutoFallbacks } from "@/lib/hermes-auto-fallbacks";
 import { invalidateModelOptions } from "@/lib/hermes-model-options";
 import { withProviderMcpRefresh } from "@/lib/provider-mcp-refresh";
 import { getLocalAiToken } from "@/lib/local-ai-token";
@@ -227,6 +228,8 @@ async function applyLocalAi(options: {
         || "Failed to register the local model with Hermes",
     );
   }
+
+  await clearAutoFallbacks();
 
   invalidateModelOptions();
   // The ownership record the removal reads; best effort — an unrecorded value

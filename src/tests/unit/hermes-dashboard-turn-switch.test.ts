@@ -96,7 +96,7 @@ vi.mock("@/lib/hermes-dashboard-auth", () => ({
   DASHBOARD_WS_ORIGIN: "ws://127.0.0.2:9119",
 }));
 
-import { openDashboardTurn, resetHermesStreamProbe } from "@/lib/hermes-dashboard-turn";
+import { forgetFallbackPick, openDashboardTurn, resetHermesStreamProbe } from "@/lib/hermes-dashboard-turn";
 
 /** The kaomoji faces upstream picks from, as they reach the wire. */
 const STATUS_FRAMES = [
@@ -283,6 +283,13 @@ describe("carrying the picked model onto a conversation already in progress", ()
     expect(next.socket.sent.filter((m) => m.method === "slash.exec").map((m) => (m.params as { command: string }).command))
       .toEqual(["/model claude-opus-5.5 --provider anthropic --session"]);
     next.turn!.close();
+
+    // The owner's own `/model` ends it: the next turn asks for nothing.
+    forgetFallbackPick("20260823_190319_3e9e35");
+    fake.made.length = 0;
+    const after = await connect({ sessionId: "20260823_190319_3e9e35", model: undefined, provider: undefined });
+    expect(after.socket.sent.filter((m) => m.method === "slash.exec")).toEqual([]);
+    after.turn!.close();
   });
 
   it("scopes the switch to the session and never to the box default", async () => {
