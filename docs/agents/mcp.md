@@ -29,7 +29,7 @@ of them kept failing.
     are ever opened; the field guide and the tool notes tell the agent to
     `docs_search` a symptom first and follow `support/troubleshooting`),
     `system_stats`, `system_info`, `system_power`, `disk_usage`, `disk_cleanup`,
-    `update_check`, `logs_tail`, `screen_capture`, `backup_status`,
+    `update_check`, `logs_tail`, `screen_capture`, `backup_status/list/now`,
     `telegram_status`, `email_send`, `wifi_scan`, `wifi_status`, `vnc_status`,
     `preferences_get`, `preferences_set`, `ui_open_app` (with `run_id` /
     `team_id` / `project_id` for the `coding` app, a `target` on the ring's
@@ -37,6 +37,7 @@ of them kept failing.
     `open_card` ring action `page.tsx` opens the chat for), `ui_list_apps`,
     `ui_notify`, `app_uninstall`, `webapp_create`, `webapp_update`,
     `code_project_init/list/build/delete`, `browser_open/navigate/screenshot/close`,
+    `browser_click/type/fill/keypress/scroll`,
     `describe_image`, `memory_shard_status`, `local_ai_status`, `clawbox_ai_usage`
     (read-only; installs and the plan stay the owner's), the `memory_shard_*`
     management tools (incremental passes on its own; a full re-embed, a
