@@ -2531,6 +2531,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.mcpBuilder.name": "MCP-servers bouwen",
   "codingAgent.skills.skillCreator.about": "Schrijft en verbetert skills voor agents, met een duidelijke aanleiding en een snelle controle.",
   "codingAgent.skills.skillCreator.name": "Skills maken",
+  "codingAgent.skills.systematicDebugging.about": "Vindt en bewijst de oorzaak van een fout voordat er code verandert.",
+  "codingAgent.skills.systematicDebugging.name": "Systematisch debuggen",
   "codingAgent.skills.themeFactory.about": "Geeft presentaties, documenten en pagina's een van tien kleur- en lettertypethema's, of een nieuw.",
   "codingAgent.skills.themeFactory.name": "Kleurthema's",
   "codingAgent.skills.title": "Skills voor runs",

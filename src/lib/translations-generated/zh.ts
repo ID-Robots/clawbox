@@ -2531,6 +2531,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.mcpBuilder.name": "MCP 服务器构建",
   "codingAgent.skills.skillCreator.about": "为智能体编写和改进技能，触发条件清晰，并做快速检查。",
   "codingAgent.skills.skillCreator.name": "技能创建",
+  "codingAgent.skills.systematicDebugging.about": "先找到并证实错误的根本原因，再修改代码。",
+  "codingAgent.skills.systematicDebugging.name": "系统化调试",
   "codingAgent.skills.themeFactory.about": "为幻灯片、文档和网页套用十种配色与字体主题之一，或新建主题。",
   "codingAgent.skills.themeFactory.name": "主题工坊",
   "codingAgent.skills.title": "技能",

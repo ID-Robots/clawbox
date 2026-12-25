@@ -1266,6 +1266,8 @@ export const nl: Record<string, string> = {
   "codingAgent.skills.skillCreator.about": "Schrijft en verbetert skills voor agents, met een duidelijke aanleiding en een snelle controle.",
   "codingAgent.skills.themeFactory.name": "Kleurthema's",
   "codingAgent.skills.themeFactory.about": "Geeft presentaties, documenten en pagina's een van tien kleur- en lettertypethema's, of een nieuw.",
+  "codingAgent.skills.systematicDebugging.name": "Systematisch debuggen",
+  "codingAgent.skills.systematicDebugging.about": "Vindt en bewijst de oorzaak van een fout voordat er code verandert.",
   "codingAgent.acceptanceTitle": "Acceptatiecontroles",
   "codingAgent.acceptanceStateDrafting": "Wordt opgesteld",
   "codingAgent.acceptanceStateReady": "Nog niet gecontroleerd",

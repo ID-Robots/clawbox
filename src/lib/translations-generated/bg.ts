@@ -2531,6 +2531,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.mcpBuilder.name": "Създаване на MCP сървъри",
   "codingAgent.skills.skillCreator.about": "Пише и подобрява умения за агенти, с ясно условие за включване и бърза проверка.",
   "codingAgent.skills.skillCreator.name": "Създаване на умения",
+  "codingAgent.skills.systematicDebugging.about": "Намира и доказва първопричината за грешката, преди да промени кода.",
+  "codingAgent.skills.systematicDebugging.name": "Системно откриване на грешки",
   "codingAgent.skills.themeFactory.about": "Дава на презентации, документи и страници една от десет теми с цветове и шрифтове или нова.",
   "codingAgent.skills.themeFactory.name": "Цветови теми",
   "codingAgent.skills.title": "Умения",

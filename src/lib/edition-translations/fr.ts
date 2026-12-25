@@ -1266,6 +1266,8 @@ export const fr: Record<string, string> = {
   "codingAgent.skills.skillCreator.about": "Écrit et améliore des compétences pour agents, avec un déclencheur clair et une vérification rapide.",
   "codingAgent.skills.themeFactory.name": "Thèmes de couleurs",
   "codingAgent.skills.themeFactory.about": "Donne aux présentations, documents et pages l'un de dix thèmes de couleurs et de polices, ou un nouveau.",
+  "codingAgent.skills.systematicDebugging.name": "Débogage systématique",
+  "codingAgent.skills.systematicDebugging.about": "Trouve et prouve la cause profonde d'un bug avant de modifier le code.",
   "codingAgent.acceptanceTitle": "Critères d'acceptation",
   "codingAgent.acceptanceStateDrafting": "En rédaction",
   "codingAgent.acceptanceStateReady": "Pas encore vérifiés",

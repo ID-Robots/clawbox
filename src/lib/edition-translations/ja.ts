@@ -1267,6 +1267,8 @@ export const ja: Record<string, string> = {
   "codingAgent.skills.skillCreator.about": "エージェント用スキルを作成・改善し、使う条件を明確にして簡単に確認します。",
   "codingAgent.skills.themeFactory.name": "テーマ作成",
   "codingAgent.skills.themeFactory.about": "スライド、文書、ページに、10 種類の配色とフォントのテーマか新しいテーマを適用します。",
+  "codingAgent.skills.systematicDebugging.name": "体系的デバッグ",
+  "codingAgent.skills.systematicDebugging.about": "コードを変更する前に、不具合の根本原因を突き止めて裏付けます。",
   "codingAgent.acceptanceTitle": "受け入れチェック",
   "codingAgent.acceptanceStateDrafting": "作成中",
   "codingAgent.acceptanceStateReady": "未チェック",
