@@ -1263,6 +1263,8 @@ export const es: Record<string, string> = {
   "codingAgent.skills.themeFactory.about": "Da a presentaciones, documentos y páginas uno de diez temas de colores y fuentes, o uno nuevo.",
   "codingAgent.skills.systematicDebugging.name": "Depuración sistemática",
   "codingAgent.skills.systematicDebugging.about": "Encuentra y demuestra la causa raíz de un error antes de cambiar el código.",
+  "codingAgent.skills.testDrivenDevelopment.name": "Desarrollo guiado por pruebas",
+  "codingAgent.skills.testDrivenDevelopment.about": "Escribe primero una prueba que falla y luego el código que la hace pasar.",
   "codingAgent.acceptanceTitle": "Criterios de aceptación",
   "codingAgent.acceptanceStateDrafting": "Redactándose",
   "codingAgent.acceptanceStateReady": "Sin comprobar todavía",

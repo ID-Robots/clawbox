@@ -1267,6 +1267,8 @@ export const de: Record<string, string> = {
   "codingAgent.skills.themeFactory.about": "Gibt Folien, Dokumenten und Seiten eines von zehn Farb- und Schriftthemen oder ein neues.",
   "codingAgent.skills.systematicDebugging.name": "Systematische Fehlersuche",
   "codingAgent.skills.systematicDebugging.about": "Findet und belegt die Ursache eines Fehlers, bevor Code geändert wird.",
+  "codingAgent.skills.testDrivenDevelopment.name": "Testgetriebene Entwicklung",
+  "codingAgent.skills.testDrivenDevelopment.about": "Schreibt zuerst einen fehlschlagenden Test, dann den Code, der ihn bestehen lässt.",
   "codingAgent.acceptanceTitle": "Abnahmeprüfungen",
   "codingAgent.acceptanceStateDrafting": "Wird entworfen",
   "codingAgent.acceptanceStateReady": "Noch nicht geprüft",

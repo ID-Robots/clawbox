@@ -1278,6 +1278,8 @@ export const zh: Record<string, string> = {
   "codingAgent.skills.themeFactory.about": "为幻灯片、文档和网页套用十种配色与字体主题之一，或新建主题。",
   "codingAgent.skills.systematicDebugging.name": "系统化调试",
   "codingAgent.skills.systematicDebugging.about": "先找到并证实错误的根本原因，再修改代码。",
+  "codingAgent.skills.testDrivenDevelopment.name": "测试驱动开发",
+  "codingAgent.skills.testDrivenDevelopment.about": "先写一个会失败的测试，再写让它通过的代码。",
   "codingAgent.acceptanceTitle": "验收检查",
   "codingAgent.acceptanceStateDrafting": "起草中",
   "codingAgent.acceptanceStateReady": "尚未检查",

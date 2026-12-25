@@ -848,6 +848,8 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.skills.themeFactory.about": "Gives slides, documents and pages one of ten color and font themes, or a new one.",
   "codingAgent.skills.systematicDebugging.name": "Systematic debugging",
   "codingAgent.skills.systematicDebugging.about": "Finds and proves the root cause of a bug before changing any code.",
+  "codingAgent.skills.testDrivenDevelopment.name": "Test-driven development",
+  "codingAgent.skills.testDrivenDevelopment.about": "Writes a failing test first, then the code that makes it pass.",
   "codingAgent.acceptanceTitle": "Acceptance checks",
   "codingAgent.acceptanceStateDrafting": "Being drafted",
   "codingAgent.acceptanceStateReady": "Not checked yet",

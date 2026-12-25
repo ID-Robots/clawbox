@@ -1264,6 +1264,8 @@ export const sv: Record<string, string> = {
   "codingAgent.skills.themeFactory.about": "Ger presentationer, dokument och sidor ett av tio färg- och typsnittsteman, eller ett nytt.",
   "codingAgent.skills.systematicDebugging.name": "Systematisk felsökning",
   "codingAgent.skills.systematicDebugging.about": "Hittar och bevisar grundorsaken till ett fel innan koden ändras.",
+  "codingAgent.skills.testDrivenDevelopment.name": "Testdriven utveckling",
+  "codingAgent.skills.testDrivenDevelopment.about": "Skriver först ett test som misslyckas och sedan koden som får det att gå igenom.",
   "codingAgent.acceptanceTitle": "Acceptanskontroller",
   "codingAgent.acceptanceStateDrafting": "Skrivs",
   "codingAgent.acceptanceStateReady": "Inte kontrollerade än",

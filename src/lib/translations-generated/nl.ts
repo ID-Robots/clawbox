@@ -2533,6 +2533,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.skillCreator.name": "Skills maken",
   "codingAgent.skills.systematicDebugging.about": "Vindt en bewijst de oorzaak van een fout voordat er code verandert.",
   "codingAgent.skills.systematicDebugging.name": "Systematisch debuggen",
+  "codingAgent.skills.testDrivenDevelopment.about": "Schrijft eerst een test die faalt en daarna de code waarmee hij slaagt.",
+  "codingAgent.skills.testDrivenDevelopment.name": "Testgedreven ontwikkeling",
   "codingAgent.skills.themeFactory.about": "Geeft presentaties, documenten en pagina's een van tien kleur- en lettertypethema's, of een nieuw.",
   "codingAgent.skills.themeFactory.name": "Kleurthema's",
   "codingAgent.skills.title": "Skills voor runs",

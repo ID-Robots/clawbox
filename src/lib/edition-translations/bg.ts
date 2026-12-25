@@ -1254,6 +1254,8 @@ export const bg: Record<string, string> = {
   "codingAgent.skills.themeFactory.about": "Дава на презентации, документи и страници една от десет теми с цветове и шрифтове или нова.",
   "codingAgent.skills.systematicDebugging.name": "Системно откриване на грешки",
   "codingAgent.skills.systematicDebugging.about": "Намира и доказва първопричината за грешката, преди да промени кода.",
+  "codingAgent.skills.testDrivenDevelopment.name": "Разработка чрез тестове",
+  "codingAgent.skills.testDrivenDevelopment.about": "Първо пише тест, който се проваля, после кода, с който той минава.",
   "codingAgent.acceptanceTitle": "Проверки за приемане",
   "codingAgent.acceptanceStateDrafting": "Пишат се",
   "codingAgent.acceptanceStateReady": "Още не са проверени",
