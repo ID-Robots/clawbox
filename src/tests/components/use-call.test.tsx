@@ -1,6 +1,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useCall, type CallHost, type UseCallOptions } from "@/hooks/useCall";
+import { HarnessError } from "@/lib/harness/transport";
 import { CALL_CONNECT_TIMEOUT_MS, CALL_MAX_MS, CALL_SETTLE_MS } from "@/lib/call/call-state";
 import type { EndedCall } from "@/lib/call/ended-call";
 import { FakeGatewaySocket, FakeMic, FakePeer, fakeTalkGateway } from "@/tests/helpers/fake-call";
@@ -327,5 +328,59 @@ describe("a call that is up", () => {
     expect(rig.result.current.failure?.code).toBe("network");
     act(() => rig.result.current.dismissFailure());
     expect(rig.result.current.failure).toBeNull();
+  });
+});
+
+describe("two calls in one conversation, one after the other", () => {
+  /** Calls whose engine is only the way to say something, and a box that answers when told to. */
+  function rig() {
+    const say: CallHost["sendTurn"][] = [];
+    const box: ((answer: { voice: "cove"; clears: number }) => void)[] = [];
+    const sendTurn = vi.fn<CallHost["sendTurn"]>();
+    const createEngine: UseCallOptions["createEngine"] = (_id, parts) => {
+      say.push(parts.host.sendTurn);
+      return { id: "simple", fullDuplex: false, start: async () => {}, setMuted() {}, interrupt() {}, outputLevel: () => 0, stop: async () => {} };
+    };
+    const base = setup({ engine: "simple", createEngine });
+    base.rerender({ ...base.options, host: { ...base.host, sendTurn, engineNow: () => new Promise((resolve) => { box.push(resolve); }) } });
+    return { ...base, say, box, sendTurn };
+  }
+  const turn = { text: "hello", idempotencyKey: "k", sessionKey: "agent:main:main" };
+
+  it("a late refusal of the first does not hang up the second; its own does", async () => {
+    const { result, press, say, box, sendTurn } = rig();
+    await press();
+    box[0]({ voice: "cove", clears: 0 });
+    await settle();
+    let refuse!: (err: unknown) => void;
+    sendTurn.mockImplementationOnce(() => new Promise((_resolve, reject) => { refuse = reject; }));
+    const first = say[0](turn).catch(() => {});
+    act(() => result.current.hangUp());
+    await pass(2_000);
+    await press();
+    box[1]({ voice: "cove", clears: 1 });
+    await settle();
+    refuse(new HarnessError("cleared", "This conversation was cleared."));
+    await act(async () => { await first; });
+    expect(result.current.state.phase).toBe("listening");
+    expect(liveTracks()).toHaveLength(1);
+    sendTurn.mockRejectedValueOnce(new HarnessError("cleared", "This conversation was cleared."));
+    await act(async () => { await say[1](turn).catch(() => {}); });
+    expect(liveTracks()).toHaveLength(0);
+  });
+
+  it("the first one's late answer from the box does not change what the second sends", async () => {
+    const { result, press, say, box, sendTurn } = rig();
+    await press();
+    act(() => result.current.hangUp());
+    await pass(2_000);
+    await press();
+    box[1]({ voice: "cove", clears: 1 });
+    await settle();
+    box[0]({ voice: "cove", clears: 0 });
+    await settle();
+    sendTurn.mockResolvedValue({ acknowledged: false, text: "" });
+    await say[0](turn);
+    expect(sendTurn).toHaveBeenCalledWith(expect.objectContaining({ clears: 1 }));
   });
 });

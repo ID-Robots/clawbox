@@ -387,6 +387,14 @@ describe("a call engine chosen on a page this one has not heard from", () => {
     expect(chat.gateway.of("talk.client.create")[0]).toMatchObject({ voice: "juniper" });
   });
 
+  it("speaks with the voice saved last, also when the box has not picked an engine yet", async () => {
+    const chat = mountChat();
+    await screen.findByTestId("chat-call");
+    readiness = { engine: null, pending: true, voice: "juniper" };
+    await chat.call();
+    expect(chat.gateway.of("talk.client.create")[0]).toMatchObject({ voice: "juniper" });
+  });
+
   it("is tried itself while the box is still asking its gateway", async () => {
     readiness = { engine: "simple" };
     const chat = mountChat();

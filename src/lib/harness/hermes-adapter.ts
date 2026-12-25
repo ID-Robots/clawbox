@@ -485,7 +485,7 @@ export class HermesAdapter implements HarnessAdapter {
     // one is on screen by then. A caller that names its conversation (a voice
     // call goes on while the owner opens another tab) gets that one.
     const ctx = this.context(req.sessionKey);
-    const typed = req.attachments.length === 0 ? typedResetCommand(req.text) : null;
+    const typed = req.attachments.length === 0 && !req.callerSpeaks ? typedResetCommand(req.text) : null;
     if (!typed?.tail) return (await this.postTurn(ctx, req, onEvent)).result;
     const started = await this.postTurn(ctx, req);
     // A box that did not start a fresh session answered the message some

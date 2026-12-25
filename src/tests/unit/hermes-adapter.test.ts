@@ -343,6 +343,12 @@ describe("HermesAdapter", () => {
     expect(calls[0].body.clears).toBe(2);
   });
 
+  it("sends words said in a call once and whole, also when they look like a reset", async () => {
+    const { adapter, calls } = makeAdapter(ok({ text: "done", freshSession: true }));
+    await adapter.sendTurn({ text: "/new hello", attachments: [], idempotencyKey: "k", clears: 2, callerSpeaks: true });
+    expect(calls.map((call) => call.body.message)).toEqual(["/new hello"]);
+  });
+
   it("clears the stored transcript as part of starting a new chat", async () => {
     const seen: Array<{ url: string; method?: string }> = [];
     const fetchImpl = vi.fn(async (url: unknown, init?: RequestInit) => {

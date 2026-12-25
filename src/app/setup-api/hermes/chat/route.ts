@@ -1769,7 +1769,9 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
   // is read off one below either.
   const carriesFile = (Array.isArray(body.imagePaths) && body.imagePaths.length > 0)
     || (Array.isArray(body.documentPaths) && body.documentPaths.length > 0);
-  const fresh = carriesFile ? null : typedResetCommand(message);
+  // Nor is one read off words said in a call: nobody typed them, and a clear
+  // would end the call they were said in.
+  const fresh = carriesFile || body.callerSpeaks === true ? null : typedResetCommand(message);
   // Read before the turn opens: nothing between the hand-off and the stream
   // may be left to fail with a turn already running (see `listenerSession`).
   const listening = await listenerSession(request);
@@ -1882,29 +1884,11 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
 
   // Said in a call placed before the conversation was cleared or deleted, here
   // or on another device: it must neither land in the fresh one nor bring the
-  // deleted one back. Asked last, with nothing awaited before the record below.
+  // deleted one back. Nothing may be awaited between this and `beginLiveTurn`: a
+  // clear counts first and then stops what is registered (`clearTranscript`).
   if (typeof body.clears === "number" && body.clears !== transcriptClears(sessionKey)) {
     return NextResponse.json({ error: "This conversation was cleared.", code: "conversation_cleared" }, { status: 409 });
   }
-
-  // ── The transcript ──────────────────────────────────────────────────────
-  //
-  // The QUESTION is recorded before the child is spawned, so a turn whose
-  // process dies mid-run leaves a question with no answer — visibly incomplete
-  // — rather than vanishing or, worse, leaving an answer to nothing. It is also
-  // why this is written here and not in the browser: a customer who closes the
-  // tab on a 600-second turn still gets the exchange back on their next visit.
-  const shownText = typeof body.displayText === "string" && body.displayText.trim()
-    ? body.displayText.trim()
-    : message;
-  await appendTranscript({
-    role: "user",
-    // A document is shown as the composer labels it (`📎 name`), the way the
-    // OpenClaw history relabels its `[Attached file: …]` lines.
-    text: [...documentPaths.map((p) => `📎 ${path.basename(p)}`), shownText].join("\n"),
-    timestamp: Date.now(),
-    ...(imagePaths.length ? { media: imagePaths.map((p) => mediaUrl(p)) } : {}),
-  }, sessionKey);
 
   // ── The turn belongs to the box, not to this request ────────────────────
   //
@@ -1931,6 +1915,25 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
   }
   let handedOff = false;
   try {
+    // ── The transcript ──────────────────────────────────────────────────────
+    //
+    // The QUESTION is recorded before the child is spawned, so a turn whose
+    // process dies mid-run leaves a question with no answer — visibly incomplete
+    // — rather than vanishing or, worse, leaving an answer to nothing. It is also
+    // why this is written here and not in the browser: a customer who closes the
+    // tab on a 600-second turn still gets the exchange back on their next visit.
+    const shownText = typeof body.displayText === "string" && body.displayText.trim()
+      ? body.displayText.trim()
+      : message;
+    await appendTranscript({
+      role: "user",
+      // A document is shown as the composer labels it (`📎 name`), the way the
+      // OpenClaw history relabels its `[Attached file: …]` lines.
+      text: [...documentPaths.map((p) => `📎 ${path.basename(p)}`), shownText].join("\n"),
+      timestamp: Date.now(),
+      ...(imagePaths.length ? { media: imagePaths.map((p) => mediaUrl(p)) } : {}),
+    }, sessionKey);
+
     // ── A slash command ─────────────────────────────────────────────────────
     //
     // `/status` is not a prompt. Down the ordinary paths — `prompt.submit`, or
@@ -2239,12 +2242,13 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
       const stopped = async () => {
         // The owner hit Stop; the child was already killed. The CLI answers
         // whole, so there is no fragment to keep — only the marker, so the
-        // question does not read as a reply that got lost.
+        // question does not read as a reply that got lost. Awaited by its
+        // callers: the turn may only end, below, once this is written.
         await recordStoppedTurn(sessionKey, "");
         live.emit("stopped", {});
         return new NextResponse(null, { status: 499 });
       };
-      if (err instanceof DOMException && err.name === "AbortError") return stopped();
+      if (err instanceof DOMException && err.name === "AbortError") return await stopped();
       // ── The CLI was refused this conversation: the retry, if it is unspent ──
       //
       // The first message after Hermes restarts (TASK-2152): the dashboard
@@ -2257,7 +2261,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
       if (refused && dashboardCarries && !reopened) {
         const turn = await retryOnDashboard("the CLI was refused this conversation (it belongs to the dashboard)");
         if (turn) return serve(turn);
-        if (live.signal.aborted) return stopped();
+        if (live.signal.aborted) return await stopped();
       }
       if (refused) console.log("[hermes chat] the turn fails: nothing left that may continue this conversation");
       // A TEXT turn is never told it was a picture: the picture sentence is for

@@ -28,6 +28,7 @@ import { createSimpleCallEngine } from "@/lib/call/engine-simple";
 import type { EndedCall } from "@/lib/call/ended-call";
 import { uuid } from "@/lib/chat-history-cache";
 import { readCaptureAvailability } from "@/lib/chat-voice-input";
+import { HarnessError } from "@/lib/harness/transport";
 
 /**
  * The shell of a voice call: it owns the microphone, the sound, the clock and
@@ -51,9 +52,10 @@ export interface CallHost {
    * The engine and voice the box would use now, asked at the press: the owner may have
    * chosen another one on a page this one has not heard from. `refused` when
    * their choice cannot be used: it is never swapped for another engine. Null
-   * when the box does not say: the engine on the button is tried.
+   * when the box does not say, no `engine` while it has not picked one: the
+   * engine on the button is tried.
    */
-  engineNow?(sessionKey: string): Promise<{ engine: CallEngineId; voice: CallVoice } | { refused: CallErrorCode } | null>;
+  engineNow?(sessionKey: string): Promise<{ engine?: CallEngineId; voice: CallVoice; clears?: number } | { refused: CallErrorCode } | null>;
   /** A turn the call sent has settled in `sessionKey`. */
   onTurnSettled?(sessionKey: string): void;
   onEnded(call: EndedCall): void;
@@ -298,7 +300,7 @@ export function useCall(options: UseCallOptions): CallControls {
       const now = await asked;
       if (!mine()) return;
       if (now && "refused" in now) { finish({ code: now.refused }); return; }
-      if (now) {
+      if (now?.engine) {
         call.engineId = now.engine;
         setEngine(now.engine);
       }
@@ -311,7 +313,18 @@ export function useCall(options: UseCallOptions): CallControls {
           call.cleanups.push(() => socket.removeEventListener("close", onLost));
         }
         const gateway = socket ? gatewayFromSocket(socket, (method, params) => host.request(method, params)) : null;
-        const built = (createEngine ?? defaultEngine)(call.engineId, { gateway, voice: now?.voice ?? voice, host });
+        const built = (createEngine ?? defaultEngine)(call.engineId, {
+          gateway,
+          voice: now?.voice ?? voice,
+          host: {
+            ...host,
+            sendTurn: (turn) => host.sendTurn({ ...turn, clears: now?.clears }).catch((err: unknown) => {
+              // Another window or device cleared the conversation: THIS call is over, not one placed since.
+              if (err instanceof HarnessError && err.code === "cleared") stopIf({ reason: "hangup" });
+              throw err;
+            }),
+          },
+        });
         call.engine = built;
         setFullDuplex(built.fullDuplex);
         built.setMuted(call.muted);

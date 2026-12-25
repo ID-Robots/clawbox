@@ -85,6 +85,8 @@ export interface CallTurn {
   text: string;
   idempotencyKey: string;
   sessionKey: string;
+  /** `CallReadiness.clears` when this call was placed. The shell adds it. */
+  clears?: number;
 }
 
 /** `acknowledged`: the turn was only accepted; its answer comes over the gateway socket. */
