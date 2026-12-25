@@ -4401,6 +4401,8 @@ const table: Record<string, string> = {
   "settings.anthropicAccounts.useForChatHint": "将聊天、Telegram 和计划任务切换为使用这些账户的 Claude。某个账户用完时，它们会像编程运行一样自动切换到下一个。无需另外登录。",
   "settings.anthropicAccounts.useForChatWorking": "正在设置聊天…",
   "settings.anthropicAccounts.useSignIn": "改用 Claude 账户登录",
+  "settings.anthropicAccounts.weeklyWarningAll": "Claude 账号“{account}”已用掉 所有模型 每周上限的 {percent}%。重置时间：{time}。如需切换，请使用聊天中的模型选择器或 设置 → 服务商。",
+  "settings.anthropicAccounts.weeklyWarningModel": "Claude 账号“{account}”已用掉 {model} 每周上限的 {percent}%。重置时间：{time}。如需切换，请使用聊天中的模型选择器或 设置 → 服务商。",
   "settings.appearance": "外观",
   "settings.arch": "架构",
   "settings.availableNetworks": "可用网络",

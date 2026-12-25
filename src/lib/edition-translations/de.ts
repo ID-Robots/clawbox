@@ -1917,6 +1917,8 @@ export const de: Record<string, string> = {
   "settings.anthropicAccounts.chatNoAccount": "Kein Claude-Konto auf dieser Box kann antworten. Melden Sie eines unter Einstellungen → Anbieter erneut an.",
   "settings.anthropicAccounts.chatThrottled": "Anthropic drosselt dieses Claude-Konto kurzzeitig. ClawBox sendet Ihre Nachricht in einer Minute erneut.",
   "settings.anthropicAccounts.chatSwitching": "Dieses Claude-Konto konnte nicht antworten. ClawBox wechselt zum nächsten Konto und sendet Ihre Nachricht erneut.",
+  "settings.anthropicAccounts.weeklyWarningAll": "Das Claude-Konto „{account}“ hat {percent} % seines Wochenlimits für alle Modelle verbraucht. Zurückgesetzt wird: {time}. Zum Wechseln: Modellauswahl im Chat oder Einstellungen → Anbieter.",
+  "settings.anthropicAccounts.weeklyWarningModel": "Das Claude-Konto „{account}“ hat {percent} % seines Wochenlimits für {model} verbraucht. Zurückgesetzt wird: {time}. Zum Wechseln: Modellauswahl im Chat oder Einstellungen → Anbieter.",
 
   // Ein Lauf, der wartet, weil jedes Anthropic-Konto limitiert ist, und die
   // Schritte der Zeitleiste für den Kontowechsel (TASK-902).

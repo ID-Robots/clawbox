@@ -4401,6 +4401,8 @@ const table: Record<string, string> = {
   "settings.anthropicAccounts.useForChatHint": "Превключва чата, Telegram и планираните задачи към Claude с тези акаунти. Когато някой се изчерпа, те сами преминават към следващия, както изпълненията по програмиране. Без допълнителен вход.",
   "settings.anthropicAccounts.useForChatWorking": "Чатът се настройва…",
   "settings.anthropicAccounts.useSignIn": "Вход с акаунт в Claude вместо това",
+  "settings.anthropicAccounts.weeklyWarningAll": "Claude акаунтът „{account}“ използва {percent}% от седмичния си лимит за всички модели. Нулира се: {time}. За да смените: изборът на модел в чата или Настройки → Доставчици.",
+  "settings.anthropicAccounts.weeklyWarningModel": "Claude акаунтът „{account}“ използва {percent}% от седмичния си лимит за {model}. Нулира се: {time}. За да смените: изборът на модел в чата или Настройки → Доставчици.",
   "settings.appearance": "Външен вид",
   "settings.arch": "Архитектура",
   "settings.availableNetworks": "Налични мрежи",

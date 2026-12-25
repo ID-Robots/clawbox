@@ -4401,6 +4401,8 @@ const table: Record<string, string> = {
   "settings.anthropicAccounts.useForChatHint": "Zet de chat, Telegram en de geplande taken over op Claude met deze accounts. Is er een op, dan gaan ze vanzelf over op de volgende, net als programmeerruns. Geen extra aanmelding.",
   "settings.anthropicAccounts.useForChatWorking": "De chat wordt ingesteld…",
   "settings.anthropicAccounts.useSignIn": "Liever aanmelden met een Claude-account",
+  "settings.anthropicAccounts.weeklyWarningAll": "Claude-account \"{account}\" heeft {percent}% van de weeklimiet voor alle modellen gebruikt. Reset: {time}. Wisselen kan met de modelkeuze in de chat of via Instellingen → Providers.",
+  "settings.anthropicAccounts.weeklyWarningModel": "Claude-account \"{account}\" heeft {percent}% van de weeklimiet voor {model} gebruikt. Reset: {time}. Wisselen kan met de modelkeuze in de chat of via Instellingen → Providers.",
   "settings.appearance": "Weergave",
   "settings.arch": "Architectuur",
   "settings.availableNetworks": "Beschikbare netwerken",

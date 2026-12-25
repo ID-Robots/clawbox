@@ -1914,6 +1914,8 @@ export const sv: Record<string, string> = {
   "settings.anthropicAccounts.chatNoAccount": "Inget Claude-konto på den här boxen kan svara. Autentisera ett igen i Inställningar → Leverantörer.",
   "settings.anthropicAccounts.chatThrottled": "Anthropic begränsar det här Claude-kontot en kort stund. ClawBox skickar ditt meddelande igen om en minut.",
   "settings.anthropicAccounts.chatSwitching": "Det Claude-kontot kunde inte svara. ClawBox byter till nästa konto och skickar ditt meddelande igen.",
+  "settings.anthropicAccounts.weeklyWarningAll": "Claude-kontot \"{account}\" har använt {percent} % av sin veckogräns för alla modeller. Återställs: {time}. Byt med modellväljaren i chatten eller i Inställningar → Leverantörer.",
+  "settings.anthropicAccounts.weeklyWarningModel": "Claude-kontot \"{account}\" har använt {percent} % av sin veckogräns för {model}. Återställs: {time}. Byt med modellväljaren i chatten eller i Inställningar → Leverantörer.",
 
   // En körning som väntar för att alla Anthropic-konton är begränsade, och
   // tidslinjens steg när kontot byts (TASK-902).
