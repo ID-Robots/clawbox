@@ -1,15 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { tokenFingerprint } from "@/lib/anthropic-gateway-auth";
 
 /**
  * src/lib/stt-channel.ts — the audio list a channel voice note walks.
  *
- * Found on a real box: the owner had moved to a ChatGPT sign-in, the list still
- * held the ClawBox AI cloud row bound to `deepseek:default` with our proxy as
- * the endpoint, and every Telegram voice note was refused ("OpenAI OAuth audio
- * transcription requires the official endpoint without custom request
- * overrides") — while Whisper, installed on the same box, was never in the
- * list at all.
+ * The ClawBox AI row runs a client of ours. The one before it was `openai` bound
+ * to `deepseek:default` with our proxy as the endpoint, which the pinned core
+ * refuses on every voice note (TASK-3997); boxes still carry it, and it has to be
+ * replaced without a hand step.
  */
 
 const config = vi.hoisted(() => ({
@@ -31,11 +28,6 @@ const token = vi.hoisted(() => ({ value: "claw_token" as string | null }));
 vi.mock("@/lib/harness/credentials", () => ({
   CLAWBOX_AI_PROXY_URL: "https://clawbox.com/api/ai",
   resolveClawaiToken: async () => token.value,
-}));
-const auth = vi.hoisted(() => ({ bound: vi.fn(), openai: vi.fn() }));
-vi.mock("@/lib/openclaw-auth-store", () => ({
-  readGatewayAuthProfile: (...a: unknown[]) => auth.bound(...a),
-  readGatewayProviderAuth: (...a: unknown[]) => auth.openai(...a),
 }));
 const local = vi.hoisted(() => ({ installed: true, forget: vi.fn() }));
 vi.mock("@/lib/stt-local", async (importOriginal) => ({
@@ -65,37 +57,23 @@ type Lib = typeof import("@/lib/stt-channel");
 let lib: Lib;
 
 const PROXY = "https://clawbox.com/api/ai";
-const CLOUD = { provider: "openai", model: "gpt-4o-mini-transcribe", profile: "deepseek:default", capabilities: ["audio"] };
-const isLocal = (row: unknown) => (row as { type?: string }).type === "cli";
+/** As earlier releases wrote it, and as boxes in the field still carry it. */
+const OLD_CLOUD = { provider: "openai", model: "gpt-4o-mini-transcribe", profile: "deepseek:default", capabilities: ["audio"] };
+const CLOUD = {
+  type: "cli",
+  command: "/usr/bin/python3",
+  args: ["/home/clawbox/clawbox/scripts/stt-cloud-client.py", "{{MediaPath}}"],
+  timeoutSeconds: 120,
+  capabilities: ["audio"],
+};
+const isLocal = (row: unknown) => JSON.stringify(row).includes("/stt-client.py");
 
-const BACKED = {
-  kind: "present" as const,
-  store: "shared" as const,
-  type: "api_key",
-  fingerprint: tokenFingerprint("claw_token"),
-  refreshFingerprint: null,
-  expires: null,
-  fenced: false,
-  fence: null,
-  storeUpdatedAtMs: null,
-};
-const NO_OPENAI = { kind: "present" as const, profiles: [], order: null, failures: {} };
-const CHATGPT = {
-  kind: "present" as const,
-  profiles: [{ ...BACKED, type: "oauth", fingerprint: "f00dfeedf00dfeed", profileId: "openai:chatgpt" }],
-  order: null,
-  failures: {},
-};
 /** What every ClawBox AI sign-in records beside the store, in openclaw.json's `auth.profiles`. */
 const LINKED = { "deepseek:default": { provider: "deepseek", mode: "api_key" } };
 /** An openclaw.json on a box signed in to ClawBox AI, with whatever else the fixture holds. */
 function linked(cfg: Record<string, unknown> = {}): Record<string, unknown> {
   const profiles = (cfg.auth as { profiles?: Record<string, unknown> } | undefined)?.profiles;
   return { ...cfg, auth: { profiles: { ...LINKED, ...profiles } } };
-}
-
-function facts(over: Partial<Parameters<Lib["decideCloudSttBacking"]>[0]> = {}) {
-  return { token: "claw_token", bound: BACKED, openai: NO_OPENAI, profiles: LINKED, ...over };
 }
 
 /** Every key the writes touched, in order: sets by path, unsets as `-path`. */
@@ -123,8 +101,6 @@ beforeEach(async () => {
   config.batch.mockReset().mockResolvedValue(undefined);
   config.unset.mockReset().mockResolvedValue(undefined);
   config.absent.mockReset().mockReturnValue(false);
-  auth.bound.mockReset().mockReturnValue(BACKED);
-  auth.openai.mockReset().mockReturnValue(NO_OPENAI);
   token.value = "claw_token";
   local.installed = true;
   local.forget.mockReset();
@@ -133,107 +109,61 @@ beforeEach(async () => {
   lib = await import("@/lib/stt-channel");
 });
 
-describe("decideCloudSttBacking — does a ClawBox AI credential back the cloud row?", () => {
-  it("does when the bound profile is this box's token as an API key and openai is not a sign-in", () => {
-    expect(lib.decideCloudSttBacking(facts())).toEqual({ usable: true, reason: null });
+describe("readCloudSttBacking — may ClawBox AI transcribe a channel voice note?", () => {
+  const held = (apiKey: string, profiles: unknown = LINKED) => ({ models: { providers: { deepseek: { apiKey } } }, auth: { profiles } });
+
+  it("does for a ClawBox AI sign-in recorded as a key", async () => {
+    config.read.mockResolvedValue(held("claw_token"));
+    expect(await lib.readCloudSttBacking()).toEqual({ usable: true, reason: null });
   });
 
-  it("does not on a box with no ClawBox AI token — never linked, or signed out", () => {
-    expect(lib.decideCloudSttBacking(facts({ token: null }))).toEqual({ usable: false, reason: "not_linked" });
+  it("does beside a ChatGPT sign-in: the core's openai credential is not asked", async () => {
+    config.read.mockResolvedValue(held("claw_token", { ...LINKED, "openai:chatgpt": { provider: "openai", mode: "oauth" } }));
+    expect(await lib.readCloudSttBacking()).toEqual({ usable: true, reason: null });
   });
 
-  it("does not send an owner's own DeepSeek key to the proxy", () => {
-    expect(lib.decideCloudSttBacking(facts({ token: "sk-owner-deepseek" })).reason).toBe("not_linked");
+  it("does not on a box with no ClawBox AI token, nor with an owner's own DeepSeek key", async () => {
+    config.read.mockResolvedValue(held("sk-owner-deepseek"));
+    expect((await lib.readCloudSttBacking()).reason).toBe("not_linked");
+    token.value = null;
+    config.read.mockResolvedValue(linked());
+    expect((await lib.readCloudSttBacking()).reason).toBe("not_linked");
   });
 
-  it("does not once the bound profile is gone from the gateway's store", () => {
-    expect(lib.decideCloudSttBacking(facts({ bound: { kind: "absent", store: "shared" } })).reason).toBe("profile_missing");
-  });
-
-  it("does not when the bound profile is an OAuth bundle or a dead refresh fence", () => {
-    expect(lib.decideCloudSttBacking(facts({ bound: { ...BACKED, type: "oauth" } })).reason).toBe("profile_not_api_key");
-    expect(lib.decideCloudSttBacking(facts({ bound: { ...BACKED, fenced: true, fence: "failed" } })).reason)
-      .toBe("profile_not_api_key");
-  });
-
-  it("does not when the bound profile holds some other key than this box's token", () => {
-    expect(lib.decideCloudSttBacking(facts({ bound: { ...BACKED, fingerprint: "0123456789abcdef" } })).reason)
-      .toBe("profile_stale");
-  });
-
-  it("takes a key it cannot fingerprint (a SecretRef) on trust", () => {
-    expect(lib.decideCloudSttBacking(facts({ bound: { ...BACKED, fingerprint: null } })).usable).toBe(true);
-  });
-
-  it("never pairs the openai row and our endpoint with a ChatGPT sign-in, in the store or the config", () => {
-    expect(lib.decideCloudSttBacking(facts({ openai: CHATGPT })).reason).toBe("openai_oauth");
-    expect(
-      lib.decideCloudSttBacking(facts({ profiles: { ...LINKED, "openai:chatgpt": { provider: "openai", mode: "oauth" } } })).reason,
-    ).toBe("openai_oauth");
-  });
-
-  it("is not put off by the owner's own OpenAI API key", () => {
-    const own = { ...NO_OPENAI, profiles: [{ ...BACKED, fingerprint: "aaaaaaaaaaaaaaaa", profileId: "openai:default" }] };
-    expect(lib.decideCloudSttBacking(facts({ openai: own })).usable).toBe(true);
-  });
-
-  it("reads openclaw.json's record of the profile when the store cannot be read", () => {
-    const unreadable = { kind: "unreadable" as const };
-    // A transient read failure must not drop a working row...
-    expect(
-      lib.decideCloudSttBacking(facts({ bound: unreadable, profiles: { "deepseek:default": { provider: "deepseek", mode: "api_key" } } })),
-    ).toEqual({ usable: true, reason: null });
-    // ...but a profile nothing ever recorded is not there.
-    expect(lib.decideCloudSttBacking(facts({ bound: { kind: "no-store" }, profiles: undefined })).reason).toBe("profile_missing");
-    expect(
-      lib.decideCloudSttBacking(facts({ bound: unreadable, profiles: { "deepseek:default": { provider: "deepseek", mode: "oauth" } } })).reason,
-    ).toBe("profile_not_api_key");
-  });
-
-  /**
-   * The box this card was found on: a ClawBox AI sign-in from a release that
-   * signed in by subscription left `deepseek:default` recorded as OAuth. The
-   * core took the row's bearer for an OAuth credential and refused our
-   * endpoint on every voice note. gateway-pre-start.sh can read only this
-   * record, so the store's opinion cannot outvote it — or each boot would undo
-   * the other.
-   */
-  it("does not when openclaw.json records the profile as OAuth, whatever the store holds", () => {
-    const stale = { "deepseek:default": { provider: "deepseek", mode: "oauth" } };
-    expect(lib.decideCloudSttBacking(facts({ profiles: stale }))).toEqual({ usable: false, reason: "profile_not_api_key" });
-  });
-
-  it("does not when openclaw.json records no such profile at all", () => {
-    expect(lib.decideCloudSttBacking(facts({ profiles: {} })).reason).toBe("profile_missing");
+  it("does not for a sign-in left over as OAuth, or one openclaw.json does not record", async () => {
+    config.read.mockResolvedValue(held("claw_token", { "deepseek:default": { provider: "deepseek", mode: "oauth" } }));
+    expect((await lib.readCloudSttBacking()).reason).toBe("profile_not_api_key");
+    config.read.mockResolvedValue(held("claw_token", {}));
+    expect((await lib.readCloudSttBacking()).reason).toBe("profile_missing");
   });
 });
 
 describe("syncChannelAudio", () => {
-  it("writes the endpoint and the list together while the cloud row is backed", async () => {
+  it("writes the list, and no endpoint, while the cloud row is backed", async () => {
     expect(await lib.syncChannelAudio(["local", "cloud"], true)).toBe(true);
-    expect(written()).toEqual(["tools.media.audio.baseUrl", "tools.media.models"]);
+    expect(written()).toEqual(["tools.media.models"]);
     const models = writtenModels();
     expect(isLocal(models[0])).toBe(true);
     expect(models[1]).toEqual(CLOUD);
   });
 
-  /** The box this was found on, as its openclaw.json read. */
-  it("takes the cloud row and our endpoint off a box signed in with ChatGPT, and puts Whisper in", async () => {
-    auth.openai.mockReturnValue(CHATGPT);
-    config.read.mockResolvedValue(linked({
-      auth: { profiles: { "openai:chatgpt": { provider: "openai", mode: "oauth" } } },
-      tools: { media: { audio: { baseUrl: PROXY }, models: [CLOUD] } },
-    }));
-    expect(await lib.syncChannelAudio(["cloud", "local"], true)).toBe(true);
-    // The list first, then the endpoint; never the endpoint written back.
-    expect(written()).toEqual(["tools.media.models", "-tools.media.audio.baseUrl"]);
-    const models = writtenModels();
-    expect(models).toHaveLength(1);
-    expect(isLocal(models[0])).toBe(true);
+  it("replaces the row of an earlier release and takes our endpoint away, signed in with ChatGPT or not", async () => {
+    for (const profiles of [LINKED, { ...LINKED, "openai:chatgpt": { provider: "openai", mode: "oauth" } }]) {
+      config.batch.mockClear();
+      config.unset.mockClear();
+      config.read.mockResolvedValue({ auth: { profiles }, tools: { media: { audio: { baseUrl: PROXY }, models: [OLD_CLOUD] } } });
+      expect(await lib.syncChannelAudio(["cloud", "local"], true)).toBe(true);
+      // The list first, then the endpoint; never the endpoint written back.
+      expect(written()).toEqual(["tools.media.models", "-tools.media.audio.baseUrl"]);
+      const models = writtenModels();
+      expect(models[0]).toEqual(CLOUD);
+      expect(isLocal(models[1])).toBe(true);
+    }
   });
 
   it("takes the cloud row off a box whose ClawBox AI profile is a stale OAuth row, Whisper first in its place", async () => {
     config.read.mockResolvedValue({
+      models: { providers: { deepseek: { apiKey: "claw_token" } } },
       auth: { profiles: { "deepseek:default": { provider: "deepseek", mode: "oauth" } } },
       tools: { media: { audio: { baseUrl: PROXY }, models: [CLOUD] } },
     });
@@ -267,13 +197,10 @@ describe("syncChannelAudio", () => {
   });
 
   it("keeps rows that are not audio rows", async () => {
-    auth.bound.mockReturnValue({ kind: "absent", store: "shared" });
     const vision = { provider: "openai", model: "gpt-6-astra", capabilities: ["image"] };
-    config.read.mockResolvedValue({ tools: { media: { models: [vision, CLOUD] } } });
-    await lib.syncChannelAudio(["cloud", "local"], true);
-    const models = writtenModels();
-    expect(models[0]).toEqual(vision);
-    expect(models.slice(1).every(isLocal)).toBe(true);
+    config.read.mockResolvedValue(linked({ tools: { media: { models: [vision, OLD_CLOUD] } } }));
+    await lib.syncChannelAudio(["cloud"], true);
+    expect(writtenModels()).toEqual([vision, CLOUD]);
   });
 
   /**
@@ -286,7 +213,7 @@ describe("syncChannelAudio", () => {
     token.value = null;
     config.read.mockResolvedValue(linked({
       models: { providers: { deepseek: { apiKey: "claw_token" } } },
-      tools: { media: { audio: { baseUrl: PROXY }, models: [CLOUD] } },
+      tools: { media: { models: [CLOUD] } },
     }));
     expect(await lib.syncChannelAudio(["cloud", "local"], false)).toBe(false);
     expect(config.batch).not.toHaveBeenCalled();
@@ -362,9 +289,15 @@ describe("reconcileChannelAudio — boot, a Whisper install, a provider save", (
 
   it("still takes back a list it wrote, in the older shape without the profile too", async () => {
     const legacy = { provider: "openai", model: "gpt-4o-mini-transcribe", capabilities: ["audio"] };
-    config.read.mockResolvedValue({ tools: { media: { audio: { baseUrl: PROXY }, models: [legacy] } } });
-    expect(await lib.reconcileChannelAudio({ trigger: "boot" })).toBe(true);
-    expect(writtenModels().some(isLocal)).toBe(true);
+    store.set("stt_primary", "cloud");
+    for (const [old, trigger] of [[legacy, "boot"], [OLD_CLOUD, "provider"]] as const) {
+      config.batch.mockClear();
+      config.read.mockResolvedValue(linked({ tools: { media: { audio: { baseUrl: PROXY }, models: [old] } } }));
+      expect(await lib.reconcileChannelAudio({ trigger })).toBe(true);
+      const models = writtenModels();
+      expect(models[0]).toEqual(CLOUD);
+      expect(isLocal(models[1])).toBe(true);
+    }
   });
 
   it("an owner's own engine pick in Settings still writes over a route that is not ours", async () => {
@@ -389,7 +322,7 @@ describe("reconcileChannelAudio — boot, a Whisper install, a provider save", (
     const settled = buildAudioModels(["cloud", "local"], true, true);
     config.read.mockResolvedValue(linked({
       models: { providers: { deepseek: { apiKey: "claw_token" } } },
-      tools: { media: { audio: { baseUrl: PROXY }, models: settled } },
+      tools: { media: { models: settled } },
     }));
     expect(await lib.reconcileChannelAudio({ trigger: "provider" })).toBe(false);
     expect(config.batch).not.toHaveBeenCalled();
@@ -400,7 +333,7 @@ describe("reconcileChannelAudio — boot, a Whisper install, a provider save", (
     store.set("stt_primary", "local");
     await lib.reconcileChannelAudio({ trigger: "boot" });
     const settled = writtenModels();
-    config.read.mockResolvedValue(linked({ tools: { media: { audio: { baseUrl: PROXY }, models: settled } } }));
+    config.read.mockResolvedValue(linked({ tools: { media: { models: settled } } }));
     config.batch.mockClear();
     expect(await lib.reconcileChannelAudio({ trigger: "boot" })).toBe(false);
     expect(config.batch).not.toHaveBeenCalled();
@@ -426,7 +359,7 @@ describe("channel voice notes under the local-only AI lock (TASK-2501)", () => {
   it("takes the cloud row and our endpoint out at boot, whatever order the owner stored", async () => {
     store.set("ai_cloud_lock", true);
     store.set("stt_primary", "cloud");
-    config.read.mockResolvedValue(heldInFile({ tools: { media: { audio: { baseUrl: PROXY }, models: [CLOUD] } } }));
+    config.read.mockResolvedValue(heldInFile({ tools: { media: { audio: { baseUrl: PROXY }, models: [OLD_CLOUD] } } }));
     expect(await lib.reconcileChannelAudio({ trigger: "boot" })).toBe(true);
     expect(writtenModels().every(isLocal)).toBe(true);
     expect(written()).toEqual(["tools.media.models", "-tools.media.audio.baseUrl"]);
@@ -502,7 +435,7 @@ describe("the local-only AI lock on channel voice notes", () => {
     store.set("ai_cloud_lock", false);
     config.read.mockResolvedValue(linked({ tools: { media: { audio: { enabled: false }, models: [] } } }));
     expect(await lib.syncChannelAudio(["cloud", "local"], false)).toBe(true);
-    expect(written()).toEqual(["tools.media.audio.baseUrl", "tools.media.models", "-tools.media.audio.enabled"]);
+    expect(written()).toEqual(["tools.media.models", "-tools.media.audio.enabled"]);
     expect(fs.existsSync(marker)).toBe(false);
     fs.rmSync(root.dir, { recursive: true, force: true });
     root.dir = "/home/clawbox/clawbox";
@@ -510,7 +443,7 @@ describe("the local-only AI lock on channel voice notes", () => {
 
   it("never turns on a switch the owner turned off", async () => {
     store.set("ai_cloud_lock", false);
-    config.read.mockResolvedValue(linked({ tools: { media: { audio: { baseUrl: PROXY, enabled: false }, models: [CLOUD] } } }));
+    config.read.mockResolvedValue(linked({ tools: { media: { audio: { enabled: false }, models: [CLOUD] } } }));
     local.installed = false;
     expect(await lib.syncChannelAudio(["cloud", "local"], false)).toBe(false);
     expect(written()).toEqual([]);

@@ -105,11 +105,8 @@ async function status() {
 
 /**
  * What a channel voice note tries, in the same order as the microphone, and —
- * when the cloud is not in it — why. Both need a ClawBox AI sign-in whose
- * profile is recorded as a key (`cloudTranscribeProblem`); past that the two
- * chains differ only by the cloud row: the microphone sends the token to the
- * proxy itself, while a channel goes through the gateway's credential for the
- * row, which the token alone does not guarantee (see `readCloudSttBacking`).
+ * when the cloud is not in it — why. Both send the ClawBox AI token to the proxy
+ * themselves, by one rule (`cloudTranscribeProblem`; see `readCloudSttBacking`).
  */
 async function channelStatus(order: SttEngine[], localInstalled: boolean, endpointConfigured: boolean) {
   const cloud = await readCloudSttBacking();
