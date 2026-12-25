@@ -1990,6 +1990,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         ...(result.model ? { model: result.model } : {}),
         ...(result.provider ? { provider: result.provider } : {}),
       })
+      // Hermes settles the turn here, so its fallback is said here too (TASK-2522).
+      const fallbackNote = describeFallbackReply(result.fallback ?? {})
+      if (fallbackNote) setMessages(prev => [...prev, { role: 'system', text: fallbackNote, timestamp: Date.now() }])
     }
     applyStreaming('')
     clearToolCalls()

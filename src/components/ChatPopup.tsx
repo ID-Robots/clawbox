@@ -7111,6 +7111,9 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       ...(result.model ? { model: result.model } : {}),
       ...(result.provider ? { provider: result.provider } : {}),
     }])
+    // Hermes settles the turn here, so its fallback is said here too (TASK-2522).
+    const fallbackNote = describeFallbackReply(result.fallback ?? {})
+    if (fallbackNote) setMessages(prev => [...prev, { role: 'system', text: fallbackNote, timestamp: Date.now() }])
     // Spoken back when a spoken question started this run.
     void maybeSpeakReplyRef.current(idempotencyKey, result.text || '', boundedAudio([...(result.audio ?? [])]))
     // Pair the synchronous guard with the state on EVERY completion path, not

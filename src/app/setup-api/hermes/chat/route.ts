@@ -58,6 +58,7 @@ import { FRESH_SESSION_NOTICE, isSlashCommandMessage, typedResetCommand } from "
 import { runHermesSlashCommand, withSessionModelNote } from "@/lib/hermes-slash-exec";
 import { hermesSessionFor, noteHermesSession, transcriptKeyFor } from "@/lib/chat-scope-server";
 import { processStore } from "@/lib/process-store";
+import type { ChatRunFailureContext } from "@/lib/chat-error-text";
 import { chatKeyUser } from "@/lib/chat-scope";
 import { isMediaOwnedBy, recordMediaOwner } from "@/lib/chat-media-owners";
 import { orgMemberStrictOf, readOrgMode } from "@/lib/org-mode-server";
@@ -384,6 +385,8 @@ interface TurnPayload {
    */
   model?: string;
   provider?: string;
+  /** Set when Hermes' own fallback answered instead of the pick (TASK-2522). */
+  fallback?: ChatRunFailureContext;
 }
 
 /** A page's turn id: its own uuid, and nothing that could be a path or a flag. */
@@ -472,7 +475,7 @@ async function settleTurn(
   sessionKey: string,
   consoleText: string,
   streamedReasoning: string,
-  served: { model?: string; provider?: string } = {},
+  served: { model?: string; provider?: string; fallback?: ChatRunFailureContext } = {},
   /** When this turn began (`LiveTurn.startedAt`): the files its reply names are a member's only if written since. */
   turnStartedAt: number | null = null,
   /** An agent role's profile home (TASK-3711): the pictures it draws are in that profile's image cache. */
@@ -694,6 +697,7 @@ async function settleTurn(
     ...(threaded ? { sessionId: threaded } : {}),
     ...(served.model ? { model: served.model } : {}),
     ...(served.provider ? { provider: served.provider } : {}),
+    ...(served.fallback ? { fallback: served.fallback } : {}),
   };
 }
 
@@ -1066,7 +1070,7 @@ async function runStreamedTurn(
           sessionKey,
           final.text,
           final.reasoning,
-          await servedPair(final, turn, threaded, usageBefore),
+          { ...(await servedPair(final, turn, threaded, usageBefore)), fallback: final.fallback },
           live.startedAt,
           roleHome,
         ),

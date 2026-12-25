@@ -115,6 +115,20 @@ describe("the full-page chat on the Hermes edition", () => {
     await waitFor(() => expect(document.body.textContent).toContain("hello back"));
   });
 
+  it("says under the reply that a fallback model wrote it (TASK-2522)", async () => {
+    box.chatResponse = () => ({
+      ok: true,
+      json: async () => ({
+        text: "hello back",
+        fallback: { model: "claude-fable-5", provider: "anthropic", reason: "rate_limit", servedModel: "deepseek-v4-flash", servedProvider: "clawai" },
+      }),
+    });
+    const textarea = await mountChatApp();
+    fireEvent.change(textarea, { target: { value: "hi" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(document.body.textContent).toContain("This reply came from deepseek-v4-flash, not claude-fable-5"));
+  });
+
   it("replays the conversation the box stored, so a reload is not an empty screen", async () => {
     await mountChatApp();
     await waitFor(() => expect(document.body.textContent).toContain("Earlier in this chat."));

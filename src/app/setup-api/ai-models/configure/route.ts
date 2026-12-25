@@ -66,6 +66,7 @@ import {
 } from "@/lib/openclaw-auth-store";
 import { logoutOpenclawAuthProfiles, providerOfProfileId, saveOpenclawApiKey, setOpenclawAuthOrder } from "@/lib/openclaw-auth-ops";
 import { enableProviderPluginOps } from "@/lib/provider-plugin-ops";
+import { readBackupChatModels } from "@/lib/automatic-model-switch";
 import { getActiveHarness } from "@/lib/harness";
 import { refreshCodingAgentToolsIfReadinessChanged } from "@/lib/coding-agent-mcp-refresh";
 import { applyLocalAiToHermes, HermesLocalApplyError } from "@/lib/hermes-local-ai";
@@ -2248,8 +2249,12 @@ async function ensureFallbackModel(
         return;
       }
 
-      await setFallbackModels([]);
-      console.log("[AI Config] Cleared stale fallback (no enabled local or ClawBox AI backup available)");
+      // Neither: the other providers the box can chat with, or none.
+      const backups = primaryModel ? await readBackupChatModels(primaryModel) : [];
+      await setFallbackModels(backups);
+      console.log(backups.length > 0
+        ? `[AI Config] Configured other connected providers as fallback models: ${logSafe(backups.join(", "))}`
+        : "[AI Config] Cleared stale fallback (no enabled local or ClawBox AI backup available)");
     },
   );
 }
@@ -4957,6 +4962,9 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
       // that decision and `models.mode` to the single pass, so the whole
       // ClawBox AI provisioning is one `config set --batch-json` (TASK-483).
       const localFallback = await pickLocalFallbackModel(config.defaultModel, undefined);
+      // ClawBox AI is the primary here and the core skips the primary, so alone
+      // it is no fallback: the other connected providers' models join it.
+      const backups = localFallback ? [] : await readBackupChatModels(config.defaultModel);
       // The two fallback outcomes keep the fatality they had when they lived in
       // ensureFallbackModel: a local fallback was written before its try block
       // and so was fatal, while the ClawBox AI one was written inside it and so
@@ -4975,10 +4983,10 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
         : {
             ops: [[
               "agents.defaults.model.fallbacks",
-              JSON.stringify([CLAWBOX_AI_MODEL]),
+              JSON.stringify([CLAWBOX_AI_MODEL, ...backups]),
               "--json",
             ]],
-            onApplied: () => console.log("[AI Config] Configured ClawBox AI as fallback model"),
+            onApplied: () => console.log(`[AI Config] Configured ClawBox AI${backups.length > 0 ? " and the other connected providers" : ""} as fallback model`),
             onError: (err) =>
               console.warn(
                 "[AI Config] Failed to configure fallback model:",

@@ -242,6 +242,31 @@ describe("carrying the picked model onto a conversation already in progress", ()
     expect(turn?.provider).toBe("anthropic");
   });
 
+  it("asks for the pick again after a fallback answered, when the next turn names no model (TASK-2522)", async () => {
+    const answer = async (sessionId: string) => {
+      fake.made.length = 0;
+      const { turn, socket } = await connect({ sessionId, model: undefined, provider: undefined });
+      const running = turn!.run(() => {});
+      await Promise.resolve();
+      socket.event("message.complete", { text: "ok", status: "complete" });
+      await running;
+      return socket.sent.filter((m) => m.method === "slash.exec").map((m) => (m.params as { command: string }).command);
+    };
+    const { turn, socket } = await connect({ model: "claude-opus-5.5", provider: "anthropic" }, null);
+    const running = turn!.run(() => {});
+    await Promise.resolve();
+    socket.event("status.update", {
+      kind: "fallback",
+      text: "⚠️ Model fallback: claude-opus-5.5 via anthropic could not respond (rate limit: HTTP 429: weekly limit); using deepseek-v4-flash via clawai.",
+    });
+    socket.event("message.complete", { text: "ok", status: "complete" });
+    await running;
+
+    // Hermes resumes the session on the fallback's model; the pick is asked for, and once it answers, no more.
+    expect(await answer("20260823_190319_3e9e35")).toEqual(["/model claude-opus-5.5 --provider anthropic --session"]);
+    expect(await answer("20260823_190319_3e9e35")).toEqual([]);
+  });
+
   it("scopes the switch to the session and never to the box default", async () => {
     // `--session` is the whole safety property: `resolve_persist_behavior`
     // returns false for it, so config.yaml is untouched and — upstream's own

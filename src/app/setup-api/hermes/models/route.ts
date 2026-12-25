@@ -3,6 +3,9 @@ export const dynamic = "force-dynamic";
 import { withProviderChangeLock } from "@/lib/provider-change-lock";
 import { cloudAiLockedResponse, isCloudAiLocked, LOCAL_AI_PROVIDER_IDS } from "@/lib/ai-cloud-lock";
 import { NextResponse } from "next/server";
+import fsp from "fs/promises";
+import yaml from "js-yaml";
+import { hermesConfigPath } from "@/lib/hermes-config-yaml";
 import { runHermesCli } from "@/lib/hermes-cli";
 import { safeHermesFailureMessage } from "@/lib/hermes-cli-message";
 import { recordExplicitModelPick } from "@/lib/explicit-model-pick";
@@ -482,5 +485,37 @@ async function postHermesModels(request: Request) {
     });
   }
 
+  await backUpHermesPick(payload, targetProvider, targetModel);
+
   return NextResponse.json({ ok: true, model: targetModel, provider: targetProvider });
+}
+
+/**
+ * Fill Hermes' `fallback_providers` when it names nothing beside the pick: an
+ * empty list ends a turn on a spent limit beside a provider that could answer
+ * it (TASK-2522). Every connected cloud provider goes in, ClawBox AI first and
+ * the pick included — Hermes skips whichever just failed, and the chat's pills
+ * change the model without a save. A list the owner made is left alone. Best
+ * effort: the pick has landed.
+ */
+async function backUpHermesPick(payload: ModelOptionsPayload, provider: string, model: string): Promise<void> {
+  const rows = payload.providers.filter((row) =>
+    row.authenticated === true && row.models.length > 0 && !LOCAL_AI_PROVIDER_IDS.includes(row.id));
+  if (payload.stale || LOCAL_AI_PROVIDER_IDS.includes(provider) || !rows.some((row) => row.id !== provider)) return;
+  try {
+    if (await readCloudProvidersHidden()) return;
+    const config = yaml.load(await fsp.readFile(hermesConfigPath(), "utf-8")) as Record<string, unknown> | null;
+    const listed = [config?.fallback_providers, config?.fallback_model].flat() as ({ provider?: unknown } | null | undefined)[];
+    if (listed.some((entry) => entry?.provider && entry.provider !== provider)) return;
+    const chain = await Promise.all(
+      [...rows.filter((row) => row.id === "clawai"), ...rows.filter((row) => row.id !== "clawai")].map(async (row) => ({
+        provider: row.id,
+        model: row.id === provider ? model : (await scopeFromPayload(payload, row.id)).defaultModel,
+      })),
+    );
+    const r = await runHermesCli(["config", "set", "fallback_providers", JSON.stringify(chain)]);
+    if (r.code !== 0) console.warn("[hermes models] fallback_providers not set:", r.code, r.stderr);
+  } catch (err) {
+    console.warn("[hermes models] could not back the pick up:", err instanceof Error ? err.message : err);
+  }
 }

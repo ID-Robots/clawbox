@@ -1,6 +1,6 @@
 import type { ChatMessage, ChatToolSummary } from "@/lib/chat-history-cache";
 import type { SlashCommand } from "@/lib/chat-slash-commands";
-import type { ChatFailureWords } from "@/lib/chat-error-text";
+import type { ChatFailureWords, ChatRunFailureContext } from "@/lib/chat-error-text";
 import type { ConversationSize } from "@/lib/chat-local-fit";
 
 /**
@@ -381,6 +381,8 @@ export interface TurnResult {
   /** What actually served this turn (not what was asked for), as the harness reports it. */
   readonly model?: string;
   readonly provider?: string;
+  /** Set when a fallback answered on a harness that settles the turn here: for `describeFallbackReply`. */
+  readonly fallback?: ChatRunFailureContext;
   /**
    * True when the harness merely ACKNOWLEDGED the turn and the answer will
    * arrive by another route (the gateway's own event stream). The caller must

@@ -2,6 +2,7 @@ import { boundedFiles, splitAssistantMedia } from "@/lib/chat-media";
 import { userTabKeyFor } from "@/lib/chat-scope";
 import { uuid, type ChatToolSummary } from "@/lib/chat-history-cache";
 import { isSlashCommand, typedResetCommand, type SlashCommand } from "@/lib/chat-slash-commands";
+import type { ChatRunFailureContext } from "@/lib/chat-error-text";
 import type { ConversationSize } from "@/lib/chat-local-fit";
 import { HERMES_AUTO_PROVIDER, hermesProviderLabel } from "@/lib/hermes-providers";
 import { confirmSessionStillValid } from "@/lib/session-expiry";
@@ -211,6 +212,11 @@ function isHistoryMessage(row: unknown): row is HistoryMessage {
     typeof value.text === "string" &&
     typeof value.timestamp === "number"
   );
+}
+
+/** The fallback a settled turn reports, when another model answered it (TASK-2522). */
+function fallbackOf(data: Record<string, unknown>): ChatRunFailureContext | undefined {
+  return data.fallback && typeof data.fallback === "object" ? data.fallback : undefined;
 }
 
 /** Is this the streamed answer, or the ordinary one-shot JSON body? */
@@ -704,6 +710,7 @@ export class HermesAdapter implements HarnessAdapter {
       // the whole reason the record exists.
       ...(typeof data.model === "string" && data.model ? { model: data.model } : {}),
       ...(typeof data.provider === "string" && data.provider ? { provider: data.provider } : {}),
+      ...(fallbackOf(data) ? { fallback: fallbackOf(data) } : {}),
     };
   }
 
@@ -960,8 +967,10 @@ export class HermesAdapter implements HarnessAdapter {
    * model it already held, so that stays. A session this turn OPENED with
    * nothing recorded is unknown, and unknown claims nothing.
    */
-  private holdSessionModel(key: string, resumed: string | undefined, data: Record<string, unknown>): void {
+  private holdSessionModel(key: string, resumed: string | undefined, turn: Record<string, unknown>): void {
     const threaded = this.sessions.get(key);
+    // A fallback answers one turn; the session stays on the pick it stood in for.
+    const data: Record<string, unknown> = { ...(fallbackOf(turn) ?? turn) };
     const model = typeof data.model === "string" ? data.model.trim() : "";
     if (!threaded) {
       this.sessionModels.delete(key);

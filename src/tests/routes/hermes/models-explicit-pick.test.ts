@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * TASK-713 — the Hermes picker is one of the two places an owner CHOOSES a
@@ -34,6 +37,7 @@ vi.mock("@/lib/provider-verified", () => ({ readProviderVerified: vi.fn(async ()
 vi.mock("@/lib/config-store", () => ({
   setMany: setManyMock,
   getKnown: vi.fn(async () => ({ value: undefined, known: true })),
+  getKnownMany: vi.fn(async () => ({ values: {}, known: true })),
   // `get`/`set` are how the link reads and clears the persisted ClawBox AI
   // credential refusal — the record that decides whether the image slot may be
   // armed. Both calls sit inside a catch that answers a DEFAULT, so omitting
@@ -115,5 +119,44 @@ describe("POST /setup-api/hermes/models and the owner's explicit pick", () => {
     expect(await save({ provider: "anthropic", model: "anthropic/claude-opus-5" })).toBe(200);
 
     expect(recordedPicks()).toEqual({ anthropic: "anthropic/claude-opus-5" });
+  });
+});
+
+/** The `fallback_providers` this save wrote, if any. */
+function writtenChain(): unknown {
+  const call = runHermesCliMock.mock.calls.find(([args]) => args[1] === "set" && args[2] === "fallback_providers");
+  return call ? JSON.parse(call[0][3]) : undefined;
+}
+
+describe("POST /setup-api/hermes/models and Hermes' own fallback list (TASK-2522)", () => {
+  let home: string;
+  const clawai = { ...PAYLOAD.providers[0], id: "clawai", name: "ClawBox AI", models: [{ id: "deepseek-v4-flash", description: "" }] };
+
+  beforeEach(() => {
+    home = mkdtempSync(path.join(tmpdir(), "hermes-fallback-"));
+    vi.stubEnv("HERMES_HOME", home);
+    getModelOptionsMock.mockResolvedValue({ ...structuredClone(PAYLOAD), providers: [PAYLOAD.providers[0], clawai] });
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["no list", "model:\n  provider: anthropic\n"],
+    ["a list naming only the pick's provider", "fallback_providers:\n  - provider: anthropic\n    model: anthropic/claude-fable-5\n"],
+  ])("names every connected provider, ClawBox AI first, over %s", async (_what, config) => {
+    writeFileSync(path.join(home, "config.yaml"), config);
+    expect(await save({ provider: "anthropic", model: "anthropic/claude-opus-5" })).toBe(200);
+    expect(writtenChain()).toEqual([
+      { provider: "clawai", model: "deepseek-v4-flash" },
+      { provider: "anthropic", model: "anthropic/claude-opus-5" },
+    ]);
+  });
+
+  it("leaves the owner's own list alone", async () => {
+    writeFileSync(path.join(home, "config.yaml"), "fallback_providers:\n  - provider: nous\n    model: hermes-4\n");
+    expect(await save({ provider: "anthropic", model: "anthropic/claude-opus-5" })).toBe(200);
+    expect(writtenChain()).toBeUndefined();
   });
 });

@@ -48,6 +48,8 @@ vi.mock("@/lib/config-store", () => ({
   // The owner's explicit model picks are read and cleared through the tri-state
   // reader, so a store that cannot be read is not mistaken for an empty one.
   getKnown: vi.fn(),
+  // Asked by the picker's rows, which name the backup provider (cloud-providers-server.ts).
+  getKnownMany: vi.fn(async () => ({ values: {}, known: true })),
   setMany: vi.fn(),
   // The route reads and clears the persisted credential refusal through these
   // (@/lib/clawai-credential-refusal). Omit them and the calls throw inside
@@ -2653,6 +2655,25 @@ describe("POST /setup-api/ai-models/configure", () => {
     const commands = configSetCommands(vi.mocked(runOpenclawConfigSet), vi.mocked(runOpenclawConfigSetBatch));
     expect(commands).not.toContain('config set agents.defaults.model.fallbacks ["deepseek/deepseek-v4-flash"] --json');
     expect(commands).toContain("config set agents.defaults.model.fallbacks [] --json");
+  });
+
+  // Without these the list was empty, or named only the primary itself, and a
+  // spent limit ended the turn on `next=none` beside a provider that could answer.
+  it.each([
+    ["ClawBox AI is the new primary", { provider: "clawai", apiKey: "claw_token_abc" }, ["deepseek/deepseek-v4-flash", "anthropic/claude-opus-4-8"]],
+    ["the box has neither Local AI nor ClawBox AI", { provider: "openai", apiKey: "sk-openai-key" }, ["anthropic/claude-opus-4-8"]],
+  ])("backs the primary up with another connected provider when %s", async (_when, save, list) => {
+    mockReadOpenClawConfig.mockResolvedValue({
+      auth: { profiles: { "anthropic:default": { provider: "anthropic", mode: "api_key" } } },
+      models: { providers: { anthropic: { models: [{ id: "claude-opus-4-8", name: "Opus" }] } } },
+      agents: { defaults: { model: { primary: "anthropic/claude-opus-4-8", fallbacks: [] } } },
+    });
+
+    await configurePost(jsonRequest(save));
+
+    const commands = configSetCommands(vi.mocked(runOpenclawConfigSet), vi.mocked(runOpenclawConfigSetBatch));
+    expect(commands.filter((command) => command.includes("agents.defaults.model.fallbacks")))
+      .toEqual([`config set agents.defaults.model.fallbacks ${JSON.stringify(list)} --json`]);
   });
 
   it("turns a switched-off provider back on when the owner connects it", async () => {
