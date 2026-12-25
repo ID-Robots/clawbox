@@ -340,6 +340,19 @@ describe("a renewal answered after the phone left the session", () => {
     expect(await box.pairing.listPairedDevices({ username: OWNER, isOwner: true })).toHaveLength(1);
   });
 
+  it("Lock ends the phone's notifications, and a switch-on sent before it does not bring them back", async () => {
+    const push = { endpoint: "https://fcm.googleapis.com/fcm/send/placeholder", p256dh: "p", auth: "a", gen: 0 };
+    const notified = async () => (await box.pairing.ownerPushDevices()).map((d) => d.id);
+    const { cookie } = await heldRenewal();
+    const { id } = config().paired_devices[0];
+    await box.pairing.setPairedDevicePush(id, push);
+    expect(await notified()).toEqual([id]);
+    await box.logout.POST(request("/login-api/logout", cookie, "POST"));
+    expect(await notified()).toEqual([]);
+    expect(await box.pairing.setPairedDevicePush(id, push)).toBe(false);
+    expect(await notified()).toEqual([]);
+  });
+
   it("Lock on one phone leaves another phone and the owner's browser signed in", async () => {
     const other = (await pairPhone()).value;
     const { cookie } = await heldRenewal();

@@ -388,7 +388,8 @@ export async function forgetPairedDevices(username: string | null, keepPd?: stri
 /**
  * The phone's own browser left its paired session — Lock, or a sign-in that
  * replaces it: from here on every cookie naming the phone is refused, so a
- * renewal answered late cannot bring the session back (TASK-3923). The phone
+ * renewal answered late cannot bring the session back (TASK-3923). Its
+ * notifications end too: it could no longer switch them off itself. The phone
  * stays in the list. `claims` are the request's cookie's, VERIFIED; any other
  * session is left alone. Throws when it cannot be recorded.
  */
@@ -400,6 +401,7 @@ export async function endPairedSession(claims: Record<string, unknown> | null): 
     const device = devices.find((d) => d.id === id);
     if (!device || device.signedOut) return;
     device.signedOut = true;
+    delete device.push;
     await setMany({ [PAIRED_DEVICES_CONFIG_KEY]: devices });
   });
 }
@@ -482,7 +484,7 @@ export async function setPairedDevicePush(id: string, push: (DevicePush & { gen:
     const device = devices.find((d) => d.id === id);
     if (!device) return false;
     if (push) {
-      if (device.username !== getSystemUsername() || !deviceLive(device, null, now)) return false;
+      if (device.username !== getSystemUsername() || device.signedOut || !deviceLive(device, null, now)) return false;
       if ((await generationNow().catch(() => null)) !== push.gen) return false;
       device.push = { endpoint: push.endpoint, p256dh: push.p256dh, auth: push.auth, gen: push.gen };
     } else if (device.push !== undefined) {
