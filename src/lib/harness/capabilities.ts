@@ -20,6 +20,12 @@ export interface HarnessFacts {
   /** A ClawBox AI device credential exists, in either edition's store. */
   hasClawaiToken: boolean;
   /**
+   * An OpenClaw box under the local-only AI lock, where the credential above
+   * reads as absent (TASK-4000). The microphone stays: a recording is written
+   * by the box's own engine, or answered with what to set up instead.
+   */
+  openclawCloudAiLocked?: boolean;
+  /**
    * The installed `hermes` understands `chat --image`.
    *
    * A PROBED fact rather than a compile-time constant, because upstream
@@ -283,7 +289,7 @@ export function capabilitiesFor(id: HarnessId, facts: HarnessFacts): HarnessCapa
     // edition-neutral. Hardcoding `true` put a microphone on an OpenClaw box
     // whose owner never linked ClawBox AI, where every recording was uploaded,
     // refused, and thrown away.
-    canTranscribe: facts.hasClawaiToken,
+    canTranscribe: facts.hasClawaiToken || facts.openclawCloudAiLocked === true,
     // Honest on OpenClaw too: pictures are generated through the ClawBox AI
     // credential, and a box whose owner never linked one cannot make them.
     //

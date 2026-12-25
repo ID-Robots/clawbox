@@ -414,7 +414,7 @@ export async function reconcileHermesChannelAudio(): Promise<boolean> {
 
 export interface ReconcileChannelAudioOptions {
   /** For the log line, so the passes are tellable apart in the journal. */
-  trigger: "boot" | "provider" | "whisper-install";
+  trigger: "boot" | "provider" | "whisper-install" | "local-only";
   /**
    * Ask python again whether faster-whisper imports. An install that has just
    * finished would otherwise read the "missing" the panel cached a moment

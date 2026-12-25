@@ -99,6 +99,7 @@ async function fetchFacts(signal?: AbortSignal): Promise<ProbedFacts | null> {
     return {
       facts: {
         hasClawaiToken: data.facts?.hasClawaiToken === true,
+        openclawCloudAiLocked: data.facts?.openclawCloudAiLocked === true,
         hermesSupportsImages: data.facts?.hermesSupportsImages === true,
         hermesHasVisionRoute: data.facts?.hermesHasVisionRoute === true,
         openclawCannotSeePictures: data.facts?.openclawCannotSeePictures === true,

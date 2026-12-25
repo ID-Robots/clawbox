@@ -28,7 +28,12 @@
 // fault here lets the call go — a timed-out or throwing handler would FAIL the
 // call, and a cap that cannot be checked must not stop an agent.
 
-import { createGate, primaryModelRef } from "./spend-cap.mjs";
+//
+// It also refuses the tools that need a cloud AI model while Local-only mode is
+// on (TASK-4000), as the Hermes plugin of the same name does: `before_tool_call`,
+// which needs no grant.
+
+import { createGate, localOnlyRefusal, primaryModelRef } from "./spend-cap.mjs";
 
 /** The plugin id, which must match `openclaw.plugin.json` and the config key. */
 const PLUGIN_ID = "clawbox-spend-cap";
@@ -74,6 +79,10 @@ const clawboxSpendCapPlugin = {
       }
       if (!answer.allowed) throw new Error(answer.reason);
       return undefined;
+    });
+    api.on("before_tool_call", async (event) => {
+      const blockReason = localOnlyRefusal(event?.toolName, event?.params);
+      return blockReason ? { block: true, blockReason } : undefined;
     });
   },
 };

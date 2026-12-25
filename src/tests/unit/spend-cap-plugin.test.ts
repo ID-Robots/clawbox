@@ -112,8 +112,30 @@ describe("OpenClaw plugin hooks", () => {
   const writeCaps = (agents: Record<string, Record<string, number>>) =>
     fs.writeFileSync(path.join(root, "data", "agent-spend-caps.json"), JSON.stringify(capsFile(agents)));
 
-  it("registers the two gates", () => {
-    expect(Object.keys(handlers).sort()).toEqual(["before_agent_reply", "before_model_request"]);
+  it("registers the two gates and the Local-only one", () => {
+    expect(Object.keys(handlers).sort()).toEqual(["before_agent_reply", "before_model_request", "before_tool_call"]);
+  });
+
+  it("refuses the tools that need a cloud AI model while Local-only mode is on (TASK-4000)", async () => {
+    const store = (text: string) => fs.writeFileSync(path.join(root, "data", "config.json"), text);
+    const blocked = async (toolName: string, params = {}) =>
+      ((await handlers.before_tool_call({ toolName, params }, {})) as { block?: boolean; blockReason?: string } | undefined)?.block === true;
+    expect(await blocked("image_generate")).toBe(false);
+    for (const unlocked of ["{}", '{"ai_cloud_lock":false}']) {
+      store(unlocked);
+      expect(await blocked("image_generate")).toBe(false);
+    }
+    for (const locked of ['{"ai_cloud_lock":true}', '{"ai_cloud_lock":"pinned"}', '{"local_only_mode":true}', "{ torn"]) {
+      store(locked);
+      for (const tool of ["image_generate", "video_generate", "music_generate", "x_search"]) expect([locked, tool, await blocked(tool)]).toEqual([locked, tool, true]);
+      expect(await blocked("view_image", { model: "deepseek/deepseek-v4-flash" })).toBe(true);
+      expect(await blocked("view_image", { model: "ollama/qwen3-vl" })).toBe(false);
+      expect(await blocked("view_image")).toBe(false);
+      expect(await blocked("web_fetch")).toBe(false);
+    }
+    expect(await handlers.before_tool_call({ toolName: "image_generate", params: {} }, {})).toEqual({
+      block: true, blockReason: expect.stringMatching(/^Local-only mode is on, and this needs a cloud AI model\./),
+    });
   });
 
   it("does nothing at all with no caps file", async () => {

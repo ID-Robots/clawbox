@@ -1,0 +1,404 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync, spawnSync } from "child_process";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { NextRequest } from "next/server";
+
+// Starts a real process (python3): past vitest's 5 s default on a loaded runner.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+/**
+ * OpenClaw's Local-only mode holds the cloud AI lock (TASK-4000): the primary
+ * it flips is only the chat, and speech, pictures and channel voice notes ask
+ * the lock. The settings store, openclaw.json, the routes and the gateway's own
+ * start script are real here; the gateway and the network are not.
+ */
+
+// The settings store reads its root once, at import.
+const box = vi.hoisted(() => {
+  const dir = `${process.env.TMPDIR ?? "/tmp"}/clawbox-openclaw-local-only-${process.pid}-${process.hrtime.bigint()}`;
+  const saved = { HOME: process.env.HOME, CLAWBOX_ROOT: process.env.CLAWBOX_ROOT, OPENCLAW_HOME: process.env.OPENCLAW_HOME };
+  process.env.HOME = dir;
+  process.env.CLAWBOX_ROOT = dir;
+  process.env.OPENCLAW_HOME = `${dir}/.openclaw`;
+  return { dir, saved };
+});
+
+const gateway = vi.hoisted(() => ({ batch: vi.fn(), unset: vi.fn(), restart: vi.fn(), aligned: Promise.resolve() as Promise<unknown>, aligns: 0 }));
+vi.mock("@/lib/gateway-hot-apply", async (importOriginal) =>
+  (await import("@/tests/helpers/gateway-hot-apply")).gatewayHotApplyMock(importOriginal));
+vi.mock("@/lib/openclaw-config", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/openclaw-config")>()),
+  callGatewayRpc: vi.fn(),
+  gatewayIsAbsent: () => false,
+  openclawIsAbsent: () => false,
+  restartGateway: gateway.restart,
+  runOpenclawConfigSet: (op: string[]) => gateway.batch([op]),
+  runOpenclawConfigSetBatch: gateway.batch,
+  runOpenclawConfigUnset: gateway.unset,
+}));
+// The real one, with its end to wait for: the switch runs it after it answered.
+vi.mock("@/lib/stt-channel", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/stt-channel")>();
+  return {
+    ...actual,
+    reconcileChannelAudio: (options: Parameters<typeof actual.reconcileChannelAudio>[0]) => {
+      gateway.aligns += 1;
+      return (gateway.aligned = actual.reconcileChannelAudio(options));
+    },
+  };
+});
+vi.mock("@/lib/harness", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/harness")>()),
+  getActiveHarness: async () => "openclaw",
+}));
+vi.mock("@/app/setup-api/ai-models/catalog/route", () => ({ notifyProviderSetChanged: vi.fn(), refreshInBackground: vi.fn() }));
+vi.mock("@/lib/openclaw-session-store", () => ({ listAgentIds: () => [], sessionStorePath: () => null, readSessionEntries: () => [] }));
+// No engine of the box's own: whatever still answers, answers from the cloud.
+vi.mock("@/lib/stt-local", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/stt-local")>()),
+  localSttInstalled: async () => ({ installed: false, detail: "The on-box transcriber is not installed." }),
+}));
+vi.mock("@/lib/stt-remux", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/stt-remux")>()),
+  audioForCloud: async (audio: object) => ({ ...audio, prepared: "as-is" }),
+}));
+
+import { adoptLocalOnlyLock, isCloudAiLocked, readCloudAiLock, writeCloudAiLock } from "@/lib/ai-cloud-lock";
+import { getAll, setMany } from "@/lib/config-store";
+import { POST } from "@/app/setup-api/local-ai/exclusive/route";
+import { localOnlyRefusal } from "../../../scripts/openclaw-plugins/clawbox-spend-cap/spend-cap.mjs";
+
+type Json = Record<string, unknown>;
+const REPO = path.resolve(__dirname, "../../..");
+const SCRIPT = path.join(REPO, "scripts/gateway-pre-start.sh");
+const hasPython3 = spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0;
+const STORE = path.join(box.dir, "data", "config.json");
+const HELD = path.join(box.dir, "data", ".media-local-only-held.json");
+const CONFIG = path.join(box.dir, ".openclaw", "openclaw.json");
+const PROXY = "https://clawbox.com/api/ai";
+const FLASH = "deepseek/deepseek-v4-flash";
+const LOCAL = "llamacpp/gemma4-e2b-it-q4_0";
+/** A linked box as ClawBox AI's sign-in leaves it: chat, pictures, voice and transcription in the cloud. */
+const LINKED = {
+  auth: { profiles: { "deepseek:default": { provider: "deepseek", mode: "api_key" } } },
+  models: {
+    providers: {
+      deepseek: { baseUrl: PROXY, apiKey: "claw_testtoken0000000000000000000", models: [{ id: "deepseek-v4-flash", input: ["text", "image"] }] },
+      llamacpp: { baseUrl: "http://127.0.0.1:8080/v1", models: [{ id: "gemma4-e2b-it-q4_0", input: ["text"] }] },
+    },
+  },
+  agents: { defaults: { model: { primary: FLASH, fallbacks: [] }, imageModel: { primary: FLASH } } },
+  tools: {
+    media: {
+      audio: { baseUrl: PROXY },
+      models: [{ provider: "openai", model: "gpt-4o-mini-transcribe", profile: "deepseek:default", capabilities: ["audio"] }],
+    },
+  },
+  tts: {
+    provider: "openai",
+    providers: { openai: { baseUrl: PROXY, apiKey: "claw_testtoken0000000000000000000", model: "gpt-4o-mini-tts", voice: "alloy", clawboxManaged: true } },
+  },
+};
+
+const config = () => JSON.parse(fs.readFileSync(CONFIG, "utf-8")) as typeof LINKED & Json;
+const writeConfig = (next: unknown) => fs.writeFileSync(CONFIG, JSON.stringify(next));
+const store = () => JSON.parse(fs.readFileSync(STORE, "utf-8")) as Json;
+const json = (url: string, body: Json) => new Request(`http://localhost${url}`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+const toggle = async (enabled: boolean) => {
+  const before = gateway.aligns;
+  const res = await POST(json("/setup-api/local-ai/exclusive", { enabled }));
+  // Not an assertion: the cases below say what a switch without it does wrong.
+  if (res.ok) await vi.waitFor(() => expect(gateway.aligns).toBe(before + 1)).catch(() => undefined);
+  await gateway.aligned;
+  return { status: res.status, body: (await res.json()) as Json };
+};
+
+beforeAll(() => {
+  fs.mkdirSync(path.join(box.dir, ".openclaw"), { recursive: true });
+});
+
+afterAll(() => {
+  vi.unstubAllGlobals();
+  for (const [key, value] of Object.entries(box.saved)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  fs.rmSync(box.dir, { recursive: true, force: true });
+});
+
+beforeEach(async () => {
+  fs.rmSync(path.join(box.dir, "data"), { recursive: true, force: true });
+  await setMany({ local_ai_model: LOCAL });
+  writeConfig(LINKED);
+  gateway.restart.mockReset().mockResolvedValue(undefined);
+  const assign = (next: Json, key: string, value?: string) => {
+    const at = key.split(".");
+    const last = at.pop() as string;
+    let node = next;
+    for (const step of at) node = (node[step] ??= {}) as Json;
+    if (value === undefined) delete node[last];
+    else node[last] = JSON.parse(value);
+    return next;
+  };
+  gateway.batch.mockReset().mockImplementation(async (ops: string[][]) => writeConfig(ops.reduce((next, [key, value]) => assign(next, key, value), config() as Json)));
+  gateway.unset.mockReset().mockImplementation(async (key: string) => writeConfig(assign(config(), key)));
+});
+
+describe("the switch and the lock", () => {
+  it("On sets the lock with the mode, before the gateway restarts; Off gives back the unlocked box", async () => {
+    gateway.restart.mockImplementation(async () => {
+      expect([store().local_only_mode === true, await isCloudAiLocked()]).toEqual(gateway.restart.mock.calls.length === 1 ? [true, true] : [false, false]);
+    });
+    expect((await toggle(true)).status).toBe(200);
+    expect(store()).toMatchObject({ local_only_mode: true, ai_cloud_lock: true });
+    expect((await toggle(false)).status).toBe(200);
+    // Nothing of the mode's is left behind, the lock's key included.
+    expect(store()).toEqual({ local_ai_model: LOCAL });
+    expect(gateway.restart).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives back a lock set by hand before the mode, pinned or not", async () => {
+    for (const [pinned, stored] of [[false, true], [true, "pinned"]] as const) {
+      await writeCloudAiLock({ locked: true, pinned });
+      await toggle(true);
+      expect(store().ai_cloud_lock).toBe(stored);
+      await toggle(false);
+      expect(store()).toEqual({ local_ai_model: LOCAL, ai_cloud_lock: stored });
+    }
+  });
+
+  it("leaves a lock pinned while the mode was on", async () => {
+    await toggle(true);
+    await writeCloudAiLock({ locked: true, pinned: true });
+    await toggle(false);
+    expect(await readCloudAiLock()).toEqual({ locked: true, pinned: true });
+  });
+
+  it("a failed switch leaves the mode and the lock as they were", async () => {
+    gateway.batch.mockRejectedValueOnce(new Error("refused"));
+    expect((await toggle(true)).status).toBe(500);
+    expect(store().local_only_mode).toBeUndefined();
+    expect(store().ai_cloud_lock).toBeUndefined();
+
+    await toggle(true);
+    const on = store();
+    gateway.batch.mockRejectedValueOnce(new Error("refused"));
+    expect((await toggle(false)).status).toBe(500);
+    expect(store()).toEqual(on);
+    // And the retry still has the earlier value.
+    await toggle(false);
+    expect(await isCloudAiLocked()).toBe(false);
+  });
+
+  it("does not leave the mode standing without its model, or carry its lock to the other harness", async () => {
+    await toggle(true);
+    const { POST: localAi } = await import("@/app/setup-api/local-ai/route");
+    const off = await localAi(json("/setup-api/local-ai", { action: "disable" }));
+    expect([off.status, (await off.json()).code]).toEqual([409, "local_only_mode"]);
+    const { preflightSwap } = await import("@/lib/harness-swap");
+    expect(await preflightSwap("hermes", { updateLocked: async () => false })).toMatchObject({ status: 409, code: "local_only_mode" });
+  });
+});
+
+describe("a box whose mode was on before the mode set the lock", () => {
+  beforeEach(() => setMany({ local_only_mode: true, local_only_saved_primary: FLASH }));
+
+  it("gets the lock at the web server's start, once, and Off takes it away again", async () => {
+    expect(await isCloudAiLocked()).toBe(false);
+    expect(await adoptLocalOnlyLock()).toBe(true);
+    expect(await isCloudAiLocked()).toBe(true);
+    const adopted = store();
+    expect(await adoptLocalOnlyLock()).toBe(false);
+    expect(store()).toEqual(adopted);
+    await toggle(false);
+    expect(await isCloudAiLocked()).toBe(false);
+  });
+
+  it("keeps a lock its owner had set by hand as the earlier one", async () => {
+    await writeCloudAiLock({ locked: true, pinned: false });
+    await adoptLocalOnlyLock();
+    await toggle(false);
+    expect(await isCloudAiLocked()).toBe(true);
+  });
+
+  it("is asked at every start, on an OpenClaw box only, before the server answers", () => {
+    const boot = fs.readFileSync(path.join(REPO, "src/instrumentation.ts"), "utf-8");
+    expect(boot).toMatch(/if \(!gatewayIsAbsent\(\) && \(await adoptLocalOnlyLock\(\)\)\)/);
+  });
+
+  it("writes nothing on a box whose mode is off", async () => {
+    await setMany({ local_only_mode: undefined, local_only_saved_primary: undefined });
+    expect(await adoptLocalOnlyLock()).toBe(false);
+    expect(store()).toEqual({ local_ai_model: LOCAL });
+  });
+});
+
+describe("with the mode on, nothing of these goes to the cloud", () => {
+  const cloud = vi.fn();
+  const recording = () => {
+    const form = new FormData();
+    form.set("file", new Blob([new Uint8Array(Buffer.from("a recording"))], { type: "audio/webm" }), "recording.webm");
+    return new NextRequest("http://localhost/setup-api/chat/transcribe", { method: "POST", body: form } as unknown as ConstructorParameters<typeof NextRequest>[1]);
+  };
+  const PICTURE = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  /** Every path of the card the web server owns: what it asks, and the code of its refusal. */
+  const PATHS: [string, () => Promise<unknown>][] = [
+    ["chat transcription", async () => (await (await import("@/app/setup-api/chat/transcribe/route")).POST(recording())).json()],
+    ["voice sample", async () => (await (await import("@/app/setup-api/tts/sample/route")).POST(json("/setup-api/tts/sample", { text: "Hello", engine: "cloud" }))).json()],
+    ["spoken reply", async () => (await (await import("@/app/setup-api/tts/speak/route")).POST(json("/setup-api/tts/speak", { text: "Hello" }))).json()],
+    ["picture description", async () => (await import("@/lib/vision-describe")).describeImage(PICTURE)],
+    ["picture generation", async () => (await import("@/lib/harness/clawai-images")).generateClawaiImageBytes("a cat")],
+  ];
+
+  beforeEach(async () => {
+    cloud.mockReset().mockImplementation(async (url: unknown) => { throw new Error(`asked ${String(url)}`); });
+    vi.stubGlobal("fetch", cloud);
+    await setMany({ voice_auto_reply: true, clawai_token: "claw_testtoken0000000000000000000" });
+  });
+
+  it.each(PATHS)("%s asks the cloud before the switch, and never after it", async (_name, ask) => {
+    const outcome = () => ask().then((answer) => answer, (err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }));
+    await outcome();
+    expect(cloud.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith(PROXY))).not.toEqual([]);
+
+    await toggle(true);
+    cloud.mockClear();
+    const answer = JSON.stringify(await outcome());
+    expect(cloud.mock.calls.map(([url]) => String(url))).toEqual([]);
+    // In words, not silence.
+    expect(answer).toMatch(/"(error|message)":"[A-Z][^"]{20,}/);
+  });
+
+  it("the gateway's picture tool is refused before it runs", async () => {
+    const env = { CLAWBOX_ROOT: box.dir } as unknown as NodeJS.ProcessEnv;
+    expect(localOnlyRefusal("image_generate", {}, env)).toBeNull();
+    await toggle(true);
+    expect(localOnlyRefusal("image_generate", {}, env)).toMatch(/turn the mode off in Settings/);
+  });
+});
+
+/** The gateway start's transcription part, whole, over openclaw.json as it is: what a restart does to it. */
+function gatewayStart(): { changed: boolean; lockApplied: boolean; vision: string | null } {
+  const src = fs.readFileSync(SCRIPT, "utf-8");
+  const part = (from: string, to: string) => {
+    const start = src.indexOf(from);
+    const end = src.indexOf(to, start);
+    if (start < 0 || end < 0) throw new Error(`block not found: ${from}`);
+    return src.slice(start, end);
+  };
+  const program = [
+    "import json, os, re, sys",
+    "cfg = json.load(open(sys.argv[1]))",
+    "changed = False",
+    "CLAWBOX_OPENCLAW_V2 = True",
+    'agents_defaults = cfg.setdefault("agents", {}).setdefault("defaults", {})',
+    '_agents_block = cfg["agents"]',
+    'deepseek_provider = cfg["models"]["providers"]["deepseek"]',
+    part("# Migration: ClawBox AI is ONE model (TASK-2261).", "# Migration: ClawBox AI image generation."),
+    "_clawai_openai_route_is_ours = True",
+    `_clawai_proxy_base_url = ${JSON.stringify(PROXY)}`,
+    part("# Migration: ClawBox AI speech to text.", "# Migration: ClawBox AI cloud voice"),
+    "json.dump(cfg, open(sys.argv[1], 'w'))",
+    "for _file in (globals().get('_clawbox_media_held_to_remove'), _clawbox_audio_mark_to_remove):",
+    "    if _file: os.unlink(_file)",
+    "print(json.dumps({'changed': changed, 'lockApplied': _clawbox_lock_applied, 'vision': globals().get('_vision_verdict')}))",
+  ].join("\n");
+  const env = { ...process.env, CLAWBOX_DEVICE_STORE: STORE, CLAWBOX_VISION_PROBE: "", HOME: box.dir };
+  const out = execFileSync("python3", ["-c", program, CONFIG], { encoding: "utf-8", env, stdio: ["ignore", "pipe", "pipe"] }).trim().split("\n");
+  return JSON.parse(out[out.length - 1]);
+}
+
+(hasPython3 ? describe : describe.skip)("the gateway's own start, with the mode on", () => {
+  const OWN_ROW = { provider: "groq", model: "whisper-large-v3", capabilities: ["audio"] };
+  const LAN_ROW = { provider: "openai", model: "whisper-1", baseUrl: "http://nas.lan:8000/v1", capabilities: ["audio"] };
+
+  it("leaves channel voice notes and pictures no cloud model, and gives both back when the mode goes off", async () => {
+    // The vision check posts its picture here, if it asks at all.
+    await setMany({ clawai_vision_probe_url: "http://127.0.0.1:9" });
+    const starts: ReturnType<typeof gatewayStart>[] = [];
+    gateway.restart.mockImplementation(async () => { starts.push(gatewayStart()); });
+    await toggle(true);
+    expect(starts).toMatchObject([{ changed: true, lockApplied: true, vision: "unknown" }]);
+    const locked = config();
+    expect(locked.agents.defaults.imageModel).toEqual({ primary: LOCAL });
+    expect(locked.tools.media).toEqual({ models: [], audio: { enabled: false } });
+    expect(fs.statSync(HELD).mode & 0o777).toBe(0o600);
+    // The next start finds nothing left to do.
+    expect(gatewayStart().changed).toBe(false);
+    expect(config()).toEqual(locked);
+
+    await toggle(false);
+    expect(config().agents).toEqual(LINKED.agents);
+    expect(config().tools.media).toEqual(LINKED.tools.media);
+    expect(fs.existsSync(HELD)).toBe(false);
+  });
+
+  it("does the same on a box updated with the mode on, before the web server has stored the lock", async () => {
+    await setMany({ local_only_mode: true });
+    expect(await isCloudAiLocked()).toBe(false);
+    gatewayStart();
+    expect(config().agents.defaults.imageModel).toEqual({ primary: LOCAL });
+    expect(config().tools.media.models).toEqual([]);
+  });
+
+  it("holds the owner's own cloud models aside, keeps what is on their network, and gives back the very same", async () => {
+    const own = structuredClone(LINKED) as Json & typeof LINKED;
+    Object.assign(own.agents.defaults, { imageModel: { primary: FLASH, fallbacks: ["google/gemini-3-flash"] }, pdfModel: "anthropic/claude-opus-5" });
+    own.tools.media = { audio: {}, models: [OWN_ROW, LAN_ROW] } as never;
+    writeConfig(own);
+    await toggle(true);
+    gatewayStart();
+    expect(config().agents.defaults).toMatchObject({ imageModel: { primary: LOCAL }, pdfModel: { primary: LOCAL } });
+    expect(config().tools.media.models).toEqual([LAN_ROW]);
+    await toggle(false);
+    gatewayStart();
+    expect(config().agents.defaults).toMatchObject({ imageModel: { primary: FLASH, fallbacks: ["google/gemini-3-flash"] }, pdfModel: "anthropic/claude-opus-5" });
+    expect(config().tools.media).toEqual(own.tools.media);
+  });
+
+  it("takes the cloud out again when the config came back with it, and still remembers the first value", async () => {
+    const own = structuredClone(LINKED) as Json & typeof LINKED;
+    own.tools.media = { audio: {}, models: [OWN_ROW] } as never;
+    writeConfig(own);
+    await toggle(true);
+    gatewayStart();
+    // A gateway config write that failed, or a restored copy of the config.
+    writeConfig(own);
+    expect(gatewayStart()).toMatchObject({ changed: true, lockApplied: true });
+    expect(config().agents.defaults.imageModel).toEqual({ primary: LOCAL });
+    expect(config().tools.media.models).toEqual([]);
+    await toggle(false);
+    gatewayStart();
+    expect(config().agents.defaults.imageModel).toEqual({ primary: FLASH });
+    expect(config().tools.media.models).toEqual([OWN_ROW]);
+  });
+
+  it("keeps a picture model on the box, and one the owner picked while the mode was on", async () => {
+    const own = structuredClone(LINKED);
+    own.agents.defaults.imageModel = { primary: "ollama/qwen3-vl" };
+    writeConfig(own);
+    await toggle(true);
+    gatewayStart();
+    expect(config().agents.defaults.imageModel).toEqual({ primary: "ollama/qwen3-vl" });
+
+    writeConfig({ ...config(), agents: LINKED.agents });
+    gatewayStart();
+    const picked = config();
+    picked.agents.defaults.imageModel = { primary: "ollama/qwen3-vl" };
+    writeConfig(picked);
+    await toggle(false);
+    gatewayStart();
+    expect(config().agents.defaults.imageModel).toEqual({ primary: "ollama/qwen3-vl" });
+  });
+});
+
+it("the settings store is this test's own", async () => {
+  expect(Object.keys(await getAll())).toContain("local_ai_model");
+  expect(box.dir.startsWith(process.env.TMPDIR ?? os.tmpdir())).toBe(true);
+});

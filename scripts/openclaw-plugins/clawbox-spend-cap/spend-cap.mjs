@@ -123,6 +123,28 @@ export function createGate({ runtime = "openclaw", readCaps = createCapsReader()
   };
 }
 
+/** Tools whose model is always a cloud one, and tools that look at a picture with the model their call names. */
+const CLOUD_AI_TOOLS = new Set(["image_generate", "video_generate", "music_generate", "x_search"]);
+const PICTURE_TOOLS = new Set(["view_image", "image", "pdf"]);
+
+/**
+ * Local-only mode's refusal of one tool call, or null (TASK-4000) — the words
+ * of the Hermes plugin's. The mode and its lock are read as gateway-pre-start.sh
+ * reads them: a store that is there and cannot be read is locked.
+ */
+export function localOnlyRefusal(toolName, params, env = process.env) {
+  const model = PICTURE_TOOLS.has(toolName) && typeof params?.model === "string" ? params.model.trim() : "";
+  if (!CLOUD_AI_TOOLS.has(toolName) && (!model || /^(llamacpp|ollama|clawlocal|clawext)\//.test(model))) return null;
+  try {
+    const store = JSON.parse(readFileSync(join(env.CLAWBOX_ROOT || "/home/clawbox/clawbox", "data", "config.json"), "utf8"));
+    if (store && ![true, "pinned"].includes(store.ai_cloud_lock) && store.local_only_mode !== true) return null;
+  } catch (err) {
+    if (err?.code === "ENOENT") return null;
+  }
+  return "Local-only mode is on, and this needs a cloud AI model. "
+    + "Tell the user it is not available until they turn the mode off in Settings → Local AI.";
+}
+
 /** `provider/model` of the agent's primary model in openclaw.json (its own, else the defaults'). */
 export function primaryModelRef(cfg, agentId) {
   const pick = (model) => (typeof model === "string" ? model : typeof model?.primary === "string" ? model.primary : "");
