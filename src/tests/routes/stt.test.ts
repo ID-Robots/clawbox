@@ -791,18 +791,19 @@ describe("the owner's own speech server and the local-only AI lock", () => {
   });
 
   it.each([
-    ["has Hermes' own setting decided again on that edition", 0, undefined],
-    ["is kept, with a warning, when Hermes' config could not be written", 1, "Saved, but channel voice notes could not be updated"],
-  ])("a saved server %s (TASK-3994)", async (_label, exit, warning) => {
+    ["has Hermes' own setting decided again on that edition", "hermes", 0, undefined],
+    ["is kept, with a warning, when Hermes' config could not be written", "hermes", 1, "Saved, but channel voice notes could not be updated"],
+    ["warns the same on a box with both", "dual", 1, "Saved, but channel voice notes could not be updated"],
+  ])("a saved server %s (TASK-3994)", async (_label, edition, exit, warning) => {
     const fs = await import("fs");
     const ran = `${configRoot.dir}/ran`;
     fs.mkdirSync(`${configRoot.dir}/scripts`);
     fs.writeFileSync(`${configRoot.dir}/scripts/register-mcp.sh`, `echo "$@" > ${ran}; exit ${exit}\n`);
-    fs.writeFileSync(`${configRoot.dir}/edition.env`, "CLAWBOX_EDITION=hermes\n");
+    fs.writeFileSync(`${configRoot.dir}/edition.env`, `CLAWBOX_EDITION=${edition}\n`);
     vi.stubEnv("CLAWBOX_EDITION_FILE", `${configRoot.dir}/edition.env`);
     vi.resetModules();
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    openclawAbsentMock.mockReturnValue(true);
+    openclawAbsentMock.mockReturnValue(edition === "hermes");
     try {
       const { POST } = await endpointRoute();
       const res = await POST(endpointPost({ baseUrl: ENDPOINT }));

@@ -122,6 +122,23 @@ afterEach(() => {
       expect(stt().provider).toBeUndefined();
     });
 
+    it("keeps every other setting ClawBox saves in Hermes' config meanwhile", async () => {
+      const { writeCloudAiLock } = await import("@/lib/ai-cloud-lock");
+      const { patchHermesConfig, readHermesConfigValue } = await import("@/lib/hermes-config-yaml");
+      start({ enabled: true });
+      let stored = false;
+      const lock = writeCloudAiLock({ locked: true, pinned: false }).then(() => { stored = true; });
+      const keys: string[] = [];
+      while (!stored) {
+        keys.push(`lab.k${keys.length}`);
+        await patchHermesConfig({ set: { [keys[keys.length - 1]]: "true" } });
+        await new Promise((done) => setTimeout(done, 5));
+      }
+      await lock;
+      expect(stt().provider).toBe("clawbox");
+      for (const key of keys) expect(await readHermesConfigValue(key), key).toBe("true");
+    });
+
     it("applies an engine that was installed or linked", async () => {
       const { reconcileChannelAudio } = await import("@/lib/stt-channel");
       expect(start({ enabled: true }).provider).toBeUndefined();
