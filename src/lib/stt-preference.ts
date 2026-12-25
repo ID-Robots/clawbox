@@ -24,7 +24,7 @@ import { cloudAiLockOn } from "@/lib/feature-engine";
 import { localSttInstalled, PYTHON3, sttClientScriptPath } from "@/lib/stt-local";
 import { readSttEndpoint, sttEndpointClientPath } from "@/lib/stt-endpoint";
 import { isKeyModeProfile } from "@/lib/auth-profile-mode";
-import path from "@/lib/runtime-path";
+import path from "./runtime-path";
 import type { AuthProfileEntries } from "@/lib/subscription-surface";
 
 /**

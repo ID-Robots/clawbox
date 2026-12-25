@@ -65,7 +65,7 @@ function gateway(providers: unknown): void {
 }
 
 /** Async, so the mock proxy in this same process can answer while it runs. */
-function run(script = SCRIPT, file = "voice.ogg"): Promise<{ status: number; stdout: string; stderr: string }> {
+function run(script = SCRIPT, file = "voice.ogg", env: Record<string, string> = {}): Promise<{ status: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     const child = spawn("python3", ["-I", script, path.join(dir, file)], {
       env: {
@@ -73,6 +73,7 @@ function run(script = SCRIPT, file = "voice.ogg"): Promise<{ status: number; std
         CLAWBOX_DEVICE_STORE: path.join(dir, "config.json"),
         OPENCLAW_CONFIG_PATH: path.join(dir, "openclaw.json"),
         NODE_ENV: "test",
+        ...env,
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -141,6 +142,22 @@ describe.skipIf(!hasPython3)("stt-cloud-client.py", () => {
     store({ clawai_token: TOKEN });
     await expectFailure(/no ClawBox AI credential; nothing was sent/);
     expect(seen).toHaveLength(0);
+  });
+
+  it("sends nothing while openclaw.json cannot be read, a token in the store or not", async () => {
+    store({ clawai_token: TOKEN });
+    fs.writeFileSync(path.join(dir, "openclaw.json"), "{ torn");
+    const r = await run(SCRIPT, "voice.ogg", { CLAWBOX_AI_PROXY_URL: base });
+    expect(r).toMatchObject({ status: 1, stdout: "" });
+    expect(r.stderr).toMatch(/openclaw.json could not be read; nothing was sent/);
+    expect(seen).toHaveLength(0);
+  });
+
+  it("sends the store's token to the address the box is set to", async () => {
+    gateway({});
+    store({ clawai_token: TOKEN });
+    expect((await run(SCRIPT, "voice.ogg", { CLAWBOX_AI_PROXY_URL: base })).status).toBe(0);
+    expect(seen[0].auth).toBe(`Bearer ${TOKEN}`);
   });
 
   it("sends nothing to another machine over plain http", async () => {

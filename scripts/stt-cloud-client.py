@@ -38,7 +38,7 @@ STORE = os.environ.get("CLAWBOX_DEVICE_STORE") or os.path.join(APP_ROOT, "data",
 OPENCLAW_CONFIG = os.environ.get("OPENCLAW_CONFIG_PATH") or os.path.join(
     os.environ.get("HOME") or "/home/clawbox", ".openclaw", "openclaw.json"
 )
-DEFAULT_PROXY = "https://clawbox.com/api/ai"
+DEFAULT_PROXY = os.environ.get("CLAWBOX_AI_PROXY_URL", "").strip() or "https://clawbox.com/api/ai"
 # TRANSCRIBE_MODEL in src/lib/stt-preference.ts; keep the two in step.
 MODEL = os.environ.get("CLAWBOX_AI_TRANSCRIBE_MODEL", "").strip() or "gpt-4o-mini-transcribe"
 TIMEOUT_S = 110  # under the row's own timeoutSeconds (120)
@@ -73,7 +73,9 @@ def text(value):
 
 def credential():
     """(address, token) of this box's ClawBox AI, or a failure when it has none."""
-    node = read_json(OPENCLAW_CONFIG) or {}
+    node = read_json(OPENCLAW_CONFIG)
+    if node is None:  # caught half-written: whose key and which address is not known
+        fail("openclaw.json could not be read; nothing was sent")
     for key in ("models", "providers", "deepseek"):
         node = node.get(key)
         if not isinstance(node, dict):
