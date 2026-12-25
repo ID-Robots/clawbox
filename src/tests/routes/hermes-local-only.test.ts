@@ -26,6 +26,8 @@ const box = vi.hoisted(() => {
     dashboard: "restarted" as string,
     stuckJob: "",
     bounces: 0,
+    /** Runs at a dashboard restart, the last step of a switch-on. */
+    onBounce: null as null | (() => void),
     /** The gateway `hermes chat` starts by itself, which is no service: "", "running", "stuck" or "restarted". */
     gateway: "",
     /** Whether the lock was stored at each run of the channel voice-note rule. */
@@ -85,6 +87,7 @@ vi.mock("@/lib/hermes-dashboard-control", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/hermes-dashboard-control")>()),
   bounceHermesDashboard: async () => {
     box.bounces += 1;
+    box.onBounce?.();
     return box.dashboard;
   },
 }));
@@ -161,7 +164,7 @@ beforeEach(async () => {
   fs.writeFileSync(JOBS, JSON.stringify({ jobs: [PINNED, FOLLOWS] }));
   fs.copyFileSync(path.resolve(__dirname, "../../../scripts/hermes-plugins/clawbox_spend_cap/__init__.py"), GUARD);
   fs.symlinkSync(path.join(box.root, "data/hermes-managed"), path.join(box.root, "etc-hermes"));
-  Object.assign(box, { ignoresLayer: false, dashboard: "restarted", stuckJob: "", bounces: 0, gateway: "", speechRule: [] });
+  Object.assign(box, { ignoresLayer: false, dashboard: "restarted", stuckJob: "", bounces: 0, onBounce: null, gateway: "", speechRule: [] });
   await setMany({ local_ai_configured: true, local_ai_provider: "llamacpp", local_ai_model: `llamacpp/${LOCAL}` });
 });
 afterAll(() => fs.rmSync(box.root, { recursive: true, force: true }));
@@ -250,6 +253,76 @@ describe("switching Local-only on and off on Hermes", () => {
     expect([await claimed(), (await readCloudAiLock()).locked]).toEqual([true, true]);
     expect((await post(false)).status).toBe(200);
     expect(fs.readFileSync(ROLE_CONFIG, "utf-8")).toBe(ROLE);
+  });
+
+  it("stays on, whole, when ClawBox's store cannot take the switch-off", async () => {
+    await post(true);
+    const tmp = path.join(box.root, "data/config.json.tmp");
+    fs.mkdirSync(tmp);
+    const res = await post(false);
+    fs.rmdirSync(tmp);
+    expect(res.status).toBe(500);
+    expect([await claimed(), fs.existsSync(LAYER), (await readCloudAiLock()).locked]).toEqual([true, true, true]);
+    expect((await post(false)).status).toBe(200);
+    expect(await claimed()).toBe(false);
+  });
+
+  it("keeps the only copy of dropped settings when a failed switch-on cannot give them back", async () => {
+    const roleDir = path.dirname(ROLE_CONFIG);
+    box.dashboard = "failed";
+    box.onBounce = () => {
+      save(ROLE_CONFIG);
+      fs.chmodSync(roleDir, 0o500);
+    };
+    expect((await post(true)).status).toBe(500);
+    expect([await claimed(), fs.existsSync(LAYER)]).toEqual([false, false]);
+    // Still impossible: nothing is saved over the copy.
+    expect((await post(true)).status).toBe(500);
+    fs.chmodSync(roleDir, 0o700);
+    expect(fs.readFileSync(ROLE_CONFIG, "utf-8")).not.toBe(ROLE);
+    Object.assign(box, { dashboard: "restarted", onBounce: null });
+    expect((await post(true)).status).toBe(200);
+    expect(fs.readFileSync(ROLE_CONFIG, "utf-8")).toBe(ROLE);
+    await post(false);
+    expect(jobs()).toEqual([PINNED, FOLLOWS]);
+  });
+
+  it("keeps a job's own model until the job has it back", async () => {
+    Object.assign(box, { dashboard: "failed", onBounce: () => { box.stuckJob = "brief"; } });
+    expect((await (await post(true)).json()).error).toContain("Brief (claude-sonnet-5-6)");
+    expect(jobs()[0].model).toBeNull();
+    Object.assign(box, { dashboard: "restarted", onBounce: null, stuckJob: "" });
+    await post(true);
+    box.stuckJob = "brief";
+    await post(false);
+    box.stuckJob = "";
+    // The switch is off; switching it off again tries what is left.
+    await post(false);
+    expect(jobs()).toEqual([PINNED, FOLLOWS]);
+    expect((await getAll()).local_only_saved_session_overrides).toBeUndefined();
+  });
+
+  it("leaves a cloud AI lock it did not set alone", async () => {
+    await writeCloudAiLock({ locked: true, pinned: false });
+    await post(false);
+    expect((await readCloudAiLock()).locked).toBe(true);
+  });
+
+  it("switches off over a saved copy that was never readable", async () => {
+    fs.writeFileSync(ROLE_CONFIG, "model: [");
+    await post(true);
+    fs.writeFileSync(ROLE_CONFIG, ROLE);
+    expect((await post(false)).status).toBe(200);
+    expect(fs.readFileSync(ROLE_CONFIG, "utf-8")).toBe(ROLE);
+  });
+
+  it("does not switch on under a harness change", async () => {
+    const { claimSwap, releaseSwap } = await import("@/lib/harness-swap");
+    await claimSwap("openclaw", async () => false);
+    const res = await post(true);
+    releaseSwap();
+    expect([res.status, (await res.json()).code]).toEqual([409, "harness_swap_running"]);
+    expect((await readCloudAiLock()).locked).toBe(false);
   });
 
   it("names a scheduled job that did not get its model back, and passes over one that is gone", async () => {

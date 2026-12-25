@@ -320,8 +320,8 @@ log "wrote edition lock (CLAWBOX_EDITION=$EDITION)"
 # src/lib/hermes-local-only.ts): a link into data/, which points at nothing
 # until the switch is on. Somebody's own /etc/hermes is left alone; the switch
 # then refuses.
-if [ ! -e /etc/hermes ] || [ -L /etc/hermes ]; then
-  ln -sfn "$PROJECT_DIR/data/hermes-managed" /etc/hermes \
+if [ ! -e /etc/hermes ] && [ ! -L /etc/hermes ]; then
+  ln -s "$PROJECT_DIR/data/hermes-managed" /etc/hermes \
     || fail "could not link /etc/hermes — Local-only mode cannot be switched on"
 fi
 
