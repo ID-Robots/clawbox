@@ -3456,9 +3456,7 @@ function ChromeDesktopInner() {
   const openFolder = folderOpen && !(launcherOpen || trayOpen || chatOpen || recentsOpen || visibleWindowCount)
     ? phoneHome?.drawn.find((folder) => folder.id === folderOpen.id) ?? null
     : null;
-  useEffect(() => {
-    if (folderOpen && !openFolder) setFolderOpen(null);
-  }, [folderOpen, openFolder]);
+  if (folderOpen && !openFolder) setFolderOpen(null);
   const backDepth = (launcherOpen ? 1 : 0) + (trayOpen ? 1 : 0) + (isMobile && chatOpen ? 1 : 0)
     + (phoneRecentsOpen ? 1 : 0) + visibleWindowCount + inAppBackDepth + (openFolder ? 1 : 0);
   const historyDepthRef = useRef(0);
