@@ -791,18 +791,21 @@ describe("the owner's own speech server and the local-only AI lock", () => {
   });
 
   it.each([
-    ["has Hermes' own setting decided again on that edition", 0, undefined],
-    ["is kept, with a warning, when Hermes' config could not be written", 1, "Saved, but channel voice notes could not be updated"],
-  ])("a saved server %s (TASK-3994)", async (_label, exit, warning) => {
+    ["has Hermes' own setting decided again on that edition", "hermes", 0, false, undefined],
+    ["is kept, with a warning, when Hermes' config could not be written", "hermes", 1, false, "Saved, but channel voice notes could not be updated"],
+    ["warns the same on a box with both", "dual", 1, false, "Saved, but channel voice notes could not be updated"],
+    ["warns the same when OpenClaw's gateway does not restart either", "dual", 1, true, "Saved, but channel voice notes could not be updated"],
+  ])("a saved server %s (TASK-3994)", async (_label, edition, exit, gatewayFails, warning) => {
     const fs = await import("fs");
     const ran = `${configRoot.dir}/ran`;
     fs.mkdirSync(`${configRoot.dir}/scripts`);
     fs.writeFileSync(`${configRoot.dir}/scripts/register-mcp.sh`, `echo "$@" > ${ran}; exit ${exit}\n`);
-    fs.writeFileSync(`${configRoot.dir}/edition.env`, "CLAWBOX_EDITION=hermes\n");
+    fs.writeFileSync(`${configRoot.dir}/edition.env`, `CLAWBOX_EDITION=${edition}\n`);
     vi.stubEnv("CLAWBOX_EDITION_FILE", `${configRoot.dir}/edition.env`);
     vi.resetModules();
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    openclawAbsentMock.mockReturnValue(true);
+    openclawAbsentMock.mockReturnValue(edition === "hermes");
+    if (gatewayFails) restartMock.mockRejectedValue(new Error("systemctl: job failed"));
     try {
       const { POST } = await endpointRoute();
       const res = await POST(endpointPost({ baseUrl: ENDPOINT }));
@@ -810,6 +813,7 @@ describe("the owner's own speech server and the local-only AI lock", () => {
       const said = (await res.json()).warning;
       if (warning) expect(said).toContain(warning);
       else expect(said).toBeUndefined();
+      if (gatewayFails) expect(restartMock).toHaveBeenCalled();
       expect(fs.readFileSync(ran, "utf-8")).toBe("--config-only\n");
       expect(store.get("stt_endpoint")).toEqual({ baseUrl: ENDPOINT, model: expect.anything() });
     } finally {

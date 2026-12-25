@@ -38,6 +38,7 @@ import path from "@/lib/runtime-path";
 import { resolveConfigRoot } from "@/lib/config-store";
 import { readEdition } from "@/lib/edition-source";
 import { cloudAiLockOn } from "@/lib/feature-engine";
+import { queueHermesConfigWrite } from "@/lib/hermes-config-yaml";
 import { createSerialLock } from "@/lib/serial-lock";
 import { readSttEndpoint, STT_ENDPOINT_CLIENT_SCRIPT } from "@/lib/stt-endpoint";
 import { forgetLocalSttProbe, localSttInstalled } from "@/lib/stt-local";
@@ -394,17 +395,21 @@ export async function syncChannelAudio(
  * rule is the `stt` block of scripts/register-mcp.sh, which also runs at every
  * web-server start; it reads the lock and the engines from the store, so call
  * this once the change is saved. Hermes reads the setting for each voice note:
- * nothing restarts. False when it could not be applied; never rejects.
+ * nothing restarts. The script rewrites config.yaml whole, so it takes its turn
+ * among this process's own writes: neither drops the other's change. False when
+ * it could not be applied; never rejects.
  */
 export async function reconcileHermesChannelAudio(): Promise<boolean> {
   if (readEdition() === "openclaw") return true;
   const root = resolveConfigRoot();
   try {
-    await promisify(execFile)("/bin/bash", [path.join(root, "scripts", "register-mcp.sh"), "--config-only"], {
-      env: { ...process.env, CLAWBOX_ROOT: root, HOME: process.env.HOME || "/home/clawbox" },
-      timeout: 180_000,
-      maxBuffer: 1024 * 1024,
-    });
+    await queueHermesConfigWrite(() =>
+      promisify(execFile)("/bin/bash", [path.join(root, "scripts", "register-mcp.sh"), "--config-only"], {
+        env: { ...process.env, CLAWBOX_ROOT: root, HOME: process.env.HOME || "/home/clawbox" },
+        timeout: 180_000,
+        maxBuffer: 1024 * 1024,
+      }),
+    );
     return true;
   } catch (err) {
     console.error("[stt-channel] register-mcp.sh failed:", err instanceof Error ? err.message : err);
@@ -467,5 +472,7 @@ export async function reconcileChannelAudio(options: ReconcileChannelAudioOption
       `[stt-channel] channel voice notes re-aligned with the transcription preference (${options.trigger}); the box's own engine is ${local.installed ? "installed" : "not installed"}`,
     );
   }
+  // A dual box: OpenClaw's list is done, and the caller still hears of Hermes.
+  if (!hermes) throw new Error("the Hermes config could not be updated");
   return wrote;
 }
