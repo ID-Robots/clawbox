@@ -330,9 +330,11 @@ export const HARVEST_SCRIPT = [
   "cd \"$ws/repo\" 2>/dev/null || exit 3",
   "git add -A >/dev/null 2>&1 || exit 4",
   "if ! git diff --cached --quiet >/dev/null 2>&1; then git commit -q --no-verify -m \"$3\" >/dev/null 2>&1 || exit 4; fi",
-  "n=$(git rev-list --count \"$2..HEAD\" 2>/dev/null) || exit 5",
+  // A base only the box has (the attempt's branch went on there, and into the team's): everything, and the box's git takes what it lacks.
+  "r=\"$2..HEAD\"; git cat-file -e \"$2^{commit}\" 2>/dev/null || r=HEAD",
+  "n=$(git rev-list --count \"$r\" 2>/dev/null) || exit 5",
   "[ \"$n\" -gt 0 ] 2>/dev/null || exit 0",
-  "exec git bundle create - \"$2..HEAD\" 2>/dev/null",
+  "exec git bundle create - \"$r\" 2>/dev/null",
 ].join("\n");
 
 /** $1 workspace: what is left of the run is ended and the workspace removed — never while a process of it is still there (exit 6). */

@@ -22,11 +22,12 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 
 interface FakeInstance { InstanceId: string; InstanceType: string; State: { Name: string }; Tags: { Key: string; Value: string }[]; PublicIpAddress: string; LaunchTime: Date }
-const aws = vi.hoisted(() => ({ instances: [] as FakeInstance[], calls: [] as string[], next: 0, onStartDescribe: null as (() => Promise<unknown>) | null }));
+const aws = vi.hoisted(() => ({ instances: [] as FakeInstance[], calls: [] as string[], next: 0, offline: false, onStartDescribe: null as (() => Promise<unknown>) | null }));
 vi.mock("@aws-sdk/client-ec2", () => {
   const command = (op: string) => class { readonly op = op; constructor(readonly input: Record<string, unknown>) {} };
   class EC2Client {
     async send({ op, input }: { op: string; input: { InstanceIds?: string[]; InstanceType?: string; TagSpecifications?: { Tags: FakeInstance["Tags"] }[] } }) {
+      if (aws.offline) throw Object.assign(new Error("offline"), { code: "ENOTFOUND" });
       if (op !== "DescribeInstances") aws.calls.push(op);
       const named = aws.instances.filter((i) => !input.InstanceIds || input.InstanceIds.includes(i.InstanceId));
       // By name: the look right before a Start, Stop or Terminate. One shot, of a stopped one.
@@ -142,7 +143,7 @@ beforeEach(async () => {
   project = path.join(root, "site");
   ssh.home = path.join(root, "instance");
   for (const dir of [path.join(root, "data"), project, ssh.home]) fs.mkdirSync(dir, { recursive: true });
-  Object.assign(aws, { instances: [], calls: [], next: 0, onStartDescribe: null });
+  Object.assign(aws, { instances: [], calls: [], next: 0, offline: false, onStartDescribe: null });
   Object.assign(ssh, { ran: [], instead: null, before: null });
   owner.machinesOn = true;
   owner.announceKeptWork.mockClear();
@@ -281,6 +282,31 @@ describe("work kept on an EC2 instance", () => {
     expect(notes().at(-1)).toContain(`2 commits on ${branch("-kept")}`);
   });
 
+  it("comes home also when the owner went on from the attempt's branch and merged that into the team's: a commit the instance never had", async () => {
+    const tree = git(project, "rev-parse", `${branch()}^{tree}`);
+    git(project, "branch", "-f", branch(), git(project, "commit-tree", tree, "-p", branch(), "-m", "the owner's"));
+    git(project, "branch", "-f", `clawbox/${teamId}`, branch());
+    await pass(25 * MIN);
+    expect(subjects(branch())).toEqual(["the owner's", "first"]);
+    expect(subjects(branch("-kept"))?.slice(1)).toEqual(["the page", "first"]);
+    expect(kept()).toEqual([]);
+    expect(notes().at(-1)).toContain(`2 commits on ${branch("-kept")}`);
+  });
+
+  it("is not given up while the box is offline: that is no try, however long it lasts", async () => {
+    aws.offline = true;
+    for (let i = 0; i < 12; i++) await pass(9 * HOUR);
+    expect(kept()[0]).not.toHaveProperty("tries");
+    expect(kept()[0]).not.toHaveProperty("told");
+    // Not at every pass: its pause holds.
+    expect(kept()[0].nextAt).toBeGreaterThan(Date.now() + 3 * MIN);
+    expect(owner.announceKeptWork).not.toHaveBeenCalled();
+    aws.offline = false;
+    await pass(9 * HOUR);
+    expect(subjects(branch())?.[1]).toBe("the page");
+    expect(kept()).toEqual([]);
+  });
+
   it("that cannot be fetched is tried a bounded number of times, with growing pauses; then the owner is told once and all of it stays", async () => {
     ssh.instead = (script) => (script === "harvest" ? "exit 4" : null);
     const at: number[] = [];
@@ -315,6 +341,7 @@ describe("work kept on an EC2 instance", () => {
     expect(started()).toBe(0);
     expect(ssh.ran).toEqual([]);
     expect(owner.announceKeptWork.mock.calls).toEqual([[{ kind: "budget", tasks: 1 }]]);
+    expect(notes().filter((n) => n.includes("no cloud budget left"))).toHaveLength(1);
     expect(aws.instances.map((i) => i.State.Name)).toEqual(["stopped"]);
     expect(kept()[0]).not.toHaveProperty("tries");
     expect(fs.existsSync(path.join(workspace(), "repo", "left.txt"))).toBe(true);

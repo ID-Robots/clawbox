@@ -223,9 +223,9 @@ const notify = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/coding-agent-notify", () => notify);
 /** The machines a run still at work or paused was placed on (coding-agent.ts liveRunMachineIds, which the sweep asks). */
-const runs = vi.hoisted(() => ({ machines: new Set<string>(), unreadable: false }));
+const runs = vi.hoisted(() => ({ machines: new Set<string>(), unreadable: false, machinesOn: async () => true }));
 vi.mock("@/lib/coding-agent", () => ({
-  getMachinesEnabled: async () => true,
+  getMachinesEnabled: () => runs.machinesOn(),
   liveRunMachineIds: () => {
     if (runs.unreadable) throw new Error("the run records could not be read");
     return new Set(runs.machines);
@@ -1672,6 +1672,26 @@ describe("the cloud budget's cap", () => {
     aws.state.calls = [];
     expect(await ec2.ec2Acquire(MACHINE, "run-c")).toEqual({ ok: false, reason: "budget_capped" });
     expect(ops("RunInstances").map((c) => c.input.InstanceType)).toEqual(["t3.large"]);
+  });
+
+  it.each([
+    ["is off", async () => false],
+    ["cannot be read", async () => Promise.reject(new Error("unreadable"))],
+  ])("starts and launches nothing once the Remote machines switch %s, asked right before", async (_name, off) => {
+    aws.state.runFails["t3.large"] = "InsufficientInstanceCapacity";
+    // It goes while AWS refuses the first type: the next one is not launched.
+    aws.state.hook = async (op) => {
+      if (op === "RunInstances") runs.machinesOn = off;
+    };
+    try {
+      expect(await ec2.ec2Acquire(MACHINE, "run-a")).toEqual({ ok: false, reason: "machines_off" });
+      expect(ops("RunInstances").map((c) => c.input.InstanceType)).toEqual(["t3.large"]);
+      aws.state.calls = [];
+      expect(await ec2.ec2Acquire(MACHINE, "run-a")).toEqual({ ok: false, reason: "machines_off" });
+      expect(ops("RunInstances")).toEqual([]);
+    } finally {
+      runs.machinesOn = async () => true;
+    }
   });
 
   it("never waits for the owner's notice: a sweep ends while it is still being sent, and the next one runs", async () => {

@@ -698,6 +698,7 @@ export async function fetchKeptWork(): Promise<void> {
     if (budget.level === "capped") {
       // A ledger that cannot be read is not a spent budget: nothing starts, and nothing is said.
       const untold = budget.unreadable ? [] : due.filter((k) => !k.told && ec2KeptNote(k.holder, { told: "budget" }));
+      for (const k of untold) noteOfKept(k.holder, "Its work kept on EC2 waits: there is no cloud budget left this month. It is fetched once there is budget again.");
       if (untold.length) await announceKeptWork({ kind: "budget", tasks: untold.length });
       return;
     }
@@ -707,6 +708,14 @@ export async function fetchKeptWork(): Promise<void> {
   } finally {
     teamStore.fetchingKept = false;
   }
+}
+
+/** A note about kept work on its team's board, when that is still on this box: it stays, a notice does not. */
+function noteOfKept(holder: string, text: string): void {
+  const [, teamId, , taskId] = KEPT_HOLDER_RE.exec(holder) ?? [];
+  const board = teamId ? live.get(teamId)?.board ?? loadBoard(teamId) : null;
+  if (!board) return;
+  (live.get(teamId)?.bus ?? new TeamBus(board)).send(SYSTEM, { type: "note", ...(board.tasks.some((t) => t.task_id === taskId) ? { task_id: taskId } : {}), text });
 }
 
 /** One try at one workspace's kept work — see `fetchKeptWork`. */
@@ -720,10 +729,6 @@ async function fetchKept(kept: ReturnType<typeof ec2KeptWork>[number]): Promise<
   const task = board?.tasks.find((t) => t.task_id === taskId);
   // Its team is at that very attempt (taken back after a restart, say): it closes the checkout itself.
   if (sweeping.has(teamId) || (live.has(teamId) && task?.branch === branch && task.status === "in_progress")) return;
-  const say = (text: string) => {
-    const now = live.get(teamId)?.board ?? loadBoard(teamId);
-    if (now) (live.get(teamId)?.bus ?? new TeamBus(now)).send(SYSTEM, { type: "note", ...(task ? { task_id: taskId } : {}), text });
-  };
   let tries = kept.tries ?? 0;
   if (tries < KEPT_FETCH_PAUSES_MS.length) {
     tries += 1;
@@ -742,8 +747,13 @@ async function fetchKept(kept: ReturnType<typeof ec2KeptWork>[number]): Promise<
         ec2KeptNote(kept.holder, { tries: kept.tries, nextAt: kept.nextAt });
         return;
       }
+      if (closed.refused === "aws_unreachable") {
+        // A box that is offline: no try either, but asked again only after the same pause — AWS may have taken a start whose answer was lost.
+        ec2KeptNote(kept.holder, { tries: kept.tries, nextAt: Date.now() + KEPT_FETCH_PAUSES_MS[tries - 1] });
+        return;
+      }
       if (closed.reached && !closed.detail) {
-        say(`The work ${attempt} kept on ${machine.name} came back: ${closed.commits > 0 ? `${closed.commits} commit${closed.commits === 1 ? "" : "s"} on ${closed.branch ?? branch}, merged into nothing yet` : "this ClawBox has all of its commits already"}. The machine is released.`);
+        noteOfKept(kept.holder, `The work ${attempt} kept on ${machine.name} came back: ${closed.commits > 0 ? `${closed.commits} commit${closed.commits === 1 ? "" : "s"} on ${closed.branch ?? branch}, merged into nothing yet` : "this ClawBox has all of its commits already"}. The machine is released.`);
         return;
       }
       detail = closed.detail ?? detail;
@@ -754,7 +764,7 @@ async function fetchKept(kept: ReturnType<typeof ec2KeptWork>[number]): Promise<
   // The tries are over: noted first, so it is said once. False when nothing is kept any more (the owner ended the instance).
   if (!ec2KeptNote(kept.holder, { told: "failed" })) return;
   await announceKeptWork({ kind: "failed", teamId, taskId, machine: machine.name });
-  say(`The work ${attempt} kept on ${machine.name} could not be fetched in ${tries} tries. Its instance is kept as it is; copy the work off, or remove the machine to discard it.`);
+  noteOfKept(kept.holder, `The work ${attempt} kept on ${machine.name} could not be fetched in ${tries} tries. Its instance is kept as it is; copy the work off, or remove the machine to discard it.`);
 }
 
 /**
