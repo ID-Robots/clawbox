@@ -36,7 +36,9 @@ vi.mock("child_process", () => ({ spawn: spawnMock }));
 vi.mock("@/lib/harness/transcript-store", () => ({
   appendTranscript: appendMock,
   clearTranscript: async () => { appendMock.mockClear(); },
-  transcriptHasTurn: async (turnId: string) => appendMock.mock.calls.some(([record]) => record.role === "user" && record.turnId === turnId),
+  noteTranscriptReset: async (turnId: string) => { appendMock({ role: "reset", turnId }); },
+  transcriptHasTurn: async (turnId: string, _key: string, reset?: boolean) =>
+    appendMock.mock.calls.some(([record]) => (record.role === "user" || (reset && record.role === "reset")) && record.turnId === turnId),
 }));
 vi.mock("@/lib/harness/hermes-turn-record", () => ({
   withHermesStateHome: (_home: unknown, fn: () => unknown) => fn(),
@@ -336,12 +338,16 @@ describe("the same message sent again after the connection dropped (TASK-3965)",
     expect(openTurnMock).toHaveBeenCalledTimes(1);
   });
 
-  it("does not clear the conversation again for a \"/new hello\" whose reset was answered to nobody", async () => {
+  it.each([
+    ["", () => {}],
+    [", across a restart of the box's server", () => resetLiveTurns()],
+  ])("does not clear the conversation again for a \"/new hello\" whose reset was answered to nobody%s", async (_when, restart) => {
     expect(await (await POST(post({ message: "/new hello", turnId: "turn-1" }))).json()).toMatchObject({ freshSession: true });
     const turn = gatedTurn();
     const since = await POST(post({ message: "From my phone", turnId: "turn-2" }));
     turn.release();
     await since.text();
+    restart();
     expect(await (await POST(post({ message: "/new hello", turnId: "turn-1" }))).json()).toMatchObject({ freshSession: true });
     expect(questions().map((r) => r.text)).toEqual(["From my phone"]);
     // Its words were never taken, and still go out.

@@ -42,7 +42,7 @@ import {
   readCurrentFromCli,
   type ModelOptionsPayload,
 } from "@/lib/hermes-model-options";
-import { appendTranscript, clearTranscript, transcriptHasTurn } from "@/lib/harness/transcript-store";
+import { appendTranscript, clearTranscript, noteTranscriptReset, transcriptHasTurn } from "@/lib/harness/transcript-store";
 import {
   beginLiveTurn,
   claimTurn,
@@ -1562,7 +1562,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
   if (turnId) {
     claim.release = await claimTurn(sessionKey, turnId);
     const running = hasLiveTurn(sessionKey, turnId);
-    if (running || wasTaken(sessionKey, resetOnly ? `reset:${turnId}` : turnId) || await transcriptHasTurn(turnId, sessionKey)) {
+    if (running || wasTaken(sessionKey, resetOnly ? `reset:${turnId}` : turnId) || await transcriptHasTurn(turnId, sessionKey, resetOnly)) {
       if (resetOnly) {
         return NextResponse.json({ text: FRESH_SESSION_NOTICE, harness: "hermes", freshSession: true } satisfies TurnPayload);
       }
@@ -1807,7 +1807,9 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
     }
     // The words after the command come as a turn of their own, under the same id.
     if (turnId) noteTaken(sessionKey, `reset:${turnId}`);
-    if (!fresh.tail) {
+    if (fresh.tail) {
+      if (turnId) await noteTranscriptReset(turnId, sessionKey);
+    } else {
       await appendTranscript({ role: "user", text: message, timestamp: Date.now(), ...(turnId ? { turnId } : {}) }, sessionKey);
       await appendTranscript({ role: "assistant", text: FRESH_SESSION_NOTICE, timestamp: Date.now() }, sessionKey);
     }

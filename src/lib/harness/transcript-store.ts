@@ -498,9 +498,29 @@ function parseRecord(line: string): TranscriptRecord | null {
   };
 }
 
-/** Does the conversation already hold the message sent under this id? */
-export async function transcriptHasTurn(turnId: string, key: string = DESKTOP_TRANSCRIPT_KEY): Promise<boolean> {
+/** Does the conversation already hold the message sent under this id? With `reset`, or was it cleared by it ({@link noteTranscriptReset})? */
+export async function transcriptHasTurn(turnId: string, key: string = DESKTOP_TRANSCRIPT_KEY, reset = false): Promise<boolean> {
+  if (reset) {
+    const raw = await fsp.readFile(transcriptPath(key), "utf8").catch(() => "");
+    if (raw.split("\n").includes(resetLine(turnId))) return true;
+  }
   return (await readTranscript(MAX_RECORDS, key)).some((record) => record.role === "user" && record.turnId === turnId);
+}
+
+const resetLine = (turnId: string) => JSON.stringify({ role: "reset", turnId });
+
+/**
+ * Write into a conversation a typed `/new words` just cleared which message did
+ * it, so the same one sent again after a restart does not clear it once more.
+ * No reader shows the line (`parseRecord`). Never throws, as `appendTranscript`.
+ */
+export async function noteTranscriptReset(turnId: string, key: string = DESKTOP_TRANSCRIPT_KEY): Promise<void> {
+  try {
+    await ensureDir();
+    await fsp.appendFile(transcriptPath(key), `${resetLine(turnId)}\n`, { mode: FILE_MODE, encoding: "utf8" });
+  } catch {
+    /* the server's own memory still knows it (`noteTaken`) */
+  }
 }
 
 /**

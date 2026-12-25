@@ -334,7 +334,9 @@ const sentLately = new Map();
 function sentIn(sessionKey) {
   let sent = sentLately.get(sessionKey);
   if (!sent) {
-    if (sentLately.size >= MAX_SENT_CONVERSATIONS) sentLately.delete(sentLately.keys().next().value);
+    // The oldest goes, but never one whose reset still runs: its page may yet ask for it again.
+    const spent = sentLately.size >= MAX_SENT_CONVERSATIONS && [...sentLately].find(([, old]) => old.running.size === 0);
+    if (spent) sentLately.delete(spent[0]);
     sent = { counted: new Set(), resets: new Set(), running: new Map() };
     sentLately.set(sessionKey, sent);
   }

@@ -55,6 +55,17 @@ describe("transcript store", () => {
     expect(await store.readTranscript()).toEqual([]);
   });
 
+  it("knows which message cleared the conversation, and shows no reader the line that says so (TASK-3965)", async () => {
+    await store.noteTranscriptReset("turn-1");
+    await store.appendTranscript({ role: "user", text: "hello", timestamp: 10, turnId: "turn-2" });
+    expect(await store.transcriptHasTurn("turn-1", undefined, true)).toBe(true);
+    // Its words are a turn of their own, not taken yet.
+    expect(await store.transcriptHasTurn("turn-1")).toBe(false);
+    expect((await store.readTranscript()).map((r) => r.text)).toEqual(["hello"]);
+    await store.clearTranscript();
+    expect(await store.transcriptHasTurn("turn-1", undefined, true)).toBe(false);
+  });
+
   it("carries the media refs so a replayed picture is still a picture", async () => {
     await store.appendTranscript({
       role: "assistant",

@@ -778,6 +778,8 @@ describe("a user's chat end to end through the relay", () => {
     const history = (id: string): Frame => ({ type: "req", id, method: "chat.history", params: { sessionKey: ALICE_MAIN } });
     // The first socket is gone before its reset is answered.
     await browse(port, (send) => { send(say("p1")); send(history("sent")); }, (frame, _send, done) => { if (frame.id === "sent") done(); });
+    // However many other conversations were written in meanwhile.
+    for (let i = 0; i < 250; i++) relay.filterClientFrame(connected(), typedSend(`f${i}`, `agent:main:clawbox-utab-${i.toString(16).padStart(12, "0")}-alice`, "/new hi"));
     await browse(port, (send) => { send(say("p2")); send(history("again")); }, (frame, _send, done) => {
       if (frame.id === "again") release();
       if (frame.event === "chat") done();

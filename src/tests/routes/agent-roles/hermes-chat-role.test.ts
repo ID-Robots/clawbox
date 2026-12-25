@@ -613,7 +613,7 @@ describe("a role tab's typed reset and Stop name the install the tab was opened 
       reinstalled();
       const other = await runningTurn(NEW);
       const otherSignal = other.signal();
-      const turnId = "0b8e1f5e-7f0b-4b3c-8a51-3a5f7f7e9d10";
+      const turnId = crypto.randomUUID();
       const mine = await runningTurn(OLD, turnId);
       expect(await (await stop(`&turnId=${turnId}${query}`)).json()).toMatchObject({ stopped: 1 });
       expect(mine.signal().aborted).toBe(true);
