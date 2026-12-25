@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { EventEmitter } from "events";
 
 /**
  * The STREAMED transport's failure text, which #515 never reached.
@@ -60,6 +61,7 @@ vi.mock("@/lib/harness/media-root", () => ({
   chatMediaRoot: vi.fn(async () => `/tmp/clawbox-dashboard-error-media-${process.pid}`),
 }));
 vi.mock("@/lib/hermes-model-options", () => ({
+  readCurrentFromCli: async () => null,
   getModelOptions: vi.fn(async () => null),
   isAllowedProvider: vi.fn(() => true),
   isPairAllowed: vi.fn(() => true),
@@ -226,6 +228,25 @@ describe("a streamed turn that failed", () => {
       shown: "HTTP 403: trial_ai_cap_reached",
       recorded: TRIAL_AI_CAP_TEXT,
     });
+  });
+
+  // A turn with a picture, or one the dashboard cannot open, runs `hermes chat`.
+  it.each(["stdout", "stderr"] as const)("reads the same refusal off the command line's %s", async (stream) => {
+    trialMock.mockResolvedValue(true);
+    openTurnMock.mockResolvedValue(null);
+    spawnMock.mockImplementation(() => {
+      const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: () => {} });
+      setTimeout(() => {
+        child[stream].emit("data", Buffer.from(CAP));
+        child.emit("close", 1);
+      }, 0);
+      return child;
+    });
+    const res = await POST(post({ message: "Hey" }));
+    expect(spawnMock).toHaveBeenCalled();
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: "HTTP 403: trial_ai_cap_reached" });
+    expect(appendMock.mock.calls.map(([row]) => row).find((row) => row.variant === "error")?.text).toBe(TRIAL_AI_CAP_TEXT);
   });
 
   it("still drops that line on a box that is not a trial, and any other line with an address on a trial", async () => {

@@ -683,7 +683,7 @@ const RESET_AT_ANY_RE = /resetAt\\?"?\s*[:=]\s*\\?"?(\d{4}-\d{2}-\d{2}T[0-9:.]+(
  * URL the ClawBox AI proxy), which is the id every frame and every error line
  * of a ClawBox AI turn carries.
  */
-function isClawaiProviderId(provider: string | undefined): boolean {
+export function isClawaiProviderId(provider: string | undefined): boolean {
   const id = provider?.trim().toLowerCase();
   return id === "clawai" || id === "clawbox" || id === "clawbox-ai" || id === "deepseek";
 }

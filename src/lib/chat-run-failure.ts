@@ -57,7 +57,7 @@
 // (both captured on a live 2026.9.4 gateway).
 //
 // Pure, so both chat surfaces share it and it is tested on the wire shapes.
-import type { ChatRunFailureContext } from "@/lib/chat-error-text";
+import { isClawaiProviderId, type ChatRunFailureContext } from "@/lib/chat-error-text";
 import { runIdOf, type ChatMessage } from "@/lib/chat-history-cache";
 import { isTrialAiCapRefusal, TRIAL_AI_CAP_CODE } from "@/lib/clawai-allowance";
 
@@ -135,7 +135,7 @@ export function runFailureFromChatError(payload: unknown): ChatRunFailureContext
  * OpenClaw puts a provider that refused a credential on hold and answers the
  * next turns itself, with no request sent and no word of the refusal.
  */
-const PROVIDER_ON_HOLD_RE = /provider "?([\w-]+)"? (?:has auth(?:_permanent)? issue \(skipping all models\)|is temporarily disabled after a provider auth\/billing failure)/i;
+const PROVIDER_ON_HOLD_RE = /provider "?([\w-]+)"? (?:has auth(?:_permanent)? issue \(skipping all models\)|is temporarily disabled after a provider auth\/billing failure)/gi;
 
 /** How many runs to keep: only the last few can still be named by a frame. */
 const LEDGER_CAP = 8;
@@ -202,21 +202,24 @@ export function withFailureNote<T extends ChatMessage>(transcript: T[], note: T 
 export class RunFailureLedger {
   private readonly notes = new Map<string, RunNote>();
   /**
-   * The provider a trial's AI allowance was found spent on (TASK-4016), until
-   * that provider fails for another reason. A reply does not end it: it may be
-   * another provider's, and a new hold begins with a refusal of its own.
+   * A trial's AI allowance was found spent (TASK-4016), until ClawBox AI, the
+   * only one to refuse for it, fails for another reason. A reply does not end
+   * it: it may be another provider's, and a new hold begins with a refusal of
+   * its own. Never read off the context's provider, which after a chain is the
+   * last fallback's.
    */
-  private spentOn: string | undefined;
+  private allowanceSpent = false;
 
   /** A turn refused by the hold that a spent allowance began failed for the same reason: say so. */
   private withSpentAllowance(errorMessage: unknown, context: ChatRunFailureContext): ChatRunFailureContext {
     const said = [asText(errorMessage), context.detail, context.code].join("\n");
     if (isTrialAiCapRefusal(said)) {
-      this.spentOn = context.provider ?? this.spentOn;
+      this.allowanceSpent = true;
       return context;
     }
-    if (this.spentOn && PROVIDER_ON_HOLD_RE.exec(said)?.[1] === this.spentOn) return { ...context, code: TRIAL_AI_CAP_CODE };
-    if (context.provider === this.spentOn) this.spentOn = undefined;
+    const held = [...said.matchAll(PROVIDER_ON_HOLD_RE)].some(([, provider]) => isClawaiProviderId(provider));
+    if (this.allowanceSpent && held) return { ...context, code: TRIAL_AI_CAP_CODE };
+    if (isClawaiProviderId(context.provider)) this.allowanceSpent = false;
     return context;
   }
 

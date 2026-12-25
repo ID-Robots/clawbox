@@ -265,6 +265,10 @@ describe("on a trial ClawBox", () => {
     // Another provider in between, failing or answering, does not end the hold.
     const otherFailed = { state: "error", errorMessage: "429 Too Many Requests", errorDetail: { provider: "openai", model: "gpt-6.2-astra", failoverReason: "rate_limit" } };
     expect(lastLine(trial, spent, otherFailed, held())).toEqual({ text: TRIAL_AI_CAP_TEXT });
+    // Refused as the picked model of a chain, whose frame names the fallback that failed last.
+    const spentThenFallback = { ...otherFailed, errorMessage: `All models failed (2): deepseek/m: 403 ${CAP_MESSAGE} (auth) | openai/m: 429 Too Many Requests (rate_limit)` };
+    expect(lastLine(trial, spentThenFallback, held())).toEqual({ text: TRIAL_AI_CAP_TEXT });
+    expect(lastLine(trial, spentThenFallback, held("openai"))).toEqual(lastLine(trial, held("openai")));
     const ledger = new RunFailureLedger();
     ledger.settleError({ runId: "a", ...spent });
     ledger.settle({ runId: "b", state: "final" });
