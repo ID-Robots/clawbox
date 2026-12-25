@@ -315,6 +315,24 @@ describe("a run beyond the limit", () => {
     expect(lib.listRuns(30).filter((r) => r.status === "queued")).toHaveLength(35);
   });
 
+  it("keeps the run a queued continuation resumes, however many wait behind it, and starts it in its turn", async () => {
+    fs.writeFileSync(flag, "go");
+    const p = await lib.startOrQueueRun({ task: "build it", directory: "alpha", source: "owner" });
+    expect((await finished(p.run.id)).status).toBe("completed");
+    fs.rmSync(flag, { force: true });
+    const a = await lib.startOrQueueRun({ task: "busy", directory: "beta", source: "owner" });
+    const more = await lib.startOrQueueRun({ task: "Go on with it.", resumeRunId: p.run.id, source: "owner" });
+    expect(more.queued).toBe(true);
+    const behind: string[] = [];
+    for (let i = 1; i <= 32; i++) behind.push((await lib.startOrQueueRun({ task: `waiting ${i}`, directory: "gamma", source: "agent" })).run.id);
+    // Past the runs file's 30, every other record is held: the original is the one a trim would take.
+    expect(lib.getRun(p.run.id)?.status).toBe("completed");
+    for (const id of behind) await lib.cancelQueuedRun(id);
+    fs.writeFileSync(flag, "go");
+    await finished(a.run.id);
+    await vi.waitFor(() => { expect(lib.getRun(more.run.id)?.status).toBe("completed"); }, { timeout: 20_000 });
+  });
+
   it("starts a queued run with the effort it was asked for, and with the owner's setting when none was", async () => {
     await lib.setEffort("max");
     const a = await lib.startOrQueueRun({ task: "one", directory: "alpha", source: "owner" });

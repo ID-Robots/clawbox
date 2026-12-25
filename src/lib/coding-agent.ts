@@ -19039,8 +19039,11 @@ function retainRuns(list: CodingRun[], policy: HistoryPolicy): void {
   // A standard box never asks the disk anything — its trim is the one it
   // always had.
   const low = policy.mode !== "standard" && isDiskLow(diskSpace());
+  // A queued continuation starts from its original's record: it stays until the
+  // continuation has started or been canceled, however long the queue (TASK-4006).
+  const resumed = new Set(list.flatMap((run) => (run.status === "queued" && run.queued?.start?.resumeRunId ? [run.queued.start.resumeRunId] : [])));
   while (list.length > MAX_RUNS_KEPT) {
-    const idx = findLastFinished(list);
+    const idx = findLastFinished(list, resumed);
     if (idx < 0) break;
     const [leaving] = list.splice(idx, 1);
     if (!low && keepsOlderRuns(policy) && writeOlderRun(leaving as unknown as HistoryRecord)) continue;
@@ -19123,8 +19126,9 @@ function heldOn(r: CodingRun): boolean {
 
 /** The oldest run that is history — see heldOn for what is not, and
  *  isPrPending for the run that has settled but is still being watched. */
-function findLastFinished(list: CodingRun[]): number {
+function findLastFinished(list: CodingRun[], keep: ReadonlySet<string> = new Set()): number {
   for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (keep.has(list[i].id)) continue;
     // `heldOn`, not `isHeld`: a run that GAVE UP is settled, but its session is
     // intact and its card offers Resume, so trimming it to make room for a new
     // run would take that session and its evidence folder with it — unasked,
