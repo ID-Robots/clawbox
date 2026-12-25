@@ -5073,7 +5073,7 @@ const CODEX_MISSING =
  */
 const OPENAI_SHARED_EXPIRED =
   "The access token of the ChatGPT sign-in from Settings → Providers ran out while the chat was not using it, and the Coding Agent cannot renew it itself. OpenClaw renews it the next time the chat answers on a ChatGPT model: send the chat one message on a ChatGPT model, then start the run again. If Settings → Providers shows that ChatGPT needs a new sign-in, sign in there instead.";
-/** The `code` that refusal carries, for the queue to tell it from any other `not_ready` (pumpRunQueue). */
+/** The `code` that refusal carries, and one for want of any OpenAI account, for the queue to tell them from any other `not_ready` (pumpRunQueue). */
 const OPENAI_SHARED_EXPIRED_CODE = "openai_shared_expired";
 
 /**
@@ -19882,13 +19882,21 @@ const QUEUE_WAITS: ReadonlySet<CodingAgentErrorKind> = new Set(["disabled", "not
  * Is anything in the queue able to start as the box stands? A cloud entry the
  * lock refuses is not (TASK-2501 PR-E): with the lock on, the owner asks for
  * the box's own engine, and answering "you are behind a run that never starts"
- * is a queue that refuses work the box can do.
+ * is a queue that refuses work the box can do. Nor is an `openai` entry whose
+ * sign-in has run out or is gone (TASK-3883), as the pump would find it.
  */
 async function hasQueuedRunsThatCanStart(): Promise<boolean> {
   const queued = queuedRuns();
   if (queued.length === 0) return false;
-  if (!(await isCloudAiLocked())) return true;
-  return queued.some((r) => r.provider === undefined || providersUnderLock(true).includes(r.provider));
+  const locked = await isCloudAiLocked();
+  let openaiOut = false;
+  if (queued.some((r) => r.provider === "openai")) {
+    await refreshSharedChatGPT();
+    const openai = await getOpenAIConnection();
+    openaiOut = !openai.connected || (openai.source === "shared" && sharedChatGPTExpired());
+  }
+  return queued.some((r) => !(openaiOut && r.provider === "openai")
+    && (!locked || r.provider === undefined || providersUnderLock(true).includes(r.provider)));
 }
 
 /** The queued runs in the order they start in: the order they were asked for. */
@@ -20131,7 +20139,8 @@ export function pumpRunQueue(): Promise<string[]> {
       // often it is asked, and while the lock is on it must not hold the box's
       // own engine behind it. They keep their place in the queue, and the retry
       // below gives them their turn again. So does an `openai` run whose shared
-      // ChatGPT token has expired (TASK-3850): only OpenAI runs wait for that.
+      // ChatGPT token has expired (TASK-3850), or whose sign-in is gone because
+      // it could not be renewed (TASK-3883): only OpenAI runs wait for that.
       const lockBlocked = new Set<string>();
       for (;;) {
         const next = queuedRuns().find((r) => !lockBlocked.has(r.id));
@@ -20150,7 +20159,7 @@ export function pumpRunQueue(): Promise<string[]> {
           if (err instanceof SlotsFullError) break;
           // The lock's refusal is about WHERE this run's model lives, not about
           // the box being busy: the entries behind it may be able to start.
-          // Nor is an expired shared ChatGPT token in another provider's way.
+          // Nor is an expired or missing ChatGPT sign-in in another provider's way.
           if (isCloudAiLockedError(err) || (err as { code?: unknown } | null)?.code === OPENAI_SHARED_EXPIRED_CODE) {
             lockBlocked.add(next.id);
             continue;
@@ -20356,7 +20365,8 @@ async function assertCanSpawn(team: RunTeam | null = null, provider?: CodingProv
     }
   }
   if (refusal) {
-    throw new CodingAgentError("not_ready", refusal);
+    const signedOut = verdict?.problems.includes(OPENAI_MISSING) === true;
+    throw Object.assign(new CodingAgentError("not_ready", refusal), signedOut ? { code: OPENAI_SHARED_EXPIRED_CODE } : {});
   }
   if (team) {
     // A team's run shares the box with every other run: the owner's limit,
