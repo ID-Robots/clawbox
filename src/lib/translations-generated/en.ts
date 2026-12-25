@@ -2544,6 +2544,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.webArtifactsBuilder.name": "Single-file web pages",
   "codingAgent.skills.webappTesting.about": "Web apps are tried in the browser: clicks, screenshots and console errors.",
   "codingAgent.skills.webappTesting.name": "Web app testing",
+  "codingAgent.skills.writingPlans.about": "Larger tasks start with a short plan of files, steps and checks.",
+  "codingAgent.skills.writingPlans.name": "Writing plans",
   "codingAgent.start.failed": "Could not start",
   "codingAgent.start.starting": "Starting…",
   "codingAgent.start.step.agent": "Waiting for the coding agent's first step",

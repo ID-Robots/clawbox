@@ -2544,6 +2544,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.webArtifactsBuilder.name": "単一ファイルの Web ページ",
   "codingAgent.skills.webappTesting.about": "Web アプリをブラウザーで実際に試します：クリック、スクリーンショット、コンソールのエラー。",
   "codingAgent.skills.webappTesting.name": "Web アプリのテスト",
+  "codingAgent.skills.writingPlans.about": "大きめのタスクは、ファイル、手順、確認方法の短い計画から始めます。",
+  "codingAgent.skills.writingPlans.name": "計画の作成",
   "codingAgent.start.failed": "開始できませんでした",
   "codingAgent.start.starting": "開始中…",
   "codingAgent.start.step.agent": "コーディングエージェントの最初のステップを待機中",

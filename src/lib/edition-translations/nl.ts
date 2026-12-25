@@ -1270,6 +1270,8 @@ export const nl: Record<string, string> = {
   "codingAgent.skills.systematicDebugging.about": "Vindt en bewijst de oorzaak van een fout voordat er code verandert.",
   "codingAgent.skills.testDrivenDevelopment.name": "Testgedreven ontwikkeling",
   "codingAgent.skills.testDrivenDevelopment.about": "Schrijft eerst een test die faalt en daarna de code waarmee hij slaagt.",
+  "codingAgent.skills.writingPlans.name": "Plannen schrijven",
+  "codingAgent.skills.writingPlans.about": "Grotere taken beginnen met een kort plan van bestanden, stappen en controles.",
   "codingAgent.acceptanceTitle": "Acceptatiecontroles",
   "codingAgent.acceptanceStateDrafting": "Wordt opgesteld",
   "codingAgent.acceptanceStateReady": "Nog niet gecontroleerd",

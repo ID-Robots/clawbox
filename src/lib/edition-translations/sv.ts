@@ -1266,6 +1266,8 @@ export const sv: Record<string, string> = {
   "codingAgent.skills.systematicDebugging.about": "Hittar och bevisar grundorsaken till ett fel innan koden ändras.",
   "codingAgent.skills.testDrivenDevelopment.name": "Testdriven utveckling",
   "codingAgent.skills.testDrivenDevelopment.about": "Skriver först ett test som misslyckas och sedan koden som får det att gå igenom.",
+  "codingAgent.skills.writingPlans.name": "Skriva planer",
+  "codingAgent.skills.writingPlans.about": "Större uppgifter börjar med en kort plan över filer, steg och kontroller.",
   "codingAgent.acceptanceTitle": "Acceptanskontroller",
   "codingAgent.acceptanceStateDrafting": "Skrivs",
   "codingAgent.acceptanceStateReady": "Inte kontrollerade än",

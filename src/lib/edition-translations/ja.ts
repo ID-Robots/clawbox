@@ -1271,6 +1271,8 @@ export const ja: Record<string, string> = {
   "codingAgent.skills.systematicDebugging.about": "コードを変更する前に、不具合の根本原因を突き止めて裏付けます。",
   "codingAgent.skills.testDrivenDevelopment.name": "テスト駆動開発",
   "codingAgent.skills.testDrivenDevelopment.about": "先に失敗するテストを書き、次にそれを通すコードを書きます。",
+  "codingAgent.skills.writingPlans.name": "計画の作成",
+  "codingAgent.skills.writingPlans.about": "大きめのタスクは、ファイル、手順、確認方法の短い計画から始めます。",
   "codingAgent.acceptanceTitle": "受け入れチェック",
   "codingAgent.acceptanceStateDrafting": "作成中",
   "codingAgent.acceptanceStateReady": "未チェック",

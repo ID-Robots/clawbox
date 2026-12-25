@@ -1256,6 +1256,8 @@ export const bg: Record<string, string> = {
   "codingAgent.skills.systematicDebugging.about": "Намира и доказва първопричината за грешката, преди да промени кода.",
   "codingAgent.skills.testDrivenDevelopment.name": "Разработка чрез тестове",
   "codingAgent.skills.testDrivenDevelopment.about": "Първо пише тест, който се проваля, после кода, с който той минава.",
+  "codingAgent.skills.writingPlans.name": "Писане на планове",
+  "codingAgent.skills.writingPlans.about": "По-големите задачи започват с кратък план: файлове, стъпки и проверки.",
   "codingAgent.acceptanceTitle": "Проверки за приемане",
   "codingAgent.acceptanceStateDrafting": "Пишат се",
   "codingAgent.acceptanceStateReady": "Още не са проверени",

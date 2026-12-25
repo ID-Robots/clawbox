@@ -2544,6 +2544,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.webArtifactsBuilder.name": "Уеб страници в един файл",
   "codingAgent.skills.webappTesting.about": "Уеб приложенията се пробват в браузъра: кликове, екранни снимки и грешки в конзолата.",
   "codingAgent.skills.webappTesting.name": "Тестване на уеб приложения",
+  "codingAgent.skills.writingPlans.about": "По-големите задачи започват с кратък план: файлове, стъпки и проверки.",
+  "codingAgent.skills.writingPlans.name": "Писане на планове",
   "codingAgent.start.failed": "Не можа да стартира",
   "codingAgent.start.starting": "Стартира…",
   "codingAgent.start.step.agent": "Чака първата стъпка на агента за код",

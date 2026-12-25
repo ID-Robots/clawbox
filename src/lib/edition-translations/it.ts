@@ -1281,6 +1281,8 @@ export const it: Record<string, string> = {
   "codingAgent.skills.systematicDebugging.about": "Trova e dimostra la causa di un errore prima di modificare il codice.",
   "codingAgent.skills.testDrivenDevelopment.name": "Sviluppo guidato dai test",
   "codingAgent.skills.testDrivenDevelopment.about": "Scrive prima un test che fallisce, poi il codice che lo fa passare.",
+  "codingAgent.skills.writingPlans.name": "Scrittura di piani",
+  "codingAgent.skills.writingPlans.about": "Le attività più grandi iniziano con un breve piano di file, passaggi e verifiche.",
   "codingAgent.acceptanceTitle": "Criteri di accettazione",
   "codingAgent.acceptanceStateDrafting": "In stesura",
   "codingAgent.acceptanceStateReady": "Non ancora verificati",
