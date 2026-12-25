@@ -25,6 +25,8 @@ import type { ClawboxUserRecord } from "@/lib/session-identity";
  * chat has no owner-only tools to open. 500 when the registry could not be read.
  * POST `{ username, createdAt, admin: true|false }` answers the same body;
  * `createdAt` as the list gave it: an account made since under that name is 404.
+ * `admin: true` where the mark does nothing is 409 (a page left open): it would
+ * take effect unseen once the box changed back. `false` is always accepted.
  */
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -33,6 +35,9 @@ function refuse(status: number, code: string, error: string): NextResponse {
   return NextResponse.json({ error, code }, { status, headers: NO_STORE });
 }
 
+/** Does the mark do anything here? Only on OpenClaw, and never on an organisation box. */
+const markApplies = async () => !(await readOrgMode()) && (await getActiveHarness().catch(() => null)) === "openclaw";
+
 const body = (users: ClawboxUserRecord[]) => ({
   users: users.map((u) => ({ username: u.username, createdAt: u.createdAt, admin: u.admin === true })),
 });
@@ -40,9 +45,7 @@ const body = (users: ClawboxUserRecord[]) => ({
 export async function GET(req: Request) {
   const who = await personSession(req);
   if (!who?.isOwner) return refuse(403, "owner_only", "Only the box owner can see who is an admin.");
-  if ((await readOrgMode()) || (await getActiveHarness().catch(() => null)) !== "openclaw") {
-    return NextResponse.json(body([]), { headers: NO_STORE });
-  }
+  if (!(await markApplies())) return NextResponse.json(body([]), { headers: NO_STORE });
   try {
     return NextResponse.json(body(await listUsersStrict()), { headers: NO_STORE });
   } catch {
@@ -62,6 +65,10 @@ export async function POST(req: Request) {
   const parsed = (await req.json().catch(() => null)) as { username?: unknown; createdAt?: unknown; admin?: unknown } | null;
   if (typeof parsed?.username !== "string" || typeof parsed.createdAt !== "string" || typeof parsed.admin !== "boolean") {
     return refuse(400, "bad_body", "Name a user and their createdAt, and admin: true or false.");
+  }
+
+  if (parsed.admin && !(await markApplies())) {
+    return refuse(409, "not_applicable", "Users cannot be made admins on this ClawBox as it is set up now.");
   }
 
   let users: ClawboxUserRecord[] | null;

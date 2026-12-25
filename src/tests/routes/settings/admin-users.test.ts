@@ -99,11 +99,19 @@ describe("/setup-api/settings/admin-users", () => {
     expect(config().clawbox_users).toEqual(before);
   });
 
-  it("lists nobody where the mark does nothing: on Hermes and on an organisation box", async () => {
-    harness.active = "hermes";
+  it.each([
+    ["on Hermes", () => { harness.active = "hermes"; }],
+    ["on an organisation box", () => { configure({ org_mode: true }); }],
+  ])("%s, where the mark does nothing: lists nobody, makes nobody an admin, and a mark can still be taken back", async (_where, change) => {
+    await set(as.owner, "alice", true);
+    change();
     expect(await (await route.GET(req(as.owner))).json()).toEqual({ users: [] });
-    harness.active = "openclaw";
-    configure({ org_mode: true });
-    expect(await (await route.GET(req(as.owner))).json()).toEqual({ users: [] });
+    const before = config().clawbox_users;
+    const on = await set(as.owner, "bob", true);
+    expect(on.status).toBe(409);
+    expect(await on.json()).toEqual({ error: expect.any(String), code: "not_applicable" });
+    expect(config().clawbox_users).toEqual(before);
+    expect((await set(as.owner, "alice", false)).status).toBe(200);
+    expect(JSON.stringify(config().clawbox_users)).not.toContain("admin");
   });
 });

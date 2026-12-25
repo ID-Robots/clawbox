@@ -51,6 +51,28 @@ describe("AdminUsersCard", () => {
     expect(await screen.findByTestId("admin-user-bob")).toBeInTheDocument();
   });
 
+  it("a list asked for before a save and answered after it does not undo the switch; the list is read again", async () => {
+    let saved = false;
+    let reads = 0;
+    let late: (res: Response) => void = () => {};
+    const list = () => json({ users: [{ username: "alice", createdAt: CREATED, admin: saved }] });
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") saved = true;
+      else if (++reads === 2) return new Promise<Response>((resolve) => { late = resolve; });
+      return list();
+    }));
+    const { rerender } = render(<AdminUsersCard roster="a" />);
+    await screen.findByTestId("admin-user-alice");
+    const old = list();
+    rerender(<AdminUsersCard roster="b" />);
+    await waitFor(() => expect(reads).toBe(2));
+    fireEvent.click(sw("alice"));
+    await waitFor(() => expect(sw("alice")).toHaveAttribute("aria-checked", "true"));
+    late(old);
+    await waitFor(() => expect(reads).toBe(3));
+    expect(sw("alice")).toHaveAttribute("aria-checked", "true");
+  });
+
   it("says the list could not be read, and Try again reads it", async () => {
     let broken = true;
     vi.stubGlobal("fetch", vi.fn(async () => (broken ? json({ error: "boom" }, 500) : json({ users: [{ username: "alice", createdAt: CREATED, admin: true }] }))));

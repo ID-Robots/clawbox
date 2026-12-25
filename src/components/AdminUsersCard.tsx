@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import StatusMessage from "./StatusMessage";
 import Switch from "./CodingAgentSwitch";
@@ -37,12 +37,19 @@ export default function AdminUsersCard({ roster }: { roster: string }) {
   /** Bumped by Try again; `unread`: the last read failed. */
   const [attempt, setAttempt] = useState(0);
   const [unread, setUnread] = useState(false);
+  /** Saves started and finished: a list read across one is older than its answer. */
+  const saves = useRef(0);
 
   useEffect(() => {
     let live = true;
+    const before = saves.current;
     // 403 is "not the owner": nothing to show. Anything else without a list is a failed read.
     void fetch(ROUTE, { cache: "no-store" }).then(async (res) => (res.status === 403 ? [] : readList(res))).catch(() => null).then((list) => {
       if (!live) return;
+      if (saves.current !== before) {
+        setAttempt((n) => n + 1);
+        return;
+      }
       setUsers(list);
       setUnread(list === null);
     });
@@ -50,6 +57,7 @@ export default function AdminUsersCard({ roster }: { roster: string }) {
   }, [attempt, roster]);
 
   const save = async (user: AdminUser, admin: boolean) => {
+    saves.current += 1;
     setBusy(user.username);
     setFailed(false);
     const list = await fetch(ROUTE, {
@@ -57,6 +65,7 @@ export default function AdminUsersCard({ roster }: { roster: string }) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username: user.username, createdAt: user.createdAt, admin }),
     }).then(readList).catch(() => null);
+    saves.current += 1;
     setBusy(null);
     if (list) setUsers(list);
     else setFailed(true);
