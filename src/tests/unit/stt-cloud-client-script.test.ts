@@ -17,6 +17,7 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 const SCRIPT = path.resolve(process.cwd(), "scripts/stt-cloud-client.py");
 const hasPython3 = spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0;
 const TOKEN = "claw_test_secret";
+const VOICE = Buffer.concat([Buffer.from("OggS"), Buffer.alloc(2048, 7)]);
 
 let dir: string;
 let server: http.Server;
@@ -31,7 +32,7 @@ const json = (status: number, body: unknown, headers = {}) => (res: http.ServerR
 
 beforeEach(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "stt-cloud-client-"));
-  fs.writeFileSync(path.join(dir, "voice.ogg"), Buffer.alloc(2048, 7));
+  fs.writeFileSync(path.join(dir, "voice.ogg"), VOICE);
   seen = [];
   answer = json(200, { text: " гласова бележка " });
   server = http.createServer((req, res) => {
@@ -64,9 +65,9 @@ function gateway(providers: unknown): void {
 }
 
 /** Async, so the mock proxy in this same process can answer while it runs. */
-function run(script = SCRIPT): Promise<{ status: number; stdout: string; stderr: string }> {
+function run(script = SCRIPT, file = "voice.ogg"): Promise<{ status: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    const child = spawn("python3", ["-I", script, path.join(dir, "voice.ogg")], {
+    const child = spawn("python3", ["-I", script, path.join(dir, file)], {
       env: {
         PATH: process.env.PATH ?? "",
         CLAWBOX_DEVICE_STORE: path.join(dir, "config.json"),
@@ -105,6 +106,17 @@ describe.skipIf(!hasPython3)("stt-cloud-client.py", () => {
     expect(seen[0].auth).toBe(`Bearer ${TOKEN}`);
     expect(seen[0].body).toContain('name="model"\r\n\r\ngpt-4o-mini-transcribe\r\n');
     expect(seen[0].body).toContain('name="file"; filename="voice.ogg"\r\nContent-Type: audio/ogg\r\n');
+  });
+
+  it("names an Ogg voice note .ogg whatever its file is called: the proxy refuses .oga and .opus", async () => {
+    for (const file of ["file_12.oga", "voice.opus", "voice"]) {
+      fs.writeFileSync(path.join(dir, file), VOICE);
+      expect((await run(SCRIPT, file)).status).toBe(0);
+      expect(seen.at(-1)?.body).toContain('filename="voice.ogg"\r\nContent-Type: audio/ogg\r\n');
+    }
+    fs.writeFileSync(path.join(dir, "note.mp3"), Buffer.alloc(64, 7));
+    await run(SCRIPT, "note.mp3");
+    expect(seen.at(-1)?.body).toContain('filename="note.mp3"\r\nContent-Type: audio/mpeg\r\n');
   });
 
   it("sends nothing while the local-only AI lock is on, or its setting cannot be read", async () => {

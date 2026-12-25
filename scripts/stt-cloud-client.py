@@ -101,11 +101,15 @@ def transcribe(audio_path):
         audio = fh.read()
     base, token = credential()
     name = (os.path.basename(audio_path) or "voice.ogg").replace('"', "")
+    kind = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    if audio[:4] == b"OggS":
+        # The proxy goes by the name and answers 400 to ".oga", Telegram's own, and ".opus".
+        name, kind = "voice.ogg", "audio/ogg"
     boundary = "clawbox-%s" % uuid.uuid4().hex
     body = (
         "--%s\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n%s\r\n"
         "--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"%s\"\r\nContent-Type: %s\r\n\r\n"
-        % (boundary, MODEL, boundary, name, mimetypes.guess_type(name)[0] or "application/octet-stream")
+        % (boundary, MODEL, boundary, name, kind)
     ).encode() + audio + ("\r\n--%s--\r\n" % boundary).encode()
     req = urllib.request.Request(base + "/audio/transcriptions", data=body, method="POST", headers={
         "Authorization": "Bearer %s" % token,
