@@ -146,7 +146,7 @@ describe("coding_team_run", () => {
     expect(off).toMatchObject({ code: "CONFLICT", message: expect.stringMatching(/switched off/) });
     apiPost.mockRejectedValueOnce(new ApiError(409, JSON.stringify({ error: "busy", kind: "busy" })));
     const busy = await refused("coding_team_run", { goal: "g" });
-    expect(busy).toMatchObject({ code: "CONFLICT", message: expect.stringMatching(/as many coding teams waiting as it allows/), next: expect.stringMatching(/Do not start another/) });
+    expect(busy).toMatchObject({ code: "CONFLICT", message: expect.stringMatching(/could not start that coding team now/), next: expect.stringMatching(/Do not start another/) });
   });
 
   it("passes a refused folder through as the route's own sentence", async () => {
@@ -285,9 +285,12 @@ describe("a team the owner stopped", () => {
     expect(err).toMatchObject({ code: "CONFLICT", message: expect.stringMatching(/owner stopped a coding team on this work/) });
     expect(err.next).toMatch(/Do not start it again/);
     expect(err.next).toMatch(/user_asked_again true/);
-    // A plain busy is still the queue's.
-    apiPost.mockRejectedValueOnce(new ApiError(409, JSON.stringify({ error: "full", kind: "busy" })));
-    expect(await refused("coding_team_run", { goal: "g", directory: "invoice" })).toMatchObject({ message: expect.stringMatching(/as many coding teams waiting/) });
+    // A plain busy is never the queue's (any number may wait): the route's own sentence is passed on.
+    apiPost.mockRejectedValueOnce(new ApiError(409, JSON.stringify({ error: "Another coding run (run-abc) is already working in that folder.", kind: "busy" })));
+    const busy = await refused("coding_team_run", { goal: "g", directory: "invoice" });
+    expect(busy).toMatchObject({ message: expect.stringMatching(/could not start that coding team now/) });
+    expect(busy.message).not.toMatch(/as many coding teams waiting/);
+    expect(JSON.stringify(busy)).toMatch(/already working in that folder/);
   });
 
   it("sends userAskedAgain only when user_asked_again is true", async () => {
