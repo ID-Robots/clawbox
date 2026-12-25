@@ -22,6 +22,8 @@ const ownerSessionMock = vi.fn();
 const localInstalledMock = vi.fn();
 const tokenMock = vi.fn();
 const store = vi.hoisted(() => new Map<string, unknown>());
+/** Hermes' own `stt` config, as `hermes config get` answers it; `pending` = it did not answer. */
+const hermesStt = vi.hoisted(() => ({ values: {} as Record<string, string>, pending: false }));
 const configRoot = vi.hoisted(() => ({ dir: "" }));
 
 vi.mock("@/lib/openclaw-config", () => ({
@@ -40,6 +42,10 @@ vi.mock("@/lib/openclaw-config", () => ({
       this.name = "GatewayNotReadyError";
     }
   },
+}));
+vi.mock("@/lib/hermes-config-cache", () => ({
+  hermesConfigGetMany: async (keys: string[]) => Object.fromEntries(keys.map((k) => [k, hermesStt.values[k] ?? ""])),
+  hermesConfigReadPending: () => hermesStt.pending,
 }));
 vi.mock("@/lib/owner-session", () => ({
   hasPersonSession: (...a: unknown[]) => ownerSessionMock(...a),
@@ -135,6 +141,8 @@ beforeEach(() => {
   ownerSessionMock.mockReset().mockResolvedValue(true);
   localInstalledMock.mockReset().mockResolvedValue(INSTALLED);
   tokenMock.mockReset().mockResolvedValue("claw_token");
+  hermesStt.values = { "stt.provider": "clawbox", "stt.enabled": "true" };
+  hermesStt.pending = false;
 });
 
 describe("GET /setup-api/stt", () => {
@@ -256,17 +264,45 @@ describe("GET /setup-api/stt", () => {
     expect(body.chain).toEqual(["local", "cloud"]);
   });
 
-  it("still answers on the Hermes edition, with only the channel half marked unsupported", async () => {
-    // The chat microphone works on every edition; only channel voice notes go
-    // through a gateway this SKU does not have.
-    openclawAbsentMock.mockReturnValue(true);
-    store.set("stt_primary", "cloud");
-    const { GET } = await route();
-    const body = await (await GET()).json();
-    expect(body.primary).toBe("cloud");
-    expect(body.chain).toEqual(["cloud", "local"]);
-    expect(body.channels.supportedOnEdition).toBe(false);
-    expect(body.channels.error).toMatch(/not part of this edition/i);
+  describe("channel voice notes on Hermes", () => {
+    const channels = async () => {
+      openclawAbsentMock.mockReturnValue(true);
+      const { GET } = await route();
+      return (await (await GET()).json()).channels;
+    };
+
+    it("take the microphone's chain, whatever engine leads it", async () => {
+      store.set("stt_primary", "cloud");
+      expect(await channels()).toEqual({ supportedOnEdition: true, chain: ["cloud", "local"], setInHermes: null });
+      store.set("stt_primary", "local");
+      expect((await channels()).chain).toEqual(["local", "cloud"]);
+    });
+
+    it("have no engine on a box that has none", async () => {
+      tokenMock.mockResolvedValue(null);
+      localInstalledMock.mockResolvedValue(MISSING);
+      expect(await channels()).toEqual({ supportedOnEdition: true, chain: [], setInHermes: null });
+    });
+
+    it("never name the cloud under the local-only AI lock", async () => {
+      store.set("ai_cloud_lock", true);
+      expect((await channels()).chain).toEqual(["local"]);
+    });
+
+    it.each([
+      ["a provider the owner chose", { "stt.provider": "groq", "stt.enabled": "true" }, "groq"],
+      ["Hermes' own pick", {}, "auto"],
+      ["speech to text switched off", { "stt.provider": "clawbox", "stt.enabled": "False" }, "off"],
+    ])("report %s as set in Hermes, with none of our engines", async (_label, values, setInHermes) => {
+      hermesStt.values = values;
+      expect(await channels()).toEqual({ supportedOnEdition: true, chain: [], setInHermes });
+    });
+
+    it("claim nothing while Hermes' config did not answer", async () => {
+      hermesStt.values = {};
+      hermesStt.pending = true;
+      expect(await channels()).toEqual({ supportedOnEdition: true, chain: [], setInHermes: "unknown" });
+    });
   });
 });
 
@@ -507,7 +543,7 @@ describe("POST /setup-api/stt — the write", () => {
     expect(readConfigMock).not.toHaveBeenCalled();
     expect(batchMock).not.toHaveBeenCalled();
     expect(restartMock).not.toHaveBeenCalled();
-    expect((await res.json()).channels.supportedOnEdition).toBe(false);
+    expect((await res.json()).channels.chain).toEqual(["local", "cloud"]);
   });
 
   it("keeps the preference out of the store when the config write failed", async () => {
@@ -752,6 +788,35 @@ describe("the owner's own speech server and the local-only AI lock", () => {
     const models = JSON.parse(batchMock.mock.calls.at(-1)![0].find((op: string[]) => op[0] === "tools.media.models")[1]);
     expect(models[0].args[0]).toMatch(/scripts\/stt-endpoint-client\.py$/);
     expect(restartMock).toHaveBeenCalled();
+  });
+
+  it.each([
+    ["has Hermes' own setting decided again on that edition", 0, undefined],
+    ["is kept, with a warning, when Hermes' config could not be written", 1, "Saved, but channel voice notes could not be updated"],
+  ])("a saved server %s (TASK-3994)", async (_label, exit, warning) => {
+    const fs = await import("fs");
+    const ran = `${configRoot.dir}/ran`;
+    fs.mkdirSync(`${configRoot.dir}/scripts`);
+    fs.writeFileSync(`${configRoot.dir}/scripts/register-mcp.sh`, `echo "$@" > ${ran}; exit ${exit}\n`);
+    fs.writeFileSync(`${configRoot.dir}/edition.env`, "CLAWBOX_EDITION=hermes\n");
+    vi.stubEnv("CLAWBOX_EDITION_FILE", `${configRoot.dir}/edition.env`);
+    vi.resetModules();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    openclawAbsentMock.mockReturnValue(true);
+    try {
+      const { POST } = await endpointRoute();
+      const res = await POST(endpointPost({ baseUrl: ENDPOINT }));
+      expect(res.status).toBe(200);
+      const said = (await res.json()).warning;
+      if (warning) expect(said).toContain(warning);
+      else expect(said).toBeUndefined();
+      expect(fs.readFileSync(ran, "utf-8")).toBe("--config-only\n");
+      expect(store.get("stt_endpoint")).toEqual({ baseUrl: ENDPOINT, model: expect.anything() });
+    } finally {
+      error.mockRestore();
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
   });
 
   it("only tests when asked to, and writes nothing", async () => {
