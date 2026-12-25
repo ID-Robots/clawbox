@@ -1,3 +1,4 @@
+import { spawn } from "child_process";
 import { createHash } from "crypto";
 import fs from "fs";
 import os from "os";
@@ -1012,6 +1013,24 @@ it("Hermes: what a job writes while the role's files are being put aside is kept
   expect(await uninstall()).toBe(`Documents/Agent roles/${NAME()}`);
   expect(ran).toBe(true);
   expect(filesIn(path.join(kept(), NAME()))).toEqual([OUTPUT, "memories/MEMORY.md"]);
+  expect(fs.existsSync(profile)).toBe(false);
+});
+
+it("Hermes: a job that runs after the last look at the jobs, before they are removed, keeps its output (TASK-3935)", async () => {
+  const { profile, write, uninstall } = await hermesRole();
+  write("cron/jobs.json", jobsFile(null, { name: "Отчет" }));
+  // Hermes holds its lock while it marks the run: the uninstall comes to it in the middle of that.
+  const lock = path.join(profile, "cron", ".jobs.lock");
+  const hermes = spawn("flock", [lock, "sh", "-c", "echo held; cat > /dev/null"], { stdio: ["pipe", "pipe", "ignore"] });
+  await new Promise((resolve) => hermes.stdout.once("data", resolve));
+  const removal = uninstall();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(fs.existsSync(path.join(profile, "cron", "jobs.json"))).toBe(true);
+  write(OUTPUT, "The report.\n");
+  write("cron/jobs.json", jobsFile(null, { name: "Отчет", last_status: "ok" }));
+  hermes.stdin.end();
+  expect(await removal).toBe(`Documents/Agent roles/${NAME()}`);
+  expect(filesIn(path.join(kept(), NAME()))).toEqual([OUTPUT]);
   expect(fs.existsSync(profile)).toBe(false);
 });
 

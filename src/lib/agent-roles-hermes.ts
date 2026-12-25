@@ -34,6 +34,7 @@
  * role makes is listed with the owner's.
  */
 
+import { spawn } from "child_process";
 import fs from "fs";
 import { promises as fsp } from "fs";
 import { createHash, randomUUID } from "crypto";
@@ -810,9 +811,10 @@ const JOB_CLAIM_MS = 300_000;
  * Hermes' gateway runs every profile's, with no turn of the role's chat, and
  * marks each run there from before it starts until its output is written
  * (cron/jobs.py `claim_job_for_fire`, `mark_job_run`): throws while one runs.
+ * Read as latin1, which keeps every byte, for {@link withdrawJobs}.
  */
 async function idleJobs({ profile, home }: RoleHermesProfile): Promise<string> {
-  const text = await fsp.readFile(path.join(home, "cron", "jobs.json"), "utf-8").catch((err: unknown) => {
+  const text = await fsp.readFile(path.join(home, "cron", "jobs.json"), "latin1").catch((err: unknown) => {
     if (["ENOENT", "ENOTDIR"].includes((err as NodeJS.ErrnoException)?.code ?? "")) return "";
     throw err;
   });
@@ -828,6 +830,27 @@ async function idleJobs({ profile, home }: RoleHermesProfile): Promise<string> {
     if (Date.now() - at < JOB_CLAIM_MS) throw new RoleJobRunningError(profile);
   }
   return text;
+}
+
+/**
+ * Remove `cron/jobs.json` when it is still `jobs`, so that no job starts any
+ * more. Both under the lock Hermes marks a run's start and end with
+ * (cron/jobs.py `_jobs_lock`), so no job can run unseen in between. False, with
+ * nothing removed, when it changed.
+ */
+async function withdrawJobs({ profile, home }: RoleHermesProfile, jobs: string): Promise<boolean> {
+  const file = path.join(home, "cron", "jobs.json");
+  if (!jobs) return !fs.existsSync(file) || (await fsp.stat(file)).size === 0;
+  const code = await new Promise<number | null>((resolve, reject) => {
+    const child = spawn("flock", ["-w", "10", "-E", "75", path.join(home, "cron", ".jobs.lock"), "sh", "-c", 'cmp -s - "$1"; c=$?; [ $c = 0 ] && exec rm -f -- "$1"; exit $((c + 10))', "sh", file], { stdio: ["pipe", "ignore", "ignore"] });
+    child.on("error", reject);
+    child.on("close", resolve);
+    child.stdin.on("error", () => {}); // cmp stops reading at the first difference
+    child.stdin.end(jobs, "latin1");
+  });
+  if (code === 75) throw new RoleJobRunningError(profile);
+  if (code !== 0 && code !== 11) throw new Error(`The scheduled jobs of ${profile} could not be removed (${code}).`);
+  return code === 0;
 }
 
 /**
@@ -896,8 +919,7 @@ export async function uninstallRoleFromHermes(id: string, root: string = hermesH
       kept: marker.kept,
       note: (folder) => writeMarker(paths.home, { ...marker, kept: folder }),
     });
-  } while ((await idleJobs(paths)) !== jobs);
-  // First, so that no job starts any more.
+  } while (!(await withdrawJobs(paths, jobs)));
   await fsp.rm(path.join(paths.home, "cron"), { recursive: true, force: true });
   await unlinkLinksIn(path.join(paths.home, "skills"));
   await unlinkLinksIn(path.join(paths.home, "plugins"));
