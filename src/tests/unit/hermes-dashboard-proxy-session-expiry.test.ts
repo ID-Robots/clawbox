@@ -42,14 +42,18 @@ const envBefore = new Map<string, string | undefined>();
 const nowS = () => Math.floor(Date.now() / 1000);
 
 /** A `clawbox_session` value the way src/lib/auth.ts mints one. */
-function mint(exp: number, gen = 0): string {
-  const payload = Buffer.from(JSON.stringify({ exp, gen })).toString("base64url");
+function mint(exp: number, gen = 0, pd?: string): string {
+  const payload = Buffer.from(JSON.stringify({ exp, gen, pd })).toString("base64url");
   const sig = crypto.createHmac("sha256", SECRET).update(payload).digest("hex");
   return `${payload}.${sig}`;
 }
 
-function writeConfig(gen: number) {
-  fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({ session_generation: gen }));
+function writeConfig(gen: number, paired: string[] = []) {
+  const at = new Date().toISOString();
+  fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({
+    session_generation: gen,
+    paired_devices: paired.map((id) => ({ id, pairedAt: at, lastSeen: at })),
+  }));
 }
 
 /**
@@ -155,8 +159,10 @@ beforeAll(async () => {
   fs.mkdirSync(path.join(root, "data"));
   writeConfig(0);
 
-  upstream = http.createServer((_req, res) => {
+  upstream = http.createServer((req, res) => {
     res.writeHead(200, { "Content-Type": "application/json" });
+    // An answer that never ends by itself.
+    if (req.url === "/api/stream") return void res.write("started");
     res.end(JSON.stringify({ ok: true }));
   });
   upstreamWss = new WebSocketServer({ server: upstream });
@@ -235,6 +241,38 @@ describe("hermes-dashboard-proxy — a dashboard socket and a lapsed session", (
     writeConfig(1);
     try {
       expect(await closedWithin(ws, RECHECK_MS * 20)).toBe(true);
+    } finally {
+      writeConfig(0);
+    }
+  });
+});
+
+describe("hermes-dashboard-proxy — a paired phone's answer still being sent (TASK-3923)", () => {
+  const PHONE = "0123456789abcdef0123456789abcdef";
+
+  async function stream(session: string) {
+    const res = await new Promise<http.IncomingMessage>((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port, path: "/api/stream", headers: { Host: `localhost:${port}`, Referer: `http://localhost:${port}/`, Cookie: cookies(session) } }, resolve).once("error", reject);
+    });
+    expect(res.statusCode).toBe(200);
+    await new Promise((r) => res.once("data", r));
+    const state = { cut: false, close: () => res.destroy() };
+    res.on("error", () => {});
+    res.once("close", () => { state.cut = true; });
+    return state;
+  }
+
+  it("is cut by Revoke, and a browser's is left as it was", async () => {
+    writeConfig(0, [PHONE]);
+    try {
+      const phone = await stream(mint(nowS() + 600, 0, PHONE));
+      const browser = await stream(mint(nowS() + 600));
+      await new Promise((r) => setTimeout(r, RECHECK_MS * 3));
+      expect([phone.cut, browser.cut]).toEqual([false, false]);
+      writeConfig(0);
+      await vi.waitFor(() => expect(phone.cut).toBe(true), { timeout: RECHECK_MS * 20 });
+      expect(browser.cut).toBe(false);
+      browser.close();
     } finally {
       writeConfig(0);
     }

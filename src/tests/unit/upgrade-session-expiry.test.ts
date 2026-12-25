@@ -1,7 +1,9 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawn, type ChildProcess } from "child_process";
 import crypto from "crypto";
+import { createRequire } from "module";
 import fs from "fs";
+import http from "http";
 import net from "net";
 import os from "os";
 import path from "path";
@@ -87,7 +89,7 @@ function mint(exp: number, extra: Record<string, unknown> = {}, gen = 0): string
 
 const nowS = () => Math.floor(Date.now() / 1000);
 
-function writeConfig(gen: number, openclawShared = false, orgMode = false) {
+function writeConfig(gen: number, openclawShared = false, orgMode = false, paired: string[] = []) {
   fs.writeFileSync(
     path.join(root, "data", "config.json"),
     JSON.stringify({
@@ -95,6 +97,7 @@ function writeConfig(gen: number, openclawShared = false, orgMode = false) {
       clawbox_users: [{ username: USER, sv: USER_SV }],
       ...(openclawShared ? { openclaw_shared_with_users: true } : {}),
       ...(orgMode ? { org_mode: true } : {}),
+      paired_devices: paired.map((id) => ({ id, username: OWNER, name: "", pairedAt: new Date().toISOString(), lastSeen: new Date().toISOString() })),
     }),
   );
   // The proxy caches config.json on its mtime, which the kernel stamps at a
@@ -220,7 +223,8 @@ beforeAll(async () => {
     path.join(root, ".next", "standalone", "server.js"),
     [
       'const http = require("http");',
-      'const s = http.createServer((req, res) => { res.end("next"); });',
+      // "/…/stream" is an answer that never ends by itself, like a chat reply.
+      'const s = http.createServer((req, res) => { if (req.url.endsWith("/stream")) res.write("started"); else res.end("next"); });',
       's.on("upgrade", (req, socket) => socket.destroy());',
       's.listen(Number(process.env.PORT), "127.0.0.1");',
     ].join("\n"),
@@ -652,5 +656,55 @@ describe("an extra screen's picture", () => {
     expect(await echoes(ws, "over tls")).toBe(true);
     ws.close();
     expect((await dial("/novnc-ws?screen=nope", owner(), "wss")).status).toBe(404);
+  });
+});
+
+describe("a paired phone's open connections (TASK-3923)", () => {
+  const PHONE = "0123456789abcdef0123456789abcdef";
+  const OTHER = "f".repeat(32);
+  const phone = (extra: Record<string, unknown> = {}) => mint(nowS() + 600, { u: OWNER, pd: PHONE, ...extra });
+
+  /** An HTTP answer still being sent; `ended` settles when the box cuts it. */
+  async function stream(pathname: string, cookie?: string) {
+    const res = await new Promise<http.IncomingMessage>((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port, path: pathname, headers: cookie ? { cookie: `clawbox_session=${cookie}` } : {} }, resolve).once("error", reject);
+    });
+    expect(res.statusCode).toBe(200);
+    await new Promise((r) => res.once("data", r));
+    const state = { cut: false };
+    res.on("error", () => {});
+    res.once("close", () => { state.cut = true; });
+    return { state, close: () => res.destroy() };
+  }
+
+  beforeEach(() => writeConfig(0, false, false, [PHONE, OTHER]));
+  afterEach(() => writeConfig(0));
+
+  it.each([
+    ["Revoke", () => writeConfig(0, false, false, [OTHER])],
+    ["a password change", () => writeConfig(1, false, false, [PHONE, OTHER])],
+  ])("%s ends its socket and its streams, and leaves a browser's stream as it was", async (_name, end) => {
+    const { mintAppToken } = createRequire(import.meta.url)("../../../scripts/app-proxy-token.js");
+    const token = mintAppToken({ secret: SECRET, appId: "notes", sessionGen: 0, claims: { exp: nowS() + 600, u: OWNER, pd: PHONE } });
+    const ws = await open("/terminal-ws", phone());
+    const chat = await stream("/setup-api/chat/stream", phone());
+    const app = await stream(`/apps/notes/~s/${token}/stream`);
+    const browser = await stream("/setup-api/chat/stream", mint(nowS() + 600, { u: OWNER }));
+    // Several looks at the session go by, and nothing in use is touched.
+    await new Promise((r) => setTimeout(r, RECHECK_MS * 3));
+    expect([chat.state.cut, app.state.cut, browser.state.cut]).toEqual([false, false, false]);
+    const closed = closedWithin(ws, RECHECK_MS * 20);
+    end();
+    expect(await closed).not.toBeNull();
+    await vi.waitFor(() => expect([chat.state.cut, app.state.cut]).toEqual([true, true]), { timeout: RECHECK_MS * 20 });
+    expect(browser.state.cut).toBe(false);
+    expect((await dial("/terminal-ws", phone())).status).toBe(401);
+    browser.close();
+  });
+
+  it("a stream is cut when the phone's session runs out", async () => {
+    const chat = await stream("/setup-api/chat/stream", mint(nowS() + 2, { u: OWNER, pd: PHONE }));
+    expect(chat.state.cut).toBe(false);
+    await vi.waitFor(() => expect(chat.state.cut).toBe(true), { timeout: 6_000 });
   });
 });

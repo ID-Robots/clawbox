@@ -16,7 +16,8 @@
 //                            same session version `sv`
 //   anything else          → nobody
 //   a `pd` claim (a phone paired by QR code, TASK-3703) → nobody unless
-//                            `paired_devices` still lists that device id
+//                            `paired_devices` still lists that device id,
+//                            within the two limits below (TASK-3923)
 //
 // Every function fails closed and never throws — this runs inside the
 // `upgrade` listener, where an uncaught throw would take the whole server down.
@@ -33,6 +34,28 @@ const USERS_CONFIG_KEY = "clawbox_users";
 const PAIRED_DEVICES_CONFIG_KEY = "paired_devices";
 const DEVICE_ID_RE = /^[0-9a-f]{32}$/;
 const NO_DEVICES = new Set();
+
+// How long a phone paired by QR code stays signed in (TASK-3923). The only
+// definition of the two limits: Next.js reads them from here too.
+/** Its sign-in ends after this long without use… */
+const PAIRED_IDLE_SECONDS = 30 * 86_400;
+/** …and this long after the pairing, however much it is used. */
+const PAIRED_MAX_SECONDS = 180 * 86_400;
+
+/**
+ * When the sign-in of a `paired_devices` row ends, in ms since the epoch: the
+ * idle limit from its last use, never past the maximum age. NaN, which no time
+ * is before, for a row without its times.
+ *
+ * @param {{ pairedAt: string, lastSeen: string }} device
+ * @returns {number}
+ */
+function pairedSessionEndsAt(device) {
+  return Math.min(
+    Date.parse(device.lastSeen) + PAIRED_IDLE_SECONDS * 1000,
+    Date.parse(device.pairedAt) + PAIRED_MAX_SECONDS * 1000,
+  );
+}
 
 /** The owner's Linux username — src/lib/owner-username.ts's rule. */
 function ownerUsername() {
@@ -82,13 +105,13 @@ function adminUsernames(raw, owner) {
   return admins;
 }
 
-/** config.json's `paired_devices` → Set(device id), well-formed ids only. */
+/** config.json's `paired_devices` → Set(device id), well-formed ids of phones within their limits only. */
 function pairedDeviceIds(raw) {
   const ids = new Set();
   if (!Array.isArray(raw)) return ids;
   for (const item of raw) {
     const id = typeof item === "object" && item !== null ? item.id : undefined;
-    if (typeof id === "string" && DEVICE_ID_RE.test(id)) ids.add(id);
+    if (typeof id === "string" && DEVICE_ID_RE.test(id) && pairedSessionEndsAt(item) > Date.now()) ids.add(id);
   }
   return ids;
 }
@@ -111,11 +134,12 @@ function identityFromClaims(claims, owner, users, devices = NO_DEVICES) {
  * when it runs out (`exp`, seconds since the epoch). A socket opened on it
  * lives past its upgrade, so production-server.js needs the second answer to
  * close the socket when the session itself would no longer be accepted
- * (scripts/upgrade-session-watch.js).
+ * (scripts/upgrade-session-watch.js). `pd` names the paired phone it belongs
+ * to, if any.
  *
  * @param {string | undefined} cookieHeader
  * @param {{ secret?: string, sessionGen: number, users: Map<string, string>, devices?: Set<string>, owner: string }} facts
- * @returns {{ username: string, isOwner: boolean, exp: number } | null}
+ * @returns {{ username: string, isOwner: boolean, exp: number, pd?: string } | null}
  */
 function sessionFromCookieHeader(cookieHeader, facts) {
   try {
@@ -141,7 +165,7 @@ function sessionFromCookieHeader(cookieHeader, facts) {
     // Reject cookies from before the last password change (session revocation).
     if ((typeof data.gen === "number" ? data.gen : 0) !== facts.sessionGen) return null;
     const identity = identityFromClaims(data, facts.owner, facts.users, facts.devices);
-    return identity ? { ...identity, exp: data.exp } : null;
+    return identity ? { ...identity, exp: data.exp, pd: data.pd } : null;
   } catch {
     return null;
   }
@@ -162,6 +186,9 @@ function sessionIdentityFromCookieHeader(cookieHeader, facts) {
 module.exports = {
   USERS_CONFIG_KEY,
   PAIRED_DEVICES_CONFIG_KEY,
+  PAIRED_IDLE_SECONDS,
+  PAIRED_MAX_SECONDS,
+  pairedSessionEndsAt,
   ownerUsername,
   parseUserRegistry,
   adminUsernames,

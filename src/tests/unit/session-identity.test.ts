@@ -57,7 +57,12 @@ describe("identityFromClaims — the same answers in TypeScript and in the CJS m
 
 describe("a phone paired by QR code (TASK-3703) — the same answers in both", () => {
   const PHONE = "0123456789abcdef0123456789abcdef";
-  const LISTED = [{ id: PHONE, username: "alice" }, { id: "not-an-id" }, null];
+  const DAY = 86_400_000;
+  /** PHONE's row, paired and last used this many days ago. */
+  const row = (paired: number, used: number) => ({
+    id: PHONE, username: "alice", pairedAt: new Date(Date.now() - paired * DAY).toISOString(), lastSeen: new Date(Date.now() - used * DAY).toISOString(),
+  });
+  const LISTED = [row(0, 0), { ...row(0, 0), id: "not-an-id" }, null];
   const DEVICE_TABLE: Array<[string, Record<string, unknown>, unknown, { username: string; isOwner: boolean } | null]> = [
     ["a listed device", { u: "alice", sv: ALICE_SV, pd: PHONE }, LISTED, { username: "alice", isOwner: false }],
     ["the owner's listed device", { u: OWNER, pd: PHONE }, LISTED, { username: OWNER, isOwner: true }],
@@ -65,6 +70,11 @@ describe("a phone paired by QR code (TASK-3703) — the same answers in both", (
     ["the owner's revoked device", { u: OWNER, pd: PHONE }, undefined, null],
     ["a non-string device id", { u: OWNER, pd: 7 }, LISTED, null],
     ["no device claim is unaffected", { u: "alice", sv: ALICE_SV }, [], { username: "alice", isOwner: false }],
+    // TASK-3923: 30 days without use, 180 days from the pairing.
+    ["a device paired months ago and in use", { u: OWNER, pd: PHONE }, [row(179, 29)], { username: OWNER, isOwner: true }],
+    ["a device not used for 30 days", { u: OWNER, pd: PHONE }, [row(40, 30)], null],
+    ["a device in use, 180 days after its pairing", { u: OWNER, pd: PHONE }, [row(180, 0)], null],
+    ["a device row without its times", { u: OWNER, pd: PHONE }, [{ id: PHONE, username: "alice" }], null],
   ];
   it.each(DEVICE_TABLE)("%s", (_label, claims, listed, expected) => {
     expect(tsIdentity(claims, OWNER, USERS, pairedDeviceIds(listed))).toEqual(expected);

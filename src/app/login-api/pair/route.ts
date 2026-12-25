@@ -4,7 +4,7 @@ import { recordAudit } from "@/lib/audit-log";
 import { isTunnelRequest } from "@/lib/host-allowlist";
 import type { Locale } from "@/lib/i18n";
 import { cookieClaims } from "@/lib/owner-session";
-import { createPairingToken, PAIRED_SESSION_SECONDS, PAIRING_RATE_WINDOW_MS, redeemPairingToken } from "@/lib/phone-pairing";
+import { createPairingToken, PAIRED_IDLE_SECONDS, pairedCookieFlags, PAIRING_RATE_WINDOW_MS, redeemPairingToken } from "@/lib/phone-pairing";
 import { sessionIdentity } from "@/lib/route-auth";
 import { translations } from "@/lib/translations";
 import { getTunnelStatus } from "@/lib/tunnel";
@@ -21,10 +21,11 @@ export const dynamic = "force-dynamic";
  *        Remote Access is off, 429 past the per-person limit.
  * GET  — `?t=<token>`, the phone opening that address. Public like the rest of
  *        /login-api: the token is the credential. Spent on first use; the phone
- *        gets the normal session cookie of the person who made the code, bound
- *        to a new paired device, and lands on the desktop (chat-first on a
- *        phone), which invites "Add to Home Screen". A used, expired or unknown
- *        code gets one plain page that says no more than that.
+ *        gets a session cookie of the person who made the code, bound to a new
+ *        paired device and renewed while the phone is used (TASK-3923), and
+ *        lands on the desktop (chat-first on a phone), which invites "Add to
+ *        Home Screen". A used, expired or unknown code gets one plain page that
+ *        says no more than that.
  */
 
 const HEADERS = {
@@ -33,17 +34,6 @@ const HEADERS = {
   "x-robots-tag": "noindex, nofollow",
   "x-content-type-options": "nosniff",
 } as const;
-
-/** Same as /login's: Secure only over HTTPS (the tunnel), or the cookie never comes back. */
-function requestIsHttps(req: Request): boolean {
-  const xfp = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
-  if (xfp) return xfp === "https";
-  try {
-    return new URL(req.url).protocol === "https:";
-  } catch {
-    return false;
-  }
-}
 
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -95,26 +85,20 @@ export async function GET(request: Request): Promise<Response> {
   const paired = await redeemPairingToken(token, request.headers.get("user-agent"), now).catch(() => null);
   if (!paired) return refused(request);
   // Signed with the generation redemption checked, never a separate read — and
-  // to end PAIRED_SESSION_SECONDS from the instant its device row was paired,
-  // the one clock read its Max-Age counts from too (TASK-3792).
-  const cookie = createSessionCookie(PAIRED_SESSION_SECONDS, secret, paired.gen, {
+  // to end PAIRED_IDLE_SECONDS from the instant its device row was paired, the
+  // one clock read its Max-Age counts from too (TASK-3792).
+  const cookie = createSessionCookie(PAIRED_IDLE_SECONDS, secret, paired.gen, {
     u: paired.username,
     ...(paired.sv ? { sv: paired.sv } : {}),
     pd: paired.deviceId,
-  }, Math.floor(now / 1000) + PAIRED_SESSION_SECONDS);
+  }, Math.floor(now / 1000) + PAIRED_IDLE_SECONDS);
   await recordAudit(
     { event: "login", actor: paired.username, detail: { remote: isTunnelRequest(request.headers), via: "phone_pairing" } },
     request,
   ).catch(() => undefined);
   // Relative, so it never names the host the standalone server sees instead of the one the phone opened.
   const res = new NextResponse(null, { status: 302, headers: { Location: "/?notice=paired", ...HEADERS } });
-  res.cookies.set("clawbox_session", cookie, {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: PAIRED_SESSION_SECONDS,
-    secure: requestIsHttps(request),
-  });
+  res.cookies.set("clawbox_session", cookie, pairedCookieFlags(request, PAIRED_IDLE_SECONDS));
   return res;
 }
 

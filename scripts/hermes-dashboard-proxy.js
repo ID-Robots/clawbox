@@ -845,6 +845,13 @@ function handleRequest(req, res) {
     return;
   }
 
+  // A paired phone's answer still being sent is held to the socket watch too,
+  // as on :80 (TASK-3923).
+  const session = ownerSession(req.headers.cookie);
+  if (session && session.pd) {
+    res.once("close", upgradeSessionWatch.watch(req.headers.cookie, session, () => res.destroy()));
+  }
+
   // Browser already holds a Hermes session — pass through untouched. Bodyless
   // requests are still marked replayable (bodyBuf null, allowRelogin true) so
   // that a 401 from a stale/rotated session re-brokers SSO instead of dropping

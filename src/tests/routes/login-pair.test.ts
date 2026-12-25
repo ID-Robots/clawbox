@@ -136,8 +136,8 @@ describe("GET /login-api/pair?t=", () => {
     expect((await open(url)).status).toBe(302);
   });
 
-  it("gives the phone the normal session length", async () => {
-    expect(sessionCookie(await open(await makeCode()))).toMatch(/Max-Age=86400/);
+  it("gives the phone the idle limit, 30 days, not a browser's day (TASK-3923)", async () => {
+    expect(sessionCookie(await open(await makeCode()))).toMatch(/Max-Age=2592000;/);
   });
 
   it("refuses a reused, an expired and an unknown code with the same plain page", async () => {
