@@ -34,10 +34,18 @@
 //     other refusal.
 //   * An agent role's agent (`clawbox-role-<id>`, TASK-3711) is the owner's
 //     alone: a key on it, or a request that names it, is refused.
-//   * `sessions.reset` (the chat's "new chat" button) is the one exception to
-//     "never admin": OpenClaw requires `operator.admin` from any caller that
-//     declares scopes before it resets a session, so the user's socket can
-//     never do it. Once the key has passed the same ownership check, the relay
+//   * A user's socket declares RELAY_SCOPES, never `operator.admin` — unless
+//     the owner made that user an ADMIN (`admin` on their record, TASK-3981;
+//     Settings → System → Users). An admin's socket also declares
+//     `operator.admin`, so OpenClaw runs their turns with the owner's
+//     authority: their assistant has the owner-only tools. That is ALL it
+//     changes. The method list, the ownership check of every key and the
+//     event filter below are the same for an admin, so the owner's and other
+//     users' sessions, the config and the pairing requests stay refused here.
+//     Never `operator.pairing`, never a member of staff.
+//   * `sessions.reset` (the chat's "new chat" button) needs `operator.admin`
+//     from any caller that declares scopes, so a user's own socket cannot do
+//     it. Once the key has passed the same ownership check, the relay
 //     runs that one reset on a short-lived socket of its own that declares
 //     admin, sends nothing else on it, and closes it. The browser's socket
 //     keeps its scopes; the user can reset only their own sessions.
@@ -78,8 +86,9 @@
 //     label — never a model, a tool override or an elevated level;
 //   * a `chat.send` carries only the fields ClawBox's chat sends.
 //
-// The owner turning the switch while the socket is open closes it, so the
-// next hello is the right one.
+// The owner turning the switch, or a user's admin mark, while the socket is
+// open closes it (`stillCurrent`), so the next hello has the right agent and
+// the right scopes.
 
 const crypto = require("crypto");
 const fs = require("fs");
@@ -98,11 +107,13 @@ const {
 
 /** The client the relay connects as: the same identity the browser's chat uses. */
 const RELAY_CLIENT = Object.freeze({ id: "openclaw-control-ui", mode: "webchat", platform: "linux", version: "clawbox-user-relay" });
-/** Never `operator.admin` or `operator.pairing`: nothing a user's chat sends needs either. */
+/** Never `operator.admin` (an admin's socket has RESET_SCOPES) or `operator.pairing`: nothing a user's chat sends needs either. */
 const RELAY_SCOPES = Object.freeze(["operator.read", "operator.write", "operator.approvals", "operator.questions"]);
-/** The scopes of the one-shot socket that runs a user's `sessions.reset`, and nothing else. */
+/** The scopes of the one-shot socket that runs a user's `sessions.reset`, and of an admin's own socket. */
 const RESET_SCOPES = Object.freeze([...RELAY_SCOPES, "operator.admin"]);
 const RESET_TIMEOUT_MS = 15_000;
+/** How often an open socket asks whether it is still the right one (`stillCurrent`), a frame or none. */
+const CURRENT_RECHECK_MS = 2_000;
 const PROTOCOL = 4;
 
 /** Requests that act on one session, and the param that names it. The key is required. */
@@ -611,6 +622,11 @@ function buildRelayConnect(state, clientFrame, { token, identity, scopes: wanted
   };
 }
 
+/** Is `username` an admin by production-server.js's config read? Never on an organisation box, whose users are staff. */
+function isChatAdmin({ orgMode, admins }, username) {
+  return orgMode === false && admins.has(username);
+}
+
 // ── The token ───────────────────────────────────────────────────────────────
 
 /** gateway.auth.token from openclaw.json, as src/lib/gateway-proxy.ts's getGatewayToken reads it. */
@@ -690,12 +706,13 @@ const MAX_QUEUED_FRAMES = 64;
  * Relay one user's chat socket. `clientWs` is the browser's socket (already
  * upgraded), `connectUpstream()` opens the gateway's.
  */
-function relayUserChat({ clientWs, username, connectUpstream, token, identity, staffAgent = null, staffReady, admitChat = null, stillCurrent = () => true, onReplyMedia = null, log = () => {} }) {
+function relayUserChat({ clientWs, username, connectUpstream, token, identity, staffAgent = null, admin = false, staffReady, admitChat = null, stillCurrent = () => true, recheckMs = CURRENT_RECHECK_MS, onReplyMedia = null, log = () => {} }) {
   const WebSocket = require("ws");
   const state = createRelayState(username, { staffAgent, staffReady, admitChat });
   const queued = [];
   let upstream;
   let closed = false;
+  let recheck;
   // One admin reset socket per browser connection at a time: a burst of
   // /new frames must not open a burst of admin sockets on the gateway.
   let resetInFlight = false;
@@ -709,6 +726,7 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
   const closeBoth = (code, reason) => {
     if (closed) return;
     closed = true;
+    clearInterval(recheck);
     try { clientWs.close(safeCloseCode(code), typeof reason === "string" ? reason.slice(0, 120) : undefined); } catch { /* gone */ }
     try { upstream?.close(); } catch { /* gone */ }
   };
@@ -721,21 +739,27 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
     return;
   }
 
+  // The owner turned the organisation switch or this user's admin mark since
+  // this socket opened: the hello it was given names the wrong agent, or its
+  // scopes are the wrong ones. Closed, the chat reconnects and is handed the
+  // right ones. Asked before every frame, and on a timer for a quiet socket.
+  const closeIfStale = () => {
+    if (stillCurrent()) return false;
+    log("the organisation switch or the user's admin mark moved; closing their chat socket");
+    closeBoth(1001, "This ClawBox's settings changed. Reconnecting.");
+    return true;
+  };
+  recheck = setInterval(closeIfStale, recheckMs);
+  recheck.unref();
+
   const handleClient = (raw) => {
     let frame;
     try { frame = JSON.parse(String(raw)); } catch { return; }
-    // The owner turned the organisation switch since this socket opened: the
-    // hello it was given names the wrong agent. Closed, the chat reconnects
-    // and is handed the right one.
-    if (!stillCurrent()) {
-      log("the organisation switch moved; closing the user's chat socket");
-      closeBoth(1001, "This ClawBox's settings changed. Reconnecting.");
-      return;
-    }
+    if (closeIfStale()) return;
     if (!state.connectId) {
       if (!isRecord(frame) || frame.type !== "req" || frame.method !== "connect" || typeof frame.id !== "string") return;
       state.connectId = frame.id;
-      sendGateway(buildRelayConnect(state, frame, { token, identity }));
+      sendGateway(buildRelayConnect(state, frame, { token, identity, scopes: admin === true && !staffAgent ? RESET_SCOPES : RELAY_SCOPES }));
       return;
     }
     if (!state.connected) return;
@@ -870,6 +894,7 @@ module.exports = {
   replyMediaClaims,
   userHello,
   buildRelayConnect,
+  isChatAdmin,
   relayDeviceParams,
   loadOrCreateRelayIdentity,
   readGatewayToken,

@@ -64,6 +64,24 @@ function parseUserRegistry(raw, owner) {
   return users;
 }
 
+/**
+ * config.json's `clawbox_users` → Set(username) of the users the owner made
+ * admins (TASK-3981): the same entries `parseUserRegistry` keeps, marked
+ * exactly `true`.
+ */
+function adminUsernames(raw, owner) {
+  const admins = new Set();
+  if (!Array.isArray(raw)) return admins;
+  const seen = new Set();
+  for (const item of raw) {
+    const [username] = parseUserRegistry([item], owner).keys();
+    if (username === undefined || seen.has(username)) continue;
+    seen.add(username);
+    if (item.admin === true) admins.add(username);
+  }
+  return admins;
+}
+
 /** config.json's `paired_devices` → Set(device id), well-formed ids only. */
 function pairedDeviceIds(raw) {
   const ids = new Set();
@@ -146,6 +164,7 @@ module.exports = {
   PAIRED_DEVICES_CONFIG_KEY,
   ownerUsername,
   parseUserRegistry,
+  adminUsernames,
   pairedDeviceIds,
   identityFromClaims,
   sessionFromCookieHeader,

@@ -32,7 +32,9 @@ const relay = requireCjs("../../../scripts/gateway-user-relay.js") as {
   loadOrCreateRelayIdentity(file: string): { privateKey: crypto.KeyObject; publicKey: string };
   readGatewayToken(file: string): string;
   relayUserChat(opts: Record<string, unknown>): void;
+  isChatAdmin(config: { orgMode: boolean; admins: Set<string> }, username: string): boolean;
 };
+const { adminUsernames } = requireCjs("../../../scripts/session-cookie.js") as { adminUsernames(raw: unknown, owner: string): Set<string> };
 
 const ALICE_MAIN = "agent:main:clawbox-user-alice";
 const ALICE_TAB = "agent:main:clawbox-utab-0123456789ab-alice";
@@ -452,6 +454,108 @@ describe("a user's chat end to end through the relay", () => {
     await new Promise<void>((resolve) => front.close(() => resolve()));
     await new Promise<void>((resolve) => gateway.close(() => resolve()));
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  describe("an admin user", () => {
+    const SV = "a1b2c3d4e5f60718";
+    // What production-server.js's readSessionConfig holds: here from a registry with alice's mark.
+    const configOf = (users: unknown, orgMode = false) => ({ orgMode, admins: adminUsernames(users, "clawbox") });
+    const registry = (over: object = {}) => [{ username: "alice", createdAt: "x", sv: SV, ...over }];
+    let config: ReturnType<typeof configOf>;
+    let adminFront: WebSocketServer;
+    let adminPort: number;
+    const scopesSeen = () => seenByGateway.filter((f) => f.method === "connect").map((f) => f.params?.scopes);
+
+    beforeEach(async () => {
+      config = configOf(registry({ admin: true }));
+      adminFront = new WebSocketServer({ port: 0 });
+      adminFront.on("connection", (clientWs) => {
+        const admin = relay.isChatAdmin(config, "alice");
+        relay.relayUserChat({
+          clientWs,
+          username: "alice",
+          token: "gw-token",
+          identity,
+          admin,
+          staffAgent: config.orgMode ? "clawbox-staff-alice" : null,
+          stillCurrent: () => relay.isChatAdmin(config, "alice") === admin,
+          recheckMs: 20,
+          connectUpstream: () => new WebSocket(`ws://127.0.0.1:${gwPort}/`),
+        });
+      });
+      await new Promise<void>((resolve) => adminFront.on("listening", () => resolve()));
+      adminPort = (adminFront.address() as { port: number }).port;
+    });
+    afterEach(async () => {
+      await new Promise<void>((resolve) => adminFront.close(() => resolve()));
+    });
+
+    const connectOnly = () => browse(adminPort, (send, main) => send({ type: "req", id: "h", method: "chat.history", params: { sessionKey: main } }), (frame, _send, done) => { if (frame.id === "h") done(); });
+
+    it("declares operator.admin on their own socket, never operator.pairing", async () => {
+      await connectOnly();
+      expect(scopesSeen()).toEqual([[...relay.RELAY_SCOPES, "operator.admin"]]);
+      expect(JSON.stringify(scopesSeen())).not.toContain("operator.pairing");
+    });
+
+    it.each([
+      ["an ordinary user", () => configOf(registry())],
+      ["a mark that is not exactly true", () => configOf(registry({ admin: "true" }))],
+      ["an unreadable registry", () => configOf(undefined)],
+      ["a member of staff on an organisation box", () => configOf(registry({ admin: true }), true)],
+    ])("is nobody else: %s", async (_who, make) => {
+      config = make();
+      await connectOnly();
+      expect(scopesSeen()).toEqual([[...relay.RELAY_SCOPES]]);
+    });
+
+    it("the relay itself never gives a member of staff admin", async () => {
+      const staffFront = new WebSocketServer({ port: 0 });
+      staffFront.on("connection", (clientWs) => relay.relayUserChat({ clientWs, username: "alice", token: "gw-token", identity, admin: true, staffAgent: "clawbox-staff-alice", connectUpstream: () => new WebSocket(`ws://127.0.0.1:${gwPort}/`) }));
+      await new Promise<void>((resolve) => staffFront.on("listening", () => resolve()));
+      await browse((staffFront.address() as { port: number }).port, (send, main) => send({ type: "req", id: "h", method: "chat.history", params: { sessionKey: main } }), (frame, _send, done) => { if (frame.id === "h") done(); });
+      await new Promise<void>((resolve) => staffFront.close(() => resolve()));
+      expect(scopesSeen()).toEqual([[...relay.RELAY_SCOPES]]);
+    });
+
+    it("is still refused the owner's and another user's sessions and every method off the list, and sees only their own events", async () => {
+      const asked: Array<[string, Record<string, unknown>]> = [
+        ["chat.history", { sessionKey: "agent:main:main" }],
+        ["chat.send", { sessionKey: "agent:main:main", message: "hi", idempotencyKey: "i" }],
+        ["chat.history", { sessionKey: "agent:main:clawbox-user-bob" }],
+        ["sessions.patch", { key: "agent:main:clawbox-user-bob" }],
+        ["sessions.delete", { key: "agent:main:main" }],
+        ["sessions.reset", { key: "agent:main:main" }],
+        ...["config.get", "config.patch", "device.pair.approve", "device.pair.list", "sessions.list", "cron.add"].map((m): [string, Record<string, unknown>] => [m, {}]),
+      ];
+      const received = await browse(adminPort, (send, main) => {
+        asked.forEach(([method, params], i) => send({ type: "req", id: `x${i}`, method, params }));
+        send({ type: "req", id: "own", method: "chat.history", params: { sessionKey: main } });
+      }, (frame, _send, done) => { if (frame.id === "own") done(); });
+      asked.forEach(([method], i) => expect(received.find((f) => f.id === `x${i}`)?.error?.code, method).toBe("FORBIDDEN"));
+      expect(seenByGateway.map((f) => f.method)).toEqual(["connect", "chat.history"]);
+      expect(JSON.stringify(received)).not.toMatch(/OWNER-SECRET-TURN|gw-token|"dt"/);
+    });
+
+    it.each([
+      ["the owner takes the mark back", () => configOf(registry({ admin: true })), () => configOf(registry())],
+      ["the owner gives the mark", () => configOf(registry()), () => configOf(registry({ admin: true }))],
+      ["the owner removes the user", () => configOf(registry({ admin: true })), () => configOf([])],
+    ])("%s: the open socket closes without a frame from the browser, and the next one has the right scopes", async (_what, before, after) => {
+      config = before();
+      const browser = new WebSocket(`ws://127.0.0.1:${adminPort}/`);
+      const closed = new Promise<number>((resolve) => browser.on("close", resolve));
+      await new Promise<void>((resolve) => browser.on("message", (raw) => {
+        const frame = JSON.parse(String(raw));
+        if (frame.event === "connect.challenge") browser.send(JSON.stringify({ type: "req", id: "conn", method: "connect", params: {} }));
+        else if (frame.id === "conn") resolve();
+      }));
+      config = after();
+      expect(await closed).toBe(1001);
+      await connectOnly();
+      const scopes = (c: typeof config) => (c.admins.has("alice") ? [...relay.RELAY_SCOPES, "operator.admin"] : [...relay.RELAY_SCOPES]);
+      expect(scopesSeen()).toEqual([scopes(before()), scopes(after())]);
+    });
   });
 
   it("connects with the box's token for a browser that has none, and shows only the user's own chat", async () => {

@@ -199,6 +199,30 @@ describe("clawbox-users", () => {
       expect(await lib.mayAnswerDecisions("alice")).toBe(false);
     });
 
+    it("the admin mark and the decisions mark never erase each other, and both go with the user", async () => {
+      const { createdAt } = await lib.createUser("alice", "correct horse");
+      const marks = async () => {
+        const u = await lib.findUser("alice");
+        return [u?.admin === true, u?.answersDecisions === true];
+      };
+      expect(await marks()).toEqual([false, false]);
+      await lib.setUserAdmin("alice", createdAt, true);
+      await lib.setMayAnswerDecisions("alice", createdAt, true);
+      expect(await marks()).toEqual([true, true]);
+      await lib.setMayAnswerDecisions("alice", createdAt, false);
+      expect(await marks()).toEqual([true, false]);
+      await lib.setMayAnswerDecisions("alice", createdAt, true);
+      await lib.setUserAdmin("alice", createdAt, false);
+      expect(await marks()).toEqual([false, true]);
+      await lib.setUserAdmin("alice", createdAt, true);
+      await lib.rotateUserSessionVersion("alice");
+      expect(await marks()).toEqual([true, true]);
+      expect(await lib.setUserAdmin("alice", "another account", false)).toBeNull();
+      await lib.removeUser("alice", { currentUser: "clawbox" });
+      await lib.createUser("alice", "correct horse");
+      expect(await marks()).toEqual([false, false]);
+    });
+
     it("a removed user leaves the list, and a new user of the same name is not picked", async () => {
       const { createdAt } = await lib.createUser("alice", "correct horse");
       await lib.setMayAnswerDecisions("alice", createdAt, true);

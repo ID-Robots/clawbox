@@ -53,6 +53,7 @@ export const AUDIT_EVENTS = [
   "openclaw_sharing",
   "user_limits",
   "decision_answerers",
+  "admin_users",
   "factory_reset",
   "update_start",
   "harness_swap",
