@@ -6003,6 +6003,8 @@ function parseQueueEntry(raw: unknown): RunQueueEntry {
       resumeRunId: text(start.resumeRunId),
       provider: start.provider,
       model: start.model,
+      // A record from before the field, or a level no longer offered: the owner's setting at the start.
+      ...(isOfferedEffort(start.effort) ? { effort: start.effort } : {}),
       deliverable: start.deliverable,
       ...(start.acceptance !== undefined ? { acceptance: start.acceptance } : {}),
       inputs: start.inputs,

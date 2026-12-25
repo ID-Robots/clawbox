@@ -334,6 +334,32 @@ describe("a run beyond the limit", () => {
   });
 });
 
+describe("a queued run's effort across a restart (TASK-3909)", () => {
+  it("is still the one it was asked for after the web server restarted, and an old or unknown one falls back to the owner's", async () => {
+    await lib.setEffort("max");
+    const a = await lib.startOrQueueRun({ task: "one", directory: "alpha", source: "owner" });
+    const named = await lib.startOrQueueRun({ task: "two", directory: "beta", source: "agent", effort: "low" });
+    const odd = await lib.startOrQueueRun({ task: "three", directory: "gamma", source: "agent", effort: "medium" });
+    // A record written by an older build, or edited by hand: a level no longer offered.
+    const file = path.join(root, "data", "coding-agent-runs.json");
+    const list = JSON.parse(fs.readFileSync(file, "utf8")) as Array<{ id: string; queued?: { start?: Record<string, unknown> } }>;
+    list.find((r) => r.id === odd.run.id)!.queued!.start!.effort = "huge";
+    fs.writeFileSync(file, JSON.stringify(list));
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    expect(lib.getRun(named.run.id)).toMatchObject({ status: "queued", queued: { position: 1 } });
+    expect(lib.getRun(a.run.id)?.status).not.toBe("running");
+    fs.writeFileSync(flag, "go");
+    await lib.pumpRunQueue();
+    for (const [id, effort] of [[named.run.id, "low"], [odd.run.id, "max"]] as const) {
+      await vi.waitFor(() => { expect(lib.getRun(id)?.status).toBe("completed"); }, { timeout: 20_000 });
+      expect(lib.getRun(id)?.effort).toBe(effort);
+    }
+  });
+});
+
 describe("a draft the owner starts while every slot is taken", () => {
   it("waits in the queue as itself and starts in its turn", async () => {
     const a = await lib.startOrQueueRun({ task: "one", directory: "alpha", source: "owner" });
