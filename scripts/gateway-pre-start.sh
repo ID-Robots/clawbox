@@ -4492,10 +4492,11 @@ def _clawbox_media_lock_pass():
             if _was:
                 _defaults[_key] = _was
             else:
-                del _defaults[_key]
+                _defaults.pop(_key, None)
         _list = _held.get("models")
-        if _media and isinstance(_list, list) and all(_row in _list or _is_clawbox_audio_model(_row) for _row in _rows):
-            _media["models"] = _list
+        if _media and isinstance(_list, list):
+            # With what the owner added since; ClawBox's own rows are its to write.
+            _media["models"] = _list + [_row for _row in _rows if _row not in _list and not _is_clawbox_audio_model(_row)]
         changed = True
         _clawbox_media_held_to_remove = _held_path
         print("  Local-only AI is off: the picture and transcription models it held aside are back")
@@ -4533,7 +4534,8 @@ def _clawbox_media_lock_pass():
     def _stays(_row):
         if not isinstance(_row, dict) or _row.get("type") == "cli" or _row.get("command") or _row.get("provider") in CLAWBOX_LOCAL_AI_PROVIDERS:
             return True
-        if _is_clawbox_audio_model(_row) and globals().get("_clawai_openai_route_is_ours") and not _owner_base:
+        # Ours goes with the migration below, which takes it only out of a list that is all ours.
+        if _is_clawbox_audio_models(_rows) and globals().get("_clawai_openai_route_is_ours") and not _owner_base:
             return True
         _caps = _row.get("capabilities") if isinstance(_row.get("capabilities"), list) else []
         _bases = [_media[_cap].get("baseUrl") for _cap in _caps if isinstance(_cap, str) and isinstance(_media.get(_cap), dict)]

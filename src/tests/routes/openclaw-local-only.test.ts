@@ -362,6 +362,23 @@ function gatewayStart(): { changed: boolean; lockApplied: boolean; vision: strin
     expect(config().tools.media).toEqual(own.tools.media);
   });
 
+  it("holds ClawBox AI's own row aside too when it shares the list, and Off keeps a row added since", async () => {
+    const own = structuredClone(LINKED) as Json & typeof LINKED;
+    const shared = [...LINKED.tools.media.models, LAN_ROW];
+    own.tools.media = { audio: {}, models: shared } as never;
+    writeConfig(own);
+    await toggle(true);
+    gatewayStart();
+    expect(config().tools.media.models).toEqual([LAN_ROW]);
+    const added = { provider: "ollama", model: "qwen3-vl", capabilities: ["image"] };
+    const since = config();
+    since.tools.media.models.push(added);
+    writeConfig(since);
+    await toggle(false);
+    gatewayStart();
+    expect(config().tools.media.models).toEqual([...shared, added]);
+  });
+
   it("asks the cloud nothing when the settings store cannot be read", () => {
     fs.writeFileSync(STORE, "{ torn");
     const { vision, lockApplied } = gatewayStart();
