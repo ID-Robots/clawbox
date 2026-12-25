@@ -286,12 +286,26 @@ export async function mayAnswerDecisions(username: string): Promise<boolean> {
  * or null when the registry does not hold that account.
  */
 export async function setMayAnswerDecisions(username: string, createdAt: string, allowed: boolean): Promise<ClawboxUserRecord[] | null> {
+  return setUserMark("answersDecisions", username, createdAt, allowed);
+}
+
+/**
+ * Make a user an admin, or take it back (TASK-3981): on OpenClaw their own chat
+ * then has the owner's rights (scripts/gateway-user-relay.js), and nothing else
+ * changes for them. The same rules as {@link setMayAnswerDecisions}.
+ */
+export async function setUserAdmin(username: string, createdAt: string, admin: boolean): Promise<ClawboxUserRecord[] | null> {
+  return setUserMark("admin", username, createdAt, admin);
+}
+
+/** Set or clear one mark on one account's record; its other mark stays as it is. */
+async function setUserMark(mark: "answersDecisions" | "admin", username: string, createdAt: string, on: boolean): Promise<ClawboxUserRecord[] | null> {
   return withUsersLock(async () => {
     // Unreadable is not "no users": written over, it would erase them.
     const users = await listUsersStrict();
     if (!users.some((u) => u.username === username && u.createdAt === createdAt)) return null;
     const next = users.map((u): ClawboxUserRecord => (u.username === username
-      ? { username: u.username, createdAt: u.createdAt, sv: u.sv, ...(allowed ? { answersDecisions: true } : {}) }
+      ? { ...u, [mark]: on || undefined }
       : u));
     await writeRegistry(next);
     return next;

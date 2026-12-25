@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useState } from "react";
 import StatusMessage from "./StatusMessage";
 import { useT } from "@/lib/i18n";
+import AdminUsersCard from "./AdminUsersCard";
 import OpenClawSharingCard from "./OpenClawSharingCard";
 import OrgModeCard from "./OrgModeCard";
 import StaffMcpCard from "./StaffMcpCard";
@@ -488,6 +489,9 @@ export default function UsersPanel() {
           </button>
         </form>
       )}
+
+      {/* ── Who the owner made an admin (hidden from anyone else, on Hermes and on an organisation box) ── */}
+      {listing && <AdminUsersCard roster={JSON.stringify([orgMode, listing.users])} />}
 
       {/* ── The owner may share OpenClaw (hidden from anyone else) ── */}
       <OpenClawSharingCard />
