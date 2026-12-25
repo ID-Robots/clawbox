@@ -87,7 +87,8 @@ export function ChatRequestBell({ requests, chatName, onOpen, size = 28, onPoint
     measure()
     window.addEventListener('resize', measure)
     return () => window.removeEventListener('resize', measure)
-  }, [open])
+    // Again on every tick: the bell moves while the chat is still sliding in.
+  }, [open, now])
 
   // Into the list as it opens: its first row, or the sound switch when it is empty.
   const placed = place !== null
