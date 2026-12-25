@@ -339,6 +339,15 @@ describe("switching Local-only on and off on Hermes", () => {
     expect(fs.readFileSync(ROLE_CONFIG, "utf-8")).toBe(ROLE);
   });
 
+  it.each(["saved-configs.json", "config.yaml"])("is not stuck on a damaged %s", async (name) => {
+    const file = path.join(path.dirname(LAYER), name);
+    await post(true);
+    fs.truncateSync(file, 20);
+    expect((await post(false)).status).toBe(200);
+    expect([await claimed(), (await readCloudAiLock()).locked, jobs()]).toEqual([false, false, [PINNED, FOLLOWS]]);
+    expect(effective()).toEqual(yaml.load(OWN));
+  });
+
   it("does not switch on under a harness change", async () => {
     const { claimSwap, releaseSwap } = await import("@/lib/harness-swap");
     await claimSwap("openclaw", async () => false);

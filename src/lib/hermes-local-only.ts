@@ -128,12 +128,14 @@ function layerFor({ provider, model }: LocalModel, tasks: Iterable<string>) {
   };
 }
 
-/** 0600: all of these carry tokens. */
+/** 0600: all of these carry tokens. On disk before the rename: a power cut leaves the whole file or none. */
 async function writePrivate(file: string, text: string): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.local-only-tmp`;
-  await fs.writeFile(tmp, text, { mode: 0o600 });
+  await fs.writeFile(tmp, text, { mode: 0o600, flush: true });
   await fs.rename(tmp, file);
+  const dir = await fs.open(path.dirname(file));
+  await dir.sync().finally(() => dir.close());
 }
 
 /** JSON is YAML. */
@@ -158,7 +160,10 @@ async function savedConfigs(): Promise<Record<string, string>> {
     return JSON.parse(await fs.readFile(SAVED_CONFIGS_FILE, "utf-8"));
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
-    throw err;
+    if (!(err instanceof SyntaxError)) throw err;
+    // No later try reads it either, and the switch must not be stuck on it.
+    console.error("[local-only] the saved settings are damaged; every config.yaml stays as it is now:", err);
+    return {};
   }
 }
 
@@ -187,7 +192,7 @@ async function giveBackSettings(): Promise<void> {
 
 async function fillConfigs(): Promise<void> {
   const saved = await savedConfigs();
-  const layer = await fs.readFile(LAYER_FILE, "utf-8").catch(() => fs.readFile(ENDED_LAYER_FILE, "utf-8")).then(JSON.parse, () => null);
+  const layer = await fs.readFile(LAYER_FILE, "utf-8").catch(() => fs.readFile(ENDED_LAYER_FILE, "utf-8")).then(JSON.parse).catch(() => null);
   if (!layer) return;
   for (const [file, text] of Object.entries(await readConfigs())) {
     const before = saved[file] ?? saved[hermesConfigPath()];
