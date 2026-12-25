@@ -794,6 +794,7 @@ const table: Record<string, string> = {
   "chat.voice.secureNotice.openSettings": "Öppna {settings}",
   "chat.voice.secureNotice.ready": "Röstinmatning fungerar via en säker (HTTPS) adress, och den här ClawBoxens fjärråtkomst har en. Öppna den här sidan där för att prata.",
   "chat.voice.secureNotice.staff": "Röstinmatning fungerar via en säker (HTTPS) adress. Be ägaren till den här ClawBoxen om länken för fjärråtkomst.",
+  "chat.voice.short": "Röst",
   "chat.voice.stop": "Stoppa inspelningen",
   "chat.voice.tooShort": "För kort för att skickas — håll ned {key} medan du pratar.",
   "chat.voice.transcribing": "Omvandlar din inspelning till text…",

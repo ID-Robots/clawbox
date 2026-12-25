@@ -452,6 +452,11 @@
 @media (max-width: 359px) {
   .chat-surface[data-chat-portrait="true"] .chat-composer-primary:has(> .chat-tool):has(> [data-testid="chat-stop"]):has(> [data-testid="chat-send"]) [data-testid="chat-model-pill"] { display: none !important; }
 }
+/* The microphone's word needs room too: where the row has none (the narrowest
+   phones, or Stop and Send both up) the glyph stands alone. */
+.chat-surface[data-chat-mobile="true"] .chat-voice-large:not(.chat-voice-large--recording):not(.chat-voice-large--busy) { background: var(--chat-accent); color: var(--chat-on-accent); }
+.chat-surface[data-chat-portrait="true"] .chat-composer-primary:has(> [data-testid="chat-stop"]):has(> [data-testid="chat-send"]) .chat-voice-label { display: none; }
+@media (max-width: 359px) { .chat-surface[data-chat-portrait="true"] .chat-composer-primary .chat-voice-label { display: none; } }
 .chat-surface[data-chat-mobile="true"] .chat-user { max-width: 88%; }
 /* A thumb's target on a phone's side, over the pickers' 30px above. */
 .chat-surface[data-chat-mobile="true"] .chat-header-pills .header-dropdown-trigger { min-height: 40px; }

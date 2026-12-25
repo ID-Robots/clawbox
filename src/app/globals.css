@@ -2685,6 +2685,19 @@ input[type="range"].appearance-none::-moz-range-track {
   min-height: 44px;
   padding: 10px 12px !important;
 }
+/* The microphone says what it is (TASK-3967): as high as the row's other
+   buttons, as wide as its word. */
+[data-chat-mobile] .chat-composer-primary > .chat-voice-large {
+  width: auto !important;
+  min-width: 44px;
+  flex: 0 0 auto;
+  gap: 3px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
 [data-chat-mobile] .chat-voice-large { box-shadow: none; }
 /* Portrait phone: the microphone alone on its own row, centred across the
  * chat's full width, a 56px thumb target; Send/Stop keeps the slot beside the
@@ -2714,24 +2727,18 @@ input[type="range"].appearance-none::-moz-range-track {
 [data-chat-mobile] .chat-composer-voice-row .chat-voice-large .material-symbols-rounded { font-size: 30px !important; }
 [data-chat-mobile] .chat-voice-large .material-symbols-rounded { font-size: 24px !important; }
 /* Upright (TASK-3386): Send is calm, the microphone is not. The microphone is a
- * filled accent disc, the one control of the row a newcomer has to find
+ * filled accent pill, the one control of the row a newcomer has to find
  * (TASK-3967), and Send wears the accent only while there is something to send
- * (its inline style). Send, Stop and the microphone while
- * it records or transcribes draw a 36px disc inside the row's 44px touch
- * target: the padding keeps the target, `content-box` paints the disc. The
- * recording ring grows out of that disc. Landscape and the desktop are as
- * before. */
+ * (its inline style). Send and Stop draw a 36px disc inside the row's 44px
+ * touch target: the padding keeps the target, `content-box` paints the disc.
+ * Landscape and the desktop are as before. */
 [data-chat-portrait] .chat-composer-primary > .chat-voice-large { border-radius: 9999px !important; }
-[data-chat-portrait] .chat-composer-primary > .chat-voice-large .material-symbols-rounded { font-size: 26px !important; }
 [data-chat-portrait] .chat-composer-primary > [data-testid="chat-send"],
-[data-chat-portrait] .chat-composer-primary > [data-testid="chat-stop"],
-[data-chat-portrait] .chat-composer-primary > .chat-voice-large--recording,
-[data-chat-portrait] .chat-composer-primary > .chat-voice-large--busy {
+[data-chat-portrait] .chat-composer-primary > [data-testid="chat-stop"] {
   padding: 4px !important;
   background-clip: content-box !important;
   border-radius: 9999px !important;
 }
-[data-chat-portrait] .chat-composer-primary > .chat-voice-large { --voice-ring-from: calc(36 / 80); }
 [data-chat-portrait] .chat-composer-primary > .chat-voice-large--recording::before { border-radius: 9999px; }
 [data-chat-mobile] .chat-composer-row { flex-wrap: nowrap; gap: 6px; min-width: 0; }
 [data-chat-mobile] .chat-composer-row > button {

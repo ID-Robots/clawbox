@@ -794,6 +794,7 @@ const table: Record<string, string> = {
   "chat.voice.secureNotice.openSettings": "Apri {settings}",
   "chat.voice.secureNotice.ready": "L'input vocale funziona tramite un indirizzo sicuro (HTTPS), e l'accesso remoto di questa ClawBox ne ha uno. Apri questa pagina lì per parlare.",
   "chat.voice.secureNotice.staff": "L'input vocale funziona tramite un indirizzo sicuro (HTTPS). Chiedi al proprietario di questa ClawBox il link dell'accesso remoto.",
+  "chat.voice.short": "Voce",
   "chat.voice.stop": "Interrompi la registrazione",
   "chat.voice.tooShort": "Troppo breve per l'invio: tieni premuto {key} mentre parli.",
   "chat.voice.transcribing": "Conversione della registrazione in testo…",

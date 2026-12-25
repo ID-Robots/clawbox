@@ -9605,7 +9605,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       <ChatFullscreenButton fullscreen={fullscreenChat} onToggle={toggleFullscreenChat} size={size} />
     </>
   )
-  // Labelled desktop mic; 44px in-flow phone target with shared recording feedback.
+  // A labelled mic on both: the phone's says it in one word and is 44px high.
   //
   // Both states take a press-and-hold (pressVoiceButton): the button must not
   // scroll the page, select text or open a long-press menu under a finger
@@ -9621,7 +9621,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           onPointerDown={pressVoiceButton}
           onContextMenu={(e) => e.preventDefault()}
           title={stopLabel}
-          aria-label={large || heldToSend ? stopLabel : `${t("chat.send")} — ${stopLabel}`}
+          aria-label={heldToSend ? stopLabel : `${t("chat.send")} — ${stopLabel}`}
           data-testid="voice-stop"
           data-size={large ? 'large' : 'compact'}
           data-held={heldToSend ?? undefined}
@@ -9629,7 +9629,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           style={HOLD_SURFACE_STYLE}
         >
           <span className="material-symbols-rounded" style={{ fontSize: large ? 38 : 22 }}>{large ? 'stop' : 'stop_circle'}</span>
-          {!large && <span className="chat-voice-label" data-keep={t("chat.voice.message")}>{t("chat.send")}</span>}
+          <span className="chat-voice-label" data-keep={t(large ? "chat.voice.short" : "chat.voice.message")}>{t("chat.send")}</span>
         </button>
       )
     }
@@ -9659,6 +9659,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           style={HOLD_SURFACE_STYLE}
         >
           <span className="material-symbols-rounded" style={{ fontSize: 38 }}>{icon}</span>
+          <span className="chat-voice-label">{t("chat.voice.short")}</span>
         </button>
       )
     }
@@ -10920,8 +10921,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             text and Send, rather than on a row of its own (TASK-1003 — the
             lone centred mic cost a whole row of a phone screen and left dead
             space above and below it). Same button and same orange as before;
-            `[data-chat-mobile] .chat-composer-primary > button` sizes it to
-            the 44px tap target every control in this row gets. */}
+            `[data-chat-mobile] .chat-composer-primary > button` gives it
+            the 44px height every control in this row gets. */}
         {portraitComposer && hasComposerOptions && renderComposerToggle()}
         {portraitComposer && renderCameraButton()}
         {portraitComposer && (

@@ -524,6 +524,7 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "chat.restore.retry": "Try again",
     "chat.restore.newChat": "Start a new chat",
     "chat.voice.message": "Voice message",
+    "chat.voice.short": "Voice",
     "chat.voice.listening": "Listening, sends when you pause",
     "chat.voice.opening": "Opening the chat, then listening…",
     "chat.voice.notConnected": "No connection to the chat. Nothing was sent.",

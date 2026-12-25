@@ -294,14 +294,16 @@ test.describe("on a phone held upright", () => {
     const mic = primary.getByTestId("voice-record");
     const send = primary.getByTestId("chat-send");
     await expect(mic).toBeEnabled();
-    for (const button of [mic, send]) {
-      const box = (await button.boundingBox())!;
-      expect(box.width).toBe(44);
-      expect(box.height).toBe(44);
-    }
-    // The microphone is the row's one filled control (TASK-3967).
-    const filled = "linear-gradient(145deg, rgb(251, 146, 60), rgb(234, 88, 12))";
-    await expect(mic).toHaveCSS("background-image", filled);
+    const sendBox = (await send.boundingBox())!;
+    expect(sendBox.width).toBe(44);
+    expect(sendBox.height).toBe(44);
+    // The microphone is the row's one filled control, and says what it is
+    // (TASK-3967): as high as Send, and wider by its word.
+    await expect(mic.getByText("Voice", { exact: true })).toBeVisible();
+    const micBox = (await mic.boundingBox())!;
+    expect(micBox.width).toBeGreaterThan(70);
+    expect(micBox.height).toBe(44);
+    await expect(mic).toHaveCSS("background-color", "rgb(249, 115, 22)");
     // Send draws a 36px disc in its 44px target, and no accent while empty.
     await expect(send).toHaveCSS("background-clip", "content-box");
     await expect(send).toHaveCSS("padding-left", "4px");
@@ -312,7 +314,7 @@ test.describe("on a phone held upright", () => {
 
     await primary.locator("textarea").fill("Make the buttons calmer");
     await expect(send).toHaveCSS("background-color", "rgb(249, 115, 22)");
-    await expect(mic).toHaveCSS("background-image", filled);
+    await expect(mic).toHaveCSS("background-color", "rgb(249, 115, 22)");
     await page.screenshot({ path: testInfo.outputPath("7-composer-with-text.png") });
   });
 });

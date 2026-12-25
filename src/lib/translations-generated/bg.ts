@@ -794,6 +794,7 @@ const table: Record<string, string> = {
   "chat.voice.secureNotice.openSettings": "Отвори {settings}",
   "chat.voice.secureNotice.ready": "Гласовият вход работи през защитен (HTTPS) адрес, а отдалеченият достъп на този ClawBox има такъв. Отворете тази страница там, за да говорите.",
   "chat.voice.secureNotice.staff": "Гласовият вход работи през защитен (HTTPS) адрес. Поискайте от собственика на тази ClawBox връзката за отдалечен достъп.",
+  "chat.voice.short": "Глас",
   "chat.voice.stop": "Спри записа",
   "chat.voice.tooShort": "Твърде кратко за изпращане — задръжте {key}, докато говорите.",
   "chat.voice.transcribing": "Записът се превръща в текст…",
