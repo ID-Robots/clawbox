@@ -362,6 +362,13 @@ function gatewayStart(): { changed: boolean; lockApplied: boolean; vision: strin
     expect(config().tools.media).toEqual(own.tools.media);
   });
 
+  it("asks the cloud nothing when the settings store cannot be read", () => {
+    fs.writeFileSync(STORE, "{ torn");
+    const { vision, lockApplied } = gatewayStart();
+    expect({ vision, lockApplied }).toEqual({ vision: "unknown", lockApplied: true });
+    expect(config().tools.media).toEqual({ models: [], audio: { enabled: false } });
+  });
+
   it("takes the cloud out again when the config came back with it, and still remembers the first value", async () => {
     const own = structuredClone(LINKED) as Json & typeof LINKED;
     own.tools.media = { audio: {}, models: [OWN_ROW] } as never;

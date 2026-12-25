@@ -3248,16 +3248,19 @@ def _clawai_vision_probe_url():
         try:
             with open(_store_path) as _fh:
                 _store = json.load(_fh)
-            # Nothing is asked of the cloud under the local-only AI lock, which
-            # `_clawbox_cloud_ai_locked` further down reads by the same rule.
-            if isinstance(_store, dict) and (_store.get("ai_cloud_lock") in (True, "pinned") or _store.get("local_only_mode") is True):
-                _clawai_vision_why.append("not asked: local-only AI is on")
-                return None
-            _override = _store.get("clawai_vision_probe_url") if isinstance(_store, dict) else None
-            if isinstance(_override, str) and re.match(r"^https?://", _override.strip(), re.I):
-                return _override.strip()
+        except FileNotFoundError:
+            _store = {}
         except Exception:
-            pass
+            _store = None
+        # Nothing is asked of the cloud under the local-only AI lock, which
+        # `_clawbox_cloud_ai_locked` further down reads by the same rule: a
+        # store that cannot be read is a locked one.
+        if not isinstance(_store, dict) or _store.get("ai_cloud_lock") in (True, "pinned") or _store.get("local_only_mode") is True:
+            _clawai_vision_why.append("not asked: local-only AI is on")
+            return None
+        _override = _store.get("clawai_vision_probe_url")
+        if isinstance(_override, str) and re.match(r"^https?://", _override.strip(), re.I):
+            return _override.strip()
     return _one_model_base if isinstance(_one_model_base, str) and _one_model_base.strip() else "https://clawbox.com/api/ai"
 
 
