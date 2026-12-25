@@ -74,6 +74,9 @@ const AUTH_RESULT = JSON.stringify({ type: "result", subtype: "success", is_erro
 /** What a run on a subscription its organisation switched off ended with (TASK-1271): the line, untagged. */
 const DISABLED_LINE = "Your organization has disabled Claude subscription access for Claude Code";
 const DISABLED_RESULT = JSON.stringify({ type: "result", subtype: "success", is_error: true, result: DISABLED_LINE, num_turns: 1 });
+/** What a run on a subscription that ended or is unpaid ends with (TASK-4003): the line, untagged. */
+const UNPAID_LINE = "Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due · Pay or renew at https://claude.ai/settings/billing (if you just paid, try again shortly)";
+const UNPAID_RESULT = JSON.stringify({ type: "result", subtype: "success", is_error: true, result: UNPAID_LINE, num_turns: 1 });
 
 function callsLog(): string {
   return path.join(base, "calls.log");
@@ -93,7 +96,7 @@ function calls(): { n: number; cred: string; args: string }[] {
  * (works until something ends it). It reads — and deletes — the credential
  * handoff exactly as the real wrapper does, and logs what it was handed.
  */
-function installWrapper(plan: readonly ("limit" | "limitlock" | "ok" | "hang" | "auth" | "disabled" | "lostlimit")[]): void {
+function installWrapper(plan: readonly ("limit" | "limitlock" | "ok" | "hang" | "auth" | "disabled" | "unpaid" | "lostlimit")[]): void {
   fs.writeFileSync(path.join(base, "plan"), `${plan.join("\n")}\n`);
   fs.writeFileSync(path.join(binDir, "claude"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
   fs.writeFileSync(
@@ -113,6 +116,7 @@ function installWrapper(plan: readonly ("limit" | "limitlock" | "ok" | "hang" | 
       `  limitlock) sed -i '1s/^{/{"ai_cloud_lock":true,/' ${sq(path.join(root, "data", "config.json"))}; printf '%s\\n' ${sq(INIT)} ${sq(SYNTHETIC_LIMIT)} ${sq(LIMIT_RESULT)}; exit 1 ;;`,
       `  auth) printf '%s\\n' ${sq(INIT)} ${sq(SYNTHETIC_AUTH)} ${sq(AUTH_RESULT)}; exit 1 ;;`,
       `  disabled) printf '%s\\n' ${sq(INIT)} ${sq(DISABLED_RESULT)}; exit 1 ;;`,
+      `  unpaid) printf '%s\\n' ${sq(INIT)} ${sq(UNPAID_RESULT)}; exit 1 ;;`,
       `  hang) printf '%s\\n' ${sq(INIT)}; sleep 30; exit 0 ;;`,
       `  *) printf '%s\\n' ${sq(INIT)} ${sq(OK_RESULT)}; exit 0 ;;`,
       "esac",
@@ -442,6 +446,18 @@ describe("an account Anthropic refuses mid-run (TASK-1260)", () => {
     expect(calls()[1].cred).toBe("oauth:personal-access:");
     expect((await pool.readAccounts()).find((a) => a.id === work.id)?.status).toBe("revoked");
     expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/oauth/token"))).toEqual([]);
+  });
+
+  it("sets an unpaid subscription aside and carries the run on on the next account (TASK-4003)", async () => {
+    installWrapper(["unpaid", "ok"]);
+    makeProject("site");
+    const { work, personal } = await twoAccounts();
+
+    const run = await settled((await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic" })).id);
+
+    expect(run.status).toBe("completed");
+    expect(run.accountSwitches).toEqual([expect.objectContaining({ fromId: work.id, toId: personal.id, kind: "credit" })]);
+    expect((await pool.readAccounts()).find((a) => a.id === work.id)).toMatchObject({ status: "limited", limitKind: "credit" });
   });
 
   it("does not tell the owner every account was refused when the next one's sign-in only could not be renewed", async () => {

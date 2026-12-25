@@ -29,7 +29,8 @@
  * that is past its lifetime, belongs to a removed machine or whose host key the
  * box does not know is terminated; an idle one is stopped. One whose disk
  * keeps work not brought back (`ec2KeepWork`) is stopped at its lifetime's end
- * instead, until that work comes back or the machine is removed.
+ * instead, until that work comes back — the box goes back for it by itself
+ * (coding-team.ts fetchKeptWork) — or the machine is removed.
  *
  * SSH keeps the machines' rule — StrictHostKeyChecking=yes against a saved key.
  * The box makes the instance's ed25519 HOST key pair and hands its private half
@@ -99,6 +100,8 @@ export const EC2_REFUSALS = [
   "ssh_timeout",
   "host_key_changed",
   "ledger_unwritable",
+  // The owner's Remote machines switch is off (startRefusal).
+  "machines_off",
   // Held for another holder: coding-machines.ts says the same for its claims.
   "busy",
   // Its instance keeps work not brought back that the owner did not discard (ec2Forget).
@@ -130,6 +133,24 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 // ── state ──────────────────────────────────────────────────────────────────
 
+/**
+ * The pause before each of the box's own tries to fetch kept work
+ * (coding-team.ts fetchKeptWork): one try per pause, then no more.
+ */
+export const KEPT_FETCH_PAUSES_MS: readonly number[] = [5 * MINUTE_MS, 30 * MINUTE_MS, 2 * HOUR_MS, 8 * HOUR_MS, 24 * HOUR_MS];
+
+/** The instance that keeps a holder's work not brought back, and how fetching it went so far (ec2KeptNote). */
+export interface KeptWork {
+  machineId: string;
+  instanceId: string;
+  /** Tries begun. */
+  tries?: number;
+  /** No try before this time. */
+  nextAt?: number;
+  /** The last thing the owner was told of it: that the cloud budget holds it back, or that the tries are over. */
+  told?: "budget" | "failed";
+}
+
 interface Ec2State {
   /** machine id → the holder and the instance it was handed. */
   held: Map<string, { holder: string; instanceId: string }>;
@@ -142,7 +163,7 @@ interface Ec2State {
   /** The last AWS start's turn, across every machine (startTurn). */
   starts: Promise<void>;
   /** holder → the instance that keeps its work not brought back (ec2KeepWork); KEPT_PATH on disk, read once (keptWork). */
-  kept: Map<string, { machineId: string; instanceId: string }>;
+  kept: Map<string, KeptWork>;
   keptRead: boolean;
   /** KEPT_PATH is there but could not be read: never written over, and every instance is treated as keeping work (stopped, never terminated, at its lifetime's end). */
   keptUnreadable: boolean;
@@ -187,7 +208,7 @@ const KEPT_PATH = path.join(DATA_DIR, KEPT_WORK_FILE_NAME);
 const HOLDER_TEXT_RE = /^[\x20-\x7e]{1,200}$/;
 
 /** The kept map, read from disk the first time it is asked for in this process. */
-function keptWork(): Map<string, { machineId: string; instanceId: string }> {
+function keptWork(): Map<string, KeptWork> {
   if (st.keptRead) return st.kept;
   st.keptRead = true;
   readKeptWork();
@@ -205,10 +226,17 @@ function readKeptWork(): void {
   try {
     const raw = JSON.parse(fs.readFileSync(KEPT_PATH, "utf8")) as { kept?: unknown };
     for (const row of Array.isArray(raw.kept) ? raw.kept : []) {
-      const r = row as { holder?: unknown; machineId?: unknown; instanceId?: unknown };
+      const r = row as { holder?: unknown; machineId?: unknown; instanceId?: unknown; tries?: unknown; nextAt?: unknown; told?: unknown };
       if (typeof r.holder !== "string" || !HOLDER_TEXT_RE.test(r.holder) || typeof r.machineId !== "string" || !MACHINE_ID_RE.test(r.machineId)) continue;
       if (typeof r.instanceId !== "string" || !INSTANCE_ID_RE.test(r.instanceId)) continue;
-      if (!st.kept.has(r.holder) && !st.keptCleared.has(r.holder)) st.kept.set(r.holder, { machineId: r.machineId, instanceId: r.instanceId });
+      if (st.kept.has(r.holder) || st.keptCleared.has(r.holder)) continue;
+      st.kept.set(r.holder, {
+        machineId: r.machineId,
+        instanceId: r.instanceId,
+        ...(typeof r.tries === "number" && r.tries > 0 ? { tries: r.tries } : {}),
+        ...(typeof r.nextAt === "number" ? { nextAt: r.nextAt } : {}),
+        ...(r.told === "budget" || r.told === "failed" ? { told: r.told } : {}),
+      });
     }
     st.keptUnreadable = false;
     st.keptCleared.clear();
@@ -233,7 +261,7 @@ function saveKeptWork(): void {
   const tmp = untraced(`${KEPT_PATH}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`);
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    const rows = [...keptWork()].map(([holder, k]) => ({ holder, machineId: k.machineId, instanceId: k.instanceId }));
+    const rows = [...keptWork()].map(([holder, k]) => ({ holder, ...k }));
     fs.writeFileSync(tmp, `${JSON.stringify({ version: 1, kept: rows }, null, 2)}\n`, { mode: 0o600 });
     fs.renameSync(tmp, KEPT_PATH);
     st.keptUnsaved = false;
@@ -882,12 +910,15 @@ async function noted(write: Promise<void>): Promise<void> {
 }
 
 /**
- * Why no AWS start of `type` may happen now — the cloud budget is capped, the
- * type lost its price, or the ledger has no room to count it — or null. Asked
- * right before each StartInstances and each RunInstances: any may have changed
- * since the last AWS call.
+ * Why no AWS start of `type` may happen now — Remote machines are off (or that
+ * cannot be read), the cloud budget is capped, the type lost its price, or the
+ * ledger has no room to count it — or null. Asked right before each
+ * StartInstances and each RunInstances: any may have changed since the last
+ * AWS call.
  */
 async function startRefusal(type: string): Promise<Ec2Reason | null> {
+  // Loaded here, as in runOnMachine.
+  if (!(await import("@/lib/coding-agent").then((m) => m.getMachinesEnabled()).catch(() => false))) return "machines_off";
   const now = Date.now();
   if ((await cloudBudgetStatus(now)).level === "capped") return "budget_capped";
   if ((await cloudPriceFor(type)) === null) return "unpriced_type";
@@ -1415,6 +1446,23 @@ export function ec2KeepsWork(machineId: string): boolean {
   return [...keptWork().values()].some((k) => k.machineId === machineId) || st.keptUnreadable;
 }
 
+/** Every holder's work an instance keeps; none while the list cannot be read (how often it was tried is not known then). */
+export function ec2KeptWork(): (KeptWork & { holder: string })[] {
+  const kept = keptWork();
+  return st.keptUnreadable ? [] : [...kept].map(([holder, k]) => ({ holder, ...k }));
+}
+
+/** Write down how fetching a holder's kept work goes. False, and nothing noted, when it is kept no more or could not be written: a restart would not know of it. */
+export function ec2KeptNote(holder: string, note: Pick<KeptWork, "tries" | "nextAt" | "told">): boolean {
+  const kept = keptWork().get(holder);
+  if (!kept) return false;
+  st.kept.set(holder, { ...kept, ...note });
+  saveKeptWork();
+  if (!st.keptUnsaved && !st.keptUnreadable) return true;
+  st.kept.set(holder, kept);
+  return false;
+}
+
 /** Names exactly what ec2KeepsWork, or a hold a dead server left, is true for now: the owner's discard is good for the work it was asked about, never for work kept since. */
 export function ec2KeptDigest(machineId: string): string {
   const rows = [...keptWork()].filter(([, k]) => k.machineId === machineId).map(([holder, k]) => [holder, k.instanceId]).sort();
@@ -1447,7 +1495,8 @@ export function ec2KeepWork(machineId: string, holder: string, keep: boolean): b
     return false;
   }
   // On disk before the holder lets the instance go: a restart keeps it kept.
-  kept.set(holder, { machineId, instanceId });
+  // A fetch that failed again keeps its count and its next time.
+  if (already?.instanceId !== instanceId) kept.set(holder, { machineId, instanceId, nextAt: Date.now() + KEPT_FETCH_PAUSES_MS[0] });
   saveKeptWork();
   // Not on disk there: its hold says it now — a release by a server that never claimed it (the claim died with another one) writes none.
   if (held?.holder === holder && (st.keptUnsaved || st.keptUnreadable)) setHold(machineId, { holder, instanceId });
