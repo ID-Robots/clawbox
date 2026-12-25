@@ -4193,6 +4193,26 @@ describe("a second team: queued, not refused", () => {
     expect(team.getTeam(second.id)?.status).toBe("stopped");
   });
 
+  it("queues any number behind the one at work, and the list still shows that one (TASK-4006)", async () => {
+    let release: () => void = () => {};
+    runner.waitForRun.mockImplementationOnce(() => new Promise((r) => { release = () => r(runs.get("run-00000001")); }));
+    const first = await team.startTeam({ goal: "g", source: "owner" });
+    const waiting: string[] = [];
+    for (let i = 1; i <= 25; i++) {
+      const next = await team.startTeam({ goal: `waiting ${i}`, source: "agent" });
+      expect(next).toMatchObject({ status: "queued", queuePosition: i });
+      waiting.push(next.id);
+    }
+    const listed = team.listTeams();
+    expect(listed.find((t) => t.id === first.id)).toMatchObject({ status: expect.stringMatching(/^(planning|working|reviewing)$/) });
+    expect(listed.filter((t) => t.status === "queued").map((t) => t.id).sort()).toEqual([...waiting].sort());
+    for (const id of waiting) team.cancelQueuedTeam(id);
+    Object.assign(runs.get("run-00000001")!, { status: "completed", summary: "nope" });
+    outcomes = [{ summary: "nope" }];
+    release();
+    await finished(first.id);
+  });
+
   it("is started at boot when it was waiting at a restart", async () => {
     // What a restart leaves: a queued board on disk and no team in this process.
     const board = await import("@/lib/coding-team-board");

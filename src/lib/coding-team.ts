@@ -1223,12 +1223,17 @@ export async function waitForTeam(id: string, timeoutMs: number): Promise<TeamVi
   return getTeam(id);
 }
 
+/**
+ * The newest `limit` teams, and every one not settled (queued or at work)
+ * past them: any number may wait, and the teams at work are older than the
+ * ones queued behind them (TASK-4006).
+ */
 export function listTeams(limit = 20): TeamView[] {
   const boards = listBoards();
   // The queue's order once per list, from the boards already read — not one
   // directory scan per queued team.
   const queue = boards.filter((b) => b.status === "queued").sort((a, b) => a.createdAt - b.createdAt).map((b) => b.id);
-  return boards.slice(0, limit).map((b) => live.get(b.id)?.board ?? settleOrphan(b)).map((b) => snapshot(b, queue));
+  return boards.filter((b, index) => index < limit || !isSettledStatus(b.status)).map((b) => live.get(b.id)?.board ?? settleOrphan(b)).map((b) => snapshot(b, queue));
 }
 
 /** The team a run belongs to, for the run page's chip. */
