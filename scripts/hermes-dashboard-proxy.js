@@ -690,8 +690,11 @@ function forward(req, res, injected, bodyBuf, allowRelogin) {
   // Nobody reads the rest once the client's connection has closed under an
   // unfinished answer — a closed tab, a session the watch cut — so the dashboard's
   // connection goes too. An answer that finished also closes, and is left alone.
+  // A request already here in full is still handed over first: it may be a write.
   const cutUpstream = () => {
-    if (!res.writableFinished) upstream.destroy();
+    if (res.writableFinished) return;
+    if (upstream.writableEnded && !upstream.writableFinished) upstream.once("finish", () => upstream.destroy());
+    else upstream.destroy();
   };
   // Gone before this was sent (a sign-in was brokered first): the dashboard
   // still gets the request, and its answer is dropped.

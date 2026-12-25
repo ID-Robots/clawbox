@@ -300,6 +300,30 @@ describe("hermes-dashboard-proxy — a paired phone's answer still being sent (T
     }
   });
 
+  it("still hands over a write whose sender leaves before the dashboard has it", async () => {
+    const from = answers.length;
+    const request = http.request.bind(http);
+    // The dashboard takes a moment to connect to; the sender is gone by then.
+    const slow = vi.spyOn(http, "request").mockImplementation(((options: http.RequestOptions, answer: (res: http.IncomingMessage) => void) => request({
+      ...options,
+      agent: undefined,
+      createConnection: (to, connected) => {
+        setTimeout(() => connected(null, net.connect(to as net.NetConnectOpts)), 300);
+        return undefined;
+      },
+    }, answer)) as typeof http.request);
+    try {
+      const sender = net.connect(port, "127.0.0.1");
+      sender.write(`POST /api/write HTTP/1.1\r\nHost: localhost:${port}\r\nReferer: http://localhost:${port}/\r\nCookie: ${cookies(mint(nowS() + 600))}\r\nContent-Length: 2\r\n\r\n{}`);
+      await vi.waitFor(() => expect(slow).toHaveBeenCalled(), { timeout: 3_000 });
+      await new Promise((r) => setTimeout(r, 50));
+      sender.destroy();
+      await vi.waitFor(() => expect(answers.slice(from).map((a) => a.url)).toEqual(["/api/write"]), { timeout: 3_000 });
+    } finally {
+      slow.mockRestore();
+    }
+  });
+
   it("does not touch an answer that finished", async () => {
     const from = answers.length;
     expect(await get("/api/status", mint(nowS() + 600))).toMatchObject({ status: 200, body: JSON.stringify({ ok: true }) });
