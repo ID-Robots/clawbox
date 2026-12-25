@@ -305,12 +305,32 @@ describe("a run beyond the limit", () => {
     expect(lib.listRuns().filter((r) => r.status === "queued")).toHaveLength(0);
   });
 
-  it("holds at most MAX_QUEUED_RUNS waiting", async () => {
-    await lib.startOrQueueRun({ task: "one", directory: "alpha", source: "owner" });
-    for (let i = 0; i < lib.MAX_QUEUED_RUNS; i++) {
-      expect((await lib.startOrQueueRun({ task: `waiting ${i}`, directory: "beta", source: "owner" })).queued).toBe(true);
+  it("queues every run asked for on a full box, and the list still shows the one at work", async () => {
+    const a = await lib.startOrQueueRun({ task: "one", directory: "alpha", source: "owner" });
+    for (let i = 1; i <= 35; i++) {
+      const asked = await lib.startOrQueueRun({ task: `waiting ${i}`, directory: "beta", source: "agent" });
+      expect(asked).toMatchObject({ queued: true, run: { queued: { position: i } } });
     }
-    await expect(lib.startOrQueueRun({ task: "one too many", directory: "beta", source: "owner" })).rejects.toMatchObject({ kind: "busy" });
+    expect(lib.listRuns(30).find((r) => r.id === a.run.id)?.status).toBe("running");
+    expect(lib.listRuns(30).filter((r) => r.status === "queued")).toHaveLength(35);
+  });
+
+  it("starts a queued run with the effort it was asked for, and with the owner's setting when none was", async () => {
+    await lib.setEffort("max");
+    const a = await lib.startOrQueueRun({ task: "one", directory: "alpha", source: "owner" });
+    const named = await lib.startOrQueueRun({ task: "two", directory: "beta", source: "agent", effort: "low" });
+    const plain = await lib.startOrQueueRun({ task: "three", directory: "gamma", source: "agent" });
+    expect(named.run.effort).toBe("low");
+    await expect(lib.startOrQueueRun({ task: "four", directory: "delta", source: "agent", effort: "huge" })).rejects.toMatchObject({ kind: "invalid" });
+    // The request is on disk, so a restart of the web server keeps it.
+    expect(onDisk().find((r) => r.id === named.run.id)?.queued?.start).toMatchObject({ effort: "low" });
+    expect(onDisk().find((r) => r.id === plain.run.id)?.queued?.start).not.toHaveProperty("effort");
+    fs.writeFileSync(flag, "go");
+    await finished(a.run.id);
+    for (const [id, effort] of [[named.run.id, "low"], [plain.run.id, "max"]] as const) {
+      await vi.waitFor(() => { expect(lib.getRun(id)?.status).toBe("completed"); }, { timeout: 20_000 });
+      expect(lib.getRun(id)?.effort).toBe(effort);
+    }
   });
 });
 

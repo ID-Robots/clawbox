@@ -2533,6 +2533,8 @@ export interface QueuedStart {
   resumeRunId?: string | null;
   provider?: unknown;
   model?: unknown;
+  /** Absent: the owner's setting as it stands when the run starts. */
+  effort?: unknown;
   deliverable?: unknown;
   acceptance?: unknown;
   inputs?: unknown;
@@ -7267,8 +7269,14 @@ export function getRun(id: string): CodingRun | null {
   return older ? cloneRun(older) : null;
 }
 
-export function listRuns(limit = MAX_RUNS_KEPT): CodingRun[] {
-  return loadRuns().slice(0, Math.max(0, limit)).map(cloneRun);
+/**
+ * The newest `limit` runs, and every held one (live, paused, drafted, queued)
+ * past them: any number may wait in the queue, and the runs at work are older
+ * than the ones waiting behind them (TASK-4006). No limit: the whole list.
+ */
+export function listRuns(limit = Infinity): CodingRun[] {
+  const newest = Math.max(0, limit);
+  return loadRuns().filter((run, index) => index < newest || isHeld(run.status)).map(cloneRun);
 }
 
 /** An older run's record off its own file, normalised like the runs file's, or null. */
@@ -19868,11 +19876,6 @@ async function startDraftRunOnce(id: string): Promise<CodingRun> {
 
 // ─── The run queue ───────────────────────────────────────────────────────────
 
-/**
- * Runs that may wait for a slot at once. A queue is a promise to start each
- * of them, unattended, in order; beyond this, the caller is told to wait.
- */
-export const MAX_QUEUED_RUNS = 10;
 /** How soon the queue looks again after it stopped for something that clears by itself — the switch off, the harness not ready. */
 export const QUEUE_RETRY_MS = 60_000;
 /** Refusals that are the BOX's state, not the run's: the queue waits them out rather than failing the run. */
@@ -19907,6 +19910,7 @@ export function queuePosition(id: string): number | null {
  * owner allows: the run route's start (owner and MCP bearer alike), so a
  * second ask is never refused with CONFLICT for want of a slot. In order — a
  * start while runs are waiting goes behind them, even when a slot just freed.
+ * Any number may wait (TASK-4006).
  * Every other refusal (the switch, readiness, a bad folder) is still a refusal.
  */
 export async function startOrQueueRun(input: StartRunInput): Promise<{ run: CodingRun; queued: boolean }> {
@@ -19989,10 +19993,8 @@ async function queueRun(input: StartRunInput): Promise<CodingRun> {
   }
   const task = normalizeTask(input.task, isBoxWrittenTask(input));
   requireExperience(input.experience);
+  const givenEffort = requireEffort(input.effort);
   requireBaseBranch(input.baseBranch);
-  if (queuedRuns().length >= MAX_QUEUED_RUNS) {
-    throw new CodingAgentError("busy", `There are already ${MAX_QUEUED_RUNS} coding runs waiting for a slot on this ClawBox. Wait for the queue to move, or ask the owner to cancel one.`);
-  }
   const resumeRunId = typeof input.resumeRunId === "string" ? input.resumeRunId.trim() : "";
   let directory: string;
   let projectId: string | null;
@@ -20021,6 +20023,7 @@ async function queueRun(input: StartRunInput): Promise<CodingRun> {
   // queued record keeps it, and its start hands it on.
   const origin = startOrigin(input, seed);
   const settings = await applyProviderChoice(await readRunSettings(), input, inherited);
+  if (givenEffort) settings.effort = givenEffort;
   const announcedId = announcedRunId(input);
   const run = newRunRecord({ ...(announcedId ? { id: announcedId } : {}), task, directory, projectId, folderProject: await folderProjectFor({ projectId, directory }, seed), source: input.source, status: "queued", settings, deliverable: requireDeliverable(input), acceptance: runAcceptanceFor(settings, input) });
   if (origin) run.originSessionKey = origin;
@@ -20037,6 +20040,7 @@ async function queueRun(input: StartRunInput): Promise<CodingRun> {
       resumeRunId: resumeRunId || null,
       provider: input.provider,
       model: input.model,
+      ...(givenEffort ? { effort: givenEffort } : {}),
       deliverable: input.deliverable,
       ...(input.acceptance !== undefined ? { acceptance: input.acceptance } : {}),
       inputs: input.inputs,
@@ -20092,6 +20096,7 @@ function startQueuedRun(id: string): Promise<CodingRun> {
       resumeRunId: start.resumeRunId ?? null,
       provider: start.provider,
       model: start.model,
+      effort: start.effort,
       deliverable: start.deliverable,
       ...(start.acceptance !== undefined ? { acceptance: start.acceptance } : {}),
       inputs: start.inputs,
