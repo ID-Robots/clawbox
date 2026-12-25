@@ -28,6 +28,8 @@ const box = vi.hoisted(() => {
     bounces: 0,
     /** The gateway `hermes chat` starts by itself, which is no service: "", "running", "stuck" or "restarted". */
     gateway: "",
+    /** Whether the lock was stored at each run of the channel voice-note rule. */
+    speechRule: [] as boolean[],
   };
 });
 
@@ -92,6 +94,15 @@ vi.mock("@/lib/openclaw-config", async (importOriginal) => ({
   openclawIsAbsent: () => true,
 }));
 
+vi.mock("@/lib/stt-channel", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/stt-channel")>()),
+  reconcileHermesChannelAudio: async () => {
+    const store = JSON.parse(fs.readFileSync(path.join(box.root, "data/config.json"), "utf-8")) as Json;
+    box.speechRule.push(store.ai_cloud_lock !== undefined);
+    return true;
+  },
+}));
+
 import { GET, POST } from "@/app/setup-api/local-ai/exclusive/route";
 import { readCloudAiLock, writeCloudAiLock } from "@/lib/ai-cloud-lock";
 import { getAll, setMany } from "@/lib/config-store";
@@ -150,7 +161,7 @@ beforeEach(async () => {
   fs.writeFileSync(JOBS, JSON.stringify({ jobs: [PINNED, FOLLOWS] }));
   fs.copyFileSync(path.resolve(__dirname, "../../../scripts/hermes-plugins/clawbox_spend_cap/__init__.py"), GUARD);
   fs.symlinkSync(path.join(box.root, "data/hermes-managed"), path.join(box.root, "etc-hermes"));
-  Object.assign(box, { ignoresLayer: false, dashboard: "restarted", stuckJob: "", bounces: 0, gateway: "" });
+  Object.assign(box, { ignoresLayer: false, dashboard: "restarted", stuckJob: "", bounces: 0, gateway: "", speechRule: [] });
   await setMany({ local_ai_configured: true, local_ai_provider: "llamacpp", local_ai_model: `llamacpp/${LOCAL}` });
 });
 afterAll(() => fs.rmSync(box.root, { recursive: true, force: true }));
@@ -176,7 +187,8 @@ describe("switching Local-only on and off on Hermes", () => {
         expect(now.auxiliary[task]).toMatchObject({ provider: "clawlocal", model: LOCAL, base_url: "", fallback_chain: [] });
       }
       expect(now.delegation).toMatchObject({ provider: "", model: "", fallback_providers: [] });
-      expect(now.stt.provider).toBe("local");
+      // `local` from a layer is no choice to Hermes, which then takes any cloud it holds a speech key for.
+      expect(now.stt).toMatchObject({ provider: "clawbox", providers: { clawbox: { type: "command", command: expect.stringMatching(/ \S+\/scripts\/hermes-stt\.mjs http:\/\/127\.0\.0\.1:\d+ \{input_path\}$/) } } });
       expect(now.tts.provider).toBe("clawbox-local");
       expect([now.image_gen.provider, now.video_gen.provider]).toEqual(["off-in-local-only-mode", "off-in-local-only-mode"]);
     }
@@ -190,6 +202,8 @@ describe("switching Local-only on and off on Hermes", () => {
     expect(await claimed()).toBe(false);
     expect(effective()).toEqual(owned);
     expect(await snapshot()).toEqual(before);
+    // A web-server start under the lock may have moved voice notes: the rule runs again once it is gone.
+    expect(box.speechRule).toEqual([false]);
   });
 
   it("gives the saved provider and model back when they were changed while the mode was on", async () => {

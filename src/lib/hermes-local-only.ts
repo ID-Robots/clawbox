@@ -40,6 +40,7 @@ import { HERMES_LOCAL_TTS_PROVIDER } from "@/lib/hermes-tts";
 import { hermesJobFiles } from "@/lib/job-alerts-sources";
 import { getLocalAiOpenAiBaseUrl } from "@/lib/local-ai-runtime";
 import { getLocalAiToken } from "@/lib/local-ai-token";
+import { reconcileHermesChannelAudio } from "@/lib/stt-channel";
 
 /** The keys OpenClaw's half of the switch keeps its state in (the exclusive route). */
 const MODE_KEY = "local_only_mode";
@@ -94,7 +95,18 @@ function layerFor({ provider, model }: LocalModel, tasks: Iterable<string>) {
     delegation: { ...noAddress, provider: "", model: "", backend: "default", fallback_providers: [] },
     cron: { model: "", model_provider: "" },
     memory: { provider: "" },
-    stt: { provider: "local" },
+    // Not `local`: Hermes takes that name only from config.yaml itself, and from
+    // here goes on to any cloud it holds a speech key for. The box's own route
+    // (scripts/hermes-stt.mjs) reads the lock and says so when no engine is here.
+    stt: {
+      provider: "clawbox",
+      providers: {
+        clawbox: {
+          type: "command",
+          command: `${process.execPath} ${path.join(CONFIG_ROOT, "scripts/hermes-stt.mjs")} http://127.0.0.1:${process.env.PORT || "80"} {input_path}`,
+        },
+      },
+    },
     // No provider has this name, and Hermes then takes neither tool to another one.
     image_gen: { provider: "off-in-local-only-mode" },
     video_gen: { provider: "off-in-local-only-mode" },
@@ -319,6 +331,9 @@ async function putBack(lock: StoredCloudAiLock): Promise<PinnedJob[]> {
   await setMany({ [AI_CLOUD_LOCK_KEY]: lock, [MODE_KEY]: undefined, [SAVED_PRIMARY_KEY]: undefined, [SAVED_JOBS_KEY]: undefined });
   invalidateHermesConfigCache();
   invalidateModelOptions();
+  // A web-server start under the lock may have moved channel voice notes in
+  // config.yaml itself, and this lock is not stored through writeCloudAiLock.
+  await reconcileHermesChannelAudio();
   return lost;
 }
 
