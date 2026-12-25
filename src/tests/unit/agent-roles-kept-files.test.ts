@@ -1,9 +1,13 @@
+import { spawn } from "child_process";
 import { createHash } from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseAgentRole, type AgentRoleNeeds } from "@/lib/agent-roles";
+
+// Starts real `flock` processes.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 // What an uninstall keeps of an agent role (TASK-3711, src/lib/agent-role-files.ts),
 // on both runtimes: the files the role or the owner made, and the templates one
@@ -194,6 +198,31 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ runtime, home, ins
     await uninstall();
     expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv", "notes/receipts.md"]);
     expect(fs.readFileSync(path.join(outside, "private.txt"), "utf-8")).toBe("not the role's");
+  });
+
+  it("fails rather than looking behind a folder that was swapped for a link while the files were read (TASK-3935)", async () => {
+    await madeFiles();
+    const outside = path.join(root, "outside");
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, "private.txt"), "not the role's");
+    const readdir = fs.promises.readdir.bind(fs.promises);
+    let swapped = false;
+    vi.spyOn(fs.promises, "readdir").mockImplementation((async (dir: fs.PathLike, options?: unknown) => {
+      const entries = await readdir(dir, options as never);
+      if (!swapped && path.resolve(String(dir)) === home() && (options as { withFileTypes?: boolean } | undefined)?.withFileTypes) {
+        swapped = true;
+        fs.renameSync(path.join(home(), "notes"), path.join(root, "notes-was"));
+        fs.symlinkSync(outside, path.join(home(), "notes"));
+      }
+      return entries;
+    }) as typeof fs.promises.readdir);
+    await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesNotKeptError" });
+    expect(swapped).toBe(true);
+    expect(installed()).toBe(true);
+    expect(filesIn(kept())).toEqual([]);
+    // Asked again it is a link like any other: not followed.
+    await uninstall();
+    expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv"]);
   });
 
   it("puts no credential, token or session store in the folder, whatever folder it is in", async () => {
@@ -941,6 +970,112 @@ it("Hermes: a role that chatted, ran a job, used the browser and made a picture 
   work.forEach((rel) => write(rel, "The owner likes tea.\n"));
   expect(await uninstall()).toBe(`Documents/Agent roles/${NAME()}`);
   expect(filesIn(path.join(kept(), NAME()))).toEqual(work);
+  expect(fs.existsSync(profile)).toBe(false);
+});
+
+// Hermes' gateway runs the jobs of every profile, whether or not the role's chat has a turn, and marks each run in
+// `cron/jobs.json` (`fire_claim`, renewed every minute) from before it starts until after its output is written (TASK-3935).
+const jobsFile = (claimedMsAgo: number | null, more: object = {}) =>
+  JSON.stringify({ jobs: [{ id: "1e4997bbfba1", fire_claim: claimedMsAgo === null ? null : { at: new Date(Date.now() - claimedMsAgo).toISOString(), by: "box:1" }, ...more }] });
+const OUTPUT = "cron/output/1e4997bbfba1/2026-12-25_15-12-14.md";
+
+it("Hermes: while a job of the role runs nothing is removed; asked again once it ended, what it wrote is kept", async () => {
+  const { profile, write, uninstall } = await hermesRole();
+  write("cron/jobs.json", jobsFile(30_000));
+  await expect(uninstall()).rejects.toMatchObject({ name: "RoleJobRunningError" });
+  expect(fs.existsSync(path.join(profile, ".clawbox-role.json"))).toBe(true);
+  expect(fs.existsSync(kept())).toBe(false);
+  write(OUTPUT, "The report.\n");
+  write("cron/jobs.json", jobsFile(null, { last_status: "ok" }));
+  expect(await uninstall()).toBe(`Documents/Agent roles/${NAME()}`);
+  expect(filesIn(path.join(kept(), NAME()))).toEqual([OUTPUT]);
+  expect(fs.existsSync(profile)).toBe(false);
+});
+
+it.each([["idle", null], ["running", 30_000]] as const)("Hermes: a cron folder that is a link goes as a link, what is behind it (%s) stays (TASK-3935)", async (_state, claimed) => {
+  const { profile, uninstall } = await hermesRole();
+  const other = path.join(box.root, "other-cron");
+  fs.mkdirSync(other, { recursive: true });
+  const jobs = jobsFile(claimed);
+  fs.writeFileSync(path.join(other, "jobs.json"), jobs);
+  fs.rmSync(path.join(profile, "cron"), { recursive: true, force: true });
+  fs.symlinkSync(other, path.join(profile, "cron"));
+  expect(await uninstall()).toBe(true);
+  expect(fs.existsSync(profile)).toBe(false);
+  expect(fs.readdirSync(other)).toEqual(["jobs.json"]);
+  expect(fs.readFileSync(path.join(other, "jobs.json"), "utf-8")).toBe(jobs);
+});
+
+it("Hermes: jobs that cannot be read stop the uninstall by name, before anything is removed (TASK-3935)", async () => {
+  const { profile, write, uninstall } = await hermesRole();
+  write("cron/jobs.json", jobsFile(null));
+  const readFile = fs.promises.readFile.bind(fs.promises);
+  const unreadable = vi.spyOn(fs.promises, "readFile").mockImplementation((async (file: string, ...rest: []) => {
+    if (String(file).endsWith("cron/jobs.json")) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    return readFile(file, ...rest);
+  }) as typeof fs.promises.readFile);
+  await expect(uninstall()).rejects.toMatchObject({ name: "RoleJobsNotReadError" });
+  unreadable.mockRestore();
+  expect(fs.existsSync(path.join(profile, "cron", "jobs.json"))).toBe(true);
+  expect(fs.existsSync(path.join(profile, ".clawbox-role.json"))).toBe(true);
+  expect(await uninstall()).toBe(true);
+});
+
+it("Hermes: jobs that vanish after the last look at them do not stop the uninstall (TASK-3935)", async () => {
+  const { profile, write, uninstall } = await hermesRole();
+  write("cron/jobs.json", jobsFile(null));
+  const hermes = spawn("flock", [path.join(profile, "cron", ".jobs.lock"), "sh", "-c", "echo held; cat > /dev/null"], { stdio: ["pipe", "pipe", "ignore"] });
+  await new Promise((resolve) => hermes.stdout.once("data", resolve));
+  const removal = uninstall();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  fs.rmSync(path.join(profile, "cron", "jobs.json"));
+  hermes.stdin.end();
+  expect(await removal).toBe(true);
+  expect(fs.existsSync(profile)).toBe(false);
+});
+
+it("Hermes: a run that died without an end does not hold the role", async () => {
+  const { profile, write, uninstall } = await hermesRole();
+  write("cron/jobs.json", jobsFile(10 * 60_000));
+  expect(await uninstall()).toBe(true);
+  expect(fs.existsSync(profile)).toBe(false);
+});
+
+it("Hermes: what a job writes while the role's files are being put aside is kept too", async () => {
+  const { profile, write, uninstall } = await hermesRole();
+  write("cron/jobs.json", jobsFile(null));
+  write("memories/MEMORY.md", "The owner likes tea.\n");
+  const rename = fs.promises.rename.bind(fs.promises);
+  let ran = false;
+  vi.spyOn(fs.promises, "rename").mockImplementation(async (from, to) => {
+    await rename(from, to);
+    // The files have just got their final folder: a short job starts and ends now.
+    if (ran || path.dirname(String(to)) !== kept()) return;
+    ran = true;
+    write(OUTPUT, "The report.\n");
+    write("cron/jobs.json", jobsFile(null, { last_status: "ok" }));
+  });
+  expect(await uninstall()).toBe(`Documents/Agent roles/${NAME()}`);
+  expect(ran).toBe(true);
+  expect(filesIn(path.join(kept(), NAME()))).toEqual([OUTPUT, "memories/MEMORY.md"]);
+  expect(fs.existsSync(profile)).toBe(false);
+});
+
+it("Hermes: a job that runs after the last look at the jobs, before they are removed, keeps its output (TASK-3935)", async () => {
+  const { profile, write, uninstall } = await hermesRole();
+  write("cron/jobs.json", jobsFile(null, { name: "Отчет" }));
+  // Hermes holds its lock while it marks the run: the uninstall comes to it in the middle of that.
+  const lock = path.join(profile, "cron", ".jobs.lock");
+  const hermes = spawn("flock", [lock, "sh", "-c", "echo held; cat > /dev/null"], { stdio: ["pipe", "pipe", "ignore"] });
+  await new Promise((resolve) => hermes.stdout.once("data", resolve));
+  const removal = uninstall();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(fs.existsSync(path.join(profile, "cron", "jobs.json"))).toBe(true);
+  write(OUTPUT, "The report.\n");
+  write("cron/jobs.json", jobsFile(null, { name: "Отчет", last_status: "ok" }));
+  hermes.stdin.end();
+  expect(await removal).toBe(`Documents/Agent roles/${NAME()}`);
+  expect(filesIn(path.join(kept(), NAME()))).toEqual([OUTPUT]);
   expect(fs.existsSync(profile)).toBe(false);
 });
 

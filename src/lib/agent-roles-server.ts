@@ -181,15 +181,15 @@ export async function roleInstalledOn(id: string, runtime: AgentRoleRuntime): Pr
   return (await installedRoleRecord(id, runtime)) !== null;
 }
 
-/** Record `id` installed on `record.runtime`; its record on the other runtime stays. */
+/** Record `id` installed on `record.runtime`; its record on the other runtime stays. Throws when the store cannot be read: what it holds is never written over as none. */
 export async function recordRoleInstalled(id: string, record: InstalledRoleRecord): Promise<void> {
-  const all = await readInstalledRoles();
+  const all = await readInstalledRoles(true);
   await set(AGENT_ROLES_KEY, { ...all, [id]: { ...all[id], [record.runtime]: record } });
 }
 
-/** Drop `id`'s record on `runtime` only; its record on the other runtime stays. */
+/** Drop `id`'s record on `runtime` only; its record on the other runtime stays. Throws when the store cannot be read. */
 export async function recordRoleRemoved(id: string, runtime: AgentRoleRuntime): Promise<void> {
-  const all = await readInstalledRoles();
+  const all = await readInstalledRoles(true);
   if (!all[id]?.[runtime]) return;
   const rest: InstalledRoles = { ...all, [id]: { ...all[id] } };
   delete rest[id][runtime];

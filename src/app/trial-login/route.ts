@@ -4,6 +4,8 @@ import { createSessionCookie, getSessionGeneration, getSessionSigningSecret } fr
 import { recordAudit } from "@/lib/audit-log";
 import { isTunnelRequest } from "@/lib/host-allowlist";
 import { ownerUsername } from "@/lib/owner-username";
+import { cookieClaims } from "@/lib/owner-session";
+import { endPairedSession } from "@/lib/phone-pairing";
 import { consumeTrialLoginToken, isTrialBox } from "@/lib/trial";
 import { TRIAL_COOKIE, TRIAL_JOURNEY_COOKIE } from "@/lib/trial-client";
 import { readTwoFactor } from "@/lib/two-factor";
@@ -78,6 +80,8 @@ export async function GET(request: NextRequest) {
     { event: "login", actor: username, detail: { remote: isTunnelRequest(request.headers), via: "trial_link" } },
     request,
   ).catch(() => undefined);
+  // As /login: a paired phone's session ends with the cookie this one replaces (TASK-3923).
+  await endPairedSession(await cookieClaims(request)).catch((err) => console.error("[trial-login] ending the paired session failed:", err));
 
   const res = redirect("/");
   const secure = requestIsHttps(request);

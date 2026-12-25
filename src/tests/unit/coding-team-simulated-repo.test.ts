@@ -485,7 +485,7 @@ describe("D3: the reviewer gate and the team's pull request", () => {
     expect(done.status).toBe("done");
     expect(runner.folderProjectFor).toHaveBeenCalledWith({ projectId: null, directory: repo }, null);
     expect(done.folderProject).toBe(repo);
-    expect(runner.proofProjectFor).toHaveBeenCalledWith(expect.objectContaining({ id: done.id, projectId: null, directory: repo, folderProject: repo }));
+    expect(runner.proofProjectFor).toHaveBeenCalledWith(expect.objectContaining({ id: done.id, projectId: null, directory: repo, folderProject: repo, projectInstance: String(fs.statSync(repo).birthtimeMs) }));
   });
 });
 

@@ -141,6 +141,16 @@ describe("the ClawKeep Repair now card", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(clawkeepTranslations.en["clawkeep.repair.startFailed"]);
   });
 
+  it("says an update is running when that is why the repair was refused (TASK-3883)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => (init?.method === "POST"
+      ? new Response(JSON.stringify({ code: "update_in_progress" }), { status: 409 })
+      : new Response(JSON.stringify(idle), { status: 200 }))));
+    render(<ClawKeepRepair />);
+    fireEvent.click(await screen.findByTestId("clawkeep-repair-now"));
+    // The mocked `t` answers a key outside ClawKeep's own table as it is.
+    expect(await screen.findByRole("alert")).toHaveTextContent("assistant.updateRunning");
+  });
+
   it("keeps an accepted repair on screen when the look after it fails, and asks again in 3 s", async () => {
     vi.useFakeTimers();
     let answer = () => new Response(JSON.stringify(idle), { status: 200 });

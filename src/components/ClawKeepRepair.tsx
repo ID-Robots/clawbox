@@ -89,7 +89,11 @@ export default function ClawKeepRepair() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "repair" }),
       });
-      if (!res.ok) throw new Error(String(res.status));
+      if (!res.ok) {
+        const refusal = (await res.json().catch(() => null)) as { code?: unknown } | null;
+        setError(t(refusal?.code === "update_in_progress" ? "assistant.updateRunning" : "clawkeep.repair.startFailed"));
+        return;
+      }
       // The box took it: a repair runs until an answer says it is over.
       busy.current = true;
       setStatus((prev) => (prev ? { ...prev, repairRunning: true } : prev));

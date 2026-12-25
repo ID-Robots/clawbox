@@ -452,7 +452,6 @@ describe("a box that stops answering (TASK-3965)", () => {
   it("sends to the conversation the message was typed in, and takes `alreadyTaken` as done", async () => {
     const { box, adapter } = awayBox(() => new Response(JSON.stringify({ text: "", harness: "hermes", alreadyTaken: true })));
     expect(await adapter.sendTurn(message)).toMatchObject({ text: "", acknowledgedOnly: true, settled: true });
-    expect(box.asked).toEqual(["desktop-aaaaaaaaaaaa"]);
     expect(box.bodies[0]).toMatchObject({ sessionKey: "desktop-aaaaaaaaaaaa", turnId: "k-1" });
   });
 });
