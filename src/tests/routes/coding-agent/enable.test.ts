@@ -170,7 +170,7 @@ describe("who may flip the switch", () => {
   describe("the owner-only switches", () => {
     const ALICE = { username: "alice", createdAt: "2026-09-27T10:00:00.000Z", sv: "a1b2c3d4e5f60718" };
     const aliceCookie = () => `clawbox_session=${createSessionCookie(3600, SESSION_SECRET, 0, { u: ALICE.username, sv: ALICE.sv })}`;
-    const OWNER_ONLY = [{ finishSteps: false }, { acceptanceChecks: false }, { acceptanceMinFiles: 8 }, { reviewPass: true }, { provider: "clawbox-ai" }, { autoPr: true }, { machinesEnabled: true }];
+    const OWNER_ONLY = [{ finishSteps: false }, { acceptanceChecks: false }, { acceptanceMinFiles: 8 }, { reviewPass: true }, { provider: "clawbox-ai" }, { autoPr: true }, { machinesEnabled: true }, { skills: {} }];
     const STORED_AS: Record<string, string> = {
       finishSteps: "coding_agent_finish_steps",
       acceptanceChecks: "coding_agent_acceptance_checks",
@@ -179,6 +179,7 @@ describe("who may flip the switch", () => {
       provider: "coding_agent_provider",
       autoPr: "coding_agent_auto_pr",
       machinesEnabled: "coding_agent_machines_enabled",
+      skills: "coding_agent_skills",
     };
 
     beforeEach(() => {
@@ -218,7 +219,7 @@ describe("who may flip the switch", () => {
       const [field, value] = Object.entries(body)[0];
       // The Remote machines switch is written with the placement, in one write (setMachineSettings).
       if (field === "machinesEnabled") expect(configSetMany).toHaveBeenCalledWith({ [STORED_AS[field]]: value });
-      else expect(configSet).toHaveBeenCalledWith(STORED_AS[field], value);
+      else expect(configSet).toHaveBeenCalledWith(STORED_AS[field], field === "skills" ? [] : value);
     });
   });
 
@@ -375,6 +376,16 @@ describe("the body", () => {
 
     const empty = await POST(request({ cookie: ownerCookie(), body: { nonsense: 1 } }));
     expect((await empty.json()).error as string).toContain("{ maxParallelRuns: number }");
+  });
+
+  it("refuses a skill this build does not ship, and a switch that is not one, before any setter runs", async () => {
+    for (const skills of [{ "my-own-skill": true }, ["my-own-skill"], null, "all"]) {
+      const res = await POST(request({ cookie: ownerCookie(), body: { effort: "high", skills } }));
+      expect(res.status, JSON.stringify(skills)).toBe(400);
+      expect((await res.json()).error as string).toContain("bundled skills");
+    }
+    expect(configSet).not.toHaveBeenCalled();
+    expect(setEffort).not.toHaveBeenCalled();
   });
 
   it("takes the acceptance checks switch and size, refuses a size outside 1-100 before any setter runs, and names both in the refusal", async () => {

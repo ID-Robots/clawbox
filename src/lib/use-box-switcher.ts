@@ -34,6 +34,7 @@ import {
   type SwitchPlan,
   type Workspace,
 } from "./box-switcher";
+import { CODING_SKILLS_FLAG_EVENT, CODING_SKILLS_FLAG_PREF } from "./coding-skills";
 import { parseLinkedBoxesRead, normalizeBoxName, type LinkedBox } from "./linked-boxes-shape";
 
 export interface BoxSwitcherIndicator {
@@ -166,6 +167,12 @@ export function useLinkedBoxesFlag(
 const VIEWER_SCREENS_FLAG = { pref: VIEWER_SCREENS_FLAG_PREF, event: VIEWER_SCREENS_FLAG_EVENT };
 export function useViewerScreensFlag(ask: boolean): boolean | null {
   return useLinkedBoxesFlag(ask, VIEWER_SCREENS_FLAG);
+}
+
+/** The Coding Agent skills experiment's switch (TASK-3465, coding-skills.ts), read and saved the same way. */
+const CODING_SKILLS_FLAG = { pref: CODING_SKILLS_FLAG_PREF, event: CODING_SKILLS_FLAG_EVENT };
+export function useCodingSkillsFlag(ask: boolean): boolean | null {
+  return useLinkedBoxesFlag(ask, CODING_SKILLS_FLAG);
 }
 
 /**
