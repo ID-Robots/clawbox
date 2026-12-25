@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@/tests/helpers/test-utils";
 import ChatPopup, { CHAT_PANEL_GAP } from "@/components/ChatPopup";
 import { resetHarnessCache } from "@/lib/client-harness";
-import { DESKTOP_GAP } from "@/lib/window-snap";
+import { DESKTOP_GAP, dockedChatWidth } from "@/lib/window-snap";
 import { KIOSK_BAR_VAR } from "@/lib/kiosk-bar-inset";
 import { keptDesktopDockWidth, type DeviceLayout } from "@/lib/mobile-chat-first";
 
@@ -188,6 +188,21 @@ describe("docked to the left (TASK-3648)", () => {
     fireEvent.mouseMove(window, { clientX: 482 });
     fireEvent.mouseUp(window, { clientX: 482 });
     expect(onPanelModeChange).toHaveBeenLastCalledWith(DEFAULT_PANEL_WIDTH + 50);
+  });
+
+  it("at 125 % scaling is left at the width the desktop reserves, not at the drag's own (TASK-4007)", () => {
+    vi.stubGlobal("devicePixelRatio", 1.25);
+    const onPanelModeChange = vi.fn();
+    render(<ChatPopup isOpen onClose={() => {}} initialPanelWidth={DEFAULT_PANEL_WIDTH} dockSide="left" onPanelModeChange={onPanelModeChange} />);
+    const popup = screen.getByTestId("chat-popup");
+    vi.spyOn(popup, "getBoundingClientRect").mockReturnValue({ width: DEFAULT_PANEL_WIDTH } as DOMRect);
+    // One pixel wider: rounded, the width drawn before, so the render writes none.
+    fireEvent.mouseDown(screen.getByTestId("chat-panel-resize"), { clientX: 420 });
+    fireEvent.mouseMove(window, { clientX: 421 });
+    fireEvent.mouseUp(window, { clientX: 421 });
+    expect(onPanelModeChange).toHaveBeenLastCalledWith(DEFAULT_PANEL_WIDTH + 1);
+    expect(dockedChatWidth(DEFAULT_PANEL_WIDTH + 1, false)).toBe(DEFAULT_PANEL_WIDTH);
+    expect(popup.style.width).toBe(`${DEFAULT_PANEL_WIDTH}px`);
   });
 });
 

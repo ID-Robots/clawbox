@@ -2155,10 +2155,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // monitors, where 60% of the whole row covered the main one and more.
       const newW = Math.max(MIN_CHAT_WIDTH, Math.min(startW - toward * (cx - startX), dockedChatMaxWidth()))
       lastW = newW
-      // Direct DOM update during drag — no React re-renders
-      if (popupRef.current) popupRef.current.style.width = newW + 'px'
+      // Direct DOM update during drag — no React re-renders. The width the
+      // render draws: where that is the one it drew before, it writes nothing.
+      const drawnW = dockedChatWidth(newW, deskScreens !== null) + 'px'
+      if (popupRef.current) popupRef.current.style.width = drawnW
       // The split's second chat and its divider stand over the same column.
-      document.querySelectorAll<HTMLElement>('[data-chat-split-follower]').forEach(el => { el.style.width = newW + 'px' })
+      document.querySelectorAll<HTMLElement>('[data-chat-split-follower]').forEach(el => { el.style.width = drawnW })
     }
     const detach = () => {
       window.removeEventListener('mousemove', onMove)
@@ -2191,7 +2193,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     window.addEventListener('touchmove', onMove)
     window.addEventListener('touchend', onUp)
     window.addEventListener('touchcancel', onCancel)
-  }, [onPanelModeChange, dockSide])
+  }, [onPanelModeChange, dockSide, deskScreens])
 
   // A window's way back to the main chat, for the header drag below (set once `composerRef` is).
   const backToMainRef = useRef<(() => void) | null>(null)
