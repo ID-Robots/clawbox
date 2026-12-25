@@ -686,6 +686,10 @@ function safeCloseCode(code) {
 
 const MAX_QUEUED_FRAMES = 64;
 
+// The relay drops the gateway's ticks, so a quiet chat carries no traffic and
+// a tunnel in front of the box closes it after about two minutes.
+const CLIENT_PING_MS = 30_000;
+
 /**
  * Relay one user's chat socket. `clientWs` is the browser's socket (already
  * upgraded), `connectUpstream()` opens the gateway's.
@@ -695,6 +699,7 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
   const state = createRelayState(username, { staffAgent, staffReady, admitChat });
   const queued = [];
   let upstream;
+  let pingTimer;
   let closed = false;
   // One admin reset socket per browser connection at a time: a burst of
   // /new frames must not open a burst of admin sockets on the gateway.
@@ -709,6 +714,7 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
   const closeBoth = (code, reason) => {
     if (closed) return;
     closed = true;
+    clearInterval(pingTimer);
     try { clientWs.close(safeCloseCode(code), typeof reason === "string" ? reason.slice(0, 120) : undefined); } catch { /* gone */ }
     try { upstream?.close(); } catch { /* gone */ }
   };
@@ -783,6 +789,11 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
   });
   clientWs.on("close", () => closeBoth(1000));
   clientWs.on("error", () => closeBoth(1011));
+  // Keep-alive only: a missing pong never ends the chat.
+  pingTimer = setInterval(() => {
+    if (clientWs.readyState === WebSocket.OPEN) clientWs.ping();
+  }, CLIENT_PING_MS);
+  pingTimer.unref();
 
   upstream = connectUpstream();
   upstream.on("open", () => {

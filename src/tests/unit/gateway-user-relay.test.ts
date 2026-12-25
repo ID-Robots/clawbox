@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRequire } from "module";
 import crypto from "crypto";
+import { EventEmitter } from "events";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -736,5 +737,70 @@ describe("a user's chat end to end through the relay", () => {
     const browser = new WebSocket(`ws://127.0.0.1:${(front.address() as { port: number }).port}/`);
     const code = await new Promise<number>((resolve) => browser.on("close", (c) => resolve(c)));
     expect(code).toBe(1011);
+  });
+});
+
+describe("keeping a quiet user chat connected", () => {
+  // The relay's two sockets, reduced to what it calls on them.
+  class StubSocket extends EventEmitter {
+    readyState: number = WebSocket.OPEN;
+    ping = vi.fn();
+    send = vi.fn();
+    close = vi.fn();
+  }
+  let clientWs: StubSocket;
+  let upstream: StubSocket;
+  const open = (token = "gw-token") => relay.relayUserChat({ clientWs, username: "alice", token, identity: null, connectUpstream: () => upstream });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    clientWs = new StubSocket();
+    upstream = new StubSocket();
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("pings the browser every 30 seconds, answered or not, on a timer that does not hold the process", () => {
+    const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+    open();
+    vi.advanceTimersByTime(29_999);
+    expect(clientWs.ping).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(clientWs.ping).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(90_000);
+    expect(clientWs.ping).toHaveBeenCalledTimes(4);
+    expect(clientWs.close).not.toHaveBeenCalled();
+    expect(upstream.ping).not.toHaveBeenCalled();
+    expect(setIntervalSpy.mock.results[0].value.hasRef()).toBe(false);
+    setIntervalSpy.mockRestore();
+  });
+
+  it("sends no ping to a browser socket that is no longer open", () => {
+    open();
+    clientWs.readyState = WebSocket.CLOSING;
+    vi.advanceTimersByTime(60_000);
+    expect(clientWs.ping).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the browser's socket closed", () => clientWs.emit("close", 1000)],
+    ["the browser's socket failed", () => clientWs.emit("error", new Error("reset"))],
+    ["the gateway's socket closed", () => upstream.emit("close", 1000, "")],
+    ["the gateway's socket failed", () => upstream.emit("error", new Error("refused"))],
+  ])("clears the timer once %s", (_how, end) => {
+    open();
+    vi.advanceTimersByTime(30_000);
+    expect(clientWs.ping).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(1);
+    end();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(120_000);
+    expect(clientWs.ping).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts no timer when there is no gateway token", () => {
+    open("");
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(120_000);
+    expect(clientWs.ping).not.toHaveBeenCalled();
   });
 });
