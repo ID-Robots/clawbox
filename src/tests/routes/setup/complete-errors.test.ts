@@ -4,8 +4,11 @@ import path from "path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/config-store", () => ({
+  getKnownMany: vi.fn(async () => ({ values: {}, known: true })),
   setMany: vi.fn(),
 }));
+
+vi.mock("@/lib/system-birthday", () => ({ clockIsSet: vi.fn(async () => true) }));
 
 vi.mock("@/lib/language-persona", () => ({
   retireOnboardingRitual: vi.fn(async () => false),
@@ -18,7 +21,7 @@ vi.mock("@/lib/auth", () => ({
   getSessionGeneration: vi.fn(async () => 0),
 }));
 
-import { setMany } from "@/lib/config-store";
+import { getKnownMany, setMany } from "@/lib/config-store";
 import { createSessionCookie, getSessionSigningSecret } from "@/lib/auth";
 
 const mockSetMany = vi.mocked(setMany);
@@ -98,6 +101,15 @@ describe("POST /setup-api/setup/complete error paths", () => {
       setup_complete: undefined,
       setup_completed_at: undefined,
     });
+  });
+
+  it("puts the first setup's date back when a later run fails", async () => {
+    const first = "2026-02-01T09:00:00.000Z";
+    vi.mocked(getKnownMany).mockResolvedValueOnce({ values: { setup_complete: true, setup_completed_at: first }, known: true });
+    mockSetMany.mockRejectedValueOnce(new Error("write failed"));
+
+    expect((await completePost(post())).status).toBe(500);
+    expect(mockSetMany).toHaveBeenNthCalledWith(2, { setup_complete: undefined, setup_completed_at: first });
   });
 
   // Under the harness the gate stands aside; without it, the mocks above are

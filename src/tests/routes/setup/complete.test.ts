@@ -13,6 +13,9 @@ const persona = vi.hoisted(() => ({
   applyDeferredLanguagePersona: vi.fn(async () => false),
 }));
 vi.mock("@/lib/language-persona", () => persona);
+// `timedatectl` on whatever machine runs this suite is not the box's.
+const clock = vi.hoisted(() => ({ clockIsSet: vi.fn(async (): Promise<boolean | null> => true) }));
+vi.mock("@/lib/system-birthday", () => clock);
 
 const TEST_ROOT = path.join(os.tmpdir(), `clawbox-setup-complete-tests-${process.pid}-${Date.now()}`);
 const DATA_DIR = path.join(TEST_ROOT, "data");
@@ -136,6 +139,36 @@ describe("POST /setup-api/setup/complete", () => {
     const timestamp = new Date(config.setup_completed_at);
     expect(timestamp.getTime()).toBeGreaterThanOrEqual(new Date(before).getTime());
     expect(timestamp.getTime()).toBeLessThanOrEqual(new Date(after).getTime());
+  });
+
+  it.each([[true], [undefined]])("keeps the first setup's date when setup runs again (setup_complete %s)", async (setup_complete) => {
+    const first = "2026-02-01T09:00:00.000Z";
+    await fs.writeFile(CONFIG_PATH, JSON.stringify({ setup_complete, setup_completed_at: first }), "utf-8");
+
+    expect((await completePost(ownerPost())).status).toBe(200);
+
+    const config = JSON.parse(await fs.readFile(CONFIG_PATH, "utf-8"));
+    expect(config).toMatchObject({ setup_complete: true, setup_completed_at: first });
+  });
+
+  it("saves no date for a box set up before without one, nor while its clock is not set", async () => {
+    await fs.writeFile(CONFIG_PATH, JSON.stringify({ setup_complete: true }), "utf-8");
+    await completePost(ownerPost());
+    expect(JSON.parse(await fs.readFile(CONFIG_PATH, "utf-8")).setup_completed_at).toBeUndefined();
+
+    await fs.writeFile(CONFIG_PATH, "{}", "utf-8");
+    clock.clockIsSet.mockResolvedValueOnce(false);
+    expect((await completePost(ownerPost())).status).toBe(200);
+    const config = JSON.parse(await fs.readFile(CONFIG_PATH, "utf-8"));
+    expect(config.setup_complete).toBe(true);
+    expect(config.setup_completed_at).toBeUndefined();
+  });
+
+  it("saves the date when the system cannot say whether its clock is set", async () => {
+    await fs.writeFile(CONFIG_PATH, "{}", "utf-8");
+    clock.clockIsSet.mockResolvedValueOnce(null);
+    await completePost(ownerPost());
+    expect(JSON.parse(await fs.readFile(CONFIG_PATH, "utf-8")).setup_completed_at).toEqual(expect.any(String));
   });
 
   it("preserves existing config values", async () => {
