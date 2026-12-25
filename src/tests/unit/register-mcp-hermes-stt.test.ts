@@ -251,7 +251,7 @@ describe("hermes-stt.mjs", () => {
   });
 
   it("fails with the route's reason, so Hermes never takes an error for the transcript", async () => {
-    const r = await transcribe(409, { error: "Local-only AI is on.", code: "cloud_ai_locked" });
+    const r = await transcribe(409, { error: "Local-only\nAI is on.", code: "cloud_ai_locked" });
     expect(r).toMatchObject({ code: 1, stdout: "", stderr: "hermes-stt: Local-only AI is on.\n" });
   });
 });
