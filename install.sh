@@ -11609,6 +11609,12 @@ root_exec_helper_knows_mirror() {
   "$ROOT_EXEC_MANIFEST_HELPER" --mirror-path >/dev/null 2>&1
 }
 
+# Forget the record the last update replaced: every step that lands a new build
+# on a box asks. An older helper keeps none, and does not know the verb.
+drop_previous_root_exec_record() {
+  "$ROOT_EXEC_MANIFEST_HELPER" --drop-previous 2>/dev/null
+}
+
 # Record the tree root is allowed to execute, and restage the root-owned copy it
 # executes. Strict: a non-zero return means the record is NOT current, and the
 # caller must treat that as a failure.
@@ -11654,9 +11660,60 @@ write_root_exec_manifest() {
   else
     echo "  The installed root-exec helper predates the mirror — nothing to stage yet"
   fi
+  # An operator's run out of the tree says what root may execute from here on,
+  # so the build before it is not something a rollback may go back to.
+  if [ "$SRC_DIR" = "$PROJECT_DIR" ]; then
+    drop_previous_root_exec_record || true
+  fi
   # This is exactly the repair for what the bootstrap could not do, so the run's
   # verdict must stop reporting it. TASK-584.
   clear_provision_failure root_exec_manifest
+}
+
+# The previous record for the one update whose bootstrap could not keep it
+# (TASK-1423). `--write` keeps the record it replaces, but on the first update to
+# this release the INSTALLED helper is the old one, and it has overwritten the
+# record before any of this code runs. So as that helper is replaced (once per
+# box; install_root_libexec asks) the record is taken from the commit the served
+# build names, the one both rollbacks go back to. Only a commit a branch of
+# origin holds, and git runs as the checkout's owner: what vouches for the bytes
+# is what vouches for them in sync_repo_to_update_target, no less and no more.
+# Never fatal: without it a failed update leaves the root steps refused until
+# the next update, as before.
+seed_previous_root_exec_record() {
+  [ "$SRC_DIR" != "$PROJECT_DIR" ] || return 0
+  local built head previous tmp
+  previous="$("$ROOT_EXEC_MANIFEST_HELPER" --previous-path 2>/dev/null || true)"
+  [ -n "$previous" ] && [ ! -e "$previous" ] || return 0
+  built="$(served_build_commit)"
+  case "$built" in ""|*[!0-9a-f]*) return 0 ;; esac
+  head="$(as_clawbox git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || true)"
+  [ "$head" != "$built" ] || return 0
+  if [ -z "$(as_clawbox git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" \
+    for-each-ref --count=1 --contains "$built" refs/remotes/origin 2>/dev/null || true)" ]; then
+    echo "  Warning: ${built:0:7}, the served build's commit, is on no branch of origin; root keeps no record of it for a rollback" >&2
+    return 0
+  fi
+  tmp="$(mktemp "$previous.XXXXXX")" || return 0
+  # The same regular files, in the same format, as the helper's own walk. All of
+  # them or nothing: part of a record would vouch for the files it leaves out.
+  # shellcheck disable=SC2016  # expanded by the inner shell
+  if as_clawbox bash -c '
+    set -euo pipefail
+    g() { git -c safe.directory="$1" -C "$1" "${@:2}"; }
+    g "$1" ls-tree -r "$2" -- install.sh scripts config | while read -r mode _ blob path; do
+      case "$mode" in 100644|100755) ;; *) continue ;; esac
+      case "$path" in \"*|*\\*) exit 1 ;; esac
+      sum="$(g "$1" cat-file blob "$blob" | sha256sum)"
+      printf "%s  %s\n" "${sum%% *}" "$path"
+    done
+  ' bash "$PROJECT_DIR" "$built" > "$tmp" && grep -q '  install\.sh$' "$tmp" \
+    && chmod 0644 "$tmp" && mv -f "$tmp" "$previous"; then
+    echo "  Kept root's record of ${built:0:7}, the served build's commit, for a rollback"
+  else
+    rm -f "$tmp"
+    echo "  Warning: could not record ${built:0:7}, the served build's commit, for a rollback" >&2
+  fi
 }
 
 # Best-effort variant for the update paths that legitimately change the tree. A
@@ -11750,6 +11807,11 @@ install_root_libexec() {
   # (TASK-1256), granted NOPASSWD in config/clawbox-sudoers.
   # clawbox-build-heal.sh is what clawbox-build-heal.service runs as root at
   # boot (TASK-1316); it is granted to nobody.
+  local keeps_previous=1
+  if [ -x "$ROOT_LIBEXEC_DIR/clawbox-root-manifest.sh" ] \
+    && [ -z "$("$ROOT_LIBEXEC_DIR/clawbox-root-manifest.sh" --previous-path 2>/dev/null || true)" ]; then
+    keeps_previous=0
+  fi
   for src in clawbox-root-manifest.sh clawbox-run-root-step.sh clawbox-gateway-maintenance.sh \
              clawbox-user-helper.sh clawbox-build-heal.sh; do
     if [ -f "$SRC_DIR/config/$src" ]; then
@@ -11759,6 +11821,7 @@ install_root_libexec() {
       }
     fi
   done
+  if [ "$keeps_previous" = 0 ]; then seed_previous_root_exec_record || true; fi
   # Everything the web server may invoke as root via a NOPASSWD grant. Same
   # rule as above: the copy that runs must not be the one clawbox can rewrite.
   # gateway-restart-when-online.sh is launched BY ROOT from the NetworkManager
@@ -14732,6 +14795,7 @@ step_user_remove() {
 
 step_rebuild() {
   do_rebuild
+  drop_previous_root_exec_record || true
   # `restart`, not `start`, for the reason spelled out in
   # restore_previous_build: the unit can already be active, latched by its own
   # `Restart=always` onto the tree that existed the moment `next build` wrote
@@ -14793,6 +14857,7 @@ step_heal_build() {
       # build and restarts it on failure, and returns non-zero — errexit then
       # ends this step with the old grant, if the box still has one, intact.
       do_rebuild
+      drop_previous_root_exec_record || true
       # The root side of the contract the new build speaks — launcher,
       # dispatcher, mirror, sudoers, units — out of the mirror this step runs
       # from, BEFORE that build is started: the first thing an owner does on it
@@ -16547,6 +16612,13 @@ restore_checkout_to_served_build() {
   echo "  Moving the checkout back from ${head:0:7} to ${built:0:7}, the commit the restored build was made from"
   if ! as_clawbox git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" reset -q --hard "$built"; then
     echo "  Warning: could not move the checkout back to ${built:0:7}" >&2
+    return 0
+  fi
+  # The bootstrap recorded the tree just left behind. Root's record goes back
+  # with the checkout, or every pinned root step is refused until an update
+  # succeeds (TASK-1423).
+  if ! "$ROOT_EXEC_MANIFEST_HELPER" --verify >/dev/null 2>&1 && ! "$ROOT_EXEC_MANIFEST_HELPER" --restore-previous; then
+    echo "  Warning: root has no record of ${built:0:7}; root steps other than the update's are refused until an update succeeds" >&2
   fi
   return 0
 }
@@ -17114,6 +17186,9 @@ step_rebuild_reboot() {
     fi
     disarm_rebuild_checkout_guard
   fi
+  # The box runs this checkout's build now: no rollback goes back to the one
+  # before it, so root stops accepting that tree.
+  drop_previous_root_exec_record || true
   # Reached only with a build of this checkout verified on disk — a new one, or
   # the one build_is_current_for_checkout just proved current: do_rebuild
   # returns non-zero on every other outcome and errexit ends this step there. The server that

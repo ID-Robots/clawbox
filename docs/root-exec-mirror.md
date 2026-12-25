@@ -184,6 +184,17 @@ Nothing strands.
 * A box with no mirror AND a tree that does not verify refuses the step (exit 65)
   and prints the repair, which is the one an operator already knows:
   `sudo bash /home/clawbox/clawbox/install.sh --step systemd_services`.
+* An update that **fails and rolls the checkout back** (TASK-1423) takes the
+  record back with it. The bootstrap recorded the new tree, so `--write` keeps
+  the record it replaces (`root-exec.manifest.previous`) until the update has its
+  new build. `--restore-previous` puts it back only when the tree hashes to
+  exactly that record. `install.sh` asks after its own rollback, and the
+  dispatcher asks on a mismatch, because the dashboard's rollback runs as
+  `clawbox` with no root step. No tree is recorded on this path: one the account
+  changed matches neither record and is refused. On the first update to this
+  release the installed helper keeps nothing, so `install_root_libexec` takes the
+  previous record once from the served build's commit, which must be on a branch
+  of origin: the trust of the `git reset` anchor above, no more.
 * A box **rolled back** to a build from before this change converges too: the
   older helper has no `--mirror` verb and says so (exit 64 is "I do not know that
   word"), `write_root_exec_manifest` treats that as "nothing to stage" rather
