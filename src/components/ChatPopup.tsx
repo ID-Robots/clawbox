@@ -9430,6 +9430,12 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             </button>
             {roleMenuOpen && (
               <div
+                // The popup clips what leaves it: no taller than the room under the button.
+                ref={(menu) => {
+                  const popup = popupRef.current?.getBoundingClientRect()
+                  const button = roleMenuRef.current?.getBoundingClientRect()
+                  if (menu && popup && button) menu.style.maxHeight = `${Math.min(320, popup.bottom - button.bottom - 12)}px`
+                }}
                 role="group"
                 aria-label={t('agentRoles.chatMenu')}
                 data-testid="chat-role-menu"

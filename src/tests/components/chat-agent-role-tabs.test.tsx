@@ -254,6 +254,26 @@ describe("a role chat on OpenClaw", () => {
     expect(activeTab()!.getAttribute("data-session-key")).toMatch(/^agent:main:clawbox-[a-z0-9]{12}$/);
   });
 
+  it("the role menu is never taller than the room the popup leaves under its button (TASK-3935)", async () => {
+    installGateway();
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByTestId("chat-new-tab-roles")).not.toBeDisabled());
+    const at = (el: Element, top: number, bottom: number) => {
+      vi.spyOn(el, "getBoundingClientRect").mockReturnValue({ top, bottom, height: bottom - top, left: 0, right: 300, width: 300, x: 0, y: top, toJSON: () => ({}) });
+    };
+    const toggle = screen.getByTestId("chat-new-tab-roles");
+    at(toggle.parentElement!, 110, 134);
+    // The smallest popup: 250 px.
+    at(screen.getByTestId("chat-popup"), 100, 350);
+    fireEvent.click(toggle);
+    expect(parseInt((await screen.findByTestId("chat-role-menu")).style.maxHeight, 10)).toBeLessThanOrEqual(350 - 134 - 6);
+    fireEvent.click(toggle);
+    // One with room to spare keeps the menu's own limit.
+    at(screen.getByTestId("chat-popup"), 100, 900);
+    fireEvent.click(toggle);
+    expect((await screen.findByTestId("chat-role-menu")).style.maxHeight).toBe("320px");
+  });
+
   it("the role menu is a disclosure, and Escape closes it without closing the chat", async () => {
     const onClose = vi.fn();
     await mountGatewayChat(onClose);
