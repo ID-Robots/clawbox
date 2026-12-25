@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
-import type { ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import ChatPopup from "@/components/ChatPopup";
 import { AGENT_ROLES_CHANGED_EVENT } from "@/components/AgentRolesSection";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { OPEN_AGENT_ROLE_CHAT_EVENT, type OpenAgentRoleChatDetail } from "@/lib/agent-roles";
 import { installHermesBox, mountHermesChat, type HermesBox } from "@/tests/helpers/hermes-chat-box";
 import { translations } from "@/lib/translations";
+import { _resetTrialClawaiForTest } from "@/lib/trial-client";
+import { _resetSessionUserForTest } from "@/lib/use-session-user";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -250,6 +252,26 @@ describe("a role chat on OpenClaw", () => {
     fireEvent.click(screen.getByTestId("chat-new-tab"));
     await waitFor(() => expect(tabs()).toHaveLength(3));
     expect(activeTab()!.getAttribute("data-session-key")).toMatch(/^agent:main:clawbox-[a-z0-9]{12}$/);
+  });
+
+  it("the role menu is never taller than the room the popup leaves under its button (TASK-3935)", async () => {
+    installGateway();
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByTestId("chat-new-tab-roles")).not.toBeDisabled());
+    const at = (el: Element, top: number, bottom: number) => {
+      vi.spyOn(el, "getBoundingClientRect").mockReturnValue({ top, bottom, height: bottom - top, left: 0, right: 300, width: 300, x: 0, y: top, toJSON: () => ({}) });
+    };
+    const toggle = screen.getByTestId("chat-new-tab-roles");
+    at(toggle.parentElement!, 110, 134);
+    // The smallest popup: 250 px.
+    at(screen.getByTestId("chat-popup"), 100, 350);
+    fireEvent.click(toggle);
+    expect(parseInt((await screen.findByTestId("chat-role-menu")).style.maxHeight, 10)).toBeLessThanOrEqual(350 - 134 - 6);
+    fireEvent.click(toggle);
+    // One with room to spare keeps the menu's own limit.
+    at(screen.getByTestId("chat-popup"), 100, 900);
+    fireEvent.click(toggle);
+    expect((await screen.findByTestId("chat-role-menu")).style.maxHeight).toBe("320px");
   });
 
   it("the role menu is a disclosure, and Escape closes it without closing the chat", async () => {
@@ -651,6 +673,144 @@ describe("a role chat on Hermes", () => {
     fireEvent.keyDown(inWindow, { key: "Enter", shiftKey: false });
     await waitFor(() => expect(box.chatPosts).toHaveLength(2));
     expect(box.chatPosts[1]).toMatchObject({ sessionKey: key, agent: ROLE.agentId });
+  });
+
+  it("messages queued behind a turn stay on screen when the role goes meanwhile, and are sent once it is back", async () => {
+    installRoles();
+    const base = globalThis.fetch;
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const reply = await base(input, init);
+      if (String(input) === "/setup-api/hermes/chat" && box.chatPosts.length === 1) await answered;
+      return reply;
+    }));
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    await settle(80);
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    for (const words of ["the first", "the second", "the third"]) {
+      fireEvent.change(textarea, { target: { value: words } });
+      fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+      await settle(30);
+    }
+    expect(box.chatPosts).toHaveLength(1);
+    expect(screen.getAllByTestId("chat-queued-send")).toHaveLength(2);
+
+    roleInstalled = false;
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    await screen.findByTestId("chat-role-gone");
+    await act(async () => { answer(); });
+    await screen.findAllByText("hello back");
+    await settle(80);
+    expect(box.chatPosts).toHaveLength(1);
+    const queued = screen.getAllByTestId("chat-queued-send");
+    expect(queued.map((chip) => chip.textContent)).toEqual([expect.stringContaining("the second"), expect.stringContaining("the third")]);
+    // Each can still be called off.
+    fireEvent.click(within(queued[0]).getByRole("button"));
+    await waitFor(() => expect(screen.getAllByTestId("chat-queued-send")).toHaveLength(1));
+
+    roleInstalled = true;
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(2));
+    expect(box.chatPosts[1]).toMatchObject({ message: "the third", agent: ROLE.agentId });
+    expect(screen.queryAllByTestId("chat-queued-send")).toHaveLength(0);
+  });
+
+  /** The desktop (src/app/page.tsx): the chat, and the window of a tab it handed over. */
+  function Desktop() {
+    const [tab, setTab] = useState<Parameters<NonNullable<ComponentProps<typeof ChatPopup>["onOpenInWindow"]>> | null>(null);
+    return (
+      <>
+        <ChatPopup isOpen onClose={() => {}} onOpenInWindow={(...handed) => setTab(handed)} />
+        {tab && <ChatPopup isOpen onClose={() => {}} windowSession={tab[0]} windowTitle={tab[1]} windowAt={tab[2]} windowInstall={tab[3]} />}
+      </>
+    );
+  }
+
+  it.each([
+    ["the install it was opened on", false],
+    ["the install the read it was asked for with answers, however late", true],
+  ])("a role's tab moved to a window of its own keeps %s, not the one installed since", async (_what, late) => {
+    installRoles();
+    const base = globalThis.fetch;
+    const reads: Array<(install: number) => void> = [];
+    let hold = false;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== "/setup-api/agent-roles" || !hold) return base(input, init);
+      return new Promise((resolve) => {
+        reads.push((install) => {
+          roleInstall = install;
+          const body = { ...listing(true), runtime: "hermes" };
+          resolve({ ok: true, json: async () => body });
+        });
+      });
+    }));
+    render(<Desktop />);
+    await waitFor(() => expect(box.fetchedUrls.some((u) => u.includes("/setup-api/hermes/models"))).toBe(true));
+    await waitFor(() => expect(screen.getByRole("textbox")).not.toBeDisabled());
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    await settle(50);
+
+    hold = late;
+    if (late) {
+      await openRole();
+    } else {
+      // The role is removed and installed again, and the page has read that.
+      roleInstall = 1_700_000_900_000;
+      await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+      await settle(50);
+    }
+    fireEvent.click(screen.getByTestId("chat-open-in-window"));
+    await waitFor(() => expect(screen.getAllByTestId("chat-popup")).toHaveLength(2));
+    // The window's own read answers with the install that is there now, before the one the chat was asked for with.
+    if (late) {
+      await waitFor(() => expect(reads.length).toBeGreaterThan(1));
+      for (const answer of reads.slice(1)) await act(async () => { answer(1_700_000_900_000); });
+      await act(async () => { reads[0](1_700_000_000_000); });
+    }
+    const inWindow = within(screen.getAllByTestId("chat-popup")[1]).getByRole("textbox");
+    await waitFor(() => expect(inWindow).not.toBeDisabled());
+    await settle(50);
+    fireEvent.change(inWindow, { target: { value: "/reset" } });
+    fireEvent.keyDown(inWindow, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(1));
+    expect(box.chatPosts[0]).toMatchObject({ message: "/reset", agent: ROLE.agentId, install: 1_700_000_000_000 });
+  });
+
+  it("a message held while a trial box gets ClawBox AI ready goes to the role it was typed for, not to the tab on screen by then", async () => {
+    installRoles();
+    _resetSessionUserForTest();
+    _resetTrialClawaiForTest();
+    let clawai = "starting";
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/setup-api/users/me") return { ok: true, json: async () => ({ username: "owner", isOwner: true, multiUser: false, orgMode: false, trial: true }) };
+      if (url === "/setup-api/trial") return { ok: true, json: async () => ({ trial: true, passwordPending: false, clawai }) };
+      return base(input, init);
+    }));
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    await settle(80);
+    const key = activeTab()!.getAttribute("data-session-key")!;
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "for the role alone" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(screen.getAllByText(translations.en["chat.clawaiGettingReady"]).length).toBeGreaterThan(0));
+    expect(box.chatPosts).toHaveLength(0);
+
+    // The owner goes back to their main chat while it waits.
+    fireEvent.click(tabs()[0]);
+    await waitFor(() => expect(activeTab()).toBe(tabs()[0]));
+    clawai = "ready";
+    await waitFor(() => expect(box.chatPosts).toHaveLength(1), { timeout: 6_000 });
+    expect(box.chatPosts[0]).toMatchObject({ message: "for the role alone", sessionKey: key, agent: ROLE.agentId, install: roleInstall });
+    _resetSessionUserForTest();
+    _resetTrialClawaiForTest();
   });
 
   it("a role tab whose role was uninstalled says so and sends nothing", async () => {
