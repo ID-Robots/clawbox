@@ -413,12 +413,22 @@ describe("LocalAiPanel", () => {
   });
 
   it("offers the local-only switch on the Hermes edition, through the same route (TASK-3993)", async () => {
-    stubFetch({ llmDefault: false });
+    // The box makes its own model the primary as part of the flip.
+    const box: NonNullable<Parameters<typeof stubFetch>[0]> = {
+      llmDefault: false,
+      post: () => {
+        box.llmDefault = true;
+        return undefined;
+      },
+    };
+    stubFetch(box);
     render(<I18nProvider><LocalAiPanel active edition="hermes" /></I18nProvider>);
     const sw = await screen.findByTestId("local-ai-local-only");
     await waitFor(() => expect(sw).toBeEnabled());
     fireEvent.click(sw);
     await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/local-ai/exclusive", body: { enabled: true } }));
+    // The model's row follows at once: the only model left cannot be uninstalled.
+    await waitFor(() => expect(screen.getByTestId("local-model-action-llamacpp-uninstall")).toHaveAttribute("aria-disabled", "true"));
   });
 
   // The banner paints the server's `error` verbatim, which is how "The OpenClaw

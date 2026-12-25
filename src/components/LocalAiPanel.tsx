@@ -613,11 +613,13 @@ export default function LocalAiPanel({ active }: { active: boolean; edition: str
       if (typeof data?.warning === "string" && data.warning) setNotice(data.warning);
       if (!res.ok) setError(failureText(data));
       setLocalOnly(res.ok ? next : !next);
+      // The flip moves the primary: without this the model's row stays "fallback", with Uninstall on.
+      if (res.ok) void refreshRoles();
     } catch {
       setError(t("localModels.error.unreachable"));
       setLocalOnly(!next);
     }
-  }, [failureText, t]);
+  }, [failureText, refreshRoles, t]);
 
   // A card finished an install or a removal: the inventory above it is stale
   // the moment that happens, and so are the roles read from the tts/stt/provider
