@@ -320,11 +320,12 @@ function staffRequest(state, method, params) {
 
 /**
  * What the users' chats sent lately, by conversation: the idempotency keys
- * counted against a user's limits, and the one whose typed reset was run last.
- * A chat whose connection dropped sends the message it heard nothing about
- * again under the same key, on a new socket (TASK-3965): it is the same
- * message, counted once, and its /new must not clear the answer it already has.
- * A reset forgets the conversation's keys, as the gateway does.
+ * counted against a user's limits, the ones whose typed reset was run, and the
+ * typed resets running now. A chat whose connection dropped sends the message
+ * it heard nothing about again under the same key, on a new socket (TASK-3965):
+ * it is the same message, counted once, and its /new must not clear what the
+ * conversation holds by then. A reset forgets the counted keys, as the gateway
+ * does, and so does a deleted conversation.
  */
 const MAX_SENT_CONVERSATIONS = 200;
 const MAX_SENT_KEYS = 100;
@@ -334,10 +335,16 @@ function sentIn(sessionKey) {
   let sent = sentLately.get(sessionKey);
   if (!sent) {
     if (sentLately.size >= MAX_SENT_CONVERSATIONS) sentLately.delete(sentLately.keys().next().value);
-    sent = { counted: new Set(), reset: null };
+    sent = { counted: new Set(), resets: new Set(), running: new Map() };
     sentLately.set(sessionKey, sent);
   }
   return sent;
+}
+
+/** Remember `key`, the oldest forgotten first. */
+function remember(keys, key) {
+  if (keys.size >= MAX_SENT_KEYS) keys.delete(keys.values().next().value);
+  keys.add(key);
 }
 
 /** The key a `chat.send` goes by, "" without one — and for one too long to remember whole, which is then a new message each time. */
@@ -348,11 +355,11 @@ function sendKeyOf(params) {
 
 /** A user's conversation was reset by the message sent under `sendKey`, if one was; `counted` when words followed the command. */
 function noteReset(sessionKey, sendKey, counted) {
-  sentLately.delete(sessionKey);
-  if (!sendKey) return;
   const sent = sentIn(sessionKey);
+  sent.counted.clear();
+  if (!sendKey) return;
   if (counted) sent.counted.add(sendKey);
-  sent.reset = sendKey;
+  remember(sent.resets, sendKey);
 }
 
 function isRecord(value) {
@@ -411,10 +418,10 @@ function filterClientFrame(state, frame) {
       if ((!typed || typed.tail) && !(sendKey && counted.has(sendKey))) {
         const verdict = state.admitChat();
         if (verdict && verdict.ok === false) return { toClient: chatLimitFrame(id, verdict) };
-        if (counted.size >= MAX_SENT_KEYS) counted.delete(counted.values().next().value);
-        if (sendKey) counted.add(sendKey);
+        if (sendKey) remember(counted, sendKey);
       }
     }
+    if (method === "sessions.delete") sentIn(params.key).counted.clear();
     if (method === "sessions.reset") {
       // Only the key and the reason travel: nothing else of the browser's frame
       // reaches a socket that holds operator.admin.
@@ -434,7 +441,7 @@ function filterClientFrame(state, frame) {
           // The message after the command: what `forwarded` would have sent,
           // without the command, for the user's own socket once the reset is done.
           const send = { type: "req", id, method, params: { ...forwarded.params, message: typed.tail } };
-          if (sendKey && sentIn(params.sessionKey).reset === sendKey) {
+          if (sendKey && sentIn(params.sessionKey).resets.has(sendKey)) {
             state.pending.set(id, method);
             return { toGateway: send };
           }
@@ -442,7 +449,7 @@ function filterClientFrame(state, frame) {
         }
         const runId = typeof params.idempotencyKey === "string" && params.idempotencyKey ? params.idempotencyKey.slice(0, 128) : crypto.randomUUID();
         const notice = { runId, sessionKey: params.sessionKey, action: typed.action };
-        if (sendKey && sentIn(params.sessionKey).reset === sendKey) return { notice: { id, ...notice } };
+        if (sendKey && sentIn(params.sessionKey).resets.has(sendKey)) return { notice: { id, ...notice } };
         return { reset: { id, params: resetParams, chat: { notice } } };
       }
     }
@@ -826,16 +833,25 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
       }
       resetInFlight = true;
       const { id, params, chat } = out.reset;
-      runAdminReset({ id, params, connectUpstream, token, identity })
+      const sendKey = chat ? sendKeyOf(frame.params) : "";
+      const { running } = sentIn(params.key);
+      // The same command, sent again on this socket while the reset it started
+      // on the dropped one still runs, waits for that one.
+      const reset = running.get(sendKey) ?? runAdminReset({ id, params, connectUpstream, token, identity }).then((res) => {
+        running.delete(sendKey);
+        if (res.ok) noteReset(params.key, sendKey, !!chat?.send);
+        return res;
+      });
+      if (sendKey) running.set(sendKey, reset);
+      reset
         .then((res) => {
-          if (res.ok) noteReset(params.key, chat ? sendKeyOf(frame.params) : "", !!chat?.send);
           if (closed) return;
           // A `sessions.reset` is answered with the gateway's own answer. So is
           // a typed command whose reset failed: the chat reports the send as
           // failed, and nothing of the message goes out to a session that was
           // not reset.
           if (!chat || !res.ok) {
-            sendClient(res);
+            sendClient({ ...res, id });
             return;
           }
           if (chat.send) {

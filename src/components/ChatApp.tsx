@@ -703,6 +703,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   }>>([])
   // Bumped by each send held, for the drain effect: the page may be back already.
   const [heldSends, setHeldSends] = useState(0)
+  // An error the page tries again from by itself: what is held stays held.
+  const [retryAhead, setRetryAhead] = useState(false)
 
   // `?email=<uid>` opens that message on arrival — the other end of a card on
   // the gateway's own Control UI chat (TASK-700). That page is a third `webchat`
@@ -1095,6 +1097,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       try { socket.close() } catch { /* already closing */ }
     }
     failPending('Signed out')
+    setRetryAhead(false)
     setStatus('error')
     setErrorMsg(SESSION_EXPIRED_CHAT_MESSAGE)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -1163,6 +1166,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // Stop button for the life of the page with nothing said. ChatPopup rejects
     // here for exactly that reason.
     failPending('Not connected')
+    setRetryAhead(false)
     setStatus('connecting')
     setErrorMsg('')
 
@@ -1677,6 +1681,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           setStatus('error')
           setErrorMsg((refused && event?.reason) || 'Could not connect to gateway')
           if (!connectedOnceRef.current) return
+          setRetryAhead(true)
           if (startingRetryTimerRef.current) clearTimeout(startingRetryTimerRef.current)
           startingRetryTimerRef.current = setTimeout(() => { void connectRef.current() }, AUTH_BACKOFF_DELAY)
         })
@@ -2088,7 +2093,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     if (runIdRef.current !== run.runId) return
     const kept = dropUnfinishedDirective(streamingRef.current)
     if (last !== 'assistant' && kept.trim() && !isSentinel(streamingEmailRefsText(kept))) {
-      setMessages(prev => [...prev, { role: 'assistant', text: kept, timestamp: Date.now() }])
+      setMessages(prev => [...prev, { role: 'assistant', text: kept, timestamp: Date.now(), unconfirmed: true }])
     }
     if (last === 'user' && run.ended && !caps.hasLiveConnection) {
       setMessages(prev => [...prev, { role: 'system', text: describeChatFailure(CUT_OFF_REPLY, undefined, failureWordsRef.current), timestamp: Date.now(), failedRun: run.runId }])
@@ -2238,7 +2243,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           await dispatchSend(q.text, q.attachments, q.idempotencyKey)
         }
       })()
-    } else if (status === 'error' && pendingSendsRef.current.length > 0) {
+    } else if (status === 'error' && !retryAhead && pendingSendsRef.current.length > 0) {
       const dropped = pendingSendsRef.current.length
       // The one on screen is waiting for no answer any more.
       if (pendingSendsRef.current.some(q => q.idempotencyKey === runIdRef.current)) {
@@ -2252,7 +2257,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         timestamp: Date.now(),
       }])
     }
-  }, [status, heldSends, dispatchSend, adapter, caps.hasLiveConnection])
+  }, [status, retryAhead, heldSends, dispatchSend, adapter, caps.hasLiveConnection])
 
   const abort = useCallback(async () => {
     // Best effort, as it has always been: a Stop that cannot be delivered leaves

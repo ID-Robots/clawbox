@@ -471,18 +471,21 @@ export class HermesAdapter implements HarnessAdapter {
     if (this.stopWaiting || this.statusListeners.size === 0) return;
     let tries = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let asked = 0;
     const ask = async () => {
+      const mine = ++asked;
       timer = null;
       const back = await this.boxAnswers();
       if (this.stopWaiting !== stop) return;
-      if (!back) { wait(); return; }
+      // A question outdated by the network's return decides nothing.
+      if (!back) { if (mine === asked) wait(); return; }
       stop();
       this.emit("connected");
     };
     const wait = () => { timer = setTimeout(() => { void ask(); }, reconnectDelayMs(tries++)); };
-    const unwatch = watchForReturn(() => {
-      if (!timer) return;
-      clearTimeout(timer);
+    const unwatch = watchForReturn((networkBack) => {
+      if (!timer && !networkBack) return;
+      if (timer) clearTimeout(timer);
       tries = 0;
       void ask();
     });
@@ -849,7 +852,9 @@ export class HermesAdapter implements HarnessAdapter {
   async abortTurn(turn?: { sessionKey: string; turnId: string }): Promise<void> {
     if (turn) {
       const told = await this.stopOnBox(turn.sessionKey, turn.turnId, `${await this.roleQuery(this.context(turn.sessionKey))}&only=1`);
-      if (!told) throw this.droppedTurn(undefined);
+      if (told === "away") throw this.droppedTurn(undefined);
+      // Refused by a box that is there: still owed, and asked again after the next drop.
+      if (told === "refused") throw new HarnessError("upstream", "The box did not take the Stop.");
       return;
     }
     const ctx = this.context();
@@ -864,21 +869,22 @@ export class HermesAdapter implements HarnessAdapter {
   /**
    * Ask the route to stop every turn running under `key`. Best effort and never
    * rejects: Stop is a button, and a box that cannot be reached has nothing to
-   * stop that this page could act on. `role` is {@link roleQuery}'s. False when
-   * the box was not there to be told.
+   * stop that this page could act on. `role` is {@link roleQuery}'s. Answers
+   * whether the box took the Stop, refused it, or was not there to be told.
    */
-  private async stopOnBox(key: string, turnId: string | undefined, role: string): Promise<boolean> {
+  private async stopOnBox(key: string, turnId: string | undefined, role: string): Promise<"taken" | "refused" | "away"> {
     const query = `sessionKey=${encodeURIComponent(key)}${turnId ? `&turnId=${encodeURIComponent(turnId)}` : ""}${role}`;
     try {
       const res = await this.fetchImpl(`${CHAT_ROUTE}?${query}`, {
         method: "DELETE",
         signal: AbortSignal.timeout(STOP_TIMEOUT_MS),
       });
-      if (!res.ok) console.warn("[hermes-adapter] the box did not take the Stop:", res.status);
-      return res.status < 502;
+      if (res.ok) return "taken";
+      console.warn("[hermes-adapter] the box did not take the Stop:", res.status);
+      return res.status < 502 ? "refused" : "away";
     } catch {
       console.warn("[hermes-adapter] could not reach the box to stop the turn");
-      return false;
+      return "away";
     }
   }
 

@@ -2374,6 +2374,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   const absorbRecordRef = useRef(false)
   const statusRef = useRef(status)
   useEffect(() => { statusRef.current = status }, [status])
+  const canWriteRef = useRef(false)
   const markActiveSeen = useCallback((at: number) => {
     if (!(at > seenActiveAtRef.current)) return
     seenActiveAtRef.current = at
@@ -2431,6 +2432,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // Declared below; a tab closed on another device while it is open here is
   // left through it, exactly as if the owner had clicked another tab.
   const switchSessionRef = useRef<(key: string, opts?: { auto?: boolean }) => Promise<void>>(async () => {})
+  const dropHeldSendsRef = useRef<(key: string) => void>(() => {})
   const syncTabs = useCallback(async (opts?: { activity?: { key: string | null } }) => {
     // Before the main session is bound there is no adapter to say which keys
     // this transport owns; the bind itself syncs. The strip, its stored copy
@@ -2480,6 +2482,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         tabStashRef.current.delete(key)
         tabErrorsRef.current.delete(key)
         busyKeysRef.current.delete(key)
+        dropHeldSendsRef.current(key)
         onTabGone?.(key)
       }
       setDroppedStashes(n => n + 1)
@@ -2681,6 +2684,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   }>>([])
   // Bumped by each send held, for the drain effect: the chat may be back already.
   const [heldSends, setHeldSends] = useState(0)
+  // An error the chat tries again from by itself: what is held stays held.
+  const [retryAhead, setRetryAhead] = useState(false)
   // Everything that grows the transcript — the streaming reply, a new
   // message, a queued send, pills, cards, pictures that load late — followed
   // only while the reader is at the bottom: a reader who scrolled up to read
@@ -3208,6 +3213,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     }
     failPending('Signed out')
     tearDownReloadOverlay()
+    setRetryAhead(false)
     setStatus('error')
     setErrorMsg(SESSION_EXPIRED_CHAT_MESSAGE)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -3233,6 +3239,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       retryTimerRef.current = null
     }
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) return
+    setRetryAhead(false)
     const generation = ++connectionGenerationRef.current
     const isCurrent = () => generation === connectionGenerationRef.current
     connectionAbortRef.current?.abort()
@@ -4108,6 +4115,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
         setStatus('error')
         setErrorMsg(closeReason || 'Unauthorized — retrying shortly')
+        setRetryAhead(true)
         retryTimerRef.current = setTimeout(() => { if (!isCurrent()) return; retryCountRef.current = 0; connect() }, AUTH_BACKOFF_DELAY)
         return
       }
@@ -4592,6 +4600,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     setSending(false)
     runIdRef.current = null
   }, [])
+  useEffect(() => { dropHeldSendsRef.current = dropHeldSends }, [dropHeldSends])
 
   const resetSession = useCallback(async () => {
     // Captured BEFORE the await, as the adapter captures its own: the owner may
@@ -5193,12 +5202,12 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // Only the IMAGE is refused. Nothing is preventDefault-ed on this path, so
     // a paste that also carries text still pastes its text as usual.
     if (!caps.canAttachImages) return
-    if (status !== 'connected') return
+    if (status !== 'connected' && !away) return
     const imageFiles = extractImageFilesFromClipboard(e)
     if (imageFiles.length === 0) return
     e.preventDefault()
     uploadFiles(imageFiles)
-  }, [caps, status, uploadFiles])
+  }, [caps, status, away, uploadFiles])
 
   const removeAttachment = useCallback((idx: number) => {
     setAttachments(prev => {
@@ -6312,9 +6321,9 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       // keeps going; Escape above still ends it).
       if (!holdRef.current && phoneOverlayOpenRef.current) return
       e.preventDefault()
-      // Offered only while the mic button would be: a chat with no
-      // connection cannot send what it hears.
-      if (!e.repeat && statusRef.current !== 'connected') return
+      // Offered only while the mic button would be: a chat that cannot be
+      // written to cannot send what it hears.
+      if (!e.repeat && !canWriteRef.current) return
       applyHold({ type: 'press', source: 'key', at: Date.now(), voice: voiceStateRef.current, repeat: e.repeat })
     }
     const onKeyUp = (e: KeyboardEvent) => {
@@ -7586,7 +7595,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           }
         })()
       }
-    } else if (status === 'error' && pendingSendsRef.current.length > 0) {
+    } else if (status === 'error' && !retryAhead && pendingSendsRef.current.length > 0) {
       const dropped = pendingSendsRef.current.length
       const ended = pendingSendsRef.current.some(q => q.idempotencyKey === runIdRef.current)
       pendingSendsRef.current = []
@@ -7602,7 +7611,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         timestamp: Date.now(),
       }])
     }
-  }, [status, heldSends, dispatchTurn, adapter, caps])
+  }, [status, retryAhead, heldSends, dispatchTurn, adapter, caps])
 
   // Abort generation
   const abort = useCallback(async () => {
@@ -8440,6 +8449,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   const greetingPending = isBootstrappingHistory || (sending && messages.length === 0)
   // What the composer, its menu, its files and its microphone go by.
   const canWrite = status === 'connected' || (away && !reloadingSkill)
+  useEffect(() => { canWriteRef.current = canWrite }, [canWrite])
 
   // ── Slash-command autocomplete ──────────────────────────────────────────
   //
@@ -10725,7 +10735,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
                 testId="chat-attach"
                 icon="attach_file"
                 label={tr('chat.attachFile', 'Attach file')}
-                disabled={status !== 'connected'}
+                disabled={!canWrite}
                 // The file picker opens from this tap, while it still counts
                 // as one; the sheet closes after.
                 onClick={() => { fileInputRef.current?.click(); closeComposerOptions() }}

@@ -756,7 +756,7 @@ describe("a user's chat end to end through the relay", () => {
     expect(JSON.stringify(seenByGateway.filter((f) => f.admin).map((f) => f.params))).not.toContain("hello");
   });
 
-  it("does not reset again for a \"/new hello\" sent again after a dropped connection, until the conversation is reset", async () => {
+  it("does not reset again for a \"/new hello\" sent again after a dropped connection, not even once the conversation was reset since", async () => {
     const say = (id: string, message: string): Frame => ({ type: "req", id, method: "chat.send", params: { sessionKey: ALICE_MAIN, message, deliver: false, idempotencyKey: "run-again" } });
     const once = () => browse(port, (send) => send(say("a1", "/new hello")), (frame, _send, done) => { if (frame.event === "chat") done(); });
     const seen = (method: string) => seenByGateway.filter((f) => f.method === method);
@@ -766,8 +766,24 @@ describe("a user's chat end to end through the relay", () => {
     expect(seen("sessions.reset")).toHaveLength(1);
     expect(seen("chat.send").map((f) => [f.admin, f.params?.message, f.params?.idempotencyKey])).toEqual([[false, "hello", "run-again"], [false, "hello", "run-again"]]);
     await browse(port, (send, main) => send({ type: "req", id: "button", method: "sessions.reset", params: { key: main, reason: "new" } }), (frame, _send, done) => { if (frame.id === "button") done(); });
+    // What the conversation holds since then is not this message's to clear.
     await once();
-    expect(seen("sessions.reset")).toHaveLength(3);
+    expect(seen("sessions.reset")).toHaveLength(2);
+  });
+
+  it("runs one reset for a \"/new hello\" sent again while its reset still runs, then sends the message once", async () => {
+    let release!: () => void;
+    resetGate = new Promise<void>((resolve) => { release = resolve; });
+    const say = (id: string): Frame => ({ type: "req", id, method: "chat.send", params: { sessionKey: ALICE_MAIN, message: "/new hello", deliver: false, idempotencyKey: "run-pending" } });
+    const history = (id: string): Frame => ({ type: "req", id, method: "chat.history", params: { sessionKey: ALICE_MAIN } });
+    // The first socket is gone before its reset is answered.
+    await browse(port, (send) => { send(say("p1")); send(history("sent")); }, (frame, _send, done) => { if (frame.id === "sent") done(); });
+    await browse(port, (send) => { send(say("p2")); send(history("again")); }, (frame, _send, done) => {
+      if (frame.id === "again") release();
+      if (frame.event === "chat") done();
+    });
+    expect(seenByGateway.filter((f) => f.method === "sessions.reset")).toHaveLength(1);
+    expect(seenByGateway.filter((f) => f.method === "chat.send").map((f) => f.id)).toEqual(["p2"]);
   });
 
   it("answers a bare \"/new\" sent again after a dropped connection without a second reset", async () => {

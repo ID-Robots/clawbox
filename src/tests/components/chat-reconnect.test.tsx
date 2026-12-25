@@ -31,6 +31,8 @@ const box = {
   historyRefusal: null as Record<string, unknown> | null,
   closeCode: 1006,
   closeReason: "",
+  /** The box's own list of tabs, when a test has another device change it. */
+  tabs: null as unknown[] | null,
 };
 let sockets: FakeGateway[] = [];
 let sent: Array<{ method: string; params: Record<string, unknown> }> = [];
@@ -148,7 +150,7 @@ function expectCalm(conversation: string) {
 async function start(chat: React.ReactElement) {
   vi.useFakeTimers();
   Object.assign(box, {
-    up: true, ackSends: true, ackStops: true, finishAtOnce: false, activeRun: false, runs: [], historyRefusal: null, closeCode: 1006, closeReason: "",
+    up: true, ackSends: true, ackStops: true, finishAtOnce: false, activeRun: false, runs: [], historyRefusal: null, closeCode: 1006, closeReason: "", tabs: null,
     history: [reply("Good morning.", "r0")],
   });
   sockets = [];
@@ -162,7 +164,8 @@ async function start(chat: React.ReactElement) {
     const data = url.includes("/gateway/ws-config") ? { token: "t", wsUrl: "ws://localhost/gw" }
       : url.includes("/harness/active") ? { active: "openclaw", edition: "openclaw" }
       : url.includes("/chat/model") ? { options: [], activeOptionId: "" }
-      : url.includes("/chat/spoken-history") ? { items: [] } : {};
+      : url.includes("/chat/spoken-history") ? { items: [] }
+      : url.includes("/chat/tabs") && box.tabs ? { tabs: box.tabs } : {};
     return { ok: true, status: 200, headers: new Headers(), json: async () => data };
   }));
   render(chat);
@@ -395,6 +398,20 @@ describe.each([
     expect(box_()).toBeEnabled();
   });
 
+  it("keeps a message held through a refusal that passes, and sends it once", async () => {
+    await gatewayGone();
+    await type("still there?");
+    box.closeCode = 1008;
+    box.closeReason = "rate limited";
+    await advance(5_000);
+    expect(screen.getByTestId("chat-connection-error")).toHaveTextContent("rate limited");
+    expect(screen.queryByText(/could not deliver/i)).toBeNull();
+    box.up = true;
+    await advance(35_000);
+    expect(sends().map((s) => s.text)).toEqual(["still there?"]);
+    expect(screen.getAllByText("still there?")).toHaveLength(1);
+  });
+
   it("keeps the order of what was typed while the message before it was on its way", async (context) => {
     // The full page takes one message at a time.
     if (_name !== "the desktop chat") return context.skip();
@@ -477,6 +494,27 @@ describe("the desktop chat's other conversations when its gateway goes away (TAS
     await back();
     expect(sends()).toHaveLength(0);
     expect(screen.queryByTitle("chat.stop")).toBeNull();
+  });
+
+  it("sends nothing to a conversation another device closed while the gateway was away", async () => {
+    await newTab();
+    await gatewayGone();
+    await type("never mind");
+    box.tabs = [];
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await advance(100);
+    expect(screen.queryAllByTestId("chat-tab-close")).toHaveLength(0);
+    await back();
+    expect(sends()).toHaveLength(0);
+    expect(screen.queryByTitle("chat.stop")).toBeNull();
+  });
+
+  it("takes a pasted picture while the gateway is away, like a dropped one", async () => {
+    await gatewayGone();
+    const file = new File(["x"], "shot.png", { type: "image/png" });
+    const taken = !fireEvent.paste(box_(), { clipboardData: { items: [{ kind: "file", type: "image/png", getAsFile: () => file }] } });
+    await advance(100);
+    expect(taken).toBe(true);
   });
 
   it("stops waiting for a reply that ended while a provider switch had the connection", async () => {

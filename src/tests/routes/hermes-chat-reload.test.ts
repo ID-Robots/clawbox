@@ -35,6 +35,7 @@ vi.mock("@/lib/hermes-dashboard-turn", async (importOriginal) => ({
 vi.mock("child_process", () => ({ spawn: spawnMock }));
 vi.mock("@/lib/harness/transcript-store", () => ({
   appendTranscript: appendMock,
+  clearTranscript: async () => { appendMock.mockClear(); },
   transcriptHasTurn: async (turnId: string) => appendMock.mock.calls.some(([record]) => record.role === "user" && record.turnId === turnId),
 }));
 vi.mock("@/lib/harness/hermes-turn-record", () => ({
@@ -321,6 +322,33 @@ describe("the same message sent again after the connection dropped (TASK-3965)",
     expect(await again.json()).toEqual({ text: "", harness: "hermes", alreadyTaken: true });
     expect(openTurnMock).toHaveBeenCalledTimes(1);
     expect(questions()).toHaveLength(1);
+  });
+
+  it("does not run it again when the transcript no longer says it was taken", async () => {
+    const turn = gatedTurn();
+    const first = await POST(post({ message: "Water the plants", turnId: "turn-1" }));
+    turn.release();
+    await first.text();
+    // Its write failed, or newer messages pushed it out.
+    appendMock.mockClear();
+    const again = await POST(post({ message: "Water the plants", turnId: "turn-1" }));
+    expect(await again.json()).toMatchObject({ alreadyTaken: true });
+    expect(openTurnMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not clear the conversation again for a \"/new hello\" whose reset was answered to nobody", async () => {
+    expect(await (await POST(post({ message: "/new hello", turnId: "turn-1" }))).json()).toMatchObject({ freshSession: true });
+    const turn = gatedTurn();
+    const since = await POST(post({ message: "From my phone", turnId: "turn-2" }));
+    turn.release();
+    await since.text();
+    expect(await (await POST(post({ message: "/new hello", turnId: "turn-1" }))).json()).toMatchObject({ freshSession: true });
+    expect(questions().map((r) => r.text)).toEqual(["From my phone"]);
+    // Its words were never taken, and still go out.
+    const words = gatedTurn();
+    const sent = await POST(post({ message: "hello", turnId: "turn-1" }));
+    words.release();
+    expect(parse(await sent.text()).at(-1)?.[0]).toBe("done");
   });
 
   it("runs it once when both copies arrive together", async () => {

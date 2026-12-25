@@ -50,7 +50,9 @@ import {
   liveTurnResponse,
   liveTurnResponseFor,
   holdEarlyStop,
+  noteTaken,
   stopLiveTurns,
+  wasTaken,
   type LiveTurn,
   type LiveTurnFrame,
   type LiveTurnListenerOptions,
@@ -1560,7 +1562,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
   if (turnId) {
     claim.release = await claimTurn(sessionKey, turnId);
     const running = hasLiveTurn(sessionKey, turnId);
-    if (running || await transcriptHasTurn(turnId, sessionKey)) {
+    if (running || wasTaken(sessionKey, resetOnly ? `reset:${turnId}` : turnId) || await transcriptHasTurn(turnId, sessionKey)) {
       if (resetOnly) {
         return NextResponse.json({ text: FRESH_SESSION_NOTICE, harness: "hermes", freshSession: true } satisfies TurnPayload);
       }
@@ -1803,6 +1805,8 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
         { status: 500 },
       );
     }
+    // The words after the command come as a turn of their own, under the same id.
+    if (turnId) noteTaken(sessionKey, `reset:${turnId}`);
     if (!fresh.tail) {
       await appendTranscript({ role: "user", text: message, timestamp: Date.now(), ...(turnId ? { turnId } : {}) }, sessionKey);
       await appendTranscript({ role: "assistant", text: FRESH_SESSION_NOTICE, timestamp: Date.now() }, sessionKey);
@@ -1905,6 +1909,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
   const shownText = typeof body.displayText === "string" && body.displayText.trim()
     ? body.displayText.trim()
     : message;
+  if (turnId) noteTaken(sessionKey, turnId);
   await appendTranscript({
     role: "user",
     // A document is shown as the composer labels it (`📎 name`), the way the

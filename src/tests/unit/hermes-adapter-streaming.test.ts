@@ -388,7 +388,7 @@ describe("a box that stops answering (TASK-3965)", () => {
 
   /** `post` answers the message; the probe answers while `up`. */
   function awayBox(post: () => Response) {
-    const box = { up: false, bodies: [] as Array<Record<string, unknown>>, asked: [] as Array<string | undefined> };
+    const box = { up: false, bodies: [] as Array<Record<string, unknown>> };
     const fetchImpl = vi.fn(async (url: unknown, init?: RequestInit) => {
       if (String(url) === "/setup-api/users/me") {
         if (!box.up) throw new TypeError("Failed to fetch");
@@ -399,10 +399,7 @@ describe("a box that stops answering (TASK-3965)", () => {
     });
     const adapter = new HermesAdapter(
       STREAMING_CAPS,
-      (sessionKey) => {
-        box.asked.push(sessionKey);
-        return { devicePairing: { provider: "clawai", model: "deepseek-v4-flash" }, modelsReady: true, sessionKey: sessionKey ?? "desktop" };
-      },
+      (sessionKey) => ({ devicePairing: { provider: "clawai", model: "deepseek-v4-flash" }, modelsReady: true, sessionKey: sessionKey ?? "desktop" }),
       fetchImpl as unknown as typeof fetch,
     );
     const statuses: string[] = [];
@@ -430,6 +427,41 @@ describe("a box that stops answering (TASK-3965)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("asks at once when the network returns while a question is still open, and keeps one wait after it", async () => {
+    vi.useFakeTimers();
+    const page = new EventTarget();
+    vi.stubGlobal("window", page);
+    vi.stubGlobal("document", new EventTarget());
+    try {
+      const { adapter, statuses } = awayBox(() => { throw new TypeError("Failed to fetch"); });
+      await adapter.sendTurn(message).catch(() => {});
+      const probes: Array<(up: boolean) => void> = [];
+      vi.spyOn(adapter as unknown as { boxAnswers: () => Promise<boolean> }, "boxAnswers").mockImplementation(() => new Promise((resolve) => { probes.push(resolve); }));
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(probes).toHaveLength(1);
+      page.dispatchEvent(new Event("online"));
+      expect(probes).toHaveLength(2);
+      probes[0](false);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(probes).toHaveLength(2);
+      probes[1](true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(statuses).toEqual(["connecting", "connected"]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it("owes a Stop the box refused, without calling the box away", async () => {
+    const { adapter, statuses } = awayBox(() => new Response("{}"));
+    const fetchImpl = vi.spyOn(adapter as unknown as { fetchImpl: () => Promise<Response> }, "fetchImpl").mockResolvedValue(new Response("{}", { status: 500 }));
+    await expect(adapter.abortTurn({ sessionKey: "desktop", turnId: "k-1" })).rejects.toThrow("did not take the Stop");
+    expect(statuses).toEqual([]);
+    fetchImpl.mockResolvedValue(new Response("{}"));
+    await expect(adapter.abortTurn({ sessionKey: "desktop", turnId: "k-1" })).resolves.toBeUndefined();
   });
 
   it("says nothing failed when the box is gone as the page asks after a running turn", async () => {

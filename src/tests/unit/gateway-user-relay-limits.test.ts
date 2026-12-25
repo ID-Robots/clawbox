@@ -73,6 +73,14 @@ describe("chat limits on the relay", () => {
     expect(admit).toHaveBeenCalledTimes(2);
   });
 
+  it("counts a message sent again into a conversation deleted since", () => {
+    const admit = vi.fn(() => ({ ok: true }));
+    relay.filterClientFrame(stateWith(admit), send("gone", "hello"));
+    relay.filterClientFrame(stateWith(admit), { type: "req", id: "del", method: "sessions.delete", params: { key: ALICE_MAIN } });
+    relay.filterClientFrame(stateWith(admit), send("gone", "hello"));
+    expect(admit).toHaveBeenCalledTimes(2);
+  });
+
   it("does not count a bare /new or /reset, but does count one that carries a message", () => {
     const admit = vi.fn(() => ({ ok: true }));
     const state = stateWith(admit);

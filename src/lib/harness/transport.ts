@@ -390,7 +390,7 @@ export interface TurnResult {
   /**
    * With `acknowledgedOnly`: the turn had ALREADY ended when it was asked for
    * again (a resend after a dropped connection, same idempotency key). Nothing
-   * more arrives for it; the answer is in the transcript.
+   * more arrives for it; what it answered, if it got to, is in the transcript.
    */
   readonly settled?: boolean;
 }

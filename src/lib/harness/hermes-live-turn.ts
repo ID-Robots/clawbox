@@ -109,13 +109,15 @@ interface Registry {
   readonly earlyStops: Map<string, number>;
   /** `<sessionKey>\n<turnId>` → the request about to begin that turn, see {@link claimTurn}. */
   readonly claims: Map<string, Promise<void>>;
+  /** What each conversation took already, see {@link noteTaken}. */
+  readonly taken: Set<string>;
 }
 
 function shared(): Registry {
   const holder = globalThis as unknown as Record<symbol, Registry | undefined>;
   let current = holder[STATE_KEY];
   if (!current) {
-    current = { turns: new Map(), earlyStops: new Map(), claims: new Map() };
+    current = { turns: new Map(), earlyStops: new Map(), claims: new Map(), taken: new Set() };
     holder[STATE_KEY] = current;
   }
   return current;
@@ -146,6 +148,26 @@ function pruneEarlyStops(now: number): void {
     if (earlyStops.size <= MAX_EARLY_STOPS) break;
     earlyStops.delete(key);
   }
+}
+
+/** How many taken messages are remembered at once, the oldest forgotten first. */
+const MAX_TAKEN = 2_000;
+
+/**
+ * Remember that a conversation took the message a page sent as `id`, so a page
+ * that sends it again after a dropped connection does not run it twice
+ * (TASK-3965). The transcript says so too, and across a restart; this holds
+ * where it cannot: its write failed, it was trimmed, or it was cleared since.
+ */
+export function noteTaken(sessionKey: string, id: string): void {
+  const { taken } = shared();
+  if (taken.size >= MAX_TAKEN) taken.delete(taken.values().next().value as string);
+  taken.add(`${sessionKey}\n${id}`);
+}
+
+/** Whether {@link noteTaken} remembers this message. */
+export function wasTaken(sessionKey: string, id: string): boolean {
+  return shared().taken.has(`${sessionKey}\n${id}`);
 }
 
 /** Take (and spend) an early Stop for this turn, if one is waiting for it. */
@@ -532,4 +554,5 @@ export function resetLiveTurns(): void {
   registry().clear();
   shared().earlyStops.clear();
   shared().claims.clear();
+  shared().taken.clear();
 }
