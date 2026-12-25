@@ -36,6 +36,8 @@ let answers: Array<{ status: number; body: Record<string, unknown> }>;
 
 beforeEach(() => {
   window.localStorage.clear();
+  // These cases drive the grid (empty-area clicks, drag onto the pane).
+  window.localStorage.setItem("clawbox.files.viewMode", "grid");
   writes = [];
   answers = [{ status: 200, body: { ok: true, moved: [], skipped: [], failed: [] } }];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {

@@ -277,6 +277,8 @@ export interface TurnRequest {
    * still starting refuses it) must still reach the one it was typed in.
    */
   readonly sessionKey?: string;
+  /** Whose chat `sessionKey` was when the turn was typed, for an agent role's tab on Hermes. */
+  readonly role?: RoleTabIdentity;
 }
 
 /**
