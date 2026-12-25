@@ -368,8 +368,8 @@ async function restoreSessionOverrides(
 // Hermes' managed config layer (src/lib/hermes-local-only.ts).
 export async function GET() {
   if (gatewayIsAbsent()) {
-    const { hermesLocalOnlyModel } = await import("@/lib/hermes-local-only");
-    return NextResponse.json({ enabled: (await hermesLocalOnlyModel()) !== null });
+    const { hermesLocalOnlyOn } = await import("@/lib/hermes-local-only");
+    return NextResponse.json({ enabled: await hermesLocalOnlyOn() });
   }
   const enabled = !!(await get(MODE_KEY));
   return NextResponse.json({ enabled });
@@ -398,12 +398,12 @@ function externalEngineRefusal() {
 }
 
 async function postHermesLocalOnly(enabled: boolean) {
-  const { HermesLocalOnlyError, hermesLocalOnlyModel, turnHermesLocalOnlyOff, turnHermesLocalOnlyOn } = await import("@/lib/hermes-local-only");
+  const { HermesLocalOnlyError, hermesLocalOnlyOn, turnHermesLocalOnlyOff, turnHermesLocalOnlyOn } = await import("@/lib/hermes-local-only");
   try {
     if (enabled && (await externalEngineSelected())) return externalEngineRefusal();
-    // ON over a mode that is wholly on has nothing to do; OFF always runs, so
-    // a switch-on the box lost power in the middle of can be left too.
-    if (enabled && (await hermesLocalOnlyModel()) !== null) return NextResponse.json({ enabled });
+    // ON over a mode that is on has nothing to do; OFF always runs, so a
+    // switch-on that never finished can be left too.
+    if (enabled && (await hermesLocalOnlyOn())) return NextResponse.json({ enabled });
     return NextResponse.json({ enabled, ...(await (enabled ? turnHermesLocalOnlyOn() : turnHermesLocalOnlyOff())) });
   } catch (err) {
     const refused = err instanceof HermesLocalOnlyError ? err : null;

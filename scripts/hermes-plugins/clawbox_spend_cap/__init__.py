@@ -31,11 +31,14 @@ profile of the box loads. The mode's managed layer (src/lib/hermes-local-only.ts
 moves everything that follows the config onto the box's model; a conversation
 or job that pins a cloud model of its own does not follow it, and is refused
 before the model is asked. A layer that cannot be read refuses as well.
+Hermes also asks a provider for its model list to learn a context window, when
+it opens a conversation and before any hook: those requests are held here too.
 """
 
 from __future__ import annotations
 
 import logging
+from contextlib import contextmanager
 
 from .spend_cap import Gate, agent_id_of, provider_of
 
@@ -61,6 +64,34 @@ def local_only_model():
         return ""
 
 
+def _hold_probes():
+    """Under the mode, no model-list request to anything but this box."""
+    from urllib.parse import urlsplit
+
+    from agent import model_metadata_http as http
+    if getattr(http.stream, "local_only", False):
+        return
+    ask = http.stream
+
+    @contextmanager
+    def stream(url, **kwargs):
+        if urlsplit(url).hostname not in ("127.0.0.1", "localhost", "::1") and local_only_model() is not None:
+            raise ConnectionError("Local-only mode is on")
+        with ask(url, **kwargs) as response:
+            yield response
+
+    stream.local_only = True
+    http.stream = stream
+
+
+def _asks_grok():
+    """Is web search set to xAI's, which is a Grok model that searches?"""
+    from hermes_cli.config import load_config_readonly
+
+    web = load_config_readonly().get("web") or {}
+    return (web.get("search_backend") or web.get("backend")) == "xai"
+
+
 def _current_home():
     try:
         from hermes_constants import get_hermes_home
@@ -71,7 +102,7 @@ def _current_home():
 
 
 def pre_tool_call(tool_name=None, **kwargs):
-    if tool_name in CLOUD_AI_TOOLS and local_only_model() is not None:
+    if (tool_name in CLOUD_AI_TOOLS or tool_name == "web_search" and _asks_grok()) and local_only_model() is not None:
         return {"action": "block", "message": "Local-only mode is on, and this needs a cloud AI model. "
                 "Tell the user it is not available until they turn the mode off in Settings → Local AI."}
     return None
@@ -99,3 +130,7 @@ def pre_llm_call(model=None, **kwargs):
 def register(ctx) -> None:
     ctx.register_hook("pre_llm_call", pre_llm_call)
     ctx.register_hook("pre_tool_call", pre_tool_call)
+    try:
+        _hold_probes()
+    except Exception:
+        logger.warning("clawbox_spend_cap: model-list requests are not held in Local-only mode", exc_info=True)

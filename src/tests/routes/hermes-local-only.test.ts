@@ -33,6 +33,7 @@ const CONFIG = path.join(box.root, "hermes/config.yaml");
 const ROLE_CONFIG = path.join(box.root, "hermes/profiles/coder/config.yaml");
 const JOBS = path.join(box.root, "hermes/cron/jobs.json");
 const LAYER = path.join(box.root, "data/hermes-managed/config.yaml");
+const GUARD = path.join(box.root, "hermes/plugins/clawbox_spend_cap/__init__.py");
 
 function merged(base: unknown, over: unknown): unknown {
   if (!base || !over || typeof base !== "object" || typeof over !== "object" || Array.isArray(base) || Array.isArray(over)) return over;
@@ -118,6 +119,9 @@ tts:
   provider: openai
   openai:
     base_url: https://clawbox.com/api/ai
+plugins:
+  enabled:
+    - clawbox_spend_cap
 `;
 const ROLE = "model:\n  provider: anthropic\n  default: claude-opus-5-6\n";
 const PINNED = { id: "brief", name: "Brief", model: "claude-sonnet-5-6", provider: "anthropic" };
@@ -137,10 +141,11 @@ const snapshot = async () => ({ config: fs.readFileSync(CONFIG, "utf-8"), jobs: 
 
 beforeEach(async () => {
   fs.rmSync(box.root, { recursive: true, force: true });
-  for (const dir of ["data", "hermes/cron", "hermes/profiles/coder"]) fs.mkdirSync(path.join(box.root, dir), { recursive: true });
+  for (const dir of ["data", "hermes/cron", "hermes/profiles/coder", "hermes/plugins/clawbox_spend_cap"]) fs.mkdirSync(path.join(box.root, dir), { recursive: true });
   fs.writeFileSync(CONFIG, OWN);
   fs.writeFileSync(ROLE_CONFIG, ROLE);
   fs.writeFileSync(JOBS, JSON.stringify({ jobs: [PINNED, FOLLOWS] }));
+  fs.copyFileSync(path.resolve(__dirname, "../../../scripts/hermes-plugins/clawbox_spend_cap/__init__.py"), GUARD);
   fs.symlinkSync(path.join(box.root, "data/hermes-managed"), path.join(box.root, "etc-hermes"));
   Object.assign(box, { ignoresLayer: false, dashboard: "restarted", stuckJob: "", bounces: 0 });
   await setMany({ local_ai_configured: true, local_ai_provider: "llamacpp", local_ai_model: `llamacpp/${LOCAL}` });
@@ -170,6 +175,7 @@ describe("switching Local-only on and off on Hermes", () => {
       expect(now.delegation).toMatchObject({ provider: "", model: "", fallback_providers: [] });
       expect(now.stt.provider).toBe("local");
       expect(now.tts.provider).toBe("clawbox-local");
+      expect([now.image_gen.provider, now.video_gen.provider]).toEqual(["off-in-local-only-mode", "off-in-local-only-mode"]);
     }
     expect(jobs()).toEqual([{ ...PINNED, model: null, provider: null }, FOLLOWS]);
     // Open conversations let go of the client they started with.
@@ -190,21 +196,21 @@ describe("switching Local-only on and off on Hermes", () => {
     expect(fs.readFileSync(CONFIG, "utf-8")).toBe(OWN);
   });
 
+  /** Hermes' `save_config` as the pinned one has it: every leaf the layer holds goes. */
+  const without = (own: unknown, held: Json): Json => Object.fromEntries(Object.entries(own as Json).flatMap(([key, value]) => {
+    const over = held[key];
+    if (over === undefined) return [[key, value]];
+    const nested = (v: unknown) => !!v && typeof v === "object" && !Array.isArray(v);
+    return nested(over) && nested(value) ? [[key, without(value, over as Json)]] : [];
+  }));
+  const save = (file: string, extra: Json = {}) => {
+    const held = yaml.load(fs.readFileSync(LAYER, "utf-8")) as Json;
+    fs.writeFileSync(file, yaml.dump({ ...without(yaml.load(fs.readFileSync(file, "utf-8")), held), ...extra }));
+  };
+
   it("gives back what Hermes drops from a config.yaml it saves while the mode is on", async () => {
     const owned = effective();
     const ownedRole = effective(ROLE_CONFIG);
-    /** `save_config` as the pinned Hermes has it: every leaf the layer holds goes. */
-    const without = (own: unknown, held: Json): Json => Object.fromEntries(Object.entries(own as Json).flatMap(([key, value]) => {
-      const over = held[key];
-      if (over === undefined) return [[key, value]];
-      const nested = (v: unknown) => !!v && typeof v === "object" && !Array.isArray(v);
-      return nested(over) && nested(value) ? [[key, without(value, over as Json)]] : [];
-    }));
-    const save = (file: string, extra: Json = {}) => {
-      const held = yaml.load(fs.readFileSync(LAYER, "utf-8")) as Json;
-      fs.writeFileSync(file, yaml.dump({ ...without(yaml.load(fs.readFileSync(file, "utf-8")), held), ...extra }));
-    };
-
     await post(true);
     save(CONFIG, { display: { skin: "mono" } });
     save(ROLE_CONFIG);
@@ -215,6 +221,29 @@ describe("switching Local-only on and off on Hermes", () => {
     expect(effective(ROLE_CONFIG)).toEqual(ownedRole);
     // Nothing else changed in this one: it is the file it was, comments and all.
     expect(fs.readFileSync(ROLE_CONFIG, "utf-8")).toBe(ROLE);
+  });
+
+  it("stays on, with everything still saved, when the settings cannot be given back", async () => {
+    await post(true);
+    save(ROLE_CONFIG);
+    fs.chmodSync(path.dirname(ROLE_CONFIG), 0o500);
+    const res = await post(false);
+    fs.chmodSync(path.dirname(ROLE_CONFIG), 0o700);
+    expect(res.status).toBe(500);
+    expect([await claimed(), (await readCloudAiLock()).locked]).toEqual([true, true]);
+    expect((await post(false)).status).toBe(200);
+    expect(fs.readFileSync(ROLE_CONFIG, "utf-8")).toBe(ROLE);
+  });
+
+  it("names a scheduled job that did not get its model back, and passes over one that is gone", async () => {
+    await post(true);
+    box.stuckJob = "brief";
+    expect((await (await post(false)).json()).warning).toContain("Brief (claude-sonnet-5-6)");
+    box.stuckJob = "";
+    fs.writeFileSync(JOBS, JSON.stringify({ jobs: [PINNED] }));
+    await post(true);
+    fs.writeFileSync(JOBS, JSON.stringify({ jobs: [] }));
+    expect(await (await post(false)).json()).toEqual({ enabled: false });
   });
 
   it.each([
@@ -241,6 +270,11 @@ describe("switching Local-only on and off on Hermes", () => {
     // A job sent to an address of its own cannot be moved by unpinning it.
     fs.writeFileSync(JOBS, JSON.stringify({ jobs: [{ ...FOLLOWS, base_url: "https://ai.example.com/v1" }] }));
     await refuse(409, "job_has_own_address");
+    // Without the plugin nothing would hold a chat pinned to a cloud model.
+    fs.writeFileSync(JOBS, JSON.stringify({ jobs: [FOLLOWS] }));
+    fs.renameSync(GUARD, `${GUARD}.away`);
+    await refuse(409, "guard_missing");
+    fs.renameSync(`${GUARD}.away`, GUARD);
     // Somebody's own /etc/hermes, or a box not updated yet.
     fs.rmSync(path.join(box.root, "etc-hermes"));
     await refuse(409, "update_required");
@@ -287,6 +321,16 @@ describe("switching Local-only on and off on Hermes", () => {
     await followHermesLocalOnly({ provider: "ollama", model: "qwen3" });
     expect(await hermesLocalOnlyModel()).toBe("qwen3");
     expect(effective().auxiliary.vision).toMatchObject({ provider: "clawlocal", model: "qwen3" });
+    await post(false);
+    expect(effective().model).toMatchObject({ provider: "clawai", default: "deepseek-v4-flash" });
+  });
+
+  it("gives an owner who was on the box's model already the one the box has now", async () => {
+    fs.writeFileSync(CONFIG, OWN.replace("provider: clawai\n  default: deepseek-v4-flash", `provider: clawlocal\n  default: ${LOCAL}`));
+    await post(true);
+    await followHermesLocalOnly({ provider: "ollama", model: "qwen3" });
+    await post(false);
+    expect(effective().model).toMatchObject({ provider: "clawlocal", default: "qwen3" });
   });
 });
 

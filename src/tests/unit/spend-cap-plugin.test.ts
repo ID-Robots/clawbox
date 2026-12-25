@@ -184,6 +184,42 @@ print(json.dumps(out))`);
     expect(out.cloud?.message).toContain("/model gemma --provider clawlocal");
   });
 
+  it("holds Hermes' own model-list requests, and a web search Grok answers, in Local-only mode (TASK-3993)", () => {
+    const out = py<Record<string, unknown>>(`
+import types
+from contextlib import contextmanager
+layer = {"model": {"provider": "clawlocal", "default": "gemma"}}
+web = {"backend": "xai"}
+asked = []
+@contextmanager
+def stream(url, **kwargs):
+    asked.append(url)
+    yield url
+http = types.SimpleNamespace(stream=stream)
+sys.modules["agent"] = types.SimpleNamespace(model_metadata_http=http)
+sys.modules["hermes_cli"] = types.ModuleType("hermes_cli")
+sys.modules["hermes_cli.managed_scope"] = types.SimpleNamespace(load_managed_config=lambda strict=False: layer)
+sys.modules["hermes_cli.config"] = types.SimpleNamespace(load_config_readonly=lambda: {"web": web})
+import clawbox_spend_cap as plugin
+class Ctx:
+    def register_hook(self, name, fn): pass
+plugin.register(Ctx())
+plugin.register(Ctx())
+def ask(url):
+    try:
+        with http.stream(url): return "asked"
+    except ConnectionError: return "held"
+search = lambda: (plugin.pre_tool_call(tool_name="web_search") or {}).get("action")
+out = {"cloud": ask("https://clawbox.com/api/ai/models"), "box": ask("http://127.0.0.1/setup-api/local-ai/llamacpp/v1/models"), "grok": search()}
+web = {"backend": "tavily"}
+out["tavily"] = search()
+layer, web = {}, {"backend": "xai"}
+out["off"] = [ask("https://clawbox.com/api/ai/models"), search()]
+out["asked"] = len(asked)
+print(json.dumps(out))`);
+    expect(out).toEqual({ cloud: "held", box: "asked", grok: "block", tavily: null, off: ["asked", null], asked: 2 });
+  });
+
   it("ends a capped agent's turn with the reason, leaves an uncapped one alone, and lets a turn go when the box fails", () => {
     const out = py<Record<string, unknown>>(`
 import tempfile, os, types
