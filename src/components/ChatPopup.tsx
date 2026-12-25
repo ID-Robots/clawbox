@@ -189,7 +189,7 @@ import {
   restoreWithRetry,
   type RestoreFailureKind,
 } from '@/lib/chat-session-restore'
-import { CUT_OFF_REPLY, isConnectionDrop, isRefusedSignInClose, reconnectDelayMs, watchForReturn, type CutOffRun } from '@/lib/chat-reconnect'
+import { AUTH_BACKOFF_DELAY, CUT_OFF_REPLY, isConnectionDrop, isRefusedSignInClose, reconnectDelayMs, watchForReturn, type CutOffRun } from '@/lib/chat-reconnect'
 
 // A measured Jetson cold boot takes ~175 s before its gateway listens.
 // Keep the initial connection alive for five minutes, but still end a dead
@@ -313,12 +313,6 @@ const RELOAD_OVERLAY_MAX_RETRIES = 32
  *  happens between ticks. */
 const MODEL_STATE_POLL_MS = 60_000
 const RETRY_DELAY = 3000
-// When the gateway closes the socket with an auth rejection (it rate-limits a
-// client after too many failed auth attempts), retrying on the fast RETRY_DELAY
-// cadence just re-trips the limiter and the lockout never clears. Back off hard
-// so the cooldown can expire, then the next attempt succeeds without the user
-// having to reload.
-const AUTH_BACKOFF_DELAY = 30000
 
 const SPINNER_STYLE: React.CSSProperties = { width: 24, height: 24, border: '2px solid rgba(249,115,22,0.2)', borderTopColor: '#f97316', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }
 // The status line's small sibling of SPINNER_STYLE.

@@ -23,6 +23,14 @@ export function reconnectDelayMs(tries: number): number {
   return Math.min(RECONNECT_MAX_DELAY_MS, Math.max(RECONNECT_MIN_DELAY_MS, tries * 500));
 }
 
+/**
+ * When the gateway closes the socket with an auth rejection (it rate-limits a
+ * client after too many failed auth attempts), retrying on the ordinary cadence
+ * just re-trips the limiter and the lockout never clears. Back off hard so the
+ * cooldown can expire, then the next attempt succeeds without a reload.
+ */
+export const AUTH_BACKOFF_DELAY = 30_000;
+
 /** The gateway closed the socket over the sign-in: trying again quickly only trips its rate limit. */
 export function isRefusedSignInClose(event: { code?: number; reason?: string } | null | undefined): boolean {
   return event?.code === 1008 || /unauthor|rate.?limit|too many/i.test(event?.reason ?? "");

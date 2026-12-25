@@ -176,7 +176,7 @@ import {
   restoreWithRetry,
   type RestoreFailureKind,
 } from '@/lib/chat-session-restore'
-import { CUT_OFF_REPLY, isConnectionDrop, isRefusedSignInClose, reconnectDelayMs, watchForReturn, type CutOffRun } from '@/lib/chat-reconnect'
+import { AUTH_BACKOFF_DELAY, CUT_OFF_REPLY, isConnectionDrop, isRefusedSignInClose, reconnectDelayMs, watchForReturn, type CutOffRun } from '@/lib/chat-reconnect'
 import { CHAT_TABS_ROUTE, MAIN_CHAT_ORIGIN } from '@/lib/chat-tabs'
 import { useTr } from '@/lib/i18n-floor'
 
@@ -1668,14 +1668,17 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // 401, which a browser reports as a bare close, so a session that ran out
       // after ws-config was read reached the error panel and its Reconnect
       // instead of /login. Ask first; only a live session is a failed connect.
-      // A sign-in the gateway refuses ends there too, however long the page had
-      // been connected: trying again by itself would only be refused again.
+      // A sign-in the gateway refuses is said there too. A page that had been
+      // connected tries again, but only after the long wait, as in ChatPopup.
       const refused = isRefusedSignInClose(event)
       if ((refused || !connectedOnceRef.current) && !isSessionExpiredClose(event)) {
         void confirmSessionStillValid().then((live) => {
           if (!live || signedOutRef.current || unmountedRef.current || wsRef.current) return
           setStatus('error')
           setErrorMsg((refused && event?.reason) || 'Could not connect to gateway')
+          if (!connectedOnceRef.current) return
+          if (startingRetryTimerRef.current) clearTimeout(startingRetryTimerRef.current)
+          startingRetryTimerRef.current = setTimeout(() => { void connectRef.current() }, AUTH_BACKOFF_DELAY)
         })
         return
       }

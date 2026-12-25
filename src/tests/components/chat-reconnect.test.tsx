@@ -380,6 +380,21 @@ describe.each([
     expect(screen.getByText("Good morning.").compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("comes back by itself from a refusal that passes, after a longer wait", async () => {
+    box.closeCode = 1008;
+    box.closeReason = "rate limited";
+    await gatewayGone();
+    box.up = true;
+    const before = sockets.length;
+    await advance(20_000);
+    expect(sockets).toHaveLength(before);
+    expect(screen.getByTestId("chat-connection-error")).toHaveTextContent("rate limited");
+    await advance(15_000);
+    expect(sockets).toHaveLength(before + 1);
+    expect(screen.queryByTestId("chat-connection-error")).toBeNull();
+    expect(box_()).toBeEnabled();
+  });
+
   it("keeps the order of what was typed while the message before it was on its way", async (context) => {
     // The full page takes one message at a time.
     if (_name !== "the desktop chat") return context.skip();
