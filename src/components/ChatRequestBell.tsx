@@ -19,6 +19,9 @@ const MARGIN = 8
 /** The id each card carries, by what kind of request it draws. */
 const CARD_ID = { question: 'data-question-id', approval: 'data-approval-id', clarify: 'data-request-id' } as const
 
+/** What stays free above a card brought into view, in CSS pixels. */
+const CARD_MARGIN = 12
+
 /**
  * Bring a request's card into view, on whichever chat surface draws it, and
  * hand it the focus. The conversation may still be loading: waits a few seconds.
@@ -26,13 +29,28 @@ const CARD_ID = { question: 'data-question-id', approval: 'data-approval-id', cl
 export function scrollToRequest(request: Pick<ChatRequest, 'id' | 'kind'>, tries = 100): void {
   const attribute = CARD_ID[request.kind]
   const card = [...document.querySelectorAll<HTMLElement>(`.chat-transcript [${attribute}]`)].find(el => el.getAttribute(attribute) === request.id)
-  if (card) {
-    card.scrollIntoView?.({ block: 'nearest' })
-    if (card.tabIndex < 0) card.tabIndex = -1
-    card.focus({ preventScroll: true })
-  } else if (tries > 0) {
-    window.setTimeout(() => scrollToRequest(request, tries - 1), 100)
+  if (!card) {
+    if (tries > 0) window.setTimeout(() => scrollToRequest(request, tries - 1), 100)
+    return
   }
+  if (card.tabIndex < 0) card.tabIndex = -1
+  card.focus({ preventScroll: true })
+  // A chat that opens goes to its newest line, which may be after this and
+  // below the card: held here for two seconds, or until the reader does something.
+  const reader = new AbortController()
+  for (const hand of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+    window.addEventListener(hand, () => reader.abort(), { capture: true, passive: true, signal: reader.signal })
+  }
+  let looks = 20
+  const look = () => {
+    if (reader.signal.aborted) return
+    const view = card.closest('.chat-transcript')
+    if (view) view.scrollTop += card.getBoundingClientRect().top - view.getBoundingClientRect().top - CARD_MARGIN
+    looks -= 1
+    if (looks > 0) window.setTimeout(look, 100)
+    else reader.abort()
+  }
+  look()
 }
 
 interface ChatRequestBellProps {

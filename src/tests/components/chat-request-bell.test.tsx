@@ -125,7 +125,6 @@ beforeEach(() => {
   window.localStorage.clear();
   window.sessionStorage.clear();
   window.localStorage.setItem("clawbox-chat-tabs", JSON.stringify({ tabs: TABS, active: null, closed: [], seenActiveAt: 0 }));
-  Element.prototype.scrollIntoView = vi.fn();
   installBox();
 });
 afterEach(() => {
@@ -369,7 +368,16 @@ describe("a row of the bell's list", () => {
     const card = await screen.findByTestId("chat-ask-user");
     expect(card.getAttribute("data-question-id")).toBe(record.id);
     await waitFor(() => expect(document.activeElement).toBe(card));
-    expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(card);
+    // The chat goes to its newest line after that: the card is put back.
+    const transcript = card.closest<HTMLElement>(".chat-transcript")!;
+    vi.spyOn(card, "getBoundingClientRect").mockImplementation(() => ({ top: 500 - transcript.scrollTop }) as DOMRect);
+    transcript.scrollTop = 900;
+    await waitFor(() => expect(transcript.scrollTop).toBe(488));
+    // Until the reader moves.
+    fireEvent.wheel(transcript);
+    transcript.scrollTop = 900;
+    await settle();
+    expect(transcript.scrollTop).toBe(900);
     // Answering stays in the card: opening it answered nothing.
     expect(sent.filter((frame) => frame.method === "question.resolve")).toHaveLength(0);
     expect(count()).toBe(1);
