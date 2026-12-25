@@ -4,10 +4,14 @@ import { plainTextForLabel } from "@/lib/chat-markdown";
 import {
   buildQuestionAnswers,
   describeQuestionAnswer,
+  isClickSpot,
   questionIsActionable,
+  readQuestionPicture,
+  tilesAnswer,
   QUESTION_NO_OUTCOME_RECORDED,
   type AskUserQuestion,
   type QuestionCard,
+  type QuestionPicture,
 } from "@/lib/gateway-questions";
 
 // ── The agent's `ask_user` question, as a control ───────────────────────────
@@ -46,10 +50,22 @@ import {
 // would mean a re-render of the message list could reshuffle a half-filled
 // form.
 
-/** What the owner has picked and typed, per question id. */
-type Draft = Record<string, { picked: string[]; typed: string }>;
+// A PICTURE TO ANSWER ABOUT (TASK-3971). A question may name one picture on a
+// line of its own, and lay tiles over it with a second one:
+//
+//   MEDIA:<absolute path>
+//   TILES:<cols>x<rows>@<x>,<y>,<w>,<h>
+//
+// The reading is `readQuestionPicture`. Nothing here looks INTO the picture: a
+// person answers, by marking tiles, by typing under it, or with an option.
 
-const EMPTY_DRAFT = { picked: [] as string[], typed: "" };
+/** What the owner has picked, typed and marked on the picture, per question id. */
+type Draft = Record<string, { picked: string[]; typed: string; tiles: number[] }>;
+
+const EMPTY_DRAFT = { picked: [] as string[], typed: "", tiles: [] as number[] };
+
+/** A question with its picture's lines taken out of the text. */
+type ShownQuestion = AskUserQuestion & { readonly picture?: QuestionPicture };
 
 /**
  * What is held for one question — `Object.hasOwn` rather than a bare read.
@@ -69,13 +85,87 @@ function draftFor(draft: Draft, qid: string) {
  * picking, which is what the `isOther` box is for — and JOINS the ticks for a
  * multi-select one, where "these two plus something you did not offer" is a
  * sensible answer and the alternative is silently dropping what they typed.
+ *
+ * Marked tiles are the whole answer, one value: marking one clears the other
+ * two, and picking or typing clears the tiles.
  */
-function valuesFor(question: AskUserQuestion, draft: Draft): string[] {
+function valuesFor(question: ShownQuestion, draft: Draft): string[] {
   const entry = draftFor(draft, question.questionId);
+  const tiles = question.picture?.tiles;
+  if (tiles && entry.tiles.length > 0) return [tilesAnswer(tiles, entry.tiles)];
   const typed = entry.typed.trim();
   if (question.multiSelect) return typed ? [...entry.picked, typed] : entry.picked;
   if (typed) return [typed];
   return entry.picked.slice(0, 1);
+}
+
+/** The picture a question is about, and the tiles on it. */
+function AskPicture({ picture, labelId, marked, once, disabled, onTile }: {
+  picture: QuestionPicture;
+  labelId: string;
+  marked: readonly number[];
+  /** A press is the whole answer, so the spot is a plain button, not a toggle. */
+  once: boolean;
+  disabled: boolean;
+  onTile: (tile: number) => void;
+}) {
+  const { t } = useT();
+  const [failed, setFailed] = useState(false);
+  const { src, tiles } = picture;
+  if (!src || failed) {
+    return (
+      <div data-testid="chat-ask-user-picture-failed" role="status" className="chat-ask-note">
+        {t("chat.askUser.pictureFailed")}
+      </div>
+    );
+  }
+  return (
+    <div className="chat-ask-picture">
+      {/* eslint-disable-next-line @next/next/no-img-element -- a session-gated file off the box, not a static asset */}
+      <img
+        src={src}
+        alt={t("chat.askUser.picture")}
+        data-testid="chat-ask-user-picture"
+        onError={() => setFailed(true)}
+      />
+      {tiles && (
+        <div
+          role="group"
+          aria-labelledby={labelId}
+          className="chat-ask-tiles"
+          style={{
+            left: `${tiles.x * 100}%`,
+            top: `${tiles.y * 100}%`,
+            width: `${tiles.w * 100}%`,
+            height: `${tiles.h * 100}%`,
+            gridTemplateColumns: `repeat(${tiles.cols}, minmax(0, 1fr))`,
+            gridTemplateRows: `repeat(${tiles.rows}, minmax(0, 1fr))`,
+          }}
+        >
+          {Array.from({ length: tiles.cols * tiles.rows }, (_, index) => {
+            const tile = index + 1;
+            const picked = marked.includes(tile);
+            return (
+              <button
+                key={tile}
+                type="button"
+                data-testid="chat-ask-user-tile"
+                aria-label={isClickSpot(tiles) ? t("chat.askUser.tileClick") : t("chat.askUser.tile", { number: tile })}
+                {...(once ? {} : { "aria-pressed": picked })}
+                aria-disabled={disabled}
+                onClick={() => {
+                  if (!disabled) onTile(tile);
+                }}
+                className="chat-ask-tile"
+              >
+                {picked && <span className="material-symbols-rounded" aria-hidden="true">check</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export interface AskUserPromptProps {
@@ -100,7 +190,15 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
   // The folded answered line opens to the whole answer and folds again.
   const [unfolded, setUnfolded] = useState(false);
 
-  const { questions, status, expiresAtMs, busy, error, answers } = card;
+  const { status, expiresAtMs, busy, error, answers } = card;
+  const questions = useMemo<ShownQuestion[]>(
+    () => card.questions.map((question) => {
+      const picture = readQuestionPicture(question);
+      // A picture with no words beside it still needs a name for its controls.
+      return picture ? { ...question, question: picture.text || t("chat.askUser.picture"), picture } : question;
+    }),
+    [card.questions, t],
+  );
   const actionable = questionIsActionable(card, nowMs);
   // Pending but past its window is NOT "still waiting": `question.resolve`
   // would answer QUESTION_ALREADY_TERMINAL, so the card says what the gateway
@@ -109,11 +207,11 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
   const settled = status !== "pending" || lapsed;
 
   const setPicked = useCallback((qid: string, picked: string[]) => {
-    setDraft((prev) => ({ ...prev, [qid]: { ...draftFor(prev, qid), picked } }));
+    setDraft((prev) => ({ ...prev, [qid]: { ...draftFor(prev, qid), picked, tiles: [] } }));
   }, []);
 
   const setTyped = useCallback((qid: string, typed: string) => {
-    setDraft((prev) => ({ ...prev, [qid]: { ...draftFor(prev, qid), typed } }));
+    setDraft((prev) => ({ ...prev, [qid]: { ...draftFor(prev, qid), typed, tiles: [] } }));
   }, []);
 
   const togglePick = useCallback(
@@ -164,6 +262,21 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
    * because the gateway takes them in one call.
    */
   const oneClick = questions.length === 1 && !questions[0].multiSelect;
+
+  const pressTile = (question: ShownQuestion, tile: number) => {
+    const qid = question.questionId;
+    const tiles = question.picture?.tiles;
+    // One spot in a one-question request: the click is the whole answer.
+    if (tiles && isClickSpot(tiles) && questions.length === 1) {
+      void submit({ [qid]: [tilesAnswer(tiles, [tile])] });
+      return;
+    }
+    setDraft((prev) => {
+      const marked = draftFor(prev, qid).tiles;
+      const next = marked.includes(tile) ? marked.filter((value) => value !== tile) : [...marked, tile];
+      return { ...prev, [qid]: { picked: [], typed: "", tiles: next } };
+    });
+  };
 
   if (questions.length === 0) return null;
 
@@ -234,6 +347,47 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
         // Markdown source must never become an accessible name — it is read
         // out character for character. See plainTextForLabel.
         const spoken = plainTextForLabel(question.question);
+        const picture = question.picture;
+        // Letters to type are read off the picture, so the box sits right under it.
+        const typeFirst = Boolean(picture && !picture.tiles);
+        // Free text is offered beside the options, because an agent's
+        // guess at the choices is a guess and an owner whose answer is
+        // not on the list must not be pushed into a wrong one. Only
+        // when the request says so (`isOther`, which `ask_user`
+        // always sets) — a question that refuses free text would
+        // otherwise get a box whose every answer the gateway rejects
+        // as an unknown option.
+        const freeText = question.isOther && (
+          <>
+            <label htmlFor={inputId} className="chat-ask-note">
+              {t("chat.askUser.other")}
+            </label>
+            <input
+              id={inputId}
+              data-testid="chat-ask-user-text"
+              type="text"
+              value={entry.typed}
+              // Named with the question it answers: a three-question
+              // request draws three boxes that all read "Type your own
+              // answer here" to somebody listing controls rather than
+              // looking at the screen. The visible label's own words
+              // open the name, so a voice command that speaks what is
+              // on screen still matches it.
+              aria-label={t("chat.askUser.otherFor", { question: spoken })}
+              aria-disabled={!actionable}
+              onChange={(event) => setTyped(question.questionId, event.target.value)}
+              onKeyDown={(event) => {
+                // Enter sends, the way the composer's own textarea
+                // does — but only once the WHOLE request is ready,
+                // since one question's answer cannot be posted alone.
+                if (event.key !== "Enter" || !actionable || !ready) return;
+                event.preventDefault();
+                void submit(ready.answers);
+              }}
+              className="chat-field"
+            />
+          </>
+        );
         return (
           <div
             key={question.questionId}
@@ -264,6 +418,17 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
               </div>
             ) : (
               <>
+                {picture && (
+                  <AskPicture
+                    picture={picture}
+                    labelId={labelId}
+                    marked={entry.tiles}
+                    once={questions.length === 1 && Boolean(picture.tiles && isClickSpot(picture.tiles))}
+                    disabled={!actionable}
+                    onTile={(tile) => pressTile(question, tile)}
+                  />
+                )}
+                {typeFirst && freeText}
                 {question.options.length > 0 && (
                   <div
                     // The offered answers are ONE control, not several loose
@@ -355,44 +520,7 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
                   </div>
                 )}
 
-                {/* Free text is offered beside the options, because an agent's
-                    guess at the choices is a guess and an owner whose answer is
-                    not on the list must not be pushed into a wrong one. Only
-                    when the request says so (`isOther`, which `ask_user`
-                    always sets) — a question that refuses free text would
-                    otherwise get a box whose every answer the gateway rejects
-                    as an unknown option. */}
-                {question.isOther && (
-                  <>
-                    <label htmlFor={inputId} className="chat-ask-note">
-                      {t("chat.askUser.other")}
-                    </label>
-                    <input
-                      id={inputId}
-                      data-testid="chat-ask-user-text"
-                      type="text"
-                      value={entry.typed}
-                      // Named with the question it answers: a three-question
-                      // request draws three boxes that all read "Type your own
-                      // answer here" to somebody listing controls rather than
-                      // looking at the screen. The visible label's own words
-                      // open the name, so a voice command that speaks what is
-                      // on screen still matches it.
-                      aria-label={t("chat.askUser.otherFor", { question: spoken })}
-                      aria-disabled={!actionable}
-                      onChange={(event) => setTyped(question.questionId, event.target.value)}
-                      onKeyDown={(event) => {
-                        // Enter sends, the way the composer's own textarea
-                        // does — but only once the WHOLE request is ready,
-                        // since one question's answer cannot be posted alone.
-                        if (event.key !== "Enter" || !actionable || !ready) return;
-                        event.preventDefault();
-                        void submit(ready.answers);
-                      }}
-                      className="chat-field"
-                    />
-                  </>
-                )}
+                {!typeFirst && freeText}
               </>
             )}
           </div>

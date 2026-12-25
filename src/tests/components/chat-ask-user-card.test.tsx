@@ -22,6 +22,7 @@ import ChatPopup from "@/components/ChatPopup";
 import ChatApp from "@/components/ChatApp";
 import { I18nProvider } from "@/lib/i18n";
 import { resetHarnessCache } from "@/lib/client-harness";
+import { readQuestionCard, readQuestionPicture } from "@/lib/gateway-questions";
 
 // A jsdom mount of `ChatPopup` — the fake gateway handshake, the model seed,
 // the transcript — costs seconds under a full parallel run, and a case does it
@@ -605,5 +606,203 @@ describe("the agent's ask_user question in the desktop Chat app (TASK-2943)", ()
     });
     await settleFrames();
     expect(screen.queryByTestId("chat-ask-user")).toBeNull();
+  });
+});
+
+describe("a question about a picture (TASK-3971)", () => {
+  const MEDIA = "MEDIA:/srv/media/captcha/grid.png";
+  const SRC = "/setup-api/chat/media?path=%2Fsrv%2Fmedia%2Fcaptcha%2Fgrid.png";
+
+  beforeEach(() => {
+    sent.length = 0;
+    sockets.length = 0;
+    listed = [];
+    resolveAnswer = { ok: true, payload: { status: "answered", answers: { answers: { captcha: ["4 6 7 9"] } } } };
+    resetHarnessCache();
+    window.localStorage.clear();
+    Element.prototype.scrollIntoView = vi.fn();
+    vi.stubGlobal("WebSocket", FakeGatewayWs as unknown as typeof WebSocket);
+    installFetch();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+    resetHarnessCache();
+  });
+
+  function captcha(question: string, overrides: Record<string, unknown> = {}) {
+    return {
+      questionId: "captcha",
+      header: "Captcha",
+      question,
+      options: [{ label: "None match" }, { label: "New picture" }],
+      isOther: true,
+      ...overrides,
+    };
+  }
+  const about = (question: string, overrides: Record<string, unknown> = {}) =>
+    raise(pendingQuestion({ questions: [captcha(question, overrides)] }));
+  const tile = (number: number) => screen.getByRole("button", { name: `Tile ${number}` });
+  const send = () => fireEvent.click(screen.getByTestId("chat-ask-user-send"));
+  async function posted() {
+    await waitFor(() => expect(framesFor("question.resolve")).toHaveLength(1));
+    return (framesFor("question.resolve")[0].params as { answers: { answers: Record<string, string[]> } }).answers.answers;
+  }
+
+  it("lays 3x3 tiles on the picture and sends the marked ones as one ascending value", async () => {
+    await mountReady();
+    const card = await about(`Mark every bus.\n${MEDIA}\nTILES:3x3@0,0.2,1,0.8`);
+
+    expect(screen.getByTestId("chat-ask-user-picture").getAttribute("src")).toBe(SRC);
+    expect(card.textContent).toContain("Mark every bus.");
+    expect(card.outerHTML).not.toMatch(/MEDIA:|TILES:/);
+    const tiles = screen.getAllByTestId("chat-ask-user-tile");
+    expect(tiles).toHaveLength(9);
+    expect(screen.getAllByRole("group", { name: "Mark every bus." }).some((group) => group.contains(tiles[0]))).toBe(true);
+
+    for (const number of [9, 4, 1, 7, 6]) fireEvent.click(tile(number));
+    fireEvent.click(tile(1));
+    expect(tile(4).getAttribute("aria-pressed")).toBe("true");
+    expect(tile(1).getAttribute("aria-pressed")).toBe("false");
+    expect(framesFor("question.resolve")).toHaveLength(0);
+    send();
+    expect(await posted()).toEqual({ captcha: ["4 6 7 9"] });
+  });
+
+  it("marks tiles from the keyboard", async () => {
+    await mountReady();
+    await about(`Mark every bus.\n${MEDIA}\nTILES:4x4@0,0,1,1`);
+    const user = userEvent.setup();
+    // The popup hands its composer the caret a moment after it opens.
+    await waitFor(() => expect(document.activeElement?.tagName).toBe("TEXTAREA"));
+    tile(2).focus();
+    await user.keyboard(" ");
+    await user.tab();
+    await user.keyboard("{Enter}");
+    send();
+    expect(await posted()).toEqual({ captcha: ["2 3"] });
+  });
+
+  it("answers with an option instead of the tiles", async () => {
+    await mountReady();
+    await about(`Mark every bus.\n${MEDIA}\nTILES:3x3@0,0,1,1`);
+    fireEvent.click(tile(5));
+    fireEvent.click(optionButton("None match"));
+    expect(await posted()).toEqual({ captcha: ["None match"] });
+  });
+
+  it("lets the tiles and an option replace each other until Send, tiles staying one value", async () => {
+    await mountReady();
+    await about(`Mark every bus.\n${MEDIA}\nTILES:3x3@0,0,1,1`, { multiSelect: true });
+    fireEvent.click(tile(5));
+    fireEvent.click(optionButton("None match"));
+    expect(tile(5).getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(tile(3));
+    fireEvent.click(tile(2));
+    expect((optionButton("None match") as HTMLInputElement).checked).toBe(false);
+    send();
+    expect(await posted()).toEqual({ captcha: ["2 3"] });
+  });
+
+  it("puts the text field right under a picture without tiles and posts what was typed", async () => {
+    await mountReady();
+    await about(`Type the letters.\n${MEDIA}`);
+    expect(screen.queryAllByTestId("chat-ask-user-tile")).toHaveLength(0);
+    const picture = screen.getByTestId("chat-ask-user-picture");
+    const field = screen.getByLabelText("Type your own answer here — Type the letters.");
+    expect(picture.compareDocumentPosition(field)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(field.compareDocumentPosition(optionButton("None match"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    fireEvent.change(field, { target: { value: "xK7 mQ" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(await posted()).toEqual({ captcha: ["xK7 mQ"] });
+  });
+
+  it("sends click at once from a 1x1 spot", async () => {
+    await mountReady();
+    await about(`Tick the box.\n${MEDIA}\nTILES:1x1@0.05,0.3,0.1,0.4`);
+    fireEvent.click(screen.getByRole("button", { name: "Click here in the picture" }));
+    expect(await posted()).toEqual({ captcha: ["click"] });
+  });
+
+  it("holds a 1x1 spot as a mark while another question is still open", async () => {
+    await mountReady();
+    await raise(pendingQuestion({
+      questions: [
+        captcha(`Tick the box.\n${MEDIA}\nTILES:1x1@0.05,0.3,0.1,0.4`),
+        captcha("Go on?", { questionId: "go_on", options: [{ label: "Yes" }, { label: "No" }] }),
+      ],
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Click here in the picture" }));
+    expect(framesFor("question.resolve")).toHaveLength(0);
+    fireEvent.click(optionButton("Yes"));
+    send();
+    expect(await posted()).toEqual({ captcha: ["click"], go_on: ["Yes"] });
+  });
+
+  it("draws the normal card for an invalid TILES line", async () => {
+    await mountReady();
+    const card = await about(`Mark every bus.\n${MEDIA}\nTILES:7x3@0,0,1,1`);
+    expect(screen.getByTestId("chat-ask-user-picture")).toBeTruthy();
+    expect(screen.queryAllByTestId("chat-ask-user-tile")).toHaveLength(0);
+    expect(card.textContent).not.toContain("TILES:");
+    fireEvent.click(optionButton("New picture"));
+    expect(await posted()).toEqual({ captcha: ["New picture"] });
+  });
+
+  it("says when the picture cannot be read and stays answerable", async () => {
+    await mountReady();
+    const card = await about(`Mark every bus.\n${MEDIA}\nTILES:3x3@0,0,1,1`);
+    fireEvent.error(screen.getByTestId("chat-ask-user-picture"));
+    expect(card.textContent).toContain("The picture could not be shown.");
+    expect(screen.queryAllByTestId("chat-ask-user-tile")).toHaveLength(0);
+    fireEvent.click(optionButton("None match"));
+    expect(await posted()).toEqual({ captcha: ["None match"] });
+  });
+
+  it("works in the desktop Chat app too", async () => {
+    render(<I18nProvider><ChatApp /></I18nProvider>);
+    await screen.findByText(SEED_TEXT);
+    await about(`Mark every bus.\n${MEDIA}\nTILES:3x3@0,0,1,1`);
+    fireEvent.click(tile(8));
+    send();
+    expect(await posted()).toEqual({ captcha: ["8"] });
+    await waitFor(() => expect(screen.getByTestId("chat-ask-user").getAttribute("title")).not.toMatch(/MEDIA:|TILES:/));
+  });
+
+  describe("the reading of the two lines", () => {
+    const read = (question: string, overrides: Record<string, unknown> = {}) =>
+      readQuestionPicture(readQuestionCard(pendingQuestion({ questions: [captcha(question, overrides)] }))!.questions[0]);
+
+    it("leaves a question without a picture alone", () => {
+      expect(read("Where to?")).toBeNull();
+      expect(read("Where to?\nTILES:3x3@0,0,1,1")).toBeNull();
+    });
+
+    it.each([
+      "MEDIA:https://example.com/a.png",
+      "MEDIA:data:image/png;base64,AAAA",
+      "MEDIA:grid.png",
+      "MEDIA:/api/chat/media/outgoing/a/b.png",
+      "MEDIA:/srv/media/notes.txt",
+      `${MEDIA}\n${MEDIA}`,
+    ])("fetches nothing for %s", (lines) => {
+      expect(read(`Look.\n${lines}`)).toMatchObject({ text: "Look.", src: null });
+    });
+
+    it.each(["2x2@0,0,1,1", "6x6@0.7,0.7,0.3,0.3", "1x1@.5,.5,.1,.1", "3x4@0.05,0.25,0.9,0.7"])("takes TILES:%s", (tiles) => {
+      expect(read(`Look.\n${MEDIA}\nTILES:${tiles}`)?.tiles).not.toBeNull();
+    });
+
+    it.each([
+      "3x3", "7x3@0,0,1,1", "3x0@0,0,1,1", "1x3@0,0,1,1", "3x3@0,0,1", "3x3@0,0,0,1", "3x3@0.5,0,0.6,1",
+      "3x3@0,-0.1,1,1", "3x3@0,0,1,1 and more", "3x3@0,0,1,1\nTILES:4x4@0,0,1,1",
+    ])("ignores TILES:%s", (tiles) => {
+      expect(read(`Look.\n${MEDIA}\nTILES:${tiles}`)).toEqual({ text: "Look.", src: SRC, tiles: null });
+    });
+
+    it("lays no tiles on a question the gateway would refuse them for", () => {
+      expect(read(`Look.\n${MEDIA}\nTILES:3x3@0,0,1,1`, { isOther: false })?.tiles).toBeNull();
+    });
   });
 });

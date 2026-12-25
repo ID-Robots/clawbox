@@ -42,6 +42,7 @@
 // gateway accepts.
 
 import { retryWhileAgentStarting } from "@/lib/chat-gateway-starting";
+import { isImageMedia, mediaUrl, splitMediaDirectives } from "@/lib/chat-media";
 
 /** The event the gateway broadcasts when the agent parks on a question. */
 export const QUESTION_REQUESTED_EVENT = "question.requested";
@@ -77,6 +78,71 @@ export interface AskUserQuestion {
   readonly multiSelect: boolean;
   /** An answer outside the options is accepted. `ask_user` always sets it. */
   readonly isOther: boolean;
+}
+
+/** A grid of tiles on a question's picture; the box is fractions of the picture. */
+export interface QuestionTiles {
+  readonly cols: number;
+  readonly rows: number;
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+/** A question that names a picture, taken apart (TASK-3971). */
+export interface QuestionPicture {
+  /** The question without its `MEDIA:` and `TILES:` lines. */
+  readonly text: string;
+  /** The picture through the chat's own media reader; null when it cannot be shown. */
+  readonly src: string | null;
+  readonly tiles: QuestionTiles | null;
+}
+
+const TILES_RE = /^TILES:(\d+)x(\d+)@(\d*\.?\d+),(\d*\.?\d+),(\d*\.?\d+),(\d*\.?\d+)$/;
+
+/** `TILES:<cols>x<rows>@<x>,<y>,<w>,<h>`, 2-6 each way or exactly 1x1, or null. */
+function readTiles(line: string): QuestionTiles | null {
+  const match = TILES_RE.exec(line);
+  if (!match) return null;
+  const [cols, rows, x, y, w, h] = match.slice(1).map(Number);
+  const grid = cols >= 2 && cols <= 6 && rows >= 2 && rows <= 6;
+  if (!grid && !(cols === 1 && rows === 1)) return null;
+  // The slack is for fractions a float cannot add up exactly (0.7 + 0.3).
+  if (w <= 0 || h <= 0 || x + w > 1 + 1e-6 || y + h > 1 + 1e-6) return null;
+  return { cols, rows, x, y, w, h };
+}
+
+/**
+ * The picture a question asks about, or null for a question without one.
+ *
+ * One local absolute path only, and only through `/setup-api/chat/media`, whose
+ * guards decide what may be read. A remote URL, a second picture or a file that
+ * is no image is not fetched: `src` is null and the card says so. An invalid
+ * `TILES:` line is dropped, and so is a valid one on a question that takes no
+ * answer outside its options — the gateway would refuse the tiles' answer.
+ */
+export function readQuestionPicture(question: AskUserQuestion): QuestionPicture | null {
+  const { text, media } = splitMediaDirectives(question.question);
+  if (media.length === 0) return null;
+  const lines = text.split("\n");
+  const tileLines = lines.filter((line) => line.trim().startsWith("TILES:"));
+  const url = media.length === 1 && media[0].startsWith("/") && isImageMedia(media[0]) ? mediaUrl(media[0]) : "";
+  return {
+    text: lines.filter((line) => !tileLines.includes(line)).join("\n").trim(),
+    src: url.startsWith("/setup-api/chat/media?") ? url : null,
+    tiles: question.isOther && tileLines.length === 1 ? readTiles(tileLines[0].trim()) : null,
+  };
+}
+
+/** Whether the "grid" is one spot to click, answered "click" (a checkbox). */
+export function isClickSpot(tiles: QuestionTiles): boolean {
+  return tiles.cols === 1 && tiles.rows === 1;
+}
+
+/** The marked tiles as the ONE value the agent reads: "4 6 7 9", or "click". */
+export function tilesAnswer(tiles: QuestionTiles, marked: readonly number[]): string {
+  return isClickSpot(tiles) ? "click" : [...marked].sort((a, b) => a - b).join(" ");
 }
 
 /** Every state the gateway records. `pending` is the only actionable one. */
