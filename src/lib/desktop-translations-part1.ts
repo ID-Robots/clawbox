@@ -1986,7 +1986,7 @@ export const de: Record<string, string> = {
   "chat.restore.retry": "Erneut versuchen",
   "chat.restore.newChat": "Neuen Chat starten",
   "chat.voice.message": "Sprachnachricht",
-  "chat.voice.short": "Sprache",
+  "chat.voice.short": "Audio",
   "chat.voice.listening": "Hört zu, sendet bei einer Pause",
   "chat.voice.opening": "Chat wird geöffnet, dann wird zugehört…",
   "chat.voice.notConnected": "Keine Verbindung zum Chat. Es wurde nichts gesendet.",

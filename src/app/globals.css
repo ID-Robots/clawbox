@@ -2692,7 +2692,7 @@ input[type="range"].appearance-none::-moz-range-track {
   min-width: 44px;
   flex: 0 0 auto;
   gap: 3px;
-  padding: 0 10px;
+  padding: 0 9px;
   font: inherit;
   font-size: 13px;
   font-weight: 600;

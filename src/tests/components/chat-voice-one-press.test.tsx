@@ -4,7 +4,7 @@ import ChromeDesktop from "@/app/page";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { _resetSessionUserForTest } from "@/lib/use-session-user";
 import { HOLD_TO_TALK_KEY } from "@/lib/chat-hold-to-talk";
-import { LISTEN_PENDING_MS, NO_SPEECH_MS, SEND_AFTER_QUIET_MS } from "@/lib/chat-voice-input";
+import { LEVEL_EVERY_MS, LISTEN_PENDING_MS, NO_SPEECH_MS, SEND_AFTER_QUIET_MS } from "@/lib/chat-voice-input";
 
 /**
  * TASK-3967: a spoken message with ONE press, from the desktop.
@@ -34,6 +34,8 @@ const setLevel = (level: number) => { loudness.push({ from: Date.now(), level })
 const levelAt = (at: number) => loudness.findLast((l) => l.from <= at)?.level ?? 0.001;
 let openTracks = 0;
 let streams = 0;
+/** The loudness timer, called once more between a recording's end and the render that clears it. */
+let lateTick: (() => void) | null = null;
 
 class FakeGatewayWs {
   static readonly CONNECTING = 0;
@@ -90,6 +92,7 @@ class FakeMediaRecorder {
     this.state = "inactive";
     this.ondataavailable?.({ data: new Blob([new Uint8Array([1])], { type: this.mimeType }) });
     this.onstop?.();
+    lateTick?.();
   }
 }
 
@@ -158,6 +161,13 @@ const listening = () => screen.findByTestId("voice-stop", undefined, { timeout: 
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 /** From here the clock is the test's: the desktop mounted on the real one. */
 const holdTime = () => vi.useFakeTimers({ shouldAdvanceTime: true });
+function tickLate() {
+  const every = window.setInterval.bind(window);
+  vi.spyOn(globalThis, "setInterval").mockImplementation(((fn: () => void, ms?: number) => {
+    if (ms === LEVEL_EVERY_MS) lateTick = fn;
+    return every(fn, ms);
+  }) as typeof setInterval);
+}
 async function speak(ms: number) { setLevel(0.1); await advance(ms); setLevel(0.001); }
 /** Press the shelf's button and wait for the recording, on the test's clock. */
 async function pressAndListen() {
@@ -180,6 +190,7 @@ beforeEach(() => {
   loudness = [];
   openTracks = 0;
   streams = 0;
+  lateTick = null;
   resetHarnessCache();
   _resetSessionUserForTest();
   window.localStorage.clear();
@@ -269,6 +280,20 @@ describe("a recording started with one press", () => {
     expect(openTracks).toBe(0);
   });
 
+  it("sends its words when the loudness is read once more after its end", async () => {
+    const button = await desktop();
+    holdTime();
+    tickLate();
+    fireEvent.click(button);
+    await listening();
+    await advance(300);
+    await speak(1_000);
+    await advance(SEND_AFTER_QUIET_MS + 200);
+    expect(lateTick).not.toBeNull();
+    await waitFor(() => expect(sentTexts).toEqual(["turn on the lamp"]));
+    expect(transcribeCalls).toBe(1);
+  });
+
   it("ends in a hidden tab too, where timers run once a second", async () => {
     const button = await desktop();
     holdTime();
@@ -299,6 +324,9 @@ describe("a recording started with one press", () => {
     fireEvent.click(screen.getByTestId("voice-cancel"));
     await screen.findByTestId("voice-record");
     holdTime();
+    // Its release comes long after the quiet that would have sent it: a late
+    // reading must not throw the words away.
+    tickLate();
     fireEvent.keyDown(window, { key: HOLD_TO_TALK_KEY });
     await listening();
     await speak(1_000);

@@ -491,7 +491,7 @@ export const nl: Record<string, string> = {
   "chat.restore.retry": "Opnieuw proberen",
   "chat.restore.newChat": "Nieuwe chat starten",
   "chat.voice.message": "Spraakbericht",
-  "chat.voice.short": "Spraak",
+  "chat.voice.short": "Stem",
   "chat.voice.listening": "Luistert, verstuurt bij een pauze",
   "chat.voice.opening": "Chat wordt geopend, luisteren begint zo…",
   "chat.voice.notConnected": "Geen verbinding met de chat. Er is niets verstuurd.",

@@ -6703,6 +6703,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     const watch = createSpeechWatch()
     let heardUntil: number | null = null
     const timer = setInterval(() => {
+      // Between the recorder's end and the render that clears this timer there is
+      // nothing left to judge, and a second stop would drop the transcript.
+      if (recorderRef.current?.state !== 'recording') return
       if (context.state !== 'running' || cancelledRef.current) return
       if (heardUntil === null) setSendsItself(true)
       analyser.getFloatTimeDomainData(samples)
