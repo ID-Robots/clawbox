@@ -93,13 +93,13 @@ async function alignChannels(): Promise<string | null> {
       return hermes;
     } catch (err) {
       console.warn("[setup-api/stt/endpoint] gateway restart failed after the audio write:", err instanceof Error ? err.name : typeof err);
-      return err instanceof GatewayNotReadyError
+      return hermes ?? (err instanceof GatewayNotReadyError
         ? "Saved, but the gateway has not finished restarting — channel voice notes switch over once it is serving again."
-        : "Saved, but the gateway restart failed — channel voice notes switch over at the next restart.";
+        : "Saved, but the gateway restart failed — channel voice notes switch over at the next restart.");
     }
   } catch (err) {
     console.warn("[setup-api/stt/endpoint] could not update channel voice notes:", err instanceof Error ? err.name : typeof err);
-    return "Saved, but channel voice notes could not be updated — they switch over the next time the transcription engine is changed.";
+    return hermes ?? "Saved, but channel voice notes could not be updated — they switch over the next time the transcription engine is changed.";
   }
 }
 

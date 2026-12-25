@@ -87,6 +87,25 @@ afterEach(() => {
     expect(start().provider).toBeUndefined();
   });
 
+  it.each(["hermes-agent/venv", "installs/ab12/environments/gen-1"])("leaves a faster-whisper installed in Hermes (%s) working while ClawBox has no engine", (env) => {
+    fs.mkdirSync(path.join(home, ".hermes", env, "lib/python3.11/site-packages/faster_whisper"), { recursive: true });
+    expect(start({ enabled: true })).toEqual({ enabled: true });
+    store({ clawai_token: "claw_x" });
+    expect(start().provider).toBe("clawbox");
+  });
+
+  it("does not take a half-removed Whisper for an engine", () => {
+    ownKey();
+    const add = (file: string) => {
+      fs.mkdirSync(path.dirname(path.join(home, file)), { recursive: true });
+      fs.writeFileSync(path.join(home, file), "");
+    };
+    add(".config/systemd/user/whisper-server.service");
+    expect(start({ enabled: true }).provider).toBeUndefined();
+    add(".openclaw/workspace/scripts/stt-client.py");
+    expect(start().provider).toBe("clawbox");
+  });
+
   it("does not leave a cloud key to Hermes under the local-only AI lock", () => {
     ownKey();
     store({ ai_cloud_lock: true });
@@ -137,6 +156,27 @@ afterEach(() => {
       await lock;
       expect(stt().provider).toBe("clawbox");
       for (const key of keys) expect(await readHermesConfigValue(key), key).toBe("true");
+    });
+
+    it("leaves the installed plugins alone", async () => {
+      const { writeCloudAiLock } = await import("@/lib/ai-cloud-lock");
+      const plugins = ["clawbox_email_directives", "clawbox_local_lean", "clawbox_staff_guard", "clawbox_spend_cap"];
+      fs.cpSync(path.join(REPO, "scripts", "hermes-plugins"), path.join(root, "scripts", "hermes-plugins"), { recursive: true });
+      fs.cpSync(path.join(REPO, "config"), path.join(root, "config"), { recursive: true });
+      start({ enabled: true });
+      const installed = (name: string) => path.join(home, ".hermes", "plugins", name, "plugin.yaml");
+      for (const name of plugins) fs.appendFileSync(installed(name), "# the copy of the last start\n");
+      await writeCloudAiLock({ locked: true, pinned: false });
+      expect(stt().provider).toBe("clawbox");
+      for (const name of plugins) expect(fs.readFileSync(installed(name), "utf-8"), name).toContain("# the copy of the last start");
+    });
+
+    it("goes back to the owner's key when ClawBox AI refuses the box's sign-in", async () => {
+      store({ clawai_token: "claw_x" });
+      expect(start({ enabled: true }).provider).toBe("clawbox");
+      const { clawaiCredentialGeneration, noteClawaiCredentialRefused } = await import("@/lib/harness/credentials");
+      await noteClawaiCredentialRefused(401, clawaiCredentialGeneration());
+      await vi.waitFor(() => expect(stt().provider).toBeUndefined(), { timeout: 15_000 });
     });
 
     it("applies an engine that was installed or linked", async () => {
