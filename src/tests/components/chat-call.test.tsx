@@ -143,6 +143,19 @@ describe("the Call button", () => {
     expect(getUserMedia).not.toHaveBeenCalled();
   });
 
+  it("belongs to the conversation on screen: another tab's assistant and engine are not carried over", async () => {
+    const chat = mountChat();
+    await screen.findByTestId("chat-call");
+    readiness = { engine: null, reason: null, pending: true, assistantName: null };
+    chat.openTab("agent:main:other");
+    expect(screen.queryByTestId("chat-call")).toBeNull();
+    await act(async () => {});
+    expect(screen.queryByTestId("chat-call")).toBeNull();
+    readiness = { assistantName: "Pixel" };
+    chat.openTab("agent:pixel:main");
+    expect((await screen.findByTestId("chat-call")).getAttribute("aria-label")).toBe("Call Pixel");
+  });
+
   it.each([
     ["no engine", { engine: null, reason: "no_engine" as const }],
     ["no answer from the box", null],
@@ -348,13 +361,15 @@ describe("the conversation during a call", () => {
   it("goes to its newest line for what is said and for the end, and never while another tab is open", async () => {
     readiness = { engine: "simple" };
     const scrollToBottom = vi.fn();
-    const adapter = { sendTurn: async () => ({ text: "56" }) } as unknown as HarnessAdapter;
+    const sendTurn = vi.fn(async () => ({ text: "56" }));
+    const adapter = { sendTurn } as unknown as HarnessAdapter;
     const chat = mountChat({ adapter, scrollToBottom });
     fireEvent.click(await screen.findByTestId("chat-call"));
     await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Listening"));
     expect(scrollToBottom).not.toHaveBeenCalled();
     const turn = { text: "What is seven times eight?", idempotencyKey: "k", sessionKey: KEY };
     await say(turn);
+    expect(sendTurn).toHaveBeenCalledWith(expect.objectContaining({ ...turn, ownRun: true }));
     expect(scrollToBottom).toHaveBeenCalledTimes(1);
     chat.openTab("agent:main:other");
     await say(turn);
@@ -467,6 +482,25 @@ describe("Settings → Voice → Calls", () => {
     await waitFor(() => expect(screen.getByTestId("call-readiness").textContent).toContain("Live call"));
     expect(engine()).toBe("openclaw-live");
     expect((screen.getByTestId("call-voice") as HTMLSelectElement).value).toBe("maple");
+  });
+
+  it.each([
+    ["was not saved", {}, "auto", true],
+    ["was saved, and only the answer was lost", { preference: "simple", engine: "simple" }, "simple", false],
+  ] as const)("asks the box again after a failed save: the choice %s", async (_what, holds, shown, alert) => {
+    render(<CallSettings />);
+    await waitFor(() => expect(screen.getByTestId("call-readiness").textContent).toContain("Ready"));
+    const real = doFetch.getMockImplementation()!;
+    let asked = 0;
+    doFetch.mockImplementation(async (url: URL | string, init?: RequestInit) => {
+      if (String(url).includes("/setup-api/call/settings")) { readiness = holds; throw new TypeError("network"); }
+      if (String(url).includes("/setup-api/call/readiness")) asked++;
+      return real(url, init);
+    });
+    fireEvent.change(screen.getByTestId("call-engine"), { target: { value: "simple" } });
+    await waitFor(() => expect(asked).toBe(1));
+    await waitFor(() => expect((screen.getByTestId("call-engine") as HTMLSelectElement).value).toBe(shown));
+    await waitFor(() => expect(screen.queryByRole("alert") !== null).toBe(alert));
   });
 
   it("says why there is no Call button", async () => {

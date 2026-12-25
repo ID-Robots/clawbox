@@ -2350,7 +2350,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   const tabsRef = useRef<ChatTab[]>(storedTabs.tabs)
   const closedTabsRef = useRef<string[]>(storedTabs.closed)
   /** Ends a call placed in a conversation that is closed (useChatCall, below). */
-  const hangUpInRef = useRef<(key: string) => void>(() => {})
+  const hangUpInRef = useRef<(key: string) => boolean>(() => false)
   const tabSyncSeqRef = useRef(0)
   // ── Where the owner left off (TASK-1364) ──
   // The strip was one list on every device, but which tab was OPEN stayed this
@@ -4962,7 +4962,11 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // common case, closing the tab you are watching while its reply streams,
     // lives in sendingRef alone. Decide BEFORE switching away, which resets
     // both.
-    const running = busyKeysRef.current.has(key) || (sessionKeyRef.current === key && sendingRef.current)
+    // A call's turns are in neither, and hanging up does not stop them. The
+    // call placed in this tab ends here: it would go on talking to it, and
+    // bring it back without the role it had.
+    const called = hangUpInRef.current(key)
+    const running = called || busyKeysRef.current.has(key) || (sessionKeyRef.current === key && sendingRef.current)
     // Likewise whose chat it is: read while the tab is still in the list.
     const role = roleTabIdentity(key)
     const remaining = tabs.filter(tb => tb.key !== key)
@@ -4971,9 +4975,6 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     if (!closedTabsRef.current.includes(key)) closedTabsRef.current = [...closedTabsRef.current, key]
     markTabsDirty()
     setTabs(remaining)
-    // A call placed in it would go on talking to it, and bring it back
-    // without the role it had.
-    hangUpInRef.current(key)
     // A window still showing this tab would be left on a deleted conversation.
     onTabGone?.(key)
     tabStashRef.current.delete(key)

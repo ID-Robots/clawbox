@@ -33,12 +33,6 @@ const TRANSCRIBE_TIMEOUT_MS = 90_000;
 export const SPEECH_TIMEOUT_MS = 120_000;
 /** Sentences shorter than this are spoken together with the next: one request each would stutter. */
 const MIN_SPOKEN_CHARS = 60;
-/**
- * How long another run's answer waits for ours to show up before it is taken
- * for ours. A turn sent while the conversation is busy either gets its own run
- * the moment the other is over, or was folded into that one and never will.
- */
-export const OTHER_RUN_GRACE_MS = 4_000;
 /** Exchanges in a row that broke — not transcribed, not answered, not spoken — before the call gives up. */
 const MAX_FAILURES = 3;
 
@@ -243,30 +237,29 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
   /** The answer to a turn the gateway only acknowledged, off the call's own conversation. */
   const answerOverGateway = (sessionKey: string, runId: string, signal: AbortSignal) => {
     let off: (() => void) | undefined;
-    let standIn: ReturnType<typeof setTimeout> | undefined;
     const answer = new Promise<string>((resolve) => {
-      // The gateway names a turn's run after the key it was sent with. A run of
-      // another name is a message typed during the call, or a question of this
-      // call the owner talked over: its answer is not this one's.
-      let ownSeen = false;
+      // The gateway names a turn's run after the key it was sent with, and every
+      // turn of a call has one (`ownRun`). Another run's answer is to a message
+      // typed during the call, or to a question the owner talked over.
+      let atEnd = "";
       off = options.gateway?.onEvent((name, payload) => {
-        if (payload.sessionKey !== sessionKey || (name !== "chat" && name !== "agent")) return;
-        const own = payload.runId === runId;
-        if (own) { ownSeen = true; clearTimeout(standIn); }
-        if (name !== "chat" || (!own && ownSeen)) return;
+        if (payload.sessionKey !== sessionKey || payload.runId !== runId) return;
+        // A run that had to wait for another says its answer as it ends (the
+        // first 4096 characters), and its `final` comes without one.
+        if (name === "agent") {
+          const { terminalReply } = (payload.data ?? {}) as { terminalReply?: { text?: unknown } };
+          if (typeof terminalReply?.text === "string") atEnd = terminalReply.text;
+        }
+        if (name !== "chat") return;
         if (payload.state === "final") {
-          const reply = readLiveReply(payload.message);
-          const text = isInterSessionEnvelope(reply.raw, payload.message) ? "" : reply.text;
-          if (own) resolve(text);
-          else if (text) {
-            clearTimeout(standIn);
-            standIn = setTimeout(() => resolve(text), OTHER_RUN_GRACE_MS);
-          }
-        } else if (own && (payload.state === "error" || payload.state === "aborted")) resolve("");
+          const message = payload.message ?? { role: "assistant", content: atEnd };
+          const reply = readLiveReply(message);
+          resolve(isInterSessionEnvelope(reply.raw, message) ? "" : reply.text);
+        } else if (payload.state === "error" || payload.state === "aborted") resolve("");
       });
       signal.addEventListener("abort", () => resolve(""), { once: true });
     });
-    return { answer, off: () => { clearTimeout(standIn); off?.(); } };
+    return { answer, off: () => off?.() };
   };
 
   const askAssistant = async (text: string, signal: AbortSignal): Promise<string> => {

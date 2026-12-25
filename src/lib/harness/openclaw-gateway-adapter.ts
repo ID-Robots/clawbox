@@ -551,6 +551,7 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
         message: messageText || "(file attached)",
         deliver: false,
         idempotencyKey: req.idempotencyKey,
+        ...(req.ownRun ? { queueMode: "followup" } : {}),
       });
     } catch (err) {
       throw gatewayError(err);

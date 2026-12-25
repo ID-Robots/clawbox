@@ -277,6 +277,11 @@ export interface TurnRequest {
    * still starting refuses it) must still reach the one it was typed in.
    */
   readonly sessionKey?: string;
+  /**
+   * Answered by a run of its own, after the one that is going, and never merged
+   * into it: whoever waits for THIS answer could not tell it from the other.
+   */
+  readonly ownRun?: boolean;
 }
 
 /**

@@ -4,6 +4,7 @@ import ChatPopup from "@/components/ChatPopup";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { translations } from "@/lib/translations";
 import { describeChatFailure } from "@/lib/chat-error-text";
+import { FakeMic } from "@/tests/helpers/fake-call";
 import type { ReactNode } from "react";
 
 // A jsdom mount of `ChatPopup` — the fake gateway handshake, the model seed,
@@ -33,6 +34,11 @@ vi.mock("@/lib/i18n", async (importOriginal) => {
     I18nProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
   };
 });
+
+/** A call's engine without its microphone and voice: only the tab it was placed in matters here. */
+vi.mock("@/lib/call/engine-simple", () => ({
+  createSimpleCallEngine: () => ({ id: "simple", fullDuplex: false, start: async () => {}, setMuted() {}, interrupt() {}, outputLevel: () => 0, stop: async () => {} }),
+}));
 
 /**
  * Chat tabs. The "+" in the header used to open the gateway's own chat UI in
@@ -373,6 +379,31 @@ describe("chat tabs", () => {
     expect(abortIdx).toBeGreaterThan(-1);
     expect(deleteIdx).toBeGreaterThan(abortIdx);
     expect(tabKeys()).toEqual([MAIN]);
+  });
+
+  it("closing a tab a call was placed in stops what the call asked for, also after it was hung up", async () => {
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/setup-api/users/me")) return { ok: true, json: async () => ({ username: "owner", isOwner: true }) } as Response;
+      if (url.includes("/setup-api/call/readiness")) return { ok: true, json: async () => ({ engine: "simple", reason: null, pending: false, preference: "auto", voice: "cove", available: { "openclaw-live": false, simple: true }, liveSupported: true, assistantName: null }) } as Response;
+      return base(input, init);
+    });
+    Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia: async () => new FakeMic() }, configurable: true });
+    vi.stubGlobal("MediaRecorder", class {});
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    await mountReady();
+    const key = await openNewTab();
+    fireEvent.click(await screen.findByTestId("chat-call"));
+    fireEvent.click(await screen.findByTestId("call-end"));
+    await settle();
+    expect(frames("chat.abort")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Close tab" }));
+    await settle();
+    const abortIdx = sent.findIndex((f) => f.method === "chat.abort" && params(f).sessionKey === key);
+    expect(abortIdx).toBeGreaterThan(-1);
+    expect(sent.findIndex((f) => f.method === "sessions.delete" && params(f).key === key)).toBeGreaterThan(abortIdx);
   });
 
   it("a closed tab's number is not minted again while a later one lives", async () => {

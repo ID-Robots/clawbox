@@ -63,8 +63,8 @@ export interface ChatCall {
   busy: boolean;
   label: string;
   start: () => void;
-  /** The chat is deleting this conversation: a call placed in it ends. */
-  hangUpIn: (sessionKey: string) => void;
+  /** The chat is deleting this conversation: a call placed in it ends. True when one ever was: what it asked for may still be running. */
+  hangUpIn: (sessionKey: string) => boolean;
   view: React.ReactNode;
   /** The cards of the calls that ended after message `index` and before the next; -1 for before them all. */
   cardsAfter: (index: number) => React.ReactNode;
@@ -95,6 +95,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
   const [ended, setEnded] = useState<(EndedCall & { name: string })[]>([]);
   const [called, setCalled] = useState("ClawBox");
   const calledRef = useRef(called);
+  const calledIn = useRef(new Set<string>());
 
   const host = useMemo<CallHost>(() => ({
     sessionKey: () => optionsRef.current.sessionKey(),
@@ -106,7 +107,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
       const onScreen = optionsRef.current.sessionKey() === sessionKey;
       const picks = onScreen ? optionsRef.current.turnOptions?.() : undefined;
       if (onScreen) optionsRef.current.scrollToBottom();
-      const result = await optionsRef.current.adapter.sendTurn({ text, attachments: [], idempotencyKey, sessionKey, ...picks });
+      const result = await optionsRef.current.adapter.sendTurn({ text, attachments: [], idempotencyKey, sessionKey, ownRun: true, ...picks });
       return result.acknowledgedOnly ? { acknowledged: true } : { acknowledged: false, text: result.text };
     },
     // Only the conversation on screen is read again; another one is read when it is opened.
@@ -132,12 +133,14 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
   }, []);
 
   const name = readiness?.assistantName ?? "ClawBox";
-  const { start } = call;
+  const { start, hangUpIn } = call;
   const startCall = useCallback(() => {
+    calledIn.current.add(optionsRef.current.sessionKey());
     calledRef.current = name;
     setCalled(name);
     start();
   }, [name, start]);
+  const endIn = useCallback((key: string) => { hangUpIn(key); return calledIn.current.has(key); }, [hangUpIn]);
   const places = useMemo(
     () => placeEndedCalls(messages, ended.filter((one) => one.sessionKey === activeKey)),
     [messages, ended, activeKey],
@@ -149,7 +152,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     busy: call.state.phase !== "idle",
     label,
     start: startCall,
-    hangUpIn: call.hangUpIn,
+    hangUpIn: endIn,
     view: phone ? <CallScreen call={call} name={called} /> : <CallCard call={call} name={called} />,
     cardsAfter: (index) => places.get(index)?.map((one) => (
       <CallEndedCard key={one.startedAt} call={one} name={one.name} loadTranscript={loadTranscript} />

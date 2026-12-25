@@ -33,4 +33,14 @@ describe("OpenClawGatewayAdapter.sendTurn session", () => {
     await adapter.sendTurn({ text: "hello", attachments: [], idempotencyKey: "k2" });
     expect(l.request).toHaveBeenCalledWith("chat.send", expect.objectContaining({ sessionKey: "agent:main:main" }));
   });
+
+  it("asks for a run of its own only when the turn does: anything else may join the one that is going", async () => {
+    const l = link("agent:main:main");
+    const adapter = new OpenClawGatewayAdapter({} as HarnessCapabilities, l);
+    await adapter.sendTurn({ text: "typed", attachments: [], idempotencyKey: "k3" });
+    await adapter.sendTurn({ text: "said in a call", attachments: [], idempotencyKey: "k4", ownRun: true });
+    const [typed, said] = l.request.mock.calls.map(([, params]) => params);
+    expect(typed).not.toHaveProperty("queueMode");
+    expect(said).toMatchObject({ queueMode: "followup" });
+  });
 });

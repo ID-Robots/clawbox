@@ -30,7 +30,7 @@ export default function CallSettings() {
   const insecure = useSyncExternalStore(noSubscription, readInsecure, () => false);
   const [picked, setPicked] = useState<{ engine?: string; voice?: string }>({});
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<{ engine?: string; voice?: string } | null>(null);
   // A pick stands until the box has answered after it was saved; from then on
   // the box's word does, also for a choice made in another tab.
   const [seen, setSeen] = useState(readiness);
@@ -42,7 +42,7 @@ export default function CallSettings() {
   const save = async (change: { engine: string } | { voice: string }) => {
     setPicked((prev) => ({ ...prev, ...change }));
     setSaving(true);
-    setFailed(false);
+    setFailed(null);
     try {
       const res = await fetch("/setup-api/call/settings", {
         method: "POST",
@@ -50,13 +50,14 @@ export default function CallSettings() {
         body: JSON.stringify(change),
       });
       if (!res.ok) throw new Error(String(res.status));
-      window.dispatchEvent(new Event(CALL_SETTINGS_CHANGED_EVENT));
     } catch {
       // The select goes back to what the box still holds.
       setPicked({});
-      setFailed(true);
+      setFailed(change);
     } finally {
       setSaving(false);
+      // Asked again after a failure too: the answer may be all that was lost.
+      window.dispatchEvent(new Event(CALL_SETTINGS_CHANGED_EVENT));
     }
   };
 
@@ -66,6 +67,7 @@ export default function CallSettings() {
   const choices = CALL_ENGINE_PREFERENCES.filter((id) => id !== "openclaw-live" || readiness?.liveSupported !== false);
   const engine = picked.engine ?? readiness?.preference ?? "auto";
   const voice = picked.voice ?? readiness?.voice ?? "cove";
+  const unsaved = failed && (failed.engine ? failed.engine !== readiness?.preference : failed.voice !== readiness?.voice);
   const using = readiness?.engine && readiness.engine !== "clawbox-ai-live" ? tr(...CALL_ENGINE_NAMES[readiness.engine]) : null;
 
   return (
@@ -108,7 +110,7 @@ export default function CallSettings() {
             : tr(...CALL_ERROR_TEXTS[readiness.reason ?? "no_engine"])}
       </p>
       {insecure && <p data-testid="call-insecure" className="text-sm text-[var(--text-secondary)]">{tr(...CALL_ERROR_TEXTS.insecure)}</p>}
-      {failed && <p role="alert" className="text-sm text-[#fca5a5]">{tr("call.settings.saveFailed", "That could not be saved. Try again.")}</p>}
+      {unsaved && <p role="alert" className="text-sm text-[#fca5a5]">{tr("call.settings.saveFailed", "That could not be saved. Try again.")}</p>}
     </section>
   );
 }

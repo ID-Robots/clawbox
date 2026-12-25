@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CallEvent, CallTurn, CallTurnAnswer } from "@/lib/call/engine";
-import { createSimpleCallEngine, OTHER_RUN_GRACE_MS, SIMPLE_ANSWER_MAX_MS, SPEECH_TIMEOUT_MS, spokenSentences, type SimpleCallMedia } from "@/lib/call/engine-simple";
+import { createSimpleCallEngine, SIMPLE_ANSWER_MAX_MS, SPEECH_TIMEOUT_MS, spokenSentences, type SimpleCallMedia } from "@/lib/call/engine-simple";
 import { gatewayFromSocket } from "@/hooks/useCall";
 import { FakeGatewaySocket, FakeMic } from "@/tests/helpers/fake-call";
 
@@ -118,7 +118,7 @@ describe("a turn", () => {
         call.socket.frame("chat", { sessionKey, runId, state: "final", message: { role: "assistant", content: [{ type: "text", text }] } });
         await call.flush();
       };
-      return { ...call, final, begins: (runId: string) => call.socket.frame("agent", { sessionKey: KEY, runId, stream: "lifecycle", data: { phase: "start" } }) };
+      return { ...call, final };
     }
 
     it("speaks the answer of its own conversation and run", async () => {
@@ -130,22 +130,27 @@ describe("a turn", () => {
       expect(call.spoken()).toMatchObject([{ text: "Two meetings." }]);
     });
 
-    it("lets a run that was in the way end, and waits for its own however long that takes", async () => {
+    it("never speaks another run's answer, however long its own takes", async () => {
       const call = await asked();
       await call.final(KEY, "typed-1", "The typed one.");
-      await vi.advanceTimersByTimeAsync(OTHER_RUN_GRACE_MS - 100);
-      call.begins("turn-1");
-      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(60_000);
       expect(call.spoken()).toEqual([]);
       await call.final(KEY, "turn-1", "Two meetings.");
       expect(call.spoken()).toMatchObject([{ text: "Two meetings." }]);
     });
 
-    it("takes the answer of the run it was folded into, when none of its own ever begins", async () => {
+    it("speaks what a run that had to wait says as it ends: its final comes without a message", async () => {
       const call = await asked();
-      await call.final(KEY, "typed-1", "Both at once: two meetings.");
-      await vi.advanceTimersByTimeAsync(OTHER_RUN_GRACE_MS);
-      expect(call.spoken()).toMatchObject([{ text: "Both at once: two meetings." }]);
+      const ends = (runId: string, text: string) => {
+        call.socket.frame("agent", { sessionKey: KEY, runId, stream: "lifecycle", data: { phase: "end", terminalReply: { disposition: "visible", text } } });
+        call.socket.frame("chat", { sessionKey: KEY, runId, state: "final", stopReason: "stop" });
+      };
+      ends("typed-1", "The typed one.");
+      await call.flush();
+      expect(call.spoken()).toEqual([]);
+      ends("turn-1", "Two meetings.");
+      await call.flush();
+      expect(call.spoken()).toMatchObject([{ text: "Two meetings." }]);
     });
   });
 
