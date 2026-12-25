@@ -99,6 +99,8 @@ export interface ProofProject {
   shared: boolean;
   /** Which folder stands at the project's path (folderInstance): one made there after a removal is another project. */
   instance?: string;
+  /** The run's project was removed since it started: no settings are its own. */
+  removed?: true;
 }
 
 /** Which folder stands at `dir`: when it was made, or its inode where the filesystem keeps no such time. "" for none. A rename keeps it, a folder made anew at the path has its own. */
@@ -150,8 +152,9 @@ async function readRows(): Promise<Record<string, unknown>> {
   return storedMap(stored.value);
 }
 
-/** One project's settings; the defaults for a project nobody touched, or no project at all. Throws when the store could not be read: that is not "nobody touched it". */
+/** One project's settings; the defaults for a project nobody touched, or no project at all. Throws when the store could not be read, or the project was removed: that is not "nobody touched it". */
 export async function readProjectProofPack(project: ProofProject | null): Promise<ProjectProofPack> {
+  if (project?.removed) throw new Error("the project the run started in was removed, and its proof pack settings with it");
   if (!project || !isProjectScope(project.name)) return parseProjectProofPack(null);
   if (owedRemovals().size > 0) await deleteOwedRows().catch(() => undefined);
   return parseProjectProofPack(rowOf(await readRows(), project));
@@ -581,10 +584,14 @@ async function within<T>(work: Promise<T>, ms: number, late: T): Promise<T> {
  * missing or not applicable with its reason. Never throws.
  */
 export async function collectProofPack(run: ProofPackRun, opts: CollectProofPackOptions): Promise<ProofPack> {
-  const read = await readProjectProofPack(opts.project).catch(() => null);
+  let why = "";
+  const read = await readProjectProofPack(opts.project).catch((err: unknown) => {
+    why = err instanceof Error ? err.message : String(err);
+    return null;
+  });
   const settings = read ?? parseProjectProofPack(null);
   // A project's settings that could not be read: nothing the owner may have switched off (screenshots are on by default) is run or taken.
-  const unread: ProofAbsent | null = read ? null : { status: "missing", reason: "not taken: the project's proof pack settings could not be read" };
+  const unread: ProofAbsent | null = read ? null : { status: "missing", reason: `not taken: ${why}` };
   const diff =opts.diff ?? await proofDiff({ base: run.headAtStart, directory: run.directory, worktree: run.worktree, multiFolder: !!run.multiFolder }).catch(() => ({ status: "missing" as const, reason: "git could not compare the run's work with where it started" }));
   const finishSteps: ProofPackFacts["finishSteps"] = opts.finishSteps ?? run.finishSteps ?? { status: "missing", reason: "no finish-step results are on the run's record" };
   const acceptance = opts.acceptance ?? acceptanceProofFacts(run.acceptance);

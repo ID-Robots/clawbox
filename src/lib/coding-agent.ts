@@ -1891,6 +1891,14 @@ export interface CodingRun {
    * it was kept.
    */
   folderProject?: string;
+  /**
+   * WHICH folder that project (or the code project `projectId` names) was when
+   * the run started, as `folderInstance` tells folders apart: a project removed
+   * and made again at the same path is another one, and its proof pack settings
+   * are not this run's. A run that continues another keeps that one's. Absent
+   * as `folderProject` is, and on a record from before it was kept.
+   */
+  projectInstance?: string;
   source: CodingRunSource;
   /**
    * The owner's chat the assistant asked for this run from — a tab's session
@@ -5929,6 +5937,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
     })(),
     leftover: raw.leftover === true,
     ...(typeof raw.folderProject === "string" && path.isAbsolute(raw.folderProject) ? { folderProject: raw.folderProject } : {}),
+    ...(typeof raw.projectInstance === "string" && raw.projectInstance ? { projectInstance: raw.projectInstance } : {}),
     ...(raw.proofPending === true ? { proofPending: true as const } : {}),
     ...(raw.pausedWithSecrets === true ? { pausedWithSecrets: true as const } : {}),
     commitError: typeof raw.commitError === "string" ? raw.commitError : null,
@@ -8877,6 +8886,13 @@ export async function folderProjectFor(at: { projectId: string | null; directory
   return home && isProjectScope(path.basename(home)) ? home : undefined;
 }
 
+/** The folder instance to record with that project (CodingRun.projectInstance): that of the run it continues, else the one standing there now. */
+export async function projectInstanceFor(at: { projectId: string | null; folderProject?: string }, continued: Pick<CodingRun, "projectInstance"> | null): Promise<string | undefined> {
+  if (continued?.projectInstance) return continued.projectInstance;
+  const home = at.projectId ? projectPath(at.projectId) : at.folderProject;
+  return home ? (await folderInstance(home)) || undefined : undefined;
+}
+
 /**
  * WHICH project a run's proof pack settings are read under: the one it started
  * in — its code project, else its recorded folder project — with the kind that
@@ -8892,8 +8908,13 @@ export async function folderProjectFor(at: { projectId: string | null; directory
  * run's directory. A record from before the project was kept, a run in no
  * project and a project folder moved since all answer null — the default
  * settings: no proof command, the default publish — and the log says which.
+ *
+ * A project whose folder is gone, or is another folder at the same path
+ * (removed, and perhaps made again), answers `removed`: its settings went with
+ * it, the ones there now are another project's, and the default publish could
+ * be more than its owner chose — so nothing is run or published for it.
  */
-export async function proofProjectFor(run: Pick<CodingRun, "projectId" | "directory" | "folderProject"> & { id?: string }): Promise<ProofProject | null> {
+export async function proofProjectFor(run: Pick<CodingRun, "projectId" | "directory" | "folderProject" | "projectInstance"> & { id?: string }): Promise<ProofProject | null> {
   const kind = typeof run.projectId === "string" && run.projectId ? "codeProject" : "folder";
   const home = kind === "codeProject" ? projectPath(run.projectId as string) : run.folderProject;
   const name = home ? path.basename(home) : "";
@@ -8901,6 +8922,10 @@ export async function proofProjectFor(run: Pick<CodingRun, "projectId" | "direct
   if (!home || !path.isAbsolute(home) || !isProjectScope(name)) {
     console.error(`[coding-agent] ${who}: no project was recorded when it started (a record from before, or a folder outside every project), so its proof pack uses the default settings`);
     return null;
+  }
+  if (run.projectInstance && (await folderInstance(home)) !== run.projectInstance) {
+    console.error(`[coding-agent] ${who}: its project "${name}" was removed since it started (its folder is gone, or another one stands at its path), so its proof pack uses no project's settings`);
+    return { kind, name, shared: true, removed: true };
   }
   if (!(await projectHolds(kind, name, home, run.directory))) {
     console.error(`[coding-agent] ${who}: its project "${name}" no longer leads to the folder it started in (the project folder moved?), so its proof pack uses the default settings`);
@@ -18391,12 +18416,14 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     }
     // Nor does a run on the box's own engine (noCloudMediaOnLocalEngine).
     noCloudMediaOnLocalEngine(settings.provider, settings);
+    const folderProject = await folderProjectFor({ projectId, directory }, previous);
     const run = newRunRecord({
       ...(queuedRunId ? { id: queuedRunId } : announcedId ? { id: announcedId } : {}),
       task,
       directory,
       projectId,
-      folderProject: await folderProjectFor({ projectId, directory }, previous),
+      folderProject,
+      projectInstance: await projectInstanceFor({ projectId, folderProject }, previous),
       source: input.source,
       status: "running",
       settings,
@@ -18903,6 +18930,8 @@ function newRunRecord(fields: {
   projectId: string | null;
   /** `folderProjectFor`'s answer for this start. */
   folderProject?: string;
+  /** `projectInstanceFor`'s answer for this start; a draft gets its own when it starts. */
+  projectInstance?: string;
   source: CodingRunSource;
   status: "running" | "draft" | "queued";
   settings: RunSettings;
@@ -18932,6 +18961,7 @@ function newRunRecord(fields: {
     directory: fields.directory,
     projectId: fields.projectId,
     ...(fields.folderProject ? { folderProject: fields.folderProject } : {}),
+    ...(fields.projectInstance ? { projectInstance: fields.projectInstance } : {}),
     source: fields.source === "owner" ? "owner" : "agent",
     status: fields.status,
     startedAt: now,
@@ -19871,6 +19901,7 @@ async function startDraftRunOnce(id: string): Promise<CodingRun> {
     run.media = { images: settings.generateImages, audio: settings.generateAudio };
     // A multi-folder run's folder is no repository (its copies are, one each).
     run.headAtStart = run.multiFolder ? null : await headCommitShort(run.directory);
+    run.projectInstance = await projectInstanceFor(run, null);
     refuseHeldFolder(run.directory, run.id, run.team ?? null, run.readOnly === true);
     run.status = "running";
     run.queued = null;

@@ -99,6 +99,7 @@ import {
   MAX_WAIT_MS,
   noteTeamMessageSent,
   folderProjectFor,
+  projectInstanceFor,
   OwnerStoppedTeamError,
   proofProjectFor,
   queueRunMessage,
@@ -696,6 +697,7 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
   const { directory, projectId } = await resolveWorkingDirectory({ projectId: input.projectId ?? null, directory: input.directory ?? null });
   // The project the team starts in, kept on its board for its pull request's proof blocks.
   const folderProject = await folderProjectFor({ projectId, directory }, null);
+  const projectInstance = await projectInstanceFor({ projectId, folderProject }, null);
   if (input.source === "agent" && input.userAskedAgain !== true) {
     const held = ownerStopRefusal({ directory, text: goal });
     if (held) throw held;
@@ -729,7 +731,7 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
 
   // The owner's team is created in the owner's name; the assistant's by the
   // system on its behalf — the audit says which, and the routes gate on it.
-  const board = createBoard({ goal, projectId, directory, folderProject, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort, placement, ownerPlacement: input.ownerPlacement === true, fixRoundCap, inputs: readInputPaths(input.inputs) }, input.source === "owner" ? OWNER : SYSTEM);
+  const board = createBoard({ goal, projectId, directory, folderProject, projectInstance, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort, placement, ownerPlacement: input.ownerPlacement === true, fixRoundCap, inputs: readInputPaths(input.inputs) }, input.source === "owner" ? OWNER : SYSTEM);
   if ("wait" in turn) {
     setTeamStatus(board, SYSTEM, "queued", turn.wait);
     saveBoard(board);
@@ -5343,7 +5345,7 @@ async function teamProofSections(board: TeamBoard): Promise<string[]> {
   try {
     const runIds = board.tasks.filter((t) => t.status === "complete" && t.assigned_to).map((t) => t.assigned_to as string);
     if (!runIds.length) return [];
-    const project = await proofProjectFor({ id: board.id, projectId: board.projectId ?? null, directory: board.copyOf ?? board.directory, folderProject: board.folderProject }).catch(() => null);
+    const project = await proofProjectFor({ id: board.id, projectId: board.projectId ?? null, directory: board.copyOf ?? board.directory, folderProject: board.folderProject, projectInstance: board.projectInstance }).catch(() => null);
     return await publicProofSections(runIds, project);
   } catch {
     // A pull request without its proof blocks is still the team's pull request.

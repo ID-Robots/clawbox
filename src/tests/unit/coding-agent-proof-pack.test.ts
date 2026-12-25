@@ -1178,6 +1178,57 @@ describe("a folder run's proof pack settings, bound to the project it started in
     expect((await completePack(own.id)).custom).toMatchObject({ status: "present", output: "the other project" });
   });
 
+  /** The owner removes the project at `dir`, and perhaps makes a new one there, whose settings are `rows`. */
+  function removeProject(dir: string, again: boolean, rows: Record<string, unknown>): void {
+    fs.renameSync(dir, `${dir}-removed`);
+    if (again) fs.mkdirSync(dir);
+    writeConfig({ coding_agent_default_directory: projects, coding_agent_project_proof_pack: rows });
+  }
+
+  it.each([
+    { what: "a folder project made again at its path", at: { directory: "alpha" }, key: "folder:alpha", chosen: "summary", again: true, body: PR_BLOCK },
+    { what: "a code project made again under its id", at: { projectId: "site" }, key: "code:site", chosen: "summary", again: true, body: PR_BLOCK },
+    { what: "a project that is gone, and published nothing", at: { directory: "alpha" }, key: "folder:alpha", chosen: "none", again: false, body: "Body." },
+  ])("an owed refresh leaves the pull request as it is once the run's project was removed: $what (TASK-3883)", async ({ at, key, chosen, again, body }) => {
+    writeConfig({ coding_agent_default_directory: projects, coding_agent_project_proof_pack: { [key]: { publish: chosen } } });
+    installHarness("true");
+    const { id, directory } = await lib.startRun({ task: "build it", ...at, source: "owner" });
+    const done = await completePack(id);
+    // The box went down before the run's pull request had its complete pack.
+    await lib._resetCodingAgentStateForTests();
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    const runs = JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Array<Record<string, unknown>>;
+    fs.writeFileSync(runsFile, JSON.stringify(runs.map((r) => (r.id === id ? { ...r, proofPending: true, pr: { phase: "merged", number: 7, url: "https://github.com/o/alpha/pull/7", branch: "clawbox/alpha", base: "main", startedAt: 1, endedAt: 2 } } : r))));
+    fs.writeFileSync(boxPackFile(id), JSON.stringify({ ...done, complete: false, reason: "the run's chain is still going" }));
+    prBodies.set(7, body);
+    removeProject(directory, again, again ? { [key]: { command: OTHER_COMMAND, publish: "detailed" } } : {});
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    expect(lib.getRun(id)?.proofPending).toBe(true);
+    await lib.reconcileAfterRestart();
+    await vi.waitFor(() => expect(lib.getRun(id)?.proofPending).toBeUndefined(), { timeout: 10_000, interval: 50 });
+    expect(prBodies.get(7)).toBe(body);
+    expect(logged.mock.calls.map((c) => c.map(String).join(" ")).some((line) => line.includes(id) && line.includes("was removed since it started"))).toBe(true);
+  });
+
+  it("a run continued after its project was removed and made again runs no command of the new one, whose own runs do (TASK-3883)", async () => {
+    writeConfig(settings(projects));
+    installHarness("true");
+    const first = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
+    expect((await completePack(first.id)).custom).toMatchObject({ status: "present", output: "proved here" });
+    await vi.waitFor(() => expect(lib.runChainOpen(first.id)).toBe(false), { timeout: 30_000, interval: 50 });
+    const drafted = await lib.createDraftRun({ task: "later", directory: "alpha", source: "owner" });
+    removeProject(first.directory, true, { "folder:alpha": { command: OTHER_COMMAND } });
+    const again = await lib.startRun({ task: "again", resumeRunId: first.id, source: "owner" });
+    expect((await completePack(again.id)).custom).toMatchObject({ status: "missing", reason: "not taken: the project the run started in was removed, and its proof pack settings with it" });
+    expect(fs.existsSync(path.join(evidenceDir(again.id), "proof-file-other.txt"))).toBe(false);
+    await vi.waitFor(() => expect(lib.runChainOpen(again.id)).toBe(false), { timeout: 30_000, interval: 50 });
+    // A draft works in the project that stands there when it starts.
+    await lib.startDraftRun(drafted.id);
+    expect((await completePack(drafted.id)).custom).toMatchObject({ status: "present", output: "the other project" });
+  });
+
   it("gives a record from before the project was kept the default settings, and says why", async () => {
     const id = await restartedOnPullRequest({ forget: true });
     expect(lib.getRun(id)?.folderProject).toBeUndefined();
