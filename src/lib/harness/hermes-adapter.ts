@@ -603,6 +603,7 @@ export class HermesAdapter implements HarnessAdapter {
           // agent with no idea what "it" is.
           ...(resumed ? { sessionId: resumed } : {}),
           ...(turnId ? { turnId } : {}),
+          ...(req.callerSpeaks ? { callerSpeaks: true } : {}),
           // An agent role's tab: the turn runs on that role's profile. Read
           // from the context captured above, like the key, so a reply never
           // lands on the role of a tab the owner has since moved to.

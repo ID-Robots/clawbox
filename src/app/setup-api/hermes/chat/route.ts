@@ -473,8 +473,8 @@ async function settleTurn(
   consoleText: string,
   streamedReasoning: string,
   served: { model?: string; provider?: string } = {},
-  /** When this turn began (`LiveTurn.startedAt`): the files its reply names are a member's only if written since. */
-  turnStartedAt: number | null = null,
+  /** The turn itself: the files its reply names are a member's only if written since `startedAt`. */
+  live: Pick<LiveTurn, "startedAt" | "callerSpeaks">,
   /** An agent role's profile home (TASK-3711): the pictures it draws are in that profile's image cache. */
   roleHome?: string,
 ): Promise<TurnPayload> {
@@ -582,7 +582,10 @@ async function settleTurn(
   // and this route cannot tell a typed question from a spoken one. So it makes
   // no clip at all, and the chat asks `/setup-api/tts/speak` for a SPOKEN
   // question's reply itself, exactly as it does on OpenClaw.
-  const spokenClip = (await getVoiceAutoReply()) && !(await isTrialBox()) && (await hermesSpeaksReplies())
+  //
+  // Nor for a turn of a voice call: the call speaks the answer itself, sentence
+  // by sentence, and would sit in silence until this clip was finished.
+  const spokenClip = !live.callerSpeaks && (await getVoiceAutoReply()) && !(await isTrialBox()) && (await hermesSpeaksReplies())
     ? await speakHermesReply(splitEmailRefs(caption).text)
     : null;
   // What this turn wrote into the media tree for a ClawBox user other than the
@@ -608,7 +611,7 @@ async function settleTurn(
       username: chatUser,
       text: spoken,
       ownFolder,
-      since: turnStartedAt,
+      since: live.startedAt,
     });
     if (recorded.length > 0 || refused.length > 0) {
       console.log(`[hermes chat] a member's reply named files: ${recorded.length} recorded as theirs, ${refused.length} not (${[...new Set(refused.map((r) => r.reason))].join(", ") || "-"})`);
@@ -1067,7 +1070,7 @@ async function runStreamedTurn(
           final.text,
           final.reasoning,
           await servedPair(final, turn, threaded, usageBefore),
-          live.startedAt,
+          live,
           roleHome,
         ),
       );
@@ -1130,7 +1133,7 @@ async function runStreamedTurn(
             recovered.text,
             "",
             await servedPair(null, turn, threaded, usageBefore),
-            live.startedAt,
+            live,
             roleHome,
           ),
         );
@@ -1451,6 +1454,8 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
      * Stop reaches the box before the turn does (see `stopLiveTurns`).
      */
     turnId?: string;
+    /** `true` for a turn of a voice call, whose page speaks the answer: no clip is made of it. */
+    callerSpeaks?: unknown;
     /**
      * An installed agent role's agent, `clawbox-role-<id>` (TASK-3711,
      * src/lib/agent-roles.ts): the owner's turn runs on that role's profile.
@@ -1906,7 +1911,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
   // ends itself when it settles: a live turn that never ended would leave every
   // later page load waiting on an answer that is not coming.
   const turnId = typeof body.turnId === "string" && TURN_ID_RE.test(body.turnId) ? body.turnId : undefined;
-  const live = beginLiveTurn(sessionKey, { turnId });
+  const live = beginLiveTurn(sessionKey, { turnId, callerSpeaks: body.callerSpeaks === true });
   // An agent role's hold is the live turn's from here: given back when the turn
   // ends, which for a streamed or settled turn is after this handler returns.
   if (role) {
@@ -2212,7 +2217,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
       // config.yaml's pairing, which is the same read the validation above makes
       // when it has a reason to: recorded too, because a blank under a reply the
       // box knows the model of is a false unknown, not modesty.
-      const answered = await withHermesStateHome(staff?.home ?? role?.home, () => settleTurn(threaded, sessionKey, text, "", cliServed, live.startedAt, role?.home));
+      const answered = await withHermesStateHome(staff?.home ?? role?.home, () => settleTurn(threaded, sessionKey, text, "", cliServed, live, role?.home));
       live.emit("done", answered);
       // The one-shot answer is held to the same rule as the stream: a session
       // that ran out while the CLI was answering is signed out rather than

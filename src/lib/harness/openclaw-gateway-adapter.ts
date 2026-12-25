@@ -681,9 +681,11 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
   /**
    * The gateway deletes the session behind the tab — one kept would only
    * clutter it. A session still holding a run refuses deletion, so the run is
-   * aborted first and the delete gets one paced retry.
+   * aborted first and the delete gets one paced retry. Asked every time, whatever
+   * this page thinks: the run may be another window's, a call's among them, and
+   * the gateway answers an abort with nothing to stop just as well.
    */
-  async deleteSession(key: string, opts: { running: boolean }): Promise<void> {
+  async deleteSession(key: string): Promise<void> {
     // The transcript behind this key is going away; a cursor pointing into it
     // would graft a deleted conversation onto whatever takes its place.
     if (this.historyDelta?.sessionKey === key) this.historyDelta = null;
@@ -693,9 +695,7 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
       this.historyGeneration += 1;
       this.historyCommittedSeq = this.historyReadSeq;
     }
-    if (opts.running) {
-      await this.link.request("chat.abort", { sessionKey: key }).catch(() => { /* best effort */ });
-    }
+    await this.link.request("chat.abort", { sessionKey: key }).catch(() => { /* best effort */ });
     try {
       await this.link.request("sessions.delete", { key, deleteTranscript: true });
     } catch {

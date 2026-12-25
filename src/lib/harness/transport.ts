@@ -282,6 +282,12 @@ export interface TurnRequest {
    * into it: whoever waits for THIS answer could not tell it from the other.
    */
   readonly ownRun?: boolean;
+  /**
+   * The page speaks the answer itself, as a voice call does. A box that speaks
+   * replies on its own (Hermes) makes no clip for it: the page would wait for
+   * that one before it could start its own.
+   */
+  readonly callerSpeaks?: boolean;
 }
 
 /**
@@ -569,8 +575,9 @@ export interface HarnessAdapter {
   ownsSessionKey(key: string): boolean;
 
   /**
-   * Forget a conversation this surface opened with `newSessionKey`: abort its
-   * run if `running`, then delete its transcript. Best effort and never
+   * Forget a conversation this surface opened with `newSessionKey`: stop what
+   * runs in it, then delete its transcript. `running` is what this page knows of;
+   * another window's run is stopped all the same. Best effort and never
    * rejects — a closed tab cannot be reopened, so nothing waits on the answer,
    * and a session that refuses deletion mid-run simply stays until its
    * transport's own cleanup. Never the main session. An agent role's tab also

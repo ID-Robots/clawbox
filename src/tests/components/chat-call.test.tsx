@@ -369,7 +369,7 @@ describe("the conversation during a call", () => {
     expect(scrollToBottom).not.toHaveBeenCalled();
     const turn = { text: "What is seven times eight?", idempotencyKey: "k", sessionKey: KEY };
     await say(turn);
-    expect(sendTurn).toHaveBeenCalledWith(expect.objectContaining({ ...turn, ownRun: true }));
+    expect(sendTurn).toHaveBeenCalledWith(expect.objectContaining({ ...turn, ownRun: true, callerSpeaks: true }));
     expect(scrollToBottom).toHaveBeenCalledTimes(1);
     chat.openTab("agent:main:other");
     await say(turn);

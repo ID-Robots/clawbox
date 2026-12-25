@@ -61,6 +61,8 @@ export interface LiveTurn {
   readonly id: string;
   /** When the turn began (epoch ms): a file its reply names is the member's only if written since (TASK-2516). */
   readonly startedAt: number;
+  /** The page speaks this turn's answer itself (a voice call): the route makes no clip of it. */
+  readonly callerSpeaks: boolean;
   /** Fires on the owner's Stop and on nothing else. */
   readonly signal: AbortSignal;
   /** Forward a frame to everyone attached, and keep it for whoever attaches later. */
@@ -196,7 +198,7 @@ function attach(state: LiveTurnState, listener: Listener): () => void {
  * `turnId` is the id the page sent the turn with. A Stop that named it before
  * the turn got here (see {@link EARLY_STOP_RETENTION_MS}) aborts it at once.
  */
-export function beginLiveTurn(sessionKey: string, opts: { turnId?: string; now?: number } = {}): LiveTurn {
+export function beginLiveTurn(sessionKey: string, opts: { turnId?: string; now?: number; callerSpeaks?: boolean } = {}): LiveTurn {
   let resolveSettled: () => void = () => {};
   const settled = new Promise<void>((resolve) => {
     resolveSettled = resolve;
@@ -219,6 +221,7 @@ export function beginLiveTurn(sessionKey: string, opts: { turnId?: string; now?:
   return {
     id: state.id,
     startedAt: state.startedAt,
+    callerSpeaks: opts.callerSpeaks === true,
     signal: state.controller.signal,
     emit(event, data) {
       if (state.ended) return;

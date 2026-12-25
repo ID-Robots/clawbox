@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { OpenClawGatewayAdapter, type GatewayLink } from "@/lib/harness/openclaw-gateway-adapter";
-import type { HarnessCapabilities } from "@/lib/harness/transport";
+import type { HarnessAdapter, HarnessCapabilities } from "@/lib/harness/transport";
 
 /**
  * TASK-2702. A send the gateway refuses while it is still starting is tried
@@ -42,5 +42,24 @@ describe("OpenClawGatewayAdapter.sendTurn session", () => {
     const [typed, said] = l.request.mock.calls.map(([, params]) => params);
     expect(typed).not.toHaveProperty("queueMode");
     expect(said).toMatchObject({ queueMode: "followup" });
+  });
+});
+
+describe("OpenClawGatewayAdapter.deleteSession", () => {
+  it("stops a run this page does not know of before it deletes: a call in another window has one", async () => {
+    const l = link("agent:main:main");
+    const adapter: HarnessAdapter = new OpenClawGatewayAdapter({} as HarnessCapabilities, l);
+    await adapter.deleteSession("agent:main:clawbox-tab1", { running: false });
+    expect(l.request.mock.calls).toEqual([
+      ["chat.abort", { sessionKey: "agent:main:clawbox-tab1" }],
+      ["sessions.delete", { key: "agent:main:clawbox-tab1", deleteTranscript: true }],
+    ]);
+  });
+
+  it("deletes all the same when there was nothing to stop", async () => {
+    const l = link("agent:main:main");
+    l.request.mockRejectedValueOnce(new Error("no run"));
+    await new OpenClawGatewayAdapter({} as HarnessCapabilities, l).deleteSession("agent:main:clawbox-tab1");
+    expect(l.request).toHaveBeenLastCalledWith("sessions.delete", { key: "agent:main:clawbox-tab1", deleteTranscript: true });
   });
 });

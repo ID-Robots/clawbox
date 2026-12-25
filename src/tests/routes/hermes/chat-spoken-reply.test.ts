@@ -285,6 +285,18 @@ describe("the owner's spoken-replies switch, on a Hermes box", () => {
   });
 });
 
+describe("a Hermes reply in a voice call", () => {
+  it("comes back as text alone with the switch on: the call speaks it itself", async () => {
+    const res = await post({ message: "what colour", callerSpeaks: true });
+
+    expect(res.status).toBe(200);
+    expect(speakCalls.map((c) => c.path)).not.toContain("/api/audio/speak");
+    const assistant = transcript().filter((m) => m.role === "assistant").pop();
+    expect(assistant.text).toBe("The lantern is green.");
+    expect(assistant.audio).toBeUndefined();
+  });
+});
+
 describe("a Hermes reply on a trial ClawBox (TASK-3380)", () => {
   it("comes back as text alone with the switch on: no clip, and no call to the voice", async () => {
     // The route cannot tell a typed question from a spoken one, and on a

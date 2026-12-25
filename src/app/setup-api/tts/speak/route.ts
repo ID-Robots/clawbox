@@ -31,6 +31,9 @@ import { pickReplyFormat } from "@/lib/voice-reply-format";
  * `purpose: "call"` is the one exception to that switch, and to nothing else:
  * in a voice call the owner started by hand the voice IS the answer
  * (src/lib/call/engine-simple.ts). Only the owner's own browser may say it.
+ * Decided, not overlooked: it is not tied to a call that is up. The owner's
+ * session may already speak any text with the switch off (`tts/sample`) and
+ * may turn the switch on, so the switch is a preference and not a limit on it.
  *
  * COMPRESSED, never WAV unless nothing else can be made: `formats` is what the
  * page's browser said it can play (`playableReplyFormats`), and the answer is
