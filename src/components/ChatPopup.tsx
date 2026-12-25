@@ -182,18 +182,18 @@ import {
   HISTORY_RETRY_DELAYS_MS,
   TRANSCRIPT_REFRESH_MS,
   nextTranscriptRefreshMs,
-  RECONNECT_DEADLINE_MS,
   RESTORE_HANDSHAKE_TIMEOUT_MS,
   classifyRestoreFailure,
   isRestoreAborted,
   restoreWithRetry,
   type RestoreFailureKind,
 } from '@/lib/chat-session-restore'
+import { isConnectionDrop, isRefusedSignInClose, reconnectDelayMs, watchForReturn } from '@/lib/chat-reconnect'
 
-const MAX_RETRIES = 8
 // A measured Jetson cold boot takes ~175 s before its gateway listens.
 // Keep the initial connection alive for five minutes, but still end a dead
-// gateway's ladder and preserve the existing shorter reconnect/auth policies.
+// gateway's ladder. A chat that was connected once has no such end: it keeps
+// trying until the gateway is back (lib/chat-reconnect.ts).
 const INITIAL_CONNECT_MAX_RETRIES = 99 // initial attempt + 99 retries = 100
 const INITIAL_CONNECT_TIMEOUT_MS = 5 * 60_000
 const MAX_QUEUED_SENDS = 20
@@ -300,10 +300,10 @@ type TurnOrigin = { voice?: boolean; asked?: boolean }
 // and response body, while still guaranteeing that a browser-side stall ends
 // in the existing retry UI instead of spinning forever.
 const VOICE_TRANSCRIBE_TIMEOUT_MS = 180_000
-// During a skill install the gateway restarts to load the new skill, so
-// extend the retry budget to quadruple so the chat reconnects automatically
-// once it comes back instead of forcing the user to click Try again.
-const SKILL_INSTALL_MAX_RETRIES = MAX_RETRIES * 4
+// How many tries the provider-switch overlay stays up for. A gateway that is
+// not back by then is simply away: the overlay goes, the conversation is
+// readable again and the chat goes on reconnecting.
+const RELOAD_OVERLAY_MAX_RETRIES = 32
 /** How often an open, visible popup re-reads which model the box runs.
  *  One a minute: the read is a route handler plus two file reads on a Jetson,
  *  per open popup per visible tab, and it is a backstop behind the
@@ -1571,6 +1571,9 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   const emailSendSeenRef = useRef(false)
   const [isBootstrappingHistory, setIsBootstrappingHistory] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
+  // Was connected, is not now, and is coming back by itself (TASK-3965).
+  const [everConnected, setEverConnected] = useState(false)
+  const away = everConnected && status === 'connecting'
   const [chatModelState, setChatModelState] = useState<ChatModelState | null>(null)
   const [switchingModel, setSwitchingModel] = useState(false)
   // Initialised to the always-safe level, not a speculative `high`: the real
@@ -2658,7 +2661,6 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // while the reader is at its bottom (useStickToBottom, below) — is declared
   // with the run cards above, whose focus it takes.
   const inputRef = useRef<HTMLTextAreaElement>(null)
-  const connectedOnceRef = useRef(false)
   const hasEverConnectedRef = useRef(false)
   const pendingModelSwitchResetRef = useRef<{ model: string; label: string; automatic?: boolean } | null>(null)
   // Sends queued while the WS handshake hasn't completed yet. Drained by
@@ -2876,6 +2878,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // connected. For the gateway this is the value it just published, so React
   // bails out of the set and nothing re-renders.
   useEffect(() => adapter.onStatus((next) => {
+    if (next === 'connected') setEverConnected(true)
     setStatus(next === 'idle' ? 'connecting' : next)
   }), [adapter])
   // Whether this box has a socket to open at all. Read through a ref for the
@@ -3115,11 +3118,16 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // hello comes to run the read again when it is reopened.
   const restoreAbortRef = useRef<AbortController | null>(null)
   // A restore that was started and has neither answered nor given up — one a
-  // dropped socket called off. The hello after a gateway restart keeps the
+  // dropped socket called off. The hello after a provider switch keeps the
   // painted transcript and reads nothing, so without this an interrupted
   // restore never ran again: an empty conversation under "Restoring this
   // conversation…" with nothing behind the line.
   const restoreOwedRef = useRef(false)
+  // The turn the gateway had taken when the connection dropped. Its last event
+  // may have come and gone meanwhile: the read after the reconnect settles it.
+  const ackedRunRef = useRef<string | null>(null)
+  const cutOffRunRef = useRef<string | null>(null)
+  const endMissedRunRef = useRef<(runId: string, answered: boolean) => void>(() => {})
   const retryCountRef = useRef(0)
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // Set once the box has said this page's session is over: the socket is
@@ -3225,15 +3233,13 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // A new socket owns the conversation from here; a history read still
     // retrying for the old one would only report the old one's failure.
     restoreAbortRef.current?.abort()
-    // EVERY connection gets a deadline, not only the first. A reconnect — the
-    // restore after a gateway restart, with the popup that never unmounts
-    // while the desktop is open — used to have none, so an attempt nobody
-    // answered kept "Restarting chat…" up for as long as the desktop stayed
-    // open (TASK-1158). Same five minutes; a new one per reconnect, kept
-    // across that reconnect's retries.
-    {
+    // The FIRST connection has a deadline; a reconnect has none. It ended
+    // there after five minutes too, and a gateway start can take longer: the
+    // chat then waited for a click. Each of its attempts still ends by itself
+    // (the clocks below), so nothing hangs on one nobody answers (TASK-1158).
+    if (!hasEverConnectedRef.current) {
       if (retryCountRef.current === 0 || connectionDeadlineRef.current === null) {
-        connectionDeadlineRef.current = Date.now() + (hasEverConnectedRef.current ? RECONNECT_DEADLINE_MS : INITIAL_CONNECT_TIMEOUT_MS)
+        connectionDeadlineRef.current = Date.now() + INITIAL_CONNECT_TIMEOUT_MS
       }
       const expire = () => {
         if (!isCurrent()) return
@@ -3258,14 +3264,32 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       wsRef.current.close()
       wsRef.current = null
     }
-    failPending('Connection restarted')
+    failPending('Not connected')
     setStatus('connecting')
     setErrorMsg('')
-    connectedOnceRef.current = false
+
+    // Try again after a wait; false when this connection has no try left.
+    const retryLater = (): boolean => {
+      let delay = RETRY_DELAY
+      if (hasEverConnectedRef.current) {
+        if (skillInstalledRef.current && retryCountRef.current >= RELOAD_OVERLAY_MAX_RETRIES) tearDownReloadOverlay()
+        delay = reconnectDelayMs(retryCountRef.current)
+      } else if (retryCountRef.current >= INITIAL_CONNECT_MAX_RETRIES
+        || Date.now() + RETRY_DELAY >= (connectionDeadlineRef.current ?? Number.POSITIVE_INFINITY)) {
+        return false
+      }
+      retryCountRef.current++
+      setStatus('connecting')
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
+      retryTimerRef.current = setTimeout(() => { if (isCurrent()) void connect() }, delay)
+      return true
+    }
 
     // Fetch WS config from server (gets the token)
     let token: string
     let wsUrl: string
+    // This read's own clock: a request the network swallowed is one failed try.
+    handshakeTimerRef.current = setTimeout(() => controller.abort(), RESTORE_HANDSHAKE_TIMEOUT_MS)
     try {
       // no-store: the gateway token can be regenerated (per-device reseed, a
       // settings change, post-update). A cached ws-config response would replay
@@ -3285,22 +3309,12 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       if (!isCurrent()) return
       token = config.token
       wsUrl = config.wsUrl
+      clearHandshakeTimer()
     } catch {
       if (!isCurrent()) return
+      clearHandshakeTimer()
       clearDeadlineTimer()
-      // Auto-retry if gateway config not ready yet. Extend the budget
-      // during skill-install windows so the chat silently recovers once
-      // the restarted gateway finishes reloading skills.
-
-      const maxRetries = !hasEverConnectedRef.current
-        ? INITIAL_CONNECT_MAX_RETRIES
-        : skillInstalledRef.current ? SKILL_INSTALL_MAX_RETRIES : MAX_RETRIES
-      if (retryCountRef.current < maxRetries && Date.now() + RETRY_DELAY < (connectionDeadlineRef.current ?? Number.POSITIVE_INFINITY)) {
-        retryCountRef.current++
-        if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
-        retryTimerRef.current = setTimeout(() => { if (isCurrent()) void connect() }, RETRY_DELAY)
-        return
-      }
+      if (retryLater()) return
       // Same terminal-failure teardown as the onClose exhaustion path: a reboot
       // where ws-config keeps failing exhausts here, not in onClose, so without
       // this the overlay would stay up and the safety-net effect would loop.
@@ -3328,14 +3342,12 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           if (!isCurrent()) return
           clearDeadlineTimer()
           clearHandshakeTimer()
-          // This reconnect is over; the next drop starts a deadline of its own.
           connectionDeadlineRef.current = null
           setStatus('connected')
           // A reconnect follows every restart, and a restart follows some model
           // switches made elsewhere: what the box runs may have changed. The
           // first handshake is not a reconnect; the open effect already read it.
           if (hasEverConnectedRef.current) refreshChatModelState()
-          connectedOnceRef.current = true
           hasEverConnectedRef.current = true
 
           retryCountRef.current = 0
@@ -3381,15 +3393,13 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             if (forKey !== sessionKeyRef.current) return
             setApprovals(prev => approvalsAfterReplay(prev, replay))
           }, { signal: controller.signal })
-          // Only a provider change or a plain gateway restart gets here: those
-          // are the two things that still bounce the gateway and drop this
-          // socket. A skill change no longer does either, so it never raises
-          // the overlay and is handled entirely in its own event handler
-          // (search for skillHandler) — it must not be re-handled here.
+          // Only a provider change gets here. A skill change drops no socket, so
+          // it never raises the overlay and is handled entirely in its own event
+          // handler (search for skillHandler) — it must not be re-handled here.
           //
-          // Both survivors keep the visible history: a provider change only
-          // swapped the backend session override, and a restart changed
-          // nothing about the conversation at all.
+          // It keeps the visible history: a provider change only swapped the
+          // backend session override. A plain reconnect reads it again, below:
+          // replies may have finished while the chat was away.
           if (skillInstalledRef.current) {
             const wasProviderChange = reloadReasonRef.current === 'provider'
             // Alias normalization may finish before the first connection.
@@ -3473,31 +3483,13 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           // `details.reason: "startup-sidecars"` (its channels and sidecars are
           // not up yet) — the state every restart passes through for ten to
           // twenty seconds. That is not a failure to surface: it is the
-          // reconnect the close path already handles,
-          // so treat it the same — the restart overlay over a chat that was
-          // connected, the plain connecting state over one that never was —
-          // and try again on the same ladder. The error panel and its Retry
-          // button are for refusals that will not change on their own.
+          // reconnect the close path already handles, so treat it the same and
+          // try again on the same ladder. The error and its Retry button are
+          // for refusals that will not change on their own.
           if (isGatewayStartingRefusal(err)) {
             if (wsRef.current === ws) wsRef.current = null
             try { ws.close() } catch { /* already closing */ }
-            if (connectedOnceRef.current && !skillInstalledRef.current) {
-              skillInstalledRef.current = true
-              reloadReasonRef.current = 'restart'
-              setReloadReason('restart')
-              setReloadingSkill(true)
-              setReloadProgress(0)
-              startReloadProgressTimer()
-            }
-            const budget = !hasEverConnectedRef.current
-              ? INITIAL_CONNECT_MAX_RETRIES
-              : skillInstalledRef.current ? SKILL_INSTALL_MAX_RETRIES : MAX_RETRIES
-            if (retryCountRef.current < budget) {
-              retryCountRef.current++
-              if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
-              retryTimerRef.current = setTimeout(() => { if (isCurrent()) void connect() }, RETRY_DELAY)
-              return
-            }
+            if (retryLater()) return
           }
           // The fifth terminal-failure path, and it used to be the one that
           // forgot both halves. A gateway that REFUSES the connect frame
@@ -4067,11 +4059,12 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       clearDeadlineTimer()
       clearHandshakeTimer()
       wsRef.current = null
+      if (ackedRunRef.current !== null && ackedRunRef.current === runIdRef.current) cutOffRunRef.current = ackedRunRef.current
       // The socket is gone; nothing that was waiting on it can still arrive.
       failPending('Not connected')
       // …and a conversation read retrying on it would fail against a closed
-      // socket and paint "could not be restored" under the reconnect overlay.
-      // The next hello runs the restore again.
+      // socket and paint "could not be restored". The next hello runs the
+      // restore again.
       restoreAbortRef.current?.abort()
 
       // The box ended the socket because the session it was OPENED on ended
@@ -4089,7 +4082,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       // down any reconnect overlay, surface the gateway's reason, and schedule
       // a single long backoff retry so it self-heals once the cooldown expires.
       const closeReason = event?.reason || ""
-      if (event?.code === 1008 || /unauthor|rate.?limit|too many/i.test(closeReason)) {
+      if (isRefusedSignInClose(event)) {
         tearDownReloadOverlay()
         if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
         setStatus('error')
@@ -4098,47 +4091,13 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         return
       }
 
-      // If the WS drops after we'd successfully connected, the gateway
-      // bounced under us (a restart from a skill install, AI-provider
-      // change, the Telegram progress-streaming toggle, a settings change,
-      // or a crash). Show the same reconnect overlay the skill/provider
-      // flows use so the chat doesn't just freeze — instead of the bare
-      // spinner. `connectedOnceRef` gates this to genuine restarts (an
-      // initial connection that never succeeded keeps the plain "connecting"
-      // UI). The `!skillInstalledRef` guard avoids re-tripping while an
-      // overlay reconnect is already in flight. Reason 'restart' keeps the
-      // visible history; the resolve callback clears the overlay + extends
-      // the retry budget once the gateway answers again.
-      if (connectedOnceRef.current && !skillInstalledRef.current) {
-        skillInstalledRef.current = true
-        reloadReasonRef.current = 'restart'
-        setReloadReason('restart')
-        setReloadingSkill(true)
-        setReloadProgress(0)
-        startReloadProgressTimer()
-      }
-
-      // While a reload is in-flight the gateway is restarting — use the
-      // extended retry budget so the chat reconnects automatically once it
-      // comes back, instead of bailing out with 'Could not connect to
-      // gateway' and making the user click Try again manually. The normal
-      // cap still applies outside of restart windows.
-      const maxRetries = !hasEverConnectedRef.current
-        ? INITIAL_CONNECT_MAX_RETRIES
-        : skillInstalledRef.current ? SKILL_INSTALL_MAX_RETRIES : MAX_RETRIES
-      // The deadline binds a reconnect's ladder as well as the first one's; a
-      // drop right after a hello has none yet (`null`), and the connect it
-      // schedules starts one.
-      if (retryCountRef.current < maxRetries && Date.now() + RETRY_DELAY < (connectionDeadlineRef.current ?? Number.POSITIVE_INFINITY)) {
-        retryCountRef.current++
-        if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
-        retryTimerRef.current = setTimeout(() => { if (isCurrent()) void connect() }, RETRY_DELAY)
-        return
-      }
-      // Retries exhausted — the gateway isn't coming back on its own. Tear the
-      // reconnect overlay down so the error panel can render (it's hidden while
-      // reloadingSkill is true) and a manual "Try again" starts from a clean
-      // state with the normal retry budget.
+      // The gateway bounced under us, or the network did. A chat that was
+      // connected keeps everything on screen and tries again until it is back;
+      // the first connection tries for its five minutes.
+      if (retryLater()) return
+      // The first connection's tries are used up. Tear the overlay down so the
+      // error can render (it's hidden while reloadingSkill is true) and a
+      // manual "Try again" starts from a clean state.
       tearDownReloadOverlay()
       setStatus('error')
       setErrorMsg('Could not connect to gateway')
@@ -4192,6 +4151,21 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // is declared after the adapter is built, and this ref is what lets the two
   // reference each other without either being re-created for the other's sake.
   useEffect(() => { connectRef.current = connect }, [connect])
+
+  // Looking at the page again, or the network coming back, ends the wait for
+  // the next try. An attempt already open is left to its own clock, unless the
+  // network it was made on is gone.
+  useEffect(() => {
+    if (!away || !caps.hasLiveConnection) return
+    return watchForReturn((networkBack) => {
+      if (!networkBack && !retryTimerRef.current) return
+      retryCountRef.current = 0
+      const stale = wsRef.current
+      wsRef.current = null
+      stale?.close()
+      void connect()
+    })
+  }, [away, caps.hasLiveConnection, connect])
 
   useEffect(() => {
     if (!isOpen || !chatModelStoreHere) return
@@ -4405,7 +4379,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       // past its deadline. It used to be this single read with its failure
       // sent to the console: a conversation the gateway was still rebuilding
       // simply came back empty, with nothing to press.
-      const { messages: chatMsgs, imageGenerationFailed, liveTurn } = restoreCtl
+      const cutOffRun = cutOffRunRef.current
+      const { messages: chatMsgs, imageGenerationFailed, liveTurn, activeRun } = restoreCtl
         ? await restoreWithRetry(read, {
           signal: restoreCtl.signal,
           attemptTimeoutMs: HISTORY_ATTEMPT_TIMEOUT_MS,
@@ -4446,6 +4421,12 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       // the failure restores it when the box stored one, and nothing else
       // would put it back when it did not.
       setMessages(prev => mergeRestoredTranscript(prev, chatMsgs, { keepFailureNotes: true }))
+      // The turn the drop cut this chat off from ended meanwhile, its last
+      // event with it: stop waiting for it.
+      if (cutOffRun && cutOffRunRef.current === cutOffRun) {
+        cutOffRunRef.current = null
+        if (activeRun === false) endMissedRunRef.current(cutOffRun, chatMsgs[chatMsgs.length - 1]?.role === 'assistant')
+      }
       // The box is still answering this conversation: the page was reloaded,
       // or opened here, while a turn ran (TASK-2117). Follow it — thinking,
       // the text so far, Stop — rather than draw its question as unanswered.
@@ -7127,6 +7108,25 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   }, [adapter, applyToolEvent, nudgeCodingAgent, refreshCodingAgent, nudgeClawdleCards, clearToolCalls, clearClarifies, settleEmailDrafts, settleRun, applyStreaming, refreshChatModelState, noteConversationModel])
   useEffect(() => { dispatchTurnRef.current = dispatchTurn }, [dispatchTurn])
 
+  // End a run whose last event this chat missed. Its answer is in the
+  // transcript (`answered`); where the gateway stored none — it went down
+  // mid-reply — what had already been streamed stays on screen.
+  const endMissedRun = useCallback((runId: string, answered: boolean) => {
+    if (runIdRef.current !== runId) return
+    const kept = dropUnfinishedDirective(streamingRef.current)
+    if (!answered && kept.trim() && !isSentinel(streamingEmailRefsText(kept))) {
+      setMessages(prev => [...prev, { role: 'assistant', text: kept, timestamp: Date.now() }])
+    }
+    sendingRef.current = false
+    setSending(false)
+    applyStreaming('')
+    clearToolCalls()
+    clearClarifies()
+    void settleEmailDrafts()
+    runIdRef.current = null
+  }, [applyStreaming, clearToolCalls, clearClarifies, settleEmailDrafts])
+  useEffect(() => { endMissedRunRef.current = endMissedRun }, [endMissedRun])
+
   // Follow a turn the box is still running for the conversation on screen
   // (TASK-2117). On Hermes a turn belongs to the box, not to the request that
   // sent it, so a reload no longer stops it — but the reloaded page has no
@@ -7610,7 +7610,6 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       pendingModelSwitchResetRef.current = target
       skillInstalledRef.current = true
       reloadReasonRef.current = 'provider'
-      setReloadReason('provider')
       setReloadingSkill(true)
       setReloadProgress(0)
       retryCountRef.current = 0
@@ -7975,6 +7974,16 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // The same bounded restore the socket runs on its hello.
     void loadHistory({ restore: true })
   }, [harnessLoaded, isOpen, caps, loadHistory])
+  // …again when the box is back after it was away, which no hello says here.
+  const wasAwayRef = useRef(false)
+  useEffect(() => {
+    if (away) { wasAwayRef.current = true; return }
+    if (!wasAwayRef.current || status !== 'connected') return
+    wasAwayRef.current = false
+    if (caps.hasLiveConnection || !caps.canListHistory || !replayedRef.current) return
+    setRestoreState(null)
+    void loadHistory({ restore: true })
+  }, [away, status, caps, loadHistory])
 
   // …and keep it current while it is on screen (TASK-1364). The gateway pushes
   // every append to a session (`session.message`), so a turn sent from the
@@ -8191,25 +8200,19 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   const skillEventRef = useRef<{ action: string; name?: string; id?: string } | null>(null)
   const [reloadingSkill, setReloadingSkill] = useState(false)
   const [reloadProgress, setReloadProgress] = useState(0)
-  const [reloadReason, setReloadReason] = useState<'skill' | 'provider' | 'restart'>('skill')
-  // Duplicate of reloadReason behind a ref because the WebSocket `hello`
-  // resolve callback is created once (inside a useCallback with [] deps)
-  // and captures whatever reloadReason state was at mount time —
-  // without this ref, the `wasProviderChange` branch would never fire
-  // because the state update from the event handler doesn't propagate
-  // into that frozen closure.
-  const reloadReasonRef = useRef<'skill' | 'provider' | 'restart'>('skill')
-  // The effort picker's quiet "Starting…": from the gateway restart (the
-  // overlay a startup refusal or a dropped socket raises) until the agent
-  // behind it takes the level (the push waiting in the sticky-effort effect).
-  // Disabled meanwhile, because a level picked now could not be applied yet.
+  // Behind a ref because the WebSocket `hello` resolve callback is created
+  // once (inside a useCallback with [] deps) and would never see a state update.
+  const reloadReasonRef = useRef<'skill' | 'provider'>('skill')
+  // The effort picker's quiet "Starting…": from the gateway going away until
+  // the agent behind it takes the level (the push waiting in the sticky-effort
+  // effect). Disabled meanwhile, because a level picked now could not be
+  // applied yet.
   const effortStarting = caps.canPatchSessionDefaults
-    && (effortWaitingForAgent || (reloadingSkill && reloadReason === 'restart'))
+    && (effortWaitingForAgent || (away && !reloadingSkill))
   const reloadTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   // Drives the reload overlay's progress bar from 0 toward 90% (it parks at
   // 90 until the gateway answers, then the resolve callback completes it to
-  // 100). Shared by the skill/provider event handlers and the onClose restart
-  // path so the easing curve stays in one place.
+  // 100).
   const startReloadProgressTimer = useCallback(() => {
     // The reload bar is now driven by a compositor-only CSS transform animation
     // (`clawReloadFill`, see the overlay below) instead of a JS setInterval.
@@ -8226,7 +8229,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     }
   }, [])
   // Tear the reconnect overlay down and reset the reload flags. Called from
-  // every terminal-failure path — the two retry-exhaustion branches, the 1008
+  // every terminal-failure path — the first connection's last try, the 1008
   // auth close, the refused connect frame and the socket constructor that
   // threw — so the error panel, gated on `!reloadingSkill`, can render and the
   // safety-net retry effect (which fires on `error && reloadingSkill`) stops
@@ -8254,7 +8257,6 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       skillInstalledRef.current = true
       skillEventRef.current = detail
       reloadReasonRef.current = reason
-      setReloadReason(reason)
       setReloadingSkill(true)
       setReloadProgress(0)
       retryCountRef.current = 0
@@ -8293,10 +8295,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // Treat a primary-AI-provider change the same as a skill install:
     // the gateway is restarting, the chat WS is about to drop, and
     // without the progress overlay the user sees the chat freeze until
-    // the bare retry loop reconnects. Reusing the skillInstalledRef flag
-    // also gets us the quadrupled retry budget for the reconnect, so
-    // slower restarts don't trigger the 'Could not connect to gateway'
-    // fallback UI.
+    // the bare retry loop reconnects.
     const providerReloadHandler = makeHandler('provider')
     const providerHandler = (e: Event) => {
       providerReloadHandler(e)
@@ -8325,8 +8324,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // Safety net: if the chat ever lands in the error state while a skill
   // install is still in flight, auto-retry the connection instead of
   // making the user click the manual Try-again button. The main defense
-  // is the quadrupled retry budget in onClose / gateway-config fetch;
-  // this effect covers any path that bypasses them.
+  // is the reconnect itself, which never gives up; this effect covers any
+  // path that bypasses it.
   useEffect(() => {
     if (status !== 'error' || !reloadingSkill) return
     const timer = setTimeout(() => {
@@ -9596,7 +9595,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
                       DOWN (TASK-712) assert on the English words — a raw
                       'chat.switchingProvider' would make their "not on
                       screen" pass whether the overlay was stuck or not. */}
-                  <span>{reloadReason === 'provider' ? tr('chat.switchingProvider', 'Switching AI provider...') : tr('chat.restartingChat', 'Restarting chat...')}</span>
+                  <span>{tr('chat.switchingProvider', 'Switching AI provider...')}</span>
                   <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={reloadProgress >= 100 ? 100 : undefined} aria-busy={reloadProgress < 100} aria-label={tr('chat.reloadProgress', 'Reload progress')} style={{ width: '100%', height: 4, borderRadius: 2, background: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
                     {/* Compositor-only fill: a transform:scaleX keyframe eases
                         0→90% and holds; when the gateway answers (reloadProgress

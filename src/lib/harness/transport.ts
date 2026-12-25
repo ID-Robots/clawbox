@@ -443,6 +443,12 @@ export interface HistoryPage {
    * a reloaded page on their own (OpenClaw's gateway socket).
    */
   readonly liveTurn?: boolean;
+  /**
+   * Whether the gateway is running a turn in this conversation, as it said so
+   * with this page. A chat that was away uses `false` to stop waiting for a
+   * reply that ended meanwhile. Absent when the harness does not say.
+   */
+  readonly activeRun?: boolean;
 }
 
 export type HarnessStatus = "idle" | "connecting" | "connected" | "error";

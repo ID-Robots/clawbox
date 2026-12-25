@@ -15,6 +15,10 @@
 // history read to the console — so a restore could spin behind "Restarting
 // chat…" or sit on an empty conversation with nothing to press.
 //
+// A chat that WAS connected waits for its gateway without an end instead, and
+// says so by the message box (TASK-3965, `chat-reconnect.ts`): a gateway start
+// has outlasted the five minutes a reconnect was given here.
+//
 // Everything here is pure and clock-injectable so the rules are unit-tested
 // without rendering the chat; the component only wires them in.
 
@@ -41,15 +45,6 @@ export const GATEWAY_REQUEST_TIMEOUT_MS = 120_000;
  * on the one attempt.
  */
 export const RESTORE_HANDSHAKE_TIMEOUT_MS = 30_000;
-
-/**
- * The whole of one reconnect, however many attempts it takes.
- *
- * The same five minutes the FIRST connection has always had (a measured Jetson
- * cold boot is ~175 s before the gateway listens). It used to apply to that
- * first connection only, so a restore after a gateway bounce had no end at all.
- */
-export const RECONNECT_DEADLINE_MS = 5 * 60_000;
 
 /** One read of a conversation's history. */
 export const HISTORY_ATTEMPT_TIMEOUT_MS = 30_000;

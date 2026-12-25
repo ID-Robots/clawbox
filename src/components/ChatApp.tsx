@@ -175,6 +175,7 @@ import {
   restoreWithRetry,
   type RestoreFailureKind,
 } from '@/lib/chat-session-restore'
+import { isConnectionDrop, isRefusedSignInClose, reconnectDelayMs, watchForReturn } from '@/lib/chat-reconnect'
 import { CHAT_TABS_ROUTE, MAIN_CHAT_ORIGIN } from '@/lib/chat-tabs'
 import { useTr } from '@/lib/i18n-floor'
 
@@ -201,9 +202,6 @@ interface ChatAppProps {
 const HEADER_REGION_ID = 'chatapp-header-region'
 const TEXT_SIZE_BAR_ID = 'chatapp-text-size-bar'
 const COMPOSER_OPTIONS_ID = 'chatapp-composer-options'
-// The pause before a dropped live chat opens a new socket — ChatPopup's
-// RETRY_DELAY: long enough that a gateway bouncing under it is not hammered.
-const DROP_RECONNECT_DELAY_MS = 3000
 
 /** The coding cards' poll here: no desktop ring tells this page of a run, so it keeps the slow idle beat (TASK-3060). */
 const CHAT_APP_CARD_OPTIONS = { idlePoll: true } as const
@@ -447,6 +445,12 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     failureWordsRef.current = { t, locale, clawaiUsage: clawaiUsageSnapshot.usage, timeZone: clawaiUsageSnapshot.timeZone, ...(trial ? { trial } : {}) }
   }, [t, locale, clawaiUsageSnapshot, trial])
   const [status, setStatus] = useState<'connecting' | 'connected' | 'error'>('connecting')
+  // Was connected, is not now, and is coming back by itself (TASK-3965).
+  const [everConnected, setEverConnected] = useState(false)
+  const away = everConnected && status === 'connecting'
+  // What the composer and its files go by.
+  const canWrite = status === 'connected' || away
+  const connectionLine = away || status === 'error'
   // Welcome-to-portal banner: show in the chat empty state when the user
   // hasn't signed in to a ClawBox account yet. Dismissible, persisted in
   // client-kv so the nudge isn't repeated after the user explicitly closes
@@ -619,6 +623,10 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   const historyReadOrderRef = useRef<HistoryReadOrder>({ issued: 0, applied: 0 })
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const connectedOnceRef = useRef(false)
+  // The turn the gateway had taken when the connection dropped — see ChatPopup.
+  const ackedRunRef = useRef<string | null>(null)
+  const cutOffRunRef = useRef<string | null>(null)
+  const endMissedRunRef = useRef<(runId: string, answered: boolean) => void>(() => {})
   // The provider's own refusal rides on the lifecycle frames; see lib/chat-run-failure.ts.
   const runFailureRef = useRef(new RunFailureLedger())
   // The turns sent, by idempotency key, for the Anthropic account swap
@@ -651,8 +659,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       scrollToBottom()
     })
   }, [scrollToBottom])
-  // A connect the gateway refused only because it is still booting is
-  // retried on this ladder; reset once a connect lands.
+  // A connect the gateway refused only because it is still booting, and every
+  // reconnect of a page that was connected, is retried on this ladder; reset
+  // once a connect lands.
   const startingRetriesRef = useRef(0)
   const startingRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // One socket attempt's own clock, from `new WebSocket` to the hello
@@ -675,7 +684,10 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // owner has already closed. ChatPopup gates every branch of its own ladder
   // the same way, with `isCurrent()`.
   const unmountedRef = useRef(false)
-  // Sends queued while status is 'connecting'. Drained by a useEffect when
+  // One attempt at a time: an answer for an older one is dropped.
+  const attemptRef = useRef(0)
+  // Sends queued while status is 'connecting', and one the connection dropped
+  // under, held to go out again. Drained by a useEffect when
   // we transition to 'connected'. The optimistic user message is added to
   // `messages` immediately so the UI feels responsive even though the
   // gateway hasn't accepted the request yet.
@@ -895,6 +907,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // the gateway this is the value it has just published, so React bails out of
   // the set and nothing re-renders.
   useEffect(() => adapter.onStatus((next) => {
+    if (next === 'connected') setEverConnected(true)
     setStatus(next === 'idle' ? 'connecting' : next)
   }), [adapter])
   // Whether this box has a socket to open at all, through a ref because
@@ -994,7 +1007,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // conversation the gateway was still rebuilding came back empty, looking
       // exactly like a new one, with nothing to press.
       const read = () => transport.loadHistory({ failureWords: failureWordsRef.current })
-      const { messages: chatMsgs, liveTurn } = restoreCtl
+      const cutOffRun = cutOffRunRef.current
+      const { messages: chatMsgs, liveTurn, activeRun } = restoreCtl
         ? await restoreWithRetry(read, {
           signal: restoreCtl.signal,
           attemptTimeoutMs: HISTORY_ATTEMPT_TIMEOUT_MS,
@@ -1029,6 +1043,12 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         opts.change.moved = mergeRestoredTranscript(shown, chatMsgs, keep) !== shown
       }
       setMessages(prev => mergeRestoredTranscript(prev, chatMsgs, keep))
+      // The turn the drop cut this page off from ended meanwhile, its last
+      // event with it: stop waiting for it.
+      if (cutOffRun && cutOffRunRef.current === cutOffRun) {
+        cutOffRunRef.current = null
+        if (activeRun === false) endMissedRunRef.current(cutOffRun, chatMsgs[chatMsgs.length - 1]?.role === 'assistant')
+      }
       // Hermes is still answering here: the page was reloaded or opened while a
       // turn ran, perhaps parked on a question (TASK-2117, as ChatPopup). Follow
       // it, so its text, Stop and its question card come back.
@@ -1081,16 +1101,19 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // closes a socket when the cookie it was OPENED on ends, which a password
   // changed in this browser does while handing the page a new one. Ask: a
   // lapsed session signs the page out (SESSION_EXPIRED_EVENT stops this chat),
-  // a live one gets a new socket after a pause. On the starting-retry timer,
-  // which unmount and sign-out already cancel.
+  // a live one gets a new socket after a pause, again and again until the
+  // gateway is back. On the starting-retry timer, which unmount and sign-out
+  // already cancel.
   const reconnectIfStillSignedIn = useCallback(() => {
+    setStatus('connecting')
+    const attempt = attemptRef.current
     void confirmSessionStillValid().then((live) => {
-      if (!live || signedOutRef.current || unmountedRef.current) return
+      if (!live || signedOutRef.current || unmountedRef.current || attempt !== attemptRef.current) return
       if (startingRetryTimerRef.current) clearTimeout(startingRetryTimerRef.current)
       startingRetryTimerRef.current = setTimeout(() => {
         startingRetryTimerRef.current = null
         if (!signedOutRef.current && !unmountedRef.current) void connectRef.current()
-      }, DROP_RECONNECT_DELAY_MS)
+      }, reconnectDelayMs(startingRetriesRef.current++))
     })
   }, [])
 
@@ -1115,6 +1138,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // A new attempt owns the handshake and the conversation from here: the old
     // attempt's clock must not end this one, and a history read still retrying
     // for the old socket would only report the old socket's failure.
+    const attempt = ++attemptRef.current
+    if (startingRetryTimerRef.current) clearTimeout(startingRetryTimerRef.current)
+    startingRetryTimerRef.current = null
     if (handshakeTimerRef.current) clearTimeout(handshakeTimerRef.current)
     handshakeTimerRef.current = null
     restoreAbortRef.current?.abort()
@@ -1129,10 +1155,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // `dispatchSend` never reaches `setSending(false)`: the composer keeps the
     // Stop button for the life of the page with nothing said. ChatPopup rejects
     // here for exactly that reason.
-    failPending('Connection restarted')
+    failPending('Not connected')
     setStatus('connecting')
     setErrorMsg('')
-    connectedOnceRef.current = false
 
     let token: string
     let wsUrl: string
@@ -1141,7 +1166,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // settings change and an update, and a cached answer replays a stale one
       // on every reconnect — which the gateway refuses for ever. Newly reachable
       // now that the adapter effect can ask for a connect as well as mount.
-      const res = await fetch('/setup-api/gateway/ws-config', { cache: 'no-store' })
+      // Bounded: a request the network swallowed is one failed try.
+      const res = await fetch('/setup-api/gateway/ws-config', { cache: 'no-store', signal: AbortSignal.timeout(RESTORE_HANDSHAKE_TIMEOUT_MS) })
       // The session gate refused it. Not on this answer alone — it may predate
       // a sign-in in another tab — so ask about the current session: a lapsed
       // one signs the page out (SESSION_EXPIRED_EVENT stops this chat), a live
@@ -1151,9 +1177,12 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         throw new Error('ws-config was refused for a session the box still accepts')
       }
       const config = await res.json()
+      if (attempt !== attemptRef.current || unmountedRef.current) return
       token = config.token
       wsUrl = config.wsUrl
     } catch {
+      if (attempt !== attemptRef.current || unmountedRef.current) return
+      if (connectedOnceRef.current) { reconnectIfStillSignedIn(); return }
       setStatus('error')
       setErrorMsg('Failed to get gateway config')
       return
@@ -1210,20 +1239,26 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           // A gateway that is still booting refuses the connect frame with the
           // core's own retryable startup-sidecars shape — every restart does,
           // for ten to twenty seconds. Not a refusal to park on: stay in the
-          // connecting state and try again, bounded, and keep the error panel
-          // for refusals that will not change on their own.
+          // connecting state and try again — bounded, on a first connect — and
+          // keep the error for refusals that will not change on their own.
+          //
+          // THIS socket, not whatever `wsRef` happens to hold: a newer
+          // connect may already own the ref, and closing it here would tear
+          // down the attempt that is about to succeed. Its handlers come off
+          // FIRST: the browser fires `close` for the close below, and this
+          // socket's onClose would retry a refusal that is final — and null a
+          // `wsRef` a newer socket owns.
+          ws.onclose = null
+          ws.onmessage = null
+          try { ws.close() } catch { /* already closing */ }
+          if (wsRef.current === ws) wsRef.current = null
+          if (attempt !== attemptRef.current) return
+          if (isGatewayStartingRefusal(err) && connectedOnceRef.current) {
+            reconnectIfStillSignedIn()
+            return
+          }
           if (isGatewayStartingRefusal(err) && startingRetriesRef.current < STARTING_MAX_RETRIES) {
             startingRetriesRef.current++
-            // THIS socket, not whatever `wsRef` happens to hold: a newer
-            // connect may already own the ref, and closing it here would tear
-            // down the attempt that is about to succeed. Its handlers come off
-            // FIRST: the browser fires `close` for the close below, and this
-            // socket's onClose would paint the error panel over a retry that
-            // is still climbing — and null a `wsRef` a newer socket owns.
-            ws.onclose = null
-            ws.onmessage = null
-            try { ws.close() } catch { /* already closing */ }
-            if (wsRef.current === ws) wsRef.current = null
             if (startingRetryTimerRef.current) clearTimeout(startingRetryTimerRef.current)
             startingRetryTimerRef.current = setTimeout(() => {
               startingRetryTimerRef.current = null
@@ -1613,6 +1648,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       if (wsRef.current !== ws) return
       clearHandshakeTimer()
       wsRef.current = null
+      if (ackedRunRef.current !== null && ackedRunRef.current === runIdRef.current) cutOffRunRef.current = ackedRunRef.current
+      setStatus('connecting')
       // Same reason as the reconnect path: a request still waiting on a socket
       // that has gone away has to be told, or it never settles.
       failPending('Not connected')
@@ -1622,15 +1659,18 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // 401, which a browser reports as a bare close, so a session that ran out
       // after ws-config was read reached the error panel and its Reconnect
       // instead of /login. Ask first; only a live session is a failed connect.
-      if (!connectedOnceRef.current && !isSessionExpiredClose(event)) {
+      // A sign-in the gateway refuses ends there too, however long the page had
+      // been connected: trying again by itself would only be refused again.
+      const refused = isRefusedSignInClose(event)
+      if ((refused || !connectedOnceRef.current) && !isSessionExpiredClose(event)) {
         void confirmSessionStillValid().then((live) => {
           if (!live || signedOutRef.current || unmountedRef.current || wsRef.current) return
           setStatus('error')
-          setErrorMsg('Could not connect to gateway')
+          setErrorMsg((refused && event?.reason) || 'Could not connect to gateway')
         })
         return
       }
-      // A live chat dropped: with 4401, or over plain HTTP — where the box cuts
+      // A live chat dropped, or a reconnect did not get through: with 4401, or over plain HTTP — where the box cuts
       // a lapsed session's socket — with no code at all. This page has no poll
       // of its own to hear the 401s the desktop hears, so it asks.
       reconnectIfStillSignedIn()
@@ -1651,7 +1691,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // connect frame at once — with a hello, or with the retryable boot refusal
     // handled above — so a handshake still open after this long is a socket
     // nobody is answering. It ends the way a refused first attempt ends: the
-    // error panel and its Retry, instead of a spinner with no end.
+    // error and its Retry, instead of a spinner with no end. A page that was
+    // connected tries again.
     handshakeTimerRef.current = setTimeout(() => {
       handshakeTimerRef.current = null
       if (unmountedRef.current || wsRef.current !== ws) return
@@ -1661,6 +1702,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       try { ws.close() } catch { /* already closing */ }
       wsRef.current = null
       failPending('Not connected')
+      if (connectedOnceRef.current) { reconnectIfStillSignedIn(); return }
       setStatus('error')
       setErrorMsg('Could not connect to gateway')
     }, RESTORE_HANDSHAKE_TIMEOUT_MS)
@@ -1668,6 +1710,20 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
 
   // Handed to the transport so `GatewayLink.open()` reaches the CURRENT connect.
   useEffect(() => { connectRef.current = connect }, [connect])
+
+  // Looking at the page again, or the network coming back, ends the wait for
+  // the next try — as in ChatPopup.
+  useEffect(() => {
+    if (!away || !caps.hasLiveConnection) return
+    return watchForReturn((networkBack) => {
+      if (!networkBack && !startingRetryTimerRef.current) return
+      startingRetriesRef.current = 0
+      const stale = wsRef.current
+      wsRef.current = null
+      stale?.close()
+      void connect()
+    })
+  }, [away, caps.hasLiveConnection, connect])
 
   /**
    * Stage the picked or pasted files ON THE BOX and keep only what a turn can
@@ -1995,7 +2051,22 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     clearToolCalls()
     setSending(false)
     runIdRef.current = null
-  }, [applyStreaming, applyToolEvent, clearToolCalls, appendAssistantReply, nudgeCodingCards, refreshCodingCards, nudgeClawdleCards])
+  }, [applyStreaming, applyToolEvent, clearToolCalls, appendAssistantReply, nudgeCodingCards, refreshCodingCards, nudgeClawdleCards, loadHistory])
+
+  // End a run whose last event this page missed: its answer is in the
+  // transcript (`answered`), or what had already been streamed stays.
+  const endMissedRun = useCallback((runId: string, answered: boolean) => {
+    if (runIdRef.current !== runId) return
+    const kept = dropUnfinishedDirective(streamingRef.current)
+    if (!answered && kept.trim() && !isSentinel(streamingEmailRefsText(kept))) {
+      setMessages(prev => [...prev, { role: 'assistant', text: kept, timestamp: Date.now() }])
+    }
+    applyStreaming('')
+    clearToolCalls()
+    setSending(false)
+    runIdRef.current = null
+  }, [applyStreaming, clearToolCalls])
+  useEffect(() => { endMissedRunRef.current = endMissedRun }, [endMissedRun])
 
   // Only while this page has no run of its own: a second follower would paint
   // the answer twice.
@@ -2180,6 +2251,16 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // The same bounded restore the socket runs on its hello.
     void loadHistory({ restore: true })
   }, [harnessLoaded, caps.hasLiveConnection, caps.canListHistory, loadHistory])
+  // …again when the box is back after it was away, which no hello says here.
+  const wasAwayRef = useRef(false)
+  useEffect(() => {
+    if (away) { wasAwayRef.current = true; return }
+    if (!wasAwayRef.current || status !== 'connected') return
+    wasAwayRef.current = false
+    if (caps.hasLiveConnection || !caps.canListHistory) return
+    setRestoreState(null)
+    void loadHistory({ restore: true })
+  }, [away, status, caps.hasLiveConnection, caps.canListHistory, loadHistory])
 
   // A harness with no live connection pushes nothing, so a turn sent from the
   // phone stayed off this page until a reload. Re-read when the owner comes
