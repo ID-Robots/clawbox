@@ -30,8 +30,15 @@ vi.mock("@/lib/project-icon", async (importOriginal) => ({
 // The run committed through its own shell: there is work for the finish steps to check.
 // Its settle looks that commit up after the run reads settled: a test that needs the settle held there says so.
 const commitLookup = vi.hoisted(() => ({ held: Promise.resolve() as Promise<unknown> }));
+// Where the folder stands as a run begins, one of a start's last looks before its record is on the list: held the same way.
+const startLookup = vi.hoisted(() => ({ held: Promise.resolve() as Promise<unknown>, looks: 0 }));
 vi.mock("@/lib/coding-git", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-git")>()),
+  headCommitShort: vi.fn(async (directory: string) => {
+    startLookup.looks += 1;
+    await startLookup.held;
+    return (await importOriginal<typeof import("@/lib/coding-git")>()).headCommitShort(directory);
+  }),
   commitRunWork: vi.fn(async () => ({ committed: false, reason: "no_changes" })),
   newestCommitSince: vi.fn(async () => {
     await commitLookup.held;
@@ -154,6 +161,8 @@ beforeEach(async () => {
   publicRead.reads = 0;
   captureProofScreens.mockClear();
   commitLookup.held = Promise.resolve();
+  startLookup.held = Promise.resolve();
+  startLookup.looks = 0;
   vi.resetModules();
   lib = await import("@/lib/coding-agent");
   const projectDir = path.join(root, "data", "code-projects", "site");
@@ -470,6 +479,83 @@ describe("the owner's Clear", () => {
     await vi.waitFor(() => expect(lib.clearFinishedRuns()).toBe(1), { timeout: 10_000, interval: 50 });
     expect(fs.existsSync(evidenceDir(started.id))).toBe(false);
     expect(fs.existsSync(boxPackFile(started.id))).toBe(false);
+  });
+});
+
+describe("the folder a run's proof is being taken in (TASK-3883)", () => {
+  /** The run `build it` in the project's own folder, its proof command waiting there for `letGo`. */
+  async function runTakingProof(): Promise<{ id: string; projectDir: string; letGo: () => void }> {
+    const projectDir = path.join(root, "data", "code-projects", "site");
+    writeConfig({ coding_agent_project_proof_pack: { site: { command: "touch .proof-started; while [ ! -e .proof-go ]; do sleep 0.05; done; echo proved here" } } });
+    installHarness();
+    const { id } = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    return { id, projectDir, letGo: () => fs.writeFileSync(path.join(projectDir, ".proof-go"), "") };
+  }
+  const proofStarted = (projectDir: string) => vi.waitFor(() => expect(fs.existsSync(path.join(projectDir, ".proof-started"))).toBe(true), { timeout: 30_000, interval: 50 });
+
+  it("takes no other run, a review round of the same run included, and is not removed until the proof is taken", async () => {
+    const { id, projectDir, letGo } = await runTakingProof();
+    const { liveRunsInProject } = await import("@/lib/coding-project-delete");
+    const inUse = () => liveRunsInProject({ folder: "site", kind: "codeProject", directory: projectDir, real: projectDir }).map((r) => r.id);
+    try {
+      await proofStarted(projectDir);
+      expect(lib.getRun(id)?.status).toBe("completed");
+      const busy = { kind: "busy", message: expect.stringContaining(`still collecting the proof of coding run ${id}`) };
+      await expect(lib.startRun({ task: "something else", projectId: "site", source: "owner" })).rejects.toMatchObject(busy);
+      await expect(lib.startRun({ task: "fix the review", resumeRunId: id, reviewLoopOf: id, reviewRound: 1, source: "owner" })).rejects.toMatchObject(busy);
+      expect(inUse()).toEqual([id]);
+    } finally {
+      letGo();
+    }
+    expect((await completePack(id)).custom).toMatchObject({ status: "present", output: "proved here" });
+    await vi.waitFor(() => expect(inUse()).toEqual([]), { timeout: 10_000, interval: 50 });
+    expect((await lib.startRun({ task: "something else", projectId: "site", source: "owner" })).status).toBe("running");
+  });
+
+  it("takes no continuation of the run once the wait for its settle runs out", async () => {
+    const { id, projectDir, letGo } = await runTakingProof();
+    try {
+      await proofStarted(projectDir);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const asked = [
+        lib.startRun({ task: "carry on", resumeRunId: id, source: "owner" }),
+        lib.resumeRun(id),
+      ].map((start) => start.then((run) => run.status, (err: { kind?: string }) => err.kind));
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      vi.useRealTimers();
+      expect(await Promise.all(asked)).toEqual(["busy", "busy"]);
+      expect(lib.listRuns().map((r) => r.id)).toEqual([id]);
+    } finally {
+      vi.useRealTimers();
+      letGo();
+    }
+    await completePack(id);
+  });
+
+  it("takes no run whose start looked at the folder before the proof began", async () => {
+    let settle = (): void => undefined;
+    commitLookup.held = new Promise<void>((resolve) => { settle = resolve; });
+    let start = (): void => undefined;
+    const { id, projectDir, letGo } = await runTakingProof();
+    try {
+      await vi.waitFor(() => expect(lib.getRun(id)?.status).toBe("completed"), { timeout: 30_000, interval: 50 });
+      // The folder is free: the next start passes its check, and is held short of its record…
+      startLookup.held = new Promise<void>((resolve) => { start = resolve; });
+      const looks = startLookup.looks;
+      const other = lib.startRun({ task: "something else", projectId: "site", source: "owner" }).then((run) => run.status, (err: { kind?: string }) => err.kind);
+      await vi.waitFor(() => expect(startLookup.looks).toBe(looks + 1), { timeout: 10_000, interval: 50 });
+      // …while the first run's chain goes on to its proof command.
+      settle();
+      await proofStarted(projectDir);
+      start();
+      expect(await other).toBe("busy");
+      expect(lib.listRuns().map((r) => r.id)).toEqual([id]);
+    } finally {
+      settle();
+      start();
+      letGo();
+    }
+    await completePack(id);
   });
 });
 

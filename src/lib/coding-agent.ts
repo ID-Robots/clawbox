@@ -6562,6 +6562,8 @@ interface RunStore {
   unannounced: Set<string>;
   /** Runs whose proof pack is being written, and how many writes — see heldOn. Optional: a store from an older module. */
   proofPackWriting?: Map<string, number>;
+  /** Runs whose proof command or screenshots are being taken in their folder — see proofInFolder. Optional: a store from an older module. */
+  proofInFolder?: Set<string>;
   /** The secret values each chain's pack is scrubbed with — see proofScrub. Optional: a store from an older module. */
   proofScrub?: Map<string, readonly RunSecret[]>;
   /** Runs the boot sweep settled as lost or reattached — see proofAfterRestart. Optional: a store from an older module. */
@@ -11540,6 +11542,14 @@ const proofAfterRestart: Set<string> = store.proofAfterRestart ?? (store.proofAf
  * a route's copy clears.
  */
 const proofPackWriting: Map<string, number> = store.proofPackWriting ?? (store.proofPackWriting = new Map<string, number>());
+/**
+ * Of those, the runs whose proof command and screenshots the box is taking:
+ * it works in their folder until they are over — up to a quarter of an hour
+ * for the command, minutes more for the screenshots — though their records
+ * read settled. No run starts in the folder meanwhile (folderHolder), and it is
+ * neither removed nor cleaned up (liveRunsIn, finishStepsRunning).
+ */
+const proofInFolder: Set<string> = store.proofInFolder ?? (store.proofInFolder = new Set<string>());
 
 const PROOF_PENDING_REASON = "the run's chain (its review pass, acceptance checks and pull request) is still going; the box completes the pack once it is over";
 const PROOF_NOT_YET: ProofAbsent = { status: "missing", reason: "not taken yet: the box takes it once the run's chain is over" };
@@ -11594,6 +11604,7 @@ function proofHeavyAbsent(run: CodingRun, ended: "stop" | "pause" | null): Proof
 async function writeRunProofPack(run: CodingRun, opts: { complete: boolean; reason?: string | null; ended: "stop" | "pause" | null; heavy: ProofAbsent | null; secrets: readonly RunSecret[]; keepMark?: true }): Promise<boolean> {
   // Held until written: a Clear meanwhile would delete the evidence folder the write then makes again.
   proofPackWriting.set(run.id, (proofPackWriting.get(run.id) ?? 0) + 1);
+  let inFolder = false;
   try {
     const heavy: ProofPackHeavy | ProofAbsent = opts.heavy ?? proofHeavyAbsent(run, opts.ended) ?? {
       sandbox: () => finishStepsSandbox(run),
@@ -11605,6 +11616,9 @@ async function writeRunProofPack(run: CodingRun, opts: { complete: boolean; reas
     // A run on a coding machine: its work is still there when its pack is written (closeCheckout comes after
     // the settle), and the checkout here is at its starting revision.
     const away: ProofAbsent | null = run.machine ? { status: "not_applicable", reason: `the run worked on ${run.machine.name}: its work was not on this ClawBox yet when this pack was written (a worker's commits are on the team's branch)` } : null;
+    // Before the first await: the caller found the folder free in this same step.
+    inFolder = !("status" in heavy) && !away;
+    if (inFolder) proofInFolder.add(run.id);
     const pack = await collectProofPack(run, {
       complete: opts.complete,
       reason: opts.reason ?? null,
@@ -11625,6 +11639,7 @@ async function writeRunProofPack(run: CodingRun, opts: { complete: boolean; reas
     console.error(`[coding-agent] ${run.id}: the proof pack could not be written:`, err instanceof Error ? err.message : err);
     return false;
   } finally {
+    if (inFolder) proofInFolder.delete(run.id);
     const left = (proofPackWriting.get(run.id) ?? 1) - 1;
     if (left > 0) proofPackWriting.set(run.id, left);
     else proofPackWriting.delete(run.id);
@@ -15082,9 +15097,9 @@ const runsInFinishSteps: Map<string, { stop: boolean }> =
  */
 const acceptanceDeciding: Set<string> = store.acceptanceDeciding ?? (store.acceptanceDeciding = new Set<string>());
 
-/** Are this run's finish steps running? Its record reads `finishing` meanwhile. */
+/** Is the box at work in this run's folder after its harness ended: its finish steps (its record reads `finishing` meanwhile), or its proof command and screenshots? */
 export function finishStepsRunning(runId: string): boolean {
-  return runsInFinishSteps.has(runId);
+  return runsInFinishSteps.has(runId) || proofInFolder.has(runId);
 }
 
 /**
@@ -15376,6 +15391,9 @@ export async function waitForRunSettled(runId: string, timeoutMs: number = RUN_S
     clearTimeout(timer);
   }
 }
+
+/** A continuation of a run whose settle outlasted the wait for it: refused, not started in a folder that settle still works in. */
+const stillSettlingError = () => new CodingAgentError("busy", "That run is not done yet: the box is still finishing it (its commit, pull request and proof pack). Try again in a few minutes.");
 
 /** A plain wait. NOT `unref`ed: the point of this path is that a caller can
  *  wait for it, and an unref'd timer cannot keep the loop alive to do that. */
@@ -17866,7 +17884,8 @@ async function teamStillWorkingOn(branch: string): Promise<boolean> {
 function liveRunsIn(directory: string): CodingRun[] {
   // A run whose finish steps work in it counts too, one sharing the folder
   // included (TASK-3760) — for the folder only: it holds no harness slot.
-  return loadRuns().filter((r) => (isLive(r.status) || r.status === "finishing" || runsInFinishSteps.has(r.id)) && r.directory === directory);
+  // So does one whose proof command and screenshots the box is taking there.
+  return loadRuns().filter((r) => (isLive(r.status) || r.status === "finishing" || finishStepsRunning(r.id)) && r.directory === directory);
 }
 
 /**
@@ -18209,7 +18228,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
   // later ("The current working directory was deleted", 0 s in). Not the
   // automatic review pass nor a review-loop turn: those are started BY that
   // settle, and waiting on it from inside would wait on itself.
-  if (resumeRunId && input.reviewOf == null && input.reviewLoopOf == null) await waitForRunSettled(resumeRunId);
+  if (resumeRunId && input.reviewOf == null && input.reviewLoopOf == null && !(await waitForRunSettled(resumeRunId))) throw stillSettlingError();
   const previous = resumeRunId ? loadRuns().find((r) => r.id === resumeRunId) ?? null : null;
 
   // WHICH ACCOUNT THIS RUN WILL USE, worked out before the spawn gate rather
@@ -18579,6 +18598,11 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     // Read before the insert, never between it and the write: the insert and
     // persist are one synchronous step (see the runs store).
     const history = await getHistoryPolicy().catch(abandon);
+    try {
+      refuseHeldFolder(run.directory, chainOriginOf(input), input.team ?? null, input.readOnly === true);
+    } catch (err) {
+      abandon(err);
+    }
     const list = loadRuns();
     // A QUEUED run's turn: this record takes the queued one's place, with what
     // it was told while it waited and the steps it already showed — never a
@@ -19514,7 +19538,7 @@ function resumableInPlace(status: CodingRunStatus, acceptanceRound: boolean): bo
 async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRound | null = null, answerer = "the owner"): Promise<CodingRun> {
   // The pause's own settle first — its commit and what it decides about the
   // worktree — for the reason `startRun` waits for a resumed run's (see there).
-  await waitForRunSettled(id);
+  if (!(await waitForRunSettled(id))) throw stillSettlingError();
   const run = loadRuns().find((r) => r.id === id);
   if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
   if (run.status === "running") return cloneRun(run);
@@ -19625,6 +19649,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     // and the spawn below, so there is no gap left to start a cloud process in.
     try {
       assertCodingAgentUnlockedSync(run.provider);
+      refuseHeldFolder(run.directory, chainOriginOf(run) ?? run.id, run.team ?? null, run.readOnly === true);
     } catch (err) {
       // Nothing has been flipped, so the only thing to give back is what the
       // preparation just handed this run: the tables in memory, the one-run
@@ -19845,6 +19870,7 @@ async function startDraftRunOnce(id: string): Promise<CodingRun> {
     run.media = { images: settings.generateImages, audio: settings.generateAudio };
     // A multi-folder run's folder is no repository (its copies are, one each).
     run.headAtStart = run.multiFolder ? null : await headCommitShort(run.directory);
+    refuseHeldFolder(run.directory, run.id, run.team ?? null, run.readOnly === true);
     run.status = "running";
     run.queued = null;
     run.startedAt = Date.now();
@@ -20445,10 +20471,12 @@ export function folderHolder<R extends Pick<CodingRun, "id" | "status" | "direct
     // pass `exceptRunId`, as its own fix round does).
     // So does a list still to be drafted, at the size that will be checked
     // (TASK-3514): its run is asked for one in this folder later in that chain.
-    (isLive(r.status) || runsInFinishSteps.has(r.id) || (!!r.acceptance && !r.acceptanceOf
+    // And its proof command and screenshots (proofInFolder), against its own
+    // chain's starts too: a review round can come while they are being taken.
+    (proofInFolder.has(r.id) || ((isLive(r.status) || runsInFinishSteps.has(r.id) || (!!r.acceptance && !r.acceptanceOf
       && (r.acceptance.checks.length > 0 || (r.acceptance.state === "drafting" && !r.acceptance.given && (r.filesTouched?.length ?? 0) >= r.acceptance.minFiles))
       && runChainOpen(r.id)))
-    && r.id !== exceptRunId
+    && r.id !== exceptRunId))
     && r.directory === directory
     && !(team && r.team?.id === team.id && (readOnly || r.readOnly === true)),
   ) ?? null;
@@ -20470,6 +20498,22 @@ function chainOriginOf(input: Pick<StartRunInput, "reviewOf" | "acceptanceOf" | 
   return [input.reviewOf, input.acceptanceOf, input.reviewLoopOf].find((id): id is string => typeof id === "string");
 }
 
+/**
+ * Asked at the start's folder check and again in the step that puts its record
+ * on the list: the chain of a run that worked there may reach its proof command
+ * in between, and it found no run live in the folder.
+ */
+function refuseHeldFolder(directory: string, exceptRunId?: string, team: RunTeam | null = null, readOnly = false): void {
+  const busy = folderHolder(loadRuns(), directory, team, exceptRunId, readOnly);
+  if (!busy) return;
+  throw new CodingAgentError(
+    "busy",
+    proofInFolder.has(busy.id)
+      ? `The box is still collecting the proof of coding run ${busy.id} in that folder: its proof command and screenshots. Try again once that is done.`
+      : `Another coding run (${busy.id}) is already working in that folder. Wait for it or stop it first.`,
+  );
+}
+
 function assertDirectoryFree(directory: string, exceptRunId?: string, team: RunTeam | null = null, readOnly = false): () => void {
   // A project the owner is REMOVING right now, before the run store is asked.
   //
@@ -20484,13 +20528,7 @@ function assertDirectoryFree(directory: string, exceptRunId?: string, team: RunT
       "That project folder is being removed right now. Wait for it to finish, or work somewhere else.",
     );
   }
-  const busy = folderHolder(loadRuns(), directory, team, exceptRunId, readOnly);
-  if (busy) {
-    throw new CodingAgentError(
-      "busy",
-      `Another coding run (${busy.id}) is already working in that folder. Wait for it or stop it first.`,
-    );
-  }
+  refuseHeldFolder(directory, exceptRunId, team, readOnly);
   // CLAIMED HERE, with no await between the read above and this write, and held
   // by the caller until the record is visible to `loadRuns()`.
   //
@@ -20673,6 +20711,7 @@ function endEveryLiveRun(): ChildProcess[] {
   proofScrub.clear();
   proofAfterRestart.clear();
   proofPackWriting.clear();
+  proofInFolder.clear();
   fixRoundUnstarted.clear();
   draftRoundUnstarted.clear();
   runMcpPlan.clear();
