@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { HermesAdapter } from "@/lib/harness/hermes-adapter";
 import { capabilitiesFor, UNKNOWN_FACTS } from "@/lib/harness/capabilities";
 import { HarnessError, type TurnEvent } from "@/lib/harness/transport";
+import { isConnectionDrop } from "@/lib/chat-reconnect";
 
 /**
  * The Hermes adapter reading a STREAMED turn.
@@ -354,11 +355,16 @@ describe("a Hermes stream the box ends because the session did (TASK-2131)", () 
     expect(urls).toEqual(["/setup-api/hermes/chat", "/setup-api/users/me"]);
   });
 
-  it("asks the same for a re-attached page's stream", async () => {
+  it("asks the same for a re-attached page's stream, and waits for the box while the session holds", async () => {
     const { adapter, urls } = adapterWith(() => new Response(null, { status: 204 }));
-    const err = await adapter.attachLiveTurn().catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(HarnessError);
+    const seen: string[] = [];
+    adapter.onStatus((status) => seen.push(status));
+    // Cut off from it again: not a failed reply, and nothing to say about one —
+    // the read after the reconnect finds it, or its answer (TASK-3965).
+    expect(await adapter.attachLiveTurn()).toBeNull();
     expect(urls.at(-1)).toBe("/setup-api/users/me");
+    expect(seen).toEqual(["connecting"]);
+    adapter.disconnect();
   });
 
   it("never asks about a stream that ended with its answer", async () => {
@@ -374,5 +380,69 @@ describe("a Hermes stream the box ends because the session did (TASK-2131)", () 
     );
     await adapter.sendTurn({ text: "Hey", attachments: [], idempotencyKey: "k-done" });
     expect(urls).not.toContain("/setup-api/users/me");
+  });
+});
+
+describe("a box that stops answering (TASK-3965)", () => {
+  const message = { text: "Hey", attachments: [], idempotencyKey: "k-1", sessionKey: "desktop-aaaaaaaaaaaa" };
+
+  /** `post` answers the message; the probe answers while `up`. */
+  function awayBox(post: () => Response) {
+    const box = { up: false, bodies: [] as Array<Record<string, unknown>>, asked: [] as Array<string | undefined> };
+    const fetchImpl = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if (String(url) === "/setup-api/users/me") {
+        if (!box.up) throw new TypeError("Failed to fetch");
+        return new Response("{}");
+      }
+      box.bodies.push(JSON.parse(String(init?.body)));
+      return post();
+    });
+    const adapter = new HermesAdapter(
+      STREAMING_CAPS,
+      (sessionKey) => {
+        box.asked.push(sessionKey);
+        return { devicePairing: { provider: "clawai", model: "deepseek-v4-flash" }, modelsReady: true, sessionKey: sessionKey ?? "desktop" };
+      },
+      fetchImpl as unknown as typeof fetch,
+    );
+    const statuses: string[] = [];
+    adapter.onStatus((status) => statuses.push(status));
+    return { box, adapter, statuses };
+  }
+
+  it.each([
+    ["no answer at all", () => { throw new TypeError("Failed to fetch"); }],
+    ["the tunnel's own error page", () => new Response("<html>502</html>", { status: 502, headers: { "content-type": "text/html" } })],
+    ["an answer cut in the middle", () => sseResponse([frame("delta", { text: "The first half" })])],
+  ])("holds the message for %s, and says so until the box answers again", async (_what, post) => {
+    vi.useFakeTimers();
+    try {
+      const { box, adapter, statuses } = awayBox(post as () => Response);
+      const err = await adapter.sendTurn(message).catch((e: unknown) => e);
+      expect(isConnectionDrop(err)).toBe(true);
+      expect(statuses).toEqual(["connecting"]);
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(statuses).toEqual(["connecting"]);
+      box.up = true;
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(statuses).toEqual(["connecting", "connected"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not hold what the box itself refused", async () => {
+    const { adapter, statuses } = awayBox(() => new Response(JSON.stringify({ error: "The model did not answer." }), { status: 502 }));
+    const err = await adapter.sendTurn(message).catch((e: unknown) => e);
+    expect(isConnectionDrop(err)).toBe(false);
+    expect((err as HarnessError).message).toBe("The model did not answer.");
+    expect(statuses).toEqual([]);
+  });
+
+  it("sends to the conversation the message was typed in, and takes `alreadyTaken` as done", async () => {
+    const { box, adapter } = awayBox(() => new Response(JSON.stringify({ text: "", harness: "hermes", alreadyTaken: true })));
+    expect(await adapter.sendTurn(message)).toMatchObject({ text: "", acknowledgedOnly: true, settled: true });
+    expect(box.asked).toEqual(["desktop-aaaaaaaaaaaa"]);
+    expect(box.bodies[0]).toMatchObject({ sessionKey: "desktop-aaaaaaaaaaaa", turnId: "k-1" });
   });
 });

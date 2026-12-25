@@ -35,7 +35,7 @@ vi.mock("@/lib/harness/hermes-live-turn", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/harness/hermes-live-turn")>();
   return { ...actual, stopLiveTurns: vi.fn(actual.stopLiveTurns) };
 });
-vi.mock("@/lib/harness/transcript-store", () => ({ appendTranscript: appendMock, clearTranscript: vi.fn() }));
+vi.mock("@/lib/harness/transcript-store", () => ({ appendTranscript: appendMock, clearTranscript: vi.fn(), transcriptHasTurn: async () => false }));
 vi.mock("@/lib/harness/hermes-turn-record", () => ({
   withHermesStateHome: (home: string | null | undefined, fn: () => unknown) => {
     stateHomes.push(home);

@@ -4,7 +4,8 @@ import { uuid, type ChatToolSummary } from "@/lib/chat-history-cache";
 import { isSlashCommand, typedResetCommand, type SlashCommand } from "@/lib/chat-slash-commands";
 import type { ConversationSize } from "@/lib/chat-local-fit";
 import { HERMES_AUTO_PROVIDER, hermesProviderLabel } from "@/lib/hermes-providers";
-import { confirmSessionStillValid } from "@/lib/session-expiry";
+import { confirmSessionStillValid, SESSION_PROBE_TIMEOUT_MS, SESSION_PROBE_URL } from "@/lib/session-expiry";
+import { reconnectDelayMs, watchForReturn } from "@/lib/chat-reconnect";
 import { transcriptKeyIsSafe } from "./transcript-key";
 import {
   asHarnessError,
@@ -344,7 +345,12 @@ async function readStreamedTurn(
   };
 
   for (;;) {
-    const { done, value } = await reader.read();
+    // A connection that dies mid-answer rejects the read; it is a stream that
+    // ended without its `done`, judged below. A Stop's own abort is not.
+    const { done, value } = await reader.read().catch((err: unknown) => {
+      if ((err as { name?: unknown } | null)?.name === "AbortError") throw err;
+      return { done: true, value: undefined };
+    });
     if (value) buffer += decoder.decode(value, { stream: true });
     // Frames are separated by a blank line. Split on what is complete and keep
     // the remainder — a chunk boundary lands mid-frame constantly.
@@ -415,10 +421,13 @@ export class HermesAdapter implements HarnessAdapter {
    */
   private readonly inFlight = new Map<string, { controller: AbortController; turnId?: string }>();
   private readonly statusListeners = new Set<(s: HarnessStatus, detail?: string) => void>();
+  /** Ends the wait for a box that stopped answering; null while it answers. */
+  private stopWaiting: (() => void) | null = null;
 
   constructor(
     readonly capabilities: HarnessCapabilities,
-    private readonly context: () => HermesTurnContext,
+    /** The conversation on screen, or the one named: a message held for a dropped connection goes to where it was typed. */
+    private readonly context: (sessionKey?: string) => HermesTurnContext,
     /** See the note on the gateway adapter: the narrow call, not `typeof fetch`. */
     private readonly fetchImpl: FetchLike = (input, init) => fetch(input, init),
   ) {}
@@ -432,9 +441,12 @@ export class HermesAdapter implements HarnessAdapter {
    * `capabilities.hasLiveConnection === false`, which tells the UI not to
    * render a connection banner at all rather than to render a green one about
    * a wire that does not exist.
+   *
+   * What CAN go away is the box itself — the network, a tunnel, its web server.
+   * That is noticed by the request that failed, see `connectionLost`.
    */
   async connect(): Promise<void> {
-    this.emit("connected");
+    if (!this.stopWaiting) this.emit("connected");
   }
 
   /**
@@ -445,6 +457,56 @@ export class HermesAdapter implements HarnessAdapter {
   disconnect(): void {
     for (const { controller } of this.inFlight.values()) controller.abort();
     this.inFlight.clear();
+    this.stopWaiting?.();
+  }
+
+  /**
+   * The box stopped answering this page (TASK-3965): report "connecting", ask
+   * again on the chats' own reconnect ladder until it answers, then report
+   * "connected" — which sends what was held meanwhile.
+   */
+  private connectionLost(): void {
+    if (this.stopWaiting) return;
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const ask = async () => {
+      timer = null;
+      const back = await this.boxAnswers();
+      if (this.stopWaiting !== stop) return;
+      if (!back) { wait(); return; }
+      stop();
+      this.emit("connected");
+    };
+    const wait = () => { timer = setTimeout(() => { void ask(); }, reconnectDelayMs(tries++)); };
+    const unwatch = watchForReturn(() => {
+      if (!timer) return;
+      clearTimeout(timer);
+      tries = 0;
+      void ask();
+    });
+    const stop = () => {
+      unwatch();
+      if (timer) clearTimeout(timer);
+      this.stopWaiting = null;
+    };
+    this.stopWaiting = stop;
+    this.emit("connecting");
+    wait();
+  }
+
+  private async boxAnswers(): Promise<boolean> {
+    try {
+      const res = await this.fetchImpl(SESSION_PROBE_URL, { cache: "no-store", signal: AbortSignal.timeout(SESSION_PROBE_TIMEOUT_MS) });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The connection went away under a message: the chat holds it and sends it again under the same id. */
+  private droppedTurn(cause: unknown): HarnessError {
+    this.connectionLost();
+    return new HarnessError("not-connected", "Not connected", cause);
   }
 
   onStatus(cb: (status: HarnessStatus, detail?: string) => void): () => void {
@@ -482,7 +544,7 @@ export class HermesAdapter implements HarnessAdapter {
     // the time the box has answered the first, and the words after the command
     // belong to the conversation the command was typed in — not to whichever
     // one is on screen by then.
-    const ctx = this.context();
+    const ctx = this.context(req.sessionKey);
     const typed = req.attachments.length === 0 ? typedResetCommand(req.text) : null;
     if (!typed?.tail) return (await this.postTurn(ctx, req, onEvent)).result;
     const started = await this.postTurn(ctx, req);
@@ -607,6 +669,9 @@ export class HermesAdapter implements HarnessAdapter {
           ...(ctx.agent ? { agent: ctx.agent, ...(install !== undefined ? { install } : {}) } : {}),
         }),
         signal: controller.signal,
+      }).catch((err: unknown) => {
+        if (controller.signal.aborted || !turnId) throw err;
+        throw this.droppedTurn(err);
       });
       // A streamed answer is read frame by frame; anything else is one JSON
       // body. The CONTENT TYPE decides, not what we asked for — the route falls
@@ -619,8 +684,12 @@ export class HermesAdapter implements HarnessAdapter {
       // catch relabelled it `upstream` carrying the parser's text, so a 409
       // reached the user as "Unexpected token <" instead of the actionable
       // `invalid-input` the route actually sent.
+      let cut = false;
       const data = isEventStream(res)
-        ? await readStreamedTurn(res, onEvent, () => this.confirmSession())
+        ? await readStreamedTurn(res, onEvent, async () => { cut = await this.confirmSession(); }).catch((err: unknown) => {
+          if (!cut || controller.signal.aborted || !turnId) throw err;
+          throw this.droppedTurn(err);
+        })
         : await readJsonBody(res);
       // Reading the body is where a Stop most often lands — it is the long
       // part of the turn on both paths. On the JSON path a failed parse comes
@@ -634,6 +703,11 @@ export class HermesAdapter implements HarnessAdapter {
       // second window's Stop — and the route answers that with 499. A Stop, so
       // not "Hermes chat failed" under the reply that was stopped.
       if (res.status === 499) throw new HarnessError("aborted", "Stopped.");
+      // A tunnel's or a proxy's own page, for a box that is not there: the
+      // route itself always says why it failed.
+      if (res.status >= 502 && typeof data.error !== "string" && turnId) throw this.droppedTurn(undefined);
+      // This box took the message already, before the connection dropped.
+      if (data.alreadyTaken === true) return { result: { text: "", acknowledgedOnly: true, settled: true }, fresh: false };
       if (!res.ok) {
         throw new HarnessError(
           res.status === 409 || res.status === 400 ? "invalid-input" : "upstream",
@@ -730,6 +804,7 @@ export class HermesAdapter implements HarnessAdapter {
     const resumed = this.sessions.get(key);
     const controller = new AbortController();
     this.inFlight.set(key, { controller });
+    let cut = false;
     try {
       const res = await this.fetchImpl(`${CHAT_ROUTE}?sessionKey=${encodeURIComponent(key)}`, {
         headers: { Accept: "text/event-stream" },
@@ -738,11 +813,16 @@ export class HermesAdapter implements HarnessAdapter {
       });
       if (controller.signal.aborted) throw new HarnessError("aborted", "Stopped.");
       if (!res.ok || res.status === 204 || !isEventStream(res)) return null;
-      const data = await readStreamedTurn(res, onEvent, () => this.confirmSession());
+      const data = await readStreamedTurn(res, onEvent, async () => { cut = await this.confirmSession(); });
       if (controller.signal.aborted) throw new HarnessError("aborted", "Stopped.");
       return this.settledTurn(key, resumed, data);
     } catch (err) {
       if (controller.signal.aborted) throw new HarnessError("aborted", "Stopped.");
+      // Cut off from it again: the read after the reconnect finds it, or its answer.
+      if (cut) {
+        this.connectionLost();
+        return null;
+      }
       throw asHarnessError(err, "upstream");
     } finally {
       if (this.inFlight.get(key)?.controller === controller) this.inFlight.delete(key);
@@ -1034,6 +1114,9 @@ export class HermesAdapter implements HarnessAdapter {
         ...(data?.liveTurn === true ? { liveTurn: true } : {}),
       };
     } catch (err) {
+      // One failed read may be the read's own trouble; a box that answers
+      // nothing at all is away.
+      if (!this.stopWaiting) void this.boxAnswers().then((answers) => { if (!answers) this.connectionLost(); });
       throw asHarnessError(err, "upstream");
     }
   }

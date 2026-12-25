@@ -498,6 +498,11 @@ function parseRecord(line: string): TranscriptRecord | null {
   };
 }
 
+/** Does the conversation already hold the message sent under this id? */
+export async function transcriptHasTurn(turnId: string, key: string = DESKTOP_TRANSCRIPT_KEY): Promise<boolean> {
+  return (await readTranscript(MAX_RECORDS, key)).some((record) => record.role === "user" && record.turnId === turnId);
+}
+
 /**
  * Forget the conversation. Idempotent — "new chat" is a double-clickable
  * button, and a transcript that is already gone is the desired end state.

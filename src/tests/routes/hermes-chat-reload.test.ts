@@ -33,7 +33,10 @@ vi.mock("@/lib/hermes-dashboard-turn", async (importOriginal) => ({
   openDashboardTurn: openTurnMock,
 }));
 vi.mock("child_process", () => ({ spawn: spawnMock }));
-vi.mock("@/lib/harness/transcript-store", () => ({ appendTranscript: appendMock }));
+vi.mock("@/lib/harness/transcript-store", () => ({
+  appendTranscript: appendMock,
+  transcriptHasTurn: async (turnId: string) => appendMock.mock.calls.some(([record]) => record.role === "user" && record.turnId === turnId),
+}));
 vi.mock("@/lib/harness/hermes-turn-record", () => ({
   withHermesStateHome: (_home: unknown, fn: () => unknown) => fn(),
   readHermesTurn: readTurnMock,
@@ -286,6 +289,58 @@ describe("the owner's Stop", () => {
     await reader.cancel();
     await vi.waitFor(() => expect(records().some((r) => r.role === "assistant")).toBe(true));
     expect(records().some((r) => r.variant === "stopped")).toBe(false);
+  });
+});
+
+describe("the same message sent again after the connection dropped (TASK-3965)", () => {
+  const questions = () => records().filter((r) => r.role === "user");
+
+  it("follows the turn it already started instead of running it again", async () => {
+    const turn = gatedTurn();
+    const { reader } = await firstFrames(await POST(post({ message: "Write me a long story", turnId: "turn-1" })));
+    await reader.cancel();
+
+    const again = await POST(post({ message: "Write me a long story", turnId: "turn-1" }));
+    expect(again.headers.get("content-type")).toContain("text/event-stream");
+    turn.release();
+    const events = parse(await again.text());
+    expect(events.map(([name]) => name)).toEqual(["delta", "delta", "done"]);
+    expect(events[2][1]).toMatchObject({ text: "The first half, and the rest." });
+    expect(openTurnMock).toHaveBeenCalledTimes(1);
+    expect(questions()).toHaveLength(1);
+  });
+
+  it("leaves one that was answered meanwhile to the history", async () => {
+    const turn = gatedTurn();
+    const { reader } = await firstFrames(await POST(post({ message: "Write me a long story", turnId: "turn-1" })));
+    await reader.cancel();
+    turn.release();
+    await vi.waitFor(() => expect(hasLiveTurn(KEY)).toBe(false));
+
+    const again = await POST(post({ message: "Write me a long story", turnId: "turn-1" }));
+    expect(await again.json()).toEqual({ text: "", harness: "hermes", alreadyTaken: true });
+    expect(openTurnMock).toHaveBeenCalledTimes(1);
+    expect(questions()).toHaveLength(1);
+  });
+
+  it("runs it once when both copies arrive together", async () => {
+    const turn = gatedTurn();
+    const copies = await Promise.all([1, 2].map(() => POST(post({ message: "Write me a long story", turnId: "turn-1" }))));
+    turn.release();
+    for (const copy of copies) expect(parse(await copy.text()).at(-1)).toMatchObject(["done", { text: "The first half, and the rest." }]);
+    expect(openTurnMock).toHaveBeenCalledTimes(1);
+    expect(questions()).toHaveLength(1);
+  });
+
+  it("still runs one that never arrived, and the same words under a new id", async () => {
+    for (const turnId of ["turn-1", "turn-2"]) {
+      const turn = gatedTurn();
+      const res = await POST(post({ message: "Again", turnId }));
+      turn.release();
+      expect(parse(await res.text()).at(-1)?.[0]).toBe("done");
+    }
+    expect(openTurnMock).toHaveBeenCalledTimes(2);
+    expect(questions().map((r) => r.turnId)).toEqual(["turn-1", "turn-2"]);
   });
 });
 

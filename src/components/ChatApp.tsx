@@ -696,6 +696,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     attachments: ChatAttachment[]
     idempotencyKey: string
   }>>([])
+  // Bumped by each send held, for the drain effect: the page may be back already.
+  const [heldSends, setHeldSends] = useState(0)
 
   // `?email=<uid>` opens that message on arrival — the other end of a card on
   // the gateway's own Control UI chat (TASK-700). That page is a third `webchat`
@@ -1977,6 +1979,13 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         if (startingWaitRef.current === startingWait) startingWaitRef.current = null
       })
     } catch (err) {
+      // The connection went away under the send: it goes out again under the
+      // SAME key once the page is back, and a key starts one turn.
+      if (!attach && isConnectionDrop(err)) {
+        pendingSendsRef.current.push({ text, attachments: [...attachments], idempotencyKey })
+        setHeldSends(n => n + 1)
+        return
+      }
       // A Stop is not a failure and must never become a red bubble. Never render
       // a harness's own error text either: it is written for an operator reading
       // a log and has carried an absolute device path and a session UUID into
@@ -2027,7 +2036,15 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     }
     // The gateway answers on its event stream; that handler paints the reply and
     // ends the run, exactly as it always did.
-    if (result.acknowledgedOnly) return
+    if (result.acknowledgedOnly) {
+      if (runIdRef.current === idempotencyKey) ackedRunRef.current = idempotencyKey
+      // Sent again after a drop, and it had ended already: no event is coming.
+      if (result.settled) {
+        endMissedRunRef.current(idempotencyKey, true)
+        void loadHistory()
+      }
+      return
+    }
     const images = [...(result.media ?? [])]
     const audio = boundedAudio([...(result.audio ?? [])])
     // A protocol sentinel is machinery, never an answer — the same check the
@@ -2133,14 +2150,14 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // message is already in `messages`, so the chat looks responsive while the
     // handshake finishes. A harness with no socket is never "not connected yet",
     // so parking its turns here would hold them for ever waiting on a status
-    // change that has already happened.
-    if (caps.hasLiveConnection && status !== 'connected') {
+    // change that has already happened — unless it lost the box itself.
+    if ((caps.hasLiveConnection && status !== 'connected') || away) {
       pendingSendsRef.current.push({ text, attachments: staged, idempotencyKey })
       return
     }
 
     await dispatchSend(text, staged, idempotencyKey)
-  }, [input, sending, pendingAttachments, caps.hasLiveConnection, status, dispatchSend, applyStreaming, scrollToBottom])
+  }, [input, sending, pendingAttachments, caps.hasLiveConnection, status, away, dispatchSend, applyStreaming, scrollToBottom])
 
   // The Create card — and the Coding Agent app's hand-off buttons — send
   // their one message through CHAT_MESSAGE_EVENT, the way the mascot chat
@@ -2203,6 +2220,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       })()
     } else if (status === 'error') {
       const dropped = pendingSendsRef.current.length
+      // The one on screen is waiting for no answer any more.
+      if (pendingSendsRef.current.some(q => q.idempotencyKey === runIdRef.current)) {
+        setSending(false)
+        runIdRef.current = null
+      }
       pendingSendsRef.current = []
       setMessages(msgs => [...msgs, {
         role: 'system',
@@ -2210,7 +2232,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         timestamp: Date.now(),
       }])
     }
-  }, [status, dispatchSend])
+  }, [status, heldSends, dispatchSend])
 
   const abort = useCallback(async () => {
     // Best effort, as it has always been: a Stop that cannot be delivered leaves
@@ -2219,6 +2241,15 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // harness that answers on a promise the fetch that carries it.
     // A send still waiting for the gateway to finish starting is not sent at all.
     startingWaitRef.current?.abort()
+    // Nor is one held for the connection.
+    const held = pendingSendsRef.current.findIndex(q => q.idempotencyKey === runIdRef.current)
+    if (held !== -1) {
+      pendingSendsRef.current.splice(held, 1)
+      setSending(false)
+      runIdRef.current = null
+      setMessages(prev => [...prev, { role: 'system', text: 'Stopped.', timestamp: Date.now(), variant: 'stopped' }])
+      return
+    }
     if (!adapterRef.current.capabilities.canAbortTurn) return
     await adapterRef.current.abortTurn()
   }, [])

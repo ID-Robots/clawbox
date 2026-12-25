@@ -42,9 +42,10 @@ import {
   readCurrentFromCli,
   type ModelOptionsPayload,
 } from "@/lib/hermes-model-options";
-import { appendTranscript, clearTranscript } from "@/lib/harness/transcript-store";
+import { appendTranscript, clearTranscript, transcriptHasTurn } from "@/lib/harness/transcript-store";
 import {
   beginLiveTurn,
+  claimTurn,
   hasLiveTurn,
   liveTurnResponse,
   liveTurnResponseFor,
@@ -1405,14 +1406,17 @@ interface RoleTurnHold {
 
 export async function POST(request: Request) {
   const roleTurn: RoleTurnHold = { release: () => {}, byLiveTurn: false };
+  // The message's id, held until its turn runs — see `claimTurn`.
+  const claim = { release: () => {} };
   try {
-    return await chatTurn(request, roleTurn);
+    return await chatTurn(request, roleTurn, claim);
   } finally {
+    claim.release();
     if (!roleTurn.byLiveTurn) roleTurn.release();
   }
 }
 
-async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
+async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { release: () => void }) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
   }
@@ -1548,6 +1552,24 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
   // names a file — even an empty entry — is a turn, and counts.
   const namesFile = [body.imagePaths, body.documentPaths].some((v) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0));
   const resetOnly = !namesFile && typedResetCommand(message) !== null;
+  // The same message again, under the id it was sent with: the page lost its
+  // connection and could not know whether the message arrived (TASK-3965). One
+  // that did is followed, or left to the transcript that holds it — never run,
+  // recorded or counted a second time. A typed reset of it is done already.
+  const turnId = typeof body.turnId === "string" && TURN_ID_RE.test(body.turnId) ? body.turnId : undefined;
+  if (turnId) {
+    claim.release = await claimTurn(sessionKey, turnId);
+    const running = hasLiveTurn(sessionKey, turnId);
+    if (running || await transcriptHasTurn(turnId, sessionKey)) {
+      if (resetOnly) {
+        return NextResponse.json({ text: FRESH_SESSION_NOTICE, harness: "hermes", freshSession: true } satisfies TurnPayload);
+      }
+      const followed = running && wantsStream(request)
+        ? liveTurnResponseFor(sessionKey, await listenerSession(request), turnId)
+        : null;
+      return followed ?? NextResponse.json({ text: "", harness: "hermes", alreadyTaken: true });
+    }
+  }
   if (!which.principal.isOwner && !resetOnly) {
     const verdict = admitChatRequest(which.principal.username, await readUserLimits());
     if (!verdict.ok) {
@@ -1782,7 +1804,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
       );
     }
     if (!fresh.tail) {
-      await appendTranscript({ role: "user", text: message, timestamp: Date.now() }, sessionKey);
+      await appendTranscript({ role: "user", text: message, timestamp: Date.now(), ...(turnId ? { turnId } : {}) }, sessionKey);
       await appendTranscript({ role: "assistant", text: FRESH_SESSION_NOTICE, timestamp: Date.now() }, sessionKey);
     }
     return NextResponse.json({ text: FRESH_SESSION_NOTICE, harness: "hermes", freshSession: true } satisfies TurnPayload);
@@ -1889,6 +1911,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
     // OpenClaw history relabels its `[Attached file: …]` lines.
     text: [...documentPaths.map((p) => `📎 ${path.basename(p)}`), shownText].join("\n"),
     timestamp: Date.now(),
+    ...(turnId ? { turnId } : {}),
     ...(imagePaths.length ? { media: imagePaths.map((p) => mediaUrl(p)) } : {}),
   }, sessionKey);
 
@@ -1905,8 +1928,8 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
   // Ended on every way out of this handler but the streamed one, whose turn
   // ends itself when it settles: a live turn that never ended would leave every
   // later page load waiting on an answer that is not coming.
-  const turnId = typeof body.turnId === "string" && TURN_ID_RE.test(body.turnId) ? body.turnId : undefined;
   const live = beginLiveTurn(sessionKey, { turnId });
+  claim.release();
   // An agent role's hold is the live turn's from here: given back when the turn
   // ends, which for a streamed or settled turn is after this handler returns.
   if (role) {

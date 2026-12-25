@@ -385,6 +385,12 @@ export interface TurnResult {
    * not paint `text` as the reply in that case — it is empty by construction.
    */
   readonly acknowledgedOnly?: boolean;
+  /**
+   * With `acknowledgedOnly`: the turn had ALREADY ended when it was asked for
+   * again (a resend after a dropped connection, same idempotency key). Nothing
+   * more arrives for it; the answer is in the transcript.
+   */
+  readonly settled?: boolean;
 }
 
 /**

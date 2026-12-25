@@ -408,6 +408,16 @@ function gatewayError(err: unknown): HarnessError {
   return asHarnessError(err, "upstream");
 }
 
+/**
+ * The answer to a `chat.send` the gateway had already taken under this key:
+ * `started` and `in_flight` are followed by the run's events, these three (the
+ * core's `normalizeTerminalChatSendAckStatus`) by nothing.
+ */
+function turnAlreadyEnded(ack: unknown): boolean {
+  const status = (ack as { status?: unknown } | null | undefined)?.status;
+  return status === "ok" || status === "timeout" || status === "error";
+}
+
 /** The refusal a multi-agent gateway gives a call that names no agent. */
 const AGENT_SELECTION_REQUIRED = "AGENT_SELECTION_REQUIRED";
 
@@ -545,8 +555,9 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     // which is exactly how it would have stayed until the first caller that
     // does, and then a Stop would have looked like a hung send.
     if (req.signal?.aborted) throw new HarnessError("aborted", "Stopped.");
+    let ack: unknown;
     try {
-      await this.link.request("chat.send", {
+      ack = await this.link.request("chat.send", {
         sessionKey: req.sessionKey ?? this.link.sessionKey(),
         message: messageText || "(file attached)",
         deliver: false,
@@ -558,7 +569,7 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     // A Stop that landed while the ack was in flight still ends the run here:
     // the turn is on the gateway, and `abortTurn` is what calls it back.
     if (req.signal?.aborted) throw new HarnessError("aborted", "Stopped.");
-    return { text: "", acknowledgedOnly: true };
+    return { text: "", acknowledgedOnly: true, ...(turnAlreadyEnded(ack) ? { settled: true } : {}) };
   }
 
   /**

@@ -2665,12 +2665,17 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   const pendingModelSwitchResetRef = useRef<{ model: string; label: string; automatic?: boolean } | null>(null)
   // Sends queued while the WS handshake hasn't completed yet. Drained by
   // a useEffect when status flips to 'connected' so the user can type and
-  // hit Enter before the gateway is ready without seeing a hard error.
+  // hit Enter before the gateway is ready without seeing a hard error — and
+  // held here when the connection drops under one, to go out again.
   const pendingSendsRef = useRef<Array<{
     text: string
     attachments: ChatAttachment[]
     idempotencyKey: string
+    /** The conversation it was typed in; absent before the first hello, which names it. */
+    sessionKey?: string
   }>>([])
+  // Bumped by each send held, for the drain effect: the chat may be back already.
+  const [heldSends, setHeldSends] = useState(0)
   // Everything that grows the transcript — the streaming reply, a new
   // message, a queued send, pills, cards, pictures that load late — followed
   // only while the reader is at the bottom: a reader who scrolled up to read
@@ -2766,11 +2771,11 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         : {}),
     }
   }, [loadRoles])
-  const hermesContext = useCallback(() => ({
+  const hermesContext = useCallback((sessionKey = sessionKeyRef.current) => ({
     devicePairing: hermesDeviceRef.current,
     modelsReady: hermesScopeReadyRef.current,
-    sessionKey: sessionKeyRef.current,
-    ...roleTabIdentity(sessionKeyRef.current),
+    sessionKey,
+    ...roleTabIdentity(sessionKey),
   }), [roleTabIdentity])
   // Stable by construction — see HarnessWiring. Everything that moves is read
   // through a ref inside these callbacks, so the object itself never changes
@@ -6785,13 +6790,15 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
      * painting, the same Stop, the same endings.
      */
     attach = false,
+    /** Where a held turn was typed, when it goes out again; the one on screen otherwise. */
+    heldFor?: string,
   ) => {
     // The conversation this turn belongs to. A harness that answers on this
     // promise rather than on a keyed event stream needs it remembered: the
     // owner may be in another tab by the time the reply lands, and painting
     // it there would put one conversation inside another.
-    const keyAtSend = sessionKeyRef.current
-    if (!attach) {
+    const keyAtSend = heldFor ?? sessionKeyRef.current
+    if (!attach && keyAtSend === sessionKeyRef.current) {
       // Tell the box this is where the owner is now, so the phone (or the
       // desktop) they pick up next opens this conversation (TASK-1364). Best
       // effort: the turn does not wait on it and a box that cannot answer
@@ -6919,6 +6926,14 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           if (startingWaitsRef.current.get(keyAtSend) === startingWait) startingWaitsRef.current.delete(keyAtSend)
         })
     } catch (err) {
+      // The connection went away under the send. The gateway may have taken it
+      // or not; either way it goes out again under the SAME key once the chat
+      // is back, and a key starts one turn. Nothing failed, so nothing is said.
+      if (!attach && isConnectionDrop(err)) {
+        pendingSendsRef.current.push({ text, attachments: sendAttachments, idempotencyKey, sessionKey: keyAtSend })
+        setHeldSends(n => n + 1)
+        return
+      }
       // A user-initiated Stop shows nothing, not an error line. Never render a
       // harness's own error text: it is written for an operator reading a log
       // and has carried an absolute device path and a session UUID into the
@@ -7034,7 +7049,17 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     }
     // A harness that merely ACKNOWLEDGED the turn answers on its own event
     // stream; those handlers paint the reply and end the run.
-    if (result.acknowledgedOnly) return
+    if (result.acknowledgedOnly) {
+      if (runIdRef.current === idempotencyKey) ackedRunRef.current = idempotencyKey
+      // Sent again after a drop, and it had ended already: no event is coming.
+      if (result.settled) {
+        settleRun(keyAtSend)
+        if (sessionKeyRef.current !== keyAtSend) return
+        endMissedRunRef.current(idempotencyKey, true)
+        void loadHistory()
+      }
+      return
+    }
     // What the conversation this turn belongs to is held to now. Noted for the
     // key it was SENT on, before the tab check below: the owner may be in
     // another tab by now, and this one's record must be right on their return.
@@ -7105,7 +7130,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // where the batch card appears.
     void settleEmailDrafts()
     runIdRef.current = null
-  }, [adapter, applyToolEvent, nudgeCodingAgent, refreshCodingAgent, nudgeClawdleCards, clearToolCalls, clearClarifies, settleEmailDrafts, settleRun, applyStreaming, refreshChatModelState, noteConversationModel])
+  }, [adapter, applyToolEvent, nudgeCodingAgent, refreshCodingAgent, nudgeClawdleCards, clearToolCalls, clearClarifies, settleEmailDrafts, settleRun, applyStreaming, refreshChatModelState, noteConversationModel, loadHistory])
   useEffect(() => { dispatchTurnRef.current = dispatchTurn }, [dispatchTurn])
 
   // End a run whose last event this chat missed. Its answer is in the
@@ -7207,12 +7232,16 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // Queue only where there is a connection that can be down. A harness with
     // no socket is never "not connected yet", so parking its turns would hold
     // them forever waiting for a status change that has already happened.
-    if (caps.hasLiveConnection && status !== 'connected') {
-      pendingSendsRef.current.push({ text, attachments: sendAttachments, idempotencyKey })
+    // One that lost the box itself is away like any other.
+    if ((caps.hasLiveConnection && status !== 'connected') || away) {
+      pendingSendsRef.current.push({
+        text, attachments: sendAttachments, idempotencyKey,
+        ...(away ? { sessionKey: sessionKeyRef.current } : {}),
+      })
       return
     }
     void dispatchTurn(text, sendAttachments, idempotencyKey)
-  }, [caps, status, dispatchTurn, applyStreaming])
+  }, [caps, status, away, dispatchTurn, applyStreaming])
 
   // Send a line the UI composed itself — a voice transcript, or the question
   // that follows a skill change. Both can arrive while the agent is already
@@ -7506,19 +7535,26 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       pendingSendsRef.current = []
       void (async () => {
         for (const q of queue) {
-          await dispatchTurn(q.text, q.attachments, q.idempotencyKey)
+          await dispatchTurn(q.text, q.attachments, q.idempotencyKey, false, q.sessionKey)
         }
       })()
     } else if (status === 'error') {
       const dropped = pendingSendsRef.current.length
+      const ended = pendingSendsRef.current.some(q => q.idempotencyKey === runIdRef.current)
       pendingSendsRef.current = []
+      // The one on screen is waiting for no answer any more.
+      if (ended) {
+        sendingRef.current = false
+        setSending(false)
+        runIdRef.current = null
+      }
       setMessages(msgs => [...msgs, {
         role: 'system',
         text: `Could not deliver ${dropped} queued message${dropped === 1 ? '' : 's'} — gateway is unreachable.`,
         timestamp: Date.now(),
       }])
     }
-  }, [status, dispatchTurn])
+  }, [status, heldSends, dispatchTurn])
 
   // Abort generation
   const abort = useCallback(async () => {
@@ -7535,6 +7571,16 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     if (runIdRef.current && streamedSpeechRef.current?.runKey === runIdRef.current) stopSpokenReply()
     // A send still waiting for the gateway to finish starting is not sent at all.
     startingWaitsRef.current.get(sessionKeyRef.current)?.abort()
+    // Nor is one held for the connection.
+    const held = pendingSendsRef.current.findIndex(q => q.idempotencyKey === runIdRef.current)
+    if (held !== -1) {
+      pendingSendsRef.current.splice(held, 1)
+      sendingRef.current = false
+      setSending(false)
+      runIdRef.current = null
+      setMessages(prev => [...prev, stoppedMarker()])
+      return
+    }
     try {
       await adapter.abortTurn()
     } catch (err) {
