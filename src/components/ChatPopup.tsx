@@ -7254,8 +7254,9 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // run committing, where the closure still says idle while a run is already
     // in flight — starting here would double-start (TASK-517). A non-empty
     // queue also forces enqueueing, or this send would jump the line. So does
-    // an open question, which would take this text as its answer.
-    if (sending || sendingRef.current || queuedSendsRef.current.length > 0 || openQuestion) {
+    // an open question, which would take this text as its answer, and one being
+    // taken back, whose turn has not ended yet.
+    if (sending || sendingRef.current || queuedSendsRef.current.length > 0 || openQuestion || withdrawingKeysRef.current.has(sessionKeyRef.current)) {
       setQueuedSends(prev => {
         const next = [...prev, { id: uuid(), text: trimmed, attachments: [], ...origin }]
         return next.length > MAX_QUEUED_SENDS ? next.slice(next.length - MAX_QUEUED_SENDS) : next
@@ -7389,7 +7390,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // land while the drain is mid-handoff and the closure still says idle.
     // A queued turn keeps its thumbnails: its chip shows them until it leaves
     // the queue, and the queue releases them then (see queuedPreviewUrlsRef).
-    if (sending || sendingRef.current || queuedSendsRef.current.length > 0 || openQuestion) {
+    if (sending || sendingRef.current || queuedSendsRef.current.length > 0 || openQuestion || withdrawingKeysRef.current.has(sessionKeyRef.current)) {
       // Cap to bound memory; dropping the oldest matches "newest is freshest".
       setQueuedSends(prev => {
         const next = [...prev, { id: uuid(), text, attachments: currentAttachments, asked: true }]

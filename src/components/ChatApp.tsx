@@ -2020,9 +2020,10 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     }
   }, [dispatchSend, applyStreaming])
 
-  const sendMessage = useCallback(async () => {
+  const sendMessage = useCallback(async ({ textOnly = false } = {}) => {
     const text = input.trim()
-    const staged = [...pendingAttachments]
+    // A message another app handed over leaves the owner's files on the strip, as in the mascot chat.
+    const staged = textOnly ? [] : [...pendingAttachments]
     if (!text && staged.length === 0) return
     // Parked on a question, the turn would hold this message for its whole
     // window: take the question back first, then send (TASK-3977). Refused, the
@@ -2154,7 +2155,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // One that came while a question is being taken back waits for that send.
     if (!handoffPendingRef.current || !input.trim() || withdrawing) return
     handoffPendingRef.current = false
-    void sendMessage()
+    void sendMessage({ textOnly: true })
   }, [input, withdrawing, sendMessage])
 
   // Drain queued sends on connect; flush them as system errors on error.
@@ -2963,7 +2964,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           </button>
         ) : (
           <button
-            onClick={sendMessage}
+            onClick={() => void sendMessage()}
             disabled={!sendable || status !== 'connected' || withdrawing}
             title={t("chat.send")}
             style={{

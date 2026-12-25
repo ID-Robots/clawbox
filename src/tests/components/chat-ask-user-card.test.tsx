@@ -16,7 +16,7 @@
  * `{status: "answered", answers}`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import userEvent from "@testing-library/user-event";
 import ChatPopup from "@/components/ChatPopup";
 import ChatApp from "@/components/ChatApp";
@@ -888,6 +888,24 @@ describe("the agent's ask_user question in the ClawBox chat", () => {
       await waitFor(() => expect(sentTexts()).toEqual(["for the first tab"]));
     });
 
+    it("holds a message written after the first one was called off, until the asking turn has ended", async () => {
+      heldAborts = [];
+      listed = [pendingQuestion()];
+      await mountReady();
+      await screen.findByTestId("chat-ask-user");
+      say("called off");
+      await waitFor(() => expect(heldAborts).toHaveLength(1));
+      fireEvent.click(within(screen.getByTestId("chat-queued-send")).getByRole("button"));
+      await waitFor(() => expect(screen.queryByTestId("chat-queued-send")).toBeNull());
+
+      say("this one");
+      await act(settleFrames);
+      expect(sentTexts()).toEqual([]);
+
+      act(() => heldAborts?.[0]());
+      await waitFor(() => expect(sentTexts()).toEqual(["this one"]));
+    });
+
     it("ends the turn that asked, not one started since", async () => {
       heldAborts = [];
       await parked();
@@ -1104,6 +1122,28 @@ describe("the agent's ask_user question in the desktop Chat app (TASK-2943)", ()
     await act(settleFrames);
     expect(sentTexts()).toEqual(["hello"]);
     expect(framesFor("question.resolve")).toHaveLength(1);
+  });
+
+  it.each(["over an open question", "with nothing running"])("sends a message handed over %s without the owner's staged files", async (when) => {
+    await mountApp();
+    if (when.startsWith("over")) {
+      say("hello");
+      await waitFor(() => expect(sentTexts()).toEqual(["hello"]));
+      await raise();
+    }
+    act(() => {
+      window.dispatchEvent(new CustomEvent(CHAT_ATTACH_EVENT, {
+        detail: { name: "plan.pdf", path: "/staged/plan.pdf", type: "application/pdf" },
+      }));
+    });
+    await screen.findByRole("button", { name: /plan\.pdf/ });
+    act(() => {
+      window.dispatchEvent(new CustomEvent(CHAT_MESSAGE_EVENT, { detail: { text: "fix the deployment" } }));
+    });
+
+    await waitFor(() => expect(sentTexts().at(-1)).toBe("fix the deployment"));
+    expect(screen.getByRole("button", { name: /plan\.pdf/ })).toBeEnabled();
+    expect(composer().value).toBe("");
   });
 
   it("closes the command menu while the question is being taken back", async () => {
