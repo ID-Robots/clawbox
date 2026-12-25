@@ -755,8 +755,6 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
     closeBoth(1001, "This ClawBox's settings changed. Reconnecting.");
     return true;
   };
-  recheck = setInterval(closeIfStale, recheckMs);
-  recheck.unref();
 
   const handleClient = (raw) => {
     let frame;
@@ -817,6 +815,9 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
   clientWs.on("error", () => closeBoth(1011));
 
   upstream = connectUpstream();
+  // Both timers start only once the gateway is dialled, so a failed dial leaves none.
+  recheck = setInterval(closeIfStale, recheckMs);
+  recheck.unref();
   // Keep-alive only: a missing pong never ends the chat.
   pingTimer = setInterval(() => {
     if (clientWs.readyState === WebSocket.OPEN) clientWs.ping();

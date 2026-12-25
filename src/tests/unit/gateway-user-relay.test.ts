@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { createRequire } from "module";
 import crypto from "crypto";
 import { EventEmitter } from "events";
@@ -872,19 +872,31 @@ describe("keeping a quiet user chat connected", () => {
     send = vi.fn();
     close = vi.fn();
   }
+  const PING_MS = 30_000;
+  const RECHECK_MS = 2_000;
   let clientWs: StubSocket;
   let upstream: StubSocket;
+  let setIntervalSpy: MockInstance<typeof setInterval>;
+  /** The relay's own timers, told apart by their period: the ping and the settings recheck. */
+  const timerEvery = (ms: number) => {
+    const made = setIntervalSpy.mock.calls.flatMap((call, i) => (call[1] === ms ? [setIntervalSpy.mock.results[i].value] : []));
+    expect(made).toHaveLength(1);
+    return made[0];
+  };
   const open = (token = "gw-token") => relay.relayUserChat({ clientWs, username: "alice", token, identity: null, connectUpstream: () => upstream });
 
   beforeEach(() => {
     vi.useFakeTimers();
+    setIntervalSpy = vi.spyOn(globalThis, "setInterval");
     clientWs = new StubSocket();
     upstream = new StubSocket();
   });
-  afterEach(() => { vi.useRealTimers(); });
+  afterEach(() => {
+    setIntervalSpy.mockRestore();
+    vi.useRealTimers();
+  });
 
   it("pings the browser every 30 seconds, answered or not, on a timer that does not hold the process", () => {
-    const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
     open();
     vi.advanceTimersByTime(29_999);
     expect(clientWs.ping).not.toHaveBeenCalled();
@@ -894,8 +906,7 @@ describe("keeping a quiet user chat connected", () => {
     expect(clientWs.ping).toHaveBeenCalledTimes(4);
     expect(clientWs.close).not.toHaveBeenCalled();
     expect(upstream.ping).not.toHaveBeenCalled();
-    expect(setIntervalSpy.mock.results[0].value.hasRef()).toBe(false);
-    setIntervalSpy.mockRestore();
+    expect(timerEvery(PING_MS).hasRef()).toBe(false);
   });
 
   it("sends no ping to a browser socket that is no longer open", () => {
@@ -912,12 +923,15 @@ describe("keeping a quiet user chat connected", () => {
     ["the browser's socket failed", () => clientWs.emit("error", new Error("reset"))],
     ["the gateway's socket closed", () => upstream.emit("close", 1000, "")],
     ["the gateway's socket failed", () => upstream.emit("error", new Error("refused"))],
-  ])("clears the timer once %s", (_how, end) => {
+  ])("clears the ping and the recheck once %s", (_how, end) => {
+    const clearIntervalSpy = vi.spyOn(globalThis, "clearInterval");
     open();
     vi.advanceTimersByTime(30_000);
     expect(clientWs.ping).toHaveBeenCalledTimes(1);
-    expect(vi.getTimerCount()).toBe(1);
+    const timers = [timerEvery(PING_MS), timerEvery(RECHECK_MS)];
     end();
+    for (const timer of timers) expect(clearIntervalSpy).toHaveBeenCalledWith(timer);
+    clearIntervalSpy.mockRestore();
     expect(vi.getTimerCount()).toBe(0);
     vi.advanceTimersByTime(120_000);
     expect(clientWs.ping).toHaveBeenCalledTimes(1);
