@@ -83,6 +83,16 @@ describe("chat limits on the relay", () => {
     expect(admit).toHaveBeenCalledTimes(1);
   });
 
+  it("counts two messages whose long keys only begin alike", () => {
+    const admit = vi.fn(() => ({ ok: true }));
+    const state = stateWith(admit);
+    for (const end of ["1", "2"]) {
+      const frame = send(`k${end}`, `hi ${end}`);
+      relay.filterClientFrame(state, { ...frame, params: { ...frame.params, idempotencyKey: "k".repeat(128) + end } });
+    }
+    expect(admit).toHaveBeenCalledTimes(2);
+  });
+
   it("counts only turns: reading history or stopping a turn is never limited", () => {
     const admit = vi.fn(() => ({ ok: false, window: "hour", limit: 1, retryAfterSeconds: 60 }));
     const state = stateWith(admit);

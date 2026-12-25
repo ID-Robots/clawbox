@@ -340,17 +340,18 @@ function sentIn(sessionKey) {
   return sent;
 }
 
-/** The key a `chat.send` goes by, "" without one. */
+/** The key a `chat.send` goes by, "" without one — and for one too long to remember whole, which is then a new message each time. */
 function sendKeyOf(params) {
-  return typeof params?.idempotencyKey === "string" ? params.idempotencyKey.slice(0, 128) : "";
+  const key = params?.idempotencyKey;
+  return typeof key === "string" && key.length <= 128 ? key : "";
 }
 
-/** A user's conversation was reset; `sendKey` names the message that follows, if one does. */
-function noteReset(sessionKey, sendKey) {
+/** A user's conversation was reset by the message sent under `sendKey`, if one was; `counted` when words followed the command. */
+function noteReset(sessionKey, sendKey, counted) {
   sentLately.delete(sessionKey);
   if (!sendKey) return;
   const sent = sentIn(sessionKey);
-  sent.counted.add(sendKey);
+  if (counted) sent.counted.add(sendKey);
   sent.reset = sendKey;
 }
 
@@ -361,8 +362,9 @@ function isRecord(value) {
 /**
  * What to do with one frame from the browser, once the handshake is done:
  * `{ toGateway }` to pass it on, `{ toClient }` to answer it here, `{ reset }`
- * to run a reset of the user's own session on the relay's admin socket, or
- * `{}` to drop it.
+ * to run a reset of the user's own session on the relay's admin socket,
+ * `{ notice }` to answer a bare typed reset that was run already, or `{}` to
+ * drop it.
  *
  * A `reset` that came from a typed command carries `chat`, what follows the
  * reset once it has succeeded: `{ send }`, the message after the command as an
@@ -439,7 +441,9 @@ function filterClientFrame(state, frame) {
           return { reset: { id, params: resetParams, chat: { send } } };
         }
         const runId = typeof params.idempotencyKey === "string" && params.idempotencyKey ? params.idempotencyKey.slice(0, 128) : crypto.randomUUID();
-        return { reset: { id, params: resetParams, chat: { notice: { runId, sessionKey: params.sessionKey, action: typed.action } } } };
+        const notice = { runId, sessionKey: params.sessionKey, action: typed.action };
+        if (sendKey && sentIn(params.sessionKey).reset === sendKey) return { notice: { id, ...notice } };
+        return { reset: { id, params: resetParams, chat: { notice } } };
       }
     }
     if (method === "progressCard.put") {
@@ -814,6 +818,7 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
     const out = filterClientFrame(state, frame);
     if (out.toClient) sendClient(out.toClient);
     if (out.toGateway) sendGateway(out.toGateway);
+    if (out.notice) for (const answer of resetNoticeFrames(out.notice.id, out.notice)) sendClient(answer);
     if (out.reset) {
       if (resetInFlight) {
         sendClient(refusalFrame(out.reset.id, "A reset is already running. Try again in a moment."));
@@ -823,7 +828,7 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
       const { id, params, chat } = out.reset;
       runAdminReset({ id, params, connectUpstream, token, identity })
         .then((res) => {
-          if (res.ok) noteReset(params.key, sendKeyOf(chat?.send?.params));
+          if (res.ok) noteReset(params.key, chat ? sendKeyOf(frame.params) : "", !!chat?.send);
           if (closed) return;
           // A `sessions.reset` is answered with the gateway's own answer. So is
           // a typed command whose reset failed: the chat reports the send as

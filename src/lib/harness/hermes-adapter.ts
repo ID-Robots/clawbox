@@ -381,11 +381,13 @@ async function readStreamedTurn(
  * named fields off the result, so an empty object is the honest stand-in and
  * lets the STATUS decide what went wrong.
  */
-async function readJsonBody(res: Response): Promise<Record<string, unknown>> {
+async function readJsonBody(res: Response, onCutOff?: () => void): Promise<Record<string, unknown>> {
   try {
     const parsed = await res.json();
     return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
-  } catch {
+  } catch (err) {
+    // A body that arrived whole and is not JSON is a SyntaxError; any other failure is the connection's.
+    if ((err as { name?: unknown } | null)?.name !== "SyntaxError") onCutOff?.();
     return {};
   }
 }
@@ -690,7 +692,7 @@ export class HermesAdapter implements HarnessAdapter {
           if (!cut || controller.signal.aborted || !turnId) throw err;
           throw this.droppedTurn(err);
         })
-        : await readJsonBody(res);
+        : await readJsonBody(res, () => { cut = true; });
       // Reading the body is where a Stop most often lands — it is the long
       // part of the turn on both paths. On the JSON path a failed parse comes
       // back as an empty object, which would otherwise sail on and be returned
@@ -706,6 +708,8 @@ export class HermesAdapter implements HarnessAdapter {
       // A tunnel's or a proxy's own page, for a box that is not there: the
       // route itself always says why it failed.
       if (res.status >= 502 && typeof data.error !== "string" && turnId) throw this.droppedTurn(undefined);
+      // An answer that broke off half way says nothing: ask again under the same id.
+      if (res.ok && cut && turnId) throw this.droppedTurn(undefined);
       // This box took the message already, before the connection dropped.
       if (data.alreadyTaken === true) return { result: { text: "", acknowledgedOnly: true, settled: true }, fresh: false };
       if (!res.ok) {
@@ -840,7 +844,8 @@ export class HermesAdapter implements HarnessAdapter {
    */
   async abortTurn(turn?: { sessionKey: string; turnId: string }): Promise<void> {
     if (turn) {
-      await this.stopOnBox(turn.sessionKey, turn.turnId, `${await this.roleQuery(this.context(turn.sessionKey))}&only=1`);
+      const told = await this.stopOnBox(turn.sessionKey, turn.turnId, `${await this.roleQuery(this.context(turn.sessionKey))}&only=1`);
+      if (!told) throw this.droppedTurn(undefined);
       return;
     }
     const ctx = this.context();
@@ -855,9 +860,10 @@ export class HermesAdapter implements HarnessAdapter {
   /**
    * Ask the route to stop every turn running under `key`. Best effort and never
    * rejects: Stop is a button, and a box that cannot be reached has nothing to
-   * stop that this page could act on. `role` is {@link roleQuery}'s.
+   * stop that this page could act on. `role` is {@link roleQuery}'s. False when
+   * the box was not there to be told.
    */
-  private async stopOnBox(key: string, turnId: string | undefined, role: string): Promise<void> {
+  private async stopOnBox(key: string, turnId: string | undefined, role: string): Promise<boolean> {
     const query = `sessionKey=${encodeURIComponent(key)}${turnId ? `&turnId=${encodeURIComponent(turnId)}` : ""}${role}`;
     try {
       const res = await this.fetchImpl(`${CHAT_ROUTE}?${query}`, {
@@ -865,8 +871,10 @@ export class HermesAdapter implements HarnessAdapter {
         signal: AbortSignal.timeout(STOP_TIMEOUT_MS),
       });
       if (!res.ok) console.warn("[hermes-adapter] the box did not take the Stop:", res.status);
+      return res.status < 502;
     } catch {
       console.warn("[hermes-adapter] could not reach the box to stop the turn");
+      return false;
     }
   }
 

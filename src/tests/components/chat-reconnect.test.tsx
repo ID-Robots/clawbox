@@ -22,6 +22,7 @@ const MAIN = "agent:main:main";
 const box = {
   up: true,
   ackSends: true,
+  ackStops: true,
   finishAtOnce: false,
   activeRun: false,
   history: [] as Array<Record<string, unknown>>,
@@ -79,6 +80,7 @@ class FakeGateway {
       answer({ runId, status: known ? (box.activeRun ? "in_flight" : "ok") : "started" });
       return;
     }
+    if (frame.method === "chat.abort" && !box.ackStops) return;
     answer({});
   }
 
@@ -146,7 +148,7 @@ function expectCalm(conversation: string) {
 async function start(chat: React.ReactElement) {
   vi.useFakeTimers();
   Object.assign(box, {
-    up: true, ackSends: true, finishAtOnce: false, activeRun: false, runs: [], historyRefusal: null, closeCode: 1006, closeReason: "",
+    up: true, ackSends: true, ackStops: true, finishAtOnce: false, activeRun: false, runs: [], historyRefusal: null, closeCode: 1006, closeReason: "",
     history: [reply("Good morning.", "r0")],
   });
   sockets = [];
@@ -281,6 +283,24 @@ describe.each([
     await act(async () => { live().drop(); });
     await advance(20_000);
     expect(stops()).toHaveLength(1);
+  });
+
+  it("tells the gateway of a Stop again when the connection drops under it", async () => {
+    await type("write a long story");
+    const [{ key, to }] = sends();
+    await gatewayGone();
+    await advance(10_000);
+    await act(async () => { fireEvent.click(screen.getByTitle("chat.stop")); });
+    box.up = true;
+    box.ackStops = false;
+    await advance(20_000);
+    const heard = stops().length;
+    expect(heard).toBeGreaterThan(0);
+    box.ackStops = true;
+    await act(async () => { live().drop(); });
+    await advance(20_000);
+    expect(stops().length).toBeGreaterThan(heard);
+    expect(new Set(stops().map((stop) => JSON.stringify(stop)))).toEqual(new Set([JSON.stringify({ sessionKey: to, runId: key })]));
   });
 
   it("holds a message sent over a socket that is closing until the next one", async () => {

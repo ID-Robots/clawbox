@@ -413,6 +413,7 @@ describe("a box that stops answering (TASK-3965)", () => {
   it.each([
     ["no answer at all", () => { throw new TypeError("Failed to fetch"); }],
     ["the tunnel's own error page", () => new Response("<html>502</html>", { status: 502, headers: { "content-type": "text/html" } })],
+    ["a JSON answer cut in the middle", () => new Response(new ReadableStream({ start: (c) => c.error(new TypeError("network error")) }), { headers: { "content-type": "application/json" } })],
     ["an answer cut in the middle", () => sseResponse([frame("delta", { text: "The first half" })])],
   ])("holds the message for %s, and says so until the box answers again", async (_what, post) => {
     vi.useFakeTimers();

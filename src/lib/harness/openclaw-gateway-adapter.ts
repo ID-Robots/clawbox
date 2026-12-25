@@ -578,8 +578,12 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
    * tell the customer nothing they can act on.
    */
   async abortTurn(turn?: { sessionKey: string; turnId: string }): Promise<void> {
+    if (turn) {
+      await this.link.request("chat.abort", { sessionKey: turn.sessionKey, runId: turn.turnId });
+      return;
+    }
     try {
-      await this.link.request("chat.abort", turn ? { sessionKey: turn.sessionKey, runId: turn.turnId } : { sessionKey: this.link.sessionKey() });
+      await this.link.request("chat.abort", { sessionKey: this.link.sessionKey() });
     } catch {
       // Nothing to abort, or the socket went away first.
     }

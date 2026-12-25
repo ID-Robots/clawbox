@@ -513,7 +513,8 @@ export interface HarnessAdapter {
   /**
    * Kill the in-flight turn. Resolves (no-op) when nothing is running.
    * Precondition: `capabilities.canAbortTurn`. With `turn`, that one alone: a
-   * Stop pressed while the connection was away, delivered after it.
+   * Stop pressed while the connection was away, delivered after it. Rejects
+   * when that Stop was not delivered.
    */
   abortTurn(turn?: { sessionKey: string; turnId: string }): Promise<void>;
 

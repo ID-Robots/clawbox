@@ -770,6 +770,14 @@ describe("a user's chat end to end through the relay", () => {
     expect(seen("sessions.reset")).toHaveLength(3);
   });
 
+  it("answers a bare \"/new\" sent again after a dropped connection without a second reset", async () => {
+    const once = () => browse(port, (send, main) => send(typedSend("b1", main, "/new")), (frame, _send, done) => { if (runFinal([frame], "run-b1")) done(); });
+    await once();
+    const again = await once();
+    expect(seenByGateway.filter((f) => f.method === "sessions.reset")).toHaveLength(1);
+    expect(finalText(runFinal(again, "run-b1"))).toBe("✅ New session started.");
+  });
+
   it("refuses a typed /new or /reset on a session the user does not own, and opens no admin socket for it", async () => {
     const received = await browse(
       port,

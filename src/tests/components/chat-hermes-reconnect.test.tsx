@@ -20,6 +20,10 @@ const box = {
   history: [] as Array<Record<string, unknown>>,
   /** Leaves a message's reply open, for the drop to cut. */
   slow: false,
+  /** The turn still runs, though this page's requests are answered without a stream. */
+  running: false,
+  /** Stops lost on their way to the box. */
+  lostStops: 0,
 };
 /** Every message that reached for the box, whether or not it answered. */
 let posts: Array<{ turnId: string; message: string }> = [];
@@ -63,7 +67,7 @@ function answer(url: string, init?: RequestInit) {
       provider: "clawai", current: "deepseek-v4-flash", defaultModel: "deepseek-v4-flash", reasoning: "off",
     });
   }
-  if (url.includes("/setup-api/chat/history")) return json({ messages: [...box.history] });
+  if (url.includes("/setup-api/chat/history")) return json({ messages: [...box.history], ...(box.running ? { liveTurn: true } : {}) });
   if (url.includes("/setup-api/chat/spoken-history")) return json({ items: [] });
   if (url.includes("/setup-api/hermes/chat") && init?.method === "POST") {
     const { turnId, message } = JSON.parse(String(init.body)) as { turnId: string; message: string };
@@ -104,7 +108,7 @@ describe.each([
 ])("a Hermes box that stops answering and comes back, in %s", (_name, chat) => {
   beforeEach(async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false });
-    Object.assign(box, { up: true, ran: [], slow: false });
+    Object.assign(box, { up: true, ran: [], slow: false, running: false, lostStops: 0 });
     box.history = [row("assistant", "Earlier.")];
     posts = [];
     cut = [];
@@ -116,6 +120,10 @@ describe.each([
       const url = String(input);
       if (url.includes("/setup-api/hermes/chat") && init?.method === "POST") posts.push(JSON.parse(String(init.body)));
       if (!box.up) throw new TypeError("Failed to fetch");
+      if (init?.method === "DELETE" && box.lostStops > 0) {
+        box.lostStops -= 1;
+        throw new TypeError("Failed to fetch");
+      }
       if (init?.method === "DELETE") stops.push(url.slice(url.indexOf("turnId=")));
       return answer(url, init);
     }));
@@ -176,6 +184,33 @@ describe.each([
     expect(posts).toHaveLength(1);
     expect(stops).toEqual([`turnId=${posts[0].turnId}&only=1`]);
     expect(screen.queryByTitle("chat.stop")).toBeNull();
+  });
+
+  it("tells the box of that Stop again when the connection drops under it", async () => {
+    box.slow = true;
+    await type("Tell me a story");
+    await boxGone();
+    await act(async () => { fireEvent.click(screen.getByTitle("chat.stop")); });
+    box.lostStops = 1;
+    box.up = true;
+    await advance(40_000);
+    expect(box.lostStops).toBe(0);
+    expect(stops).toEqual([`turnId=${posts[0].turnId}&only=1`]);
+  });
+
+  it("does not call a reply cut off that the box is still writing", async () => {
+    box.slow = true;
+    await type("Tell me a story");
+    await boxGone();
+    box.running = true;
+    box.up = true;
+    await advance(20_000);
+    expect(posts).toHaveLength(2);
+    expect(screen.queryByText(/The reply was cut off before it finished\./)).toBeNull();
+    box.running = false;
+    box.history.push(row("assistant", "The whole story."));
+    await advance(30_000);
+    expect(screen.getByText("The whole story.")).toBeVisible();
   });
 
   it("sends a message typed while the box is away once, when it is back", async () => {

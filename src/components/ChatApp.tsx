@@ -1054,7 +1054,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // event with it: stop waiting for it.
       if (cutOff && cutOffRunRef.current === cutOff && (cutOff.ended || activeRun !== undefined)) {
         cutOffRunRef.current = null
-        if (cutOff.ended || !activeRun) endMissedRunRef.current(cutOff, chatMsgs[chatMsgs.length - 1]?.role)
+        if (cutOff.ended || !activeRun) endMissedRunRef.current(liveTurn ? { ...cutOff, ended: false } : cutOff, chatMsgs[chatMsgs.length - 1]?.role)
       }
       // Hermes is still answering here: the page was reloaded or opened while a
       // turn ran, perhaps parked on a question (TASK-2117, as ChatPopup). Follow
@@ -2226,8 +2226,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       if (caps.hasLiveConnection && wsRef.current?.readyState !== WebSocket.OPEN) return
       for (const [turnId, sessionKey] of stoppedAwayRef.current) {
         if (sessionKey === null) continue
-        stoppedAwayRef.current.set(turnId, null)
-        void adapter.abortTurn({ sessionKey, turnId })
+        // Owed until the box has it: a drop under this one is followed by another hello.
+        void adapter.abortTurn({ sessionKey, turnId }).then(() => { stoppedAwayRef.current.set(turnId, null) }, () => {})
       }
       const queue = pendingSendsRef.current.splice(0)
       void (async () => {
