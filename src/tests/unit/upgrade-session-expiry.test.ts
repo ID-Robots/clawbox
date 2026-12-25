@@ -224,7 +224,10 @@ beforeAll(async () => {
     [
       'const http = require("http");',
       // "/…/stream" is an answer that never ends by itself, like a chat reply.
-      'const s = http.createServer((req, res) => { if (req.url.endsWith("/stream")) res.write("started"); else res.end("next"); });',
+      // "/…/late" is one that begins only after a second, and "/…/slow" one that
+      // is whole then, like a password change that has to run first.
+      'const answer = (req, res) => { if (/\\/(stream|late)$/.test(req.url)) res.write("started"); else res.end("next"); };',
+      'const s = http.createServer((req, res) => { req.resume(); if (/\\/(slow|late)$/.test(req.url)) setTimeout(answer, 1000, req, res); else answer(req, res); });',
       's.on("upgrade", (req, socket) => socket.destroy());',
       's.listen(Number(process.env.PORT), "127.0.0.1");',
     ].join("\n"),
@@ -700,6 +703,22 @@ describe("a paired phone's open connections (TASK-3923)", () => {
     expect(browser.state.cut).toBe(false);
     expect((await dial("/terminal-ws", phone())).status).toBe(401);
     browser.close();
+  });
+
+  it("the request that ends the session still gets its answer; a stream begun after that, and an upload, are cut", async () => {
+    const send = (pathname: string, body: string, length: number) => new Promise<string>((resolve) => {
+      const req = http.request({ host: "127.0.0.1", port, method: "POST", path: pathname, headers: { cookie: `clawbox_session=${phone()}`, "content-length": length } }, (res) => {
+        let text = "";
+        res.on("data", (d) => { text += d; }).on("error", () => {}).on("close", () => resolve(`${res.statusCode} ${text}${res.complete ? "" : " (cut)"}`));
+      });
+      req.on("error", () => resolve("cut"));
+      req.write(body);
+      if (body.length === length) req.end();
+    });
+    const answers = Promise.all([send("/setup-api/slow", "{}", 2), send("/setup-api/late", "{}", 2), send("/setup-api/slow", "{}", 9)]);
+    await new Promise((r) => setTimeout(r, RECHECK_MS));
+    writeConfig(1, false, false, [PHONE, OTHER]);
+    expect(await answers).toEqual(["200 next", "200 started (cut)", "cut"]);
   });
 
   it("a stream is cut when the phone's session runs out", async () => {

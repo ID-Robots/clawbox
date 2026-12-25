@@ -848,7 +848,7 @@ function handleRequest(req, res) {
   // A paired phone's answer still being sent is held to the socket watch too,
   // as on :80 (TASK-3923).
   const session = ownerSession(req.headers.cookie);
-  if (session && session.pd) {
+  if (session?.pd) {
     res.once("close", upgradeSessionWatch.watch(req.headers.cookie, session, () => res.destroy()));
   }
 
