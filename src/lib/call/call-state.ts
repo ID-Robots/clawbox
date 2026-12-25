@@ -120,11 +120,20 @@ export function formatCallTimer(ms: number): string {
  * cannot be component state. */
 
 let lineHolder: symbol | null = null;
+const lineWatchers = new Set<() => void>();
+const holdLine = (holder: symbol | null) => { lineHolder = holder; for (const watcher of [...lineWatchers]) watcher(); };
+
+/** A call has the line, whichever chat placed it: no composer opens the microphone meanwhile. */
+export const isCallLineTaken = () => lineHolder !== null;
+export function watchCallLine(watcher: () => void): () => void {
+  lineWatchers.add(watcher);
+  return () => { lineWatchers.delete(watcher); };
+}
 
 /** Take the page's one line, or null when another chat's call has it. */
 export function claimCallLine(): { release: () => void } | null {
   if (lineHolder) return null;
   const me = Symbol("call");
-  lineHolder = me;
-  return { release: () => { if (lineHolder === me) lineHolder = null; } };
+  holdLine(me);
+  return { release: () => { if (lineHolder === me) holdLine(null); } };
 }

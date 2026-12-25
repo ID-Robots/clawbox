@@ -452,6 +452,7 @@ const table: Record<string, string> = {
   "call.settings.checking": "Verifica di ciò che le chiamate possono usare…",
   "call.settings.engine": "Tipo di chiamata",
   "call.settings.engineHint": "«Automatico» usa la chiamata dal vivo se hai effettuato l'accesso con ChatGPT, altrimenti la chiamata semplice.",
+  "call.settings.engineHintSimple": "«Automatico» usa la chiamata semplice su questa ClawBox.",
   "call.settings.intro": "Parla con il tuo assistente dalla chat, come al telefono.",
   "call.settings.ready": "Pronto. Una chiamata userebbe: {engine}.",
   "call.settings.saveFailed": "Salvataggio non riuscito. Riprova.",

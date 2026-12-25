@@ -7,8 +7,20 @@ import { resetHarnessCache } from "@/lib/client-harness";
 import { OPEN_AGENT_ROLE_CHAT_EVENT, type OpenAgentRoleChatDetail } from "@/lib/agent-roles";
 import { installHermesBox, mountHermesChat, type HermesBox } from "@/tests/helpers/hermes-chat-box";
 import { translations } from "@/lib/translations";
+import type { CallEngine } from "@/lib/call/engine";
+import type { SimpleCallOptions } from "@/lib/call/engine-simple";
+import { FakeMic } from "@/tests/helpers/fake-call";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+/** The call's engine without its own microphone and voice: a test says the words itself. */
+let sayInCall: SimpleCallOptions["sendTurn"];
+vi.mock("@/lib/call/engine-simple", () => ({
+  createSimpleCallEngine: (options: SimpleCallOptions): CallEngine => {
+    sayInCall = options.sendTurn;
+    return { id: "simple", fullDuplex: false, start: async () => {}, setMuted() {}, interrupt() {}, outputLevel: () => 0, stop: async () => {} };
+  },
+}));
 
 vi.mock("@/lib/i18n", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/i18n")>();
@@ -666,5 +678,57 @@ describe("a role chat on Hermes", () => {
     fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
     await settle(80);
     expect(box.chatPosts).toHaveLength(0);
+  });
+
+  describe("with a voice call placed from its tab", () => {
+    async function calling() {
+      installRoles();
+      const base = globalThis.fetch;
+      const answers = { tabsLeft: null as unknown[] | null };
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/setup-api/users/me")) return { ok: true, json: async () => ({ username: "owner", isOwner: true }) };
+        if (url.includes("/setup-api/call/readiness")) return { ok: true, json: async () => ({ engine: "simple", reason: null, pending: false, preference: "auto", voice: "cove", available: { "openclaw-live": false, simple: true }, liveSupported: false, assistantName: null }) };
+        if (url.includes("/setup-api/chat/tabs") && answers.tabsLeft) return { ok: true, json: async () => ({ tabs: answers.tabsLeft }) };
+        return base(input, init);
+      }));
+      const mic = new FakeMic();
+      Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+      Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia: async () => mic }, configurable: true });
+      vi.stubGlobal("MediaRecorder", class {});
+      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+      await mountHermesChat(box);
+      await openRole();
+      await waitFor(() => expect(tabs()).toHaveLength(2));
+      const key = activeTab()!.getAttribute("data-session-key")!;
+      fireEvent.click(await screen.findByTestId("chat-call"));
+      await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Listening"));
+      const say = (text: string) => act(async () => { await sayInCall({ text, idempotencyKey: "k", sessionKey: key }).catch(() => {}); });
+      return { mic, key, say, answers };
+    }
+
+    it("goes on, with the role, while the owner looks at another tab", async () => {
+      const { mic, key, say } = await calling();
+      fireEvent.click(tabs()[0]);
+      await waitFor(() => expect(activeTab()).toBe(tabs()[0]));
+      await settle(50);
+      expect(mic.tracks[0].readyState).toBe("live");
+      await say("What have you found?");
+      expect(box.chatPosts.at(-1)).toMatchObject({ message: "What have you found?", sessionKey: key, agent: ROLE.agentId });
+    });
+
+    it.each(["here", "on another device"])("ends when that tab is closed %s: nothing said later reaches a conversation without its role", async (where) => {
+      const { mic, key, answers } = await calling();
+      if (where === "here") {
+        fireEvent.click(screen.getByTestId("chat-tab-close"));
+      } else {
+        answers.tabsLeft = [];
+        fireEvent.click(tabs()[0]);
+      }
+      await waitFor(() => expect(tabs().map((tab) => tab.getAttribute("data-session-key"))).not.toContain(key));
+      expect(mic.tracks[0].readyState).toBe("ended");
+      expect(screen.getByTestId("call-status").textContent).toBe("Call ended");
+      expect(box.chatPosts).toHaveLength(0);
+    });
   });
 });

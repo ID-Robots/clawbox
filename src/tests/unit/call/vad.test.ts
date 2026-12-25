@@ -53,6 +53,30 @@ describe("the end of an utterance", () => {
   });
 });
 
+describe("the room and the voice", () => {
+  it("a long even voice does not become the noise it is compared with", () => {
+    const { heard } = hear([room(1_200, -70), { ms: 6_000, db: -30 }, room(1_500, -70)]);
+    expect(heard.map((e) => e.t)).toEqual(["onset", "start", "end"]);
+    expect(heard[2]).toMatchObject({ reason: "silence", voicedMs: 5_980 });
+  });
+
+  it("a call that starts in a noisy room settles in it, also after a first moment of nothing", () => {
+    for (const before of [0, 200]) {
+      const { heard, vad, at } = hear([room(before, -100), room(6_000, -44)]);
+      expect(heard.filter((e) => e.t === "end")).toHaveLength(1);
+      expect(heard.at(-1)!.at).toBeLessThan(5_000);
+      expect(hear([{ ms: 1_000, db: -22 }, room(1_000, -44)], { vad, from: at }).heard.map((e) => e.t)).toEqual(["onset", "start", "end"]);
+    }
+  });
+
+  it("a fan switched on during the call is one utterance at most, and then the room", () => {
+    const { heard, vad, at } = hear([room(5_000), room(45_000, -44)]);
+    expect(heard.map((e) => e.t)).toEqual(["onset", "start", "end"]);
+    expect(heard[2]).toMatchObject({ reason: "max" });
+    expect(hear([{ ms: 1_000, db: -22 }, room(1_000, -44)], { vad, from: at }).heard.map((e) => e.t)).toEqual(["onset", "start", "end"]);
+  });
+});
+
 describe("what is not an utterance", () => {
   it("a knock shorter than 200 ms never starts one", () => {
     const { heard } = hear([room(1_500), { ms: 100, db: -12 }, room(1_500)]);

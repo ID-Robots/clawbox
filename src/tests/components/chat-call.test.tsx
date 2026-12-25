@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CallSettings from "@/components/CallSettings";
 import { CallButton, placeEndedCalls, useChatCall, type ChatCallOptions } from "@/components/ChatCall";
 import type { CallReadiness } from "@/lib/call/pick";
-import type { EndedCall } from "@/lib/call/ended-call";
+import { callLinesFromHistory, type EndedCall } from "@/lib/call/ended-call";
 import type { CallEngine } from "@/lib/call/engine";
 import type { SimpleCallOptions } from "@/lib/call/engine-simple";
 import type { ChatMessage } from "@/lib/chat-history-cache";
@@ -15,10 +15,11 @@ import { FakeGatewaySocket, FakeMic, FakePeer, fakeTalkGateway } from "@/tests/h
 
 /** The simple engine without its microphone and voice: a test says the words itself. */
 let say: SimpleCallOptions["sendTurn"];
+const interrupt = vi.fn();
 vi.mock("@/lib/call/engine-simple", () => ({
   createSimpleCallEngine: (options: SimpleCallOptions): CallEngine => {
     say = options.sendTurn;
-    return { id: "simple", fullDuplex: false, start: async () => {}, setMuted() {}, interrupt() {}, outputLevel: () => 0, stop: async () => {} };
+    return { id: "simple", fullDuplex: false, start: async () => {}, setMuted() {}, interrupt, outputLevel: () => 0, stop: async () => {} };
   },
 }));
 
@@ -132,6 +133,16 @@ describe("the Call button", () => {
     await waitFor(() => expect(screen.queryByTestId("chat-call")).toBeNull());
   });
 
+  it("does not keep an engine the owner has just chosen against", async () => {
+    readiness = { engine: "simple", preference: "simple" };
+    mountChat();
+    await screen.findByTestId("chat-call");
+    readiness = { engine: null, reason: null, pending: true, preference: "openclaw-live", assistantName: null };
+    act(() => { window.dispatchEvent(new Event(CALL_SETTINGS_CHANGED_EVENT)); });
+    await waitFor(() => expect(screen.queryByTestId("chat-call")).toBeNull());
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["no engine", { engine: null, reason: "no_engine" as const }],
     ["no answer from the box", null],
@@ -191,6 +202,98 @@ describe.each([["phone", true, "call-screen"], ["desktop", false, "call-card"]])
     expect(screen.getByRole("alert").textContent).toBe("The call connection was lost.");
     fireEvent.click(screen.getByTestId(small ? "call-error-close" : "call-failure-close"));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull(), { timeout: 3_000 });
+  });
+});
+
+describe("the full screen of a phone", () => {
+  beforeEach(() => { phone = true; interrupt.mockClear(); });
+
+  /** Called from the keyboard: the focus is on the Call button. */
+  async function calledByKey() {
+    const chat = mountChat();
+    (await screen.findByTestId("chat-call")).focus();
+    await chat.call();
+    return chat;
+  }
+
+  it("keeps Tab to itself, starts on the call and not on a button, and Escape does not hang up", async () => {
+    await calledByKey();
+    const view = screen.getByTestId("call-screen");
+    expect(document.activeElement).toBe(view);
+    const [first, last] = [screen.getByTestId("call-minimise"), screen.getByTestId("call-mute")];
+    fireEvent.keyDown(view, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(last);
+    fireEvent.keyDown(last, { key: "Tab" });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(last);
+    expect(screen.getByTestId("log").closest("[inert]")).not.toBeNull();
+    fireEvent.keyDown(last, { key: "Escape" });
+    expect(screen.getByTestId("call-status").textContent).toBe("Say hello");
+    expect(mics[0].tracks[0].readyState).toBe("live");
+  });
+
+  it("gives the focus back: to the bar while it is small, to where it came from at the end", async () => {
+    await calledByKey();
+    fireEvent.click(screen.getByTestId("call-minimise"));
+    // The Call button waits while a call is up, so it cannot take it.
+    expect(document.activeElement).toBe(screen.getByTestId("call-restore"));
+    expect(document.querySelector("[inert]")).toBeNull();
+    fireEvent.click(screen.getByTestId("call-restore"));
+    expect(document.activeElement).toBe(screen.getByTestId("call-screen"));
+    fireEvent.click(screen.getByTestId("call-end"));
+    await waitFor(() => expect(screen.queryByTestId("call-screen")).toBeNull(), { timeout: 3_000 });
+    expect(document.activeElement).toBe(screen.getByTestId("chat-call"));
+    expect(document.querySelector("[inert]")).toBeNull();
+  });
+
+  it("still takes Space for an interruption of a simple call", async () => {
+    readiness = { engine: "simple" };
+    mountChat();
+    fireEvent.click(await screen.findByTestId("chat-call"));
+    await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Listening"));
+    fireEvent.keyDown(document.activeElement!, { key: " ", code: "Space" });
+    expect(interrupt).toHaveBeenCalledTimes(1);
+  });
+
+  it("scrolls what is above End and Mute on a short screen, and never them", async () => {
+    readiness = { engine: "simple" };
+    mountChat();
+    fireEvent.click(await screen.findByTestId("chat-call"));
+    const hint = await screen.findByTestId("call-slow-mode");
+    const scroller = screen.getByTestId("call-scroll");
+    expect(scroller.style.overflowY).toBe("auto");
+    expect(scroller.style.minHeight).toBe("0px");
+    expect(scroller.contains(hint)).toBe(true);
+    for (const id of ["call-end", "call-mute", "call-minimise"]) expect(scroller.contains(screen.getByTestId(id)), id).toBe(false);
+  });
+});
+
+describe("the desktop card, dragged", () => {
+  /** jsdom lays nothing out: the pill is 40 px high and the card 200, in a window of 1000 by 800. */
+  beforeEach(() => {
+    vi.stubGlobal("innerWidth", 1000);
+    vi.stubGlobal("innerHeight", 800);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(300);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return this.dataset.testid === "call-pill" ? 40 : 200; });
+  });
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+  it.each([
+    ["at the bottom edge comes back up with its End button in the window", 790, "600px"],
+    ["where the whole card fits comes back in the same place", 300, "300px"],
+  ])("small, %s", async (_what, y, top) => {
+    const chat = mountChat();
+    await chat.call();
+    fireEvent.click(screen.getByTestId("call-minimise"));
+    const pill = screen.getByTestId("call-pill");
+    fireEvent.pointerDown(pill, { button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+    fireEvent.pointerMove(pill, { pointerId: 1, clientX: 100, clientY: y });
+    fireEvent.pointerUp(pill, { pointerId: 1 });
+    expect(pill.style.top).toBe(`${Math.min(y, 760)}px`);
+    fireEvent.click(screen.getByTestId("call-restore"));
+    const card = screen.getByTestId("call-card");
+    expect([card.style.left, card.style.top]).toEqual(["100px", top]);
   });
 });
 
@@ -305,6 +408,13 @@ describe("the call that was", () => {
     expect(screen.queryByTestId("call-transcript")).toBeNull();
   });
 
+  it("never takes another call's rows for its own, and still goes by the clock for rows without an id", () => {
+    const row = (id: string | undefined, text: string) => ({ id, role: "user", content: [{ type: "text", text }], provenance: { kind: "realtime_voice" }, timestamp: 20_000 });
+    const silent = { voiceSessionId: "vs-1", startedAt: 1_000, durationMs: 5_000 };
+    expect(callLinesFromHistory({ messages: [row("voice:vs-2:e1", "The next call.")] }, silent)).toEqual([]);
+    expect(callLinesFromHistory({ messages: [row("voice:vs-2:e1", "The next call."), row(undefined, "Mine."), row("m-7", "Mine too.")] }, silent).map((line) => line.text)).toEqual(["Mine.", "Mine too."]);
+  });
+
   it("falls back to what the page heard while the history has not got it", async () => {
     await finished();
     fireEvent.click(await screen.findByTestId("call-ended-card"));
@@ -324,11 +434,39 @@ describe("Settings → Voice → Calls", () => {
     render(<CallSettings />);
     await waitFor(() => expect(screen.getByTestId("call-readiness").textContent).toBe("Ready. A call would use: Live call (GPT-Live)."));
     expect([...screen.getByTestId("call-engine").querySelectorAll("option")].map((option) => option.value)).toEqual(["auto", "openclaw-live", "simple"]);
+    expect(screen.getByTestId("call-engine-hint").textContent).toContain("signed in with ChatGPT");
     fireEvent.change(screen.getByTestId("call-engine"), { target: { value: "simple" } });
     await waitFor(() => expect(posted).toEqual([{ engine: "simple" }]));
     await waitFor(() => expect((screen.getByTestId("call-voice") as HTMLSelectElement).disabled).toBe(false));
     fireEvent.change(screen.getByTestId("call-voice"), { target: { value: "maple" } });
     await waitFor(() => expect(posted).toEqual([{ engine: "simple" }, { voice: "maple" }]));
+  });
+
+  it("shows what the box holds once a pick is saved: also a change from another tab", async () => {
+    render(<CallSettings />);
+    const engine = () => (screen.getByTestId("call-engine") as HTMLSelectElement).value;
+    await waitFor(() => expect(screen.getByTestId("call-readiness").textContent).toContain("Ready"));
+    // The box answers the save, but not yet the question after it: the pick stands.
+    let answer!: () => void;
+    const asked = new Promise<void>((resolve) => { answer = resolve; });
+    const real = doFetch.getMockImplementation()!;
+    doFetch.mockImplementation(async (url: URL | string, init?: RequestInit) => {
+      if (String(url).includes("/setup-api/call/readiness")) await asked;
+      return real(url, init);
+    });
+    fireEvent.change(screen.getByTestId("call-engine"), { target: { value: "simple" } });
+    await waitFor(() => expect((screen.getByTestId("call-engine") as HTMLSelectElement).disabled).toBe(false));
+    expect(engine()).toBe("simple");
+    readiness = { engine: "simple", preference: "simple" };
+    await act(async () => { answer(); });
+    await waitFor(() => expect(screen.getByTestId("call-readiness").textContent).toContain("Simple call"));
+    expect(engine()).toBe("simple");
+    // Another tab chose the live call and another voice; this one asks again.
+    readiness = { preference: "openclaw-live", voice: "maple" };
+    act(() => { window.dispatchEvent(new Event(CALL_SETTINGS_CHANGED_EVENT)); });
+    await waitFor(() => expect(screen.getByTestId("call-readiness").textContent).toContain("Live call"));
+    expect(engine()).toBe("openclaw-live");
+    expect((screen.getByTestId("call-voice") as HTMLSelectElement).value).toBe("maple");
   });
 
   it("says why there is no Call button", async () => {
@@ -342,7 +480,10 @@ describe("Settings → Voice → Calls", () => {
   it("does not offer the live call where it can never work", async () => {
     readiness = { engine: "simple", liveSupported: false, assistantName: null, available: { "openclaw-live": false, simple: true } };
     render(<CallSettings />);
+    // Not promised before the box has answered either.
+    expect(screen.queryByTestId("call-engine-hint")).toBeNull();
     await waitFor(() => expect(screen.queryByTestId("call-voice")).toBeNull());
+    expect(screen.getByTestId("call-engine-hint").textContent).toBe("Automatic uses the simple call on this ClawBox.");
     expect([...screen.getByTestId("call-engine").querySelectorAll("option")].map((option) => option.value)).toEqual(["auto", "simple"]);
   });
 });

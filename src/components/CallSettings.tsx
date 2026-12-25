@@ -31,6 +31,13 @@ export default function CallSettings() {
   const [picked, setPicked] = useState<{ engine?: string; voice?: string }>({});
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  // A pick stands until the box has answered after it was saved; from then on
+  // the box's word does, also for a choice made in another tab.
+  const [seen, setSeen] = useState(readiness);
+  if (readiness !== seen) {
+    setSeen(readiness);
+    if (!saving) setPicked({});
+  }
 
   const save = async (change: { engine: string } | { voice: string }) => {
     setPicked((prev) => ({ ...prev, ...change }));
@@ -74,7 +81,13 @@ export default function CallSettings() {
             {choices.map((id) => <option key={id} value={id}>{engineName(id)}</option>)}
           </select>
         </div>
-        <p className={`${MUTED} mt-1.5`}>{tr("call.settings.engineHint", "Automatic uses the live call when you are signed in with ChatGPT, and the simple call otherwise.")}</p>
+        {readiness && (
+          <p data-testid="call-engine-hint" className={`${MUTED} mt-1.5`}>
+            {readiness.liveSupported
+              ? tr("call.settings.engineHint", "Automatic uses the live call when you are signed in with ChatGPT, and the simple call otherwise.")
+              : tr("call.settings.engineHintSimple", "Automatic uses the simple call on this ClawBox.")}
+          </p>
+        )}
       </div>
       {readiness?.liveSupported !== false && (
         <div>

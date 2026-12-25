@@ -1,5 +1,6 @@
 export const dynamic = "force-dynamic";
 
+import { readJsonObject } from "@/lib/bounded-json";
 import { speechTextFor, SPEECH_MAX_CHARS } from "@/lib/speech-text";
 import { getVoiceAutoReply } from "@/lib/voice-reply";
 import { hasOwnerSession } from "@/lib/owner-session";
@@ -39,6 +40,9 @@ import { pickReplyFormat } from "@/lib/voice-reply-format";
  * came (src/lib/voice-reply-format.ts, src/lib/tts-compress.ts).
  */
 
+/** Far above any reply's words, and all that is ever read of a request, a call's included. */
+const MAX_BODY_BYTES = 64 * 1024;
+
 export async function POST(req: Request) {
   // From OUR page only: the owner's cookie rides on a POST any other site
   // fires at the box, and a spoken reply through the cloud voice is billed
@@ -47,17 +51,15 @@ export async function POST(req: Request) {
   if (!isSameOriginRequest(req)) return refuse("Spoken replies only work from this ClawBox's own pages.", "cross_origin", 403);
   // Read before the switch is asked about, because only the body can say this
   // is a call; an unreadable one is refused after it, as it always was.
-  let body: unknown;
-  let readable = true;
-  try {
-    body = await req.json();
-  } catch {
-    readable = false;
-  }
-  const { text: raw, formats, purpose } = (body ?? {}) as { text?: unknown; formats?: unknown; purpose?: unknown };
+  const read = await readJsonObject(req, MAX_BODY_BYTES);
+  const { text: raw, formats, purpose }: { text?: unknown; formats?: unknown; purpose?: unknown } = read.ok ? read.body : {};
   const inCall = purpose === "call" && (await hasOwnerSession(req));
   if (!inCall && !(await getVoiceAutoReply())) return refuse("Spoken replies are switched off in Settings → Voice.", "switched_off", 409);
-  if (!readable) return refuse("Invalid request body", "bad_request", 400);
+  if (!read.ok) {
+    return read.reason === "too_long"
+      ? refuse("That is too long to say.", "too_long", 413)
+      : refuse("Invalid request body", "bad_request", 400);
+  }
   const text = typeof raw === "string" ? speechTextFor(raw, SPEECH_MAX_CHARS) : "";
   if (!text) return refuse("Nothing to say.", "bad_text", 400);
   const format = pickReplyFormat(formats);

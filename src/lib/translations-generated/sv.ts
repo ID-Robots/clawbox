@@ -452,6 +452,7 @@ const table: Record<string, string> = {
   "call.settings.checking": "Kontrollerar vad samtal kan använda…",
   "call.settings.engine": "Samtalstyp",
   "call.settings.engineHint": "”Automatiskt” använder livesamtal när du är inloggad med ChatGPT, och annars det enkla samtalet.",
+  "call.settings.engineHintSimple": "”Automatiskt” använder det enkla samtalet på den här ClawBoxen.",
   "call.settings.intro": "Prata med din assistent från chatten, som i telefon.",
   "call.settings.ready": "Klart. Ett samtal skulle använda: {engine}.",
   "call.settings.saveFailed": "Det gick inte att spara. Försök igen.",

@@ -9,6 +9,10 @@
  * less than 300 ms of voice is a door or a cough and is dropped. While the
  * assistant speaks the bar is 250 ms, so its own echo does not cut it off.
  *
+ * An utterance is measured against the room as it was when it began: a long
+ * even voice must not turn into the noise it is compared with. A fan switched
+ * on during the call is one utterance of 30 s, and the room from then on.
+ *
  * Measured by the CLOCK, not by counting samples: a browser slows a hidden
  * tab's timers down, and a counted 700 ms would then last half a minute.
  */
@@ -63,6 +67,8 @@ export function createVad(options: { startMs?: number } = {}): Vad {
   let lastVoiceAt = 0;
   let firstFrameAt: number | null = null;
   let buckets: { at: number; min: number }[] = [];
+  /** The utterance's own threshold; null for one that began before the room was known, as in a noisy one. */
+  let held: number | null = null;
 
   const noteFloor = (db: number, at: number) => {
     firstFrameAt ??= at;
@@ -72,8 +78,9 @@ export function createVad(options: { startMs?: number } = {}): Vad {
     buckets = buckets.filter((b) => at - b.at <= FLOOR_WINDOW_MS);
   };
 
+  const roomKnown = (at: number) => firstFrameAt !== null && at - firstFrameAt >= FLOOR_WARMUP_MS;
   const threshold = (at: number) => {
-    if (firstFrameAt === null || at - firstFrameAt < FLOOR_WARMUP_MS) return VAD_ABSOLUTE_DB;
+    if (!roomKnown(at)) return VAD_ABSOLUTE_DB;
     const floor = Math.min(FLOOR_MAX_DB, ...buckets.map((b) => b.min));
     return Math.max(floor + VAD_MARGIN_DB, VAD_ABSOLUTE_DB);
   };
@@ -82,11 +89,13 @@ export function createVad(options: { startMs?: number } = {}): Vad {
     push(rms, at) {
       const db = levelToDb(rms);
       noteFloor(db, at);
-      const loud = db > threshold(at);
+      const bar = phase === "quiet" || held === null ? threshold(at) : held;
+      const loud = db > bar;
 
       if (phase === "quiet") {
         if (!loud) return null;
         phase = "onset";
+        held = roomKnown(at) ? bar : null;
         firstVoiceAt = at;
         lastVoiceAt = at;
         return { t: "onset" };

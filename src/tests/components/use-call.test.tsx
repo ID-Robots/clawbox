@@ -185,6 +185,21 @@ describe("the microphone", () => {
     expect(peers).toHaveLength(0);
   });
 
+  it("is let go, once and with the reason, the moment the session is closed under an unanswered offer", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const rig = setup();
+    await rig.press();
+    expect(rig.result.current.state.phase).toBe("connecting");
+    expect(liveTracks()).toHaveLength(1);
+    const say = (type: string, message?: string) => rig.socket.frame("talk.event", { voiceSessionId: "vs-1", talkEvent: { type, payload: { message } } });
+    act(() => { say("session.error", "ChatGPT authentication failed"); say("session.closed"); say("session.closed"); });
+    expect(liveTracks()).toHaveLength(0);
+    expect(rig.result.current.state.phase).toBe("error");
+    expect(rig.result.current.failure?.code).toBe("auth_failed");
+    await settle();
+    expect(rig.gateway.of("talk.client.close")).toHaveLength(1);
+  });
+
   it("refused by the browser: the owner reads why, and nothing was asked of the gateway", async () => {
     getUserMedia.mockRejectedValue(new DOMException("no", "NotAllowedError"));
     const rig = setup();
@@ -275,6 +290,16 @@ describe("a call that is up", () => {
     expect(rig.result.current.state.phase).toBe("working");
     act(() => rig.result.current.hangUp());
     expect(rig.ended[0].sessionKey).toBe("agent:main:main");
+  });
+
+  it("ends when its own conversation is deleted, and not for another's", async () => {
+    const rig = setup();
+    await rig.press();
+    act(() => rig.result.current.hangUpIn("agent:main:other"));
+    expect(rig.result.current.state.phase).toBe("listening");
+    act(() => rig.result.current.hangUpIn("agent:main:main"));
+    expect(liveTracks()).toHaveLength(0);
+    expect(rig.result.current.state).toMatchObject({ phase: "ended", endReason: "hangup" });
   });
 
   it("leaves a card with how long it was and what was said, and is idle again after 1.5 s", async () => {

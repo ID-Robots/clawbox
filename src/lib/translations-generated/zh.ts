@@ -452,6 +452,7 @@ const table: Record<string, string> = {
   "call.settings.checking": "正在检查通话可以使用的方式…",
   "call.settings.engine": "通话方式",
   "call.settings.engineHint": "“自动”会在你已登录 ChatGPT 时使用实时通话，否则使用简易通话。",
+  "call.settings.engineHintSimple": "在这台 ClawBox 上，“自动”使用简易通话。",
   "call.settings.intro": "在聊天中像打电话一样与你的助手交谈。",
   "call.settings.ready": "已就绪。通话将使用：{engine}。",
   "call.settings.saveFailed": "无法保存。请重试。",

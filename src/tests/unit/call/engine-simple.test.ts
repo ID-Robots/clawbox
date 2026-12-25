@@ -14,7 +14,7 @@ function rig({ gateway = false }: { gateway?: boolean } = {}) {
   const socket = new FakeGatewaySocket();
   let onLevel: ((rms: number, at: number) => void) | null = null;
   const recordings: { finished: boolean; discarded: boolean }[] = [];
-  const played: { clip: Blob; end: () => void; stopped: boolean }[] = [];
+  const played: { clip: Blob; end: () => void; fail: () => void; stopped: boolean }[] = [];
   const media: SimpleCallMedia = {
     watchLevel: (_mic, listener) => { onLevel = listener; return () => { onLevel = null; }; },
     record: () => {
@@ -25,8 +25,8 @@ function rig({ gateway = false }: { gateway?: boolean } = {}) {
         discard: () => { recording.discarded = true; },
       };
     },
-    play: (_output, clip, signal) => new Promise((resolve) => {
-      const playing = { clip, end: resolve, stopped: false };
+    play: (_output, clip, signal) => new Promise((resolve, reject) => {
+      const playing = { clip, end: resolve, fail: () => reject(new Error("no sound")), stopped: false };
       played.push(playing);
       signal.addEventListener("abort", () => { playing.stopped = true; resolve(); });
     }),
@@ -218,6 +218,36 @@ describe("interrupting", () => {
     await call.hear(LOUD, 600);
     await call.hear(QUIET, 800);
     expect(call.recordings.at(-1)!.finished).toBe(true);
+  });
+
+  it("in the last moment of its answer: what the owner had begun to say is kept, whole", async () => {
+    const call = rig();
+    await call.start();
+    await call.say("How are you?");
+    await call.hear(QUIET, 400);
+    await call.hear(LOUD, 200);
+    call.played[0].end();
+    await call.flush();
+    expect(call.states().at(-1)).toBe("listening");
+    await call.hear(LOUD, 200);
+    await call.hear(QUIET, 800);
+    expect(call.recordings).toHaveLength(2);
+    expect(call.recordings[1]).toEqual({ finished: true, discarded: false });
+  });
+
+  it("in the moment its voice breaks, or a mute: what had begun is dropped", async () => {
+    for (const how of ["fail", "mute", "stop"] as const) {
+      const call = rig();
+      await call.start();
+      await call.say("How are you?");
+      await call.hear(QUIET, 400);
+      await call.hear(LOUD, 200);
+      if (how === "fail") call.played[0].fail();
+      else if (how === "mute") call.engine.setMuted(true);
+      else await call.engine.stop("hangup");
+      await call.flush();
+      expect(call.recordings.at(-1), how).toEqual({ finished: false, discarded: true });
+    }
   });
 
   it("while it thinks: the turn goes on in the chat, only the wait is over", async () => {

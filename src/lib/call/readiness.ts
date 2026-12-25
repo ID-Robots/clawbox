@@ -40,8 +40,8 @@ interface Entry {
   at: number;
   ttl: number;
   loading: Promise<LiveFacts> | null;
-  /** When `loading` was asked. */
-  asked: number;
+  /** `loading` has gone out: its answer may be from before a change made now. */
+  asked: boolean;
 }
 
 const entries = new Map<string, Entry>();
@@ -97,13 +97,15 @@ async function loadLiveFacts(sessionKey: string): Promise<LiveFacts> {
   return { live, assistantName };
 }
 
-/** Several chats and Settings hear of one change at once: they share one question. */
-const SAME_CHANGE_MS = 1_000;
+/** Several chats hear of one change at once: a question about it waits this long for the others, and goes out for all of them. */
+const GATHER_MS = 50;
 
 function refresh(sessionKey: string, entry: Entry, fresh: boolean): Promise<LiveFacts> {
-  // A question asked before the change would bring the answer from before it.
-  if (entry.loading && !(fresh && Date.now() - entry.asked > SAME_CHANGE_MS)) return entry.loading;
-  const mine: Promise<LiveFacts> = loadLiveFacts(sessionKey)
+  // A question that went out before the change would bring the answer from before it.
+  if (entry.loading && !(fresh && entry.asked)) return entry.loading;
+  entry.asked = !fresh;
+  const begun = fresh ? sleep(GATHER_MS).then(() => { entry.asked = true; return loadLiveFacts(sessionKey); }) : loadLiveFacts(sessionKey);
+  const mine: Promise<LiveFacts> = begun
     .then((facts) => {
       if (entry.loading === mine) {
         entry.facts = facts;
@@ -114,7 +116,6 @@ function refresh(sessionKey: string, entry: Entry, fresh: boolean): Promise<Live
     })
     .finally(() => { if (entry.loading === mine) entry.loading = null; });
   entry.loading = mine;
-  entry.asked = Date.now();
   return mine;
 }
 
@@ -122,7 +123,7 @@ async function liveFacts(sessionKey: string, waitMs: number, fresh: boolean): Pr
   let entry = entries.get(sessionKey);
   if (!entry) {
     if (entries.size >= MAX_KEPT) entries.delete(entries.keys().next().value as string);
-    entry = { facts: null, at: 0, ttl: 0, loading: null, asked: 0 };
+    entry = { facts: null, at: 0, ttl: 0, loading: null, asked: false };
     entries.set(sessionKey, entry);
   }
   // Something the answer depends on has just changed (a sign-in): the old one is worth nothing.

@@ -452,6 +452,7 @@ const table: Record<string, string> = {
   "call.settings.checking": "Es wird geprüft, was Anrufe nutzen können…",
   "call.settings.engine": "Anrufart",
   "call.settings.engineHint": "„Automatisch“ nutzt den Live-Anruf, wenn Sie mit ChatGPT angemeldet sind, und sonst den einfachen Anruf.",
+  "call.settings.engineHintSimple": "„Automatisch“ nutzt auf dieser ClawBox den einfachen Anruf.",
   "call.settings.intro": "Sprechen Sie aus dem Chat heraus mit Ihrem Assistenten, wie am Telefon.",
   "call.settings.ready": "Bereit. Ein Anruf würde verwenden: {engine}.",
   "call.settings.saveFailed": "Das konnte nicht gespeichert werden. Versuchen Sie es erneut.",

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   CallCrab,
@@ -41,8 +41,8 @@ function homePlace(): { right: number; top: number } {
   return corner;
 }
 
-/** Where the card is dragged to; null until it has been, and until then a resize finds its place anew. */
-function useDraggable() {
+/** Where the card is dragged to; null until it has been, and until then a resize finds its place anew. `shape` is what its size depends on. */
+function useDraggable(shape: string) {
   const ref = useRef<HTMLDivElement>(null);
   const [home, setHome] = useState(homePlace);
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
@@ -71,22 +71,21 @@ function useDraggable() {
     el.addEventListener("pointerup", drop);
     el.addEventListener("pointercancel", drop);
   };
-  // A window made smaller must not leave the card, and its End button, outside.
-  useEffect(() => {
-    const keepInside = () => {
-      setHome(homePlace());
-      setAt((prev) => {
-        const el = ref.current;
-        if (!prev || !el) return prev;
-        return {
-          x: Math.min(prev.x, Math.max(0, window.innerWidth - el.offsetWidth)),
-          y: Math.min(prev.y, Math.max(0, window.innerHeight - el.offsetHeight)),
-        };
-      });
+  // A window made smaller, or a card grown at its edge, must not leave the card, and its End button, outside.
+  const keepInside = useCallback(() => setAt((prev) => {
+    const el = ref.current;
+    if (!prev || !el) return prev;
+    return {
+      x: Math.min(prev.x, Math.max(0, window.innerWidth - el.offsetWidth)),
+      y: Math.min(prev.y, Math.max(0, window.innerHeight - el.offsetHeight)),
     };
-    window.addEventListener("resize", keepInside);
-    return () => window.removeEventListener("resize", keepInside);
-  }, []);
+  }), []);
+  useLayoutEffect(keepInside, [shape, keepInside]);
+  useEffect(() => {
+    const onResize = () => { setHome(homePlace()); keepInside(); };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [keepInside]);
   const place: React.CSSProperties = at ? { left: at.x, top: at.y } : home;
   return { ref, onPointerDown, place };
 }
@@ -106,8 +105,8 @@ function Card({ call, name }: CallViewProps) {
   const tr = useTr();
   const status = useCallStatus(call);
   const errorText = useCallFailureText(call);
-  const { ref, onPointerDown, place } = useDraggable();
   const { state } = call;
+  const { ref, onPointerDown, place } = useDraggable(`${state.phase} ${state.minimised}`);
   const live = isCallLive(state.phase);
 
   const shell: React.CSSProperties = {

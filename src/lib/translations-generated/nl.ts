@@ -452,6 +452,7 @@ const table: Record<string, string> = {
   "call.settings.checking": "Controleren wat gesprekken kunnen gebruiken…",
   "call.settings.engine": "Manier van bellen",
   "call.settings.engineHint": "'Automatisch' gebruikt het live gesprek als je bij ChatGPT bent aangemeld, en anders het eenvoudige gesprek.",
+  "call.settings.engineHintSimple": "'Automatisch' gebruikt op deze ClawBox het eenvoudige gesprek.",
   "call.settings.intro": "Praat vanuit de chat met je assistent, net als aan de telefoon.",
   "call.settings.ready": "Klaar. Een gesprek gebruikt: {engine}.",
   "call.settings.saveFailed": "Opslaan is niet gelukt. Probeer het opnieuw.",

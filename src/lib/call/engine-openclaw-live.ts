@@ -76,6 +76,8 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
   let providerError: { error: CallError; at: number } | null = null;
   /** Gives up on a line that is still opening. */
   let refuseLine: ((error: CallError) => void) | null = null;
+  /** The gateway's event and the dropped channel both say it: the first one counts. */
+  let closed = false;
 
   // What the crab shows. `working` is remembered under `speaking`: "let me
   // look" is said while the work it announces has only begun.
@@ -103,10 +105,15 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
   };
 
   const closedByProvider = () => {
-    const cause = providerError && Date.now() - providerError.at < ERROR_EXPLAINS_MS ? providerError.error : null;
-    if (!live) refuseLine?.(cause ?? new CallError("network", "session.closed"));
-    else if (cause) fail(cause.code, cause.detail);
-    else emit({ t: "closed" });
+    if (closed) return;
+    closed = true;
+    const said = providerError && Date.now() - providerError.at < ERROR_EXPLAINS_MS ? providerError.error : null;
+    const cause = said ?? (live ? null : new CallError("network", "session.closed"));
+    if (cause) {
+      // The shell is told now: `open` may still be waiting for the offer's answer, with the microphone on.
+      refuseLine?.(cause);
+      fail(cause.code, cause.detail);
+    } else emit({ t: "closed" });
   };
 
   /** The gateway hears nothing of this call unless the page files it. */

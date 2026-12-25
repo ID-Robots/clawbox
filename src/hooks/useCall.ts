@@ -79,6 +79,8 @@ export interface CallControls {
   dismissFailure(): void;
   start(): void;
   hangUp(): void;
+  /** That conversation is being deleted: a call placed in it ends, any other goes on. */
+  hangUpIn(sessionKey: string): void;
   toggleMute(): void;
   setMinimised(minimised: boolean): void;
   interrupt(): void;
@@ -326,6 +328,7 @@ export function useCall(options: UseCallOptions): CallControls {
   }, [finish, refuse]);
 
   const hangUp = useCallback(() => finish({ reason: "hangup" }), [finish]);
+  const hangUpIn = useCallback((sessionKey: string) => { if (callRef.current?.sessionKey === sessionKey) hangUp(); }, [hangUp]);
 
   const toggleMute = useCallback(() => {
     const call = callRef.current;
@@ -381,8 +384,8 @@ export function useCall(options: UseCallOptions): CallControls {
   return useMemo(
     () => ({
       state, engine, fullDuplex, sayHello, failure,
-      dismissFailure, start, hangUp, toggleMute, setMinimised, interrupt, outputLevel, output,
+      dismissFailure, start, hangUp, hangUpIn, toggleMute, setMinimised, interrupt, outputLevel, output,
     }),
-    [state, engine, fullDuplex, sayHello, failure, dismissFailure, start, hangUp, toggleMute, setMinimised, interrupt, outputLevel, output],
+    [state, engine, fullDuplex, sayHello, failure, dismissFailure, start, hangUp, hangUpIn, toggleMute, setMinimised, interrupt, outputLevel, output],
   );
 }

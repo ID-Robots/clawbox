@@ -9,6 +9,8 @@ const hermesSpeaks = vi.fn();
 const speaks = vi.fn();
 const gateway = vi.fn();
 const store = new Map<string, unknown>();
+/** The config store cannot be read or written right now. */
+let storeFails: "read" | "write" | null = null;
 
 vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: (...a: unknown[]) => owner(...a) }));
 vi.mock("@/lib/harness", () => ({ getActiveHarness: async () => harness() }));
@@ -25,8 +27,8 @@ vi.mock("@/lib/openclaw-gateway-ws", async (importOriginal) => ({
   gatewayWsCall: (...a: unknown[]) => gateway(...a),
 }));
 vi.mock("@/lib/config-store", () => ({
-  get: async (key: string) => store.get(key),
-  set: async (key: string, value: unknown) => { store.set(key, value); },
+  get: async (key: string) => { if (storeFails === "read") throw new Error("EIO"); return store.get(key); },
+  set: async (key: string, value: unknown) => { if (storeFails === "write") throw new Error("ENOSPC"); store.set(key, value); },
 }));
 
 import { GET } from "@/app/setup-api/call/readiness/route";
@@ -52,6 +54,7 @@ beforeEach(() => {
   vi.useRealTimers();
   resetCallReadinessCache();
   store.clear();
+  storeFails = null;
   owner.mockResolvedValue(true);
   harness.mockReturnValue("openclaw");
   token.mockReturnValue(true);
@@ -151,7 +154,7 @@ describe("readiness", () => {
     await vi.advanceTimersByTimeAsync(2_000);
     // The chat and Settings both hear of the sign-in, and share one new question.
     const after = [ask(fresh), ask(fresh)];
-    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(50);
     expect(asked("talk.catalog")).toHaveLength(2);
     answers[1](READY);
     await vi.advanceTimersByTimeAsync(0);
@@ -162,6 +165,27 @@ describe("readiness", () => {
     await before;
     expect(await (await ask()).json()).toMatchObject({ engine: "openclaw-live" });
     expect(asked("talk.catalog")).toHaveLength(2);
+  });
+
+  it.each([
+    ["an ordinary question", ""],
+    ["a question about an earlier change", "&fresh=1"],
+  ])("does not wait for %s that went out a moment before the change", async (_what, earlier) => {
+    vi.useFakeTimers();
+    const answers: ((value: unknown) => void)[] = [];
+    catalog = () => new Promise((resolve) => { answers.push(resolve); });
+    const before = ask(`sessionKey=agent%3Amain%3Amain${earlier}`);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(asked("talk.catalog")).toHaveLength(1);
+    const after = ask("sessionKey=agent%3Amain%3Amain&fresh=1");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(asked("talk.catalog")).toHaveLength(2);
+    answers[0](NOT_READY);
+    answers[1](READY);
+    await vi.advanceTimersByTimeAsync(0);
+    await before;
+    expect(await (await after).json()).toMatchObject({ engine: "openclaw-live" });
+    expect(await (await ask()).json()).toMatchObject({ engine: "openclaw-live" });
   });
 
   it("asks without the conversation where the gateway does not know it yet", async () => {
@@ -189,6 +213,14 @@ describe("settings", () => {
     expect(await (await save({ engine: "simple" })).json()).toEqual({ preference: "simple", voice: "cove" });
     expect(await (await save({ voice: "maple" })).json()).toEqual({ preference: "simple", voice: "maple" });
     expect([...store]).toEqual([["call_engine", "simple"], ["call_voice", "maple"]]);
+  });
+
+  it.each(["write", "read"] as const)("says so when the box cannot %s its settings", async (what) => {
+    storeFails = what;
+    const res = await save({ engine: "simple", voice: "maple" });
+    expect(res.status).toBe(500);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await res.json()).toMatchObject({ code: "failed", error: expect.any(String) });
   });
 
   it("refuses the engine that is not built, unknown words and an empty change", async () => {

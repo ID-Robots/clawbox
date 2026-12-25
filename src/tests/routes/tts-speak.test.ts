@@ -119,6 +119,42 @@ describe("POST /setup-api/tts/speak", () => {
     expect(speakReplyMock).toHaveBeenCalledTimes(1);
   });
 
+  it("reads no more than a reply can need, and says 413, in a call too", async () => {
+    ownerMock.mockResolvedValue(true);
+    const { POST } = await route();
+    /** Declares no length, as a chunked request, and says how much of it was taken. */
+    const endless = (start: string) => {
+      const sent = { bytes: 0 };
+      const block = new Uint8Array(16 * 1024).fill(97);
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(new TextEncoder().encode(start)); },
+        pull(controller) { sent.bytes += block.length; if (sent.bytes > 4 * 1024 * 1024) controller.close(); else controller.enqueue(block); },
+      });
+      return { sent, request: new Request("http://box/setup-api/tts/speak", { method: "POST", body, duplex: "half" } as RequestInit) };
+    };
+    for (const start of ['{"text":"', '{"purpose":"call","text":"']) {
+      const { sent, request } = endless(start);
+      const res = await POST(request);
+      expect(res.status).toBe(413);
+      expect((await res.json()).code).toBe("too_long");
+      expect(sent.bytes).toBeLessThan(256 * 1024);
+    }
+    // The owner's switch still comes first.
+    autoReplyMock.mockResolvedValue(false);
+    const { sent, request } = endless('{"text":"');
+    expect((await POST(request)).status).toBe(409);
+    expect(sent.bytes).toBeLessThan(256 * 1024);
+    expect(speakReplyMock).not.toHaveBeenCalled();
+  });
+
+  it("answers a body it cannot read after the switch, as before", async () => {
+    const { POST } = await route();
+    const broken = () => new Request("http://box/setup-api/tts/speak", { method: "POST", body: "{" });
+    expect((await POST(broken())).status).toBe(400);
+    autoReplyMock.mockResolvedValue(false);
+    expect((await POST(broken())).status).toBe(409);
+  });
+
   it("speaks Opus for a browser that said it plays Opus", async () => {
     const { POST } = await route();
     await POST(post({ text: "hello", formats: ["opus", "mp3"] }));

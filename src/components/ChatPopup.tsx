@@ -112,6 +112,7 @@ import { advanceChatStream, createChatStreamCursor } from '@/lib/chat-stream-mes
 import { chatKeyUser, defaultTranscriptKeyFor } from '@/lib/chat-scope'
 import { useSessionUser } from '@/lib/use-session-user'
 import { CallButton, useChatCall } from '@/components/ChatCall'
+import { isCallLineTaken, watchCallLine } from '@/lib/call/call-state'
 import { CHAT_TABS_ROUTE, chatOriginKey, cleanTabLabel, conversationToFollow, isChatTabKey, nextTabSeq, parseActiveRecord, parseTabList, sortTabs, tabLabelFromText, tabRoleAgentId, type ChatActiveRecord, type ChatTabRecord } from '@/lib/chat-tabs'
 import { isRoleAgentId, OPEN_AGENT_ROLE_CHAT_EVENT, roleAgentId, type OpenAgentRoleChatDetail } from '@/lib/agent-roles'
 import { AGENT_ROLES_CHANGED_EVENT, readAgentRoles, roleChatDetail } from '@/components/AgentRolesSection'
@@ -2348,6 +2349,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // the moment it is made, so no answer already in flight can undo it.
   const tabsRef = useRef<ChatTab[]>(storedTabs.tabs)
   const closedTabsRef = useRef<string[]>(storedTabs.closed)
+  /** Ends a call placed in a conversation that is closed (useChatCall, below). */
+  const hangUpInRef = useRef<(key: string) => void>(() => {})
   const tabSyncSeqRef = useRef(0)
   // ── Where the owner left off (TASK-1364) ──
   // The strip was one list on every device, but which tab was OPEN stayed this
@@ -2477,6 +2480,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         tabStashRef.current.delete(key)
         tabErrorsRef.current.delete(key)
         busyKeysRef.current.delete(key)
+        hangUpInRef.current(key)
         onTabGone?.(key)
       }
       setDroppedStashes(n => n + 1)
@@ -4967,6 +4971,9 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     if (!closedTabsRef.current.includes(key)) closedTabsRef.current = [...closedTabsRef.current, key]
     markTabsDirty()
     setTabs(remaining)
+    // A call placed in it would go on talking to it, and bring it back
+    // without the role it had.
+    hangUpInRef.current(key)
     // A window still showing this tab would be left on a deleted conversation.
     onTabGone?.(key)
     tabStashRef.current.delete(key)
@@ -6039,8 +6046,10 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     }
   }, [])
 
+  // A voice call has the microphone, from whichever chat it was placed.
+  const callUp = useSyncExternalStore(watchCallLine, isCallLineTaken, () => false)
   const startRecording = useCallback(async () => {
-    if (voice.state === 'recording' || voice.state === 'requesting') return
+    if (voice.state === 'recording' || voice.state === 'requesting' || isCallLineTaken()) return
     // A new question starts here: the last answer stops talking, and does not
     // end up on the recording either.
     stopSpokenReply()
@@ -6298,8 +6307,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       if (!holdRef.current && phoneOverlayOpenRef.current) return
       e.preventDefault()
       // Offered only while the mic button would be: a chat with no
-      // connection cannot send what it hears.
-      if (!e.repeat && statusRef.current !== 'connected') return
+      // connection cannot send what it hears, and a call has the microphone.
+      if (!e.repeat && (statusRef.current !== 'connected' || isCallLineTaken())) return
       applyHold({ type: 'press', source: 'key', at: Date.now(), voice: voiceStateRef.current, repeat: e.repeat })
     }
     const onKeyUp = (e: KeyboardEvent) => {
@@ -6384,6 +6393,14 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     abandonRecording()
     setVoice(IDLE_STATUS)
   }, [caps.canTranscribe, voice.state, abandonRecording])
+
+  // Pressing Call takes the microphone: what was being recorded for the
+  // composer, or about to be, is thrown away and never uploaded.
+  useEffect(() => {
+    if (!callUp || (voice.state !== 'recording' && voice.state !== 'requesting')) return
+    abandonRecording()
+    setVoice(IDLE_STATUS)
+  }, [callUp, voice.state, abandonRecording])
 
   // Deliver one clarify answer.
   //
@@ -7669,6 +7686,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       ...(hermesReasoningKnownRef.current ? { reasoning: hermesReasoningRef.current } : {}),
     }),
   })
+  useEffect(() => { hangUpInRef.current = chatCall.hangUpIn }, [chatCall.hangUpIn])
   const flashModelAttemptRef = useRef<string | null>(null)
   useEffect(() => {
     if (!isOpen) {
@@ -8936,7 +8954,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         </button>
       )
     }
-    const disabled = status !== 'connected' || voice.state === 'requesting' || voice.state === 'transcribing'
+    const disabled = status !== 'connected' || callUp || voice.state === 'requesting' || voice.state === 'transcribing'
     // On an origin the browser will not open a microphone on, the button says
     // WHY on hover and to a screen reader, instead of naming an action it
     // cannot perform. It stays clickable: a click opens the tunnel popup.
@@ -8981,7 +8999,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           width: 36, height: 36, borderRadius: 10, border: 'none',
           background: 'rgba(255,255,255,0.06)',
           color: voice.state === 'transcribing' ? '#f97316' : 'rgba(255,255,255,0.4)',
-          cursor: status === 'connected' && voice.state === 'idle' ? 'pointer' : 'default',
+          cursor: status === 'connected' && !callUp && voice.state === 'idle' ? 'pointer' : 'default',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           flexShrink: 0, transition: 'all 0.15s',
         }}

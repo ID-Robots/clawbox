@@ -31,7 +31,12 @@ export async function POST(request: Request) {
   if (engine === undefined && voice === undefined) return refuse("Nothing to change.", "bad_request", 400);
   if (engine !== undefined && !isCallEnginePreference(engine)) return refuse("Unknown call engine.", "bad_engine", 400);
   if (voice !== undefined && !isCallVoice(voice)) return refuse("Unknown call voice.", "bad_voice", 400);
-  if (engine !== undefined) await writeCallEngine(engine);
-  if (voice !== undefined) await writeCallVoice(voice);
-  return NextResponse.json(await readCallSettings(), { headers: NO_STORE });
+  try {
+    if (engine !== undefined) await writeCallEngine(engine);
+    if (voice !== undefined) await writeCallVoice(voice);
+    return NextResponse.json(await readCallSettings(), { headers: NO_STORE });
+  } catch (err) {
+    console.warn("[setup-api/call] could not save the call settings:", err instanceof Error ? err.name : "unknown");
+    return refuse("Could not save how calls work.", "failed", 500);
+  }
 }

@@ -339,6 +339,7 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
     const mine = new AbortController();
     exchange = mine;
     const { signal } = mine;
+    let broke = false;
     try {
       const clip = await utterance.finish();
       if (signal.aborted) return;
@@ -356,6 +357,7 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
       }
       failures = 0;
     } catch (err) {
+      broke = true;
       // One that broke is a sentence to say again; the line itself holds.
       if (!signal.aborted && ++failures >= MAX_FAILURES) {
         emit({ t: "error", code: "network", detail: err instanceof Error ? err.message : undefined });
@@ -363,7 +365,11 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
     } finally {
       if (exchange === mine) {
         exchange = null;
-        if (!signal.aborted) { vad.reset(); dropRecording(); listen(); }
+        if (!signal.aborted) {
+          // Spoken to its end, the owner may have begun a moment before it: that recording goes on.
+          if (broke) { vad.reset(); dropRecording(); }
+          listen();
+        }
       }
     }
   };

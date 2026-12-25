@@ -90,6 +90,31 @@ describe("opening the line", () => {
   });
 });
 
+describe("a session closed while it is being set up", () => {
+  const event = (type: string, message?: string) => ({ voiceSessionId: "vs-1", talkEvent: { type, payload: { message } } });
+
+  it.each([
+    ["the reason it gave", "ChatGPT authentication failed", { t: "error", code: "auth_failed", detail: "ChatGPT authentication failed" }],
+    ["no reason", undefined, { t: "error", code: "network", detail: "session.closed" }],
+  ])("is told at once, with %s, and once", async (_what, message, told) => {
+    let answer!: (response: Response) => void;
+    const call = rig({ answers: [() => new Promise((resolve) => { answer = resolve; }) as unknown as Response] });
+    const started = call.start().then(() => "listening", (err) => err);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(call.offers).toHaveLength(1);
+    if (message) call.socket.frame("talk.event", event("session.error", message));
+    call.socket.frame("talk.event", event("session.closed"));
+    // The offer is still unanswered.
+    expect(call.events).toEqual([told]);
+    call.peers[0].channel!.onclose?.();
+    call.socket.frame("talk.event", event("session.closed"));
+    expect(call.events).toEqual([told]);
+    answer(new Response("v=0 answer", { status: 201 }));
+    expect(await started).toMatchObject({ code: told.code });
+    expect(call.events).toEqual([told]);
+  });
+});
+
 describe("events of the gateway", () => {
   it("works while its own conversation's agent does, and not for another's", async () => {
     const call = rig();

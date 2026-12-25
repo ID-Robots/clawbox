@@ -452,6 +452,7 @@ const table: Record<string, string> = {
   "call.settings.checking": "Проверява се какво може да се използва за разговори…",
   "call.settings.engine": "Начин за разговор",
   "call.settings.engineHint": "„Автоматично“ използва разговор на живо, когато сте влезли с ChatGPT, а иначе обикновен разговор.",
+  "call.settings.engineHintSimple": "„Автоматично“ използва обикновен разговор на този ClawBox.",
   "call.settings.intro": "Говорете с асистента си от чата, както по телефона.",
   "call.settings.ready": "Готово. За разговор ще се използва: {engine}.",
   "call.settings.saveFailed": "Записването не успя. Опитайте отново.",

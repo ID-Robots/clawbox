@@ -63,6 +63,8 @@ export interface ChatCall {
   busy: boolean;
   label: string;
   start: () => void;
+  /** The chat is deleting this conversation: a call placed in it ends. */
+  hangUpIn: (sessionKey: string) => void;
   view: React.ReactNode;
   /** The cards of the calls that ended after message `index` and before the next; -1 for before them all. */
   cardsAfter: (index: number) => React.ReactNode;
@@ -147,6 +149,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     busy: call.state.phase !== "idle",
     label,
     start: startCall,
+    hangUpIn: call.hangUpIn,
     view: phone ? <CallScreen call={call} name={called} /> : <CallCard call={call} name={called} />,
     cardsAfter: (index) => places.get(index)?.map((one) => (
       <CallEndedCard key={one.startedAt} call={one} name={one.name} loadTranscript={loadTranscript} />

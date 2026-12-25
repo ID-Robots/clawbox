@@ -47,8 +47,11 @@ export function useCallReadiness({ enabled, sessionKey }: { enabled: boolean; se
       } catch { /* no answer: the button stays as it was */ }
       if (gone || mine !== turn) return;
       // While the box is still asking its gateway, what it said last stands: a
-      // sign-in must not take the button away for as long as that may take.
-      if (answer) setReadiness((prev) => (answer.pending && prev?.engine ? { ...answer, engine: prev.engine, assistantName: prev.assistantName } : answer));
+      // sign-in must not take the button away for as long as that may take. Not
+      // an engine the owner has just chosen against, though.
+      if (answer) setReadiness((prev) => (answer.pending && prev?.engine && (answer.preference === "auto" || answer.preference === prev.engine)
+        ? { ...answer, engine: prev.engine, assistantName: prev.assistantName }
+        : answer));
       if ((!answer || answer.pending) && ++tries < PENDING_TRIES) retry = setTimeout(() => void load(false), PENDING_RETRY_MS);
     };
     void load(false);

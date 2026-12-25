@@ -17,6 +17,7 @@ import {
   useCallStatus,
   type CallViewProps,
 } from "@/components/CallParts";
+import { useModalDialog } from "@/hooks/useModalDialog";
 import { isCallLive } from "@/lib/call/call-state";
 import { useTr } from "@/lib/i18n-floor";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
@@ -68,11 +69,24 @@ export default function CallScreen({ call, name }: CallViewProps) {
   const { state } = call;
   const live = isCallLive(state.phase);
   const speaker = useSpeaker(call.output, live && state.phase !== "connecting");
-  const screenRef = useRef<HTMLDivElement>(null);
-  const full = state.phase !== "idle" && !state.minimised;
-  // Focus moves onto the call, not onto a button: Space then still means
-  // "interrupt", and a screen reader starts at the call's name.
-  useEffect(() => { if (full) screenRef.current?.focus({ preventScroll: true }); }, [full]);
+  const up = state.phase !== "idle";
+  const full = up && !state.minimised;
+  const openerRef = useRef<Element | null>(null);
+  const restoreRef = useRef<HTMLButtonElement>(null);
+  // Before the dialog below moves the focus.
+  useEffect(() => { if (up) openerRef.current = document.activeElement; }, [up]);
+  // Escape does nothing here: a call is hung up on purpose or not at all.
+  const screenRef = useModalDialog({ open: full, onClose: () => {} });
+  useEffect(() => {
+    // Focus moves onto the call, not onto a button: Space then still means
+    // "interrupt", and a screen reader starts at the call's name.
+    if (full) { screenRef.current?.focus({ preventScroll: true }); return; }
+    // The dialog gave it back, unless what had it could not take it: the Call
+    // button waits while a call is up, and after a restore the bar is gone.
+    if (document.activeElement !== document.body) return;
+    if (openerRef.current instanceof HTMLElement) openerRef.current.focus({ preventScroll: true });
+    if (document.activeElement === document.body) restoreRef.current?.focus({ preventScroll: true });
+  }, [full, screenRef]);
 
   const errorText = useCallFailureText(call);
 
@@ -93,9 +107,9 @@ export default function CallScreen({ call, name }: CallViewProps) {
 
   if (state.minimised) {
     return createPortal(
-      <div data-testid="call-bar" role="region" aria-label={tr("call.with", "Call with {name}", { name })} style={BAR}>
+      <div key="bar" data-testid="call-bar" role="region" aria-label={tr("call.with", "Call with {name}", { name })} style={BAR}>
         <CallMotion />
-        <button type="button" onClick={() => call.setMinimised(false)} aria-label={tr("call.restore", "Back to the call")} className="call-focus" data-testid="call-restore"
+        <button ref={restoreRef} type="button" onClick={() => call.setMinimised(false)} aria-label={tr("call.restore", "Back to the call")} className="call-focus" data-testid="call-restore"
           style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 10, minHeight: 44, padding: 0, border: "none", background: "none", color: "inherit", textAlign: "left", cursor: "pointer" }}>
           <CallCrab call={call} size={36} />
           <span style={{ minWidth: 0, flex: 1 }}>
@@ -120,6 +134,7 @@ export default function CallScreen({ call, name }: CallViewProps) {
 
   return createPortal(
     <div
+      key="screen"
       ref={screenRef}
       tabIndex={-1}
       role="dialog"
@@ -130,7 +145,7 @@ export default function CallScreen({ call, name }: CallViewProps) {
       style={{
         ...LAYER, inset: 0, overflow: "hidden", background: "#0f1a2b", color: "#fff", outline: "none",
         display: "flex", flexDirection: "column", alignItems: "center",
-        paddingTop: "calc(env(safe-area-inset-top, 0px) + 52px)", paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 44px)",
+        paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 44px)",
       }}
     >
       <CallMotion />
@@ -145,30 +160,33 @@ export default function CallScreen({ call, name }: CallViewProps) {
 
       {live && (
         <button type="button" onClick={() => call.setMinimised(true)} aria-label={tr("call.minimise", "Minimise")} title={tr("call.minimise", "Minimise")} data-testid="call-minimise" className="call-focus"
-          style={{ position: "absolute", top: "calc(env(safe-area-inset-top, 0px) + 20px)", left: 20, width: 48, height: 48, borderRadius: "50%", border: "none", background: "rgba(255,255,255,0.16)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
+          style={{ position: "absolute", zIndex: 1, top: "calc(env(safe-area-inset-top, 0px) + 20px)", left: 20, width: 48, height: 48, borderRadius: "50%", border: "none", background: "rgba(255,255,255,0.16)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
           <ShrinkIcon size={20} />
         </button>
       )}
 
-      <div style={{ position: "relative", display: "flex", flexDirection: "column", alignItems: "center", gap: 14, padding: "0 28px", maxWidth: "100%" }}>
-        <CallCrabButton call={call} name={name} size={118} />
-        <h2 style={{ margin: 0, fontSize: 22, fontWeight: 600, maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{name}</h2>
-        <CallTimer state={state} style={{ fontSize: 40, fontWeight: 500, marginTop: 22, lineHeight: 1.1 }} />
-        <p role="status" data-testid="call-status" style={{ margin: 0, minHeight: 24, fontSize: 17, color: "rgba(255,255,255,0.86)" }}>{status}</p>
-        {state.phase === "error" && errorText && (
-          <p role="alert" data-testid="call-error" style={{ margin: 0, fontSize: 16, lineHeight: 1.5, textAlign: "center", background: "rgba(17,24,39,0.72)", borderRadius: 14, padding: "14px 18px" }}>{errorText}</p>
+      {/* On a short screen this part scrolls: the buttons under it never leave. */}
+      <div data-testid="call-scroll" style={{ position: "relative", flex: "1 1 0", minHeight: 0, width: "100%", overflowX: "hidden", overflowY: "auto", display: "flex", flexDirection: "column", alignItems: "center", paddingTop: "calc(env(safe-area-inset-top, 0px) + 52px)" }}>
+        <div style={{ flexShrink: 0, display: "flex", flexDirection: "column", alignItems: "center", gap: 14, padding: "0 28px", maxWidth: "100%" }}>
+          <CallCrabButton call={call} name={name} size={118} />
+          <h2 style={{ margin: 0, fontSize: 22, fontWeight: 600, maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{name}</h2>
+          <CallTimer state={state} style={{ fontSize: 40, fontWeight: 500, marginTop: 22, lineHeight: 1.1 }} />
+          <p role="status" data-testid="call-status" style={{ margin: 0, minHeight: 24, fontSize: 17, color: "rgba(255,255,255,0.86)" }}>{status}</p>
+          {state.phase === "error" && errorText && (
+            <p role="alert" data-testid="call-error" style={{ margin: 0, fontSize: 16, lineHeight: 1.5, textAlign: "center", background: "rgba(17,24,39,0.72)", borderRadius: 14, padding: "14px 18px" }}>{errorText}</p>
+          )}
+        </div>
+
+        <div style={{ flex: "1 0 0" }} />
+
+        {live && !call.fullDuplex && state.phase !== "connecting" && (
+          <p data-testid="call-slow-mode" style={{ flexShrink: 0, margin: "0 28px 22px", fontSize: 14, lineHeight: 1.45, textAlign: "center", color: "rgba(255,255,255,0.8)" }}>
+            {tr("call.slowMode", "Simple call: a little slower. Tap the crab to interrupt.")}
+          </p>
         )}
       </div>
-
-      <div style={{ flex: 1 }} />
-
-      {live && !call.fullDuplex && state.phase !== "connecting" && (
-        <p data-testid="call-slow-mode" style={{ position: "relative", margin: "0 28px 22px", fontSize: 14, lineHeight: 1.45, textAlign: "center", color: "rgba(255,255,255,0.8)" }}>
-          {tr("call.slowMode", "Simple call: a little slower. Tap the crab to interrupt.")}
-        </p>
-      )}
       {live && (
-        <div style={{ position: "relative", width: "100%", maxWidth: 420, display: "grid", gridTemplateColumns: "1fr 1fr 1fr", justifyItems: "center", padding: "0 12px", boxSizing: "border-box" }}>
+        <div style={{ position: "relative", flexShrink: 0, width: "100%", maxWidth: 420, display: "grid", gridTemplateColumns: "1fr 1fr 1fr", justifyItems: "center", padding: "0 12px", boxSizing: "border-box" }}>
           {/* End is in the middle and Mute on the right with or without Speaker: a thumb finds them blind. */}
           {speaker.available ? (
             <CallRoundButton label={tr("call.speaker", "Speaker")} size={76} tone={speaker.on ? "on" : "glass"} pressed={speaker.on} showLabel onClick={() => void speaker.toggle()} testId="call-speaker">
@@ -185,7 +203,7 @@ export default function CallScreen({ call, name }: CallViewProps) {
       )}
       {state.phase === "error" && (
         <button type="button" onClick={call.dismissFailure} className="call-focus" data-testid="call-error-close"
-          style={{ position: "relative", minHeight: 48, padding: "0 28px", borderRadius: 24, border: "none", background: "rgba(255,255,255,0.16)", color: "#fff", fontSize: 16, cursor: "pointer" }}>
+          style={{ position: "relative", flexShrink: 0, minHeight: 48, padding: "0 28px", borderRadius: 24, border: "none", background: "rgba(255,255,255,0.16)", color: "#fff", fontSize: 16, cursor: "pointer" }}>
           {tr("call.close", "Close")}
         </button>
       )}
