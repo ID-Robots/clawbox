@@ -2251,7 +2251,10 @@ async function ensureFallbackModel(
 
       // Neither: the other providers the box can chat with, or none.
       const backups = primaryModel ? await readBackupChatModels(primaryModel) : [];
-      await setFallbackModels(backups);
+      await runConfigSetBatch([
+        ...enableProviderPluginOps(backups),
+        ["agents.defaults.model.fallbacks", JSON.stringify(backups), "--json"],
+      ]);
       console.log(backups.length > 0
         ? `[AI Config] Configured other connected providers as fallback models: ${logSafe(backups.join(", "))}`
         : "[AI Config] Cleared stale fallback (no enabled local or ClawBox AI backup available)");
@@ -4981,11 +4984,10 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
               console.log(`[AI Config] Configured local fallback model: ${logSafe(localFallback)}`),
           }
         : {
-            ops: [[
-              "agents.defaults.model.fallbacks",
-              JSON.stringify([CLAWBOX_AI_MODEL, ...backups]),
-              "--json",
-            ]],
+            ops: [
+              ...enableProviderPluginOps(backups),
+              ["agents.defaults.model.fallbacks", JSON.stringify([CLAWBOX_AI_MODEL, ...backups]), "--json"],
+            ],
             onApplied: () => console.log(`[AI Config] Configured ClawBox AI${backups.length > 0 ? " and the other connected providers" : ""} as fallback model`),
             onError: (err) =>
               console.warn(

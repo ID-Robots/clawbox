@@ -135,9 +135,12 @@ export function extractText(msg: unknown): string {
 }
 
 
-/** The words for a stored failure: its "resets 3pm" counts from when it happened, not from this read. */
-const wordsAsOf = (m: Record<string, unknown>, words: ChatFailureWords | undefined): ChatFailureWords | undefined =>
-  words && typeof m.timestamp === "number" ? { ...words, failedAt: m.timestamp } : words;
+/** The words for a stored failure: the model it names, and when it happened ("resets 3pm" counts from then). */
+const wordsAsOf = (m: Record<string, unknown>, words: ChatFailureWords | undefined): ChatFailureWords | undefined => words && {
+  ...words,
+  ...(typeof m.timestamp === "number" ? { failedAt: m.timestamp } : {}),
+  ...(typeof m.model === "string" && typeof m.provider === "string" ? { failedOn: { model: m.model, provider: m.provider } } : {}),
+};
 
 /** The gateway's `customType` for a run that ended in an error before any reply. */
 const RUN_FAILED_BEFORE_REPLY = "run-failed-before-reply";

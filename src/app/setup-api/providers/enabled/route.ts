@@ -1,11 +1,41 @@
 export const dynamic = "force-dynamic";
 
+import fsp from "fs/promises";
+import yaml from "js-yaml";
 import { NextResponse } from "next/server";
+import { getActiveHarness } from "@/lib/harness";
+import { runHermesCli } from "@/lib/hermes-cli";
+import { hermesConfigPath } from "@/lib/hermes-config-yaml";
 import { logSafe } from "@/lib/log-safe";
+import { readConfig, runOpenclawConfigSet } from "@/lib/openclaw-config";
 import { hasPersonSession } from "@/lib/owner-session";
 import { setProviderEnabled } from "@/lib/provider-enablement";
-import { readProviderStatus } from "@/lib/provider-status";
+import { canonicalProviderId, readProviderStatus } from "@/lib/provider-status";
 import { isSameOriginRequest } from "@/lib/same-origin";
+
+/**
+ * A provider switched off must not answer as a backup either (TASK-2522): its
+ * models leave the runtime's fallback list. Best effort: the switch has landed.
+ */
+async function dropFromFallbacks(provider: string): Promise<void> {
+  try {
+    if ((await getActiveHarness()) === "hermes") {
+      const config = yaml.load(await fsp.readFile(hermesConfigPath(), "utf-8")) as { fallback_providers?: unknown } | null;
+      const listed: ({ provider?: unknown } | null)[] = Array.isArray(config?.fallback_providers) ? config.fallback_providers : [];
+      const kept = listed.filter((entry) => entry?.provider !== provider);
+      if (kept.length === listed.length) return;
+      const r = await runHermesCli(["config", "set", "fallback_providers", JSON.stringify(kept)]);
+      if (r.code !== 0) throw new Error(r.stderr);
+      return;
+    }
+    const listed = (await readConfig()).agents?.defaults?.model?.fallbacks;
+    if (!Array.isArray(listed)) return;
+    const kept = listed.filter((ref) => canonicalProviderId("openclaw", String(ref).split("/")[0]) !== provider);
+    if (kept.length < listed.length) await runOpenclawConfigSet(["agents.defaults.model.fallbacks", JSON.stringify(kept), "--json"]);
+  } catch (err) {
+    console.warn("[providers] could not take the provider out of the fallback list:", err instanceof Error ? logSafe(err.message) : err);
+  }
+}
 
 /**
  * "Switch this provider off (or back on)."
@@ -92,10 +122,12 @@ export async function POST(request: Request) {
     });
   }
 
+  if (!fields.enabled) await dropFromFallbacks(result.provider);
+
   // DELIBERATELY no catalogue signal here, and the reason is worth writing
-  // down because it looks like one is missing. This flip writes exactly one
-  // thing: ClawBox's own `ai_disabled_providers` key in ClawBox's own config
-  // store (`provider-enablement.ts`). It does not touch `~/.openclaw`, it does
+  // down because it looks like one is missing. This flip writes ClawBox's own
+  // `ai_disabled_providers` key in ClawBox's own config store
+  // (`provider-enablement.ts`) and, going off, the fallback list above. It does
   // not re-gate a plugin, and `openclaw models list` has never heard of that
   // key — so what the catalogue enumerates for this provider is byte-for-byte
   // what it was a moment ago, and the catalogue route never reads the disabled

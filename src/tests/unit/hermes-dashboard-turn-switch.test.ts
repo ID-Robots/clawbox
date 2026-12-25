@@ -267,6 +267,24 @@ describe("carrying the picked model onto a conversation already in progress", ()
     expect(await answer("20260823_190319_3e9e35")).toEqual([]);
   });
 
+  it("asks for it too when the turn died after the switch (TASK-2522)", async () => {
+    const { turn, socket } = await connect({ model: "claude-opus-5.5", provider: "anthropic" }, null);
+    const running = turn!.run(() => {});
+    await Promise.resolve();
+    socket.event("status.update", {
+      kind: "fallback",
+      text: "⚠️ Model fallback: claude-opus-5.5 via anthropic could not respond (rate limit: HTTP 429: weekly limit); using deepseek-v4-flash via clawai.",
+    });
+    socket.event("error", { message: "boom" });
+    await expect(running).rejects.toThrow();
+
+    fake.made.length = 0;
+    const next = await connect({ sessionId: "20260823_190319_3e9e35", model: undefined, provider: undefined });
+    expect(next.socket.sent.filter((m) => m.method === "slash.exec").map((m) => (m.params as { command: string }).command))
+      .toEqual(["/model claude-opus-5.5 --provider anthropic --session"]);
+    next.turn!.close();
+  });
+
   it("scopes the switch to the session and never to the box default", async () => {
     // `--session` is the whole safety property: `resolve_persist_behavior`
     // returns false for it, so config.yaml is untouched and — upstream's own

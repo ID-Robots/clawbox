@@ -2674,6 +2674,8 @@ describe("POST /setup-api/ai-models/configure", () => {
     const commands = configSetCommands(vi.mocked(runOpenclawConfigSet), vi.mocked(runOpenclawConfigSetBatch));
     expect(commands.filter((command) => command.includes("agents.defaults.model.fallbacks")))
       .toEqual([`config set agents.defaults.model.fallbacks ${JSON.stringify(list)} --json`]);
+    // The core refuses a reference to a provider whose plugin is off.
+    expect(commands).toContain("config set plugins.entries.anthropic.enabled true --json");
   });
 
   it("turns a switched-off provider back on when the owner connects it", async () => {

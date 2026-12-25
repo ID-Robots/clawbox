@@ -137,7 +137,8 @@ describe("POST /setup-api/hermes/models and Hermes' own fallback list (TASK-2522
     vi.stubEnv("HERMES_HOME", home);
     getModelOptionsMock.mockResolvedValue({ ...structuredClone(PAYLOAD), providers: [PAYLOAD.providers[0], clawai] });
   });
-  afterEach(() => {
+  afterEach(async () => {
+    vi.mocked((await import("@/lib/config-store")).get).mockImplementation(async () => undefined);
     vi.unstubAllEnvs();
     rmSync(home, { recursive: true, force: true });
   });
@@ -152,6 +153,14 @@ describe("POST /setup-api/hermes/models and Hermes' own fallback list (TASK-2522
       { provider: "clawai", model: "deepseek-v4-flash" },
       { provider: "anthropic", model: "anthropic/claude-opus-5" },
     ]);
+  });
+
+  it("never lists a provider the owner switched off", async () => {
+    const store = vi.mocked((await import("@/lib/config-store")).get);
+    store.mockImplementation(async (key) => (key === "ai_disabled_providers" ? ["clawai"] : undefined));
+    writeFileSync(path.join(home, "config.yaml"), "model:\n  provider: anthropic\n");
+    expect(await save({ provider: "anthropic", model: "anthropic/claude-opus-5" })).toBe(200);
+    expect(writtenChain()).toBeUndefined();
   });
 
   it("leaves the owner's own list alone", async () => {

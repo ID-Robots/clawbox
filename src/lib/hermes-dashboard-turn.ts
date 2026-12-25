@@ -1877,11 +1877,7 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
                     : onSettledModel
                       ? activeProvider
                       : "";
-                if (fallback?.model) {
-                  fellBackFrom.set(sessionId, { model: fallback.model, ...(fallback.provider ? { provider: fallback.provider } : {}) });
-                } else if (!refusedModel) {
-                  fellBackFrom.delete(sessionId);
-                }
+                if (!fallback && !refusedModel) fellBackFrom.delete(sessionId);
                 return {
                   text: truncated ? `${finalText}\n\n[Reply truncated — it was too long to hold.]` : finalText,
                   reasoning: finalReasoning,
@@ -1910,6 +1906,10 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
                     servedModel: switched.model,
                     servedProvider: switched.provider,
                   };
+                  // Now, not at the reply: a turn that dies after the switch leaves the session on the fallback too.
+                  if (fallback.model) {
+                    fellBackFrom.set(sessionId, { model: fallback.model, ...(fallback.provider ? { provider: fallback.provider } : {}) });
+                  }
                   activeModel = switched.model;
                   activeProvider = switched.provider;
                 }
