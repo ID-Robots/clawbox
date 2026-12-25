@@ -23,10 +23,13 @@ vi.mock("@/components/ChatPopup", () => ({
     dockSide?: "left" | "right";
     onDockSideChange?: (side: "left" | "right") => void;
     onPanelModeChange?: (width: number) => void;
+    onSplitShown?: (shown: boolean) => void;
   }) => props.windowSession ? null : (
     <div data-testid="chat-main-stub" data-dock-side={props.dockSide}>
       <button onClick={() => { props.onDockSideChange?.("left"); props.onPanelModeChange?.(PANEL); }}>dock left</button>
       <button onClick={() => { props.onDockSideChange?.("right"); props.onPanelModeChange?.(PANEL); }}>dock right</button>
+      <button onClick={() => props.onSplitShown?.(true)}>split</button>
+      <button onClick={() => props.onSplitShown?.(false)}>end split</button>
     </div>
   ),
 }));
@@ -95,21 +98,34 @@ describe("the chat docked to the left or the right", () => {
 
     fireEvent.click(screen.getByText("dock left"));
     await waitFor(() => expect(screen.getByTestId("chat-main-stub")).toHaveAttribute("data-dock-side", "left"));
-    expect(mascot()).toHaveAttribute("data-left", String(PANEL + GAP));
+    expect(mascot()).toHaveAttribute("data-left", String(PANEL));
     expect(mascot()).toHaveAttribute("data-right", "0");
     await waitFor(() => expect(prefWrites).toContainEqual({ ui_chat_dock_side: "left" }), { timeout: 3000 });
 
     fireEvent.click(screen.getByText("dock right"));
-    await waitFor(() => expect(mascot()).toHaveAttribute("data-right", String(PANEL + GAP)));
+    await waitFor(() => expect(mascot()).toHaveAttribute("data-right", String(PANEL)));
     expect(mascot()).toHaveAttribute("data-left", "0");
     await waitFor(() => expect(prefWrites).toContainEqual({ ui_chat_dock_side: "right" }), { timeout: 3000 });
+  });
+
+  it.each(["left", "right"] as const)("docked %s: reserves the panel's own width, and the gap with it only while the chat is split", async (side) => {
+    prefs = { ...prefs, ui_chat_dock_side: side, ui_chat_panel_width: PANEL };
+    render(<ChromeDesktop />);
+    await waitFor(() => expect(mascot()).toHaveAttribute(`data-${side}`, String(PANEL)));
+    fireEvent.click(screen.getByText("split"));
+    expect(mascot()).toHaveAttribute(`data-${side}`, String(PANEL + GAP));
+    fireEvent.click(screen.getByText("end split"));
+    expect(mascot()).toHaveAttribute(`data-${side}`, String(PANEL));
+    // The width that is saved never includes the gap.
+    await act(async () => { await new Promise((r) => setTimeout(r, 1500)); });
+    for (const write of prefWrites) expect(write.ui_chat_panel_width ?? PANEL).toBe(PANEL);
   });
 
   it("comes back docked on the side it was left on", async () => {
     prefs = { ...prefs, ui_chat_dock_side: "left", ui_chat_panel_width: PANEL };
     render(<ChromeDesktop />);
     await waitFor(() => expect(screen.getByTestId("chat-main-stub")).toHaveAttribute("data-dock-side", "left"));
-    await waitFor(() => expect(mascot()).toHaveAttribute("data-left", String(PANEL + GAP)));
+    await waitFor(() => expect(mascot()).toHaveAttribute("data-left", String(PANEL)));
     expect(mascot()).toHaveAttribute("data-right", "0");
   });
 });

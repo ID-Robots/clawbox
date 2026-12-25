@@ -258,6 +258,14 @@ describe("on the CSS-and-device pixel lattice", () => {
     expect(m.y + m.height).toBe(767 - SHELF);
   });
 
+  it("beside a chat docked to the left it starts at the chat's own edge, on the lattice or not", () => {
+    // The chat is flush there (TASK-4007): a rounded edge left wallpaper between the two.
+    expect(maximizedRect(0, undefined, 421)).toMatchObject({ x: 421, width: 1365 - 421 });
+    for (const zone of ["left", "top", "top-left", "bottom-left"] as const) expect(getSnapRect(zone, 0, undefined, 421)!.x, zone).toBe(421);
+    // The middle edge the halves meet at stays on it.
+    expect(onLattice(getSnapRect("right", 0, undefined, 421)!.x)).toBe(true);
+  });
+
   it("clamps and fits a window onto the lattice: even CSS pixels at 1.5", () => {
     expect(clampWindowPosition({ x: 347.5, y: 101, width: 600, height: 400 })).toEqual({ x: 348, y: 102 });
     expect(fitWindowSize({ width: 801, height: 601 })).toEqual({ width: 802, height: 602 });

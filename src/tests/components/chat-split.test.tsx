@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
-import ChatPopup from "@/components/ChatPopup";
+import ChatPopup, { CHAT_PANEL_GAP } from "@/components/ChatPopup";
 import { tabDropOutcome, type TabDragZones } from "@/components/ChatSplitParts";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { translations } from "@/lib/translations";
@@ -610,6 +610,52 @@ describe("two chats in the docked panel", () => {
       expect(divider()).toBeNull();
       expect(window.localStorage.getItem(SPLIT_KEY)).toBeNull();
       expect(onClose).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("the panel's margins (TASK-4007)", () => {
+    const shape = (el: HTMLElement, side: "left" | "right") => ({ edge: el.style[side], radius: el.style.borderRadius });
+
+    it.each(["right", "left"] as const)("docked %s: the split keeps the gap and the corners, and the panel is flush again when it ends", async (side) => {
+      const onSplitShown = vi.fn();
+      const onPanelModeChange = vi.fn();
+      putSplit(LISBON, "below");
+      mount({ dockSide: side, onSplitShown, onPanelModeChange });
+      await screen.findByText(LISBON_TEXT);
+      const gap = `${CHAT_PANEL_GAP}px`;
+      expect(shape(mainRoot(), side)).toEqual({ edge: gap, radius: "18px" });
+      expect(shape(paneRoot()!, side)).toEqual({ edge: gap, radius: "18px" });
+      expect(mainRoot().style.top).toBe(gap);
+      expect(paneRoot()!.style.bottom).toContain(`${56 + CHAT_PANEL_GAP}px`);
+      expect(divider()!.style[side]).toBe(gap);
+      expect(onSplitShown).toHaveBeenLastCalledWith(true);
+
+      fireEvent.click(within(paneRoot()!).getByTestId("chat-popup-close"));
+      await waitFor(() => expect(popups()).toHaveLength(1));
+      expect(shape(mainRoot(), side)).toEqual({ edge: "0px", radius: "0px" });
+      expect(mainRoot().style.top).toBe("0px");
+      expect(mainRoot().style.bottom).toContain("56px");
+      expect(onSplitShown).toHaveBeenLastCalledWith(false);
+      // The gap is never in the width the desktop keeps.
+      expect(onPanelModeChange).not.toHaveBeenCalled();
+    });
+
+    it("a panel with room for two only without the gaps stays one flush chat, and does not flip", async () => {
+      const height = window.innerHeight;
+      // Two floors and the divider over the shelf, less than the two gaps to spare.
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: 2 * 250 + 8 + 56 + CHAT_PANEL_GAP });
+      try {
+        const onSplitShown = vi.fn();
+        putSplit(LISBON, "below");
+        mount({ onSplitShown });
+        await screen.findByText(MAIN_TEXT);
+        await settle();
+        expect(popups()).toHaveLength(1);
+        expect(shape(mainRoot(), "right")).toEqual({ edge: "0px", radius: "0px" });
+        expect(onSplitShown.mock.calls).toEqual([[false]]);
+      } finally {
+        Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
+      }
     });
   });
 

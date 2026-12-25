@@ -24,14 +24,13 @@ export const SNAP_THRESHOLD = 12;
 
 /**
  * The margin the desktop's floating surfaces keep from the screen edges and
- * from each other: the DOCKED chat's own margin, and the room a window opened
- * or centred beside it keeps from the panel (`fitWindowSize`,
- * `getInitialPosition`).
+ * from each other: the margin of a docked chat SPLIT in two (at full height it
+ * is flush, TASK-4007), and the room a window opened or centred beside a docked
+ * chat keeps from the panel (`fitWindowSize`, `getInitialPosition`).
  *
  * One number, and it lives here, because the surfaces are measured against
- * each other: `page.tsx` adds this gap to the panel's width to build the strip
- * windows reserve, so the strip ends one gap short of the chat while the chat
- * keeps the same one on its far side. Kept apart they drifted — the window sat
+ * each other: `page.tsx` adds this gap to a split panel's width to build the
+ * strip windows reserve. Kept apart they drifted — the window sat
  * 10px inside the desktop and the chat 12px, which is exactly the lopsidedness
  * that is visible when both are on screen.
  *
@@ -177,8 +176,9 @@ export function workArea(screen: DeskScreen, rInset = 0, lInset = 0): DeskRect {
 export function maximizedRect(rInset = 0, at?: { x: number; y: number }, lInset = 0): DeskRect {
   const a = workArea(at ? screenAt(at.x, at.y) : mainScreen(), rInset, lInset);
   // Its left and top on the lattice (`devicePx`); its far edges the work
-  // area's own, never rounded short of them.
-  const x = devicePx(a.x), y = devicePx(a.y);
+  // area's own, never rounded short of them — and so is its left one beside a
+  // chat docked there: a rounded one leaves a line of wallpaper between them.
+  const x = lInset > 0 ? a.x : devicePx(a.x), y = devicePx(a.y);
   return { x, y, width: a.x + a.width - x, height: a.y + a.height - y };
 }
 
@@ -398,8 +398,9 @@ export function getSnapRect(zone: SnapZone, rInset = 0, at?: { x: number; y: num
   // The near and middle EDGES on the lattice (`devicePx`), so the halves and
   // quarters still meet without a gap or an overlap; the far edges are the
   // work area's own — a lattice coarser than a device pixel would otherwise
-  // round them short of the screen or the shelf.
-  const l = devicePx(a.x), t = devicePx(a.y), r = a.x + a.width, b = a.y + a.height;
+  // round them short of the screen or the shelf, or the left one off the edge
+  // of a chat docked there.
+  const l = lInset > 0 ? a.x : devicePx(a.x), t = devicePx(a.y), r = a.x + a.width, b = a.y + a.height;
   const mx = devicePx(a.x + a.width / 2), my = devicePx(a.y + a.height / 2);
   switch (zone) {
     case "left": return { x: l, y: t, width: mx - l, height: b - t };
