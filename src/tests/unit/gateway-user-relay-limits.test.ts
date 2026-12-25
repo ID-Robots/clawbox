@@ -65,6 +65,14 @@ describe("chat limits on the relay", () => {
     });
   });
 
+  it("counts a message sent again after a dropped connection once, on whichever socket it comes", () => {
+    const admit = vi.fn(() => ({ ok: true }));
+    for (let i = 0; i < 3; i++) expect(relay.filterClientFrame(stateWith(admit), send("again", "hello")).toGateway).toBeDefined();
+    expect(admit).toHaveBeenCalledTimes(1);
+    relay.filterClientFrame(stateWith(admit), send("another", "hello"));
+    expect(admit).toHaveBeenCalledTimes(2);
+  });
+
   it("does not count a bare /new or /reset, but does count one that carries a message", () => {
     const admit = vi.fn(() => ({ ok: true }));
     const state = stateWith(admit);

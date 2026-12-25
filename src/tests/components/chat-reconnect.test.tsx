@@ -84,6 +84,9 @@ class FakeGateway {
 
   close() { this.readyState = FakeGateway.CLOSED; }
 
+  /** On its way out: no request goes through any more, and `close` has not been said yet. */
+  closing() { this.readyState = FakeGateway.CLOSING; }
+
   drop() {
     if (this.readyState === FakeGateway.CLOSED) return;
     this.readyState = FakeGateway.CLOSED;
@@ -101,6 +104,7 @@ const user = (text: string, runId: string) => ({ role: "user", content: [{ type:
 const reply = (text: string, runId: string) => ({ role: "assistant", content: [{ type: "text", text }], timestamp: ++clock, __openclaw: { runId } });
 
 const live = () => sockets[sockets.length - 1];
+const stops = () => sent.filter((f) => f.method === "chat.abort").map((f) => f.params);
 const sends = () => sent.filter((f) => f.method === "chat.send").map((f) => ({ key: f.params.idempotencyKey, text: f.params.message, to: f.params.sessionKey }));
 const box_ = () => screen.getByRole("textbox") as HTMLTextAreaElement;
 
@@ -139,40 +143,42 @@ function expectCalm(conversation: string) {
   expect(line.compareDocumentPosition(box_()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 }
 
+async function start(chat: React.ReactElement) {
+  vi.useFakeTimers();
+  Object.assign(box, {
+    up: true, ackSends: true, finishAtOnce: false, activeRun: false, runs: [], historyRefusal: null, closeCode: 1006, closeReason: "",
+    history: [reply("Good morning.", "r0")],
+  });
+  sockets = [];
+  sent = [];
+  resetHarnessCache();
+  window.localStorage.clear();
+  Element.prototype.scrollIntoView = vi.fn();
+  vi.stubGlobal("WebSocket", FakeGateway as unknown as typeof WebSocket);
+  vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+    const url = String(input);
+    const data = url.includes("/gateway/ws-config") ? { token: "t", wsUrl: "ws://localhost/gw" }
+      : url.includes("/harness/active") ? { active: "openclaw", edition: "openclaw" }
+      : url.includes("/chat/model") ? { options: [], activeOptionId: "" }
+      : url.includes("/chat/spoken-history") ? { items: [] } : {};
+    return { ok: true, status: 200, headers: new Headers(), json: async () => data };
+  }));
+  render(chat);
+  for (let i = 0; i < 5; i++) await advance(100);
+  expect(screen.getByText("Good morning.")).toBeVisible();
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  resetHarnessCache();
+});
+
 describe.each([
   ["the desktop chat", () => <ChatPopup isOpen onClose={() => {}} />],
   ["the full-page chat", () => <ChatApp />],
 ])("%s when its gateway goes away (TASK-3965)", (_name, chat) => {
-  beforeEach(async () => {
-    vi.useFakeTimers();
-    Object.assign(box, {
-      up: true, ackSends: true, finishAtOnce: false, activeRun: false, runs: [], historyRefusal: null, closeCode: 1006, closeReason: "",
-      history: [reply("Good morning.", "r0")],
-    });
-    sockets = [];
-    sent = [];
-    resetHarnessCache();
-    window.localStorage.clear();
-    Element.prototype.scrollIntoView = vi.fn();
-    vi.stubGlobal("WebSocket", FakeGateway as unknown as typeof WebSocket);
-    vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
-      const url = String(input);
-      const data = url.includes("/gateway/ws-config") ? { token: "t", wsUrl: "ws://localhost/gw" }
-        : url.includes("/harness/active") ? { active: "openclaw", edition: "openclaw" }
-        : url.includes("/chat/model") ? { options: [], activeOptionId: "" }
-        : url.includes("/chat/spoken-history") ? { items: [] } : {};
-      return { ok: true, status: 200, headers: new Headers(), json: async () => data };
-    }));
-    render(chat());
-    for (let i = 0; i < 5; i++) await advance(100);
-    expect(screen.getByText("Good morning.")).toBeVisible();
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-    resetHarnessCache();
-  });
+  beforeEach(() => start(chat()));
 
   it("reconnects by itself after more than five minutes away, and shows the reply finished meanwhile", async () => {
     await gatewayGone();
@@ -248,6 +254,42 @@ describe.each([
     await advance(20_000);
     expect(sends()).toHaveLength(0);
     expect(screen.queryByTitle("chat.stop")).toBeNull();
+  });
+
+  it.each([true, false])("stops a turn the gateway had taken once it is back, when Stop was pressed while away (it answered the send: %s)", async (answered) => {
+    box.ackSends = answered;
+    await type("write a long story");
+    const [{ key, to }] = sends();
+    await gatewayGone();
+    await advance(10_000);
+    await act(async () => { fireEvent.click(screen.getByTitle("chat.stop")); });
+    expect(screen.queryByTitle("chat.stop")).toBeNull();
+    expect(screen.getAllByText("chat.stopped")).toHaveLength(1);
+    box.up = true;
+    await advance(20_000);
+    expect(stops()).toEqual([{ sessionKey: to, runId: key }]);
+    expect(sends()).toHaveLength(1);
+    // What the gateway still says of it changes nothing here.
+    await act(async () => {
+      live().emit({ type: "event", event: "chat", payload: { runId: key, sessionKey: to, state: "delta", deltaText: "Once upon", message: reply("Once upon", String(key)) } });
+      live().emit({ type: "event", event: "chat", payload: { runId: key, sessionKey: to, state: "aborted" } });
+    });
+    await advance(100);
+    expect(screen.queryAllByText("chat.stopped").length).toBeLessThan(2);
+    expect(screen.queryByText("Once upon")).toBeNull();
+    // Told once, however often the chat reconnects.
+    await act(async () => { live().drop(); });
+    await advance(20_000);
+    expect(stops()).toHaveLength(1);
+  });
+
+  it("holds a message sent over a socket that is closing until the next one", async () => {
+    live().closing();
+    await type("anyone there?");
+    expect(sends()).toHaveLength(0);
+    await act(async () => { live().readyState = FakeGateway.OPEN; live().drop(); });
+    await advance(20_000);
+    expect(sends().map((s) => s.text)).toEqual(["anyone there?"]);
   });
 
   it("holds a message typed while away and sends it when the gateway is back", async () => {
@@ -335,5 +377,81 @@ describe.each([
     await advance(20_000);
     expect(sends().map((s) => s.text)).toEqual(["first", "first", "second"]);
     expect(box.runs).toHaveLength(2);
+  });
+});
+
+describe("the desktop chat's other conversations when its gateway goes away (TASK-3965)", () => {
+  beforeEach(() => start(<ChatPopup isOpen onClose={() => {}} />));
+
+  const newTab = async () => { await act(async () => { fireEvent.click(screen.getByTestId("chat-new-tab")); }); await advance(50); };
+  const pickTab = async (at: number) => { await act(async () => { fireEvent.click(screen.getAllByRole("tab")[at]); }); await advance(50); };
+  const back = async () => { box.up = true; await advance(20_000); };
+
+  it("stops waiting for a reply missed in a conversation it was returned to", async () => {
+    await type("how far is the moon");
+    await newTab();
+    await type("and the sun");
+    await pickTab(0);
+    expect(screen.getByTitle("chat.stop")).toBeVisible();
+    await gatewayGone();
+    box.activeRun = false;
+    await back();
+    expect(screen.queryByTitle("chat.stop")).toBeNull();
+    await type("thanks");
+    expect(sends().at(-1)?.text).toBe("thanks");
+  });
+
+  it("does not let another conversation's read settle the one that missed its reply", async () => {
+    await type("how far is the moon");
+    await newTab();
+    await pickTab(0);
+    await gatewayGone();
+    box.historyRefusal = { code: "UNAVAILABLE", message: "session history is rebuilding; retry shortly", retryable: true };
+    await back();
+    box.activeRun = false;
+    await pickTab(1);
+    box.historyRefusal = null;
+    await advance(20_000);
+    await pickTab(0);
+    await advance(1_000);
+    expect(screen.queryByTitle("chat.stop")).toBeNull();
+  });
+
+  it("sends what was on its way in two conversations again, each in its own", async () => {
+    box.ackSends = false;
+    await type("buy milk");
+    await newTab();
+    await type("feed the cat");
+    const first = sends();
+    expect(new Set(first.map((s) => s.to)).size).toBe(2);
+    await gatewayGone();
+    await advance(60_000);
+    box.ackSends = true;
+    await back();
+    expect(sends().slice(2).map((s) => s.key).sort()).toEqual(first.map((s) => s.key).sort());
+    expect(sends().slice(2)).toEqual(expect.arrayContaining(first));
+    // The one not on screen still counts as working, so its reply can mark it.
+    expect(screen.getAllByRole("tab")[0]).toHaveAccessibleName(/tabBusy/);
+  });
+
+  it("sends nothing to a conversation that was closed while the gateway was away", async () => {
+    await newTab();
+    await gatewayGone();
+    await type("never mind");
+    await act(async () => { fireEvent.click(screen.getAllByTestId("chat-tab-close").at(-1)!); });
+    await back();
+    expect(sends()).toHaveLength(0);
+    expect(screen.queryByTitle("chat.stop")).toBeNull();
+  });
+
+  it("stops waiting for a reply that ended while a provider switch had the connection", async () => {
+    await type("how far is the moon");
+    await act(async () => { window.dispatchEvent(new CustomEvent("clawbox:primary-ai-configured", { detail: {} })); });
+    box.history.push(reply("About 384,000 km.", String(sends()[0].key)));
+    box.activeRun = false;
+    await act(async () => { live().drop(); });
+    await advance(20_000);
+    expect(screen.getByText("About 384,000 km.")).toBeVisible();
+    expect(screen.queryByTitle("chat.stop")).toBeNull();
   });
 });

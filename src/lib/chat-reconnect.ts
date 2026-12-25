@@ -4,6 +4,12 @@
 
 import { HarnessError } from "@/lib/harness/transport";
 
+/** A turn a chat lost its connection to: `ended` once the box has said that it is over. */
+export interface CutOffRun { runId: string; key: string; ended?: boolean }
+
+/** What the Hermes adapter says of a stream that ended without its answer. */
+export const CUT_OFF_REPLY = "The reply was cut off before it finished.";
+
 const RECONNECT_MIN_DELAY_MS = 3_000;
 const RECONNECT_MAX_DELAY_MS = 15_000;
 

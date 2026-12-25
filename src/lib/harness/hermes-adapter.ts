@@ -5,7 +5,7 @@ import { isSlashCommand, typedResetCommand, type SlashCommand } from "@/lib/chat
 import type { ConversationSize } from "@/lib/chat-local-fit";
 import { HERMES_AUTO_PROVIDER, hermesProviderLabel } from "@/lib/hermes-providers";
 import { confirmSessionStillValid, SESSION_PROBE_TIMEOUT_MS, SESSION_PROBE_URL } from "@/lib/session-expiry";
-import { reconnectDelayMs, watchForReturn } from "@/lib/chat-reconnect";
+import { CUT_OFF_REPLY, reconnectDelayMs, watchForReturn } from "@/lib/chat-reconnect";
 import { transcriptKeyIsSafe } from "./transcript-key";
 import {
   asHarnessError,
@@ -368,7 +368,7 @@ async function readStreamedTurn(
   if (failure) throw new HarnessError("upstream", failure);
   if (!settled) {
     await onCutOff?.().catch(() => {});
-    throw new HarnessError("upstream", "The reply was cut off before it finished.");
+    throw new HarnessError("upstream", CUT_OFF_REPLY);
   }
   return settled;
 }
@@ -466,7 +466,7 @@ export class HermesAdapter implements HarnessAdapter {
    * "connected" — which sends what was held meanwhile.
    */
   private connectionLost(): void {
-    if (this.stopWaiting) return;
+    if (this.stopWaiting || this.statusListeners.size === 0) return;
     let tries = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const ask = async () => {
@@ -810,7 +810,7 @@ export class HermesAdapter implements HarnessAdapter {
         headers: { Accept: "text/event-stream" },
         cache: "no-store",
         signal: controller.signal,
-      });
+      }).catch((err: unknown) => { cut = true; throw err; });
       if (controller.signal.aborted) throw new HarnessError("aborted", "Stopped.");
       if (!res.ok || res.status === 204 || !isEventStream(res)) return null;
       const data = await readStreamedTurn(res, onEvent, async () => { cut = await this.confirmSession(); });
@@ -838,7 +838,11 @@ export class HermesAdapter implements HarnessAdapter {
    * Not awaited: the page has already stopped, and a box slow to confirm must
    * not hold the button. `deleteSession` is the caller that does wait.
    */
-  async abortTurn(): Promise<void> {
+  async abortTurn(turn?: { sessionKey: string; turnId: string }): Promise<void> {
+    if (turn) {
+      await this.stopOnBox(turn.sessionKey, turn.turnId, `${await this.roleQuery(this.context(turn.sessionKey))}&only=1`);
+      return;
+    }
     const ctx = this.context();
     const key = ctx.sessionKey;
     const running = this.inFlight.get(key);

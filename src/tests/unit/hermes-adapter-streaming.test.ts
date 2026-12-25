@@ -431,6 +431,15 @@ describe("a box that stops answering (TASK-3965)", () => {
     }
   });
 
+  it("says nothing failed when the box is gone as the page asks after a running turn", async () => {
+    const { adapter, statuses } = awayBox(() => new Response(null, { status: 204 }));
+    const gone = vi.spyOn(adapter as unknown as { fetchImpl: () => Promise<Response> }, "fetchImpl").mockRejectedValue(new TypeError("Failed to fetch"));
+    expect(await adapter.attachLiveTurn()).toBeNull();
+    expect(statuses).toEqual(["connecting"]);
+    gone.mockRestore();
+    adapter.disconnect();
+  });
+
   it("does not hold what the box itself refused", async () => {
     const { adapter, statuses } = awayBox(() => new Response(JSON.stringify({ error: "The model did not answer." }), { status: 502 }));
     const err = await adapter.sendTurn(message).catch((e: unknown) => e);

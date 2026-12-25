@@ -577,9 +577,9 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
    * the run to finish on its own, and a red banner about the Stop button would
    * tell the customer nothing they can act on.
    */
-  async abortTurn(): Promise<void> {
+  async abortTurn(turn?: { sessionKey: string; turnId: string }): Promise<void> {
     try {
-      await this.link.request("chat.abort", { sessionKey: this.link.sessionKey() });
+      await this.link.request("chat.abort", turn ? { sessionKey: turn.sessionKey, runId: turn.turnId } : { sessionKey: this.link.sessionKey() });
     } catch {
       // Nothing to abort, or the socket went away first.
     }

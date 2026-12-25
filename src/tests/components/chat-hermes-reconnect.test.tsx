@@ -24,6 +24,8 @@ const box = {
 /** Every message that reached for the box, whether or not it answered. */
 let posts: Array<{ turnId: string; message: string }> = [];
 let cut: Array<() => void> = [];
+/** What each Stop the box was sent named. */
+let stops: string[] = [];
 
 const json = (payload: unknown, status = 200) => ({ ok: status < 400, status, headers: { get: () => "application/json" }, json: async () => payload });
 const row = (role: string, text: string, turnId?: string) => ({ role, text, timestamp: 1_700_000_000_000 + box.history.length, ...(turnId ? { turnId } : {}) });
@@ -106,6 +108,7 @@ describe.each([
     box.history = [row("assistant", "Earlier.")];
     posts = [];
     cut = [];
+    stops = [];
     resetHarnessCache();
     window.localStorage.clear();
     Element.prototype.scrollIntoView = vi.fn();
@@ -113,6 +116,7 @@ describe.each([
       const url = String(input);
       if (url.includes("/setup-api/hermes/chat") && init?.method === "POST") posts.push(JSON.parse(String(init.body)));
       if (!box.up) throw new TypeError("Failed to fetch");
+      if (init?.method === "DELETE") stops.push(url.slice(url.indexOf("turnId=")));
       return answer(url, init);
     }));
     render(chat());
@@ -147,6 +151,31 @@ describe.each([
     expect(screen.queryByText(/^Error: /)).toBeNull();
     expect(new Set(posts.map((post) => post.turnId)).size).toBe(1);
     expect(box.ran).toHaveLength(1);
+  });
+
+  it("says so when the box went down with the reply", async () => {
+    box.slow = true;
+    await type("Tell me a story");
+    await boxGone();
+    box.up = true;
+    await advance(20_000);
+    // Kept across the reads that follow: nothing else would explain the question.
+    await advance(60_000);
+    expect(screen.getAllByText(/The reply was cut off before it finished\./)).toHaveLength(1);
+    expect(screen.queryByTitle("chat.stop")).toBeNull();
+    expect(box.ran).toHaveLength(1);
+  });
+
+  it("stops the turn on the box once it is back, when Stop was pressed while away", async () => {
+    box.slow = true;
+    await type("Tell me a story");
+    await boxGone();
+    await act(async () => { fireEvent.click(screen.getByTitle("chat.stop")); });
+    box.up = true;
+    await advance(20_000);
+    expect(posts).toHaveLength(1);
+    expect(stops).toEqual([`turnId=${posts[0].turnId}&only=1`]);
+    expect(screen.queryByTitle("chat.stop")).toBeNull();
   });
 
   it("sends a message typed while the box is away once, when it is back", async () => {

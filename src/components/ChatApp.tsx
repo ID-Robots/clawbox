@@ -176,7 +176,7 @@ import {
   restoreWithRetry,
   type RestoreFailureKind,
 } from '@/lib/chat-session-restore'
-import { isConnectionDrop, isRefusedSignInClose, reconnectDelayMs, watchForReturn } from '@/lib/chat-reconnect'
+import { CUT_OFF_REPLY, isConnectionDrop, isRefusedSignInClose, reconnectDelayMs, watchForReturn, type CutOffRun } from '@/lib/chat-reconnect'
 import { CHAT_TABS_ROUTE, MAIN_CHAT_ORIGIN } from '@/lib/chat-tabs'
 import { useTr } from '@/lib/i18n-floor'
 
@@ -624,10 +624,12 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   const historyReadOrderRef = useRef<HistoryReadOrder>({ issued: 0, applied: 0 })
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const connectedOnceRef = useRef(false)
-  // The turn the gateway had taken when the connection dropped — see ChatPopup.
+  // The turn the gateway had taken when the connection dropped, and the ones
+  // Stop was pressed on while away — see ChatPopup.
   const ackedRunRef = useRef<string | null>(null)
-  const cutOffRunRef = useRef<string | null>(null)
-  const endMissedRunRef = useRef<(runId: string, answered: boolean) => void>(() => {})
+  const cutOffRunRef = useRef<CutOffRun | null>(null)
+  const endMissedRunRef = useRef<(run: CutOffRun, last?: ChatMessage['role']) => void>(() => {})
+  const stoppedAwayRef = useRef(new Map<string, string | null>())
   // The provider's own refusal rides on the lifecycle frames; see lib/chat-run-failure.ts.
   const runFailureRef = useRef(new RunFailureLedger())
   // The turns sent, by idempotency key, for the Anthropic account swap
@@ -696,6 +698,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     text: string
     attachments: ChatAttachment[]
     idempotencyKey: string
+    /** It went out once already, and may have arrived. */
+    sent?: boolean
   }>>([])
   // Bumped by each send held, for the drain effect: the page may be back already.
   const [heldSends, setHeldSends] = useState(0)
@@ -1010,7 +1014,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // conversation the gateway was still rebuilding came back empty, looking
       // exactly like a new one, with nothing to press.
       const read = () => transport.loadHistory({ failureWords: failureWordsRef.current })
-      const cutOffRun = cutOffRunRef.current
+      const cutOff = cutOffRunRef.current
       const { messages: chatMsgs, liveTurn, activeRun } = restoreCtl
         ? await restoreWithRetry(read, {
           signal: restoreCtl.signal,
@@ -1048,9 +1052,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       setMessages(prev => mergeRestoredTranscript(prev, chatMsgs, keep))
       // The turn the drop cut this page off from ended meanwhile, its last
       // event with it: stop waiting for it.
-      if (cutOffRun && cutOffRunRef.current === cutOffRun) {
+      if (cutOff && cutOffRunRef.current === cutOff && (cutOff.ended || activeRun !== undefined)) {
         cutOffRunRef.current = null
-        if (activeRun === false) endMissedRunRef.current(cutOffRun, chatMsgs[chatMsgs.length - 1]?.role === 'assistant')
+        if (cutOff.ended || !activeRun) endMissedRunRef.current(cutOff, chatMsgs[chatMsgs.length - 1]?.role)
       }
       // Hermes is still answering here: the page was reloaded or opened while a
       // turn ran, perhaps parked on a question (TASK-2117, as ChatPopup). Follow
@@ -1442,6 +1446,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           // conversation was open would leave a gap once this one is back.
           const live = payload.state === 'delta' ? advanceChatStream(liveStreamRef.current, payload) : undefined
           if (sk !== sessionKeyRef.current) return
+          // Stopped while the connection was away: said on screen already.
+          if (typeof payload.runId === 'string' && stoppedAwayRef.current.has(payload.runId)) return
 
           const state = payload.state as string
           // A send refused because its session's preparation changed is asked
@@ -1651,7 +1657,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       if (wsRef.current !== ws) return
       clearHandshakeTimer()
       wsRef.current = null
-      if (ackedRunRef.current !== null && ackedRunRef.current === runIdRef.current) cutOffRunRef.current = ackedRunRef.current
+      if (ackedRunRef.current !== null && ackedRunRef.current === runIdRef.current) cutOffRunRef.current = { runId: ackedRunRef.current, key: sessionKeyRef.current }
       setStatus('connecting')
       // Same reason as the reconnect path: a request still waiting on a socket
       // that has gone away has to be told, or it never settles.
@@ -1983,7 +1989,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // The connection went away under the send: it goes out again under the
       // SAME key once the page is back, and a key starts one turn.
       if (!attach && isConnectionDrop(err)) {
-        pendingSendsRef.current.push({ text, attachments: [...attachments], idempotencyKey })
+        pendingSendsRef.current.push({ text, attachments: [...attachments], idempotencyKey, sent: true })
         setHeldSends(n => n + 1)
         return
       }
@@ -2039,10 +2045,12 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // ends the run, exactly as it always did.
     if (result.acknowledgedOnly) {
       if (runIdRef.current === idempotencyKey) ackedRunRef.current = idempotencyKey
-      // Sent again after a drop, and it had ended already: no event is coming.
+      // Sent again after a drop, and it had ended already: no event is coming,
+      // and the conversation says how it ended.
       if (result.settled) {
-        endMissedRunRef.current(idempotencyKey, true)
-        void loadHistory()
+        const run = { runId: idempotencyKey, key: sessionKeyRef.current, ended: true }
+        cutOffRunRef.current = run
+        void loadHistory().then(() => endMissedRunRef.current(run))
       }
       return
     }
@@ -2072,18 +2080,21 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   }, [applyStreaming, applyToolEvent, clearToolCalls, appendAssistantReply, nudgeCodingCards, refreshCodingCards, nudgeClawdleCards, loadHistory])
 
   // End a run whose last event this page missed: its answer is in the
-  // transcript (`answered`), or what had already been streamed stays.
-  const endMissedRun = useCallback((runId: string, answered: boolean) => {
-    if (runIdRef.current !== runId) return
+  // transcript, or what had already been streamed stays — see ChatPopup.
+  const endMissedRun = useCallback((run: CutOffRun, last?: ChatMessage['role']) => {
+    if (runIdRef.current !== run.runId) return
     const kept = dropUnfinishedDirective(streamingRef.current)
-    if (!answered && kept.trim() && !isSentinel(streamingEmailRefsText(kept))) {
+    if (last !== 'assistant' && kept.trim() && !isSentinel(streamingEmailRefsText(kept))) {
       setMessages(prev => [...prev, { role: 'assistant', text: kept, timestamp: Date.now() }])
+    }
+    if (last === 'user' && run.ended && !caps.hasLiveConnection) {
+      setMessages(prev => [...prev, { role: 'system', text: describeChatFailure(CUT_OFF_REPLY, undefined, failureWordsRef.current), timestamp: Date.now(), failedRun: run.runId }])
     }
     applyStreaming('')
     clearToolCalls()
     setSending(false)
     runIdRef.current = null
-  }, [applyStreaming, clearToolCalls])
+  }, [caps.hasLiveConnection, applyStreaming, clearToolCalls])
   useEffect(() => { endMissedRunRef.current = endMissedRun }, [endMissedRun])
 
   // Only while this page has no run of its own: a second follower would paint
@@ -2210,16 +2221,21 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // in parallel risks the gateway processing them out of order or
   // collapsing distinct turns.
   useEffect(() => {
-    if (pendingSendsRef.current.length === 0) return
     if (status === 'connected') {
-      const queue = pendingSendsRef.current
-      pendingSendsRef.current = []
+      // A socket on its way out would only drop them again; the next hello comes back here.
+      if (caps.hasLiveConnection && wsRef.current?.readyState !== WebSocket.OPEN) return
+      for (const [turnId, sessionKey] of stoppedAwayRef.current) {
+        if (sessionKey === null) continue
+        stoppedAwayRef.current.set(turnId, null)
+        void adapter.abortTurn({ sessionKey, turnId })
+      }
+      const queue = pendingSendsRef.current.splice(0)
       void (async () => {
         for (const q of queue) {
           await dispatchSend(q.text, q.attachments, q.idempotencyKey)
         }
       })()
-    } else if (status === 'error') {
+    } else if (status === 'error' && pendingSendsRef.current.length > 0) {
       const dropped = pendingSendsRef.current.length
       // The one on screen is waiting for no answer any more.
       if (pendingSendsRef.current.some(q => q.idempotencyKey === runIdRef.current)) {
@@ -2233,7 +2249,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         timestamp: Date.now(),
       }])
     }
-  }, [status, heldSends, dispatchSend])
+  }, [status, heldSends, dispatchSend, adapter, caps.hasLiveConnection])
 
   const abort = useCallback(async () => {
     // Best effort, as it has always been: a Stop that cannot be delivered leaves
@@ -2242,18 +2258,20 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // harness that answers on a promise the fetch that carries it.
     // A send still waiting for the gateway to finish starting is not sent at all.
     startingWaitRef.current?.abort()
-    // Nor is one held for the connection.
-    const held = pendingSendsRef.current.findIndex(q => q.idempotencyKey === runIdRef.current)
-    if (held !== -1) {
-      pendingSendsRef.current.splice(held, 1)
-      setSending(false)
-      runIdRef.current = null
+    // Nor is one held for the connection. A turn the box may be running already
+    // is stopped here now, and there once it can be told.
+    const runId = runIdRef.current
+    const held = pendingSendsRef.current.find(q => q.idempotencyKey === runId)
+    if (runId && (held || (away && ackedRunRef.current === runId))) {
+      pendingSendsRef.current = pendingSendsRef.current.filter(q => q !== held)
+      if (!held || held.sent) stoppedAwayRef.current.set(runId, sessionKeyRef.current)
+      endMissedRunRef.current({ runId, key: sessionKeyRef.current })
       setMessages(prev => [...prev, { role: 'system', text: 'Stopped.', timestamp: Date.now(), variant: 'stopped' }])
       return
     }
     if (!adapterRef.current.capabilities.canAbortTurn) return
     await adapterRef.current.abortTurn()
-  }, [])
+  }, [away])
 
   // Bring the transport up, GATED ON THE HARNESS RESOLVING. Connecting before
   // that is exactly what opened a gateway socket on a box that runs no gateway.

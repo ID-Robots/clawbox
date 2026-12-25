@@ -318,6 +318,42 @@ function staffRequest(state, method, params) {
   return { params };
 }
 
+/**
+ * What the users' chats sent lately, by conversation: the idempotency keys
+ * counted against a user's limits, and the one whose typed reset was run last.
+ * A chat whose connection dropped sends the message it heard nothing about
+ * again under the same key, on a new socket (TASK-3965): it is the same
+ * message, counted once, and its /new must not clear the answer it already has.
+ * A reset forgets the conversation's keys, as the gateway does.
+ */
+const MAX_SENT_CONVERSATIONS = 200;
+const MAX_SENT_KEYS = 100;
+const sentLately = new Map();
+
+function sentIn(sessionKey) {
+  let sent = sentLately.get(sessionKey);
+  if (!sent) {
+    if (sentLately.size >= MAX_SENT_CONVERSATIONS) sentLately.delete(sentLately.keys().next().value);
+    sent = { counted: new Set(), reset: null };
+    sentLately.set(sessionKey, sent);
+  }
+  return sent;
+}
+
+/** The key a `chat.send` goes by, "" without one. */
+function sendKeyOf(params) {
+  return typeof params?.idempotencyKey === "string" ? params.idempotencyKey.slice(0, 128) : "";
+}
+
+/** A user's conversation was reset; `sendKey` names the message that follows, if one does. */
+function noteReset(sessionKey, sendKey) {
+  sentLately.delete(sessionKey);
+  if (!sendKey) return;
+  const sent = sentIn(sessionKey);
+  sent.counted.add(sendKey);
+  sent.reset = sendKey;
+}
+
 function isRecord(value) {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
@@ -363,14 +399,18 @@ function filterClientFrame(state, frame) {
     if (!mayUseKey(state, params[keyParam])) {
       return { toClient: refusalFrame(id, "That conversation belongs to someone else on this ClawBox.") };
     }
+    const sendKey = sendKeyOf(params);
     if (method === "chat.send" && state.admitChat) {
       // Counted against the owner's chat limits for this user, and refused
       // here — before the model is asked — past them. A bare /new or /reset
       // starts no turn of the model's and is never counted.
       const typed = typedResetCommand(params.message);
-      if (!typed || typed.tail) {
+      const { counted } = sentIn(params.sessionKey);
+      if ((!typed || typed.tail) && !(sendKey && counted.has(sendKey))) {
         const verdict = state.admitChat();
         if (verdict && verdict.ok === false) return { toClient: chatLimitFrame(id, verdict) };
+        if (counted.size >= MAX_SENT_KEYS) counted.delete(counted.values().next().value);
+        if (sendKey) counted.add(sendKey);
       }
     }
     if (method === "sessions.reset") {
@@ -392,6 +432,10 @@ function filterClientFrame(state, frame) {
           // The message after the command: what `forwarded` would have sent,
           // without the command, for the user's own socket once the reset is done.
           const send = { type: "req", id, method, params: { ...forwarded.params, message: typed.tail } };
+          if (sendKey && sentIn(params.sessionKey).reset === sendKey) {
+            state.pending.set(id, method);
+            return { toGateway: send };
+          }
           return { reset: { id, params: resetParams, chat: { send } } };
         }
         const runId = typeof params.idempotencyKey === "string" && params.idempotencyKey ? params.idempotencyKey.slice(0, 128) : crypto.randomUUID();
@@ -779,6 +823,7 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
       const { id, params, chat } = out.reset;
       runAdminReset({ id, params, connectUpstream, token, identity })
         .then((res) => {
+          if (res.ok) noteReset(params.key, sendKeyOf(chat?.send?.params));
           if (closed) return;
           // A `sessions.reset` is answered with the gateway's own answer. So is
           // a typed command whose reset failed: the chat reports the send as
