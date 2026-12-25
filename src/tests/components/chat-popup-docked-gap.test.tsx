@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@/tests/helpers/test-utils";
 import ChatPopup, { CHAT_PANEL_GAP } from "@/components/ChatPopup";
 import { resetHarnessCache } from "@/lib/client-harness";
-import { DESKTOP_GAP } from "@/lib/window-snap";
+import { DESKTOP_GAP, dockedChatWidth } from "@/lib/window-snap";
 import { KIOSK_BAR_VAR } from "@/lib/kiosk-bar-inset";
 import { keptDesktopDockWidth, type DeviceLayout } from "@/lib/mobile-chat-first";
 
@@ -26,12 +26,10 @@ vi.mock("@/lib/i18n", async (importOriginal) => {
 });
 
 /**
- * The docked chat's own margins, which nothing pinned before: the panel is
- * meant to be one gap from the screen edges, and the strip the desktop
- * reserves beside it (`page.tsx`: the panel's width plus the same gap) ends
- * one gap short of it — the two were free to drift apart because only the
- * window side was under test. A MAXIMIZED window fills that strip edge to edge
- * since 2026-09-30, so this gap is the only margin between it and the chat.
+ * The docked chat's own margins: none at full height (TASK-4007) — flush with
+ * its edge, the top and the shelf, square corners. Split in two it keeps the
+ * desktop's gap (chat-split.test.tsx), and the desktop reserves the same
+ * (desktop-chat-dock-side.test.tsx).
  */
 
 // ChromeShelf's height, the strip the docked panel sits above.
@@ -83,21 +81,22 @@ afterEach(() => {
 });
 
 describe("the docked chat's margins", () => {
-  it("keeps the desktop's one gap on every side", () => {
+  it("has none at full height: flush with its edge, the top and the shelf, square corners", () => {
     render(<ChatPopup isOpen onClose={() => {}} initialPanelWidth={DEFAULT_PANEL_WIDTH} />);
     const el = screen.getByTestId("chat-popup");
-    expect(el.style.right).toBe(`${DESKTOP_GAP}px`);
-    expect(el.style.top).toBe(`${DESKTOP_GAP}px`);
+    expect(el.style.right).toBe("0px");
+    expect(el.style.top).toBe("0px");
+    expect(el.style.borderRadius).toBe("0px");
     // The safe-area inset is in the margin because a maximized window subtracts
     // it from its height too — otherwise the two bottom edges disagree on a
     // device that has one. Asserted in pieces because jsdom's CSS serializer
     // reorders the arguments of an `env()` nested in a `calc()`.
-    expect(el.style.bottom).toContain(`${SHELF_HEIGHT_PX + DESKTOP_GAP}px`);
+    expect(el.style.bottom).toContain(`${SHELF_HEIGHT_PX}px`);
     expect(el.style.bottom).toContain("safe-area-inset-bottom");
     expect(el.style.width).toBe(`${DEFAULT_PANEL_WIDTH}px`);
   });
 
-  it("is the same gap the desktop reserves beside the panel", () => {
+  it("is the same gap the desktop reserves beside a split panel", () => {
     // page.tsx still imports the old name from this component; it has to be
     // the shared number, or the reserved strip and the chat's margin drift.
     expect(CHAT_PANEL_GAP).toBe(DESKTOP_GAP);
@@ -110,7 +109,12 @@ describe("the docked chat's margins", () => {
     // Folding the gap in here would widen the panel by one gap on every reload,
     // because page.tsx persists what it is told and hands it back as the width.
     expect(onPanelModeChange).toHaveBeenCalledWith(DEFAULT_PANEL_WIDTH);
-    expect(screen.getByTestId("chat-popup").style.right).toBe(`${DESKTOP_GAP}px`);
+    expect(screen.getByTestId("chat-popup").style.right).toBe("0px");
+  });
+
+  it("the floating chat keeps its rounded corners", () => {
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    expect(screen.getByTestId("chat-popup").style.borderRadius).toBe("18px");
   });
 });
 
@@ -132,12 +136,12 @@ describe("under the kiosk bar", () => {
     expect(screen.getByTestId("chat-popup").style.maxHeight).toBe("calc(100vh - 222px)");
     unmount();
     render(<ChatPopup isOpen onClose={() => {}} initialPanelWidth={DEFAULT_PANEL_WIDTH} />);
-    expect(screen.getByTestId("chat-popup").style.top).toBe(`${40 + DESKTOP_GAP}px`);
+    expect(screen.getByTestId("chat-popup").style.top).toBe("40px");
   });
 });
 
 describe("docked to the left (TASK-3648)", () => {
-  it("docks against the left edge with the same gap, and tells the desktop the side and the width", async () => {
+  it("docks flush against the left edge, and tells the desktop the side and the width", async () => {
     const onPanelModeChange = vi.fn();
     const onDockSideChange = vi.fn();
     const props = { isOpen: true, onClose: () => {}, onPanelModeChange, onDockSideChange };
@@ -149,15 +153,18 @@ describe("docked to the left (TASK-3648)", () => {
     // The desktop owns the side and hands it back.
     rerender(<ChatPopup {...props} dockSide="left" />);
     const el = screen.getByTestId("chat-popup");
-    expect(el.style.left).toBe(`${DESKTOP_GAP}px`);
+    expect(el.style.left).toBe("0px");
     expect(el.style.right).toBe("");
-    expect(el.style.top).toBe(`${DESKTOP_GAP}px`);
+    expect(el.style.top).toBe("0px");
+    expect(el.style.bottom).toContain(`${SHELF_HEIGHT_PX}px`);
+    expect(el.style.borderRadius).toBe("0px");
     expect(el.style.width).toBe(`${DEFAULT_PANEL_WIDTH}px`);
     // Docked, one button undocks it, from either side.
     expect(screen.queryByTitle("Dock to left")).toBeNull();
     fireEvent.click(screen.getByTitle("Undock panel"));
     expect(onPanelModeChange).toHaveBeenLastCalledWith(0);
-    expect(screen.getByTestId("chat-popup").style.left).not.toBe(`${DESKTOP_GAP}px`);
+    expect(screen.getByTestId("chat-popup").style.left).not.toBe("0px");
+    expect(screen.getByTestId("chat-popup").style.borderRadius).toBe("18px");
   });
 
   it("Dock to right still docks on the right", async () => {
@@ -165,7 +172,7 @@ describe("docked to the left (TASK-3648)", () => {
     render(<ChatPopup isOpen onClose={() => {}} onDockSideChange={onDockSideChange} />);
     fireEvent.click(await screen.findByTitle("Dock to right"));
     expect(onDockSideChange).toHaveBeenCalledWith("right");
-    expect(screen.getByTestId("chat-popup").style.right).toBe(`${DESKTOP_GAP}px`);
+    expect(screen.getByTestId("chat-popup").style.right).toBe("0px");
   });
 
   it("is resized from its right edge, the one facing the desktop: dragging it right widens the panel", () => {
@@ -182,6 +189,21 @@ describe("docked to the left (TASK-3648)", () => {
     fireEvent.mouseUp(window, { clientX: 482 });
     expect(onPanelModeChange).toHaveBeenLastCalledWith(DEFAULT_PANEL_WIDTH + 50);
   });
+
+  it("at 125 % scaling is left at the width the desktop reserves, not at the drag's own (TASK-4007)", () => {
+    vi.stubGlobal("devicePixelRatio", 1.25);
+    const onPanelModeChange = vi.fn();
+    render(<ChatPopup isOpen onClose={() => {}} initialPanelWidth={DEFAULT_PANEL_WIDTH} dockSide="left" onPanelModeChange={onPanelModeChange} />);
+    const popup = screen.getByTestId("chat-popup");
+    vi.spyOn(popup, "getBoundingClientRect").mockReturnValue({ width: DEFAULT_PANEL_WIDTH } as DOMRect);
+    // One pixel wider: rounded, the width drawn before, so the render writes none.
+    fireEvent.mouseDown(screen.getByTestId("chat-panel-resize"), { clientX: 420 });
+    fireEvent.mouseMove(window, { clientX: 421 });
+    fireEvent.mouseUp(window, { clientX: 421 });
+    expect(onPanelModeChange).toHaveBeenLastCalledWith(DEFAULT_PANEL_WIDTH + 1);
+    expect(dockedChatWidth(DEFAULT_PANEL_WIDTH + 1, false)).toBe(DEFAULT_PANEL_WIDTH);
+    expect(popup.style.width).toBe(`${DEFAULT_PANEL_WIDTH}px`);
+  });
 });
 
 /**
@@ -195,7 +217,9 @@ describe("on a tablet", () => {
     const { rerender } = render(<ChatPopup isOpen onClose={() => {}} tabletPanelWidth={410} />);
     let el = screen.getByTestId("chat-popup");
     expect(el.style.width).toBe("410px");
-    expect(el.style.right).toBe(`${DESKTOP_GAP}px`);
+    expect(el.style.right).toBe("0px");
+    expect(el.style.top).toBe("0px");
+    expect(el.style.borderRadius).toBe("0px");
     expect(screen.queryByTitle("Dock to right")).toBeNull();
     expect(screen.queryByTitle("Undock panel")).toBeNull();
     expect(el.querySelector(".cursor-ew-resize")).toBeNull();

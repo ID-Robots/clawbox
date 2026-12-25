@@ -347,11 +347,13 @@ export function approvalsAfterReplay(
  * `retryWhileAgentStarting`) rather than taken as the fallback's cue. `signal`
  * is the connection's own — a newer socket subscribes for itself, so a wait it
  * calls off ends here with nothing applied.
+ *
+ * `refused` tells the fallback's empty replay from one the gateway answered.
  */
 export async function subscribeSessionApprovals(
   request: (method: string, params: unknown) => Promise<unknown>,
   key: string,
-  applyReplay: (replay: ApprovalReplay, forKey: string) => void,
+  applyReplay: (replay: ApprovalReplay, forKey: string, refused?: boolean) => void,
   opts: { signal?: AbortSignal } = {},
 ): Promise<void> {
   try {
@@ -388,7 +390,7 @@ export async function subscribeSessionApprovals(
     // that this card exists to prevent. An AUTHORITATIVE EMPTY replay is
     // exactly that statement: it drops the pending ones and keeps the terminal
     // ones, which are the record of what happened.
-    applyReplay({ cards: [], truncated: false }, key)
+    applyReplay({ cards: [], truncated: false }, key, true)
   }
   await subscribeSessionMessages(request, key, opts)
 }

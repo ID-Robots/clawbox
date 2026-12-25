@@ -50,7 +50,8 @@ describe("the docked chat's layout", () => {
     // over a row of monitors, the owner's own width on one screen).
     // A tablet's strip is its layout's own (TASK-3705): the docked chat's
     // width while it is open, never the owner's desktop dock.
-    expect(src).toMatch(/const chatPanelInset = isTablet\s*\? \(chatOpen \? tabletChatWidth \+ CHAT_PANEL_GAP : 0\)\s*: !isMobile && chatPanelWidth > 0 \? dockedChatWidth\(chatPanelWidth, deskScreens !== null\) \+ CHAT_PANEL_GAP : 0;/);
+    // The gap goes with it only while the chat is split in two (TASK-4007).
+    expect(src).toMatch(/const chatPanelGap = chatSplitShown \? CHAT_PANEL_GAP : 0;\s*const chatPanelInset = isTablet\s*\? \(chatOpen \? tabletChatWidth \+ chatPanelGap : 0\)\s*: !isMobile && chatPanelWidth > 0 \? dockedChatWidth\(chatPanelWidth, deskScreens !== null\) \+ chatPanelGap : 0;/);
   });
 
   it("brings a docked chat back after a reload, closed or not", () => {
