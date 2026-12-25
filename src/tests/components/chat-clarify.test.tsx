@@ -387,6 +387,7 @@ describe("the desktop Chat app (TASK-2943)", () => {
     render(<ChatApp />);
     await push(frame("clarify", SINGLE));
     await waitFor(() => expect(screen.getByTestId("chat-clarify")).toBeTruthy());
+    expect(screen.getByTestId("chat-request-bell").getAttribute("data-count")).toBe("1");
     fireEvent.click(screen.getAllByTestId("chat-clarify-choice")[1]);
     await waitFor(() => expect(clarifyPosts).toEqual([{ requestId: "req-single", answer: "No" }]));
   });
@@ -458,6 +459,30 @@ describe("the header's bell and a clarify (TASK-3972)", () => {
     expect(screen.queryByTestId("chat-clarify")).toBeNull();
     await push(frame("done", { text: "Shipped", harness: "hermes", sessionId: "s" }));
     await push(null);
+    await waitFor(() => expect(count()).toBe("0"));
+  });
+
+  it("lists and draws one asked after the person came back to its tab", async () => {
+    const box = installStreamingBox();
+    await send(await mountHermesChat(box), "Ship it");
+    fireEvent.click(screen.getByTestId("chat-new-tab"));
+    await waitFor(() => expect(screen.getAllByTestId("chat-tab")).toHaveLength(2));
+    fireEvent.click(screen.getAllByTestId("chat-tab")[0]);
+    await waitFor(() => expect(screen.getAllByTestId("chat-tab")[0].getAttribute("aria-selected")).toBe("true"));
+    await push(frame("clarify", SINGLE));
+    await waitFor(() => expect(count()).toBe("1"));
+    expect(screen.getByTestId("chat-clarify")).toBeTruthy();
+  });
+
+  it("lists it in the full-page chat, until it is answered", async () => {
+    installStreamingBox();
+    render(<ChatApp />);
+    const textarea = await screen.findByRole("textbox");
+    await waitFor(() => expect(textarea).not.toBeDisabled());
+    await send(textarea, "Ship it");
+    await push(frame("clarify", SINGLE));
+    await waitFor(() => expect(count()).toBe("1"));
+    fireEvent.click(screen.getAllByTestId("chat-clarify-choice")[0]);
     await waitFor(() => expect(count()).toBe("0"));
   });
 
