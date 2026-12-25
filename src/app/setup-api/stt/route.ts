@@ -53,12 +53,10 @@ import {
  * `setInHermes` names it: its provider, `off`, `auto` when Hermes picks by
  * itself, or `unknown` when the config could not be read just now.
  */
-const HERMES_STT_KEYS = ["stt.provider", "stt.enabled"];
-
 async function hermesChannelStatus(micChain: SttEngine[]) {
-  const read = await hermesConfigGetMany(HERMES_STT_KEYS);
+  const read = await hermesConfigGetMany(["stt.provider", "stt.enabled"]);
   const provider = read["stt.provider"].trim();
-  const setInHermes = HERMES_STT_KEYS.some(hermesConfigReadPending) ? "unknown"
+  const setInHermes = ["stt.provider", "stt.enabled"].some(hermesConfigReadPending) ? "unknown"
     : /^(false|no|off|0)$/i.test(read["stt.enabled"].trim()) ? "off"
       : provider === "clawbox" ? null : provider || "auto";
   return { supportedOnEdition: true as const, chain: setInHermes === null ? micChain : [], setInHermes };
