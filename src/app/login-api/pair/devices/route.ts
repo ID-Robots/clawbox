@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { recordAudit } from "@/lib/audit-log";
 import { cookieClaims } from "@/lib/owner-session";
-import { listPairedDevices, revokePairedDevice } from "@/lib/phone-pairing";
+import { listPairedDevices, pairedDeviceIdOf, revokePairedDevice } from "@/lib/phone-pairing";
 import { sessionIdentity } from "@/lib/route-auth";
 
 export const dynamic = "force-dynamic";
@@ -21,8 +21,8 @@ export async function GET(request: Request): Promise<Response> {
   // `push`: whether notifications are on (TASK-3704) — never the
   // subscription itself, whose endpoint and keys are capabilities.
   // `current`: the phone asking.
-  const pd = (await cookieClaims(request))?.pd;
-  const devices = (await listPairedDevices(who)).map(({ push, ...row }) => ({ ...row, push: push !== undefined, current: row.id === pd }));
+  const mine = pairedDeviceIdOf((await cookieClaims(request))?.pd);
+  const devices = (await listPairedDevices(who)).map(({ push, ...row }) => ({ ...row, push: push !== undefined, current: row.id === mine }));
   return NextResponse.json({ devices }, { headers: NO_STORE });
 }
 
