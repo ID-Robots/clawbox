@@ -1556,8 +1556,9 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // Open until the gateway says otherwise, never by this browser's clock: one
   // running ahead would send the message into a question still being asked.
   const openQuestion = questions.find(card => card.status === 'pending')
-  // The conversation whose question is being taken back right now.
-  const withdrawingKeyRef = useRef<string | null>(null)
+  // The conversations whose question is being taken back right now. Several:
+  // the owner may switch tabs before the first one is done.
+  const withdrawingKeysRef = useRef(new Set<string>())
   // The last question + message tried: a refusal is not repeated until there
   // is another message, or another connection.
   const withdrawTriedRef = useRef('')
@@ -3972,7 +3973,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             // Not for a run the BOX stopped to move it off a model this account
             // cannot run: the fallback's own line says what happened instead.
             // Nor for one that ended because the owner wrote instead of answering its question.
-            if (state === 'aborted' && !fallbackWatchRef.current.holdStop(payload.runId) && withdrawingKeyRef.current !== sk) setMessages(msgs => [...msgs, stoppedMarker()])
+            if (state === 'aborted' && !fallbackWatchRef.current.holdStop(payload.runId) && !withdrawingKeysRef.current.has(sk)) setMessages(msgs => [...msgs, stoppedMarker()])
             clearToolCalls()
             runIdRef.current = null
             sendingRef.current = false; setSending(false)
@@ -7399,15 +7400,15 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   useEffect(() => {
     if (status !== 'connected') { withdrawTriedRef.current = ''; return }
     const key = sessionKeyRef.current
-    if (!openQuestion || openQuestion.busy || queuedSends.length === 0 || withdrawingKeyRef.current === key) return
+    if (!openQuestion || openQuestion.busy || queuedSends.length === 0 || withdrawingKeysRef.current.has(key)) return
     const { id } = openQuestion
     const attempt = `${id}:${queuedSends[queuedSends.length - 1].id}`
     if (withdrawTriedRef.current === attempt) return
     withdrawTriedRef.current = attempt
-    withdrawingKeyRef.current = key
+    withdrawingKeysRef.current.add(key)
     setQuestions(prev => markQuestionBusy(prev, id))
-    void withdrawQuestion(wsRequest, id, key).then(() => null, (err: unknown) => (err instanceof Error ? err : new Error('failed'))).then((refusal) => {
-      if (withdrawingKeyRef.current === key) withdrawingKeyRef.current = null
+    void withdrawQuestion(wsRequest, openQuestion, key).then(() => null, (err: unknown) => (err instanceof Error ? err : new Error('failed'))).then((refusal) => {
+      withdrawingKeysRef.current.delete(key)
       setQuestions(prev => (refusal ? questionsAfterResolve(prev, id, refusal) : prev.filter(card => card.id !== id)))
     })
   }, [status, openQuestion, queuedSends, wsRequest])
@@ -7418,7 +7419,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // this effect closed over, and draining on top of it would double-start.
     if (sending || sendingRef.current || queuedSends.length === 0) return
     // Not into an open question, nor before the turn it parked has ended.
-    if (openQuestion || withdrawingKeyRef.current === sessionKeyRef.current) return
+    if (openQuestion || withdrawingKeysRef.current.has(sessionKeyRef.current)) return
     const [next, ...rest] = queuedSends
     setQueuedSends(rest)
     startRun(next.text, next.attachments, { voice: next.voice === true, asked: next.asked === true })

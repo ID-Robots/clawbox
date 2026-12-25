@@ -534,6 +534,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // (TASK-3977), as ChatPopup's.
   const openQuestion = questions.find(card => card.status === 'pending')
   const withdrawingRef = useRef(false)
+  // The same, drawn: the composer is held until the message has gone.
+  const [withdrawing, setWithdrawing] = useState(false)
   // The send is waiting out a gateway that is still starting (dispatchSend).
   const [startingUp, setStartingUp] = useState(false)
   // The send is held while a trial's claim sets up ClawBox AI (dispatchSend).
@@ -2027,15 +2029,17 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       if (openQuestion.busy || withdrawingRef.current) return
       const { id } = openQuestion
       withdrawingRef.current = true
+      setWithdrawing(true)
       setQuestions(prev => markQuestionBusy(prev, id))
       try {
-        await withdrawQuestion(wsRequest, id, sessionKeyRef.current)
+        await withdrawQuestion(wsRequest, openQuestion, sessionKeyRef.current)
         setQuestions(prev => prev.filter(card => card.id !== id))
       } catch (err) {
         setQuestions(prev => questionsAfterResolve(prev, id, err instanceof Error ? err : new Error('failed')))
         return
       } finally {
         withdrawingRef.current = false
+        setWithdrawing(false)
       }
       // Its turn could not be stopped: it holds the composer, as any other does.
       if (runIdRef.current) return
@@ -2895,6 +2899,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           aria-autocomplete="list"
           placeholder={status === 'connected' ? t("chat.messagePlaceholder") : t("chat.connectingPlaceholder")}
           disabled={status !== 'connected'}
+          readOnly={withdrawing}
           rows={1}
           style={{
             flex: 1, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)',
@@ -2925,7 +2930,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             hermes={harnessId === 'hermes'}
           />
         )}
-        {sending && !(openQuestion && sendable) ? (
+        {sending && !withdrawing && !(openQuestion && sendable) ? (
           <button
             onClick={abort}
             title={t("chat.stop")}
@@ -2945,7 +2950,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         ) : (
           <button
             onClick={sendMessage}
-            disabled={!sendable || status !== 'connected'}
+            disabled={!sendable || status !== 'connected' || withdrawing}
             title={t("chat.send")}
             style={{
               width: 36, height: 36, borderRadius: 10, border: 'none',

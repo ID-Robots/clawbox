@@ -85,6 +85,8 @@ export interface QuestionCard {
   readonly id: string;
   /** The conversation it belongs to, as the gateway canonicalised it. */
   readonly sessionKey: string;
+  /** The turn that asked, when the gateway knows it. */
+  readonly runId?: string;
   readonly questions: readonly AskUserQuestion[];
   readonly createdAtMs: number;
   readonly expiresAtMs: number;
@@ -235,6 +237,7 @@ export function readQuestionCard(raw: unknown): QuestionCard | null {
   return {
     id,
     sessionKey: asText(record.sessionKey),
+    ...(asText(record.runId) ? { runId: asText(record.runId) } : {}),
     questions,
     createdAtMs,
     // No stated expiry means NO LOCAL EXPIRY — the same rule the approval card
@@ -442,16 +445,21 @@ export function questionsAfterResolve(
  * or the agent goes on by its "best judgment" before it has read the message.
  * The caller sends the message as its own turn once this resolves; a rejection
  * means the question still stands.
+ *
+ * Only the turn that ASKED is ended, by the run id on its record. Without one,
+ * the conversation's turn is, and only when the record names the conversation:
+ * a question nobody can place says nothing about the turn running here.
  */
 export async function withdrawQuestion(
   request: (method: string, params: unknown) => Promise<unknown>,
-  id: string,
+  card: QuestionCard,
   sessionKey: string,
 ): Promise<void> {
-  const result = asRecord(await request("question.resolve", { id, cancel: true }));
+  const result = asRecord(await request("question.resolve", { id: card.id, cancel: true }));
   if (result?.status !== "cancelled") throw new Error(QUESTION_NO_OUTCOME_RECORDED);
+  if (!card.runId && !card.sessionKey) return;
   // Best effort, as Stop is: a turn that could not be ended finishes by itself.
-  await request("chat.abort", { sessionKey }).catch(() => undefined);
+  await request("chat.abort", { sessionKey, ...(card.runId ? { runId: card.runId } : {}) }).catch(() => undefined);
 }
 
 /** Fold a `question.resolved` event into the card it names. */

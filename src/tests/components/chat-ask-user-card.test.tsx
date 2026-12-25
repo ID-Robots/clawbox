@@ -83,6 +83,8 @@ let listed: unknown[] = [];
 let cancelRefusal: string | null = null;
 /** Whether `chat.abort` ends the running turn, or is refused. */
 let abortWorks = true;
+/** Set, every `chat.abort` waits here for the test to let it through. */
+let heldAborts: Array<() => void> | null = null;
 
 class FakeGatewayWs {
   static readonly OPEN = 1;
@@ -130,14 +132,17 @@ class FakeGatewayWs {
     if (frame.method === "chat.abort") {
       // The run's `aborted` frame is broadcast before the ack.
       const works = abortWorks;
-      setTimeout(() => {
+      const { sessionKey } = frame.params as { sessionKey: string };
+      const answer = () => {
         if (!works) {
           this.emit({ type: "res", id, ok: false, error: { message: "The server is busy." } });
           return;
         }
-        this.emit({ type: "event", event: "chat", payload: { sessionKey: SESSION, runId: lastRunId(), state: "aborted" } });
+        this.emit({ type: "event", event: "chat", payload: { sessionKey, runId: lastRunId(), state: "aborted" } });
         this.emit({ type: "res", id, ok: true, payload: { ok: true, aborted: true } });
-      }, 0);
+      };
+      if (heldAborts) heldAborts.push(answer);
+      else setTimeout(answer, 0);
       return;
     }
     if (frame.method === "question.resolve") {
@@ -257,6 +262,7 @@ describe("the agent's ask_user question in the ClawBox chat", () => {
     listed = [];
     cancelRefusal = null;
     abortWorks = true;
+    heldAborts = null;
     resolveAnswer = {
       ok: true,
       payload: { status: "answered", answers: { answers: { deploy_target: ["Staging"] } } },
@@ -620,7 +626,8 @@ describe("the agent's ask_user question in the ClawBox chat", () => {
       // `chat.send` into an open question is recorded as the answer to it.
       expect(order()).toEqual(["chat.send", "question.resolve", "chat.abort", "chat.send"]);
       expect(framesFor("question.resolve")[0].params).toEqual({ id: QUESTION_ID, cancel: true });
-      expect(framesFor("chat.abort")[0].params).toEqual({ sessionKey: SESSION });
+      // The turn that asked, by its own id: not whatever runs here by now.
+      expect(framesFor("chat.abort")[0].params).toEqual({ sessionKey: SESSION, runId: "run-1" });
       expect(screen.queryByTestId("chat-queued-send")).toBeNull();
       expect(screen.queryByTestId("chat-ask-user")).toBeNull();
       expect(screen.getAllByText("What is the weather in Sofia?")).toHaveLength(1);
@@ -813,6 +820,46 @@ describe("the agent's ask_user question in the ClawBox chat", () => {
       expect(order()).toEqual(["chat.send"]);
     });
 
+    it("stops no turn for a question that names neither its turn nor its conversation", async () => {
+      await mountReady();
+      say("hello");
+      await waitFor(() => expect(sentTexts()).toEqual(["hello"]));
+      await raise(pendingQuestion({ sessionKey: undefined, runId: undefined }));
+
+      say("second");
+
+      await waitFor(() => expect(screen.queryByTestId("chat-ask-user")).toBeNull());
+      await settleFrames();
+      expect(order()).toEqual(["chat.send", "question.resolve"]);
+      finish("Hi.");
+      await waitFor(() => expect(sentTexts()).toEqual(["hello", "second"]));
+    });
+
+    it("holds each tab's message for that tab's own turn", async () => {
+      heldAborts = [];
+      listed = [pendingQuestion()];
+      await mountReady();
+      await screen.findByTestId("chat-ask-user");
+      say("for the first tab");
+      await waitFor(() => expect(heldAborts).toHaveLength(1));
+      listed = [];
+
+      const shownTab = () => screen.getAllByTestId("chat-tab").find((el) => el.getAttribute("aria-selected") === "true")?.getAttribute("data-session-key");
+      fireEvent.click(screen.getByTestId("chat-new-tab"));
+      await waitFor(() => expect(shownTab()).not.toBe(SESSION));
+      await raise(pendingQuestion({ id: "ask_side", sessionKey: shownTab(), runId: "run-2" }));
+      say("for the second tab");
+      await waitFor(() => expect(heldAborts).toHaveLength(2));
+
+      fireEvent.click(screen.getAllByTestId("chat-tab").find((el) => el.getAttribute("data-session-key") === SESSION)!);
+      await waitFor(() => expect(shownTab()).toBe(SESSION));
+      await act(settleFrames);
+      expect(sentTexts()).toEqual([]);
+
+      act(() => heldAborts?.[0]());
+      await waitFor(() => expect(sentTexts()).toEqual(["for the first tab"]));
+    });
+
     it("lets the gateway, not this browser's clock, say the question is over", async () => {
       await mountReady();
       say("hello");
@@ -842,6 +889,7 @@ describe("the agent's ask_user question in the desktop Chat app (TASK-2943)", ()
     listed = [];
     cancelRefusal = null;
     abortWorks = true;
+    heldAborts = null;
     resolveAnswer = {
       ok: true,
       payload: { status: "answered", answers: { answers: { deploy_target: ["Production"] } } },
@@ -921,6 +969,25 @@ describe("the agent's ask_user question in the desktop Chat app (TASK-2943)", ()
     expect(screen.queryByText("Stopped.")).toBeNull();
     finish("Sunny, 24 degrees.");
     expect(await screen.findByText("Sunny, 24 degrees.")).toBeTruthy();
+  });
+
+  it("holds the composer while the question is being taken back", async () => {
+    heldAborts = [];
+    await mountApp();
+    say("hello");
+    await waitFor(() => expect(sentTexts()).toEqual(["hello"]));
+    await raise();
+    say("second");
+    await waitFor(() => expect(heldAborts).toHaveLength(1));
+
+    // What was pressed is what goes: no edit under it, no second press.
+    expect(composer().readOnly).toBe(true);
+    expect(screen.getByTitle("Send")).toBeDisabled();
+
+    act(() => heldAborts?.[0]());
+    await waitFor(() => expect(sentTexts()).toEqual(["hello", "second"]));
+    expect(composer().readOnly).toBe(false);
+    expect(composer().value).toBe("");
   });
 
   it("keeps the message out of a card a reload brought back", async () => {
