@@ -500,7 +500,7 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "chat.imagePreview": "Image preview",
     "chat.closePreview": "Close preview",
     "chat.connectingPlaceholder": "Connecting...",
-    "chat.away": "Reconnecting… Your messages will be sent when the connection is back.",
+    "chat.away": "Reconnecting… Your messages will wait.",
     "chat.tabNew": "New chat",
     "chat.keepsItsModel": "This chat keeps its model; start a new chat to use the new model.",
     "chat.tabList": "Chats",

@@ -495,7 +495,7 @@ const table: Record<string, string> = {
   "chat.audioReply": "音声の返信",
   "chat.audioStop": "停止",
   "chat.audioUnavailable": "この録音はもう利用できません。",
-  "chat.away": "再接続中… メッセージは接続が戻り次第送信されます。",
+  "chat.away": "再接続中… メッセージは接続後に送信します。",
   "chat.clarify.answered": "回答済み: {answer}",
   "chat.clarify.chooseOption": "回答を入力",
   "chat.clarify.confirm": "確認して続行",
