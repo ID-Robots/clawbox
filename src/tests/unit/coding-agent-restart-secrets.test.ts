@@ -576,6 +576,32 @@ describe("a web server restart under a live builder", () => {
     expect(turns("builder")).toBe(1);
   });
 
+  it("is not ended by an account swap while it holds values read back with the injection switch off: it works on and ends on its own account", async () => {
+    await withSecrets(false);
+    const { work } = await twoAccounts();
+    holdAfterInit();
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && r.sessionId === "sess-builder" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    // The switch alone: the config also holds the two accounts.
+    await (await import("@/lib/project-secrets")).setInjectSecrets(false);
+    await restart(left, started.id);
+
+    await lib.armAnthropicAccounts();
+    await (await import("@/lib/anthropic-accounts")).markLimited(work, Date.now() + 60 * 60_000, "weekly", { source: "chat" });
+    await new Promise((r) => setTimeout(r, 1000));
+    // Not ended for a move it would not get: its scope is still up.
+    expect(scopes.active.has(unitOf(started.id))).toBe(true);
+    expect(lib.getRun(started.id)?.status).toBe("running");
+    await printsThenEnds(started.id, [said(`token is ${STORED}`), result("Done.")]);
+    const done = await settled(started.id);
+
+    expect(done.status).toBe("completed");
+    expect(done.anthropicAccount).toBe(work);
+    expect(done.accountSwitches).toEqual([]);
+    expect(turns("builder")).toBe(1);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+
   it("starts no review pass or checker once its output was passed over: a later server that reads its success after the gap keeps it completed, its checks not run and the mark on its record", async () => {
     await withSecrets(false);
     writeConfig({ coding_agent_inject_secrets: true, coding_agent_review_pass: true });

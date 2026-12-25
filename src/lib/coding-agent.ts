@@ -16257,6 +16257,9 @@ function moveRunsOffDeadAccounts(): string[] {
     if (account && isUsable(account, now)) continue;
     const state = live.get(run.id);
     if (!state || state.endRequested !== null || state.accountMove || state.simulatedLimit) continue;
+    // Nor one holding values read back only to mask them (secretsForMaskingOnly):
+    // it would not be carried on (finishRun), so it is not ended for a move.
+    if (secretsForMaskingOnly.has(run.id)) continue;
     state.accountMove = true;
     endProcess(state);
     // One whose output is passed over is not carried on (finishRun): it ends failed, not moved.
