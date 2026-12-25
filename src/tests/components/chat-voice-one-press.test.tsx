@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import ChromeDesktop from "@/app/page";
+import ChatPopup from "@/components/ChatPopup";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { _resetSessionUserForTest } from "@/lib/use-session-user";
 import { HOLD_TO_TALK_KEY } from "@/lib/chat-hold-to-talk";
@@ -401,6 +402,33 @@ describe("the microphone never outlives the chat", () => {
     fireEvent.keyUp(window, { key: HOLD_TO_TALK_KEY });
     expect(await screen.findByTestId("voice-retry")).toBeInTheDocument();
     expect(transcribeCalls).toBe(0);
+  });
+
+  it.each(["runs out", "is cancelled"])("keeps those words for Retry when a press before the reconnect %s", async (end) => {
+    const button = await pressAndListen();
+    await speak(500);
+    gatewayUp = false;
+    await act(async () => { FakeGatewayWs.last!.drop(); });
+    await screen.findByTestId("voice-retry");
+    fireEvent.click(button);
+    const cancel = await screen.findByTestId("voice-cancel");
+    if (end === "is cancelled") fireEvent.click(cancel);
+    else await advance(LISTEN_PENDING_MS + 100);
+    expect(await screen.findByTestId("voice-retry")).toBeInTheDocument();
+  });
+
+  it("ends the recording in another chat window, which still sends its words", async () => {
+    render(<ChatPopup isOpen onClose={() => {}} windowSession="agent:main:clawbox-abcdefabcdef" windowTitle="Lisbon trip" />);
+    const other = await screen.findByTestId("chat-popup");
+    await waitFor(() => expect(within(other).getByTestId("voice-record")).toBeEnabled());
+    fireEvent.click(within(other).getByTestId("voice-record"));
+    await within(other).findByTestId("voice-stop");
+    fireEvent.click(await desktop());
+    await waitFor(() => expect(streams).toBe(2), { timeout: 15_000 });
+    await waitFor(() => expect(sentTexts).toEqual(["turn on the lamp"]));
+    expect(within(other).queryByTestId("voice-stop")).toBeNull();
+    expect(transcribeCalls).toBe(1);
+    expect(openTracks).toBe(1);
   });
 
   it("never opens for a press the chat did not connect to in time", async () => {

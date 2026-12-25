@@ -6659,8 +6659,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // The Cancel link during a hold ends the hold with it, so the key's own
     // release that follows has nothing left to finish.
     if (holdRef.current) applyHold({ type: 'escape' })
+    // Nothing was recording yet: words kept from before the press stay kept.
+    else if (listenPending !== null && lastAudioRef.current) setVoice({ state: 'error', error: 'connection', message: null, canRetry: true })
     else cancelRecording()
-  }, [applyHold, cancelRecording])
+  }, [applyHold, cancelRecording, listenPending])
 
   // The key, Escape, and everything that takes a hold away without a release.
   // On the window's CAPTURE phase, ahead of the chat's own Escape (which would
@@ -6822,13 +6824,14 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       if (!(e as CustomEvent<OpenChatDetail>).detail?.listen || !caps.canTranscribe) return
       if (voice.state === 'recording') stopRecording()
       else if (voice.state === 'idle' || voice.state === 'error') {
-        dismissVoiceError()
+        // Words kept for Retry are given up by the next recording, not by the press.
+        setVoice(IDLE_STATUS)
         setListenPending((since) => since ?? Date.now())
       }
     }
     window.addEventListener(OPEN_CHAT_EVENT, handler)
     return () => window.removeEventListener(OPEN_CHAT_EVENT, handler)
-  }, [pinned, caps.canTranscribe, voice.state, stopRecording, dismissVoiceError])
+  }, [pinned, caps.canTranscribe, voice.state, stopRecording])
   // The pending start: taken once the chat is open and connected — at once
   // where there is no microphone to wait for, so the reason shows — and given
   // up after LISTEN_PENDING_MS, so it never opens a microphone minutes later.
@@ -6842,7 +6845,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     }
     const timer = setTimeout(() => {
       setListenPending(null)
-      setVoice({ state: 'error', error: 'connection', message: null, canRetry: false })
+      setVoice({ state: 'error', error: 'connection', message: null, canRetry: lastAudioRef.current !== null })
     }, Math.max(0, left))
     return () => clearTimeout(timer)
   }, [listenPending, isOpen, status])
