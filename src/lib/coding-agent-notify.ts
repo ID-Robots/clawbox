@@ -971,7 +971,7 @@ export async function announceAnthropicLimit(notice: AnthropicLimitNotice): Prom
 /**
  * Work of a coding team that is only on an EC2 instance, and that the box does
  * not fetch (coding-team.ts fetchKeptWork, which says each of these once): the
- * month's cloud budget is spent, or its tries are over. Both legs; never throws.
+ * month has no cloud budget left, or its tries are over. Both legs; never throws.
  */
 export type KeptWorkNotice =
   | { kind: "budget"; tasks: number }
@@ -979,7 +979,7 @@ export type KeptWorkNotice =
 
 export function buildKeptWorkNotice(notice: KeptWorkNotice): string {
   if (notice.kind === "budget") {
-    return `Unfinished work of ${notice.tasks === 1 ? "a coding task" : `${notice.tasks} coding tasks`} is kept on EC2 and waits: this month's cloud budget is spent, so nothing is started to fetch it.`
+    return `Unfinished work of ${notice.tasks === 1 ? "a coding task" : `${notice.tasks} coding tasks`} is kept on EC2 and waits: there is no cloud budget left this month, so nothing is started to fetch it.`
       + " It is fetched once there is budget again. Coding Agent Settings → Machines has the cap.";
   }
   return `${notice.teamId}: ClawBox could not fetch the work of ${notice.taskId} from "${notice.machine}" and has stopped trying.`

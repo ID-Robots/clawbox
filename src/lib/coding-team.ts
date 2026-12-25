@@ -737,7 +737,7 @@ async function fetchKept(kept: ReturnType<typeof ec2KeptWork>[number]): Promise<
     if (repo && base?.code === 0) {
       const closed = await fetchKeptCheckout({ machine: { id: machine.id, name: machine.name }, teamId, checkout: { path: path.join(repo, WORKTREES_DIR, attempt), branch }, kept: { repo, base: base.stdout.trim() } })
         .catch((err: unknown): Awaited<ReturnType<typeof fetchKeptCheckout>> => ({ reached: false, commits: 0, detail: err instanceof Error ? firstLine(err.message, 200) : "the machine could not be closed" }));
-      if (closed.refused === "busy" || closed.refused === "budget_capped") {
+      if (closed.refused === "busy" || closed.refused === "budget_capped" || closed.refused === "machines_off") {
         // Not a try: as it was before.
         ec2KeptNote(kept.holder, { tries: kept.tries, nextAt: kept.nextAt });
         return;

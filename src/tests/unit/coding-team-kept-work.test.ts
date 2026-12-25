@@ -224,6 +224,9 @@ describe("work kept on an EC2 instance", () => {
     const file = path.join(root, "data", "coding-machines-kept.json");
     const [{ holder, machineId, instanceId }] = kept();
     fs.writeFileSync(file, JSON.stringify({ version: 1, kept: [{ holder, machineId, instanceId }] }));
+    // It worked in a copy of the project, gone since.
+    const board = path.join(root, "data", "coding-team", `${teamId}.json`);
+    fs.writeFileSync(board, JSON.stringify({ ...JSON.parse(fs.readFileSync(board, "utf8")), directory: path.join(project, ".clawbox", "worktrees", teamId), copyOf: project }));
     await restart();
     // Past its lifetime: stopped, never terminated, while it keeps the work.
     clock += 3 * 24 * HOUR;
@@ -323,11 +326,19 @@ describe("work kept on an EC2 instance", () => {
     expect(owner.announceKeptWork).toHaveBeenCalledTimes(1);
   });
 
-  it("is not started, and it is no try, when the budget runs out after the pass looked", async () => {
-    aws.onStartDescribe = () => budget.setCloudBudgetConfig({ capEur: 0 });
+  it("is not started, and it is no try, when the budget runs out or the switch goes off after the pass looked", async () => {
+    aws.onStartDescribe = async () => (owner.machinesOn = false);
     await pass(25 * MIN);
+    expect(owner.machinesOn).toBe(false);
     expect(started()).toBe(0);
     expect(kept()[0]).not.toHaveProperty("tries");
+    owner.machinesOn = true;
+    aws.onStartDescribe = () => budget.setCloudBudgetConfig({ capEur: 0 });
+    await pass(3 * MIN);
+    expect(aws.onStartDescribe).toBeNull();
+    expect(started()).toBe(0);
+    expect(kept()[0]).not.toHaveProperty("tries");
+    expect(owner.announceKeptWork).not.toHaveBeenCalled();
     // The next pass says so.
     await pass(3 * MIN);
     expect(owner.announceKeptWork.mock.calls).toEqual([[{ kind: "budget", tasks: 1 }]]);

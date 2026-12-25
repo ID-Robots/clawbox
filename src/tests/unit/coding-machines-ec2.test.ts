@@ -225,6 +225,7 @@ vi.mock("@/lib/coding-agent-notify", () => notify);
 /** The machines a run still at work or paused was placed on (coding-agent.ts liveRunMachineIds, which the sweep asks). */
 const runs = vi.hoisted(() => ({ machines: new Set<string>(), unreadable: false }));
 vi.mock("@/lib/coding-agent", () => ({
+  getMachinesEnabled: async () => true,
   liveRunMachineIds: () => {
     if (runs.unreadable) throw new Error("the run records could not be read");
     return new Set(runs.machines);

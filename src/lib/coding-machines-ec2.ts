@@ -100,6 +100,8 @@ export const EC2_REFUSALS = [
   "ssh_timeout",
   "host_key_changed",
   "ledger_unwritable",
+  // The owner's Remote machines switch is off (startRefusal).
+  "machines_off",
   // Held for another holder: coding-machines.ts says the same for its claims.
   "busy",
   // Its instance keeps work not brought back that the owner did not discard (ec2Forget).
@@ -908,12 +910,15 @@ async function noted(write: Promise<void>): Promise<void> {
 }
 
 /**
- * Why no AWS start of `type` may happen now — the cloud budget is capped, the
- * type lost its price, or the ledger has no room to count it — or null. Asked
- * right before each StartInstances and each RunInstances: any may have changed
- * since the last AWS call.
+ * Why no AWS start of `type` may happen now — Remote machines are off (or that
+ * cannot be read), the cloud budget is capped, the type lost its price, or the
+ * ledger has no room to count it — or null. Asked right before each
+ * StartInstances and each RunInstances: any may have changed since the last
+ * AWS call.
  */
 async function startRefusal(type: string): Promise<Ec2Reason | null> {
+  // Loaded here, as in runOnMachine.
+  if (!(await import("@/lib/coding-agent").then((m) => m.getMachinesEnabled()).catch(() => false))) return "machines_off";
   const now = Date.now();
   if ((await cloudBudgetStatus(now)).level === "capped") return "budget_capped";
   if ((await cloudPriceFor(type)) === null) return "unpriced_type";

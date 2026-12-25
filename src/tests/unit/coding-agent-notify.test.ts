@@ -736,7 +736,7 @@ describe("the notices of work kept on EC2 (TASK-3900)", () => {
     expect(notifyHermesTelegramUser).toHaveBeenLastCalledWith("42", buildKeptWorkNotice(failed));
     expect(ringEntry()).toMatchObject({ type: "notify", message: buildKeptWorkNotice(failed) });
     expect(buildKeptWorkNotice(failed)).toContain("copy the work off, or remove the machine");
-    expect(buildKeptWorkNotice({ kind: "budget", tasks: 2 })).toContain("Unfinished work of 2 coding tasks is kept on EC2 and waits: this month's cloud budget is spent");
+    expect(buildKeptWorkNotice({ kind: "budget", tasks: 2 })).toContain("Unfinished work of 2 coding tasks is kept on EC2 and waits: there is no cloud budget left this month");
     expect(buildKeptWorkNotice({ kind: "budget", tasks: 12 }).length).toBeLessThanOrEqual(280);
   });
 });
