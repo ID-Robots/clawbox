@@ -271,8 +271,11 @@ export async function syncChannelAudio(
     if (!listInForce) {
       await runOpenclawConfigSetBatch([["tools.media.models", JSON.stringify(merged), "--json"]]);
     }
-    // Present by the check above, which `config unset` requires.
-    if (endpointIsOurs) await runOpenclawConfigUnset("tools.media.audio.baseUrl");
+    // Read again: the write above can take seconds, and an endpoint the owner
+    // saved meanwhile is theirs. Present by this check, which `config unset` requires.
+    if (endpointIsOurs && isOurAudioEndpoint((await readConfigStrict()).tools?.media?.audio?.baseUrl)) {
+      await runOpenclawConfigUnset("tools.media.audio.baseUrl");
+    }
     await applyAudioSwitch(audioSwitch, enabled);
     return true;
   });

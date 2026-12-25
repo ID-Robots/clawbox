@@ -181,6 +181,15 @@ describe("syncChannelAudio", () => {
     expect(config.unset).not.toHaveBeenCalled();
   });
 
+  it("leaves an endpoint the owner saved while the list was being written", async () => {
+    const media = (baseUrl: string) => linked({ tools: { media: { audio: { baseUrl }, models: [OLD_CLOUD] } } });
+    config.read.mockResolvedValue(media(PROXY));
+    config.batch.mockImplementation(async () => { config.read.mockResolvedValue(media("http://192.0.2.10:9000/v1")); });
+    expect(await lib.syncChannelAudio(["cloud", "local"], true)).toBe(true);
+    expect(config.batch).toHaveBeenCalled();
+    expect(config.unset).not.toHaveBeenCalled();
+  });
+
   it("writes nothing once the list and the endpoint already say it", async () => {
     token.value = null;
     config.read.mockResolvedValue({ tools: { media: { models: [] } } });

@@ -60,8 +60,8 @@ function store(value: unknown): void {
   fs.writeFileSync(path.join(dir, "config.json"), typeof value === "string" ? value : JSON.stringify(value));
 }
 
-function gateway(providers: unknown): void {
-  fs.writeFileSync(path.join(dir, "openclaw.json"), JSON.stringify({ models: { providers } }));
+function gateway(providers: unknown, profiles: unknown = { "deepseek:default": { provider: "deepseek", mode: "api_key" } }): void {
+  fs.writeFileSync(path.join(dir, "openclaw.json"), JSON.stringify({ models: { providers }, auth: { profiles } }));
 }
 
 /** Async, so the mock proxy in this same process can answer while it runs. */
@@ -158,6 +158,26 @@ describe.skipIf(!hasPython3)("stt-cloud-client.py", () => {
     store({ clawai_token: TOKEN });
     expect((await run(SCRIPT, "voice.ogg", { CLAWBOX_AI_PROXY_URL: base })).status).toBe(0);
     expect(seen[0].auth).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it("sends nothing for a sign-in not recorded as a key, as the microphone does", async () => {
+    for (const profiles of [{}, { "deepseek:default": { provider: "deepseek", mode: "oauth" } }]) {
+      gateway({ deepseek: { baseUrl: base, apiKey: TOKEN } }, profiles);
+      await expectFailure(/not recorded as a key; nothing was sent/);
+    }
+    expect(seen).toHaveLength(0);
+  });
+
+  it("hands a loopback address to no proxy of the environment", async () => {
+    const proxied: string[] = [];
+    const proxy = http.createServer((req, res) => { proxied.push(req.url ?? ""); res.writeHead(502).end(); });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const http_proxy = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+    const r = await run(SCRIPT, "voice.ogg", { http_proxy });
+    proxy.closeAllConnections();
+    await new Promise<void>((resolve) => proxy.close(() => resolve()));
+    expect(proxied).toEqual([]);
+    expect(r.status).toBe(0);
   });
 
   it("sends nothing to another machine over plain http", async () => {

@@ -43,6 +43,8 @@ DEFAULT_PROXY = os.environ.get("CLAWBOX_AI_PROXY_URL", "").strip() or "https://c
 MODEL = os.environ.get("CLAWBOX_AI_TRANSCRIBE_MODEL", "").strip() or "gpt-4o-mini-transcribe"
 TIMEOUT_S = 110  # under the row's own timeoutSeconds (120)
 MAX_ANSWER = 1024 * 1024
+# `KEY_MODES` in src/lib/auth-profile-mode.ts; keep the two in step.
+KEY_PROFILE_MODES = ("token", "api_key", "api-key")
 
 
 def fail(msg):
@@ -71,17 +73,27 @@ def text(value):
     return value.strip() if isinstance(value, str) else ""
 
 
-def credential():
-    """(address, token) of this box's ClawBox AI, or a failure when it has none."""
-    node = read_json(OPENCLAW_CONFIG)
-    if node is None:  # caught half-written: whose key and which address is not known
-        fail("openclaw.json could not be read; nothing was sent")
-    for key in ("models", "providers", "deepseek"):
+def entry(node, *keys):
+    """The object under `keys`, {} where there is none."""
+    for key in keys:
         node = node.get(key)
         if not isinstance(node, dict):
-            node = {}
+            return {}
+    return node
+
+
+def credential():
+    """(address, token) of this box's ClawBox AI, or a failure when it has none."""
+    config = read_json(OPENCLAW_CONFIG)
+    if config is None:  # caught half-written: whose key and which address is not known
+        fail("openclaw.json could not be read; nothing was sent")
+    node = entry(config, "models", "providers", "deepseek")
     base, token = text(node.get("baseUrl")), text(node.get("apiKey"))
-    if not token:
+    if token:
+        # `cloudTranscribeProblem` (src/lib/stt-preference.ts), for a row not withdrawn yet.
+        if text(entry(config, "auth", "profiles", "deepseek:default").get("mode")).lower() not in KEY_PROFILE_MODES:
+            fail("the ClawBox AI sign-in is not recorded as a key; nothing was sent")
+    else:
         base, token = "", text((read_json(STORE) or {}).get("clawai_token"))
     # An owner's own DeepSeek key sits in the same slot and is not ours to send.
     if not token.startswith("claw_"):
@@ -121,7 +133,9 @@ def transcribe(audio_path):
     })
     if cloud_ai_locked():
         fail("local-only AI is on, or its setting could not be read; nothing was sent")
-    with urllib.request.build_opener(_NoRedirect).open(req, timeout=TIMEOUT_S) as res:
+    # Plain http is this machine only (`credential`), so it goes through no proxy of the environment.
+    direct = [urllib.request.ProxyHandler({})] if base.lower().startswith("http:") else []
+    with urllib.request.build_opener(_NoRedirect, *direct).open(req, timeout=TIMEOUT_S) as res:
         return json.loads(res.read(MAX_ANSWER).decode("utf-8"))["text"].strip()
 
 
