@@ -26,6 +26,7 @@
   "runOpenclawConfigSetBatch: operations from ...armOps": 1,
   "runOpenclawConfigSetBatch: operations from ...compactionArmOps": 1,
   "runOpenclawConfigSetBatch: operations from ...enableProviderPluginOps([targetModel])": 1,
+  "runOpenclawConfigSetBatch: operations from ...enableProviderPluginOps(backups)": 1,
   "runOpenclawConfigUnset: the key is computed at runtime": 1
  },
  "src/app/setup-api/local-ai/exclusive/route.ts": {

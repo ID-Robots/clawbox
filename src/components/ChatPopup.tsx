@@ -3853,7 +3853,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             // under the reply, or the owner reads "I'm deepseek" under a
             // header that says otherwise (a box, 2026-09-17).
             const fallbackNote = describeFallbackReply(runFailureRef.current.settle(payload))
-            if (fallbackNote) setMessages(prev => [...prev, { role: 'system', text: fallbackNote, timestamp: Date.now() }])
+            // Tagged with its run, or the re-read a moment later drops it (`keepFailureNotes`).
+            if (fallbackNote) setMessages(prev => [...prev, { role: 'system', text: fallbackNote, timestamp: Date.now(), ...(typeof payload.runId === 'string' ? { failedRun: payload.runId } : {}) }])
             clearToolCalls()
             runIdRef.current = null
             sendingRef.current = false; setSending(false)
@@ -7117,7 +7118,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     }])
     // Hermes settles the turn here, so its fallback is said here too (TASK-2522).
     const fallbackNote = describeFallbackReply(result.fallback ?? {})
-    if (fallbackNote) setMessages(prev => [...prev, { role: 'system', text: fallbackNote, timestamp: Date.now() }])
+    if (fallbackNote) setMessages(prev => [...prev, { role: 'system', text: fallbackNote, timestamp: Date.now(), failedRun: idempotencyKey }])
     // Spoken back when a spoken question started this run.
     void maybeSpeakReplyRef.current(idempotencyKey, result.text || '', boundedAudio([...(result.audio ?? [])]))
     // Pair the synchronous guard with the state on EVERY completion path, not
