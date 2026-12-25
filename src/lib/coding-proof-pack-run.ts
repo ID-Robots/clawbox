@@ -28,7 +28,7 @@ import fs from "fs";
 import fsp from "fs/promises";
 import path from "@/lib/runtime-path";
 import { runChild } from "@/lib/child-run";
-import { get as configGet, getKnown as configGetKnown, set as configSet } from "@/lib/config-store";
+import { getKnown as configGetKnown, set as configSet } from "@/lib/config-store";
 import { ARTIFACT_RUN_ID_RE, artifactsDir, proofPacksDir } from "@/lib/coding-agent-artifacts";
 import type { RunAcceptance } from "@/lib/coding-acceptance";
 import { isSettled, type CodingRunStatus } from "@/lib/coding-agent-status";
@@ -117,12 +117,17 @@ function rowOf(map: Record<string, unknown>, project: ProofProject): unknown {
   return project.shared ? undefined : map[project.name];
 }
 
+/** Every project's row. Throws when the store could not be read: written back, what a failed read answers would take every project's row with it. */
+async function readRows(): Promise<Record<string, unknown>> {
+  const stored = await configGetKnown(PROJECT_PROOF_PACK_KEY);
+  if (!stored.known) throw new Error("the project's proof pack settings could not be read");
+  return storedMap(stored.value);
+}
+
 /** One project's settings; the defaults for a project nobody touched, or no project at all. Throws when the store could not be read: that is not "nobody touched it". */
 export async function readProjectProofPack(project: ProofProject | null): Promise<ProjectProofPack> {
   if (!project || !isProjectScope(project.name)) return parseProjectProofPack(null);
-  const stored = await configGetKnown(PROJECT_PROOF_PACK_KEY);
-  if (!stored.known) throw new Error("the project's proof pack settings could not be read");
-  return parseProjectProofPack(rowOf(storedMap(stored.value), project));
+  return parseProjectProofPack(rowOf(await readRows(), project));
 }
 
 /** One write at a time: a read-modify-write across an await is not a write. */
@@ -136,7 +141,7 @@ let writing: Promise<unknown> = Promise.resolve();
 export function setProjectProofPack(project: ProofProject, patch: ProjectProofPackPatch, recheck?: (stored: ProjectProofPack) => void): Promise<ProjectProofPack> {
   const mine = writing.then(async () => {
     if (!isProjectScope(project.name)) throw new TypeError("That is not a project name.");
-    const map = storedMap(await configGet(PROJECT_PROOF_PACK_KEY));
+    const map = await readRows();
     const stored = parseProjectProofPack(rowOf(map, project));
     recheck?.(stored);
     const next = applyProjectProofPackPatch(stored, patch);
@@ -156,7 +161,7 @@ export function setProjectProofPack(project: ProofProject, patch: ProjectProofPa
 /** A removed project's row goes with it. */
 export function deleteProjectProofPack(project: ProofProject): Promise<void> {
   const mine = writing.then(async () => {
-    const map = storedMap(await configGet(PROJECT_PROOF_PACK_KEY));
+    const map = await readRows();
     const keys = [rowKey(project), ...(project.shared ? [] : [project.name])].filter((k) => k in map);
     if (keys.length === 0) return;
     for (const k of keys) delete map[k];
