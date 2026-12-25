@@ -1393,6 +1393,10 @@ else:
     print("[register-mcp] wrote the Hermes config (the MCP registration is unchanged)")
 PY
 
+# All that src/lib/stt-channel.ts asks for when the local-only AI lock or a speech
+# engine changed: the steps below start the Hermes CLI, and wait for the next boot.
+[ "${1:-}" = "--config-only" ] && exit 0
+
 # ── 4. Retire the harness's own browser toolset. ────────────────────────────
 # Hermes ships a built-in `browser` toolset, and on a ClawBox it is the wrong
 # tool twice over:

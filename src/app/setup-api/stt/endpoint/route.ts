@@ -6,7 +6,7 @@ import { cloudAiLockOn } from "@/lib/feature-engine";
 import { GatewayNotReadyError, openclawIsAbsent, restartGateway } from "@/lib/openclaw-config";
 import { hasPersonSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
-import { syncChannelAudio } from "@/lib/stt-channel";
+import { reconcileHermesChannelAudio, syncChannelAudio } from "@/lib/stt-channel";
 import {
   deleteSttEndpoint,
   deleteSttEndpointKey,
@@ -80,7 +80,8 @@ function originOf(url: string): string {
  * turns a saved change into a failure: what could not be done is a warning.
  */
 async function alignChannels(): Promise<string | null> {
-  if (openclawIsAbsent()) return null;
+  const hermes = await reconcileHermesChannelAudio();
+  if (openclawIsAbsent()) return hermes ? null : "Saved, but channel voice notes could not be updated — they switch over at the next restart.";
   try {
     const [route, local] = await Promise.all([getSttRoute(), localSttInstalled()]);
     const wrote = await syncChannelAudio(route.order, local.installed);

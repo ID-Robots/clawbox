@@ -790,6 +790,35 @@ describe("the owner's own speech server and the local-only AI lock", () => {
     expect(restartMock).toHaveBeenCalled();
   });
 
+  it.each([
+    ["has Hermes' own setting decided again on that edition", 0, undefined],
+    ["is kept, with a warning, when Hermes' config could not be written", 1, "Saved, but channel voice notes could not be updated"],
+  ])("a saved server %s (TASK-3994)", async (_label, exit, warning) => {
+    const fs = await import("fs");
+    const ran = `${configRoot.dir}/ran`;
+    fs.mkdirSync(`${configRoot.dir}/scripts`);
+    fs.writeFileSync(`${configRoot.dir}/scripts/register-mcp.sh`, `echo "$@" > ${ran}; exit ${exit}\n`);
+    fs.writeFileSync(`${configRoot.dir}/edition.env`, "CLAWBOX_EDITION=hermes\n");
+    vi.stubEnv("CLAWBOX_EDITION_FILE", `${configRoot.dir}/edition.env`);
+    vi.resetModules();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    openclawAbsentMock.mockReturnValue(true);
+    try {
+      const { POST } = await endpointRoute();
+      const res = await POST(endpointPost({ baseUrl: ENDPOINT }));
+      expect(res.status).toBe(200);
+      const said = (await res.json()).warning;
+      if (warning) expect(said).toContain(warning);
+      else expect(said).toBeUndefined();
+      expect(fs.readFileSync(ran, "utf-8")).toBe("--config-only\n");
+      expect(store.get("stt_endpoint")).toEqual({ baseUrl: ENDPOINT, model: expect.anything() });
+    } finally {
+      error.mockRestore();
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  });
+
   it("only tests when asked to, and writes nothing", async () => {
     const { POST } = await endpointRoute();
     const res = await POST(endpointPost({ baseUrl: ENDPOINT, test: true }));

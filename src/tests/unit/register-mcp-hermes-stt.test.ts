@@ -6,7 +6,7 @@ import type { AddressInfo } from "net";
 import os from "os";
 import path from "path";
 
-import { testEnv } from "@/tests/helpers/env";
+import { saveEnv, testEnv } from "@/tests/helpers/env";
 
 // Starts real processes (bash, python3, node). See test-timeout-hygiene.test.ts.
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -91,6 +91,69 @@ afterEach(() => {
     ownKey();
     store({ ai_cloud_lock: true });
     expect(start({ enabled: true }).provider).toBe("clawbox");
+  });
+
+  describe("once the web server is running", () => {
+    let restoreEnv: () => void;
+    const stt = () => JSON.parse(execFileSync("python3", ["-c", "import json,sys,yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1])).get('stt')))", config()], { encoding: "utf-8" }));
+
+    beforeEach(() => {
+      const env = {
+        HOME: home, CLAWBOX_ROOT: root, HERMES_CONFIG: config(), HERMES_BIN: path.join(home, "fake-hermes"), BUN_BIN: path.join(home, "fake-bun"),
+        NODE_BIN: "/usr/bin/node", CLAWBOX_EDITION_FILE: path.join(home, "edition.env"),
+      };
+      restoreEnv = saveEnv(...Object.keys(env));
+      Object.assign(process.env, env);
+      fs.copyFileSync(path.join(REPO, "scripts", "register-mcp.sh"), path.join(root, "scripts", "register-mcp.sh"));
+      vi.resetModules();
+      ownKey();
+    });
+    afterEach(() => {
+      restoreEnv();
+      vi.restoreAllMocks();
+    });
+
+    it("applies the local-only AI lock when it is stored, both ways", async () => {
+      const { writeCloudAiLock } = await import("@/lib/ai-cloud-lock");
+      expect(start({ enabled: true }).provider).toBeUndefined();
+      await writeCloudAiLock({ locked: true, pinned: false });
+      expect(stt()).toEqual({ enabled: true, provider: "clawbox", providers: { clawbox: OURS() } });
+      await writeCloudAiLock({ locked: false, pinned: false });
+      expect(stt().provider).toBeUndefined();
+    });
+
+    it("applies an engine that was installed or linked", async () => {
+      const { reconcileChannelAudio } = await import("@/lib/stt-channel");
+      expect(start({ enabled: true }).provider).toBeUndefined();
+      store({ clawai_token: "claw_x" });
+      await reconcileChannelAudio({ trigger: "whisper-install" });
+      expect(stt().provider).toBe("clawbox");
+    });
+
+    it("never replaces a provider the owner set in Hermes", async () => {
+      const { writeCloudAiLock } = await import("@/lib/ai-cloud-lock");
+      const { reconcileChannelAudio } = await import("@/lib/stt-channel");
+      const own = { provider: "groq", language: "de" };
+      start(own);
+      await writeCloudAiLock({ locked: true, pinned: false });
+      expect(stt()).toEqual(own);
+      await writeCloudAiLock({ locked: false, pinned: false });
+      store({ clawai_token: "claw_x" });
+      await reconcileChannelAudio({ trigger: "provider" });
+      expect(stt()).toEqual(own);
+    });
+
+    it("stores the lock when Hermes' config cannot be written, and says where voice notes go", async () => {
+      const said = vi.spyOn(console, "error").mockImplementation(() => {});
+      const { isCloudAiLocked, writeCloudAiLock } = await import("@/lib/ai-cloud-lock");
+      const { reconcileChannelAudio } = await import("@/lib/stt-channel");
+      fs.writeFileSync(config(), "stt: [unclosed");
+      await writeCloudAiLock({ locked: true, pinned: false });
+      expect(await isCloudAiLocked()).toBe(true);
+      expect(said.mock.calls.flat().join("\n")).toContain("until the next web-server start a channel voice note is transcribed where it was before");
+      // The Whisper install reports it: its task's own line.
+      await expect(reconcileChannelAudio({ trigger: "whisper-install" })).rejects.toThrow("Hermes config");
+    });
   });
 });
 
