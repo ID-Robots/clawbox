@@ -89,7 +89,13 @@ def _provider_hosts():
             parts.extend(_without_own_server(value) if name == "telegram" else value for name, value in part.items())
         elif isinstance(part, list):
             parts.extend(part)
-    return {urlsplit(url).hostname for url in urls if isinstance(url, str)}
+    hosts = set()
+    for url in urls:
+        try:
+            hosts.add(urlsplit(url).hostname if isinstance(url, str) else None)
+        except ValueError:
+            pass  # not an address: nothing can be reached at it either
+    return hosts
 
 
 def _hold_connections():

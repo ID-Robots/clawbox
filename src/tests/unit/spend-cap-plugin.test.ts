@@ -189,7 +189,7 @@ print(json.dumps(out))`);
     const out = py<Record<string, unknown>>(`
 import socket, types
 layer = {"model": {"provider": "clawlocal", "default": "gemma"}}
-config = {"web": {"backend": "xai"}, "providers": {"clawai": {"base_url": "https://clawai.invalid/api/ai"}, "clawlocal": {"base_url": "http://127.0.0.1/v1"}}, "custom_providers": [{"base_url": "http://lan.invalid:11434"}],
+config = {"web": {"backend": "xai"}, "providers": {"clawai": {"base_url": "https://clawai.invalid/api/ai"}, "clawlocal": {"base_url": "http://127.0.0.1/v1"}}, "custom_providers": [{"base_url": "http://[::1"}, {"base_url": "http://lan.invalid:11434"}],
           "telegram": {"base_url": "http://bot-a.invalid:8081/bot"},
           "platforms": {"telegram": {"extra": {"base_url": "http://bot-b.invalid:8081/bot"}, "channel_overrides": {"1": {"base_url": "https://route.invalid/v1"}}}}}
 sys.modules["hermes_constants"] = types.SimpleNamespace(OPENROUTER_BASE_URL="https://openrouter.invalid/api/v1")

@@ -202,6 +202,16 @@ function filled(into: Tree, from: Tree, layer: Tree): Tree {
   return out;
 }
 
+/** `saved` with the box's own engine as the layer has it: the owner may have changed that while the mode was on. */
+function withEngine(saved: Tree, layer: Tree | null): Tree {
+  const engineIn = (config: Tree | null) => (isTree(config?.providers) ? config.providers[HERMES_LOCAL_PROVIDER] : undefined);
+  const [old, engine] = [engineIn(saved), engineIn(layer)];
+  if (!isTree(old) || !isTree(engine)) return saved;
+  // A catalogue Hermes found by itself is no single model of ours.
+  const now = { ...old, ...engine, ...(isTree(old.models) ? { models: old.models } : {}) };
+  return { ...saved, providers: { ...(saved.providers as Tree), [HERMES_LOCAL_PROVIDER]: now } };
+}
+
 /**
  * Give each config.yaml back the settings Hermes dropped from it while the mode
  * was on. One nothing else changed in comes back as the very file it was; a
@@ -238,7 +248,7 @@ async function fillConfigs(): Promise<void> {
     if (!isTree(was)) continue;
     // A damaged layer no longer says what it held: what one made for this file would.
     const held = layer ?? layerFor({ provider: "llamacpp", model: "" }, isTree(was.auxiliary) ? Object.keys(was.auxiliary) : []);
-    const whole = filled(now, was, held);
+    const whole = filled(now, withEngine(was, layer), held);
     if (isDeepStrictEqual(whole, now)) continue;
     await writePrivate(file, isDeepStrictEqual(whole, was) ? before : yaml.dump(whole, { noRefs: true, lineWidth: -1 }));
   }
@@ -500,8 +510,12 @@ export async function turnHermesLocalOnlyOn(): Promise<{ warning?: string }> {
       console.error("[local-only] and could not be put back whole; the next switch tries again:", fault);
       await setMany({ [AI_CLOUD_LOCK_KEY]: before, [MODE_KEY]: undefined });
       await moved(LAYER_FILE, ENDED_LAYER_FILE);
-      return [];
+      return null;
     });
+    if (!lost) {
+      throw new HermesLocalOnlyError(500, "Local-only mode could not be switched on, and some settings from before are not back yet. They are still saved. Switch it on again in a moment: that puts them back first."
+        + (jobs.length > 0 ? ` Until then these scheduled jobs may use the main model: ${named(jobs)}.` : ""));
+    }
     throw new HermesLocalOnlyError(500, "Local-only mode could not be switched on, so the box keeps the AI it had. Try again in a moment."
       + (lost.length > 0 ? ` These scheduled jobs did not get their own model back yet: ${named(lost)}.` : ""));
   } finally {

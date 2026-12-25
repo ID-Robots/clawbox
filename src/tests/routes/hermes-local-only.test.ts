@@ -285,7 +285,9 @@ describe("switching Local-only on and off on Hermes", () => {
       save(ROLE_CONFIG);
       fs.chmodSync(roleDir, 0o500);
     };
-    expect((await post(true)).status).toBe(500);
+    const failed = await post(true);
+    expect(failed.status).toBe(500);
+    expect((await failed.json()).error).toMatch(/not back yet.*Brief \(claude-sonnet-5-6\)/);
     expect([await claimed(), fs.existsSync(LAYER)]).toEqual([false, false]);
     // Still impossible: nothing is saved over the copy.
     expect((await post(true)).status).toBe(500);
@@ -503,6 +505,18 @@ describe("switching Local-only on and off on Hermes", () => {
     expect(effective().auxiliary.vision).toMatchObject({ provider: "clawlocal", model: "qwen3" });
     await post(false);
     expect(effective().model).toMatchObject({ provider: "clawai", default: "deepseek-v4-flash" });
+  });
+
+  it("gives back the engine the box has now when Hermes dropped it after the owner changed it", async () => {
+    const engine = (provider: string, models: string) => `  clawlocal:\n    base_url: http://127.0.0.1/setup-api/local-ai/${provider}/v1\n    models: ${models}\n`;
+    fs.writeFileSync(CONFIG, OWN.replace("providers:\n", `providers:\n${engine("llamacpp", LOCAL)}`));
+    await post(true);
+    fs.writeFileSync(CONFIG, OWN.replace("providers:\n", `providers:\n${engine("ollama", "qwen3")}`));
+    await followHermesLocalOnly({ provider: "ollama", model: "qwen3" });
+    save(CONFIG);
+    await post(false);
+    expect(effective().providers.clawlocal).toMatchObject({ base_url: expect.stringContaining("/local-ai/ollama/v1"), models: "qwen3" });
+    expect(effective().providers.clawai).toBeDefined();
   });
 
   it("gives an owner who was on the box's model already the one the box has now", async () => {
