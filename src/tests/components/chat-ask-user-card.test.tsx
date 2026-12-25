@@ -22,6 +22,8 @@ import ChatPopup from "@/components/ChatPopup";
 import ChatApp from "@/components/ChatApp";
 import { I18nProvider } from "@/lib/i18n";
 import { resetHarnessCache } from "@/lib/client-harness";
+import { SKILL_CHANGE_EVENT } from "@/lib/skill-change-message";
+import { CHAT_ATTACH_EVENT } from "@/lib/ui-events";
 
 // A jsdom mount of `ChatPopup` — the fake gateway handshake, the model seed,
 // the transcript — costs seconds under a full parallel run, and a case does it
@@ -77,6 +79,10 @@ let resolveAnswer: { ok: boolean; payload?: unknown; error?: string } = {
 };
 /** The pending set `question.list` replays. */
 let listed: unknown[] = [];
+/** Refuses `{id, cancel: true}` with these words, or takes it (null). */
+let cancelRefusal: string | null = null;
+/** Whether `chat.abort` ends the running turn, or is refused. */
+let abortWorks = true;
 
 class FakeGatewayWs {
   static readonly OPEN = 1;
@@ -106,6 +112,32 @@ class FakeGatewayWs {
     }
     if (frame.method === "question.list") {
       this.respond(id, { questions: listed });
+      return;
+    }
+    if (frame.method === "question.resolve" && (frame.params as { cancel?: boolean }).cancel) {
+      // As the core does it: the terminal event goes to every surface, then the ack.
+      const refusal = cancelRefusal;
+      setTimeout(() => {
+        if (refusal) {
+          this.emit({ type: "res", id, ok: false, error: { message: refusal } });
+          return;
+        }
+        this.emit({ type: "event", event: "question.resolved", payload: { id: (frame.params as { id: string }).id, status: "cancelled" } });
+        this.emit({ type: "res", id, ok: true, payload: { status: "cancelled" } });
+      }, 0);
+      return;
+    }
+    if (frame.method === "chat.abort") {
+      // The run's `aborted` frame is broadcast before the ack.
+      const works = abortWorks;
+      setTimeout(() => {
+        if (!works) {
+          this.emit({ type: "res", id, ok: false, error: { message: "The server is busy." } });
+          return;
+        }
+        this.emit({ type: "event", event: "chat", payload: { sessionKey: SESSION, runId: lastRunId(), state: "aborted" } });
+        this.emit({ type: "res", id, ok: true, payload: { ok: true, aborted: true } });
+      }, 0);
       return;
     }
     if (frame.method === "question.resolve") {
@@ -154,6 +186,37 @@ function framesFor(method: string): Array<Record<string, unknown>> {
   return sent.filter((frame) => frame.method === method);
 }
 
+/** The run the newest `chat.send` started. */
+function lastRunId(): string {
+  const sends = framesFor("chat.send");
+  return sends.length > 0 ? String((sends[sends.length - 1].params as { idempotencyKey: string }).idempotencyKey) : "earlier-run";
+}
+
+const sentTexts = () => framesFor("chat.send").map((frame) => (frame.params as { message: string }).message);
+
+/** The frames that decide who gets the owner's words, in the order they left. */
+const order = () => sent
+  .filter((frame) => ["question.resolve", "chat.abort", "chat.send"].includes(String(frame.method)))
+  .map((frame) => frame.method);
+
+const composer = () => screen.getAllByRole("textbox").find((el) => el.tagName === "TEXTAREA") as HTMLTextAreaElement;
+
+function say(text: string) {
+  fireEvent.change(composer(), { target: { value: text } });
+  fireEvent.keyDown(composer(), { key: "Enter", shiftKey: false });
+}
+
+/** End the running turn with a reply, as the gateway does. */
+function finish(text: string) {
+  act(() => {
+    socket()?.emit({
+      type: "event",
+      event: "chat",
+      payload: { sessionKey: SESSION, runId: lastRunId(), state: "final", message: assistantMessage(text, Date.now()) },
+    });
+  });
+}
+
 function optionButton(label: string): HTMLElement {
   const found = screen
     .queryAllByTestId("chat-ask-user-option")
@@ -192,6 +255,8 @@ describe("the agent's ask_user question in the ClawBox chat", () => {
     sent.length = 0;
     sockets.length = 0;
     listed = [];
+    cancelRefusal = null;
+    abortWorks = true;
     resolveAnswer = {
       ok: true,
       payload: { status: "answered", answers: { answers: { deploy_target: ["Staging"] } } },
@@ -534,6 +599,234 @@ describe("the agent's ask_user question in the ClawBox chat", () => {
     await waitFor(() => expect(framesFor("question.resolve")).toHaveLength(1));
   });
 
+  // TASK-3977. `ask_user` parks the turn for up to 15 minutes, and a message
+  // typed over the card used to sit in this browser's queue for all of it.
+  describe("a message written instead of an answer", () => {
+    /** A turn of the owner's is running and has parked on the question. */
+    async function parked() {
+      await mountReady();
+      say("hello");
+      await waitFor(() => expect(sentTexts()).toEqual(["hello"]));
+      await raise();
+    }
+
+    it("reaches the assistant at once as its own turn, shown once, and is never the card's answer", async () => {
+      await parked();
+
+      say("What is the weather in Sofia?");
+
+      await waitFor(() => expect(sentTexts()).toEqual(["hello", "What is the weather in Sofia?"]));
+      // The card is taken back and its turn ended BEFORE the words go: a
+      // `chat.send` into an open question is recorded as the answer to it.
+      expect(order()).toEqual(["chat.send", "question.resolve", "chat.abort", "chat.send"]);
+      expect(framesFor("question.resolve")[0].params).toEqual({ id: QUESTION_ID, cancel: true });
+      expect(framesFor("chat.abort")[0].params).toEqual({ sessionKey: SESSION });
+      expect(screen.queryByTestId("chat-queued-send")).toBeNull();
+      expect(screen.queryByTestId("chat-ask-user")).toBeNull();
+      expect(screen.getAllByText("What is the weather in Sofia?")).toHaveLength(1);
+      // Nobody pressed Stop.
+      expect(screen.queryByText("Stopped.")).toBeNull();
+
+      finish("Sunny, 24 degrees.");
+      expect(await screen.findByText("Sunny, 24 degrees.")).toBeTruthy();
+      await settleFrames();
+      expect(sentTexts()).toHaveLength(2);
+    });
+
+    it("sends what was already queued when the card arrives", async () => {
+      await mountReady();
+      say("hello");
+      await waitFor(() => expect(sentTexts()).toEqual(["hello"]));
+      say("and one more thing");
+      await screen.findByTestId("chat-queued-send");
+      await settleFrames();
+      expect(sentTexts()).toEqual(["hello"]);
+
+      act(() => {
+        socket()?.emit({ type: "event", event: "question.requested", payload: pendingQuestion() });
+      });
+
+      await waitFor(() => expect(sentTexts()).toEqual(["hello", "and one more thing"]));
+      expect(screen.queryByTestId("chat-queued-send")).toBeNull();
+    });
+
+    it("still queues behind a running turn that asks nothing", async () => {
+      await mountReady();
+      say("hello");
+      await waitFor(() => expect(sentTexts()).toEqual(["hello"]));
+
+      say("second");
+
+      expect((await screen.findByTestId("chat-queued-send")).textContent).toContain("second");
+      await settleFrames();
+      expect(order()).toEqual(["chat.send"]);
+
+      finish("Hi.");
+      await waitFor(() => expect(sentTexts()).toEqual(["hello", "second"]));
+    });
+
+    it("is not moved by another conversation's question", async () => {
+      await mountReady();
+      say("hello");
+      await waitFor(() => expect(sentTexts()).toEqual(["hello"]));
+      act(() => {
+        socket()?.emit({ type: "event", event: "question.requested", payload: pendingQuestion({ sessionKey: "agent:main:clawbox-side" }) });
+      });
+
+      say("second");
+
+      await screen.findByTestId("chat-queued-send");
+      await settleFrames();
+      expect(order()).toEqual(["chat.send"]);
+    });
+
+    it("sends two in a row one after the other", async () => {
+      await parked();
+
+      say("first");
+      say("second");
+
+      await waitFor(() => expect(sentTexts()).toEqual(["hello", "first"]));
+      await settleFrames();
+      expect(sentTexts()).toEqual(["hello", "first"]);
+      finish("One.");
+      await waitFor(() => expect(sentTexts()).toEqual(["hello", "first", "second"]));
+      expect(framesFor("question.resolve")).toHaveLength(1);
+    });
+
+    it("takes its attachments along", async () => {
+      await parked();
+      act(() => {
+        window.dispatchEvent(new CustomEvent(CHAT_ATTACH_EVENT, {
+          detail: { name: "plan.pdf", path: "/staged/plan.pdf", type: "application/pdf" },
+        }));
+      });
+      await screen.findByText("plan.pdf");
+
+      // Send, not Stop, is what the button does while a question waits.
+      fireEvent.change(composer(), { target: { value: "read this" } });
+      fireEvent.click(screen.getByTestId("chat-send"));
+
+      await waitFor(() => expect(sentTexts()).toHaveLength(2));
+      expect(sentTexts()[1]).toContain("/staged/plan.pdf");
+      expect(sentTexts()[1]).toContain("read this");
+    });
+
+    it("keeps a message out of a card a reload brought back, whose turn this page never started", async () => {
+      listed = [pendingQuestion()];
+      await mountReady();
+      await screen.findByTestId("chat-ask-user");
+
+      say("What is the weather in Sofia?");
+
+      await waitFor(() => expect(sentTexts()).toEqual(["What is the weather in Sofia?"]));
+      expect(order()).toEqual(["question.resolve", "chat.abort", "chat.send"]);
+      expect(screen.queryByText("Stopped.")).toBeNull();
+      // The run just started is still the live one: its reply is awaited.
+      expect(screen.getByTestId("chat-stop")).toBeTruthy();
+    });
+
+    // The voice transcript and the box's own lines leave through `enqueueRun`.
+    it("does the same for a line that was not typed", async () => {
+      listed = [pendingQuestion()];
+      await mountReady();
+      await screen.findByTestId("chat-ask-user");
+
+      act(() => {
+        window.dispatchEvent(new CustomEvent(SKILL_CHANGE_EVENT, { detail: { action: "installed", name: "Weather" } }));
+      });
+
+      await waitFor(() => expect(sentTexts()).toHaveLength(1));
+      expect(order()).toEqual(["question.resolve", "chat.abort", "chat.send"]);
+    });
+
+    it("neither loses nor repeats the message when the gateway refuses to take the question back", async () => {
+      cancelRefusal = "question 'ask_9f21' is already being resolved";
+      await parked();
+
+      say("What is the weather in Sofia?");
+
+      await screen.findByTestId("chat-ask-user-error-reason");
+      await settleFrames();
+      // Asked once, the turn left alone, the card answerable, the words in sight.
+      expect(order()).toEqual(["chat.send", "question.resolve"]);
+      expect(screen.getByTestId("chat-ask-user-send")).toBeTruthy();
+      expect(screen.getByTestId("chat-queued-send").textContent).toContain("What is the weather in Sofia?");
+
+      // The next message is another try, and both arrive, in order.
+      cancelRefusal = null;
+      say("hello?");
+      await waitFor(() => expect(sentTexts()).toEqual(["hello", "What is the weather in Sofia?"]));
+      finish("Sunny.");
+      await waitFor(() => expect(sentTexts()).toEqual(["hello", "What is the weather in Sofia?", "hello?"]));
+    });
+
+    it("leaves the turn alone when the card was answered on another device first", async () => {
+      cancelRefusal = "question 'ask_9f21' is already answered";
+      await parked();
+
+      say("second");
+      await waitFor(() => expect(framesFor("question.resolve")).toHaveLength(1));
+      act(() => {
+        socket()?.emit({
+          type: "event",
+          event: "question.resolved",
+          payload: { id: QUESTION_ID, status: "answered", answers: { answers: { deploy_target: ["Staging"] } } },
+        });
+      });
+      await settleFrames();
+
+      expect(framesFor("chat.abort")).toHaveLength(0);
+      expect(sentTexts()).toEqual(["hello"]);
+      finish("Deployed to staging.");
+      await waitFor(() => expect(sentTexts()).toEqual(["hello", "second"]));
+    });
+
+    it("waits for the turn to end when it could not be stopped, and goes once", async () => {
+      abortWorks = false;
+      await parked();
+
+      say("second");
+      await waitFor(() => expect(framesFor("chat.abort")).toHaveLength(1));
+      await settleFrames();
+      expect(sentTexts()).toEqual(["hello"]);
+
+      finish("I carried on.");
+      await waitFor(() => expect(sentTexts()).toEqual(["hello", "second"]));
+      await settleFrames();
+      expect(sentTexts()).toHaveLength(2);
+    });
+
+    it("queues behind the turn once the question has run out of time", async () => {
+      await mountReady();
+      say("hello");
+      await waitFor(() => expect(sentTexts()).toEqual(["hello"]));
+      await raise();
+      act(() => {
+        socket()?.emit({ type: "event", event: "question.resolved", payload: { id: QUESTION_ID, status: "expired" } });
+      });
+
+      say("second");
+
+      await screen.findByTestId("chat-queued-send");
+      await settleFrames();
+      expect(order()).toEqual(["chat.send"]);
+    });
+
+    it("lets the gateway, not this browser's clock, say the question is over", async () => {
+      await mountReady();
+      say("hello");
+      await waitFor(() => expect(sentTexts()).toEqual(["hello"]));
+      // A clock running ahead: over for this page, still asked by the gateway.
+      await raise(pendingQuestion({ expiresAtMs: Date.now() - 1 }));
+
+      say("second");
+
+      await waitFor(() => expect(sentTexts()).toEqual(["hello", "second"]));
+      expect(order()).toEqual(["chat.send", "question.resolve", "chat.abort", "chat.send"]);
+    });
+  });
+
   it("asks the gateway for the scope those events are guarded by", async () => {
     await mountReady();
 
@@ -547,6 +840,8 @@ describe("the agent's ask_user question in the desktop Chat app (TASK-2943)", ()
     sent.length = 0;
     sockets.length = 0;
     listed = [];
+    cancelRefusal = null;
+    abortWorks = true;
     resolveAnswer = {
       ok: true,
       payload: { status: "answered", answers: { answers: { deploy_target: ["Production"] } } },
@@ -605,5 +900,67 @@ describe("the agent's ask_user question in the desktop Chat app (TASK-2943)", ()
     });
     await settleFrames();
     expect(screen.queryByTestId("chat-ask-user")).toBeNull();
+  });
+
+  // TASK-3977: this composer sends nothing while a turn runs, so a message
+  // typed over the card could not leave it until the card ran out.
+  it("sends a message written instead of an answer, as its own turn", async () => {
+    await mountApp();
+    say("hello");
+    await waitFor(() => expect(sentTexts()).toEqual(["hello"]));
+    await raise();
+
+    say("What is the weather in Sofia?");
+
+    await waitFor(() => expect(sentTexts()).toEqual(["hello", "What is the weather in Sofia?"]));
+    expect(order()).toEqual(["chat.send", "question.resolve", "chat.abort", "chat.send"]);
+    expect(framesFor("question.resolve")[0].params).toEqual({ id: QUESTION_ID, cancel: true });
+    expect(composer().value).toBe("");
+    expect(screen.queryByTestId("chat-ask-user")).toBeNull();
+    expect(screen.getAllByText("What is the weather in Sofia?")).toHaveLength(1);
+    expect(screen.queryByText("Stopped.")).toBeNull();
+    finish("Sunny, 24 degrees.");
+    expect(await screen.findByText("Sunny, 24 degrees.")).toBeTruthy();
+  });
+
+  it("keeps the message out of a card a reload brought back", async () => {
+    listed = [pendingQuestion()];
+    await mountApp();
+    await screen.findByTestId("chat-ask-user");
+    say("What is the weather in Sofia?");
+    await waitFor(() => expect(sentTexts()).toEqual(["What is the weather in Sofia?"]));
+    expect(order()).toEqual(["question.resolve", "chat.abort", "chat.send"]);
+  });
+
+  it("starts no second turn when the parked one could not be stopped", async () => {
+    abortWorks = false;
+    await mountApp();
+    say("hello");
+    await waitFor(() => expect(sentTexts()).toEqual(["hello"]));
+    await raise();
+    say("second");
+    await waitFor(() => expect(screen.queryByTestId("chat-ask-user")).toBeNull());
+    await settleFrames();
+    expect(order()).toEqual(["chat.send", "question.resolve", "chat.abort"]);
+    expect(composer().value).toBe("second");
+  });
+
+  it("keeps the words in the composer when the question cannot be taken back, or none is open", async () => {
+    cancelRefusal = "question 'ask_9f21' is already being resolved";
+    await mountApp();
+    say("hello");
+    await waitFor(() => expect(sentTexts()).toEqual(["hello"]));
+    // No question: a running turn still holds the composer, as before.
+    say("second");
+    await settleFrames();
+    expect(order()).toEqual(["chat.send"]);
+    expect(composer().value).toBe("second");
+
+    await raise();
+    say("second");
+    await screen.findByTestId("chat-ask-user-error-reason");
+    expect(order()).toEqual(["chat.send", "question.resolve"]);
+    expect(composer().value).toBe("second");
+    expect(screen.getByTestId("chat-ask-user-send")).toBeTruthy();
   });
 });

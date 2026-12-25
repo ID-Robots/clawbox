@@ -104,6 +104,7 @@ import {
   questionsAfterResolve,
   readQuestionCard,
   readQuestionResolution,
+  withdrawQuestion,
   QUESTION_REQUESTED_EVENT,
   QUESTION_RESOLVED_EVENT,
   type QuestionCard,
@@ -529,6 +530,10 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     const timer = window.setTimeout(() => setQuestionNow(Date.now()), Math.max(0, soonest - Date.now()))
     return () => window.clearTimeout(timer)
   }, [questions, questionNow])
+  // The question the agent is parked on: a message sent now takes it back
+  // (TASK-3977), as ChatPopup's.
+  const openQuestion = questions.find(card => card.status === 'pending')
+  const withdrawingRef = useRef(false)
   // The send is waiting out a gateway that is still starting (dispatchSend).
   const [startingUp, setStartingUp] = useState(false)
   // The send is held while a trial's claim sets up ClawBox AI (dispatchSend).
@@ -1556,7 +1561,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             // it read as an answer that got lost (2026-10-13 smoke test).
             // Not for a run the BOX stopped to move it off a model this account
             // cannot run: the fallback's own line says what happened instead.
-            if (state === 'aborted' && !fallbackWatchRef.current.holdStop(payload.runId)) setMessages(msgs => [...msgs, { role: 'system', text: 'Stopped.', timestamp: Date.now(), variant: 'stopped' }])
+            // Nor for one that ended because the owner wrote instead of answering its question.
+            if (state === 'aborted' && !fallbackWatchRef.current.holdStop(payload.runId) && !withdrawingRef.current) setMessages(msgs => [...msgs, { role: 'system', text: 'Stopped.', timestamp: Date.now(), variant: 'stopped' }])
             clearToolCalls()
             runIdRef.current = null
             setSending(false)
@@ -2013,7 +2019,27 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   const sendMessage = useCallback(async () => {
     const text = input.trim()
     const staged = [...pendingAttachments]
-    if ((!text && staged.length === 0) || sending) return
+    if (!text && staged.length === 0) return
+    // Parked on a question, the turn would hold this message for its whole
+    // window: take the question back first, then send (TASK-3977). Refused, the
+    // card stays answerable and the words stay in the composer.
+    if (openQuestion) {
+      if (openQuestion.busy || withdrawingRef.current) return
+      const { id } = openQuestion
+      withdrawingRef.current = true
+      setQuestions(prev => markQuestionBusy(prev, id))
+      try {
+        await withdrawQuestion(wsRequest, id, sessionKeyRef.current)
+        setQuestions(prev => prev.filter(card => card.id !== id))
+      } catch (err) {
+        setQuestions(prev => questionsAfterResolve(prev, id, err instanceof Error ? err : new Error('failed')))
+        return
+      } finally {
+        withdrawingRef.current = false
+      }
+      // Its turn could not be stopped: it holds the composer, as any other does.
+      if (runIdRef.current) return
+    } else if (sending || withdrawingRef.current) return
     // A new prompt: the reply still speaking stops; its bubble keeps the clip.
     stopSpokenReply()
 
@@ -2033,8 +2059,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // No caption invented for a picture-only turn: the bubble draws the picture,
     // which is the message, and the mascot chat says nothing there either.
     const displayText = [fileNames, text].filter(Boolean).join('\n')
-    setInput('')
-    setPendingAttachments([])
+    // Only what is sent: more may have been added while a question was taken back.
+    setInput(prev => (prev.startsWith(input) ? prev.slice(input.length) : prev))
+    setPendingAttachments(prev => prev.filter(a => !staged.includes(a)))
     setAttachmentError(null)
     // Safe here and not later: a thumbnail is only ever rendered by the composer
     // strip, which this send has just emptied — the bubble above draws the box's
@@ -2069,7 +2096,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     }
 
     await dispatchSend(text, staged, idempotencyKey)
-  }, [input, sending, pendingAttachments, caps.hasLiveConnection, status, dispatchSend, applyStreaming, scrollToBottom])
+  }, [input, sending, openQuestion, wsRequest, pendingAttachments, caps.hasLiveConnection, status, dispatchSend, applyStreaming, scrollToBottom])
 
   // The Create card — and the Coding Agent app's hand-off buttons — send
   // their one message through CHAT_MESSAGE_EVENT, the way the mascot chat
@@ -2898,7 +2925,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             hermes={harnessId === 'hermes'}
           />
         )}
-        {sending ? (
+        {sending && !(openQuestion && sendable) ? (
           <button
             onClick={abort}
             title={t("chat.stop")}

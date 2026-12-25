@@ -28,9 +28,8 @@
 //     Hermes clarify card cannot do, because there the wait lives in a turn.
 //   * `question.resolve` takes `{id, answers: {answers: {qid: string[]}}}`
 //     and answers `{status: "answered", answers}` — or `{id, cancel: true}`,
-//     which this surface never sends: cancelling is the AGENT's own call
-//     (`run-abort`, `wait-timeout`), and a button that threw the question away
-//     would be a fourth way to leave an agent with no answer.
+//     which no button here sends: only a message written instead of an answer
+//     does (`withdrawQuestion`).
 //
 // THE GATEWAY WANTS EVERY ANSWER AT ONCE. `QuestionManager.validateAnswers`
 // refuses a resolve whose map omits a question ("requires an answer") or
@@ -430,6 +429,29 @@ export function questionsAfterResolve(
       }
       : card,
   );
+}
+
+/**
+ * Take a question back because the owner wrote a message instead (TASK-3977).
+ *
+ * The message cannot simply be sent: the gateway records a `chat.send` that
+ * arrives while one question is open AS ITS ANSWER, so a request typed over
+ * "what would you like to call me?" would become the assistant's name. Cancel
+ * first — the gateway is first-answer-wins, so an answer given elsewhere
+ * refuses this and its turn is left alone — and only then end the parked turn,
+ * or the agent goes on by its "best judgment" before it has read the message.
+ * The caller sends the message as its own turn once this resolves; a rejection
+ * means the question still stands.
+ */
+export async function withdrawQuestion(
+  request: (method: string, params: unknown) => Promise<unknown>,
+  id: string,
+  sessionKey: string,
+): Promise<void> {
+  const result = asRecord(await request("question.resolve", { id, cancel: true }));
+  if (result?.status !== "cancelled") throw new Error(QUESTION_NO_OUTCOME_RECORDED);
+  // Best effort, as Stop is: a turn that could not be ended finishes by itself.
+  await request("chat.abort", { sessionKey }).catch(() => undefined);
 }
 
 /** Fold a `question.resolved` event into the card it names. */
