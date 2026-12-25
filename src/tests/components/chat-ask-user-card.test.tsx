@@ -641,8 +641,12 @@ describe("a question about a picture (TASK-3971)", () => {
       ...overrides,
     };
   }
-  const about = (question: string, overrides: Record<string, unknown> = {}) =>
-    raise(pendingQuestion({ questions: [captcha(question, overrides)] }));
+  const load = () => fireEvent.load(screen.getByTestId("chat-ask-user-picture"));
+  const about = async (question: string, overrides: Record<string, unknown> = {}) => {
+    const card = await raise(pendingQuestion({ questions: [captcha(question, overrides)] }));
+    load();
+    return card;
+  };
   const tile = (number: number) => screen.getByRole("button", { name: `Tile ${number}` });
   const send = () => fireEvent.click(screen.getByTestId("chat-ask-user-send"));
   async function posted() {
@@ -725,6 +729,14 @@ describe("a question about a picture (TASK-3971)", () => {
     expect(await posted()).toEqual({ captcha: ["click"] });
   });
 
+  it("lays the tiles only once the picture has loaded", async () => {
+    await mountReady();
+    await raise(pendingQuestion({ questions: [captcha(`Tick the box.\n${MEDIA}\nTILES:1x1@0,0,1,1`)] }));
+    expect(screen.queryAllByTestId("chat-ask-user-tile")).toHaveLength(0);
+    load();
+    expect(screen.getAllByTestId("chat-ask-user-tile")).toHaveLength(1);
+  });
+
   it("holds a 1x1 spot as a mark while another question is still open", async () => {
     await mountReady();
     await raise(pendingQuestion({
@@ -733,6 +745,7 @@ describe("a question about a picture (TASK-3971)", () => {
         captcha("Go on?", { questionId: "go_on", options: [{ label: "Yes" }, { label: "No" }] }),
       ],
     }));
+    load();
     fireEvent.click(screen.getByRole("button", { name: "Click here in the picture" }));
     expect(framesFor("question.resolve")).toHaveLength(0);
     fireEvent.click(optionButton("Yes"));
@@ -752,7 +765,7 @@ describe("a question about a picture (TASK-3971)", () => {
 
   it("says when the picture cannot be read and stays answerable", async () => {
     await mountReady();
-    const card = await about(`Mark every bus.\n${MEDIA}\nTILES:3x3@0,0,1,1`);
+    const card = await raise(pendingQuestion({ questions: [captcha(`Mark every bus.\n${MEDIA}\nTILES:3x3@0,0,1,1`)] }));
     fireEvent.error(screen.getByTestId("chat-ask-user-picture"));
     expect(card.textContent).toContain("The picture could not be shown.");
     expect(screen.queryAllByTestId("chat-ask-user-tile")).toHaveLength(0);

@@ -111,6 +111,8 @@ function AskPicture({ picture, labelId, marked, once, disabled, onTile }: {
 }) {
   const { t } = useT();
   const [failed, setFailed] = useState(false);
+  // No tiles before the picture is there: nobody answers what they cannot see.
+  const [loaded, setLoaded] = useState(false);
   const { src, tiles } = picture;
   if (!src || failed) {
     return (
@@ -126,9 +128,10 @@ function AskPicture({ picture, labelId, marked, once, disabled, onTile }: {
         src={src}
         alt={t("chat.askUser.picture")}
         data-testid="chat-ask-user-picture"
+        onLoad={() => setLoaded(true)}
         onError={() => setFailed(true)}
       />
-      {tiles && (
+      {tiles && loaded && (
         <div
           role="group"
           aria-labelledby={labelId}
