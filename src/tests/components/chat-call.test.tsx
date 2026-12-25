@@ -4,12 +4,23 @@ import CallSettings from "@/components/CallSettings";
 import { CallButton, placeEndedCalls, useChatCall, type ChatCallOptions } from "@/components/ChatCall";
 import type { CallReadiness } from "@/lib/call/pick";
 import type { EndedCall } from "@/lib/call/ended-call";
+import type { CallEngine } from "@/lib/call/engine";
+import type { SimpleCallOptions } from "@/lib/call/engine-simple";
 import type { ChatMessage } from "@/lib/chat-history-cache";
 import type { HarnessAdapter } from "@/lib/harness/transport";
 import { CALL_SETTINGS_CHANGED_EVENT } from "@/lib/ui-events";
 import { FakeGatewaySocket, FakeMic, FakePeer, fakeTalkGateway } from "@/tests/helpers/fake-call";
 
 /** The call as a chat mounts it: who gets the button, what the views say, and the card a call leaves behind. */
+
+/** The simple engine without its microphone and voice: a test says the words itself. */
+let say: SimpleCallOptions["sendTurn"];
+vi.mock("@/lib/call/engine-simple", () => ({
+  createSimpleCallEngine: (options: SimpleCallOptions): CallEngine => {
+    say = options.sendTurn;
+    return { id: "simple", fullDuplex: false, start: async () => {}, setMuted() {}, interrupt() {}, outputLevel: () => 0, stop: async () => {} };
+  },
+}));
 
 const KEY = "agent:main:main";
 const READY: CallReadiness = {
@@ -64,7 +75,7 @@ function mountChat(overrides: Partial<ChatCallOptions> = {}, messages: ChatMessa
   function Chat({ activeKey }: { activeKey: string }) {
     const call = useChatCall({
       isOwner: true, ready: true, activeKey, messages, adapter: {} as HarnessAdapter,
-      sessionKey: () => chat.active, socket: () => socket as unknown as WebSocket, request, reload: () => {}, ...overrides,
+      sessionKey: () => chat.active, socket: () => socket as unknown as WebSocket, request, reload: () => {}, scrollToBottom: () => {}, ...overrides,
     });
     return (
       <>
@@ -206,6 +217,27 @@ describe("where the desktop card opens", () => {
       const card = screen.getByTestId("call-card");
       expect([card.style.right, card.style.top]).toEqual([right, top]);
     } finally { remove(); }
+  });
+});
+
+describe("the conversation during a call", () => {
+  it("goes to its newest line for what is said and for the end, and never while another tab is open", async () => {
+    readiness = { engine: "simple" };
+    const scrollToBottom = vi.fn();
+    const adapter = { sendTurn: async () => ({ text: "56" }) } as unknown as HarnessAdapter;
+    const chat = mountChat({ adapter, scrollToBottom });
+    fireEvent.click(await screen.findByTestId("chat-call"));
+    await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Listening"));
+    expect(scrollToBottom).not.toHaveBeenCalled();
+    const turn = { text: "What is seven times eight?", idempotencyKey: "k", sessionKey: KEY };
+    await say(turn);
+    expect(scrollToBottom).toHaveBeenCalledTimes(1);
+    chat.openTab("agent:main:other");
+    await say(turn);
+    expect(scrollToBottom).toHaveBeenCalledTimes(1);
+    chat.openTab(KEY);
+    fireEvent.click(screen.getByTestId("call-end"));
+    expect(scrollToBottom).toHaveBeenCalledTimes(2);
   });
 });
 

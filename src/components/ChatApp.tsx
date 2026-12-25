@@ -2165,6 +2165,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     socket: () => wsRef.current,
     request: wsRequest,
     reload: () => { void loadHistory() },
+    scrollToBottom,
   })
 
   // Bring the transport up, GATED ON THE HARNESS RESOLVING. Connecting before

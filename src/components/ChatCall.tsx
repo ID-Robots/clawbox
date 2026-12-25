@@ -50,6 +50,8 @@ export interface ChatCallOptions {
   request: (method: string, params: unknown) => Promise<unknown>;
   /** Read the conversation again: a turn of the call has settled in it. */
   reload: () => void;
+  /** Back to the newest line, as after a typed send: what the owner says and their hanging up are theirs too. */
+  scrollToBottom: () => void;
   /** What the chat's own turns go out with (provider, model, reasoning), read when a turn of the call is sent. */
   turnOptions?: () => Pick<TurnRequest, "provider" | "model" | "reasoning">;
 }
@@ -99,13 +101,18 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     sendTurn: async ({ text, idempotencyKey, sessionKey }) => {
       // The header's picks are the conversation's on screen: once the owner has
       // moved on, the call's own goes by what its session already holds.
-      const picks = optionsRef.current.sessionKey() === sessionKey ? optionsRef.current.turnOptions?.() : undefined;
+      const onScreen = optionsRef.current.sessionKey() === sessionKey;
+      const picks = onScreen ? optionsRef.current.turnOptions?.() : undefined;
+      if (onScreen) optionsRef.current.scrollToBottom();
       const result = await optionsRef.current.adapter.sendTurn({ text, attachments: [], idempotencyKey, sessionKey, ...picks });
       return result.acknowledgedOnly ? { acknowledged: true } : { acknowledged: false, text: result.text };
     },
     // Only the conversation on screen is read again; another one is read when it is opened.
     onTurnSettled: (key) => { if (optionsRef.current.sessionKey() === key) optionsRef.current.reload(); },
-    onEnded: (call) => setEnded((prev) => [...prev, { ...call, name: calledRef.current }]),
+    onEnded: (call) => {
+      setEnded((prev) => [...prev, { ...call, name: calledRef.current }]);
+      if (optionsRef.current.sessionKey() === call.sessionKey) optionsRef.current.scrollToBottom();
+    },
   }), []);
 
   const call = useCall({

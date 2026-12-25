@@ -7662,6 +7662,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     socket: () => wsRef.current,
     request: wsRequest,
     reload: () => { void loadHistory() },
+    scrollToBottom,
     turnOptions: () => ({
       provider: hermesProviderRef.current,
       model: hermesModelRef.current,
