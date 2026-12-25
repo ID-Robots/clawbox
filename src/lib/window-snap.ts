@@ -174,12 +174,10 @@ export function workArea(screen: DeskScreen, rInset = 0, lInset = 0): DeskRect {
 
 /** Where a maximized window on the screen under `at` stands (the main screen's work area without `at`). */
 export function maximizedRect(rInset = 0, at?: { x: number; y: number }, lInset = 0): DeskRect {
-  const screen = at ? screenAt(at.x, at.y) : mainScreen();
-  const a = workArea(screen, rInset, lInset);
+  const a = workArea(at ? screenAt(at.x, at.y) : mainScreen(), rInset, lInset);
   // Its left and top on the lattice (`devicePx`); its far edges the work
-  // area's own, never rounded short of them — and so is its left one beside a
-  // chat docked there: a rounded one leaves a line of wallpaper between them.
-  const x = lInset > 0 && screen.main ? a.x : devicePx(a.x), y = devicePx(a.y);
+  // area's own, never rounded short of them.
+  const x = devicePx(a.x), y = devicePx(a.y);
   return { x, y, width: a.x + a.width - x, height: a.y + a.height - y };
 }
 
@@ -355,11 +353,14 @@ export function dockedChatMaxWidth(): number {
 /**
  * The width the docked chat is DRAWN at and the desktop reserves for it: the
  * owner's width, held to the main monitor's cap while the desktop is spread
- * over monitors (`spread`). The owner's width itself is never changed by it.
+ * over monitors (`spread`), and on the windows' lattice (`devicePx`): a window
+ * meets the chat edge to edge (TASK-4007), and an edge between two device
+ * pixels left a line of wallpaper there. The owner's width itself is never
+ * changed by it.
  */
 export function dockedChatWidth(width: number, spread: boolean): number {
-  if (!spread || width <= 0) return width;
-  return Math.min(width, Math.max(MIN_DOCKED_CHAT_WIDTH, Math.floor(dockedChatMaxWidth())));
+  if (!spread || width <= 0) return devicePx(width);
+  return devicePx(Math.min(width, Math.max(MIN_DOCKED_CHAT_WIDTH, Math.floor(dockedChatMaxWidth()))));
 }
 
 /**
@@ -395,14 +396,12 @@ export function getSnapRect(zone: SnapZone, rInset = 0, at?: { x: number; y: num
   if (!zone) return null;
   // The strip between the kiosk bar (0 without one) and the shelf, on the
   // main screen; another monitor of the row is all window space.
-  const screen = at ? screenAt(at.x, at.y) : mainScreen();
-  const a = workArea(screen, rInset, lInset);
+  const a = workArea(at ? screenAt(at.x, at.y) : mainScreen(), rInset, lInset);
   // The near and middle EDGES on the lattice (`devicePx`), so the halves and
   // quarters still meet without a gap or an overlap; the far edges are the
   // work area's own — a lattice coarser than a device pixel would otherwise
-  // round them short of the screen or the shelf, or the left one off the edge
-  // of a chat docked there.
-  const l = lInset > 0 && screen.main ? a.x : devicePx(a.x), t = devicePx(a.y), r = a.x + a.width, b = a.y + a.height;
+  // round them short of the screen or the shelf.
+  const l = devicePx(a.x), t = devicePx(a.y), r = a.x + a.width, b = a.y + a.height;
   const mx = devicePx(a.x + a.width / 2), my = devicePx(a.y + a.height / 2);
   switch (zone) {
     case "left": return { x: l, y: t, width: mx - l, height: b - t };

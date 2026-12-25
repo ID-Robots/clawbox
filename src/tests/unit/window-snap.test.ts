@@ -15,6 +15,7 @@ import {
   SNAP_THRESHOLD,
   desktopTop,
   devicePx,
+  dockedChatWidth,
 } from "@/lib/window-snap";
 import { KIOSK_BAR_VAR } from "@/lib/kiosk-bar-inset";
 
@@ -258,12 +259,16 @@ describe("on the CSS-and-device pixel lattice", () => {
     expect(m.y + m.height).toBe(767 - SHELF);
   });
 
-  it("beside a chat docked to the left it starts at the chat's own edge, on the lattice or not", () => {
-    // The chat is flush there (TASK-4007): a rounded edge left wallpaper between the two.
-    expect(maximizedRect(0, undefined, 421)).toMatchObject({ x: 421, width: 1365 - 421 });
-    for (const zone of ["left", "top", "top-left", "bottom-left"] as const) expect(getSnapRect(zone, 0, undefined, 421)!.x, zone).toBe(421);
-    // The middle edge the halves meet at stays on it.
-    expect(onLattice(getSnapRect("right", 0, undefined, 421)!.x)).toBe(true);
+  it("draws the docked chat on it, so a window beside it starts and ends at the chat's own edge (TASK-4007)", () => {
+    for (const saved of [420, 421, 423, 858.6]) {
+      const width = dockedChatWidth(saved, false);
+      expect(onLattice(width), String(saved)).toBe(true);
+      expect(Math.abs(width - saved)).toBeLessThanOrEqual(STEP / 2);
+      expect(maximizedRect(0, undefined, width).x).toBe(width);
+      for (const zone of ["left", "top", "top-left", "bottom-left"] as const) expect(getSnapRect(zone, 0, undefined, width)!.x, zone).toBe(width);
+      const right = getSnapRect("right", width)!;
+      expect(right.x + right.width).toBe(1365 - width);
+    }
   });
 
   it("clamps and fits a window onto the lattice: even CSS pixels at 1.5", () => {
