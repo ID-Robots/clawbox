@@ -6,7 +6,7 @@ import CallEndedCard from "@/components/CallEndedCard";
 import { PhoneIcon } from "@/components/CallParts";
 import CallScreen from "@/components/CallScreen";
 import { useCall, type CallHost } from "@/hooks/useCall";
-import { useCallReadiness } from "@/hooks/useCallReadiness";
+import { askCallReadiness, useCallReadiness } from "@/hooks/useCallReadiness";
 import { callLinesFromHistory, type CallLine, type EndedCall } from "@/lib/call/ended-call";
 import { DEFAULT_CALL_VOICE } from "@/lib/call/engine";
 import { readCaptureAvailability } from "@/lib/chat-voice-input";
@@ -30,6 +30,9 @@ function subscribePhone(onChange: () => void): () => void {
   return () => query?.removeEventListener?.("change", onChange);
 }
 const readPhone = () => window.matchMedia?.(PHONE_QUERY)?.matches ?? false;
+
+/** The box answers from what it holds; one that does not is not waited for with a call on the line. */
+const ENGINE_NOW_MS = 5_000;
 
 const noSubscription = () => () => {};
 /** The microphone exists here at all: https, or the box's own screen. Never changes while the page lives. */
@@ -109,6 +112,11 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
       if (onScreen) optionsRef.current.scrollToBottom();
       const result = await optionsRef.current.adapter.sendTurn({ text, attachments: [], idempotencyKey, sessionKey, ownRun: true, callerSpeaks: true, ...picks });
       return result.acknowledgedOnly ? { acknowledged: true } : { acknowledged: false, text: result.text };
+    },
+    engineNow: async (sessionKey) => {
+      const stop = new AbortController();
+      const timer = setTimeout(() => stop.abort(), ENGINE_NOW_MS);
+      try { return (await askCallReadiness(sessionKey, { signal: stop.signal }))?.engine ?? null; } finally { clearTimeout(timer); }
     },
     // Only the conversation on screen is read again; another one is read when it is opened.
     onTurnSettled: (key) => { if (optionsRef.current.sessionKey() === key) optionsRef.current.reload(); },

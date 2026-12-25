@@ -67,8 +67,10 @@ export async function POST(req: Request) {
   if (!text) return refuse("Nothing to say.", "bad_text", 400);
   const format = pickReplyFormat(formats);
 
-  // Waits for an earlier reply rather than refusing: see withSpeechQueue. The
+  // Waits for an earlier reply rather than refusing: see withSpeechQueue. A
+  // caller that hangs up while it waits is not spoken for; one already being
+  // spoken is finished, at most SPEECH_MAX_CHARS of it. The
   // synthesis itself is `speakReply` in src/lib/voice-speak.ts — shared with
   // the coding agent's generate_audio so the two cannot drift apart.
-  return withSpeechQueue(() => speakReply(text, undefined, { format }));
+  return withSpeechQueue(() => speakReply(text, undefined, { format }), req.signal);
 }

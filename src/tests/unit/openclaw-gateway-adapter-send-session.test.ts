@@ -49,7 +49,14 @@ describe("OpenClawGatewayAdapter.deleteSession", () => {
   it("stops a run this page does not know of before it deletes: a call in another window has one", async () => {
     const l = link("agent:main:main");
     const adapter: HarnessAdapter = new OpenClawGatewayAdapter({} as HarnessCapabilities, l);
-    await adapter.deleteSession("agent:main:clawbox-tab1", { running: false });
+    let stopped = () => {};
+    l.request.mockImplementationOnce(() => new Promise<void>((resolve) => { stopped = resolve; }));
+    const deleted = adapter.deleteSession("agent:main:clawbox-tab1", { running: false });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // Asked to stop and not answered yet: the delete waits.
+    expect(l.request.mock.calls.map(([method]) => method)).toEqual(["chat.abort"]);
+    stopped();
+    await deleted;
     expect(l.request.mock.calls).toEqual([
       ["chat.abort", { sessionKey: "agent:main:clawbox-tab1" }],
       ["sessions.delete", { key: "agent:main:clawbox-tab1", deleteTranscript: true }],

@@ -356,10 +356,13 @@ export async function withSpeechLock(work: () => Promise<Response>): Promise<Res
   return asTheOneSynthesis(work);
 }
 
-/** Run `work` as the one synthesis once the ones before it are done; 429 `busy` only when the queue is full. */
-export async function withSpeechQueue(work: () => Promise<Response>): Promise<Response> {
+/**
+ * Run `work` as the one synthesis once the ones before it are done; 429 `busy` only when the queue is full.
+ * With the request's `signal`, work whose asker has gone by the time its turn comes is not done at all.
+ */
+export async function withSpeechQueue(work: () => Promise<Response>, signal?: AbortSignal): Promise<Response> {
   if (admitted > MAX_WAITING) return refuse("The box is still speaking earlier replies — try again in a moment.", "busy", 429);
-  return asTheOneSynthesis(work);
+  return asTheOneSynthesis(async () => (signal?.aborted ? refuse("Nobody is waiting for this any more.", "stopped", 499) : work()));
 }
 
 /**

@@ -23,6 +23,9 @@ vi.mock("@/lib/harness", async (importOriginal) => ({
   getActiveHarness: async () => harness(),
 }));
 
+const settings = vi.fn();
+vi.mock("@/lib/call/settings", () => ({ readCallSettings: () => settings() }));
+
 import * as route from "@/app/plugins/openai/realtime/calls/route";
 
 const SECRET = "ek_one_use_secret";
@@ -54,6 +57,7 @@ beforeEach(() => {
   owner.mockResolvedValue(true);
   absent.mockReturnValue(false);
   harness.mockReturnValue("openclaw");
+  settings.mockResolvedValue({ preference: "auto", voice: "cove" });
   upstream = null;
   answer = () => new Response("v=0 the answer", { status: 201, headers: { "Content-Type": "application/sdp" } });
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
@@ -117,6 +121,11 @@ describe("the offer that is refused", () => {
   it("from another site's page", async () => {
     await refused(offer({ headers: { origin: "https://evil.example" } }), 403, "cross_origin");
     await refused(offer({ drop: ["origin"], headers: { "sec-fetch-site": "cross-site" } }), 403, "cross_origin");
+  });
+
+  it("while the owner has calls set to Simple, whatever the page still believes", async () => {
+    settings.mockResolvedValue({ preference: "simple", voice: "cove" });
+    await refused(offer(), 409, "engine_off");
   });
 
   it("of another content type", async () => {

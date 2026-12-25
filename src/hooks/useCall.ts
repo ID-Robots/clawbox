@@ -47,6 +47,12 @@ export interface CallHost {
   socket(): WebSocket | null;
   request(method: string, params: Record<string, unknown>): Promise<unknown>;
   sendTurn(turn: CallTurn): Promise<CallTurnAnswer>;
+  /**
+   * The engine the box would use now, asked at the press: the owner may have
+   * chosen another one on a page this one has not heard from. Null when the box
+   * does not say: the engine on the button is tried.
+   */
+  engineNow?(sessionKey: string): Promise<CallEngineId | null>;
   /** A turn the call sent has settled in `sessionKey`. */
   onTurnSettled?(sessionKey: string): void;
   onEnded(call: EndedCall): void;
@@ -264,6 +270,7 @@ export function useCall(options: UseCallOptions): CallControls {
       }
     };
 
+    const asked = host.engineNow?.(call.sessionKey).catch(() => null) ?? null;
     void (async () => {
       let mic: MediaStream;
       try {
@@ -286,6 +293,13 @@ export function useCall(options: UseCallOptions): CallControls {
         track.enabled = !call.muted;
         track.addEventListener("ended", () => stopIf({ code: "mic_lost" }));
       }
+      // Nothing has left the page yet: the engine that hears it is decided here.
+      const now = await asked;
+      if (!mine()) return;
+      if (now && now !== engineId) {
+        call.engineId = now;
+        setEngine(now);
+      }
       try {
         const socket = host.socket();
         if (socket) {
@@ -295,7 +309,7 @@ export function useCall(options: UseCallOptions): CallControls {
           call.cleanups.push(() => socket.removeEventListener("close", onLost));
         }
         const gateway = socket ? gatewayFromSocket(socket, (method, params) => host.request(method, params)) : null;
-        const built = (createEngine ?? defaultEngine)(engineId, { gateway, voice, host });
+        const built = (createEngine ?? defaultEngine)(call.engineId, { gateway, voice, host });
         call.engine = built;
         setFullDuplex(built.fullDuplex);
         built.setMuted(call.muted);

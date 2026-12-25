@@ -53,6 +53,8 @@ const words = (value: unknown): string => (typeof value === "string" ? value.tri
 /** What a refusal of the gateway, or of the provider behind it, means to the owner. */
 export function liveErrorCode(message: string, status?: number): CallErrorCode {
   if (/requires? chatgpt sign-in|chatgpt sign-in (?:is )?required/i.test(message)) return "chatgpt_required";
+  // This box's own offer route: the owner has chosen against live calls.
+  if (/"engine_off"/.test(message)) return "no_engine";
   if (/too many/i.test(message) || status === 429) return "busy";
   if (/authentication|unauthori[sz]ed|forbidden/i.test(message) || status === 401 || status === 403) return "auth_failed";
   return "network";

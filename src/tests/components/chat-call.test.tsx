@@ -357,6 +357,37 @@ describe("where the desktop card opens", () => {
   });
 });
 
+describe("a call engine chosen on a page this one has not heard from", () => {
+  it("is the one the call uses: no live session, and no microphone for the provider", async () => {
+    const chat = mountChat();
+    await screen.findByTestId("chat-call");
+    readiness = { engine: "simple", preference: "simple" };
+    fireEvent.click(screen.getByTestId("chat-call"));
+    await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Listening"));
+    expect(peers).toHaveLength(0);
+    expect(chat.gateway.of("talk.client.create")).toHaveLength(0);
+  });
+
+  it("does not hold a call up when the box gives no answer", async () => {
+    const chat = mountChat();
+    await screen.findByTestId("chat-call");
+    readiness = null;
+    await chat.call();
+    expect(peers).toHaveLength(1);
+  });
+
+  it("refused by the box's own offer route: the call ends, its microphone too", async () => {
+    mountChat();
+    await screen.findByTestId("chat-call");
+    readiness = null;
+    const base = doFetch.getMockImplementation()!;
+    doFetch.mockImplementation(async (url: URL | string, init?: RequestInit) => (String(url).includes("/realtime/calls") ? Response.json({ error: "off", code: "engine_off" }, { status: 409 }) : base(url, init)));
+    fireEvent.click(screen.getByTestId("chat-call"));
+    await waitFor(() => expect(document.body.textContent).toContain("Calls need ChatGPT sign-in"));
+    expect(mics.flatMap((mic) => mic.tracks).every((track) => track.readyState === "ended")).toBe(true);
+  });
+});
+
 describe("the conversation during a call", () => {
   it("goes to its newest line for what is said and for the end, and never while another tab is open", async () => {
     readiness = { engine: "simple" };

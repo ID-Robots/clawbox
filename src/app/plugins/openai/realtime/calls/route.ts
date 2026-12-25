@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { boundedBody } from "@/lib/bounded-body";
 import { CALL_OFFER_PATH } from "@/lib/call/engine";
+import { readCallSettings } from "@/lib/call/settings";
 import { proxyGatewayRequest } from "@/lib/gateway-proxy";
 import { getActiveHarness } from "@/lib/harness";
 import { openclawIsAbsent } from "@/lib/openclaw-config";
@@ -34,6 +35,9 @@ export async function POST(request: NextRequest) {
   if (openclawIsAbsent() || (await getActiveHarness()) !== "openclaw") return refuse("Not found", "not_found", 404);
   if (!(await hasOwnerSession(request))) return refuse("Only the owner can call the assistant.", "owner_only", 403);
   if (!isSameOriginRequest(request)) return refuse("Calls only work from this ClawBox's own pages.", "cross_origin", 403);
+  // The last door before a microphone reaches the provider: a page that has not
+  // heard of the owner's choice yet must not take it past that choice.
+  if ((await readCallSettings()).preference === "simple") return refuse("Calls are set to Simple in Settings → Voice.", "engine_off", 409);
 
   const type = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
   if (type !== "application/sdp") return refuse("A call offer has to be SDP.", "bad_type", 415);
