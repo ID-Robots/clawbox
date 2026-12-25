@@ -1266,6 +1266,8 @@ export const zh: Record<string, string> = {
   "codingAgent.skills.verificationBeforeCompletion.about": "最终报告会引用所运行的检查命令及其输出。",
   "codingAgent.skills.frontendDesign.name": "前端设计",
   "codingAgent.skills.frontendDesign.about": "为网页做出贴合主题的设计，而不是模板外观。",
+  "codingAgent.skills.webappTesting.name": "Web 应用测试",
+  "codingAgent.skills.webappTesting.about": "在浏览器中实际试用 Web 应用：点击、截图和控制台错误。",
   "codingAgent.acceptanceTitle": "验收检查",
   "codingAgent.acceptanceStateDrafting": "起草中",
   "codingAgent.acceptanceStateReady": "尚未检查",

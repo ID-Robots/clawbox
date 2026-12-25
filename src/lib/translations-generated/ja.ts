@@ -2530,6 +2530,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.title": "スキル",
   "codingAgent.skills.verificationBeforeCompletion.about": "最終報告に、実行した確認コマンドとその出力を引用します。",
   "codingAgent.skills.verificationBeforeCompletion.name": "完了前の検証",
+  "codingAgent.skills.webappTesting.about": "Web アプリをブラウザーで実際に試します：クリック、スクリーンショット、コンソールのエラー。",
+  "codingAgent.skills.webappTesting.name": "Web アプリのテスト",
   "codingAgent.start.failed": "開始できませんでした",
   "codingAgent.start.starting": "開始中…",
   "codingAgent.start.step.agent": "コーディングエージェントの最初のステップを待機中",

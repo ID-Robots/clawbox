@@ -2530,6 +2530,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.title": "Skills",
   "codingAgent.skills.verificationBeforeCompletion.about": "The final report quotes the check command it ran and that command's output.",
   "codingAgent.skills.verificationBeforeCompletion.name": "Verification before completion",
+  "codingAgent.skills.webappTesting.about": "Web apps are tried in the browser: clicks, screenshots and console errors.",
+  "codingAgent.skills.webappTesting.name": "Web app testing",
   "codingAgent.start.failed": "Could not start",
   "codingAgent.start.starting": "Starting…",
   "codingAgent.start.step.agent": "Waiting for the coding agent's first step",

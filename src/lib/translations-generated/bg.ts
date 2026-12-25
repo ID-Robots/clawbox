@@ -2530,6 +2530,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.title": "Умения",
   "codingAgent.skills.verificationBeforeCompletion.about": "Крайният отчет цитира командата за проверка, която е пусната, и нейния резултат.",
   "codingAgent.skills.verificationBeforeCompletion.name": "Проверка преди завършване",
+  "codingAgent.skills.webappTesting.about": "Уеб приложенията се пробват в браузъра: кликове, екранни снимки и грешки в конзолата.",
+  "codingAgent.skills.webappTesting.name": "Тестване на уеб приложения",
   "codingAgent.start.failed": "Не можа да стартира",
   "codingAgent.start.starting": "Стартира…",
   "codingAgent.start.step.agent": "Чака първата стъпка на агента за код",

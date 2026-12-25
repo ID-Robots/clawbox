@@ -1255,6 +1255,8 @@ export const de: Record<string, string> = {
   "codingAgent.skills.verificationBeforeCompletion.about": "Der Abschlussbericht zitiert den ausgeführten Prüfbefehl und dessen Ausgabe.",
   "codingAgent.skills.frontendDesign.name": "Frontend-Design",
   "codingAgent.skills.frontendDesign.about": "Webseiten bekommen ein Design, das zum Thema passt, statt eines Vorlagen-Looks.",
+  "codingAgent.skills.webappTesting.name": "Web-App-Tests",
+  "codingAgent.skills.webappTesting.about": "Web-Apps werden im Browser ausprobiert: Klicks, Screenshots und Konsolenfehler.",
   "codingAgent.acceptanceTitle": "Abnahmeprüfungen",
   "codingAgent.acceptanceStateDrafting": "Wird entworfen",
   "codingAgent.acceptanceStateReady": "Noch nicht geprüft",

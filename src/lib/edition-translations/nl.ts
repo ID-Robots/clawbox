@@ -1256,6 +1256,8 @@ export const nl: Record<string, string> = {
   "codingAgent.skills.verificationBeforeCompletion.about": "Het eindverslag citeert het uitgevoerde controlecommando en de uitvoer ervan.",
   "codingAgent.skills.frontendDesign.name": "Frontend-ontwerp",
   "codingAgent.skills.frontendDesign.about": "Webpagina's krijgen een ontwerp dat bij het onderwerp past in plaats van een sjabloonuiterlijk.",
+  "codingAgent.skills.webappTesting.name": "Webapps testen",
+  "codingAgent.skills.webappTesting.about": "Webapps worden in de browser uitgeprobeerd: klikken, schermafbeeldingen en consolefouten.",
   "codingAgent.acceptanceTitle": "Acceptatiecontroles",
   "codingAgent.acceptanceStateDrafting": "Wordt opgesteld",
   "codingAgent.acceptanceStateReady": "Nog niet gecontroleerd",

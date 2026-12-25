@@ -2530,6 +2530,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.title": "Skills voor runs",
   "codingAgent.skills.verificationBeforeCompletion.about": "Het eindverslag citeert het uitgevoerde controlecommando en de uitvoer ervan.",
   "codingAgent.skills.verificationBeforeCompletion.name": "Verificatie vóór afronding",
+  "codingAgent.skills.webappTesting.about": "Webapps worden in de browser uitgeprobeerd: klikken, schermafbeeldingen en consolefouten.",
+  "codingAgent.skills.webappTesting.name": "Webapps testen",
   "codingAgent.start.failed": "Kon niet starten",
   "codingAgent.start.starting": "Bezig met starten…",
   "codingAgent.start.step.agent": "Wacht op de eerste stap van de codeeragent",

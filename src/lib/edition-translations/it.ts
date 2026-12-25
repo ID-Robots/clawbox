@@ -1267,6 +1267,8 @@ export const it: Record<string, string> = {
   "codingAgent.skills.verificationBeforeCompletion.about": "Il rapporto finale cita il comando di verifica eseguito e il suo output.",
   "codingAgent.skills.frontendDesign.name": "Design delle interfacce",
   "codingAgent.skills.frontendDesign.about": "Le pagine web ricevono un design pensato per il loro tema, non un aspetto da modello.",
+  "codingAgent.skills.webappTesting.name": "Test delle app web",
+  "codingAgent.skills.webappTesting.about": "Le app web vengono provate nel browser: clic, screenshot ed errori della console.",
   "codingAgent.acceptanceTitle": "Criteri di accettazione",
   "codingAgent.acceptanceStateDrafting": "In stesura",
   "codingAgent.acceptanceStateReady": "Non ancora verificati",

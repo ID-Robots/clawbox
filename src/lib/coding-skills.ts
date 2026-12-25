@@ -24,6 +24,10 @@ export const CODING_SKILL_KEYS: Readonly<Record<string, { name: string; about: s
     name: "codingAgent.skills.frontendDesign.name",
     about: "codingAgent.skills.frontendDesign.about",
   },
+  "webapp-testing": {
+    name: "codingAgent.skills.webappTesting.name",
+    about: "codingAgent.skills.webappTesting.about",
+  },
 };
 
 export const CODING_SKILLS: readonly string[] = Object.keys(CODING_SKILL_KEYS);

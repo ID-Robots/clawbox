@@ -2530,6 +2530,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.title": "技能",
   "codingAgent.skills.verificationBeforeCompletion.about": "最终报告会引用所运行的检查命令及其输出。",
   "codingAgent.skills.verificationBeforeCompletion.name": "完成前验证",
+  "codingAgent.skills.webappTesting.about": "在浏览器中实际试用 Web 应用：点击、截图和控制台错误。",
+  "codingAgent.skills.webappTesting.name": "Web 应用测试",
   "codingAgent.start.failed": "无法启动",
   "codingAgent.start.starting": "正在启动…",
   "codingAgent.start.step.agent": "正在等待编码代理的第一步",

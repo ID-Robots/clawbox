@@ -1257,6 +1257,8 @@ export const ja: Record<string, string> = {
   "codingAgent.skills.verificationBeforeCompletion.about": "最終報告に、実行した確認コマンドとその出力を引用します。",
   "codingAgent.skills.frontendDesign.name": "フロントエンドデザイン",
   "codingAgent.skills.frontendDesign.about": "Web ページを、ひな形ではなく内容に合わせたデザインにします。",
+  "codingAgent.skills.webappTesting.name": "Web アプリのテスト",
+  "codingAgent.skills.webappTesting.about": "Web アプリをブラウザーで実際に試します：クリック、スクリーンショット、コンソールのエラー。",
   "codingAgent.acceptanceTitle": "受け入れチェック",
   "codingAgent.acceptanceStateDrafting": "作成中",
   "codingAgent.acceptanceStateReady": "未チェック",

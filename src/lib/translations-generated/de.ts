@@ -2530,6 +2530,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.title": "Skills für Läufe",
   "codingAgent.skills.verificationBeforeCompletion.about": "Der Abschlussbericht zitiert den ausgeführten Prüfbefehl und dessen Ausgabe.",
   "codingAgent.skills.verificationBeforeCompletion.name": "Prüfung vor dem Abschluss",
+  "codingAgent.skills.webappTesting.about": "Web-Apps werden im Browser ausprobiert: Klicks, Screenshots und Konsolenfehler.",
+  "codingAgent.skills.webappTesting.name": "Web-App-Tests",
   "codingAgent.start.failed": "Konnte nicht starten",
   "codingAgent.start.starting": "Startet…",
   "codingAgent.start.step.agent": "Wartet auf den ersten Schritt des Coding-Agenten",

@@ -1252,6 +1252,8 @@ export const sv: Record<string, string> = {
   "codingAgent.skills.verificationBeforeCompletion.about": "Slutrapporten citerar kontrollkommandot som kördes och dess utdata.",
   "codingAgent.skills.frontendDesign.name": "Gränssnittsdesign",
   "codingAgent.skills.frontendDesign.about": "Webbsidor får en design som passar ämnet i stället för ett mallutseende.",
+  "codingAgent.skills.webappTesting.name": "Test av webbappar",
+  "codingAgent.skills.webappTesting.about": "Webbappar provas i webbläsaren: klick, skärmbilder och konsolfel.",
   "codingAgent.acceptanceTitle": "Acceptanskontroller",
   "codingAgent.acceptanceStateDrafting": "Skrivs",
   "codingAgent.acceptanceStateReady": "Inte kontrollerade än",
