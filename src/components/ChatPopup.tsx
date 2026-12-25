@@ -30,6 +30,7 @@ import {
 import { ClarifyPrompt, expireClarifyCard, upsertClarifyCard, type ClarifyCardState } from '@/lib/chat-clarify'
 import { ApprovalPrompt } from '@/lib/chat-approvals'
 import { PROGRESS_CARD_CHANGED_EVENT, useGatewayProgressCard } from '@/lib/chat-progress-card'
+import { ChatConnectionLine } from '@/components/ChatConnectionLine'
 import { ChatProgressCard } from '@/components/ChatProgressCard'
 import { AskUserPrompt } from '@/lib/chat-ask-user'
 import {
@@ -5138,7 +5139,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     setAttachments(prev => [...prev, folder])
   }, [])
   const drop = useChatFileDrop({
-    enabled: status === 'connected' && (caps.canAttachImages || caps.canAttachDocuments),
+    enabled: (status === 'connected' || away) && (caps.canAttachImages || caps.canAttachDocuments),
     caps,
     stageFiles: uploadFiles,
     onFolderStaged: addFolderAttachment,
@@ -8387,6 +8388,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // Hoisted above the slash hook, which needs it: the menu's `enabled` is the
   // composer's own `disabled` expression and the two must not drift.
   const greetingPending = isBootstrappingHistory || (sending && messages.length === 0)
+  // What the composer, its menu, its files and its microphone go by.
+  const canWrite = status === 'connected' || (away && !reloadingSkill)
 
   // ── Slash-command autocomplete ──────────────────────────────────────────
   //
@@ -8403,8 +8406,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     inputRef,
     // The SAME expression the textarea's `disabled` uses, not an approximation
     // of it: the hook's contract is that the menu cannot outlive the composer,
-    // and `status === 'connected'` alone left the greeting window uncovered.
-    enabled: status === 'connected' && !greetingPending,
+    // and `canWrite` alone left the greeting window uncovered.
+    enabled: canWrite && !greetingPending,
   })
 
   // The HANDLER, not the object it comes on: `useSlashCommands` returns a
@@ -8488,18 +8491,18 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     (caps.canAttachImages || caps.canAttachDocuments) && (
       <button
         onClick={() => fileInputRef.current?.click()}
-        disabled={status !== 'connected'}
+        disabled={!canWrite}
         title={tr('chat.attachFile', 'Attach file')}
         aria-label={tr('chat.attachFile', 'Attach file')}
         data-testid="chat-attach"
         style={{
           width: 36, height: 36, borderRadius: 10, border: 'none',
           background: 'rgba(255,255,255,0.06)', color: 'rgba(255,255,255,0.4)',
-          cursor: status === 'connected' ? 'pointer' : 'default',
+          cursor: canWrite ? 'pointer' : 'default',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           flexShrink: 0, transition: 'all 0.15s',
         }}
-        onMouseEnter={(e) => { if (status === 'connected') { e.currentTarget.style.background = 'rgba(249,115,22,0.15)'; e.currentTarget.style.color = '#f97316' } }}
+        onMouseEnter={(e) => { if (canWrite) { e.currentTarget.style.background = 'rgba(249,115,22,0.15)'; e.currentTarget.style.color = '#f97316' } }}
         onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; e.currentTarget.style.color = 'rgba(255,255,255,0.4)' }}
       >
         <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 20 }}>attach_file</span>
@@ -8959,7 +8962,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         </button>
       )
     }
-    const disabled = status !== 'connected' || voice.state === 'requesting' || voice.state === 'transcribing'
+    const disabled = !canWrite || voice.state === 'requesting' || voice.state === 'transcribing'
     // On an origin the browser will not open a microphone on, the button says
     // WHY on hover and to a screen reader, instead of naming an action it
     // cannot perform. It stays clickable: a click opens the tunnel popup.
@@ -9004,11 +9007,11 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           width: 36, height: 36, borderRadius: 10, border: 'none',
           background: 'rgba(255,255,255,0.06)',
           color: voice.state === 'transcribing' ? '#f97316' : 'rgba(255,255,255,0.4)',
-          cursor: status === 'connected' && voice.state === 'idle' ? 'pointer' : 'default',
+          cursor: canWrite && voice.state === 'idle' ? 'pointer' : 'default',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           flexShrink: 0, transition: 'all 0.15s',
         }}
-        onMouseEnter={(e) => { if (status === 'connected' && voice.state === 'idle') { e.currentTarget.style.background = 'rgba(249,115,22,0.15)'; e.currentTarget.style.color = '#f97316' } }}
+        onMouseEnter={(e) => { if (canWrite && voice.state === 'idle') { e.currentTarget.style.background = 'rgba(249,115,22,0.15)'; e.currentTarget.style.color = '#f97316' } }}
         onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; if (voice.state !== 'transcribing') e.currentTarget.style.color = 'rgba(255,255,255,0.4)' }}
       >
         <span className="material-symbols-rounded" style={{ fontSize: 20 }}>{icon}</span>
@@ -9625,7 +9628,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           ...(textScale !== 1 ? { '--chat-text-scale': String(textScale) } as React.CSSProperties : {}),
         }}
       >
-        {(status === 'connecting' || reloadingSkill) && (reloadingSkill || messages.length === 0) && (
+        {((status === 'connecting' && !away) || reloadingSkill) && (reloadingSkill || messages.length === 0) && (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 14, color: 'rgba(255,255,255,0.5)', fontSize: 13 }}>
             <style>{`@keyframes spin { to { transform: rotate(360deg) } } @keyframes dots { 0%,20% { content: '' } 40% { content: '.' } 60% { content: '..' } 80%,100% { content: '...' } } @keyframes clawReloadFill { from { transform: scaleX(0.04) } to { transform: scaleX(0.9) } }`}</style>
             {reloadingSkill ? (
@@ -9669,24 +9672,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           </div>
         )}
 
-        {status === 'error' && !reloadingSkill && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 12, color: 'rgba(255,255,255,0.5)', fontSize: 13, textAlign: 'center', padding: 20 }}>
-            <span style={{ fontSize: 28 }}>⚠️</span>
-            <span>{errorMsg || t("chat.connectionFailed")}</span>
-            {!signedOut && (
-              <button
-                onClick={() => { retryCountRef.current = 0; connect() }}
-                style={{
-                  background: 'rgba(249,115,22,0.2)', border: '1px solid rgba(249,115,22,0.3)',
-                  color: '#f97316', borderRadius: 8, padding: '6px 16px', cursor: 'pointer',
-                  fontSize: 13, fontWeight: 500,
-                }}
-              >{t("chat.retry")}</button>
-            )}
-          </div>
-        )}
-
-        {status === 'connected' && !reloadingSkill && messages.length === 0 && !streaming && !sending && !isBootstrappingHistory && !restoreState && (
+        {(status === 'connected' || away) && !reloadingSkill && messages.length === 0 && !streaming && !sending && !isBootstrappingHistory && !restoreState && (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 8, color: 'rgba(255,255,255,0.3)', fontSize: 13 }}>
             <img src={harnessId === 'hermes' ? '/hermes-agent.png' : '/clawbox-crab.png'} alt="" style={{ width: 25, height: 25, objectFit: 'contain', opacity: 0.4 }} />
             <span>{t("chat.saySomething")}</span>
@@ -10303,6 +10289,12 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         background: 'rgba(0,0,0,0.2)',
         display: 'flex', flexDirection: 'column', gap: 8,
       }}>
+        <ChatConnectionLine
+          away={away && !reloadingSkill}
+          error={status === 'error' && !reloadingSkill ? errorMsg || t("chat.connectionFailed") : null}
+          onRetry={signedOut ? undefined : () => { retryCountRef.current = 0; void connect() }}
+          t={t}
+        />
         {/* Primary phone row: the fold control, text, then microphone and
             send/stop (portrait) or microphone-or-send/stop (landscape). Folded,
             this row IS the composer — the text box and its send action. */}
@@ -10342,17 +10334,18 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           aria-activedescendant={slash.activeOptionId}
           aria-autocomplete="list"
           placeholder={
-            status !== 'connected'
+            !canWrite
               ? t("chat.connectingPlaceholder")
               : greetingPending
                 ? t("chat.greetingPlaceholder")
                 : t("chat.messagePlaceholder")
           }
-          // Block input while the WS handshake is still in flight. Allowing
-          // sends during 'connecting' caused them to queue behind a busy
-          // gateway loop and feel broken to users — better to clearly gate
-          // the input until the connection is ready.
-          disabled={status !== 'connected' || greetingPending}
+          // Block input while the FIRST handshake is still in flight. Allowing
+          // sends during it caused them to queue behind a busy gateway loop
+          // and feel broken to users — better to clearly gate the input until
+          // the connection is ready. A chat that is only away takes them: the
+          // line above says when they are sent.
+          disabled={!canWrite || greetingPending}
           rows={1}
           style={{
             width: '100%',

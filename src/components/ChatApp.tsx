@@ -32,6 +32,7 @@ import { samePlainData } from '@/lib/same-plain-data'
 
 import { renderText, audioLabel, type CommandLabels } from '@/lib/chat-markdown'
 import { PROGRESS_CARD_CHANGED_EVENT, useGatewayProgressCard } from '@/lib/chat-progress-card'
+import { ChatConnectionLine } from '@/components/ChatConnectionLine'
 import { ChatProgressCard } from '@/components/ChatProgressCard'
 import SpokenReplyPlayer from '@/components/SpokenReplyPlayer'
 import { stopSpokenReply } from '@/lib/spoken-reply-playback'
@@ -1822,7 +1823,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     setPendingAttachments(prev => [...prev, folder])
   }, [])
   const drop = useChatFileDrop({
-    enabled: status === 'connected' && (caps.canAttachImages || caps.canAttachDocuments),
+    enabled: canWrite && (caps.canAttachImages || caps.canAttachDocuments),
     caps,
     stageFiles,
     onFolderStaged: addFolderAttachment,
@@ -2434,7 +2435,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     value: input,
     setValue: setInput,
     inputRef,
-    enabled: status === 'connected',
+    enabled: canWrite,
   })
 
   // The HANDLER, not the object it comes on: `useSlashCommands` returns a
@@ -2619,7 +2620,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       }}>
         <style>{`@keyframes chatapp-spin { to { transform: rotate(360deg) } } @keyframes chatapp-blink { 50% { opacity: 0 } } @keyframes chatapp-bounce-dot { 0%, 80%, 100% { transform: translateY(0) } 40% { transform: translateY(-5px) } }`}</style>
 
-        {status === 'connecting' && messages.length === 0 && (
+        {status === 'connecting' && !away && messages.length === 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 12, color: 'rgba(255,255,255,0.4)', fontSize: 13 }}>
             <div style={{ width: 24, height: 24, border: '2px solid rgba(249,115,22,0.2)', borderTopColor: '#f97316', borderRadius: '50%', animation: 'chatapp-spin 0.8s linear infinite' }} />
             {/* Named for assistive tech either way, and the label names the
@@ -2633,24 +2634,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           </div>
         )}
 
-        {caps.hasLiveConnection && status === 'error' && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 12, color: 'rgba(255,255,255,0.5)', fontSize: 13, textAlign: 'center', padding: 20 }}>
-            <span style={{ fontSize: 28 }}>⚠️</span>
-            <span>{errorMsg || t("chat.connectionFailed")}</span>
-            {!signedOut && (
-              <button
-                onClick={connect}
-                style={{
-                  background: 'rgba(249,115,22,0.2)', border: '1px solid rgba(249,115,22,0.3)',
-                  color: '#f97316', borderRadius: 8, padding: '6px 16px', cursor: 'pointer',
-                  fontSize: 13, fontWeight: 500,
-                }}
-              >{t("chat.retry")}</button>
-            )}
-          </div>
-        )}
-
-        {status === 'connected' && messages.length === 0 && !streaming && !restoreState && (
+        {canWrite && messages.length === 0 && !streaming && !restoreState && (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 12, color: 'rgba(255,255,255,0.3)', fontSize: 13, padding: '0 16px' }}>
             <img src={harnessId === 'hermes' ? '/hermes-agent.png' : '/clawbox-crab.png'} alt="" style={{ width: 25, height: 25, objectFit: 'contain', opacity: 0.4 }} />
             <span>{t("chat.saySomething")}</span>
@@ -2923,10 +2907,21 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       {/* The Create card, over the composer (the mascot chat's place for it). */}
       {chatUser === null && <NewAppCardSlot card={newApp} />}
 
+      {connectionLine && (
+        <div style={{ padding: '8px 14px 0', borderTop: '1px solid rgba(255,255,255,0.06)', background: 'rgba(0,0,0,0.2)' }}>
+          <ChatConnectionLine
+            away={away}
+            error={status === 'error' ? errorMsg || t("chat.connectionFailed") : null}
+            onRetry={signedOut ? undefined : () => { void connect() }}
+            t={t}
+          />
+        </div>
+      )}
+
       {/* Input area */}
       <div style={{
         padding: '10px 14px 12px',
-        borderTop: (pendingAttachments.length > 0 || newApp.show) ? 'none' : '1px solid rgba(255,255,255,0.06)',
+        borderTop: (pendingAttachments.length > 0 || newApp.show || connectionLine) ? 'none' : '1px solid rgba(255,255,255,0.06)',
         background: 'rgba(0,0,0,0.2)',
         display: 'flex', gap: 8, alignItems: 'flex-end',
         // A phone's unfolded attachment buttons take a line of their own.
@@ -2978,8 +2973,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           aria-controls={slash.open ? slash.listboxId : undefined}
           aria-activedescendant={slash.activeOptionId}
           aria-autocomplete="list"
-          placeholder={status === 'connected' ? t("chat.messagePlaceholder") : t("chat.connectingPlaceholder")}
-          disabled={status !== 'connected'}
+          placeholder={canWrite ? t("chat.messagePlaceholder") : t("chat.connectingPlaceholder")}
+          disabled={!canWrite}
           rows={1}
           style={{
             flex: 1, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)',
@@ -3030,7 +3025,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         ) : (
           <button
             onClick={sendMessage}
-            disabled={!sendable || status !== 'connected'}
+            disabled={!sendable || !canWrite}
             title={t("chat.send")}
             style={{
               width: 36, height: 36, borderRadius: 10, border: 'none',

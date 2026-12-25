@@ -1,0 +1,339 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@/tests/helpers/test-utils";
+import ChatPopup from "@/components/ChatPopup";
+import ChatApp from "@/components/ChatApp";
+import { resetHarnessCache } from "@/lib/client-harness";
+import { CHAT_ATTACH_EVENT } from "@/lib/ui-events";
+
+// Mounts of both chats: see test-timeout-hygiene.test.ts for the ceiling.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+/**
+ * TASK-3965 — a chat whose connection dropped comes back by itself.
+ *
+ * A gateway start can take eight minutes; the chat gave up after five (the
+ * popup) or after one try (the full page), lost the message that was on its
+ * way, and covered the conversation meanwhile.
+ */
+
+const MAIN = "agent:main:main";
+
+/** What the gateway knows, whichever socket asks. */
+const box = {
+  up: true,
+  ackSends: true,
+  finishAtOnce: false,
+  activeRun: false,
+  history: [] as Array<Record<string, unknown>>,
+  /** The runs it started, by idempotency key: a second send of one starts nothing. */
+  runs: [] as string[],
+  historyRefusal: null as Record<string, unknown> | null,
+  closeCode: 1006,
+  closeReason: "",
+};
+let sockets: FakeGateway[] = [];
+let sent: Array<{ method: string; params: Record<string, unknown> }> = [];
+
+class FakeGateway {
+  static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3;
+  readyState = FakeGateway.CONNECTING;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onclose: ((event: CloseEvent) => void) | null = null;
+  onerror: (() => void) | null = null;
+
+  constructor(public url: string) {
+    sockets.push(this);
+    setTimeout(() => {
+      if (this.readyState === FakeGateway.CLOSED) return;
+      if (!box.up) { this.drop(); return; }
+      this.readyState = FakeGateway.OPEN;
+      this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "n" } });
+    }, 1);
+  }
+
+  send(raw: string) {
+    const frame = JSON.parse(raw) as { type: string; id: string; method: string; params: Record<string, unknown> };
+    if (frame.type !== "req") return;
+    sent.push({ method: frame.method, params: frame.params });
+    const answer = (payload: unknown) => setTimeout(() => this.emit({ type: "res", id: frame.id, ok: true, payload }), 1);
+    if (frame.method === "connect") { answer({ snapshot: { sessionDefaults: { mainSessionKey: MAIN } } }); return; }
+    if (frame.method === "chat.history") {
+      if (box.historyRefusal) {
+        const error = box.historyRefusal;
+        setTimeout(() => this.emit({ type: "res", id: frame.id, ok: false, error }), 1);
+        return;
+      }
+      answer({ messages: [...box.history], sessionInfo: { hasActiveRun: box.activeRun } });
+      return;
+    }
+    if (frame.method === "chat.send") {
+      const runId = String(frame.params.idempotencyKey);
+      const known = box.runs.includes(runId);
+      if (!known) {
+        box.runs.push(runId);
+        box.history.push(user(String(frame.params.message), runId));
+        if (box.finishAtOnce) box.history.push(reply(`Answer to ${String(frame.params.message)}`, runId));
+        else box.activeRun = true;
+      }
+      if (!box.ackSends) return;
+      answer({ runId, status: known ? (box.activeRun ? "in_flight" : "ok") : "started" });
+      return;
+    }
+    answer({});
+  }
+
+  close() { this.readyState = FakeGateway.CLOSED; }
+
+  drop() {
+    if (this.readyState === FakeGateway.CLOSED) return;
+    this.readyState = FakeGateway.CLOSED;
+    this.onclose?.({ code: box.closeCode, reason: box.closeReason } as CloseEvent);
+  }
+
+  emit(data: unknown) {
+    if (this.readyState !== FakeGateway.OPEN) return;
+    this.onmessage?.({ data: JSON.stringify(data) } as MessageEvent);
+  }
+}
+
+let clock = 1_700_000_000_000;
+const user = (text: string, runId: string) => ({ role: "user", content: [{ type: "text", text }], timestamp: ++clock, idempotencyKey: `${runId}:user` });
+const reply = (text: string, runId: string) => ({ role: "assistant", content: [{ type: "text", text }], timestamp: ++clock, __openclaw: { runId } });
+
+const live = () => sockets[sockets.length - 1];
+const sends = () => sent.filter((f) => f.method === "chat.send").map((f) => ({ key: f.params.idempotencyKey, text: f.params.message, to: f.params.sessionKey }));
+const box_ = () => screen.getByRole("textbox") as HTMLTextAreaElement;
+
+async function advance(ms: number) {
+  // A commit first: what the last act rendered may have armed the timer waited for.
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  for (let left = ms; left > 0; left -= 3_000) {
+    await act(async () => { await vi.advanceTimersByTimeAsync(Math.min(left, 3_000)); });
+  }
+}
+
+async function type(text: string) {
+  await act(async () => { fireEvent.change(box_(), { target: { value: text } }); });
+  await act(async () => { fireEvent.keyDown(box_(), { key: "Enter", shiftKey: false }); });
+  await advance(10);
+}
+
+/** The gateway goes away under every open chat; new sockets are refused until `box.up`. */
+async function gatewayGone() {
+  box.up = false;
+  await act(async () => { live().drop(); });
+}
+
+/** Nothing red, no covered conversation, no button to press: the one calm line, by the message box. */
+function expectCalm(conversation: string) {
+  const line = screen.getByTestId("chat-away");
+  expect(line).toHaveAttribute("role", "status");
+  expect(screen.getByText(conversation)).toBeVisible();
+  expect(screen.queryByText("Could not connect to gateway")).toBeNull();
+  expect(screen.queryByText("chat.retry")).toBeNull();
+  expect(screen.queryByText("chat.reconnect")).toBeNull();
+  expect(screen.queryByText(/Restarting chat/i)).toBeNull();
+  // After the conversation and before the message box.
+  const transcript = screen.getByText(conversation);
+  expect(transcript.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(line.compareDocumentPosition(box_()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+}
+
+describe.each([
+  ["the desktop chat", () => <ChatPopup isOpen onClose={() => {}} />],
+  ["the full-page chat", () => <ChatApp />],
+])("%s when its gateway goes away (TASK-3965)", (_name, chat) => {
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    Object.assign(box, {
+      up: true, ackSends: true, finishAtOnce: false, activeRun: false, runs: [], historyRefusal: null, closeCode: 1006, closeReason: "",
+      history: [reply("Good morning.", "r0")],
+    });
+    sockets = [];
+    sent = [];
+    resetHarnessCache();
+    window.localStorage.clear();
+    Element.prototype.scrollIntoView = vi.fn();
+    vi.stubGlobal("WebSocket", FakeGateway as unknown as typeof WebSocket);
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+      const url = String(input);
+      const data = url.includes("/gateway/ws-config") ? { token: "t", wsUrl: "ws://localhost/gw" }
+        : url.includes("/harness/active") ? { active: "openclaw", edition: "openclaw" }
+        : url.includes("/chat/model") ? { options: [], activeOptionId: "" }
+        : url.includes("/chat/spoken-history") ? { items: [] } : {};
+      return { ok: true, status: 200, headers: new Headers(), json: async () => data };
+    }));
+    render(chat());
+    for (let i = 0; i < 5; i++) await advance(100);
+    expect(screen.getByText("Good morning.")).toBeVisible();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    resetHarnessCache();
+  });
+
+  it("reconnects by itself after more than five minutes away, and shows the reply finished meanwhile", async () => {
+    await gatewayGone();
+    await advance(10 * 60_000);
+    expectCalm("Good morning.");
+    box.history.push(reply("Finished while you were away.", "r1"));
+    box.up = true;
+    await advance(20_000);
+    expect(screen.getByText("Finished while you were away.")).toBeVisible();
+    expect(screen.queryByTestId("chat-away")).toBeNull();
+    expect(box_()).toBeEnabled();
+  });
+
+  it.each([
+    ["the tab gets focus", () => window.dispatchEvent(new Event("focus"))],
+    ["the network returns", () => window.dispatchEvent(new Event("online"))],
+  ])("reconnects at once when %s", async (_how, arrive) => {
+    await gatewayGone();
+    await advance(6 * 60_000);
+    box.up = true;
+    const before = sockets.length;
+    await act(async () => { arrive(); });
+    await advance(50);
+    expect(sockets).toHaveLength(before + 1);
+    expect(screen.queryByTestId("chat-away")).toBeNull();
+    // One connection, not one per event.
+    await act(async () => { arrive(); });
+    await advance(60_000);
+    expect(sockets).toHaveLength(before + 1);
+  });
+
+  it("sends a message that was on its way again after the reconnect, under the same key, once", async () => {
+    box.ackSends = false;
+    await type("water the plants");
+    expect(sends()).toHaveLength(1);
+    // The gateway took it; only its answer to the send was lost.
+    await gatewayGone();
+    await advance(6 * 60_000);
+    expect(screen.queryByText(/not connected/i)).toBeNull();
+    expect(screen.queryByText(/send it again/i)).toBeNull();
+    expectCalm("water the plants");
+    box.up = true;
+    box.ackSends = true;
+    await advance(20_000);
+    expect(sends()).toHaveLength(2);
+    expect(sends()[1]).toEqual(sends()[0]);
+    expect(box.runs).toHaveLength(1);
+    expect(screen.getAllByText("water the plants")).toHaveLength(1);
+  });
+
+  it("keeps the file of a message it sends again", async () => {
+    box.ackSends = false;
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(CHAT_ATTACH_EVENT, { detail: { name: "plan.pdf", path: "/data/chat/plan.pdf", type: "application/pdf" } }));
+    });
+    await type("read this");
+    expect(sends()[0].text).toContain("plan.pdf");
+    await gatewayGone();
+    await advance(60_000);
+    box.up = true;
+    box.ackSends = true;
+    await advance(20_000);
+    expect(sends()).toHaveLength(2);
+    expect(sends()[1]).toEqual(sends()[0]);
+  });
+
+  it("sends nothing later when Stop is pressed on a message held for the connection", async () => {
+    await gatewayGone();
+    await advance(10_000);
+    await type("never mind");
+    await act(async () => { fireEvent.click(screen.getByTitle("chat.stop")); });
+    box.up = true;
+    await advance(20_000);
+    expect(sends()).toHaveLength(0);
+    expect(screen.queryByTitle("chat.stop")).toBeNull();
+  });
+
+  it("holds a message typed while away and sends it when the gateway is back", async () => {
+    await gatewayGone();
+    await advance(60_000);
+    await type("buy milk");
+    expect(sends()).toHaveLength(0);
+    await advance(5 * 60_000);
+    box.up = true;
+    await advance(20_000);
+    expect(sends().map((s) => s.text)).toEqual(["buy milk"]);
+    expect(screen.getAllByText("buy milk")).toHaveLength(1);
+  });
+
+  it("stops waiting for a reply the gateway finished while the chat was away", async () => {
+    await type("how far is the moon");
+    expect(sends()).toHaveLength(1);
+    await gatewayGone();
+    await advance(6 * 60_000);
+    box.history.push(reply("About 384,000 km.", String(sends()[0].key)));
+    box.activeRun = false;
+    box.up = true;
+    await advance(20_000);
+    expect(screen.getAllByText("About 384,000 km.")).toHaveLength(1);
+    // The next message goes out rather than behind a turn that is over.
+    await type("and the sun");
+    expect(sends().map((s) => s.text)).toEqual(["how far is the moon", "and the sun"]);
+  });
+
+  it("stops waiting for a reply it is told is already done when it sends the message again", async () => {
+    box.ackSends = false;
+    box.finishAtOnce = true;
+    await type("name a colour");
+    await gatewayGone();
+    await advance(6 * 60_000);
+    box.up = true;
+    box.ackSends = true;
+    await advance(20_000);
+    expect(screen.getAllByText("Answer to name a colour")).toHaveLength(1);
+    expect(box.runs).toHaveLength(1);
+    await type("another one");
+    expect(sends().at(-1)?.text).toBe("another one");
+  });
+
+  it("waits out a gateway whose session storage is not ready yet", async () => {
+    await gatewayGone();
+    await advance(10_000);
+    // Seen without the core's `retryable` flag.
+    box.historyRefusal = { code: "UNAVAILABLE", message: "Session access facts are unavailable; retry after session storage is ready." };
+    box.history.push(reply("Here is the list.", "r2"));
+    box.up = true;
+    await advance(10_000);
+    expect(screen.queryByText("This conversation could not be restored.")).toBeNull();
+    box.historyRefusal = null;
+    await advance(20_000);
+    expect(screen.getByText("Here is the list.")).toBeVisible();
+    expect(screen.queryByText("This conversation could not be restored.")).toBeNull();
+  });
+
+  it("still ends in an error, by the message box, when the sign-in is refused", async () => {
+    box.closeCode = 1008;
+    box.closeReason = "unauthorized";
+    await gatewayGone();
+    await advance(100);
+    const line = screen.getByTestId("chat-connection-error");
+    expect(line).toHaveTextContent("unauthorized");
+    expect(screen.queryByTestId("chat-away")).toBeNull();
+    expect(screen.getByText("Good morning.").compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("keeps the order of what was typed while the message before it was on its way", async (context) => {
+    // The full page takes one message at a time.
+    if (_name !== "the desktop chat") return context.skip();
+    box.ackSends = false;
+    await type("first");
+    await type("second");
+    await type("third");
+    expect(sends().map((s) => s.text)).toEqual(["first"]);
+    await gatewayGone();
+    await advance(60_000);
+    box.finishAtOnce = true;
+    box.activeRun = false;
+    box.up = true;
+    box.ackSends = true;
+    await advance(20_000);
+    expect(sends().map((s) => s.text)).toEqual(["first", "first", "second"]);
+    expect(box.runs).toHaveLength(2);
+  });
+});
