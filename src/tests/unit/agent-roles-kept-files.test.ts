@@ -1006,6 +1006,34 @@ it.each([["idle", null], ["running", 30_000]] as const)("Hermes: a cron folder t
   expect(fs.readFileSync(path.join(other, "jobs.json"), "utf-8")).toBe(jobs);
 });
 
+it("Hermes: jobs that cannot be read stop the uninstall by name, before anything is removed (TASK-3935)", async () => {
+  const { profile, write, uninstall } = await hermesRole();
+  write("cron/jobs.json", jobsFile(null));
+  const readFile = fs.promises.readFile.bind(fs.promises);
+  const unreadable = vi.spyOn(fs.promises, "readFile").mockImplementation((async (file: string, ...rest: []) => {
+    if (String(file).endsWith("cron/jobs.json")) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    return readFile(file, ...rest);
+  }) as typeof fs.promises.readFile);
+  await expect(uninstall()).rejects.toMatchObject({ name: "RoleJobsNotReadError" });
+  unreadable.mockRestore();
+  expect(fs.existsSync(path.join(profile, "cron", "jobs.json"))).toBe(true);
+  expect(fs.existsSync(path.join(profile, ".clawbox-role.json"))).toBe(true);
+  expect(await uninstall()).toBe(true);
+});
+
+it("Hermes: jobs that vanish after the last look at them do not stop the uninstall (TASK-3935)", async () => {
+  const { profile, write, uninstall } = await hermesRole();
+  write("cron/jobs.json", jobsFile(null));
+  const hermes = spawn("flock", [path.join(profile, "cron", ".jobs.lock"), "sh", "-c", "echo held; cat > /dev/null"], { stdio: ["pipe", "pipe", "ignore"] });
+  await new Promise((resolve) => hermes.stdout.once("data", resolve));
+  const removal = uninstall();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  fs.rmSync(path.join(profile, "cron", "jobs.json"));
+  hermes.stdin.end();
+  expect(await removal).toBe(true);
+  expect(fs.existsSync(profile)).toBe(false);
+});
+
 it("Hermes: a run that died without an end does not hold the role", async () => {
   const { profile, write, uninstall } = await hermesRole();
   write("cron/jobs.json", jobsFile(10 * 60_000));

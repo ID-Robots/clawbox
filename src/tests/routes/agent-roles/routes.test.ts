@@ -568,6 +568,17 @@ it("one failed read of the store while a refused uninstall puts the record back 
   expect(await roleInstalledOn("customer-support", "hermes")).toBe(true);
 });
 
+it("an uninstall that cannot read the jobs of a Hermes role leaves the role installed as it was (TASK-3935)", async () => {
+  box.harness = "hermes";
+  await install({ id: "customer-support" });
+  const before = structuredClone(box.store.agent_roles);
+  uninstallHermes.mockRejectedValueOnce(Object.assign(new Error("not read"), { name: "RoleJobsNotReadError" }));
+  const res = await uninstall({ id: "customer-support" });
+  expect(res.status).toBe(500);
+  expect(await res.json()).toMatchObject({ ok: false, code: "uninstall_failed", retryable: true });
+  expect(box.store.agent_roles).toEqual(before);
+});
+
 it("a Hermes refresh that fails midway leaves the role refused until Update is asked again", async () => {
   box.harness = "hermes";
   await install({ id: "customer-support" });

@@ -803,6 +803,14 @@ export class RoleJobRunningError extends Error {
   }
 }
 
+/** The role's scheduled jobs could not be read or removed: nothing else was removed, and the uninstall can be asked again. */
+export class RoleJobsNotReadError extends Error {
+  constructor(profile: string, cause: unknown) {
+    super(`The scheduled jobs of ${profile} could not be read or removed: ${cause instanceof Error ? cause.message : cause}`);
+    this.name = "RoleJobsNotReadError";
+  }
+}
+
 /** Hermes' own bound for the claim of a run, which it renews every minute (cron/constants.py `FIRE_CLAIM_TTL_SECONDS`): an older one is a run that died. */
 const JOB_CLAIM_MS = 300_000;
 
@@ -821,7 +829,7 @@ async function idleJobs({ profile, home }: RoleHermesProfile): Promise<string> {
   if (await cronIsLink(home)) return "";
   const text = await fsp.readFile(path.join(home, "cron", "jobs.json"), "latin1").catch((err: unknown) => {
     if (["ENOENT", "ENOTDIR"].includes((err as NodeJS.ErrnoException)?.code ?? "")) return "";
-    throw err;
+    throw new RoleJobsNotReadError(profile, err);
   });
   let jobs: unknown;
   try {
@@ -849,14 +857,14 @@ async function withdrawJobs({ profile, home }: RoleHermesProfile, jobs: string):
   if (!jobs) return !fs.existsSync(file) || (await fsp.stat(file)).size === 0;
   const code = await new Promise<number | null>((resolve, reject) => {
     const child = spawn("flock", ["-w", "10", "-E", "75", path.join(home, "cron", ".jobs.lock"), "sh", "-c", 'cmp -s - "$1"; c=$?; [ $c = 0 ] && exec rm -f -- "$1"; exit $((c + 10))', "sh", file], { stdio: ["pipe", "ignore", "ignore"] });
-    child.on("error", reject);
+    child.on("error", (err) => reject(new RoleJobsNotReadError(profile, err)));
     child.on("close", resolve);
     child.stdin.on("error", () => {}); // cmp stops reading at the first difference
     child.stdin.end(jobs, "latin1");
   });
   if (code === 75) throw new RoleJobRunningError(profile);
-  if (code !== 0 && code !== 11) throw new Error(`The scheduled jobs of ${profile} could not be removed (${code}).`);
-  return code === 0;
+  if (code === 0 || code === 11 || !fs.existsSync(file)) return code === 0;
+  throw new RoleJobsNotReadError(profile, `flock ended with ${code}`);
 }
 
 /**

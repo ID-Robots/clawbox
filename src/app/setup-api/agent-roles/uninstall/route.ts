@@ -95,8 +95,8 @@ export async function POST(req: Request) {
         const { installedRoleHermesProfile, uninstallRoleFromHermes } = await import("@/lib/agent-roles-hermes");
         if (await installedRoleHermesProfile(id)) await recordRoleInstalled(id, { ...record, removing: true });
         const gone = await uninstallRoleFromHermes(id, undefined, confirmed).catch(async (err: unknown) => {
-          // Its files could not be put aside, or are to be confirmed, or a job of it runs, so nothing was taken apart: it stays as installed as it was.
-          if (err instanceof Error && ["RoleFilesNotKeptError", "RoleFilesToConfirmError", "RoleJobRunningError"].includes(err.name)) {
+          // Its files could not be put aside, or are to be confirmed, or a job of it runs, or its jobs could not be read, so nothing was taken apart: it stays as installed as it was.
+          if (err instanceof Error && ["RoleFilesNotKeptError", "RoleFilesToConfirmError", "RoleJobRunningError", "RoleJobsNotReadError"].includes(err.name)) {
             // A failed read of the store is tried again: it must not leave the role withdrawn, nor hide why nothing was removed.
             const putBack = () => recordRoleInstalled(id, record);
             await putBack().catch(() => new Promise((resolve) => setTimeout(resolve, 250)).then(putBack)).catch((storeErr: unknown) => {
