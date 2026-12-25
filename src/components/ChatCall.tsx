@@ -11,7 +11,7 @@ import { callLinesFromHistory, type CallLine, type EndedCall } from "@/lib/call/
 import { DEFAULT_CALL_VOICE } from "@/lib/call/engine";
 import { readCaptureAvailability } from "@/lib/chat-voice-input";
 import type { ChatMessage } from "@/lib/chat-history-cache";
-import type { HarnessAdapter, TurnRequest } from "@/lib/harness/transport";
+import { HarnessError, type HarnessAdapter, type TurnRequest } from "@/lib/harness/transport";
 import { useTr } from "@/lib/i18n-floor";
 
 /**
@@ -68,10 +68,11 @@ export interface ChatCall {
   start: () => void;
   /**
    * The chat is deleting or clearing this conversation: a call placed in it
-   * ends, and the cards of earlier ones go with it. True when one ever was:
-   * what it asked for may still be running.
+   * ends, and the cards of earlier ones go with it, unless `keepCards`: a
+   * clearing that may still fail leaves the conversation on screen. True when
+   * a call ever was placed in it: what it asked for may still be running.
    */
-  hangUpIn: (sessionKey: string) => boolean;
+  hangUpIn: (sessionKey: string, keepCards?: boolean) => boolean;
   view: React.ReactNode;
   /** The cards of the calls that ended after message `index` and before the next; -1 for before them all. */
   cardsAfter: (index: number) => React.ReactNode;
@@ -103,6 +104,9 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
   const [called, setCalled] = useState("ClawBox");
   const calledRef = useRef(called);
   const calledIn = useRef(new Set<string>());
+  /** `CallReadiness.clears` at the last press; none on OpenClaw, or when the box did not answer. */
+  const clearsRef = useRef<number | undefined>(undefined);
+  const hangUpInRef = useRef<(key: string) => void>(() => {});
 
   const host = useMemo<CallHost>(() => ({
     sessionKey: () => optionsRef.current.sessionKey(),
@@ -114,18 +118,26 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
       const onScreen = optionsRef.current.sessionKey() === sessionKey;
       const picks = onScreen ? optionsRef.current.turnOptions?.() : undefined;
       if (onScreen) optionsRef.current.scrollToBottom();
-      const result = await optionsRef.current.adapter.sendTurn({ text, attachments: [], idempotencyKey, sessionKey, ownRun: true, callerSpeaks: true, ...picks });
+      const result = await optionsRef.current.adapter
+        .sendTurn({ text, attachments: [], idempotencyKey, sessionKey, ownRun: true, callerSpeaks: true, clears: clearsRef.current, ...picks })
+        .catch((err: unknown) => {
+          // Another window or device cleared the conversation: the call placed in it is over.
+          if (err instanceof HarnessError && err.code === "cleared") hangUpInRef.current(sessionKey);
+          throw err;
+        });
       return result.acknowledgedOnly ? { acknowledged: true } : { acknowledged: false, text: result.text };
     },
     engineNow: async (sessionKey) => {
+      clearsRef.current = undefined;
       const stop = new AbortController();
       const timer = setTimeout(() => stop.abort(), ENGINE_NOW_MS);
       try {
         const now = await askCallReadiness(sessionKey, { signal: stop.signal });
-        if (now?.engine) return { engine: now.engine };
+        clearsRef.current = now?.clears;
+        if (now?.engine) return { engine: now.engine, voice: now.voice };
         if (now?.reason) return { refused: now.reason };
         // Still asking its gateway: an engine chosen by name is the one to try.
-        return now && now.preference !== "auto" ? { engine: now.preference } : null;
+        return now && now.preference !== "auto" ? { engine: now.preference, voice: now.voice } : null;
       } finally { clearTimeout(timer); }
     },
     // Only the conversation on screen is read again; another one is read when it is opened.
@@ -158,9 +170,10 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     setCalled(name);
     start();
   }, [name, start]);
-  const endIn = useCallback((key: string) => {
+  useLayoutEffect(() => { hangUpInRef.current = hangUpIn; });
+  const endIn = useCallback((key: string, keepCards = false) => {
     hangUpIn(key);
-    setEnded((prev) => prev.filter((one) => one.sessionKey !== key));
+    if (!keepCards) setEnded((prev) => prev.filter((one) => one.sessionKey !== key));
     return calledIn.current.has(key);
   }, [hangUpIn]);
   const places = useMemo(

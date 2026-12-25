@@ -48,12 +48,12 @@ export interface CallHost {
   request(method: string, params: Record<string, unknown>): Promise<unknown>;
   sendTurn(turn: CallTurn): Promise<CallTurnAnswer>;
   /**
-   * The engine the box would use now, asked at the press: the owner may have
+   * The engine and voice the box would use now, asked at the press: the owner may have
    * chosen another one on a page this one has not heard from. `refused` when
    * their choice cannot be used: it is never swapped for another engine. Null
    * when the box does not say: the engine on the button is tried.
    */
-  engineNow?(sessionKey: string): Promise<{ engine: CallEngineId } | { refused: CallErrorCode } | null>;
+  engineNow?(sessionKey: string): Promise<{ engine: CallEngineId; voice: CallVoice } | { refused: CallErrorCode } | null>;
   /** A turn the call sent has settled in `sessionKey`. */
   onTurnSettled?(sessionKey: string): void;
   onEnded(call: EndedCall): void;
@@ -311,7 +311,7 @@ export function useCall(options: UseCallOptions): CallControls {
           call.cleanups.push(() => socket.removeEventListener("close", onLost));
         }
         const gateway = socket ? gatewayFromSocket(socket, (method, params) => host.request(method, params)) : null;
-        const built = (createEngine ?? defaultEngine)(call.engineId, { gateway, voice, host });
+        const built = (createEngine ?? defaultEngine)(call.engineId, { gateway, voice: now?.voice ?? voice, host });
         call.engine = built;
         setFullDuplex(built.fullDuplex);
         built.setMuted(call.muted);

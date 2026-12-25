@@ -196,6 +196,8 @@ export type HarnessErrorCode =
   | "upstream"
   /** 400-class: a bad model, provider, reasoning level or session id. */
   | "invalid-input"
+  /** The conversation was cleared or deleted since the caller began (`TurnRequest.clears`). */
+  | "cleared"
   /** No credential for this edition (e.g. no ClawBox AI token). */
   | "not-configured"
   | "internal";
@@ -288,6 +290,12 @@ export interface TurnRequest {
    * that one before it could start its own.
    */
   readonly callerSpeaks?: boolean;
+  /**
+   * How often the conversation had been cleared when the caller began
+   * (`CallReadiness.clears`): Hermes refuses the turn with `cleared` when it has
+   * been cleared or deleted since, by whichever window or device.
+   */
+  readonly clears?: number;
 }
 
 /**

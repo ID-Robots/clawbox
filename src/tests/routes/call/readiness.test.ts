@@ -27,6 +27,7 @@ vi.mock("@/lib/openclaw-gateway-ws", async (importOriginal) => ({
   gatewayWsCall: (...a: unknown[]) => gateway(...a),
 }));
 vi.mock("@/lib/config-store", () => ({
+  DATA_DIR: "/tmp/clawbox-readiness-test",
   get: async (key: string) => { if (storeFails === "read") throw new Error("EIO"); return store.get(key); },
   set: async (key: string, value: unknown) => { if (storeFails === "write") throw new Error("ENOSPC"); store.set(key, value); },
 }));
@@ -34,6 +35,7 @@ vi.mock("@/lib/config-store", () => ({
 import { GET } from "@/app/setup-api/call/readiness/route";
 import { POST } from "@/app/setup-api/call/settings/route";
 import { CALL_READINESS_TTL_MS, CALL_READINESS_WAIT_MS, resetCallReadinessCache } from "@/lib/call/readiness";
+import { clearTranscript } from "@/lib/harness/transcript-store";
 import { GatewayRpcError } from "@/lib/openclaw-gateway-ws";
 
 const READY = { realtime: { ready: true, activeProvider: "openai", providers: [{ id: "openai", authRoute: "chatgpt-sign-in", models: ["gpt-live-1.1-codex"] }] } };
@@ -106,6 +108,14 @@ describe("readiness", () => {
     expect(gateway).not.toHaveBeenCalled();
     hermesSpeaks.mockReturnValue(false);
     expect(await (await ask()).json()).toMatchObject({ engine: null, reason: "no_engine" });
+  });
+
+  it("tells a Hermes call how often its conversation was cleared", async () => {
+    harness.mockReturnValue("hermes");
+    const { clears } = await (await ask("sessionKey=desktop-readiness")).json();
+    expect(clears).toBe(0);
+    await clearTranscript("desktop-readiness");
+    expect((await (await ask("sessionKey=desktop-readiness")).json()).clears).toBe(1);
   });
 
   it("does not call an unnamed assistant 'Assistant'", async () => {

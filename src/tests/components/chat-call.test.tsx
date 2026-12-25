@@ -7,7 +7,7 @@ import { callLinesFromHistory, type EndedCall } from "@/lib/call/ended-call";
 import type { CallEngine } from "@/lib/call/engine";
 import type { SimpleCallOptions } from "@/lib/call/engine-simple";
 import type { ChatMessage } from "@/lib/chat-history-cache";
-import type { HarnessAdapter } from "@/lib/harness/transport";
+import { HarnessError, type HarnessAdapter } from "@/lib/harness/transport";
 import { CALL_SETTINGS_CHANGED_EVENT } from "@/lib/ui-events";
 import { FakeGatewaySocket, FakeMic, FakePeer, fakeTalkGateway } from "@/tests/helpers/fake-call";
 
@@ -379,6 +379,14 @@ describe("a call engine chosen on a page this one has not heard from", () => {
     expect(mics.flatMap((mic) => mic.tracks).every((track) => track.readyState === "ended")).toBe(true);
   });
 
+  it("speaks with the voice that was saved with it", async () => {
+    const chat = mountChat();
+    await screen.findByTestId("chat-call");
+    readiness = { voice: "juniper" };
+    await chat.call();
+    expect(chat.gateway.of("talk.client.create")[0]).toMatchObject({ voice: "juniper" });
+  });
+
   it("is tried itself while the box is still asking its gateway", async () => {
     readiness = { engine: "simple" };
     const chat = mountChat();
@@ -409,6 +417,17 @@ describe("a call engine chosen on a page this one has not heard from", () => {
 });
 
 describe("the conversation during a call", () => {
+  it("cleared by another window: what is said late is refused, and the call ends", async () => {
+    readiness = { engine: "simple", clears: 3 };
+    const sendTurn = vi.fn(async () => { throw new HarnessError("cleared", "This conversation was cleared."); });
+    mountChat({ adapter: { sendTurn } as unknown as HarnessAdapter });
+    fireEvent.click(await screen.findByTestId("chat-call"));
+    await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Listening"));
+    await act(async () => { await say({ text: "too late", idempotencyKey: "k", sessionKey: KEY }).catch(() => {}); });
+    expect(sendTurn).toHaveBeenCalledWith(expect.objectContaining({ clears: 3 }));
+    expect(mics.flatMap((mic) => mic.tracks).every((track) => track.readyState === "ended")).toBe(true);
+  });
+
   it("goes to its newest line for what is said and for the end, and never while another tab is open", async () => {
     readiness = { engine: "simple" };
     const scrollToBottom = vi.fn();

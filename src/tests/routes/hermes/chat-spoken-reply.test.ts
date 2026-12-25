@@ -412,6 +412,24 @@ describe("a clip directory whose mode cannot be enforced", () => {
   });
 });
 
+describe("a turn of a call whose conversation was cleared since", () => {
+  it("is refused: nothing is asked of the agent, and no transcript comes back", async () => {
+    const store = await import("@/lib/harness/transcript-store");
+    const clears = store.transcriptClears("desktop");
+    expect((await post({ message: "what colour", callerSpeaks: true, clears })).status).toBe(200);
+    const asked = spawned.length;
+    await (await import("@/lib/harness/transcript-store")).clearTranscript("desktop");
+
+    const late = await post({ message: "said before the restart", callerSpeaks: true, clears });
+    expect(late.status).toBe(409);
+    expect((await late.json()).code).toBe("conversation_cleared");
+    expect(spawned).toHaveLength(asked);
+    expect(fs.existsSync(path.join(root, "data", "chat-transcripts", "desktop.jsonl"))).toBe(false);
+    // A typed message names no number and goes to the fresh conversation.
+    expect((await post({ message: "typed after it" })).status).toBe(200);
+  });
+});
+
 describe("a Hermes box with no voice configured", () => {
   it("is never asked to speak", async () => {
     // Hermes' factory `edge` is Microsoft's cloud voice, which ClawBox does not

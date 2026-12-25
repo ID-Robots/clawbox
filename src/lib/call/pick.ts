@@ -80,4 +80,6 @@ export interface CallReadiness {
   liveSupported: boolean;
   /** The assistant's own name, or null when it has none. */
   assistantName: string | null;
+  /** Hermes: how often the conversation has been cleared (`transcriptClears`), for the turns of a call placed now. */
+  clears?: number;
 }

@@ -42,7 +42,7 @@ import {
   readCurrentFromCli,
   type ModelOptionsPayload,
 } from "@/lib/hermes-model-options";
-import { appendTranscript, clearTranscript } from "@/lib/harness/transcript-store";
+import { appendTranscript, clearTranscript, transcriptClears } from "@/lib/harness/transcript-store";
 import {
   beginLiveTurn,
   hasLiveTurn,
@@ -1456,6 +1456,8 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
     turnId?: string;
     /** `true` for a turn of a voice call, whose page speaks the answer: no clip is made of it. */
     callerSpeaks?: unknown;
+    /** How often the conversation had been cleared when that call was placed (`transcriptClears`). */
+    clears?: unknown;
     /**
      * An installed agent role's agent, `clawbox-role-<id>` (TASK-3711,
      * src/lib/agent-roles.ts): the owner's turn runs on that role's profile.
@@ -1876,6 +1878,13 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
   const slashCommand = imagePaths.length === 0 && documentPaths.length === 0 && isSlashCommandMessage(message) && !typedResetCommand(message);
   if (slashCommand && listening.stillSignedIn && !(await listening.stillSignedIn())) {
     return NextResponse.json({ error: "Authentication required" }, { status: 401, headers: sessionExpiredHeaders() });
+  }
+
+  // Said in a call placed before the conversation was cleared or deleted, here
+  // or on another device: it must neither land in the fresh one nor bring the
+  // deleted one back. Asked last, with nothing awaited before the record below.
+  if (typeof body.clears === "number" && body.clears !== transcriptClears(sessionKey)) {
+    return NextResponse.json({ error: "This conversation was cleared.", code: "conversation_cleared" }, { status: 409 });
   }
 
   // ── The transcript ──────────────────────────────────────────────────────

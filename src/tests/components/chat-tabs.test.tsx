@@ -68,6 +68,7 @@ function assistantMessage(text: string, timestamp: number) {
 
 /** Transcript per session key, as the gateway would hold it. */
 let histories: Record<string, unknown[]> = {};
+let resetFails = false;
 /** Per-key artificial latency on chat.history, for in-flight-read races. */
 let historyDelayMs: Record<string, number> = {};
 /** Every frame the component sent. */
@@ -110,6 +111,10 @@ class FakeGatewayWs extends EventTarget {
         return;
       }
       case "sessions.reset":
+        if (resetFails) {
+          setTimeout(() => this.emit({ type: "res", id, ok: false, error: { message: "gateway said no" } }), 0);
+          return;
+        }
         histories[String(params.key)] = [];
         this.respond(id, { ok: true, key: params.key });
         return;
@@ -434,6 +439,19 @@ describe("chat tabs", () => {
     await waitFor(() => expect(frames("sessions.reset")).toHaveLength(1));
     await settle();
     expect(screen.queryByTestId("call-ended-card")).toBeNull();
+  });
+
+  it("a restart that fails keeps the cards of the conversation's calls", async () => {
+    callable();
+    await mountReady();
+    fireEvent.click(await screen.findByTestId("chat-call"));
+    await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Listening"));
+    resetFails = true;
+    try {
+      fireEvent.click(screen.getByTestId("chat-tab-restart"));
+      await screen.findByText(/Could not start a new chat: gateway said no/);
+      expect(screen.getByTestId("call-ended-card")).toBeTruthy();
+    } finally { resetFails = false; }
   });
 
   it("a closed tab's number is not minted again while a later one lives", async () => {

@@ -2350,7 +2350,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   const tabsRef = useRef<ChatTab[]>(storedTabs.tabs)
   const closedTabsRef = useRef<string[]>(storedTabs.closed)
   /** Ends a call placed in a conversation that is closed or cleared (useChatCall, below). */
-  const hangUpInRef = useRef<(key: string) => boolean>(() => false)
+  const hangUpInRef = useRef<(key: string, keepCards?: boolean) => boolean>(() => false)
   const tabSyncSeqRef = useRef(0)
   // ── Where the owner left off (TASK-1364) ──
   // The strip was one list on every device, but which tab was OPEN stayed this
@@ -4593,8 +4593,10 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // being cleared: it must not land in the fresh one.
     startingWaitsRef.current.get(key)?.abort()
     // Nor may what is being said in a call placed in it.
-    hangUpInRef.current(key)
+    hangUpInRef.current(key, true)
     await adapter.resetSession()
+    // Cleared now: the cards of its calls go too.
+    hangUpInRef.current(key)
     // The next turn opens a fresh session on whatever the header names.
     noteConversationModel(key)
     clearTranscript()

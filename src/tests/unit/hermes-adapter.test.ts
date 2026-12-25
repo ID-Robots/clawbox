@@ -336,6 +336,13 @@ describe("HermesAdapter", () => {
     await expect(adapter.loadHistory()).rejects.toBeInstanceOf(HarnessError);
   });
 
+  it("names how often the conversation was cleared, and says so when that has changed", async () => {
+    const { adapter, calls } = makeAdapter(() => ({ ok: false, status: 409, payload: { error: "This conversation was cleared.", code: "conversation_cleared" } }));
+    const turn = adapter.sendTurn({ text: "said in a call", attachments: [], idempotencyKey: "k", clears: 2 });
+    await expect(turn).rejects.toMatchObject({ code: "cleared" });
+    expect(calls[0].body.clears).toBe(2);
+  });
+
   it("clears the stored transcript as part of starting a new chat", async () => {
     const seen: Array<{ url: string; method?: string }> = [];
     const fetchImpl = vi.fn(async (url: unknown, init?: RequestInit) => {

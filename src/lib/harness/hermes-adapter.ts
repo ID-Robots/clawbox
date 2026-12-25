@@ -604,6 +604,7 @@ export class HermesAdapter implements HarnessAdapter {
           ...(resumed ? { sessionId: resumed } : {}),
           ...(turnId ? { turnId } : {}),
           ...(req.callerSpeaks ? { callerSpeaks: true } : {}),
+          ...(req.clears !== undefined ? { clears: req.clears } : {}),
           // An agent role's tab: the turn runs on that role's profile. Read
           // from the context captured above, like the key, so a reply never
           // lands on the role of a tab the owner has since moved to.
@@ -639,7 +640,7 @@ export class HermesAdapter implements HarnessAdapter {
       if (res.status === 499) throw new HarnessError("aborted", "Stopped.");
       if (!res.ok) {
         throw new HarnessError(
-          res.status === 409 || res.status === 400 ? "invalid-input" : "upstream",
+          data?.code === "conversation_cleared" ? "cleared" : res.status === 409 || res.status === 400 ? "invalid-input" : "upstream",
           typeof data?.error === "string" && data.error ? data.error : "Hermes chat failed",
         );
       }

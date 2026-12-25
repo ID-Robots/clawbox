@@ -1,5 +1,6 @@
 import { getActiveHarness } from "@/lib/harness";
 import { hasClawaiToken } from "@/lib/harness/credentials";
+import { transcriptClears } from "@/lib/harness/transcript-store";
 import { hermesSpeaksReplies } from "@/lib/hermes-tts";
 import { openclawIsAbsent } from "@/lib/openclaw-config";
 import { GatewayRpcError, gatewayWsCall } from "@/lib/openclaw-gateway-ws";
@@ -170,5 +171,6 @@ export async function readCallReadiness(
     available: { "openclaw-live": live === "ready", simple: canTranscribe && speaks },
     liveSupported,
     assistantName: facts?.assistantName ?? null,
+    ...(harness === "hermes" ? { clears: transcriptClears(sessionKey) } : {}),
   };
 }
