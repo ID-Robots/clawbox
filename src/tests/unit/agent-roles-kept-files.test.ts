@@ -992,6 +992,20 @@ it("Hermes: while a job of the role runs nothing is removed; asked again once it
   expect(fs.existsSync(profile)).toBe(false);
 });
 
+it.each([["idle", null], ["running", 30_000]] as const)("Hermes: a cron folder that is a link goes as a link, what is behind it (%s) stays (TASK-3935)", async (_state, claimed) => {
+  const { profile, uninstall } = await hermesRole();
+  const other = path.join(box.root, "other-cron");
+  fs.mkdirSync(other, { recursive: true });
+  const jobs = jobsFile(claimed);
+  fs.writeFileSync(path.join(other, "jobs.json"), jobs);
+  fs.rmSync(path.join(profile, "cron"), { recursive: true, force: true });
+  fs.symlinkSync(other, path.join(profile, "cron"));
+  expect(await uninstall()).toBe(true);
+  expect(fs.existsSync(profile)).toBe(false);
+  expect(fs.readdirSync(other)).toEqual(["jobs.json"]);
+  expect(fs.readFileSync(path.join(other, "jobs.json"), "utf-8")).toBe(jobs);
+});
+
 it("Hermes: a run that died without an end does not hold the role", async () => {
   const { profile, write, uninstall } = await hermesRole();
   write("cron/jobs.json", jobsFile(10 * 60_000));

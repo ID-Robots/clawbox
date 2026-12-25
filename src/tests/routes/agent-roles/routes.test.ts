@@ -553,6 +553,21 @@ it("an uninstall while a scheduled job of a Hermes role runs answers 409 role_bu
   expect((await uninstall({ id: "customer-support" })).status).toBe(200);
 });
 
+it("one failed read of the store while a refused uninstall puts the record back leaves the role installed, with the reason said (TASK-3935)", async () => {
+  box.harness = "hermes";
+  await install({ id: "customer-support" });
+  const before = structuredClone(box.store.agent_roles);
+  uninstallHermes.mockImplementationOnce(async () => {
+    box.failRead = box.reads + 1;
+    throw Object.assign(new Error("a job is running"), { name: "RoleJobRunningError" });
+  });
+  const res = await uninstall({ id: "customer-support" });
+  expect(box.reads).toBeGreaterThanOrEqual(box.failRead);
+  expect(await res.json()).toMatchObject({ ok: false, code: "role_busy", retryable: true });
+  expect(box.store.agent_roles).toEqual(before);
+  expect(await roleInstalledOn("customer-support", "hermes")).toBe(true);
+});
+
 it("a Hermes refresh that fails midway leaves the role refused until Update is asked again", async () => {
   box.harness = "hermes";
   await install({ id: "customer-support" });

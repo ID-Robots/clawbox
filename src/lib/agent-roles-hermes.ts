@@ -806,6 +806,10 @@ export class RoleJobRunningError extends Error {
 /** Hermes' own bound for the claim of a run, which it renews every minute (cron/constants.py `FIRE_CLAIM_TTL_SECONDS`): an older one is a run that died. */
 const JOB_CLAIM_MS = 300_000;
 
+/** Is the role's `cron` folder a link? Then the jobs behind it are not the role's, and only the link goes. */
+const cronIsLink = async (home: string): Promise<boolean> =>
+  (await fsp.lstat(path.join(home, "cron")).catch(() => null))?.isSymbolicLink() ?? false;
+
 /**
  * The role's scheduled jobs as `cron/jobs.json` has them now, "" for none.
  * Hermes' gateway runs every profile's, with no turn of the role's chat, and
@@ -814,6 +818,7 @@ const JOB_CLAIM_MS = 300_000;
  * Read as latin1, which keeps every byte, for {@link withdrawJobs}.
  */
 async function idleJobs({ profile, home }: RoleHermesProfile): Promise<string> {
+  if (await cronIsLink(home)) return "";
   const text = await fsp.readFile(path.join(home, "cron", "jobs.json"), "latin1").catch((err: unknown) => {
     if (["ENOENT", "ENOTDIR"].includes((err as NodeJS.ErrnoException)?.code ?? "")) return "";
     throw err;
@@ -839,6 +844,7 @@ async function idleJobs({ profile, home }: RoleHermesProfile): Promise<string> {
  * nothing removed, when it changed.
  */
 async function withdrawJobs({ profile, home }: RoleHermesProfile, jobs: string): Promise<boolean> {
+  if (await cronIsLink(home)) return true;
   const file = path.join(home, "cron", "jobs.json");
   if (!jobs) return !fs.existsSync(file) || (await fsp.stat(file)).size === 0;
   const code = await new Promise<number | null>((resolve, reject) => {
