@@ -472,7 +472,7 @@ import { acceptanceDraftPath, addCheckCheckout, addCheckCopy, askAcceptanceRound
 import { failedSteps, FINISH_STEP_PENDING_REASON, finishStepsRecord, parseFinishStepsRecord, type FinishStepOutcome, type FinishStepPlan, type FinishStepsRecord } from "@/lib/coding-finish-steps";
 import { FINISH_STEPS_CONFIG_KEY, MAX_FINISH_ROUNDS, projectFinishStepsPlan, readFinishStepsSwitch, runFinishSteps, takeFinishRound } from "@/lib/coding-finish-steps-run";
 import { withProofSection, type ProofAbsent } from "@/lib/coding-proof-pack";
-import { collectProofPack, publicProofSections, readProjectProofPack, readProofPack, writeProofPack, type CaptureScreens, type ProofPackHeavy, type ProofProject } from "@/lib/coding-proof-pack-run";
+import { collectProofPack, folderInstance, publicProofSections, readProjectProofPack, readProofPack, writeProofPack, type CaptureScreens, type ProofPackHeavy, type ProofProject } from "@/lib/coding-proof-pack-run";
 import { captureProofScreens } from "@/lib/coding-proof-screens";
 import { commitRunWork, headCommitShort, lastCommit, type LastCommit, newestCommitSince } from "@/lib/coding-git";
 import { healWorktreePaths } from "@/lib/coding-worktree-heal";
@@ -8920,10 +8920,11 @@ async function projectHolds(kind: ProofProject["kind"], name: string, home: stri
   return [path.resolve(home), realHome].some((root) => dir === root || dir.startsWith(root + path.sep));
 }
 
-/** A project's proof pack identity by its kind and name: `shared` looks for a project of the other kind of that name. */
+/** A project's proof pack identity by its kind and name: `shared` looks for a project of the other kind of that name, `instance` at the folder standing there now. */
 export async function proofProjectNamed(kind: ProofProject["kind"], name: string): Promise<ProofProject> {
-  const other = kind === "codeProject" ? path.join(await getDefaultDirectory(), name) : projectPath(name);
-  return { kind, name, shared: await fs.promises.stat(other).then((s) => s.isDirectory(), () => false) };
+  const [code, folder] = [projectPath(name), path.join(await getDefaultDirectory(), name)];
+  const [own, other] = kind === "codeProject" ? [code, folder] : [folder, code];
+  return { kind, name, shared: (await folderInstance(other)) !== "", instance: await folderInstance(own) };
 }
 
 /**

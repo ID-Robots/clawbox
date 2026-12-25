@@ -34,7 +34,7 @@ vi.mock("@/lib/coding-agent", () => ({
 
 const deleteSecretsForScope = vi.hoisted(() => vi.fn(async () => [] as string[]));
 const listSecrets = vi.hoisted(() => vi.fn(async () => [] as { name: string; scope: string }[]));
-vi.mock("@/lib/project-secrets", () => ({ deleteSecretsForScope, listSecrets }));
+vi.mock("@/lib/project-secrets", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/project-secrets")>()), deleteSecretsForScope, listSecrets }));
 
 const MCP_TOKEN = "mcp-bearer-token-for-the-agent-0123456789";
 
@@ -677,6 +677,64 @@ describe("the success path", () => {
     expect(body.ok).toBe(true);
     expect(await proof.readProjectProofPack(folder)).toMatchObject({ command: null, publish: "summary" });
     expect(await proof.readProjectProofPack(code)).toMatchObject({ command: "echo code" });
+  });
+
+  describe("when the box cannot delete those settings (TASK-3883)", () => {
+    const settings = () => path.join(session.root, "data", "config.json");
+    /** The settings file takes no write from here on: its temporary name is a folder. */
+    const refuseWrites = () => fs.mkdirSync(`${settings()}.tmp`);
+    const rows = () => JSON.parse(fs.readFileSync(settings(), "utf-8")).coding_agent_project_proof_pack as Record<string, unknown>;
+
+    it.each([
+      { what: "after the folder went", from: "cleanup", restarted: false },
+      { what: "after the folder went, and restarts", from: "cleanup", restarted: true },
+      { what: "at all", from: "start", restarted: false },
+    ])("a new project of the name inherits neither the command nor the publish choice: no write $what", async ({ from, restarted }) => {
+      // The project as the runs and the settings card name it.
+      const { proofProjectNamed } = await vi.importActual<typeof import("@/lib/coding-agent")>("@/lib/coding-agent");
+      const config = await import("@/lib/config-store");
+      await config.set("coding_agent_default_directory", owner);
+      let proof = await import("@/lib/coding-proof-pack-run");
+      repo("shop", { pushed: true });
+      await proof.setProjectProofPack(await proofProjectNamed("folder", "shop"), { command: "echo old", publish: "detailed" });
+      if (from === "start") refuseWrites();
+      else deleteSecretsForScope.mockImplementationOnce(async () => { refuseWrites(); return []; });
+
+      expect((await (await DELETE(del({ folder: "shop", kind: "folder", confirm: "shop" }, owned()))).json()).ok).toBe(true);
+      expect(rows()["folder:shop"]).toMatchObject({ command: "echo old" });
+
+      repo("shop");
+      const made = await proofProjectNamed("folder", "shop");
+      if (restarted) {
+        delete (globalThis as Record<symbol, unknown>)[Symbol.for("clawbox.process-store")];
+        vi.resetModules();
+        proof = await import("@/lib/coding-proof-pack-run");
+      }
+      expect(await proof.readProjectProofPack(made)).toMatchObject({ command: null, publish: "summary" });
+      // The store takes writes again: the old row goes, and the new project's own settings are its own.
+      fs.rmdirSync(`${settings()}.tmp`);
+      expect(await proof.readProjectProofPack(made)).toMatchObject({ command: null, publish: "summary" });
+      if (!restarted) expect(rows()["folder:shop"]).toBeUndefined();
+      await proof.setProjectProofPack(made, { screens: false });
+      expect(await proof.readProjectProofPack(made)).toMatchObject({ command: null, publish: "summary", screens: false });
+      expect(rows()["folder:shop"]).toEqual({ screens: false });
+    });
+
+    it("keeps the settings of a project whose folder could not be moved", async () => {
+      const { proofProjectNamed } = await vi.importActual<typeof import("@/lib/coding-agent")>("@/lib/coding-agent");
+      await (await import("@/lib/config-store")).set("coding_agent_default_directory", owner);
+      const proof = await import("@/lib/coding-proof-pack-run");
+      repo("shop", { pushed: true });
+      const shop = await proofProjectNamed("folder", "shop");
+      await proof.setProjectProofPack(shop, { command: "echo mine" });
+      const rename = vi.spyOn(fs.promises, "rename").mockRejectedValue(Object.assign(new Error("EBUSY"), { code: "EBUSY" }));
+      try {
+        expect((await DELETE(del({ folder: "shop", kind: "folder", confirm: "shop" }, owned()))).ok).toBe(false);
+      } finally {
+        rename.mockRestore();
+      }
+      expect(await proof.readProjectProofPack(await proofProjectNamed("folder", "shop"))).toMatchObject({ command: "echo mine" });
+    });
   });
 
   it("clears the metadata as usual when no other project shares the name", async () => {

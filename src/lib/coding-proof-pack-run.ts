@@ -63,6 +63,7 @@ import {
 } from "@/lib/coding-proof-pack";
 import { interfaceFiles } from "@/lib/coding-review-visual";
 import { finishStepLauncher } from "@/lib/coding-run-unit";
+import { processStore } from "@/lib/process-store";
 import { isProjectScope } from "@/lib/project-mcp-servers";
 
 /** Each project's pack settings: only what differs from the defaults. */
@@ -96,11 +97,29 @@ export interface ProofProject {
    * it, and nothing says which it was meant for.
    */
   shared: boolean;
+  /** Which folder stands at the project's path (folderInstance): one made there after a removal is another project. */
+  instance?: string;
+}
+
+/** Which folder stands at `dir`: when it was made, or its inode where the filesystem keeps no such time. "" for none. A rename keeps it, a folder made anew at the path has its own. */
+export async function folderInstance(dir: string): Promise<string> {
+  const stat = await fsp.stat(/* turbopackIgnore: true */ dir).catch(() => null);
+  return stat?.isDirectory() ? String(stat.birthtimeMs || stat.ino) : "";
 }
 
 /** A row's key: the kind before the name. A bare name is a row from before the kind was kept. */
 function rowKey(project: ProofProject): string {
   return `${project.kind === "codeProject" ? "code" : "folder"}:${project.name}`;
+}
+
+/** Every key a project's row can be under. */
+function rowKeys(project: ProofProject): string[] {
+  return [rowKey(project), ...(project.shared ? [] : [project.name])];
+}
+
+/** Rows of removed projects not deleted yet, by key, with the folder each was removed with. Kept until the store takes the change: every read tries again. */
+function owedRemovals(): Map<string, string> {
+  return processStore(`coding-proof-pack:owed-removals:${proofPacksDir()}`, () => new Map<string, string>());
 }
 
 function storedMap(raw: unknown): Record<string, unknown> {
@@ -111,10 +130,17 @@ function storedMap(raw: unknown): Record<string, unknown> {
   return map;
 }
 
-/** A project's row: its own, else the bare name's while no project of the other kind has that name. */
+/** The folder a row's project was removed with (markProjectProofPackRemoved), if it was. */
+function removedWith(row: unknown): unknown {
+  return (row as { removed?: unknown } | null | undefined)?.removed;
+}
+
+/** A project's row: its own, else the bare name's while no project of the other kind has that name. Never one whose project was removed with another folder. */
 function rowOf(map: Record<string, unknown>, project: ProofProject): unknown {
-  if (rowKey(project) in map) return map[rowKey(project)];
-  return project.shared ? undefined : map[project.name];
+  const key = rowKeys(project).find((k) => k in map);
+  if (key === undefined) return undefined;
+  const removed = removedWith(map[key]) ?? owedRemovals().get(key);
+  return removed === undefined || removed === (project.instance ?? "") ? map[key] : undefined;
 }
 
 /** Every project's row. Throws when the store could not be read: written back, what a failed read answers would take every project's row with it. */
@@ -127,6 +153,7 @@ async function readRows(): Promise<Record<string, unknown>> {
 /** One project's settings; the defaults for a project nobody touched, or no project at all. Throws when the store could not be read: that is not "nobody touched it". */
 export async function readProjectProofPack(project: ProofProject | null): Promise<ProjectProofPack> {
   if (!project || !isProjectScope(project.name)) return parseProjectProofPack(null);
+  if (owedRemovals().size > 0) await deleteOwedRows().catch(() => undefined);
   return parseProjectProofPack(rowOf(await readRows(), project));
 }
 
@@ -152,20 +179,49 @@ export function setProjectProofPack(project: ProofProject, patch: ProjectProofPa
     if (row) map[rowKey(project)] = row;
     else delete map[rowKey(project)];
     await configSet(PROJECT_PROOF_PACK_KEY, { ...map });
+    // A removed project's row under these keys is gone with this write, and the one there now is not its.
+    for (const k of [rowKey(project), project.name]) owedRemovals().delete(k);
     return next;
   });
   writing = mine.catch(() => undefined);
   return mine;
 }
 
-/** A removed project's row goes with it. */
-export function deleteProjectProofPack(project: ProofProject): Promise<void> {
+/**
+ * Before a project's folder goes: its row says which folder it was for, so
+ * that a new project of the name never reads it, whatever becomes of the
+ * removal after that. The same folder still there (the move failed) keeps it.
+ */
+export function markProjectProofPackRemoved(project: ProofProject): Promise<void> {
   const mine = writing.then(async () => {
     const map = await readRows();
-    const keys = [rowKey(project), ...(project.shared ? [] : [project.name])].filter((k) => k in map);
+    // A row marked before stays with the folder it names: it is not this project's either.
+    const keys = rowKeys(project).filter((k) => k in map && removedWith(map[k]) === undefined);
     if (keys.length === 0) return;
-    for (const k of keys) delete map[k];
+    for (const k of keys) map[k] = { ...(map[k] as object), removed: project.instance ?? "" };
     await configSet(PROJECT_PROOF_PACK_KEY, { ...map });
+  });
+  writing = mine.catch(() => undefined);
+  return mine;
+}
+
+/** A removed project's row goes with it. Where that fails, no project reads the row, and the next read of the settings tries again. */
+export function deleteProjectProofPack(project: ProofProject): Promise<void> {
+  for (const k of rowKeys(project)) owedRemovals().set(k, project.instance ?? "");
+  return deleteOwedRows();
+}
+
+/** Delete the rows removed projects still have. */
+function deleteOwedRows(): Promise<void> {
+  const mine = writing.then(async () => {
+    const owed = owedRemovals();
+    const keys = [...owed.keys()];
+    if (keys.length === 0) return;
+    const map = await readRows();
+    const rows = keys.filter((k) => k in map);
+    for (const k of rows) delete map[k];
+    if (rows.length > 0) await configSet(PROJECT_PROOF_PACK_KEY, { ...map });
+    for (const k of keys) owed.delete(k);
   });
   writing = mine.catch(() => undefined);
   return mine;
