@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { cookieClaims } from "@/lib/owner-session";
-import { listPairedDevices, setPairedDevicePush } from "@/lib/phone-pairing";
+import { listPairedDevices, pairedDeviceIdOf, setPairedDevicePush } from "@/lib/phone-pairing";
 import { sessionIdentity } from "@/lib/route-auth";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import type { SessionIdentity } from "@/lib/session-identity";
@@ -40,7 +40,7 @@ async function ownerDevice(request: Request): Promise<{ who: SessionIdentity; pd
   const claims = who ? await cookieClaims(request) : null;
   if (!who || !claims) return NextResponse.json({ error: "Authentication required" }, { status: 401, headers: NO_STORE });
   if (!who.isOwner) return NextResponse.json({ error: "owner_only" }, { status: 403, headers: NO_STORE });
-  return { who, pd: typeof claims.pd === "string" ? claims.pd : null, gen: typeof claims.gen === "number" ? claims.gen : 0 };
+  return { who, pd: pairedDeviceIdOf(claims.pd) ?? null, gen: typeof claims.gen === "number" ? claims.gen : 0 };
 }
 
 /** A switch flipped from another site's page rides on the owner's cookie (src/lib/same-origin.ts). */

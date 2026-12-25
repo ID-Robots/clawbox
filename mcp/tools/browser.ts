@@ -1,11 +1,10 @@
 // Browser automation over CDP against the real Chromium window on the desktop.
 //
-// The four COORDINATE tools (click, type, keypress, scroll) are OpenClaw-only.
-// Clicking at an x,y read off a screenshot is the failure mode a 4-8B model
-// cannot recover from — it misses, the page does not change, and it retries the
-// same coordinates — and Hermes ships a ten-tool browser toolset of its own
-// that works from element handles instead. Open/navigate/screenshot/close stay
-// on both, because they are how the agent shows the user a page.
+// Every tool here is on both editions, the control tools (click, type, fill,
+// keypress, scroll) included: scripts/register-mcp.sh turns Hermes's own browser
+// toolset off, because it drives a browser the owner cannot see. Without these
+// a Hermes agent asked to fill in a form wrote its own CDP script in the
+// terminal (TASK-3992).
 //
 // browser_launch is gone: it was a byte-identical alias of browser_open, and
 // two tools with one behaviour is precisely the tie a small model breaks wrongly.
@@ -622,7 +621,7 @@ export function registerBrowserTools(reg: Registrar): void {
     },
   );
 
-  // ── Coordinate control (OpenClaw only) ─────────────────────────────────────
+  // ── Page control ───────────────────────────────────────────────────────────
 
   reg.tool(
     "browser_click",
@@ -632,7 +631,7 @@ export function registerBrowserTools(reg: Registrar): void {
       y: zInt(0, 10_000, 0, "Vertical position in pixels from the top edge."),
       button: zEnumOf(["left", "right", "middle"], "Which mouse button.").default("left"),
     },
-    { editions: ["openclaw"], family: "browser", readOnly: false },
+    { editions: ["openclaw", "hermes"], family: "browser", readOnly: false },
     async ({ x, y, button }: { x: number; y: number; button: string }) =>
       briefResult(`Clicked at ${x},${y}.`, await act("click", { x, y, button })),
   );
@@ -641,7 +640,7 @@ export function registerBrowserTools(reg: Registrar): void {
     "browser_type",
     "Type text into the focused field of the desktop browser, after clicking it with browser_click.",
     { text: zText(2_000, "The text to type into the focused field.") },
-    { editions: ["openclaw"], family: "browser", readOnly: false },
+    { editions: ["openclaw", "hermes"], family: "browser", readOnly: false },
     async ({ text: value }: { text: string }) => {
       const reply = await act("type", { text: value });
       // Deliberately reports a COUNT, not the text: echoing it put passwords
@@ -657,7 +656,7 @@ export function registerBrowserTools(reg: Registrar): void {
       selector: zText(300, "CSS selector of the input, textarea or contenteditable, e.g. #name or input[name=phone]."),
       text: zText(2_000, "The value to set."),
     },
-    { editions: ["openclaw"], family: "browser", readOnly: false },
+    { editions: ["openclaw", "hermes"], family: "browser", readOnly: false },
     async ({ selector, text: value }: { selector: string; text: string }) => {
       const reply = await act("fill", { selector, text: value });
       return briefResult(`Filled ${selector.slice(0, 60)} with ${value.length} characters.`, reply);
@@ -673,7 +672,7 @@ export function registerBrowserTools(reg: Registrar): void {
         "Which key to press.",
       ),
     },
-    { editions: ["openclaw"], family: "browser", readOnly: false },
+    { editions: ["openclaw", "hermes"], family: "browser", readOnly: false },
     async ({ key }: { key: string }) => briefResult(`Pressed ${key}.`, await act("keydown", { key })),
   );
 
@@ -686,7 +685,7 @@ export function registerBrowserTools(reg: Registrar): void {
       scroll_y: zInt(-20_000, 20_000, 600, "How far to scroll vertically, in pixels. Positive is down."),
       scroll_x: zInt(-20_000, 20_000, 0, "How far to scroll horizontally, in pixels."),
     },
-    { editions: ["openclaw"], family: "browser", readOnly: false },
+    { editions: ["openclaw", "hermes"], family: "browser", readOnly: false },
     async ({ x, y, scroll_y, scroll_x }: { x: number; y: number; scroll_y: number; scroll_x: number }) =>
       briefResult(
         `Scrolled ${scroll_y >= 0 ? "down" : "up"} ${Math.abs(scroll_y)} pixels.`,

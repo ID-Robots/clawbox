@@ -8,7 +8,7 @@
 // of the field guide, which the agent reads once per session.
 //
 // KEYED BY TOOL, and served only for the tools this server registered: a
-// Hermes box is not told about `browser_click`, a box without
+// Hermes box is not told about `grep`, a box without
 // CLAWBOX_MCP_CODING_TOOLS=1 is not told about `bash`, and the mailbox notes
 // follow Settings → Email like the tools do. The same holds for every tool a
 // note names in backticks — it must be registered wherever the note's own tool

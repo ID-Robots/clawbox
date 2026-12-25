@@ -21,7 +21,8 @@
  * path for the Hermes harness itself (hermes-gateway.service is its messaging
  * gateway, not what the harness health probe asks).
  *
- * One repair at a time, started only by the owner's "Repair now".
+ * One repair at a time, started only by the owner's "Repair now", and never
+ * beside an update: both stop the gateway and migrate OpenClaw's state (runRepair).
  */
 
 import { execFile } from "node:child_process";
@@ -35,6 +36,7 @@ import { CONFIG_PATH, restartGateway, runOpenclawDoctorFix } from "./openclaw-co
 import { envPort, isPortOpen } from "./port-probe";
 import { processStore } from "./process-store";
 import path, { untraced } from "./runtime-path";
+import { updateLockHeldByLiveProcess } from "./update-lock";
 
 // Every fs and child-process call below takes a path known only at run time
 // (data/): each carries `turbopackIgnore` so `next build`
@@ -78,6 +80,8 @@ export interface RepairDeps {
   isOpenclaw: () => Promise<boolean>;
   /** ClawBox itself is restarting the gateway (a settings save, an update). */
   restartInFlight: () => boolean;
+  /** An update owns the box: running in this process, or going on past a restart of the web server. */
+  updateRunning: () => Promise<boolean>;
 }
 
 function clawboxPort(): string {
@@ -134,6 +138,13 @@ export const DEFAULT_REPAIR_DEPS: RepairDeps = {
   }),
   backupConfig: copyOpenclawConfig,
   restartInFlight: () => gatewayRestartInFlight(),
+  // What a dead update left on the disk stops counting by itself: the updater
+  // judges its own markers at boot, and the lock needs its holder alive or its
+  // last step recent (update-lock.ts). Imported lazily: the updater imports this module.
+  updateRunning: async () => {
+    const { startWouldOverlapUpdate } = await import("./updater");
+    return (await startWouldOverlapUpdate()) || (await updateLockHeldByLiveProcess());
+  },
   isOpenclaw: async () => {
     const edition = getEdition();
     if (edition === "openclaw") return true;
@@ -258,14 +269,24 @@ export function isRepairRunning(): boolean {
 
 /**
  * Run the repair, or join the one already running (never two at once).
- * Answers null on a box that does not run OpenClaw.
+ * Answers null on a box that does not run OpenClaw, and when `updateRunning`
+ * says an update owns the box: no step runs then.
+ *
+ * The repair is claimed (`state.running`) before the update is asked about, and
+ * startUpdate reads that claim in the same synchronous stretch as it takes its
+ * own, so of the two only one starts. The claim is this process's memory, as
+ * doctor is its child: a crash ends both, and leaves nothing to hold an update off.
  */
 export function runRepair(
   trigger: RepairReport["trigger"],
   deps: RepairDeps = DEFAULT_REPAIR_DEPS,
-): { started: boolean; done: Promise<RepairReport | null> } {
-  if (state.running) return { started: false, done: state.running };
+): { started: boolean; updateRunning: Promise<boolean>; done: Promise<RepairReport | null> } {
+  // An update in this process is seen before anything is read; a store that
+  // cannot be read is no evidence of one, and must not keep a repair off for good.
+  const updateRunning = deps.updateRunning().catch(() => false);
+  if (state.running) return { started: false, updateRunning, done: state.running };
   const run: Promise<RepairReport | null> = (async () => {
+    if (await updateRunning) return null;
     if (!(await deps.isOpenclaw().catch(() => false))) return null;
     // Restarting ClawBox ends this process: what is known is written first.
     const record = async (r: RepairReport, restart: () => Promise<void>) => {
@@ -286,5 +307,5 @@ export function runRepair(
       if (state.running === run) state.running = null;
     });
   state.running = run;
-  return { started: true, done: run };
+  return { started: true, updateRunning, done: run };
 }

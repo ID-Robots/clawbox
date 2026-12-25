@@ -117,11 +117,12 @@ describe("POST /setup-api/system/credentials on a trial VM", () => {
   // password with no current one stays the trial link's session's alone.
   it("refuses a paired phone's session: 403 paired_device, nothing written", async () => {
     const pd = "d".repeat(32);
+    const at = new Date().toISOString();
     writeFileSync(path.join(session.root, "data", "config.json"), JSON.stringify({
       password_configured: true,
       setup_complete: true,
       session_generation: 0,
-      paired_devices: [{ id: pd, username: "clawbox", name: "", pairedAt: "", lastSeen: "" }],
+      paired_devices: [{ id: pd, username: "clawbox", name: "", pairedAt: at, lastSeen: at }],
     }));
     const payload = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, gen: 0, pd })).toString("base64url");
     const sig = crypto.createHmac("sha256", process.env.SESSION_SECRET!).update(payload).digest("hex");

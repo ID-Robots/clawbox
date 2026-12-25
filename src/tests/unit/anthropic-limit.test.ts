@@ -41,6 +41,7 @@ describe("detectAnthropicLimit", () => {
     ["Opus weekly limit reached ∙ resets Oct 9 at 10am", "weekly"],
     ['API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"Number of request tokens has exceeded your per-minute rate limit"}}', "rate"],
     ["Credit balance is too low", "credit"],
+    ["Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due · Pay or renew at https://claude.ai/settings/billing (if you just paid, try again shortly)", "credit"],
   ])("recognises %j as a %s limit", (line, kind) => {
     expect(detectAnthropicLimit(line, AT_2227_SOFIA, SOFIA)?.kind).toBe(kind);
   });
