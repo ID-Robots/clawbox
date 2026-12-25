@@ -24,14 +24,13 @@ export const SNAP_THRESHOLD = 12;
 
 /**
  * The margin the desktop's floating surfaces keep from the screen edges and
- * from each other: the DOCKED chat's own margin, and the room a window opened
- * or centred beside it keeps from the panel (`fitWindowSize`,
- * `getInitialPosition`).
+ * from each other: the margin of a docked chat SPLIT in two (at full height it
+ * is flush, TASK-4007), and the room a window opened or centred beside a docked
+ * chat keeps from the panel (`fitWindowSize`, `getInitialPosition`).
  *
  * One number, and it lives here, because the surfaces are measured against
- * each other: `page.tsx` adds this gap to the panel's width to build the strip
- * windows reserve, so the strip ends one gap short of the chat while the chat
- * keeps the same one on its far side. Kept apart they drifted — the window sat
+ * each other: `page.tsx` adds this gap to a split panel's width to build the
+ * strip windows reserve. Kept apart they drifted — the window sat
  * 10px inside the desktop and the chat 12px, which is exactly the lopsidedness
  * that is visible when both are on screen.
  *
@@ -354,11 +353,16 @@ export function dockedChatMaxWidth(): number {
 /**
  * The width the docked chat is DRAWN at and the desktop reserves for it: the
  * owner's width, held to the main monitor's cap while the desktop is spread
- * over monitors (`spread`). The owner's width itself is never changed by it.
+ * over monitors (`spread`), and on the windows' lattice (`devicePx`): a window
+ * meets the chat edge to edge (TASK-4007), and an edge between two device
+ * pixels left a line of wallpaper there. Never under the lattice point above
+ * the panel's minimum, which the panel's own `min-width` would draw wider than
+ * the strip. The owner's width itself is never changed by it.
  */
 export function dockedChatWidth(width: number, spread: boolean): number {
-  if (!spread || width <= 0) return width;
-  return Math.min(width, Math.max(MIN_DOCKED_CHAT_WIDTH, Math.floor(dockedChatMaxWidth())));
+  if (width <= 0) return width;
+  const held = spread ? Math.min(width, Math.max(MIN_DOCKED_CHAT_WIDTH, Math.floor(dockedChatMaxWidth()))) : width;
+  return Math.max(devicePx(MIN_DOCKED_CHAT_WIDTH, true), devicePx(held));
 }
 
 /**

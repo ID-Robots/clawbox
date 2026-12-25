@@ -15,6 +15,7 @@ import {
   SNAP_THRESHOLD,
   desktopTop,
   devicePx,
+  dockedChatWidth,
 } from "@/lib/window-snap";
 import { KIOSK_BAR_VAR } from "@/lib/kiosk-bar-inset";
 
@@ -256,6 +257,28 @@ describe("on the CSS-and-device pixel lattice", () => {
     expect(onLattice(m.x) && onLattice(m.y), JSON.stringify(m)).toBe(true);
     expect(m.x + m.width).toBe(1365 - 301);
     expect(m.y + m.height).toBe(767 - SHELF);
+  });
+
+  it("draws the docked chat on it, so a window beside it starts and ends at the chat's own edge (TASK-4007)", () => {
+    for (const saved of [420, 421, 423, 858.6]) {
+      const width = dockedChatWidth(saved, false);
+      expect(onLattice(width), String(saved)).toBe(true);
+      expect(Math.abs(width - saved)).toBeLessThanOrEqual(STEP / 2);
+      expect(maximizedRect(0, undefined, width).x).toBe(width);
+      for (const zone of ["left", "top", "top-left", "bottom-left"] as const) expect(getSnapRect(zone, 0, undefined, width)!.x, zone).toBe(width);
+      const right = getSnapRect("right", width)!;
+      expect(right.x + right.width).toBe(1365 - width);
+    }
+  });
+
+  it("never rounds the docked chat under its minimum width, which the panel draws anyway (TASK-4007)", () => {
+    // At 4/3 the lattice is every third pixel, and 340 is nearest to 339.
+    Object.defineProperty(window, "devicePixelRatio", { value: 4 / 3, configurable: true });
+    expect(dockedChatWidth(340, false)).toBe(342);
+    expect(dockedChatWidth(340, true)).toBe(342);
+    expect(dockedChatWidth(420, false)).toBe(420);
+    // No dock is no strip, not the minimum.
+    expect(dockedChatWidth(0, false)).toBe(0);
   });
 
   it("clamps and fits a window onto the lattice: even CSS pixels at 1.5", () => {

@@ -1675,6 +1675,8 @@ function ChromeDesktopInner() {
   // ─── Chat (mascot click toggles chat popup) ───
   const [chatOpen, setChatOpen] = useState(false);
   const [chatPanelWidth, setChatPanelWidth] = useState(0);
+  // The docked chat is split in two, as ChatPopup draws it now (TASK-4007).
+  const [chatSplitShown, setChatSplitShown] = useState(false);
   // The edge the chat docks to (TASK-3648), remembered as `ui_chat_dock_side`.
   const [chatDockSide, setChatDockSide] = useState<"left" | "right">("right");
   const [mascotX, setMascotX] = useState(85);
@@ -1960,7 +1962,8 @@ function ChromeDesktopInner() {
   const isMobile = gridDims.mobile;
   // The tablet (TASK-3705): this desktop, with the chat docked beside it at
   // `tabletChatWidth` while it is open, and finger-sized targets (globals.css).
-  const tabletChatWidth = gridDims.tabletChat;
+  // On the windows' lattice, like the desktop's own dock (`dockedChatWidth`).
+  const tabletChatWidth = dockedChatWidth(gridDims.tabletChat, false);
   const isTablet = tabletChatWidth > 0;
   // Read by the dock-width write, which a layout change alone must not run.
   const deviceLayout: DeviceLayout = isMobile ? "phone" : isTablet ? "tablet" : "desktop";
@@ -1990,12 +1993,13 @@ function ChromeDesktopInner() {
   const GRID_ROWS = 6;
   const CELL_W = gridDims.cellW;
 
-  // What the docked chat actually occupies: its width PLUS the gap it floats
-  // in, so a maximized window stops at the gap instead of sliding under the
-  // panel and showing through it. Derived rather than folded into
-  // `chatPanelWidth`, because that value is persisted and handed straight back
-  // to the chat as `initialPanelWidth` — adding the gap there would widen the
-  // panel by one gap on every reload.
+  // What the docked chat actually occupies: its width, flush at full height
+  // (TASK-4007), PLUS the gap it floats in while it is split in two, so a
+  // maximized window meets the panel instead of sliding under it and showing
+  // through it. Derived rather than folded into `chatPanelWidth`, because that
+  // value is persisted and handed straight back to the chat as
+  // `initialPanelWidth` — adding the gap there would widen the panel by one gap
+  // on every reload.
   //
   // Zero on a PHONE, whatever the stored width says: the panel is a desktop
   // layout and a phone draws the chat full-screen instead (see `panelMode` in
@@ -2009,9 +2013,10 @@ function ChromeDesktopInner() {
   // the main monitor (`dockedChatWidth`); the owner's width is what persists.
   // A TABLET's strip is its layout's: the chat's width while it is open,
   // whatever the owner's own dock says (ChatPopup's `tabletPanelWidth`).
+  const chatPanelGap = chatSplitShown ? CHAT_PANEL_GAP : 0;
   const chatPanelInset = isTablet
-    ? (chatOpen ? tabletChatWidth + CHAT_PANEL_GAP : 0)
-    : !isMobile && chatPanelWidth > 0 ? dockedChatWidth(chatPanelWidth, deskScreens !== null) + CHAT_PANEL_GAP : 0;
+    ? (chatOpen ? tabletChatWidth + chatPanelGap : 0)
+    : !isMobile && chatPanelWidth > 0 ? dockedChatWidth(chatPanelWidth, deskScreens !== null) + chatPanelGap : 0;
   // Reserved on the side the chat is docked to (TASK-3648).
   const chatRightInset = chatDockSide === "left" ? 0 : chatPanelInset;
   const chatLeftInset = chatDockSide === "left" ? chatPanelInset : 0;
@@ -5310,6 +5315,7 @@ function ChromeDesktopInner() {
           replySuggestions={replySuggestions}
           onOpenSettingsSection={openSettingsSection}
           onPanelModeChange={handleChatPanelModeChange}
+          onSplitShown={setChatSplitShown}
           initialPanelWidth={chatPanelWidth}
           dockSide={chatDockSide}
           onDockSideChange={setChatDockSide}

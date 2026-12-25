@@ -374,6 +374,8 @@ interface ChatPopupProps {
   onOpenSettingsSection?: (section: 'ai' | 'localAi') => void
   onThinkingChange?: (thinking: boolean) => void
   onPanelModeChange?: (panelWidth: number) => void
+  /** Whether the docked chat is split in two now: the desktop reserves `CHAT_PANEL_GAP` with it only then. */
+  onSplitShown?: (shown: boolean) => void
   initialPanelWidth?: number
   /** The screen edge the docked panel stands against (TASK-3648); the desktop remembers it. */
   dockSide?: 'left' | 'right'
@@ -742,22 +744,18 @@ const MIN_CHAT_HEIGHT = 250
 const DEFAULT_PANEL_WIDTH = 420
 
 /**
- * The breathing room the DOCKED (expanded) chat keeps from the screen edges.
+ * The breathing room the docked chat keeps from the screen edges while it is
+ * SPLIT in two (`splitShown`), with the popup's rounded corners.
  *
- * Docked used to mean flush: `right/top: 0`, `bottom: 56`, square corners and a
- * one-pixel seam for a left border — a full-height slab that read as a
- * different component from the chat the owner had just been using. It is the
- * same chat, only wider, so it keeps the popup's radius and shadow and floats
- * clear of the edges instead.
+ * A docked chat at FULL height has none (TASK-4007, the owner's ask): it is
+ * flush with the edge it docks to, the top and the shelf, with square corners,
+ * as a maximized window is. It kept this gap on every side before that, so as
+ * not to read as a slab; the owner decided the other way.
  *
- * It is the DESKTOP's gap, not the chat's own — the margin the desktop keeps
- * between the panel and the windows beside it (a maximized window fills the
- * strip up to it edge to edge) — which is why the number comes from
- * `window-snap`. Still
- * exported under this name because the desktop reserves this strip: `page.tsx`
- * passes the reserved width to windows and to the mascot as `rightInset`, and
- * that reservation has to include the gap or a maximized window slides under
- * it and shows through.
+ * It is the DESKTOP's gap, not the chat's own, which is why the number comes
+ * from `window-snap`. Exported because the desktop reserves the strip:
+ * `page.tsx` adds the gap to the panel's width while the split is on screen
+ * (`onSplitShown`), or a maximized window slides under it and shows through.
  */
 export const CHAT_PANEL_GAP = DESKTOP_GAP
 
@@ -1159,7 +1157,7 @@ function mainStripAt(x: number, y: number): HTMLElement | null {
   return null
 }
 
-function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, replySuggestions, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow, onTabGone: onTabGoneProp, windowedSessions, paneBox, onBackToMain, openTab }: ChatPopupProps) {
+function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, replySuggestions, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, onSplitShown, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow, onTabGone: onTabGoneProp, windowedSessions, paneBox, onBackToMain, openTab }: ChatPopupProps) {
   const { t, locale } = useT()
   // A tab opened in a window of its own (see `windowSession`). Fixed for the
   // popup's life: the desktop mounts one popup per window.
@@ -2157,10 +2155,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // monitors, where 60% of the whole row covered the main one and more.
       const newW = Math.max(MIN_CHAT_WIDTH, Math.min(startW - toward * (cx - startX), dockedChatMaxWidth()))
       lastW = newW
-      // Direct DOM update during drag — no React re-renders
-      if (popupRef.current) popupRef.current.style.width = newW + 'px'
+      // Direct DOM update during drag — no React re-renders. The width the
+      // render draws: where that is the one it drew before, it writes nothing.
+      const drawnW = dockedChatWidth(newW, deskScreens !== null) + 'px'
+      if (popupRef.current) popupRef.current.style.width = drawnW
       // The split's second chat and its divider stand over the same column.
-      document.querySelectorAll<HTMLElement>('[data-chat-split-follower]').forEach(el => { el.style.width = newW + 'px' })
+      document.querySelectorAll<HTMLElement>('[data-chat-split-follower]').forEach(el => { el.style.width = drawnW })
     }
     const detach = () => {
       window.removeEventListener('mousemove', onMove)
@@ -2193,7 +2193,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     window.addEventListener('touchmove', onMove)
     window.addEventListener('touchend', onUp)
     window.addEventListener('touchcancel', onCancel)
-  }, [onPanelModeChange, dockSide])
+  }, [onPanelModeChange, dockSide, deskScreens])
 
   // A window's way back to the main chat, for the header drag below (set once `composerRef` is).
   const backToMainRef = useRef<(() => void) | null>(null)
@@ -8842,9 +8842,14 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const ins = deskScreens ? mainInsets() : { left: 0, top: 0, right: 0, bottom: 0 }
   const panelTop = barInset + DESKTOP_GAP + ins.top
   const panelBottom = `${SHELF_HEIGHT_PX + DESKTOP_GAP + ins.bottom}px + env(safe-area-inset-bottom, 0px)`
+  // The height the split has, its gaps included, whether it is shown or not: one
+  // that grew when the split goes would bring it back, and flip it on and off.
   const panelH = (deskScreens ? mainScreen().height : splitViewport.h) - barInset - 2 * DESKTOP_GAP - shelfHeight()
   const splitShown = !!split && !mobile && !pinned && (panelMode || dockedBeforeCloseRef.current !== null) && splitFits(panelH)
   splitShownRef.current = splitShown
+  // Before the paint, so the desktop's strip changes in the frame the panel does.
+  useLayoutEffect(() => { onSplitShown?.(splitShown) }, [splitShown, onSplitShown])
+  const panelGap = splitShown || paneBox ? CHAT_PANEL_GAP : 0
   const splitRatio = split ? clampSplitRatio(split.ratio, panelH) : DEFAULT_SPLIT_RATIO
   const splitSide = split?.side ?? 'below'
   const boxes = useMemo(
@@ -8998,14 +9003,14 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const posStyle: React.CSSProperties = panelMode
     ? {
         // Against the edge it was docked to (`dockSide`).
-        ...(dockSide === 'left' ? { left: DESKTOP_GAP + ins.left } : { right: DESKTOP_GAP + ins.right }),
+        ...(dockSide === 'left' ? { left: panelGap + ins.left } : { right: panelGap + ins.right }),
         // Under the kiosk bar on the laptop while it is up; the bar's height
-        // is 0 everywhere else, so this is the old DESKTOP_GAP there.
-        top: barInset + DESKTOP_GAP + ins.top,
+        // is 0 everywhere else.
+        top: barInset + panelGap + ins.top,
         // The safe-area inset rides along because a maximized window subtracts
         // it from its height too; a flat 62 left the panel hanging below the
         // window's bottom edge on a device that has an inset.
-        bottom: `calc(${SHELF_HEIGHT_PX + DESKTOP_GAP + ins.bottom}px + env(safe-area-inset-bottom, 0px))`,
+        bottom: `calc(${SHELF_HEIGHT_PX + panelGap + ins.bottom}px + env(safe-area-inset-bottom, 0px))`,
       }
     : mobile
       // Full screen on a phone, under a trial box's banner (0 everywhere else)
@@ -9643,7 +9648,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         // The split's share of the panel: this chat's top and bottom edge.
         ...(paneBox ?? (panelMode ? boxes?.main : undefined)),
         ...(panelMode
-          ? { width: tablet ? tabletPanelWidth : drawnPanelWidth ?? panelWidth ?? undefined, minWidth: MIN_CHAT_WIDTH, height: 'auto', maxHeight: 'none', borderRadius: 18 }
+          ? { width: tablet ? tabletPanelWidth : drawnPanelWidth ?? panelWidth ?? undefined, minWidth: MIN_CHAT_WIDTH, height: 'auto', maxHeight: 'none', borderRadius: panelGap ? 18 : 0 }
           : mobile
             ? {
                 width: 'auto', maxHeight: 'none', borderRadius: 0,

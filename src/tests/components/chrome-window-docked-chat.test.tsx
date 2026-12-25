@@ -12,14 +12,14 @@ vi.mock("@/lib/i18n", () => ({
  * A docked chat narrows the desktop, nothing more: every window keeps its own
  * size and place, can still be dragged, resized and maximized — and the one
  * that IS maximized fills the strip beside the chat edge to edge, ending where
- * the desktop's reserve (the panel's width plus DESKTOP_GAP) begins, so the
- * only margin on screen is the chat's own. (For a while every window was
+ * the desktop's reserve begins: the panel's width, plus DESKTOP_GAP while the
+ * chat is split in two (TASK-4007). (For a while every window was
  * forced to fill the pane beside the chat; the owner asked for the windows
  * back. Until 2026-09-30 a maximized window kept DESKTOP_GAP on every side;
  * the owner asked for those paddings to go.)
  */
 
-// What page.tsx hands over: the docked panel's width plus the one gap.
+// What page.tsx hands over beside a split chat: the panel's width plus the one gap.
 const PANEL_WIDTH = 400;
 const INSET = PANEL_WIDTH + DESKTOP_GAP;
 
@@ -61,7 +61,7 @@ describe("a window beside a docked chat", () => {
   it("fills the desktop edge to edge when maximized, ending at the chat's edge", () => {
     // No margin on any side (the owner's ask, 2026-09-30): it used to keep
     // DESKTOP_GAP on every side with its corners. The one margin left on screen
-    // beside a docked chat is the chat's own, on the chat's side of `rightInset`.
+    // beside a split chat is the chat's own, on the chat's side of `rightInset`.
     win(INSET);
     fireEvent.click(screen.getByRole("button", { name: "window.maximize" }));
     const el = screen.getByTestId("chrome-window-terminal");
