@@ -606,6 +606,13 @@ async function capture(input: ProofScreensInput): Promise<ProofScreensResult> {
       headless: true,
       // Playwright's default is off: asked for here, and checked above.
       chromiumSandbox: true,
+      // The page is the run's own code, and this browser is not in the run's
+      // sandbox: it reaches the preview's own address and nothing else. A
+      // redirect, a request or a socket to any other service of this box, of
+      // the owner's network or of the internet goes to a proxy that is not
+      // there (the discard port), and WebRTC gets no way around it.
+      proxy: { server: "http://127.0.0.1:9", bypass: `<-loopback>,${new URL(base).host}` },
+      args: ["--webrtc-ip-handling-policy=disable_non_proxied_udp"],
       executablePath,
       timeout: clock.bound(LAUNCH_TIMEOUT_MS),
     });
@@ -674,6 +681,11 @@ async function capture(input: ProofScreensInput): Promise<ProofScreensResult> {
           continue shooting;
         }
         await clock.race(tab.waitForLoadState("networkidle", { timeout: clock.bound(SETTLE_TIMEOUT_MS) }).catch(() => undefined));
+        // Its own script took it elsewhere: what is on screen is the browser's error page.
+        if (!tab.url().startsWith(base)) {
+          problems.push(`${route} led away from the project's own pages`);
+          continue shooting;
+        }
         let png: Buffer | typeof EXPIRED;
         try {
           png = await clock.race(tab.screenshot({ type: "png", timeout: clock.bound(SCREENSHOT_TIMEOUT_MS) }));
