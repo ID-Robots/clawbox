@@ -392,10 +392,12 @@ interface PhoneBarProps {
   title?: string
   /** Another conversation is answering, or holds a reply nobody has read. */
   activity?: 'busy' | 'unread' | null
+  /** The bar's right end: the bell. */
+  children?: React.ReactNode
 }
 
 /** The portrait header: the menu button, and the conversation's title centred. */
-export function ChatPhoneBar({ menuOpen, menuId, onOpenMenu, title, activity }: PhoneBarProps) {
+export function ChatPhoneBar({ menuOpen, menuId, onOpenMenu, title, activity, children }: PhoneBarProps) {
   const tr = useTr()
   const label = tr('chat.phone.menu', 'Menu')
   return (
@@ -441,7 +443,7 @@ export function ChatPhoneBar({ menuOpen, menuId, onOpenMenu, title, activity }: 
       >
         {title}
       </div>
-      <span aria-hidden="true" />
+      {children ? <div style={{ justifySelf: 'end' }}>{children}</div> : <span aria-hidden="true" />}
     </div>
   )
 }

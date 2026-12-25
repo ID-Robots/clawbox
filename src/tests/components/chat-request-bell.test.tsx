@@ -1,0 +1,412 @@
+/**
+ * The bell in the chat header (TASK-3972): everything that waits on the person,
+ * from any of their chats, in both chat surfaces.
+ *
+ * The fake gateway speaks the core's own shapes: `QuestionRecordSchema` for
+ * `question.requested` and `question.list`, the narrow `{id, status}` of
+ * `question.resolved`, and the `{sessionKey, approval}` envelope of
+ * `session.approval`. It broadcasts to the owner's socket as the real one does:
+ * every question on the box, whoever's chat it was asked in.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import ChatPopup from "@/components/ChatPopup";
+import ChatApp from "@/components/ChatApp";
+import { I18nProvider } from "@/lib/i18n";
+import { resetHarnessCache } from "@/lib/client-harness";
+import { formatTimeLeft, isTimeSensitive, ownChatOf, requestText, type ChatRequest } from "@/lib/chat-requests";
+
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+const MAIN = "agent:main:main";
+const TAB = "agent:main:clawbox-abcdefabcdef";
+const ANNA_MAIN = "agent:main:clawbox-user-anna";
+const ANNA_TAB = "agent:main:clawbox-utab-0123456789ab-anna";
+const TABS = [{ key: TAB, label: "Lisbon trip", createdAt: 1 }];
+const MINUTE = 60_000;
+
+let nextId = 0;
+function question(sessionKey: string | undefined, over: Record<string, unknown> = {}, windowMs = 15 * MINUTE) {
+  nextId += 1;
+  const now = Date.now();
+  return {
+    id: `ask_${nextId}`,
+    questions: [{ questionId: "q", header: "", question: `Question ${nextId}?`, options: [{ label: "Yes" }, { label: "No" }], isOther: true }],
+    ...(sessionKey === undefined ? {} : { sessionKey }),
+    createdAtMs: now,
+    expiresAtMs: now + windowMs,
+    status: "pending",
+    ...over,
+  };
+}
+
+const asked = (record: { id: string }, text: string) => ({ ...record, questions: [{ questionId: "q", question: text, options: [], isOther: true }] });
+
+let sent: Array<{ method: string; params: Record<string, unknown> }> = [];
+let sockets: FakeGatewayWs[] = [];
+let listed: unknown[] = [];
+let mainKey = MAIN;
+/** The pending approvals each chat's subscribe answers with. */
+let approvals: Record<string, unknown[]> = {};
+
+class FakeGatewayWs {
+  static readonly OPEN = 1;
+  readyState = FakeGatewayWs.OPEN;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  constructor(public url: string) {
+    sockets.push(this);
+    setTimeout(() => this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "n" } }), 0);
+  }
+  send(raw: string) {
+    const { id, method, params = {} } = JSON.parse(raw) as { id: string; method: string; params?: Record<string, unknown> };
+    sent.push({ method, params });
+    const answer = method === "connect" ? { snapshot: { sessionDefaults: { mainSessionKey: mainKey } } }
+      : method === "chat.history" ? { messages: [{ role: "assistant", content: [{ type: "text", text: `Transcript of ${String(params.sessionKey)}` }], timestamp: 500 }] }
+      : method === "question.list" ? { questions: listed }
+      : method === "question.resolve" ? { status: "answered", answers: { answers: { q: ["Yes"] } } }
+      : method === "sessions.messages.subscribe" ? { subscribed: true, approvalReplay: { approvals: approvals[String(params.key)] ?? [], truncated: false } }
+      : {};
+    setTimeout(() => this.emit({ type: "res", id, ok: true, payload: answer }), 0);
+  }
+  close() {}
+  emit(data: unknown) { this.onmessage?.({ data: JSON.stringify(data) } as MessageEvent); }
+}
+
+/** Every chime started, by any page of this browser. */
+let chimes = 0;
+let audioAllowed = true;
+class FakeAudioContext {
+  state = audioAllowed ? "running" : "suspended";
+  currentTime = 0;
+  destination = {};
+  resume = () => new Promise<void>(() => {});
+  close = async () => {};
+  createGain = () => ({ gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} });
+  createOscillator = () => ({ type: "", frequency: { setValueAtTime() {} }, connect() {}, start: () => { chimes += 1; }, stop() {} });
+}
+
+function event(name: string, payload: unknown) {
+  act(() => { for (const socket of sockets) socket.emit({ type: "event", event: name, payload }); });
+}
+const raise = (record: unknown) => event("question.requested", record);
+const settle = (ms = 250) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+const count = () => Number(screen.getByTestId("chat-request-bell").getAttribute("data-count"));
+const rows = () => screen.getAllByTestId("chat-request-row");
+const openList = () => { fireEvent.click(screen.getByTestId("chat-request-bell")); return screen.getByTestId("chat-request-list"); };
+
+let boxTabs: unknown[] = TABS;
+function installBox() {
+  vi.stubGlobal("WebSocket", FakeGatewayWs as unknown as typeof WebSocket);
+  vi.stubGlobal("AudioContext", FakeAudioContext);
+  vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+    const url = String(input);
+    const body = url.includes("/setup-api/gateway/ws-config") ? { token: "t", wsUrl: "ws://localhost/gw" }
+      : url.includes("/setup-api/harness/active") ? { active: "openclaw", edition: "openclaw" }
+      : url.includes("/setup-api/chat/model") ? { options: [], activeOptionId: "" }
+      : url.includes("/setup-api/chat/tabs") ? { tabs: boxTabs }
+      : {};
+    return { ok: true, json: async () => body };
+  }));
+}
+beforeEach(() => {
+  sent = [];
+  sockets = [];
+  listed = [];
+  approvals = {};
+  mainKey = MAIN;
+  boxTabs = TABS;
+  chimes = 0;
+  audioAllowed = true;
+  resetHarnessCache();
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+  window.localStorage.setItem("clawbox-chat-tabs", JSON.stringify({ tabs: TABS, active: null, closed: [], seenActiveAt: 0 }));
+  Element.prototype.scrollIntoView = vi.fn();
+  installBox();
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetHarnessCache();
+});
+
+const SURFACES = {
+  popup: () => <ChatPopup isOpen onClose={() => {}} />,
+  page: () => <ChatApp />,
+};
+async function mount(ui: React.ReactElement, transcript = mainKey) {
+  const view = render(<I18nProvider>{ui}</I18nProvider>);
+  await screen.findByText(`Transcript of ${transcript}`);
+  // The box's tab list, which the page reads after it connects.
+  await settle(30);
+  return view;
+}
+
+describe.each(["popup", "page"] as const)("the bell in the %s", (surface) => {
+  const mountSurface = () => mount(SURFACES[surface]());
+
+  it("is quiet with nothing open: no number, and a list that says so", async () => {
+    await mountSurface();
+    const bell = screen.getByTestId("chat-request-bell");
+    expect(bell.textContent).toBe("notifications");
+    await waitFor(() => expect(bell.getAttribute("aria-label")).toBe("Nothing is waiting for you"));
+    expect(within(openList()).getByText("Nothing is waiting for you")).toBeTruthy();
+  });
+
+  it("counts the open requests of several chats, and drops each at once when it is answered, cancelled or expires", async () => {
+    await mountSurface();
+    const [here, there, cancelled] = [question(MAIN), question(TAB), question(TAB)];
+    const lapsing = question(MAIN, {}, 400);
+    for (const record of [here, there, cancelled, lapsing]) raise(record);
+    expect(count()).toBe(4);
+    expect(screen.getByTestId("chat-request-bell").getAttribute("aria-label")).toBe("Waiting for you: 4");
+
+    event("question.resolved", { id: there.id, status: "answered", answers: { answers: { q: ["Yes"] } } });
+    expect(count()).toBe(3);
+    event("question.resolved", { id: cancelled.id, status: "cancelled" });
+    expect(count()).toBe(2);
+    await settle(450);
+    expect(count()).toBe(1);
+
+    // Answered on its own card, before the gateway's event says so.
+    fireEvent.click(screen.getAllByTestId("chat-ask-user-option").find((el) => el.getAttribute("data-option-label") === "Yes")!);
+    await waitFor(() => expect(count()).toBe(0));
+  });
+
+  it("restores the list from question.list on a load and a reconnect, without what ended meanwhile", async () => {
+    const [kept, ended] = [question(MAIN), question(TAB)];
+    listed = [kept, ended];
+    await mountSurface();
+    await waitFor(() => expect(count()).toBe(2));
+
+    listed = [kept];
+    act(() => sockets[0].onclose?.());
+    await waitFor(() => expect(sockets.length).toBeGreaterThan(1), { timeout: 8000 });
+    await waitFor(() => expect(count()).toBe(1));
+  });
+
+  it("never lists or counts a request of another person's chat, or one of no known chat", async () => {
+    listed = [question(ANNA_MAIN), question(ANNA_TAB)];
+    await mountSurface();
+    for (const key of [ANNA_MAIN, ANNA_TAB, "agent:main:telegram:12345", "agent:main:cron:nightly", "", undefined]) raise(question(key, {}, 2 * MINUTE));
+    event("session.approval", { sessionKey: ANNA_TAB, phase: "pending", approval: approval("ap_anna") });
+    await settle();
+    expect(count()).toBe(0);
+    expect(chimes).toBe(0);
+    openList();
+    expect(screen.queryAllByTestId("chat-request-row")).toHaveLength(0);
+  });
+
+  it("keeps the owner's requests, and another person's, from a ClawBox user's bell", async () => {
+    mainKey = ANNA_MAIN;
+    boxTabs = [{ key: ANNA_TAB, label: "Anna's tab", createdAt: 1 }];
+    window.localStorage.setItem("clawbox-chat-tabs:user:anna", JSON.stringify({ tabs: boxTabs, active: null, closed: [], seenActiveAt: 0 }));
+    await mount(surface === "popup" ? <ChatPopup isOpen onClose={() => {}} chatUser="anna" /> : <ChatApp chatUser="anna" />);
+    for (const key of [MAIN, TAB, "agent:main:clawbox-user-ann", "agent:main:clawbox-utab-0123456789ab-bob"]) raise(question(key));
+    expect(count()).toBe(0);
+    raise(question(ANNA_MAIN));
+    raise(question(ANNA_TAB));
+    expect(count()).toBe(2);
+    expect(openList().textContent).toContain("Anna's tab");
+  });
+
+  it("plays one sound for a live request of five minutes or less, and none for a longer, a replayed or a muted one", async () => {
+    const replayed = question(MAIN, {}, 5 * MINUTE);
+    listed = [replayed];
+    await mountSurface();
+    raise(replayed);
+    raise(question(MAIN, {}, 5 * MINUTE + 1));
+    await settle();
+    expect(chimes).toBe(0);
+
+    const urgent = question(TAB, {}, 5 * MINUTE);
+    raise(urgent);
+    raise(urgent);
+    await settle();
+    expect(chimes).toBe(1);
+
+    openList();
+    const mute = screen.getByTestId("chat-request-sound");
+    expect(mute.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(mute);
+    expect(mute.getAttribute("aria-checked")).toBe("false");
+    raise(question(MAIN, {}, MINUTE));
+    await settle();
+    fireEvent.click(mute);
+    await settle();
+    expect(chimes).toBe(1);
+    expect(count()).toBe(4);
+  });
+
+  it("stays silent, and still shows the request, when the browser blocks sound", async () => {
+    audioAllowed = false;
+    await mountSurface();
+    raise(question(MAIN, {}, MINUTE));
+    await settle(500);
+    expect(chimes).toBe(0);
+    expect(count()).toBe(1);
+  });
+
+  it("lists the urgent ones first, by chat and time left, and never a raw directive line", async () => {
+    await mountSurface();
+    raise(asked(question(MAIN), "MEDIA:/tmp/a.png\nWhich logo?"));
+    raise(asked(question(TAB, {}, 2 * MINUTE), "**Deploy** now?\nMore words"));
+    const list = openList();
+    const [first, second] = rows();
+    expect(first.getAttribute("data-urgent")).toBe("true");
+    expect(first.textContent).toMatch(/^Deploy now\?UrgentLisbon trip(2:00|1:5\d) left$/);
+    expect(second.textContent).toMatch(/^Picture · Which logo\?ClawBox(15:00|14:5\d) left$/);
+    expect(list.textContent).not.toContain("MEDIA:");
+  });
+
+  it("works from the keyboard, and closes on Escape and on a press outside", async () => {
+    await mountSurface();
+    raise(question(MAIN));
+    raise(question(TAB));
+    const bell = screen.getByTestId("chat-request-bell");
+    expect(bell.getAttribute("aria-expanded")).toBe("false");
+    openList();
+    expect(bell.getAttribute("aria-expanded")).toBe("true");
+    await waitFor(() => expect(document.activeElement).toBe(rows()[0]));
+    fireEvent.keyDown(rows()[0], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(rows()[1]);
+    fireEvent.keyDown(rows()[1], { key: "Escape" });
+    expect(screen.queryByTestId("chat-request-list")).toBeNull();
+    expect(document.activeElement).toBe(bell);
+
+    openList();
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByTestId("chat-request-list")).toBeNull();
+  });
+
+  it("lists the approvals of a chat that is not on screen, and drops a decided one", async () => {
+    approvals = { [TAB]: [approval("ap_1")] };
+    await mountSurface();
+    await waitFor(() => expect(count()).toBe(1));
+    event("session.approval", { sessionKey: MAIN, phase: "pending", approval: approval("ap_2") });
+    expect(count()).toBe(2);
+    expect(openList().textContent).toContain("rm -rf ./build");
+    event("session.approval", { sessionKey: TAB, phase: "terminal", approval: { ...approval("ap_1"), status: "denied", decision: "deny" } });
+    expect(count()).toBe(1);
+  });
+
+  it("asks the box for its tabs when a request comes from one opened since", async () => {
+    await mountSurface();
+    const fresh = "agent:main:clawbox-ffffffffffff";
+    boxTabs = [...TABS, { key: fresh, label: "From the phone", createdAt: 2 }];
+    raise(question(fresh));
+    await waitFor(() => expect(count()).toBe(1));
+    expect(openList().textContent).toContain("From the phone");
+  });
+});
+
+function approval(id: string) {
+  return {
+    id,
+    status: "pending",
+    createdAtMs: Date.now(),
+    expiresAtMs: Date.now() + 10 * MINUTE,
+    presentation: { kind: "exec", commandText: "rm -rf ./build", allowedDecisions: ["allow-once", "deny"] },
+  };
+}
+
+describe("a row of the bell's list", () => {
+  it("opens another tab at its card", async () => {
+    const record = question(TAB);
+    await mount(SURFACES.popup());
+    listed = [record];
+    raise(record);
+    expect(screen.queryByTestId("chat-ask-user")).toBeNull();
+    openList();
+    fireEvent.click(rows()[0]);
+    expect(screen.queryByTestId("chat-request-list")).toBeNull();
+    await screen.findByText(`Transcript of ${TAB}`);
+    const card = await screen.findByTestId("chat-ask-user");
+    expect(card.getAttribute("data-question-id")).toBe(record.id);
+    await waitFor(() => expect(document.activeElement).toBe(card));
+    expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(card);
+    // Answering stays in the card: opening it answered nothing.
+    expect(sent.filter((frame) => frame.method === "question.resolve")).toHaveLength(0);
+    expect(count()).toBe(1);
+  });
+
+  it("goes to the card of the chat on screen", async () => {
+    await mount(SURFACES.page());
+    raise(question(MAIN));
+    openList();
+    fireEvent.click(rows()[0]);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("chat-ask-user")));
+  });
+
+  it("on the full page, hands another chat's request to the desktop's chat, which opens it", async () => {
+    const record = question(TAB);
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign, href: window.location.href });
+    await mount(SURFACES.page());
+    raise(record);
+    openList();
+    fireEvent.click(rows()[0]);
+    expect(assign).toHaveBeenCalledWith("/");
+    cleanup();
+    vi.unstubAllGlobals();
+    installBox();
+    listed = [record];
+    const opened = vi.fn();
+    window.addEventListener("clawbox:open-chat", opened);
+    render(<I18nProvider>{SURFACES.popup()}</I18nProvider>);
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-question-id")).toBe(record.id), { timeout: 5000 });
+    expect(opened).toHaveBeenCalledTimes(1);
+    window.removeEventListener("clawbox:open-chat", opened);
+  });
+});
+
+describe("one sound, however many chats are open", () => {
+  it("rings once for two chats on one page", async () => {
+    render(<I18nProvider><ChatPopup isOpen onClose={() => {}} /><ChatApp /></I18nProvider>);
+    await waitFor(() => expect(screen.getAllByText(`Transcript of ${MAIN}`)).toHaveLength(2));
+    raise(question(MAIN, {}, MINUTE));
+    await settle(400);
+    expect(chimes).toBe(1);
+  });
+
+  it("rings once for two browser tabs", async () => {
+    await mount(SURFACES.page());
+    // A second copy of the modules is what another browser tab is: its own
+    // memory, the same localStorage.
+    vi.resetModules();
+    const [{ default: OtherChat }, { I18nProvider: OtherProvider }] = await Promise.all([import("@/components/ChatApp"), import("@/lib/i18n")]);
+    render(<OtherProvider><OtherChat /></OtherProvider>);
+    await waitFor(() => expect(screen.getAllByText(`Transcript of ${MAIN}`)).toHaveLength(2));
+    raise(question(MAIN, {}, MINUTE));
+    await settle(400);
+    expect(screen.getAllByTestId("chat-request-bell").map((bell) => bell.getAttribute("data-count"))).toEqual(["1", "1"]);
+    expect(chimes).toBe(1);
+  });
+});
+
+describe("what the list is made of", () => {
+  const request = (over: Partial<ChatRequest>): ChatRequest => ({ id: "a", kind: "question", sessionKeys: [MAIN], text: "", createdAtMs: 1000, expiresAtMs: 1000 + 5 * MINUTE, live: true, ...over });
+
+  it("calls a window of five minutes or less time-sensitive, and no other", () => {
+    expect(isTimeSensitive(request({}))).toBe(true);
+    expect(isTimeSensitive(request({ expiresAtMs: 1001 + 5 * MINUTE }))).toBe(false);
+    expect(isTimeSensitive(request({ expiresAtMs: Number.POSITIVE_INFINITY }))).toBe(false);
+  });
+
+  it("ties a request to a chat by its key, the bare main in its canonical form included", () => {
+    expect(ownChatOf({ sessionKeys: [MAIN] }, ["main", TAB])).toBe("main");
+    expect(ownChatOf({ sessionKeys: ["agent:main:subagent:x", TAB] }, [MAIN, TAB])).toBe(TAB);
+    expect(ownChatOf({ sessionKeys: [`agent:main:x:${MAIN}`, ""] }, [MAIN, "main"])).toBeNull();
+    expect(ownChatOf({ sessionKeys: ["desktop-user-anna"] }, ["desktop"])).toBeNull();
+  });
+
+  it("says Picture for a request that is only a picture", () => {
+    expect(requestText("TILES: a | b")).toEqual({ picture: true, text: "" });
+    expect(requestText("\n Which one?\nMEDIA:/x.png")).toEqual({ picture: false, text: "Which one?" });
+  });
+
+  it("writes the time left", () => {
+    expect([formatTimeLeft(65_000), formatTimeLeft(3_727_000), formatTimeLeft(-5)]).toEqual(["1:05", "1:02:07", "0:00"]);
+  });
+});

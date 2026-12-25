@@ -553,8 +553,8 @@ describe("the full-page chat stays live", () => {
   it("shows a turn the owner typed on the phone, without a reload", async () => {
     render(<ChatApp />);
     await screen.findByText(SEED_TEXT);
-    // It asks the gateway to push this conversation's appends…
-    await waitFor(() => expect(frames("sessions.messages.subscribe").map((f) => params(f).key)).toEqual([MAIN]));
+    // It asks the gateway to push this conversation's appends (beside the bell's own subscribe, which names itself)…
+    await waitFor(() => expect(frames("sessions.messages.subscribe").filter((f) => params(f).subscriptionId === undefined).map((f) => params(f).key)).toEqual([MAIN]));
 
     // …so the phone's turn, filed by the gateway, arrives as a push.
     histories[MAIN] = [...histories[MAIN], user("Sent from the phone", 800), assistant("Box heard: Sent from the phone", 850)];

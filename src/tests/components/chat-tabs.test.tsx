@@ -156,6 +156,8 @@ function installFetch() {
 
 const frames = (method: string) => sent.filter((f) => f.method === method);
 const params = (f: Record<string, unknown>) => f.params as Record<string, unknown>;
+/** The transcript subscribes: the bell's own, for the chats that are not on screen, are beside them (chat-request-bell.test.tsx). */
+const chatFrames = (method: string) => frames(method).filter((f) => params(f).subscriptionId === undefined);
 const tabs = () => screen.getAllByTestId("chat-tab");
 const tabKeys = () => tabs().map((el) => el.getAttribute("data-session-key"));
 const activeTabKey = () => tabs().find((el) => el.getAttribute("aria-selected") === "true")?.getAttribute("data-session-key");
@@ -235,8 +237,8 @@ describe("chat tabs", () => {
     expect(historyKeys).toContain(key);
     expect(screen.queryByText(SEED_TEXT)).toBeNull();
     // Pushes now come for the new key, and no longer for main.
-    expect(frames("sessions.messages.unsubscribe").map((f) => params(f).key)).toEqual([MAIN]);
-    expect(frames("sessions.messages.subscribe").map((f) => params(f).key)).toEqual([MAIN, key]);
+    expect(chatFrames("sessions.messages.unsubscribe").map((f) => params(f).key)).toEqual([MAIN]);
+    expect(chatFrames("sessions.messages.subscribe").map((f) => params(f).key)).toEqual([MAIN, key]);
     // The main conversation is untouched and nothing was sent on the owner's behalf.
     expect(frames("sessions.reset")).toHaveLength(0);
     expect(frames("chat.send")).toHaveLength(0);
@@ -263,8 +265,8 @@ describe("chat tabs", () => {
     await settle();
     expect(activeTabKey()).toBe(MAIN);
     await screen.findByText(SEED_TEXT);
-    expect(frames("sessions.messages.unsubscribe").map((f) => params(f).key)).toEqual([MAIN, key]);
-    expect(frames("sessions.messages.subscribe").map((f) => params(f).key)).toEqual([MAIN, key, MAIN]);
+    expect(chatFrames("sessions.messages.unsubscribe").map((f) => params(f).key)).toEqual([MAIN, key]);
+    expect(chatFrames("sessions.messages.subscribe").map((f) => params(f).key)).toEqual([MAIN, key, MAIN]);
   });
 
   it("shows a returned-to tab at once from what it held, then what the box gained, each message once", async () => {

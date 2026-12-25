@@ -36,6 +36,8 @@ import {
 } from '@/lib/chat-gateway-starting'
 import { ClarifyPrompt, expireClarifyCard, upsertClarifyCard, type ClarifyCardState } from '@/lib/chat-clarify'
 import { ApprovalPrompt } from '@/lib/chat-approvals'
+import { ChatRequestBell, scrollToRequest } from '@/components/ChatRequestBell'
+import { answerHeldClarify, dropHeldClarifies, heldClarifiesOf, holdClarify, takeChatHandoff, useChatApprovals, useChatRequests, type OwnRequest } from '@/lib/chat-requests'
 import { PROGRESS_CARD_CHANGED_EVENT, useGatewayProgressCard } from '@/lib/chat-progress-card'
 import { ChatProgressCard } from '@/components/ChatProgressCard'
 import { AskUserPrompt } from '@/lib/chat-ask-user'
@@ -95,7 +97,7 @@ import {
 import { describeChatSwap, reportAnthropicChatFailure, TurnLedger } from '@/lib/anthropic-chat-swap'
 import { modelFallbackNotice, ModelFallbackWatch, openProvidersSettings, reportModelFallback, type ModelFallbackSignal } from '@/lib/model-fallback-chat'
 import { RunFailureLedger, withFailureNote } from '@/lib/chat-run-failure'
-import { NEW_APP_EVENT, CHAT_MESSAGE_EVENT, FIX_ERROR_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT, VOICE_SETTINGS_CHANGED_EVENT, buildFixErrorPrompt, dispatchOpenSettingsSection, onProvidersChanged, type ChatAttachDetail, type ChatMessageDetail, type FixErrorContext, type OpenChatDetail } from '@/lib/ui-events'
+import { NEW_APP_EVENT, CHAT_MESSAGE_EVENT, FIX_ERROR_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT, VOICE_SETTINGS_CHANGED_EVENT, buildFixErrorPrompt, dispatchOpenChat, dispatchOpenSettingsSection, onProvidersChanged, type ChatAttachDetail, type ChatMessageDetail, type FixErrorContext, type OpenChatDetail } from '@/lib/ui-events'
 import { speechTextFor } from '@/lib/speech-text'
 import { sameSpokenWords, shortSpeechTextFor, shortSpeechTextFromStream } from '@/lib/short-speech-text'
 import { SKILL_CHANGE_EVENT, buildSkillChangeMessage, type SkillChangeEvent } from '@/lib/skill-change-message'
@@ -2774,6 +2776,18 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     void syncTabsRef.current()
     return bound
   }, [pickFollowTarget, commitSplit])
+  // ── The bell (TASK-3972) ──
+  // What waits on the person in any of their chats, not only the one on screen.
+  // The main chat's: a tab's own window can open no other chat. Fed the tabs'
+  // keys, not the tabs: one that only takes its name changes nothing here.
+  const tabKeyList = tabs.map(tb => tb.key).join('\n')
+  const tabKeys = useMemo(() => tabKeyList ? tabKeyList.split('\n') : [], [tabKeyList])
+  const refreshRequestTabs = useCallback(() => { void syncTabsRef.current() }, [])
+  const bell = useChatRequests({ mainKey: mainSessionKey, tabKeys, enabled: !pinned, refreshTabs: refreshRequestTabs })
+  const { approvalsReplayed } = bell
+  // `connect` keeps its first render's closure, so the socket asks through this.
+  const bellRef = useRef(bell)
+  useEffect(() => { bellRef.current = bell }, [bell])
   /**
    * A run on `key` has ended. Its busy mark goes — a tab the owner left
    * mid-run and came back to carries one too — and a tab they are NOT looking
@@ -3610,6 +3624,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           // Bound to this connection: a wait for an agent still starting ends
           // with it, and the next hello asks again.
           void subscribeSessionApprovals(wsRequest, boundKey, (replay, forKey) => {
+            bellRef.current.approvalsReplayed(replay, forKey)
             if (forKey !== sessionKeyRef.current) return
             setApprovals(prev => approvalsAfterReplay(prev, replay))
           }, { signal: controller.signal })
@@ -3696,7 +3711,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           void loadPendingQuestions(wsRequest, boundKey, (pending, forKey) => {
             if (forKey !== sessionKeyRef.current) return
             setQuestions(prev => questionsAfterReplay(prev, pending))
-          }, { signal: controller.signal })
+          }, { signal: controller.signal, all: bellRef.current.questionsReplayed })
         },
         reject: (err: Error) => {
           if (!isCurrent()) return
@@ -4264,9 +4279,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           // projected into a reviewer surface, so either may name ours.
           const forKey = typeof envelope?.sessionKey === 'string' ? envelope.sessionKey : ''
           const fromKey = typeof envelope?.sourceSessionKey === 'string' ? envelope.sourceSessionKey : ''
+          const card = readApproval(envelope?.approval)
+          if (card) bellRef.current.approvalChanged(card, [forKey, fromKey])
           if (forKey && fromKey && forKey !== sessionKeyRef.current && fromKey !== sessionKeyRef.current) return
           if (forKey && !fromKey && forKey !== sessionKeyRef.current) return
-          const card = readApproval(envelope?.approval)
           if (card) setApprovals(prev => mergeApprovalCard(prev, card))
           return
         }
@@ -4284,6 +4300,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         if (eventName === QUESTION_REQUESTED_EVENT) {
           const card = readQuestionCard(data.payload)
           if (!card) return
+          bellRef.current.questionAsked(card)
           if (!questionBelongsToSession(card.sessionKey, sessionKeyRef.current)) return
           setQuestions(prev => mergeQuestionCard(prev, card))
           return
@@ -4298,6 +4315,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         if (eventName === QUESTION_RESOLVED_EVENT) {
           const resolution = readQuestionResolution(data.payload)
           if (!resolution) return
+          bellRef.current.questionEnded(resolution)
           setQuestions(prev => questionsAfterResolution(prev, resolution))
           return
         }
@@ -5078,13 +5096,16 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     }
     const connectionSignal = connectionAbortRef.current?.signal
     void subscribeSessionApprovals(wsRequest, key, (replay, forKey) => {
+      bellRef.current.approvalsReplayed(replay, forKey)
       if (forKey !== sessionKeyRef.current) return
       setApprovals(prev => approvalsAfterReplay(prev, replay))
     }, { signal: connectionSignal })
     void loadPendingQuestions(wsRequest, key, (pending, forKey) => {
       if (forKey !== sessionKeyRef.current) return
       setQuestions(prev => questionsAfterReplay(prev, pending))
-    }, { signal: connectionSignal })
+    }, { signal: connectionSignal, all: bellRef.current.questionsReplayed })
+    // A turn that went on without this tab may be parked on a clarify.
+    setClarifies(heldClarifiesOf(key))
     lastSentThinkingRef.current = undefined
     setSessionEpoch(e => e + 1)
     const stash = tabStashRef.current.get(key)
@@ -5179,6 +5200,41 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     if (tabsRef.current.some(tb => tb.key === openTab.key)) void switchSession(openTab.key)
     else dropHandoff(openTab.key)
   }, [openTab, isOpen, status, pinned, switchSession, adoptRun])
+
+  // The approvals of the chats that are not on screen; the open one's come with
+  // its own subscribe above.
+  const otherKeys = useMemo(
+    () => mainSessionKey ? [mainSessionKey, ...tabKeys].filter(key => key !== (activeTabKey ?? mainSessionKey)) : [],
+    [mainSessionKey, tabKeys, activeTabKey],
+  )
+  useChatApprovals({
+    connected: !pinned && status === 'connected' && caps.hasLiveConnection,
+    sessionKeys: otherKeys,
+    request: wsRequest,
+    replayed: approvalsReplayed,
+  })
+  /** A row of the bell's list: its chat, at its card. */
+  const openRequest = useCallback(async (request: Pick<OwnRequest, 'id' | 'kind' | 'chatKey'>) => {
+    if (request.chatKey !== sessionKeyRef.current) await switchSession(request.chatKey)
+    scrollToRequest(request)
+  }, [switchSession])
+  // One chosen in the full-page chat, which shows the main conversation alone:
+  // it left the request here and came to this page.
+  const handedRequestRef = useRef<ReturnType<typeof takeChatHandoff>>(null)
+  useEffect(() => {
+    if (pinned) return
+    handedRequestRef.current ??= takeChatHandoff()
+    if (!handedRequestRef.current) return
+    // After the page's own effects: its listener is what opens the chat.
+    const timer = window.setTimeout(() => dispatchOpenChat(), 0)
+    return () => window.clearTimeout(timer)
+  }, [pinned])
+  useEffect(() => {
+    const handed = handedRequestRef.current
+    if (!handed || !isOpen || status !== 'connected' || !mainSessionKey) return
+    handedRequestRef.current = null
+    void openRequest(handed)
+  }, [isOpen, status, mainSessionKey, openRequest])
 
   /**
    * The + : a new tab, bound to a fresh session under the same agent. Resolves
@@ -6677,6 +6733,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // says so and goes quiet, because a red "could not send" would invite a
       // retry that can never succeed.
       if (body.status === 'expired') setClarifies(prev => expireClarifyCard(prev, requestId))
+      if (body.status === 'expired') dropHeldClarifies({ requestId })
+      else answerHeldClarify(requestId, qid, answer)
     } catch {
       // Same polite `role="status"` treatment the attachment and voice rows
       // use — the message renders inside the card, next to the control that
@@ -6878,6 +6936,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         decision,
       })
       setApprovals(prev => approvalsAfterResolve(prev, card.id, result))
+      if (approvalsAfterResolve([card], card.id, result)[0].status !== 'pending') bellRef.current.drop(card.id)
     } catch (err) {
       setApprovals(prev => approvalsAfterResolve(prev, card.id, err instanceof Error ? err : new Error('failed')))
     }
@@ -6902,6 +6961,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     try {
       const result = await wsRequest('question.resolve', { id: card.id, answers: { answers } })
       setQuestions(prev => questionsAfterResolve(prev, card.id, result))
+      if (questionsAfterResolve([card], card.id, result)[0].status !== 'pending') bellRef.current.drop(card.id)
     } catch (err) {
       setQuestions(prev => questionsAfterResolve(prev, card.id, err instanceof Error ? err : new Error('failed')))
     }
@@ -7142,12 +7202,18 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         // arrives after the turn ended belongs to nothing anyone can answer.
         else if (event.kind === 'clarify' && runIdRef.current === idempotencyKey) {
           setClarifies(prev => upsertClarifyCard(prev, event))
+          holdClarify(keyAtSend, idempotencyKey, event)
+        }
+        // The same turn, asking in a tab the owner has left: the bell's to list.
+        else if (event.kind === 'clarify' && sessionKeyRef.current !== keyAtSend) {
+          holdClarify(keyAtSend, idempotencyKey, event)
         }
         // NOT gated on the run: an expiry is precisely the frame that can
         // arrive once everything else has stopped, and a card left looking
         // answerable after it would take an answer nothing could deliver.
         else if (event.kind === 'clarifyExpire') {
           setClarifies(prev => expireClarifyCard(prev, event.requestId))
+          dropHeldClarifies({ requestId: event.requestId })
         }
       }
       // A gateway that is still starting (every restart, a network switch's
@@ -7220,7 +7286,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           if (waitingSendRef.current?.idempotencyKey === idempotencyKey) waitingSendRef.current = null
           if (startingWaitsRef.current.get(keyAtSend) === startingWait) startingWaitsRef.current.delete(keyAtSend)
         })
+      dropHeldClarifies({ runId: idempotencyKey })
     } catch (err) {
+      dropHeldClarifies({ runId: idempotencyKey })
       // A user-initiated Stop shows nothing, not an error line. Never render a
       // harness's own error text: it is written for an operator reading a log
       // and has carried an absolute device path and a session UUID into the
@@ -9452,6 +9520,16 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       : chat.label
     return { ...chat, active, busy, unread, name }
   })
+  // In one place only: the phone's bar, the fullscreen strip, or the header.
+  const renderBell = (size: number) => pinned ? null : (
+    <ChatRequestBell
+      requests={bell.requests}
+      chatName={(key) => stripTabs.find(tab => tab.key === key)?.label ?? ''}
+      onOpen={(request) => { void openRequest(request) }}
+      size={size}
+      onPointerDown={stopHeaderDrag}
+    />
+  )
   const renderViewControls = (size: number) => (
     <>
       <ChatTextSizeButton open={textSizeOpen} onToggle={() => setTextSizeOpen(open => !open)} controls={TEXT_SIZE_BAR_ID} size={size} />
@@ -9772,6 +9850,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           activity={stripActivity}
           summary={!composerOptionsOpen ? pillSummary : undefined}
         >
+          {renderBell(32)}
           {renderViewControls(32)}
         </ChatHeaderStrip>
       )}
@@ -9784,7 +9863,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           onOpenMenu={() => setPhoneMenuOpen(true)}
           title={messages.length > 0 ? activeTabLabel : undefined}
           activity={stripActivity}
-        />
+        >
+          {renderBell(44)}
+        </ChatPhoneBar>
       )}
       <div
         data-testid="chat-header"
@@ -9978,6 +10059,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             })}
           </div>
         </div>
+        {!fullscreenChat && !portraitComposer && renderBell(mobile ? 40 : 28)}
         {onOpenFull && (
           <button
             onPointerDown={stopHeaderDrag}

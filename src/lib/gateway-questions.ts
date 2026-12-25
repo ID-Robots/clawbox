@@ -369,7 +369,8 @@ export async function loadPendingQuestions(
   request: (method: string, params: unknown) => Promise<unknown>,
   key: string,
   apply: (pending: QuestionCard[], forKey: string) => void,
-  opts: { signal?: AbortSignal } = {},
+  /** `all`: the pending set of every conversation, for the bell (chat-requests.ts), which tells whose is whose itself. */
+  opts: { signal?: AbortSignal; all?: (pending: QuestionCard[]) => void } = {},
 ): Promise<void> {
   let payload: unknown;
   try {
@@ -377,8 +378,10 @@ export async function loadPendingQuestions(
   } catch {
     return;
   }
+  const pending = readQuestionList(payload);
+  opts.all?.(pending);
   apply(
-    readQuestionList(payload).filter((card) => questionBelongsToSession(card.sessionKey, key)),
+    pending.filter((card) => questionBelongsToSession(card.sessionKey, key)),
     key,
   );
 }

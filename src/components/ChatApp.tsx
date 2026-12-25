@@ -91,11 +91,13 @@ import {
   type HistoryReadOrder,
   type ReconcileTimer,
 } from '@/lib/chat-transcript-reconcile'
-import { subscribeSessionMessages } from '@/lib/gateway-approvals'
+import { APPROVAL_SESSION_EVENT, readApproval, subscribeSessionMessages } from '@/lib/gateway-approvals'
 import { AskUserPrompt } from '@/lib/chat-ask-user'
 import { ChatNextReplies } from '@/components/ChatReplySuggestions'
 import { useReplySuggestions, type FinishedTurn, type ReplySuggestion, type ReplySuggestionSource } from '@/lib/chat-reply-suggestions'
 import { useDraftWaiting } from '@/lib/chat-email-draft'
+import { ChatRequestBell, scrollToRequest } from '@/components/ChatRequestBell'
+import { answerHeldClarify, dropHeldClarifies, holdClarify, leaveChatHandoff, useChatApprovals, useChatRequests, type OwnRequest } from '@/lib/chat-requests'
 import { ClarifyPrompt, expireClarifyCard, upsertClarifyCard, type ClarifyCardState } from '@/lib/chat-clarify'
 import {
   loadPendingQuestions,
@@ -137,7 +139,7 @@ import {
   type TurnEvent,
   type TurnResult,
 } from '@/lib/harness/transport'
-import { defaultTranscriptKeyFor } from '@/lib/chat-scope'
+import { chatKeyUser, defaultTranscriptKeyFor } from '@/lib/chat-scope'
 // Staging, its refusals and its thumbnails, from the module both chats share.
 // The adapter names an attachment by its absolute path on the box, so this
 // surface stages through the same edition-neutral route the mascot chat uses
@@ -185,7 +187,7 @@ import {
   restoreWithRetry,
   type RestoreFailureKind,
 } from '@/lib/chat-session-restore'
-import { CHAT_TABS_ROUTE, MAIN_CHAT_ORIGIN } from '@/lib/chat-tabs'
+import { CHAT_TABS_ROUTE, MAIN_CHAT_ORIGIN, parseTabList, type ChatTabRecord } from '@/lib/chat-tabs'
 import { useTr } from '@/lib/i18n-floor'
 
 
@@ -417,6 +419,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   const sessionKeyRef = useRef<string>('')
   // The same key as state, for what renders from it: the progress card.
   const [boundSessionKey, setBoundSessionKey] = useState('')
+  // The bell's calls (useChatRequests below), for the socket's handlers.
+  const bellRef = useRef<ReturnType<typeof useChatRequests> | null>(null)
   const runIdRef = useRef<string | null>(null)
   // The wait for a starting gateway a send is in (dispatchSend); Stop ends it.
   const startingWaitRef = useRef<AbortController | null>(null)
@@ -593,6 +597,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     try {
       const result = await wsRequest('question.resolve', { id: card.id, answers: { answers } })
       setQuestions(prev => questionsAfterResolve(prev, card.id, result))
+      if (questionsAfterResolve([card], card.id, result)[0].status !== 'pending') bellRef.current?.drop(card.id)
     } catch (err) {
       setQuestions(prev => questionsAfterResolve(prev, card.id, err instanceof Error ? err : new Error('failed')))
     }
@@ -614,6 +619,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       if (!res.ok) throw new Error(`clarify answer refused with ${res.status}`)
       const body = await res.json().catch(() => ({})) as { status?: unknown }
       if (body.status === 'expired') setClarifies(prev => expireClarifyCard(prev, requestId))
+      if (body.status === 'expired') dropHeldClarifies({ requestId })
+      else answerHeldClarify(requestId, qid, answer)
     } catch {
       setClarifies(prev => prev.map(card => {
         if (card.requestId !== requestId) return card
@@ -740,6 +747,52 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     if (wasSendingRef.current && !sending) readLeanModelRef.current()
     wasSendingRef.current = sending
   }, [sending])
+  // ── The bell (TASK-3972) ── What waits on the person in any of their chats.
+  // This page shows the main conversation alone, so the box says which others
+  // there are; one of theirs opens in the mascot chat, on the desktop page.
+  const requestMainKey = !harnessLoaded ? '' : caps.hasLiveConnection
+    ? boundSessionKey
+    : defaultTranscriptKeyFor(chatUser ? { username: chatUser, isOwner: false } : null)
+  const [boxTabs, setBoxTabs] = useState<ChatTabRecord[]>([])
+  const readBoxTabs = useCallback(async () => {
+    try {
+      const res = await fetch(CHAT_TABS_ROUTE, { signal: AbortSignal.timeout(10_000) })
+      if (!res.ok) return
+      const answer = await res.json() as { tabs?: unknown }
+      setBoxTabs(parseTabList(answer.tabs).filter(tab => chatKeyUser(tab.key) === chatKeyUser(requestMainKey)))
+    } catch { /* offline, or an older box: the main conversation's requests still show */ }
+  }, [requestMainKey])
+  useEffect(() => {
+    if (!requestMainKey || status !== 'connected') return
+    const timer = window.setTimeout(() => { void readBoxTabs() }, 0)
+    return () => window.clearTimeout(timer)
+  }, [requestMainKey, status, readBoxTabs])
+  const boxTabKeys = useMemo(() => boxTabs.map(tab => tab.key), [boxTabs])
+  const bell = useChatRequests({ mainKey: requestMainKey, tabKeys: boxTabKeys, refreshTabs: readBoxTabs })
+  const { approvalsReplayed } = bell
+  useEffect(() => { bellRef.current = bell }, [bell])
+  const ownKeys = useMemo(() => requestMainKey ? [requestMainKey, ...boxTabKeys] : [], [requestMainKey, boxTabKeys])
+  useChatApprovals({ connected: status === 'connected' && caps.hasLiveConnection, sessionKeys: ownKeys, request: wsRequest, replayed: approvalsReplayed })
+  const openRequest = useCallback((request: OwnRequest) => {
+    if (request.chatKey === requestMainKey && request.kind !== 'approval') {
+      scrollToRequest(request)
+      return
+    }
+    leaveChatHandoff(request)
+    window.location.assign('/')
+  }, [requestMainKey])
+  const renderBell = (size: number) => (
+    <ChatRequestBell
+      requests={bell.requests}
+      chatName={(key) => {
+        const tab = boxTabs.find(tb => tb.key === key)
+        if (!tab) return 'ClawBox'
+        return tab.autoLabel && (tab.seq !== undefined || !tab.label) ? t('chat.tabUntitled', { n: tab.seq ?? 2 }) : tab.label
+      }}
+      onOpen={openRequest}
+      size={size}
+    />
+  )
   const localAiLean = harnessLoaded && (harnessId === 'hermes'
     ? chatOnLocalAi(harnessId, leanModel, null)
     : (leanModel ?? '').startsWith('llamacpp/'))
@@ -1113,7 +1166,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           void loadPendingQuestions(wsRequest, mainSessionKey, (pending, forKey) => {
             if (forKey !== sessionKeyRef.current) return
             setQuestions(prev => questionsAfterReplay(prev, pending))
-          })
+          }, { all: bellRef.current?.questionsReplayed })
         },
         reject: (err: Error) => {
           clearHandshakeTimer()
@@ -1234,13 +1287,22 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         // that question's end, which carries no key: the id is the filter.
         if (eventName === QUESTION_REQUESTED_EVENT) {
           const card = readQuestionCard(data.payload)
+          if (card) bellRef.current?.questionAsked(card)
           if (!card || !questionBelongsToSession(card.sessionKey, sessionKeyRef.current)) return
           setQuestions(prev => mergeQuestionCard(prev, card))
           return
         }
         if (eventName === QUESTION_RESOLVED_EVENT) {
           const resolution = readQuestionResolution(data.payload)
+          bellRef.current?.questionEnded(resolution)
           if (resolution) setQuestions(prev => questionsAfterResolution(prev, resolution))
+          return
+        }
+        // An approval, for the bell alone: its card is the mascot chat's.
+        if (eventName === APPROVAL_SESSION_EVENT) {
+          const envelope = data.payload as { sessionKey?: unknown; sourceSessionKey?: unknown; approval?: unknown } | undefined
+          const card = readApproval(envelope?.approval)
+          if (card) bellRef.current?.approvalChanged(card, [envelope?.sessionKey, envelope?.sourceSessionKey].filter((key): key is string => typeof key === 'string'))
           return
         }
 
@@ -1814,9 +1876,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           // Hermes parked on a question: one card per request id, so a replay
           // folds into the card on screen.
           setClarifies(prev => upsertClarifyCard(prev, event))
+          holdClarify(sessionKeyRef.current, idempotencyKey, event)
         } else if (event.kind === 'clarifyExpire') {
           // Not gated on the run: an expiry may arrive after everything else.
           setClarifies(prev => expireClarifyCard(prev, event.requestId))
+          dropHeldClarifies({ requestId: event.requestId })
         }
       }
       // A trial ClawBox's claim may still be setting up ClawBox AI (TASK-3377):
@@ -1860,6 +1924,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       })).finally(() => {
         // A clarify is a question the turn was parked on: it ends with it.
         setClarifies(prev => (prev.length === 0 ? prev : []))
+        dropHeldClarifies({ runId: idempotencyKey })
         setStartingUp(false)
         if (startingWaitRef.current === startingWait) startingWaitRef.current = null
       })
@@ -2462,6 +2527,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           onToggleHeader={setHeaderPeek}
           label={t("chat.title")}
         >
+          {renderBell(32)}
           <ChatTextSizeButton open={textSizeOpen} onToggle={() => setTextSizeOpen(open => !open)} controls={TEXT_SIZE_BAR_ID} size={32} />
           <ChatFullscreenButton fullscreen onToggle={() => setFullscreenPref(false)} size={32} />
         </ChatHeaderStrip>
@@ -2500,6 +2566,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
               style={{ minHeight: 28, padding: '2px 10px' }}
             >{t("chat.reconnect")}</button>
           )}
+          {!fullscreenChat && renderBell(phone ? 32 : 28)}
           <ChatThemeButton size={phone ? 32 : 28} />
           {/* A phone outside fullscreen: the text size and the way in. */}
           {phone && !fullscreenChat && (

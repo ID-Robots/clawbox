@@ -421,3 +421,49 @@ describe("the desktop Chat app (TASK-2943)", () => {
     });
   }
 });
+
+describe("the header's bell and a clarify (TASK-3972)", () => {
+  const count = () => screen.getByTestId("chat-request-bell").getAttribute("data-count");
+  const row = () => screen.getByTestId("chat-request-row");
+
+  it("lists it while its tab is left, opens that tab at the card, and drops it once answered", async () => {
+    await askQuestion(SINGLE);
+    expect(count()).toBe("1");
+
+    fireEvent.click(screen.getByTestId("chat-new-tab"));
+    await waitFor(() => expect(screen.getAllByTestId("chat-tab")).toHaveLength(2));
+    await waitFor(() => expect(screen.queryByTestId("chat-clarify")).toBeNull());
+    expect(count()).toBe("1");
+
+    fireEvent.click(screen.getByTestId("chat-request-bell"));
+    expect(row().textContent).toContain("Deploy to production?");
+    // The harness does not say when it stops waiting, so neither does the row.
+    expect(row().textContent).not.toMatch(/\d:\d\d/);
+    fireEvent.click(row());
+    const card = await screen.findByTestId("chat-clarify");
+    await waitFor(() => expect(document.activeElement).toBe(card));
+
+    fireEvent.click(screen.getAllByTestId("chat-clarify-choice")[0]);
+    await waitFor(() => expect(clarifyPosts).toHaveLength(1));
+    await waitFor(() => expect(count()).toBe("0"));
+  });
+
+  it("hears one asked after its tab was left, and drops it with its turn", async () => {
+    const box = installStreamingBox();
+    await send(await mountHermesChat(box), "Ship it");
+    fireEvent.click(screen.getByTestId("chat-new-tab"));
+    await waitFor(() => expect(screen.getAllByTestId("chat-tab")).toHaveLength(2));
+    await push(frame("clarify", SINGLE));
+    await waitFor(() => expect(count()).toBe("1"));
+    expect(screen.queryByTestId("chat-clarify")).toBeNull();
+    await push(frame("done", { text: "Shipped", harness: "hermes", sessionId: "s" }));
+    await push(null);
+    await waitFor(() => expect(count()).toBe("0"));
+  });
+
+  it("drops one the agent stopped waiting for", async () => {
+    await askQuestion(SINGLE);
+    await push(frame("clarifyExpire", { requestId: SINGLE.requestId }));
+    await waitFor(() => expect(count()).toBe("0"));
+  });
+});
