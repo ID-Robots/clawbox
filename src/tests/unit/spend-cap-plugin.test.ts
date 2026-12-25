@@ -184,44 +184,36 @@ print(json.dumps(out))`);
     expect(out.cloud?.message).toContain("/model gemma --provider clawlocal");
   });
 
-  it("holds Hermes' own model-list and cache-warming requests, and a web search Grok answers, in Local-only mode (TASK-3993)", () => {
+  it("reaches no AI provider, whichever code asks, and holds a web search Grok answers, in Local-only mode (TASK-3993)", () => {
+    // `.invalid` never resolves, so nothing leaves the machine with the mode off either.
     const out = py<Record<string, unknown>>(`
-import types
-from contextlib import contextmanager
+import socket, types
 layer = {"model": {"provider": "clawlocal", "default": "gemma"}}
-web = {"backend": "xai"}
-asked = []
-@contextmanager
-def stream(url, **kwargs):
-    asked.append(url)
-    yield url
-http = types.SimpleNamespace(stream=stream)
-sys.modules["agent"] = types.SimpleNamespace(model_metadata_http=http)
-class Warmer:
-    def _stale_reason(self, run): return None
-sys.modules["agent.prompt_cache_lifecycle"] = types.ModuleType("agent.prompt_cache_lifecycle")
-sys.modules["agent.prompt_cache_lifecycle.warmer"] = types.SimpleNamespace(PromptCacheWarmer=Warmer)
+config = {"web": {"backend": "xai"}, "providers": {"clawai": {"base_url": "https://clawai.invalid/api/ai"}, "clawlocal": {"base_url": "http://127.0.0.1/v1"}}, "custom_providers": [{"base_url": "http://lan.invalid:11434"}]}
+sys.modules["hermes_constants"] = types.SimpleNamespace(OPENROUTER_BASE_URL="https://openrouter.invalid/api/v1")
 sys.modules["hermes_cli"] = types.ModuleType("hermes_cli")
+sys.modules["hermes_cli.auth"] = types.SimpleNamespace(PROVIDER_REGISTRY={"known": types.SimpleNamespace(inference_base_url="https://known.invalid/v1")})
 sys.modules["hermes_cli.managed_scope"] = types.SimpleNamespace(load_managed_config=lambda strict=False: layer)
-sys.modules["hermes_cli.config"] = types.SimpleNamespace(load_config_readonly=lambda: {"web": web})
+sys.modules["hermes_cli.config"] = types.SimpleNamespace(load_config_readonly=lambda: config)
 import clawbox_spend_cap as plugin
 class Ctx:
     def register_hook(self, name, fn): pass
 plugin.register(Ctx())
-plugin.register(Ctx())
-def ask(url):
+def ask(host):
     try:
-        with http.stream(url): return "asked"
-    except ConnectionError: return "held"
+        socket.getaddrinfo(host, 443)
+        return "asked"
+    except ConnectionRefusedError: return "held"
+    except socket.gaierror: return "asked"
 search = lambda: (plugin.pre_tool_call(tool_name="web_search") or {}).get("action")
-out = {"cloud": ask("https://clawbox.com/api/ai/models"), "box": ask("http://127.0.0.1/setup-api/local-ai/llamacpp/v1/models"), "grok": search(), "warm": Warmer()._stale_reason(None)}
-web = {"backend": "tavily"}
+hosts = ["clawai.invalid", b"clawai.invalid", "Known.invalid", "openrouter.invalid", "lan.invalid", "127.0.0.1", "news.invalid"]
+out = {"on": [ask(host) for host in hosts], "grok": search()}
+config["web"] = {"backend": "tavily"}
 out["tavily"] = search()
-layer, web = {}, {"backend": "xai"}
-out["off"] = [ask("https://clawbox.com/api/ai/models"), search(), Warmer()._stale_reason(None)]
-out["asked"] = len(asked)
+layer, config["web"] = {}, {"backend": "xai"}
+out["off"] = [ask("clawai.invalid"), search()]
 print(json.dumps(out))`);
-    expect(out).toEqual({ cloud: "held", box: "asked", grok: "block", warm: "Local-only mode is on", tavily: null, off: ["asked", null, null], asked: 2 });
+    expect(out).toEqual({ on: ["held", "held", "held", "held", "held", "asked", "asked"], grok: "block", tavily: null, off: ["asked", null] });
   });
 
   it("ends a capped agent's turn with the reason, leaves an uncapped one alone, and lets a turn go when the box fails", () => {

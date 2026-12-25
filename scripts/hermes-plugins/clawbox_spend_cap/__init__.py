@@ -31,15 +31,17 @@ profile of the box loads. The mode's managed layer (src/lib/hermes-local-only.ts
 moves everything that follows the config onto the box's model; a conversation
 or job that pins a cloud model of its own does not follow it, and is refused
 before the model is asked. A layer that cannot be read refuses as well.
-Hermes also asks a provider for its model list to learn a context window, when
-it opens a conversation and before any hook, and re-sends an idle conversation
-to its provider to keep the prompt cache there warm: both are held here too.
+Hermes also contacts a provider outside any turn (model and price lists, re-sends
+that keep an idle conversation's prompt cache warm) and a running turn has no
+hook to stop its next call: with the mode on, no Hermes process that loads this
+plugin can look up an AI provider's address at all.
 """
 
 from __future__ import annotations
 
 import logging
-from contextlib import contextmanager
+import sys
+from urllib.parse import urlsplit
 
 from .spend_cap import Gate, agent_id_of, provider_of
 
@@ -65,39 +67,40 @@ def local_only_model():
         return ""
 
 
-def _hold_probes():
-    """Under the mode, no model-list request to anything but this box."""
-    from urllib.parse import urlsplit
+def _provider_hosts():
+    """Every AI provider Hermes knows or its config names, this box aside."""
+    from hermes_cli.auth import PROVIDER_REGISTRY
+    from hermes_cli.config import load_config_readonly
+    from hermes_constants import OPENROUTER_BASE_URL
 
-    from agent import model_metadata_http as http
-    if getattr(http.stream, "local_only", False):
-        return
-    ask = http.stream
-
-    @contextmanager
-    def stream(url, **kwargs):
-        if urlsplit(url).hostname not in ("127.0.0.1", "localhost", "::1") and local_only_model() is not None:
-            raise ConnectionError("Local-only mode is on")
-        with ask(url, **kwargs) as response:
-            yield response
-
-    stream.local_only = True
-    http.stream = stream
+    urls = [OPENROUTER_BASE_URL, *(getattr(row, "inference_base_url", "") for row in PROVIDER_REGISTRY.values())]
+    parts = [load_config_readonly()]
+    while parts:
+        part = parts.pop()
+        if isinstance(part, dict):
+            urls.append(part.get("base_url"))
+            parts.extend(part.values())
+        elif isinstance(part, list):
+            parts.extend(part)
+    return {urlsplit(url).hostname for url in urls if isinstance(url, str)}
 
 
-def _hold_cache_warming():
-    """Under the mode, no re-send of a conversation that was on a cloud model."""
-    from agent.prompt_cache_lifecycle.warmer import PromptCacheWarmer
-
-    stale = PromptCacheWarmer._stale_reason
-    if getattr(stale, "local_only", False):
+def _hold_connections():
+    """Under the mode, this process looks up no AI provider's address, whichever code asks."""
+    if getattr(sys, "_clawbox_local_only", False):  # an audit hook stays for the life of the process
         return
 
-    def _stale_reason(self, run):
-        return stale(self, run) if local_only_model() is None else "Local-only mode is on"
+    def hold(event, args):
+        if event not in ("socket.getaddrinfo", "socket.gethostbyname"):
+            return
+        host = args[0].decode() if isinstance(args[0], bytes) else args[0]
+        if host in (None, "localhost", "127.0.0.1", "::1") or local_only_model() is None:
+            return
+        if host.lower().rstrip(".") in _provider_hosts():
+            raise ConnectionRefusedError("Local-only mode is on: %s was not contacted" % host)
 
-    _stale_reason.local_only = True
-    PromptCacheWarmer._stale_reason = _stale_reason
+    sys.addaudithook(hold)
+    sys._clawbox_local_only = True
 
 
 def _asks_grok():
@@ -146,8 +149,4 @@ def pre_llm_call(model=None, **kwargs):
 def register(ctx) -> None:
     ctx.register_hook("pre_llm_call", pre_llm_call)
     ctx.register_hook("pre_tool_call", pre_tool_call)
-    for hold in (_hold_probes, _hold_cache_warming):
-        try:
-            hold()
-        except Exception:
-            logger.warning("clawbox_spend_cap: %s failed, so Local-only mode does not hold it", hold.__name__, exc_info=True)
+    _hold_connections()
