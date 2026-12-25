@@ -97,15 +97,23 @@ class FakeMediaRecorder {
 }
 
 class FakeAudioContext {
+  /** What the device runs at, given when no rate is asked for. */
+  static deviceRate = 48_000;
+  /** What the browser refuses: a rate of the page's choosing, or any context at all. */
+  static refuses: "rate" | "all" | null = null;
   state = "running";
-  sampleRate = 48_000;
+  sampleRate: number;
+  constructor(options?: AudioContextOptions) {
+    if (FakeAudioContext.refuses === "all" || (FakeAudioContext.refuses === "rate" && options?.sampleRate)) throw new Error("not supported");
+    this.sampleRate = options?.sampleRate ?? FakeAudioContext.deviceRate;
+  }
   /** What the microphone heard last, as an analyser hands it over: newest at the end. */
   createAnalyser() {
     return {
       fftSize: 2048,
       getFloatTimeDomainData: (out: Float32Array) => {
         const now = Date.now();
-        for (let i = 0; i < out.length; i++) out[i] = levelAt(now - (out.length - i) / 48);
+        for (let i = 0; i < out.length; i++) out[i] = levelAt(now - (out.length - i) * 1_000 / this.sampleRate);
       },
     };
   }
@@ -190,6 +198,8 @@ beforeEach(() => {
   loudness = [];
   openTracks = 0;
   streams = 0;
+  FakeAudioContext.deviceRate = 48_000;
+  FakeAudioContext.refuses = null;
   lateTick = null;
   resetHarnessCache();
   _resetSessionUserForTest();
@@ -294,7 +304,8 @@ describe("a recording started with one press", () => {
     expect(transcribeCalls).toBe(1);
   });
 
-  it("ends in a hidden tab too, where timers run once a second", async () => {
+  it.each([48_000, 96_000])("ends in a hidden tab too, where timers run once a second (device at %i Hz)", async (rate) => {
+    FakeAudioContext.deviceRate = rate;
     const button = await desktop();
     holdTime();
     const every = window.setInterval.bind(window);
@@ -306,6 +317,22 @@ describe("a recording started with one press", () => {
     await advance(SEND_AFTER_QUIET_MS + 1_500);
     expect(transcribeCalls).toBe(1);
     expect(openTracks).toBe(0);
+  });
+
+  it("still ends itself where the browser takes a microphone only at its own rate", async () => {
+    FakeAudioContext.refuses = "rate";
+    await pressAndListen();
+    await speak(1_000);
+    await advance(SEND_AFTER_QUIET_MS + 200);
+    await waitFor(() => expect(sentTexts).toEqual(["turn on the lamp"]));
+  });
+
+  it("waits for Stop where the browser gives no loudness at all", async () => {
+    FakeAudioContext.refuses = "all";
+    await pressAndListen();
+    await advance(NO_SPEECH_MS + SEND_AFTER_QUIET_MS);
+    fireEvent.click(screen.getByTestId("voice-stop"));
+    await waitFor(() => expect(sentTexts).toEqual(["turn on the lamp"]));
   });
 
   it("sends nothing when nobody speaks, and says so", async () => {
@@ -357,6 +384,22 @@ describe("the microphone never outlives the chat", () => {
     expect(openTracks).toBe(0);
     expect(await screen.findByText(/No connection to the chat/)).toBeInTheDocument();
     expect(screen.getByTestId("voice-retry")).toBeInTheDocument();
+    expect(transcribeCalls).toBe(0);
+  });
+
+  it("keeps those words for Retry when a held key is let go after the drop", async () => {
+    fireEvent.click(await desktop());
+    await listening();
+    fireEvent.click(screen.getByTestId("voice-cancel"));
+    await screen.findByTestId("voice-record");
+    holdTime();
+    fireEvent.keyDown(window, { key: HOLD_TO_TALK_KEY });
+    await listening();
+    await speak(1_000);
+    gatewayUp = false;
+    await act(async () => { FakeGatewayWs.last!.drop(); });
+    fireEvent.keyUp(window, { key: HOLD_TO_TALK_KEY });
+    expect(await screen.findByTestId("voice-retry")).toBeInTheDocument();
     expect(transcribeCalls).toBe(0);
   });
 

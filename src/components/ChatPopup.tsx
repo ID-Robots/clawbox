@@ -6686,17 +6686,26 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   useEffect(() => {
     const stream = streamRef.current
     if (voice.state !== 'recording' || !stream || typeof AudioContext === 'undefined') return
-    const context = new AudioContext()
-    const analyser = context.createAnalyser()
-    // The longest look back there is (0.7 s): a hidden tab's timers run once a
-    // second, and what was said since the last look is judged with it.
-    analyser.fftSize = 32768
-    try {
-      context.createMediaStreamSource(stream).connect(analyser)
-    } catch {
-      void context.close()
-      return
+    const listen = (options?: AudioContextOptions) => {
+      let context: AudioContext | undefined
+      try {
+        context = new AudioContext(options)
+        const analyser = context.createAnalyser()
+        // The longest look back there is (0.7 s): a hidden tab's timers run once a
+        // second, and what was said since the last look is judged with it.
+        analyser.fftSize = 32768
+        context.createMediaStreamSource(stream).connect(analyser)
+        return { context, analyser }
+      } catch {
+        void context?.close()
+        return null
+      }
     }
+    // 48 kHz whatever the device runs at: a faster one would halve that look
+    // back. A browser that takes a microphone only at its own rate gets that.
+    const ear = listen({ sampleRate: 48_000 }) ?? listen()
+    if (!ear) return
+    const { context, analyser } = ear
     void context.resume().catch(() => { /* stays suspended: nothing is judged */ })
     const samples = new Float32Array(analyser.fftSize)
     const perReading = Math.round(context.sampleRate * LEVEL_EVERY_MS / 1000)
