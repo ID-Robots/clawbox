@@ -74,6 +74,7 @@ describe("a phone paired by QR code (TASK-3703) — the same answers in both", (
     ["a device paired months ago and in use", { u: OWNER, pd: PHONE }, [row(179, 29)], { username: OWNER, isOwner: true }],
     ["a device not used for 30 days", { u: OWNER, pd: PHONE }, [row(40, 30)], null],
     ["a device in use, 180 days after its pairing", { u: OWNER, pd: PHONE }, [row(180, 0)], null],
+    ["a device that signed out itself", { u: OWNER, pd: PHONE }, [{ ...row(1, 0), signedOut: true }], null],
     ["a device row without its times", { u: OWNER, pd: PHONE }, [{ id: PHONE, username: "alice" }], null],
   ];
   it.each(DEVICE_TABLE)("%s", (_label, claims, listed, expected) => {

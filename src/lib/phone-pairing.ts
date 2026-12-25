@@ -18,13 +18,16 @@
 //   device  { id, username, account, name, pairedAt, lastSeen, codeId } under
 //           `paired_devices`; `codeId` names the code it used, so the screen
 //           showing that code knows it was spent.
-//           The phone's session cookie carries `pd: id`, and every cookie
-//           check refuses it once the id is gone (src/lib/session-identity.ts).
+//           The phone's session cookie names the id in its `pd` claim, and
+//           every cookie check refuses it once the id is gone
+//           (src/lib/session-identity.ts).
 //           The sign-in lasts while the phone is used (TASK-3923): each use
 //           moves `lastSeen` and renews the cookie (renewPairedSession), and it
 //           ends PAIRED_IDLE_SECONDS after the last one and PAIRED_MAX_SECONDS
 //           after the pairing, whichever comes first (scripts/session-cookie.js,
-//           asked by every cookie check). A row is kept only while a cookie
+//           asked by every cookie check). `signedOut`: the phone locked
+//           or signed in anew (endPairedSession), so no cookie naming it is
+//           good any more; it stays listed. A row is kept only while a cookie
 //           could still use it: within those limits, and only while the
 //           account it was paired for (`account`: that account's creation
 //           time) still exists: a user re-created under the same name is not
@@ -96,6 +99,8 @@ export interface PairedDevice {
   name: string;
   pairedAt: string;
   lastSeen: string;
+  /** Its own browser ended the session (endPairedSession): no cookie naming it is accepted. */
+  signedOut?: true;
   /** The id of the code the phone used. */
   codeId?: string;
   /** Notifications on: where its push service takes one, and the keys to encrypt it for (TASK-3704). */
@@ -363,7 +368,8 @@ export async function revokePairedDevice(viewer: SessionIdentity, id: string, no
  * Drop the rows of phones whose sessions a password change just ended:
  * every one of `username`'s, or every one at all for null (the owner's change
  * ends everyone's) — but `keep`, the phone that made the change and got a new
- * cookie. Leaves the list alone when there is nothing to drop.
+ * cookie, named by that cookie's `pd`. Leaves the list alone when there is
+ * nothing to drop.
  */
 export async function forgetPairedDevices(username: string | null, keep?: string): Promise<void> {
   await locked(async () => {
@@ -373,13 +379,36 @@ export async function forgetPairedDevices(username: string | null, keep?: string
   });
 }
 
-/** Record that a paired device was just used, at most every few minutes. Its row, or null when it is not listed. */
+/**
+ * The phone's own browser left its paired session — Lock, or a sign-in that
+ * replaces it: from here on every cookie naming the phone is refused, so a
+ * renewal answered late cannot bring the session back (TASK-3923). The phone
+ * stays in the list. `claims` are the request's cookie's, VERIFIED; any other
+ * session is left alone. Throws when it cannot be recorded.
+ */
+export async function endPairedSession(claims: Record<string, unknown> | null): Promise<void> {
+  const id = claims?.pd;
+  if (id === undefined) return;
+  await locked(async () => {
+    const devices = readDevices(await get(PAIRED_DEVICES_CONFIG_KEY));
+    const device = devices.find((d) => d.id === id);
+    if (!device || device.signedOut) return;
+    device.signedOut = true;
+    await setMany({ [PAIRED_DEVICES_CONFIG_KEY]: devices });
+  });
+}
+
+/**
+ * Record that the paired device a cookie's `pd` names was just used, at most
+ * every few minutes. Its row, or null when it is not listed or signed out.
+ */
 export async function touchPairedDevice(id: unknown, now = Date.now()): Promise<PairedDevice | null> {
   if (typeof id !== "string" || !DEVICE_ID_RE.test(id)) return null;
   return locked(async () => {
     const devices = readDevices(await get(PAIRED_DEVICES_CONFIG_KEY));
     const device = devices.find((d) => d.id === id);
-    if (!device || now - Date.parse(device.lastSeen) < LAST_SEEN_EVERY_MS) return device ?? null;
+    if (!device || device.signedOut) return null;
+    if (now - Date.parse(device.lastSeen) < LAST_SEEN_EVERY_MS) return device;
     device.lastSeen = new Date(now).toISOString();
     await setMany({ [PAIRED_DEVICES_CONFIG_KEY]: devices });
     return device;

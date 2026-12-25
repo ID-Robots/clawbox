@@ -105,13 +105,13 @@ function adminUsernames(raw, owner) {
   return admins;
 }
 
-/** config.json's `paired_devices` → Set(device id), well-formed ids of phones within their limits only. */
+/** config.json's `paired_devices` → Set(device id), well-formed ids of phones within their limits and not signed out only. */
 function pairedDeviceIds(raw) {
   const ids = new Set();
   if (!Array.isArray(raw)) return ids;
   for (const item of raw) {
     const id = typeof item === "object" && item !== null ? item.id : undefined;
-    if (typeof id === "string" && DEVICE_ID_RE.test(id) && pairedSessionEndsAt(item) > Date.now()) ids.add(id);
+    if (typeof id === "string" && DEVICE_ID_RE.test(id) && !item.signedOut && pairedSessionEndsAt(item) > Date.now()) ids.add(id);
   }
   return ids;
 }

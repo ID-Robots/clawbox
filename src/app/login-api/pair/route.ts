@@ -4,7 +4,7 @@ import { recordAudit } from "@/lib/audit-log";
 import { isTunnelRequest } from "@/lib/host-allowlist";
 import type { Locale } from "@/lib/i18n";
 import { cookieClaims } from "@/lib/owner-session";
-import { createPairingToken, PAIRED_IDLE_SECONDS, pairedCookieFlags, PAIRING_RATE_WINDOW_MS, redeemPairingToken } from "@/lib/phone-pairing";
+import { createPairingToken, endPairedSession, PAIRED_IDLE_SECONDS, pairedCookieFlags, PAIRING_RATE_WINDOW_MS, redeemPairingToken } from "@/lib/phone-pairing";
 import { sessionIdentity } from "@/lib/route-auth";
 import { translations } from "@/lib/translations";
 import { getTunnelStatus } from "@/lib/tunnel";
@@ -96,6 +96,8 @@ export async function GET(request: Request): Promise<Response> {
     { event: "login", actor: paired.username, detail: { remote: isTunnelRequest(request.headers), via: "phone_pairing" } },
     request,
   ).catch(() => undefined);
+  // This phone's earlier pairing ends with the cookie this one replaces (TASK-3923).
+  await endPairedSession(await cookieClaims(request)).catch((err) => console.error("[login] ending the paired session failed:", err));
   // Relative, so it never names the host the standalone server sees instead of the one the phone opened.
   const res = new NextResponse(null, { status: 302, headers: { Location: "/?notice=paired", ...HEADERS } });
   res.cookies.set("clawbox_session", cookie, pairedCookieFlags(request, PAIRED_IDLE_SECONDS));

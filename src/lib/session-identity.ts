@@ -77,13 +77,13 @@ export const PAIRED_DEVICES_CONFIG_KEY = "paired_devices";
 
 const DEVICE_ID_RE = /^[0-9a-f]{32}$/;
 
-/** The ids of the paired phones still listed and within their limits, the only part a cookie check needs. */
+/** The ids of the paired phones still listed, within their limits and not signed out, the only part a cookie check needs. */
 export function pairedDeviceIds(raw: unknown): ReadonlySet<string> {
   const ids = new Set<string>();
   if (!Array.isArray(raw)) return ids;
   for (const item of raw) {
     const id = typeof item === "object" && item !== null ? (item as Record<string, unknown>).id : undefined;
-    if (typeof id === "string" && DEVICE_ID_RE.test(id) && pairedSessionEndsAt(item) > Date.now()) ids.add(id);
+    if (typeof id === "string" && DEVICE_ID_RE.test(id) && !item.signedOut && pairedSessionEndsAt(item) > Date.now()) ids.add(id);
   }
   return ids;
 }

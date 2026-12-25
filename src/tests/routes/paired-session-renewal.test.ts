@@ -13,7 +13,12 @@ import path from "path";
 import { NextRequest } from "next/server";
 
 vi.mock("@/lib/tunnel", () => ({ getTunnelStatus: vi.fn(async () => ({ running: true, tunnelUrl: "https://example-box.trycloudflare.com" })) }));
-vi.mock("@/lib/audit-log", () => ({ recordAudit: vi.fn(async () => undefined) }));
+vi.mock("@/lib/audit-log", () => ({ recordAudit: vi.fn(async () => undefined), auditActorOf: vi.fn(async () => null) }));
+// A member's password is checked by a root helper: every one is right here.
+vi.mock("child_process", async (original) => {
+  const real = await original<typeof import("child_process")>();
+  return { ...real, spawn: vi.fn((_cmd, _args, options) => real.spawn("/bin/true", [], options)) };
+});
 vi.mock("@/lib/trial", () => ({ isTrialBox: vi.fn(async () => false) }));
 
 const SECRET = "paired-renewal-test-secret-0123456789abcdef";
@@ -39,6 +44,8 @@ async function boot() {
     pair: await import("@/app/login-api/pair/route"),
     devices: await import("@/app/login-api/pair/devices/route"),
     me: await import("@/app/setup-api/users/me/route"),
+    login: await import("@/app/login-api/route"),
+    logout: await import("@/app/login-api/logout/route"),
   };
 }
 
@@ -262,7 +269,7 @@ describe("Revoke and a password change", () => {
 
   it("Revoke ends it on the next request, the old cookie too, and after a restart", async () => {
     const phone = await usedPhone();
-    const revoked = await box.devices.DELETE(request(`/login-api/pair/devices?id=${claimsOf(phone.renewed).pd}`, browser(), "DELETE"));
+    const revoked = await box.devices.DELETE(request(`/login-api/pair/devices?id=${config().paired_devices[0].id}`, browser(), "DELETE"));
     expect(revoked.status).toBe(200);
     await endedNowAndAfterRestart(phone);
   });
@@ -280,7 +287,7 @@ describe("Revoke and a password change", () => {
     const first = (await pairPhone()).value;
     at(T0 + 3 * DAY);
     const byRevoke = (await box.pairing.renewPairedSession(claimsOf(first)))!.value;
-    await box.pairing.revokePairedDevice({ username: OWNER, isOwner: true }, claimsOf(first).pd);
+    await box.pairing.revokePairedDevice({ username: OWNER, isOwner: true }, config().paired_devices[0].id);
     expect(await accepted(byRevoke)).toBe(false);
     expect(await box.pairing.renewPairedSession(claimsOf(first))).toBeNull();
 
@@ -299,6 +306,70 @@ describe("Revoke and a password change", () => {
     const next = await openApp(renewed);
     at(T0 + 45 * DAY);
     expect(await accepted(next)).toBe(true);
+  });
+});
+
+describe("a renewal answered after the phone left the session", () => {
+  /** The phone, 3 days in, with a renewal the box has answered and the browser has not received yet. */
+  async function heldRenewal() {
+    const cookie = (await pairPhone()).value;
+    at(T0 + 3 * DAY);
+    const late = setCookie(await box.me.GET(request("/setup-api/users/me", cookie)))!.value;
+    expect(await accepted(late)).toBe(true);
+    return { cookie, late };
+  }
+
+  async function refusedForGood(...cookies: string[]) {
+    for (const cookie of cookies) {
+      expect(await accepted(cookie)).toBe(false);
+      const res = await box.me.GET(request("/setup-api/users/me", cookie));
+      expect([res.status, setCookie(res)]).toEqual([401, null]);
+    }
+  }
+
+  it("Lock wins: the late cookie does not sign the phone in again, after a restart either", async () => {
+    const { cookie, late } = await heldRenewal();
+    const locked = await box.logout.POST(request("/login-api/logout", cookie, "POST"));
+    expect([locked.status, setCookie(locked)]).toMatchObject([200, { value: "", maxAge: 0 }]);
+    await refusedForGood(cookie, late);
+    // One that passed the session check before Lock and renews after it.
+    expect(await box.pairing.renewPairedSession(claimsOf(cookie))).toBeNull();
+    box = await boot();
+    await refusedForGood(cookie, late);
+    // Lock is not Revoke: the phone keeps its place in the list.
+    expect(await box.pairing.listPairedDevices({ username: OWNER, isOwner: true })).toHaveLength(1);
+  });
+
+  it("Lock on one phone leaves another phone and the owner's browser signed in", async () => {
+    const other = (await pairPhone()).value;
+    const { cookie } = await heldRenewal();
+    await box.logout.POST(request("/login-api/logout", cookie, "POST"));
+    await box.logout.POST(request("/login-api/logout", browser(), "POST"));
+    expect([await accepted(cookie), await accepted(other), await accepted(browser())]).toEqual([false, true, true]);
+  });
+
+  it("a sign-in as someone else wins: the late cookie never brings the earlier account back", async () => {
+    const { cookie, late } = await heldRenewal();
+    const signIn = await box.login.POST(new Request("http://localhost/login-api", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: `clawbox_session=${cookie}` },
+      body: JSON.stringify({ username: "alice", password: "placeholder-password", duration: 86_400 }),
+    }));
+    expect(signIn.status).toBe(200);
+    expect(await accepted(setCookie(signIn)!.value)).toBe(true);
+    await refusedForGood(cookie, late);
+  });
+
+  it("pairing the same phone again wins over its earlier pairing", async () => {
+    const { cookie, late } = await heldRenewal();
+    const made = await box.pair.POST(request("/login-api/pair", browser(), "POST"));
+    const { pathname, search } = new URL(((await made.json()) as { url: string }).url);
+    // A code that does not work ends nothing.
+    expect((await box.pair.GET(request(`${pathname}?t=${"0".repeat(64)}`, cookie))).status).toBe(410);
+    expect(await accepted(late)).toBe(true);
+    const again = setCookie(await box.pair.GET(request(pathname + search, cookie)))!.value;
+    expect(await accepted(again)).toBe(true);
+    await refusedForGood(cookie, late);
   });
 });
 
