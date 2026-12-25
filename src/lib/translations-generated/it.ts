@@ -2532,6 +2532,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.title": "Competenze",
   "codingAgent.skills.verificationBeforeCompletion.about": "Il rapporto finale cita il comando di verifica eseguito e il suo output.",
   "codingAgent.skills.verificationBeforeCompletion.name": "Verifica prima della conclusione",
+  "codingAgent.skills.webArtifactsBuilder.about": "Crea pagine complesse con React e le consegna come un unico file HTML.",
+  "codingAgent.skills.webArtifactsBuilder.name": "Pagine web in un solo file",
   "codingAgent.skills.webappTesting.about": "Le app web vengono provate nel browser: clic, screenshot ed errori della console.",
   "codingAgent.skills.webappTesting.name": "Test delle app web",
   "codingAgent.start.failed": "Impossibile avviare",

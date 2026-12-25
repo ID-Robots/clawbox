@@ -1256,6 +1256,8 @@ export const sv: Record<string, string> = {
   "codingAgent.skills.webappTesting.about": "Webbappar provas i webbläsaren: klick, skärmbilder och konsolfel.",
   "codingAgent.skills.mcpBuilder.name": "Bygga MCP-servrar",
   "codingAgent.skills.mcpBuilder.about": "Bygger MCP-servrar med verktyg som en agent lätt hittar och använder rätt.",
+  "codingAgent.skills.webArtifactsBuilder.name": "Webbsidor i en fil",
+  "codingAgent.skills.webArtifactsBuilder.about": "Bygger avancerade sidor med React och levererar dem som en enda HTML-fil.",
   "codingAgent.acceptanceTitle": "Acceptanskontroller",
   "codingAgent.acceptanceStateDrafting": "Skrivs",
   "codingAgent.acceptanceStateReady": "Inte kontrollerade än",

@@ -1259,6 +1259,8 @@ export const de: Record<string, string> = {
   "codingAgent.skills.webappTesting.about": "Web-Apps werden im Browser ausprobiert: Klicks, Screenshots und Konsolenfehler.",
   "codingAgent.skills.mcpBuilder.name": "MCP-Server erstellen",
   "codingAgent.skills.mcpBuilder.about": "Erstellt MCP-Server, deren Werkzeuge ein Agent leicht findet und richtig benutzt.",
+  "codingAgent.skills.webArtifactsBuilder.name": "Webseiten in einer Datei",
+  "codingAgent.skills.webArtifactsBuilder.about": "Baut komplexe Seiten mit React und liefert sie als eine HTML-Datei.",
   "codingAgent.acceptanceTitle": "Abnahmeprüfungen",
   "codingAgent.acceptanceStateDrafting": "Wird entworfen",
   "codingAgent.acceptanceStateReady": "Noch nicht geprüft",

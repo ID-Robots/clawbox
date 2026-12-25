@@ -2532,6 +2532,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.title": "Skills",
   "codingAgent.skills.verificationBeforeCompletion.about": "The final report quotes the check command it ran and that command's output.",
   "codingAgent.skills.verificationBeforeCompletion.name": "Verification before completion",
+  "codingAgent.skills.webArtifactsBuilder.about": "Builds complex pages with React and delivers them as one HTML file.",
+  "codingAgent.skills.webArtifactsBuilder.name": "Single-file web pages",
   "codingAgent.skills.webappTesting.about": "Web apps are tried in the browser: clicks, screenshots and console errors.",
   "codingAgent.skills.webappTesting.name": "Web app testing",
   "codingAgent.start.failed": "Could not start",

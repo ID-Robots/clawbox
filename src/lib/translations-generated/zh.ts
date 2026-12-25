@@ -2532,6 +2532,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.title": "技能",
   "codingAgent.skills.verificationBeforeCompletion.about": "最终报告会引用所运行的检查命令及其输出。",
   "codingAgent.skills.verificationBeforeCompletion.name": "完成前验证",
+  "codingAgent.skills.webArtifactsBuilder.about": "用 React 构建复杂页面，并以单个 HTML 文件交付。",
+  "codingAgent.skills.webArtifactsBuilder.name": "单文件网页",
   "codingAgent.skills.webappTesting.about": "在浏览器中实际试用 Web 应用：点击、截图和控制台错误。",
   "codingAgent.skills.webappTesting.name": "Web 应用测试",
   "codingAgent.start.failed": "无法启动",

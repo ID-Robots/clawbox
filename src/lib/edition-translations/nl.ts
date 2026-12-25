@@ -1260,6 +1260,8 @@ export const nl: Record<string, string> = {
   "codingAgent.skills.webappTesting.about": "Webapps worden in de browser uitgeprobeerd: klikken, schermafbeeldingen en consolefouten.",
   "codingAgent.skills.mcpBuilder.name": "MCP-servers bouwen",
   "codingAgent.skills.mcpBuilder.about": "Bouwt MCP-servers met tools die een agent makkelijk vindt en goed gebruikt.",
+  "codingAgent.skills.webArtifactsBuilder.name": "Webpagina's in één bestand",
+  "codingAgent.skills.webArtifactsBuilder.about": "Bouwt complexe pagina's met React en levert ze als één HTML-bestand.",
   "codingAgent.acceptanceTitle": "Acceptatiecontroles",
   "codingAgent.acceptanceStateDrafting": "Wordt opgesteld",
   "codingAgent.acceptanceStateReady": "Nog niet gecontroleerd",

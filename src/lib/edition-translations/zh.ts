@@ -1270,6 +1270,8 @@ export const zh: Record<string, string> = {
   "codingAgent.skills.webappTesting.about": "在浏览器中实际试用 Web 应用：点击、截图和控制台错误。",
   "codingAgent.skills.mcpBuilder.name": "MCP 服务器构建",
   "codingAgent.skills.mcpBuilder.about": "构建 MCP 服务器，让智能体容易找到并正确使用其中的工具。",
+  "codingAgent.skills.webArtifactsBuilder.name": "单文件网页",
+  "codingAgent.skills.webArtifactsBuilder.about": "用 React 构建复杂页面，并以单个 HTML 文件交付。",
   "codingAgent.acceptanceTitle": "验收检查",
   "codingAgent.acceptanceStateDrafting": "起草中",
   "codingAgent.acceptanceStateReady": "尚未检查",

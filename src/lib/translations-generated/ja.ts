@@ -2532,6 +2532,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.title": "スキル",
   "codingAgent.skills.verificationBeforeCompletion.about": "最終報告に、実行した確認コマンドとその出力を引用します。",
   "codingAgent.skills.verificationBeforeCompletion.name": "完了前の検証",
+  "codingAgent.skills.webArtifactsBuilder.about": "React で複雑なページを作り、1 つの HTML ファイルとして納品します。",
+  "codingAgent.skills.webArtifactsBuilder.name": "単一ファイルの Web ページ",
   "codingAgent.skills.webappTesting.about": "Web アプリをブラウザーで実際に試します：クリック、スクリーンショット、コンソールのエラー。",
   "codingAgent.skills.webappTesting.name": "Web アプリのテスト",
   "codingAgent.start.failed": "開始できませんでした",

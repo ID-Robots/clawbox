@@ -1246,6 +1246,8 @@ export const bg: Record<string, string> = {
   "codingAgent.skills.webappTesting.about": "Уеб приложенията се пробват в браузъра: кликове, екранни снимки и грешки в конзолата.",
   "codingAgent.skills.mcpBuilder.name": "Създаване на MCP сървъри",
   "codingAgent.skills.mcpBuilder.about": "Създава MCP сървъри с инструменти, които агентът лесно намира и използва правилно.",
+  "codingAgent.skills.webArtifactsBuilder.name": "Уеб страници в един файл",
+  "codingAgent.skills.webArtifactsBuilder.about": "Изгражда сложни страници с React и ги предава като един HTML файл.",
   "codingAgent.acceptanceTitle": "Проверки за приемане",
   "codingAgent.acceptanceStateDrafting": "Пишат се",
   "codingAgent.acceptanceStateReady": "Още не са проверени",

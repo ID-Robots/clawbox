@@ -174,6 +174,7 @@ const BUNDLED: [id: string, source: string, licence: string][] = [
   ["frontend-design", "anthropics/skills", "Apache License"],
   ["webapp-testing", "anthropics/skills", "Apache License"],
   ["mcp-builder", "anthropics/skills", "Apache License"],
+  ["web-artifacts-builder", "anthropics/skills", "Apache License"],
 ]; // BUNDLED
 
 describe.each(BUNDLED)("the bundled skill %s", (id, source, licence) => {

@@ -2532,6 +2532,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.title": "Skills voor runs",
   "codingAgent.skills.verificationBeforeCompletion.about": "Het eindverslag citeert het uitgevoerde controlecommando en de uitvoer ervan.",
   "codingAgent.skills.verificationBeforeCompletion.name": "Verificatie vóór afronding",
+  "codingAgent.skills.webArtifactsBuilder.about": "Bouwt complexe pagina's met React en levert ze als één HTML-bestand.",
+  "codingAgent.skills.webArtifactsBuilder.name": "Webpagina's in één bestand",
   "codingAgent.skills.webappTesting.about": "Webapps worden in de browser uitgeprobeerd: klikken, schermafbeeldingen en consolefouten.",
   "codingAgent.skills.webappTesting.name": "Webapps testen",
   "codingAgent.start.failed": "Kon niet starten",

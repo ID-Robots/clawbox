@@ -1,0 +1,88 @@
+---
+name: web-artifacts-builder
+description: Use when building a web page with real state, routing or many components that must be delivered as ONE self-contained HTML file - React, TypeScript, Tailwind CSS and shadcn/ui, bundled; not for a simple page that plain HTML does well
+---
+
+<!-- Adapted for ClawBox coding runs from Anthropic's skill of the same name. Source, licence and changes: NOTICE. -->
+
+# Web Artifacts Builder
+
+One HTML file with everything inside: it opens on any computer, offline, with no server.
+
+**Stack:** React + TypeScript + Vite + Tailwind CSS 4 + shadcn/ui, inlined by `vite-plugin-singlefile`.
+
+**When not to:** a page without real state is quicker, smaller and easier to keep as plain HTML, CSS and JavaScript in one file. A task that says "no build step" or names another stack decides that for you, and so does an existing project: use its own tools.
+
+## 1. Set up
+
+The source goes in a folder of its own, `web/`, so that the delivered file and the source do not mix. Uses only `npm`; nothing is installed on the system.
+
+```bash
+npm create -y vite@latest web -- --template react-ts --no-interactive
+cd web
+npm install --silent
+npm install --silent tailwindcss @tailwindcss/vite
+npm install --silent -D vite-plugin-singlefile @types/node
+```
+
+`web/vite.config.ts`:
+
+```typescript
+import { fileURLToPath } from "node:url";
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+import { viteSingleFile } from "vite-plugin-singlefile";
+
+export default defineConfig({
+  plugins: [react(), tailwindcss(), viteSingleFile()],
+  resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
+});
+```
+
+Then:
+
+1. In `tsconfig.json` AND `tsconfig.app.json`, add `"paths": { "@/*": ["./src/*"] }` to `compilerOptions` (`tsconfig.json` has none yet: add it).
+2. Replace all of `src/index.css` with `@import "tailwindcss";`.
+3. Delete the template's demo: `src/App.css`, the files in `src/assets/` and `public/`, and the `favicon.svg` line in `index.html`. Set the `<title>`, and keep the viewport line.
+
+shadcn/ui, only the components you use:
+
+```bash
+npx -y shadcn@latest init -y -d
+npx -y shadcn@latest add -y button dialog
+```
+
+It writes them into `src/components/ui/`, where they are yours to change: `import { Button } from "@/components/ui/button"`.
+
+## 2. Build it
+
+- State in React; a hash (`#/settings`) for routing, since a file has no server to answer other paths.
+- Everything must be inside the file: import images and fonts from `src/` so they are inlined. No CDN, no remote font, no call to a server that will not be there.
+- `localStorage` works for small data. It can be blocked: catch the error and go on without it.
+- **Look:** your instructions have you use the ClawBox app styles? Take the one the task names, otherwise the one that fits. Its variables and rules decide colors and type: map them onto shadcn's variables in `src/index.css`, remove the font that `shadcn init` added, and import the style's own font files from `src/` so that they are inlined too. No such instruction: avoid what generated pages all share, which is everything centered, purple gradients, one corner radius everywhere and the Inter font.
+
+## 3. Bundle
+
+```bash
+npm run build
+```
+
+`dist/index.html` is the whole page. Copy it to the file the task names; it names none: `index.html` in the project's folder. Check that nothing points outside it, which should print nothing:
+
+```bash
+grep -oE '<(script|link|img)[^>]+(src|href)="[^"]+"' dist/index.html | grep -v '="data:'
+```
+
+## 4. Check it, once
+
+Open the DELIVERED file, not the dev server, with the run's own browser tools: `browser_view_local` on the file. Use the one or two things the page is for, look at a phone width, and fix what is wrong. No browser tools in this run: say the page was built but not looked at. That is the run's one verification pass: once it passes, report and stop.
+
+## What stays
+
+- The delivered HTML file, and `web/` with its source, so that the page can be changed later. Only when the task allows no other file: delete `web/node_modules`, move `web/` to `$CLAWBOX_RUN_ARTIFACTS_DIR` and say so.
+- Never commit `node_modules/` or `dist/`; the template's `.gitignore` covers both.
+
+## In the report
+
+Where the file is and its size, how to build it again (`cd web && npm install && npm run build`), and what it needs from outside, which should be nothing.

@@ -2532,6 +2532,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.title": "Skills för körningar",
   "codingAgent.skills.verificationBeforeCompletion.about": "Slutrapporten citerar kontrollkommandot som kördes och dess utdata.",
   "codingAgent.skills.verificationBeforeCompletion.name": "Verifiering före avslut",
+  "codingAgent.skills.webArtifactsBuilder.about": "Bygger avancerade sidor med React och levererar dem som en enda HTML-fil.",
+  "codingAgent.skills.webArtifactsBuilder.name": "Webbsidor i en fil",
   "codingAgent.skills.webappTesting.about": "Webbappar provas i webbläsaren: klick, skärmbilder och konsolfel.",
   "codingAgent.skills.webappTesting.name": "Test av webbappar",
   "codingAgent.start.failed": "Kunde inte starta",
