@@ -658,7 +658,7 @@ describe("a question about a picture (TASK-3971)", () => {
     await mountReady();
     const card = await about(`Mark every bus.\n${MEDIA}\nTILES:3x3@0,0.2,1,0.8`);
 
-    expect(screen.getByTestId("chat-ask-user-picture").getAttribute("src")).toBe(SRC);
+    expect(screen.getByTestId("chat-ask-user-picture").getAttribute("src")).toBe(`${SRC}&request=${QUESTION_ID}`);
     expect(card.textContent).toContain("Mark every bus.");
     expect(card.outerHTML).not.toMatch(/MEDIA:|TILES:/);
     const tiles = screen.getAllByTestId("chat-ask-user-tile");

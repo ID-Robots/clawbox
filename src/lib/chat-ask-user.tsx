@@ -100,7 +100,8 @@ function valuesFor(question: ShownQuestion, draft: Draft): string[] {
 }
 
 /** The picture a question is about, and the tiles on it. */
-function AskPicture({ picture, labelId, marked, once, disabled, onTile }: {
+function AskPicture({ requestId, picture, labelId, marked, once, disabled, onTile }: {
+  requestId: string;
   picture: QuestionPicture;
   labelId: string;
   marked: readonly number[];
@@ -125,7 +126,9 @@ function AskPicture({ picture, labelId, marked, once, disabled, onTile }: {
     <div className="chat-ask-picture">
       {/* eslint-disable-next-line @next/next/no-img-element -- a session-gated file off the box, not a static asset */}
       <img
-        src={src}
+        // The request's id, because the page reuses a loaded picture by its URL:
+        // a newer question about the same file would show the older picture.
+        src={`${src}&request=${encodeURIComponent(requestId)}`}
         alt={t("chat.askUser.picture")}
         data-testid="chat-ask-user-picture"
         onLoad={() => setLoaded(true)}
@@ -423,6 +426,7 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
               <>
                 {picture && (
                   <AskPicture
+                    requestId={card.id}
                     picture={picture}
                     labelId={labelId}
                     marked={entry.tiles}
