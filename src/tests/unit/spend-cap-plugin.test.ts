@@ -189,7 +189,9 @@ print(json.dumps(out))`);
     const out = py<Record<string, unknown>>(`
 import socket, types
 layer = {"model": {"provider": "clawlocal", "default": "gemma"}}
-config = {"web": {"backend": "xai"}, "providers": {"clawai": {"base_url": "https://clawai.invalid/api/ai"}, "clawlocal": {"base_url": "http://127.0.0.1/v1"}}, "custom_providers": [{"base_url": "http://lan.invalid:11434"}]}
+config = {"web": {"backend": "xai"}, "providers": {"clawai": {"base_url": "https://clawai.invalid/api/ai"}, "clawlocal": {"base_url": "http://127.0.0.1/v1"}}, "custom_providers": [{"base_url": "http://lan.invalid:11434"}],
+          "telegram": {"base_url": "http://bot-a.invalid:8081/bot"},
+          "platforms": {"telegram": {"extra": {"base_url": "http://bot-b.invalid:8081/bot"}, "channel_overrides": {"1": {"base_url": "https://route.invalid/v1"}}}}}
 sys.modules["hermes_constants"] = types.SimpleNamespace(OPENROUTER_BASE_URL="https://openrouter.invalid/api/v1")
 sys.modules["hermes_cli"] = types.ModuleType("hermes_cli")
 sys.modules["hermes_cli.auth"] = types.SimpleNamespace(PROVIDER_REGISTRY={"known": types.SimpleNamespace(inference_base_url="https://known.invalid/v1")})
@@ -206,14 +208,14 @@ def ask(host):
     except ConnectionRefusedError: return "held"
     except socket.gaierror: return "asked"
 search = lambda: (plugin.pre_tool_call(tool_name="web_search") or {}).get("action")
-hosts = ["clawai.invalid", b"clawai.invalid", "Known.invalid", "openrouter.invalid", "lan.invalid", "127.0.0.1", "news.invalid"]
+hosts = ["clawai.invalid", b"clawai.invalid", "Known.invalid", "openrouter.invalid", "lan.invalid", "route.invalid", "127.0.0.1", "news.invalid", "bot-a.invalid", "bot-b.invalid"]
 out = {"on": [ask(host) for host in hosts], "grok": search()}
 config["web"] = {"backend": "tavily"}
 out["tavily"] = search()
 layer, config["web"] = {}, {"backend": "xai"}
 out["off"] = [ask("clawai.invalid"), search()]
 print(json.dumps(out))`);
-    expect(out).toEqual({ on: ["held", "held", "held", "held", "held", "asked", "asked"], grok: "block", tavily: null, off: ["asked", null] });
+    expect(out).toEqual({ on: [...Array(6).fill("held"), ...Array(4).fill("asked")], grok: "block", tavily: null, off: ["asked", null] });
   });
 
   it("ends a capped agent's turn with the reason, leaves an uncapped one alone, and lets a turn go when the box fails", () => {

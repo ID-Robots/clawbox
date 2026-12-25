@@ -67,6 +67,13 @@ def local_only_model():
         return ""
 
 
+def _without_own_server(channel):
+    """Telegram's block without the address of the owner's own Bot API server, which is no AI. The rest can route a chat to a model."""
+    if not isinstance(channel, dict):
+        return channel
+    return {name: _without_own_server(value) if name == "extra" else value for name, value in channel.items() if name != "base_url"}
+
+
 def _provider_hosts():
     """Every AI provider Hermes knows or its config names, this box aside."""
     from hermes_cli.auth import PROVIDER_REGISTRY
@@ -79,7 +86,7 @@ def _provider_hosts():
         part = parts.pop()
         if isinstance(part, dict):
             urls.append(part.get("base_url"))
-            parts.extend(part.values())
+            parts.extend(_without_own_server(value) if name == "telegram" else value for name, value in part.items())
         elif isinstance(part, list):
             parts.extend(part)
     return {urlsplit(url).hostname for url in urls if isinstance(url, str)}
