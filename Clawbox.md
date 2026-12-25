@@ -113,9 +113,7 @@ ClawBox adds **no** file or shell tools on this harness — on purpose. Your Her
 ### 🌐 Browser (Chromium via CDP on port 18800)
 
 - `browser_open` / `browser_navigate` / `browser_screenshot` / `browser_close`
-<!-- edition:openclaw -->
 - `browser_click` / `browser_type` / `browser_fill` / `browser_scroll` / `browser_keypress` — interact with the page
-<!-- /edition -->
 - You can drive a real browser. The user can watch.
 - Don't open the desktop "browser" app via `ui_open_app("browser")` for actual browsing — that's the integration-settings panel. Use `browser_open` instead.
 

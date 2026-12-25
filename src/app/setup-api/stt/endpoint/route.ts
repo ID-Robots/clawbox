@@ -99,7 +99,8 @@ async function alignChannels(): Promise<string | null> {
     }
   } catch (err) {
     console.warn("[setup-api/stt/endpoint] could not update channel voice notes:", err instanceof Error ? err.name : typeof err);
-    return hermes ?? "Saved, but channel voice notes could not be updated — they switch over the next time the transcription engine is changed.";
+    // Said for both when both failed: a restart alone does not bring OpenClaw's list along.
+    return "Saved, but channel voice notes could not be updated — they switch over the next time the transcription engine is changed.";
   }
 }
 

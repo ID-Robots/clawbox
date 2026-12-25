@@ -87,6 +87,14 @@ afterEach(() => {
     expect(start().provider).toBeUndefined();
   });
 
+  it.each([
+    [".env", "GROQ_API_KEY = gsk_x\n"],
+    ["auth.json", JSON.stringify({ credential_pool: { "openai-api": [{ id: "a" }] } }, null, 2)],
+  ])("finds the owner's key where Hermes does (%s)", (file, text) => {
+    fs.writeFileSync(path.join(home, ".hermes", file), text);
+    expect(start({ enabled: true })).toEqual({ enabled: true });
+  });
+
   it.each(["hermes-agent/venv", "installs/ab12/environments/gen-1/venv"])("leaves a faster-whisper installed in Hermes (%s) working while ClawBox has no engine", (env) => {
     fs.mkdirSync(path.join(home, ".hermes", env, "lib/python3.14/site-packages/faster_whisper"), { recursive: true });
     expect(start({ enabled: true })).toEqual({ enabled: true });

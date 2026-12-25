@@ -25,7 +25,6 @@ startup from the device's edition lock.
 | AI configuration | in Settings (gateway-owned) | `ai_list_models`, `ai_set_provider`, `ai_set_model` |
 | Loading a Hermes plugin added after boot | — | `hermes_plugins_reload` |
 | Coding family (`bash`, file tools, web tools) | `list_directory`, `glob`, `grep`; the rest only with `CLAWBOX_MCP_CODING_TOOLS=1` | none by default — Hermes ships its own; the whole family with `CLAWBOX_MCP_CODING_TOOLS=1` |
-| Coordinate browser control (`browser_click`/`type`/`fill`/`keypress`/`scroll`) | yes | **no** — Hermes ships a richer browser toolset |
 | Coding agent (`coding_*`) | only while you have it switched on in the Coding Agent app | same |
 | Memory Shard status, Local AI, ClawBox AI usage | yes | yes |
 | Field guide (`clawbox_context`) | the OpenClaw sections of `Clawbox.md` | the Hermes sections — identity, its own skills and model, its dashboard |
@@ -65,7 +64,7 @@ installed with that very version — `docs_search`, then `docs_read` — and fol
 | `update_run` | Asks to install the waiting update — only when you asked for it in the conversation. Nothing starts until **you** tap **Update** on the confirmation the box shows on the desktop and in Telegram; the assistant cannot start a system or OpenClaw update on its own |
 | `logs_tail` / `screen_capture` | Recent logs, screenshot of the desktop |
 | `wifi_scan` / `wifi_status` / `vnc_status` | Network and remote-display state |
-| `backup_status` / `backup_list` / `backup_now` | ClawKeep backups (`backup_list` and `backup_now` on the OpenClaw edition only) |
+| `backup_status` / `backup_list` / `backup_now` | ClawKeep backups |
 | `telegram_status` | Telegram connection state |
 | `preferences_get` / `preferences_set` | Persistent user preferences |
 
@@ -142,11 +141,9 @@ Since 4.3 this is **the** browser on the box's desktop — the one you see in **
 with one profile — not a hidden browser of its own. Sites you signed in to there are signed in
 for the assistant too, you can watch it work, and it opens and closes only its own tabs.
 
-`browser_open` · `browser_navigate` · `browser_screenshot` · `browser_close` —
-both editions.
-
+`browser_open` · `browser_navigate` · `browser_screenshot` · `browser_close` ·
 `browser_click` · `browser_type` · `browser_fill` · `browser_keypress` · `browser_scroll` —
-**OpenClaw edition only**. `browser_view_local` exists only inside a Coding Agent run.
+both editions. `browser_view_local` exists only inside a Coding Agent run.
 
 `describe_image` (both editions) gives a written description of a local picture through the
 box's ClawBox AI model (`deepseek-v4-flash` while it can see, a vision fallback while it cannot).
