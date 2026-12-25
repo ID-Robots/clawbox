@@ -25,10 +25,10 @@ const CARD_MARGIN = 12
 
 /**
  * Bring a request's card into view, on whichever chat surface draws it, and
- * hand it the focus. The conversation may still be loading: waits a few seconds,
- * and gives up as soon as the reader does something else.
+ * hand it the focus. The conversation may still be loading: waits for `opened`,
+ * then a few seconds, and gives up as soon as the reader does something else.
  */
-export function scrollToRequest(request: Pick<ChatRequest, 'id' | 'kind'>): void {
+export function scrollToRequest(request: Pick<ChatRequest, 'id' | 'kind'>, opened?: Promise<unknown>): void {
   const attribute = CARD_ID[request.kind]
   const reader = new AbortController()
   for (const hand of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
@@ -56,7 +56,8 @@ export function scrollToRequest(request: Pick<ChatRequest, 'id' | 'kind'>): void
     if (looks > 0) window.setTimeout(look, 100)
     else reader.abort()
   }
-  look()
+  if (opened) void opened.then(look, () => reader.abort())
+  else look()
 }
 
 interface ChatRequestBellProps {

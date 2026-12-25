@@ -53,6 +53,9 @@ let approvals: Record<string, unknown[]> = {};
 /** How many of the bell's own subscribes the gateway refuses, and with what. */
 let refusals = 0;
 let refusal: Record<string, unknown> = {};
+/** A chat whose transcript is slow, and the answers that wait for it. */
+let slowChat = "";
+let slowAnswers: Array<() => void> = [];
 
 class FakeGatewayWs {
   static readonly OPEN = 1;
@@ -78,7 +81,9 @@ class FakeGatewayWs {
       : method === "question.resolve" ? { status: "answered", answers: { answers: { q: ["Yes"] } } }
       : method === "sessions.messages.subscribe" ? { subscribed: true, approvalReplay: { approvals: approvals[String(params.key)] ?? [], truncated: false } }
       : {};
-    setTimeout(() => this.emit({ type: "res", id, ok: true, payload: answer }), 0);
+    const reply = () => this.emit({ type: "res", id, ok: true, payload: answer });
+    if (method === "chat.history" && params.sessionKey === slowChat) slowAnswers.push(reply);
+    else setTimeout(reply, 0);
   }
   close() {}
   emit(data: unknown) { this.onmessage?.({ data: JSON.stringify(data) } as MessageEvent); }
@@ -126,6 +131,8 @@ beforeEach(() => {
   listed = [];
   approvals = {};
   refusals = 0;
+  slowChat = "";
+  slowAnswers = [];
   mainKey = MAIN;
   boxTabs = TABS;
   chimes = 0;
@@ -451,6 +458,25 @@ describe("a row of the bell's list", () => {
     document.querySelector(".chat-transcript")!.append(card);
     await settle(400);
     expect(document.activeElement).toBe(composer);
+  });
+
+  it.each([true, false])("leaves the focus to a reader who typed while the transcript loaded: %s", async (typed) => {
+    const record = question(TAB);
+    await mount(SURFACES.popup());
+    listed = [record];
+    slowChat = TAB;
+    raise(record);
+    openList();
+    fireEvent.click(rows()[0]);
+    await waitFor(() => expect(slowAnswers.length).toBeGreaterThan(0));
+    const composer = screen.getByRole("textbox", { name: /message/i });
+    act(() => composer.focus());
+    if (typed) fireEvent.keyDown(composer, { key: "h" });
+    act(() => { for (const answer of slowAnswers) answer(); });
+    await screen.findByText(`Transcript of ${TAB}`);
+    const card = await screen.findByTestId("chat-ask-user");
+    await settle(400);
+    expect(document.activeElement).toBe(typed ? composer : card);
   });
 
   it("goes to the card of the chat on screen", async () => {

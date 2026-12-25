@@ -5214,9 +5214,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     replayed: approvalsReplayed,
   })
   /** A row of the bell's list: its chat, at its card. */
-  const openRequest = useCallback(async (request: Pick<OwnRequest, 'id' | 'kind' | 'chatKey'>) => {
-    if (request.chatKey !== sessionKeyRef.current) await switchSession(request.chatKey)
-    scrollToRequest(request)
+  const openRequest = useCallback((request: Pick<OwnRequest, 'id' | 'kind' | 'chatKey'>) => {
+    scrollToRequest(request, request.chatKey === sessionKeyRef.current ? undefined : switchSession(request.chatKey))
   }, [switchSession])
   // One chosen in the full-page chat, which shows the main conversation alone:
   // it left the request here and came to this page.
@@ -5233,7 +5232,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     const handed = handedRequestRef.current
     if (!handed || !isOpen || status !== 'connected' || !mainSessionKey) return
     handedRequestRef.current = null
-    void openRequest(handed)
+    openRequest(handed)
   }, [isOpen, status, mainSessionKey, openRequest])
 
   /**
