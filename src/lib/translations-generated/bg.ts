@@ -2529,6 +2529,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.intro": "Умението е набор от указания, които изпълнението зарежда, когато са приложими. Изпълненията получават само включените тук умения и нито едно от вашите собствени. Изпълненията с OpenAI или на отдалечена машина работят без умения.",
   "codingAgent.skills.mcpBuilder.about": "Създава MCP сървъри с инструменти, които агентът лесно намира и използва правилно.",
   "codingAgent.skills.mcpBuilder.name": "Създаване на MCP сървъри",
+  "codingAgent.skills.requestingCodeReview.about": "Помощник рецензент проверява готовата работа веднъж, с точно задание.",
+  "codingAgent.skills.requestingCodeReview.name": "Преглед на кода",
   "codingAgent.skills.skillCreator.about": "Пише и подобрява умения за агенти, с ясно условие за включване и бърза проверка.",
   "codingAgent.skills.skillCreator.name": "Създаване на умения",
   "codingAgent.skills.systematicDebugging.about": "Намира и доказва първопричината за грешката, преди да промени кода.",

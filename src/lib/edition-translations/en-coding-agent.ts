@@ -852,6 +852,8 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.skills.testDrivenDevelopment.about": "Writes a failing test first, then the code that makes it pass.",
   "codingAgent.skills.writingPlans.name": "Writing plans",
   "codingAgent.skills.writingPlans.about": "Larger tasks start with a short plan of files, steps and checks.",
+  "codingAgent.skills.requestingCodeReview.name": "Requesting code review",
+  "codingAgent.skills.requestingCodeReview.about": "Has a reviewer helper check the finished work once, with a precise brief.",
   "codingAgent.acceptanceTitle": "Acceptance checks",
   "codingAgent.acceptanceStateDrafting": "Being drafted",
   "codingAgent.acceptanceStateReady": "Not checked yet",

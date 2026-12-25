@@ -2529,6 +2529,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.intro": "スキルは、該当するときに実行が読み込む手順書です。実行が使えるのはここでオンにしたスキルだけで、ご自身のスキルは使われません。OpenAI での実行とリモートマシンでの実行はスキルなしで動作します。",
   "codingAgent.skills.mcpBuilder.about": "エージェントが見つけやすく正しく使えるツールを備えた MCP サーバーを作ります。",
   "codingAgent.skills.mcpBuilder.name": "MCP サーバー作成",
+  "codingAgent.skills.requestingCodeReview.about": "完成した作業を、的確な指示を受けたレビュー担当ヘルパーが 1 回確認します。",
+  "codingAgent.skills.requestingCodeReview.name": "コードレビューの依頼",
   "codingAgent.skills.skillCreator.about": "エージェント用スキルを作成・改善し、使う条件を明確にして簡単に確認します。",
   "codingAgent.skills.skillCreator.name": "スキル作成",
   "codingAgent.skills.systematicDebugging.about": "コードを変更する前に、不具合の根本原因を突き止めて裏付けます。",

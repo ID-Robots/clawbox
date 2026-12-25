@@ -1272,6 +1272,8 @@ export const nl: Record<string, string> = {
   "codingAgent.skills.testDrivenDevelopment.about": "Schrijft eerst een test die faalt en daarna de code waarmee hij slaagt.",
   "codingAgent.skills.writingPlans.name": "Plannen schrijven",
   "codingAgent.skills.writingPlans.about": "Grotere taken beginnen met een kort plan van bestanden, stappen en controles.",
+  "codingAgent.skills.requestingCodeReview.name": "Codereview aanvragen",
+  "codingAgent.skills.requestingCodeReview.about": "Een review-helper controleert het afgeronde werk één keer, met een precieze opdracht.",
   "codingAgent.acceptanceTitle": "Acceptatiecontroles",
   "codingAgent.acceptanceStateDrafting": "Wordt opgesteld",
   "codingAgent.acceptanceStateReady": "Nog niet gecontroleerd",

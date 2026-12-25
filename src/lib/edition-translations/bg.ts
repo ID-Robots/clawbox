@@ -1258,6 +1258,8 @@ export const bg: Record<string, string> = {
   "codingAgent.skills.testDrivenDevelopment.about": "Първо пише тест, който се проваля, после кода, с който той минава.",
   "codingAgent.skills.writingPlans.name": "Писане на планове",
   "codingAgent.skills.writingPlans.about": "По-големите задачи започват с кратък план: файлове, стъпки и проверки.",
+  "codingAgent.skills.requestingCodeReview.name": "Преглед на кода",
+  "codingAgent.skills.requestingCodeReview.about": "Помощник рецензент проверява готовата работа веднъж, с точно задание.",
   "codingAgent.acceptanceTitle": "Проверки за приемане",
   "codingAgent.acceptanceStateDrafting": "Пишат се",
   "codingAgent.acceptanceStateReady": "Още не са проверени",

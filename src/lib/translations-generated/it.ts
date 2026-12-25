@@ -2529,6 +2529,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.intro": "Una competenza è un insieme di istruzioni che un'esecuzione carica quando serve. Le esecuzioni ricevono solo le competenze attivate qui e nessuna delle tue. Le esecuzioni con OpenAI o su una macchina remota funzionano senza competenze.",
   "codingAgent.skills.mcpBuilder.about": "Crea server MCP con strumenti che un agente trova e usa correttamente.",
   "codingAgent.skills.mcpBuilder.name": "Creazione di server MCP",
+  "codingAgent.skills.requestingCodeReview.about": "Un assistente revisore controlla una volta il lavoro finito, con istruzioni precise.",
+  "codingAgent.skills.requestingCodeReview.name": "Richiesta di revisione del codice",
   "codingAgent.skills.skillCreator.about": "Scrive e migliora competenze per agenti, con un'attivazione chiara e una verifica rapida.",
   "codingAgent.skills.skillCreator.name": "Creazione di competenze",
   "codingAgent.skills.systematicDebugging.about": "Trova e dimostra la causa di un errore prima di modificare il codice.",

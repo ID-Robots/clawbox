@@ -1271,6 +1271,8 @@ export const de: Record<string, string> = {
   "codingAgent.skills.testDrivenDevelopment.about": "Schreibt zuerst einen fehlschlagenden Test, dann den Code, der ihn bestehen lässt.",
   "codingAgent.skills.writingPlans.name": "Pläne schreiben",
   "codingAgent.skills.writingPlans.about": "Größere Aufgaben beginnen mit einem kurzen Plan aus Dateien, Schritten und Prüfungen.",
+  "codingAgent.skills.requestingCodeReview.name": "Code-Review anfordern",
+  "codingAgent.skills.requestingCodeReview.about": "Lässt die fertige Arbeit einmal von einem Prüf-Helfer mit genauem Auftrag ansehen.",
   "codingAgent.acceptanceTitle": "Abnahmeprüfungen",
   "codingAgent.acceptanceStateDrafting": "Wird entworfen",
   "codingAgent.acceptanceStateReady": "Noch nicht geprüft",

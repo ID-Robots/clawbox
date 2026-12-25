@@ -2529,6 +2529,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.intro": "A skill is a set of instructions a run loads when it applies. Runs get only the skills switched on here, and none of your own. Runs on OpenAI or on a remote machine work without skills.",
   "codingAgent.skills.mcpBuilder.about": "Builds MCP servers with tools an agent finds easily and uses correctly.",
   "codingAgent.skills.mcpBuilder.name": "MCP server builder",
+  "codingAgent.skills.requestingCodeReview.about": "Has a reviewer helper check the finished work once, with a precise brief.",
+  "codingAgent.skills.requestingCodeReview.name": "Requesting code review",
   "codingAgent.skills.skillCreator.about": "Writes and improves skills for agents, with a clear trigger and a quick check.",
   "codingAgent.skills.skillCreator.name": "Skill creator",
   "codingAgent.skills.systematicDebugging.about": "Finds and proves the root cause of a bug before changing any code.",

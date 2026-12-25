@@ -2529,6 +2529,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.intro": "En skill är en uppsättning instruktioner som en körning läser in när den passar. Körningar får bara de skills som är påslagna här, och inga av dina egna. Körningar via OpenAI eller på en fjärrmaskin arbetar utan skills.",
   "codingAgent.skills.mcpBuilder.about": "Bygger MCP-servrar med verktyg som en agent lätt hittar och använder rätt.",
   "codingAgent.skills.mcpBuilder.name": "Bygga MCP-servrar",
+  "codingAgent.skills.requestingCodeReview.about": "En granskningshjälpare kontrollerar det färdiga arbetet en gång, med tydliga instruktioner.",
+  "codingAgent.skills.requestingCodeReview.name": "Begära kodgranskning",
   "codingAgent.skills.skillCreator.about": "Skriver och förbättrar skills för agenter, med tydlig utlösare och en snabb kontroll.",
   "codingAgent.skills.skillCreator.name": "Skapa skills",
   "codingAgent.skills.systematicDebugging.about": "Hittar och bevisar grundorsaken till ett fel innan koden ändras.",

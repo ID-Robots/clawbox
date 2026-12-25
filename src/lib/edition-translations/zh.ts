@@ -1282,6 +1282,8 @@ export const zh: Record<string, string> = {
   "codingAgent.skills.testDrivenDevelopment.about": "先写一个会失败的测试，再写让它通过的代码。",
   "codingAgent.skills.writingPlans.name": "编写计划",
   "codingAgent.skills.writingPlans.about": "较大的任务先列出简短计划：文件、步骤和检查。",
+  "codingAgent.skills.requestingCodeReview.name": "请求代码审查",
+  "codingAgent.skills.requestingCodeReview.about": "由审查助手按明确的说明对完成的工作检查一次。",
   "codingAgent.acceptanceTitle": "验收检查",
   "codingAgent.acceptanceStateDrafting": "起草中",
   "codingAgent.acceptanceStateReady": "尚未检查",

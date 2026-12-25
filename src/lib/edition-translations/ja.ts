@@ -1273,6 +1273,8 @@ export const ja: Record<string, string> = {
   "codingAgent.skills.testDrivenDevelopment.about": "先に失敗するテストを書き、次にそれを通すコードを書きます。",
   "codingAgent.skills.writingPlans.name": "計画の作成",
   "codingAgent.skills.writingPlans.about": "大きめのタスクは、ファイル、手順、確認方法の短い計画から始めます。",
+  "codingAgent.skills.requestingCodeReview.name": "コードレビューの依頼",
+  "codingAgent.skills.requestingCodeReview.about": "完成した作業を、的確な指示を受けたレビュー担当ヘルパーが 1 回確認します。",
   "codingAgent.acceptanceTitle": "受け入れチェック",
   "codingAgent.acceptanceStateDrafting": "作成中",
   "codingAgent.acceptanceStateReady": "未チェック",

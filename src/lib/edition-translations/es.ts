@@ -1267,6 +1267,8 @@ export const es: Record<string, string> = {
   "codingAgent.skills.testDrivenDevelopment.about": "Escribe primero una prueba que falla y luego el código que la hace pasar.",
   "codingAgent.skills.writingPlans.name": "Redacción de planes",
   "codingAgent.skills.writingPlans.about": "Las tareas grandes empiezan con un plan breve de archivos, pasos y comprobaciones.",
+  "codingAgent.skills.requestingCodeReview.name": "Solicitar revisión de código",
+  "codingAgent.skills.requestingCodeReview.about": "Un asistente revisor comprueba una vez el trabajo terminado, con instrucciones precisas.",
   "codingAgent.acceptanceTitle": "Criterios de aceptación",
   "codingAgent.acceptanceStateDrafting": "Redactándose",
   "codingAgent.acceptanceStateReady": "Sin comprobar todavía",

@@ -1268,6 +1268,8 @@ export const sv: Record<string, string> = {
   "codingAgent.skills.testDrivenDevelopment.about": "Skriver först ett test som misslyckas och sedan koden som får det att gå igenom.",
   "codingAgent.skills.writingPlans.name": "Skriva planer",
   "codingAgent.skills.writingPlans.about": "Större uppgifter börjar med en kort plan över filer, steg och kontroller.",
+  "codingAgent.skills.requestingCodeReview.name": "Begära kodgranskning",
+  "codingAgent.skills.requestingCodeReview.about": "En granskningshjälpare kontrollerar det färdiga arbetet en gång, med tydliga instruktioner.",
   "codingAgent.acceptanceTitle": "Acceptanskontroller",
   "codingAgent.acceptanceStateDrafting": "Skrivs",
   "codingAgent.acceptanceStateReady": "Inte kontrollerade än",
