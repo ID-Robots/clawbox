@@ -2524,6 +2524,8 @@ const table: Record<string, string> = {
   "codingAgent.showDetails": "Visa detaljer",
   "codingAgent.showFewerProjects": "Visa färre",
   "codingAgent.skills.failed": "Det gick inte att ändra skillen.",
+  "codingAgent.skills.frontendDesign.about": "Webbsidor får en design som passar ämnet i stället för ett mallutseende.",
+  "codingAgent.skills.frontendDesign.name": "Gränssnittsdesign",
   "codingAgent.skills.intro": "En skill är en uppsättning instruktioner som en körning läser in när den passar. Körningar får bara de skills som är påslagna här, och inga av dina egna. Körningar via OpenAI eller på en fjärrmaskin arbetar utan skills.",
   "codingAgent.skills.title": "Skills för körningar",
   "codingAgent.skills.verificationBeforeCompletion.about": "Slutrapporten citerar kontrollkommandot som kördes och dess utdata.",

@@ -2524,6 +2524,8 @@ const table: Record<string, string> = {
   "codingAgent.showDetails": "Mostrar detalles",
   "codingAgent.showFewerProjects": "Mostrar menos",
   "codingAgent.skills.failed": "No se pudo cambiar la habilidad.",
+  "codingAgent.skills.frontendDesign.about": "Las páginas web reciben un diseño pensado para su tema, no un aspecto de plantilla.",
+  "codingAgent.skills.frontendDesign.name": "Diseño de interfaces",
   "codingAgent.skills.intro": "Una habilidad es un conjunto de instrucciones que una ejecución carga cuando corresponde. Las ejecuciones solo reciben las habilidades activadas aquí, y ninguna de las tuyas. Las ejecuciones con OpenAI o en una máquina remota funcionan sin habilidades.",
   "codingAgent.skills.title": "Habilidades",
   "codingAgent.skills.verificationBeforeCompletion.about": "El informe final cita el comando de comprobación que ejecutó y su salida.",

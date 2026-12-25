@@ -2524,6 +2524,8 @@ const table: Record<string, string> = {
   "codingAgent.showDetails": "显示详情",
   "codingAgent.showFewerProjects": "收起",
   "codingAgent.skills.failed": "无法更改该技能。",
+  "codingAgent.skills.frontendDesign.about": "为网页做出贴合主题的设计，而不是模板外观。",
+  "codingAgent.skills.frontendDesign.name": "前端设计",
   "codingAgent.skills.intro": "技能是一组说明，运行会在适用时加载。运行只能使用在此处开启的技能，不会使用您自己的技能。通过 OpenAI 或在远程机器上的运行不使用技能。",
   "codingAgent.skills.title": "技能",
   "codingAgent.skills.verificationBeforeCompletion.about": "最终报告会引用所运行的检查命令及其输出。",

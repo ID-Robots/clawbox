@@ -2524,6 +2524,8 @@ const table: Record<string, string> = {
   "codingAgent.showDetails": "Покажи подробности",
   "codingAgent.showFewerProjects": "Покажи по-малко",
   "codingAgent.skills.failed": "Не можа да се промени умението.",
+  "codingAgent.skills.frontendDesign.about": "Уеб страниците получават дизайн според темата си, а не шаблонен вид.",
+  "codingAgent.skills.frontendDesign.name": "Дизайн на интерфейси",
   "codingAgent.skills.intro": "Умението е набор от указания, които изпълнението зарежда, когато са приложими. Изпълненията получават само включените тук умения и нито едно от вашите собствени. Изпълненията с OpenAI или на отдалечена машина работят без умения.",
   "codingAgent.skills.title": "Умения",
   "codingAgent.skills.verificationBeforeCompletion.about": "Крайният отчет цитира командата за проверка, която е пусната, и нейния резултат.",

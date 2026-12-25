@@ -2524,6 +2524,8 @@ const table: Record<string, string> = {
   "codingAgent.showDetails": "Details tonen",
   "codingAgent.showFewerProjects": "Minder tonen",
   "codingAgent.skills.failed": "De skill kon niet worden gewijzigd.",
+  "codingAgent.skills.frontendDesign.about": "Webpagina's krijgen een ontwerp dat bij het onderwerp past in plaats van een sjabloonuiterlijk.",
+  "codingAgent.skills.frontendDesign.name": "Frontend-ontwerp",
   "codingAgent.skills.intro": "Een skill is een set instructies die een run laadt wanneer die van toepassing is. Runs krijgen alleen de skills die hier aanstaan, en geen van je eigen skills. Runs via OpenAI of op een externe machine werken zonder skills.",
   "codingAgent.skills.title": "Skills voor runs",
   "codingAgent.skills.verificationBeforeCompletion.about": "Het eindverslag citeert het uitgevoerde controlecommando en de uitvoer ervan.",

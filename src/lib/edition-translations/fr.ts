@@ -1254,6 +1254,8 @@ export const fr: Record<string, string> = {
   "codingAgent.skills.failed": "Impossible de modifier la compétence.",
   "codingAgent.skills.verificationBeforeCompletion.name": "Vérification avant la fin",
   "codingAgent.skills.verificationBeforeCompletion.about": "Le rapport final cite la commande de vérification exécutée et sa sortie.",
+  "codingAgent.skills.frontendDesign.name": "Design d'interface",
+  "codingAgent.skills.frontendDesign.about": "Les pages web reçoivent un design pensé pour leur sujet, pas un aspect de modèle.",
   "codingAgent.acceptanceTitle": "Critères d'acceptation",
   "codingAgent.acceptanceStateDrafting": "En rédaction",
   "codingAgent.acceptanceStateReady": "Pas encore vérifiés",

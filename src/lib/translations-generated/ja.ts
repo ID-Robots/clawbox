@@ -2524,6 +2524,8 @@ const table: Record<string, string> = {
   "codingAgent.showDetails": "詳細を表示",
   "codingAgent.showFewerProjects": "表示を減らす",
   "codingAgent.skills.failed": "スキルを変更できませんでした。",
+  "codingAgent.skills.frontendDesign.about": "Web ページを、ひな形ではなく内容に合わせたデザインにします。",
+  "codingAgent.skills.frontendDesign.name": "フロントエンドデザイン",
   "codingAgent.skills.intro": "スキルは、該当するときに実行が読み込む手順書です。実行が使えるのはここでオンにしたスキルだけで、ご自身のスキルは使われません。OpenAI での実行とリモートマシンでの実行はスキルなしで動作します。",
   "codingAgent.skills.title": "スキル",
   "codingAgent.skills.verificationBeforeCompletion.about": "最終報告に、実行した確認コマンドとその出力を引用します。",

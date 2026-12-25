@@ -1250,6 +1250,8 @@ export const sv: Record<string, string> = {
   "codingAgent.skills.failed": "Det gick inte att ändra skillen.",
   "codingAgent.skills.verificationBeforeCompletion.name": "Verifiering före avslut",
   "codingAgent.skills.verificationBeforeCompletion.about": "Slutrapporten citerar kontrollkommandot som kördes och dess utdata.",
+  "codingAgent.skills.frontendDesign.name": "Gränssnittsdesign",
+  "codingAgent.skills.frontendDesign.about": "Webbsidor får en design som passar ämnet i stället för ett mallutseende.",
   "codingAgent.acceptanceTitle": "Acceptanskontroller",
   "codingAgent.acceptanceStateDrafting": "Skrivs",
   "codingAgent.acceptanceStateReady": "Inte kontrollerade än",

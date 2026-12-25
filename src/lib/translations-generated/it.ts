@@ -2524,6 +2524,8 @@ const table: Record<string, string> = {
   "codingAgent.showDetails": "Mostra dettagli",
   "codingAgent.showFewerProjects": "Mostra meno",
   "codingAgent.skills.failed": "Impossibile modificare la competenza.",
+  "codingAgent.skills.frontendDesign.about": "Le pagine web ricevono un design pensato per il loro tema, non un aspetto da modello.",
+  "codingAgent.skills.frontendDesign.name": "Design delle interfacce",
   "codingAgent.skills.intro": "Una competenza è un insieme di istruzioni che un'esecuzione carica quando serve. Le esecuzioni ricevono solo le competenze attivate qui e nessuna delle tue. Le esecuzioni con OpenAI o su una macchina remota funzionano senza competenze.",
   "codingAgent.skills.title": "Competenze",
   "codingAgent.skills.verificationBeforeCompletion.about": "Il rapporto finale cita il comando di verifica eseguito e il suo output.",

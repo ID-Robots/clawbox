@@ -834,6 +834,8 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.skills.failed": "Couldn't change the skill.",
   "codingAgent.skills.verificationBeforeCompletion.name": "Verification before completion",
   "codingAgent.skills.verificationBeforeCompletion.about": "The final report quotes the check command it ran and that command's output.",
+  "codingAgent.skills.frontendDesign.name": "Frontend design",
+  "codingAgent.skills.frontendDesign.about": "Web pages get a design made for their subject instead of a template look.",
   "codingAgent.acceptanceTitle": "Acceptance checks",
   "codingAgent.acceptanceStateDrafting": "Being drafted",
   "codingAgent.acceptanceStateReady": "Not checked yet",

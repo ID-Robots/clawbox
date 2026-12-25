@@ -1255,6 +1255,8 @@ export const ja: Record<string, string> = {
   "codingAgent.skills.failed": "スキルを変更できませんでした。",
   "codingAgent.skills.verificationBeforeCompletion.name": "完了前の検証",
   "codingAgent.skills.verificationBeforeCompletion.about": "最終報告に、実行した確認コマンドとその出力を引用します。",
+  "codingAgent.skills.frontendDesign.name": "フロントエンドデザイン",
+  "codingAgent.skills.frontendDesign.about": "Web ページを、ひな形ではなく内容に合わせたデザインにします。",
   "codingAgent.acceptanceTitle": "受け入れチェック",
   "codingAgent.acceptanceStateDrafting": "作成中",
   "codingAgent.acceptanceStateReady": "未チェック",

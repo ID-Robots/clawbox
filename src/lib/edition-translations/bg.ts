@@ -1240,6 +1240,8 @@ export const bg: Record<string, string> = {
   "codingAgent.skills.failed": "Не можа да се промени умението.",
   "codingAgent.skills.verificationBeforeCompletion.name": "Проверка преди завършване",
   "codingAgent.skills.verificationBeforeCompletion.about": "Крайният отчет цитира командата за проверка, която е пусната, и нейния резултат.",
+  "codingAgent.skills.frontendDesign.name": "Дизайн на интерфейси",
+  "codingAgent.skills.frontendDesign.about": "Уеб страниците получават дизайн според темата си, а не шаблонен вид.",
   "codingAgent.acceptanceTitle": "Проверки за приемане",
   "codingAgent.acceptanceStateDrafting": "Пишат се",
   "codingAgent.acceptanceStateReady": "Още не са проверени",

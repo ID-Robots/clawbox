@@ -1249,6 +1249,8 @@ export const es: Record<string, string> = {
   "codingAgent.skills.failed": "No se pudo cambiar la habilidad.",
   "codingAgent.skills.verificationBeforeCompletion.name": "Verificación antes de terminar",
   "codingAgent.skills.verificationBeforeCompletion.about": "El informe final cita el comando de comprobación que ejecutó y su salida.",
+  "codingAgent.skills.frontendDesign.name": "Diseño de interfaces",
+  "codingAgent.skills.frontendDesign.about": "Las páginas web reciben un diseño pensado para su tema, no un aspecto de plantilla.",
   "codingAgent.acceptanceTitle": "Criterios de aceptación",
   "codingAgent.acceptanceStateDrafting": "Redactándose",
   "codingAgent.acceptanceStateReady": "Sin comprobar todavía",
