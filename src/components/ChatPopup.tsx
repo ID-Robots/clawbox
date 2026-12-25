@@ -6816,6 +6816,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // owner may be in another tab by the time the reply lands, and painting
     // it there would put one conversation inside another.
     const keyAtSend = sessionKeyRef.current
+    const roleAtSend = roleTabIdentity(keyAtSend)
     if (!attach) {
       // Tell the box this is where the owner is now, so the phone (or the
       // desktop) they pick up next opens this conversation (TASK-1364). Best
@@ -6921,6 +6922,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           idempotencyKey,
           // Every try to the conversation it was typed in, a tab switch during the wait included.
           sessionKey: keyAtSend,
+          role: roleAtSend,
           // Ignored by a harness with no such dial. Read here, at send time, so a
           // pill changed mid-run applies to the NEXT turn rather than
           // retroactively to this one.
@@ -7130,7 +7132,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // where the batch card appears.
     void settleEmailDrafts()
     runIdRef.current = null
-  }, [adapter, applyToolEvent, nudgeCodingAgent, refreshCodingAgent, nudgeClawdleCards, clearToolCalls, clearClarifies, settleEmailDrafts, settleRun, applyStreaming, refreshChatModelState, noteConversationModel])
+  }, [adapter, applyToolEvent, nudgeCodingAgent, refreshCodingAgent, nudgeClawdleCards, clearToolCalls, clearClarifies, settleEmailDrafts, settleRun, applyStreaming, refreshChatModelState, noteConversationModel, roleTabIdentity])
   useEffect(() => { dispatchTurnRef.current = dispatchTurn }, [dispatchTurn])
 
   // Follow a turn the box is still running for the conversation on screen

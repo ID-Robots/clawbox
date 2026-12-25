@@ -481,8 +481,11 @@ export class HermesAdapter implements HarnessAdapter {
     // Read NOW, once, for both requests: the owner may be in another tab by
     // the time the box has answered the first, and the words after the command
     // belong to the conversation the command was typed in — not to whichever
-    // one is on screen by then.
-    const ctx = this.context();
+    // one is on screen by then. Nor is it the one on screen when the turn was
+    // held before it came here (a trial box getting ClawBox AI ready): a turn
+    // that names its conversation goes to that one, and to that one's role.
+    const { devicePairing, modelsReady, ...shown } = this.context();
+    const ctx = { devicePairing, modelsReady, ...(req.sessionKey === undefined ? shown : { sessionKey: req.sessionKey, ...req.role }) };
     const typed = req.attachments.length === 0 ? typedResetCommand(req.text) : null;
     if (!typed?.tail) return (await this.postTurn(ctx, req, onEvent)).result;
     const started = await this.postTurn(ctx, req);

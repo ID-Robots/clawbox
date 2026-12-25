@@ -7,6 +7,8 @@ import { resetHarnessCache } from "@/lib/client-harness";
 import { OPEN_AGENT_ROLE_CHAT_EVENT, type OpenAgentRoleChatDetail } from "@/lib/agent-roles";
 import { installHermesBox, mountHermesChat, type HermesBox } from "@/tests/helpers/hermes-chat-box";
 import { translations } from "@/lib/translations";
+import { _resetTrialClawaiForTest } from "@/lib/trial-client";
+import { _resetSessionUserForTest } from "@/lib/use-session-user";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -713,6 +715,39 @@ describe("a role chat on Hermes", () => {
     fireEvent.keyDown(inWindow, { key: "Enter", shiftKey: false });
     await waitFor(() => expect(box.chatPosts).toHaveLength(1));
     expect(box.chatPosts[0]).toMatchObject({ message: "/reset", agent: ROLE.agentId, install: 1_700_000_000_000 });
+  });
+
+  it("a message held while a trial box gets ClawBox AI ready goes to the role it was typed for, not to the tab on screen by then", async () => {
+    installRoles();
+    _resetSessionUserForTest();
+    _resetTrialClawaiForTest();
+    let clawai = "starting";
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/setup-api/users/me") return { ok: true, json: async () => ({ username: "owner", isOwner: true, multiUser: false, orgMode: false, trial: true }) };
+      if (url === "/setup-api/trial") return { ok: true, json: async () => ({ trial: true, passwordPending: false, clawai }) };
+      return base(input, init);
+    }));
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    await settle(80);
+    const key = activeTab()!.getAttribute("data-session-key")!;
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "for the role alone" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(screen.getAllByText(translations.en["chat.clawaiGettingReady"]).length).toBeGreaterThan(0));
+    expect(box.chatPosts).toHaveLength(0);
+
+    // The owner goes back to their main chat while it waits.
+    fireEvent.click(tabs()[0]);
+    await waitFor(() => expect(activeTab()).toBe(tabs()[0]));
+    clawai = "ready";
+    await waitFor(() => expect(box.chatPosts).toHaveLength(1), { timeout: 6_000 });
+    expect(box.chatPosts[0]).toMatchObject({ message: "for the role alone", sessionKey: key, agent: ROLE.agentId, install: roleInstall });
+    _resetSessionUserForTest();
+    _resetTrialClawaiForTest();
   });
 
   it("a role tab whose role was uninstalled says so and sends nothing", async () => {
