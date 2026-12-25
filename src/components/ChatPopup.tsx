@@ -6963,7 +6963,11 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           ? UNACKNOWLEDGED_TURN_TEXT
           : err instanceof TrialClawaiNotReadyError
             ? TRIAL_CLAWAI_NOT_READY_TEXT
-            : describeChatFailure(err instanceof Error ? err.message : undefined, undefined, failureWordsRef.current)
+            : describeChatFailure(err instanceof Error ? err.message : undefined, undefined, {
+                ...failureWordsRef.current,
+                // What the Hermes route says the turn ran on.
+                ...(err instanceof HarnessError && err.cause ? { failedOn: err.cause } : {}),
+              })
       settleRun(keyAtSend, failure)
       // It failed in a tab the owner has left: the composer, the caret and
       // the pills on screen belong to the tab they are looking at now, and

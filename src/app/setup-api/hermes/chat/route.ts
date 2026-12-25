@@ -1061,7 +1061,7 @@ async function runStreamedTurn(
         timestamp: Date.now(),
         variant: "error",
       }, sessionKey);
-      send("error", { error: detail });
+      send("error", { error: detail, model: final.model, provider: final.provider });
     } else {
       send(
         "done",

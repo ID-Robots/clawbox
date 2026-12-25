@@ -266,6 +266,7 @@ async function readStreamedTurn(
   let answer = "";
   let settled: Record<string, unknown> | null = null;
   let failure = "";
+  let failedOn: unknown;
   let stopped = false;
 
   const consume = (frame: string) => {
@@ -342,6 +343,7 @@ async function readStreamedTurn(
       settled = payload;
     } else if (name === "error") {
       failure = typeof payload.error === "string" && payload.error ? payload.error : "Hermes chat failed";
+      failedOn = payload;
     } else if (name === "stopped") {
       // The box stopped the turn on the owner's word — this page's Stop or
       // another window's. Not a dropped stream, so not "cut off".
@@ -365,7 +367,7 @@ async function readStreamedTurn(
   if (buffer.trim()) consume(buffer);
 
   if (stopped) throw new HarnessError("aborted", "Stopped.");
-  if (failure) throw new HarnessError("upstream", failure);
+  if (failure) throw new HarnessError("upstream", failure, failedOn);
   if (!settled) {
     await onCutOff?.().catch(() => {});
     throw new HarnessError("upstream", "The reply was cut off before it finished.");
