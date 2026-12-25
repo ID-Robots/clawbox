@@ -634,6 +634,8 @@ export interface ChatFailureWords {
   trial?: boolean;
   /** The model and provider of a turn that failed with no `context` (Hermes): named when their plan limit is spent. */
   failedOn?: Pick<ChatRunFailureContext, "model" | "provider">;
+  /** When a failure read back from the transcript happened: "resets 3pm" counts from then. Absent: now. */
+  failedAt?: number;
 }
 
 type Say = (key: string, params?: Record<string, string | number>) => string;
@@ -841,14 +843,13 @@ const PLAN_LIMITS: ReadonlyArray<readonly [RegExp, string]> = [
 ];
 
 /** When the refusal says the window is back; null when it does not say, or that has passed. */
-function planLimitReset(raw: string, timeZone: string | null | undefined): number | null {
-  const now = Date.now();
+function planLimitReset(raw: string, timeZone: string | null | undefined, now = Date.now()): number | null {
   const epoch = /\bresets_at\\?"?\s*:\s*(\d{10})\b/.exec(raw);
   const minutes = /\btry again in ~?(\d{1,5}) min/i.exec(raw);
   const at = epoch ? Number(epoch[1]) * 1000
     : minutes ? now + Number(minutes[1]) * 60_000
     : parseLimitReset(raw, now, timeZone ?? undefined);
-  return at !== null && at > now ? at : null;
+  return at !== null && at > Date.now() ? at : null;
 }
 
 /**
@@ -856,12 +857,12 @@ function planLimitReset(raw: string, timeZone: string | null | undefined): numbe
  * which model, when it is back, and where to switch. "Wait a minute" cannot
  * work for hours or days. ClawBox AI's allowances have their own sentences.
  */
-function planLimitSentence(raw: string, context: ChatRunFailureContext | undefined, words: ChatFailureWords | undefined): string | null {
+export function planLimitSentence(raw: string, context: ChatRunFailureContext | undefined, words: ChatFailureWords | undefined): string | null {
   const key = PLAN_LIMITS.find(([re]) => re.test(raw))?.[1];
   const turn = context ?? words?.failedOn;
   if (!key || isClawaiTurn(turn) || /\bper[- ]minute\b/i.test(raw)) return null;
   const say = sayWith(words);
-  const at = planLimitReset(raw, words?.timeZone);
+  const at = planLimitReset(raw, words?.timeZone, words?.failedAt);
   const time = at === null ? null : formatFreesUpAt(new Date(at).toISOString(), { locale: words?.locale ?? "en", timeZone: words?.timeZone ?? null });
   return [
     say(key, { model: modelLabel(turn?.model), provider: providerLabel(turn?.provider ?? providerFromRef(turn?.model)) }),

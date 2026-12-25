@@ -2,7 +2,7 @@ import { boundedFiles, splitAssistantMedia } from "@/lib/chat-media";
 import { userTabKeyFor } from "@/lib/chat-scope";
 import { uuid, type ChatToolSummary } from "@/lib/chat-history-cache";
 import { isSlashCommand, typedResetCommand, type SlashCommand } from "@/lib/chat-slash-commands";
-import type { ChatRunFailureContext } from "@/lib/chat-error-text";
+import { planLimitSentence, type ChatRunFailureContext } from "@/lib/chat-error-text";
 import type { ConversationSize } from "@/lib/chat-local-fit";
 import { HERMES_AUTO_PROVIDER, hermesProviderLabel } from "@/lib/hermes-providers";
 import { confirmSessionStillValid } from "@/lib/session-expiry";
@@ -1038,7 +1038,13 @@ export class HermesAdapter implements HarnessAdapter {
         this.sessions.set(key, data.sessionId);
       }
       return {
-        messages: rows.filter(isHistoryMessage),
+        // A spent plan limit in the live line's own words (TASK-2523): the box stores the provider's.
+        messages: rows.filter(isHistoryMessage).map((row: HistoryMessage) => {
+          const text = row.variant === "error" && options?.failureWords
+            ? planLimitSentence(row.text, undefined, { ...options.failureWords, failedOn: row, failedAt: row.timestamp })
+            : null;
+          return text ? { ...row, text } : row;
+        }),
         // There is no image-generation wait to resolve on this path: the
         // OpenClaw failure notice this reports is a gateway artefact with no
         // Hermes equivalent, so the honest answer is always "no verdict".

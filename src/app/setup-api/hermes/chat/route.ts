@@ -1060,6 +1060,8 @@ async function runStreamedTurn(
         text: `Error: ${detail}`,
         timestamp: Date.now(),
         variant: "error",
+        model: final.model,
+        provider: final.provider,
       }, sessionKey);
       send("error", { error: detail, model: final.model, provider: final.provider });
     } else {
