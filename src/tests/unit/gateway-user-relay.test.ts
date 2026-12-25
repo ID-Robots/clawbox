@@ -776,9 +776,11 @@ describe("keeping a quiet user chat connected", () => {
 
   it("sends no ping to a browser socket that is no longer open", () => {
     open();
+    vi.advanceTimersByTime(30_000);
+    expect(clientWs.ping).toHaveBeenCalledTimes(1);
     clientWs.readyState = WebSocket.CLOSING;
     vi.advanceTimersByTime(60_000);
-    expect(clientWs.ping).not.toHaveBeenCalled();
+    expect(clientWs.ping).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -795,6 +797,11 @@ describe("keeping a quiet user chat connected", () => {
     expect(vi.getTimerCount()).toBe(0);
     vi.advanceTimersByTime(120_000);
     expect(clientWs.ping).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves no timer behind when the gateway cannot be dialled", () => {
+    expect(() => relay.relayUserChat({ clientWs, username: "alice", token: "gw-token", identity: null, connectUpstream: () => { throw new Error("bad address"); } })).toThrow("bad address");
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("starts no timer when there is no gateway token", () => {

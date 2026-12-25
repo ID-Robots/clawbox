@@ -789,13 +789,13 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
   });
   clientWs.on("close", () => closeBoth(1000));
   clientWs.on("error", () => closeBoth(1011));
+
+  upstream = connectUpstream();
   // Keep-alive only: a missing pong never ends the chat.
   pingTimer = setInterval(() => {
     if (clientWs.readyState === WebSocket.OPEN) clientWs.ping();
   }, CLIENT_PING_MS);
   pingTimer.unref();
-
-  upstream = connectUpstream();
   upstream.on("open", () => {
     for (const raw of queued.splice(0)) handleClient(raw);
   });
