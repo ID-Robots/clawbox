@@ -372,7 +372,9 @@ describe("a row of the bell's list", () => {
     const transcript = card.closest<HTMLElement>(".chat-transcript")!;
     vi.spyOn(card, "getBoundingClientRect").mockImplementation(() => ({ top: 500 - transcript.scrollTop }) as DOMRect);
     transcript.scrollTop = 900;
+    act(() => screen.getByRole("textbox", { name: /message/i }).focus());
     await waitFor(() => expect(transcript.scrollTop).toBe(488));
+    expect(document.activeElement).toBe(card);
     // Until the reader moves.
     fireEvent.wheel(transcript);
     transcript.scrollTop = 900;

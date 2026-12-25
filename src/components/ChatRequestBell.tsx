@@ -34,9 +34,9 @@ export function scrollToRequest(request: Pick<ChatRequest, 'id' | 'kind'>, tries
     return
   }
   if (card.tabIndex < 0) card.tabIndex = -1
-  card.focus({ preventScroll: true })
-  // A chat that opens goes to its newest line, which may be after this and
-  // below the card: held here for two seconds, or until the reader does something.
+  // A chat that opens goes to its newest line and puts the focus in its composer,
+  // either of which may be after this: the card keeps both for two seconds, or
+  // until the reader does something.
   const reader = new AbortController()
   for (const hand of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
     window.addEventListener(hand, () => reader.abort(), { capture: true, passive: true, signal: reader.signal })
@@ -44,6 +44,7 @@ export function scrollToRequest(request: Pick<ChatRequest, 'id' | 'kind'>, tries
   let looks = 20
   const look = () => {
     if (reader.signal.aborted) return
+    if (!card.contains(document.activeElement)) card.focus({ preventScroll: true })
     const view = card.closest('.chat-transcript')
     if (view) view.scrollTop += card.getBoundingClientRect().top - view.getBoundingClientRect().top - CARD_MARGIN
     looks -= 1
