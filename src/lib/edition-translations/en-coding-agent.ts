@@ -844,6 +844,8 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.skills.webArtifactsBuilder.about": "Builds complex pages with React and delivers them as one HTML file.",
   "codingAgent.skills.skillCreator.name": "Skill creator",
   "codingAgent.skills.skillCreator.about": "Writes and improves skills for agents, with a clear trigger and a quick check.",
+  "codingAgent.skills.themeFactory.name": "Theme factory",
+  "codingAgent.skills.themeFactory.about": "Gives slides, documents and pages one of ten color and font themes, or a new one.",
   "codingAgent.acceptanceTitle": "Acceptance checks",
   "codingAgent.acceptanceStateDrafting": "Being drafted",
   "codingAgent.acceptanceStateReady": "Not checked yet",

@@ -1274,6 +1274,8 @@ export const zh: Record<string, string> = {
   "codingAgent.skills.webArtifactsBuilder.about": "用 React 构建复杂页面，并以单个 HTML 文件交付。",
   "codingAgent.skills.skillCreator.name": "技能创建",
   "codingAgent.skills.skillCreator.about": "为智能体编写和改进技能，触发条件清晰，并做快速检查。",
+  "codingAgent.skills.themeFactory.name": "主题工坊",
+  "codingAgent.skills.themeFactory.about": "为幻灯片、文档和网页套用十种配色与字体主题之一，或新建主题。",
   "codingAgent.acceptanceTitle": "验收检查",
   "codingAgent.acceptanceStateDrafting": "起草中",
   "codingAgent.acceptanceStateReady": "尚未检查",

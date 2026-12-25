@@ -1250,6 +1250,8 @@ export const bg: Record<string, string> = {
   "codingAgent.skills.webArtifactsBuilder.about": "Изгражда сложни страници с React и ги предава като един HTML файл.",
   "codingAgent.skills.skillCreator.name": "Създаване на умения",
   "codingAgent.skills.skillCreator.about": "Пише и подобрява умения за агенти, с ясно условие за включване и бърза проверка.",
+  "codingAgent.skills.themeFactory.name": "Цветови теми",
+  "codingAgent.skills.themeFactory.about": "Дава на презентации, документи и страници една от десет теми с цветове и шрифтове или нова.",
   "codingAgent.acceptanceTitle": "Проверки за приемане",
   "codingAgent.acceptanceStateDrafting": "Пишат се",
   "codingAgent.acceptanceStateReady": "Още не са проверени",

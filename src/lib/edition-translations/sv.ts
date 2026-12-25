@@ -1260,6 +1260,8 @@ export const sv: Record<string, string> = {
   "codingAgent.skills.webArtifactsBuilder.about": "Bygger avancerade sidor med React och levererar dem som en enda HTML-fil.",
   "codingAgent.skills.skillCreator.name": "Skapa skills",
   "codingAgent.skills.skillCreator.about": "Skriver och förbättrar skills för agenter, med tydlig utlösare och en snabb kontroll.",
+  "codingAgent.skills.themeFactory.name": "Färgteman",
+  "codingAgent.skills.themeFactory.about": "Ger presentationer, dokument och sidor ett av tio färg- och typsnittsteman, eller ett nytt.",
   "codingAgent.acceptanceTitle": "Acceptanskontroller",
   "codingAgent.acceptanceStateDrafting": "Skrivs",
   "codingAgent.acceptanceStateReady": "Inte kontrollerade än",

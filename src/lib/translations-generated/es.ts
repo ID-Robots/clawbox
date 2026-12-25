@@ -2531,6 +2531,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.mcpBuilder.name": "Creación de servidores MCP",
   "codingAgent.skills.skillCreator.about": "Escribe y mejora habilidades para agentes, con un activador claro y una comprobación rápida.",
   "codingAgent.skills.skillCreator.name": "Creación de habilidades",
+  "codingAgent.skills.themeFactory.about": "Da a presentaciones, documentos y páginas uno de diez temas de colores y fuentes, o uno nuevo.",
+  "codingAgent.skills.themeFactory.name": "Temas de color",
   "codingAgent.skills.title": "Habilidades",
   "codingAgent.skills.verificationBeforeCompletion.about": "El informe final cita el comando de comprobación que ejecutó y su salida.",
   "codingAgent.skills.verificationBeforeCompletion.name": "Verificación antes de terminar",
