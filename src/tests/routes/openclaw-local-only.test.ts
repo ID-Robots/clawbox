@@ -201,8 +201,15 @@ describe("the switch and the lock", () => {
     const { POST: localAi } = await import("@/app/setup-api/local-ai/route");
     const off = await localAi(json("/setup-api/local-ai", { action: "disable" }));
     expect([off.status, (await off.json()).code]).toEqual([409, "local_only_mode"]);
-    const { preflightSwap } = await import("@/lib/harness-swap");
+    const { claimSwap, preflightSwap, releaseSwap } = await import("@/lib/harness-swap");
     expect(await preflightSwap("hermes", { updateLocked: async () => false })).toMatchObject({ status: 409, code: "local_only_mode" });
+    // Nor does it go on over a swap that has already asked.
+    await toggle(false);
+    expect(await claimSwap("hermes", async () => false)).toBe("claimed");
+    const during = await toggle(true);
+    releaseSwap();
+    expect([during.status, during.body.code]).toEqual([409, "harness_swap_running"]);
+    expect(await getAll()).not.toHaveProperty("local_only_mode");
   });
 });
 

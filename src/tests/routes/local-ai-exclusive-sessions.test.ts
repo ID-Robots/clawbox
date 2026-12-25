@@ -64,6 +64,7 @@ vi.mock("@/lib/openclaw-config", () => ({
 
 // Re-aligned after the restart, detached; its own suite covers it.
 vi.mock("@/lib/stt-channel", () => ({ reconcileChannelAudio: vi.fn(async () => false) }));
+vi.mock("@/lib/harness-swap", () => ({ swapInProgress: async () => ({ inProgress: false, target: null }) }));
 // The catalogue is told out-of-band when a provider plugin is switched back
 // on; the real module forks `openclaw models list`.
 vi.mock("@/app/setup-api/ai-models/catalog/route", () => ({

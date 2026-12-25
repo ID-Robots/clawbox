@@ -444,6 +444,13 @@ async function postLocalOnly(request: Request) {
       // Local-only promises that no conversation leaves this box; an external
       // engine is by definition somewhere else (TASK-2376).
       if (await externalEngineSelected()) return externalEngineRefusal();
+      // As on Hermes: the swap asked whether the mode is on before it started.
+      if ((await (await import("@/lib/harness-swap")).swapInProgress()).inProgress) {
+        return NextResponse.json(
+          { error: "The harness is being changed on this ClawBox. Try again when that has finished.", code: "harness_swap_running" },
+          { status: 409 },
+        );
+      }
       const localModel = (await get("local_ai_model")) as string | undefined;
       if (!localModel) {
         return NextResponse.json({ error: "Local AI is not configured" }, { status: 400 });
