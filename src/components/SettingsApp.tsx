@@ -7235,8 +7235,9 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
                 </div>
                 {systemAge && (
                   <div className="flex justify-between gap-4 text-sm" data-testid="settings-about-running-since">
-                    <span className="text-[var(--text-muted)]">{t("settings.runningSince")}</span>
-                    <span className="text-right text-[var(--text-primary)]">{formatDay(systemAge.since, ageLocale)} ({formatAge(systemAge, ageLocale)})</span>
+                    <span className="shrink-0 text-[var(--text-muted)]">{t("settings.runningSince")}</span>
+                    {/* A phone breaks the line between the date and the age. */}
+                    <span className="text-right text-[var(--text-primary)]">{formatDay(systemAge.since, ageLocale)} <span className="inline-block">({formatAge(systemAge, ageLocale)})</span></span>
                   </div>
                 )}
               </div>
