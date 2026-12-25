@@ -5073,6 +5073,8 @@ const CODEX_MISSING =
  */
 const OPENAI_SHARED_EXPIRED =
   "The access token of the ChatGPT sign-in from Settings → Providers ran out while the chat was not using it, and the Coding Agent cannot renew it itself. OpenClaw renews it the next time the chat answers on a ChatGPT model: send the chat one message on a ChatGPT model, then start the run again. If Settings → Providers shows that ChatGPT needs a new sign-in, sign in there instead.";
+/** The `code` that refusal carries, for the queue to tell it from any other `not_ready` (pumpRunQueue). */
+const OPENAI_SHARED_EXPIRED_CODE = "openai_shared_expired";
 
 /**
  * The readiness probe proper, given the config values the caller already read.
@@ -20128,7 +20130,8 @@ export function pumpRunQueue(): Promise<string[]> {
       // (TASK-2501 PR-E): a cloud run waiting on the lock cannot start however
       // often it is asked, and while the lock is on it must not hold the box's
       // own engine behind it. They keep their place in the queue, and the retry
-      // below gives them their turn again.
+      // below gives them their turn again. So does an `openai` run whose shared
+      // ChatGPT token has expired (TASK-3850): only OpenAI runs wait for that.
       const lockBlocked = new Set<string>();
       for (;;) {
         const next = queuedRuns().find((r) => !lockBlocked.has(r.id));
@@ -20147,7 +20150,8 @@ export function pumpRunQueue(): Promise<string[]> {
           if (err instanceof SlotsFullError) break;
           // The lock's refusal is about WHERE this run's model lives, not about
           // the box being busy: the entries behind it may be able to start.
-          if (isCloudAiLockedError(err)) {
+          // Nor is an expired shared ChatGPT token in another provider's way.
+          if (isCloudAiLockedError(err) || (err as { code?: unknown } | null)?.code === OPENAI_SHARED_EXPIRED_CODE) {
             lockBlocked.add(next.id);
             continue;
           }
@@ -20295,7 +20299,7 @@ async function assertCanSpawn(team: RunTeam | null = null, provider?: CodingProv
   if (provider === "openai") {
     await refreshSharedChatGPT();
     if (sharedChatGPTExpired() && (await getOpenAIConnection()).source === "shared") {
-      throw new CodingAgentError("not_ready", OPENAI_SHARED_EXPIRED);
+      throw Object.assign(new CodingAgentError("not_ready", OPENAI_SHARED_EXPIRED), { code: OPENAI_SHARED_EXPIRED_CODE });
     }
   }
   const readiness = await checkReadiness();

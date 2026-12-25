@@ -1219,6 +1219,16 @@ describe("spoken replies in the desktop chat", () => {
     act(() => { leave(); });
   }
 
+  it("leaves a typed reply on its player when the phone's Recents covers the chat as it lands", async () => {
+    autoPlayAllAnswer = true;
+    replyText = "Fine, thanks.";
+    const { rerender } = render(<ChatPopup isOpen onClose={() => {}} />);
+    await typeThenLeave(() => rerender(<ChatPopup isOpen covered onClose={() => {}} />));
+    await waitFor(() => expect(speakBodies).toEqual([SPEAK_BODY]), { timeout: 5000 });
+    await settleAfterTheTurn();
+    expect(play).not.toHaveBeenCalled();
+  });
+
   it("leaves a typed reply on its player when the owner closed the chat before it landed", async () => {
     autoPlayAllAnswer = true;
     replyText = "Fine, thanks.";

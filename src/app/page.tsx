@@ -330,6 +330,8 @@ const NOTICE_MARGIN = 16;
 // composer — a grown draft and its options row open — and the shelf. A column
 // taller than the rest scrolls instead of reaching down over the chat's input.
 const PHONE_NOTICE_BOTTOM_RESERVE = 240;
+/** The phone chat's card in Recents, beside the window ids. */
+const PHONE_CHAT_CARD = "chat";
 
 /**
  * Declared order for icons that have no saved slot yet.
@@ -1663,6 +1665,7 @@ function ChromeDesktopInner() {
 
   // ─── Chat (mascot click toggles chat popup) ───
   const [chatOpen, setChatOpen] = useState(false);
+  const [recentsOpen, setRecentsOpen] = useState(false);
   const [chatPanelWidth, setChatPanelWidth] = useState(0);
   // The edge the chat docks to (TASK-3648), remembered as `ui_chat_dock_side`.
   const [chatDockSide, setChatDockSide] = useState<"left" | "right">("right");
@@ -1805,7 +1808,7 @@ function ChromeDesktopInner() {
   // Open chat on skill-install, fix-error or handed-over-message events so
   // the user can watch the agent's response.
   useEffect(() => {
-    const handler = () => setChatOpen(true);
+    const handler = () => { setChatOpen(true); setRecentsOpen(false); };
     window.addEventListener(SKILL_CHANGE_EVENT, handler);
     window.addEventListener(FIX_ERROR_EVENT, handler);
     window.addEventListener(CHAT_MESSAGE_EVENT, handler);
@@ -1825,7 +1828,7 @@ function ChromeDesktopInner() {
   // Clawdle's Ask in chat: the popup opens ON TOP of the window the picture
   // came from (an open chat stayed behind it), and ChatPopup attaches it, unsent.
   useEffect(() => {
-    const handler = () => { setChatOpen(true); raiseChat(); };
+    const handler = () => { setChatOpen(true); setRecentsOpen(false); raiseChat(); };
     window.addEventListener(CHAT_ATTACH_EVENT, handler);
     return () => window.removeEventListener(CHAT_ATTACH_EVENT, handler);
   }, [raiseChat]);
@@ -1838,7 +1841,7 @@ function ChromeDesktopInner() {
   const roleChatMounted = ownerApis && settledSessionUser !== undefined;
   useEffect(() => {
     if (!roleChatMounted) return;
-    const handler = (event: Event) => { event.preventDefault(); setChatOpen(true); raiseChat(); };
+    const handler = (event: Event) => { event.preventDefault(); setChatOpen(true); setRecentsOpen(false); raiseChat(); };
     window.addEventListener(OPEN_AGENT_ROLE_CHAT_EVENT, handler);
     return () => window.removeEventListener(OPEN_AGENT_ROLE_CHAT_EVENT, handler);
   }, [raiseChat, roleChatMounted]);
@@ -3225,6 +3228,7 @@ function ChromeDesktopInner() {
 
     if (app.type === "chat") {
       setChatOpen(true);
+      setRecentsOpen(false);
       // Also when it is ALREADY open: the chat now takes its turn in the focus
       // order like a window, so the shelf's chat button has to be able to pull
       // it out from under one — `setChatOpen(true)` on an open chat is a no-op
@@ -3323,8 +3327,11 @@ function ChromeDesktopInner() {
   // with Next's error page and made the back gesture do nothing at all).
   const inAppBackDepth = useMobileBackDepth();
   // The phone's Recents overview (PhoneRecents) is one level of its own.
-  const [recentsOpen, setRecentsOpen] = useState(false);
   const phoneRecentsOpen = isMobile && recentsOpen;
+  // A chat opened meanwhile (the agent, a handed-over message) comes in front.
+  // One already open under the overview changes nothing here, so whatever asks
+  // for the chat closes the overview itself too.
+  useEffect(() => { if (chatOpen) setRecentsOpen(false); }, [chatOpen]);
   const visibleWindowCount = openWindows.filter(w => !w.minimized).length;
   const backDepth = (launcherOpen ? 1 : 0) + (trayOpen ? 1 : 0) + (isMobile && chatOpen ? 1 : 0)
     + (phoneRecentsOpen ? 1 : 0) + visibleWindowCount + inAppBackDepth;
@@ -3563,6 +3570,7 @@ function ChromeDesktopInner() {
         // has to be open before the card inside it can be seen, and the card
         // takes what it should open on — a project, the team switch.
         setChatOpen(true);
+        setRecentsOpen(false);
         openNewAppCard({
           ...(typeof action.project === "string" && action.project ? { project: action.project } : {}),
           ...(action.team === true ? { team: true } : {}),
@@ -4107,15 +4115,17 @@ function ChromeDesktopInner() {
   const togglePhoneRecents = useCallback(() => {
     setLauncherOpen(false);
     setTrayOpen(false);
-    closeChat();
     setRecentsOpen((open) => !open);
-  }, [closeChat]);
-  // A card tapped in Recents: that window, restored and in front.
+  }, []);
+  // A card tapped in Recents: that window, restored and in front. The chat's
+  // is open under the overview; any other window needs it out of the way.
   const switchPhoneWindow = useCallback((windowId: string) => {
     setRecentsOpen(false);
+    if (windowId === PHONE_CHAT_CARD) return;
+    closeChat();
     setOpenWindows((prev) => prev.map((w) => (w.id === windowId && w.minimized ? { ...w, minimized: false } : w)));
     focusWindow(windowId);
-  }, [focusWindow]);
+  }, [closeChat, focusWindow]);
   // Back from a gesture or the bar's button: one history step, so the
   // popstate handler closes the next thing in its order and the history
   // depth stays in step with what is open.
@@ -5080,8 +5090,11 @@ function ChromeDesktopInner() {
           someone else's. Another ClawBox user's gateway socket is answered by
           the relay in production-server.js, which passes only their keys. */}
       {ownerApis && settledSessionUser !== undefined && (
+        // No box of its own: only what the phone's Recents photographs for the chat's card.
+        <div className="contents" ref={isMobile && chatOpen ? phoneWindowRef(PHONE_CHAT_CARD) : undefined}>
         <ChatPopup
           isOpen={chatOpen}
+          covered={phoneRecentsOpen}
           onClose={closeChat}
           chatUser={chatUser}
           orgMember={orgMember}
@@ -5100,6 +5113,7 @@ function ChromeDesktopInner() {
           onOpenInWindow={openChatWindow}
           onTabGone={closeChatWindow}
         />
+        </div>
       )}
       {/* Chat tabs in windows of their own — a desktop's: a phone shows one screen at a time. */}
       {ownerApis && settledSessionUser !== undefined && !isMobile && chatWindows.map((entry) => (
@@ -5206,7 +5220,11 @@ function ChromeDesktopInner() {
           closes there. */}
       <PhoneRecents
         open={phoneRecentsOpen}
-        windows={openWindows
+        windows={[...(isMobile && chatOpen ? [{
+          id: PHONE_CHAT_CARD,
+          title: t("shelf.chat"),
+          icon: <img src="/clawbox-crab.png" alt="" className="w-6 h-6 object-contain" />,
+        }] : []), ...openWindows
           .filter((w) => allApps.some((a) => a.id === w.appId))
           .sort((a, b) => b.zIndex - a.zIndex)
           .map((w) => {
@@ -5222,9 +5240,9 @@ function ChromeDesktopInner() {
                 </span>
               ),
             };
-          })}
+          })]}
         onSwitch={switchPhoneWindow}
-        onClose={closeWindow}
+        onClose={(id) => (id === PHONE_CHAT_CARD ? closeChat() : closeWindow(id))}
         onDismiss={() => setRecentsOpen(false)}
       />
       {isMobile && backDepth > 0 && <PhoneGestureLayer onBack={phoneBack} />}
@@ -5344,7 +5362,7 @@ function ChromeDesktopInner() {
         showChatButton={mascotHidden || isMobile}
         clawAiAuthenticated={clawAiAuthenticated}
         sessionUser={sessionUser && (sessionUser.multiUser || !sessionUser.isOwner) ? sessionUser : null}
-        phoneAppOpen={!!phoneWindow || phoneRecentsOpen}
+        phoneAppOpen={!!phoneWindow || chatOpen || phoneRecentsOpen}
         phoneRecentsOpen={phoneRecentsOpen}
         onPhoneHome={goPhoneHome}
         onPhoneRecents={togglePhoneRecents}
