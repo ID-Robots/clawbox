@@ -539,4 +539,22 @@ describe("ToastHost: the assistant's birthday (TASK-3940)", () => {
       delete (document as { fullscreenElement?: unknown }).fullscreenElement;
     }
   });
+
+  it("is kept until it can be seen when the owner looks away while it is taken", async () => {
+    const box = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (init?.method === "POST") Object.defineProperty(document, "fullscreenElement", { value: document.createElement("video"), configurable: true });
+      return box(url, init);
+    });
+    const text = "Clawdia is 1 year old today. Happy birthday!";
+    try {
+      render(<ToastHost birthdayNotice />);
+      await settle();
+      expect(claims()).toHaveLength(1);
+      expect(screen.queryByText(text)).toBeNull();
+    } finally {
+      delete (document as { fullscreenElement?: unknown }).fullscreenElement;
+    }
+    expect(await screen.findByText(text, undefined, { timeout: 3000 })).toBeInTheDocument();
+  });
 });
