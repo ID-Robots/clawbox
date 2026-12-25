@@ -536,6 +536,14 @@ describe("a reply another model wrote", () => {
     expect(note).not.toMatch(/claw_|765e|platform\.openai\.com|cf-ray|request id/);
   });
 
+  it("says it once when the core sends its summary and its own notice after the reply (TASK-2522)", () => {
+    const ledger = new RunFailureLedger();
+    ledger.observe(fallbackStepToFlash);
+    expect(describeFallbackReply(ledger.settle(finalFrame))).toBeDefined();
+    ledger.observe({ ...fallbackSummary, data: { ...fallbackSummary.data, reasonSummary: AUTH_DETAIL } });
+    expect(describeFallbackReply(ledger.settle(finalFrame))).toBeUndefined();
+  });
+
   it("says nothing under a reply the picked model wrote itself", () => {
     const ledger = new RunFailureLedger();
     ledger.observe(finishing);
