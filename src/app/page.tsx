@@ -2269,6 +2269,10 @@ function ChromeDesktopInner() {
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; appId?: string; isGroup?: boolean; folder?: "choose" | "new" } | null>(null);
 
   const ctxMenuOpenedAt = useRef(0);
+  // When a long press let go opened the icon menu: the click some browsers
+  // still send for that press lands on the menu, which is under the finger
+  // near the screen's right and bottom edge, and must pick nothing there.
+  const pressMenuAt = useRef(0);
   // Public app links (TASK-1478): the owner's only, and only for webapps.
   // `ownerApis`, the strict owner signal: a second user's desktop must not ask
   // for a route that answers them 403, nor be offered a link it cannot make.
@@ -2949,7 +2953,7 @@ function ChromeDesktopInner() {
           if (dragged) dragged.style.transform = "";
           setDraggingIcon(null);
           setDragPos(null);
-          ctxMenuOpenedAt.current = Date.now();
+          ctxMenuOpenedAt.current = pressMenuAt.current = Date.now();
           setCtxMenu(isGroupDrag ? { x: startX, y: startY, appId, isGroup: true } : { x: startX, y: startY, appId });
           return;
         }
@@ -2974,8 +2978,8 @@ function ChromeDesktopInner() {
         // The phone puts the icon IN the cell, in this browser only (TASK-3302):
         // an empty cell moves it alone, an occupied one swaps the two — or, on
         // its middle, puts both in a folder (TASK-3950) — and `icon_grid`, the
-        // desktop's order, is left alone. Over the open folder's own panel the
-        // app stays in it.
+        // desktop's order, is left alone. An app that never left the open
+        // folder's panel stays in it.
         const drop = phoneIconLayout && !folderRect ? phoneDropUnder(ev.clientX, ev.clientY, gridRef.current?.getBoundingClientRect() ?? null) : null;
         if (drop) changePhoneHome(appId, (home) => dropOnPhoneHome(home, appId, drop, GRID_COLS, phonePortrait ? phonePageRowCount : undefined));
         if (inFolder && !folderRect) setFolderOpen(null);
@@ -5648,6 +5652,8 @@ function ChromeDesktopInner() {
             top: Math.max(kioskBarInset + trialBannerInset, Math.min(ctxMenu.y, window.innerHeight - 400)),
             maxHeight: `calc(100vh - ${80 + kioskBarInset + trialBannerInset}px)`,
           }}
+          onPointerDownCapture={() => { pressMenuAt.current = 0; }}
+          onClickCapture={(e) => { if (Date.now() - pressMenuAt.current < 500) e.stopPropagation(); }}
           onClick={() => setCtxMenu(null)}
         >
           {ctxMenu.isGroup && ctxMenu.appId ? (

@@ -168,7 +168,7 @@ describe("the open folder", () => {
     for (const name of ["Notes", "Todo", "Terminal"]) expect(within(folder).getByRole("button", { name })).toBeInTheDocument();
     // Opened without a keyboard on the screen: the name is not what has focus.
     expect(screen.getByTestId("phone-folder-name")).not.toHaveFocus();
-    fireEvent.click(screen.getByTestId("phone-folder-scrim"));
+    fireEvent.click(screen.getByTestId("phone-folder"));
     await waitFor(() => expect(screen.queryByTestId("phone-folder")).not.toBeInTheDocument());
 
     await open();
@@ -257,6 +257,25 @@ describe("without dragging", () => {
     await waitFor(() => expect(screen.queryByTestId("phone-folder")).not.toBeInTheDocument());
     expect(stored()).not.toHaveProperty("folders");
     expect(cellOf("desktop-terminal")).toEqual({ row: 0, col: 0 });
+  });
+
+  it("a finger's long press opens the menu in the folder, and the click at its end picks nothing", async () => {
+    store(FOLDER);
+    await home();
+    fireEvent.click(button(F1));
+    await screen.findByTestId("phone-folder");
+    // Near the right edge the menu opens under the finger, and some browsers
+    // still send the click of that press.
+    await lift("todo", [300, 380]);
+    finger(window, "pointerup", [300, 380]);
+    const remove = within(await screen.findByTestId("desktop-context-menu")).getByText("Remove from folder");
+    fireEvent.click(remove);
+    expect(screen.getByTestId("desktop-context-menu")).toBeInTheDocument();
+    expect(stored()!.folders![F1].apps).toContain("todo");
+    // The next tap is meant, however soon it comes.
+    finger(remove, "pointerdown", [300, 380]);
+    fireEvent.click(remove);
+    await waitFor(() => expect(stored()!.folders![F1].apps).toEqual(["notes", "desktop-terminal"]));
   });
 
   it("offers no folder for an app in the dock", async () => {

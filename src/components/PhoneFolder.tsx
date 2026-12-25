@@ -82,21 +82,20 @@ export default function PhoneFolderView({ name, apps, panelRef, dragged, out, li
 
   return (
     <div
-      ref={dialogRef}
-      role="dialog"
-      aria-modal="true"
-      aria-label={label}
       data-testid="phone-folder"
-      className="fixed inset-0 flex items-center justify-center"
+      className="main-screen-scrim fixed inset-0 flex items-center justify-center bg-black/60"
       style={{ zIndex: DESKTOP_LAYERS.overlay, touchAction: "none", visibility: out ? "hidden" : undefined }}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
       onContextMenu={(e) => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault(); }}
     >
-      <div data-testid="phone-folder-scrim" className="absolute inset-0 bg-black/60" onClick={onClose} />
       <div
-        ref={panelRef}
+        ref={(el) => { dialogRef.current = el; panelRef.current = el; }}
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
         data-testid="phone-folder-panel"
         className="relative flex flex-col rounded-3xl border border-white/10 bg-[#1e2939] p-3 shadow-2xl"
-        style={{ width: "min(calc(100vw - 24px), max(344px, 62vw))", maxHeight: "calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom))" }}
+        style={{ width: "min(calc(100% - 24px), max(344px, 62%))", maxHeight: "calc(100% - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom))" }}
       >
         <div className="flex shrink-0 items-center gap-2 pb-2">
           {/* First, so the folder opens with no keyboard over it. */}
@@ -145,8 +144,8 @@ export default function PhoneFolderView({ name, apps, panelRef, dragged, out, li
             </div>
           ))}
         </div>
+        {children}
       </div>
-      {children}
     </div>
   );
 }
