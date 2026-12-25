@@ -322,8 +322,8 @@ async function claimRing(id: string): Promise<boolean> {
   }
 }
 
-/** One soft two-note chime, drawn with Web Audio. */
-function chime(audio: AudioContext): void {
+/** One soft two-note chime, drawn with Web Audio; settles when it has been heard out. */
+function chime(audio: AudioContext): Promise<void> {
   const from = audio.currentTime;
   const tone = audio.createOscillator();
   const level = audio.createGain();
@@ -335,8 +335,10 @@ function chime(audio: AudioContext): void {
   level.gain.exponentialRampToValueAtTime(0.0001, from + CHIME_SECONDS);
   tone.connect(level);
   level.connect(audio.destination);
+  const heard = new Promise<void>((resolve) => { tone.onended = () => resolve(); });
   tone.start(from);
   tone.stop(from + CHIME_SECONDS);
+  return heard;
 }
 
 /** The requests this page has already dealt with, whichever of its chats saw them. */
@@ -351,8 +353,8 @@ async function ringOnce(id: string): Promise<void> {
     // tab that may not play leaves the sound to one that may.
     if (audio.state !== "running") await Promise.race([audio.resume(), wait(300)]);
     if (audio.state !== "running" || !(await claimRing(id))) return;
-    chime(audio);
-    await wait(CHIME_SECONDS * 1000 + 100);
+    // The device may start late: closing on a clock of our own would cut the tone.
+    await Promise.race([chime(audio), wait(5_000)]);
   } catch {
     // No sound here. The bell shows the request all the same.
   } finally {

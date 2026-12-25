@@ -434,13 +434,13 @@ for (const viewport of [{ width: 740, height: 360 }]) {
       }).toBe(true);
       const stripBox = (await strip.boundingBox())!;
       expect(stripBox.height).toBeLessThanOrEqual(36);
-      // The strip's three controls — the header toggle, text size, fullscreen —
+      // The strip's four controls — the header toggle, the bell, text size, fullscreen —
       // sit inside the screen and above the minimum target size.
       const stripControls = await strip.evaluate(el => [...el.querySelectorAll("button")].map(b => {
         const r = b.getBoundingClientRect();
         return { x: r.x, right: r.right, width: r.width, height: r.height };
       }));
-      expect(stripControls).toHaveLength(3);
+      expect(stripControls).toHaveLength(4);
       for (const box of stripControls) {
         expect(box.x).toBeGreaterThanOrEqual(0);
         expect(box.right).toBeLessThanOrEqual(viewport.width);
