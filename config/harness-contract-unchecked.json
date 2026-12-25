@@ -17,6 +17,7 @@
  },
  "src/app/setup-api/ai-models/configure/route.ts": {
   "runConfigSetBatch: operations from ...(localReasoning && thinkingDefault === undefined ? [llama": 1,
+  "runConfigSetBatch: operations from ...enableProviderPluginOps(backups)": 1,
   "runConfigSetBatch: the operations are built at runtime": 5,
   "runOpenclawConfigSet: the key is computed at runtime": 2
  },
