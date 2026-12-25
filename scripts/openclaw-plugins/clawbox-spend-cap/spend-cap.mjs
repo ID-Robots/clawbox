@@ -128,19 +128,42 @@ const CLOUD_AI_TOOLS = new Set(["image_generate", "video_generate", "music_gener
 const PICTURE_TOOLS = new Set(["view_image", "image", "pdf"]);
 
 /**
- * Local-only mode's refusal of one tool call, or null (TASK-4000) — the words
- * of the Hermes plugin's. The mode and its lock are read as gateway-pre-start.sh
- * reads them: a store that is there and cannot be read is locked.
+ * Is the box kept to its own AI (TASK-4000)? The mode and its lock are read as
+ * gateway-pre-start.sh reads them: a store that is there and cannot be read is
+ * locked.
  */
+function localOnly(env) {
+  try {
+    const store = JSON.parse(readFileSync(join(env.CLAWBOX_ROOT || "/home/clawbox/clawbox", "data", "config.json"), "utf8"));
+    return !store || [true, "pinned"].includes(store.ai_cloud_lock) || store.local_only_mode === true;
+  } catch (err) {
+    return err?.code !== "ENOENT";
+  }
+}
+
+/** What Local-only mode answers to a voice note or picture no engine of the box's could read. */
+const UNREAD_MEDIA_REPLIES = {
+  Audio: "Local-only mode is on, and this ClawBox could not write out your voice note itself. "
+    + "Install voice input (Whisper) in Settings → Local AI, or send the message as text.",
+  Image: "Local-only mode is on, and the model on this ClawBox could not look at your picture. "
+    + "Describe it in words, or turn the mode off in Settings → Local AI.",
+};
+
+/**
+ * That answer for this turn, or null. The core marks such an attachment with a
+ * line of its own ("[Audio attachment not analyzed: …]"), which the small model
+ * on the box answers with anything at all.
+ */
+export function localOnlyMediaReply(body, env = process.env) {
+  const kind = /^\[(Audio|Image) attachment (?:not|could not be) analyzed/m.exec(typeof body === "string" ? body : "")?.[1];
+  return kind && localOnly(env) ? UNREAD_MEDIA_REPLIES[kind] : null;
+}
+
+/** Local-only mode's refusal of one tool call, or null (TASK-4000) — the words of the Hermes plugin's. */
 export function localOnlyRefusal(toolName, params, env = process.env) {
   const model = PICTURE_TOOLS.has(toolName) && typeof params?.model === "string" ? params.model.trim() : "";
   if (!CLOUD_AI_TOOLS.has(toolName) && (!model || /^(llamacpp|ollama|clawlocal|clawext)\//.test(model))) return null;
-  try {
-    const store = JSON.parse(readFileSync(join(env.CLAWBOX_ROOT || "/home/clawbox/clawbox", "data", "config.json"), "utf8"));
-    if (store && ![true, "pinned"].includes(store.ai_cloud_lock) && store.local_only_mode !== true) return null;
-  } catch (err) {
-    if (err?.code === "ENOENT") return null;
-  }
+  if (!localOnly(env)) return null;
   return "Local-only mode is on, and this needs a cloud AI model. "
     + "Tell the user it is not available until they turn the mode off in Settings → Local AI.";
 }

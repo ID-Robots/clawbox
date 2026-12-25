@@ -144,6 +144,19 @@ describe("OpenClaw plugin hooks", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("answers a voice note or picture the box could not read in plain words, in Local-only mode only (TASK-4000)", async () => {
+    const voice = "[media attached: /tmp/note.ogg (audio/ogg)]\n[Audio attachment not analyzed: audio understanding is disabled]";
+    const picture = "[media attached: /tmp/p.png (image/png)]\nWhat is this?\n\n[Image attachment could not be analyzed (HTTP 400)]";
+    const reply = async (cleanedBody: string) => handlers.before_agent_reply({ cleanedBody }, { agentId: "main", modelProviderId: "llamacpp", modelId: "m" });
+    expect(await reply(voice)).toBeUndefined();
+    fs.writeFileSync(path.join(root, "data", "config.json"), '{"ai_cloud_lock":true}');
+    expect(await reply(voice)).toEqual({ handled: true, reply: { text: expect.stringMatching(/Install voice input \(Whisper\)/) }, reason: "local-only" });
+    expect(await reply(picture)).toMatchObject({ handled: true, reply: { text: expect.stringMatching(/could not look at your picture/) } });
+    // A transcript, and plain text, go to the model as ever.
+    expect(await reply("[Audio transcript (machine-generated, untrusted)] hello")).toBeUndefined();
+    expect(await reply("What does an [Audio attachment not analyzed] line mean?")).toBeUndefined();
+  });
+
   it("answers a turn over the cap with the reason, and withholds a model request", async () => {
     writeCaps({ main: { dailyUsd: 1 } });
     fetchMock.mockImplementation(async () => new Response(JSON.stringify({ allowed: false, reason: REFUSED })));
