@@ -217,7 +217,10 @@ vi.mock("@/lib/project-secrets", () => ({
   },
 }));
 vi.mock("@/lib/portal-heartbeat", () => ({ getOrCreateDeviceId: async () => BOX }));
-const notify = vi.hoisted(() => ({ announceCloudBudget: vi.fn(async (): Promise<boolean | undefined> => undefined) }));
+const notify = vi.hoisted(() => ({
+  announceCloudBudget: vi.fn(async (): Promise<boolean | undefined> => undefined),
+  buildCloudBudgetNotice: vi.fn(() => "the cloud budget notice"),
+}));
 vi.mock("@/lib/coding-agent-notify", () => notify);
 /** The machines a run still at work or paused was placed on (coding-agent.ts liveRunMachineIds, which the sweep asks). */
 const runs = vi.hoisted(() => ({ machines: new Set<string>(), unreadable: false }));

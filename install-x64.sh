@@ -2016,6 +2016,12 @@ step_vnc_install() {
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
     x11vnc xvfb websockify dbus-x11 openbox xterm x11-xserver-utils \
     autocutsel xclip
+  # The virtual desktop's taskbar and its wallpaper viewer, each on its own line
+  # and non-fatal: the desktop starts without them.
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tint2 \
+    || echo "  Warning: tint2 install failed (non-fatal)"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq feh \
+    || echo "  Warning: feh install failed (non-fatal)"
 
   chmod +x "$PROJECT_DIR/scripts/start-vnc.sh"
   chown "$CLAWBOX_USER:$CLAWBOX_USER" "$PROJECT_DIR/scripts/start-vnc.sh"

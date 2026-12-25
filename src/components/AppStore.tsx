@@ -8,8 +8,12 @@ import { CATEGORY_COLORS, CLAWBOX_APP_SOURCE, DEFAULT_CATEGORY_COLOR, isClawboxL
 import { clawhubSkillUrl } from "@/lib/clawhub-url";
 import { categoryLabelFromKey } from "@/lib/hermes-skill-facets";
 import { announceSkillChange } from "@/lib/skill-change-message";
+import AgentRolesSection from "@/components/AgentRolesSection";
 
 const STORE_API = "/setup-api/apps/store";
+// The "Agent roles" tab (TASK-3711): like "Installed", a view of the box's own
+// rather than a ClawHub category, so it never fetches the catalogue.
+const AGENT_ROLES_TAB = "AgentRoles";
 const STORE_ICONS_BASE = "https://clawbox.com/store/icons";
 // Upstream `/api/store/apps` caps any single response at 200 apps. The newer
 // portal pages with `nextCursor`; an older one has no paging at all, so on its
@@ -246,7 +250,7 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (category === "Installed") return;
+    if (category === "Installed" || category === AGENT_ROLES_TAB) return;
     const controller = new AbortController();
     const doFetch = async () => {
       // A page of the previous query still on its way must not land in this one.
@@ -647,14 +651,14 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
   categories.forEach(c => { categoryIdMap[c.name] = c.id; });
 
   const handleCategoryClick = (cat: string) => {
-    if (cat === "All" || cat === "Installed") {
+    if (cat === "All" || cat === "Installed" || cat === AGENT_ROLES_TAB) {
       setCategory(cat);
     } else {
       setCategory(categoryIdMap[cat] || cat);
     }
   };
 
-  const activeCategoryLabel = category === "All" || category === "Installed" ? category : categories.find(c => c.id === category)?.name || category;
+  const activeCategoryLabel = category === "All" || category === "Installed" || category === AGENT_ROLES_TAB ? category : categories.find(c => c.id === category)?.name || category;
 
   // ClawHub stamps category ids on apps that its own categories list omits
   // ("ai" on thousands of them), so an unlisted id gets a readable label
@@ -1053,7 +1057,7 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
 
         {/* What to show: skills, plugins or both, and whether only what the
             portal has validated (the default) or everything ClawHub lists. */}
-        <div className="flex items-center gap-2 mb-2 flex-wrap">
+        <div className={`flex items-center gap-2 mb-2 flex-wrap${category === AGENT_ROLES_TAB ? " hidden" : ""}`}>
           <div role="group" aria-label={tr("store.kind", "Kind")} className="flex rounded-lg bg-white/5 p-0.5">
             {([["all", tr("store.allKinds", "Skills & plugins")], ["skill", tr("store.skills", "Skills")], ["plugin", tr("store.plugins", "Plugins")]] as const).map(([value, label]) => (
               <button key={value} type="button" aria-pressed={kind === value} onClick={() => setKind(value)}
@@ -1069,7 +1073,7 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
             {tr("store.showAll", "Show all")}
           </label>
         </div>
-        {showAll && (
+        {showAll && category !== AGENT_ROLES_TAB && (
           <p className="text-[11px] text-yellow-200/70 mb-2">
             {tr("store.showAllNote", "Show all includes skills and plugins nobody has checked. Install only what you trust.")}
           </p>
@@ -1079,9 +1083,10 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
             apps off the screen. Narrow: one row that scrolls sideways. Wide:
             wrap as before, since there is room. */}
         <div className="flex gap-1.5 pb-1 overflow-x-auto @2xl:flex-wrap @2xl:overflow-x-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {["Installed", ...categoryTabs].map((cat) => (
+          {[AGENT_ROLES_TAB, "Installed", ...categoryTabs].map((cat) => (
             <button
               key={cat}
+              data-testid={cat === AGENT_ROLES_TAB ? "store-tab-agent-roles" : undefined}
               onClick={() => handleCategoryClick(cat)}
               className={`px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 ${
                 activeCategoryLabel === cat
@@ -1090,14 +1095,21 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
               }`}
               style={activeCategoryLabel === cat ? { backgroundColor: BRAND_ORANGE } : undefined}
             >
-              {cat === "All" ? t("store.all") : cat === "Installed" ? t("store.installed") : cat}
+              {cat === "All" ? t("store.all") : cat === "Installed" ? t("store.installed") : cat === AGENT_ROLES_TAB ? t("agentRoles.tab") : cat}
             </button>
           ))}
         </div>
       </div>
 
+      {/* Agent roles: the box's own catalogue, searched by the same box. */}
+      {category === AGENT_ROLES_TAB && (
+        <div className="flex-1 overflow-y-auto p-4 @container">
+          <AgentRolesSection query={search} />
+        </div>
+      )}
+
       {/* App Grid */}
-      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto p-4 @container">
+      {category !== AGENT_ROLES_TAB && <div ref={scrollContainerRef} className="flex-1 overflow-y-auto p-4 @container">
         {/* The same words as clawbox.com/store. */}
         {category !== "Installed" && (
           <section className="mb-4 grid gap-3 @lg:grid-cols-2 text-xs text-white/60">
@@ -1263,7 +1275,7 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
             )}
           </div>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

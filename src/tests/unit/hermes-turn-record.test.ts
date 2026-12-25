@@ -4,6 +4,7 @@ import os from "os";
 import path from "path";
 import {
   buildTurnFromRows,
+  hermesSessionStored,
   pickBillingProvider,
   readHermesBillingProvider,
   readHermesTurn,
@@ -574,5 +575,26 @@ describe("readHermesBillingProvider", () => {
       .toBe("clawai");
     expect(pickBillingProvider([{ billing_provider: null }], none)).toBe("");
     expect(pickBillingProvider([], none)).toBe("");
+  });
+});
+
+describe("hermesSessionStored", () => {
+  it("is false with no store yet and for a session it does not hold, true for one it does, null when it cannot be read", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "hermes-stored-"));
+    const stored = (id: string) => withHermesStateHome(home, () => hermesSessionStored(id));
+    try {
+      expect(await stored("20261221_100000_abcdef")).toBe(false);
+      const specifier = "node:sqlite";
+      const { DatabaseSync } = await import(specifier);
+      const db = new DatabaseSync(path.join(home, "state.db"));
+      db.exec("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT); INSERT INTO sessions VALUES ('20261221_100000_abcdef', 'clawbox-chat')");
+      expect(await stored("20261221_100000_abcdef")).toBe(true);
+      expect(await stored("20261220_090000_0dd0dd")).toBe(false);
+      db.exec("DROP TABLE sessions");
+      db.close();
+      expect(await stored("20261221_100000_abcdef")).toBeNull();
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
   });
 });

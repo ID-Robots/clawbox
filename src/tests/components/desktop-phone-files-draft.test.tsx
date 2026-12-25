@@ -171,7 +171,8 @@ describe("Recents off the phone", () => {
     ], { savedAt: 1 });
     render(<ChromeDesktop />);
     await screen.findByTestId("mobile-app-window");
-    await waitFor(() => expect(heldPhoneWindowsForTests()).toEqual(["files-1"]));
+    // Upright the page lands in the chat, which has a card too while it is open.
+    await waitFor(() => expect(heldPhoneWindowsForTests()).toEqual(["chat", "files-1"]));
 
     Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true });
     fireEvent(window, new Event("resize"));

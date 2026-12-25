@@ -377,11 +377,13 @@ export async function readShadowableSkillNames(): Promise<Set<string>> {
   return out;
 }
 
-// readdir(withFileTypes) that yields [] instead of throwing on a missing dir.
-async function readDirSafe(dir: string) {
+// readdir(withFileTypes) that yields [] instead of throwing on a missing dir —
+// `strict`, on a missing dir only: any other failure (EACCES…) is thrown.
+async function readDirSafe(dir: string, strict = false) {
   try {
     return await fs.readdir(dir, { withFileTypes: true });
-  } catch {
+  } catch (err) {
+    if (strict && (err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
     return [];
   }
 }
@@ -628,9 +630,10 @@ async function walkForSkillMd(
   topCategory: string,
   depth: number,
   out: DiskSkill[],
+  strict = false,
 ): Promise<void> {
   if (depth > MAX_DIR_DEPTH) return;
-  const entries = await readDirSafe(dir);
+  const entries = await readDirSafe(dir, strict);
   const hasSkill = entries.some((e) => e.isFile() && e.name === 'SKILL.md');
   if (hasSkill) {
     const md = await readTextCapped(path.join(dir, 'SKILL.md'));
@@ -645,7 +648,7 @@ async function walkForSkillMd(
   for (const e of entries) {
     if (!e.isDirectory()) continue;
     if (e.name.startsWith('.')) continue; // skip .hub and other dot-dirs
-    await walkForSkillMd(path.join(dir, e.name), topCategory, depth + 1, out);
+    await walkForSkillMd(path.join(dir, e.name), topCategory, depth + 1, out, strict);
   }
 }
 
@@ -655,15 +658,17 @@ async function walkForSkillMd(
 let walkCache: { key: string; value: DiskSkill[] } | null = null;
 let walkCacheAt = 0;
 
-async function walkAllSkillDirs(): Promise<DiskSkill[]> {
+// `strict` walks afresh (a cached walk may have skipped an unreadable folder)
+// and throws on any folder it cannot read.
+async function walkAllSkillDirs(strict = false): Promise<DiskSkill[]> {
   const key = await installedCacheKey();
-  if (walkCache && walkCache.key === key && Date.now() - walkCacheAt < INSTALLED_TTL_MS) {
+  if (!strict && walkCache && walkCache.key === key && Date.now() - walkCacheAt < INSTALLED_TTL_MS) {
     return walkCache.value;
   }
   const found: DiskSkill[] = [];
-  for (const d of await readDirSafe(SKILLS_DIR)) {
+  for (const d of await readDirSafe(SKILLS_DIR, strict)) {
     if (!d.isDirectory() || d.name.startsWith('.')) continue;
-    await walkForSkillMd(path.join(SKILLS_DIR, d.name), d.name, 1, found);
+    await walkForSkillMd(path.join(SKILLS_DIR, d.name), d.name, 1, found, strict);
   }
   walkCache = { key, value: found };
   walkCacheAt = Date.now();
@@ -911,15 +916,18 @@ async function installedCacheKey(): Promise<string> {
  *
  * Cached on (lock mtime, skills-dir mtime) for a few seconds so the tab switch
  * and the post-install refresh don't re-walk the tree twice in a row.
+ *
+ * `strict` (an agent role's install) reads afresh and throws when a skills
+ * folder cannot be read, instead of listing it as empty.
  */
-export async function enumerateInstalledSkills(): Promise<InstalledHermesSkill[]> {
+export async function enumerateInstalledSkills({ strict = false }: { strict?: boolean } = {}): Promise<InstalledHermesSkill[]> {
   const key = await installedCacheKey();
-  if (installedCache && installedCache.key === key && Date.now() - installedCacheAt < INSTALLED_TTL_MS) {
+  if (!strict && installedCache && installedCache.key === key && Date.now() - installedCacheAt < INSTALLED_TTL_MS) {
     return installedCache.value;
   }
 
   const [disk, lock, bundled, disabled] = await Promise.all([
-    walkAllSkillDirs(),
+    walkAllSkillDirs(strict),
     readHubLock(),
     readBundledManifestNames(),
     readDisabledSkillNames(),

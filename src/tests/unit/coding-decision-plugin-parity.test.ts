@@ -282,6 +282,6 @@ py3("Hermes — the decision buttons' callback handler", () => {
       ].join("\n"),
       {},
     );
-    expect(out).toEqual({ hooks: ["transform_llm_output", "pre_gateway_dispatch"], patterns: ["^clawbox-update$", "^clawbox-decision:"] });
+    expect(out).toEqual({ hooks: ["transform_llm_output", "pre_gateway_dispatch", "pre_approval_request", "post_approval_response"], patterns: ["^clawbox-update$", "^clawbox-decision:"] });
   });
 });

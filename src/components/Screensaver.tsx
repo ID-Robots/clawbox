@@ -22,6 +22,13 @@ const PRESS_TAIL = ["click", "auxclick", "contextmenu", "dblclick"] as const;
 /** How long after that press is let go its click may still arrive (a tap's comes late). */
 const PRESS_TAIL_MS = 500;
 
+const SCREENSAVER_ID = "clawbox-screensaver";
+
+/** Whether the screensaver covers the desktop now: a notice raised under it is seen by nobody. */
+export function screensaverOnScreen(): boolean {
+  return document.getElementById(SCREENSAVER_ID) !== null;
+}
+
 /** Only a page the browser can show — the desktop's rule for a webapp window. */
 function frameSrc(url: string): string | null {
   try {
@@ -161,6 +168,7 @@ export default function Screensaver({ appId, url, name, minutes }: {
     // had focus. The frame is inert: it can take neither focus nor the
     // pointer, so the first input lands here.
     <div
+      id={SCREENSAVER_ID}
       ref={(el) => el?.focus({ preventScroll: true })}
       tabIndex={-1}
       data-testid="screensaver"

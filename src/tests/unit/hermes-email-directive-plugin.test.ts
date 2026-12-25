@@ -173,7 +173,7 @@ d("Hermes transform_llm_output plugin — EMAIL: directives", () => {
     expect(answer).toEqual(["a"]);
   });
 
-  it("registers exactly its two hooks, under the names Hermes actually fires", () => {
+  it("registers exactly its hooks, under the names Hermes actually fires", () => {
     // hermes_cli/plugins.py:3120 WARNS on an unknown hook name but registers it
     // anyway, so a typo here would be a silent no-op on every box. Both are
     // pinned: the outbound strip this plugin was built for, and the inbound
@@ -192,6 +192,9 @@ d("Hermes transform_llm_output plugin — EMAIL: directives", () => {
     expect(registered).toEqual([
       ["transform_llm_output", "transform_llm_output"],
       ["pre_gateway_dispatch", "pre_gateway_dispatch"],
+      // TASK-3701: Hermes' approval observers, for the Approvals view (exec_approvals.py).
+      ["pre_approval_request", "on_approval"],
+      ["post_approval_response", "on_approval"],
     ]);
   });
 

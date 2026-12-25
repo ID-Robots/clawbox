@@ -67,8 +67,9 @@ export interface HermesConfigPatchResult {
   fallbackReason?: string;
 }
 
-export function hermesConfigPath(): string {
-  return path.join(hermesHome(), "config.yaml");
+/** The box's own config.yaml, or the one of the Hermes home (a profile) named. */
+export function hermesConfigPath(home: string = hermesHome()): string {
+  return path.join(home, "config.yaml");
 }
 
 const CONFIG_MODE = 0o600;
@@ -342,10 +343,10 @@ export type HermesConfigRead =
   | { state: "absent" }
   | { state: "unreadable" };
 
-export async function resolveHermesConfigValue(key: string): Promise<HermesConfigRead> {
+export async function resolveHermesConfigValue(key: string, home?: string): Promise<HermesConfigRead> {
   let text: string;
   try {
-    ({ text } = await readConfigText(hermesConfigPath()));
+    ({ text } = await readConfigText(hermesConfigPath(home)));
   } catch (err) {
     // ENOENT/ENOTDIR never reach here — readConfigText answers them with an
     // empty file, which is genuinely "nothing configured".
@@ -363,11 +364,12 @@ export async function resolveHermesConfigValue(key: string): Promise<HermesConfi
   }
 }
 
-export async function readHermesConfigValue(key: string): Promise<string | null> {
+/** `home`: a Hermes profile's own config.yaml (an agent role's) instead of the box's. */
+export async function readHermesConfigValue(key: string, home?: string): Promise<string | null> {
   // `null` means "unset" to every caller (hermes-local-ai reads it as "this
   // leaf is not a scalar" and as "not applied yet"), and this signature has no
   // other state to give them. A caller that needs the rest asks
   // `resolveHermesConfigValue` instead; the failure is logged there either way.
-  const read = await resolveHermesConfigValue(key);
+  const read = await resolveHermesConfigValue(key, home);
   return read.state === "value" ? read.value : null;
 }

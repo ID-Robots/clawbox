@@ -65,6 +65,7 @@ vi.mock("@/lib/config-store", async (importOriginal) => {
 
 const WEBAPPS = path.join(ROOT, "data", "webapps");
 const ICONS = path.join(ROOT, "data", "icons");
+const CUSTOM_ICONS = path.join(ROOT, "data", "custom-icons");
 
 /** An app with all three halves on disk: a skill, a deployed webapp, an icon. */
 function seed(appId: string): void {
@@ -134,6 +135,14 @@ describe("POST /setup-api/apps/uninstall — the id it will and will not act on"
     expect(body.ok).toBe(true);
     expect(onDisk("notes")).toEqual({ skill: false, webapp: false, icon: false });
     expect(onDisk("other")).toEqual(ALL_THERE);
+  });
+
+  it("removes the picture the owner chose for it, not a built-in's of the same id", async () => {
+    fs.mkdirSync(CUSTOM_ICONS, { recursive: true });
+    for (const id of ["installed-notes", "installed-other", "notes"]) fs.writeFileSync(path.join(CUSTOM_ICONS, `${id}.png`), "PNG");
+
+    expect((await uninstall("notes")).status).toBe(200);
+    expect(fs.readdirSync(CUSTOM_ICONS).sort()).toEqual(["installed-other.png", "notes.png"]);
   });
 
   // The length rule is about what may ARRIVE. `apps/install` had none until

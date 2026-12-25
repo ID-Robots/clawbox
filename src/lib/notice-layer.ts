@@ -18,8 +18,9 @@ import { DESKTOP_LAYERS } from "@/lib/window-snap";
  * windows and the floating chat. Three surfaces stand on fixed layers instead,
  * and are ordered here by the slot they were last pressed at:
  *
- * - the chat when it holds the corner — docked to the right, or full-screen
- *   on a phone — at `DESKTOP_LAYERS.chat`, above every window;
+ * - the chat when it holds the corner — docked to the right at
+ *   `DESKTOP_LAYERS.chat`, or full-screen on a phone at
+ *   `DESKTOP_LAYERS.phoneChat` — above every window;
  * - the phone's one window, at `PHONE_WINDOW_LAYER`;
  * - pop-out windows, in their own band from `DESKTOP_LAYERS.popout`.
  */

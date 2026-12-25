@@ -15874,6 +15874,12 @@ step_vnc_install() {
   # WM, and xclip (the VNC clipboard bridge — setup-api/vnc/clipboard shells out
   # to it; without it the paste modal 503s).
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq x11vnc xvfb websockify dbus-x11 openbox xterm x11-xserver-utils autocutsel xclip
+  # The virtual desktop's taskbar and its wallpaper viewer, each on its own line
+  # and non-fatal: the desktop starts without them.
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tint2 \
+    || echo "  Warning: tint2 install failed (non-fatal)"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq feh \
+    || echo "  Warning: feh install failed (non-fatal)"
 
   # The scripts are the clawbox user's files, so it sets their mode, after
   # anything an earlier root run left root-owned in scripts/ is handed back;
@@ -16009,6 +16015,17 @@ step_vnc_refresh() {
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq autocutsel || true
   if ! dpkg_installed autocutsel; then
     echo "  Warning: autocutsel not installed (non-fatal; continuing with unit refresh)"
+  fi
+  # The taskbar scripts/start-vnc.sh starts, on its own line so that neither
+  # package can keep the other from installing.
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tint2 || true
+  if ! dpkg_installed tint2; then
+    echo "  Warning: tint2 not installed (non-fatal; the virtual desktop starts without its taskbar)"
+  fi
+  # Shows the virtual desktop's wallpaper (scripts/apply-desktop-theme.sh).
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq feh || true
+  if ! dpkg_installed feh; then
+    echo "  Warning: feh not installed (non-fatal; the virtual desktop keeps its solid background)"
   fi
 
   # A box installed before security scan #21 has a clawbox-firstboot-vnc.service

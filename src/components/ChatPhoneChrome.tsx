@@ -470,6 +470,9 @@ interface PhoneMenuProps {
   textSizeId: string
   textScale: ChatTextScale
   onTextScaleChange: (scale: ChatTextScale) => void
+  /** The installed agent roles (TASK-3711): a "Chat with …" row each, under New chat. */
+  roles?: { id: string; name: string; icon: string }[]
+  onRoleChat?: (id: string) => void
 }
 
 const MENU_ROW_STYLE: React.CSSProperties = {
@@ -486,7 +489,7 @@ const MENU_ROW_STYLE: React.CSSProperties = {
  */
 export function ChatPhoneMenu({
   id, onClose, chats, onNewChat, connected, onSelectChat, onCloseChat, onRestart, restartDisabled,
-  onShowDesktop, textSizeId, textScale, onTextScaleChange,
+  onShowDesktop, textSizeId, textScale, onTextScaleChange, roles, onRoleChat,
 }: PhoneMenuProps) {
   const tr = useTr()
   const listId = `${id}-chats`
@@ -523,6 +526,21 @@ export function ChatPhoneMenu({
           <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 22 }}>edit_square</span>
           <span>{tr('chat.tabNew', 'New chat')}</span>
         </button>
+        {roles?.map(role => (
+          <button
+            key={role.id}
+            type="button"
+            onClick={() => onRoleChat?.(role.id)}
+            disabled={!connected}
+            data-testid={`chat-phone-menu-role-${role.id}`}
+            style={{ ...MENU_ROW_STYLE, width: '100%', marginTop: 2, color: connected ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.4)', cursor: connected ? 'pointer' : 'default' }}
+          >
+            <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 22, color: '#f97316' }}>{role.icon}</span>
+            <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
+              {tr('agentRoles.chatWith', 'Chat with {name}', { name: role.name })}
+            </span>
+          </button>
+        ))}
       </div>
       <div
         id={listId}

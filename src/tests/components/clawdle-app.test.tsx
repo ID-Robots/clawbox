@@ -124,7 +124,8 @@ describe("ClawdleApp", () => {
 
     const entry = apps.find((a) => a.id === "clawdle");
     expect(entry).toMatchObject({ name: "app.clawdle", type: "clawdle", pinned: false });
-    expect(apps[apps.length - 1].id).toBe("clawdle");
+    // Last of the apps that existed before it; only the Approvals app (TASK-3701) came after.
+    expect(apps.slice(apps.findIndex((a) => a.id === "clawdle") + 1).map((a) => a.id)).toEqual(["approvals"]);
     expect(entry).not.toHaveProperty("maximize");
   });
 

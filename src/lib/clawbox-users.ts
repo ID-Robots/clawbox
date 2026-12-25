@@ -37,7 +37,7 @@ import { DATA_DIR, get, getKnown, set } from "@/lib/config-store";
 import { getSystemUsername, isSafePasswordChars } from "@/lib/auth";
 import { DISPATCH_VERDICT_LINE, readRootStepJournalTail } from "@/lib/root-step-journal";
 import { rootStepRepairCommand, startRootStep } from "@/lib/root-step-runner";
-import { createSerialLock } from "@/lib/serial-lock";
+import { createSerialLock, type SerialLock } from "@/lib/serial-lock";
 import { USERS_CONFIG_KEY, parseUserRegistry, type ClawboxUserRecord } from "@/lib/session-identity";
 import { checkUsername, USER_PASSWORD_MAX, USER_PASSWORD_MIN } from "@/lib/username-rules";
 import { removeDesktopState } from "@/lib/desktop-state-store";
@@ -217,11 +217,21 @@ async function explainStepFailure(
 // One user change at a time: each is a read-modify-write of the registry
 // around a root step, and two overlapping creates of the same name must not
 // both pass the "does it exist" check.
-const withUsersLock = createSerialLock();
+// On `globalThis`: Next can give route bundles their own instance of this module.
+const LOCK_KEY = Symbol.for("clawbox.users.lock");
+const shared = globalThis as typeof globalThis & Partial<Record<symbol, SerialLock>>;
+const withUsersLock = shared[LOCK_KEY] ??= createSerialLock();
 
 /** The non-owner users, as stored. An absent or damaged key is "no other users" — the pre-multi-user box. */
 export async function listUsers(): Promise<ClawboxUserRecord[]> {
   return parseUserRegistry(await get(USERS_CONFIG_KEY), getSystemUsername());
+}
+
+/** {@link listUsers} for a caller that must not take an unreadable store for "no other users": throws instead. */
+export async function listUsersStrict(): Promise<ClawboxUserRecord[]> {
+  const { value, known } = await getKnown(USERS_CONFIG_KEY);
+  if (!known) throw new Error("the user registry could not be read");
+  return parseUserRegistry(value, getSystemUsername());
 }
 
 export async function findUser(username: string): Promise<ClawboxUserRecord | null> {
@@ -253,6 +263,38 @@ export async function rotateUserSessionVersion(username: string): Promise<string
     const sv = newSessionVersion();
     await writeRegistry(users.map((u) => (u.username === username ? { ...u, sv } : u)));
     return sv;
+  });
+}
+
+/**
+ * Whether the owner picked this user to answer Coding Agent decisions
+ * (TASK-3892). The pick is a mark on the user's OWN record, so removing the
+ * user removes it, an account made later under the name starts without it, and
+ * a registry that cannot be read picks nobody. Never throws.
+ */
+export async function mayAnswerDecisions(username: string): Promise<boolean> {
+  try {
+    return (await findUser(username))?.answersDecisions === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Pick a user to answer decisions, or take them off. `createdAt` is the account
+ * the owner saw: one made since under the same name is not it. The users now,
+ * or null when the registry does not hold that account.
+ */
+export async function setMayAnswerDecisions(username: string, createdAt: string, allowed: boolean): Promise<ClawboxUserRecord[] | null> {
+  return withUsersLock(async () => {
+    // Unreadable is not "no users": written over, it would erase them.
+    const users = await listUsersStrict();
+    if (!users.some((u) => u.username === username && u.createdAt === createdAt)) return null;
+    const next = users.map((u): ClawboxUserRecord => (u.username === username
+      ? { username: u.username, createdAt: u.createdAt, sv: u.sv, ...(allowed ? { answersDecisions: true } : {}) }
+      : u));
+    await writeRegistry(next);
+    return next;
   });
 }
 

@@ -55,6 +55,7 @@ describe("isProtectedFilePath", () => {
     ".local-ai-token",
     ".local-ai-token-migrated",
     ".hermes-dashboard-pw",
+    ".hermes-approvals-token",
     "config.json",
     "kv.json",
     "clawbox.db",

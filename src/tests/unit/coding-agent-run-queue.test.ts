@@ -246,6 +246,58 @@ describe("a run beyond the limit", () => {
     expect(lib.queuePosition(cloud.run.id)).toBe(1);
   });
 
+  it("does not hold a run on another provider behind a queued OpenAI run whose shared ChatGPT sign-in has expired (TASK-3850)", async () => {
+    writeConfig({
+      clawai_token: "claw_test_token", coding_agent_enabled: true, coding_agent_default_directory: projects, coding_agent_max_parallel_runs: 1,
+      anthropic_api_key: "sk-ant-api03-test-key-000000000000000000", coding_agent_openai_shared_signin: true,
+    });
+    fs.writeFileSync(path.join(binDir, "codex"), [
+      "#!/usr/bin/env bash",
+      "cat > /dev/null",
+      `echo '{"type":"thread.started","thread_id":"01a1827d-0000-7000-8000-00000000c0de"}'`,
+      `echo '{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Done."}}'`,
+      `echo '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":5}}'`,
+    ].join("\n"), { mode: 0o755 });
+    // The gateway's copy: a made-up access token that runs out `seconds` from now.
+    const codexHome = path.join(root, "data", "coding-agent-codex");
+    const shareToken = (seconds: number) => {
+      const token = `hdr.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + seconds })).toString("base64url")}.sig`;
+      fs.mkdirSync(codexHome, { recursive: true });
+      fs.writeFileSync(path.join(codexHome, "auth.json"), JSON.stringify({ auth_mode: "chatgptAuthTokens", OPENAI_API_KEY: null, tokens: { id_token: token, access_token: token, refresh_token: "", account_id: "acct-fixture" } }), { mode: 0o600 });
+    };
+    shareToken(3600);
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    try {
+      const busy = await lib.startOrQueueRun({ task: "one", directory: "alpha", source: "owner" });
+      const openai = await lib.startOrQueueRun({ task: "two", directory: "beta", source: "owner", provider: "openai" });
+      const anthropic = await lib.startOrQueueRun({ task: "three", directory: "gamma", source: "owner", provider: "anthropic" });
+      expect([openai.run, anthropic.run]).toMatchObject([{ status: "queued", provider: "openai" }, { status: "queued", provider: "anthropic" }]);
+      // It runs out while the run waits: OpenClaw does not renew it while idle.
+      shareToken(-60);
+      timers.mockClear();
+
+      fs.writeFileSync(flag, "go");
+      await finished(busy.run.id);
+      await vi.waitFor(() => { expect(lib.getRun(anthropic.run.id)?.status).toBe("completed"); }, { timeout: 15_000 });
+      await lib.pumpRunQueue();
+      // Not failed, and still first in line.
+      expect(lib.getRun(openai.run.id)).toMatchObject({ status: "queued", error: null, queued: { position: 1 } });
+
+      // The gateway renewed the token: the retry the pass armed starts the run.
+      const retries = timers.mock.calls.flatMap(([retry, ms], i) => (ms === lib.QUEUE_RETRY_MS ? [{ retry: retry as () => void, timer: timers.mock.results[i].value as NodeJS.Timeout }] : []));
+      expect(retries).not.toHaveLength(0);
+      shareToken(3600);
+      for (const { retry, timer } of retries) {
+        clearTimeout(timer);
+        retry();
+      }
+      await vi.waitFor(() => { expect(lib.getRun(openai.run.id)?.status).toBe("completed"); }, { timeout: 15_000 });
+      expect(lib.getRun(openai.run.id)!.progress).toContain("Started from the queue");
+    } finally {
+      timers.mockRestore();
+    }
+  });
+
   it("refuses what a start would refuse, at once, rather than queueing it", async () => {
     await lib.startOrQueueRun({ task: "one", directory: "alpha", source: "owner" });
     await expect(lib.startOrQueueRun({ task: "two", directory: "/etc", source: "owner" })).rejects.toMatchObject({ kind: "invalid" });

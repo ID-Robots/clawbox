@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { useCustomIcon } from "@/lib/custom-icon-client";
 
 /**
- * The icon of an installed app: the box's cached copy first
- * (`/setup-api/apps/icon/<appId>`), then the store URL, then the generic
- * glyph on the colour tile.
+ * The icon of an installed app: the picture the owner chose for it ("Change
+ * icon"), then the box's cached copy (`/setup-api/apps/icon/<appId>`), then the
+ * store URL, then the generic glyph on the colour tile.
  *
  * A source that failed is REMEMBERED, and rightly so — the alternative is an
  * <img> that re-requests a 404 on every render. But "failed" has to be scoped
@@ -62,7 +63,8 @@ export default function InstalledAppIcon({ iconUrl, appId, name, size = "w-6 h-6
   // An iconUrl that is this app's own local icon with a version on it (what
   // the server pushes when a generated icon lands) outranks the bare URL.
   const versionedLocal = localSrc && iconUrl?.startsWith(`${localSrc}?`) ? iconUrl : undefined;
-  const sources = [versionedLocal, localSrc, versionedLocal ? undefined : iconUrl].filter(Boolean) as string[];
+  const custom = useCustomIcon(appId && `installed-${appId}`);
+  const sources = [custom, versionedLocal, localSrc, versionedLocal ? undefined : iconUrl].filter(Boolean) as string[];
   const key = sources.join("\n");
   const [attempt, setAttempt] = useState<Attempt>({ key, idx: 0, failed: false });
   // A record from a different source list is stale: start again at the top.

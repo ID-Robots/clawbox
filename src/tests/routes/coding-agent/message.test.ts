@@ -85,7 +85,14 @@ describe("the gate", () => {
 
   it("takes the `id` alias the other run routes take", async () => {
     expect((await post({ id: AGENT_RUN.id, text: "hi" })).status).toBe(200);
-    expect(queueRunMessage).toHaveBeenCalledWith(AGENT_RUN.id, "hi");
+    expect(queueRunMessage).toHaveBeenCalledWith(AGENT_RUN.id, "hi", { fromAssistant: false });
+  });
+
+  it("says whether the assistant or a person signed in sent it", async () => {
+    await post({ runId: AGENT_RUN.id, text: "hi" }, "bearer");
+    expect(queueRunMessage).toHaveBeenLastCalledWith(AGENT_RUN.id, "hi", { fromAssistant: true });
+    await post({ runId: AGENT_RUN.id, text: "hi" }, "cookie");
+    expect(queueRunMessage).toHaveBeenLastCalledWith(AGENT_RUN.id, "hi", { fromAssistant: false });
   });
 
   it("is a JSON 404 for a run this box does not have", async () => {
@@ -233,6 +240,6 @@ describe("the refusals", () => {
     // The route does not validate: `normalizeRunMessage` is the single reader,
     // shared with the MCP tool's device call, so the two cannot disagree.
     await post({ runId: AGENT_RUN.id, text: 42 });
-    expect(queueRunMessage).toHaveBeenCalledWith(AGENT_RUN.id, 42);
+    expect(queueRunMessage).toHaveBeenCalledWith(AGENT_RUN.id, 42, expect.anything());
   });
 });

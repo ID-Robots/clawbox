@@ -38,6 +38,11 @@
  "src/app/setup-api/tts/route.ts": {
   "config set: the key's first segment is computed at runtime": 2
  },
+ "src/lib/agent-roles-openclaw.ts": {
+  "runOpenclawConfigSetBatch: the key is computed at runtime": 1,
+  "runOpenclawConfigSetBatch: the operations are built at runtime": 1,
+  "runOpenclawConfigUnset: the key is computed at runtime": 1
+ },
  "src/lib/anthropic-gateway.ts": {
   "modelsAuth: argv is computed at runtime": 1
  },

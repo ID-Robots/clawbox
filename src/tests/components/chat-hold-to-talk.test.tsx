@@ -311,6 +311,25 @@ describe("hold to talk", () => {
       expect(transcribeCalls()).toBe(0);
     });
 
+    it("stops the microphone when the phone's Recents covers the chat, and starts none under it", async () => {
+      const { rerender } = render(<ChatPopup isOpen onClose={() => {}} />);
+      await readyToRecord();
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+
+      await holdKey();
+      await advance(HOLD_MIN_MS + 200);
+      rerender(<ChatPopup isOpen covered onClose={() => {}} />);
+      await advance(10);
+      expect(micTrackStop).toHaveBeenCalled();
+      await releaseKey();
+
+      const recordings = FakeMediaRecorder.instances.length;
+      await act(async () => { fireEvent.keyDown(composer(), { key: HOLD_TO_TALK_KEY }); });
+      await advance(HOLD_MIN_MS + 200);
+      expect(FakeMediaRecorder.instances).toHaveLength(recordings);
+      expect(transcribeCalls()).toBe(0);
+    });
+
     it("does not throw away what Stop already sent when the key is let go of afterwards", async () => {
       render(<ChatPopup isOpen onClose={() => {}} />);
       await readyToRecord();

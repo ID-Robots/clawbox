@@ -79,7 +79,7 @@ export type TeamMessage =
   /** The coding machine a worker ran on was lost: the system re-offers the task, uncounted (reopenAfterMachineLoss). */
   | { type: "machine_reopen"; task_id: string; machine_id: string; branch: string | null; notes: string }
   /** The owner offers a task rejected after its tries once more (reofferRejected), an answer in the decision inbox. */
-  | { type: "owner_reopen"; task_id: string }
+  | { type: "owner_reopen"; task_id: string; by?: string }
   /** The system records where the team's pull request stands (recordTeamPr). */
   | { type: "pr"; pr: TeamPr; note: string }
   /** The system replaces a task's acceptance record — a drafted list copied on, a reviewer's or checker's results (setTaskAcceptance). */
@@ -274,7 +274,7 @@ export class TeamBus {
         case "final_reopen": task = reopenForFinalReview(this.board, actor, message.task_id, message.notes); break;
         case "budget_reopen": task = reopenAfterStop(this.board, actor, message.task_id, message.notes); break;
         case "machine_reopen": task = reopenAfterMachineLoss(this.board, actor, message.task_id, message.machine_id, message.branch, message.notes); break;
-        case "owner_reopen": task = reofferRejected(this.board, actor, message.task_id); break;
+        case "owner_reopen": task = reofferRejected(this.board, actor, message.task_id, message.by); break;
         case "pr": recordTeamPr(this.board, actor, message.pr, message.note); break;
         case "acceptance": task = setTaskAcceptance(this.board, actor, message.task_id, message.acceptance, message.note); break;
         case "final_review": recordFinalReview(this.board, actor, message.verdict, message.notes); break;

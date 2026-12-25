@@ -24,6 +24,7 @@
  */
 
 import { isUserTabKey } from "@/lib/chat-scope";
+import { roleAgentId, roleIdFromAgentId } from "@/lib/agent-roles";
 
 /** One side conversation, as the strip shows it and the box keeps it. */
 export interface ChatTabRecord {
@@ -37,6 +38,13 @@ export interface ChatTabRecord {
   /** The N its placeholder was minted with; the next tab takes max+1, so
    *  closing "Chat 2" while "Chat 3" lives can never mint a second "Chat 3". */
   seq?: number;
+  /**
+   * The agent role this conversation talks to, `clawbox-role-<id>` (TASK-3711,
+   * src/lib/agent-roles.ts). Only a Hermes tab needs it: its `desktop-…` key
+   * names no agent, so every turn sends this one. An OpenClaw tab's key
+   * carries its agent already (`agent:clawbox-role-<id>:clawbox-…`).
+   */
+  agent?: string;
 }
 
 /** A key closed on some device, and when — so no stale cache can bring it back. */
@@ -215,7 +223,29 @@ export function parseTabRecord(value: unknown, now = Date.now()): ChatTabRecord 
     : undefined;
   // A tab with no name to show is a placeholder, whatever it claimed.
   const autoLabel = row.autoLabel === true || !label;
-  return { key: row.key, label, createdAt, ...(autoLabel ? { autoLabel: true } : {}), ...(seq !== undefined ? { seq } : {}) };
+  // Rebuilt from the role id's alphabet, and the owner's alone: only the owner
+  // may talk to an agent role, so a user's tab never carries one.
+  const roleId = isOwnerChatTabKey(row.key) ? roleIdFromAgentId(row.agent) : null;
+  return {
+    key: row.key,
+    label,
+    createdAt,
+    ...(autoLabel ? { autoLabel: true } : {}),
+    ...(seq !== undefined ? { seq } : {}),
+    ...(roleId ? { agent: roleAgentId(roleId) } : {}),
+  };
+}
+
+/**
+ * The agent role a tab talks to (`clawbox-role-<id>`), or null: the agent its
+ * OpenClaw key names when that is a role's, else the Hermes tab's `agent`.
+ */
+export function tabRoleAgentId(tab: Pick<ChatTabRecord, "key" | "agent">): string | null {
+  const parts = tab.key.split(":");
+  const fromKey = parts[0] === "agent" ? roleIdFromAgentId(parts[1]) : null;
+  if (fromKey) return roleAgentId(fromKey);
+  const fromRecord = roleIdFromAgentId(tab.agent);
+  return fromRecord ? roleAgentId(fromRecord) : null;
 }
 
 /** A list of records out of an untrusted value: the valid ones, first of each key. */
@@ -314,7 +344,8 @@ export interface TabInventoryChange {
  *     stops a stale cache from bringing a closed conversation back;
  *   - a key already listed keeps its place and its date; only a placeholder
  *     name may change, and only to a real one (no rename UI exists, so the
- *     first name any device gives a tab is its name everywhere);
+ *     first name any device gives a tab is its name everywhere); likewise a
+ *     tab with no `agent` takes the first one a device names, and keeps it;
  *   - a new placeholder whose N another tab already holds takes the next free
  *     N, so two devices that each opened "Chat 2" offline end with a "Chat 2"
  *     and a "Chat 3", not two of one;
@@ -356,6 +387,13 @@ export function mergeTabInventory(
       if (existing.autoLabel && !incoming.autoLabel && incoming.label) {
         existing.label = incoming.label;
         delete existing.autoLabel;
+        changed = true;
+      }
+      // A role tab adopted from its transcript before the device that opened
+      // it synced has no agent yet: the first one named is its agent, as the
+      // first real name is its name. Never changed once set.
+      if (!existing.agent && incoming.agent) {
+        existing.agent = incoming.agent;
         changed = true;
       }
       continue;

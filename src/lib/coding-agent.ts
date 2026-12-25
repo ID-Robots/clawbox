@@ -220,6 +220,7 @@ import { DATA_DIR_PUBLIC_SUBTREES, isInside, isProtectedFilePath, PROTECTED_HOME
 import { chosenProjectFolderFrom, defaultProjectFolder, ensureDefaultProjectFolder, PROJECT_FOLDER_CONFIG_KEY, projectFolderFrom } from "@/lib/project-folder";
 import { beginRunStart, isProjectBeingRemoved } from "@/lib/coding-project-removal-lock";
 import { readClawboxManifest } from "@/lib/clawbox-manifest";
+import { readOnlyDenial } from "@/lib/coding-refusals";
 import { isSettledTeamStatus } from "@/lib/coding-team-status";
 import { registerServerApp } from "@/lib/app-proxy";
 import { registerOrStartServerApp } from "@/lib/app-server-start";
@@ -373,6 +374,7 @@ import {
   FIX_ROUND_SOURCES,
   fixCapDetail,
   fixCapSentence,
+  capStopIsAssistants,
   fixCapStop,
   isFixRoundProject,
   isFixRoundSource,
@@ -2085,6 +2087,13 @@ export interface CodingRun {
    * own record carries none. Absent on a run nothing ever sent back.
    */
   fixRounds?: FixRounds | null;
+  /**
+   * The cap stop the ASSISTANT decides on instead of the owner
+   * (`askAssistantAtCap`): the ending it is about (`completedAt`), and whether
+   * its chat has been told. Not told by the next boot: a restart cut the notice
+   * off, and the owner is asked after all. Null when the owner is the one asked.
+   */
+  capWake?: { at: number; told: boolean } | null;
   /** Things Claude Code wanted to do and was not allowed to. */
   permissionDenials: number;
   /**
@@ -2125,6 +2134,13 @@ export interface CodingRun {
    * them as soft: a note, not an alert, and never a rejection on their own.
    */
   worktreeHints: number;
+  /**
+   * How many of the refusals (all of them, not the kept few) only LOOKED
+   * (`readOnlyDenial`), those `worktreeHints` counts left out: how a coding
+   * team tells a refused read the record did not keep from a write. Absent on
+   * a record from before the count, whose unkept refusals may be writes.
+   */
+  readOnlyRefusals?: number;
   /**
    * The owner's permission rules as they stood when this run STARTED.
    *
@@ -5082,6 +5098,8 @@ const CODEX_MISSING =
  */
 const OPENAI_SHARED_EXPIRED =
   "The access token of the ChatGPT sign-in from Settings → Providers ran out while the chat was not using it, and the Coding Agent cannot renew it itself. OpenClaw renews it the next time the chat answers on a ChatGPT model: send the chat one message on a ChatGPT model, then start the run again. If Settings → Providers shows that ChatGPT needs a new sign-in, sign in there instead.";
+/** The `code` that refusal carries, for the queue to tell it from any other `not_ready` (pumpRunQueue). */
+const OPENAI_SHARED_EXPIRED_CODE = "openai_shared_expired";
 
 /**
  * The readiness probe proper, given the config values the caller already read.
@@ -5768,6 +5786,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
         }))
       : [],
     worktreeHints: typeof raw.worktreeHints === "number" && Number.isFinite(raw.worktreeHints) && raw.worktreeHints > 0 ? Math.floor(raw.worktreeHints) : 0,
+    ...(typeof raw.readOnlyRefusals === "number" && Number.isInteger(raw.readOnlyRefusals) && raw.readOnlyRefusals > 0 ? { readOnlyRefusals: raw.readOnlyRefusals } : {}),
     // Re-validated rather than trusted: this list is what a resume hands to the
     // CLI, and the floor it had to clear when the run started may have risen.
     allowRules: normalizeAllowRules(raw.allowRules, allowRuleHomeContext()),
@@ -5889,6 +5908,10 @@ function normalizeRun(raw: CodingRun): CodingRun {
     // reason it does not recognise.
     review: parseReviewLoop((raw as { review?: unknown }).review),
     fixRounds: parseFixRounds((raw as { fixRounds?: unknown }).fixRounds),
+    capWake: (() => {
+      const w = (raw as { capWake?: { at?: unknown; told?: unknown } | null }).capWake;
+      return w && typeof w.at === "number" ? { at: w.at, told: w.told === true } : null;
+    })(),
     reviewLoopOf: typeof (raw as { reviewLoopOf?: unknown }).reviewLoopOf === "string"
       ? (raw as { reviewLoopOf: string }).reviewLoopOf
       : null,
@@ -8249,7 +8272,7 @@ const FILE_TOOLS = ["Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep"] as 
 // two-factor.json is the key of the owner's two-factor sign-in
 // (src/lib/two-factor.ts). Named because turning it on, possibly while a run
 // is already working, creates it; .tmp is the same key while it is written.
-const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".mcp-run-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "two-factor.json", "two-factor.json.tmp", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", "coding-agent-archive", PROOF_PACKS_SUBTREE, SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME, MACHINES_FILE_NAME, "coding-machines-ledger.json", "coding-machines-kept.json", "coding-machines-holds.json"];
+const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".mcp-run-token", ".hermes-approvals-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "two-factor.json", "two-factor.json.tmp", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", "coding-agent-archive", PROOF_PACKS_SUBTREE, SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME, MACHINES_FILE_NAME, "coding-machines-ledger.json", "coding-machines-kept.json", "coding-machines-holds.json"];
 
 /**
  * Entries of the harness's state directories (`HARNESS_STATE_SUBTREES`) that
@@ -10411,7 +10434,7 @@ interface StreamEvent {
 /** How many refused actions a run keeps. Enough to see the pattern. */
 const MAX_DENIALS_KEPT = 5;
 const MAX_DENIAL_CHARS = 160;
-/** The bound on a refused action's whole text (`CodingDenial.fullText`); mirrored by DENIAL_FULL_TEXT_CUT in coding-team-board.ts. */
+/** The bound on a refused action's whole text (`CodingDenial.fullText`); mirrored by DENIAL_FULL_TEXT_CUT in coding-refusals.ts. */
 const MAX_DENIAL_FULL_CHARS = 2000;
 
 /**
@@ -11115,15 +11138,21 @@ function handleEvent(run: CodingRun, state: LiveRun, event: StreamEvent): void {
       // next turn. Counted whole, not in the kept few: a team reads every one
       // of them as a note, never as a rejection.
       let hinted = 0;
+      // Those that only looked, judged by the whole text and counted whole too.
+      let looked = 0;
       event.permission_denials.forEach((entry, i) => {
         const e = (entry && typeof entry === "object" ? entry : {}) as { tool_name?: unknown; tool_input?: unknown };
         const counterpart = worktreeHintFor(run.directory, e.tool_name, e.tool_input);
-        if (!counterpart) return;
+        if (!counterpart) {
+          if (readOnlyDenial(wholeDenial(entry))) looked += 1;
+          return;
+        }
         hinted += 1;
         parsed[i].worktreePath = counterpart;
         hintWorktree(run, state, e.tool_name as string, counterpart, false);
       });
       run.worktreeHints = (continuation ? run.worktreeHints : 0) + hinted;
+      run.readOnlyRefusals = (continuation ? run.readOnlyRefusals ?? 0 : 0) + looked;
       const described = parsed.map((d) => d.text);
       run.permissionDenials = (continuation ? run.permissionDenials : 0) + event.permission_denials.length;
       run.deniedActions = (continuation ? [...run.deniedActions, ...described] : described).slice(0, MAX_DENIALS_KEPT);
@@ -13149,6 +13178,8 @@ function noteReviewDecision(run: CodingRun, state: "clean" | "merged" | "needs_o
   // round re-arms the loop. A finish step's or a checker's stop is answered by
   // resuming the run (`fixRoundsOut`), whatever loop it had.
   if (stop && stop.source !== "review_loop") {
+    // The assistant's own run: it is asked when the run ends (askAssistantAtCap).
+    if (capStopIsAssistants(run)) return;
     openDecision(fixRoundsOutDecision({ runId: run.id, projectId: run.projectId, rounds: stop.rounds, max: stop.max }));
     return;
   }
@@ -13191,7 +13222,7 @@ function reviewAnswerRefusal(run: CodingRun | null | undefined, runId: string): 
  * A loop that watches again takes the pull request back into its pending
  * phase, so its next ending settles it the way the first one did.
  */
-export async function answerReviewDecision(runId: string, choice: string): Promise<{ ok: boolean; detail: string | null }> {
+export async function answerReviewDecision(runId: string, choice: string, answerer = "the owner"): Promise<{ ok: boolean; detail: string | null }> {
   const run = loadRuns().find((r) => r.id === runId);
   const refused = reviewAnswerRefusal(run, runId);
   if (refused || !run?.review) return { ok: false, detail: refused };
@@ -13241,6 +13272,7 @@ export async function answerReviewDecision(runId: string, choice: string): Promi
       detail: null,
       // Its own merge, when it comes, is bound to the head its checks were read on.
       rearmedByAnswer: true,
+      anotherRoundBy: choice === "anotherRound" && answerer !== "the owner" ? answerer : null,
     };
     if (run.pr) run.pr = { ...run.pr, phase: "review", detail: null, endedAt: null };
     persist(true);
@@ -13563,6 +13595,7 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot, autoMergeRea
     // one of the two readers has never seen this branch.
     fresh: fixPath.mode === "fresh",
     reviewBots: snapshot.reviewBots,
+    givenBy: live.review.anotherRoundBy,
   });
 
   try {
@@ -13590,6 +13623,7 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot, autoMergeRea
         roundStartedAt: Date.now(),
         fixMode: fixPath.mode,
         fixDetail: fixPath.detail,
+        anotherRoundBy: null,
       };
       // One more round against the change's cap (TASK-3448). A record from
       // before the count starts it from the loop's own rounds.
@@ -13699,7 +13733,8 @@ export async function recordFixRound(runId: string, input: { source: FixRoundSou
   if (isReviewPending(origin.review)) settleReview(origin, "needs_owner", detail, "reviewRoundsOut");
   else {
     persist(true);
-    noteFixCapDecision(origin);
+    // The assistant's own run: it is asked when the run ends (askAssistantAtCap).
+    if (!capStopIsAssistants(origin)) noteFixCapDecision(origin);
   }
   console.error(`[coding-agent] ${origin.id} stopped at the fix-round cap (${decision.rounds} of ${decision.max}, ${input.source})`);
   return { action: "stop", rounds: decision.rounds, max: decision.max, detail };
@@ -13709,28 +13744,114 @@ export async function recordFixRound(runId: string, input: { source: FixRoundSou
  * The decision inbox's side of a cap stop no review loop was watching (TASK-3449):
  * a run whose pull request loop already ended asks on its review entry, any
  * other run on a `fixRoundsOut` entry under the same key — one entry per
- * change. A team's run is its team's to ask about (W5). Never throws.
+ * change. A team's run is its team's to ask about (W5). Never throws; false
+ * only when the entry could not be written.
  */
-function noteFixCapDecision(origin: CodingRun): void {
+function noteFixCapDecision(origin: CodingRun): boolean {
   const stop = origin.fixRounds?.stop;
-  if (!stop || origin.team || origin.reviewLoopOf) return;
+  if (!stop || origin.team || origin.reviewLoopOf) return true;
   // By what stopped it: only the loop's own round asks on the loop's entry,
   // whose One more round re-arms the loop. A finish step's or a checker's stop
   // is answered by resuming the run (`fixRoundsOut`), whatever loop it had.
   if (stop.source === "review_loop" && origin.review && origin.review.state !== "merged") {
     noteReviewDecision(origin, "needs_owner", "reviewRoundsOut");
-    return;
+    return true;
   }
-  openDecision(fixRoundsOutDecision({ runId: origin.id, projectId: origin.projectId, rounds: stop.rounds, max: stop.max }));
+  return openDecision(fixRoundsOutDecision({ runId: origin.id, projectId: origin.projectId, rounds: stop.rounds, max: stop.max })) !== null;
 }
 
 /**
- * Runs whose One more round (answerFixCapDecision) is starting: a launch that
+ * Tell the ASSISTANT that its own run stopped at the cap, in place of the
+ * owner's entry and notices (TASK-3924). Where no chat could be told — none
+ * asked for the run, or the send failed — the owner is asked as before.
+ */
+function askAssistantAtCap(run: CodingRun, at: number): void {
+  void announceCodingAgent(cloneRun(run)).catch((err: unknown) => {
+    console.error("[coding-agent] announce failed:", err instanceof Error ? err.message : err);
+  }).then((told) => settleCapWake(run.id, at, told === true));
+}
+
+/**
+ * The cap wakes this process sent, by run, for every copy of this module
+ * (process-store.ts): their own announce settles them, not the boot's look at
+ * what a restart cut off. `told` is null until that announce has ended.
+ */
+const capWakesHere = processStore("coding-agent:cap-wakes", () => new Map<string, { at: number; told: boolean | null }>());
+
+function markCapWake(run: CodingRun): void {
+  run.capWake = { at: run.completedAt ?? Date.now(), told: false };
+  capWakesHere.set(run.id, { at: run.capWake.at, told: null });
+}
+
+/**
+ * The end of `askAssistantAtCap`, or of one a restart cut off. A run resumed
+ * meanwhile has no stop left to ask about, unless its launch fails: then
+ * `launchOrPutBack` settles it again. An owner's entry that could not be
+ * written keeps the marker, so the next boot asks again.
+ */
+function settleCapWake(runId: string, at: number, told: boolean): void {
+  const sent = capWakesHere.get(runId);
+  if (sent?.at === at) sent.told = told;
+  const run = loadRuns().find((r) => r.id === runId);
+  if (!run || run.capWake?.at !== at || run.capWake.told) return;
+  if (!told && !noteFixCapDecision(run)) return;
+  run.capWake = told ? { at, told } : null;
+  persist(true);
+}
+
+/**
+ * Runs whose one more round (launchOrPutBack) is starting: a launch that
  * fails settles the record `failed` for a moment, and the normal settle would
  * merge that unverified copy home before the answer puts the run back as it
  * waited. Held until the launch is known to have started, or put back.
  */
 const capAnswerLaunching = new Set<string>();
+
+/**
+ * Resume a run that waits at the cap: the owner's answer, or the assistant's
+ * own resume of a run it was asked about. A launch that never started throws,
+ * and leaves the run as it waited, its unverified copy not merged home.
+ */
+async function launchOrPutBack(run: CodingRun, resume: () => Promise<CodingRun>): Promise<CodingRun> {
+  const runId = run.id;
+  // How it waited, for a launch that never started (below).
+  const waited = {
+    status: run.status, error: run.error, startedAt: run.startedAt, completedAt: run.completedAt, resumable: run.resumable, pauseReason: run.pauseReason, pr: run.pr,
+    fixRounds: run.fixRounds, capWake: run.capWake ? { ...run.capWake } : null,
+  };
+  const attempts = run.attempts.length;
+  capAnswerLaunching.add(runId);
+  try {
+    // A resume that found the run no longer waiting (stopped meanwhile) answers without throwing.
+    const resumed = await resume();
+    // The spawn returned, but the harness may still not start (its "error"
+    // comes after): then the run settles failed, and is put back as below.
+    if (resumed.status === "running" && !(await runLaunched(runId))) {
+      await waitForRunSettled(runId);
+      throw new CodingAgentError("not_ready", loadRuns().find((r) => r.id === runId)?.error ?? "its harness did not start");
+    }
+    return resumed;
+  } catch (err) {
+    // The launch never started: spawnOrSettle settled the record `failed`
+    // (its settle held off its copy: `capAnswerLaunching`). It is put back as
+    // it waited, resumable, so it can be answered again. An owner's Stop
+    // meanwhile (stopped) and a launch that went (running) stay.
+    await waitForRunSettled(runId);
+    const current = loadRuns().find((r) => r.id === runId);
+    if (current?.status === "failed") {
+      // The attempt the resume opened never ran: taken off again.
+      current.attempts.splice(attempts);
+      Object.assign(current, waited);
+      persist(true);
+      // Its wake's announce ended during the launch, when there was no stop to settle.
+      const sent = capWakesHere.get(runId);
+      if (sent && sent.told !== null) settleCapWake(runId, sent.at, sent.told);
+    }
+    throw err;
+  } finally {
+    capAnswerLaunching.delete(runId);
+  }
+}
 
 /** What stops `answerFixCapDecision` from acting on a run, or null — also what closes an entry nobody can answer (`decisionIsGone`). */
 function fixCapRefusal(run: CodingRun | null | undefined, runId: string): string | null {
@@ -13749,16 +13870,13 @@ function fixCapRefusal(run: CodingRun | null | undefined, runId: string): string
  * checker judges it again when it settles, and the next finding stops it again. A resume that does not go
  * through gives the round back, so the stop and its entry stay as they were.
  */
-export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean; detail: string | null }> {
+export async function answerFixCapDecision(runId: string, answerer = "the owner"): Promise<{ ok: boolean; detail: string | null }> {
   const run = loadRuns().find((r) => r.id === runId);
   const refused = fixCapRefusal(run, runId);
   if (refused || !run?.fixRounds?.stop) return { ok: false, detail: refused };
   const before = run.fixRounds;
   const stop = before.stop!;
   const max = before.used + 1;
-  // How it waited, for a launch that never started (below).
-  const waited = { status: run.status, error: run.error, completedAt: run.completedAt, resumable: run.resumable, pauseReason: run.pauseReason, pr: run.pr };
-  const attempts = run.attempts.length;
   run.fixRounds = countFixRound({ ...before, max, stop: null }, stop.source, max);
   persist(true);
   const giveBack = (why: string): { ok: false; detail: string } => {
@@ -13769,37 +13887,15 @@ export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean
     }
     return { ok: false, detail: `Run ${runId} could not be resumed: ${why}` };
   };
-  capAnswerLaunching.add(runId);
   try {
-    // A resume that found the run no longer waiting (stopped meanwhile) answers without throwing.
-    const resumed = await resumeRun(runId);
+    const resumed = await launchOrPutBack(run, () => resumeRun(runId, { answerer }));
     if (resumed.status !== "running") return giveBack(`it is ${resumed.status}.`);
-    // The spawn returned, but the harness may still not start (its "error"
-    // comes after): then the run settles failed, and is put back as below.
-    if (!(await runLaunched(runId))) {
-      await waitForRunSettled(runId);
-      throw new Error(loadRuns().find((r) => r.id === runId)?.error ?? "its harness did not start");
-    }
   } catch (err) {
-    // The launch never started: spawnOrSettle settled the record `failed`
-    // (its settle held off its copy: `capAnswerLaunching`). It is put back as
-    // it waited, resumable, so the owner can answer again. An owner's Stop
-    // meanwhile (stopped) and a launch that went (running) stay.
-    await waitForRunSettled(runId);
-    const current = loadRuns().find((r) => r.id === runId);
-    if (current?.status === "failed") {
-      // The attempt the resume opened never ran: taken off again.
-      current.attempts.splice(attempts);
-      Object.assign(current, waited);
-      persist(true);
-    }
     return giveBack(err instanceof Error ? err.message : String(err));
-  } finally {
-    capAnswerLaunching.delete(runId);
   }
   // What is still open goes as a message: a resume carries no checker's output.
   // Part of this answer (`answersDecision`): the run's own questions stay open, unanswered.
-  try { queueRunMessage(runId, `The owner gave this change one more fix round. Still open: ${stop.openPoint}`, { answersDecision: true }); } catch { /* the resume already carries the run on */ }
+  try { queueRunMessage(runId, `${answerer === "the owner" ? "The owner" : answerer} gave this change one more fix round. Still open: ${stop.openPoint}`, { answersDecision: true }); } catch { /* the resume already carries the run on */ }
   const resumed = loadRuns().find((r) => r.id === runId);
   if (resumed) {
     pushProgress(resumed, RUNNER_STEP.fixRound(max, max, stop.source));
@@ -13831,7 +13927,8 @@ function runInMotion(run: CodingRun): boolean {
  * branch. A checker, a review pass or a review round on its pull request (it
  * delivers nothing of the run's own) does not, nor one no model has answered
  * yet: it waits in the queue, or its launch can still fail (a session id alone
- * comes before a refused sign-in).
+ * comes before a refused sign-in). A fork leaves an entry of the review loop
+ * alone: that waits on the run's own pull request, which is still open.
  */
 function laterRunCarriedOn(run: CodingRun, entry: DecisionEntry): boolean {
   const branches = [run.worktree?.branch, run.pr?.branch].filter((b): b is string => typeof b === "string" && b !== "");
@@ -13841,7 +13938,7 @@ function laterRunCarriedOn(run: CodingRun, entry: DecisionEntry): boolean {
     && r.status !== "failed" && r.status !== "stopped"
     && (r.status === "completed" || r.tokenBreakdown.output > 0 || live.get(r.id)?.sawModelAnswer === true)
     && (r.resumedFrom === run.id
-      || (!!r.worktree?.base && branches.includes(r.worktree.base) && r.worktree.project === projectDirectoryOf(run))));
+      || (entry.effect !== "reviewLoop" && !!r.worktree?.base && branches.includes(r.worktree.base) && r.worktree.project === projectDirectoryOf(run))));
 }
 
 /** A folder certainly not there: one that cannot be read, or whose parent is away too (a drive not mounted), says nothing. */
@@ -13971,6 +14068,8 @@ export async function checkDecisionPullRequests(): Promise<void> {
 /** Boot: clean what the old version left open, then keep looking slowly. Once; the timer never holds the process open. */
 export function watchStaleDecisions(): void {
   if (decisionSweepTimer) return;
+  // A cap stop whose notice to the assistant the restart cut off: the owner is asked.
+  for (const run of loadRuns()) if (run.capWake && !capWakesHere.has(run.id)) settleCapWake(run.id, run.capWake.at, false);
   const sweep = () => { void closeStaleDecisions().then(checkDecisionPullRequests).catch(() => { /* the next sweep looks again */ }); };
   sweep();
   decisionSweepTimer = setInterval(sweep, DECISION_PR_SWEEP_MS);
@@ -15140,9 +15239,12 @@ async function giveUpOnChecks(origin: CodingRun, finished: CodingRun, failed: Re
   origin.resumable = true;
   origin.completedAt = origin.completedAt ?? Date.now();
   pushProgress(origin, RUNNER_STEP.finished(origin.status));
+  // On disk with the ending itself: a restart between the two would leave nobody asked.
+  if (capStopIsAssistants(origin)) markCapWake(origin);
   persist(true);
   console.error(`[coding-agent] ${origin.id} gave up: acceptance checks still failing (${failed.map((f) => f.id).join(", ")})`);
-  announceGatedRun(origin);
+  if (origin.capWake) askAssistantAtCap(origin, origin.capWake.at);
+  else announceGatedRun(origin);
   // The decision inbox: a missed deliverable is still giveUp's "try again?",
   // now that the checker judges it — unless the cap's stop opened its own entry.
   if (!origin.team && !origin.reviewLoopOf && !origin.fixRounds?.stop && failed.some((f) => f.id === DELIVERABLE_CHECK_ID)) {
@@ -19570,8 +19672,10 @@ export function runMessageRevision(runId: string): number {
  *
  * `fromTeammate`: a coding team's sibling message (coding-team.ts) — words from
  * another run, which answer nothing the run asked the owner.
+ *
+ * `fromAssistant`: the box's own assistant sent it, not a person signed in.
  */
-export function queueRunMessage(id: string, text: unknown, opts: { fromTeammate?: boolean; answersDecision?: boolean } = {}): { run: CodingRun; delivered: boolean; delivery: RunMessageDelivery; messageId: string } {
+export function queueRunMessage(id: string, text: unknown, opts: { fromTeammate?: boolean; answersDecision?: boolean; fromAssistant?: boolean } = {}): { run: CodingRun; delivered: boolean; delivery: RunMessageDelivery; messageId: string } {
   const run = loadRuns().find((r) => r.id === id);
   if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
   if (!holdsResumableSession(run.status)) {
@@ -19591,8 +19695,9 @@ export function queueRunMessage(id: string, text: unknown, opts: { fromTeammate?
   // Whatever the run asked the owner before this has had its answer, or been
   // overtaken by it: its open inbox questions close (coding-decisions.ts).
   // An inbox answer (`answersDecision`) is the answer to ONE entry, which its
-  // claim already closed: the run's other questions are still open.
-  if (!opts.fromTeammate && !opts.answersDecision) {
+  // claim already closed: the run's other questions are still open. So they are
+  // when the assistant says what one more round is to fix, whoever was asked.
+  if (!opts.fromTeammate && !opts.answersDecision && !(opts.fromAssistant && run.status === "gave_up" && capStopIsAssistants(run))) {
     supersedeDecisions({ runId: id, reasons: ["runQuestion", "teamQuestion"] });
     runMessageRevisions.set(id, (runMessageRevisions.get(id) ?? 0) + 1);
   }
@@ -19696,8 +19801,11 @@ function singleFlight(id: string, transition: () => Promise<CodingRun>): Promise
  * where the transcript left off. Runs through the same gates a start does —
  * the owner's switch, readiness, the capability drop, one run at a time.
  */
-export function resumeRun(id: string, opts: { automatic?: boolean; acceptanceFix?: AcceptanceFixRound } = {}): Promise<CodingRun> {
-  return singleFlight(id, () => resumeRunOnce(id, opts.automatic === true, opts.acceptanceFix ?? null));
+export function resumeRun(id: string, opts: { automatic?: boolean; acceptanceFix?: AcceptanceFixRound; answerer?: string } = {}): Promise<CodingRun> {
+  const resume = () => singleFlight(id, () => resumeRunOnce(id, opts.automatic === true, opts.acceptanceFix ?? null, opts.answerer));
+  // One more round on a cap stop the assistant was asked about.
+  const asked = loadRuns().find((r) => r.id === id && r.capWake);
+  return asked ? launchOrPutBack(asked, resume) : resume();
 }
 
 /**
@@ -19724,9 +19832,10 @@ function resumableInPlace(status: CodingRunStatus, acceptanceRound: boolean): bo
  * limit to reset (TASK-902) — not the owner pressing Resume. So it is not an
  * attempt of theirs (the attempt count stays what it was), the permission rules
  * the run was started with stay frozen, and the run is told the limit reset
- * rather than that somebody resumed it.
+ * rather than that somebody resumed it. `answerer`: whose answer in the decision
+ * inbox resumed it, as the run is told.
  */
-async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRound | null = null): Promise<CodingRun> {
+async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRound | null = null, answerer = "the owner"): Promise<CodingRun> {
   // The pause's own settle first — its commit and what it decides about the
   // worktree — for the reason `startRun` waits for a resumed run's (see there).
   await waitForRunSettled(id);
@@ -19892,6 +20001,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     // stop is over, and so is its entry; the cap stays (TASK-3449).
     const capStopped = gaveUp && !!run.fixRounds?.stop;
     if (capStopped && run.fixRounds) run.fixRounds = { ...run.fixRounds, stop: null };
+    run.capWake = null;
     if (!automatic) openAttempt(run);
     if (fix?.draft && run.acceptance) run.acceptance.draftTurn = "running";
     // The box's own resume after a limit carries the paused turn on as it was:
@@ -19905,9 +20015,10 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
       run.acceptance.fixRounds += 1;
       run.acceptance.state = "fixing";
     }
+    const byOwner = answerer === "the owner";
     pushProgress(run, fix
       ? (fix.draft ? RUNNER_STEP.acceptanceDraftRound(fix.round.round, fix.round.max) : RUNNER_STEP.acceptanceFixRound(fix.round.round, fix.round.max))
-      : automatic ? RUNNER_STEP.resumedAfterLimit : RUNNER_STEP.resumedByOwner);
+      : automatic ? RUNNER_STEP.resumedAfterLimit : byOwner ? RUNNER_STEP.resumedByOwner : RUNNER_STEP.resumedBy(answerer));
     persist(true);
     console.error(`[coding-agent] ${run.id} resumed ${fix?.draft ? "to write its acceptance checks" : `from ${fix ? "failed acceptance checks" : gaveUp ? "giving up" : automatic ? "waiting for an Anthropic limit to reset" : "pause"}`}`);
     // Resumed, however it came about: its "try again?" is answered.
@@ -19932,12 +20043,12 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
       : fix
         ? `${fix.nudge}${evidenceNote(run, "\n\n")}`
       : failedOnChecks.length
-        ? `${acceptanceNudge(failedOnChecks)}\n\nThe owner resumed this run themselves.${evidenceNote(run)}`
+        ? `${acceptanceNudge(failedOnChecks)}\n\n${byOwner ? "The owner" : answerer} resumed this run themselves.${evidenceNote(run)}`
       : missing && deliverable
-        ? `${completionNudge(deliverable, missing)}\n\nThe owner resumed this run themselves.${evidenceNote(run)}`
+        ? `${completionNudge(deliverable, missing)}\n\n${byOwner ? "The owner" : answerer} resumed this run themselves.${evidenceNote(run)}`
         : automatic
           ? `You were paused because every Anthropic account on this ClawBox had reached its usage limit. The limit has reset and you are resumed in the same session. Continue the task where the transcript leaves off; do not start over.${evidenceNote(run)}`
-          : `You were ${gaveUp ? "stopped short and have been resumed by the owner" : "paused by the owner and are now resumed"} in the same session. Continue the task where the transcript leaves off; do not start over.${evidenceNote(run)}`;
+          : `You were ${gaveUp ? `stopped short and have been resumed by ${answerer}` : `paused by the owner and are now resumed${byOwner ? "" : ` by ${answerer}`}`} in the same session. Continue the task where the transcript leaves off; do not start over.${evidenceNote(run)}`;
     spawnOrSettle(run, run.sessionId, tools, { effort: run.effort, maxTurns: run.maxTurns }, continuation);
     return cloneRun(run);
   } finally {
@@ -20347,7 +20458,8 @@ export function pumpRunQueue(): Promise<string[]> {
       // (TASK-2501 PR-E): a cloud run waiting on the lock cannot start however
       // often it is asked, and while the lock is on it must not hold the box's
       // own engine behind it. They keep their place in the queue, and the retry
-      // below gives them their turn again.
+      // below gives them their turn again. So does an `openai` run whose shared
+      // ChatGPT token has expired (TASK-3850): only OpenAI runs wait for that.
       const lockBlocked = new Set<string>();
       for (;;) {
         const next = queuedRuns().find((r) => !lockBlocked.has(r.id));
@@ -20366,7 +20478,8 @@ export function pumpRunQueue(): Promise<string[]> {
           if (err instanceof SlotsFullError) break;
           // The lock's refusal is about WHERE this run's model lives, not about
           // the box being busy: the entries behind it may be able to start.
-          if (isCloudAiLockedError(err)) {
+          // Nor is an expired shared ChatGPT token in another provider's way.
+          if (isCloudAiLockedError(err) || (err as { code?: unknown } | null)?.code === OPENAI_SHARED_EXPIRED_CODE) {
             lockBlocked.add(next.id);
             continue;
           }
@@ -20514,7 +20627,7 @@ async function assertCanSpawn(team: RunTeam | null = null, provider?: CodingProv
   if (provider === "openai") {
     await refreshSharedChatGPT();
     if (sharedChatGPTExpired() && (await getOpenAIConnection()).source === "shared") {
-      throw new CodingAgentError("not_ready", OPENAI_SHARED_EXPIRED);
+      throw Object.assign(new CodingAgentError("not_ready", OPENAI_SHARED_EXPIRED), { code: OPENAI_SHARED_EXPIRED_CODE });
     }
   }
   const readiness = await checkReadiness();
@@ -20838,6 +20951,7 @@ export function _resetCodingAgentStateForTests(): Promise<void> {
   // Module state like the rest: left set, it would refuse the next test file's
   // runs from a fault the box under test never had.
   liveHarnessFault = null;
+  capWakesHere.clear();
   // A start this reset interrupted would otherwise leave its slot held for the
   // life of the process, which is a permanent discount on the limit.
   store.keepTrees.clear();
