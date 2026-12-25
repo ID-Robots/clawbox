@@ -84,6 +84,7 @@ import { UPDATE_LOCK_HEADER, UPDATING_PAGE } from "@/lib/update-constants";
 import { chooseDeviceLayout, keptDesktopDockWidth, readChatFirstEnvironment, rememberPhoneChatClosed, shouldOpenChatFirst, tabletChatPanelWidth, type DeviceLayout } from "@/lib/mobile-chat-first";
 import { CHAT_MOBILE_BACK, MobileBackSuspended, runMobileBack, useMobileBackDepth } from "@/lib/mobile-back";
 import PhoneGestureLayer, { useConsumedTouchMoves } from "@/components/PhoneGestureLayer";
+import PhoneFolderView, { PhoneFolderTile, type PhoneFolderApp } from "@/components/PhoneFolder";
 import PhoneRecents, { phoneWindowRef } from "@/components/PhoneRecents";
 import { PHONE_HANDLE_PX, panelSwipeOpens, type Sample } from "@/lib/phone-gestures";
 import { isBoxOwnScreen, setVisibleInterval } from "@/lib/visible-interval";
@@ -109,16 +110,30 @@ import {
   PHONE_LIFT_MS,
   PHONE_LIFT_SCALE,
   PHONE_LIFT_SLOP_PX,
-  dropPhoneIcon,
   forgetPhoneCells,
+  isPhoneFolderId,
   phoneCellAt,
   phoneGridRows,
   phoneTileCell,
-  placePhoneIcons,
   readPhoneCells,
   writePhoneCells,
   type PhoneIconCells,
 } from "@/lib/phone-icon-grid";
+import {
+  dropFolderedCells,
+  dropOnPhoneHome,
+  joinPhoneFolder,
+  leavePhoneFolder,
+  onPhoneCellMiddle,
+  phoneCellsOf,
+  phoneDropAt,
+  phoneFolderOf,
+  placePhoneHome,
+  pruneFolders,
+  renameFolder,
+  type PhoneDrop,
+  type PhoneHome,
+} from "@/lib/phone-folders";
 import {
   PAGE_EDGE_HOLD_MS,
   PAGE_SWIPE_SLOP_PX,
@@ -1251,6 +1266,8 @@ function ChromeDesktopInner() {
   const [liveWallpaper, setLiveWallpaper] = useState<string | null>(null);
   // ─── Unified SQLite load on mount ───
   const prefsLoaded = useRef(false);
+  // The load named the installed apps: one missing from the list is gone.
+  const installedAppsKnown = useRef(false);
   // The ids a shed removed from the saved list during this load, or null when
   // there was nothing to shed. Read by the icon-grid load below, which has to
   // drop their cells, and by the `desktop_apps` write, which records the version
@@ -1302,7 +1319,10 @@ function ChromeDesktopInner() {
         }
         if (typeof data.wp_live === "string") setLiveWallpaper(data.wp_live);
         // Installed apps
-        if (Array.isArray(data.installed_apps)) setInstalledApps(data.installed_apps as string[]);
+        if (Array.isArray(data.installed_apps)) {
+          installedAppsKnown.current = true;
+          setInstalledApps(data.installed_apps as string[]);
+        }
         if (data.installed_meta && typeof data.installed_meta === "object") setInstalledMeta(data.installed_meta as Record<string, InstalledMeta>);
         // Evaluated for EVERY box, not only one with a saved list. A fresh box
         // has nothing to shed, but it still has to record the version: without
@@ -1998,7 +2018,8 @@ function ChromeDesktopInner() {
   const [iconPositions, setIconPositions] = useState<IconLayout>({});
   const [draggingIcon, setDraggingIcon] = useState<string | null>(null);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
-  const [dragGhost, setDragGhost] = useState<{ row: number; col: number } | null>(null);
+  // `folder`: letting go puts the icon in a folder with who stands there.
+  const [dragGhost, setDragGhost] = useState<{ row: number; col: number; folder?: boolean } | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   // The phone's own cells (TASK-3302): this browser's, per user, never
   // `icon_grid` — see src/lib/phone-icon-grid.ts. Null draws the dense layout.
@@ -2010,6 +2031,14 @@ function ChromeDesktopInner() {
     [phoneCellsSet, phoneCellsUser],
   );
   const setPhoneCells = useCallback((cells: PhoneIconCells | null) => setPhoneCellsSet({ user: phoneCellsUser, cells }), [phoneCellsUser]);
+  const keepPhoneCells = useCallback((cells: PhoneIconCells) => {
+    setPhoneCells(cells);
+    if (phoneCellsUser) writePhoneCells(phoneCellsUser, cells);
+  }, [phoneCellsUser, setPhoneCells]);
+  // The folder open over the phone's home screen (TASK-3950): `out` while a
+  // finger carries an app out of it, `rename` with its name ready to be typed.
+  const [folderOpen, setFolderOpen] = useState<{ id: string; out?: boolean; rename?: boolean } | null>(null);
+  const folderPanelRef = useRef<HTMLDivElement>(null);
 
   // ─── Preference writes (per key, debounced, after all state is declared) ───
   // See usePreferenceWriter for why these are separate and why installed_apps
@@ -2236,9 +2265,14 @@ function ChromeDesktopInner() {
   }, [paintMarquee]);
 
   // ─── Context menu ───
-  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; appId?: string; isGroup?: boolean } | null>(null);
+  // `folder`: the icon menu's "Move to folder" (the folders, then the apps a new one starts with).
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; appId?: string; isGroup?: boolean; folder?: "choose" | "new" } | null>(null);
 
   const ctxMenuOpenedAt = useRef(0);
+  // When a long press let go opened the icon menu: the click some browsers
+  // still send for that press lands on the menu, which is under the finger
+  // near the screen's right and bottom edge, and must pick nothing there.
+  const pressMenuAt = useRef(0);
   // Public app links (TASK-1478): the owner's only, and only for webapps.
   // `ownerApis`, the strict owner signal: a second user's desktop must not ask
   // for a route that answers them 403, nor be offered a link it cannot make.
@@ -2381,32 +2415,61 @@ function ChromeDesktopInner() {
   // The phone draws its own free cells over that dense row layout (TASK-3302);
   // null on a wider screen, which draws `iconLayout` as before. Upright, the
   // cells are read for pages of `phonePageRowCount` rows (TASK-3386).
-  const phoneIconLayout = useMemo(
-    () => (isMobile ? placePhoneIcons(phoneHomeIds, phonePortrait ? rebasePhoneCells(phoneCells, phonePageRowCount) : phoneCells, GRID_COLS, iconLayout) : null),
+  const phoneHome = useMemo(
+    () => (isMobile ? placePhoneHome(phoneHomeIds, phonePortrait ? rebasePhoneCells(phoneCells, phonePageRowCount) : phoneCells, GRID_COLS, iconLayout) : null),
     [isMobile, phoneHomeIds, phonePortrait, phoneCells, phonePageRowCount, GRID_COLS, iconLayout],
   );
+  const phoneIconLayout = phoneHome?.layout ?? null;
   // What a drop keeps: upright, the rows of a page too, so each icon stays on
   // its page; on its side, also the stored rows and the upright-only cells.
   // Upright the dock's apps are not on the pages: their own cells, which the
   // phone on its side still draws them in, are kept as landscape keeps those of
   // the pages' apps. One an icon is dropped on takes the cell that icon stood
   // in, or the first free one where that is held: it never loses its own.
+  // Folders are kept whole either way, one with no app drawn here included.
   const phoneCellsToStore = useCallback(
-    (cells: IconLayout, dropped?: string): PhoneIconCells => {
-      if (!phonePortrait) return landscapeCellsToStore(phoneCells, cells, GRID_COLS, dropped);
-      const kept = Object.entries(rebasePhoneCells(phoneCells, phonePageRowCount)?.cells ?? {})
-        .filter(([id]) => id in cells || PHONE_DOCK_APP_IDS.some((app) => id === `desktop-${app}`));
-      const from = dropped !== undefined ? phoneIconLayout?.[dropped] : undefined;
-      if (dropped !== undefined && from) {
+    (home: PhoneHome, icon: string): PhoneIconCells => {
+      const cells = phoneCellsOf(home);
+      const dropped = phoneFolderOf(home.folders, icon) ?? icon;
+      const folders = Object.keys(home.folders).length ? { folders: home.folders } : {};
+      const stored = phoneCells && { cols: phoneCells.cols, ...(phoneCells.rows !== undefined ? { rows: phoneCells.rows } : {}), cells: dropFolderedCells(phoneCells.cells, home.folders) };
+      if (!phonePortrait) return { ...landscapeCellsToStore(stored, cells, GRID_COLS, dropped), ...folders };
+      const kept = Object.entries(rebasePhoneCells(stored, phonePageRowCount)?.cells ?? {})
+        .filter(([id]) => id in cells || isPhoneFolderId(id) || PHONE_DOCK_APP_IDS.some((app) => id === `desktop-${app}`));
+      // An app out of a folder stood in no cell: the first free one, then.
+      const from = phoneIconLayout?.[icon] ?? { row: 0, col: 0 };
+      if (dropped in cells) {
         const held = new Set([...Object.values(cells), ...kept.filter(([id]) => !(id in cells)).map(([, cell]) => cell)].map((cell) => `${cell.row}:${cell.col}`));
         let free = from;
         for (let i = 0; held.has(`${free.row}:${free.col}`); i++) free = { row: Math.floor(i / GRID_COLS), col: i % GRID_COLS };
         kept.push([dropped, free]);
       }
-      return landscapeCellsToStore({ cols: GRID_COLS, rows: phonePageRowCount, cells: Object.fromEntries(kept) }, cells, GRID_COLS, dropped);
+      return { ...landscapeCellsToStore({ cols: GRID_COLS, rows: phonePageRowCount, cells: Object.fromEntries(kept) }, cells, GRID_COLS, dropped), ...folders };
     },
     [phonePortrait, GRID_COLS, phonePageRowCount, phoneCells, phoneIconLayout],
   );
+  // The home screen as it is NOW: a drag and an open folder outlive the render
+  // they began in, and must not put back what changed since.
+  const phoneNow = useRef({ cells: phoneCells, home: phoneHome, toStore: phoneCellsToStore });
+  useLayoutEffect(() => {
+    phoneNow.current = { cells: phoneCells, home: phoneHome, toStore: phoneCellsToStore };
+  });
+  const changePhoneHome = useCallback((icon: string, change: (home: PhoneHome) => PhoneHome) => {
+    const { home, toStore } = phoneNow.current;
+    const next = home && change(home);
+    if (next && next !== home) keepPhoneCells(toStore(next, icon));
+  }, [keepPhoneCells]);
+  // For good, unlike an app only not drawn here: back again, it is a new app.
+  const takeFromPhoneFolders = useCallback((gone: (id: string) => boolean) => {
+    const { cells } = phoneNow.current;
+    const next = cells && pruneFolders(cells, gone);
+    if (next && next !== cells) keepPhoneCells(next);
+  }, [keepPhoneCells]);
+  // An app uninstalled in another browser or by the assistant leaves its folder
+  // (here: `confirmUninstallApp`).
+  useEffect(() => {
+    if (isMobile && installedAppsKnown.current) takeFromPhoneFolders((id) => !id.startsWith("desktop-") && !installedApps.includes(id));
+  }, [isMobile, installedApps, phoneCells, takeFromPhoneFolders]);
 
   // What gets SAVED. Always the column encoding, even while a phone draws the
   // same icons row-by-row, so one encoding round-trips at every viewport and a
@@ -2483,12 +2546,10 @@ function ChromeDesktopInner() {
   const resetPhoneCells = useCallback((ids: Iterable<string>) => {
     if (!isMobile || !phoneCells) return;
     const cells = { ...phoneCells.cells };
-    for (const id of ids) delete cells[id];
+    for (const id of ids) delete cells[phoneFolderOf(phoneCells.folders, id) ?? id];
     if (Object.keys(cells).length === Object.keys(phoneCells.cells).length) return;
-    const stored = { ...phoneCells, cells };
-    setPhoneCells(stored);
-    if (phoneCellsUser) writePhoneCells(phoneCellsUser, stored);
-  }, [isMobile, phoneCells, phoneCellsUser, setPhoneCells]);
+    keepPhoneCells({ ...phoneCells, cells });
+  }, [isMobile, phoneCells, keepPhoneCells]);
 
   // ─── The phone's home pages (TASK-3386) ───
   // Upright, the icons stand on pages side by side and the icon surface is
@@ -2726,6 +2787,10 @@ function ChromeDesktopInner() {
     // the finger then drags it; moving before the lift is no drag.
     const phoneTouch = isMobile && e.pointerType === "touch";
     let lifted = false;
+    // An app of the open folder (TASK-3950): it is dragged over the folder
+    // first, and is on the home screen once the finger has left the panel.
+    const inFolder = !!folderPanelRef.current?.contains(e.currentTarget);
+    let folderRect: DOMRect | null = null;
     // Check if this icon is part of a multi-selection
     const isGroupDrag = selectedIcons.size > 1 && selectedIcons.has(appId);
     const groupIds = isGroupDrag ? Array.from(selectedIcons) : [appId];
@@ -2751,6 +2816,17 @@ function ChromeDesktopInner() {
     let edgeDir: -1 | 0 | 1 = 0;
     const pagedCellAt = (x: number, y: number, rect: DOMRect | null, shift = 0) =>
       rect ? phonePagedCellAt(x, y, { left: rect.left - shift, top: rect.top, width: rect.width, height: rect.height }, GRID_COLS, phonePageRowCount) : null;
+    // What letting go at a point of the phone's grid would do.
+    const phoneDropUnder = (x: number, y: number, rect: DOMRect | null, shift = 0): PhoneDrop | null => {
+      const layout = phoneNow.current.home?.layout;
+      if (!rect || !layout) return null;
+      const cell = phonePortrait ? pagedCellAt(x, y, rect, shift) : phoneCellAt(x, y, rect, CELL_W, CELL_H, GRID_COLS, phoneRows);
+      if (!cell) return null;
+      const across = (x - rect.left + shift) / (phonePortrait ? rect.width / GRID_COLS : CELL_W);
+      const down = (y - rect.top) / (phonePortrait ? rect.height / phonePageRowCount : CELL_H);
+      const row = phonePortrait ? cell.row % phonePageRowCount : cell.row;
+      return phoneDropAt(layout, appId, cell, onPhoneCellMiddle(across - Math.floor(across), down - row), GRID_COLS, phonePortrait ? phonePageRowCount : undefined);
+    };
     const stopEdgeTurn = () => {
       if (edgeTimer) clearTimeout(edgeTimer);
       edgeTimer = undefined;
@@ -2798,7 +2874,8 @@ function ChromeDesktopInner() {
         vibrate(15);
         gridRect = gridRef.current?.getBoundingClientRect() ?? null;
         rectPos = pagerPos.current;
-        dragged = desktopIconElement(gridRef.current, appId);
+        dragged = desktopIconElement(inFolder ? folderPanelRef.current : gridRef.current, appId);
+        if (inFolder) folderRect = folderPanelRef.current?.getBoundingClientRect() ?? null;
         flushSync(() => {
           setDraggingIcon(appId);
           setDragPos(anchor);
@@ -2837,7 +2914,8 @@ function ChromeDesktopInner() {
         // changed since the last frame, so this costs no extra layout.
         gridRect = gridRef.current?.getBoundingClientRect() ?? null;
         rectPos = pagerPos.current;
-        dragged = desktopIconElement(gridRef.current, appId);
+        dragged = desktopIconElement(inFolder ? folderPanelRef.current : gridRef.current, appId);
+        if (inFolder) folderRect = folderPanelRef.current?.getBoundingClientRect() ?? null;
         anchor = { x: ev.clientX, y: ev.clientY };
         seen = anchor;
         // Committed now rather than at React's convenience, so the moves that
@@ -2851,15 +2929,18 @@ function ChromeDesktopInner() {
         dragged.style.transform = `translate(${ev.clientX - anchor.x}px, ${ev.clientY - anchor.y}px)${lifted ? ` ${PHONE_LIFT_SCALE}` : ""}`;
         seen = { x: ev.clientX, y: ev.clientY };
       }
+      if (folderRect) {
+        if (ev.clientX >= folderRect.left && ev.clientX <= folderRect.right && ev.clientY >= folderRect.top && ev.clientY <= folderRect.bottom) return;
+        folderRect = null;
+        setFolderOpen((open) => open && { ...open, out: true });
+      }
       if (phonePortrait) armEdgeTurn(ev.clientX);
-      const s = phonePortrait
-        ? pagedCellAt(ev.clientX, ev.clientY, gridRect, pagerPos.current - rectPos)
-        : phoneIconLayout
-        ? gridRect && phoneCellAt(ev.clientX, ev.clientY, gridRect, CELL_W, CELL_H, GRID_COLS, phoneRows)
-        : snapToGrid(ev.clientX, ev.clientY, gridRect);
+      const drop = phoneIconLayout ? phoneDropUnder(ev.clientX, ev.clientY, gridRect, pagerPos.current - rectPos) : null;
+      const folder = drop?.onto !== undefined;
+      const s = phoneIconLayout ? drop?.cell ?? null : snapToGrid(ev.clientX, ev.clientY, gridRect);
       // A new cell is a new ghost; the same cell keeps the object it has, so
       // React has nothing to render for a move inside one cell.
-      if (s) setDragGhost((prev) => (prev && prev.row === s.row && prev.col === s.col ? prev : s));
+      if (s) setDragGhost((prev) => (prev && prev.row === s.row && prev.col === s.col && !!prev.folder === folder ? prev : folder ? { ...s, folder } : s));
       // Off the phone grid the drop goes home: no cell is marked.
       else if (phoneIconLayout) setDragGhost(null);
     };
@@ -2872,7 +2953,7 @@ function ChromeDesktopInner() {
           if (dragged) dragged.style.transform = "";
           setDraggingIcon(null);
           setDragPos(null);
-          ctxMenuOpenedAt.current = Date.now();
+          ctxMenuOpenedAt.current = pressMenuAt.current = Date.now();
           setCtxMenu(isGroupDrag ? { x: startX, y: startY, appId, isGroup: true } : { x: startX, y: startY, appId });
           return;
         }
@@ -2887,27 +2968,21 @@ function ChromeDesktopInner() {
         // the drop point as where that glide starts. Upright the glide runs in
         // the grid's box, a page or more from the screen's: the point is
         // handed back in it, so the glide starts under the finger.
-        const pagesRect = phonePortrait ? gridRef.current?.getBoundingClientRect() ?? null : null;
+        // (An app out of a folder is drawn on the page only now: no glide.)
+        const pagesRect = phonePortrait && !inFolder ? gridRef.current?.getBoundingClientRect() ?? null : null;
         flushSync(() => setDragPos(pagesRect ? { x: ev.clientX - pagesRect.left, y: ev.clientY - pagesRect.top } : { x: ev.clientX, y: ev.clientY }));
         if (dragged) {
           dragged.style.transform = "";
           void getComputedStyle(dragged).opacity;
         }
         // The phone puts the icon IN the cell, in this browser only (TASK-3302):
-        // an empty cell moves it alone, an occupied one swaps the two, and
-        // `icon_grid` — the desktop's order — is left alone.
-        const phoneRect = phoneIconLayout ? gridRef.current?.getBoundingClientRect() : undefined;
-        const phoneTarget = !phoneRect ? null
-          : phonePortrait ? pagedCellAt(ev.clientX, ev.clientY, phoneRect)
-          : phoneCellAt(ev.clientX, ev.clientY, phoneRect, CELL_W, CELL_H, GRID_COLS, phoneRows);
-        if (phoneIconLayout && phoneTarget) {
-          const cells = dropPhoneIcon(phoneIconLayout, appId, phoneTarget);
-          if (cells !== phoneIconLayout) {
-            const stored = phoneCellsToStore(cells, appId);
-            setPhoneCells(stored);
-            if (phoneCellsUser) writePhoneCells(phoneCellsUser, stored);
-          }
-        }
+        // an empty cell moves it alone, an occupied one swaps the two — or, on
+        // its middle, puts both in a folder (TASK-3950) — and `icon_grid`, the
+        // desktop's order, is left alone. An app that never left the open
+        // folder's panel stays in it.
+        const drop = phoneIconLayout && !folderRect ? phoneDropUnder(ev.clientX, ev.clientY, gridRef.current?.getBoundingClientRect() ?? null) : null;
+        if (drop) changePhoneHome(appId, (home) => dropOnPhoneHome(home, appId, drop, GRID_COLS, phonePortrait ? phonePageRowCount : undefined));
+        if (inFolder && !folderRect) setFolderOpen(null);
         const target = phoneIconLayout ? null : snapToGrid(ev.clientX, ev.clientY);
         if (target) {
           if (isGroupDrag) {
@@ -2974,12 +3049,14 @@ function ChromeDesktopInner() {
       // The drop's own hand-back, without the drop: React takes the point it
       // was seen at, the transform comes off, and a style read makes that
       // point where the glide home starts (upright, in the grid's box).
-      const pagesRect = phonePortrait ? gridRef.current?.getBoundingClientRect() ?? null : null;
+      const pagesRect = phonePortrait && !inFolder ? gridRef.current?.getBoundingClientRect() ?? null : null;
       flushSync(() => setDragPos(pagesRect ? { x: seen.x - pagesRect.left, y: seen.y - pagesRect.top } : seen));
       if (dragged) {
         dragged.style.transform = "";
         void getComputedStyle(dragged).opacity;
       }
+      // Its folder is open again, with it inside.
+      if (inFolder) setFolderOpen((open) => (open?.out ? { ...open, out: false } : open));
       setDraggingIcon(null);
       setDragPos(null);
       setDragGhost(null);
@@ -2987,7 +3064,7 @@ function ChromeDesktopInner() {
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
-  }, [snapToGrid, selectedIcons, isMobile, allIconIds, iconGeometry, iconCanonicalOrder, vibrate, phoneIconLayout, phoneRows, phoneCellsUser, setPhoneCells, GRID_COLS, CELL_W, phonePortrait, phonePageRowCount, phonePages, phoneCellsToStore]);
+  }, [snapToGrid, selectedIcons, isMobile, allIconIds, iconGeometry, iconCanonicalOrder, vibrate, phoneIconLayout, phoneRows, GRID_COLS, CELL_W, phonePortrait, phonePageRowCount, phonePages, changePhoneHome]);
 
 
   // The clock is not here: the shelf and the power menu read it themselves
@@ -3121,6 +3198,7 @@ function ChromeDesktopInner() {
       clearTimeout(timer);
     }
     setInstalledApps((prev) => prev.filter((id) => id !== appId));
+    takeFromPhoneFolders((id) => id === appId);
     // Meta and the shelf-pin override go with the app: both used to outlive
     // it, and the meta the desktop kept undid the route's own delete.
     setInstalledMeta((prev) => {
@@ -3153,7 +3231,7 @@ function ChromeDesktopInner() {
     // neither a skill nor an app the agent could check for: the Store does
     // not announce its install either.
     if (removedMeta?.kind !== "plugin") announceSkillChange(installedAppRemovedDetail(appId, removedMeta, skillRemoved));
-  }, []);
+  }, [takeFromPhoneFolders]);
 
   // Get all apps including installed ones
   const getAllApps = useCallback((): AppDef[] => {
@@ -3372,8 +3450,15 @@ function ChromeDesktopInner() {
   const [recentsOpen, setRecentsOpen] = useState(false);
   const phoneRecentsOpen = isMobile && recentsOpen;
   const visibleWindowCount = openWindows.filter(w => !w.minimized).length;
+  // The open folder, one level too: over the home screen and nothing else, so
+  // whatever covers that — an app, the chat — closes it, and so does the folder
+  // going away (its apps moved out, the phone turned to a side that draws one).
+  const openFolder = folderOpen && !(launcherOpen || trayOpen || chatOpen || recentsOpen || visibleWindowCount)
+    ? phoneHome?.drawn.find((folder) => folder.id === folderOpen.id) ?? null
+    : null;
+  if (folderOpen && !openFolder) setFolderOpen(null);
   const backDepth = (launcherOpen ? 1 : 0) + (trayOpen ? 1 : 0) + (isMobile && chatOpen ? 1 : 0)
-    + (phoneRecentsOpen ? 1 : 0) + visibleWindowCount + inAppBackDepth;
+    + (phoneRecentsOpen ? 1 : 0) + visibleWindowCount + inAppBackDepth + (openFolder ? 1 : 0);
   const historyDepthRef = useRef(0);
   const ignoredPopsRef = useRef(0);
   useEffect(() => {
@@ -3416,6 +3501,7 @@ function ChromeDesktopInner() {
       if (isMobile && chatOpen) { if (!runMobileBack(CHAT_MOBILE_BACK)) setChatOpen(false); return; }
       // A screen inside the top app with a level above it: go up one level.
       if (runMobileBack()) return;
+      if (openFolder) { setFolderOpen(null); setCtxMenu(null); return; }
 
       // Close topmost non-minimized window
       const visible = openWindows.filter(w => !w.minimized);
@@ -3428,7 +3514,7 @@ function ChromeDesktopInner() {
 
     window.addEventListener("popstate", handleBack);
     return () => window.removeEventListener("popstate", handleBack);
-  }, [launcherOpen, trayOpen, openWindows, closeWindow, isMobile, chatOpen, phoneRecentsOpen]);
+  }, [launcherOpen, trayOpen, openWindows, closeWindow, isMobile, chatOpen, phoneRecentsOpen, openFolder]);
 
   // ─── Poll for MCP-triggered UI actions (open app, notify, etc.) ───
   const openAppRef = useRef(openApp);
@@ -4312,6 +4398,42 @@ function ChromeDesktopInner() {
     .map((appId) => apps.find((a) => a.id === appId))
     .filter((a): a is AppDef => !!a);
 
+  // The phone's folders (TASK-3950): their apps are drawn in them, not on a page.
+  const phoneFolders = (phoneHome?.drawn ?? []).map((folder) => ({
+    ...folder,
+    label: folder.name ?? t("desktop.folder.name"),
+    apps: folder.apps.flatMap((id): PhoneFolderApp[] => {
+      const builtin = desktopBuiltinApps.find((app) => id === `desktop-${app.id}`);
+      const app = builtin ?? installedAppDefs.find((app) => app.id === id);
+      return app ? [{
+        id,
+        name: builtin ? resolveAppName(builtin) : app.name,
+        tile: (
+          <span className="w-14 h-14 rounded-2xl flex items-center justify-center shadow-lg ring-1 ring-black/20" style={{ backgroundColor: app.color }}>
+            {builtin ? <AppIcon id={builtin.id} size="w-7 h-7" /> : <InstalledAppIcon appId={app.id} iconUrl={(app as StoreApp).iconUrl} name={app.name} size="w-7 h-7" />}
+          </span>
+        ),
+        linked: !builtin && !!publicAppLinks.links[id],
+      }] : [];
+    }),
+  }));
+  const inPhoneFolder = new Set((phoneHome?.drawn ?? []).flatMap((folder) => folder.apps));
+  const folderView = openFolder && phoneFolders.find((folder) => folder.id === openFolder.id);
+  // The icon menu's way into a folder and out of one, without dragging: the
+  // folders an app can go into, and the apps on a page a new one can start with.
+  const foldersFor = (id: string) => phoneFolders.filter((folder) => !folder.apps.some((app) => app.id === id));
+  const folderPartners = (id: string) => [
+    ...installedAppDefs.map((app) => ({ id: app.id, name: app.name })),
+    ...desktopBuiltinApps.map((app) => ({ id: `desktop-${app.id}`, name: resolveAppName(app) })),
+  ].filter((app) => app.id !== id && !inPhoneFolder.has(app.id));
+  // In the cell of the app whose menu it is; of the other one when that app is in a folder.
+  const newPhoneFolder = (id: string, partner: string) => changePhoneHome(inPhoneFolder.has(id) ? id : partner, (home) => (
+    inPhoneFolder.has(id) ? joinPhoneFolder(home, id, partner) : joinPhoneFolder(home, partner, id)
+  ));
+  const removeFromPhoneFolder = (id: string) => changePhoneHome(id, (home) => (
+    leavePhoneFolder(home, id, home.layout[phoneFolderOf(home.folders, id) ?? id], GRID_COLS, phonePortrait ? phonePageRowCount : undefined)
+  ));
+
   // Every app for the launcher (installed ones included), as ONE value per
   // change of what it shows — the apps, their names in the desktop's language,
   // which are pinned. Built inline in the launcher's props it was a new list
@@ -4899,6 +5021,7 @@ function ChromeDesktopInner() {
         {/* The last page's width, so the pager can stand on it even where its icons end early. */}
         {phonePortrait && <div aria-hidden="true" className="pointer-events-none absolute top-0" style={{ left: `${(pagerPages - 1) * 100}%`, width: "100%", height: 1 }} />}
         {installedAppDefs.map((app) => {
+          if (inPhoneFolder.has(app.id)) return null;
           const pos = getIconPosition(app.id);
           const isBeingDragged = draggingIcon === app.id;
           const isGroupMemberDragged = draggingIcon !== null && draggingIcon !== app.id && selectedIcons.size > 1 && selectedIcons.has(app.id) && selectedIcons.has(draggingIcon);
@@ -4963,6 +5086,7 @@ function ChromeDesktopInner() {
         {/* Built-in app desktop shortcuts */}
         {desktopBuiltinApps.map((app) => {
           const iconId = `desktop-${app.id}`;
+          if (inPhoneFolder.has(iconId)) return null;
           const pos = getIconPosition(iconId);
           const isBeingDragged = draggingIcon === iconId;
           const isGroupMemberDragged = draggingIcon !== null && draggingIcon !== iconId && selectedIcons.size > 1 && selectedIcons.has(iconId) && selectedIcons.has(draggingIcon);
@@ -5008,6 +5132,39 @@ function ChromeDesktopInner() {
                 </div>
                 <span className="text-[13px] leading-tight text-white font-semibold text-center line-clamp-2 break-words hyphens-auto max-w-[80px] min-h-[calc(2*13px*1.25)]" style={{ textShadow: "0 1px 4px rgba(0,0,0,1), 0 0 10px rgba(0,0,0,0.8), 0 0 20px rgba(0,0,0,0.4)" }}>
                   {resolveAppName(app)}
+                </span>
+              </button>
+            </div>
+          );
+        })}
+
+        {/* The phone's folders, dragged like any icon. */}
+        {phoneFolders.map((folder) => {
+          const linked = folder.apps.some((app) => app.linked);
+          return (
+            <div
+              key={folder.id}
+              data-desktop-icon-id={folder.id}
+              style={draggingIcon === folder.id && dragPos
+                ? { position: "fixed", left: dragPos.x - 40, top: dragPos.y - 40, zIndex: 9999, opacity: 0.85, pointerEvents: "none", transition: "none" }
+                : { position: "absolute", ...cellBox(getIconPosition(folder.id)), transition: iconsTravel ? "left 0.2s, top 0.2s" : "none" }}
+              className="flex items-center justify-center pointer-events-auto"
+            >
+              <button
+                type="button"
+                onPointerDown={(e) => handleIconDragStart(folder.id, e)}
+                onClick={() => { if (!draggingIcon && !longPressFired.current) setFolderOpen({ id: folder.id }); }}
+                onContextMenu={(e) => handleIconContextMenu(e, folder.id)}
+                aria-haspopup="dialog"
+                aria-label={[t("desktop.folder.icon", { name: folder.label, count: folder.apps.length }), linked ? t("publicLink.badge") : ""].filter(Boolean).join(", ")}
+                className="group flex flex-col items-center justify-start gap-2 p-3 rounded-xl hover:bg-white/10 active:bg-white/15 transition-all duration-200 select-none touch-none [-webkit-touch-callout:none]"
+              >
+                <span className="relative block transition-transform duration-200 group-hover:scale-105 group-active:scale-95">
+                  <PhoneFolderTile apps={folder.apps} />
+                  {linked && <PublicLinkBadge appId={folder.id} />}
+                </span>
+                <span className="text-[13px] leading-tight text-white font-semibold text-center line-clamp-2 break-words hyphens-auto max-w-[80px] min-h-[calc(2*13px*1.25)]" style={{ textShadow: "0 1px 4px rgba(0,0,0,1), 0 0 10px rgba(0,0,0,0.8), 0 0 20px rgba(0,0,0,0.4)" }}>
+                  {folder.label}
                 </span>
               </button>
             </div>
@@ -5080,7 +5237,10 @@ function ChromeDesktopInner() {
               }}
               className="flex items-center justify-center pointer-events-none"
             >
-              <div className="w-16 h-16 rounded-2xl border-2 border-dashed border-white/30 bg-white/5" />
+              {/* A folder to be: a solid ring round who stands there. */}
+              {dragGhost.folder
+                ? <div data-testid="phone-drop-folder" className="h-full w-full rounded-3xl border-2 border-white/80 bg-white/25" />
+                : <div data-testid="desktop-drop-cell" className="w-16 h-16 rounded-2xl border-2 border-dashed border-white/30 bg-white/5" />}
             </div>
           );
         })()}
@@ -5294,7 +5454,35 @@ function ChromeDesktopInner() {
         onClose={closeWindow}
         onDismiss={() => setRecentsOpen(false)}
       />
-      {isMobile && backDepth > 0 && <PhoneGestureLayer onBack={phoneBack} />}
+      {isMobile && backDepth > 0 && !folderView && <PhoneGestureLayer onBack={phoneBack} />}
+      {folderView && (
+        <PhoneFolderView
+          key={folderView.id}
+          name={folderView.name ?? null}
+          apps={folderView.apps}
+          panelRef={folderPanelRef}
+          dragged={draggingIcon && dragPos ? { id: draggingIcon, ...dragPos } : null}
+          out={!!folderOpen?.out}
+          lifted={() => phoneTouchRef.current && longPressFired.current}
+          rename={!!folderOpen?.rename}
+          onRename={(name) => {
+            const { cells } = phoneNow.current;
+            const next = cells && renameFolder(cells, folderView.id, name);
+            if (next && next !== cells) keepPhoneCells(next);
+          }}
+          onOpen={(id) => {
+            if (draggingIcon || longPressFired.current) return;
+            setFolderOpen(null);
+            openApp(id.startsWith("desktop-") ? id.replace("desktop-", "") : `installed-${id}`);
+          }}
+          onIconDown={handleIconDragStart}
+          onIconMenu={handleIconContextMenu}
+          // The icon menu over it closes first.
+          onClose={() => { if (ctxMenu) setCtxMenu(null); else setFolderOpen(null); }}
+        >
+          <PhoneGestureLayer onBack={phoneBack} />
+        </PhoneFolderView>
+      )}
 
       {/* App Launcher */}
       {/* Every prop keeps its identity while it means the same thing (see
@@ -5462,6 +5650,8 @@ function ChromeDesktopInner() {
             top: Math.max(kioskBarInset + trialBannerInset, Math.min(ctxMenu.y, window.innerHeight - 400)),
             maxHeight: `calc(100vh - ${80 + kioskBarInset + trialBannerInset}px)`,
           }}
+          onPointerDownCapture={() => { pressMenuAt.current = 0; }}
+          onClickCapture={(e) => { if (Date.now() - pressMenuAt.current < 500) e.stopPropagation(); }}
           onClick={() => setCtxMenu(null)}
         >
           {ctxMenu.isGroup && ctxMenu.appId ? (
@@ -5509,6 +5699,40 @@ function ChromeDesktopInner() {
                 <span className="material-symbols-rounded" style={{ fontSize: 16 }}>visibility_off</span> {t("desktop.ctx.removeAllFromDesktop")}
               </button>
             </>
+          ) : ctxMenu.appId && isPhoneFolderId(ctxMenu.appId) ? (
+            <>
+              <button onClick={() => setFolderOpen({ id: ctxMenu.appId! })} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
+                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>folder_open</span> {t("shelf.open")}
+              </button>
+              <button onClick={() => setFolderOpen({ id: ctxMenu.appId!, rename: true })} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
+                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>edit</span> {t("files.rename")}
+              </button>
+            </>
+          ) : ctxMenu.appId && ctxMenu.folder ? (
+            <>
+              <div className="px-4 py-1.5 text-xs text-white/40 font-medium">
+                {t(ctxMenu.folder === "new" ? "desktop.folder.newWith" : "desktop.folder.moveTo")}
+              </div>
+              <div className="border-t border-white/10 my-0.5" />
+              {ctxMenu.folder === "new" ? folderPartners(ctxMenu.appId).map((partner) => (
+                <button key={partner.id} onClick={() => newPhoneFolder(ctxMenu.appId!, partner.id)} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
+                  <span className="material-symbols-rounded" style={{ fontSize: 16 }}>add</span> {partner.name}
+                </button>
+              )) : (
+                <>
+                  {foldersFor(ctxMenu.appId).map((folder) => (
+                    <button key={folder.id} onClick={() => changePhoneHome(ctxMenu.appId!, (home) => joinPhoneFolder(home, ctxMenu.appId!, folder.id))} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
+                      <span className="material-symbols-rounded" style={{ fontSize: 16 }}>folder</span> {folder.label}
+                    </button>
+                  ))}
+                  {folderPartners(ctxMenu.appId).length > 0 && (
+                    <button onClick={(e) => { e.stopPropagation(); setCtxMenu({ ...ctxMenu, folder: "new" }); }} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
+                      <span className="material-symbols-rounded" style={{ fontSize: 16 }}>create_new_folder</span> {t("desktop.folder.new")}
+                    </button>
+                  )}
+                </>
+              )}
+            </>
           ) : ctxMenu.appId ? (() => {
             // Resolve the actual appId for opening
             const resolvedAppId = ctxMenu.appId!.startsWith("desktop-")
@@ -5519,6 +5743,7 @@ function ChromeDesktopInner() {
             // page. Webapps and built-ins keep the entry.
             const isSkill = allApps.find((a) => a.id === resolvedAppId)?.type === "installed";
             const inPhoneDock = phoneDockApps.some((app) => app.id === resolvedAppId);
+            const inFolder = inPhoneFolder.has(ctxMenu.appId!);
             return (
             <>
               <button onClick={() => openApp(resolvedAppId)} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
@@ -5569,7 +5794,18 @@ function ChromeDesktopInner() {
                   <div className="border-t border-white/10 my-1" />
                 </>
               )}
-              {!inPhoneDock && (
+              {phoneIconLayout && !inPhoneDock && (foldersFor(ctxMenu.appId!).length > 0 || folderPartners(ctxMenu.appId!).length > 0) && (
+                <button onClick={(e) => { e.stopPropagation(); setCtxMenu({ ...ctxMenu, folder: "choose" }); }} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
+                  <span className="material-symbols-rounded" style={{ fontSize: 16 }}>drive_file_move</span> {t("desktop.folder.moveTo")}
+                </button>
+              )}
+              {inFolder && (
+                <button onClick={() => removeFromPhoneFolder(ctxMenu.appId!)} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
+                  <span className="material-symbols-rounded" style={{ fontSize: 16 }}>drive_file_move_rtl</span> {t("desktop.folder.removeFrom")}
+                </button>
+              )}
+              {/* Nor has an app in a folder. */}
+              {!inPhoneDock && !inFolder && (
               <button onClick={() => {
                 if (ctxMenu.appId) setIconPositions(prev => {
                   const next = { ...prev };
@@ -5588,6 +5824,7 @@ function ChromeDesktopInner() {
               <button onClick={() => {
                 if (!ctxMenu.appId) return;
                 const id = ctxMenu.appId;
+                if (isMobile) takeFromPhoneFolders((app) => app === id);
                 if (id.startsWith("desktop-")) {
                   // Remove built-in app desktop shortcut
                   const appId = id.replace("desktop-", "");

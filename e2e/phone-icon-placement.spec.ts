@@ -6,7 +6,8 @@ import { installClawboxMocks } from "./helpers/clawbox";
  * Free placement of the desktop icons on the phone layout (TASK-3302,
  * src/lib/phone-icon-grid.ts): a long press lifts an icon, the finger drags it
  * to ANY cell, the cell is kept in this browser per user and survives a reload,
- * a drop on another icon swaps the two — and the desktop layout still reorders
+ * a drop on the edge of another icon's cell swaps the two (on its middle they
+ * go into a folder: phone-folders.spec.ts) — and the desktop layout still reorders
  * densely, exactly as before. Upright the grid is the home screen's pages
  * (TASK-3386): a cell is drawn as a share of its page, page after page.
  */
@@ -117,7 +118,7 @@ test.describe("on a phone", () => {
   const PAGE_CELL_H = (844 - 24 - 28 - 80) / ROWS;
   const PAGES = { cols: COLS, rows: ROWS };
 
-  test("a long-pressed icon goes to any cell, alone, stays there across a reload, and swaps with an icon it is dropped on", async ({ page }, testInfo) => {
+  test("a long-pressed icon goes to any cell, alone, stays there across a reload, and swaps with an icon it is dropped beside", async ({ page }, testInfo) => {
     await installClawboxMocks(page, { initialSetup: SETUP_DONE });
     await page.goto("/");
     await showPhoneDesktop(page);
@@ -180,9 +181,9 @@ test.describe("on a phone", () => {
     for (const id of ids.slice(1)) expect(after[id]).toEqual(before[id]);
     await page.screenshot({ path: testInfo.outputPath("phone-4-after-reload.png") });
 
-    // Dropped on another icon, the two swap.
+    // Dropped on the edge of another icon's cell, the two swap.
     const reloadedCdp = await page.context().newCDPSession(page);
-    await longPressDrag(page, reloadedCdp, center(before[second]), center(before[third]));
+    await longPressDrag(page, reloadedCdp, center(before[second]), { x: center(before[third]).x + CELL_W * 0.42, y: center(before[third]).y });
     await expect.poll(async () => (await iconCells(page, CELL_W, PAGES))[second]).toEqual(before[third]);
     after = await iconCells(page, CELL_W, PAGES);
     expect(after[third]).toEqual(before[second]);

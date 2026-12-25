@@ -117,7 +117,7 @@ export function rebasePhoneCells(stored: PhoneIconCells | null, rows: number): P
     const next = page * per + row;
     if (row < per && next < MAX_PHONE_ROWS) kept.push([id, { row: next, col: cell.col }]);
   }
-  return { cols: stored.cols, rows: per, cells: Object.fromEntries(kept) };
+  return { ...stored, rows: per, cells: Object.fromEntries(kept) };
 }
 
 /**

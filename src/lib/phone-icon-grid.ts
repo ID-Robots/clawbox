@@ -27,6 +27,8 @@
  *   (`phoneGridRows`).
  * - A stored value that is not the shape written here, or is oversized, is
  *   ignored (`parsePhoneCells`).
+ * - Folders (TASK-3950) are kept in the same value, a folder's cell under its
+ *   own id beside the icons'; their rules are src/lib/phone-folders.ts.
  */
 
 import type { IconLayout, IconSlot } from "@/lib/desktop-icon-layout";
@@ -34,9 +36,13 @@ import type { IconLayout, IconSlot } from "@/lib/desktop-icon-layout";
 /**
  * The phone's cells as stored: where each icon stands, and the column count that
  * was drawn — and, from the home screen's pages (TASK-3386), the rows of one
- * page, so each icon stays on its page (src/lib/phone-home-pages.ts).
+ * page, so each icon stays on its page (src/lib/phone-home-pages.ts). `folders`
+ * is there only once there is a folder (TASK-3950).
  */
-export type PhoneIconCells = { cols: number; rows?: number; cells: IconLayout };
+export type PhoneIconCells = { cols: number; rows?: number; cells: IconLayout; folders?: Record<string, PhoneFolder> };
+
+/** A folder: its apps' icon ids in order, and its name once someone gave it one. */
+export type PhoneFolder = { name?: string; apps: string[] };
 
 /** How long a finger rests on an icon before it lifts (vibrates, grows) and can be dragged. */
 export const PHONE_LIFT_MS = 450;
@@ -51,6 +57,13 @@ export const MAX_PHONE_ROWS = 200;
 export const MAX_PHONE_ICONS = 1000;
 export const MAX_PHONE_CELLS_CHARS = 65_536;
 const MAX_ICON_ID_CHARS = 256;
+export const MAX_PHONE_FOLDER_NAME_CHARS = 40;
+
+/** A folder's id in `cells` and `folders`: no app id has a colon in it. */
+const FOLDER_ID = /^phone-folder:[1-9]\d{0,8}$/;
+export function isPhoneFolderId(id: string): boolean {
+  return FOLDER_ID.test(id);
+}
 
 const LOCAL_PREFIX = "clawbox:phone-icon-cells:v1:";
 
@@ -81,11 +94,31 @@ function isCount(value: unknown, max: number): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value < max;
 }
 
+/** The stored folders, rebuilt; null for any the page would not write: under two apps, an app twice, a folder in a folder. */
+function parseFolders(value: unknown): Record<string, PhoneFolder> | null {
+  if (!isRecord(value)) return null;
+  const seen = new Set<string>();
+  const rebuilt: Array<[string, PhoneFolder]> = [];
+  for (const [id, folder] of Object.entries(value)) {
+    if (!isPhoneFolderId(id) || !isRecord(folder)) return null;
+    const name = own(folder, "name");
+    const apps = own(folder, "apps");
+    if (name !== undefined && (typeof name !== "string" || !name.trim() || name.length > MAX_PHONE_FOLDER_NAME_CHARS)) return null;
+    if (!Array.isArray(apps) || apps.length < 2) return null;
+    for (const app of apps as unknown[]) {
+      if (typeof app !== "string" || !app || app.length > MAX_ICON_ID_CHARS || isPhoneFolderId(app) || seen.has(app)) return null;
+      seen.add(app);
+    }
+    rebuilt.push([id, { ...(name !== undefined ? { name: name as string } : {}), apps: [...(apps as string[])] }]);
+  }
+  return seen.size > MAX_PHONE_ICONS ? null : Object.fromEntries(rebuilt);
+}
+
 /**
  * The stored value, rebuilt field by field — or null for anything that is not
  * exactly what `writePhoneCells` writes: not JSON, oversized, a column count out
- * of range, too many icons, or any cell that is not two whole numbers inside the
- * column count it claims. Ignored whole rather than half-trusted.
+ * of range, too many icons, any cell that is not two whole numbers inside the
+ * column count it claims, or a bad folder. Ignored whole rather than half-trusted.
  */
 export function parsePhoneCells(raw: unknown): PhoneIconCells | null {
   if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_PHONE_CELLS_CHARS) return null;
@@ -112,8 +145,11 @@ export function parsePhoneCells(raw: unknown): PhoneIconCells | null {
     if (!isCount(row, MAX_PHONE_ROWS) || !isCount(col, cols)) return null;
     rebuilt.push([id, { row, col }]);
   }
+  const stored = own(value, "folders");
+  const folders = stored === undefined ? {} : parseFolders(stored);
+  if (!folders) return null;
   // fromEntries defines own properties, so an id such as `__proto__` stays an id.
-  return { cols, ...(rows !== undefined ? { rows: rows as number } : {}), cells: Object.fromEntries(rebuilt) };
+  return { cols, ...(rows !== undefined ? { rows: rows as number } : {}), cells: Object.fromEntries(rebuilt), ...(Object.keys(folders).length ? { folders } : {}) };
 }
 
 /** This browser's cells for `user`, or null (none, unreadable, or not ours). */
@@ -129,7 +165,7 @@ export function readPhoneCells(user: string, storage: StorageLike | null = brows
 /** Keep `value` for `user` in this browser. A value the reader would ignore is not written. */
 export function writePhoneCells(user: string, value: PhoneIconCells, storage: StorageLike | null = browserStorage()): void {
   if (!storage || !user) return;
-  const raw = JSON.stringify({ cols: value.cols, ...(value.rows !== undefined ? { rows: value.rows } : {}), cells: value.cells });
+  const raw = JSON.stringify({ cols: value.cols, ...(value.rows !== undefined ? { rows: value.rows } : {}), cells: value.cells, ...(value.folders ? { folders: value.folders } : {}) });
   if (!parsePhoneCells(raw)) return;
   try {
     storage.setItem(phoneCellsKey(user), raw);
