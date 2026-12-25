@@ -999,15 +999,21 @@ export async function register() {
     // The coding Machines' EC2 instances (src/lib/coding-machines-ec2.ts),
     // read back from AWS by this box's tag: once shortly after boot, so an
     // instance the last server left running is stopped, ended at its lifetime
-    // or ended because its machine is gone — then every EC2_SWEEP_MS. On a box
-    // with no EC2 machine a pass reads the machines file and nothing else; the
-    // AWS SDK is never loaded.
+    // or ended because its machine is gone — then every EC2_SWEEP_MS. After
+    // each, the team goes back for work an instance keeps (coding-team.ts
+    // fetchKeptWork). On a box with no EC2 machine a pass reads the machines
+    // file and the kept list and nothing else; the AWS SDK is never loaded.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { sweepEc2Machines, EC2_SWEEP_MS } = require('./lib/coding-machines-ec2')
     const pass = () => {
       void (sweepEc2Machines() as Promise<void>).catch((err: unknown) => {
         console.error('[instrumentation] Could not sweep the coding EC2 machines:', err instanceof Error ? err.message : err)
       })
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        .then(() => require('./lib/coding-team').fetchKeptWork())
+        .catch((err: unknown) => {
+          console.error('[instrumentation] Could not go back for kept coding work:', err instanceof Error ? err.message : err)
+        })
     }
     setTimeout(pass, 60_000).unref()
     setInterval(pass, EC2_SWEEP_MS as number).unref()

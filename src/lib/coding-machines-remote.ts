@@ -753,6 +753,14 @@ export interface CloseResult {
   commits: number;
   /** Why the work could not all come back, in a line — never what the remote printed. */
   detail: string | null;
+  /** Of a kept workspace (fetchKeptCheckout): the branch its commits landed on. */
+  branch?: string;
+}
+
+/** Where a kept workspace's commits go home to once its worktree is gone: the project's repository, and a commit of the attempt's branch the machine has too. */
+interface KeptHome {
+  repo: string;
+  base: string;
 }
 
 /**
@@ -773,6 +781,8 @@ export async function closeCheckout(input: {
   bringBack: boolean;
   message?: string;
   runIds?: readonly string[];
+  /** Set by fetchKeptCheckout: `checkout.path` only names the workspace, and there is no worktree at it. */
+  kept?: KeptHome;
 }): Promise<CloseResult> {
   const machine = placedMachineFrom(input.machine);
   const name = remoteWorkspaceName(input.teamId, input.checkout.path);
@@ -799,10 +809,12 @@ export async function closeCheckout(input: {
   let harvested = !input.bringBack;
   try {
     if (input.bringBack) {
-      result = await bringBack(target, name, input.checkout.path, input.message ?? "Coding agent: work left uncommitted on a coding machine");
+      result = await bringBack(target, name, input.checkout, input.message ?? "Coding agent: work left uncommitted on a coding machine", input.kept);
       harvested = result.detail === null;
     }
   } finally {
+    // Before the release, while its holder still holds the instance — and before the wipe: a server that dies in between never goes back for work that is home (coding-team.ts fetchKeptWork).
+    const kept = ec2KeepWork(machine.id, holder, !harvested);
     if (!harvested) {
       // The work did not all come home: its commits may live only there, so the workspace stays for the next harvest or close.
       console.warn(`[coding-machines] the workspace ${name} on ${machine.name} is kept: its work could not be brought back`);
@@ -812,8 +824,7 @@ export async function closeCheckout(input: {
         console.warn(`[coding-machines] the workspace ${name} on ${machine.name} could not be wiped`);
       }
     }
-    // Before the release, while its holder still holds the instance.
-    if (ec2KeepWork(machine.id, holder, !harvested)) {
+    if (kept) {
       state.targets.set(name, { machineId: machine.id, holder, target, kept: true });
       if (result.detail) result = { ...result, detail: `${result.detail}; kept: work not brought back` };
     } else {
@@ -824,12 +835,55 @@ export async function closeCheckout(input: {
   return result;
 }
 
-async function bringBack(target: SshTarget, name: string, checkout: string, message: string): Promise<CloseResult> {
-  const head = await gitIn(checkout, ["rev-parse", "HEAD"]);
-  const base = head.stdout.trim();
-  if (head.code !== 0 || !COMMIT_RE.test(base)) return { reached: true, commits: 0, detail: "the local branch could not be read" };
+/**
+ * Go back for a workspace whose work an EC2 instance keeps (coding-team.ts
+ * fetchKeptWork): that same instance is started again — within the cloud
+ * budget, never another one in its place — and the workspace is closed as
+ * after its run (closeCheckout): the commits come home to the attempt's branch
+ * in `kept.repo`, and only then is the workspace wiped and the instance let go.
+ * `refused`: the instance was not handed over, and why (acquireMachine).
+ */
+export async function fetchKeptCheckout(input: { machine: PlacedMachine; teamId: string; checkout: { path: string; branch: string }; kept: KeptHome }): Promise<CloseResult & { refused?: string }> {
+  const name = remoteWorkspaceName(input.teamId, input.checkout.path);
+  if (!name || !BRANCH_RE.test(input.checkout.branch)) return { reached: false, commits: 0, detail: "the workspace could not be named" };
+  // Where its bundle is put down (bundleFile): the folder may have gone with the last worktree.
+  fs.mkdirSync(path.dirname(input.checkout.path), { recursive: true });
+  const holder = remoteHolder(name);
+  const acquired = await acquireMachine(input.machine.id, holder, true);
+  if (!acquired.ok) return { reached: false, commits: 0, detail: `its instance could not be started (${acquired.reason})`, refused: acquired.reason };
+  state.targets.set(name, { machineId: input.machine.id, holder, target: acquired.target });
+  return closeCheckout({ ...input, bringBack: true });
+}
+
+/**
+ * A kept workspace's commits onto its attempt's branch, forward only. A branch
+ * that went another way since, or is checked out somewhere, is left as it is:
+ * they go beside it, on `<branch>-kept`. Commits the box has already, on
+ * whatever branch, are home.
+ */
+async function landKept(repo: string, branch: string, file: string): Promise<CloseResult> {
+  const notLanded: CloseResult = { reached: true, commits: 0, detail: "the commits that came back could not be fetched into the project" };
+  const tip = (await gitIn(repo, ["bundle", "list-heads", file, "HEAD"])).stdout.split(" ")[0];
+  if (!COMMIT_RE.test(tip)) return notLanded;
+  const has = await gitIn(repo, ["for-each-ref", "--count=1", "--contains", tip]);
+  if (has.code === 0 && has.stdout.trim()) return { reached: true, commits: 0, detail: null };
+  const before = (await gitIn(repo, ["rev-parse", `refs/heads/${branch}`])).stdout.trim();
+  for (const to of [branch, `${branch}-kept`]) {
+    // Never FETCH_HEAD: the project's folder is shared.
+    const fetched = await gitIn(repo, ["fetch", "-q", "--no-tags", "--no-write-fetch-head", file, `HEAD:refs/heads/${to}`]);
+    if (fetched.code !== 0) continue;
+    const n = Number.parseInt((await gitIn(repo, ["rev-list", "--count", `${before}..${tip}`])).stdout.trim(), 10);
+    return { reached: true, commits: Number.isFinite(n) ? n : 0, detail: null, branch: to };
+  }
+  return notLanded;
+}
+
+async function bringBack(target: SshTarget, name: string, { path: checkout, branch }: { path: string; branch?: string | null }, message: string, kept?: KeptHome): Promise<CloseResult> {
+  const head = kept ? null : await gitIn(checkout, ["rev-parse", "HEAD"]);
+  const base = kept?.base ?? head?.stdout.trim() ?? "";
+  if ((head && head.code !== 0) || !COMMIT_RE.test(base)) return { reached: true, commits: 0, detail: "the local branch could not be read" };
   // The box's commit identity, for the leftovers' commit — in the env block, like a run's.
-  const who = await resolveCodingGitIdentity(checkout).catch(() => null);
+  const who = await resolveCodingGitIdentity(kept?.repo ?? checkout).catch(() => null);
   const identity: Record<string, string> = who?.ok
     ? { GIT_AUTHOR_NAME: who.identity.name, GIT_AUTHOR_EMAIL: who.identity.email, GIT_COMMITTER_NAME: who.identity.name, GIT_COMMITTER_EMAIL: who.identity.email }
     : {};
@@ -842,6 +896,7 @@ async function bringBack(target: SshTarget, name: string, checkout: string, mess
       return { reached: !lost, commits: 0, detail };
     }
     if (!fs.existsSync(file) || fs.statSync(file).size === 0) return { reached: true, commits: 0, detail: null };
+    if (kept && branch) return await landKept(kept.repo, branch, file);
     const fetched = await gitIn(checkout, ["fetch", "-q", "--no-tags", file, "HEAD"]);
     if (fetched.code !== 0) return { reached: true, commits: 0, detail: "the commits that came back could not be read" };
     const count = await gitIn(checkout, ["rev-list", "--count", `${base}..FETCH_HEAD`]);
