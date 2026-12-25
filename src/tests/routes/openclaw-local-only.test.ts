@@ -379,7 +379,7 @@ function gatewayStart(): { changed: boolean; lockApplied: boolean; vision: strin
     expect(config().tools.media.models).toEqual([LAN_ROW]);
     const added = { provider: "ollama", model: "qwen3-vl", capabilities: ["image"] };
     const since = config();
-    since.tools.media.models.push(added);
+    since.tools.media.models.push(added as never);
     writeConfig(since);
     await toggle(false);
     gatewayStart();
