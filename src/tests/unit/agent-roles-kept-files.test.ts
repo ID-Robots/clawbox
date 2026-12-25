@@ -944,6 +944,52 @@ it("Hermes: a role that chatted, ran a job, used the browser and made a picture 
   expect(fs.existsSync(profile)).toBe(false);
 });
 
+// Hermes' gateway runs the jobs of every profile, whether or not the role's chat has a turn, and marks each run in
+// `cron/jobs.json` (`fire_claim`, renewed every minute) from before it starts until after its output is written (TASK-3935).
+const jobsFile = (claimedMsAgo: number | null, more: object = {}) =>
+  JSON.stringify({ jobs: [{ id: "1e4997bbfba1", fire_claim: claimedMsAgo === null ? null : { at: new Date(Date.now() - claimedMsAgo).toISOString(), by: "box:1" }, ...more }] });
+const OUTPUT = "cron/output/1e4997bbfba1/2026-12-25_15-12-14.md";
+
+it("Hermes: while a job of the role runs nothing is removed; asked again once it ended, what it wrote is kept", async () => {
+  const { profile, write, uninstall } = await hermesRole();
+  write("cron/jobs.json", jobsFile(30_000));
+  await expect(uninstall()).rejects.toMatchObject({ name: "RoleJobRunningError" });
+  expect(fs.existsSync(path.join(profile, ".clawbox-role.json"))).toBe(true);
+  expect(fs.existsSync(kept())).toBe(false);
+  write(OUTPUT, "The report.\n");
+  write("cron/jobs.json", jobsFile(null, { last_status: "ok" }));
+  expect(await uninstall()).toBe(`Documents/Agent roles/${NAME()}`);
+  expect(filesIn(path.join(kept(), NAME()))).toEqual([OUTPUT]);
+  expect(fs.existsSync(profile)).toBe(false);
+});
+
+it("Hermes: a run that died without an end does not hold the role", async () => {
+  const { profile, write, uninstall } = await hermesRole();
+  write("cron/jobs.json", jobsFile(10 * 60_000));
+  expect(await uninstall()).toBe(true);
+  expect(fs.existsSync(profile)).toBe(false);
+});
+
+it("Hermes: what a job writes while the role's files are being put aside is kept too", async () => {
+  const { profile, write, uninstall } = await hermesRole();
+  write("cron/jobs.json", jobsFile(null));
+  write("memories/MEMORY.md", "The owner likes tea.\n");
+  const rename = fs.promises.rename.bind(fs.promises);
+  let ran = false;
+  vi.spyOn(fs.promises, "rename").mockImplementation(async (from, to) => {
+    await rename(from, to);
+    // The files have just got their final folder: a short job starts and ends now.
+    if (ran || path.dirname(String(to)) !== kept()) return;
+    ran = true;
+    write(OUTPUT, "The report.\n");
+    write("cron/jobs.json", jobsFile(null, { last_status: "ok" }));
+  });
+  expect(await uninstall()).toBe(`Documents/Agent roles/${NAME()}`);
+  expect(ran).toBe(true);
+  expect(filesIn(path.join(kept(), NAME()))).toEqual([OUTPUT, "memories/MEMORY.md"]);
+  expect(fs.existsSync(profile)).toBe(false);
+});
+
 it("Hermes: the sign-ins it keeps in a profile raise no question; a file of the role's that is only called like one does", async () => {
   const { profile, write, uninstall } = await hermesRole();
   // hermes_cli/profiles.py `PROFILE_CREDENTIAL_PATHS`, with the copies their modules leave.

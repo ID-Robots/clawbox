@@ -49,7 +49,8 @@
  *   403 owner_only / cross_origin, 409 profile_conflict (Hermes: a profile of
  *   that name exists that ClawBox did not make — on uninstall, one whose
  *   marker no longer names the role: nothing removed, the record kept),
- *   409 role_busy (Hermes: a turn of the role's chat is running; retryable),
+ *   409 role_busy (Hermes: a turn of the role's chat, or on uninstall a
+ *   scheduled job of the role, is running; retryable),
  *   409 files_to_confirm (uninstall: `files`, by their path in the role's folder,
  *   seem to hold a credential (by name, folder or text) and would be deleted:
  *   nothing was removed; asked again with exactly those in `deleteFiles` it goes
