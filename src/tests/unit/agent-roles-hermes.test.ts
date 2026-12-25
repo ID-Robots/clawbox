@@ -177,6 +177,14 @@ describe("installRoleOnHermes", () => {
     expect(fs.readdirSync(path.join(home(), "skills"))).toEqual(["himalaya"]);
   });
 
+  it("links the folder the skill listing means when two have the same name (TASK-3935)", async () => {
+    // Listed: the last folder of a name (src/lib/hermes-skills-server.ts), here the one made for this OS.
+    fs.mkdirSync(path.join(root, "skills/apple/himalaya"), { recursive: true });
+    fs.writeFileSync(path.join(root, "skills/apple/himalaya/SKILL.md"), "---\nname: himalaya\nplatforms: [macos]\n---\n");
+    await installRoleOnHermes(role(), NEEDS, ["himalaya"], root);
+    expect(fs.readlinkSync(path.join(home(), "skills", "himalaya"))).toBe(path.join(root, "skills/email/himalaya"));
+  });
+
   it("fails rather than looking behind a skill folder that was swapped for a link while they were read (TASK-3935)", async () => {
     const elsewhere = path.join(root, "elsewhere");
     fs.mkdirSync(path.join(elsewhere, "himalaya"), { recursive: true });

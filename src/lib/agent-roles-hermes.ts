@@ -108,8 +108,9 @@ const SKILL_WALK_DEPTH = 4;
 
 /**
  * The owner's skill folders by name: every folder under `<root>/skills` that
- * holds a SKILL.md (a skill folder is a leaf), dot folders skipped, the first
- * of a name kept. Links are not followed. A folder that is there and cannot be
+ * holds a SKILL.md (a skill folder is a leaf), dot folders skipped, the last
+ * of a name kept, as the listing that says a skill is present does
+ * (`enumerateInstalledSkills`). Links are not followed. A folder that is there and cannot be
  * read throws: its skills would read as gone, and their links be removed.
  */
 export async function ownerSkillDirs(root: string): Promise<Map<string, string>> {
@@ -125,8 +126,7 @@ export async function ownerSkillDirs(root: string): Promise<Map<string, string>>
       return;
     }
     if (depth > 0 && entries.some((e) => e.isFile() && e.name === "SKILL.md")) {
-      const name = path.basename(dir);
-      if (!found.has(name)) found.set(name, dir);
+      found.set(path.basename(dir), dir);
       return;
     }
     for (const e of entries) {
