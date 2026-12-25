@@ -576,4 +576,25 @@ describe("ToastHost: the assistant's birthday (TASK-3940)", () => {
     rerender(<ToastHost birthdayNotice />);
     expect(await screen.findByText(text, undefined, { timeout: 3000 })).toBeInTheDocument();
   });
+
+  it("stops waiting when the desktop goes away", async () => {
+    const box = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (init?.method === "POST") Object.defineProperty(document, "fullscreenElement", { value: document.createElement("video"), configurable: true });
+      return box(url, init);
+    });
+    const raised = vi.fn();
+    window.addEventListener(TOAST_EVENT, raised);
+    try {
+      const { unmount } = render(<ToastHost birthdayNotice />);
+      await settle();
+      expect(claims()).toHaveLength(1);
+      unmount();
+    } finally {
+      delete (document as { fullscreenElement?: unknown }).fullscreenElement;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    window.removeEventListener(TOAST_EVENT, raised);
+    expect(raised).not.toHaveBeenCalled();
+  });
 });

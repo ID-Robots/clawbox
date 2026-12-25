@@ -130,6 +130,12 @@ function ToastHost({ onArrive, budgetNotice = false, birthdayNotice = false }: {
   useLayoutEffect(() => {
     askBirthdayRef.current = askBirthday;
   }, [askBirthday]);
+  // Not the effect below's own cleanup: that also runs when the gate closes, and a notice already taken outlives it.
+  const unmounted = useRef(false);
+  useEffect(() => {
+    unmounted.current = false;
+    return () => { unmounted.current = true; };
+  }, []);
   const birthdayText = useRef<(name: string, years: number) => string>(() => "");
   useLayoutEffect(() => {
     birthdayText.current = (name, years) => t("desktop.toast.birthday", { name, age: formatAge({ years, months: 0, days: 0 }, locale) });
@@ -224,7 +230,8 @@ function ToastHost({ onArrive, budgetNotice = false, birthdayNotice = false }: {
         const notice = claim.ok ? (await claim.json())?.notice : null;
         if (typeof notice?.name !== "string" || typeof notice.years !== "number") return;
         // Hidden, covered or held back while the box answered: it is taken, so it is kept here until it can be seen.
-        while (!askBirthdayRef.current || !toastsInSight()) await new Promise((resolve) => setTimeout(resolve, 1000));
+        while (!unmounted.current && (!askBirthdayRef.current || !toastsInSight())) await new Promise((resolve) => setTimeout(resolve, 1000));
+        if (unmounted.current) return;
         window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message: birthdayText.current(notice.name, notice.years) } }));
       } catch {
         // The next tick asks again.
