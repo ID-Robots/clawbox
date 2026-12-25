@@ -38,7 +38,8 @@ function useSpeaker(output: () => HTMLAudioElement | null, ready: boolean) {
       const speaker = others.find((d) => /speaker/i.test(d.label) && !/ear/i.test(d.label)) ?? null;
       setSpeakerId(speaker && others.length > 1 ? speaker.deviceId : null);
     }).catch(() => { /* no list, no button */ });
-    return () => { gone = true; };
+    // The next call has a sound element of its own, on the default output.
+    return () => { gone = true; setOn(false); };
   }, [ready]);
   const toggle = async () => {
     const element = output() as (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }) | null;

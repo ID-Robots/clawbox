@@ -36,7 +36,7 @@ export class FakePeer {
   connectionState = "new";
   onconnectionstatechange: (() => void) | null = null;
   ontrack: ((event: { streams: MediaStream[]; track: unknown }) => void) | null = null;
-  channel: { onopen: (() => void) | null; onmessage: ((event: { data: string }) => void) | null; close: () => void; closed: boolean } | null = null;
+  channel: { onopen: (() => void) | null; onmessage: ((event: { data: string }) => void) | null; onclose: (() => void) | null; close: () => void; closed: boolean } | null = null;
   added: unknown[] = [];
   answer: { type: string; sdp: string } | null = null;
   level = 0;
@@ -45,7 +45,7 @@ export class FakePeer {
   constructor(private readonly auto = true) {}
   addTrack(track: unknown) { this.added.push(track); }
   createDataChannel(label: string) {
-    const channel = { label, onopen: null, onmessage: null, closed: false, close() { this.closed = true; } } as NonNullable<FakePeer["channel"]> & { label: string };
+    const channel = { label, onopen: null, onmessage: null, onclose: null, closed: false, close() { this.closed = true; } } as NonNullable<FakePeer["channel"]> & { label: string };
     this.channel = channel;
     return channel;
   }

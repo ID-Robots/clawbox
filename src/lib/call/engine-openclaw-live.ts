@@ -225,7 +225,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     const pc = peer;
     channel = null;
     peer = null;
-    if (dc) { dc.onopen = null; dc.onmessage = null; try { dc.close(); } catch { /* already closed */ } }
+    if (dc) { dc.onopen = null; dc.onmessage = null; dc.onclose = null; try { dc.close(); } catch { /* already closed */ } }
     if (pc) {
       pc.ontrack = null;
       pc.onconnectionstatechange = null;
@@ -295,6 +295,8 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
       channel = dc;
       dc.onopen = () => resolve();
       dc.onmessage = (message) => onChannelMessage(message.data);
+      // Dropped without a `session.closed`: nobody is at the other end, and the microphone is still open.
+      dc.onclose = () => { if (channel === dc) closedByProvider(); };
     });
     // Awaited at the end; an early refusal below must not leave it unhandled.
     opened.catch(() => {});

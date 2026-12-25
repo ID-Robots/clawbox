@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CallEvent, CallTurn, CallTurnAnswer } from "@/lib/call/engine";
-import { createSimpleCallEngine, OTHER_RUN_GRACE_MS, SIMPLE_ANSWER_MAX_MS, spokenSentences, type SimpleCallMedia } from "@/lib/call/engine-simple";
+import { createSimpleCallEngine, OTHER_RUN_GRACE_MS, SIMPLE_ANSWER_MAX_MS, SPEECH_TIMEOUT_MS, spokenSentences, type SimpleCallMedia } from "@/lib/call/engine-simple";
 import { gatewayFromSocket } from "@/hooks/useCall";
 import { FakeGatewaySocket, FakeMic } from "@/tests/helpers/fake-call";
 
@@ -33,12 +33,14 @@ function rig({ gateway = false }: { gateway?: boolean } = {}) {
   };
   const heard: string[] = [];
   let status = 200;
+  let mute = false;
   const requests: { url: string; body: unknown }[] = [];
   const doFetch = vi.fn(async (url: string, init?: RequestInit) => {
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : init?.body;
     requests.push({ url, body });
     if (url.endsWith("/chat/transcribe")) return new Response(JSON.stringify({ text: heard.shift() ?? "" }), { status });
     // Not a Response: from Node 24 on, reading a Blob out of one takes a real turn of the event loop, which fake timers never give.
+    if (url.endsWith("/tts/speak") && mute) return new Promise((_, reject) => { init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))); });
     if (url.endsWith("/tts/speak")) return { ok: status === 200, status, blob: async () => new Blob([(body as { text: string }).text]) };
     return new Response("{}");
   });
@@ -69,6 +71,7 @@ function rig({ gateway = false }: { gateway?: boolean } = {}) {
     say: async (text: string) => { heard.push(text); await hear(QUIET, 1_200); await hear(LOUD, 1_000); await hear(QUIET, 800); },
     answerWith: (next: typeof reply) => { reply = next; },
     failWith: (next: number) => { status = next; },
+    hangSpeech: () => { mute = true; },
     watching: () => onLevel !== null,
     states: () => events.flatMap((event) => (event.t === "state" ? [event.s] : [])),
     said: () => events.flatMap((event) => (event.t === "transcript" ? [`${event.role}: ${event.text}`] : [])),
@@ -154,6 +157,17 @@ describe("a turn", () => {
     await vi.advanceTimersByTimeAsync(SIMPLE_ANSWER_MAX_MS - 1);
     expect(call.states().at(-1)).toBe("working");
     await vi.advanceTimersByTimeAsync(1);
+    expect(call.states().at(-1)).toBe("listening");
+  });
+
+  it("listens again when the voice never comes", async () => {
+    const call = rig();
+    call.hangSpeech();
+    await call.start();
+    await call.say("How are you?");
+    await vi.advanceTimersByTimeAsync(SPEECH_TIMEOUT_MS - 1_000);
+    expect(call.states().at(-1)).toBe("working");
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(call.states().at(-1)).toBe("listening");
   });
 

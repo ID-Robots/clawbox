@@ -122,6 +122,19 @@ describe("events of the gateway", () => {
 });
 
 describe("events of the provider", () => {
+  it("ends when its channel drops without a word, and our own goodbye is not one", async () => {
+    const call = rig();
+    await call.start();
+    const { channel } = call.peers[0];
+    channel!.onclose?.();
+    expect(call.events.at(-1)).toEqual({ t: "closed" });
+
+    const hungUp = rig();
+    await hungUp.start();
+    await hungUp.engine.stop("hangup");
+    expect(hungUp.peers[0].channel!.onclose).toBeNull();
+  });
+
   it("files every finished sentence under the call, in order", async () => {
     const call = rig();
     await call.start();

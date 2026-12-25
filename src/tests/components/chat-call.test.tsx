@@ -194,6 +194,27 @@ describe.each([["phone", true, "call-screen"], ["desktop", false, "call-card"]])
   });
 });
 
+describe("the Speaker button", () => {
+  it("starts every call switched off: each call has its own sound", async () => {
+    phone = true;
+    const device = (deviceId: string, label: string) => ({ kind: "audiooutput", deviceId, label });
+    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia, enumerateDevices: async () => [device("a", "Earpiece"), device("b", "Speakerphone")] }, configurable: true });
+    const setSinkId = vi.fn(async () => {});
+    Object.defineProperty(HTMLMediaElement.prototype, "setSinkId", { value: setSinkId, configurable: true });
+    try {
+      const chat = mountChat();
+      await chat.call();
+      fireEvent.click(await screen.findByTestId("call-speaker"));
+      await waitFor(() => expect(screen.getByTestId("call-speaker").getAttribute("aria-pressed")).toBe("true"));
+      expect(setSinkId).toHaveBeenLastCalledWith("b");
+      fireEvent.click(screen.getByTestId("call-end"));
+      await waitFor(() => expect((screen.getByTestId("chat-call") as HTMLButtonElement).disabled).toBe(false), { timeout: 4_000 });
+      await chat.call();
+      expect((await screen.findByTestId("call-speaker")).getAttribute("aria-pressed")).toBe("false");
+    } finally { delete (HTMLMediaElement.prototype as { setSinkId?: unknown }).setSinkId; }
+  });
+});
+
 describe("where the desktop card opens", () => {
   /** jsdom lays nothing out: a chat header where the test says it is, in a 1440 px window. */
   function headerAt(box: { left: number; top: number; right: number; bottom: number }) {

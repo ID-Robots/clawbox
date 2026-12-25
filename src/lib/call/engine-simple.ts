@@ -29,6 +29,8 @@ import { createVad, VAD_BARGE_IN_MS, VAD_FRAME_MS, VAD_START_MS, type Vad } from
 /** The longest wait for one answer. It still lands in the chat, just unspoken. */
 export const SIMPLE_ANSWER_MAX_MS = 120_000;
 const TRANSCRIBE_TIMEOUT_MS = 90_000;
+/** Above the box's own limit for its local voice (90 s): only a request that hangs reaches it. */
+export const SPEECH_TIMEOUT_MS = 120_000;
 /** Sentences shorter than this are spoken together with the next: one request each would stutter. */
 const MIN_SPOKEN_CHARS = 60;
 /**
@@ -294,13 +296,18 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
   };
 
   const fetchSpeech = async (text: string, signal: AbortSignal): Promise<Blob | null> => {
-    const res = await doFetch("/setup-api/tts/speak", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, formats: playableReplyFormats(), purpose: "call" }),
-      signal,
-    });
-    return res.ok ? await res.blob() : null;
+    const limit = withDeadline(signal, SPEECH_TIMEOUT_MS);
+    try {
+      const res = await doFetch("/setup-api/tts/speak", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, formats: playableReplyFormats(), purpose: "call" }),
+        signal: limit.signal,
+      });
+      return res.ok ? await res.blob() : null;
+    } finally {
+      limit.done();
+    }
   };
 
   /** Sentence by sentence, the next one fetched while this one plays. */
