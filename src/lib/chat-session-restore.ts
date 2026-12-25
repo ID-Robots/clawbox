@@ -117,6 +117,10 @@ function refusalChain(err: unknown): GatewayRefusal[] {
   return chain;
 }
 
+/** The gateway's own sentences for "not yet", for a refusal that carries no flag. */
+const RETRYABLE_RESTORE_TEXT =
+  /\bhistory is rebuilding\b|\bunavailable during gateway restart\b|\bretry shortly\b|\bSession access facts are unavailable; retry after session storage is ready\b/i;
+
 /**
  * Is this a "not yet" — a refusal that waiting will change?
  *
@@ -126,7 +130,10 @@ function refusalChain(err: unknown): GatewayRefusal[] {
  * The prose is the fallback, for a frame that carries no flag, and it is
  * anchored on the sentences the gateway actually sends — "session history is
  * rebuilding; retry shortly", "chat.history unavailable during gateway
- * restart" — never on a bare "unavailable".
+ * restart", "Session access facts are unavailable; retry after session storage
+ * is ready" — never on a bare "unavailable". The flags are read on the whole
+ * chain before the prose is: the adapter's wrapper repeats the sentence but
+ * not the flag, and an explicit `retryable: false` under it is final.
  *
  * An agent still finishing its startup inspection is a "not yet" whatever its
  * `retryable` says (see `isAgentStartingRefusal`): the history read right after
@@ -135,13 +142,10 @@ function refusalChain(err: unknown): GatewayRefusal[] {
  */
 export function isRetryableRestoreRefusal(err: unknown): boolean {
   if (isAgentStartingRefusal(err)) return true;
-  for (const refusal of refusalChain(err)) {
-    if (refusal.code === "UNAVAILABLE" && refusal.retryable === true) return true;
-    if (refusal.retryable === false) return false;
-    const message = typeof refusal.message === "string" ? refusal.message : "";
-    if (/\bhistory is rebuilding\b|\bunavailable during gateway restart\b|\bretry shortly\b/i.test(message)) return true;
-  }
-  return false;
+  const chain = refusalChain(err);
+  if (chain.some((refusal) => refusal.code === "UNAVAILABLE" && refusal.retryable === true)) return true;
+  if (chain.some((refusal) => refusal.retryable === false)) return false;
+  return chain.some((refusal) => typeof refusal.message === "string" && RETRYABLE_RESTORE_TEXT.test(refusal.message));
 }
 
 /** Did the gateway simply not answer? Our own attempt timer, or the RPC's. */
