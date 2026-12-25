@@ -232,6 +232,7 @@ export async function noteClawaiCredentialRefused(status: number, generation: nu
   await persistClawaiCredentialRefusal();
   // Channel voice notes on Hermes go back to a key of the owner's own there, if
   // that is all this box has left (TASK-3994). Not waited for.
+  if (readEdition() === "openclaw") return;
   void import("@/lib/stt-channel").then(({ reconcileHermesChannelAudio }) => reconcileHermesChannelAudio()).catch(() => {});
 }
 
