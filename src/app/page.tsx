@@ -4823,7 +4823,7 @@ function ChromeDesktopInner() {
         {/* Renders the `clawbox:toast` events the pending-action poll above and
             the pairing flow dispatch. Without it ui_notify, `clawbox notify`
             and every server-side owner notice were fired and never shown. */}
-        <ToastHost onArrive={raiseNotices} budgetNotice={boxApis && settledSessionUser?.isOwner !== false} birthdayNotice={boxApis && settledSessionUser?.isOwner !== false} />
+        <ToastHost onArrive={raiseNotices} budgetNotice={boxApis && settledSessionUser?.isOwner !== false} birthdayNotice={!noticesHeld && boxApis && settledSessionUser?.isOwner !== false} />
       </div>
       {/* Desktop wallpaper background (see `wallpaperLayers`). */}
       {wallpaperLayers}

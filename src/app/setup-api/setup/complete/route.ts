@@ -31,13 +31,14 @@ export async function POST(request: Request) {
   const unauthorized = await requireSession(request, { ownerOnly: true });
   if (unauthorized) return unauthorized;
 
-  let completedAt: unknown;
+  // The FIRST setup's date is kept: Settings > About counts this ClawBox's
+  // age from it (TASK-3940). A box set up without a date stays without one,
+  // and so does one whose clock is not set yet: a wrong date is worse. A store
+  // that cannot be read now may hold one, so nothing is written over it.
+  const { values, known } = await getKnownMany(["setup_complete", "setup_completed_at"]);
+  if (!known) return NextResponse.json({ error: "Failed to complete setup" }, { status: 500 });
+  const completedAt = values.setup_completed_at;
   try {
-    // The FIRST setup's date is kept: Settings > About counts this ClawBox's
-    // age from it (TASK-3940). A box set up without a date stays without one,
-    // and so does one whose clock is not set yet: a wrong date is worse.
-    const { values } = await getKnownMany(["setup_complete", "setup_completed_at"]);
-    completedAt = values.setup_completed_at;
     const first = completedAt ?? (values.setup_complete === true || (await clockIsSet()) === false ? undefined : new Date().toISOString());
     await setMany({
       setup_complete: true,

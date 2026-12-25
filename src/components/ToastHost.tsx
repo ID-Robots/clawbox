@@ -214,7 +214,8 @@ function ToastHost({ onArrive, budgetNotice = false, birthdayNotice = false }: {
         const res = await fetch(SYSTEM_AGE_URL, { cache: "no-store", signal: AbortSignal.timeout(BUDGET_NOTICE_TIMEOUT_MS) });
         // Claimed only where it would be seen now; until then it stays due.
         if (!res.ok || (await res.json())?.age?.birthday !== true || stopped || !toastsInSight()) return;
-        const claim = await fetch(SYSTEM_AGE_URL, { method: "POST", signal: AbortSignal.timeout(BUDGET_NOTICE_TIMEOUT_MS) });
+        // No timeout: once the box has given the notice out, a late answer is still the one to show.
+        const claim = await fetch(SYSTEM_AGE_URL, { method: "POST" });
         const notice = claim.ok ? (await claim.json())?.notice : null;
         if (typeof notice?.name !== "string" || typeof notice.years !== "number") return;
         window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message: birthdayText.current(notice.name, notice.years) } }));

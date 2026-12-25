@@ -112,6 +112,13 @@ describe("POST /setup-api/setup/complete error paths", () => {
     expect(mockSetMany).toHaveBeenNthCalledWith(2, { setup_complete: undefined, setup_completed_at: first });
   });
 
+  it("writes nothing over a store it could not read: it may hold the first setup's date", async () => {
+    vi.mocked(getKnownMany).mockResolvedValueOnce({ values: {}, known: false });
+
+    expect((await completePost(post())).status).toBe(500);
+    expect(mockSetMany).not.toHaveBeenCalled();
+  });
+
   // Under the harness the gate stands aside; without it, the mocks above are
   // not a session and the handler never reaches setMany. Pins that the escape
   // hatch is the env flag and nothing this suite's mocks could counterfeit.

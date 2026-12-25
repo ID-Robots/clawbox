@@ -66,7 +66,7 @@ export async function systemAge(): Promise<SystemAgeAnswer | null> {
   const saved = values[SETUP_COMPLETED_AT_KEY];
   const at = new Date(typeof saved === "string" ? saved : NaN);
   if (Number.isNaN(at.getTime())) return null;
-  const zone = canonicalTimeZone(values[TIMEZONE_STORE_KEY]) ?? (await readOsTimeZone());
+  const zone = canonicalTimeZone(values[TIMEZONE_STORE_KEY]) ?? canonicalTimeZone(await readOsTimeZone()) ?? "UTC";
   const since = dayInZone(at, zone);
   const age = ageBetween(since, dayInZone(new Date(), zone));
   if (!age) return null;
