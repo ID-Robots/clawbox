@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import { cloudAiLockedResponse, isCloudAiLocked } from "@/lib/ai-cloud-lock";
 import { getActiveHarness } from "@/lib/harness";
+import { hermesConfigGetMany, hermesConfigReadPending } from "@/lib/hermes-config-cache";
 import { resolveClawaiToken } from "@/lib/harness/credentials";
 import { GatewayNotReadyError, openclawIsAbsent, readConfig, restartGateway } from "@/lib/openclaw-config";
 import { clearOwnerChoice, noteOwnerChoice } from "@/lib/clawai-cloud-choice";
@@ -37,7 +38,7 @@ import {
  * preference reaches two surfaces: the chat microphone reads it per request
  * (src/app/setup-api/chat/transcribe), and channel voice notes get it as the
  * order of `tools.media.models[]` in openclaw.json, which is why a POST
- * here can end in a gateway restart.
+ * here can end in a gateway restart. On Hermes they ask the microphone's route.
  *
  * GET touches only the filesystem, plus one cached python import check. The
  * openclaw CLI costs 8-12 s of cold start on an Orin Nano and is spent only on
@@ -45,16 +46,23 @@ import {
  */
 
 /**
- * The channel half runs through openclaw.json and the gateway, neither of
- * which the Hermes SKU has. The chat-mic half is edition-blind — the
- * preference is stored in ClawBox's own config and the transcribe route walks
- * it on every edition — so this is reported as a fact about one half, not
- * used to refuse the whole route. Same shape /setup-api/tts answers with.
+ * Channel voice notes on Hermes, which serves the channels and transcribes them
+ * itself. scripts/register-mcp.sh points its `stt` at this box's own route (the
+ * `clawbox` provider, scripts/hermes-stt.mjs), and a voice note then takes the
+ * microphone's chain. Anything else in that config is Hermes' own setup, and
+ * `setInHermes` names it: its provider, `off`, `auto` when Hermes picks by
+ * itself, or `unknown` when the config could not be read just now.
  */
-const EDITION_UNSUPPORTED = {
-  supportedOnEdition: false,
-  error: "Channel voice notes are an OpenClaw feature and are not part of this edition.",
-} as const;
+const HERMES_STT_KEYS = ["stt.provider", "stt.enabled"];
+
+async function hermesChannelStatus(micChain: SttEngine[]) {
+  const read = await hermesConfigGetMany(HERMES_STT_KEYS);
+  const provider = read["stt.provider"].trim();
+  const setInHermes = HERMES_STT_KEYS.some(hermesConfigReadPending) ? "unknown"
+    : /^(false|no|off|0)$/i.test(read["stt.enabled"].trim()) ? "off"
+      : provider === "clawbox" ? null : provider || "auto";
+  return { supportedOnEdition: true as const, chain: setInHermes === null ? micChain : [], setInHermes };
+}
 
 async function status() {
   const [stored, local, locked, endpoint] = await Promise.all([
@@ -76,6 +84,10 @@ async function status() {
     && cloudTranscribeProblem(token, openclawIsAbsent() ? null : await readConfig()) === null;
   const usable = (engine: SttEngine): boolean =>
     engine === "cloud" ? micCloud : engine === "local" ? local.installed : endpoint !== null;
+  // The engines this box can actually use, in the order it tries them. An
+  // unlinked cloud or an uninstalled whisper is shown under `engines`, not
+  // listed here as a step that will silently do nothing.
+  const chain = order.filter(usable);
   return {
     primary,
     // The local-only AI lock (TASK-2501): no cloud leg and no fallback.
@@ -88,18 +100,14 @@ async function status() {
         ? { configured: true, label: "Your speech server", baseUrl: endpoint.baseUrl, model: endpoint.model, apiKeySet: readSttEndpointKey(endpoint.baseUrl) !== null }
         : { configured: false, label: "Your speech server" },
     },
-    // The engines this box can actually use, in the order it tries them. An
-    // unlinked cloud or an uninstalled whisper is shown under `engines`, not
-    // listed here as a step that will silently do nothing.
-    chain: order.filter(usable),
+    chain,
     // The ACTIVE harness, not the edition — the same rule /setup-api/tts uses
     // and for the same reason: on a licensed dual box switched to Hermes,
     // `openclawIsAbsent()` is false while the gateway that serves channels is
-    // not the one this box is talking through, so it reported channel voice
-    // notes as working on a harness that serves none.
+    // not the one this box is talking through.
     channels: (await getActiveHarness()) === "openclaw" && !openclawIsAbsent()
       ? await channelStatus(order, local.installed, endpoint !== null)
-      : EDITION_UNSUPPORTED,
+      : await hermesChannelStatus(chain),
   };
 }
 

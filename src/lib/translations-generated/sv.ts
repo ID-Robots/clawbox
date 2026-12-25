@@ -5122,7 +5122,7 @@ const table: Record<string, string> = {
   "settings.voice.channelVoiceNotesFailed": "Installationen blev inte klar. Kontrollera boxens internetanslutning och försök igen.",
   "settings.voice.channelVoiceNotesFix": "Installera kodaren",
   "settings.voice.channelVoiceNotesInstalling": "Installerar… {seconds} s",
-  "settings.voice.channelsUnavailable.body": "Den här ClawBoxen svarar högt här i chatten. Att tala i WhatsApp, Telegram och Discord är en OpenClaw-funktion, så i den här utgåvan förblir de svaren text.",
+  "settings.voice.channelsUnavailable.body": "Den här ClawBoxen svarar högt här i chatten. I WhatsApp, Telegram och Discord väljer du per chatt: skicka /voice on där för att få talade svar på dina röstmeddelanden, eller /voice off för text.",
   "settings.voice.channelsUnavailable.title": "Talade svar i kanaler",
   "settings.voice.error.busy": "Det förra exemplet läses fortfarande upp — försök igen om en stund.",
   "settings.voice.error.cannotChange": "Rösten på den här boxen kunde inte ändras.",

@@ -5122,7 +5122,7 @@ const table: Record<string, string> = {
   "settings.voice.channelVoiceNotesFailed": "安装未完成。请检查本机的网络连接后重试。",
   "settings.voice.channelVoiceNotesFix": "安装编码器",
   "settings.voice.channelVoiceNotesInstalling": "正在安装… {seconds} 秒",
-  "settings.voice.channelsUnavailable.body": "这台 ClawBox 会在此聊天中出声回答。在 WhatsApp、Telegram 和 Discord 中说话是 OpenClaw 的功能，因此本版本中这些回复仍为文字。",
+  "settings.voice.channelsUnavailable.body": "这台 ClawBox 会在此聊天中出声回答。在 WhatsApp、Telegram 和 Discord 中，您可以按聊天选择：在该聊天中发送 /voice on，即可收到对您语音消息的语音回复；发送 /voice off 则以文字回复。",
   "settings.voice.channelsUnavailable.title": "频道中的语音回复",
   "settings.voice.error.busy": "上一个示例仍在朗读中，请稍后再试。",
   "settings.voice.error.cannotChange": "无法更改本机的声音。",

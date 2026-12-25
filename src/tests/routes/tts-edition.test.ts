@@ -8,9 +8,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * three things that premise named are gone: the `capability tts convert`
  * Check button was deleted with the panel rewrite, and the config writes now
  * go to whichever harness actually speaks (`hermes config set tts.*` on a box
- * running Hermes). What is left that genuinely needs the gateway is a spoken
- * reply on a CHANNEL — WhatsApp, Telegram, Discord — because a Hermes box has
- * no gateway and no channels.
+ * running Hermes). What is left that differs is a spoken reply on a CHANNEL —
+ * WhatsApp, Telegram, Discord — which Hermes switches in each chat.
  *
  * So the edition fact is now reported about that half only, exactly the shape
  * /setup-api/stt has always used, and the panel keeps working. The Hermes
@@ -70,7 +69,7 @@ describe("/setup-api/tts on the hermes edition", () => {
     mockActiveHarness.mockReturnValue("hermes");
   });
 
-  it("answers a voice status, and says only the channel half is absent", async () => {
+  it("answers a voice status, and says how a channel chat turns its spoken replies on", async () => {
     const res = await GET();
     const body = await res.json();
     expect(res.status).toBe(200);
@@ -78,9 +77,7 @@ describe("/setup-api/tts on the hermes edition", () => {
     // voice like any other, and it speaks in its own chat.
     expect(body.supportedOnEdition).toBeUndefined();
     expect(Array.isArray(body.engines)).toBe(true);
-    // The one thing that really does need a gateway.
-    expect(body.channels.supportedOnEdition).toBe(false);
-    expect(body.channels.error).toMatch(/channels/i);
+    expect(body.channels).toEqual({ supportedOnEdition: true, turnOnInChat: "/voice on" });
   });
 
   it("accepts a language pick — it never touched a CLI in the first place", async () => {

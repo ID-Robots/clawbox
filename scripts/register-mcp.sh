@@ -456,9 +456,13 @@ export CLAWBOX_HERMES_SKILLS_DIR="$PROJECT_DIR/config/hermes-skills"
 if [ -f "$CLAWBOX_SCULTA_ENTRY" ] && [ -n "$CLAWBOX_SCULTA_NODE" ]; then
   mkdir -p "$CLAWBOX_SCULTA_MODELS_DIR" 2>/dev/null || true
 fi
+# What Hermes runs for a channel voice note, for the `stt` block below.
+CLAWBOX_STT_COMMAND=""
+[ -n "$CLAWBOX_SCULTA_NODE" ] && CLAWBOX_STT_COMMAND="$(printf '%q %q %q' "$CLAWBOX_SCULTA_NODE" "$PROJECT_DIR/scripts/hermes-stt.mjs" "$API_BASE") {input_path}"
+export CLAWBOX_STT_COMMAND
 
 python3 - <<'PY'
-import ast, json, os, sys, tempfile
+import ast, json, os, re, sys, tempfile
 
 try:
     import yaml
@@ -1300,6 +1304,68 @@ if repaired_enabled and image_plugin and image_plugin in (names or []):
         changed = True
         print("[register-mcp] re-armed image_gen.provider — the plugin list was repaired "
               "and the ClawBox AI backend is installed; hermes loads it at its next start")
+
+# ── Voice notes on Hermes' channels (TASK-3994). ───────────────────────────
+# Hermes transcribes a Telegram, WhatsApp or Discord voice note itself, and on a
+# ClawBox it finds nothing to do it with: no whisper in its own environment and
+# no key it knows. The `clawbox` command provider (the pattern of
+# `tts.providers.clawbox-local`) asks the route the chat microphone uses, so the
+# owner's engine, its fallback and the local-only AI lock are read for each voice
+# note and nothing here has to follow them. What somebody set up stays, and so
+# does what Hermes picks by itself from a transcription key of the owner's
+# while this box has no engine to offer instead.
+def hermes_can_transcribe_itself():
+    for name, pattern in (
+        (".env", r"(?m)^\s*(?:export\s+)?(?:GROQ_API_KEY|VOICE_TOOLS_OPENAI_KEY|OPENAI_API_KEY|MISTRAL_API_KEY"
+                 r"|XAI_API_KEY|ELEVENLABS_API_KEY|DEEPINFRA_API_KEY|HERMES_LOCAL_STT_COMMAND)=[ \t]*[\"']?[^\s\"'#]"),
+        ("auth.json", r'"(?:groq|openai|mistral|xai|xai-oauth|elevenlabs|deepinfra)"\s*:\s*\[\s*\{'),
+    ):
+        try:
+            with open(os.path.join(os.path.dirname(cfg_path), name), encoding="utf-8") as fh:
+                if re.search(pattern, fh.read()):
+                    return True
+        except (OSError, ValueError):
+            pass
+    return False
+
+
+def clawbox_can_transcribe():
+    if os.path.isfile(os.path.expanduser("~/.config/systemd/user/whisper-server.service")):
+        return True
+    try:
+        with open(os.environ.get("CLAWBOX_DEVICE_STORE") or "", encoding="utf-8") as fh:
+            store = json.load(fh)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        store = None
+    # Under the lock Hermes must not pick a cloud by itself either, and a store
+    # that cannot be read is a locked one (`cloudAiLockOn`).
+    return (not isinstance(store, dict) or store.get("ai_cloud_lock") in (True, "pinned")
+            or isinstance(store.get("stt_endpoint"), dict)
+            or str(store.get("clawai_token") or "").startswith("claw_"))
+
+
+stt_entry = {"type": "command", "command": os.environ.get("CLAWBOX_STT_COMMAND") or ""}
+stt_cfg = cfg.get("stt") or {}
+if stt_entry["command"] and isinstance(stt_cfg, dict) and not stt_cfg.get("use_gateway"):
+    stt_provider = str(stt_cfg.get("provider") or "").strip()
+    stt_providers = stt_cfg.get("providers") or {}
+    # A key or a server address in the block itself is a choice as well.
+    stt_set_up = any(isinstance(v, dict) and (v.get("api_key") or v.get("base_url")) for v in stt_cfg.values())
+    if (stt_provider or ("own" if stt_set_up else "clawbox")) != "clawbox" or not isinstance(stt_providers, dict):
+        pass  # somebody's choice, not this script's to move
+    elif hermes_can_transcribe_itself() and not clawbox_can_transcribe():
+        if stt_provider:
+            del stt_cfg["provider"]
+            changed = True
+            print("[register-mcp] left channel voice notes to the transcription key set up in Hermes")
+    elif not stt_provider or stt_providers.get("clawbox") != stt_entry:
+        stt_cfg["provider"] = "clawbox"
+        stt_cfg["providers"] = {**stt_providers, "clawbox": stt_entry}
+        cfg["stt"] = stt_cfg
+        changed = True
+        print("[register-mcp] channel voice notes are transcribed by the engine chosen in ClawBox")
 
 if not changed:
     print("[register-mcp] Hermes MCP registration already current, skipping write")

@@ -5122,7 +5122,7 @@ const table: Record<string, string> = {
   "settings.voice.channelVoiceNotesFailed": "Инсталацията не завърши. Провери интернет връзката на кутията и опитай отново.",
   "settings.voice.channelVoiceNotesFix": "Инсталирай кодера",
   "settings.voice.channelVoiceNotesInstalling": "Инсталиране… {seconds} с",
-  "settings.voice.channelsUnavailable.body": "Този ClawBox говори на глас тук, в чата. Говоренето в WhatsApp, Telegram и Discord е функция на OpenClaw, затова в това издание тези отговори остават текстови.",
+  "settings.voice.channelsUnavailable.body": "Този ClawBox говори на глас тук, в чата. В WhatsApp, Telegram и Discord избирате за всеки чат: изпратете там /voice on, за да получавате гласови отговори на гласовите си съобщения, или /voice off за текст.",
   "settings.voice.channelsUnavailable.title": "Гласови отговори в каналите",
   "settings.voice.error.busy": "Последният пример още се изговаря — опитайте отново след малко.",
   "settings.voice.error.cannotChange": "Гласът на това устройство не можа да бъде променен.",

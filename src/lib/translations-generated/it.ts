@@ -5122,7 +5122,7 @@ const table: Record<string, string> = {
   "settings.voice.channelVoiceNotesFailed": "L'installazione non è arrivata in fondo. Controlla la connessione a internet del dispositivo e riprova.",
   "settings.voice.channelVoiceNotesFix": "Installa il codificatore",
   "settings.voice.channelVoiceNotesInstalling": "Installazione… {seconds} s",
-  "settings.voice.channelsUnavailable.body": "Questo ClawBox risponde ad alta voce qui nella chat. Parlare su WhatsApp, Telegram e Discord è una funzione di OpenClaw, quindi in questa edizione quelle risposte restano in testo.",
+  "settings.voice.channelsUnavailable.body": "Questo ClawBox risponde ad alta voce qui nella chat. Su WhatsApp, Telegram e Discord scegli per ogni chat: invia lì /voice on per ricevere risposte parlate ai tuoi messaggi vocali, oppure /voice off per il testo.",
   "settings.voice.channelsUnavailable.title": "Risposte parlate sui canali",
   "settings.voice.error.busy": "L'ultimo esempio è ancora in riproduzione: riprova tra un momento.",
   "settings.voice.error.cannotChange": "Impossibile cambiare la voce su questo dispositivo.",
