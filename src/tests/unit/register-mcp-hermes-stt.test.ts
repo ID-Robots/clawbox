@@ -87,8 +87,8 @@ afterEach(() => {
     expect(start().provider).toBeUndefined();
   });
 
-  it.each(["hermes-agent/venv", "installs/ab12/environments/gen-1"])("leaves a faster-whisper installed in Hermes (%s) working while ClawBox has no engine", (env) => {
-    fs.mkdirSync(path.join(home, ".hermes", env, "lib/python3.11/site-packages/faster_whisper"), { recursive: true });
+  it.each(["hermes-agent/venv", "installs/ab12/environments/gen-1/venv"])("leaves a faster-whisper installed in Hermes (%s) working while ClawBox has no engine", (env) => {
+    fs.mkdirSync(path.join(home, ".hermes", env, "lib/python3.14/site-packages/faster_whisper"), { recursive: true });
     expect(start({ enabled: true })).toEqual({ enabled: true });
     store({ clawai_token: "claw_x" });
     expect(start().provider).toBe("clawbox");

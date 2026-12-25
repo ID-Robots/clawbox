@@ -1324,7 +1324,7 @@ def hermes_can_transcribe_itself():
     hermes_home = os.path.dirname(cfg_path)
     # Its environment: beside the checkout, or a generation under installs/.
     if any(glob.glob(os.path.join(hermes_home, env, "lib/python3*/site-packages/faster_whisper"))
-           for env in ("hermes-agent/venv", "installs/*/environments/*")):
+           for env in ("hermes-agent/venv", "installs/*/environments/*/venv")):
         return True
     for name, pattern in (
         (".env", r"(?m)^\s*(?:export\s+)?(?:GROQ_API_KEY|VOICE_TOOLS_OPENAI_KEY|OPENAI_API_KEY|MISTRAL_API_KEY"
