@@ -395,6 +395,8 @@ async function putBack(lock: StoredCloudAiLock): Promise<PinnedJob[]> {
   // store that cannot be written leaves the mode on, whole.
   const held = await moved(LAYER_FILE, ENDED_LAYER_FILE);
   try {
+    // Once more: until just now Hermes dropped what the layer held from any config.yaml it saved.
+    await giveBackSettings();
     await setMany({ [AI_CLOUD_LOCK_KEY]: lock, [MODE_KEY]: undefined, [KEPT_LOCK_KEY]: undefined, [SAVED_PRIMARY_KEY]: undefined, [SAVED_JOBS_KEY]: lost.length > 0 ? lost : undefined });
   } catch (err) {
     if (held) await moved(ENDED_LAYER_FILE, LAYER_FILE);

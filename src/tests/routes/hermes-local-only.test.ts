@@ -28,6 +28,8 @@ const box = vi.hoisted(() => {
     bounces: 0,
     /** Runs at a dashboard restart, the last step of a switch-on. */
     onBounce: null as null | (() => void),
+    /** Runs at each `hermes cron edit`. */
+    onCronEdit: null as null | (() => void),
     /** The gateway `hermes chat` starts by itself, which is no service: "", "running", "stuck" or "restarted". */
     gateway: "",
     /** False for a caller with no session of the owner's: the assistant's own token. */
@@ -72,6 +74,7 @@ vi.mock("@/lib/hermes-cli", () => ({
       return done();
     }
     if (args[0] === "cron" && args[1] === "edit") {
+      box.onCronEdit?.();
       const file = path.join(opts.env?.HERMES_HOME ?? "", "cron/jobs.json");
       const store = JSON.parse(fs.readFileSync(file, "utf-8")) as { jobs: Json[] };
       const job = store.jobs.find((row) => row.id === args[2]);
@@ -172,7 +175,7 @@ beforeEach(async () => {
   fs.writeFileSync(JOBS, JSON.stringify({ jobs: [PINNED, FOLLOWS] }));
   fs.copyFileSync(path.resolve(__dirname, "../../../scripts/hermes-plugins/clawbox_spend_cap/__init__.py"), GUARD);
   fs.symlinkSync(path.join(box.root, "data/hermes-managed"), path.join(box.root, "etc-hermes"));
-  Object.assign(box, { ignoresLayer: false, dashboard: "restarted", stuckJob: "", bounces: 0, onBounce: null, gateway: "", owner: true, speechRule: [] });
+  Object.assign(box, { ignoresLayer: false, dashboard: "restarted", stuckJob: "", bounces: 0, onBounce: null, onCronEdit: null, gateway: "", owner: true, speechRule: [] });
   await setMany({ local_ai_configured: true, local_ai_provider: "llamacpp", local_ai_model: `llamacpp/${LOCAL}` });
 });
 afterAll(() => fs.rmSync(box.root, { recursive: true, force: true }));
@@ -373,6 +376,13 @@ describe("switching Local-only on and off on Hermes", () => {
     fs.renameSync(`${LAYER}.aside`, LAYER);
     expect((await post(false)).status).toBe(200);
     expect(fs.readFileSync(ROLE_CONFIG, "utf-8")).toBe(ROLE);
+  });
+
+  it("gives back what Hermes drops while the switch-off is on its way", async () => {
+    await post(true);
+    box.onCronEdit = () => save(CONFIG);
+    expect((await post(false)).status).toBe(200);
+    expect(fs.readFileSync(CONFIG, "utf-8")).toBe(OWN);
   });
 
   it("takes the switch from the owner only", async () => {
