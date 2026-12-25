@@ -87,28 +87,26 @@ export async function writeCloudAiLock(state: CloudAiLockState): Promise<void> {
   }
 }
 
-/** The lock as it was before OpenClaw's Local-only mode took it: a stored lock, or `false` for none. */
-const LOCAL_ONLY_SAVED_LOCK_KEY = "local_only_saved_lock";
+/**
+ * Was the lock on before the Local-only mode was? The key the Hermes half keeps
+ * too (src/lib/hermes-local-only.ts). On OpenClaw `false` is stored as well:
+ * with no answer at all, the mode went on before it held the lock.
+ */
+const KEPT_LOCK_KEY = "local_only_kept_lock";
 
 /**
  * The lock's part of switching OpenClaw's Local-only mode (TASK-4000), for the
  * caller to store in the SAME write as the mode, so the two can never disagree.
- * Off gives back only what On found: a lock set by hand, before the mode or
- * during it (only a pin tells the second one from ours), stays on.
+ * Off takes away only the lock On set: one that was on before, or that was
+ * pinned meanwhile, stays.
  */
 export async function localOnlyLockEntries(enabled: boolean): Promise<Record<string, unknown>> {
   const now = cloudAiLockFrom(await get(AI_CLOUD_LOCK_KEY));
   if (enabled) {
-    return {
-      [LOCAL_ONLY_SAVED_LOCK_KEY]: storedCloudAiLock(now) ?? false,
-      [AI_CLOUD_LOCK_KEY]: storedCloudAiLock({ locked: true, pinned: now.pinned }),
-    };
+    return { [KEPT_LOCK_KEY]: now.locked, [AI_CLOUD_LOCK_KEY]: storedCloudAiLock({ locked: true, pinned: now.pinned }) };
   }
-  const before = await get(LOCAL_ONLY_SAVED_LOCK_KEY);
-  return {
-    [LOCAL_ONLY_SAVED_LOCK_KEY]: undefined,
-    ...(before === undefined || now.pinned ? {} : { [AI_CLOUD_LOCK_KEY]: storedCloudAiLock(cloudAiLockFrom(before)) }),
-  };
+  const own = (await get(KEPT_LOCK_KEY)) === false && !now.pinned;
+  return { [KEPT_LOCK_KEY]: undefined, ...(own ? { [AI_CLOUD_LOCK_KEY]: undefined } : {}) };
 }
 
 /**
@@ -117,8 +115,8 @@ export async function localOnlyLockEntries(enabled: boolean): Promise<Record<str
  * it wrote.
  */
 export async function adoptLocalOnlyLock(): Promise<boolean> {
-  const { known, values } = await getKnownMany(["local_only_mode", LOCAL_ONLY_SAVED_LOCK_KEY]);
-  if (!known || !values.local_only_mode || values[LOCAL_ONLY_SAVED_LOCK_KEY] !== undefined) return false;
+  const { known, values } = await getKnownMany(["local_only_mode", KEPT_LOCK_KEY]);
+  if (!known || !values.local_only_mode || values[KEPT_LOCK_KEY] !== undefined) return false;
   await setMany(await localOnlyLockEntries(true));
   return true;
 }
