@@ -200,6 +200,29 @@ describe("a long paste from the owner", () => {
   });
 });
 
+describe("a link in the owner's message", () => {
+  it("is a chip, and a link the clamp cut in half is text until the message is unfolded", () => {
+    const url = "https://github.com/acme/widgets/pull/1196";
+    const text = `see ${url} ${"x".repeat(USER_CLAMP_CHARS - 45)} ${url}/files ${"y".repeat(40)}`;
+    const msg: ChatRowMessage = { role: "user", text, timestamp: 1 };
+    const hrefs = () => screen.queryAllByRole("link").map((a) => a.getAttribute("href"));
+    const { rerender } = render(<ChatMessageRow {...rowProps({ msg })} />);
+    expect(hrefs()).toEqual([url]);
+    rerender(<ChatMessageRow {...rowProps({ msg, expanded: true })} />);
+    expect(hrefs()).toEqual([url, `${url}/files`]);
+  });
+
+  it("is a chip when the clamp falls right after it, and stays text in a fence the clamp left open", () => {
+    const url = "https://github.com/acme/widgets/pull/1196";
+    const draw = (text: string) => render(<ChatMessageRow {...rowProps({ msg: { role: "user", text, timestamp: 1 } })} />);
+    draw(`${"x".repeat(USER_CLAMP_CHARS - url.length - 1)} ${url} and more`);
+    expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([url]);
+    cleanup();
+    draw(`\`\`\`\n${`${url} `.repeat(25)}\n\`\`\``);
+    expect(screen.queryAllByRole("link")).toEqual([]);
+  });
+});
+
 describe("a picture in a bubble", () => {
   const PICTURE: ChatRowMessage = { role: "assistant", text: "", timestamp: 2, images: ["/setup-api/chat/media?path=a.png"] };
 

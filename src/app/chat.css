@@ -220,6 +220,19 @@
 .chat-answer a:hover { text-decoration-color: currentcolor; }
 .chat-answer a:is(.chat-icon-button, .spoken-reply-download) { color: var(--chat-ink-3); text-decoration: none; }
 .chat-answer a.chat-icon-button:hover { color: var(--chat-ink); }
+/* An https link in a chat is a chip (TASK-1614): an icon and a short label. The
+   address stays the link's text at no size, so selecting and copying the line
+   takes the address, and `data-chip` is drawn in its place, unread (`/ ""`)
+   and joined to it (U+2060) so that no line breaks between the two. */
+.chat-surface .chat-md-link[data-chip-kind] { --chat-link-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.7 8.7a3 3 0 0 0 4.5.3L13 7.2A3 3 0 0 0 8.8 3l-1 1M9.3 7.3a3 3 0 0 0-4.5-.3L3 8.8A3 3 0 0 0 7.2 13l1-1'/%3E%3C/svg%3E"); position: relative; padding: 2px 7px 2px 1.75em; border-radius: 7px; background: var(--chat-fill-2); font-weight: 500; text-decoration: none; }
+.chat-surface .chat-md-link[data-chip-kind]:hover { background: var(--chat-accent-tint); }
+.chat-surface .chat-md-link[data-chip-kind]::before { content: ""; position: absolute; width: 1em; height: 1lh; margin-left: -1.3em; background: currentcolor; -webkit-mask: var(--chat-link-icon) center / contain no-repeat; mask: var(--chat-link-icon) center / contain no-repeat; }
+.chat-surface .chat-md-link[data-chip]::after { content: "\2060" attr(data-chip); content: "\2060" attr(data-chip) / ""; }
+.chat-surface .chat-md-link[data-chip] > .chat-md-link-address { font-size: 0; white-space: nowrap; }
+.chat-surface .chat-md-link[data-chip-kind="pull"] { --chat-link-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='4' cy='3.5' r='1.75'/%3E%3Ccircle cx='4' cy='12.5' r='1.75'/%3E%3Ccircle cx='12' cy='12.5' r='1.75'/%3E%3Cpath d='M4 5.25v5.5M8 3.5h2.5A1.5 1.5 0 0 1 12 5v5.75M9.75 1.75 8 3.5l1.75 1.75'/%3E%3C/svg%3E"); }
+.chat-surface .chat-md-link[data-chip-kind="issue"] { --chat-link-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='6'/%3E%3Ccircle cx='8' cy='8' r='.75'/%3E%3C/svg%3E"); }
+.chat-surface .chat-md-link[data-chip-kind="commit"] { --chat-link-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='2.75'/%3E%3Cpath d='M1.5 8h3.75M10.75 8h3.75'/%3E%3C/svg%3E"); }
+.chat-surface .chat-md-link[data-chip-kind="repo"] { --chat-link-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 12.5v-9A1.5 1.5 0 0 1 5 2h7.5v9H5a1.5 1.5 0 0 0 0 3h7.5v-3'/%3E%3C/svg%3E"); }
 .chat-md-h2 { font-weight: 700; font-size: 1.13em; line-height: 1.3; margin-bottom: 4px; color: var(--chat-ink); }
 .chat-md-h3 { font-weight: 650; font-size: 1.02em; line-height: 1.35; margin-bottom: 2px; color: var(--chat-ink); }
 .chat-md-code { font-family: var(--f-mono); font-size: 0.88em; padding: 1px 5px; border-radius: 5px; background: var(--chat-fill-2); }

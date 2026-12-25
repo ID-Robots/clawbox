@@ -234,6 +234,12 @@ describe("a run summary's HTML, edge cases", () => {
     expect(box.querySelector("a code")?.textContent).toBe("https://x.dev/a");
   });
 
+  it("names a Markdown link with HTML in its label by its words, not by the renderer's placeholders", () => {
+    const box = drawn("[the <b>fix</b>](https://example.com/x)");
+    expect(box.querySelector("a")).not.toHaveAttribute("aria-label");
+    expect(box.querySelector("a")?.textContent).toBe("the fix");
+  });
+
   it("draws Markdown in an HTML link's words, without a link inside it", () => {
     const box = drawn('<a href="https://example.com/">**Setup**</a> or <a href="https://example.com/x">https://example.com/x</a>');
     expect(box.querySelector("a strong")?.textContent).toBe("Setup");
