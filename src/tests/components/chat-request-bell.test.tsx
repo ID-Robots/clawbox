@@ -56,6 +56,10 @@ let refusal: Record<string, unknown> = {};
 /** A chat whose transcript is slow, and the answers that wait for it. */
 let slowChat = "";
 let slowAnswers: Array<() => void> = [];
+/** The chat on screen: its own subscribe refused, or held back with what it says by then. */
+let refusedChat = "";
+let heldChat = "";
+let heldReads: Array<(pending: unknown[]) => void> = [];
 
 class FakeGatewayWs {
   static readonly OPEN = 1;
@@ -73,6 +77,14 @@ class FakeGatewayWs {
     if (params.subscriptionId !== undefined && method === "sessions.messages.subscribe" && refusals > 0) {
       refusals -= 1;
       setTimeout(() => this.emit({ type: "res", id, ok: false, error: refusal }), 0);
+      return;
+    }
+    if (params.includeApprovals && params.subscriptionId === undefined && params.key === refusedChat) {
+      setTimeout(() => this.emit({ type: "res", id, ok: false, error: { code: "INVALID_REQUEST", message: "refused" } }), 0);
+      return;
+    }
+    if (params.includeApprovals && params.subscriptionId === undefined && params.key === heldChat) {
+      heldReads.push((pending) => this.emit({ type: "res", id, ok: true, payload: { subscribed: true, approvalReplay: { approvals: pending, truncated: false } } }));
       return;
     }
     const answer = method === "connect" ? { snapshot: { sessionDefaults: { mainSessionKey: mainKey } } }
@@ -133,6 +145,9 @@ beforeEach(() => {
   refusals = 0;
   slowChat = "";
   slowAnswers = [];
+  refusedChat = "";
+  heldChat = "";
+  heldReads = [];
   mainKey = MAIN;
   boxTabs = TABS;
   chimes = 0;
@@ -506,6 +521,61 @@ describe("a row of the bell's list", () => {
     await waitFor(() => expect(document.activeElement?.getAttribute("data-question-id")).toBe(record.id), { timeout: 5000 });
     expect(opened).toHaveBeenCalledTimes(1);
     window.removeEventListener("clawbox:open-chat", opened);
+  });
+});
+
+describe("the bell and the chat that comes on screen", () => {
+  const openTab = async (name: RegExp, key: string) => {
+    fireEvent.click(screen.getAllByTestId("chat-tab").find((tab) => name.test(tab.textContent ?? ""))!);
+    await screen.findByText(`Transcript of ${key}`);
+  };
+
+  it("keeps a known approval when that chat's own read is refused", async () => {
+    approvals = { [TAB]: [approval("ap_1")] };
+    refusedChat = TAB;
+    await mount(SURFACES.popup());
+    await waitFor(() => expect(count()).toBe(1));
+    await openTab(/Lisbon/, TAB);
+    await settle(50);
+    expect(count()).toBe(1);
+  });
+
+  it("lets no older read of a chat that was left take a newer approval out", async () => {
+    heldChat = TAB;
+    await mount(SURFACES.popup());
+    await openTab(/Lisbon/, TAB);
+    await waitFor(() => expect(heldReads).toHaveLength(1));
+    approvals = { [TAB]: [approval("ap_1")] };
+    await openTab(/^(?!.*Lisbon)/, MAIN);
+    await waitFor(() => expect(count()).toBe(1));
+    act(() => heldReads[0]([]));
+    await settle(50);
+    expect(count()).toBe(1);
+  });
+
+  describe("handed over from the full page", () => {
+    const fresh = "agent:main:clawbox-cccccccccccc";
+    const handOver = (record: { id: string }) => window.sessionStorage.setItem("clawbox-chat-open-request", JSON.stringify({ id: record.id, kind: "question", chatKey: fresh }));
+
+    it("waits for a chat that only the box lists yet", async () => {
+      const record = question(fresh);
+      listed = [record];
+      handOver(record);
+      boxTabs = [...TABS, { key: fresh, label: "From the phone", createdAt: 2 }];
+      render(<I18nProvider>{SURFACES.popup()}</I18nProvider>);
+      await screen.findByText(`Transcript of ${fresh}`);
+      await waitFor(() => expect(document.activeElement?.getAttribute("data-question-id")).toBe(record.id), { timeout: 5000 });
+    });
+
+    it("stays in the main chat when that one was closed meanwhile", async () => {
+      const record = question(fresh);
+      listed = [record];
+      handOver(record);
+      await mount(SURFACES.popup());
+      await settle(300);
+      expect(sent.filter((frame) => frame.method === "chat.history" && frame.params.sessionKey === fresh)).toHaveLength(0);
+      expect(screen.getByText(`Transcript of ${MAIN}`)).toBeTruthy();
+    });
   });
 });
 

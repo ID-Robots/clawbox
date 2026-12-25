@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@/tests/helpers/test-utils";
+import { act, render, screen, waitFor, fireEvent } from "@/tests/helpers/test-utils";
 import userEvent from "@testing-library/user-event";
+import { dropHeldClarifies } from "@/lib/chat-requests";
 import ChatApp from "@/components/ChatApp";
 import { installHermesBox, mountHermesChat, type HermesBox } from "@/tests/helpers/hermes-chat-box";
 import { resetHarnessCache } from "@/lib/client-harness";
@@ -22,6 +23,8 @@ let releaseChunk: ((chunk: string | null) => void) | null = null;
 let clarifyPosts: Record<string, unknown>[] = [];
 /** What that route answers next. Replaced by the test that wants an expiry. */
 let clarifyReply: () => { ok: boolean; status: number; payload: unknown };
+/** Holds that route's answer back until the test lets it go. */
+let clarifyHeld: Promise<void> | null = null;
 
 function frame(event: string, data: unknown): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -68,6 +71,7 @@ function installStreamingBox(): HermesBox {
       if (url.includes("/setup-api/hermes/chat/clarify")) {
         clarifyPosts.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
         const answer = clarifyReply();
+        await clarifyHeld;
         return { ok: answer.ok, status: answer.status, json: async () => answer.payload };
       }
       if (url.includes("/setup-api/hermes/chat")) return pacedStream();
@@ -109,6 +113,7 @@ const SINGLE = {
 beforeEach(() => {
   releaseChunk = null;
   clarifyPosts = [];
+  clarifyHeld = null;
   clarifyReply = () => ({ ok: true, status: 200, payload: { status: "ok" } });
   resetHarnessCache();
   window.localStorage.clear();
@@ -424,6 +429,8 @@ describe("the desktop Chat app (TASK-2943)", () => {
 });
 
 describe("the header's bell and a clarify (TASK-3972)", () => {
+  // Held for the page, which these tests share.
+  afterEach(() => { for (const requestId of [SINGLE.requestId, "req-two"]) dropHeldClarifies({ requestId }); });
   const count = () => screen.getByTestId("chat-request-bell").getAttribute("data-count");
   const row = () => screen.getByTestId("chat-request-row");
 
@@ -472,6 +479,24 @@ describe("the header's bell and a clarify (TASK-3972)", () => {
     await push(frame("clarify", SINGLE));
     await waitFor(() => expect(count()).toBe("1"));
     expect(screen.getByTestId("chat-clarify")).toBeTruthy();
+  });
+
+  it("shows an answer the agent took while its tab was left and opened again", async () => {
+    await askQuestion({ requestId: "req-two", questions: [
+      { qid: "a", question: "Which host?", choices: ["One", "Two"], multiSelect: false },
+      { qid: "b", question: "Which day?", choices: ["Today", "Later"], multiSelect: false },
+    ] });
+    let take = () => {};
+    clarifyHeld = new Promise<void>((resolve) => { take = resolve; });
+    fireEvent.click(screen.getAllByTestId("chat-clarify-choice")[0]);
+    await waitFor(() => expect(clarifyPosts).toHaveLength(1));
+    fireEvent.click(screen.getByTestId("chat-new-tab"));
+    await waitFor(() => expect(screen.queryByTestId("chat-clarify")).toBeNull());
+    fireEvent.click(screen.getAllByTestId("chat-tab")[0]);
+    await screen.findByTestId("chat-clarify");
+    await act(async () => { take(); });
+    await waitFor(() => expect(screen.getAllByTestId("chat-clarify-answered")).toHaveLength(1));
+    expect(screen.getAllByTestId("chat-clarify-choice").map((choice) => choice.textContent)).toEqual([expect.stringContaining("Today"), expect.stringContaining("Later")]);
   });
 
   it("lists it in the full-page chat, until it is answered", async () => {

@@ -2785,6 +2785,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const refreshRequestTabs = useCallback(() => { void syncTabsRef.current() }, [])
   const bell = useChatRequests({ mainKey: mainSessionKey, tabKeys, enabled: !pinned, refreshTabs: refreshRequestTabs })
   const { approvalsReplayed } = bell
+  // The read of the approvals of the chat on screen that counts for the bell: the
+  // last one. A chat that was left is read by `useChatApprovals` from then on, and
+  // a refused read says nothing about what is pending.
+  const approvalsReadRef = useRef(0)
   // `connect` keeps its first render's closure, so the socket asks through this.
   const bellRef = useRef(bell)
   useEffect(() => { bellRef.current = bell }, [bell])
@@ -3623,8 +3627,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           // that was being made anyway, and no poll.
           // Bound to this connection: a wait for an agent still starting ends
           // with it, and the next hello asks again.
-          void subscribeSessionApprovals(wsRequest, boundKey, (replay, forKey) => {
-            bellRef.current.approvalsReplayed(replay, forKey)
+          const read = ++approvalsReadRef.current
+          void subscribeSessionApprovals(wsRequest, boundKey, (replay, forKey, refused) => {
+            if (!refused && read === approvalsReadRef.current) bellRef.current.approvalsReplayed(replay, forKey)
             if (forKey !== sessionKeyRef.current) return
             setApprovals(prev => approvalsAfterReplay(prev, replay))
           }, { signal: controller.signal })
@@ -5095,8 +5100,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       setMessages(messagesRef.current)
     }
     const connectionSignal = connectionAbortRef.current?.signal
-    void subscribeSessionApprovals(wsRequest, key, (replay, forKey) => {
-      bellRef.current.approvalsReplayed(replay, forKey)
+    const read = ++approvalsReadRef.current
+    void subscribeSessionApprovals(wsRequest, key, (replay, forKey, refused) => {
+      if (!refused && read === approvalsReadRef.current) bellRef.current.approvalsReplayed(replay, forKey)
       if (forKey !== sessionKeyRef.current) return
       setApprovals(prev => approvalsAfterReplay(prev, replay))
     }, { signal: connectionSignal })
@@ -5231,9 +5237,23 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   useEffect(() => {
     const handed = handedRequestRef.current
     if (!handed || !isOpen || status !== 'connected' || !mainSessionKey) return
-    handedRequestRef.current = null
-    openRequest(handed)
-  }, [isOpen, status, mainSessionKey, openRequest])
+    if (handed.chatKey === mainSessionKey || tabKeys.includes(handed.chatKey)) {
+      handedRequestRef.current = null
+      openRequest(handed)
+      return
+    }
+    // Opened on another device: it is there once this chat has the box's list.
+    // One closed meanwhile never is, and a person who carries on is not moved.
+    const drop = () => { handedRequestRef.current = null }
+    const timer = window.setTimeout(drop, TAB_SYNC_TIMEOUT_MS)
+    window.addEventListener('pointerdown', drop, true)
+    window.addEventListener('keydown', drop, true)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('pointerdown', drop, true)
+      window.removeEventListener('keydown', drop, true)
+    }
+  }, [isOpen, status, mainSessionKey, tabKeys, openRequest])
 
   /**
    * The + : a new tab, bound to a fresh session under the same agent. Resolves
@@ -6733,7 +6753,11 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // retry that can never succeed.
       if (body.status === 'expired') setClarifies(prev => expireClarifyCard(prev, requestId))
       if (body.status === 'expired') dropHeldClarifies({ requestId })
-      else answerHeldClarify(requestId, qid, answer)
+      else {
+        answerHeldClarify(requestId, qid, answer)
+        // A card drawn again meanwhile, by leaving the tab and coming back, has not heard of it.
+        setClarifies(prev => prev.map(card => (card.requestId === requestId ? { ...card, answered: { ...card.answered, [qid]: answer } } : card)))
+      }
     } catch {
       // Same polite `role="status"` treatment the attachment and voice rows
       // use — the message renders inside the card, next to the control that
