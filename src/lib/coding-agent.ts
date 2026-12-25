@@ -6602,6 +6602,8 @@ interface RunStore {
   /** The run queue's pass in flight, and whether a slot freed while it ran — see pumpRunQueue. */
   queuePump?: Promise<string[]>;
   queuePumpAgain?: boolean;
+  /** What was asked of `startOrQueueRun` and has no record yet, by announced id — see refuseDuplicateStart. */
+  startsUnderWay?: Map<string, StartRunInput>;
   /** The queue's next look when it stopped for something that clears by itself (the switch, readiness). */
   queueRetry?: NodeJS.Timeout | null;
 }
@@ -19969,6 +19971,47 @@ export function queuePosition(id: string): number | null {
 }
 
 /**
+ * Refuse a start that asks for what a running or queued run already does: a
+ * fresh run with the same task in the same project, or a second resume of a run
+ * another one is already resuming (TASK-1189). A start still under way counts:
+ * its record comes only after its worktree. The box's own follow-ups neither
+ * ask nor count, and a request the start itself will refuse is left to it.
+ * A promise only when the task matches and the folders have to be compared:
+ * every other start is announced without waiting.
+ */
+function refuseDuplicateStart(input: StartRunInput): Promise<void> | void {
+  if (isBoxWrittenTask(input) || input.fixCi === true) return;
+  const refuse = (id: string, status: string): never => {
+    throw new CodingAgentError("busy", `Coding run ${id} is already doing this task (${status}). Wait for it, or stop it first.`);
+  };
+  const seedOf = (start: StartRunInput) => (typeof start.resumeRunId === "string" ? start.resumeRunId.trim() : "");
+  const runs = loadRuns().filter((r) => (isLive(r.status) || r.status === "queued") && !isBoxWrittenTask(r));
+  const starts = [...(store.startsUnderWay ?? [])].filter(([, start]) => !isBoxWrittenTask(start));
+  const seed = seedOf(input);
+  if (seed) {
+    const run = runs.find((r) => r.resumedFrom === seed);
+    if (run) refuse(run.id, run.status);
+    const start = starts.find(([, s]) => seedOf(s) === seed);
+    if (start) refuse(start[0], "starting");
+    return;
+  }
+  const taskOf = (start: StartRunInput) => { try { return normalizeTask(start.task); } catch { return null; } };
+  const task = taskOf(input);
+  if (task === null) return;
+  const sameRuns = runs.filter((r) => r.task === task);
+  const sameStarts = starts.filter(([, s]) => !seedOf(s) && taskOf(s) === task);
+  if (sameRuns.length === 0 && sameStarts.length === 0) return;
+  const folderOf = (start: StartRunInput) => resolveWorkingDirectory(start).then((r) => r.directory, () => null);
+  return (async () => {
+    const folder = await folderOf(input);
+    if (folder === null) return;
+    const run = sameRuns.find((r) => projectDirectoryOf(r) === folder);
+    if (run) refuse(run.id, run.status);
+    for (const [id, start] of sameStarts) if ((await folderOf(start)) === folder) refuse(id, "starting");
+  })();
+}
+
+/**
  * Start a run, or QUEUE it when the box is already running every run the
  * owner allows: the run route's start (owner and MCP bearer alike), so a
  * second ask is never refused with CONFLICT for want of a slot. In order — a
@@ -19976,12 +20019,21 @@ export function queuePosition(id: string): number | null {
  * Every other refusal (the switch, readiness, a bad folder) is still a refusal.
  */
 export async function startOrQueueRun(input: StartRunInput): Promise<{ run: CodingRun; queued: boolean }> {
+  const duplicate = refuseDuplicateStart(input);
   // ANNOUNCED before the first await: the runs list shows this start from
   // the moment the request arrived (src/lib/coding-start-phase.ts), under the
   // id its record will carry, and walks its steps — the checks, the worktree,
   // the launch — until that record is written. A team's run is its team's
   // card's to show, and a queued run's start already has a record.
   const announced = input.team || input.queuedRunId ? null : (announcedRunId(input) ?? newRunId());
+  // Counted before that comparison waits, so two at once see each other.
+  if (announced) (store.startsUnderWay ??= new Map()).set(announced, input);
+  try {
+    if (duplicate) await duplicate;
+  } catch (err) {
+    if (announced) store.startsUnderWay?.delete(announced);
+    throw err;
+  }
   if (announced) {
     beginCodingStart({
       id: announced,
@@ -20014,6 +20066,7 @@ export async function startOrQueueRun(input: StartRunInput): Promise<{ run: Codi
     }
     throw err;
   } finally {
+    if (announced) store.startsUnderWay?.delete(announced);
     if (announced && !failed) endCodingStart(announced);
   }
 }
@@ -20712,6 +20765,7 @@ export function _resetCodingAgentStateForTests(): Promise<void> {
   if (store.queueRetry) clearTimeout(store.queueRetry);
   store.queueRetry = null;
   store.queuePumpAgain = false;
+  store.startsUnderWay?.clear();
   // `anthropicResume` is left as it is: a pass still in flight must stay the
   // one the next pass waits for.
   return drainForTests(killed, SETTLE_DRAIN_BUDGET_MS);
