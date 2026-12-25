@@ -2529,6 +2529,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.intro": "Una habilidad es un conjunto de instrucciones que una ejecución carga cuando corresponde. Las ejecuciones solo reciben las habilidades activadas aquí, y ninguna de las tuyas. Las ejecuciones con OpenAI o en una máquina remota funcionan sin habilidades.",
   "codingAgent.skills.mcpBuilder.about": "Crea servidores MCP con herramientas que un agente encuentra y usa correctamente.",
   "codingAgent.skills.mcpBuilder.name": "Creación de servidores MCP",
+  "codingAgent.skills.skillCreator.about": "Escribe y mejora habilidades para agentes, con un activador claro y una comprobación rápida.",
+  "codingAgent.skills.skillCreator.name": "Creación de habilidades",
   "codingAgent.skills.title": "Habilidades",
   "codingAgent.skills.verificationBeforeCompletion.about": "El informe final cita el comando de comprobación que ejecutó y su salida.",
   "codingAgent.skills.verificationBeforeCompletion.name": "Verificación antes de terminar",

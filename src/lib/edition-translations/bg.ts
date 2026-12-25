@@ -1248,6 +1248,8 @@ export const bg: Record<string, string> = {
   "codingAgent.skills.mcpBuilder.about": "Създава MCP сървъри с инструменти, които агентът лесно намира и използва правилно.",
   "codingAgent.skills.webArtifactsBuilder.name": "Уеб страници в един файл",
   "codingAgent.skills.webArtifactsBuilder.about": "Изгражда сложни страници с React и ги предава като един HTML файл.",
+  "codingAgent.skills.skillCreator.name": "Създаване на умения",
+  "codingAgent.skills.skillCreator.about": "Пише и подобрява умения за агенти, с ясно условие за включване и бърза проверка.",
   "codingAgent.acceptanceTitle": "Проверки за приемане",
   "codingAgent.acceptanceStateDrafting": "Пишат се",
   "codingAgent.acceptanceStateReady": "Още не са проверени",

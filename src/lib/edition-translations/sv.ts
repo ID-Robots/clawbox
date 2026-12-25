@@ -1258,6 +1258,8 @@ export const sv: Record<string, string> = {
   "codingAgent.skills.mcpBuilder.about": "Bygger MCP-servrar med verktyg som en agent lätt hittar och använder rätt.",
   "codingAgent.skills.webArtifactsBuilder.name": "Webbsidor i en fil",
   "codingAgent.skills.webArtifactsBuilder.about": "Bygger avancerade sidor med React och levererar dem som en enda HTML-fil.",
+  "codingAgent.skills.skillCreator.name": "Skapa skills",
+  "codingAgent.skills.skillCreator.about": "Skriver och förbättrar skills för agenter, med tydlig utlösare och en snabb kontroll.",
   "codingAgent.acceptanceTitle": "Acceptanskontroller",
   "codingAgent.acceptanceStateDrafting": "Skrivs",
   "codingAgent.acceptanceStateReady": "Inte kontrollerade än",

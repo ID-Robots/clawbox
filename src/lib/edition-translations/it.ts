@@ -1273,6 +1273,8 @@ export const it: Record<string, string> = {
   "codingAgent.skills.mcpBuilder.about": "Crea server MCP con strumenti che un agente trova e usa correttamente.",
   "codingAgent.skills.webArtifactsBuilder.name": "Pagine web in un solo file",
   "codingAgent.skills.webArtifactsBuilder.about": "Crea pagine complesse con React e le consegna come un unico file HTML.",
+  "codingAgent.skills.skillCreator.name": "Creazione di competenze",
+  "codingAgent.skills.skillCreator.about": "Scrive e migliora competenze per agenti, con un'attivazione chiara e una verifica rapida.",
   "codingAgent.acceptanceTitle": "Criteri di accettazione",
   "codingAgent.acceptanceStateDrafting": "In stesura",
   "codingAgent.acceptanceStateReady": "Non ancora verificati",

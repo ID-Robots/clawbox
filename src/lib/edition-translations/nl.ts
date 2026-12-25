@@ -1262,6 +1262,8 @@ export const nl: Record<string, string> = {
   "codingAgent.skills.mcpBuilder.about": "Bouwt MCP-servers met tools die een agent makkelijk vindt en goed gebruikt.",
   "codingAgent.skills.webArtifactsBuilder.name": "Webpagina's in één bestand",
   "codingAgent.skills.webArtifactsBuilder.about": "Bouwt complexe pagina's met React en levert ze als één HTML-bestand.",
+  "codingAgent.skills.skillCreator.name": "Skills maken",
+  "codingAgent.skills.skillCreator.about": "Schrijft en verbetert skills voor agents, met een duidelijke aanleiding en een snelle controle.",
   "codingAgent.acceptanceTitle": "Acceptatiecontroles",
   "codingAgent.acceptanceStateDrafting": "Wordt opgesteld",
   "codingAgent.acceptanceStateReady": "Nog niet gecontroleerd",

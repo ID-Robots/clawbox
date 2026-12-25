@@ -2529,6 +2529,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.intro": "技能是一组说明，运行会在适用时加载。运行只能使用在此处开启的技能，不会使用您自己的技能。通过 OpenAI 或在远程机器上的运行不使用技能。",
   "codingAgent.skills.mcpBuilder.about": "构建 MCP 服务器，让智能体容易找到并正确使用其中的工具。",
   "codingAgent.skills.mcpBuilder.name": "MCP 服务器构建",
+  "codingAgent.skills.skillCreator.about": "为智能体编写和改进技能，触发条件清晰，并做快速检查。",
+  "codingAgent.skills.skillCreator.name": "技能创建",
   "codingAgent.skills.title": "技能",
   "codingAgent.skills.verificationBeforeCompletion.about": "最终报告会引用所运行的检查命令及其输出。",
   "codingAgent.skills.verificationBeforeCompletion.name": "完成前验证",

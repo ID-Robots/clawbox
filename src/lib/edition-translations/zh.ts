@@ -1272,6 +1272,8 @@ export const zh: Record<string, string> = {
   "codingAgent.skills.mcpBuilder.about": "构建 MCP 服务器，让智能体容易找到并正确使用其中的工具。",
   "codingAgent.skills.webArtifactsBuilder.name": "单文件网页",
   "codingAgent.skills.webArtifactsBuilder.about": "用 React 构建复杂页面，并以单个 HTML 文件交付。",
+  "codingAgent.skills.skillCreator.name": "技能创建",
+  "codingAgent.skills.skillCreator.about": "为智能体编写和改进技能，触发条件清晰，并做快速检查。",
   "codingAgent.acceptanceTitle": "验收检查",
   "codingAgent.acceptanceStateDrafting": "起草中",
   "codingAgent.acceptanceStateReady": "尚未检查",

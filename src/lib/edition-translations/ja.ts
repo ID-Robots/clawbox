@@ -1263,6 +1263,8 @@ export const ja: Record<string, string> = {
   "codingAgent.skills.mcpBuilder.about": "エージェントが見つけやすく正しく使えるツールを備えた MCP サーバーを作ります。",
   "codingAgent.skills.webArtifactsBuilder.name": "単一ファイルの Web ページ",
   "codingAgent.skills.webArtifactsBuilder.about": "React で複雑なページを作り、1 つの HTML ファイルとして納品します。",
+  "codingAgent.skills.skillCreator.name": "スキル作成",
+  "codingAgent.skills.skillCreator.about": "エージェント用スキルを作成・改善し、使う条件を明確にして簡単に確認します。",
   "codingAgent.acceptanceTitle": "受け入れチェック",
   "codingAgent.acceptanceStateDrafting": "作成中",
   "codingAgent.acceptanceStateReady": "未チェック",
