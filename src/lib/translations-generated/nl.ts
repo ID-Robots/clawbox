@@ -2527,6 +2527,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.frontendDesign.about": "Webpagina's krijgen een ontwerp dat bij het onderwerp past in plaats van een sjabloonuiterlijk.",
   "codingAgent.skills.frontendDesign.name": "Frontend-ontwerp",
   "codingAgent.skills.intro": "Een skill is een set instructies die een run laadt wanneer die van toepassing is. Runs krijgen alleen de skills die hier aanstaan, en geen van je eigen skills. Runs via OpenAI of op een externe machine werken zonder skills.",
+  "codingAgent.skills.mcpBuilder.about": "Bouwt MCP-servers met tools die een agent makkelijk vindt en goed gebruikt.",
+  "codingAgent.skills.mcpBuilder.name": "MCP-servers bouwen",
   "codingAgent.skills.title": "Skills voor runs",
   "codingAgent.skills.verificationBeforeCompletion.about": "Het eindverslag citeert het uitgevoerde controlecommando en de uitvoer ervan.",
   "codingAgent.skills.verificationBeforeCompletion.name": "Verificatie vóór afronding",

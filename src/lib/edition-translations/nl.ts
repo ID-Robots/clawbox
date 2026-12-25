@@ -1258,6 +1258,8 @@ export const nl: Record<string, string> = {
   "codingAgent.skills.frontendDesign.about": "Webpagina's krijgen een ontwerp dat bij het onderwerp past in plaats van een sjabloonuiterlijk.",
   "codingAgent.skills.webappTesting.name": "Webapps testen",
   "codingAgent.skills.webappTesting.about": "Webapps worden in de browser uitgeprobeerd: klikken, schermafbeeldingen en consolefouten.",
+  "codingAgent.skills.mcpBuilder.name": "MCP-servers bouwen",
+  "codingAgent.skills.mcpBuilder.about": "Bouwt MCP-servers met tools die een agent makkelijk vindt en goed gebruikt.",
   "codingAgent.acceptanceTitle": "Acceptatiecontroles",
   "codingAgent.acceptanceStateDrafting": "Wordt opgesteld",
   "codingAgent.acceptanceStateReady": "Nog niet gecontroleerd",

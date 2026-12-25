@@ -1254,6 +1254,8 @@ export const sv: Record<string, string> = {
   "codingAgent.skills.frontendDesign.about": "Webbsidor får en design som passar ämnet i stället för ett mallutseende.",
   "codingAgent.skills.webappTesting.name": "Test av webbappar",
   "codingAgent.skills.webappTesting.about": "Webbappar provas i webbläsaren: klick, skärmbilder och konsolfel.",
+  "codingAgent.skills.mcpBuilder.name": "Bygga MCP-servrar",
+  "codingAgent.skills.mcpBuilder.about": "Bygger MCP-servrar med verktyg som en agent lätt hittar och använder rätt.",
   "codingAgent.acceptanceTitle": "Acceptanskontroller",
   "codingAgent.acceptanceStateDrafting": "Skrivs",
   "codingAgent.acceptanceStateReady": "Inte kontrollerade än",

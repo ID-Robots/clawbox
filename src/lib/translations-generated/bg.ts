@@ -2527,6 +2527,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.frontendDesign.about": "Уеб страниците получават дизайн според темата си, а не шаблонен вид.",
   "codingAgent.skills.frontendDesign.name": "Дизайн на интерфейси",
   "codingAgent.skills.intro": "Умението е набор от указания, които изпълнението зарежда, когато са приложими. Изпълненията получават само включените тук умения и нито едно от вашите собствени. Изпълненията с OpenAI или на отдалечена машина работят без умения.",
+  "codingAgent.skills.mcpBuilder.about": "Създава MCP сървъри с инструменти, които агентът лесно намира и използва правилно.",
+  "codingAgent.skills.mcpBuilder.name": "Създаване на MCP сървъри",
   "codingAgent.skills.title": "Умения",
   "codingAgent.skills.verificationBeforeCompletion.about": "Крайният отчет цитира командата за проверка, която е пусната, и нейния резултат.",
   "codingAgent.skills.verificationBeforeCompletion.name": "Проверка преди завършване",

@@ -1259,6 +1259,8 @@ export const ja: Record<string, string> = {
   "codingAgent.skills.frontendDesign.about": "Web ページを、ひな形ではなく内容に合わせたデザインにします。",
   "codingAgent.skills.webappTesting.name": "Web アプリのテスト",
   "codingAgent.skills.webappTesting.about": "Web アプリをブラウザーで実際に試します：クリック、スクリーンショット、コンソールのエラー。",
+  "codingAgent.skills.mcpBuilder.name": "MCP サーバー作成",
+  "codingAgent.skills.mcpBuilder.about": "エージェントが見つけやすく正しく使えるツールを備えた MCP サーバーを作ります。",
   "codingAgent.acceptanceTitle": "受け入れチェック",
   "codingAgent.acceptanceStateDrafting": "作成中",
   "codingAgent.acceptanceStateReady": "未チェック",

@@ -2527,6 +2527,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.frontendDesign.about": "Web ページを、ひな形ではなく内容に合わせたデザインにします。",
   "codingAgent.skills.frontendDesign.name": "フロントエンドデザイン",
   "codingAgent.skills.intro": "スキルは、該当するときに実行が読み込む手順書です。実行が使えるのはここでオンにしたスキルだけで、ご自身のスキルは使われません。OpenAI での実行とリモートマシンでの実行はスキルなしで動作します。",
+  "codingAgent.skills.mcpBuilder.about": "エージェントが見つけやすく正しく使えるツールを備えた MCP サーバーを作ります。",
+  "codingAgent.skills.mcpBuilder.name": "MCP サーバー作成",
   "codingAgent.skills.title": "スキル",
   "codingAgent.skills.verificationBeforeCompletion.about": "最終報告に、実行した確認コマンドとその出力を引用します。",
   "codingAgent.skills.verificationBeforeCompletion.name": "完了前の検証",

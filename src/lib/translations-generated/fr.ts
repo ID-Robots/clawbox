@@ -2527,6 +2527,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.frontendDesign.about": "Les pages web reçoivent un design pensé pour leur sujet, pas un aspect de modèle.",
   "codingAgent.skills.frontendDesign.name": "Design d'interface",
   "codingAgent.skills.intro": "Une compétence est un ensemble d'instructions qu'une exécution charge quand elle s'applique. Les exécutions ne reçoivent que les compétences activées ici, et aucune des vôtres. Les exécutions avec OpenAI ou sur une machine distante se font sans compétences.",
+  "codingAgent.skills.mcpBuilder.about": "Crée des serveurs MCP dont les outils sont faciles à trouver et à bien utiliser pour un agent.",
+  "codingAgent.skills.mcpBuilder.name": "Création de serveurs MCP",
   "codingAgent.skills.title": "Compétences",
   "codingAgent.skills.verificationBeforeCompletion.about": "Le rapport final cite la commande de vérification exécutée et sa sortie.",
   "codingAgent.skills.verificationBeforeCompletion.name": "Vérification avant la fin",

@@ -2527,6 +2527,8 @@ const table: Record<string, string> = {
   "codingAgent.skills.frontendDesign.about": "Webbsidor får en design som passar ämnet i stället för ett mallutseende.",
   "codingAgent.skills.frontendDesign.name": "Gränssnittsdesign",
   "codingAgent.skills.intro": "En skill är en uppsättning instruktioner som en körning läser in när den passar. Körningar får bara de skills som är påslagna här, och inga av dina egna. Körningar via OpenAI eller på en fjärrmaskin arbetar utan skills.",
+  "codingAgent.skills.mcpBuilder.about": "Bygger MCP-servrar med verktyg som en agent lätt hittar och använder rätt.",
+  "codingAgent.skills.mcpBuilder.name": "Bygga MCP-servrar",
   "codingAgent.skills.title": "Skills för körningar",
   "codingAgent.skills.verificationBeforeCompletion.about": "Slutrapporten citerar kontrollkommandot som kördes och dess utdata.",
   "codingAgent.skills.verificationBeforeCompletion.name": "Verifiering före avslut",

@@ -28,6 +28,10 @@ export const CODING_SKILL_KEYS: Readonly<Record<string, { name: string; about: s
     name: "codingAgent.skills.webappTesting.name",
     about: "codingAgent.skills.webappTesting.about",
   },
+  "mcp-builder": {
+    name: "codingAgent.skills.mcpBuilder.name",
+    about: "codingAgent.skills.mcpBuilder.about",
+  },
 };
 
 export const CODING_SKILLS: readonly string[] = Object.keys(CODING_SKILL_KEYS);
