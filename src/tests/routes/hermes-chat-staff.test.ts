@@ -144,14 +144,13 @@ describe("Local-only mode (TASK-3993)", () => {
     localOnly.model = "gemma4-e2b-it-q4_0";
   });
 
-  it("moves an open conversation onto the box's model, whatever the page still names", async () => {
+  it("lends an open conversation the box's model turn by turn, whatever the page still names", async () => {
     memberMock.mockResolvedValue(null);
     await POST(post({ message: "hello", model: "claude-opus", provider: "anthropic", sessionId: "20261111_100000_abcdef" }));
-    expect(openTurnMock.mock.calls[0][0]).toMatchObject({ model: "gemma4-e2b-it-q4_0", provider: "clawlocal" });
-    expect(openTurnMock.mock.calls[0][0].modelForThisTurnOnly).toBeUndefined();
+    expect(openTurnMock.mock.calls[0][0]).toMatchObject({ model: "gemma4-e2b-it-q4_0", provider: "clawlocal", modelForThisTurnOnly: true });
   });
 
-  it("lends a member's conversation the box's model turn by turn: nothing would move it back later", async () => {
+  it("lends it to a member's conversation, which names no model of its own", async () => {
     await POST(post({ message: "hello", sessionId: "20261111_100000_abcdef" }));
     expect(openTurnMock.mock.calls[0][0]).toMatchObject({ profile: STAFF.profile, model: "gemma4-e2b-it-q4_0", provider: "clawlocal", modelForThisTurnOnly: true });
   });

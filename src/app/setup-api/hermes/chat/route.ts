@@ -2075,9 +2075,8 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
           ...(rawModel ? { model: rawModel } : {}),
           ...(wantsProvider ? { provider: rawProvider } : {}),
           ...(reportedUserDefined === undefined ? {} : { providerIsUserDefined: reportedUserDefined }),
-          // Nothing names a staff or role chat's model once the mode is off, so
-          // theirs is only lent the box's: it goes back after each turn.
-          ...(localOnly && (staff || role) ? { modelForThisTurnOnly: true } : {}),
+          // Only lent: the conversation has its own model again once the mode is off.
+          ...(localOnly ? { modelForThisTurnOnly: true } : {}),
           ...(rawReasoning ? { reasoning: rawReasoning } : {}),
           ...(rawSessionId ? { sessionId: rawSessionId } : {}),
           ...(staff ? { profile: staff.profile, cwd: staff.folder, denyApprovals: true } : role ? { profile: role.profile } : {}),
