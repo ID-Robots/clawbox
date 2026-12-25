@@ -113,6 +113,10 @@ class FakeGatewayWs {
       this.respond(id, { messages: [assistantMessage(SEED_TEXT, 500)] });
       return;
     }
+    if (frame.method === "commands.list") {
+      this.respond(id, { commands: [{ name: "help", textAliases: ["/help"], description: "Show available commands.", category: "status", source: "native", scope: "both", acceptsArgs: false }] });
+      return;
+    }
     if (frame.method === "question.list") {
       this.respond(id, { questions: listed });
       return;
@@ -1082,6 +1086,42 @@ describe("the agent's ask_user question in the desktop Chat app (TASK-2943)", ()
     await act(settleFrames);
     expect(composer().value).toBe("fix the deployment");
     expect(sentTexts()).toHaveLength(2);
+  });
+
+  it.each(["the turn could not be stopped", "the question could not be taken back"])("loses no words to a message handed over meanwhile when %s", async (why) => {
+    abortWorks = false;
+    if (why.startsWith("the question")) cancelRefusal = "question 'ask_9f21' is already being resolved";
+    await mountApp();
+    say("hello");
+    await waitFor(() => expect(sentTexts()).toEqual(["hello"]));
+    await raise();
+    say("mine");
+    act(() => {
+      window.dispatchEvent(new CustomEvent(CHAT_MESSAGE_EVENT, { detail: { text: "fix the deployment" } }));
+    });
+
+    await waitFor(() => expect(composer().value).toBe("mine\n\nfix the deployment"));
+    await act(settleFrames);
+    expect(sentTexts()).toEqual(["hello"]);
+    expect(framesFor("question.resolve")).toHaveLength(1);
+  });
+
+  it("closes the command menu while the question is being taken back", async () => {
+    heldAborts = [];
+    await mountApp();
+    say("hello");
+    await waitFor(() => expect(sentTexts()).toEqual(["hello"]));
+    await raise();
+    await userEvent.type(composer(), "/he");
+    await screen.findByTestId("chat-slash-menu");
+    fireEvent.click(screen.getByTitle("Send"));
+    await waitFor(() => expect(heldAborts).toHaveLength(1));
+
+    expect(screen.queryByTestId("chat-slash-menu")).toBeNull();
+
+    act(() => heldAborts?.[0]());
+    await waitFor(() => expect(sentTexts()).toEqual(["hello", "/he"]));
+    expect(composer().value).toBe("");
   });
 
   it("keeps the message out of a card a reload brought back", async () => {

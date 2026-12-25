@@ -2032,19 +2032,26 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       const { id } = openQuestion
       withdrawingRef.current = true
       setWithdrawing(true)
+      // A message handed over meanwhile took the composer: these words go back in front of it, and neither goes by itself.
+      const keepWords = () => {
+        if (!handoffPendingRef.current) return
+        handoffPendingRef.current = false
+        setInput(prev => [text, prev].filter(Boolean).join('\n\n'))
+      }
       setQuestions(prev => markQuestionBusy(prev, id))
       try {
         await withdrawQuestion(wsRequest, openQuestion, sessionKeyRef.current)
         setQuestions(prev => prev.filter(card => card.id !== id))
       } catch (err) {
         setQuestions(prev => questionsAfterResolve(prev, id, err instanceof Error ? err : new Error('failed')))
+        keepWords()
         return
       } finally {
         withdrawingRef.current = false
         setWithdrawing(false)
       }
       // Its turn could not be stopped: it holds the composer, as any other does.
-      if (runIdRef.current) return
+      if (runIdRef.current) return keepWords()
     } else if (sending || withdrawingRef.current) return
     // A new prompt: the reply still speaking stops; its bubble keeps the clip.
     stopSpokenReply()
@@ -2357,7 +2364,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     value: input,
     setValue: setInput,
     inputRef,
-    enabled: status === 'connected',
+    // A pick would rewrite a message that is already on its way.
+    enabled: status === 'connected' && !withdrawing,
   })
 
   // The HANDLER, not the object it comes on: `useSlashCommands` returns a
