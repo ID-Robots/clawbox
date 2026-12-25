@@ -184,7 +184,7 @@ print(json.dumps(out))`);
     expect(out.cloud?.message).toContain("/model gemma --provider clawlocal");
   });
 
-  it("holds Hermes' own model-list requests, and a web search Grok answers, in Local-only mode (TASK-3993)", () => {
+  it("holds Hermes' own model-list and cache-warming requests, and a web search Grok answers, in Local-only mode (TASK-3993)", () => {
     const out = py<Record<string, unknown>>(`
 import types
 from contextlib import contextmanager
@@ -197,6 +197,10 @@ def stream(url, **kwargs):
     yield url
 http = types.SimpleNamespace(stream=stream)
 sys.modules["agent"] = types.SimpleNamespace(model_metadata_http=http)
+class Warmer:
+    def _stale_reason(self, run): return None
+sys.modules["agent.prompt_cache_lifecycle"] = types.ModuleType("agent.prompt_cache_lifecycle")
+sys.modules["agent.prompt_cache_lifecycle.warmer"] = types.SimpleNamespace(PromptCacheWarmer=Warmer)
 sys.modules["hermes_cli"] = types.ModuleType("hermes_cli")
 sys.modules["hermes_cli.managed_scope"] = types.SimpleNamespace(load_managed_config=lambda strict=False: layer)
 sys.modules["hermes_cli.config"] = types.SimpleNamespace(load_config_readonly=lambda: {"web": web})
@@ -210,14 +214,14 @@ def ask(url):
         with http.stream(url): return "asked"
     except ConnectionError: return "held"
 search = lambda: (plugin.pre_tool_call(tool_name="web_search") or {}).get("action")
-out = {"cloud": ask("https://clawbox.com/api/ai/models"), "box": ask("http://127.0.0.1/setup-api/local-ai/llamacpp/v1/models"), "grok": search()}
+out = {"cloud": ask("https://clawbox.com/api/ai/models"), "box": ask("http://127.0.0.1/setup-api/local-ai/llamacpp/v1/models"), "grok": search(), "warm": Warmer()._stale_reason(None)}
 web = {"backend": "tavily"}
 out["tavily"] = search()
 layer, web = {}, {"backend": "xai"}
-out["off"] = [ask("https://clawbox.com/api/ai/models"), search()]
+out["off"] = [ask("https://clawbox.com/api/ai/models"), search(), Warmer()._stale_reason(None)]
 out["asked"] = len(asked)
 print(json.dumps(out))`);
-    expect(out).toEqual({ cloud: "held", box: "asked", grok: "block", tavily: null, off: ["asked", null], asked: 2 });
+    expect(out).toEqual({ cloud: "held", box: "asked", grok: "block", warm: "Local-only mode is on", tavily: null, off: ["asked", null, null], asked: 2 });
   });
 
   it("ends a capped agent's turn with the reason, leaves an uncapped one alone, and lets a turn go when the box fails", () => {

@@ -26,9 +26,7 @@ import fs from "fs/promises";
 import { isDeepStrictEqual } from "util";
 import yaml from "js-yaml";
 import path from "@/lib/runtime-path";
-import { enabledPluginNames } from "@/lib/agent-roles-hermes";
 import { AI_CLOUD_LOCK_KEY, isCloudAiLocked, readCloudAiLock, storedCloudAiLock, type StoredCloudAiLock } from "@/lib/ai-cloud-lock";
-import { restartHermesGatewayIfRunning } from "@/lib/clawbox-mcp-registration";
 import { CONFIG_ROOT, DATA_DIR, get, setMany } from "@/lib/config-store";
 import { runHermesCli } from "@/lib/hermes-cli";
 import { invalidateHermesConfigCache } from "@/lib/hermes-config-cache";
@@ -37,6 +35,7 @@ import { bounceHermesDashboard } from "@/lib/hermes-dashboard-control";
 import { HERMES_LOCAL_PROVIDER, type LocalAiProviderId } from "@/lib/hermes-local-ai";
 import { invalidateModelOptions } from "@/lib/hermes-model-options";
 import { SPEND_CAP_HERMES_PLUGIN } from "@/lib/hermes-staff-profile";
+import { ensureHermesGateway, readHermesGatewayStatus } from "@/lib/hermes-telegram";
 import { HERMES_LOCAL_TTS_PROVIDER } from "@/lib/hermes-tts";
 import { hermesJobFiles } from "@/lib/job-alerts-sources";
 import { getLocalAiOpenAiBaseUrl } from "@/lib/local-ai-runtime";
@@ -227,10 +226,10 @@ export async function followHermesLocalOnly(next: LocalModel): Promise<void> {
   }
 }
 
-async function hermesJson(args: string[]): Promise<Record<string, unknown>> {
-  const r = await runHermesCli(args, { timeoutMs: 20_000 });
+async function hermesJson(key: string): Promise<Record<string, unknown>> {
+  const r = await runHermesCli(["config", "get", key, "--json"], { timeoutMs: 20_000 });
   const value: unknown = r.code === 0 ? JSON.parse(r.stdout) : null;
-  if (!value || typeof value !== "object") throw new Error(`hermes ${args.join(" ")} exited ${r.code}`);
+  if (!value || typeof value !== "object") throw new Error(`hermes config get ${key} exited ${r.code}`);
   return value as Record<string, unknown>;
 }
 
@@ -323,6 +322,15 @@ async function putBack(lock: StoredCloudAiLock): Promise<PinnedJob[]> {
   return lost;
 }
 
+/** False when a gateway that runs did not restart. */
+async function restartGateway(): Promise<boolean> {
+  const { value, answered } = await readHermesGatewayStatus();
+  if (!answered || !value.running) return answered;
+  if (value.installed) return (await ensureHermesGateway()).applied;
+  // No service: the one `hermes chat` starts in the background by itself.
+  return (await runHermesCli(["gateway", "restart", "--detach", "--yes"], { timeoutMs: 120_000 })).code === 0;
+}
+
 export async function turnHermesLocalOnlyOn(): Promise<{ warning?: string }> {
   const local = localModelFrom(await get("local_ai_model"));
   if (!local) throw new HermesLocalOnlyError(400, "Local AI is not configured");
@@ -335,10 +343,13 @@ export async function turnHermesLocalOnlyOn(): Promise<{ warning?: string }> {
   // is what holds a conversation pinned to a cloud model.
   const configs = await readConfigs();
   const guard = await fs.readFile(path.join(path.dirname(hermesConfigPath()), "plugins", SPEND_CAP_HERMES_PLUGIN, "__init__.py"), "utf-8").catch(() => "");
-  if (!guard.includes("local_only_model") || !enabledPluginNames(yaml.load(configs[hermesConfigPath()] ?? "")).includes(SPEND_CAP_HERMES_PLUGIN)) {
+  const plugins = (yaml.load(configs[hermesConfigPath()] ?? "") as Tree | undefined)?.plugins as Tree | undefined;
+  // `hermes config set` can leave either list as a string.
+  const names = (list: unknown) => String(list).includes(SPEND_CAP_HERMES_PLUGIN);
+  if (!guard.includes("local_only_model") || !names(plugins?.enabled) || names(plugins?.disabled)) {
     throw new HermesLocalOnlyError(409, "A part of Hermes that Local-only mode needs is not loaded. Restart this ClawBox, then try again.", "guard_missing");
   }
-  const tasks = Object.entries(await hermesJson(["config", "get", "auxiliary", "--json"]))
+  const tasks = Object.entries(await hermesJson("auxiliary"))
     .filter(([, value]) => value !== null && typeof value === "object" && !Array.isArray(value))
     .map(([name]) => name);
   const jobs = await pinnedJobs();
@@ -365,15 +376,15 @@ export async function turnHermesLocalOnlyOn(): Promise<{ warning?: string }> {
     invalidateModelOptions();
     // Asked of Hermes, not assumed: a build that does not read the layer would
     // keep answering from the cloud behind a switch that says it does not.
-    const main = await hermesJson(["config", "get", "model", "--json"]);
+    const main = await hermesJson("model");
     if (main.provider !== HERMES_LOCAL_PROVIDER || main.default !== local.model) throw new Error("Hermes did not take the box's model");
     for (const job of jobs) {
       if (!(await editJob(job, ["--unpin"]))) throw new Error(`scheduled job ${job.id} kept its model`);
     }
     // Conversations already open hold a client for the model they started on,
-    // and keep their provider's cache warm between turns.
-    const [dashboard, gateway] = await Promise.all([bounceHermesDashboard(), restartHermesGatewayIfRunning()]);
-    if (dashboard === "failed" || gateway === false) throw new Error("Hermes did not restart");
+    // and a turn that is running stays on it to its end.
+    const [dashboard, gateway] = await Promise.all([bounceHermesDashboard(), restartGateway()]);
+    if (dashboard === "failed" || !gateway) throw new Error("Hermes did not restart");
     return dashboard === "pending"
       ? { warning: "Saved. The assistant is restarting to apply it and will be back in about a minute." }
       : {};

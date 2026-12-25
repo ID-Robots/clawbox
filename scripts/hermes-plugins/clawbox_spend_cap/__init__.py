@@ -32,7 +32,8 @@ moves everything that follows the config onto the box's model; a conversation
 or job that pins a cloud model of its own does not follow it, and is refused
 before the model is asked. A layer that cannot be read refuses as well.
 Hermes also asks a provider for its model list to learn a context window, when
-it opens a conversation and before any hook: those requests are held here too.
+it opens a conversation and before any hook, and re-sends an idle conversation
+to its provider to keep the prompt cache there warm: both are held here too.
 """
 
 from __future__ import annotations
@@ -84,6 +85,21 @@ def _hold_probes():
     http.stream = stream
 
 
+def _hold_cache_warming():
+    """Under the mode, no re-send of a conversation that was on a cloud model."""
+    from agent.prompt_cache_lifecycle.warmer import PromptCacheWarmer
+
+    stale = PromptCacheWarmer._stale_reason
+    if getattr(stale, "local_only", False):
+        return
+
+    def _stale_reason(self, run):
+        return stale(self, run) if local_only_model() is None else "Local-only mode is on"
+
+    _stale_reason.local_only = True
+    PromptCacheWarmer._stale_reason = _stale_reason
+
+
 def _asks_grok():
     """Is web search set to xAI's, which is a Grok model that searches?"""
     from hermes_cli.config import load_config_readonly
@@ -130,7 +146,8 @@ def pre_llm_call(model=None, **kwargs):
 def register(ctx) -> None:
     ctx.register_hook("pre_llm_call", pre_llm_call)
     ctx.register_hook("pre_tool_call", pre_tool_call)
-    try:
-        _hold_probes()
-    except Exception:
-        logger.warning("clawbox_spend_cap: model-list requests are not held in Local-only mode", exc_info=True)
+    for hold in (_hold_probes, _hold_cache_warming):
+        try:
+            hold()
+        except Exception:
+            logger.warning("clawbox_spend_cap: %s failed, so Local-only mode does not hold it", hold.__name__, exc_info=True)

@@ -26,6 +26,8 @@ const box = vi.hoisted(() => {
     dashboard: "restarted" as string,
     stuckJob: "",
     bounces: 0,
+    /** The gateway `hermes chat` starts by itself, which is no service: "", "running", "stuck" or "restarted". */
+    gateway: "",
   };
 });
 
@@ -58,6 +60,11 @@ vi.mock("@/lib/hermes-cli", () => ({
       if (value === undefined) return refused;
       return done(args.includes("--json") ? JSON.stringify(value) : String(value));
     }
+    if (args[0] === "gateway" && args[1] === "status") return done(box.gateway ? "✓ Gateway is running (PID: 42)" : "✗ Gateway is not running");
+    if (args.join(" ") === "gateway restart --detach --yes" && box.gateway === "running") {
+      box.gateway = "restarted";
+      return done();
+    }
     if (args[0] === "cron" && args[1] === "edit") {
       const file = path.join(opts.env?.HERMES_HOME ?? "", "cron/jobs.json");
       const store = JSON.parse(fs.readFileSync(file, "utf-8")) as { jobs: Json[] };
@@ -78,10 +85,6 @@ vi.mock("@/lib/hermes-dashboard-control", async (importOriginal) => ({
     box.bounces += 1;
     return box.dashboard;
   },
-}));
-vi.mock("@/lib/clawbox-mcp-registration", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/clawbox-mcp-registration")>()),
-  restartHermesGatewayIfRunning: async () => null,
 }));
 vi.mock("@/lib/openclaw-config", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/openclaw-config")>()),
@@ -147,7 +150,7 @@ beforeEach(async () => {
   fs.writeFileSync(JOBS, JSON.stringify({ jobs: [PINNED, FOLLOWS] }));
   fs.copyFileSync(path.resolve(__dirname, "../../../scripts/hermes-plugins/clawbox_spend_cap/__init__.py"), GUARD);
   fs.symlinkSync(path.join(box.root, "data/hermes-managed"), path.join(box.root, "etc-hermes"));
-  Object.assign(box, { ignoresLayer: false, dashboard: "restarted", stuckJob: "", bounces: 0 });
+  Object.assign(box, { ignoresLayer: false, dashboard: "restarted", stuckJob: "", bounces: 0, gateway: "" });
   await setMany({ local_ai_configured: true, local_ai_provider: "llamacpp", local_ai_model: `llamacpp/${LOCAL}` });
 });
 afterAll(() => fs.rmSync(box.root, { recursive: true, force: true }));
@@ -246,10 +249,17 @@ describe("switching Local-only on and off on Hermes", () => {
     expect(await (await post(false)).json()).toEqual({ enabled: false });
   });
 
+  it("restarts the gateway a terminal chat left running, too", async () => {
+    box.gateway = "running";
+    expect(await (await post(true)).json()).toEqual({ enabled: true });
+    expect(box.gateway).toBe("restarted");
+  });
+
   it.each([
     ["Hermes does not take the box's model", { ignoresLayer: true }],
     ["a scheduled job keeps its model", { stuckJob: "brief" }],
     ["Hermes does not restart", { dashboard: "failed" }],
+    ["a gateway without a service does not restart", { gateway: "stuck" }],
   ])("rolls a failed switch back whole: %s", async (_name, fault) => {
     const before = await snapshot();
     Object.assign(box, fault);
