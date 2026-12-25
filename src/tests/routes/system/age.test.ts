@@ -43,8 +43,8 @@ async function restart(): Promise<Route> {
   return import("@/app/setup-api/system/age/route");
 }
 
-function request(method: "GET" | "POST", user?: string): Request {
-  return new Request(URL_, { method, headers: { cookie: `clawbox_session=${signSessionCookie({ secret: SECRET, ...(user ? { user } : {}) })}` } });
+function request(method: "GET" | "POST"): Request {
+  return new Request(URL_, { method, headers: { cookie: `clawbox_session=${signSessionCookie({ secret: SECRET })}` } });
 }
 
 const saved = (values: Record<string, unknown>) => fs.writeFileSync(CONFIG, JSON.stringify(values));
@@ -175,6 +175,13 @@ describe("POST /setup-api/system/age (the birthday notice)", () => {
   it("is the owner's alone to take, from the box's own pages", async () => {
     at("2027-02-01T10:00:00Z");
     expect((await route.POST(new Request(URL_, { method: "POST" }))).status).toBe(403);
+    // Another user of the box: signed in, sees the age, cannot take the notice.
+    const alice = { username: "alice", createdAt: "2026-09-27T10:00:00.000Z", sv: "a1b2c3d4e5f60718" };
+    saved({ ...JSON.parse(fs.readFileSync(CONFIG, "utf-8")), clawbox_users: [alice] });
+    const { createSessionCookie } = await import("@/lib/auth");
+    const cookie = `clawbox_session=${createSessionCookie(3600, SECRET, 0, { u: alice.username, sv: alice.sv })}`;
+    expect((await route.GET(new Request(URL_, { headers: { cookie } }))).status).toBe(200);
+    expect((await route.POST(new Request(URL_, { method: "POST", headers: { cookie } }))).status).toBe(403);
     const foreign = request("POST");
     foreign.headers.set("origin", "https://example.com");
     expect((await route.POST(foreign)).status).toBe(403);

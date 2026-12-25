@@ -103,13 +103,13 @@ describe("POST /setup-api/setup/complete error paths", () => {
     });
   });
 
-  it("puts the first setup's date back when a later run fails", async () => {
-    const first = "2026-02-01T09:00:00.000Z";
+  // Without its flag, a set-up box with no date would be given today's by the next run.
+  it.each(["2026-02-01T09:00:00.000Z", undefined])("puts the first setup back when a later run fails (its date: %s)", async (first) => {
     vi.mocked(getKnownMany).mockResolvedValueOnce({ values: { setup_complete: true, setup_completed_at: first }, known: true });
     mockSetMany.mockRejectedValueOnce(new Error("write failed"));
 
     expect((await completePost(post())).status).toBe(500);
-    expect(mockSetMany).toHaveBeenNthCalledWith(2, { setup_complete: undefined, setup_completed_at: first });
+    expect(mockSetMany).toHaveBeenNthCalledWith(2, { setup_complete: true, setup_completed_at: first });
   });
 
   it("writes nothing over a store it could not read: it may hold the first setup's date", async () => {

@@ -101,7 +101,7 @@ export async function POST(request: Request) {
   } catch (err) {
     // Rollback on partial failure
     await setMany({
-      setup_complete: undefined,
+      setup_complete: values.setup_complete,
       setup_completed_at: completedAt,
     }).catch(() => {});
     return NextResponse.json(
