@@ -73,6 +73,23 @@ describe("AdminUsersCard", () => {
     expect(sw("alice")).toHaveAttribute("aria-checked", "true");
   });
 
+  it("a save answered after the list grew keeps the new user's switch", async () => {
+    const alice = (admin: boolean) => ({ username: "alice", createdAt: CREATED, admin });
+    const bob = { username: "bob", createdAt: CREATED, admin: false };
+    let lists = [alice(false)];
+    let answer: (res: Response) => void = () => {};
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => (
+      init?.method === "POST" ? new Promise<Response>((resolve) => { answer = resolve; }) : json({ users: lists }))));
+    const { rerender } = render(<AdminUsersCard roster="a" />);
+    fireEvent.click(await screen.findByTestId("admin-user-alice"));
+    lists = [alice(false), bob];
+    rerender(<AdminUsersCard roster="b" />);
+    expect(await screen.findByTestId("admin-user-bob")).toBeInTheDocument();
+    answer(json({ users: [alice(true)] }));
+    await waitFor(() => expect(sw("alice")).toHaveAttribute("aria-checked", "true"));
+    expect(sw("bob")).toBeInTheDocument();
+  });
+
   it("says the list could not be read, and Try again reads it", async () => {
     let broken = true;
     vi.stubGlobal("fetch", vi.fn(async () => (broken ? json({ error: "boom" }, 500) : json({ users: [{ username: "alice", createdAt: CREATED, admin: true }] }))));

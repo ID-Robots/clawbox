@@ -348,10 +348,11 @@ function sessionWatchFor(gate, identity) {
  * Watch a gated `ws` socket: end it with the session-expired close code, which
  * the browser reads as "signed out", and drop it outright if the peer never
  * answers the closing handshake. `onEnd` tears down what it is relayed to.
+ * Returns that ending, for a caller that finds the session over first.
  */
 function endWsWithSession(clientWs, req, identity, onEnd = () => {}, watcher = upgradeSessionWatch) {
-  if (!identity) return;
-  const unwatch = watcher.watch(req.headers.cookie, identity, () => {
+  if (!identity) return undefined;
+  const endNow = () => {
     // The browser's close first, so the code it reads is this one and not
     // whatever the upstream's teardown would have closed it with.
     try {
@@ -363,8 +364,10 @@ function endWsWithSession(clientWs, req, identity, onEnd = () => {}, watcher = u
     setTimeout(() => {
       if (clientWs.readyState !== WebSocket.CLOSED) clientWs.terminate();
     }, 2_000).unref();
-  });
+  };
+  const unwatch = watcher.watch(req.headers.cookie, identity, endNow);
   clientWs.once("close", unwatch);
+  return endNow;
 }
 
 // ─── A ClawBox user's chat (not the owner's) ───
@@ -430,7 +433,7 @@ function relayUserChatUpgrade(req, socket, head, url, identity) {
   userChatWss.handleUpgrade(req, socket, head, (clientWs) => {
     if (!relayIdentity) relayIdentity = loadOrCreateRelayIdentity(RELAY_IDENTITY_PATH);
     // The relay closes its gateway side when the browser's socket closes.
-    endWsWithSession(clientWs, req, identity);
+    const endSession = endWsWithSession(clientWs, req, identity);
     // On an organisation box a member of staff talks to their own agent, held
     // to the staff tool policy (scripts/org-staff-policy.js); the socket lasts
     // only as long as the switch, and the owner's admin mark on this user,
@@ -454,6 +457,12 @@ function relayUserChatUpgrade(req, socket, head, url, identity) {
       admin,
       staffReady: staffAgent ? staffReadyReader(OPENCLAW_CONFIG_PATH, staffAgent) : undefined,
       stillCurrent: () => {
+        // The session itself first: a password change or a removed user ends
+        // it before another turn starts, not at the watch's next look.
+        if (!upgradeSession(req.headers.cookie)) {
+          endSession();
+          return false;
+        }
         const now = readSessionConfig();
         return now.orgMode === orgMode && isChatAdmin(now, identity.username) === admin;
       },

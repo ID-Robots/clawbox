@@ -464,10 +464,12 @@ describe("a user's chat end to end through the relay", () => {
     let config: ReturnType<typeof configOf>;
     let adminFront: WebSocketServer;
     let adminPort: number;
+    let recheckMs: number;
     const scopesSeen = () => seenByGateway.filter((f) => f.method === "connect").map((f) => f.params?.scopes);
 
     beforeEach(async () => {
       config = configOf(registry({ admin: true }));
+      recheckMs = 20;
       adminFront = new WebSocketServer({ port: 0 });
       adminFront.on("connection", (clientWs) => {
         const admin = relay.isChatAdmin(config, "alice");
@@ -479,7 +481,7 @@ describe("a user's chat end to end through the relay", () => {
           admin,
           staffAgent: config.orgMode ? "clawbox-staff-alice" : null,
           stillCurrent: () => relay.isChatAdmin(config, "alice") === admin,
-          recheckMs: 20,
+          recheckMs,
           connectUpstream: () => new WebSocket(`ws://127.0.0.1:${gwPort}/`),
         });
       });
@@ -535,6 +537,24 @@ describe("a user's chat end to end through the relay", () => {
       asked.forEach(([method], i) => expect(received.find((f) => f.id === `x${i}`)?.error?.code, method).toBe("FORBIDDEN"));
       expect(seenByGateway.map((f) => f.method)).toEqual(["connect", "chat.history"]);
       expect(JSON.stringify(received)).not.toMatch(/OWNER-SECRET-TURN|gw-token|"dt"/);
+    });
+
+    it("a message waiting behind its /new is not sent once the mark is gone", async () => {
+      recheckMs = 60_000; // only the check at the send itself can catch it
+      let release!: () => void;
+      resetGate = new Promise<void>((resolve) => { release = resolve; });
+      const browser = new WebSocket(`ws://127.0.0.1:${adminPort}/`);
+      const closed = new Promise<number>((resolve) => browser.on("close", resolve));
+      browser.on("message", (raw) => {
+        const frame = JSON.parse(String(raw));
+        if (frame.event === "connect.challenge") browser.send(JSON.stringify({ type: "req", id: "conn", method: "connect", params: {} }));
+        else if (frame.id === "conn") browser.send(JSON.stringify(typedSend("w1", ALICE_MAIN, "/new hello")));
+      });
+      await vi.waitFor(() => expect(seenByGateway.some((f) => f.method === "sessions.reset")).toBe(true));
+      config = configOf(registry());
+      release();
+      expect(await closed).toBe(1001);
+      expect(seenByGateway.some((f) => f.method === "chat.send")).toBe(false);
     });
 
     it.each([

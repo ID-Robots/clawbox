@@ -457,6 +457,23 @@ describe("another ClawBox user's gateway sockets and the OpenClaw sharing switch
     chat.ws.close();
   });
 
+  it("a user's chat passes nothing on once their password changed, before the watch has looked", async () => {
+    const before = upstreams.length;
+    const { ws } = await firstWithin("/user-chat-ws", carol());
+    await vi.waitFor(() => expect(upstreams.length).toBe(before + 1));
+    const heard: string[] = [];
+    upstreams[before].on("message", (data) => heard.push(String(data)));
+    const closed = closedWithin(ws, RECHECK_MS * 20);
+    const file = path.join(root, "data", "config.json");
+    fs.writeFileSync(file, JSON.stringify({ session_generation: 0, clawbox_users: [{ username: USER, sv: "fedcba9876543210", admin: true }] }));
+    configWrites += 1;
+    const stamp = new Date(Date.now() + configWrites * 1_000);
+    fs.utimesSync(file, stamp, stamp);
+    ws.send(JSON.stringify({ type: "req", id: "conn", method: "connect", params: {} }));
+    expect(await closed).toBe(4401);
+    expect(heard).toEqual([]);
+  });
+
   it("closes a shared Control UI socket when the owner switches sharing off", async () => {
     writeConfig(0, true);
     const { ws, first } = await firstWithin("/", carol());

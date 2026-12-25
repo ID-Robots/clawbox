@@ -745,7 +745,7 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
   // right ones. Asked before every frame, and on a timer for a quiet socket.
   const closeIfStale = () => {
     if (stillCurrent()) return false;
-    log("the organisation switch or the user's admin mark moved; closing their chat socket");
+    log("the organisation switch, the user's admin mark or their session moved; closing their chat socket");
     closeBoth(1001, "This ClawBox's settings changed. Reconnecting.");
     return true;
   };
@@ -785,6 +785,8 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
             return;
           }
           if (chat.send) {
+            // A new turn, started after the reset's wait: judged again now.
+            if (closeIfStale()) return;
             state.pending.set(id, "chat.send");
             sendGateway(chat.send);
             return;

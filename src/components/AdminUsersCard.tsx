@@ -67,7 +67,9 @@ export default function AdminUsersCard({ roster }: { roster: string }) {
     }).then(readList).catch(() => null);
     saves.current += 1;
     setBusy(null);
-    if (list) setUsers(list);
+    // Only this user's switch: a list read meanwhile may already hold someone new.
+    const saved = list?.find((u) => u.username === user.username && u.createdAt === user.createdAt);
+    if (saved) setUsers((now) => now?.map((u) => (u.username === saved.username && u.createdAt === saved.createdAt ? saved : u)) ?? null);
     else setFailed(true);
   };
 
