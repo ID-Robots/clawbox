@@ -486,6 +486,41 @@ describe("a web server restart under a live builder", () => {
     expect(turns("builder")).toBe(1);
   });
 
+  it("takes no automatic retry with values read back while the owner's injection switch is off: they mask its log, and no new process gets them", async () => {
+    await withSecrets(false);
+    hold("builder", 1);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    // The owner switches injection off while the run works; then the web server restarts.
+    writeConfig({ coding_agent_inject_secrets: false });
+    await restart(left, started.id);
+    await printsThenEnds(started.id, [said(`token is ${STORED}`), { type: "result", subtype: "error_during_execution", is_error: true, result: "API Error: 503 Service Unavailable", num_turns: 1 }]);
+    const done = await settled(started.id);
+
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/503/);
+    expect(done.retries).toBe(0);
+    expect(turns("builder")).toBe(1);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+
+  it("still takes its automatic retry with values read back while the switch is on: the retry is handed them, and its log is masked", async () => {
+    await withSecrets(false);
+    hold("builder", 1);
+    fs.writeFileSync(path.join(base, "builder-2.sh"), `printf '%s' "\${DEPLOY_TOKEN:-none}" > ${JSON.stringify(path.join(base, "retry-env"))}\n`);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    await restart(left, started.id);
+    await printsThenEnds(started.id, [said(`token is ${STORED}`), { type: "result", subtype: "error_during_execution", is_error: true, result: "API Error: 503 Service Unavailable", num_turns: 1 }]);
+    const done = await settled(started.id);
+
+    expect(done.retries).toBe(1);
+    expect(turns("builder")).toBe(2);
+    expect(done.status).toBe("completed");
+    expect(fs.readFileSync(path.join(base, "retry-env"), "utf-8")).toBe(STORED);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+
   it("is never carried on past an outgrown context window once its output was passed over: a later server that reads the refusal after the gap leaves it failed", async () => {
     await withSecrets(false);
     holdAfterInit();

@@ -6574,6 +6574,8 @@ interface RunStore {
   runSecretScopes?: Map<string, Record<string, string>>;
   /** When each dated one of those stops being handed — see runSecretExpiry. Optional: a store from an older module. */
   runSecretExpiry?: Map<string, Record<string, number>>;
+  /** Runs holding values read back only to mask them — see secretsForMaskingOnly. Optional: a store from an older module. */
+  secretsForMaskingOnly?: Set<string>;
   /** The Anthropic account a run's next spawn uses, credential included — see runAnthropicCredential. */
   runAnthropicCredential: Map<string, RunAnthropicCredential>;
   /** The MCP servers a run's project opted into, credentials included — see runMcpPlan. */
@@ -7258,6 +7260,8 @@ async function restoreSecretsAfterRestart(run: CodingRun): Promise<boolean> {
     return false;
   }
   if (Object.keys(own.env).length > 0) {
+    // Read back to mask, not handed: unless the switch is on, no new process gets them (secretsForMaskingOnly).
+    if (!(await getInjectSecrets().catch(() => false))) secretsForMaskingOnly.add(run.id);
     runSecretEnv.set(run.id, own.env);
     runSecretScopes.set(run.id, own.scopes);
     runSecretExpiry.set(run.id, own.expiresAt);
@@ -9098,6 +9102,17 @@ const runSecretScopes: Map<string, Record<string, string>> =
 const runSecretExpiry: Map<string, Record<string, number>> =
   store.runSecretExpiry ?? (store.runSecretExpiry = new Map<string, Record<string, number>>());
 
+/**
+ * Runs this server took over holding values it read back from the store while
+ * the owner's injection switch was off, or could not be read
+ * (restoreSecretsAfterRestart). They are there to mask what the run prints and
+ * for its settle, never for a new process: such a run is not respawned with
+ * them (the transient retry, the context carry-on, the account switch) and ends
+ * failed; the owner's Resume re-resolves (prepareRunSecrets clears the mark).
+ */
+const secretsForMaskingOnly: Set<string> =
+  store.secretsForMaskingOnly ?? (store.secretsForMaskingOnly = new Set<string>());
+
 /** Statuses a run can still be handed its one-run secrets in (again). */
 const SECRET_HOLDING_STATUSES: ReadonlySet<CodingRunStatus> = new Set(["running", "paused", "queued", "draft"]);
 
@@ -9116,6 +9131,7 @@ function isRunGoing(runId: string): boolean {
 function endRunSecrets(run: CodingRun, neverStarted = false): void {
   runSecretScopes.delete(run.id);
   runSecretExpiry.delete(run.id);
+  secretsForMaskingOnly.delete(run.id);
   // A run on a coding machine: its connection (the key's temp folder, the
   // token) goes with it. Kept until here so a respawn of the same stretch —
   // the transient retry, an account switch — still reaches the machine.
@@ -9228,6 +9244,7 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   runSecretEnv.set(run.id, resolved.env);
   runSecretScopes.set(run.id, resolved.scopes);
   runSecretExpiry.set(run.id, resolved.expiresAt);
+  secretsForMaskingOnly.delete(run.id);
   // The Anthropic account rides the same path: every async spawn comes through
   // here just before it, which is exactly where "which account is first in
   // line right now" should be asked (TASK-902).
@@ -12971,11 +12988,14 @@ function watchPullRequest(runId: string): void {
     if (verdict.action !== "merge" && snapshot.state === "OPEN"
       && (verdict.action === "block" || Date.now() - autoMergeLookedAt >= AUTO_MERGE_LOOK_MS)) {
       autoMergeLookedAt = Date.now();
+      const outstanding = snapshot.checks.failed > 0
+        ? "a check failed"
+        : snapshot.mergeable === "CONFLICTING" ? "the branch conflicts with its base" : null;
       autoMergeState = await reconcileAutoMerge(runId, {
-        refusal: unread ? "the rest of a run's output was not read after a restart" : run.pr.reviewOk ? null : "the automatic review pass did not finish cleanly",
-        outstanding: snapshot.checks.failed > 0
-          ? "a check failed"
-          : snapshot.mergeable === "CONFLICTING" ? "the branch conflicts with its base" : null,
+        // The unread refusal only where nothing is outstanding: a failed check
+        // or a conflict turns it off whoever armed it, as without the restart.
+        refusal: unread && outstanding === null ? "the rest of a run's output was not read after a restart" : run.pr.reviewOk ? null : "the automatic review pass did not finish cleanly",
+        outstanding,
         // Opened or readied moments ago: its checks are still arriving.
         early: Date.now() - (readyAt ?? run.pr.startedAt) < NO_CHECKS_GRACE_MS,
       });
@@ -13377,8 +13397,11 @@ function watchReviewLoop(runId: string): void {
     // So too over a round passed over unread, which nothing merges, GitHub neither.
     const unread = reviewOutputUnread(run);
     if ((verdict.action !== "merge" || review.rearmedByAnswer === true || unread) && snapshot.state === "OPEN") {
+      const outstanding = autoMergeOutstanding(snapshot, waitedMs);
       autoMergeState = await reconcileAutoMerge(runId, {
-        refusal: unread
+        // The unread refusal only where nothing is outstanding: an outstanding
+        // finding turns it off whoever armed it, as without the restart.
+        refusal: unread && outstanding === null
           ? "the rest of a run's output was not read after a restart"
           : !autoMerge
           ? "merging by itself is switched off"
@@ -13386,7 +13409,7 @@ function watchReviewLoop(runId: string): void {
           // GitHub's auto-merge takes no head: a loop an answer re-armed merges
           // only through its own merge, bound to the head its checks read.
           : review.rearmedByAnswer === true ? "its merge is bound to the commit its checks were read on" : null,
-        outstanding: autoMergeOutstanding(snapshot, waitedMs),
+        outstanding,
         // A head pushed moments ago has checks still arriving — its CodeRabbit
         // status among them — so nothing is turned on before the grace is out.
         early: waitedMs < REVIEW_NO_CHECKS_GRACE_MS,
@@ -16583,8 +16606,9 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     // harness's own limit line (see anthropicLimitOf).
     // Nor once part of its log was passed over unread (passOverStream): carried
     // on — on another account, or by the box at the reset — it would go on
-    // from work nobody read, so it stays failed with its own words.
-    if (run.status === "failed" && run.provider === "anthropic" && state.endRequested === null && !state.timedOut && !state.forcedAccountFailure && !state.outputUnread) {
+    // from work nobody read, so it stays failed with its own words. So does one
+    // holding values read back only to mask them (secretsForMaskingOnly).
+    if (run.status === "failed" && run.provider === "anthropic" && state.endRequested === null && !state.timedOut && !state.forcedAccountFailure && !state.outputUnread && !secretsForMaskingOnly.has(run.id)) {
       accountLimit = state.accountMove ? null : anthropicLimitOf(run, state);
       // Refused rather than capped, or moved by a swap (TASK-1260): carried on
       // too, through the same continuation, after the cleanup below.
@@ -16711,8 +16735,9 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // Not under the local-only AI lock (TASK-2501), which may have gone on while
   // this run worked: the carry-on would be a new process on a cloud model.
   // Nor once part of its log was passed over unread (passOverStream): the
-  // carry-on would go on from work nobody read, so it stays failed.
-  if (contextCarryOn && !state.outputUnread && run.status === "failed" && run.sessionId && (runsOnLocalEngine(run.provider) || !isCloudAiLockedSync())) {
+  // carry-on would go on from work nobody read, so it stays failed. Nor with
+  // values read back only to mask them (secretsForMaskingOnly).
+  if (contextCarryOn && !state.outputUnread && !secretsForMaskingOnly.has(run.id) && run.status === "failed" && run.sessionId && (runsOnLocalEngine(run.provider) || !isCloudAiLockedSync())) {
     const { overflow, maxReplyTokens, attempt } = contextCarryOn;
     run.contextRecoveries = attempt;
     run.status = "running";
@@ -16804,6 +16829,9 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     // Nor once part of its log was passed over unread (passOverStream): the
     // three above never saw what that part did, so it stays failed.
     && !state.outputUnread
+    // Nor with values read back only to mask them (secretsForMaskingOnly):
+    // the switch was off, so a new process must not get them.
+    && !secretsForMaskingOnly.has(run.id)
     // Nor under the local-only AI lock (TASK-2501) for a cloud run: its retry
     // is a new process on a cloud model. Asked last, so an ordinary exit reads
     // no file for it. A run on the box's own engine (PR-E) retries as before.
