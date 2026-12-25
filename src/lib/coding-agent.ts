@@ -11805,13 +11805,15 @@ async function finishProofPacksAfterRestart(skip: ReadonlySet<string>): Promise<
 }
 
 /** After the commit and the wake: the project's assets, the review pass, the pull request. */
-async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null): Promise<void> {
+async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null, wrote: string[]): Promise<void> {
   // An acceptance checker ships nothing of its own: its settle is its answer,
   // handed to the run it checked, whose chain goes on from there.
   if (run.acceptanceOf !== null) {
     await settleAcceptanceChecker(run, ended);
     return;
   }
+  // Read before the box commits an icon of its own: that is not the run's work.
+  const ownCommit = run.commit;
   await commitProjectAssets(run);
   await registerProjectApp(run);
   // A completed draft round goes on with the chain of the settle that asked
@@ -11819,7 +11821,7 @@ async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null): Pr
   // pass — a review refused or failed there still holds back the merge.
   const carried = ended === null && run.status === "completed" && draftRoundSettle(run) ? run.acceptance?.chain ?? null : null;
   const from = (carried && loadRuns().find((r) => r.id === carried.runId)) || run;
-  const review = carried ? carried.review : ended !== null ? "skipped" : await maybeStartReviewPass(run);
+  const review = carried ? carried.review : ended !== null ? "skipped" : await maybeStartReviewPass(run, ownCommit, wrote);
   // The acceptance checker, once the review pass (if any) has settled — its
   // own settle comes back here — and before the pull request and the
   // deliverable gate: the checker's verdict decides whether either is due, and
@@ -13957,15 +13959,36 @@ export function reviewPassTask(finished: Pick<CodingRun, "filesTouched">): strin
 type ReviewPassOutcome = "started" | "skipped" | "refused";
 
 /**
+ * Has a review pass already completed on this run's chain (itself and the runs
+ * it resumed, 20 back), with nothing committed since? What stood when a pass
+ * began, and what it committed itself, is not new (TASK-1182).
+ */
+function reviewedAlready(finished: CodingRun, ownCommit: string | null): boolean {
+  const runs = loadRuns();
+  const passes: CodingRun[] = [];
+  let at: CodingRun | undefined = finished;
+  for (let hops = 0; at && hops <= 20; hops++) {
+    const { id, resumedFrom }: CodingRun = at;
+    passes.push(...runs.filter((r) => r.status === "completed" && (r.reviewOf === id || (r.id === id && r.reviewOf !== null))));
+    at = resumedFrom ? runs.find((r) => r.id === resumedFrom) : undefined;
+  }
+  if (passes.length === 0) return false;
+  const folderCommits = (run: CodingRun) => run.multiFolder?.folders.map((f) => f.commit) ?? [];
+  const reviewed = new Set(passes.flatMap((p) => [p.headAtStart, p.commit, ...folderCommits(p)]));
+  return [ownCommit, ...folderCommits(finished)].every((commit) => !commit || reviewed.has(commit));
+}
+
+/**
  * One automatic follow-up run when the owner has switched the review pass on.
  *
  * The guards make it a pass and never a loop: only after a run that COMPLETED
- * and touched files, and never after a run that is itself a review pass
- * (reviewOf set). startRun re-checks the owner's switch, readiness and the
- * one-run-at-a-time slot, so this can refuse for the same reasons any start
- * can — and a refusal is a logged line, never an error the settled run feels.
+ * and changed a file in its own folder or committed, never twice over the same
+ * work, and never after a run that is itself a review pass (reviewOf set).
+ * startRun re-checks the owner's switch, readiness and the one-run-at-a-time
+ * slot, so this can refuse for the same reasons any start can — and a refusal
+ * is a logged line, never an error the settled run feels.
  */
-async function maybeStartReviewPass(finished: CodingRun): Promise<ReviewPassOutcome> {
+async function maybeStartReviewPass(finished: CodingRun, ownCommit: string | null, wrote: string[]): Promise<ReviewPassOutcome> {
   if (finished.status !== "completed") return "skipped";
   if (finished.reviewOf !== null || finished.acceptanceOf !== null) return "skipped";
   // A review-loop turn has already had its work reviewed — by GitHub's own
@@ -13977,7 +14000,13 @@ async function maybeStartReviewPass(finished: CodingRun): Promise<ReviewPassOutc
   if (finished.team) return "skipped";
   // A draft round wrote its acceptance list, not the project: reviewed already.
   if (draftRoundSettle(finished)) return "skipped";
-  if (finished.filesTouched.length === 0) return "skipped";
+  // A file outside the run's folder is on the list as an absolute path
+  // (relativeToRun): a report written elsewhere is nothing a pass could review.
+  // Nor is a commit that holds only the favicons the box drew while it worked
+  // (one the run wrote itself is its work).
+  const inFolder = finished.filesTouched.filter((file) => !path.isAbsolute(file));
+  if (inFolder.length === 0 ? !ownCommit : inFolder.every((file) => BOX_FAVICONS.includes(file) && !wrote.includes(file))) return "skipped";
+  if (reviewedAlready(finished, ownCommit)) return "skipped";
   // The settle's own commit of this work failed (the folder belongs to another
   // repository, git refusing): the box has already said it cannot keep what a
   // pass would review, and the pass would resume into the same wall — 36 of
@@ -16693,6 +16722,8 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // Read now, not after the commit below: the owner's Kill clears it while the
   // group it named may still be on its way out.
   const leftRunning = run.leftover;
+  // Read before the commit lists its files too: what the run's own tools wrote.
+  const wrote = [...run.filesTouched];
   // The settle's own question about it, when it is still being asked
   // (noteRunLeftover): its answer, not the provisional one, decides below.
   const leftoverCheck = leftoverChecks.get(run.id);
@@ -16777,7 +16808,7 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     // that is gone. The planner works in the project itself and keeps them.
     try {
       if (run.team && run.team.role !== "planner") return;
-      await reviewAndShip(run, state.endRequested);
+      await reviewAndShip(run, state.endRequested, wrote);
     } finally {
       // The copies the owner limited to this one run go once it is over — here,
       // at the END of the chain and not at the settle above it: the deliverable
