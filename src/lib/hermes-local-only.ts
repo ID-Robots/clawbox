@@ -42,10 +42,11 @@ import { getLocalAiOpenAiBaseUrl } from "@/lib/local-ai-runtime";
 import { getLocalAiToken } from "@/lib/local-ai-token";
 import { reconcileHermesChannelAudio } from "@/lib/stt-channel";
 
-/** The keys OpenClaw's half of the switch keeps its state in (the exclusive route). */
+/** One switch for both editions (the exclusive route). */
 const MODE_KEY = "local_only_mode";
-const SAVED_PRIMARY_KEY = "local_only_saved_primary";
-const SAVED_JOBS_KEY = "local_only_saved_session_overrides";
+/** This half's own: what waits here to be given back outlives a change to OpenClaw, whose switch saves its state too. */
+const SAVED_PRIMARY_KEY = "local_only_hermes_primary";
+const SAVED_JOBS_KEY = "local_only_hermes_jobs";
 /** Set when the lock was on before the mode was: it is not the mode's to take off. */
 const KEPT_LOCK_KEY = "local_only_kept_lock";
 
@@ -185,11 +186,16 @@ async function savedConfigs(): Promise<Record<string, string>> {
   return {};
 }
 
-/** `into` with every value the layer holds that it lacks and `from` has. */
+const isEmptied = (value: unknown): boolean => isTree(value) && Object.values(value).every(isEmptied);
+
+/** `into` with every value the layer holds that it lacks and `from` has, less the empty blocks Hermes leaves of the layer's own. */
 function filled(into: Tree, from: Tree, layer: Tree): Tree {
   const out = { ...into };
   for (const [key, held] of Object.entries(layer)) {
-    if (from[key] === undefined) continue;
+    if (from[key] === undefined) {
+      if (isEmptied(out[key])) delete out[key];
+      continue;
+    }
     if (out[key] === undefined) out[key] = from[key];
     else if (isTree(held) && isTree(out[key]) && isTree(from[key])) out[key] = filled(out[key], from[key], held);
   }
@@ -333,11 +339,7 @@ async function editJob(job: PinnedJob, args: string[]): Promise<boolean> {
   return r?.code === 0;
 }
 
-/**
- * What a switch-on saved, or null. OpenClaw's half of the switch keeps an
- * object under the same key, left there when the box changed edition: only a
- * list is this one's.
- */
+/** What a switch-on saved, or null. */
 async function savedState(): Promise<{ primary: string; jobs: PinnedJob[] } | null> {
   const [primary, jobs] = await Promise.all([get(SAVED_PRIMARY_KEY), get(SAVED_JOBS_KEY)]);
   return Array.isArray(jobs) ? { primary: typeof primary === "string" ? primary : "", jobs } : null;

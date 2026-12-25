@@ -189,7 +189,7 @@ describe("switching Local-only on and off on Hermes", () => {
     expect(await on.json()).toEqual({ enabled: true });
     expect(await claimed()).toBe(true);
     expect((await readCloudAiLock()).locked).toBe(true);
-    expect((await getAll()).local_only_saved_primary).toBe("clawai/deepseek-v4-flash");
+    expect((await getAll()).local_only_hermes_primary).toBe("clawai/deepseek-v4-flash");
 
     // The owner's profile and a role's own one: one model, and no way off it.
     for (const file of [CONFIG, ROLE_CONFIG]) {
@@ -227,7 +227,7 @@ describe("switching Local-only on and off on Hermes", () => {
     expect(fs.readFileSync(CONFIG, "utf-8")).toBe(OWN);
   });
 
-  /** Hermes' `save_config` as the pinned one has it: every leaf the layer holds goes. */
+  /** Hermes' `save_config` as the pinned one has it: every leaf the layer holds goes, its blocks stay behind empty. */
   const without = (own: unknown, held: Json): Json => Object.fromEntries(Object.entries(own as Json).flatMap(([key, value]) => {
     const over = held[key];
     if (over === undefined) return [[key, value]];
@@ -236,7 +236,7 @@ describe("switching Local-only on and off on Hermes", () => {
   }));
   const save = (file: string, extra: Json = {}) => {
     const held = yaml.load(fs.readFileSync(LAYER, "utf-8")) as Json;
-    fs.writeFileSync(file, yaml.dump({ ...without(yaml.load(fs.readFileSync(file, "utf-8")), held), ...extra }));
+    fs.writeFileSync(file, yaml.dump({ ...without(merged(yaml.load(fs.readFileSync(file, "utf-8")), held), held), ...extra }));
   };
 
   it("gives back what Hermes drops from a config.yaml it saves while the mode is on", async () => {
@@ -307,10 +307,13 @@ describe("switching Local-only on and off on Hermes", () => {
     box.stuckJob = "brief";
     await post(false);
     box.stuckJob = "";
+    // The box may be on OpenClaw in between, whose switch saves its sessions and clears them again.
+    await setMany({ local_only_saved_session_overrides: {} });
+    await setMany({ local_only_saved_session_overrides: undefined });
     // The switch is off; switching it off again tries what is left.
     await post(false);
     expect(jobs()).toEqual([PINNED, FOLLOWS]);
-    expect((await getAll()).local_only_saved_session_overrides).toBeUndefined();
+    expect((await getAll()).local_only_hermes_jobs).toBeUndefined();
   });
 
   it("leaves a cloud AI lock it did not set alone", async () => {
