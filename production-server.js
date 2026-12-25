@@ -337,6 +337,28 @@ const orgMemberWatch = createUpgradeSessionWatch({
   recheckMs: recheckMsFromEnv(process.env.CLAWBOX_WS_SESSION_RECHECK_MS),
 });
 
+// A paired phone's HTTP answer still being sent — a chat reply, a log — was
+// admitted once, like a socket, so it is held to the same watch and cut when
+// its session ends (TASK-3923). Paired phones only: a browser's own login is
+// not looked at again. A project app's request brings the app token instead.
+// A request that arrived whole and has no answer yet is left to answer: it may
+// be the one that ends the session (a password change, two-factor turned on, a
+// factory reset). It is looked at again, so an answer that then streams is cut.
+function attachPairedPhoneWatch(server) {
+  server.prependListener("request", (req, res) => {
+    const app = splitAppTokenPath((req.url || "").split("?")[0]);
+    const key = app ? { appId: app.id, token: app.token, cookie: req.headers.cookie } : req.headers.cookie;
+    const session = app ? appSocketPerson(key) : upgradeSession(key);
+    if (!session?.pd) return;
+    let forget;
+    const hold = (current) => {
+      forget = (app ? appSocketWatch : upgradeSessionWatch).watch(key, current, () => (req.complete && !res.headersSent ? hold(null) : res.destroy()));
+    };
+    hold(session);
+    res.once("close", () => forget());
+  });
+}
+
 /** The watch an admitted socket is held to. */
 function sessionWatchFor(gate, identity) {
   if (!identity || identity.isOwner) return upgradeSessionWatch;
@@ -1160,6 +1182,7 @@ http.Server.prototype.listen = function (...args) {
   // arrives from 127.0.0.1 — see scripts/proxy-peer.js for what trusting
   // loopback also trusts.
   attachProxyPeerGuard(this);
+  attachPairedPhoneWatch(this);
   if (attachAccessLog(this)) {
     console.log("[production-server] HTTP access log enabled");
   }
