@@ -203,7 +203,7 @@ describe("a long paste from the owner", () => {
 describe("a link in the owner's message", () => {
   it("is a chip, and a link the clamp cut in half is text until the message is unfolded", () => {
     const url = "https://github.com/acme/widgets/pull/1196";
-    const text = `see ${url} ${"x".repeat(USER_CLAMP_CHARS - 45)} ${url}/files ${"y".repeat(40)}`;
+    const text = `see ${url} ${"x".repeat(USER_CLAMP_CHARS - 65)} ${url}/files ${"y".repeat(40)}`;
     const msg: ChatRowMessage = { role: "user", text, timestamp: 1 };
     const hrefs = () => screen.queryAllByRole("link").map((a) => a.getAttribute("href"));
     const { rerender } = render(<ChatMessageRow {...rowProps({ msg })} />);
@@ -216,6 +216,9 @@ describe("a link in the owner's message", () => {
     const url = "https://github.com/acme/widgets/pull/1196";
     const draw = (text: string) => render(<ChatMessageRow {...rowProps({ msg: { role: "user", text, timestamp: 1 } })} />);
     draw(`${"x".repeat(USER_CLAMP_CHARS - url.length - 1)} ${url} and more`);
+    expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([url]);
+    cleanup();
+    draw(`${"x".repeat(USER_CLAMP_CHARS - url.length - 2)} ${url} and more`);
     expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([url]);
     cleanup();
     draw(`\`\`\`\n${`${url} `.repeat(25)}\n\`\`\``);

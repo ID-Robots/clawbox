@@ -132,7 +132,7 @@ function ChatMessageRowImpl({
   const clamped = isLongUser && !expanded;
   const shownText = clamped ? words.slice(0, USER_CLAMP_CHARS).trimEnd() : words;
   // A word the clamp cut is no link: half an address opens another page.
-  const linkedLength = clamped && /\S/.test(words[USER_CLAMP_CHARS]) ? shownText.search(/\S*$/) : shownText.length;
+  const linkedLength = clamped && /\S/.test(words[USER_CLAMP_CHARS]) ? words.slice(0, USER_CLAMP_CHARS).search(/\S*$/) : shownText.length;
   // A line with nothing to act on is a whisper between turns; one that failed,
   // or that offers a way on, is a notice with an icon and its buttons.
   const isWhisper = isStopped || (isSystem && isSuccess);
