@@ -30,7 +30,7 @@ import { AI_CLOUD_LOCK_KEY, isCloudAiLocked, readCloudAiLock, storedCloudAiLock,
 import { CONFIG_ROOT, DATA_DIR, get, setMany } from "@/lib/config-store";
 import { runHermesCli } from "@/lib/hermes-cli";
 import { invalidateHermesConfigCache } from "@/lib/hermes-config-cache";
-import { hermesConfigPath, patchHermesConfig, resolveHermesConfigValue } from "@/lib/hermes-config-yaml";
+import { hermesConfigPath, patchHermesConfig, queueHermesConfigWrite, resolveHermesConfigValue } from "@/lib/hermes-config-yaml";
 import { bounceHermesDashboard } from "@/lib/hermes-dashboard-control";
 import { HERMES_LOCAL_PROVIDER, type LocalAiProviderId } from "@/lib/hermes-local-ai";
 import { invalidateModelOptions } from "@/lib/hermes-model-options";
@@ -46,6 +46,8 @@ import { reconcileHermesChannelAudio } from "@/lib/stt-channel";
 const MODE_KEY = "local_only_mode";
 const SAVED_PRIMARY_KEY = "local_only_saved_primary";
 const SAVED_JOBS_KEY = "local_only_saved_session_overrides";
+/** Set when the lock was on before the mode was: it is not the mode's to take off. */
+const KEPT_LOCK_KEY = "local_only_kept_lock";
 
 const LINK = process.env.CLAWBOX_HERMES_MANAGED_LINK || "/etc/hermes";
 const LAYER_DIR = path.join(DATA_DIR, "hermes-managed");
@@ -180,6 +182,10 @@ function filled(into: Tree, from: Tree, layer: Tree): Tree {
  * profile made in the meantime is a copy of the owner's, and is filled from it.
  */
 async function giveBackSettings(): Promise<void> {
+  await queueHermesConfigWrite(fillConfigs);
+}
+
+async function fillConfigs(): Promise<void> {
   const saved = await savedConfigs();
   const layer = await fs.readFile(LAYER_FILE, "utf-8").catch(() => fs.readFile(ENDED_LAYER_FILE, "utf-8")).then(JSON.parse, () => null);
   if (!layer) return;
@@ -329,7 +335,8 @@ async function moved(from: string, to: string): Promise<boolean> {
 /** The lock as it is without this mode: one the mode set goes with it, anyone else's stays. */
 async function lockWithoutMode(): Promise<StoredCloudAiLock> {
   const lock = await readCloudAiLock();
-  return storedCloudAiLock({ locked: lock.pinned || (lock.locked && !(await get(MODE_KEY))), pinned: lock.pinned });
+  const own = Boolean(await get(MODE_KEY)) && !(await get(KEPT_LOCK_KEY));
+  return storedCloudAiLock({ locked: lock.pinned || (lock.locked && !own), pinned: lock.pinned });
 }
 
 /**
@@ -359,7 +366,7 @@ async function putBack(lock: StoredCloudAiLock): Promise<PinnedJob[]> {
   // store that cannot be written leaves the mode on, whole.
   const held = await moved(LAYER_FILE, ENDED_LAYER_FILE);
   try {
-    await setMany({ [AI_CLOUD_LOCK_KEY]: lock, [MODE_KEY]: undefined, [SAVED_PRIMARY_KEY]: undefined, [SAVED_JOBS_KEY]: lost.length > 0 ? lost : undefined });
+    await setMany({ [AI_CLOUD_LOCK_KEY]: lock, [MODE_KEY]: undefined, [KEPT_LOCK_KEY]: undefined, [SAVED_PRIMARY_KEY]: undefined, [SAVED_JOBS_KEY]: lost.length > 0 ? lost : undefined });
   } catch (err) {
     if (held) await moved(ENDED_LAYER_FILE, LAYER_FILE);
     throw err;
@@ -433,6 +440,7 @@ export async function turnHermesLocalOnlyOn(): Promise<{ warning?: string }> {
     await setMany({
       [AI_CLOUD_LOCK_KEY]: storedCloudAiLock({ locked: true, pinned: lock.pinned }),
       [MODE_KEY]: true,
+      [KEPT_LOCK_KEY]: before ? true : undefined,
       [SAVED_PRIMARY_KEY]: primary,
       [SAVED_JOBS_KEY]: [...(saved?.jobs ?? []).filter((job) => !jobs.some((other) => sameJob(job, other))), ...jobs],
     });

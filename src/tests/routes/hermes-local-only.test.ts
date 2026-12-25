@@ -109,6 +109,7 @@ vi.mock("@/lib/stt-channel", async (importOriginal) => ({
 import { GET, POST } from "@/app/setup-api/local-ai/exclusive/route";
 import { readCloudAiLock, writeCloudAiLock } from "@/lib/ai-cloud-lock";
 import { getAll, setMany } from "@/lib/config-store";
+import { queueHermesConfigWrite } from "@/lib/hermes-config-yaml";
 import { followHermesLocalOnly, hermesLocalOnlyModel } from "@/lib/hermes-local-only";
 
 const OWN = `# the owner's own notes
@@ -306,6 +307,28 @@ describe("switching Local-only on and off on Hermes", () => {
     await writeCloudAiLock({ locked: true, pinned: false });
     await post(false);
     expect((await readCloudAiLock()).locked).toBe(true);
+    // Nor through a whole round of the mode, one of them switched on twice.
+    for (const ons of [1, 2]) {
+      for (let i = 0; i < ons; i++) expect((await post(true)).status).toBe(200);
+      expect((await post(false)).status).toBe(200);
+      expect([await claimed(), (await readCloudAiLock()).locked]).toEqual([false, true]);
+    }
+    await writeCloudAiLock({ locked: false, pinned: false });
+    await post(true);
+    await post(false);
+    expect((await readCloudAiLock()).locked).toBe(false);
+  });
+
+  it("gives settings back after a config.yaml write already under way, not under it", async () => {
+    await post(true);
+    save(CONFIG);
+    const other = queueHermesConfigWrite(async () => {
+      const read = fs.readFileSync(CONFIG, "utf-8");
+      await new Promise((done) => setTimeout(done, 300));
+      fs.writeFileSync(CONFIG, `${read}display:\n  skin: mono\n`);
+    });
+    await Promise.all([other, post(false)]);
+    expect(effective()).toEqual({ ...(yaml.load(OWN) as Json), display: { skin: "mono" } });
   });
 
   it("switches off over a saved copy that was never readable", async () => {
