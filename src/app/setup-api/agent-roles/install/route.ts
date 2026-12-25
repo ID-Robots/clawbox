@@ -64,7 +64,7 @@ export async function POST(req: Request) {
         // again. So does making the profile anew where nothing is left of it. A
         // profile left as it is leaves the record as it is.
         const { installedRoleHermesProfile, installRoleOnHermes, roleProfileUnclaimed } = await import("@/lib/agent-roles-hermes");
-        const record = (await readInstalledRoles())[role.id]?.hermes;
+        const record = (await readInstalledRoles(true))[role.id]?.hermes;
         const marked = record && (await installedRoleHermesProfile(role.id));
         if (record && (marked || (await roleProfileUnclaimed(role.id)))) {
           await recordRoleInstalled(role.id, { ...record, removing: true });

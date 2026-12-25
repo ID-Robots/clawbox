@@ -53,7 +53,7 @@ export async function POST(req: Request) {
   try {
     const { getActiveHarness } = await import("@/lib/harness");
     const active = await getActiveHarness();
-    const record = (await readInstalledRoles())[id]?.[active];
+    const record = (await readInstalledRoles(true))[id]?.[active];
     if (!record) {
       if (!(await findAgentRole(id))) return roleFailure(404, "unknown_role", "There is no agent role with that id on this ClawBox.", false);
       return roleFailure(409, "not_installed", "That agent role is not installed.", false);
@@ -81,7 +81,7 @@ export async function POST(req: Request) {
       // nor is one on a runtime that was switched away from meanwhile.
       const { getActiveHarness } = await import("@/lib/harness");
       if ((await getActiveHarness()) !== runtime) return roleChanged();
-      const record = (await readInstalledRoles())[id]?.[runtime];
+      const record = (await readInstalledRoles(true))[id]?.[runtime];
       if (!record || record.installedAt !== installedAt) return roleChanged();
       if (runtime === "openclaw") {
         const { uninstallRoleFromOpenclaw } = await import("@/lib/agent-roles-openclaw");
