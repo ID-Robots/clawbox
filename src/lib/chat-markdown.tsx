@@ -107,8 +107,9 @@ export function LinkGate({ href, link, text }: { href: string; link: React.React
 
 /** First path segments of github.com that are its own pages, not an owner (`github.com/login/device`). */
 const GITHUB_PAGES = new Set([
-  "about", "account", "apps", "codespaces", "collections", "enterprise", "features", "login", "marketplace",
-  "organizations", "orgs", "search", "security", "sessions", "settings", "sponsors", "stars", "topics", "users",
+  "about", "account", "advisories", "apps", "codespaces", "collections", "customer-stories", "enterprise", "features",
+  "issues", "login", "marketplace", "notifications", "organizations", "orgs", "pulls", "resources", "search", "security",
+  "sessions", "settings", "site", "solutions", "sponsors", "stars", "topics", "trending", "users",
 ]);
 
 /**
@@ -233,18 +234,28 @@ export function renderInline(text: string, keyPrefix: string) {
 }
 
 /**
- * The user's own message: the text as typed, with its https links drawn. No
- * other markdown is read in it, code keeps its addresses as text (an open
- * fence runs to the end: a clamped paste may have lost its close), and an http
- * address stays text.
+ * The user's code and markdown links. A fence is one the way `closesFence`
+ * reads it, and an open one runs to the end.
  */
-export function renderUserText(text: string): React.ReactNode {
+const USER_CODE_OR_LINK_RE = /(^[^\S\n]*(`{3,}(?![^\n]*`)|~{3,})[\s\S]*?(?:^[^\S\n]*\2[`~]*[^\S\n]*$|(?![\s\S]))|```[\s\S]*?(?:```|(?![\s\S]))|`[^`\n]+`|\[[^[\]\n]+\]\(https:\/\/(?:[^()\s]|\([^()\s]*\))+\))/gm;
+
+/**
+ * The first `end` characters of the user's own message: the text as typed, with
+ * its https links drawn. No other markdown is read in it, code keeps its
+ * addresses as text, and so does an http address. Code is found in the whole
+ * text: the clamp may cut its close off.
+ */
+export function renderUserText(text: string, end = text.length): React.ReactNode {
+  let at = 0;
   return (
     <HttpsLinksOnly.Provider value={true}>
-      {text.split(/(```[\s\S]*?(?:```|$)|`[^`\n]+`|\[[^[\]\n]+\]\(https:\/\/(?:[^()\s]|\([^()\s]*\))+\))/g).map((seg, i) => {
-        if (i % 2 === 0) return <React.Fragment key={i}>{linkifyPlain(seg, `u-${i}`)}</React.Fragment>;
-        const link = seg.match(/^\[(.+)\]\((https:.+)\)$/);
-        return link && linkChip(link[2]) ? chatLink(link[2], link[1], `u-${i}`) : seg;
+      {text.split(USER_CODE_OR_LINK_RE).map((seg, i) => {
+        if (i % 3 === 2) return null; // the fence's own marks, already in the segment before
+        const shown = seg.slice(0, Math.max(0, end - at));
+        at += seg.length;
+        if (i % 3 === 0) return <React.Fragment key={i}>{linkifyPlain(shown, `u-${i}`)}</React.Fragment>;
+        const link = shown.match(/^\[(.+)\]\((https:.+)\)$/);
+        return link && linkChip(link[2]) ? chatLink(link[2], link[1], `u-${i}`) : shown;
       })}
     </HttpsLinksOnly.Provider>
   );

@@ -239,7 +239,7 @@ function ChatMessageRowImpl({
             ))}
           </div>
         )}
-        {bodyText ? (isUser ? <>{renderUserText(shownText.slice(0, linkedLength))}{shownText.slice(linkedLength)}{clamped && '…'}</> : renderText(bodyText, t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, false, msg.role === 'assistant' ? commandLabels(t, terminal) : undefined)) : null}
+        {bodyText ? (isUser ? <>{renderUserText(words, linkedLength)}{shownText.slice(linkedLength)}{clamped && '…'}</> : renderText(bodyText, t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, false, msg.role === 'assistant' ? commandLabels(t, terminal) : undefined)) : null}
         {isLongUser && (
           <button
             type="button"

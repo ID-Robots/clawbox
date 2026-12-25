@@ -212,7 +212,7 @@ describe("a link in the owner's message", () => {
     expect(hrefs()).toEqual([url, `${url}/files`]);
   });
 
-  it("is a chip when the clamp falls right after it, and stays text in a fence the clamp left open", () => {
+  it("is a chip when the clamp falls right after it, and stays text in code the clamp left open", () => {
     const url = "https://github.com/acme/widgets/pull/1196";
     const draw = (text: string) => render(<ChatMessageRow {...rowProps({ msg: { role: "user", text, timestamp: 1 } })} />);
     draw(`${"x".repeat(USER_CLAMP_CHARS - url.length - 1)} ${url} and more`);
@@ -222,6 +222,9 @@ describe("a link in the owner's message", () => {
     expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([url]);
     cleanup();
     draw(`\`\`\`\n${`${url} `.repeat(25)}\n\`\`\``);
+    expect(screen.queryAllByRole("link")).toEqual([]);
+    cleanup();
+    draw(`${"x".repeat(USER_CLAMP_CHARS - url.length - 20)} \`curl ${url} -o ${"y".repeat(40)}\``);
     expect(screen.queryAllByRole("link")).toEqual([]);
   });
 });

@@ -236,6 +236,7 @@ describe("link chips", () => {
     [`${REPO}/issues/new`, "web", "github.com"],
     [`${REPO}/blob/main/README.md`, "web", "github.com"],
     ["https://github.com/login/device", "web", "github.com"],
+    ["https://github.com/notifications/subscriptions", "web", "github.com"],
     ["https://github.com.example.com/acme/widgets/pull/1", "web", "github.com.example.com"],
     ["https://github.com@example.com/acme/widgets/pull/1", "web", "example.com"],
     ["https://docs.example.com:8443/a/long/path?q=1", "web", "docs.example.com:8443"],
@@ -292,11 +293,18 @@ describe("link chips", () => {
     "[open](http://example.com) [open](javascript:alert(1)) javascript:alert(1)",
     "run `curl https://example.com/x`",
     "```\ncurl https://example.com/x\n```",
+    "~~~\ncurl https://example.com/x\n~~~",
+    "````\n```\ncurl https://example.com/x\n```\nhttps://example.com/y\n````",
     "**bold** # no heading\n- no list",
   ])("draws the user's %j as typed, with no link", (text) => {
     const { container } = render(<div>{renderUserText(text)}</div>);
     expect(links(container)).toEqual([]);
     expect(container.textContent).toBe(text);
+  });
+
+  it("links an address after the user's closed code", () => {
+    const { container } = render(<div>{renderUserText("```a``` https://a.example.com\n~~~\nb\n~~~\nhttps://b.example.com")}</div>);
+    expect(links(container).map((a) => a.text)).toEqual(["https://a.example.com", "https://b.example.com"]);
   });
 
   it("keeps a bracket of the address inside the user's markdown link", () => {
