@@ -324,8 +324,9 @@ type TurnOrigin = { voice?: boolean; asked?: boolean; runKey?: string }
 const VOICE_TRANSCRIBE_TIMEOUT_MS = 180_000
 /**
  * How to end the recording that is open on this page, whichever chat it is in
- * (a tab's own window records too): a new one ends it first, as its own Stop
- * would, so the page never has two microphones open.
+ * (a tab's own window records too): a new one ends it first, so the page never
+ * has two microphones open. It is sent as its own Stop would, unless it is held:
+ * only the release sends that.
  */
 let endOpenRecording: (() => void) | null = null
 // During a skill install the gateway restarts to load the new skill, so
@@ -5628,7 +5629,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const cancelledStatusRef = useRef<VoiceStatus>(IDLE_STATUS)
   // The last recording, kept so a failed transcription can be retried without
   // making the user say it all again.
-  const lastAudioRef = useRef<{ blob: Blob; name: string } | null>(null)
+  const lastAudioRef = useRef<{ blob: Blob; name: string; key: string } | null>(null)
   // Bumped every time the microphone is released, which is every way out of a
   // capture including the panel closing and the component unmounting.
   //
@@ -5644,7 +5645,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // The generation a start already belongs to. One generation starts one
   // capture: a second press landing before React has drawn the first finds it
   // taken, instead of opening a second microphone over it.
-  const stopRecordingRef = useRef<() => void>(() => {})
+  const giveWayRef = useRef<() => void>(() => {})
   const startedGenerationRef = useRef<number | null>(null)
   // A recording cut off by a dropped connection: the stop handler keeps the
   // audio for Retry instead of sending half a message.
@@ -6324,7 +6325,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     streamRef.current = null
     recorderRef.current = null
     if (stream) for (const track of stream.getTracks()) track.stop()
-    if (endOpenRecording === stopRecordingRef.current) endOpenRecording = null
+    if (endOpenRecording === giveWayRef.current) endOpenRecording = null
   }, [])
 
   const abandonRecording = useCallback(() => {
@@ -6430,9 +6431,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       setVoice({ state: 'error', error: availability, message: null, canRetry: false })
       return
     }
-    // Another chat's recording on this page ends here, as its Stop would.
-    if (endOpenRecording !== stopRecordingRef.current) endOpenRecording?.()
-    endOpenRecording = stopRecordingRef.current
+    // Another chat's recording on this page ends here.
+    if (endOpenRecording !== giveWayRef.current) endOpenRecording?.()
+    endOpenRecording = giveWayRef.current
     startedGenerationRef.current = captureGenerationRef.current
     setVoice({ state: 'requesting', error: null, message: null, canRetry: false })
     // The earliest moment the box can know a spoken reply is coming. Kokoro's
@@ -6507,7 +6508,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         return
       }
       const name = recordingFileName(type)
-      lastAudioRef.current = { blob, name }
+      lastAudioRef.current = { blob, name, key: sessionKeyRef.current }
       if (interruptedRef.current) {
         setVoice({ state: 'error', error: 'connection', message: null, canRetry: true })
         return
@@ -6557,7 +6558,6 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     cancelledRef.current = false
     recorder.stop()
   }, [releaseMicrophone])
-  useEffect(() => { stopRecordingRef.current = stopRecording }, [stopRecording])
 
   // `next` is what the composer says once the capture has stopped: idle as a
   // rule, or the reason a held key's recording was not sent.
@@ -6605,6 +6605,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     }
     runHoldAction(action)
   }, [runHoldAction])
+  useEffect(() => {
+    giveWayRef.current = () => { if (holdRef.current) applyHold({ type: 'interrupt' }); else stopRecording() }
+  }, [applyHold, stopRecording])
   // A capture that ended some other way while held — Stop or Cancel clicked,
   // the start refused, the cap reached — ends the hold with it, so the key's
   // release or a later blur cannot cancel a transcription already on its way.
@@ -6722,6 +6725,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const retryTranscribe = useCallback(() => {
     const last = lastAudioRef.current
     if (!last) { setVoice(IDLE_STATUS); return }
+    // Said in another conversation: that one is opened first, and gets the
+    // words. Only one that was closed meanwhile leaves them to this one.
+    if (last.key !== sessionKeyRef.current && (last.key === mainSessionKeyRef.current || tabsRef.current.some(tb => tb.key === last.key))) {
+      void switchSessionRef.current(last.key)
+      // It is in a window of its own, now in front: the words stay kept.
+      if (sessionKeyRef.current !== last.key) return
+    }
     void transcribe(last.blob, last.name)
   }, [transcribe])
 
@@ -6767,24 +6777,34 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       let context: AudioContext | undefined
       try {
         context = new AudioContext(options)
-        const analyser = context.createAnalyser()
-        // The longest look back there is (0.7 s): a hidden tab's timers run once a
-        // second, and what was said since the last look is judged with it.
-        analyser.fftSize = 32768
-        context.createMediaStreamSource(stream).connect(analyser)
-        return { context, analyser }
+        // The longest look back there is (0.7 s at 48 kHz): a hidden tab's timers
+        // run once a second, and what was said since the last look is judged with
+        // it. At a faster rate one analyser holds less, so the next hears later.
+        const analysers: AnalyserNode[] = []
+        let node: AudioNode = context.createMediaStreamSource(stream)
+        while (analysers.length < Math.ceil(context.sampleRate / 48_000)) {
+          const analyser = context.createAnalyser()
+          analyser.fftSize = 32768
+          node.connect(analyser)
+          analysers.unshift(analyser)
+          const later = context.createDelay()
+          later.delayTime.value = analyser.fftSize / context.sampleRate
+          node.connect(later)
+          node = later
+        }
+        return { context, analysers }
       } catch {
         void context?.close()
         return null
       }
     }
-    // 48 kHz whatever the device runs at: a faster one would halve that look
-    // back. A browser that takes a microphone only at its own rate gets that.
+    // 48 kHz whatever the device runs at, or the device's own rate where the
+    // browser takes a microphone at no other.
     const ear = listen({ sampleRate: 48_000 }) ?? listen()
     if (!ear) return
-    const { context, analyser } = ear
+    const { context, analysers } = ear
     void context.resume().catch(() => { /* stays suspended: nothing is judged */ })
-    const samples = new Float32Array(analyser.fftSize)
+    const samples = new Float32Array(analysers.length * 32768)
     const perReading = Math.round(context.sampleRate * LEVEL_EVERY_MS / 1000)
     const watch = createSpeechWatch()
     let heardUntil: number | null = null
@@ -6794,7 +6814,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       if (recorderRef.current?.state !== 'recording') return
       if (context.state !== 'running' || cancelledRef.current) return
       if (heardUntil === null) setSendsItself(true)
-      analyser.getFloatTimeDomainData(samples)
+      analysers.forEach((analyser, i) => analyser.getFloatTimeDomainData(samples.subarray(i * 32768, (i + 1) * 32768)))
       const now = Date.now()
       const missed = Math.round((now - (heardUntil ?? now)) / LEVEL_EVERY_MS)
       heardUntil = now

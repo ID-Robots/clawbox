@@ -24,6 +24,8 @@ vi.mock("@/components/TimezoneAdopter", () => ({ default: () => null }));
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 const sentTexts: string[] = [];
+/** The conversation each of them went to. */
+const sentTo: (string | undefined)[] = [];
 let transcribeCalls = 0;
 let canTranscribe = true;
 let capabilityReads = 0;
@@ -61,9 +63,9 @@ class FakeGatewayWs {
   }
 
   send(raw: string) {
-    const frame = JSON.parse(raw) as { type?: string; id?: string; method?: string; params?: { message?: string } };
+    const frame = JSON.parse(raw) as { type?: string; id?: string; method?: string; params?: { message?: string; sessionKey?: string } };
     if (frame.type !== "req") return;
-    if (frame.method === "chat.send" && frame.params?.message) sentTexts.push(frame.params.message);
+    if (frame.method === "chat.send" && frame.params?.message) { sentTexts.push(frame.params.message); sentTo.push(frame.params.sessionKey); }
     const payload = frame.method === "connect"
       ? { snapshot: { sessionDefaults: { mainSessionKey: "agent:main:main" } } }
       : frame.method === "chat.history"
@@ -110,15 +112,27 @@ class FakeAudioContext {
   }
   /** What the microphone heard last, as an analyser hands it over: newest at the end. */
   createAnalyser() {
-    return {
+    const node = this.createDelay();
+    return Object.assign(node, {
       fftSize: 2048,
       getFloatTimeDomainData: (out: Float32Array) => {
-        const now = Date.now();
+        const now = Date.now() - node.lag() * 1_000;
         for (let i = 0; i < out.length; i++) out[i] = levelAt(now - (out.length - i) * 1_000 / this.sampleRate);
       },
-    };
+    });
   }
-  createMediaStreamSource() { return { connect: () => {} }; }
+  /** Every node hands on what reached it, later by its own delay. */
+  createDelay() {
+    let from = () => 0;
+    const node = {
+      delayTime: { value: 0 },
+      lag: () => from() + node.delayTime.value,
+      connect: (to: { hear: (lag: () => number) => void }) => to.hear(node.lag),
+      hear: (lag: () => number) => { from = lag; },
+    };
+    return node;
+  }
+  createMediaStreamSource() { return this.createDelay(); }
   async resume() {}
   async close() {}
 }
@@ -190,6 +204,7 @@ async function pressAndListen() {
 
 beforeEach(() => {
   sentTexts.length = 0;
+  sentTo.length = 0;
   FakeMediaRecorder.instances.length = 0;
   FakeGatewayWs.last = null;
   transcribeCalls = 0;
@@ -305,8 +320,9 @@ describe("a recording started with one press", () => {
     expect(transcribeCalls).toBe(1);
   });
 
-  it.each([48_000, 96_000])("ends in a hidden tab too, where timers run once a second (device at %i Hz)", async (rate) => {
+  it.each([[48_000, null], [96_000, null], [96_000, "rate"], [192_000, "rate"]] as const)("ends in a hidden tab too, where timers run once a second (device at %i Hz, browser refuses: %s)", async (rate, refuses) => {
     FakeAudioContext.deviceRate = rate;
+    FakeAudioContext.refuses = refuses;
     const button = await desktop();
     holdTime();
     const every = window.setInterval.bind(window);
@@ -417,6 +433,20 @@ describe("the microphone never outlives the chat", () => {
     expect(await screen.findByTestId("voice-retry")).toBeInTheDocument();
   });
 
+  it("retries those words in the conversation they were said in", async () => {
+    await pressAndListen();
+    await speak(500);
+    await act(async () => { FakeGatewayWs.last!.drop(); });
+    await screen.findByTestId("voice-retry");
+    await waitFor(() => expect(screen.getByTestId("chat-new-tab")).toBeEnabled(), { timeout: 10_000 });
+    fireEvent.click(screen.getByTestId("chat-new-tab"));
+    await waitFor(() => expect(screen.getAllByTestId("chat-tab")).toHaveLength(2));
+    expect(screen.getAllByTestId("chat-tab")[0]).toHaveAttribute("aria-selected", "false");
+    fireEvent.click(screen.getByTestId("voice-retry"));
+    await waitFor(() => expect(sentTexts).toEqual(["turn on the lamp"]), { timeout: 10_000 });
+    expect(sentTo).toEqual(["agent:main:main"]);
+  });
+
   it("ends the recording in another chat window, which still sends its words", async () => {
     render(<ChatPopup isOpen onClose={() => {}} windowSession="agent:main:clawbox-abcdefabcdef" windowTitle="Lisbon trip" />);
     const other = await screen.findByTestId("chat-popup");
@@ -428,6 +458,24 @@ describe("the microphone never outlives the chat", () => {
     await waitFor(() => expect(sentTexts).toEqual(["turn on the lamp"]));
     expect(within(other).queryByTestId("voice-stop")).toBeNull();
     expect(transcribeCalls).toBe(1);
+    expect(openTracks).toBe(1);
+  });
+
+  it("sends no held words when another chat window starts recording", async () => {
+    render(<ChatPopup isOpen onClose={() => {}} windowSession="agent:main:clawbox-abcdefabcdef" windowTitle="Lisbon trip" />);
+    const other = await screen.findByTestId("chat-popup");
+    await waitFor(() => expect(within(other).getByTestId("voice-record")).toBeEnabled());
+    fireEvent.click(await desktop());
+    await listening();
+    fireEvent.click(screen.getByTestId("voice-cancel"));
+    await waitFor(() => expect(screen.queryByTestId("voice-cancel")).toBeNull());
+    fireEvent.keyDown(window, { key: HOLD_TO_TALK_KEY });
+    await listening();
+    fireEvent.click(within(other).getByTestId("voice-record"));
+    await within(other).findByTestId("voice-stop");
+    fireEvent.keyUp(window, { key: HOLD_TO_TALK_KEY });
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    expect(transcribeCalls).toBe(0);
     expect(openTracks).toBe(1);
   });
 
