@@ -298,6 +298,56 @@ describe("a run beyond the limit", () => {
     }
   });
 
+  describe("while the shared ChatGPT sign-in has expired for good (TASK-3883)", () => {
+    let copy: string;
+    let busy: string;
+    const queueOpenAI = async (n: number) => {
+      for (let i = 1; i <= n; i++) await lib.startOrQueueRun({ task: `openai ${i}`, directory: "beta", source: "owner", provider: "openai" });
+    };
+    /** Each waiting run as [provider, place, error]. */
+    const waiting = () => lib.listRuns().filter((r) => r.status === "queued").map((r) => [r.provider, r.queued?.position, r.error]).sort((a, b) => Number(a[1]) - Number(b[1]));
+
+    beforeEach(async () => {
+      writeConfig({
+        clawai_token: "claw_test_token", coding_agent_enabled: true, coding_agent_default_directory: projects, coding_agent_max_parallel_runs: 1,
+        anthropic_api_key: "sk-ant-api03-test-key-000000000000000000", coding_agent_openai_shared_signin: true,
+      });
+      fs.writeFileSync(path.join(binDir, "codex"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+      copy = path.join(root, "data", "coding-agent-codex", "auth.json");
+      fs.mkdirSync(path.dirname(copy), { recursive: true });
+      fs.writeFileSync(copy, JSON.stringify({ auth_mode: "chatgptAuthTokens", OPENAI_API_KEY: null, tokens: { id_token: "", access_token: "made-up", refresh_token: "", account_id: "acct-fixture" } }), { mode: 0o600 });
+      busy = (await lib.startOrQueueRun({ task: "busy", directory: "alpha", source: "owner" })).run.id;
+    });
+
+    // The gateway could not renew it: scripts/codex-auth-mirror.js takes the copy away.
+    const signInIsGone = () => fs.rmSync(copy);
+
+    it("starts a queued run on another provider past the OpenAI runs waiting for it", async () => {
+      await queueOpenAI(1);
+      const anthropic = await lib.startOrQueueRun({ task: "three", directory: "gamma", source: "owner", provider: "anthropic" });
+      expect(waiting()).toEqual([["openai", 1, null], ["anthropic", 2, null]]);
+      signInIsGone();
+      fs.writeFileSync(flag, "go");
+      await finished(busy);
+      await vi.waitFor(() => { expect(lib.getRun(anthropic.run.id)?.status).toBe("completed"); }, { timeout: 15_000 });
+      await lib.pumpRunQueue();
+      // Not failed, and still first in line.
+      expect(waiting()).toEqual([["openai", 1, null]]);
+    });
+
+    it("takes a new run on another provider however many of them wait, and tells a new OpenAI one why it cannot start", async () => {
+      await queueOpenAI(lib.MAX_QUEUED_RUNS);
+      signInIsGone();
+      fs.writeFileSync(flag, "go");
+      await finished(busy);
+      await lib.pumpRunQueue();
+      const anthropic = await lib.startOrQueueRun({ task: "three", directory: "gamma", source: "owner", provider: "anthropic" });
+      expect((await finished(anthropic.run.id)).status).toBe("completed");
+      await expect(lib.startOrQueueRun({ task: "four", directory: "delta", source: "owner", provider: "openai" })).rejects.toMatchObject({ kind: "not_ready", message: expect.stringContaining("OpenAI account is not connected") });
+      expect(waiting()).toHaveLength(lib.MAX_QUEUED_RUNS);
+    });
+  });
+
   it("refuses what a start would refuse, at once, rather than queueing it", async () => {
     await lib.startOrQueueRun({ task: "one", directory: "alpha", source: "owner" });
     await expect(lib.startOrQueueRun({ task: "two", directory: "/etc", source: "owner" })).rejects.toMatchObject({ kind: "invalid" });
