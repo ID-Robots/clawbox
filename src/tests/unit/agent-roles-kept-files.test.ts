@@ -6,6 +6,9 @@ import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseAgentRole, type AgentRoleNeeds } from "@/lib/agent-roles";
 
+// Starts real `flock` processes.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
 // What an uninstall keeps of an agent role (TASK-3711, src/lib/agent-role-files.ts),
 // on both runtimes: the files the role or the owner made, and the templates one
 // of them changed, are put in Documents/Agent roles before anything is removed.
