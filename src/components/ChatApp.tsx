@@ -536,6 +536,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   const withdrawingRef = useRef(false)
   // The same, drawn: the composer is held until the message has gone.
   const [withdrawing, setWithdrawing] = useState(false)
+  // A message another surface put in the composer, still to be sent.
+  const handoffPendingRef = useRef(false)
   // The send is waiting out a gateway that is still starting (dispatchSend).
   const [startingUp, setStartingUp] = useState(false)
   // The send is held while a trial's claim sets up ClawBox AI (dispatchSend).
@@ -2063,8 +2065,10 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // No caption invented for a picture-only turn: the bubble draws the picture,
     // which is the message, and the mascot chat says nothing there either.
     const displayText = [fileNames, text].filter(Boolean).join('\n')
-    // Only what is sent: more may have been added while a question was taken back.
-    setInput(prev => (prev.startsWith(input) ? prev.slice(input.length) : prev))
+    // Only what is sent: more may have been added while a question was taken
+    // back, and a message handed over meanwhile has replaced it whole.
+    const handedOver = handoffPendingRef.current
+    setInput(prev => (!handedOver && prev.startsWith(input) ? prev.slice(input.length) : prev))
     setPendingAttachments(prev => prev.filter(a => !staged.includes(a)))
     setAttachmentError(null)
     // Safe here and not later: a thumbnail is only ever rendered by the composer
@@ -2107,7 +2111,6 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // takes it: into the composer, then sent on the render that sees it there
   // (sendMessage reads the composer). This page had no listener, so a card
   // here composed a message nobody sent.
-  const handoffPendingRef = useRef(false)
   useEffect(() => {
     const onMessage = (e: Event) => {
       const text = (e as CustomEvent<ChatMessageDetail>).detail?.text
@@ -2141,10 +2144,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     return () => window.removeEventListener(CHAT_ATTACH_EVENT, onAttach)
   }, [caps.canAttachImages, caps.canAttachDocuments])
   useEffect(() => {
-    if (!handoffPendingRef.current || !input.trim()) return
+    // One that came while a question is being taken back waits for that send.
+    if (!handoffPendingRef.current || !input.trim() || withdrawing) return
     handoffPendingRef.current = false
     void sendMessage()
-  }, [input, sendMessage])
+  }, [input, withdrawing, sendMessage])
 
   // Drain queued sends on connect; flush them as system errors on error.
   // Sequential dispatch preserves user-typed order — chat.send acks fast

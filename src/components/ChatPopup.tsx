@@ -293,10 +293,12 @@ export function speakFailureIsNewest(
  *   after a skill change). Only the first kind is owed a clip: nobody is
  *   waiting to hear a project plan they never asked out loud for, and on a
  *   cold Kokoro that is the most expensive text on this surface to speak.
+ * `background` — nobody pressed anything in the chat for it (the question after
+ *   a skill change), so it never takes back a question the owner has open.
  */
-type QueuedSend = { id: string; text: string; attachments: ChatAttachment[]; voice?: boolean; asked?: boolean }
+type QueuedSend = { id: string; text: string; attachments: ChatAttachment[]; voice?: boolean; asked?: boolean; background?: boolean }
 /** Where a turn came from — see QueuedSend. */
-type TurnOrigin = { voice?: boolean; asked?: boolean }
+type TurnOrigin = { voice?: boolean; asked?: boolean; background?: boolean }
 // The server gives its upstream two minutes. Leave enough room for the upload
 // and response body, while still guaranteeing that a browser-side stall ends
 // in the existing retry UI instead of spinning forever.
@@ -7396,13 +7398,15 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // A message is waiting and the agent is parked on a question: take the
   // question back and end its turn, so the drain below sends the message as a
   // turn of its own (TASK-3977). Whatever way it was queued, before the card
-  // came or after. Refused, the card stays answerable and the message queued.
+  // came or after, except a `background` line, which waits for the answer.
+  // Refused, the card stays answerable and the message queued.
   useEffect(() => {
     if (status !== 'connected') { withdrawTriedRef.current = ''; return }
     const key = sessionKeyRef.current
-    if (!openQuestion || openQuestion.busy || queuedSends.length === 0 || withdrawingKeysRef.current.has(key)) return
+    const newest = queuedSends.filter(q => !q.background).at(-1)
+    if (!openQuestion || openQuestion.busy || !newest || withdrawingKeysRef.current.has(key)) return
     const { id } = openQuestion
-    const attempt = `${id}:${queuedSends[queuedSends.length - 1].id}`
+    const attempt = `${id}:${newest.id}`
     if (withdrawTriedRef.current === attempt) return
     withdrawTriedRef.current = attempt
     withdrawingKeysRef.current.add(key)
@@ -8324,7 +8328,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       // that is still answering, sent through startRun otherwise, which owns
       // the disconnected queue, the Hermes branch and the run bookkeeping.
       // Growing a second, thinner send path here is what would drift next.
-      enqueueRunRef.current(buildSkillChangeMessage(detail))
+      enqueueRunRef.current(buildSkillChangeMessage(detail), { background: true })
     }
     // Treat a primary-AI-provider change the same as a skill install:
     // the gateway is restarting, the chat WS is about to drop, and

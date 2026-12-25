@@ -23,7 +23,7 @@ import ChatApp from "@/components/ChatApp";
 import { I18nProvider } from "@/lib/i18n";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { SKILL_CHANGE_EVENT } from "@/lib/skill-change-message";
-import { CHAT_ATTACH_EVENT } from "@/lib/ui-events";
+import { CHAT_ATTACH_EVENT, CHAT_MESSAGE_EVENT } from "@/lib/ui-events";
 
 // A jsdom mount of `ChatPopup` — the fake gateway handshake, the model seed,
 // the transcript — costs seconds under a full parallel run, and a case does it
@@ -60,7 +60,8 @@ function pendingQuestion(overrides: Record<string, unknown> = {}) {
     // The CANONICAL store key, which is what the gateway records — not
     // necessarily byte-identical to the key the chat bound.
     sessionKey: SESSION,
-    runId: "run-1",
+    // The turn that asked: the one running when the question came.
+    runId: lastRunId(),
     createdAtMs: Date.now(),
     expiresAtMs: Date.now() + 900_000,
     status: "pending",
@@ -132,13 +133,14 @@ class FakeGatewayWs {
     if (frame.method === "chat.abort") {
       // The run's `aborted` frame is broadcast before the ack.
       const works = abortWorks;
-      const { sessionKey } = frame.params as { sessionKey: string };
+      // The run the request NAMES, whatever has started since; the conversation's own without one.
+      const { sessionKey, runId = lastRunId() } = frame.params as { sessionKey: string; runId?: string };
       const answer = () => {
         if (!works) {
           this.emit({ type: "res", id, ok: false, error: { message: "The server is busy." } });
           return;
         }
-        this.emit({ type: "event", event: "chat", payload: { sessionKey, runId: lastRunId(), state: "aborted" } });
+        this.emit({ type: "event", event: "chat", payload: { sessionKey, runId, state: "aborted" } });
         this.emit({ type: "res", id, ok: true, payload: { ok: true, aborted: true } });
       };
       if (heldAborts) heldAborts.push(answer);
@@ -618,6 +620,7 @@ describe("the agent's ask_user question in the ClawBox chat", () => {
 
     it("reaches the assistant at once as its own turn, shown once, and is never the card's answer", async () => {
       await parked();
+      const asking = lastRunId();
 
       say("What is the weather in Sofia?");
 
@@ -627,7 +630,7 @@ describe("the agent's ask_user question in the ClawBox chat", () => {
       expect(order()).toEqual(["chat.send", "question.resolve", "chat.abort", "chat.send"]);
       expect(framesFor("question.resolve")[0].params).toEqual({ id: QUESTION_ID, cancel: true });
       // The turn that asked, by its own id: not whatever runs here by now.
-      expect(framesFor("chat.abort")[0].params).toEqual({ sessionKey: SESSION, runId: "run-1" });
+      expect(framesFor("chat.abort")[0].params).toEqual({ sessionKey: SESSION, runId: asking });
       expect(screen.queryByTestId("chat-queued-send")).toBeNull();
       expect(screen.queryByTestId("chat-ask-user")).toBeNull();
       expect(screen.getAllByText("What is the weather in Sofia?")).toHaveLength(1);
@@ -733,18 +736,39 @@ describe("the agent's ask_user question in the ClawBox chat", () => {
       expect(screen.getByTestId("chat-stop")).toBeTruthy();
     });
 
-    // The voice transcript and the box's own lines leave through `enqueueRun`.
-    it("does the same for a line that was not typed", async () => {
+    // The hand-off buttons and Fix-My-Error push straight onto the queue.
+    it("does the same for a message a button sent", async () => {
       listed = [pendingQuestion()];
       await mountReady();
       await screen.findByTestId("chat-ask-user");
 
       act(() => {
+        window.dispatchEvent(new CustomEvent(CHAT_MESSAGE_EVENT, { detail: { text: "Build me a timer." } }));
+      });
+
+      await waitFor(() => expect(sentTexts()).toEqual(["Build me a timer."]));
+      expect(order()).toEqual(["question.resolve", "chat.abort", "chat.send"]);
+    });
+
+    it("keeps the question when only the box's own line after a skill change is waiting", async () => {
+      await parked();
+
+      act(() => {
         window.dispatchEvent(new CustomEvent(SKILL_CHANGE_EVENT, { detail: { action: "installed", name: "Weather" } }));
       });
 
-      await waitFor(() => expect(sentTexts()).toHaveLength(1));
-      expect(order()).toEqual(["question.resolve", "chat.abort", "chat.send"]);
+      await screen.findByTestId("chat-queued-send");
+      await settleFrames();
+      expect(order()).toEqual(["chat.send"]);
+      expect(screen.getByTestId("chat-ask-user-send")).toBeTruthy();
+
+      // The owner's own message does take it back, and both go, in order.
+      say("second");
+      await waitFor(() => expect(sentTexts()).toHaveLength(2));
+      expect(order()).toEqual(["chat.send", "question.resolve", "chat.abort", "chat.send"]);
+      expect(sentTexts()[1]).toContain("skills were just updated");
+      finish("It works.");
+      await waitFor(() => expect(sentTexts()[2]).toBe("second"));
     });
 
     it("neither loses nor repeats the message when the gateway refuses to take the question back", async () => {
@@ -858,6 +882,30 @@ describe("the agent's ask_user question in the ClawBox chat", () => {
 
       act(() => heldAborts?.[0]());
       await waitFor(() => expect(sentTexts()).toEqual(["for the first tab"]));
+    });
+
+    it("ends the turn that asked, not one started since", async () => {
+      heldAborts = [];
+      await parked();
+      const asking = lastRunId();
+      say("second");
+      await waitFor(() => expect(heldAborts).toHaveLength(1));
+
+      fireEvent.click(screen.getByTestId("chat-new-tab"));
+      await waitFor(() => expect(screen.queryByText("hello")).toBeNull());
+      say("elsewhere");
+      await waitFor(() => expect(sentTexts()).toEqual(["hello", "elsewhere"]));
+      expect(lastRunId()).not.toBe(asking);
+
+      act(() => heldAborts?.[0]());
+      await act(settleFrames);
+      expect(framesFor("chat.abort").map((frame) => frame.params)).toEqual([{ sessionKey: SESSION, runId: asking }]);
+      // The later turn is still the live one here, and nobody is told it stopped.
+      expect(screen.getByTestId("chat-stop")).toBeTruthy();
+      expect(screen.queryByText("Stopped.")).toBeNull();
+
+      fireEvent.click(screen.getAllByTestId("chat-tab").find((el) => el.getAttribute("data-session-key") === SESSION)!);
+      await waitFor(() => expect(sentTexts()).toEqual(["hello", "elsewhere", "second"]));
     });
 
     it("lets the gateway, not this browser's clock, say the question is over", async () => {
@@ -988,6 +1036,27 @@ describe("the agent's ask_user question in the desktop Chat app (TASK-2943)", ()
     await waitFor(() => expect(sentTexts()).toEqual(["hello", "second"]));
     expect(composer().readOnly).toBe(false);
     expect(composer().value).toBe("");
+  });
+
+  it("keeps a message handed over while the question is being taken back whole", async () => {
+    heldAborts = [];
+    await mountApp();
+    say("hello");
+    await waitFor(() => expect(sentTexts()).toEqual(["hello"]));
+    await raise();
+    say("fix");
+    await waitFor(() => expect(heldAborts).toHaveLength(1));
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(CHAT_MESSAGE_EVENT, { detail: { text: "fix the deployment" } }));
+    });
+    act(() => heldAborts?.[0]());
+
+    await waitFor(() => expect(sentTexts()).toEqual(["hello", "fix"]));
+    // It meets a running turn, as any hand-off then does: in the composer, all of it.
+    await act(settleFrames);
+    expect(composer().value).toBe("fix the deployment");
+    expect(sentTexts()).toHaveLength(2);
   });
 
   it("keeps the message out of a card a reload brought back", async () => {
