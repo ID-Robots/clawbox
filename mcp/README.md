@@ -431,9 +431,8 @@ the result rather than in the tool description because they are conditional,
 and because description text is paid for in the `tools/list` payload on every
 turn. The key is always present on a status result, and the array is often
 empty: a box no caveat applies to gets `notes: []`, never a missing field. An
-unpaired box gets `protection: null` and a note saying so, the same way the
-shelf shield publishes no verdict for one — and the edition that cannot run
-ClawKeep (above) answers in prose, with no `protection` and no `notes` at all.
+unpaired box, on either edition, gets `protection: null` and a note saying so,
+the same way the shelf shield publishes no verdict for one.
 
 `screen_capture` resolves the display from `CLAWBOX_VNC_DISPLAY`, then
 `~/.cache/clawbox/vnc-display.env`, then `:0` — the harness spawns this server
