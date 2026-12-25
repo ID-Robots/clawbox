@@ -10512,7 +10512,9 @@ step_openclaw_tts() {
     # CLI would read and write /root/.hermes/config.yaml while the dashboard
     # serves /home/clawbox/.hermes/config.yaml: every write "succeeds", and the
     # box never speaks. `runHermesCli` pins HOME for the same reason.
-    hermes_tts_cli() { as_clawbox env HOME="$CLAWBOX_HOME" "$HERMES_TTS_BIN" "$@"; }
+    # HERMES_MANAGED_DIR: past Local-only mode's layer (TASK-3993), under which
+    # Hermes refuses these writes. This step sets up the owner's own config.
+    hermes_tts_cli() { as_clawbox env HOME="$CLAWBOX_HOME" HERMES_MANAGED_DIR=/nonexistent "$HERMES_TTS_BIN" "$@"; }
     local HERMES_TTS_PROVIDER="clawbox-local"
     # The command Hermes will run. The placeholders are Hermes' own; the
     # example in its tool ships them unquoted, so they are unquoted here too.

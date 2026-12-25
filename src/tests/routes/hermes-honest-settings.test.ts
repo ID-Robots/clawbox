@@ -27,6 +27,8 @@ vi.mock("@/lib/config-store", () => ({
   get: vi.fn(async () => undefined),
   set: vi.fn(async () => {}),
   setMany: vi.fn(async () => {}),
+  CONFIG_ROOT: "/nonexistent",
+  DATA_DIR: "/nonexistent/data",
 }));
 
 function post(body: unknown): Request {
@@ -90,13 +92,14 @@ describe("Local-only mode on Hermes", () => {
     // `OpenclawUnavailableError` on Hermes. The catch-all turned that into a
     // 500 whose body SettingsApp painted verbatim: "The OpenClaw CLI is not
     // available on this edition." That is our internals, in an error colour,
-    // for a control we chose to show them.
+    // for a control we chose to show them. Hermes has its own half since
+    // TASK-3993, and with no model on this box that is what it says.
     const route = await import("@/app/setup-api/local-ai/exclusive/route");
     const res = await route.POST(post({ enabled: true }));
     const body = await res.json();
 
-    expect(res.status).toBe(501);
-    expect(body.supported).toBe(false);
+    expect(res.status).toBe(400);
+    expect(body.error).toMatch(/Local AI/);
     expect(body.error).not.toMatch(/CLI/i);
   });
 
@@ -104,8 +107,7 @@ describe("Local-only mode on Hermes", () => {
     const route = await import("@/app/setup-api/local-ai/exclusive/route");
     const body = await (await route.GET()).json();
 
-    expect(body.enabled).toBe(false);
-    expect(body.supported).toBe(false);
+    expect(body).toEqual({ enabled: false });
   });
 });
 

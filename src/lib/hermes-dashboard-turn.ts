@@ -425,6 +425,8 @@ export interface DashboardTurnRequest {
   readonly text: string;
   readonly model?: string;
   readonly provider?: string;
+  /** Switch a resumed session for this turn alone; Hermes puts its own model back after it. */
+  readonly modelForThisTurnOnly?: boolean;
   readonly reasoning?: string;
   /**
    * Whether `provider` is a user-defined provider (a `providers.<slug>` entry
@@ -1225,7 +1227,7 @@ export async function openDashboardTurn(req: DashboardTurnRequest): Promise<Dash
           method: "slash.exec",
           params: {
             session_id: transportSid,
-            command: `/model ${req.model}${req.provider ? ` --provider ${req.provider}` : ""} --session`,
+            command: `/model ${req.model}${req.provider ? ` --provider ${req.provider}` : ""} ${req.modelForThisTurnOnly ? "--once" : "--session"}`,
           },
         }),
       );

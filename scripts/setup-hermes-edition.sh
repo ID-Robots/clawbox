@@ -316,6 +316,15 @@ printf '[Service]\nEnvironment=CLAWBOX_EDITION=%s\n' "$EDITION" \
   || fail "could not write the edition drop-in at $EDITION_DROPIN"
 log "wrote edition lock (CLAWBOX_EDITION=$EDITION)"
 
+# Where Local-only mode puts Hermes' managed config layer (TASK-3993,
+# src/lib/hermes-local-only.ts): a link into data/, which points at nothing
+# until the switch is on. Somebody's own /etc/hermes is left alone; the switch
+# then refuses.
+if [ ! -e /etc/hermes ] || [ -L /etc/hermes ]; then
+  ln -sfn "$PROJECT_DIR/data/hermes-managed" /etc/hermes \
+    || fail "could not link /etc/hermes — Local-only mode cannot be switched on"
+fi
+
 systemctl daemon-reload
 
 # ── 4b. Hermes SKU only: remove the OpenClaw gateway. ───────────────────────

@@ -99,3 +99,17 @@ describe("ClawBox AI on Hermes is connected only when a credential exists", () =
     expect(summary.providers.find((p) => p.id === "openrouter")?.state).toBe("disconnected");
   });
 });
+
+describe("the box's own model on Hermes (TASK-3993)", () => {
+  it("is listed while the chat is on a cloud provider, once Local AI is set up", async () => {
+    const live = catalogue(true);
+    live.providers.push({ id: "clawlocal", name: "clawlocal", authenticated: true, isUserDefined: true, source: "user-config", total: 1, models: [] });
+    getModelOptions.mockResolvedValue(live);
+    const row = async () => (await readProviderStatus()).providers.find((p) => p.section === "localAi");
+    expect(await row()).toBeUndefined();
+
+    const store = (await import("@/lib/config-store")) as unknown as { get: Mock };
+    store.get.mockImplementation(async (key: string) => (key === "local_ai_provider" ? "llamacpp" : null));
+    expect(await row()).toMatchObject({ id: "clawlocal", state: "connected", isDefault: false });
+  });
+});

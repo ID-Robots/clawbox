@@ -228,6 +228,10 @@ async function applyLocalAi(options: {
     );
   }
 
+  // Late, because that module reads this one's names.
+  if (await get("local_only_mode")) {
+    await (await import("@/lib/hermes-local-only")).followHermesLocalOnly({ provider: options.provider, model });
+  }
   invalidateModelOptions();
   // The ownership record the removal reads; best effort — an unrecorded value
   // is merely one ClawBox will not take back.

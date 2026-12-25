@@ -259,6 +259,12 @@ describe("carrying the picked model onto a conversation already in progress", ()
     expect(command).not.toContain("--once");
   });
 
+  it("lends a session the model for one turn when the route asks for that (Local-only mode, TASK-3993)", async () => {
+    const { turn, socket } = await connect({ sessionId: "20260823_185842_1eabd5", model: "gemma4-e2b-it-q4_0", provider: "clawlocal", modelForThisTurnOnly: true });
+    expect(socket.method("slash.exec")?.params).toMatchObject({ command: "/model gemma4-e2b-it-q4_0 --provider clawlocal --once" });
+    expect(turn?.model).toBe("gemma4-e2b-it-q4_0");
+  });
+
   it("does not pay for a switch when the session already runs that model", async () => {
     // The switch rebuilds the agent's client — ~3.3s measured on the bench box,
     // most of a fast turn. Re-asserting it every turn would hand back the whole

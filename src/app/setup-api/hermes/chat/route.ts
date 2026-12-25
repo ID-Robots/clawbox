@@ -1524,8 +1524,14 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
     }
   }
 
-  const rawModel = staff ? "" : typeof body.model === "string" ? body.model.trim() : "";
-  const rawProvider = staff ? "" : typeof body.provider === "string" ? body.provider.trim() : "";
+  // Local-only mode (TASK-3993): every turn, staff's and a role's too, names the
+  // box's model, so a conversation opened on a cloud model is moved off it.
+  // Loaded only then: the module brings the box's whole local-model code along.
+  const localOnly = (await getStored("local_only_mode"))
+    ? await (await import("@/lib/hermes-local-only")).hermesLocalOnlyModel()
+    : null;
+  const rawModel = localOnly ?? (staff ? "" : typeof body.model === "string" ? body.model.trim() : "");
+  const rawProvider = localOnly ? HERMES_LOCAL_REASONING_PROVIDER : staff ? "" : typeof body.provider === "string" ? body.provider.trim() : "";
   let rawReasoning = typeof body.reasoning === "string" ? body.reasoning.trim() : "";
   const requestedSessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
   if (requestedSessionId && !SESSION_ID_RE.test(requestedSessionId)) {
@@ -1618,7 +1624,8 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
 
   // Canonical slug OR a user-defined provider the live dashboard reports.
   if (wantsProvider) {
-    const known = payload ? isAllowedProvider(payload, rawProvider) : isHermesCliProvider(rawProvider);
+    // The box's own pick needs no catalogue, which is empty while the switch restarts the dashboard.
+    const known = localOnly !== null || (payload ? isAllowedProvider(payload, rawProvider) : isHermesCliProvider(rawProvider));
     if (!known) {
       return NextResponse.json({ error: "Unknown provider" }, { status: 400 });
     }
@@ -2068,6 +2075,9 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
           ...(rawModel ? { model: rawModel } : {}),
           ...(wantsProvider ? { provider: rawProvider } : {}),
           ...(reportedUserDefined === undefined ? {} : { providerIsUserDefined: reportedUserDefined }),
+          // Nothing names a staff or role chat's model once the mode is off, so
+          // theirs is only lent the box's: it goes back after each turn.
+          ...(localOnly && (staff || role) ? { modelForThisTurnOnly: true } : {}),
           ...(rawReasoning ? { reasoning: rawReasoning } : {}),
           ...(rawSessionId ? { sessionId: rawSessionId } : {}),
           ...(staff ? { profile: staff.profile, cwd: staff.folder, denyApprovals: true } : role ? { profile: role.profile } : {}),

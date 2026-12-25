@@ -219,14 +219,14 @@ function withoutKey<T>(record: Record<string, T>, key: string): Record<string, T
 /** An engine whose extra settings are worth drawing: here, and not switched off. */
 const usable = (entry: LocalModelEntry) => entry.installed && entry.enabled !== false;
 
-export default function LocalAiPanel({ active, edition }: { active: boolean; edition: string | null }) {
+export default function LocalAiPanel({ active }: { active: boolean; edition: string | null }) {
   const { t, locale } = useT();
   /**
    * What the red banner is allowed to say about a refused change.
    *
    * The banner paints the server's `error` verbatim, which is how "The
    * OpenClaw CLI is not available on this edition." once reached a Hermes
-   * owner (see the local-only route's UNSUPPORTED block). The config-mutation
+   * owner. The config-mutation
    * conflict is the same shape and reads worse — it tells the owner to re-run
    * a command they have never typed — so it is claimed here and answered in
    * the box's own language.
@@ -407,17 +407,15 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => setEmbedNotOffered((was) => (typeof d?.localOffered === "boolean" ? !d.localOffered : was)))
       .catch(() => {});
-    if (edition !== "hermes") {
-      fetch("/setup-api/local-ai/exclusive", { cache: "no-store" })
-        .then((r) => r.json())
-        .then((d) => setLocalOnly(!!d.enabled))
-        .catch(() => setLocalOnly(false));
-    }
+    fetch("/setup-api/local-ai/exclusive", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => setLocalOnly(!!d.enabled))
+      .catch(() => setLocalOnly(false));
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") void refresh();
     }, 5000);
     return () => clearInterval(timer);
-  }, [active, edition, refresh, refreshRoles]);
+  }, [active, refresh, refreshRoles]);
 
   // The menu closes on a click anywhere else or on Escape, like any menu.
   // Escape hands focus back to the button that opened it — the item that had
@@ -847,9 +845,8 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
         </div>
       )}
 
-      {/* Local-only mode is OpenClaw's fallback-chain machinery; Hermes has no
-          equivalent, so the switch is not offered there. */}
-      {edition !== "hermes" && roles.llm != null && (
+      {/* On both editions, once the box's own model is the chat's or its fallback. */}
+      {(roles.llm != null || localOnly) && (
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] px-4 py-3 flex items-center justify-between gap-4">
           <div className="min-w-0">
             <div className="text-sm font-semibold text-[var(--text-primary)]">{t("localModels.localOnly.title")}</div>

@@ -85,6 +85,13 @@ vi.mock("@/lib/chat-scope-server", () => ({
   noteHermesSession: vi.fn(),
 }));
 
+const localOnly = vi.hoisted(() => ({ model: null as string | null }));
+vi.mock("@/lib/hermes-local-only", () => ({ hermesLocalOnlyModel: async () => localOnly.model }));
+vi.mock("@/lib/config-store", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/config-store")>();
+  return { ...real, get: async (key: string) => (key === "local_only_mode" ? localOnly.model !== null : real.get(key)) };
+});
+
 import { POST } from "@/app/setup-api/hermes/chat/route";
 
 const STAFF = { profile: "clawbox-staff-maria", home: "/h/.hermes/profiles/clawbox-staff-maria", folder: "/h/.hermes/profiles/clawbox-staff-maria/workspace" };
@@ -122,6 +129,7 @@ beforeEach(() => {
   profileMock.mockResolvedValue(STAFF);
   stateHomes.length = 0;
   org.on = false;
+  localOnly.model = null;
   recordReplyMock.mockReset();
   owned.clear();
   recordReplyMock.mockReturnValue({ recorded: [], refused: [] });
@@ -129,6 +137,24 @@ beforeEach(() => {
   guardLoadedMock.mockResolvedValue(true);
   openTurnMock.mockResolvedValue(fakeTurn());
   slashMock.mockResolvedValue({ output: "ok", sessionId: "20261111_100000_abcdef", sessionModel: "", sessionProvider: "" });
+});
+
+describe("Local-only mode (TASK-3993)", () => {
+  beforeEach(() => {
+    localOnly.model = "gemma4-e2b-it-q4_0";
+  });
+
+  it("moves an open conversation onto the box's model, whatever the page still names", async () => {
+    memberMock.mockResolvedValue(null);
+    await POST(post({ message: "hello", model: "claude-opus", provider: "anthropic", sessionId: "20261111_100000_abcdef" }));
+    expect(openTurnMock.mock.calls[0][0]).toMatchObject({ model: "gemma4-e2b-it-q4_0", provider: "clawlocal" });
+    expect(openTurnMock.mock.calls[0][0].modelForThisTurnOnly).toBeUndefined();
+  });
+
+  it("lends a member's conversation the box's model turn by turn: nothing would move it back later", async () => {
+    await POST(post({ message: "hello", sessionId: "20261111_100000_abcdef" }));
+    expect(openTurnMock.mock.calls[0][0]).toMatchObject({ profile: STAFF.profile, model: "gemma4-e2b-it-q4_0", provider: "clawlocal", modelForThisTurnOnly: true });
+  });
 });
 
 describe("a member of staff's command", () => {

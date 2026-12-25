@@ -1216,6 +1216,17 @@ d("register-mcp.sh — the voice under the local-only AI lock", () => {
     expect(r.stdout).toContain("local-only AI is off");
   });
 
+  it("leaves the owner's voice alone while Local-only mode's own layer holds Hermes to the box's (TASK-3993)", () => {
+    writeStore({ ai_cloud_lock: true });
+    writeYaml(`${BASE_CONFIG}${LOCAL_DEF}  provider: elevenlabs\n`);
+    fs.mkdirSync(path.join(root, "data", "hermes-managed"), { recursive: true });
+    fs.writeFileSync(path.join(root, "data", "hermes-managed", "config.yaml"), "{}");
+    const r = run();
+    expect(configCalls()).toEqual([]);
+    expect(fs.existsSync(lockMarker())).toBe(false);
+    expect(r.stdout).toContain("Local-only mode already holds Hermes");
+  });
+
   it("reads a device store it cannot parse as locked", () => {
     fs.mkdirSync(path.dirname(storePath), { recursive: true });
     fs.writeFileSync(storePath, "{ torn");

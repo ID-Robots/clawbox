@@ -665,6 +665,16 @@ export async function preflightSwap(target: Harness, probes: Partial<SwapProbes>
     };
   }
 
+  // Local-only mode is Hermes' own config layer there (TASK-3993): OpenClaw
+  // would show it on over an AI it never moved.
+  if (target === "openclaw" && (await get("local_only_mode")) && (await (await import("@/lib/hermes-local-only")).hermesLocalOnlyModel())) {
+    return {
+      status: 409,
+      code: "local_only_mode",
+      error: "Turn off Local-only mode in Settings → Local AI before changing the harness.",
+    };
+  }
+
   let runs = 0;
   try {
     runs = await p.codingRuns();

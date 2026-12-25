@@ -138,6 +138,11 @@ if [ ! -x "$HERMES_BIN" ]; then
   exit 0
 fi
 
+# Everything below writes the owner's own config. Under Local-only mode's layer
+# (TASK-3993) Hermes drops what the layer holds from each file it saves, and this
+# script makes it save at every boot; a directory that is not there is no layer.
+export HERMES_MANAGED_DIR=/nonexistent
+
 if [ ! -f "$MCP_ENTRY" ]; then
   log "ERROR: MCP entry point missing: $MCP_ENTRY"
   exit 1
@@ -1833,6 +1838,10 @@ if LOCKED:
     # Ours by ADDRESS alone, as the withdrawal below decides it: a `claw_` key
     # on an owner's own endpoint does not make the slot ours to delete — the
     # lock then moves only the selection, and the slot stays as the owner set it.
+    if os.path.exists(os.path.join(os.path.dirname(os.environ["CLAWBOX_DEVICE_STORE"]), "hermes-managed", "config.yaml")):
+        # Local-only mode's own layer (src/lib/hermes-local-only.ts) already
+        # holds Hermes to this voice, and gives the owner's back by going away.
+        say("hold Local-only mode already holds Hermes to this box's own voice")
     ours_slot = not slot_is_empty and base_url.rstrip("/") in OUR_PROXIES
     if provider == LOCAL_PROVIDER:
         if ours_slot:

@@ -25,6 +25,12 @@ already running finish.
 The decision is the box's (POST /setup-api/ai-models/spend-caps/gate, with the
 MCP bearer). Any fault here lets the turn go: a cap that cannot be checked must
 not stop an agent.
+
+LOCAL-ONLY MODE (TASK-3993) refuses here too: this plugin is the one every
+profile of the box loads. The mode's managed layer (src/lib/hermes-local-only.ts)
+moves everything that follows the config onto the box's model; a conversation
+or job that pins a cloud model of its own does not follow it, and is refused
+before the model is asked. A layer that cannot be read refuses as well.
 """
 
 from __future__ import annotations
@@ -37,6 +43,23 @@ logger = logging.getLogger(__name__)
 
 _gate = Gate()
 
+#: Tools that are a cloud AI model whichever provider is set for them.
+CLOUD_AI_TOOLS = frozenset({"image_generate", "video_generate", "x_search"})
+
+
+def local_only_model():
+    """The one model Local-only mode leaves, or None while the mode is off."""
+    try:
+        from hermes_cli.managed_scope import load_managed_config
+    except ImportError:
+        return None  # no managed layer in this Hermes: the mode cannot be on
+    try:
+        model = load_managed_config(strict=True).get("model") or {}
+        return model["default"] if model.get("provider") == "clawlocal" else None
+    except Exception:
+        logger.warning("clawbox_spend_cap: could not read the Local-only layer", exc_info=True)
+        return ""
+
 
 def _current_home():
     try:
@@ -47,7 +70,18 @@ def _current_home():
         return None
 
 
+def pre_tool_call(tool_name=None, **kwargs):
+    if tool_name in CLOUD_AI_TOOLS and local_only_model() is not None:
+        return {"action": "block", "message": "Local-only mode is on, and this needs a cloud AI model. "
+                "Tell the user it is not available until they turn the mode off in Settings → Local AI."}
+    return None
+
+
 def pre_llm_call(model=None, **kwargs):
+    local = local_only_model()
+    if local is not None and model != local:
+        return {"action": "block", "message": "Local-only mode is on, so nothing was sent to %s. To go on here with this "
+                "box's own model, send /model %s --provider clawlocal --session." % (model or "a cloud AI model", local)}
     try:
         home = _current_home()
         agent_id = agent_id_of(home)
@@ -64,3 +98,4 @@ def pre_llm_call(model=None, **kwargs):
 
 def register(ctx) -> None:
     ctx.register_hook("pre_llm_call", pre_llm_call)
+    ctx.register_hook("pre_tool_call", pre_tool_call)

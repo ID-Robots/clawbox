@@ -157,6 +157,33 @@ print(json.dumps([agent_id_of("/srv/box/.hermes"), agent_id_of("/srv/box/.hermes
       .toEqual(["default", "clawbox-staff-ivan", "default"]);
   });
 
+  it("refuses any model but the box's, and cloud AI tools, while Local-only mode's layer is there (TASK-3993)", () => {
+    const out = py<Record<string, { action?: string; message?: string } | null>>(`
+import types
+layer = {}
+def load_managed_config(strict=False):
+    if layer is None:
+        raise ValueError("malformed")
+    return layer
+sys.modules["hermes_cli"] = types.ModuleType("hermes_cli")
+sys.modules["hermes_cli.managed_scope"] = types.SimpleNamespace(load_managed_config=load_managed_config)
+import clawbox_spend_cap as plugin
+out = {"off": plugin.pre_llm_call(model="cloud-model"), "offTool": plugin.pre_tool_call(tool_name="image_generate")}
+layer = {"model": {"provider": "clawlocal", "default": "gemma"}}
+out["cloud"] = plugin.pre_llm_call(model="cloud-model")
+out["box"] = plugin.pre_llm_call(model="gemma")
+out["image"] = plugin.pre_tool_call(tool_name="image_generate")
+out["terminal"] = plugin.pre_tool_call(tool_name="terminal")
+layer = {"model": {"provider": "nous", "default": "x"}}
+out["notOurs"] = plugin.pre_llm_call(model="cloud-model")
+layer = None
+out["unreadable"] = plugin.pre_llm_call(model="gemma")
+print(json.dumps(out))`);
+    for (const allowed of ["off", "offTool", "box", "terminal", "notOurs"]) expect([allowed, out[allowed]]).toEqual([allowed, null]);
+    for (const refused of ["cloud", "image", "unreadable"]) expect([refused, out[refused]?.action]).toEqual([refused, "block"]);
+    expect(out.cloud?.message).toContain("/model gemma --provider clawlocal");
+  });
+
   it("ends a capped agent's turn with the reason, leaves an uncapped one alone, and lets a turn go when the box fails", () => {
     const out = py<Record<string, unknown>>(`
 import tempfile, os, types
@@ -236,14 +263,14 @@ print(json.dumps({"error": error, "seen": seen}))
     expect(out.seen).toEqual([`Bearer ${"a".repeat(32)}`]);
   });
 
-  it("registers the pre_llm_call hook its manifest declares", () => {
+  it("registers the hooks its manifest declares", () => {
     const out = py<string[]>(`import clawbox_spend_cap as plugin
 names = []
 class Ctx:
     def register_hook(self, name, fn): names.append(name)
 plugin.register(Ctx())
 print(json.dumps(names))`);
-    expect(out).toEqual(["pre_llm_call"]);
-    expect(fs.readFileSync(path.join(REPO, "scripts/hermes-plugins/clawbox_spend_cap/plugin.yaml"), "utf-8")).toMatch(/provides_hooks:\n {2}- pre_llm_call/);
+    expect(out).toEqual(["pre_llm_call", "pre_tool_call"]);
+    expect(fs.readFileSync(path.join(REPO, "scripts/hermes-plugins/clawbox_spend_cap/plugin.yaml"), "utf-8")).toMatch(/provides_hooks:\n {2}- pre_llm_call\n {2}- pre_tool_call/);
   });
 });

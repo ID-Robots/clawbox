@@ -159,7 +159,7 @@ Full detail: **[RELEASE-NOTES-4.1.0.md](RELEASE-NOTES-4.1.0.md)**.
 | 📱 **Chat that fits a phone** | A phone opens straight into the chat, with a thumb-sized microphone beside the text box and the provider, model and reasoning pickers folded behind one control so the composer stays one row. |
 | 📊 **Progress card in chat** | A long task reports its steps in the chat as it goes — what is done, what is running, and the agent's own note on the current step. |
 | 🔁 **Switch model mid-chat** | Provider, model and reasoning effort are pills under the message box. Picking another applies to the running agent, with nothing restarted. |
-| 🖥️ **Local AI is one inventory** | **Settings → Local AI** lists every model that can run on the box with Install, Enable and Uninstall on each row. On OpenClaw and dual, **Local-only mode** routes everything to the box and switches every cloud provider off. |
+| 🖥️ **Local AI is one inventory** | **Settings → Local AI** lists every model that can run on the box with Install, Enable and Uninstall on each row. **Local-only mode** routes everything to the box and switches every cloud provider off. |
 
 <p align="center">
   <img src="docs-site/images/4.3/coding-agent-run.png" alt="A finished Coding Agent run: the four files it changed and its commit, buttons to see the diff, continue in the chat or open a terminal, the run's steps, files, duration and tokens, and the screenshots it kept as evidence, showing the app it changed in light and dark" width="800" />
@@ -589,7 +589,7 @@ ClawBox is made by **ID Robots Ltd.**, a robotics and AI company based in Plovdi
 No. The hardware is a **one-time purchase (€749)**. Optional ClawBox AI plans (Pro / Max) add higher usage limits, ClawKeep backups, Remote Desktop, Memory Shard, the Coding Agent and priority support — and you can instead bring your own Claude, GPT, Gemini, OpenRouter or (on OpenClaw) xAI Grok key, sign in with a subscription you already pay for, or run entirely on local models with no external account at all.
 
 **Does ClawBox work without internet?**
-Yes, for local models. **Gemma 4 E2B** (`gemma4-e2b-it-q4_0`, a 3.1 GB Q4_0 build) ships preinstalled on the box's own llama.cpp, and on the OpenClaw and dual editions **Local-only mode** routes every request to it with the cloud providers switched off. Internet is needed only for updates, messaging integrations, browser automation, and optional cloud AI providers.
+Yes, for local models. **Gemma 4 E2B** (`gemma4-e2b-it-q4_0`, a 3.1 GB Q4_0 build) ships preinstalled on the box's own llama.cpp, and **Local-only mode** routes every request to it with the cloud providers switched off. Internet is needed only for updates, messaging integrations, browser automation, and optional cloud AI providers.
 
 **Which AI model answers by default?**
 On ClawBox AI it is **DeepSeek V4 Flash** (`deepseek-v4-flash`), with a 1M-token context window. The Max plan runs the same DeepSeek V4 Flash. You can instead use your own Anthropic, OpenAI, Google or OpenRouter key, sign in with a Claude Pro/Max, ChatGPT Plus/Pro or Google One AI Premium subscription you already pay for, use xAI Grok with an API key or a SuperGrok or X Premium sign-in on the OpenClaw edition, or stay entirely on the box.

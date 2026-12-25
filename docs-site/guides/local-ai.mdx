@@ -133,17 +133,27 @@ want the disk back.
 
 ## Local-only mode
 
-<Note>
-Local-only mode is an **OpenClaw and dual** feature. It is built on the OpenClaw gateway's
-fallback chain, which the Hermes edition has no equivalent of, so the switch is not offered
-there.
-</Note>
-
 Once the box's own model is set as **primary** or **fallback**, a **Local-only mode** switch
 appears in this panel. It routes everything to the local model and switches every cloud AI
 provider off, fallbacks included, and switching it back restores the providers it saved.
 Until the local model has one of those two roles the switch is not drawn — there would be
 nothing for it to route to.
+
+On the **Hermes** edition the switch also covers what Hermes does on its own: background
+tasks such as titles and picture descriptions, sub-agents, memory and scheduled jobs. While
+it is on:
+
+- Speech and transcription use the engines on the box. Without one installed, there is no
+  voice.
+- Making pictures or videos and searching X need a cloud model, so the assistant says they
+  are off.
+- A chat in this box's own window moves to the local model. A Telegram or other channel
+  chat you had put on a cloud model with `/model` is not answered until you change it; the
+  reply says how.
+- Turn it off before you turn Local AI off or change the box to OpenClaw.
+
+Switching it off brings back the provider, the model and every setting you had. If the
+switch cannot finish, the box keeps the AI it had and says so.
 
 On OpenClaw, installing or switching Local AI and the local-only switch take effect without
 restarting the assistant wherever the change can be applied live. Turning Local AI off
@@ -178,7 +188,7 @@ such a server. It works on both editions, OpenClaw and Hermes.
   exact name of the model it runs, and its API key if it asks for one.
 - On **Hermes**, the model must take at least **64,000 tokens** at once (its context
   window). A smaller one is refused.
-- On **OpenClaw**, **Local-only mode** must be off.
+- **Local-only mode** must be off.
 
 ### Connect the engine
 
