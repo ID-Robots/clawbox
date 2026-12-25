@@ -291,7 +291,7 @@ describe("with the mode on, nothing of these goes to the cloud", () => {
 });
 
 /** The gateway start's transcription part, whole, over openclaw.json as it is: what a restart does to it. */
-function gatewayStart(): { changed: boolean; lockApplied: boolean; vision: string | null } {
+function gatewayStart(): { changed: boolean; lockApplied: boolean; vision: string | null; look: string[] } {
   const src = fs.readFileSync(SCRIPT, "utf-8");
   const part = (from: string, to: string) => {
     const start = src.indexOf(from);
@@ -314,7 +314,7 @@ function gatewayStart(): { changed: boolean; lockApplied: boolean; vision: strin
     "json.dump(cfg, open(sys.argv[1], 'w'))",
     "for _file in (globals().get('_clawbox_media_held_to_remove'), _clawbox_audio_mark_to_remove):",
     "    if _file: os.unlink(_file)",
-    "print(json.dumps({'changed': changed, 'lockApplied': _clawbox_lock_applied, 'vision': globals().get('_vision_verdict')}))",
+    "print(json.dumps({'changed': changed, 'lockApplied': _clawbox_lock_applied, 'vision': globals().get('_vision_verdict'), 'look': _clawai_vision_why}))",
   ].join("\n");
   const env = { ...process.env, CLAWBOX_DEVICE_STORE: STORE, CLAWBOX_VISION_PROBE: "", HOME: box.dir };
   const out = execFileSync("python3", ["-c", program, CONFIG], { encoding: "utf-8", env, stdio: ["ignore", "pipe", "pipe"] }).trim().split("\n");
@@ -322,6 +322,7 @@ function gatewayStart(): { changed: boolean; lockApplied: boolean; vision: strin
 }
 
 (hasPython3 ? describe : describe.skip)("the gateway's own start, with the mode on", () => {
+  const NOT_ASKED = "not asked: local-only AI is on";
   const OWN_ROW = { provider: "groq", model: "whisper-large-v3", capabilities: ["audio"] };
   const LAN_ROW = { provider: "openai", model: "whisper-1", baseUrl: "http://nas.lan:8000/v1", capabilities: ["audio"] };
 
@@ -331,7 +332,7 @@ function gatewayStart(): { changed: boolean; lockApplied: boolean; vision: strin
     const starts: ReturnType<typeof gatewayStart>[] = [];
     gateway.restart.mockImplementation(async () => { starts.push(gatewayStart()); });
     await toggle(true);
-    expect(starts).toMatchObject([{ changed: true, lockApplied: true, vision: "unknown" }]);
+    expect(starts).toMatchObject([{ changed: true, lockApplied: true, vision: "unknown", look: [NOT_ASKED] }]);
     const locked = config();
     expect(locked.agents.defaults.imageModel).toEqual({ primary: LOCAL });
     expect(locked.tools.media).toEqual({ models: [], audio: { enabled: false } });
@@ -388,8 +389,10 @@ function gatewayStart(): { changed: boolean; lockApplied: boolean; vision: strin
 
   it("asks the cloud nothing when the settings store cannot be read", () => {
     fs.writeFileSync(STORE, "{ torn");
-    const { vision, lockApplied } = gatewayStart();
-    expect({ vision, lockApplied }).toEqual({ vision: "unknown", lockApplied: true });
+    const linked = structuredClone(LINKED);
+    linked.models.providers.deepseek.baseUrl = "http://127.0.0.1:9";
+    writeConfig(linked);
+    expect(gatewayStart()).toMatchObject({ vision: "unknown", look: [NOT_ASKED], lockApplied: true });
     expect(config().tools.media).toEqual({ models: [], audio: { enabled: false } });
   });
 
