@@ -16,6 +16,8 @@ import {
   type VersionInfo,
 } from "@/components/UpdateRunView";
 import UpdateHandover from "@/components/UpdateHandover";
+import UpdateRawLog from "@/components/UpdateRawLog";
+import { UpdateStepList, UpdateStepMeter } from "@/components/UpdateStep";
 import WeeklyUpdateCheckCard from "@/components/WeeklyUpdateCheckCard";
 import { cleanVersion, shipsOpenclaw } from "@/lib/version-utils";
 import { LINKED_BOXES_FLAG_EVENT, LINKED_BOXES_FLAG_PREF, VIEWER_SCREENS_FLAG_EVENT, VIEWER_SCREENS_FLAG_PREF } from "@/lib/box-switcher";
@@ -623,6 +625,8 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
           </>
           )}
 
+          {status !== "updating" && <UbuntuUpdateCard />}
+
           {/* The weekly check's switch: on by default, and a notice the owner
               gets without opening this screen — so it sits in plain view,
               not behind Advanced. */}
@@ -1006,6 +1010,313 @@ function ComponentCard({
           ? tr("update.updateComponent", "Update {name}", { name })
           : unknown ? tr("update.couldNotCheck", "Couldn't check") : tr("update.upToDateShort", "Up to date")}
       </button>
+    </div>
+  );
+}
+
+/** GET /setup-api/update/ubuntu (src/lib/os-updates.ts; that module is the server's). */
+interface UbuntuPackage { name: string; from: string; to: string; security: boolean }
+interface UbuntuResult { ok: boolean; code: string; error: string; at: number; packages: UbuntuPackage[] }
+interface UbuntuStatus {
+  supported: boolean;
+  running: { action: "check" | "apply"; step: string; detail: string; packages: UbuntuPackage[] } | null;
+  check: UbuntuResult | null;
+  apply: UbuntuResult | null;
+  rebootRequired: boolean;
+}
+
+const UBUNTU_ENDPOINT = "/setup-api/update/ubuntu";
+const UBUNTU_POLL_MS = 1500;
+const UBUNTU_STEPS = ["refresh", "download", "install", "finish"] as const;
+
+function ubuntuStepLabel(step: (typeof UBUNTU_STEPS)[number], tr: ReturnType<typeof useTr>): string {
+  switch (step) {
+    case "refresh": return tr("update.ubuntu.stepRefresh", "Refreshing the package list");
+    case "download": return tr("update.ubuntu.stepDownload", "Downloading the updates");
+    case "install": return tr("update.ubuntu.stepInstall", "Installing the updates");
+    case "finish": return tr("update.ubuntu.stepFinish", "Checking the result");
+  }
+}
+
+/** A failure in the owner's language. */
+function ubuntuFailure(code: string, tr: ReturnType<typeof useTr>): string {
+  switch (code) {
+    case "apt_locked":
+      return tr("update.ubuntu.errorLocked", "Another update is installing packages right now, often Ubuntu's own automatic updates. Try again in a few minutes.");
+    case "clawbox_update":
+      return tr("update.ubuntu.errorClawboxUpdate", "A ClawBox update is running. Update Ubuntu when it has finished.");
+    case "running":
+      return tr("update.ubuntu.errorRunning", "An Ubuntu update is already running.");
+    case "offline":
+      return tr("update.ubuntu.errorOffline", "The box could not reach Ubuntu's update servers. Check its internet connection and try again.");
+    case "interrupted":
+      return tr("update.ubuntu.errorInterrupted", "The last run was cut short. Check for updates again.");
+    case "download":
+      return tr("update.ubuntu.errorDownload", "The updates could not be downloaded, so nothing was installed. Check the internet connection and try again.");
+    case "install":
+      return tr("update.ubuntu.errorInstall", "Not every update was installed. Check for updates again to see what is left.");
+    case "restart":
+      return tr("update.ubuntu.restartFailed", "The box could not be restarted. Try again.");
+    default:
+      return tr("update.ubuntu.errorOther", "Ubuntu could not be updated. Try again.");
+  }
+}
+
+function UbuntuPackageList({ packages, label }: { packages: UbuntuPackage[]; label: string }) {
+  const tr = useTr();
+  return (
+    <ul
+      aria-label={label}
+      // Scrolls by keyboard too: hundreds of rows are the usual case on a box that never did this.
+      tabIndex={0}
+      className="m-0 mt-3 max-h-56 list-none overflow-y-auto rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)] px-3 py-2"
+      data-testid="ubuntu-update-packages"
+    >
+      {packages.map((pkg) => (
+        <li key={pkg.name} className="flex flex-wrap items-baseline gap-x-3 border-b border-[var(--border-subtle)] py-1.5 text-xs last:border-b-0">
+          <span className="min-w-0 break-all font-mono text-gray-100">{pkg.name}</span>
+          {pkg.security && (
+            <span className="shrink-0 rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 text-[10px] font-semibold text-amber-200">
+              {tr("update.ubuntu.security", "Security")}
+            </span>
+          )}
+          <span className="min-w-0 break-all font-mono text-[11px] text-[var(--text-muted)] sm:ml-auto">
+            {pkg.from ? `${pkg.from} → ${pkg.to}` : pkg.to}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * Ubuntu's own package updates, beside the ClawBox update (TASK-2756): look,
+ * read the list, confirm, follow the install the way a ClawBox update is
+ * followed, and restart when Ubuntu asks for it.
+ */
+function UbuntuUpdateCard() {
+  const { locale } = useT();
+  const tr = useTr();
+  const logId = useId();
+  const [status, setStatus] = useState<UbuntuStatus | null>(null);
+  const [refusal, setRefusal] = useState<{ code: string; error: string } | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [confirm, setConfirm] = useState<"apply" | "restart" | null>(null);
+  const [restarting, setRestarting] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
+  // An install seen from this screen: its log is the newest one on the box.
+  const [followed, setFollowed] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      const res = await fetch(UBUNTU_ENDPOINT, { cache: "no-store" });
+      const data = (res.ok ? await res.json() : null) as UbuntuStatus | null;
+      if (typeof data?.supported !== "boolean") return;
+      setStatus(data);
+      if (data.running?.action === "apply") setFollowed(true);
+      if (!data.rebootRequired) setRestarting(false);
+    } catch {
+      /* The box is not answering (a restart): what was last seen stays, and the poll asks again. */
+    }
+  }, []);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const polling = !!status?.running || restarting;
+  useEffect(() => {
+    if (!polling) return;
+    const id = window.setInterval(() => void refresh(), UBUNTU_POLL_MS);
+    return () => window.clearInterval(id);
+  }, [polling, refresh]);
+
+  const start = useCallback(async (action: "check" | "apply") => {
+    setConfirm(null);
+    setRefusal(null);
+    setStarting(true);
+    try {
+      const res = await fetch(UBUNTU_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { code?: unknown; error?: unknown };
+        setRefusal({ code: String(data.code ?? ""), error: typeof data.error === "string" ? data.error : "" });
+      }
+      await refresh();
+    } catch {
+      setRefusal({ code: "", error: "" });
+    } finally {
+      setStarting(false);
+    }
+  }, [refresh]);
+
+  const restart = useCallback(async () => {
+    setConfirm(null);
+    setRefusal(null);
+    setRestarting(true);
+    try {
+      const res = await fetch("/setup-api/system/power", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "restart" }),
+      });
+      if (!res.ok) {
+        setRestarting(false);
+        setRefusal({ code: "restart", error: "" });
+      }
+    } catch { /* it is going down */ }
+  }, []);
+
+  if (!status?.supported) return null;
+
+  const { running, check, apply } = status;
+  const installing = running?.action === "apply";
+  const checking = running?.action === "check" || (starting && !running);
+  const waiting = check?.ok ? check.packages : [];
+  const security = waiting.filter((pkg) => pkg.security).length;
+  const when = (ms: number) => new Date(ms).toLocaleString(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  // The newest answer is the one that counts: a check that worked replaces an older failure.
+  const last = [check, apply].filter((r) => r !== null).sort((a, b) => b.at - a.at)[0];
+  const failure = refusal ?? (!running && last && !last.ok ? last : null);
+  const listLabel = tr("update.ubuntu.waiting", "Ubuntu updates waiting: {count} ({security} security)", { count: waiting.length, security });
+  const logLabel = tr("update.fullLog", "Full update log");
+  const at = Math.max(0, UBUNTU_STEPS.findIndex((id) => id === running?.step));
+  const steps = UBUNTU_STEPS.map((id, i) => ({
+    id,
+    label: ubuntuStepLabel(id, tr),
+    status: i < at ? "completed" as const : i === at ? "running" as const : "pending" as const,
+    ...(i === at && running?.detail ? { detail: running.detail } : {}),
+  }));
+  const secondary = "px-3 py-1.5 rounded-md text-xs font-semibold border border-[var(--border-subtle)] bg-white/[0.04] text-gray-200 hover:bg-white/[0.08] cursor-pointer disabled:cursor-default disabled:opacity-50";
+
+  return (
+    <div className={CARD} data-testid="ubuntu-update" data-running={running?.action}>
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="text-base font-semibold text-gray-100">Ubuntu</div>
+          <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+            {tr(
+              "update.ubuntu.helper",
+              "Package and security updates for the Ubuntu release this box runs. NVIDIA, kernel and boot packages are left as they are.",
+            )}
+          </p>
+        </div>
+        {!installing && waiting.length > 0 && (
+          <span className="shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold tracking-wider text-emerald-300">
+            {tr("update.badgeUpdate", "UPDATE")}
+          </span>
+        )}
+      </div>
+
+      {status.rebootRequired && !installing && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2.5" role="status" data-testid="ubuntu-update-restart">
+          <p className="m-0 min-w-0 flex-1 basis-48 text-xs text-amber-100">
+            <strong className="block text-sm">{tr("update.ubuntu.restartNeeded", "Restart needed")}</strong>
+            {tr("update.ubuntu.restartNeededBody", "Some installed updates take effect after the box restarts.")}
+          </p>
+          <button
+            type="button"
+            onClick={() => setConfirm("restart")}
+            disabled={restarting || !!running}
+            className="rounded-md bg-amber-500 px-3 py-1.5 text-xs font-semibold text-black hover:bg-amber-400 cursor-pointer disabled:cursor-default disabled:opacity-50"
+          >
+            {restarting ? tr("update.ubuntu.restarting", "Restarting…") : tr("update.ubuntu.restartNow", "Restart now")}
+          </button>
+        </div>
+      )}
+
+      {installing ? (
+        <div className="mt-4" data-testid="ubuntu-update-progress">
+          <p className="m-0 mb-3 text-xs text-[var(--text-secondary)]">
+            {tr("update.ubuntu.installing", "Installing Ubuntu updates. Keep the box on; this can take a while.")}
+          </p>
+          <UpdateStepMeter steps={steps} phase="running" label={tr("update.ubuntu.update", "Update Ubuntu")} />
+          <div className="mt-3"><UpdateStepList steps={steps} phase="running" /></div>
+        </div>
+      ) : (
+        <>
+          {failure && (
+            <p className="m-0 mt-4 break-words text-xs leading-relaxed text-red-300" role="alert" data-testid="ubuntu-update-error">
+              {ubuntuFailure(failure.code, tr)}
+              {/* What the step said, where the sentence above cannot name the cause. */}
+              {failure.error && ["download", "install", "failed", "dpkg", "not_started"].includes(failure.code) && (
+                <span className="mt-1 block font-mono text-[11px] text-[var(--text-muted)]">{failure.error}</span>
+              )}
+            </p>
+          )}
+          {check?.ok && (
+            <p className="m-0 mt-4 text-sm text-gray-100" data-testid="ubuntu-update-summary">
+              {waiting.length > 0 ? listLabel : tr("update.ubuntu.upToDate", "Ubuntu is up to date.")}
+              <span className="block text-xs text-[var(--text-muted)]">{tr("update.ubuntu.checkedAt", "Checked {time}", { time: when(check.at) })}</span>
+            </p>
+          )}
+          {waiting.length > 0 && <UbuntuPackageList packages={waiting} label={listLabel} />}
+          {apply?.ok && apply.packages.length > 0 && (
+            <details className="mt-3 text-xs text-[var(--text-muted)]" data-testid="ubuntu-update-installed">
+              <summary className="cursor-pointer">
+                {tr("update.ubuntu.installed", "Installed {time}: {count} packages", { time: when(apply.at), count: apply.packages.length })}
+              </summary>
+              <UbuntuPackageList packages={apply.packages} label={tr("update.ubuntu.installedLabel", "Installed packages")} />
+            </details>
+          )}
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            {waiting.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setConfirm("apply")}
+                disabled={checking || restarting}
+                className="px-3 py-1.5 rounded-md text-xs font-semibold border cursor-pointer disabled:cursor-default disabled:opacity-50 bg-emerald-500/15 border-emerald-500/40 text-emerald-200 hover:bg-emerald-500/25"
+              >
+                {tr("update.ubuntu.update", "Update Ubuntu")}
+              </button>
+            )}
+            <button type="button" onClick={() => void start("check")} disabled={checking || restarting} className={secondary}>
+              {checking ? tr("update.checking", "Checking…") : tr("update.ubuntu.check", "Check for Ubuntu updates")}
+            </button>
+          </div>
+        </>
+      )}
+
+      {followed && (
+        <>
+          <button type="button" onClick={() => setLogOpen((open) => !open)} aria-expanded={logOpen} aria-controls={logId} className={`${secondary} mt-3`}>
+            {logLabel}
+          </button>
+          {logOpen && <UpdateRawLog id={logId} label={logLabel} live={installing} />}
+        </>
+      )}
+
+      {confirm === "apply" && (
+        <ConfirmModal
+          titleId="ubuntu-confirm-title"
+          title={tr("update.ubuntu.confirmTitle", "Update Ubuntu now?")}
+          icon="system_update_alt"
+          confirmLabel={tr("update.ubuntu.confirmAction", "Install updates")}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => void start("apply")}
+        >
+          <p>
+            {tr(
+              "update.ubuntu.confirmBody",
+              "This installs the waiting Ubuntu packages: {count}. It can take from a few minutes to an hour. Keep the box on. The network and the desktop can drop for a moment, and a restart may be needed at the end.",
+              { count: waiting.length },
+            )}
+          </p>
+        </ConfirmModal>
+      )}
+      {confirm === "restart" && (
+        <ConfirmModal
+          titleId="ubuntu-restart-title"
+          title={tr("update.ubuntu.restartTitle", "Restart the box now?")}
+          icon="restart_alt"
+          confirmLabel={tr("update.ubuntu.restartNow", "Restart now")}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => void restart()}
+        >
+          <p>{tr("update.ubuntu.restartBody", "Anything that is running stops, and the box is offline for a few minutes.")}</p>
+        </ConfirmModal>
+      )}
     </div>
   );
 }

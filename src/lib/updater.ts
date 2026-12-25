@@ -199,6 +199,7 @@ import {
 import { installedOpenclawCoreVersion } from "./openclaw-core-generation";
 import { dbMaintenanceRunning, markOpenclawDoctorDue, recordOpenclawDoctorComplete } from "./openclaw-db-maintenance";
 import { isRepairRunning } from "./gateway-repair";
+import { OS_UPDATE_BUSY, osUpdateRunning } from "./os-updates";
 import { redactCredentialShapes } from "./incident-sanitize";
 import {
   closeUpdateLog,
@@ -7138,6 +7139,10 @@ export function startUpdate(
   if (isRepairRunning()) {
     return { started: false, error: REPAIR_BUSY };
   }
+  // Its rebuild restarts services, or the box, under apt.
+  if (osUpdateRunning()) {
+    return { started: false, error: OS_UPDATE_BUSY };
+  }
 
   runtime.running = true;
   const steps = applicableSteps();
@@ -7219,6 +7224,10 @@ export function startOpenclawUpdate(): { started: boolean; error?: string } {
   }
   if (isRepairRunning()) {
     return { started: false, error: REPAIR_BUSY };
+  }
+  // Its rebuild restarts services, or the box, under apt.
+  if (osUpdateRunning()) {
+    return { started: false, error: OS_UPDATE_BUSY };
   }
   // Every step in this list is OpenClaw's, so there is no filtered version of
   // it worth running — the whole flow is inapplicable. Refuse honestly instead

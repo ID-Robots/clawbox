@@ -4796,6 +4796,7 @@ step_apt_update() {
   # (rebuild_reboot included) keeps all its lines.
   refresh_root_update_log_limit
   wait_for_apt
+  os_updates_recover_holds
   DEBIAN_FRONTEND=noninteractive apt-get update -qq
   # poppler-utils is `pdftotext`, and it is the ONLY reason Memory Shard can
   # index a PDF: OpenClaw's memory indexer reads `.md` and nothing else, so
@@ -4886,6 +4887,280 @@ step_apt_update() {
     fi
     echo "  Node.js $(node --version) installed"
   fi
+}
+
+# ── Ubuntu's own updates: Settings → System Update → Update Ubuntu (TASK-2756) ──
+#
+# Two steps the web server starts with no argument. os_updates_check refreshes
+# the package lists and writes down what an upgrade would install;
+# os_updates_apply refreshes, downloads and installs it. Updates of the
+# release the box runs only: this never calls do-release-upgrade, and a package
+# from another release's archive is not taken.
+#
+# Never installed here: the board's own packages below, which the ClawBox
+# update's nvidia_jetpack step owns, and anything whose new version does not
+# come from Ubuntu (NVIDIA's, NodeSource's and Google's archives). They are put
+# on hold for the run, and exactly the holds this run added are taken off
+# after it. Those are written down BEFORE they are set, so a run that was
+# killed is put right by the next one, or by the next ClawBox update.
+OS_UPDATES_DIR="${CLAWBOX_OS_UPDATES_DIR:-/var/lib/clawbox/os-updates}"
+OS_UPDATES_HELD=(
+  'nvidia-l4t-*' 'nvidia-jetpack*'
+  'linux-*'
+  'grub*' 'shim*' 'u-boot*' 'flash-kernel*'
+  'initramfs-tools*' 'busybox-initramfs'
+)
+# The root steps that own apt, the build or a reboot while they run.
+OS_UPDATES_CONFLICTS="bootstrap_updater apt_update nvidia_jetpack git_pull build rebuild rebuild_reboot post_update openclaw_install hermes_edition harness_swap edition_select"
+
+os_updates_is_held_name() {
+  local glob
+  for glob in "${OS_UPDATES_HELD[@]}"; do
+    # shellcheck disable=SC2254  # a glob on purpose
+    case "$1" in $glob) return 0 ;; esac
+  done
+  return 1
+}
+
+# $OS_UPDATES_DIR/<check|apply>.json, what the web server reads. The packages
+# are the lines of <check|apply>.list: name, from, to, 1 for a security update.
+os_updates_write() {
+  local phase="$1" code="${2:-}" error="${3:-}" file="$OS_UPDATES_DIR/$OSU_ACTION.json"
+  error="$(printf '%s' "$error" | LC_ALL=C tr -cd '\040-\176' | tr -d '\\"' | cut -c1-400)"
+  {
+    printf '{"phase":"%s","step":"%s","code":"%s","error":"%s","pid":%d,"startedAt":%d,"updatedAt":%d,"packages":[' \
+      "$phase" "$OSU_STEP" "$code" "$error" "$$" "$OSU_STARTED" "$(date +%s)"
+    awk -F'\t' '{ printf "%s{\"name\":\"%s\",\"from\":\"%s\",\"to\":\"%s\",\"security\":%s}", (NR > 1 ? "," : ""), $1, $2, $3, ($4 == 1 ? "true" : "false") }' \
+      "$OS_UPDATES_DIR/$OSU_ACTION.list"
+    printf ']}\n'
+  } > "$file.tmp"
+  chmod 0644 "$file.tmp"
+  mv -f "$file.tmp" "$file"
+}
+
+# The run is over: its holds come off first, then it says how it ended.
+os_updates_settle() {
+  os_updates_restore_holds || true
+  os_updates_write "$@"
+  OSU_SETTLED=1
+}
+
+os_updates_fail() {
+  os_updates_settle failed "$1" "$2"
+  echo "Error: $2" >&2
+  exit 1
+}
+
+# EXIT of a run, however it ended (systemd's SIGTERM included).
+os_updates_end() {
+  [ -n "${OSU_SETTLED:-}" ] || os_updates_settle failed interrupted "The run was cut short" || true
+  os_updates_restore_holds || true
+  rm -f "$OS_UPDATES_DIR/apt.out" "$OS_UPDATES_DIR/sim.out" "$OS_UPDATES_DIR/sim.out.list" || true
+}
+
+# Holds are compared by the name `apt-mark showhold` prints: no architecture
+# on the box's own.
+os_updates_hold() {
+  local held name
+  local -a add=()
+  held="$(apt-mark showhold)" || return 1
+  for name in "$@"; do
+    grep -Fxq -- "$name" <<< "$held" || add+=("$name")
+  done
+  [ "${#add[@]}" -gt 0 ] || return 0
+  printf '%s\n' "${add[@]}" >> "$OS_UPDATES_DIR/holds.added" || return 1
+  sync "$OS_UPDATES_DIR/holds.added" 2>/dev/null || true
+  apt-mark hold "${add[@]}" > /dev/null
+}
+
+os_updates_restore_holds() {
+  local file="$OS_UPDATES_DIR/holds.added" try
+  local -a added=()
+  [ -s "$file" ] || return 0
+  mapfile -t added < "$file"
+  for try in 1 2 3 4 5 6; do
+    if apt-mark unhold "${added[@]}" > /dev/null; then
+      rm -f "$file"
+      return 0
+    fi
+    [ "$try" -eq 6 ] || sleep "${CLAWBOX_OS_UPDATES_RETRY_S:-5}"
+  done
+  echo "  Warning: could not take this run's package holds off; the next run or ClawBox update does (listed in $file)" >&2
+  return 1
+}
+
+# A run that was killed left its holds: the ClawBox update takes them off, or
+# its JetPack step would skip the very packages it is there for. Never under a
+# run still going.
+os_updates_recover_holds() {
+  [ -s "$OS_UPDATES_DIR/holds.added" ] || return 0
+  (
+    exec 8>>"$OS_UPDATES_DIR/lock"
+    flock -n 8 || exit 0
+    os_updates_restore_holds || true
+  )
+}
+
+# apt-get with its output live in the step's log and a copy to read the reason from.
+os_updates_apt() {
+  LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l UCF_FORCE_CONFFOLD=1 \
+    apt-get -o DPkg::Lock::Timeout=120 -o Dpkg::Use-Pty=0 "$@" 8>&- 2>&1 | tee "$OS_UPDATES_DIR/apt.out"
+  return "${PIPESTATUS[0]}"
+}
+
+os_updates_apt_said() {
+  grep -m1 -E '^E: ' "$OS_UPDATES_DIR/${1:-apt.out}" 2>/dev/null | cut -c4- || true
+}
+
+os_updates_fail_locked() {
+  os_updates_fail apt_locked "The apt lock is held: another update is running (often unattended-upgrades). Try again in a few minutes"
+}
+
+# Everything up to a list of what would be installed.
+os_updates_begin() {
+  local units step rc=0
+  OSU_ACTION="$1" OSU_STEP=refresh OSU_STARTED="$(date +%s)" OSU_SETTLED=""
+  mkdir -p "$OS_UPDATES_DIR"
+  chmod 0755 "$OS_UPDATES_DIR"
+  exec 8>>"$OS_UPDATES_DIR/lock"
+  if ! flock -n 8; then
+    # Said, never written down: the status file is the run's that holds the lock.
+    echo "Error: an Ubuntu update is already running" >&2
+    exit 1
+  fi
+  : > "$OS_UPDATES_DIR/$OSU_ACTION.list"
+  trap os_updates_end EXIT
+  os_updates_write running
+
+  units="$(systemctl list-units --plain --no-legend --state=active,activating,deactivating 'clawbox-root-update@*' 2>/dev/null || true)"
+  for step in $OS_UPDATES_CONFLICTS; do
+    if grep -Fq "clawbox-root-update@$step.service" <<< "$units"; then
+      os_updates_fail clawbox_update "A ClawBox update is running. Update Ubuntu when it has finished"
+    fi
+  done
+  if fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock >/dev/null 2>&1; then
+    os_updates_fail_locked
+  fi
+  recover_dpkg 8>&- || os_updates_fail dpkg "An earlier package install was interrupted and could not be repaired"
+  os_updates_restore_holds || os_updates_fail failed "The package holds of an earlier run could not be taken off"
+
+  os_updates_apt update --error-on=any || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    if grep -q 'Could not get lock' "$OS_UPDATES_DIR/apt.out"; then os_updates_fail_locked; fi
+    # Another vendor's archive being down, or its key expired, must not cost the
+    # box Ubuntu's security updates. Ubuntu's own failing must not read as "up
+    # to date", nor a failure that names no source.
+    local said
+    said="$(grep -E '^[WE]: .*https?://' "$OS_UPDATES_DIR/apt.out" | grep -v 'legacy trusted.gpg' || true)"
+    if [ -z "$said" ] || grep -Eq 'https?://[^ ]*/ubuntu(-ports)?([/ ]|$)' <<< "$said"; then
+      os_updates_fail offline "The package list could not be refreshed from Ubuntu's servers"
+    fi
+    echo "  Warning: a package source that is not Ubuntu's did not answer; going on with Ubuntu's" >&2
+  fi
+  os_updates_select
+}
+
+# Hold what must not move, then write down what is left: <action>.list. Held
+# and asked again until nothing foreign is in the answer, and refused if
+# something still is.
+os_updates_select() {
+  local sim="$OS_UPDATES_DIR/sim.out" name ours arch release pass
+  local -a hold=()
+  arch="$(dpkg --print-architecture)"
+  release="$(. "${CLAWBOX_OS_RELEASE:-/etc/os-release}" && printf '%s' "${VERSION_ID:-}")"
+  [ -n "$release" ] || os_updates_fail failed "The Ubuntu release of this box could not be read"
+  while IFS= read -r name; do
+    if os_updates_is_held_name "$name"; then hold+=("$name"); fi
+  done < <(dpkg-query -W -f '${db:Status-Status} ${binary:Package}\n' | awk -v arch=":$arch" '$1 == "installed" { sub(arch "$", "", $2); print $2 }')
+  for pass in 1 2 3 4 5 6; do
+    if [ "${#hold[@]}" -gt 0 ]; then
+      os_updates_hold "${hold[@]}" || os_updates_fail failed "The NVIDIA, kernel and boot packages could not be put on hold"
+    fi
+    LC_ALL=C.UTF-8 apt-get -s --with-new-pkgs upgrade > "$sim" 2>&1 8>&- \
+      || os_updates_fail failed "apt could not work out the updates: $(os_updates_apt_said sim.out)"
+    # Inst NAME [OLD] (NEW Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [arm64]) []
+    # First column: 1 when the new version is this Ubuntu release's own.
+    awk -v release="$release" '$1 == "Inst" {
+      from = ($3 ~ /^\[/) ? substr($3, 2, length($3) - 2) : ""
+      rest = substr($0, index($0, "(") + 1)
+      to = rest; sub(/ .*/, "", to)
+      ours = index(rest, " Ubuntu:" release "/") || index(rest, " UbuntuESM:" release "/") || index(rest, " UbuntuESMApps:" release "/")
+      printf "%d\t%s\t%s\t%s\t%d\n", ours, $2, from, to, (rest ~ /-security/)
+    }' "$sim" > "$sim.list" || os_updates_fail failed "The list of updates could not be written"
+    hold=()
+    while read -r ours name _; do
+      if [ "$ours" != 1 ] || os_updates_is_held_name "$name"; then hold+=("$name"); fi
+    done < "$sim.list"
+    [ "${#hold[@]}" -gt 0 ] || break
+  done
+  if [ "${#hold[@]}" -gt 0 ] || grep -q '^Remv ' "$sim"; then
+    os_updates_fail failed "apt would change packages this update must not touch${hold[0]:+ (${hold[0]})}. Nothing was installed"
+  fi
+  cut -f2-5 "$sim.list" > "$OS_UPDATES_DIR/$OSU_ACTION.list" \
+    || os_updates_fail failed "The list of updates could not be written"
+}
+
+step_os_updates_check() {
+  (
+    os_updates_begin check
+    echo "  Ubuntu updates waiting: $(wc -l < "$OS_UPDATES_DIR/check.list")"
+    os_updates_settle done
+  )
+}
+
+step_os_updates_apply() {
+  (
+    local list="$OS_UPDATES_DIR/apply.list" name to missing="" rc=0
+    local -a upgrade=(-y --with-new-pkgs -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+    os_updates_begin apply
+    if [ ! -s "$list" ]; then
+      echo "  No Ubuntu updates are waiting"
+      cp "$list" "$OS_UPDATES_DIR/check.list"
+      os_updates_settle done
+      OSU_ACTION=check
+      os_updates_write done
+      exit 0
+    fi
+    echo "  Ubuntu packages to install: $(wc -l < "$list")"
+    awk -F'\t' '{ printf "    %s %s -> %s%s\n", $1, ($2 == "" ? "(new)" : $2), $3, ($4 == 1 ? " (security)" : "") }' "$list"
+
+    # Everything is on the disk before anything is unpacked, so a network that
+    # drops leaves the box as it was.
+    OSU_STEP=download
+    os_updates_write running
+    if ! os_updates_apt "${upgrade[@]}" --download-only upgrade; then
+      if grep -q 'Could not get lock' "$OS_UPDATES_DIR/apt.out"; then os_updates_fail_locked; fi
+      os_updates_fail download "The updates could not be downloaded: $(os_updates_apt_said). Nothing was installed"
+    fi
+
+    OSU_STEP=install
+    os_updates_write running
+    os_updates_apt "${upgrade[@]}" upgrade || rc=$?
+    if [ "$rc" -ne 0 ] && grep -q 'Could not get lock' "$OS_UPDATES_DIR/apt.out"; then os_updates_fail_locked; fi
+
+    # Read back from dpkg, never from apt-get's exit code alone.
+    OSU_STEP=finish
+    os_updates_write running
+    while IFS=$'\t' read -r name _ to _; do
+      [ "$(dpkg-query -W -f '${db:Status-Status} ${Version}' "$name" 2>/dev/null || true)" = "installed $to" ] || missing="$missing $name"
+    done < <(awk -F'\t' -v OFS='\t' '$2 == "" { $2 = "-" } { print }' "$list")
+    if [ "$rc" -ne 0 ] || [ -n "$missing" ]; then
+      os_updates_fail install "Not every update was installed: $(os_updates_apt_said)${missing:+ (not installed:$missing)}"
+    fi
+
+    os_updates_settle done
+    echo "  Ubuntu packages installed: $(wc -l < "$list")"
+    if [ -e "${CLAWBOX_REBOOT_REQUIRED_FLAG:-/var/run/reboot-required}" ]; then
+      echo "  Some of them take effect after a restart"
+    fi
+    # What is left waiting now: normally nothing. Its own answer, never this run's.
+    (
+      OSU_ACTION=check
+      : > "$OS_UPDATES_DIR/check.list"
+      os_updates_select
+      os_updates_settle done
+    ) || echo "  Warning: could not look again for waiting updates" >&2
+  )
 }
 
 step_network_setup() {
@@ -17566,6 +17841,8 @@ DISPATCH_STEPS=(
   chpasswd gateway_setup ffmpeg_install polkit_rules systemd_services
   # Settings → Users, multi-user ClawBox OS: TASK-1256. On WEB_ROOT_STEPS, never on the UI list.
   user_add user_remove
+  # Settings → System Update → Update Ubuntu: TASK-2756. On WEB_ROOT_STEPS, never on the UI list.
+  os_updates_check os_updates_apply
   directories_permissions captive_portal_dns desktop_theme
   fix_git_perms browser_launch cloudflared_install
   nm_dispatcher sysctl_linkdown persistent_journal resource_limits desktop_mode
