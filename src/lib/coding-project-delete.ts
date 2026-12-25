@@ -1138,7 +1138,8 @@ export async function deleteProject(input: {
     // cannot be deleted after the move, or the box restarts before it is.
     const sharedWith = await otherProjectWithSameScope(target, roots);
     const proofProject: ProofProject = { kind: target.kind, name: target.folder, shared: sharedWith !== null, instance: await folderInstance(target.real) };
-    await markProjectProofPackRemoved(proofProject).catch(() => undefined);
+    const proofKept = (err: unknown) => console.error("[coding-project-delete] a deleted project's proof pack settings could not be removed:", err instanceof Error ? err.message : err);
+    await markProjectProofPackRemoved(proofProject).catch(proofKept);
 
     // THE LAST LOOK, immediately before the move and after every await above.
     // A run whose record landed while the git checks were running would not
@@ -1169,7 +1170,7 @@ export async function deleteProject(input: {
     // …and its proof pack settings (TASK-3450): a new project of that name must
     // not run this one's proof command. Not held back by a project of the other
     // kind: each kind has a row of its own.
-    await deleteProjectProofPack(proofProject).catch(() => undefined);
+    await deleteProjectProofPack(proofProject).catch(proofKept);
     // …and its folder list, when it was a multi-folder project (TASK-2757).
     // Not held back by a code project of the same name: only a folder project has a list.
     if (target.kind === "folder") await deleteProjectFolders(target.folder);

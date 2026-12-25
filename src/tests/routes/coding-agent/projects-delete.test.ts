@@ -9,7 +9,7 @@
  * checked.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "child_process";
 import fs from "fs";
 import path from "path";
@@ -684,6 +684,8 @@ describe("the success path", () => {
     /** The settings file takes no write from here on: its temporary name is a folder. */
     const refuseWrites = () => fs.mkdirSync(`${settings()}.tmp`);
     const rows = () => JSON.parse(fs.readFileSync(settings(), "utf-8")).coding_agent_project_proof_pack as Record<string, unknown>;
+    // The real runner is large: its first load is not one test's to pay.
+    beforeAll(() => vi.importActual("@/lib/coding-agent"), 120_000);
 
     it.each([
       { what: "after the folder went", from: "cleanup", restarted: false },
@@ -718,6 +720,26 @@ describe("the success path", () => {
       await proof.setProjectProofPack(made, { screens: false });
       expect(await proof.readProjectProofPack(made)).toMatchObject({ command: null, publish: "summary", screens: false });
       expect(rows()["folder:shop"]).toEqual({ screens: false });
+    });
+
+    it("says so in the log, and the removal is still done (CodeRabbit 5023481739)", async () => {
+      const { proofProjectNamed } = await vi.importActual<typeof import("@/lib/coding-agent")>("@/lib/coding-agent");
+      await (await import("@/lib/config-store")).set("coding_agent_default_directory", owner);
+      const proof = await import("@/lib/coding-proof-pack-run");
+      const project = repo("shop", { pushed: true });
+      await proof.setProjectProofPack(await proofProjectNamed("folder", "shop"), { command: "echo old" });
+      deleteSecretsForScope.mockImplementationOnce(async () => { refuseWrites(); return []; });
+      const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      try {
+        expect((await (await DELETE(del({ folder: "shop", kind: "folder", confirm: "shop" }, owned()))).json()).ok).toBe(true);
+        expect(fs.existsSync(project)).toBe(false);
+        const lines = logged.mock.calls.map((c) => c.map(String).join(" ")).filter((line) => line.includes("proof pack settings could not be removed"));
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatch(/^\[coding-project-delete\] .*EISDIR/);
+        expect(lines[0]).not.toContain("echo old");
+      } finally {
+        logged.mockRestore();
+      }
     });
 
     it("keeps the settings of a project whose folder could not be moved", async () => {
