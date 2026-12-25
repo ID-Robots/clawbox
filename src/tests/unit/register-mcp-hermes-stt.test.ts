@@ -83,7 +83,7 @@ afterEach(() => {
     expect(start({ enabled: true })).toEqual({ enabled: true });
     store({ clawai_token: "claw_x" });
     expect(start().provider).toBe("clawbox");
-    store({});
+    store({ clawai_token: "claw_x", clawai_credential_refused_at: 1 });
     expect(start().provider).toBeUndefined();
   });
 

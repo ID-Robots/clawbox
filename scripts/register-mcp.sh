@@ -1343,7 +1343,7 @@ def clawbox_can_transcribe():
     # that cannot be read is a locked one (`cloudAiLockOn`).
     return (not isinstance(store, dict) or store.get("ai_cloud_lock") in (True, "pinned")
             or isinstance(store.get("stt_endpoint"), dict)
-            or str(store.get("clawai_token") or "").startswith("claw_"))
+            or (not _clawai_refusal and str(store.get("clawai_token") or "").startswith("claw_")))
 
 
 stt_entry = {"type": "command", "command": os.environ.get("CLAWBOX_STT_COMMAND") or ""}
