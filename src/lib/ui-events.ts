@@ -14,6 +14,9 @@ export const FIX_ERROR_EVENT = "clawbox:fix-error";
  * owner continues the conversation in the chat they were handed to. Same
  * shape as FIX_ERROR_EVENT — ChatPopup queues the text through the one send
  * path it has, and page.tsx opens the popup so the owner can watch.
+ *
+ * Both are the owner's own message: sent while the assistant waits on a
+ * question card, they take that question back, as a typed one does (TASK-3977).
  */
 export const CHAT_MESSAGE_EVENT = "clawbox:chat-message";
 

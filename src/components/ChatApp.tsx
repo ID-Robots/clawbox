@@ -2828,6 +2828,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
               )}
               <button
                 onClick={() => removePendingAttachment(item)}
+                // Already on its way with the message being sent, as the words are.
+                disabled={withdrawing}
                 aria-label={t('chat.attachment.remove', { name: item.name })}
                 style={{
                   position: 'absolute', top: -6, right: -6,

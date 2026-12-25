@@ -1038,6 +1038,31 @@ describe("the agent's ask_user question in the desktop Chat app (TASK-2943)", ()
     expect(composer().value).toBe("");
   });
 
+  // Taken off the strip now, the file would still go with the message.
+  it("holds the message's files too, until it has gone", async () => {
+    heldAborts = [];
+    await mountApp();
+    say("hello");
+    await waitFor(() => expect(sentTexts()).toEqual(["hello"]));
+    act(() => {
+      window.dispatchEvent(new CustomEvent(CHAT_ATTACH_EVENT, {
+        detail: { name: "plan.pdf", path: "/staged/plan.pdf", type: "application/pdf" },
+      }));
+    });
+    const remove = await screen.findByRole("button", { name: /plan\.pdf/ });
+    await raise();
+    expect(remove).toBeEnabled();
+    say("read this");
+    await waitFor(() => expect(heldAborts).toHaveLength(1));
+
+    expect(remove).toBeDisabled();
+
+    act(() => heldAborts?.[0]());
+    await waitFor(() => expect(sentTexts()).toHaveLength(2));
+    expect(sentTexts()[1]).toContain("/staged/plan.pdf");
+    expect(screen.queryByRole("button", { name: /plan\.pdf/ })).toBeNull();
+  });
+
   it("keeps a message handed over while the question is being taken back whole", async () => {
     heldAborts = [];
     await mountApp();
