@@ -353,8 +353,8 @@ apps are hidden, the **Skills** app takes their place, gateway web paths
 configured through Hermes instead of the gateway, ClawKeep archives the Hermes
 agent through the backup daemon's own backend rather than the `openclaw` CLI,
 and the CLI update path is refused in favour of **Settings → System Update**. The MCP
-tool set differs too — `app_search`/`app_install`, the coding family and
-coordinate browser control are OpenClaw-only; `skill_*`, `ai_*` and
+tool set differs too — `app_search`/`app_install` and the coding family
+are OpenClaw-only; `skill_*`, `ai_*` and
 `memory_shard_search` and `hermes_plugins_reload` are Hermes-only. See
 [`mcp/README.md`](mcp/README.md) for the authoritative tool matrix.
 

@@ -124,7 +124,7 @@ because their answers are shaped differently:
 * the **tool set** registers the *smaller* Hermes set and logs it. `readEdition()`
   defaults to `openclaw`, which is conservative for the app (the non-premium SKU)
   and the opposite here — `openclaw` is the only edition carrying `app_search`,
-  `backup_now` and the guarded read-only trio (`list_directory`, `glob`, `grep`).
+  `app_install` and the guarded read-only trio (`list_directory`, `glob`, `grep`).
   The two sets are nested, so a doubt has a safe side.
 * the **app harness** answers `null` and both harness-only sets are hidden, with
   the reason said out loud (`UNKNOWN_HARNESS_NOTE`). The app sets are *not*
@@ -158,7 +158,6 @@ chronically-failing tool takes *every* ClawBox tool offline for the agent.
 | Clawdle, the shared canvas (`clawdle_list`, `clawdle_open`, `clawdle_view`, `clawdle_draw`, `clawdle_update`, `clawdle_erase`, `clawdle_undo`, `clawdle_page`, `clawdle_image`, `clawdle_export`) | yes | yes |
 | Memory Shard management (`memory_shard_reindex`, `_reindex_stop`, `_sources_*`, `_schedule_*`, `_provider_*`, `_enable`, `_reset`) | yes | yes |
 | Memory Shard search (`memory_shard_search`) | **no** — the index is OpenClaw's, searched in its own turn | yes |
-| Coordinate browser control (`browser_click/type/keypress/scroll`) | yes | **no** — Hermes ships a richer browser toolset |
 | Media inside a run (`generate_image`, `generate_audio`) | when the owner's switch is on | when the owner's switch is on |
 | Everything else | yes | yes |
 
@@ -415,18 +414,11 @@ to come back.
 `reason`) · `disk_usage` · `disk_cleanup` · `update_check` (reports only, never
 installs) · `logs_tail` · `screen_capture` · `wifi_scan` · `wifi_status` ·
 `vnc_status` · `preferences_get` · `preferences_set` · `backup_status` ·
-`backup_list`* · `backup_now`* · `telegram_status`  &nbsp;&nbsp;*(\* OpenClaw
-only)*
+`backup_list` · `backup_now` · `telegram_status`
 
 `disk_usage`, `disk_cleanup`, `logs_tail` and `screen_capture` are
 **capability-probed at startup** — no `du`, no readable journal, or no screen
 grabber, and the tool is simply not offered.
-
-ClawKeep archives the OpenClaw agent through the `openclaw` CLI, so on Hermes
-the feature reports `supportedOnEdition:false` and Settings offers nothing to
-pair: `backup_list` and `backup_now` are not registered there, and
-`backup_status` answers "not available on this edition" rather than a status
-object the agent reads as "not paired yet".
 
 `backup_status` returns the shared `protection` verdict plus a `notes` array —
 the caveats that apply to *this* box (a `lastHeartbeatStatus` that is not the
@@ -717,9 +709,9 @@ to stop. The budget counts REQUESTS, not deliveries: under the approval gate
 nothing has been sent when it refuses, and a folded retry still spends a slot.
 
 ### Browser
-`browser_open` · `browser_navigate` · `browser_screenshot` · `browser_close`
-(both editions) · `browser_click` · `browser_type` · `browser_fill` · `browser_keypress` ·
-`browser_scroll` (OpenClaw only) · `browser_view_local` (only inside a
+`browser_open` · `browser_navigate` · `browser_screenshot` · `browser_close` ·
+`browser_click` · `browser_type` · `browser_fill` · `browser_keypress` ·
+`browser_scroll` (both editions) · `browser_view_local` (only inside a
 coding-agent run — see below) · `describe_image` (both editions)
 
 `describe_image` is not a browser tool but lives in the same family so a
@@ -1817,7 +1809,7 @@ a 4-8B model. So since TASK-1080:
   setting go in the **tool notes**, `mcp/lib/tool-notes.ts`, one entry per
   tool. `clawbox_context` serves them after the field guide, and only for the
   tools this server has registered when it is called — so a Hermes box never
-  reads about `browser_click`, a box without `CLAWBOX_MCP_CODING_TOOLS=1` never
+  reads about `grep`, a box without `CLAWBOX_MCP_CODING_TOOLS=1` never
   reads about `bash`, and the notes cannot go missing with `Clawbox.md` on a
   fresh box. A note may name another tool only where that tool is registered
   wherever the note's own is; `src/tests/unit/mcp-tool-notes.test.ts` holds

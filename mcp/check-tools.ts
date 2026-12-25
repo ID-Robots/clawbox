@@ -90,15 +90,11 @@ type Posture = Required<Omit<McpContext, "edition" | "install" | "profile" | "ap
   & { capabilities: Required<Capabilities> };
 
 const HERMES_ONLY = ["skill_search", "skill_list", "skill_info", "skill_install", "skill_uninstall", "ai_list_models", "ai_set_provider", "ai_set_model"];
-// backup_list / backup_now are here because ClawKeep archives the OpenClaw
-// agent through the openclaw CLI: on Hermes the feature reports
-// supportedOnEdition:false and there is nothing to list or write.
-//
 // The SHIPPED postures only — the env gate below is a separate question, and
 // the nine tools behind it are registered on NO edition until it is set, so
 // naming them here would assert they are missing from OpenClaw AND that they
 // are forbidden on Hermes, which is two wrong halves of one true fact.
-const OPENCLAW_ONLY = ["app_search", "app_install", "list_directory", "glob", "grep", "browser_click", "browser_type", "browser_keypress", "browser_scroll", "backup_list", "backup_now"];
+const OPENCLAW_ONLY = ["app_search", "app_install", "list_directory", "glob", "grep"];
 
 /** The env that widens the coding family, read at REGISTRATION time. */
 const CODING_TOOLS_ENV = "CLAWBOX_MCP_CODING_TOOLS";
@@ -313,6 +309,10 @@ const UNGATED_COMMON = [
   // editions, and a box that cannot render a picture answers with the object
   // list (clawdle_view) or says so (clawdle_export), never with a missing tool.
   ...CLAWDLE_AGENT_TOOLS,
+  // Acting on a page and on the backups (TASK-3992): Hermes's own browser
+  // toolset is off on a ClawBox, and ClawKeep archives either agent.
+  "browser_click", "browser_type", "browser_fill", "browser_keypress", "browser_scroll",
+  "backup_list", "backup_now",
 ];
 
 /** The gate that points the OTHER way: it exists where the box cannot draw. */

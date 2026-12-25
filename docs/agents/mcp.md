@@ -134,8 +134,7 @@ of them kept failing.
     draws its own icon — the box draws the project's icon and favicons for it.
   - **Hermes only**: `skill_search`, `skill_list`, `skill_info`, `skill_install`,
     `skill_uninstall`, `ai_list_models`, `ai_set_provider`, `ai_set_model`
-  - **OpenClaw only**: `app_search`, `app_install`, `backup_list`, `backup_now`,
-    `browser_click/type/keypress/scroll`, and the coding family — `bash`,
+  - **OpenClaw only**: `app_search`, `app_install`, and the coding family — `bash`,
     `job_status`, `job_stop`, `read_file`, `write_file`, `edit_file`,
     `list_directory`, `glob`, `grep`, `notebook_edit`, `web_fetch`, `web_search`
   - **ClawBox Vault** (both editions, full profile only): `vault_list`, `vault_match`, `vault_fill`, `vault_save`, `vault_generate`, `vault_delete`, `vault_audit` (`mcp/tools/vault.ts` over `vault/src/mcp/tools.ts`). No tool returns a password and none declares `readOnly`, so a delegated run never gets them; the rules are in [vault.md](vault.md).
