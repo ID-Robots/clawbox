@@ -25,26 +25,30 @@ const CARD_MARGIN = 12
 
 /**
  * Bring a request's card into view, on whichever chat surface draws it, and
- * hand it the focus. The conversation may still be loading: waits a few seconds.
+ * hand it the focus. The conversation may still be loading: waits a few seconds,
+ * and gives up as soon as the reader does something else.
  */
-export function scrollToRequest(request: Pick<ChatRequest, 'id' | 'kind'>, tries = 100): void {
+export function scrollToRequest(request: Pick<ChatRequest, 'id' | 'kind'>): void {
   const attribute = CARD_ID[request.kind]
-  const card = [...document.querySelectorAll<HTMLElement>(`.chat-transcript [${attribute}]`)].find(el => el.getAttribute(attribute) === request.id)
-  if (!card) {
-    if (tries > 0) window.setTimeout(() => scrollToRequest(request, tries - 1), 100)
-    return
-  }
-  if (card.tabIndex < 0) card.tabIndex = -1
-  // A chat that opens goes to its newest line and puts the focus in its composer,
-  // either of which may be after this: the card keeps both for two seconds, or
-  // until the reader does something.
   const reader = new AbortController()
   for (const hand of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
     window.addEventListener(hand, () => reader.abort(), { capture: true, passive: true, signal: reader.signal })
   }
+  let tries = 100
+  // A chat that opens goes to its newest line and puts the focus in its composer,
+  // either of which may be after the card is there: the card keeps both for two
+  // seconds, or until the reader does something.
   let looks = 20
   const look = () => {
     if (reader.signal.aborted) return
+    const card = [...document.querySelectorAll<HTMLElement>(`.chat-transcript [${attribute}]`)].find(el => el.getAttribute(attribute) === request.id)
+    if (!card) {
+      tries -= 1
+      if (tries > 0) window.setTimeout(look, 100)
+      else reader.abort()
+      return
+    }
+    if (card.tabIndex < 0) card.tabIndex = -1
     if (!card.contains(document.activeElement)) card.focus({ preventScroll: true })
     const view = card.closest('.chat-transcript')
     if (view) view.scrollTop += card.getBoundingClientRect().top - view.getBoundingClientRect().top - CARD_MARGIN

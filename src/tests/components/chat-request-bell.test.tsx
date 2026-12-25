@@ -9,14 +9,14 @@
  * every question on the box, whoever's chat it was asked in.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import ChatPopup from "@/components/ChatPopup";
 import ChatApp from "@/components/ChatApp";
 import { I18nProvider } from "@/lib/i18n";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { CHAT_MOBILE_BACK, runMobileBack } from "@/lib/mobile-back";
 import { _resetBoxClockForTests, noteBoxClock } from "@/lib/box-clock";
-import { formatTimeLeft, isTimeSensitive, ownChatOf, requestText, type ChatRequest } from "@/lib/chat-requests";
+import { formatTimeLeft, isTimeSensitive, ownChatOf, requestText, useChatApprovals, type ChatRequest } from "@/lib/chat-requests";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -357,6 +357,19 @@ describe.each(["popup", "page"] as const)("the bell in the %s", (surface) => {
     await waitFor(() => expect(count()).toBe(1), { timeout: 5000 });
   });
 
+  it("asks again as often for a tab with several requests as for one", async () => {
+    const fresh = "agent:main:clawbox-eeeeeeeeeeee";
+    await mountSurface();
+    await settle();
+    // Together, as one replay brings them.
+    const records = [question(fresh), question(fresh), question(fresh)];
+    act(() => { for (const payload of records) sockets.at(-1)!.emit({ type: "event", event: "question.requested", payload }); });
+    await settle();
+    expect(count()).toBe(0);
+    boxTabs = [...TABS, { key: fresh, label: "From the phone", createdAt: 2 }];
+    await waitFor(() => expect(count()).toBe(3), { timeout: 5000 });
+  });
+
   it("runs a request out on the box's clock, not the browser's", async () => {
     await mountSurface();
     // The box is twenty minutes behind this browser.
@@ -422,6 +435,24 @@ describe("a row of the bell's list", () => {
     expect(count()).toBe(1);
   });
 
+  it("leaves the focus alone when the reader did something else before the card was there", async () => {
+    const record = question(TAB);
+    await mount(SURFACES.popup());
+    raise(record);
+    openList();
+    fireEvent.click(rows()[0]);
+    await screen.findByText(`Transcript of ${TAB}`);
+    const composer = screen.getByRole("textbox", { name: /message/i });
+    act(() => composer.focus());
+    fireEvent.keyDown(composer, { key: "h" });
+    // The card, only now: a conversation that was slow to load.
+    const card = document.createElement("div");
+    card.setAttribute("data-question-id", record.id);
+    document.querySelector(".chat-transcript")!.append(card);
+    await settle(400);
+    expect(document.activeElement).toBe(composer);
+  });
+
   it("goes to the card of the chat on screen", async () => {
     await mount(SURFACES.page());
     raise(question(MAIN));
@@ -449,6 +480,71 @@ describe("a row of the bell's list", () => {
     await waitFor(() => expect(document.activeElement?.getAttribute("data-question-id")).toBe(record.id), { timeout: 5000 });
     expect(opened).toHaveBeenCalledTimes(1);
     window.removeEventListener("clawbox:open-chat", opened);
+  });
+});
+
+describe("the approvals of the chats that are not on screen", () => {
+  type Answer = { resolve: (answer: unknown) => void; reject: (error: Error) => void };
+  function observe() {
+    const subscribes: Answer[] = [];
+    const methods: string[] = [];
+    const request = (method: string) => {
+      methods.push(method);
+      return method === "sessions.messages.subscribe" ? new Promise((resolve, reject) => { subscribes.push({ resolve, reject }); }) : Promise.resolve({});
+    };
+    const replayed = vi.fn();
+    const hook = renderHook(({ sessionKeys }) => useChatApprovals({ connected: true, sessionKeys, request, replayed }), { initialProps: { sessionKeys: [TAB] } });
+    return { subscribes, methods, replayed, show: (sessionKeys: string[]) => hook.rerender({ sessionKeys }) };
+  }
+  const pendingAnswer = { subscribed: true, approvalReplay: { approvals: [approval("ap_1")], truncated: false } };
+
+  it("does not take a refused read for a chat with nothing pending, and asks again later", async () => {
+    const { subscribes, replayed, show } = observe();
+    subscribes[0].reject(new Error("refused"));
+    await settle(20);
+    expect(replayed).not.toHaveBeenCalled();
+    show([TAB, MAIN]);
+    expect(subscribes).toHaveLength(2);
+    subscribes[1].resolve(pendingAnswer);
+    await settle(20);
+    expect(replayed).toHaveBeenCalledWith(expect.objectContaining({ cards: [expect.objectContaining({ id: "ap_1" })] }), TAB);
+  });
+
+  it.each(["refused", "answered"] as const)("a chat left and opened again keeps its new subscription when the old one is %s late", async (late) => {
+    const { subscribes, methods, replayed, show } = observe();
+    show([]);
+    show([TAB]);
+    expect(subscribes).toHaveLength(2);
+    if (late === "refused") subscribes[0].reject(new Error("refused"));
+    else subscribes[0].resolve({ subscribed: true, approvalReplay: { approvals: [], truncated: false } });
+    await settle(20);
+    expect(replayed).not.toHaveBeenCalled();
+    subscribes[1].resolve(pendingAnswer);
+    await settle(20);
+    expect(replayed).toHaveBeenCalledTimes(1);
+    // The one for leaving the chat, and none after it.
+    expect(methods.filter((method) => method === "sessions.messages.unsubscribe")).toHaveLength(1);
+  });
+
+  it("the full page keeps a new chat when an older read of the list answers last", async () => {
+    await mount(SURFACES.page());
+    const fresh = "agent:main:clawbox-dddddddddddd";
+    const box = globalThis.fetch;
+    let answerOld = () => {};
+    vi.stubGlobal("fetch", vi.fn((input: unknown) => String(input).includes("/setup-api/chat/tabs")
+      ? new Promise((resolve) => { answerOld = () => resolve({ ok: true, json: async () => ({ tabs: TABS }) }); })
+      : box(input as string)));
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    vi.stubGlobal("fetch", box);
+    boxTabs = [...TABS, { key: fresh, label: "From the phone", createdAt: 2 }];
+    approvals = { [fresh]: [approval("ap_9")] };
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(count()).toBe(1));
+    answerOld();
+    await settle(50);
+    expect(count()).toBe(1);
+    // Nor was that chat left and found again.
+    expect(sent.filter((frame) => frame.method === "sessions.messages.unsubscribe" && frame.params.key === fresh)).toHaveLength(0);
   });
 });
 

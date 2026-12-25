@@ -183,8 +183,9 @@ const APPROVALS_SUBSCRIPTION = "clawbox-request-bell";
  * gateway sends `session.approval` only for a session the socket subscribed to
  * with `includeApprovals`, and answers with what is pending there. One at a
  * time, on a box that is still busy connecting: one that is starting is asked
- * again (as `subscribeSessionApprovals` does), and one that refuses costs the
- * bell that chat's approvals, until the chats change or the socket is new.
+ * again (as `subscribeSessionApprovals` does), and one that refuses says nothing
+ * about what is pending there: the bell keeps what it knows of that chat, and
+ * asks again when the chats change or the socket is new.
  */
 export function useChatApprovals({ connected, sessionKeys, request, replayed }: {
   connected: boolean;
@@ -193,7 +194,9 @@ export function useChatApprovals({ connected, sessionKeys, request, replayed }: 
   replayed: (replay: ApprovalReplay, sessionKey: string) => void;
 }): void {
   // Per socket: a new connection starts with none, and ends the last one's waits.
-  const subscribed = useRef(new Set<string>());
+  // Each chat with the attempt that holds it: one that was left and came back has
+  // a new attempt, and the old one's late answer must not speak for it.
+  const subscribed = useRef(new Map<string, symbol>());
   const socket = useRef<AbortController | null>(null);
   useEffect(() => {
     if (!connected) return;
@@ -209,7 +212,7 @@ export function useChatApprovals({ connected, sessionKeys, request, replayed }: 
     const held = subscribed.current;
     const signal = socket.current?.signal;
     if (!connected || !signal) return;
-    for (const key of [...held]) {
+    for (const key of [...held.keys()]) {
       if (sessionKeys.includes(key)) continue;
       held.delete(key);
       void request("sessions.messages.unsubscribe", { key, subscriptionId: APPROVALS_SUBSCRIPTION }).catch(() => {});
@@ -219,20 +222,20 @@ export function useChatApprovals({ connected, sessionKeys, request, replayed }: 
       for (const key of sessionKeys) {
         if (over) return;
         if (held.has(key)) continue;
-        held.add(key);
+        const attempt = Symbol(key);
+        held.set(key, attempt);
         try {
           const answer = await retryWhileAgentStarting(
             () => request("sessions.messages.subscribe", { ...sessionApprovalSubscribeParams(key), subscriptionId: APPROVALS_SUBSCRIPTION }),
             { signal },
           );
           if (signal.aborted) return;
-          if (held.has(key)) replayed(readApprovalReplay((answer as { approvalReplay?: unknown } | null)?.approvalReplay), key);
+          if (held.get(key) === attempt) replayed(readApprovalReplay((answer as { approvalReplay?: unknown } | null)?.approvalReplay), key);
           // Its tab was closed, or came on screen, while this one waited.
-          else void request("sessions.messages.unsubscribe", { key, subscriptionId: APPROVALS_SUBSCRIPTION }).catch(() => {});
+          else if (!held.has(key)) void request("sessions.messages.unsubscribe", { key, subscriptionId: APPROVALS_SUBSCRIPTION }).catch(() => {});
         } catch {
           if (signal.aborted) return;
-          // Not subscribed, so nothing would take that chat's approvals out of the bell again: they go.
-          if (held.delete(key)) replayed({ cards: [], truncated: false }, key);
+          if (held.get(key) === attempt) held.delete(key);
         }
       }
     })();
@@ -452,9 +455,9 @@ export function useChatRequests({ mainKey, tabKeys, enabled = true, refreshTabs 
   const [askAgain, setAskAgain] = useState(0);
   useEffect(() => {
     if (!mainKey) return;
-    const unheard = waiting.flatMap((request) => request.sessionKeys).filter((key) =>
-      isChatTabKey(key) && chatKeyUser(key) === chatKeyUser(mainKey) && !tabKeys.includes(key) && (askedFor.current.get(key) ?? 0) < 3);
-    if (!unheard.length) return;
+    const unheard = new Set(waiting.flatMap((request) => request.sessionKeys).filter((key) =>
+      isChatTabKey(key) && chatKeyUser(key) === chatKeyUser(mainKey) && !tabKeys.includes(key) && (askedFor.current.get(key) ?? 0) < 3));
+    if (!unheard.size) return;
     for (const key of unheard) askedFor.current.set(key, (askedFor.current.get(key) ?? 0) + 1);
     refreshTabs?.();
     const timer = window.setTimeout(() => setAskAgain((times) => times + 1), 3_000);

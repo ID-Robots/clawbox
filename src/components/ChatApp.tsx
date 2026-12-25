@@ -757,13 +757,18 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     ? boundSessionKey
     : defaultTranscriptKeyFor(chatUser ? { username: chatUser, isOwner: false } : null)
   const [boxTabs, setBoxTabs] = useState<ChatTabRecord[]>([])
+  // Reads overlap: one that was sent before the list on screen must not replace it.
+  const boxTabsRead = useRef({ sent: 0, shown: 0 })
   const readBoxTabs = useCallback(async () => {
+    const read = ++boxTabsRead.current.sent
     try {
       const sentAt = Date.now()
       const res = await fetch(CHAT_TABS_ROUTE, { signal: AbortSignal.timeout(10_000) })
       noteBoxClock(res, sentAt)
       if (!res.ok) return
       const answer = await res.json() as { tabs?: unknown }
+      if (read < boxTabsRead.current.shown) return
+      boxTabsRead.current.shown = read
       setBoxTabs(parseTabList(answer.tabs).filter(tab => chatKeyUser(tab.key) === chatKeyUser(requestMainKey)))
     } catch { /* offline, or an older box: the main conversation's requests still show */ }
   }, [requestMainKey])
