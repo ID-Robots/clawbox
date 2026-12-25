@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
-import type { ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import ChatPopup from "@/components/ChatPopup";
 import { AGENT_ROLES_CHANGED_EVENT } from "@/components/AgentRolesSection";
 import { resetHarnessCache } from "@/lib/client-harness";
@@ -651,6 +651,68 @@ describe("a role chat on Hermes", () => {
     fireEvent.keyDown(inWindow, { key: "Enter", shiftKey: false });
     await waitFor(() => expect(box.chatPosts).toHaveLength(2));
     expect(box.chatPosts[1]).toMatchObject({ sessionKey: key, agent: ROLE.agentId });
+  });
+
+  /** The desktop (src/app/page.tsx): the chat, and the window of a tab it handed over. */
+  function Desktop() {
+    const [tab, setTab] = useState<Parameters<NonNullable<ComponentProps<typeof ChatPopup>["onOpenInWindow"]>> | null>(null);
+    return (
+      <>
+        <ChatPopup isOpen onClose={() => {}} onOpenInWindow={(...handed) => setTab(handed)} />
+        {tab && <ChatPopup isOpen onClose={() => {}} windowSession={tab[0]} windowTitle={tab[1]} windowAt={tab[2]} windowInstall={tab[3]} />}
+      </>
+    );
+  }
+
+  it.each([
+    ["the install it was opened on", false],
+    ["the install the read it was asked for with answers, however late", true],
+  ])("a role's tab moved to a window of its own keeps %s, not the one installed since", async (_what, late) => {
+    installRoles();
+    const base = globalThis.fetch;
+    const reads: Array<(install: number) => void> = [];
+    let hold = false;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== "/setup-api/agent-roles" || !hold) return base(input, init);
+      return new Promise((resolve) => {
+        reads.push((install) => {
+          roleInstall = install;
+          const body = { ...listing(true), runtime: "hermes" };
+          resolve({ ok: true, json: async () => body });
+        });
+      });
+    }));
+    render(<Desktop />);
+    await waitFor(() => expect(box.fetchedUrls.some((u) => u.includes("/setup-api/hermes/models"))).toBe(true));
+    await waitFor(() => expect(screen.getByRole("textbox")).not.toBeDisabled());
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    await settle(50);
+
+    hold = late;
+    if (late) {
+      await openRole();
+    } else {
+      // The role is removed and installed again, and the page has read that.
+      roleInstall = 1_700_000_900_000;
+      await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+      await settle(50);
+    }
+    fireEvent.click(screen.getByTestId("chat-open-in-window"));
+    await waitFor(() => expect(screen.getAllByTestId("chat-popup")).toHaveLength(2));
+    // The window's own read answers with the install that is there now, before the one the chat was asked for with.
+    if (late) {
+      await waitFor(() => expect(reads.length).toBeGreaterThan(1));
+      for (const answer of reads.slice(1)) await act(async () => { answer(1_700_000_900_000); });
+      await act(async () => { reads[0](1_700_000_000_000); });
+    }
+    const inWindow = within(screen.getAllByTestId("chat-popup")[1]).getByRole("textbox");
+    await waitFor(() => expect(inWindow).not.toBeDisabled());
+    await settle(50);
+    fireEvent.change(inWindow, { target: { value: "/reset" } });
+    fireEvent.keyDown(inWindow, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(1));
+    expect(box.chatPosts[0]).toMatchObject({ message: "/reset", agent: ROLE.agentId, install: 1_700_000_000_000 });
   });
 
   it("a role tab whose role was uninstalled says so and sends nothing", async () => {
