@@ -155,20 +155,35 @@ async function readConfigs(): Promise<Record<string, string>> {
   return configs;
 }
 
-async function savedConfigs(): Promise<Record<string, string>> {
+type Tree = Record<string, unknown>;
+const isTree = (value: unknown): value is Tree => !!value && typeof value === "object" && !Array.isArray(value);
+
+/** A file's text, or null when there is none. One that is there and cannot be read throws. */
+async function textOf(file: string): Promise<string | null> {
+  return fs.readFile(file, "utf-8").catch((err) => {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  });
+}
+
+function treeIn(text: string): Tree | null {
   try {
-    return JSON.parse(await fs.readFile(SAVED_CONFIGS_FILE, "utf-8"));
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
-    if (!(err instanceof SyntaxError)) throw err;
-    // No later try reads it either, and the switch must not be stuck on it.
-    console.error("[local-only] the saved settings are damaged; every config.yaml stays as it is now:", err);
-    return {};
+    const value: unknown = JSON.parse(text);
+    return isTree(value) ? value : null;
+  } catch {
+    return null;
   }
 }
 
-type Tree = Record<string, unknown>;
-const isTree = (value: unknown): value is Tree => !!value && typeof value === "object" && !Array.isArray(value);
+async function savedConfigs(): Promise<Record<string, string>> {
+  const text = await textOf(SAVED_CONFIGS_FILE);
+  if (text === null) return {};
+  const saved = treeIn(text);
+  if (saved && Object.values(saved).every((config) => typeof config === "string")) return saved as Record<string, string>;
+  // No later try reads it either, and the switch must not be stuck on it.
+  console.error("[local-only] the saved settings are damaged; every config.yaml stays as it is now");
+  return {};
+}
 
 /** `into` with every value the layer holds that it lacks and `from` has. */
 function filled(into: Tree, from: Tree, layer: Tree): Tree {
@@ -192,8 +207,10 @@ async function giveBackSettings(): Promise<void> {
 
 async function fillConfigs(): Promise<void> {
   const saved = await savedConfigs();
-  const layer = await fs.readFile(LAYER_FILE, "utf-8").catch(() => fs.readFile(ENDED_LAYER_FILE, "utf-8")).then(JSON.parse).catch(() => null);
-  if (!layer) return;
+  // Not read is not "nothing to do": the caller deletes the saved copies next.
+  const layerText = (await textOf(LAYER_FILE)) ?? (await textOf(ENDED_LAYER_FILE));
+  if (layerText === null) return;
+  const layer = treeIn(layerText);
   for (const [file, text] of Object.entries(await readConfigs())) {
     const before = saved[file] ?? saved[hermesConfigPath()];
     if (!before || before === text) continue;
@@ -213,7 +230,9 @@ async function fillConfigs(): Promise<void> {
       // It could not be read when the mode went on either: there is nothing to take from it.
     }
     if (!isTree(was)) continue;
-    const whole = filled(now, was, layer);
+    // A damaged layer no longer says what it held: what one made for this file would.
+    const held = layer ?? layerFor({ provider: "llamacpp", model: "" }, isTree(was.auxiliary) ? Object.keys(was.auxiliary) : []);
+    const whole = filled(now, was, held);
     if (isDeepStrictEqual(whole, now)) continue;
     await writePrivate(file, isDeepStrictEqual(whole, was) ? before : yaml.dump(whole, { noRefs: true, lineWidth: -1 }));
   }
@@ -240,6 +259,11 @@ export async function hermesLocalOnlyModel(): Promise<string | null> {
   if (!(await get(MODE_KEY)) || !(await isCloudAiLocked())) return null;
   const layer = await readLayer();
   return layer?.model?.provider === HERMES_LOCAL_PROVIDER ? layer.model.default : null;
+}
+
+/** A switch-on has something to give back, finished or not: this harness and its model have to stay until it did. */
+export async function hermesLocalOnlyOwed(): Promise<boolean> {
+  return Boolean(await get(MODE_KEY)) && (await savedState()) !== null;
 }
 
 /** What the switch shows. */

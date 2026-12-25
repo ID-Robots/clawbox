@@ -675,11 +675,11 @@ export async function preflightSwap(target: Harness, probes: Partial<SwapProbes>
       error: "Settings → Local AI is still applying a change. Wait for it to finish before changing the harness.",
     };
   }
-  if (target === "openclaw" && (await get("local_only_mode")) && (await (await import("@/lib/hermes-local-only")).hermesLocalOnlyModel())) {
+  if (target === "openclaw" && (await get("local_only_mode")) && (await (await import("@/lib/hermes-local-only")).hermesLocalOnlyOwed())) {
     return {
       status: 409,
       code: "local_only_mode",
-      error: "Turn off Local-only mode in Settings → Local AI before changing the harness.",
+      error: "Turn off Local-only mode in Settings → Local AI before changing the harness. If it shows off already, turn it on and off once more.",
     };
   }
 

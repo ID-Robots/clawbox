@@ -32,6 +32,7 @@ import { disarmLocalToolSearch, localToolSearchArmOps, localToolSearchDisarmNeed
 import { disarmLocalCompactionModel, isClawboxCompactionModel } from "@/lib/local-compaction-model";
 import { notifyProviderSetChanged } from "@/app/setup-api/ai-models/catalog/route";
 import { clawboxAiNonChatModelReason, isClawboxAiNonChatModelRef } from "@/lib/clawbox-ai-models";
+import { hasOwnerSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 const SAVED_PRIMARY_KEY = "local_only_saved_primary";
@@ -380,9 +381,13 @@ export async function GET() {
  * saving or removing the external engine each check the other's state, so
  * they must not overlap (src/lib/local-ai-transition-lock.ts).
  */
-export function POST(request: Request) {
+export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
+  }
+  // The proxy also admits the assistant's own token, and this switch is what keeps the assistant off the cloud.
+  if (!(await hasOwnerSession(request))) {
+    return NextResponse.json({ error: "Only the owner can switch Local-only mode.", code: "owner_only" }, { status: 403 });
   }
   return withLocalAiTransitionLock(() => postLocalOnly(request));
 }

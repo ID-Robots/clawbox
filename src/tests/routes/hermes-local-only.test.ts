@@ -30,6 +30,8 @@ const box = vi.hoisted(() => {
     onBounce: null as null | (() => void),
     /** The gateway `hermes chat` starts by itself, which is no service: "", "running", "stuck" or "restarted". */
     gateway: "",
+    /** False for a caller with no session of the owner's: the assistant's own token. */
+    owner: true,
     /** Whether the lock was stored at each run of the channel voice-note rule. */
     speechRule: [] as boolean[],
   };
@@ -106,6 +108,11 @@ vi.mock("@/lib/stt-channel", async (importOriginal) => ({
   },
 }));
 
+vi.mock("@/lib/owner-session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/owner-session")>()),
+  hasOwnerSession: async () => box.owner,
+}));
+
 import { GET, POST } from "@/app/setup-api/local-ai/exclusive/route";
 import { readCloudAiLock, writeCloudAiLock } from "@/lib/ai-cloud-lock";
 import { getAll, setMany } from "@/lib/config-store";
@@ -165,7 +172,7 @@ beforeEach(async () => {
   fs.writeFileSync(JOBS, JSON.stringify({ jobs: [PINNED, FOLLOWS] }));
   fs.copyFileSync(path.resolve(__dirname, "../../../scripts/hermes-plugins/clawbox_spend_cap/__init__.py"), GUARD);
   fs.symlinkSync(path.join(box.root, "data/hermes-managed"), path.join(box.root, "etc-hermes"));
-  Object.assign(box, { ignoresLayer: false, dashboard: "restarted", stuckJob: "", bounces: 0, onBounce: null, gateway: "", speechRule: [] });
+  Object.assign(box, { ignoresLayer: false, dashboard: "restarted", stuckJob: "", bounces: 0, onBounce: null, gateway: "", owner: true, speechRule: [] });
   await setMany({ local_ai_configured: true, local_ai_provider: "llamacpp", local_ai_model: `llamacpp/${LOCAL}` });
 });
 afterAll(() => fs.rmSync(box.root, { recursive: true, force: true }));
@@ -339,13 +346,44 @@ describe("switching Local-only on and off on Hermes", () => {
     expect(fs.readFileSync(ROLE_CONFIG, "utf-8")).toBe(ROLE);
   });
 
-  it.each(["saved-configs.json", "config.yaml"])("is not stuck on a damaged %s", async (name) => {
+  it.each([
+    ["saved-configs.json", '{"/hermes/config.yam'],
+    ["saved-configs.json", "null"],
+    ["saved-configs.json", '{"/hermes/config.yaml":null}'],
+    ["config.yaml", '{"model":{"provider"'],
+    ["config.yaml", "null"],
+  ])("is not stuck on a damaged %s: %s", async (name, text) => {
     const file = path.join(path.dirname(LAYER), name);
     await post(true);
-    fs.truncateSync(file, 20);
+    // The copy is whole when only the layer is damaged: what Hermes dropped still comes back.
+    if (name === "config.yaml") save(CONFIG);
+    fs.writeFileSync(file, text);
     expect((await post(false)).status).toBe(200);
     expect([await claimed(), (await readCloudAiLock()).locked, jobs()]).toEqual([false, false, [PINNED, FOLLOWS]]);
     expect(effective()).toEqual(yaml.load(OWN));
+  });
+
+  it("keeps the saved settings while the layer that says what to give back cannot be read", async () => {
+    await post(true);
+    save(ROLE_CONFIG);
+    fs.renameSync(LAYER, `${LAYER}.aside`);
+    fs.mkdirSync(LAYER);
+    expect((await post(false)).status).toBe(500);
+    fs.rmdirSync(LAYER);
+    fs.renameSync(`${LAYER}.aside`, LAYER);
+    expect((await post(false)).status).toBe(200);
+    expect(fs.readFileSync(ROLE_CONFIG, "utf-8")).toBe(ROLE);
+  });
+
+  it("takes the switch from the owner only", async () => {
+    box.owner = false;
+    expect((await post(true)).status).toBe(403);
+    expect(await claimed()).toBe(false);
+    box.owner = true;
+    await post(true);
+    box.owner = false;
+    expect((await post(false)).status).toBe(403);
+    expect([await claimed(), (await readCloudAiLock()).locked]).toEqual([true, true]);
   });
 
   it("does not switch on under a harness change", async () => {
@@ -493,12 +531,19 @@ describe("with the mode on", () => {
     expect(await resolveClawaiToken()).toBeNull();
   });
 
-  it("does not leave the mode standing without its model, or on the other harness", async () => {
+  // "unfinished": a power cut came before the layer was there, and the switch shows off.
+  it.each(["on", "unfinished"])("does not leave the mode standing without its model, or on the other harness (%s)", async (state) => {
+    if (state === "unfinished") fs.rmSync(LAYER);
     const { POST: localAi } = await import("@/app/setup-api/local-ai/route");
     const off = await localAi(request("/setup-api/local-ai", { action: "disable" }));
     expect([off.status, (await off.json()).code]).toEqual([409, "local_only_mode"]);
     const { preflightSwap } = await import("@/lib/harness-swap");
-    expect(await preflightSwap("openclaw", { updateLocked: async () => false })).toMatchObject({ status: 409, code: "local_only_mode" });
-    expect(await claimed()).toBe(true);
+    const probes = { updateLocked: async () => false, codingRuns: async () => 0 };
+    expect(await preflightSwap("openclaw", probes)).toMatchObject({ status: 409, code: "local_only_mode" });
+    expect(await claimed()).toBe(state === "on");
+    // The way out the refusal names.
+    await post(true);
+    await post(false);
+    expect((await preflightSwap("openclaw", probes))?.code).not.toBe("local_only_mode");
   });
 });
