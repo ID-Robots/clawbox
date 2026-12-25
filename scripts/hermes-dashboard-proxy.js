@@ -687,6 +687,16 @@ function forward(req, res, injected, bodyBuf, allowRelogin) {
   upstream.on("close", clearHeaderDeadline);
   // Sink for any late stream error on the client connection, same reasoning.
   res.on("error", () => {});
+  // Nobody reads the rest once the client's connection has closed under an
+  // unfinished answer — a closed tab, a session the watch cut — so the dashboard's
+  // connection goes too. An answer that finished also closes, and is left alone.
+  const cutUpstream = () => {
+    if (!res.writableFinished) upstream.destroy();
+  };
+  // Gone before this was sent (a sign-in was brokered first): the dashboard
+  // still gets the request, and its answer is dropped.
+  if (res.destroyed) upstream.once("response", cutUpstream);
+  else res.once("close", cutUpstream);
 
   if (bodyBuf === undefined) {
     req.pipe(upstream);

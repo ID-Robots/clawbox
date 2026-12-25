@@ -31,6 +31,8 @@ let upstream: http.Server;
 let upstreamWss: WebSocketServer;
 /** Upstream sockets the stand-in dashboard accepted, to see the proxy cut them too. */
 const upstreams: WebSocket[] = [];
+/** How the stand-in dashboard's side of each HTTP request ended: its answer sent in full, or cut. */
+const answers: Array<{ url: string; ended?: "in full" | "cut" }> = [];
 let proxy: http.Server;
 let port = 0;
 const ENV_KEYS = [
@@ -160,6 +162,9 @@ beforeAll(async () => {
   writeConfig(0);
 
   upstream = http.createServer((req, res) => {
+    const answer: (typeof answers)[number] = { url: req.url ?? "" };
+    answers.push(answer);
+    res.once("close", () => { answer.ended = res.writableFinished ? "in full" : "cut"; });
     res.writeHead(200, { "Content-Type": "application/json" });
     // An answer that never ends by itself.
     if (req.url === "/api/stream") return void res.write("started");
@@ -276,6 +281,29 @@ describe("hermes-dashboard-proxy — a paired phone's answer still being sent (T
     } finally {
       writeConfig(0);
     }
+  });
+
+  it("leaves no connection to the dashboard behind, whether Revoke cut it or the browser went away", async () => {
+    writeConfig(0, [PHONE]);
+    try {
+      const from = answers.length;
+      await stream(mint(nowS() + 600, 0, PHONE));
+      const browser = await stream(mint(nowS() + 600));
+      expect(answers.slice(from).map((a) => a.ended)).toEqual([undefined, undefined]);
+      writeConfig(0);
+      await vi.waitFor(() => expect(answers[from].ended).toBe("cut"), { timeout: RECHECK_MS * 20 });
+      expect(answers[from + 1].ended).toBeUndefined();
+      browser.close();
+      await vi.waitFor(() => expect(answers[from + 1].ended).toBe("cut"), { timeout: 3_000 });
+    } finally {
+      writeConfig(0);
+    }
+  });
+
+  it("does not touch an answer that finished", async () => {
+    const from = answers.length;
+    expect(await get("/api/status", mint(nowS() + 600))).toMatchObject({ status: 200, body: JSON.stringify({ ok: true }) });
+    await vi.waitFor(() => expect(answers[from].ended).toBe("in full"), { timeout: 3_000 });
   });
 });
 
