@@ -420,7 +420,8 @@ describe("captureProofScreens", () => {
     // Everything but the preview's own host and port — other loopback services included — goes to a proxy nobody runs.
     expect(h.launch).toHaveBeenCalledWith(expect.objectContaining({
       proxy: { server: "http://127.0.0.1:9", bypass: "<-loopback>,127.0.0.1:43210" },
-      args: ["--webrtc-ip-handling-policy=disable_non_proxied_udp"],
+      // The headless shell honours the first alone, full Chrome the second.
+      args: ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--webrtc-ip-handling-policy=disable_non_proxied_udp"],
     }));
     expect(result.shots.map((s) => s.page)).toEqual(["/", "/"]);
     expect(result.reason).toContain("/away led away from the project's own pages");

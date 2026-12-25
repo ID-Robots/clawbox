@@ -610,9 +610,10 @@ async function capture(input: ProofScreensInput): Promise<ProofScreensResult> {
       // sandbox: it reaches the preview's own address and nothing else. A
       // redirect, a request or a socket to any other service of this box, of
       // the owner's network or of the internet goes to a proxy that is not
-      // there (the discard port), and WebRTC gets no way around it.
+      // there (the discard port), and WebRTC gets no way around it: the first
+      // switch is the one the headless shell reads, the second full Chrome's.
       proxy: { server: "http://127.0.0.1:9", bypass: `<-loopback>,${new URL(base).host}` },
-      args: ["--webrtc-ip-handling-policy=disable_non_proxied_udp"],
+      args: ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--webrtc-ip-handling-policy=disable_non_proxied_udp"],
       executablePath,
       timeout: clock.bound(LAUNCH_TIMEOUT_MS),
     });
