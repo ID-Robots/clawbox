@@ -44,6 +44,12 @@ export type VoiceError =
    * hold it, because a key that did nothing visible reads as a broken key.
    */
   | "short"
+  /**
+   * The chat's connection was not there: it never came up for a recording that
+   * was waiting to start (nothing was recorded), or it dropped during one (the
+   * audio is kept, and `canRetry` offers it).
+   */
+  | "connection"
   /** The box or the proxy failed. Retryable — the audio still exists. */
   | "transcribe";
 
@@ -193,3 +199,62 @@ export function formatRecordingClock(elapsedMs: number): string {
  * reach the wall, and long enough that no real dictation is cut short.
  */
 export const MAX_RECORDING_MS = 10 * 60 * 1000;
+
+// -- A one-press recording ends itself ---------------------------------------
+//
+// Started with one press and nobody holding anything, a recording is sent once
+// the person has spoken and then been quiet for SEND_AFTER_QUIET_MS, and thrown
+// away when NO_SPEECH_MS pass without a word. The rule reads loudness alone
+// (the RMS of short windows, 0..1) and is pure, so it is tested without a
+// microphone.
+
+/** How long the quiet after speech lasts before the recording is sent. */
+export const SEND_AFTER_QUIET_MS = 2_000;
+/** How long a recording waits for the first word. */
+export const NO_SPEECH_MS = 10_000;
+/** How often the microphone's loudness is read. */
+export const LEVEL_EVERY_MS = 50;
+/** How long the shelf's voice button waits for the chat to connect. */
+export const LISTEN_PENDING_MS = 15_000;
+
+/** The readings the room's own noise is judged from. */
+const LEVEL_WINDOW_MS = 5_000;
+/** Quieter than this (about -44 dBFS) is never speech. */
+const MIN_SPEECH_LEVEL = 0.006;
+/** Speech stands this far (8 dB) over the quietest moment in the window: a fan's hum does not. */
+const SPEECH_OVER_NOISE = 2.5;
+/** Loud readings in a row that make speech (150 ms); a click or a knock is shorter. */
+const MIN_LOUD_RUN = 3;
+/** Readings further apart than this were missed (a hidden tab, a busy page): what was not heard is not silence. */
+const MAX_READING_GAP_MS = 500;
+
+export type SpeechVerdict = "listening" | "send" | "noSpeech";
+
+/** Feed it the microphone's loudness as it comes; it says when the recording is over. */
+export function createSpeechWatch(): (level: number, at: number) => SpeechVerdict {
+  let readings: { level: number; at: number }[] = [];
+  let quietSince: number | null = null;
+  let spoke = false;
+  return (level, at) => {
+    const last = readings[readings.length - 1];
+    if (quietSince === null || (last && at - last.at > MAX_READING_GAP_MS)) {
+      readings = [];
+      quietSince = at;
+    }
+    readings.push({ level, at });
+    readings = readings.filter((r) => at - r.at <= LEVEL_WINDOW_MS);
+    // Judged over the whole window each time, so a first word spoken before
+    // there was any quiet to compare it with still counts once there is.
+    const bar = Math.max(MIN_SPEECH_LEVEL, Math.min(...readings.map((r) => r.level)) * SPEECH_OVER_NOISE);
+    let run = 0;
+    for (const reading of readings) {
+      run = reading.level > bar ? run + 1 : 0;
+      if (run < MIN_LOUD_RUN) continue;
+      spoke = true;
+      quietSince = Math.max(quietSince, reading.at);
+    }
+    const quiet = at - quietSince;
+    if (spoke) return quiet >= SEND_AFTER_QUIET_MS ? "send" : "listening";
+    return quiet >= NO_SPEECH_MS ? "noSpeech" : "listening";
+  };
+}

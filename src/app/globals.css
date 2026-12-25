@@ -2713,21 +2713,16 @@ input[type="range"].appearance-none::-moz-range-track {
 }
 [data-chat-mobile] .chat-composer-voice-row .chat-voice-large .material-symbols-rounded { font-size: 30px !important; }
 [data-chat-mobile] .chat-voice-large .material-symbols-rounded { font-size: 24px !important; }
-/* Upright (TASK-3386): the microphone and Send are calm. The microphone is a
- * ghost — no fill, a quiet glyph — and Send wears the accent only while there
- * is something to send (its inline style). Send, Stop and the microphone while
+/* Upright (TASK-3386): Send is calm, the microphone is not. The microphone is a
+ * filled accent disc, the one control of the row a newcomer has to find
+ * (TASK-3967), and Send wears the accent only while there is something to send
+ * (its inline style). Send, Stop and the microphone while
  * it records or transcribes draw a 36px disc inside the row's 44px touch
  * target: the padding keeps the target, `content-box` paints the disc. The
  * recording ring grows out of that disc. Landscape and the desktop are as
  * before. */
-[data-chat-portrait] .chat-composer-primary .chat-voice-large:not(.chat-voice-large--recording):not(.chat-voice-large--busy) {
-  background: transparent;
-  color: rgba(255, 255, 255, 0.72);
-}
-[data-chat-portrait] .chat-composer-primary .chat-voice-large:not(.chat-voice-large--recording):not(.chat-voice-large--busy):active:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
-}
-[data-chat-portrait] .chat-composer-primary > .chat-voice-large .material-symbols-rounded { font-size: 22px !important; }
+[data-chat-portrait] .chat-composer-primary > .chat-voice-large { border-radius: 9999px !important; }
+[data-chat-portrait] .chat-composer-primary > .chat-voice-large .material-symbols-rounded { font-size: 26px !important; }
 [data-chat-portrait] .chat-composer-primary > [data-testid="chat-send"],
 [data-chat-portrait] .chat-composer-primary > [data-testid="chat-stop"],
 [data-chat-portrait] .chat-composer-primary > .chat-voice-large--recording,

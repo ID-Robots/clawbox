@@ -1,0 +1,336 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import ChromeDesktop from "@/app/page";
+import { resetHarnessCache } from "@/lib/client-harness";
+import { _resetSessionUserForTest } from "@/lib/use-session-user";
+import { HOLD_TO_TALK_KEY } from "@/lib/chat-hold-to-talk";
+import { LISTEN_PENDING_MS, NO_SPEECH_MS, SEND_AFTER_QUIET_MS } from "@/lib/chat-voice-input";
+
+/**
+ * TASK-3967: a spoken message with ONE press, from the desktop.
+ *
+ * The real desktop with the real chat: the shelf's voice button opens the chat
+ * and the recording starts by itself once it is connected, sends itself after
+ * speech and a pause, and is thrown away when nobody spoke. What it must never
+ * do is the other half: two recordings, a microphone left open behind a closed
+ * or disconnected chat, or one that opens minutes after the press.
+ */
+
+vi.mock("@/components/Mascot", () => ({ default: () => null }));
+vi.mock("@/components/TimezoneAdopter", () => ({ default: () => null }));
+
+// Mounts the whole desktop shell per case — see test-timeout-hygiene.test.ts.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+const sentTexts: string[] = [];
+let transcribeCalls = 0;
+let canTranscribe = true;
+let capabilityReads = 0;
+/** Whether the fake gateway answers a new socket. */
+let gatewayUp = true;
+/** How loud the microphone is, 0..1. */
+let level = 0;
+let openTracks = 0;
+let streams = 0;
+
+class FakeGatewayWs {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
+  static last: FakeGatewayWs | null = null;
+
+  readyState = FakeGatewayWs.OPEN;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onclose: ((event: CloseEvent) => void) | null = null;
+  onerror: (() => void) | null = null;
+  onopen: (() => void) | null = null;
+
+  constructor(public url: string) {
+    FakeGatewayWs.last = this;
+    if (gatewayUp) this.challenge();
+  }
+
+  challenge() {
+    setTimeout(() => this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "test-nonce" } }), 0);
+  }
+
+  send(raw: string) {
+    const frame = JSON.parse(raw) as { type?: string; id?: string; method?: string; params?: { message?: string } };
+    if (frame.type !== "req") return;
+    if (frame.method === "chat.send" && frame.params?.message) sentTexts.push(frame.params.message);
+    const payload = frame.method === "connect"
+      ? { snapshot: { sessionDefaults: { mainSessionKey: "agent:main:main" } } }
+      : frame.method === "chat.history"
+      ? { messages: [{ role: "assistant", content: [{ type: "text", text: "hello" }], timestamp: 1787260000000 }] }
+      : {};
+    setTimeout(() => this.emit({ type: "res", id: frame.id, ok: true, payload }), 0);
+  }
+
+  drop() { this.readyState = FakeGatewayWs.CLOSED; this.onclose?.({ code: 1006, reason: "" } as CloseEvent); }
+  close() { this.readyState = FakeGatewayWs.CLOSED; }
+  addEventListener() {}
+  removeEventListener() {}
+  private emit(data: unknown) { this.onmessage?.({ data: JSON.stringify(data) } as MessageEvent); }
+}
+
+class FakeMediaRecorder {
+  static instances: FakeMediaRecorder[] = [];
+  static isTypeSupported = () => true;
+  state: "inactive" | "recording" = "inactive";
+  mimeType = "audio/webm";
+  ondataavailable: ((event: { data: Blob }) => void) | null = null;
+  onstop: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  constructor() { FakeMediaRecorder.instances.push(this); }
+  start() { this.state = "recording"; }
+  stop() {
+    this.state = "inactive";
+    this.ondataavailable?.({ data: new Blob([new Uint8Array([1])], { type: this.mimeType }) });
+    this.onstop?.();
+  }
+}
+
+class FakeAudioContext {
+  state = "running";
+  createAnalyser() {
+    return { fftSize: 2048, getFloatTimeDomainData: (out: Float32Array) => out.fill(level) };
+  }
+  createMediaStreamSource() { return { connect: () => {} }; }
+  async resume() {}
+  async close() {}
+}
+
+function answer(body: unknown) {
+  return { ok: true, status: 200, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) };
+}
+
+function installFetch() {
+  vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+    const url = String(input);
+    if (url.includes("/setup-api/desktop/state")) return answer({ user: "clawbox", state: null });
+    // A desktop that has been used: a fresh one opens the chat by itself, once.
+    if (url.includes("/setup-api/preferences")) return answer({ wp_id: "default" });
+    if (url.includes("/setup-api/users/me")) return answer({ username: "clawbox", isOwner: true, multiUser: false });
+    if (url.includes("/setup-api/setup/status")) return answer({ setup_complete: true });
+    if (url.includes("/setup-api/harness/active")) return answer({ active: "openclaw", edition: "openclaw", activeKnown: true });
+    if (url.includes("/setup-api/chat/capabilities")) {
+      capabilityReads += 1;
+      return answer({ harness: "openclaw", facts: { hasClawaiToken: canTranscribe, hermesSupportsImages: false } });
+    }
+    if (url.includes("/setup-api/chat/model")) return answer({ options: [], activeOptionId: "" });
+    if (url.includes("/setup-api/gateway/ws-config")) return answer({ token: "t", wsUrl: "ws://localhost/gw" });
+    if (url.includes("/setup-api/chat/transcribe")) { transcribeCalls += 1; return answer({ ok: true, text: "turn on the lamp" }); }
+    return answer({});
+  }));
+}
+
+function installMicrophone() {
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: {
+      getUserMedia: async () => {
+        openTracks += 1;
+        streams += 1;
+        let live = true;
+        return { getTracks: () => [{ stop: () => { if (live) { live = false; openTracks -= 1; } } }] };
+      },
+    },
+  });
+}
+
+/** The desktop, chat closed, its voice button drawn. */
+async function desktop() {
+  render(<ChromeDesktop />);
+  return screen.findByTestId("shelf-voice-button", undefined, { timeout: 15_000 });
+}
+const listening = () => screen.findByTestId("voice-stop", undefined, { timeout: 15_000 });
+const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+/** From here the clock is the test's: the desktop mounted on the real one. */
+const holdTime = () => vi.useFakeTimers({ shouldAdvanceTime: true });
+async function speak(ms: number) { level = 0.1; await advance(ms); level = 0.001; }
+/** Press the shelf's button and wait for the recording, on the test's clock. */
+async function pressAndListen() {
+  const button = await desktop();
+  holdTime();
+  fireEvent.click(button);
+  await listening();
+  level = 0.001;
+  await advance(300);
+  return button;
+}
+
+beforeEach(() => {
+  sentTexts.length = 0;
+  FakeMediaRecorder.instances.length = 0;
+  FakeGatewayWs.last = null;
+  transcribeCalls = 0;
+  canTranscribe = true;
+  capabilityReads = 0;
+  gatewayUp = true;
+  level = 0.001;
+  openTracks = 0;
+  streams = 0;
+  resetHarnessCache();
+  _resetSessionUserForTest();
+  window.localStorage.clear();
+  Element.prototype.scrollIntoView = vi.fn();
+  Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true });
+  Object.defineProperty(window, "innerHeight", { value: 800, configurable: true });
+  vi.stubGlobal("WebSocket", FakeGatewayWs as unknown as typeof WebSocket);
+  vi.stubGlobal("MediaRecorder", FakeMediaRecorder as unknown as typeof MediaRecorder);
+  vi.stubGlobal("AudioContext", FakeAudioContext as unknown as typeof AudioContext);
+  installFetch();
+  installMicrophone();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  resetHarnessCache();
+  _resetSessionUserForTest();
+});
+
+describe("the shelf's voice button", () => {
+  it("opens the closed chat with one press and records once it is connected", async () => {
+    gatewayUp = false;
+    const button = await desktop();
+    expect(screen.queryByTestId("chat-composer")).toBeNull();
+
+    fireEvent.click(button);
+
+    expect(await screen.findByTestId("chat-composer")).toBeInTheDocument();
+    expect(screen.getByTestId("voice-status")).toHaveTextContent("Opening the chat");
+    expect(streams).toBe(0);
+    await waitFor(() => expect(FakeGatewayWs.last).not.toBeNull());
+    FakeGatewayWs.last!.challenge();
+    await listening();
+    expect(FakeMediaRecorder.instances).toHaveLength(1);
+    expect(screen.getByTestId("voice-clock")).toBeInTheDocument();
+  });
+
+  it("starts one recording for a double press", async () => {
+    const button = await desktop();
+    fireEvent.click(button, { detail: 1 });
+    fireEvent.click(button, { detail: 2 });
+    fireEvent.click(button);
+    await listening();
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(streams).toBe(1);
+    expect(FakeMediaRecorder.instances).toHaveLength(1);
+  });
+
+  it("sends at once when it is pressed again while recording", async () => {
+    const button = await pressAndListen();
+    await speak(500);
+    fireEvent.click(button);
+    await waitFor(() => expect(sentTexts).toContain("turn on the lamp"));
+    expect(openTracks).toBe(0);
+  });
+
+  it("is not drawn where the box cannot transcribe", async () => {
+    canTranscribe = false;
+    render(<ChromeDesktop />);
+    await screen.findByTestId("shelf-power-button", undefined, { timeout: 15_000 });
+    await waitFor(() => expect(capabilityReads).toBeGreaterThan(0));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(screen.queryByTestId("shelf-voice-button")).toBeNull();
+  });
+
+  it("opens the chat with the tunnel dialog on an address without microphone access", async () => {
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: undefined });
+    vi.stubGlobal("isSecureContext", false);
+    fireEvent.click(await desktop());
+    expect(await screen.findByTestId("voice-tunnel-dialog")).toBeInTheDocument();
+    expect(FakeMediaRecorder.instances).toHaveLength(0);
+  });
+});
+
+describe("a recording started with one press", () => {
+  it("sends itself once, after speech and a pause, and not in a pause between sentences", async () => {
+    await pressAndListen();
+    await speak(1_000);
+    await advance(SEND_AFTER_QUIET_MS - 700);
+    await speak(1_000);
+    expect(transcribeCalls).toBe(0);
+    await advance(SEND_AFTER_QUIET_MS + 200);
+    await waitFor(() => expect(sentTexts.filter((s) => s === "turn on the lamp")).toHaveLength(1));
+    expect(transcribeCalls).toBe(1);
+    expect(openTracks).toBe(0);
+  });
+
+  it("sends nothing when nobody speaks, and says so", async () => {
+    await pressAndListen();
+    await advance(NO_SPEECH_MS - 1_000);
+    expect(screen.getByTestId("voice-stop")).toBeInTheDocument();
+    await advance(1_500);
+    expect(await screen.findByText(/Nothing was heard/)).toBeInTheDocument();
+    expect(transcribeCalls).toBe(0);
+    expect(openTracks).toBe(0);
+  });
+
+  it("leaves a held key to its release: silence never ends it", async () => {
+    fireEvent.click(await desktop());
+    await listening();
+    fireEvent.click(screen.getByTestId("voice-cancel"));
+    await screen.findByTestId("voice-record");
+    holdTime();
+    fireEvent.keyDown(window, { key: HOLD_TO_TALK_KEY });
+    await listening();
+    await speak(1_000);
+    await advance(NO_SPEECH_MS + SEND_AFTER_QUIET_MS);
+    expect(screen.getByTestId("voice-stop")).toHaveAttribute("data-held", "key");
+    expect(transcribeCalls).toBe(0);
+    fireEvent.keyUp(window, { key: HOLD_TO_TALK_KEY });
+    await waitFor(() => expect(sentTexts).toContain("turn on the lamp"));
+  });
+});
+
+describe("the microphone never outlives the chat", () => {
+  it("is released when the chat closes, and nothing is sent", async () => {
+    await pressAndListen();
+    await speak(500);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(openTracks).toBe(0));
+    await advance(NO_SPEECH_MS + LISTEN_PENDING_MS);
+    expect(transcribeCalls).toBe(0);
+    expect(streams).toBe(1);
+  });
+
+  it("is released when the connection drops, with what was said kept for Retry", async () => {
+    await pressAndListen();
+    await speak(500);
+    gatewayUp = false;
+    await act(async () => { FakeGatewayWs.last!.drop(); });
+    expect(openTracks).toBe(0);
+    expect(await screen.findByText(/No connection to the chat/)).toBeInTheDocument();
+    expect(screen.getByTestId("voice-retry")).toBeInTheDocument();
+    expect(transcribeCalls).toBe(0);
+  });
+
+  it("never opens for a press the chat did not connect to in time", async () => {
+    gatewayUp = false;
+    const button = await desktop();
+    holdTime();
+    fireEvent.click(button);
+    await screen.findByTestId("voice-status");
+    await advance(LISTEN_PENDING_MS + 100);
+    expect(screen.getByText(/No connection to the chat/)).toBeInTheDocument();
+    gatewayUp = true;
+    FakeGatewayWs.last?.challenge();
+    await advance(5_000);
+    expect(streams).toBe(0);
+  });
+
+  it("never opens for a press whose chat was closed again before it connected", async () => {
+    gatewayUp = false;
+    fireEvent.click(await desktop());
+    await screen.findByTestId("voice-status");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    gatewayUp = true;
+    FakeGatewayWs.last?.challenge();
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    expect(streams).toBe(0);
+  });
+});

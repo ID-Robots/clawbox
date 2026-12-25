@@ -362,11 +362,16 @@ export const OPEN_CHAT_EVENT = "clawbox:open-chat";
 export interface OpenChatDetail {
   /** Words for the composer, left for the owner to finish and send. */
   draft?: string;
+  /** The shelf's voice button: record a voice message as soon as the chat is connected. */
+  listen?: boolean;
 }
 
 export function dispatchOpenChat(opts: OpenChatDetail = {}): void {
   if (typeof window === "undefined") return;
-  const detail: OpenChatDetail = opts.draft ? { draft: opts.draft } : {};
+  const detail: OpenChatDetail = {
+    ...(opts.draft ? { draft: opts.draft } : {}),
+    ...(opts.listen ? { listen: true } : {}),
+  };
   window.dispatchEvent(new CustomEvent<OpenChatDetail>(OPEN_CHAT_EVENT, { detail }));
 }
 

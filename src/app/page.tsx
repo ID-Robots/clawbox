@@ -10,7 +10,7 @@ import { attachWebappKvBridge } from "@/lib/webapp-kv-bridge";
 import { attachWebappAiBridge } from "@/lib/webapp-ai-bridge";
 import TierUpgradeCelebration from "@/components/TierUpgradeCelebration";
 import WhatsNewCard from "@/components/WhatsNewCard";
-import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp, handoffCodingDecision, notifyCodingDecisionChanged } from "@/lib/ui-events";
+import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp, dispatchOpenChat, handoffCodingDecision, notifyCodingDecisionChanged } from "@/lib/ui-events";
 import { CodingDecisionNotice, readDecisionNotice, type DecisionNoticeView } from "@/components/CodingDecisionInbox";
 import { OPEN_SYSTEM_SETTINGS, toastDetailForNotice } from "@/lib/notify-action";
 import { noteBoxClock } from "@/lib/box-clock";
@@ -1674,6 +1674,8 @@ function ChromeDesktopInner() {
 
   // ─── Chat (mascot click toggles chat popup) ───
   const [chatOpen, setChatOpen] = useState(false);
+  // The shelf's voice button, as the chat says it stands (ChatPopup's onVoiceState).
+  const [chatVoice, setChatVoice] = useState<"ready" | "recording" | null>(null);
   const [chatPanelWidth, setChatPanelWidth] = useState(0);
   // The edge the chat docks to (TASK-3648), remembered as `ui_chat_dock_side`.
   const [chatDockSide, setChatDockSide] = useState<"left" | "right">("right");
@@ -5324,6 +5326,7 @@ function ChromeDesktopInner() {
           // A phone draws no windows: there every tab is the chat's own.
           windowedSessions={isMobile ? undefined : chatWindowSessions}
           openTab={chatOpenTab}
+          onVoiceState={setChatVoice}
         />
       )}
       {/* Chat tabs in windows of their own — a desktop's: a phone shows one screen at a time. */}
@@ -5598,6 +5601,15 @@ function ChromeDesktopInner() {
         onShelfSettings={() => openApp("settings")}
         onChatClick={() => setChatOpen(prev => !prev)}
         showChatButton={mascotHidden || isMobile}
+        voice={chatVoice}
+        onVoiceClick={() => {
+          // Nothing may cover a chat that is listening: the launcher and the
+          // tray close, and an open chat comes up from under a window.
+          setLauncherOpen(false);
+          setTrayOpen(false);
+          raiseChat();
+          dispatchOpenChat({ listen: true });
+        }}
         clawAiAuthenticated={clawAiAuthenticated}
         sessionUser={sessionUser && (sessionUser.multiUser || !sessionUser.isOwner) ? sessionUser : null}
         phoneAppOpen={!!phoneWindow || phoneRecentsOpen}

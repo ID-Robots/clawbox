@@ -65,6 +65,7 @@ function renderAt(width: number, apps = MANY, height = 900) {
       onChatClick={vi.fn()}
       onClawKeepShieldClick={vi.fn()}
       showChatButton
+      voice="ready"
       clawAiAuthenticated
       sessionUser={{ username: "ivan", isOwner: true }}
     />,
@@ -171,10 +172,10 @@ describe("the tray sheds by the room the bar has, not by the device", () => {
     return found;
   }
 
-  it("never sheds the chat crab, the signed-in user or power", () => {
+  it("never sheds the chat crab, the voice button, the signed-in user or power", () => {
     renderAt(320);
     const tray = screen.getByTestId("shelf-tray");
-    for (const id of ["shelf-chat-button", "shelf-user-badge", "shelf-power-button"]) {
+    for (const id of ["shelf-chat-button", "shelf-voice-button", "shelf-user-badge", "shelf-power-button"]) {
       expect(shedAt(screen.getByTestId(id), tray), id).toEqual([]);
     }
   });
@@ -201,6 +202,7 @@ describe("the tray sheds by the room the bar has, not by the device", () => {
     const order = Array.from(screen.getByTestId("shelf-tray").children).map((child) => child.getAttribute("data-testid") ?? "fullscreen");
     expect(order.filter((id) => id !== "fullscreen")).toEqual([
       "shelf-chat-button",
+      "shelf-voice-button",
       "shelf-clawkeep-shield-button",
       "shelf-screenshot-button",
       "shelf-tray-button",
