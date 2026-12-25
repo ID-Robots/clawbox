@@ -87,12 +87,16 @@ test.describe("on a phone held upright", () => {
     for (const id of ["desktop-store", "desktop-terminal", "desktop-system_update", "desktop-vnc"]) {
       await expect(page.locator(`[data-desktop-icon-id="${id}"]`), id).toHaveCount(1);
     }
-    // Four of them in the dock instead (TASK-3946), under the grid's columns.
+    // Four of them in the dock instead (TASK-3946), with the voice message
+    // button beside the chat's own (TASK-3967): five across the page.
     const dockLefts = () => page.locator("[data-dock-app]").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().left)));
     await expect.poll(() => page.locator("[data-dock-app]").evaluateAll((els) => els.map((el) => el.getAttribute("data-dock-app")))).toEqual(DOCK);
     for (const id of DOCK) await expect(page.locator(`[data-desktop-icon-id="desktop-${id}"]`), id).toHaveCount(0);
     const docked = await dockLefts();
-    expect(docked).toEqual([0, 1, 2, 3].map((col) => Math.round(col * CELL_W + (CELL_W - 56) / 2)));
+    const DOCK_W = (CELL_W * 4) / 5;
+    const dockLeft = (cell: number) => Math.round(cell * DOCK_W + (DOCK_W - 56) / 2);
+    expect(docked).toEqual([0, 2, 3, 4].map(dockLeft));
+    expect(Math.round((await page.getByTestId("phone-dock").getByTestId("shelf-voice-button").boundingBox())!.x)).toBe(dockLeft(1));
     // No bar, and no launcher: no button, no drawer with its search.
     await expect(page.getByTestId("shelf-tray")).toHaveCount(0);
     await expect(page.getByTestId("shelf-launcher-button")).toHaveCount(0);
@@ -278,7 +282,7 @@ test.describe("on a phone held upright", () => {
     await expect(page.getByTestId("mobile-app-window")).toHaveCount(0);
   });
 
-  test("the composer's microphone is a ghost and Send takes the accent only with text, in 44px targets", async ({ page }, testInfo) => {
+  test("the composer's microphone wears the accent and Send takes it only with text, in 44px targets", async ({ page }, testInfo) => {
     await installFakeGatewaySocket(page);
     await installClawboxMocks(page, SETUP);
     await page.goto("/");
@@ -295,9 +299,9 @@ test.describe("on a phone held upright", () => {
       expect(box.width).toBe(44);
       expect(box.height).toBe(44);
     }
-    // No fill and no orange on the microphone.
-    await expect(mic).toHaveCSS("background-image", "none");
-    await expect(mic).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    // The microphone is the row's one filled control (TASK-3967).
+    const filled = "linear-gradient(145deg, rgb(251, 146, 60), rgb(234, 88, 12))";
+    await expect(mic).toHaveCSS("background-image", filled);
     // Send draws a 36px disc in its 44px target, and no accent while empty.
     await expect(send).toHaveCSS("background-clip", "content-box");
     await expect(send).toHaveCSS("padding-left", "4px");
@@ -308,7 +312,7 @@ test.describe("on a phone held upright", () => {
 
     await primary.locator("textarea").fill("Make the buttons calmer");
     await expect(send).toHaveCSS("background-color", "rgb(249, 115, 22)");
-    await expect(mic).toHaveCSS("background-image", "none");
+    await expect(mic).toHaveCSS("background-image", filled);
     await page.screenshot({ path: testInfo.outputPath("7-composer-with-text.png") });
   });
 });

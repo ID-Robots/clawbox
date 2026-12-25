@@ -28,8 +28,10 @@ let canTranscribe = true;
 let capabilityReads = 0;
 /** Whether the fake gateway answers a new socket. */
 let gatewayUp = true;
-/** How loud the microphone is, 0..1. */
-let level = 0;
+/** How loud the microphone is, 0..1, from each moment on. */
+let loudness: { from: number; level: number }[] = [];
+const setLevel = (level: number) => { loudness.push({ from: Date.now(), level }); };
+const levelAt = (at: number) => loudness.findLast((l) => l.from <= at)?.level ?? 0.001;
 let openTracks = 0;
 let streams = 0;
 
@@ -93,8 +95,16 @@ class FakeMediaRecorder {
 
 class FakeAudioContext {
   state = "running";
+  sampleRate = 48_000;
+  /** What the microphone heard last, as an analyser hands it over: newest at the end. */
   createAnalyser() {
-    return { fftSize: 2048, getFloatTimeDomainData: (out: Float32Array) => out.fill(level) };
+    return {
+      fftSize: 2048,
+      getFloatTimeDomainData: (out: Float32Array) => {
+        const now = Date.now();
+        for (let i = 0; i < out.length; i++) out[i] = levelAt(now - (out.length - i) / 48);
+      },
+    };
   }
   createMediaStreamSource() { return { connect: () => {} }; }
   async resume() {}
@@ -148,14 +158,13 @@ const listening = () => screen.findByTestId("voice-stop", undefined, { timeout: 
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 /** From here the clock is the test's: the desktop mounted on the real one. */
 const holdTime = () => vi.useFakeTimers({ shouldAdvanceTime: true });
-async function speak(ms: number) { level = 0.1; await advance(ms); level = 0.001; }
+async function speak(ms: number) { setLevel(0.1); await advance(ms); setLevel(0.001); }
 /** Press the shelf's button and wait for the recording, on the test's clock. */
 async function pressAndListen() {
   const button = await desktop();
   holdTime();
   fireEvent.click(button);
   await listening();
-  level = 0.001;
   await advance(300);
   return button;
 }
@@ -168,7 +177,7 @@ beforeEach(() => {
   canTranscribe = true;
   capabilityReads = 0;
   gatewayUp = true;
-  level = 0.001;
+  loudness = [];
   openTracks = 0;
   streams = 0;
   resetHarnessCache();
@@ -256,6 +265,20 @@ describe("a recording started with one press", () => {
     expect(transcribeCalls).toBe(0);
     await advance(SEND_AFTER_QUIET_MS + 200);
     await waitFor(() => expect(sentTexts.filter((s) => s === "turn on the lamp")).toHaveLength(1));
+    expect(transcribeCalls).toBe(1);
+    expect(openTracks).toBe(0);
+  });
+
+  it("ends in a hidden tab too, where timers run once a second", async () => {
+    const button = await desktop();
+    holdTime();
+    const every = window.setInterval.bind(window);
+    vi.spyOn(globalThis, "setInterval").mockImplementation(((fn: () => void, ms?: number) => every(fn, Math.max(1_000, ms ?? 0))) as typeof setInterval);
+    fireEvent.click(button);
+    await listening();
+    await advance(1_000);
+    await speak(1_500);
+    await advance(SEND_AFTER_QUIET_MS + 1_500);
     expect(transcribeCalls).toBe(1);
     expect(openTracks).toBe(0);
   });

@@ -380,7 +380,7 @@
 .chat-voice-pill:hover:not(:disabled) { background: var(--chat-accent-hover); }
 .chat-voice-pill:focus-visible { outline: 3px solid var(--chat-focus); outline-offset: 2px; }
 .chat-voice-pill:disabled { opacity: 0.5; cursor: default; }
-.chat-voice-pill[data-testid="voice-stop"], .chat-voice-pill[data-recording="true"] { background: var(--chat-bad); color: #fff; }
+.chat-voice-pill[data-testid="voice-stop"]:not(:disabled), .chat-voice-pill[data-recording="true"]:not(:disabled) { background: var(--chat-bad); color: #fff; }
 .chat-voice-pill[data-held] { box-shadow: 0 0 0 3px var(--chat-bad-edge); }
 /* While it records the button keeps the width it was pressed at: a finger let
    go at its far end must still be on it, or the hold reads as dragged away. */

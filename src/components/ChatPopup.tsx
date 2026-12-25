@@ -164,6 +164,7 @@ import {
   readCaptureAvailability,
   recordingFileName,
   type CaptureAvailability,
+  type SpeechVerdict,
   type VoiceState,
   type VoiceStatus,
 } from '@/lib/chat-voice-input'
@@ -6685,22 +6686,36 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   useEffect(() => {
     const stream = streamRef.current
     if (voice.state !== 'recording' || !stream || typeof AudioContext === 'undefined') return
-    let context: AudioContext
-    let analyser: AnalyserNode
+    const context = new AudioContext()
+    const analyser = context.createAnalyser()
+    // The longest look back there is (0.7 s): a hidden tab's timers run once a
+    // second, and what was said since the last look is judged with it.
+    analyser.fftSize = 32768
     try {
-      context = new AudioContext()
-      analyser = context.createAnalyser()
       context.createMediaStreamSource(stream).connect(analyser)
-    } catch { return }
+    } catch {
+      void context.close()
+      return
+    }
     void context.resume().catch(() => { /* stays suspended: nothing is judged */ })
     const samples = new Float32Array(analyser.fftSize)
+    const perReading = Math.round(context.sampleRate * LEVEL_EVERY_MS / 1000)
     const watch = createSpeechWatch()
-    let hearing = false
+    let heardUntil: number | null = null
     const timer = setInterval(() => {
       if (context.state !== 'running' || cancelledRef.current) return
-      if (!hearing) { hearing = true; setSendsItself(true) }
+      if (heardUntil === null) setSendsItself(true)
       analyser.getFloatTimeDomainData(samples)
-      const verdict = watch(Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length), Date.now())
+      const now = Date.now()
+      const missed = Math.round((now - (heardUntil ?? now)) / LEVEL_EVERY_MS)
+      heardUntil = now
+      let verdict: SpeechVerdict = 'listening'
+      for (let ago = Math.min(Math.max(missed, 1), Math.floor(samples.length / perReading)) - 1; ago >= 0; ago--) {
+        const end = samples.length - ago * perReading
+        let sum = 0
+        for (let i = end - perReading; i < end; i++) sum += samples[i] * samples[i]
+        verdict = watch(Math.sqrt(sum / perReading), now - ago * LEVEL_EVERY_MS)
+      }
       if (holdRef.current || verdict === 'listening') return
       if (verdict === 'send') stopRecording()
       else cancelRecording({ state: 'error', error: 'empty', message: null, canRetry: false })
