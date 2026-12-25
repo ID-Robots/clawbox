@@ -25,7 +25,9 @@
 //           moves `lastSeen` and renews the cookie (renewPairedSession), and it
 //           ends PAIRED_IDLE_SECONDS after the last one and PAIRED_MAX_SECONDS
 //           after the pairing, whichever comes first (scripts/session-cookie.js,
-//           asked by every cookie check). `signedOut`: the phone locked
+//           asked by every cookie check). `renews` marks a row under these
+//           limits; one without it was paired before them and keeps its one
+//           day until its phone's first renewal. `signedOut`: the phone locked
 //           or signed in anew (endPairedSession), so no cookie naming it is
 //           good any more; it stays listed. A row is kept only while a cookie
 //           could still use it: within those limits, and only while the
@@ -52,9 +54,9 @@ import {
   type ClawboxUserRecord,
   type SessionIdentity,
 } from "@/lib/session-identity";
-import { pairedSessionEndsAt } from "../../scripts/session-cookie.js";
+import { pairedDeviceIdOf, pairedSessionEndsAt, renewingPd } from "../../scripts/session-cookie.js";
 
-export { PAIRED_IDLE_SECONDS, PAIRED_MAX_SECONDS } from "../../scripts/session-cookie.js";
+export { PAIRED_IDLE_SECONDS, PAIRED_MAX_SECONDS, pairedDeviceIdOf, renewingPd } from "../../scripts/session-cookie.js";
 
 export const PAIRING_TOKENS_CONFIG_KEY = "phone_pairing_tokens";
 export const PAIRING_TOKEN_TTL_MS = 5 * 60_000;
@@ -99,6 +101,8 @@ export interface PairedDevice {
   name: string;
   pairedAt: string;
   lastSeen: string;
+  /** Its sign-in is renewed by use; absent for a phone paired before TASK-3923 until its first renewal. */
+  renews?: true;
   /** Its own browser ended the session (endPairedSession): no cookie naming it is accepted. */
   signedOut?: true;
   /** The id of the code the phone used. */
@@ -321,6 +325,7 @@ export async function redeemPairingToken(
       name: deviceNameFromUserAgent(userAgent),
       pairedAt: at,
       lastSeen: at,
+      renews: true,
       ...(spent.id ? { codeId: spent.id } : {}),
     };
     // The rows no cookie can use any more go as this one is added, so the
@@ -371,7 +376,8 @@ export async function revokePairedDevice(viewer: SessionIdentity, id: string, no
  * cookie, named by that cookie's `pd`. Leaves the list alone when there is
  * nothing to drop.
  */
-export async function forgetPairedDevices(username: string | null, keep?: string): Promise<void> {
+export async function forgetPairedDevices(username: string | null, keepPd?: string): Promise<void> {
+  const keep = pairedDeviceIdOf(keepPd);
   await locked(async () => {
     const devices = readDevices(await get(PAIRED_DEVICES_CONFIG_KEY));
     const left = devices.filter((d) => d.id === keep || (username !== null && d.username !== username));
@@ -387,7 +393,7 @@ export async function forgetPairedDevices(username: string | null, keep?: string
  * session is left alone. Throws when it cannot be recorded.
  */
 export async function endPairedSession(claims: Record<string, unknown> | null): Promise<void> {
-  const id = claims?.pd;
+  const id = pairedDeviceIdOf(claims?.pd);
   if (id === undefined) return;
   await locked(async () => {
     const devices = readDevices(await get(PAIRED_DEVICES_CONFIG_KEY));
@@ -402,14 +408,16 @@ export async function endPairedSession(claims: Record<string, unknown> | null): 
  * Record that the paired device a cookie's `pd` names was just used, at most
  * every few minutes. Its row, or null when it is not listed or signed out.
  */
-export async function touchPairedDevice(id: unknown, now = Date.now()): Promise<PairedDevice | null> {
-  if (typeof id !== "string" || !DEVICE_ID_RE.test(id)) return null;
+export async function touchPairedDevice(pd: unknown, now = Date.now()): Promise<PairedDevice | null> {
+  const id = pairedDeviceIdOf(pd);
+  if (id === undefined || !DEVICE_ID_RE.test(id)) return null;
   return locked(async () => {
     const devices = readDevices(await get(PAIRED_DEVICES_CONFIG_KEY));
     const device = devices.find((d) => d.id === id);
     if (!device || device.signedOut) return null;
-    if (now - Date.parse(device.lastSeen) < LAST_SEEN_EVERY_MS) return device;
+    if (device.renews && now - Date.parse(device.lastSeen) < LAST_SEEN_EVERY_MS) return device;
     device.lastSeen = new Date(now).toISOString();
+    device.renews = true;
     await setMany({ [PAIRED_DEVICES_CONFIG_KEY]: devices });
     return device;
   });
@@ -438,7 +446,7 @@ export async function renewPairedSession(
   const value = createSessionCookie(maxAge, await getSessionSigningSecret(), typeof claims.gen === "number" ? claims.gen : 0, {
     u: claims.u,
     ...(typeof claims.sv === "string" ? { sv: claims.sv } : {}),
-    pd: device.id,
+    pd: renewingPd(device.id),
   }, end);
   return { value, maxAge };
 }

@@ -41,16 +41,30 @@ const NO_DEVICES = new Set();
 const PAIRED_IDLE_SECONDS = 30 * 86_400;
 /** …and this long after the pairing, however much it is used. */
 const PAIRED_MAX_SECONDS = 180 * 86_400;
+/** What a phone paired before TASK-3923 was given: its row has no `renews` until its first renewal. */
+const LEGACY_PAIRED_SECONDS = 86_400;
+
+/**
+ * The `pd` claim of a renewing phone's cookie. Not the row's id itself: a build
+ * from before TASK-3923 hides such a phone from its list after a day but would
+ * accept its cookie to the end, so after a rollback nobody could revoke it.
+ * That build knows only bare ids and refuses this one.
+ */
+const renewingPd = (id) => `r${id}`;
+/** The `paired_devices` row id a verified cookie's `pd` names: a renewing phone's, or a bare one from before. */
+const pairedDeviceIdOf = (pd) => (typeof pd === "string" ? pd.replace(/^r/, "") : undefined);
 
 /**
  * When the sign-in of a `paired_devices` row ends, in ms since the epoch: the
- * idle limit from its last use, never past the maximum age. NaN, which no time
- * is before, for a row without its times.
+ * idle limit from its last use, never past the maximum age — or, for a phone
+ * paired before TASK-3923 and not renewed since, the one day it was given. NaN,
+ * which no time is before, for a row without its times.
  *
- * @param {{ pairedAt: string, lastSeen: string }} device
+ * @param {{ pairedAt: string, lastSeen: string, renews?: boolean }} device
  * @returns {number}
  */
 function pairedSessionEndsAt(device) {
+  if (device.renews !== true) return Date.parse(device.pairedAt) + LEGACY_PAIRED_SECONDS * 1000;
   return Math.min(
     Date.parse(device.lastSeen) + PAIRED_IDLE_SECONDS * 1000,
     Date.parse(device.pairedAt) + PAIRED_MAX_SECONDS * 1000,
@@ -118,7 +132,7 @@ function pairedDeviceIds(raw) {
 
 /** A verified payload → `{ username, isOwner }`, or null. */
 function identityFromClaims(claims, owner, users, devices = NO_DEVICES) {
-  if (claims.pd !== undefined && (typeof claims.pd !== "string" || !devices.has(claims.pd))) return null;
+  if (claims.pd !== undefined && (typeof claims.pd !== "string" || !devices.has(pairedDeviceIdOf(claims.pd)))) return null;
   const u = claims.u;
   if (u === undefined) return { username: owner, isOwner: true };
   if (typeof u !== "string") return null;
@@ -188,6 +202,8 @@ module.exports = {
   PAIRED_DEVICES_CONFIG_KEY,
   PAIRED_IDLE_SECONDS,
   PAIRED_MAX_SECONDS,
+  renewingPd,
+  pairedDeviceIdOf,
   pairedSessionEndsAt,
   ownerUsername,
   parseUserRegistry,

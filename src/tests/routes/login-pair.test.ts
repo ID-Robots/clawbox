@@ -28,7 +28,7 @@ vi.mock("@/lib/route-auth", () => ({ sessionIdentity: vi.fn(async () => session.
 vi.mock("@/lib/tunnel", () => ({ getTunnelStatus: vi.fn(async () => ({ ...tunnel })) }));
 
 import { createSessionCookie, readSessionClaims } from "@/lib/auth";
-import { clearPairingTokens, PAIRING_TOKENS_CONFIG_KEY, resetPairingRateLimit } from "@/lib/phone-pairing";
+import { clearPairingTokens, PAIRING_TOKENS_CONFIG_KEY, resetPairingRateLimit, pairedDeviceIdOf } from "@/lib/phone-pairing";
 import { identityFromClaims, PAIRED_DEVICES_CONFIG_KEY, pairedDeviceIds } from "@/lib/session-identity";
 import { GET, HEAD, POST } from "@/app/login-api/pair/route";
 import { DELETE, GET as LIST } from "@/app/login-api/pair/devices/route";
@@ -124,7 +124,7 @@ describe("GET /login-api/pair?t=", () => {
     expect(line).toMatch(/SameSite=lax/i);
     expect(line).toMatch(/Secure/i);
     const claims = readSessionClaims(line.split(";")[0].slice("clawbox_session=".length), SECRET, 0);
-    expect(claims).toEqual(expect.objectContaining({ u: "alice", sv: "a1a1a1a1a1a1a1a1", pd: expect.stringMatching(/^[0-9a-f]{32}$/) }));
+    expect(claims).toEqual(expect.objectContaining({ u: "alice", sv: "a1a1a1a1a1a1a1a1", pd: expect.stringMatching(/^r[0-9a-f]{32}$/) }));
     const devices = pairedDeviceIds(store.get(PAIRED_DEVICES_CONFIG_KEY));
     expect(identityFromClaims(claims!, "owner", new Map([["alice", "a1a1a1a1a1a1a1a1"]]), devices)).toEqual({ username: "alice", isOwner: false });
   });
@@ -235,9 +235,10 @@ describe("/login-api/pair/devices", () => {
     const res = await open(await makeCode());
     const claims = readSessionClaims(sessionCookie(res).split(";")[0].slice("clawbox_session=".length), SECRET, 0)!;
     const list = (await (await LIST(new Request("http://clawbox.local/login-api/pair/devices"))).json()) as { devices: Array<{ id: string; name: string }> };
-    expect(list.devices).toEqual([expect.objectContaining({ id: claims.pd, name: "Android · Chrome" })]);
+    const id = pairedDeviceIdOf(claims.pd);
+    expect(list.devices).toEqual([expect.objectContaining({ id, name: "Android · Chrome" })]);
 
-    const revoked = await DELETE(new Request(`http://clawbox.local/login-api/pair/devices?id=${claims.pd}`, { method: "DELETE" }));
+    const revoked = await DELETE(new Request(`http://clawbox.local/login-api/pair/devices?id=${id}`, { method: "DELETE" }));
     expect(revoked.status).toBe(200);
     const devices = pairedDeviceIds(store.get(PAIRED_DEVICES_CONFIG_KEY));
     expect(identityFromClaims(claims, "owner", new Map([["alice", "a1a1a1a1a1a1a1a1"]]), devices)).toBeNull();
@@ -245,10 +246,10 @@ describe("/login-api/pair/devices", () => {
 
   it("another user cannot revoke it", async () => {
     const res = await open(await makeCode());
-    const pd = readSessionClaims(sessionCookie(res).split(";")[0].slice("clawbox_session=".length), SECRET, 0)!.pd;
+    const id = pairedDeviceIdOf(readSessionClaims(sessionCookie(res).split(";")[0].slice("clawbox_session=".length), SECRET, 0)!.pd)!;
     session.who = { username: "bob", isOwner: false };
-    const denied = await DELETE(new Request(`http://clawbox.local/login-api/pair/devices?id=${pd}`, { method: "DELETE" }));
+    const denied = await DELETE(new Request(`http://clawbox.local/login-api/pair/devices?id=${id}`, { method: "DELETE" }));
     expect(denied.status).toBe(404);
-    expect(pairedDeviceIds(store.get(PAIRED_DEVICES_CONFIG_KEY)).has(pd as string)).toBe(true);
+    expect(pairedDeviceIds(store.get(PAIRED_DEVICES_CONFIG_KEY)).has(id)).toBe(true);
   });
 });

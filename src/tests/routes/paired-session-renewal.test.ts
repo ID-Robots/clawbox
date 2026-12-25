@@ -373,6 +373,51 @@ describe("a renewal answered after the phone left the session", () => {
   });
 });
 
+describe("the update to renewed sessions, and back", () => {
+  const PUSH = { endpoint: "https://fcm.googleapis.com/fcm/send/placeholder", p256dh: "p", auth: "a", gen: 0 };
+  /** Rows as the build before this one wrote them: no word on renewal. */
+  function legacyRow(id: string, hoursAgo: number) {
+    const time = new Date(T0 - hoursAgo * HOUR).toISOString();
+    return { id: id.repeat(32), username: OWNER, name: "Android · Chrome", pairedAt: time, lastSeen: time, push: PUSH };
+  }
+  const store = (devices: unknown[]) => fs.writeFileSync(configPath(), JSON.stringify({ ...config(), paired_devices: devices }));
+  const notified = async () => (await box.pairing.ownerPushDevices()).map((d) => d.id[0]);
+
+  it("a phone whose one-day login had already expired is sent no notifications, and is not listed", async () => {
+    store([legacyRow("a", 25), legacyRow("b", 23)]);
+    expect(await notified()).toEqual(["b"]);
+    expect((await box.pairing.listPairedDevices({ username: OWNER, isOwner: true })).map((d) => d.id[0])).toEqual(["b"]);
+  });
+
+  it("a phone still within its day is carried over by its first renewal, however recently it was seen", async () => {
+    store([{ ...legacyRow("b", 23), lastSeen: new Date(T0 - 60_000).toISOString() }]);
+    const old = box.auth.createSessionCookie(3600, SECRET, 0, { u: OWNER, pd: "b".repeat(32) });
+    const renewed = await openApp(old);
+    // A request that left with the old cookie is still answered.
+    expect(await accepted(old)).toBe(true);
+    at(T0 + 20 * DAY);
+    expect([await accepted(old), await accepted(renewed)]).toEqual([false, true]);
+    expect(await notified()).toEqual(["b"]);
+  });
+
+  it("a phone paired since keeps its notifications while it can sign in", async () => {
+    const { pd } = claimsOf((await pairPhone()).value);
+    expect(await box.pairing.setPairedDevicePush(config().paired_devices[0].id, PUSH)).toBe(true);
+    at(T0 + 29 * DAY);
+    expect(await notified()).toEqual([pd.slice(1, 2)]);
+  });
+
+  it("the build before this one refuses a long-lived phone cookie, which its list would hide", async () => {
+    const first = (await pairPhone()).value;
+    at(T0 + 3 * DAY);
+    const renewed = await openApp(first);
+    // Its rule: `pd` is the id of a listed row.
+    const listed = config().paired_devices.map((d: { id: string }) => d.id);
+    expect(listed).toEqual([expect.stringMatching(/^[0-9a-f]{32}$/)]);
+    for (const cookie of [first, renewed]) expect(listed).not.toContain(claimsOf(cookie).pd);
+  });
+});
+
 describe("a normal browser login", () => {
   it.each([1_200, 21_600, 43_200, 86_400])("of %i s is never renewed and ends when it always did", async (seconds) => {
     const cookie = browser(seconds);

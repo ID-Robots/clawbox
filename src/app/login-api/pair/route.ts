@@ -4,7 +4,7 @@ import { recordAudit } from "@/lib/audit-log";
 import { isTunnelRequest } from "@/lib/host-allowlist";
 import type { Locale } from "@/lib/i18n";
 import { cookieClaims } from "@/lib/owner-session";
-import { createPairingToken, endPairedSession, PAIRED_IDLE_SECONDS, pairedCookieFlags, PAIRING_RATE_WINDOW_MS, redeemPairingToken } from "@/lib/phone-pairing";
+import { createPairingToken, endPairedSession, PAIRED_IDLE_SECONDS, pairedCookieFlags, PAIRING_RATE_WINDOW_MS, redeemPairingToken, renewingPd } from "@/lib/phone-pairing";
 import { sessionIdentity } from "@/lib/route-auth";
 import { translations } from "@/lib/translations";
 import { getTunnelStatus } from "@/lib/tunnel";
@@ -90,7 +90,7 @@ export async function GET(request: Request): Promise<Response> {
   const cookie = createSessionCookie(PAIRED_IDLE_SECONDS, secret, paired.gen, {
     u: paired.username,
     ...(paired.sv ? { sv: paired.sv } : {}),
-    pd: paired.deviceId,
+    pd: renewingPd(paired.deviceId),
   }, Math.floor(now / 1000) + PAIRED_IDLE_SECONDS);
   await recordAudit(
     { event: "login", actor: paired.username, detail: { remote: isTunnelRequest(request.headers), via: "phone_pairing" } },

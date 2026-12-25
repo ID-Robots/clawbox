@@ -26,7 +26,7 @@
 // Pure (no reads of its own) so the edge of every caller can hand it the facts
 // it already read.
 
-import { pairedSessionEndsAt } from "../../scripts/session-cookie.js";
+import { pairedDeviceIdOf, pairedSessionEndsAt } from "../../scripts/session-cookie.js";
 import { USERNAME_RE } from "./username-rules";
 
 /** Top-level data/config.json key holding the non-owner users (the owner is never listed). */
@@ -117,7 +117,7 @@ export function identityFromClaims(
   users: ReadonlyMap<string, string>,
   devices: ReadonlySet<string> = NO_DEVICES,
 ): SessionIdentity | null {
-  if (claims.pd !== undefined && (typeof claims.pd !== "string" || !devices.has(claims.pd))) return null;
+  if (claims.pd !== undefined && (typeof claims.pd !== "string" || !devices.has(pairedDeviceIdOf(claims.pd) ?? ""))) return null;
   const u = claims.u;
   if (u === undefined) return { username: owner, isOwner: true };
   if (typeof u !== "string") return null;
