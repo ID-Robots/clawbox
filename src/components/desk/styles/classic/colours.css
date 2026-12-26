@@ -132,4 +132,6 @@ html[data-desk-colours="classic"][data-desk][data-desk] {
   [data-desk-part="tray"] button[class*="bg-red-500"], [data-testid="uninstall-dialog"] button:last-child, [data-window-controls] button:last-child:hover { background: #ad3f2f; color: #fff; }
   /* A long skill page ends at a line, not in a fade; "Show all" stands under it. */
   .hs-doc[data-short]::after { height: 1px; background: var(--k-line); }
+  /* A person's initial stands on its own dark disc in both themes, so it stays light where the bar's other words are ink. */
+  [data-desk-part="shelf"] [style*="--q-person"], [data-desk-part="tray"] [style*="--q-person"] { color: #fbf6ea; }
 }

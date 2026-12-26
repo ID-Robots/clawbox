@@ -122,6 +122,16 @@ describe("a state beside a heading", () => {
   });
 });
 
+describe("a person's initial on the taskbar and in the tray", () => {
+  it("is light on its dark disc in both themes, 4.5 or better", () => {
+    const css = readFileSync("src/components/desk/styles/classic/colours.css", "utf-8");
+    const ink = /\[data-desk-part="shelf"\] \[style\*="--q-person"\], \[data-desk-part="tray"\] \[style\*="--q-person"\] \{ color: (#[0-9a-f]{6});/.exec(css)?.[1];
+    const discs = [...css.matchAll(/--q-person: (#[0-9a-f]{6})/g)].map((found) => found[1]);
+    expect(discs).toHaveLength(2);
+    for (const disc of discs) expect(contrast(paint(ink ?? "", [0, 0, 0]), paint(disc, [0, 0, 0]))).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
 describe("the look changed under an open window", () => {
   it("paints the frame again both ways, though nothing else about the window changed", () => {
     const noop = () => undefined;
