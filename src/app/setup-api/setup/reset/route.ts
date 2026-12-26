@@ -14,7 +14,7 @@ import { CLAWKEEP_DATA_DIR } from "@/lib/clawkeep";
 import { getSystemUsername } from "@/lib/auth";
 import { CHPASSWD_INPUT_PATH, CHPASSWD_SERVICE_NAME, CHPASSWD_STEP, chpasswdRecord } from "@/lib/chpasswd";
 import { FACTORY_DEFAULT_PASSWORD } from "@/lib/system-password";
-import { FACTORY_RESET_CONFIRMATION, isFactoryResetConfirmed } from "@/lib/factory-reset";
+import { FACTORY_RESET_CONFIRMATION, isFactoryResetConfirmed, resetFlight } from "@/lib/factory-reset";
 import { readEdition } from "@/lib/edition-source";
 import { startOllamaService } from "@/lib/local-ai-runtime";
 import { execFile as execFileCb } from "child_process";
@@ -756,18 +756,6 @@ async function resetSystemPasswordToDefault(): Promise<void> {
       err instanceof Error ? err.message : err,
     );
   }
-}
-
-/** Whether a factory reset is running in this process — one flag for every route bundle's copy. */
-function resetFlight(): { running: boolean } {
-  const g = globalThis as unknown as Record<symbol, { running: boolean } | undefined>;
-  const key = Symbol.for("clawbox.factoryReset.running");
-  let state = g[key];
-  if (!state) {
-    state = { running: false };
-    g[key] = state;
-  }
-  return state;
 }
 
 function scheduleReboot(): void {

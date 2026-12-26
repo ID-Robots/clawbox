@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useModalDialog } from "@/hooks/useModalDialog";
 import { useT } from "@/lib/i18n";
 import { useTr } from "@/lib/i18n-floor";
@@ -1027,6 +1027,8 @@ interface UbuntuStatus {
 
 const UBUNTU_ENDPOINT = "/setup-api/update/ubuntu";
 const UBUNTU_POLL_MS = 1500;
+/** A box that still answers and still wants its restart this long after the click never went down. */
+const UBUNTU_RESTART_WAIT_MS = 120_000;
 const UBUNTU_STEPS = ["refresh", "download", "install", "finish"] as const;
 
 function ubuntuStepLabel(step: (typeof UBUNTU_STEPS)[number], tr: ReturnType<typeof useTr>): string {
@@ -1103,6 +1105,7 @@ function UbuntuUpdateCard() {
   const [starting, setStarting] = useState(false);
   const [confirm, setConfirm] = useState<"apply" | "restart" | null>(null);
   const [restarting, setRestarting] = useState(false);
+  const restartAsked = useRef(0);
   const [logOpen, setLogOpen] = useState(false);
   // An install seen from this screen: its log is the newest one on the box.
   const [followed, setFollowed] = useState(false);
@@ -1117,7 +1120,14 @@ function UbuntuUpdateCard() {
       if (typeof data?.supported !== "boolean") return;
       setStatus(data);
       if (data.running?.action === "apply") setFollowed(true);
-      if (!data.rebootRequired) setRestarting(false);
+      if (!data.rebootRequired) {
+        restartAsked.current = 0;
+        setRestarting(false);
+      } else if (restartAsked.current && Date.now() - restartAsked.current > UBUNTU_RESTART_WAIT_MS) {
+        restartAsked.current = 0;
+        setRestarting(false);
+        setRefusal({ code: "restart", error: "" });
+      }
     } catch {
       /* The box is not answering (a restart): what was last seen stays, and the poll asks again. */
       setUnread(true);
@@ -1159,6 +1169,7 @@ function UbuntuUpdateCard() {
     setConfirm(null);
     setRefusal(null);
     setRestarting(true);
+    restartAsked.current = Date.now();
     try {
       const res = await fetch("/setup-api/system/power", {
         method: "POST",
@@ -1166,10 +1177,11 @@ function UbuntuUpdateCard() {
         body: JSON.stringify({ action: "restart" }),
       });
       if (!res.ok) {
+        restartAsked.current = 0;
         setRestarting(false);
         setRefusal({ code: "restart", error: "" });
       }
-    } catch { /* it is going down */ }
+    } catch { /* It is going down, or was never asked: the poll finds out which. */ }
   }, []);
 
   if (!status?.supported) return null;

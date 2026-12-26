@@ -88,6 +88,16 @@ describe("POST /setup-api/update/ubuntu", () => {
     expect(box.startRootStep).not.toHaveBeenCalled();
   });
 
+  it("is refused while a factory reset runs, which ends in a reboot", async () => {
+    const { resetFlight } = await import("@/lib/factory-reset");
+    resetFlight().running = true;
+    const res = await post("apply").finally(() => { resetFlight().running = false; });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "factory_reset" });
+    expect(box.startRootStep).not.toHaveBeenCalled();
+    expect((await post("apply")).status).toBe(200);
+  });
+
   it("is the owner's, from the box's own pages, and takes only its two actions", async () => {
     expect((await post("apply", { "Sec-Fetch-Site": "cross-site" })).status).toBe(403);
     expect((await post("dist-upgrade")).status).toBe(400);

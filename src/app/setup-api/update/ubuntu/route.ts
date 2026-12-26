@@ -10,6 +10,7 @@
  */
 import { NextResponse } from "next/server";
 import { auditActorOf, recordAudit } from "@/lib/audit-log";
+import { resetFlight } from "@/lib/factory-reset";
 import { osUpdateStatus, startOsUpdate } from "@/lib/os-updates";
 import { hasOwnerSession } from "@/lib/owner-session";
 import { requireSession } from "@/lib/route-auth";
@@ -42,6 +43,10 @@ export async function POST(request: Request) {
   // Asked once more after the await: nothing may come between that answer and the claim below.
   if ((await startWouldOverlapUpdate()) || updateOwned()) {
     return refuse(409, "clawbox_update", "A ClawBox update is running. Update Ubuntu when it has finished.");
+  }
+  // The reset ends in a reboot, which must not land inside a package install.
+  if (resetFlight().running) {
+    return refuse(409, "factory_reset", "A factory reset is running on this ClawBox.");
   }
   if (!startOsUpdate(action, who)) {
     return refuse(409, "running", "An Ubuntu update is already running.");

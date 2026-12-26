@@ -65,6 +65,27 @@ describe("SystemUpdateApp — Ubuntu updates", () => {
     await waitFor(() => expect(posts).toEqual([{ url: "/setup-api/system/power", body: { action: "restart" } }]));
   });
 
+  it("offers the restart again when the request never reached the box", async () => {
+    ubuntu = { ...idle, rebootRequired: true };
+    answer = () => { throw new TypeError("fetch failed"); };
+    render(<SystemUpdateApp />);
+    fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Restart now" }));
+    expect(await screen.findByRole("button", { name: "Restarting…" })).toBeDisabled();
+    const reads = () => vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url) === "/setup-api/update/ubuntu" && !init?.method).length;
+    const before = reads();
+    await waitFor(() => expect(reads()).toBeGreaterThan(before), { timeout: 4_000 });
+    expect(screen.getByRole("button", { name: "Restarting…" })).toBeDisabled();
+    const later = Date.now() + 121_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => later);
+    try {
+      expect(await screen.findByRole("button", { name: "Restart now" }, { timeout: 4_000 })).toBeEnabled();
+      expect(screen.getByTestId("ubuntu-update-error")).toHaveTextContent("The box could not be restarted. Try again.");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("explains an apt lock and a ClawBox update in the way", async () => {
     ubuntu = { ...idle, apply: { ok: false, code: "apt_locked", error: "raw", at: Date.now(), packages: [] } };
     render(<SystemUpdateApp />);
