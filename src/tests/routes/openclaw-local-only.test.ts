@@ -574,6 +574,28 @@ function gatewayStart(): { changed: boolean; lockApplied: boolean; vision: strin
     expect(config().tools.media).toEqual(media);
   });
 
+  it("goes by the address the config gives a local provider, or one model of it, before the provider's name", async () => {
+    const own = structuredClone(LINKED) as Json & typeof LINKED;
+    const outside = { id: "far-vl", input: ["text", "image"], baseUrl: "https://ollama.example.com" };
+    Object.assign(own.models.providers, {
+      ollama: { baseUrl: "http://127.0.0.1:11434", models: [{ id: "near-vl", input: ["text", "image"] }, outside] },
+      clawext: { baseUrl: "https://engine.example.com/v1", models: [{ id: "big-vl", input: ["text", "image"] }] },
+    });
+    Object.assign(own.agents.defaults, { imageModel: { primary: "ollama/far-vl" }, pdfModel: "clawext/big-vl" });
+    const near = { provider: "ollama", model: "near-vl", capabilities: ["image"] };
+    const media = { audio: {}, models: [{ ...near, model: "far-vl" }, near, { ...near, provider: "clawext", model: "big-vl" }] };
+    own.tools.media = media as never;
+    writeConfig(own);
+    await toggle(true);
+    gatewayStart();
+    expect(config().agents.defaults).toMatchObject({ imageModel: { primary: LOCAL }, pdfModel: { primary: LOCAL } });
+    expect(config().tools.media.models).toEqual([near]);
+    await toggle(false);
+    gatewayStart();
+    expect(config().agents.defaults).toMatchObject({ imageModel: { primary: "ollama/far-vl" }, pdfModel: "clawext/big-vl" });
+    expect(config().tools.media).toEqual(media);
+  });
+
   it.each([["the media section", { tools: {} }], ["the tools section", {}]])("gives the owner's rows back to a config that lost %s meanwhile", async (_what, left) => {
     writeConfig({ ...LINKED, tools: { media: { audio: {}, models: [OWN_ROW] } } });
     await toggle(true);

@@ -4409,7 +4409,17 @@ def _clawbox_model_refs(_slot):
 
 
 def _clawbox_model_is_local(_ref):
-    return _ref.split("/")[0] in CLAWBOX_LOCAL_AI_PROVIDERS
+    """By the provider's name, and by the address the config gives the model, else the provider."""
+    _id, _, _model = _ref.partition("/")
+    if _id not in CLAWBOX_LOCAL_AI_PROVIDERS:
+        return False
+    _providers = cfg["models"].get("providers") if isinstance(cfg.get("models"), dict) else None
+    _entry = _providers.get(_id) if isinstance(_providers, dict) else None
+    _entry = _entry if isinstance(_entry, dict) else {}
+    _models = _entry["models"] if isinstance(_entry.get("models"), list) else []
+    _urls = [_row.get("baseUrl") for _row in _models if isinstance(_row, dict) and _row.get("id") == _model] + [_entry.get("baseUrl")]
+    _url = next((_url for _url in _urls if _url), None)
+    return not _url or _clawbox_url_is_local(_url)
 
 
 def _clawbox_sync_dir(_path):
@@ -4460,7 +4470,7 @@ def _clawbox_media_lock_pass():
         if not isinstance(_row, dict):
             return True
         if _row.get("provider") in CLAWBOX_LOCAL_AI_PROVIDERS:
-            return not _row.get("baseUrl") or _clawbox_url_is_local(_row["baseUrl"])
+            return _clawbox_url_is_local(_row["baseUrl"]) if _row.get("baseUrl") else _clawbox_model_is_local("%s/%s" % (_row["provider"], _row.get("model")))
         # Ours goes with the migration below, which takes it only out of a list that is all ours.
         if _is_clawbox_audio_models(_all) and globals().get("_clawai_openai_route_is_ours") and not _owner_base:
             return True

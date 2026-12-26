@@ -133,9 +133,13 @@ describe("OpenClaw plugin hooks", () => {
       expect(await blocked("view_image")).toBe(false);
       expect(await blocked("web_fetch")).toBe(false);
     }
-    expect(await handlers.before_tool_call({ toolName: "image_generate", params: {} }, {})).toEqual({
-      block: true, blockReason: expect.stringMatching(/^Local-only mode is on, and this needs a cloud AI model\./),
-    });
+    // The mode's switch is named only where it is what holds the box: the lock can be on without it.
+    const reason = async () => ((await handlers.before_tool_call({ toolName: "image_generate", params: {} }, {})) as { blockReason: string }).blockReason;
+    store('{"local_only_mode":true,"ai_cloud_lock":true}');
+    expect(await reason()).toMatch(/^Local-only mode is on, and this needs a cloud AI model\..*turn the mode off in Settings/);
+    store('{"ai_cloud_lock":true}');
+    expect(await reason()).toMatch(/^This ClawBox is locked to its own AI, and this needs a cloud AI model\./);
+    expect(await reason()).not.toMatch(/Local-only mode|Settings/);
   });
 
   it("does nothing at all with no caps file", async () => {
@@ -151,7 +155,9 @@ describe("OpenClaw plugin hooks", () => {
     expect(await reply(voice)).toBeUndefined();
     fs.writeFileSync(path.join(root, "data", "config.json"), '{"ai_cloud_lock":true}');
     expect(await reply(voice)).toEqual({ handled: true, reply: { text: expect.stringMatching(/Install voice input \(Whisper\)/) }, reason: "local-only" });
-    expect(await reply(picture)).toMatchObject({ handled: true, reply: { text: expect.stringMatching(/could not look at your picture/) } });
+    expect(await reply(picture)).toMatchObject({ handled: true, reply: { text: expect.stringMatching(/^This ClawBox is locked to its own AI.*could not look at your picture\. Describe it in words\.$/) } });
+    fs.writeFileSync(path.join(root, "data", "config.json"), '{"local_only_mode":true,"ai_cloud_lock":true}');
+    expect(await reply(picture)).toMatchObject({ handled: true, reply: { text: expect.stringMatching(/^Local-only mode is on.*turn the mode off in Settings/) } });
     // A transcript, and plain text, go to the model as ever.
     expect(await reply("[Audio transcript (machine-generated, untrusted)] hello")).toBeUndefined();
     expect(await reply("What does an [Audio attachment not analyzed] line mean?")).toBeUndefined();

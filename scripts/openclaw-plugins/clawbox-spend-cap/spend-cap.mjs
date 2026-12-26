@@ -128,25 +128,30 @@ const CLOUD_AI_TOOLS = new Set(["image_generate", "video_generate", "music_gener
 const PICTURE_TOOLS = new Set(["view_image", "image", "pdf"]);
 
 /**
- * Is the box kept to its own AI (TASK-4000)? The mode and its lock are read as
- * gateway-pre-start.sh reads them: a store that is there and cannot be read is
- * locked.
+ * What keeps the box to its own AI (TASK-4000): its Local-only "mode", the
+ * "lock" without it, or null. Both are read as gateway-pre-start.sh reads them:
+ * a store that is there and cannot be read is locked.
  */
 function localOnly(env) {
   try {
     const store = JSON.parse(readFileSync(join(env.CLAWBOX_ROOT || "/home/clawbox/clawbox", "data", "config.json"), "utf8"));
-    return !store || typeof store !== "object" || Array.isArray(store) || [true, "pinned"].includes(store.ai_cloud_lock) || store.local_only_mode === true;
+    if (!store || typeof store !== "object" || Array.isArray(store)) return "lock";
+    if (store.local_only_mode === true) return "mode";
+    return [true, "pinned"].includes(store.ai_cloud_lock) ? "lock" : null;
   } catch (err) {
-    return err?.code !== "ENOENT";
+    return err?.code === "ENOENT" ? null : "lock";
   }
 }
 
-/** What Local-only mode answers to a voice note or picture no engine of the box's could read. */
+/** How a refusal starts. Only the mode has a switch to send the owner to. */
+const WHY = { mode: "Local-only mode is on", lock: "This ClawBox is locked to its own AI" };
+
+/** The answer to a voice note or picture no engine of the box's could read. */
 const UNREAD_MEDIA_REPLIES = {
-  Audio: "Local-only mode is on, and this ClawBox could not write out your voice note itself. "
+  Audio: (by) => `${WHY[by]}, and this box could not write out your voice note itself. `
     + "Install voice input (Whisper) in Settings → Local AI, or send the message as text.",
-  Image: "Local-only mode is on, and the model on this ClawBox could not look at your picture. "
-    + "Describe it in words, or turn the mode off in Settings → Local AI.",
+  Image: (by) => `${WHY[by]}, and the model on this box could not look at your picture. `
+    + `Describe it in words${by === "mode" ? ", or turn the mode off in Settings → Local AI" : ""}.`,
 };
 
 /**
@@ -156,16 +161,18 @@ const UNREAD_MEDIA_REPLIES = {
  */
 export function localOnlyMediaReply(body, env = process.env) {
   const kind = /^\[(Audio|Image) attachment (?:not|could not be) analyzed/m.exec(typeof body === "string" ? body : "")?.[1];
-  return kind && localOnly(env) ? UNREAD_MEDIA_REPLIES[kind] : null;
+  const by = kind && localOnly(env);
+  return by ? UNREAD_MEDIA_REPLIES[kind](by) : null;
 }
 
 /** Local-only mode's refusal of one tool call, or null (TASK-4000) — the words of the Hermes plugin's. */
 export function localOnlyRefusal(toolName, params, env = process.env) {
   const model = PICTURE_TOOLS.has(toolName) && typeof params?.model === "string" ? params.model.trim() : "";
   if (!CLOUD_AI_TOOLS.has(toolName) && (!model || /^(llamacpp|ollama|clawlocal|clawext)\//.test(model))) return null;
-  if (!localOnly(env)) return null;
-  return "Local-only mode is on, and this needs a cloud AI model. "
-    + "Tell the user it is not available until they turn the mode off in Settings → Local AI.";
+  const by = localOnly(env);
+  if (!by) return null;
+  return `${WHY[by]}, and this needs a cloud AI model. `
+    + (by === "mode" ? "Tell the user it is not available until they turn the mode off in Settings → Local AI." : "Tell the user it is not available here.");
 }
 
 /** `provider/model` of the agent's primary model in openclaw.json (its own, else the defaults'). */
