@@ -161,6 +161,9 @@ covered_files() {
 # One writer of the record at a time: a restore that checked the tree just
 # before an update moved it must not land over the record that update writes.
 lock_record() {
+  # Root's alone: whoever can open it, even for reading, can hold it.
+  ( umask 077; : >>"$MANIFEST_FILE.lock" ) && chmod 0600 "$MANIFEST_FILE.lock" \
+    || die "cannot create the record's lock" 66
   exec 9>>"$MANIFEST_FILE.lock" || die "cannot open the record's lock" 66
   flock -w 120 9 || die "another root step is writing $MANIFEST_FILE" 66
 }

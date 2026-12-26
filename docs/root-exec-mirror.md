@@ -193,8 +193,9 @@ Nothing strands.
   `clawbox` with no root step. No tree is recorded on this path: one the account
   changed matches neither record and is refused. On the first update to this
   release the installed helper keeps nothing, so `install_root_libexec` takes the
-  previous record once from the served build's commit, which must be on a branch
-  of origin: the trust of the `git reset` anchor above, no more.
+  previous record once from the served build's commit. The checkout only names
+  that commit: root fetches it from the official repository into its own
+  directory, and only when `main` or `beta` there contains it.
 * A box **rolled back** to a build from before this change converges too: the
   older helper has no `--mirror` verb and says so (exit 64 is "I do not know that
   word"), `write_root_exec_manifest` treats that as "nothing to stage" rather

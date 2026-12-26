@@ -11675,14 +11675,16 @@ write_root_exec_manifest() {
 # this release the INSTALLED helper is the old one, and it has overwritten the
 # record before any of this code runs. So as that helper is replaced (once per
 # box; install_root_libexec asks) the record is taken from the commit the served
-# build names, the one both rollbacks go back to. Only a commit a branch of
-# origin holds, and git runs as the checkout's owner: what vouches for the bytes
-# is what vouches for them in sync_repo_to_update_target, no less and no more.
+# build names, the one both rollbacks go back to.
+#
+# The build stamp and every ref in the checkout are clawbox's to write, so they
+# only NAME the commit. Root fetches it from $REPO_URL into a directory of its
+# own, takes it only from a release branch, and hashes that copy.
 # Never fatal: without it a failed update leaves the root steps refused until
 # the next update, as before.
 seed_previous_root_exec_record() {
   [ "$SRC_DIR" != "$PROJECT_DIR" ] || return 0
-  local built head previous tmp
+  local built head previous work
   previous="$("$ROOT_EXEC_MANIFEST_HELPER" --previous-path 2>/dev/null || true)"
   [ -n "$previous" ] || return 0
   # One is here already on a box that had this release, went to a build from
@@ -11690,33 +11692,26 @@ seed_previous_root_exec_record() {
   rm -f "$previous"
   built="$(served_build_commit)"
   case "$built" in ""|*[!0-9a-f]*) return 0 ;; esac
+  [ "${#built}" -eq 40 ] || return 0
   head="$(as_clawbox git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || true)"
   [ "$head" != "$built" ] || return 0
-  if [ -z "$(as_clawbox git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" \
-    for-each-ref --count=1 --contains "$built" refs/remotes/origin 2>/dev/null || true)" ]; then
-    echo "  Warning: ${built:0:7}, the served build's commit, is on no branch of origin; root keeps no record of it for a rollback" >&2
-    return 0
-  fi
-  tmp="$(mktemp "$previous.XXXXXX")" || return 0
-  # The same regular files, in the same format, as the helper's own walk. All of
-  # them or nothing: part of a record would vouch for the files it leaves out.
-  # shellcheck disable=SC2016  # expanded by the inner shell
-  if as_clawbox bash -c '
-    set -euo pipefail
-    g() { git -c safe.directory="$1" -C "$1" "${@:2}"; }
-    g "$1" ls-tree -r "$2" -- install.sh scripts config | while read -r mode _ blob path; do
-      case "$mode" in 100644|100755) ;; *) continue ;; esac
-      case "$path" in \"*|*\\*) exit 1 ;; esac
-      sum="$(g "$1" cat-file blob "$blob" | sha256sum)"
-      printf "%s  %s\n" "${sum%% *}" "$path"
-    done
-  ' bash "$PROJECT_DIR" "$built" > "$tmp" && grep -q '  install\.sh$' "$tmp" \
-    && chmod 0644 "$tmp" && mv -f "$tmp" "$previous"; then
+  work="$(mktemp -d)" || return 0
+  # Only the three paths are downloaded, and briefly: the update step this runs
+  # in has a time limit of its own.
+  if git init -q "$work" && git -C "$work" remote add origin "$REPO_URL" \
+    && git -C "$work" config core.sparseCheckout true \
+    && printf '/%s\n' install.sh scripts/ config/ > "$work/.git/info/sparse-checkout" \
+    && timeout 20 git -C "$work" fetch -q --depth=1 --filter=blob:none origin "$built" \
+    && timeout 20 git -C "$work" fetch -q --filter=tree:0 origin main beta \
+    && [ -n "$(git -C "$work" for-each-ref --count=1 --contains "$built" refs/remotes/origin/main refs/remotes/origin/beta)" ] \
+    && timeout 40 git -C "$work" checkout -q --detach "$built" \
+    && (cd "$work" && find install.sh scripts config -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > "$previous.new" \
+    && chmod 0644 "$previous.new" && mv -f "$previous.new" "$previous"; then
     echo "  Kept root's record of ${built:0:7}, the served build's commit, for a rollback"
   else
-    rm -f "$tmp"
     echo "  Warning: could not record ${built:0:7}, the served build's commit, for a rollback" >&2
   fi
+  rm -rf "$work" "$previous.new"
 }
 
 # Best-effort variant for the update paths that legitimately change the tree. A

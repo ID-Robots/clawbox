@@ -342,6 +342,14 @@ d("step_rebuild_reboot: root's record follows the checkout back", () => {
     expect(r.status, r.stderr).toBe(0);
   });
 
+  it("keeps the record's lock where only root can open and hold it", () => {
+    fs.mkdirSync(path.join(tmp, "etc"));
+    const lock = path.join(tmp, "etc", "root-exec.manifest.lock");
+    fs.writeFileSync(lock, "", { mode: 0o644 });
+    expect(manifest("--write").status).toBe(0);
+    expect(fs.statSync(lock).mode & 0o777).toBe(0o600);
+  });
+
   it("does not vouch for a commit the clawbox user made and stamped as the served build", () => {
     recordUpdate();
     git("checkout", "-q", "--detach", oldSha);
@@ -388,6 +396,14 @@ d("step_rebuild_reboot: root's record follows the checkout back", () => {
   });
 
   describe("on the first update to this release, whose installed helper kept no previous record", () => {
+    const official = () => path.join(tmp, "official.git");
+    /** The official repository, with its beta branch at `sha`. */
+    function publish(sha: string): void {
+      git("init", "-q", "--bare", official());
+      git("push", "-q", official(), `${sha}:refs/heads/beta`, `${git("rev-parse", `${oldSha}^`)}:refs/heads/main`);
+      git("-C", official(), "config", "uploadpack.allowFilter", "true");
+    }
+
     /** The real install_root_libexec, run out of the mirror over the helper of the release before. */
     function replaceOldHelper(): void {
       const src = path.join(tmp, "src");
@@ -402,6 +418,7 @@ d("step_rebuild_reboot: root's record follows the checkout back", () => {
         `SRC_DIR=${JSON.stringify(src)}`,
         `ROOT_LIBEXEC_DIR=${JSON.stringify(path.dirname(helperPath()))}`,
         `ROOT_EXEC_MANIFEST_HELPER=${JSON.stringify(helperPath())}`,
+        `REPO_URL=${JSON.stringify(`file://${official()}`)}`,
         "as_clawbox() { \"$@\"; }",
         "install() { :; }",
         "install_root_file() { cp \"$1\" \"$2\"; }",
@@ -424,8 +441,10 @@ d("step_rebuild_reboot: root's record follows the checkout back", () => {
       fs.mkdirSync(path.join(proj, "scripts"));
       fs.writeFileSync(path.join(proj, "scripts", "a b.sh"), "exit 0\n", { mode: 0o755 });
       git("add", "-A");
-      git("commit", "-q", "-m", "newer");
-      oldSha = newSha;
+      git("commit", "-q", "-m", "served");
+      oldSha = git("rev-parse", "HEAD");
+      fs.writeFileSync(path.join(proj, "scripts", "a b.sh"), "exit 1\n");
+      git("commit", "-q", "-am", "newer");
       newSha = git("rev-parse", "HEAD");
       // Only the new tree was ever recorded.
       expect(manifest("--write").status).toBe(0);
@@ -433,7 +452,7 @@ d("step_rebuild_reboot: root's record follows the checkout back", () => {
     });
 
     it("takes the record from the served build's published commit, and the rollback ends verified", () => {
-      git("update-ref", "refs/remotes/origin/beta", newSha);
+      publish(newSha);
       replaceOldHelper();
       expect(runStep(3).status).toBe(3);
       expect(git("rev-parse", "HEAD")).toBe(oldSha);
@@ -448,7 +467,7 @@ d("step_rebuild_reboot: root's record follows the checkout back", () => {
 
     it("takes it over one left from before the box went to an older release and back", () => {
       fs.writeFileSync(previous(), `${"0".repeat(64)}  install.sh\n`);
-      git("update-ref", "refs/remotes/origin/beta", newSha);
+      publish(newSha);
       replaceOldHelper();
       expect(runStep(3).status).toBe(3);
       expect(git("rev-parse", "HEAD")).toBe(oldSha);
@@ -456,9 +475,11 @@ d("step_rebuild_reboot: root's record follows the checkout back", () => {
       expect(r.status, r.stderr).toBe(0);
     });
 
-    it("records nothing for a commit no branch of origin holds", () => {
+    it("records nothing for a commit only the checkout's own refs call published", () => {
       fs.writeFileSync(previous(), `${"0".repeat(64)}  install.sh\n`);
-      git("update-ref", "refs/remotes/origin/beta", git("rev-parse", `${oldSha}^`));
+      publish(git("rev-parse", `${oldSha}^`));
+      git("push", "-q", official(), `${oldSha}:refs/heads/someones-branch`);
+      git("update-ref", "refs/remotes/origin/beta", newSha);
       replaceOldHelper();
       expect(fs.existsSync(previous())).toBe(false);
       expect(runStep(3).status).toBe(3);
