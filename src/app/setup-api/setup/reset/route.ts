@@ -7,6 +7,7 @@ import {
   lockoutBuckets,
   reproveOwnerPassword,
 } from "@/lib/password-reprove";
+import { osUpdateInstalling, OS_UPDATE_INSTALLING } from "@/lib/os-updates";
 import { resetUpdateState } from "@/lib/updater";
 import { DATA_DIR } from "@/lib/config-store";
 import { CLAWKEEP_DATA_DIR } from "@/lib/clawkeep";
@@ -856,6 +857,11 @@ export async function POST(request: Request) {
       { error: "A factory reset is already running on this ClawBox.", code: "reset_in_progress" },
       { status: 409 },
     );
+  }
+  // It ends in a reboot, which must not land inside a package install.
+  if (osUpdateInstalling()) {
+    await padResponseTime(startedAt);
+    return NextResponse.json({ error: OS_UPDATE_INSTALLING, code: "ubuntu_update" }, { status: 409 });
   }
   flight.running = true;
   let wentThrough = false;

@@ -106,6 +106,7 @@ describe("POST /setup-api/update/ubuntu", () => {
     await vi.waitFor(() => expect(box.startRootStep).toHaveBeenCalledWith("os_updates_apply", expect.anything()));
     expect(await (await post("apply")).json()).toMatchObject({ code: "running" });
     expect(lib.osUpdateRunning()).toBe(true);
+    expect(lib.osUpdateInstalling()).toBe(true);
     expect((await get()).running).toMatchObject({ action: "apply", step: "install", detail: "Setting up curl (7.2) ..." });
     expect((await get()).apply).toBeNull();
 
@@ -139,6 +140,17 @@ describe("POST /setup-api/update/ubuntu", () => {
       root.stdin.end("\n");
     }
     await vi.waitFor(async () => expect(await log.latestUpdateLog()).toMatchObject({ finished: true, outcome: "completed" }), { timeout: 10_000 });
+    await vi.waitFor(() => expect(lib.osUpdateRunning()).toBe(false));
+  });
+
+  it("does not count a check as an install, which a restart has to wait for", async () => {
+    let finish = () => {};
+    box.startRootStep.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+    await post("check");
+    expect(lib.osUpdateRunning()).toBe(true);
+    expect(lib.osUpdateInstalling()).toBe(false);
+    await vi.waitFor(() => expect(box.startRootStep).toHaveBeenCalled());
+    finish();
     await vi.waitFor(() => expect(lib.osUpdateRunning()).toBe(false));
   });
 

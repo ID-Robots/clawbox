@@ -5050,11 +5050,13 @@ os_updates_begin() {
     # Another vendor's archive being down, or its key expired, must not cost the
     # box Ubuntu's security updates. Ubuntu's own failing must not read as "up
     # to date", nor a failure that names no source.
-    local said
+    # Ubuntu's own are ubuntu.com and what the lists already here say is
+    # Ubuntu's (a mirror); /ubuntu in an address is Docker's and the PPAs' too.
+    local said ours
     said="$(grep -E '^[WE]: .*https?://' "$OS_UPDATES_DIR/apt.out" | grep -v 'legacy trusted.gpg' || true)"
-    # Docker's archive and the PPAs have /ubuntu in their address too.
-    if [ -z "$said" ] || grep -Ev 'https?://([^/ ]*\.)?(docker\.com|launchpad\.net|launchpadcontent\.net)/' <<< "$said" \
-      | grep -Eq 'https?://[^ ]*/ubuntu(-ports)?([/ ]|$)'; then
+    ours="$(apt-get indextargets --format '$(REPO_URI)' 'Origin: Ubuntu' 2>/dev/null | sed 's,/*$,,' | sort -u || true)"
+    if [ -z "$said" ] || [ -z "$ours" ] || grep -Fq -- "$ours" <<< "$said" \
+      || grep -Eq 'https?://([^/ ]*\.)?ubuntu\.com[:/ ]' <<< "$said"; then
       os_updates_fail offline "The package list could not be refreshed from Ubuntu's servers"
     fi
     echo "  Warning: a package source that is not Ubuntu's did not answer; going on with Ubuntu's" >&2
@@ -5133,8 +5135,11 @@ step_os_updates_apply() {
     # Done within an hour of the start, or not today: systemd stops this unit
     # after two (TimeoutStartSec), and that must not land inside an install.
     left=$((OSU_STARTED + 3600 - $(date +%s)))
-    [ "$left" -gt 0 ] || left=1
-    OSU_LIMIT="$left" os_updates_apt "${upgrade[@]}" --download-only upgrade || rc=$?
+    if [ "$left" -gt 0 ]; then
+      OSU_LIMIT="$left" os_updates_apt "${upgrade[@]}" --download-only upgrade || rc=$?
+    else
+      rc=124
+    fi
     if [ "$rc" -ne 0 ]; then
       if grep -q '^E: Could not get lock' "$OS_UPDATES_DIR/apt.out"; then os_updates_fail_locked; fi
       said="$(os_updates_apt_said)"

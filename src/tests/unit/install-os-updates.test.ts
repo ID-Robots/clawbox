@@ -54,6 +54,7 @@ beforeEach(() => {
   writeFileSync(at("os-release"), 'VERSION_ID="22.04"\n');
   writeFileSync(at("installed"), PACKAGES.map(([name, from]) => `${name} ${from}\n`).join(""));
   writeFileSync(at("waiting"), PACKAGES.map(([name, from, to, origin]) => `Inst ${name} [${from}] (${to} ${origin} [arm64])\n`).join(""));
+  writeFileSync(at("ubuntu-archives"), "http://ports.ubuntu.com/ubuntu-ports/\nhttps://mirror.example.org/pub/ubuntu/\n");
   stub("fuser", '[ -e "$D/locked" ]');
   stub("systemctl", 'cat "$D/units" 2>/dev/null; true');
   stub("apt-mark", `
@@ -74,6 +75,7 @@ beforeEach(() => {
     open() { while read -r l; do set -- $l; grep -Fxq -- "$2" "$D/held" || { [ "$(awk -v p="$2" '$1 == p { print $2 }' "$D/installed")" = "\${4#(}" ] || echo "$l"; }; done < "$D/waiting"; }
     case "$*" in
       "-s "*) open ;;
+      indextargets*) cat "$D/ubuntu-archives" ;;
       *" update"*|"update"*) cat "$D/update-says" 2>/dev/null; [ ! -e "$D/update-says" ] ;;
       *--download-only*) [ ! -e "$D/download-slow" ] || exec sleep 20; [ ! -e "$D/download-fails" ] || { echo "E: Failed to fetch x"; exit 100; } ;;
       *upgrade)
@@ -128,6 +130,7 @@ describe("os_updates_check", () => {
   it.each([
     "E: Failed to fetch http://ports.ubuntu.com/ubuntu-ports/dists/jammy/InRelease  Could not resolve",
     "E: The repository 'http://ports.ubuntu.com/ubuntu-ports jammy InRelease' is not signed.",
+    "E: Failed to fetch https://mirror.example.org/pub/ubuntu/dists/jammy/InRelease  503",
     "E: Some index files failed to download.",
   ])("does not call a box up to date when Ubuntu's own list did not refresh: %s", (said) => {
     writeFileSync(at("update-says"), `${said}\n`);
@@ -140,10 +143,18 @@ describe("os_updates_check", () => {
     "W: GPG error: https://deb.nodesource.com/node_24.x nodistro InRelease: NO_PUBKEY 2F59B5F99B1BE0B4\nE: The repository 'https://deb.nodesource.com/node_24.x nodistro InRelease' is not signed.",
     "E: Failed to fetch https://download.docker.com/linux/ubuntu/dists/jammy/InRelease  503",
     "E: Failed to fetch https://ppa.launchpadcontent.net/x/y/ubuntu/dists/jammy/InRelease  503",
+    "E: Failed to fetch http://packages.ros.org/ros2/ubuntu/dists/jammy/InRelease  503",
   ])("goes on when only another vendor's archive failed: %s", (said) => {
     writeFileSync(at("update-says"), `${said}\n`);
     expect(run("step_os_updates_check").status).toBe(0);
     expect(status("check").packages).toHaveLength(2);
+  });
+
+  it("does not go on when no list of Ubuntu's is on the box to tell whose the failed one is", () => {
+    writeFileSync(at("ubuntu-archives"), "");
+    writeFileSync(at("update-says"), "E: Failed to fetch https://mirror.example.org/pub/ubuntu/dists/jammy/InRelease  503\n");
+    expect(run("step_os_updates_check").status).not.toBe(0);
+    expect(status("check")).toMatchObject({ phase: "failed", code: "offline" });
   });
 });
 
@@ -196,6 +207,13 @@ describe("os_updates_apply", () => {
     expect(status("apply").error).toContain("longer than an hour");
     expect(text("installed")).toContain("curl 7.1");
     expect(held()).toEqual([]);
+  });
+
+  it("installs nothing once the hour is used up, even with every package here already", () => {
+    const r = run("step_os_updates_apply", 'date() { echo $(( $(command date "$@") + ${OSU_STARTED:+3601}+0 )); }');
+    expect(r.status).not.toBe(0);
+    expect(status("apply")).toMatchObject({ phase: "failed", step: "download", code: "download" });
+    expect(text("installed")).toContain("curl 7.1");
   });
 
   it("takes off what a killed run left held, and only that", () => {

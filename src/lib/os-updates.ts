@@ -61,6 +61,8 @@ export interface OsUpdateStatus {
 
 /** startUpdate's refusal while an install runs (updater.ts). */
 export const OS_UPDATE_BUSY = "An Ubuntu update is running — update when it has finished";
+/** The refusal of a restart, a shutdown or a factory reset while packages are installed. */
+export const OS_UPDATE_INSTALLING = "Ubuntu updates are being installed. Try again when they have finished.";
 
 const LOG_FLOW = "ubuntu";
 /** Past the unit's own ceiling (TimeoutStartSec=7200). */
@@ -113,6 +115,11 @@ function runningAction(): OsUpdateAction | null {
 /** Is a check or an install going on? Both hold packages and apt. Synchronous, for `startUpdate`. */
 export function osUpdateRunning(): boolean {
   return runningAction() !== null;
+}
+
+/** Is an install going on? The box must not go down under it. */
+export function osUpdateInstalling(): boolean {
+  return runningAction() === "apply";
 }
 
 function resultOf(action: OsUpdateAction): OsUpdateResult | null {
