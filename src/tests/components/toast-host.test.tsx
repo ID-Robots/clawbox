@@ -23,6 +23,9 @@ vi.mock("@/lib/i18n", async () => {
   const { translations: catalogue } = await import("@/lib/translations");
   return {
     useT: () => ({
+      locale: locale.current,
+      localeResolved: true,
+      tableLocale: locale.current,
       t: (key: string, params?: Record<string, string | number>) => {
         let str = catalogue[locale.current][key] ?? key;
         for (const [k, v] of Object.entries(params ?? {})) str = str.replaceAll(`{${k}}`, String(v));
@@ -470,5 +473,128 @@ describe("ToastHost's cloud budget notice", () => {
     } finally {
       hidden.mockRestore();
     }
+  });
+});
+
+describe("ToastHost: the assistant's birthday (TASK-3940)", () => {
+  /** The box: due until one desktop takes it. */
+  let due: boolean;
+  let fetchMock: ReturnType<typeof vi.fn<(url: string, init?: RequestInit) => Promise<Response>>>;
+  const claims = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+  const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+
+  beforeEach(() => {
+    due = true;
+    fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return new Response(JSON.stringify({ age: { since: "2025-02-01", years: 1, months: 0, days: 0, birthday: due } }));
+      const notice = due ? { name: "Clawdia", years: 1 } : null;
+      due = false;
+      return new Response(JSON.stringify({ notice }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => {
+    locale.current = "en";
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["en", "Clawdia is 1 year old today. Happy birthday!"],
+    ["de", "Clawdia wird heute 1 Jahr alt. Alles Gute zum Geburtstag!"],
+  ] as const)("is one toast in the desktop's language (%s), of two desktops and after a reload", async (lang, text) => {
+    locale.current = lang;
+    const raised = vi.fn();
+    window.addEventListener(TOAST_EVENT, raised);
+    const { unmount } = render(<><ToastHost birthdayNotice /><ToastHost birthdayNotice /></>);
+    expect(await screen.findAllByText(text)).not.toHaveLength(0);
+    await settle();
+    // Both asked; the box gave it to one.
+    expect(raised).toHaveBeenCalledTimes(1);
+    window.removeEventListener(TOAST_EVENT, raised);
+    unmount();
+    render(<ToastHost birthdayNotice />);
+    await settle();
+    expect(screen.queryByText(text)).toBeNull();
+  });
+
+  it("is not taken on another day, nor by a desktop that is not the owner's", async () => {
+    render(<ToastHost />);
+    await settle();
+    expect(fetchMock).not.toHaveBeenCalled();
+    due = false;
+    render(<ToastHost birthdayNotice />);
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(claims()).toHaveLength(0);
+  });
+
+  it("waits, not taken, while nobody could see it", async () => {
+    Object.defineProperty(document, "fullscreenElement", { value: document.createElement("video"), configurable: true });
+    try {
+      render(<ToastHost birthdayNotice />);
+      await settle();
+      expect(claims()).toHaveLength(0);
+      expect(due).toBe(true);
+    } finally {
+      delete (document as { fullscreenElement?: unknown }).fullscreenElement;
+    }
+  });
+
+  it("is kept until it can be seen when the owner looks away while it is taken", async () => {
+    const box = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (init?.method === "POST") Object.defineProperty(document, "fullscreenElement", { value: document.createElement("video"), configurable: true });
+      return box(url, init);
+    });
+    const text = "Clawdia is 1 year old today. Happy birthday!";
+    try {
+      render(<ToastHost birthdayNotice />);
+      await settle();
+      expect(claims()).toHaveLength(1);
+      expect(screen.queryByText(text)).toBeNull();
+    } finally {
+      delete (document as { fullscreenElement?: unknown }).fullscreenElement;
+    }
+    expect(await screen.findByText(text, undefined, { timeout: 3000 })).toBeInTheDocument();
+  });
+
+  it("is kept until What's new is closed when that opens while it is taken", async () => {
+    const box = fetchMock.getMockImplementation()!;
+    let answer = () => {};
+    fetchMock.mockImplementation(async (url, init) => {
+      if (init?.method === "POST") await new Promise<void>((resolve) => { answer = resolve; });
+      return box(url, init);
+    });
+    const text = "Clawdia is 1 year old today. Happy birthday!";
+    const { rerender } = render(<ToastHost birthdayNotice />);
+    await settle();
+    expect(claims()).toHaveLength(1);
+    rerender(<ToastHost birthdayNotice={false} />);
+    answer();
+    await settle();
+    expect(screen.queryByText(text)).toBeNull();
+    rerender(<ToastHost birthdayNotice />);
+    expect(await screen.findByText(text, undefined, { timeout: 3000 })).toBeInTheDocument();
+  });
+
+  it("stops waiting when the desktop goes away", async () => {
+    const box = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (init?.method === "POST") Object.defineProperty(document, "fullscreenElement", { value: document.createElement("video"), configurable: true });
+      return box(url, init);
+    });
+    const raised = vi.fn();
+    window.addEventListener(TOAST_EVENT, raised);
+    try {
+      const { unmount } = render(<ToastHost birthdayNotice />);
+      await settle();
+      expect(claims()).toHaveLength(1);
+      unmount();
+    } finally {
+      delete (document as { fullscreenElement?: unknown }).fullscreenElement;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    window.removeEventListener(TOAST_EVENT, raised);
+    expect(raised).not.toHaveBeenCalled();
   });
 });
