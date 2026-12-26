@@ -57,6 +57,7 @@ import { hiddenAppIdsForHarness, isInstalledAppVisible } from "@/lib/desktop-app
 import DeskGlyph, { DeskStyleLoader, useDeskMenu } from "@/components/DeskGlyph";
 import { keepsOwnWindow, mockWindowContent, useDesktopStylePack } from "@/lib/desktop-style";
 import { useAppTile } from "@/lib/quiet-look";
+import MascotStage from "@/components/MascotStage";
 import { pageReplySource } from "@/lib/chat-reply-suggestions";
 import { fetchSessionUser, mayUseOwnerApis, useMayUseOwnerApis, useSettledSessionUser } from "@/lib/use-session-user";
 import { useFollowSessionSwitch } from "@/lib/session-switch";
@@ -1258,6 +1259,8 @@ function ChromeDesktopInner() {
   const [liveWallpaper, setLiveWallpaper] = useState<string | null>(null);
   // ─── Unified SQLite load on mount ───
   const prefsLoaded = useRef(false);
+  // The same, for what must wait to be drawn until the saved layout is known.
+  const [prefsRead, setPrefsRead] = useState(false);
   // The ids a shed removed from the saved list during this load, or null when
   // there was nothing to shed. Read by the icon-grid load below, which has to
   // drop their cells, and by the `desktop_apps` write, which records the version
@@ -1293,6 +1296,7 @@ function ChromeDesktopInner() {
       .then(r => r.json())
       .then((data: Record<string, unknown>) => {
         prefsLoaded.current = true;
+        setPrefsRead(true);
         // Wallpaper. A saved choice always wins; wallpaperChosen records that
         // one exists, so the harness default below can't overwrite it later —
         // the two answers arrive from different requests and either can land
@@ -1391,7 +1395,7 @@ function ChromeDesktopInner() {
           setChatOpen(true);
         }
       })
-      .catch(() => { prefsLoaded.current = true; });
+      .catch(() => { prefsLoaded.current = true; setPrefsRead(true); });
   }, [ownerApis]);
 
   // ─── Open windows, per user (TASK-1306) ───
@@ -1990,6 +1994,10 @@ function ChromeDesktopInner() {
   // Reserved on the side the chat is docked to (TASK-3648).
   const chatRightInset = chatDockSide === "left" ? 0 : chatPanelInset;
   const chatLeftInset = chatDockSide === "left" ? chatPanelInset : 0;
+  // The new look (TASK-3907) leaves the desktop to a docked chat: the mascot is away while the chat stands in
+  // its strip, and until the saved layout says whether it does. A docked chat that is closed holds no strip.
+  const mascotGivesWay = useDesktopStylePack()?.style === "classic";
+  const mascotAway = mascotGivesWay && (!prefsRead || (chatOpen && chatPanelInset > 0));
   const [iconPositions, setIconPositions] = useState<IconLayout>({});
   const [draggingIcon, setDraggingIcon] = useState<string | null>(null);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
@@ -5079,13 +5087,16 @@ function ChromeDesktopInner() {
 
       {/* Mascot - tapping toggles chat popup. It stays on the desktop even when
           the chat is docked as a vertical panel; the Mascot slides itself clear
-          of the panel (rightInset) so it isn't hidden behind it.
+          of the panel (rightInset) so it isn't hidden behind it. In the new look
+          it leaves instead (`mascotAway`, MascotStage).
           mascotX is captured once from onTap; we intentionally do NOT stream the
           frozen mascot's position while the chat is open — that used to nudge
           mascotX for a frame right after opening, flashing the popup to the wrong
           corner before it settled. */}
       {!isMobile && ownerApis && (
-        <Mascot frozen={chatOpen} rightInset={chatRightInset} leftInset={chatLeftInset} onTap={handleMascotTap} />
+        <MascotStage away={mascotAway} fade={mascotGivesWay}>
+          <Mascot frozen={chatOpen} rightInset={chatRightInset} leftInset={chatLeftInset} onTap={handleMascotTap} />
+        </MascotStage>
       )}
       {/* Mounted once /users/me has said who is signed in: the chat is that
           person's own — their main conversation, their tabs, their cached
