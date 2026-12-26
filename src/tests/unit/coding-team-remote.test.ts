@@ -281,6 +281,29 @@ describe("a worker on a coding machine", () => {
 });
 
 describe("a machine lost under a worker", () => {
+  it.each([
+    ["committed", { ok: true, files: ["index.html"] }, true],
+    ["not committable: its worktree is kept", { ok: false, detail: "fatal: Unable to create index.lock" }, false],
+  ])("starts the next attempt afresh when the lost worker's output was also passed over unread — what it left is %s", async (_case, harvested, removed) => {
+    outcomes = [
+      { summary: PLAN },
+      { status: "failed", error: "Connection to 203.0.113.7 closed by remote host.", exitCode: 255, outputUnread: true },
+      { summary: "index done", filesTouched: ["index.html"] },
+      { summary: "app done", filesTouched: ["app.js"] },
+    ];
+    closes = [{ reached: true, commits: 1, detail: null }];
+    plumbing.harvestWorktree.mockResolvedValueOnce(harvested as never);
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(done.tasks[0].machineLoss?.machines).toEqual([BUILD.id]);
+    // Brought home first, then secured; never the base of the next attempt, never merged.
+    expect(remote.closeCheckout.mock.invocationCallOrder[0]).toBeLessThan(plumbing.harvestWorktree.mock.invocationCallOrder[0]);
+    expect(plumbing.addWorkerWorktree.mock.calls.filter((c) => c[2] === "t1").map((c) => c.slice(3))).toEqual([[1], [2]]);
+    expect(plumbing.mergeWorkerBranch.mock.calls.map((c) => c[1])).not.toContain(`clawbox/${board.id}-t1-1`);
+    expect(plumbing.removeWorktree.mock.calls.some((c) => c[1] === `${PROJECT}/.clawbox/worktrees/t1-1`)).toBe(removed);
+  });
+
   it("re-offers the task on another machine, then on the box — never against its two tries, every commit kept", async () => {
     outcomes = [
       { summary: PLAN },

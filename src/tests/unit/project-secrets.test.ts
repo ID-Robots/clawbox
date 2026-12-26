@@ -742,3 +742,79 @@ describe("the audit trail", () => {
     expect(audit()).toEqual([]);
   });
 });
+
+describe("a run's values read back after a web server restart (TASK-3663)", () => {
+  const later = () => new Promise<void>((resolve) => setTimeout(resolve, 5));
+
+  beforeEach(async () => {
+    switchOn(true);
+    await store.setSecret({ name: "BOX_WIDE", value: "box-scope-value-long-enough", scope: store.BOX_SCOPE, inject: true });
+    await store.setSecret({ name: "STRIPE_KEY", value: "box-level-stripe-key-value", scope: store.BOX_SCOPE, inject: true });
+    await store.setSecret({ name: "STRIPE_KEY", value: "shop-level-stripe-key-value", scope: "shop", inject: true });
+  });
+
+  it("gives back exactly what the run's resolve handed it, from the scopes on its record, claiming and writing nothing — the switch off or not", async () => {
+    const resolved = await store.resolveSecretsForRun({ project: "shop", runId: "run-a" });
+    const since = Date.now();
+    await later();
+    switchOn(false);
+    const before = fileText();
+    const back = await store.readRunSecretsBack({ project: "shop", scopes: resolved.scopes, runId: "run-a", names: resolved.names, since });
+    expect(back).toEqual({ env: resolved.env, scopes: resolved.scopes, expiresAt: {}, missing: [] });
+    expect(back.env.STRIPE_KEY).toBe("shop-level-stripe-key-value");
+    expect(fileText()).toBe(before);
+  });
+
+  it("never reads back a one-run copy the run holds, though its row is still in the store under that run", async () => {
+    await store.importSecret({ name: "ONE_RUN_TOKEN", value: TOKEN, scope: store.BOX_SCOPE, source: "hermes", expiresAt: "run" });
+    await store.setSecretInject({ name: "ONE_RUN_TOKEN", scope: store.BOX_SCOPE, inject: true });
+    const since = Date.now();
+    await later();
+    const resolved = await store.resolveSecretsForRun({ project: "shop", runId: "run-a" });
+    expect(resolved.env.ONE_RUN_TOKEN).toBe(TOKEN);
+    expect(rows().find((r) => r.name === "ONE_RUN_TOKEN")?.usedBy).toBe("run-a");
+    const back = await store.readRunSecretsBack({ project: "shop", scopes: resolved.scopes, runId: "run-a", names: resolved.names, since });
+    expect(back.missing).toEqual(["ONE_RUN_TOKEN"]);
+    expect(back.env).not.toHaveProperty("ONE_RUN_TOKEN");
+    expect(Object.values(back.env)).not.toContain(TOKEN);
+  });
+
+  it("does not read the box's value back for a project entry removed since: the name is missing", async () => {
+    const resolved = await store.resolveSecretsForRun({ project: "shop", runId: "run-a" });
+    const since = Date.now();
+    await later();
+    await store.deleteSecret({ name: "STRIPE_KEY", scope: "shop" });
+    const back = await store.readRunSecretsBack({ project: "shop", scopes: resolved.scopes, runId: "run-a", names: resolved.names, since });
+    expect(back.missing).toEqual(["STRIPE_KEY"]);
+    expect(back.env).toEqual({ BOX_WIDE: "box-scope-value-long-enough" });
+  });
+
+  it("reads nothing back for a record with no scopes on it (from before they were kept): the project a run is in now may not be the one it started in, so a box entry from before the run never stands in", async () => {
+    const resolved = await store.resolveSecretsForRun({ project: "shop", runId: "run-a" });
+    expect(resolved.env.STRIPE_KEY).toBe("shop-level-stripe-key-value");
+    const since = Date.now();
+    await later();
+    // The owner's project folder moved since: the run's folder is in no project now.
+    const moved = await store.readRunSecretsBack({ project: null, runId: "run-a", names: resolved.names, since });
+    expect(moved.missing.sort()).toEqual(["BOX_WIDE", "STRIPE_KEY"]);
+    expect(moved.env).toEqual({});
+    // Nor in the project it is still in, its own entry there or not.
+    expect((await store.readRunSecretsBack({ project: "shop", runId: "run-a", names: resolved.names, since })).missing.sort()).toEqual(["BOX_WIDE", "STRIPE_KEY"]);
+    await store.deleteSecret({ name: "STRIPE_KEY", scope: "shop" });
+    const back = await store.readRunSecretsBack({ project: "shop", runId: "run-a", names: resolved.names, since });
+    expect(back.missing.sort()).toEqual(["BOX_WIDE", "STRIPE_KEY"]);
+    expect(back.env).toEqual({});
+  });
+
+  it("does not guess at a value saved again since the run started, nor at a name with no entry, nor when the store cannot be read", async () => {
+    const resolved = await store.resolveSecretsForRun({ project: null, runId: "run-a" });
+    const since = Date.now();
+    await later();
+    await store.setSecret({ name: "BOX_WIDE", value: "a-new-box-scope-value-long", scope: store.BOX_SCOPE, inject: true });
+    const back = await store.readRunSecretsBack({ project: null, scopes: resolved.scopes, runId: "run-a", names: [...resolved.names, "GONE_KEY"], since });
+    expect(back.missing.sort()).toEqual(["BOX_WIDE", "GONE_KEY"]);
+    expect(back.env).toEqual({ STRIPE_KEY: "box-level-stripe-key-value" });
+    fs.writeFileSync(secretsPath(), "not json");
+    expect((await store.readRunSecretsBack({ project: null, runId: "run-a", names: ["STRIPE_KEY"], since })).missing).toEqual(["STRIPE_KEY"]);
+  });
+});

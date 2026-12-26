@@ -103,9 +103,13 @@ const plumbing = vi.hoisted(() => ({
   changedFiles: vi.fn(),
   harvestWorktree: vi.fn(),
   committableFiles: vi.fn(),
+  adoptOwnBranchWork: vi.fn(),
 }));
+// The real adoptOwnBranchWork, for every case that stages no answer of its own.
+const realAdopt = vi.hoisted(() => ({ fn: null as null | ((worktreePath: string, branch: string) => Promise<{ ok: true; from: string | null } | { ok: false; detail: string }>) }));
 vi.mock("@/lib/coding-team-worktree", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/coding-team-worktree")>();
+  realAdopt.fn = actual.adoptOwnBranchWork;
   return { ...actual, ...plumbing };
 });
 // The path heal before a merge is git too (coding-worktree-heal.ts): faked
@@ -179,7 +183,7 @@ let starts: Array<Record<string, unknown>>;
 let seq: number;
 /** Worker/planner runs take the scripted `outcomes` in order; reviewer runs take `reviews`, accepting by default. */
 let workerSeq: number;
-let reviews: Array<{ summary?: string; status?: string; error?: string; tokensUsed?: number; tokenBreakdown?: TokenBreakdown }>;
+let reviews: Array<{ summary?: string; status?: string; error?: string; outputUnread?: boolean; tokensUsed?: number; tokenBreakdown?: TokenBreakdown }>;
 /** Lead runs take these in order; a lead with nothing scripted answers `{}` (the plan stands). */
 let leadAnswers: Array<{ summary?: string; status?: string; error?: string; tokensUsed?: number }>;
 let merges: Array<{ ok: boolean; conflict?: boolean }>;
@@ -212,7 +216,7 @@ function fakeRun(input: Record<string, unknown>): Record<string, unknown> {
  * way. Deliberately not called `then` — an object with a `then` field is a
  * thenable, and the fake runner returns these records from an async function.
  */
-let outcomes: Array<Partial<{ acceptance: unknown; status: string; summary: string; resultText: string; error: string; filesTouched: string[]; permissionDenials: number; deniedActions: string[]; denials: Array<{ text: string; rule: string | null; refusal: null; worktreePath?: string; fullText?: string }>; worktreeHints: number; readOnlyRefusals: number; commitError: string | null; tokensUsed: number; tokenBreakdown: TokenBreakdown; model: string; modelsUsed: string[]; resumesAs: Record<string, unknown>; writes: Record<string, string>; worktree: Record<string, unknown> }>>;
+let outcomes: Array<Partial<{ acceptance: unknown; status: string; summary: string; resultText: string; error: string; filesTouched: string[]; permissionDenials: number; deniedActions: string[]; denials: Array<{ text: string; rule: string | null; refusal: null; worktreePath?: string; fullText?: string }>; worktreeHints: number; readOnlyRefusals: number; commitError: string | null; outputUnread: boolean; tokensUsed: number; tokenBreakdown: TokenBreakdown; model: string; modelsUsed: string[]; resumesAs: Record<string, unknown>; writes: Record<string, string>; worktree: Record<string, unknown> }>>;
 
 beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "coding-team-"));
@@ -245,6 +249,9 @@ beforeEach(async () => {
   // case that stages an empty branch says so.
   plumbing.changedFiles.mockImplementation(async (_dir: string, branch: string) => committedOn(branch));
   plumbing.harvestWorktree.mockResolvedValue({ ok: true, files: [] });
+  // The real one unless a case stages its answer: it spawns git, and the
+  // order side-by-side runs settle in leans on that.
+  plumbing.adoptOwnBranchWork.mockImplementation((wt: string, branch: string) => realAdopt.fn!(wt, branch));
   // Every file a worker says it wrote is still there and not ignored.
   plumbing.committableFiles.mockImplementation(async (_wt: string, files: string[]) => files);
   runner.isCodingAgentEnabled.mockResolvedValue(true);
@@ -1099,6 +1106,60 @@ describe("many agents at once", () => {
     expect(plumbing.addWorkerWorktree).toHaveBeenCalledWith("/home/clawbox/Projects/site", board.id, "t1", 2);
     expect(starts.filter((s) => (s.team as { role: string }).role === "reviewer")).toHaveLength(2);
   });
+
+  // Passed over unread after a restart, a worker's record may name none of the files it wrote.
+  for (const status of ["completed", "failed"]) {
+    const attempts = [
+      { summary: PLAN },
+      { summary: "first try", status, filesTouched: [], outputUnread: true },
+      { summary: "second try", filesTouched: ["index.html"] },
+      { summary: "app", filesTouched: ["app.js"] },
+    ];
+    const T1 = "/home/clawbox/Projects/site/.clawbox/worktrees/t1-1";
+    const mergedBranches = () => plumbing.mergeWorkerBranch.mock.calls.map((c) => String(c[1]).replace(/^.*-t/, "t"));
+
+    it(`puts what a ${status} worker whose output was passed over unread left uncommitted on its branch before its worktree goes, and never merges that branch`, async () => {
+      outcomes = [...attempts];
+      plumbing.harvestWorktree.mockResolvedValueOnce({ ok: true, files: ["index.html"] });
+      const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      const harvestedAt = plumbing.harvestWorktree.mock.calls.findIndex((c) => c[0] === T1);
+      const removedAt = plumbing.removeWorktree.mock.calls.findIndex((c) => c[1] === T1);
+      expect(harvestedAt).toBeGreaterThanOrEqual(0);
+      expect(removedAt).toBeGreaterThanOrEqual(0);
+      expect(plumbing.harvestWorktree.mock.invocationCallOrder[harvestedAt]).toBeLessThan(plumbing.removeWorktree.mock.invocationCallOrder[removedAt]);
+      expect(done.log.filter((e) => e.type === "note").map((e) => e.message)).toContain(`Committed 1 uncommitted file(s) run-00000002 left behind on clawbox/${board.id}-t1-1: index.html`);
+      expect(mergedBranches()).not.toContain("t1-1");
+    });
+
+    it(`keeps the worktree of a ${status} worker whose output was passed over unread, and says so, when what it left cannot be committed`, async () => {
+      outcomes = [...attempts];
+      plumbing.harvestWorktree.mockResolvedValueOnce({ ok: false, detail: "fatal: Unable to create index.lock" });
+      const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(plumbing.removeWorktree.mock.calls.map((c) => c[1])).not.toContain(T1);
+      expect(done.log.filter((e) => e.type === "note").map((e) => e.message)).toContain(`Could not put what run-00000002 left uncommitted on clawbox/${board.id}-t1-1, so its worktree is kept at ${T1}: fatal: Unable to create index.lock`);
+      expect(mergedBranches()).not.toContain("t1-1");
+    });
+  }
+
+  it("never merges a worker whose output was passed over unread after a restart: the task is rejected, its branch left alone, and offered once more", async () => {
+    outcomes = [
+      { summary: PLAN },
+      { summary: "first try", filesTouched: ["index.html"], outputUnread: true },
+      { summary: "second try", filesTouched: ["index.html"] },
+      { summary: "app", filesTouched: ["app.js"] },
+    ];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(done.tasks[0].attempts).toBe(2);
+    expect(done.log.filter((e) => e.type === "alert").map((e) => e.message)[0]).toMatch(/t1 \(run-00000002\) was not merged: its output could not be read after a restart/);
+    expect(done.log.filter((e) => e.type === "review").map((e) => e.message)[0]).toMatch(/rejected.*NOT MERGED/);
+    // Only the fully read attempts' branches were merged: t1's second, then t2's.
+    expect(plumbing.mergeWorkerBranch).toHaveBeenCalledTimes(2);
+    expect(plumbing.mergeWorkerBranch.mock.calls.map((c) => String(c[1]).replace(/^.*-t/, "t"))).toEqual(["t1-2", "t2-1"]);
+  });
 });
 
 describe("the review loop", () => {
@@ -1143,6 +1204,48 @@ describe("the review loop", () => {
       expect.stringMatching(/reviewer of t2 \(run-00000006\) ended failed/),
     ]);
     expect(done.alerts).toBe(2);
+  });
+
+  const unreadAnswer = { summary: JSON.stringify({ verdict: "accepted", notes: "" }), outputUnread: true };
+  it.each([
+    ["holds a verdict", [unreadAnswer], "run-00000003", []],
+    ["holds no JSON object: its session is never resumed", [{ summary: "Looks great.", outputUnread: true }], "run-00000003", []],
+    ["is missing, for it ended failed", [{ status: "failed", error: "boom", outputUnread: true }], "run-00000003", []],
+    ["is the re-ask's verdict", [{ summary: "Looks great." }, unreadAnswer], "run-00000004", ["run-00000003"]],
+    ["is missing from the re-ask, for it ended failed", [{ summary: "Looks great." }, { ...unreadAnswer, status: "failed" }], "run-00000004", ["run-00000003"]],
+  ])("never takes a verdict from a reviewer whose output was passed over unread after a restart, nor accepts by rule — its answer %s: the task is rejected with an alert saying why, and offered once more", async (_case, answers, reviewer, resumed) => {
+    outcomes = [{ summary: PLAN }, { summary: "index", filesTouched: ["index.html"] }, { summary: "index again", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+    reviews = [...answers];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    const why = `t1 was not accepted: the output of its reviewer (${reviewer}) could not be read after a restart.`;
+    expect(done.log.filter((e) => e.type === "review" && e.task_id === "t1").map((e) => e.message)).toEqual([`Task t1 rejected: ${why}`, "Task t1 accepted"]);
+    expect(done.log.filter((e) => e.type === "alert").map((e) => e.message)).toEqual([`ALERT: ${why}`]);
+    expect(starts.flatMap((s) => (s.resumeRunId ? [s.resumeRunId] : []))).toEqual(resumed);
+    expect(done.tasks[0]).toMatchObject({ attempts: 2, review: { verdict: "accepted" } });
+    expect(done.status).toBe("done");
+  });
+
+  it("does not stop the team at its alert ceiling for reviews passed over unread: each is a review missed, its task offered once more", async () => {
+    const chain = ["index.html", "style.css", "app.js"].map((file, i) => ({ task_description: `Write ${file}`, files_hint: [file], ...(i ? { depends_on: [`t${i}`] } : {}) }));
+    outcomes = [{ summary: JSON.stringify(chain) }];
+    const read = { summary: JSON.stringify({ verdict: "accepted", notes: "" }) };
+    reviews = [unreadAnswer, read, unreadAnswer, read, unreadAnswer, read];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.alerts).toBe(team.MAX_ALERTS);
+    expect(done.error).toBeNull();
+    expect(done.status).toBe("done");
+    expect(done.tasks.map((t) => [t.attempts, t.review?.verdict])).toEqual([[2, "accepted"], [2, "accepted"], [2, "accepted"]]);
+  });
+
+  it("fails the team when both of a task's reviewers were passed over unread: nothing waiting on it ever starts", async () => {
+    outcomes = [{ summary: PLAN }, { summary: "index", filesTouched: ["index.html"] }, { summary: "index again", filesTouched: ["index.html"] }];
+    reviews = [unreadAnswer, { ...unreadAnswer, status: "failed" }];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("failed");
+    expect(done.tasks.map((t) => [t.task_id, t.status, t.review?.verdict])).toEqual([["t1", "rejected", "rejected"], ["t2", "pending", undefined]]);
   });
 });
 
@@ -2496,6 +2599,71 @@ describe("the closing sweep at boot (closeOrphanedTeams)", () => {
     expect(notify.announceCodingTeam).toHaveBeenCalledTimes(1);
   });
 
+  it("never merges the finished branch of a worker whose output was passed over unread: it is kept with a note, and named as unmerged", async () => {
+    const board = await interrupted();
+    team._setSweepWaitForTests(50);
+    waitsBeforeSettle = Number.POSITIVE_INFINITY;
+    runs.get("run-00000002")!.outputUnread = true;
+    expect(await team.closeOrphanedTeams()).toBe(1);
+    const done = team.getTeam(board.id)!;
+    expect(plumbing.mergeWorkerBranch).not.toHaveBeenCalled();
+    expect(done.error).toBe(`The web server restarted while the team was working. Unmerged work is on clawbox/${board.id}-t1-1. Left in place: clawbox/${board.id}-t2-1 (run-00000003, still running).`);
+    expect(done.log.filter((e) => e.type === "note").map((e) => e.message)).toEqual(expect.arrayContaining([
+      `run-00000002's output could not be read after a restart, so clawbox/${board.id}-t1-1 was not merged into clawbox/${board.id}.`,
+    ]));
+    // The worktree goes, the branch stays.
+    expect(plumbing.removeWorktree.mock.calls[0][1]).toBe(path.join(root, "site/.clawbox/worktrees/t1-1"));
+  });
+
+  it.each(["completed", "failed"])("keeps the worktree of a %s worker whose output was passed over unread, and names it, when what it left cannot be committed", async (status) => {
+    const board = await interrupted();
+    team._setSweepWaitForTests(50);
+    waitsBeforeSettle = Number.POSITIVE_INFINITY;
+    Object.assign(runs.get("run-00000002")!, { status, outputUnread: true });
+    plumbing.harvestWorktree.mockResolvedValueOnce({ ok: false, detail: "fatal: Unable to create index.lock" });
+    expect(await team.closeOrphanedTeams()).toBe(1);
+    const done = team.getTeam(board.id)!;
+    expect(plumbing.removeWorktree).not.toHaveBeenCalled();
+    expect(plumbing.mergeWorkerBranch).not.toHaveBeenCalled();
+    expect(done.error).toBe(`The web server restarted while the team was working. Unmerged work is on clawbox/${board.id}-t1-1. Left in place: ${path.join(root, "site/.clawbox/worktrees/t1-1")} (run-00000002, not committed: fatal: Unable to create index.lock), clawbox/${board.id}-t2-1 (run-00000003, still running).`);
+  });
+
+  it("brings what a worker whose output was passed over unread committed on a detached HEAD onto its branch before its worktree goes, and never merges it", async () => {
+    const board = await interrupted();
+    team._setSweepWaitForTests(50);
+    waitsBeforeSettle = Number.POSITIVE_INFINITY;
+    runs.get("run-00000002")!.outputUnread = true;
+    plumbing.adoptOwnBranchWork.mockResolvedValueOnce({ ok: true, from: "0123456789ab" });
+    expect(await team.closeOrphanedTeams()).toBe(1);
+    const t1 = path.join(root, "site/.clawbox/worktrees/t1-1");
+    expect(plumbing.adoptOwnBranchWork).toHaveBeenCalledWith(t1, `clawbox/${board.id}-t1-1`);
+    const removedAt = plumbing.removeWorktree.mock.calls.findIndex((c) => c[1] === t1);
+    expect(removedAt).toBeGreaterThanOrEqual(0);
+    expect(plumbing.adoptOwnBranchWork.mock.invocationCallOrder[0]).toBeLessThan(plumbing.removeWorktree.mock.invocationCallOrder[removedAt]);
+    expect(plumbing.mergeWorkerBranch).not.toHaveBeenCalled();
+  });
+
+  it("keeps the worktree of a worker whose output was passed over unread, and names it, when its commits cannot be brought onto its branch", async () => {
+    const board = await interrupted();
+    team._setSweepWaitForTests(50);
+    waitsBeforeSettle = Number.POSITIVE_INFINITY;
+    runs.get("run-00000002")!.outputUnread = true;
+    plumbing.adoptOwnBranchWork.mockResolvedValueOnce({ ok: false, detail: `clawbox/${board.id}-t1-1, the branch this work belongs on, is gone from the repository.` });
+    expect(await team.closeOrphanedTeams()).toBe(1);
+    const done = team.getTeam(board.id)!;
+    expect(plumbing.removeWorktree).not.toHaveBeenCalled();
+    expect(plumbing.mergeWorkerBranch).not.toHaveBeenCalled();
+    expect(done.error).toContain(`Left in place: ${path.join(root, "site/.clawbox/worktrees/t1-1")} (run-00000002, not on clawbox/${board.id}-t1-1: clawbox/${board.id}-t1-1, the branch this work belongs on, is gone from the repository.)`);
+  });
+
+  it("does not touch the branch of a worker whose output was read: nothing is brought onto it in the sweep", async () => {
+    await interrupted();
+    team._setSweepWaitForTests(50);
+    waitsBeforeSettle = Number.POSITIVE_INFINITY;
+    expect(await team.closeOrphanedTeams()).toBe(1);
+    expect(plumbing.adoptOwnBranchWork).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["merges what came back", { reached: true, commits: 2, detail: null }, true, (branch: string) => `2 commits came back onto ${branch}`],
     ["keeps the branch unmerged when its work could not be brought back", { reached: false, commits: 0, detail: "build-pc could not be reached" }, false, () => "no commit came back (build-pc could not be reached)"],
@@ -2779,6 +2947,126 @@ describe("picking a team back up after a restart (claimOrphanedTeams, resumeOrph
     expect(done.status).toBe("done");
     expect(done.tasks[0]).toMatchObject({ attempts: 1, review: { verdict: "accepted", notes: "Its acceptance checks passed: 2 passed, 1 unverified. The plan asked for no reviewer run." }, acceptance: { state: "passed", checkerRunId: "run-00000004" } });
     expect(starts.filter((s) => (s.team as { role?: string } | null)?.role === "reviewer")).toHaveLength(0);
+  });
+
+  const noReviewers = { parallelism: 2, review: "none" as const, rationale: "" };
+  it.each([
+    ["reviewer that completed", "reviewer", null, "completed", false],
+    ["reviewer that ended failed", "reviewer", null, "failed", false],
+    ["reviewer's re-ask that completed", "reviewer", null, "completed", true],
+    ["checker that completed", "checker", noReviewers, "completed", false],
+    ["checker that ended failed", "checker", noReviewers, "failed", false],
+  ] as const)("takes nothing from a %s when its output was passed over unread: an alert says why, and a new review decides, its session never resumed", async (_case, who, shape, status, reasked) => {
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    const board = await interruptedWithChecks({ verdict: "accepted", notes: "index is right", checks: results("pass", "fail", "pass") }, shape);
+    const unread = reasked ? "run-00000005" : "run-00000004";
+    if (reasked) {
+      const { saveBoard, loadBoard } = await import("@/lib/coding-team-board");
+      const b = loadBoard(board.id)!;
+      b.runs.push({ id: unread, role: "reviewer", taskId: "t1" });
+      saveBoard(b);
+      seq = 5;
+      runs.set(unread, { ...runs.get("run-00000004")!, id: unread });
+      runs.get("run-00000004")!.summary = "Looks great.";
+    }
+    Object.assign(runs.get(unread)!, { status, outputUnread: true });
+    // t1's new review and t2's go on side by side: the same answer for both.
+    const fresh = { summary: JSON.stringify({ verdict: "accepted", notes: "read afresh", checks: results("pass", "pass", "pass") }) };
+    reviews = [fresh, fresh];
+    team.claimOrphanedTeams();
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(done.log.filter((e) => e.type === "alert").map((e) => e.message)).toEqual([`ALERT: t1 was not accepted: the output of its ${who} (${unread}) could not be read after a restart.`]);
+    const again = starts.filter((s) => (s.team as { role?: string; taskId?: string } | null)?.role === "reviewer" && (s.team as { taskId: string }).taskId === "t1");
+    expect(again).toHaveLength(1);
+    expect(again[0]).not.toHaveProperty("resumeRunId");
+    const t1 = done.tasks[0];
+    expect(["run-00000004", "run-00000005"].slice(0, reasked ? 2 : 1)).not.toContain(t1.reviewRunId);
+    expect(t1).toMatchObject({ attempts: 1, review: { verdict: "accepted", notes: who === "reviewer" ? "read afresh" : "Its acceptance checks passed: 3 passed. The plan asked for no reviewer run." }, acceptance: { state: "passed", rounds: 1, checkerRunId: t1.reviewRunId } });
+  });
+
+  it.each([
+    ["could not start", "reviewer", null, null, "the reviewer could not start."],
+    ["did not finish", "reviewer", null, [{ status: "failed", error: "boom" }], "the reviewer did not finish."],
+    ["gave no verdict", "reviewer", null, [{ summary: "Looks fine." }, { summary: "Still fine." }], "The reviewer's answer holds no JSON object."],
+    ["could not start", "checker", noReviewers, null, "the checker could not start."],
+    ["did not finish", "checker", noReviewers, [{ status: "failed", error: "boom" }], "its checker gave no result for its acceptance checks (the checker ended failed). The plan asked for no reviewer run."],
+  ] as const)("rejects and offers the task once more, never accepted by rule, when the review done again after an unread %s's %s", async (_case, who, shape, answers, said) => {
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    const board = await interruptedWithChecks({ verdict: "accepted", notes: "index is right", checks: results("pass", "pass", "pass") }, shape);
+    Object.assign(runs.get("run-00000004")!, { outputUnread: true });
+    if (answers) reviews = [...answers];
+    else {
+      let t1Asks = 0;
+      runner.teamSpawnSlot.mockImplementation(async (r: { role: string; taskId: string | null }) => r.role === "reviewer" && r.taskId === "t1" && ++t1Asks === 1 ? { ok: false, wait: false, reason: "The coding agent is switched off." } : { ok: true });
+    }
+    team.claimOrphanedTeams();
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    const done = await finished(board.id);
+    const why = `t1 was not accepted: the output of its ${who} (run-00000004) could not be read after a restart.`;
+    const first = done.log.find((e) => e.type === "review" && e.task_id === "t1")!;
+    expect(first.message).toMatch(/^Task t1 rejected: /);
+    // The full notes go to t1's next worker.
+    const again = starts.filter((r) => (r.team as { role?: string; taskId?: string } | null)?.role === "worker" && (r.team as { taskId: string }).taskId === "t1");
+    expect(String(again.at(-1)?.task)).toContain(`${why} Its review done again gave no verdict either: ${said}`);
+    expect(done.tasks[0].attempts).toBe(2);
+  });
+
+  // A second restart cut the review done again after an unread one: that one ended failed, its output read.
+  async function cutAgain(shape: typeof noReviewers | null, second: Record<string, unknown>): Promise<Board> {
+    const board = await interruptedWithChecks({ verdict: "accepted", notes: "index is right", checks: results("pass", "pass", "pass") }, shape);
+    const { saveBoard, loadBoard } = await import("@/lib/coding-team-board");
+    const b = loadBoard(board.id)!;
+    b.runs.push({ id: "run-00000005", role: "reviewer", taskId: "t1" });
+    b.tasks[0].reviewRunId = "run-00000005";
+    saveBoard(b);
+    seq = 5;
+    Object.assign(runs.get("run-00000004")!, { status: "failed", outputUnread: true });
+    runs.set("run-00000005", { id: "run-00000005", directory: path.join(root, "site"), ...second });
+    return board;
+  }
+
+  it.each([
+    ["checker", noReviewers, null, "its checker gave no result for its acceptance checks (the checker ended without an answer). The plan asked for no reviewer run."],
+    ["reviewer", null, [{ status: "failed", error: "boom" }], "the reviewer did not finish."],
+  ] as const)("rejects and offers the task once more, never accepted by rule, when a second restart cut the %s's review done again after an unread one", async (who, shape, answers, said) => {
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    const board = await cutAgain(shape, { status: "failed", error: "The web server restarted.", summary: null });
+    if (answers) reviews = [...answers];
+    team.claimOrphanedTeams();
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    const done = await finished(board.id);
+    const why = `t1 was not accepted: the output of its ${who} (run-00000004) could not be read after a restart.`;
+    const first = done.log.find((e) => e.type === "review" && e.task_id === "t1")!;
+    expect(first.message).toMatch(/^Task t1 rejected: /);
+    const again = starts.filter((r) => (r.team as { role?: string; taskId?: string } | null)?.role === "worker" && (r.team as { taskId: string }).taskId === "t1");
+    expect(String(again.at(-1)?.task)).toContain(`${why} Its review done again gave no verdict either: ${said}`);
+    expect(done.tasks[0].attempts).toBe(2);
+  });
+
+  it("takes the answer of a checker's review done again after an unread one when a second restart left it readable", async () => {
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    const board = await cutAgain(noReviewers, { status: "completed", summary: JSON.stringify({ checks: results("pass", "pass", "pass") }) });
+    team.claimOrphanedTeams();
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    const done = await finished(board.id);
+    expect(done.tasks[0]).toMatchObject({ attempts: 1, review: { verdict: "accepted" }, acceptance: { state: "passed", checkerRunId: "run-00000005" } });
+  });
+
+  it("offers a task once more, never accepted by rule, when its checker was passed over unread and its record names too few files for a checker", async () => {
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    const board = await interruptedWithChecks({ checks: results("pass", "pass", "pass") }, noReviewers);
+    const { saveBoard, loadBoard } = await import("@/lib/coding-team-board");
+    const b = loadBoard(board.id)!;
+    b.tasks[0].acceptance = { ...b.tasks[0].acceptance!, given: false };
+    saveBoard(b);
+    runs.get("run-00000004")!.outputUnread = true;
+    team.claimOrphanedTeams();
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    const done = await finished(board.id);
+    expect(done.log.filter((e) => e.type === "review" && e.task_id === "t1").map((e) => e.message)[0]).toBe("Task t1 rejected: t1 was not accepted: the output of its checker (run-00000004) could not be read after a restart.");
+    expect(done.tasks[0].attempts).toBe(2);
   });
 
   it("goes on from the plan when the restart came while planning, with the planner the last server started", async () => {
@@ -3606,6 +3894,17 @@ describe("files the team was given (TASK-3483)", () => {
     expect(given.inRun(worker3.id)).toEqual(["brief.md"]);
   });
 
+  it("puts what a worker whose output was passed over unread left uncommitted on its branch before its worktree goes, when it names a missing file too", async () => {
+    const given = await givenFile();
+    outcomes = [{ summary: PLAN }, { summary: "`input missing: logo.png`", filesTouched: [], outputUnread: true }];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner", inputs: [given.path] });
+    await finished(board.id);
+    const T1 = "/home/clawbox/Projects/site/.clawbox/worktrees/t1-1";
+    expect(plumbing.harvestWorktree.mock.calls.map((c) => c[0])).toContain(T1);
+    expect(plumbing.removeWorktree.mock.calls.map((c) => c[1])).toContain(T1);
+    expect(plumbing.mergeWorkerBranch).not.toHaveBeenCalled();
+  });
+
   it("say once on the board which file the device would not hand over, and three tasks missing one do not stop the others at the alert ceiling", async () => {
     const given = await givenFile();
     const gone = path.join(root, "gone.png");
@@ -3801,6 +4100,23 @@ describe("the planner's shape", () => {
     expect(done.status).toBe("done");
     expect(done.finalReview).toMatchObject({ verdict: "accepted", notes: expect.stringMatching(/^Accepted by rule/) });
     expect(done.log.filter((e) => e.type === "alert").map((e) => e.message)).toEqual([expect.stringMatching(/final reviewer gave no verdict/)]);
+  });
+
+  const unreadReview = { summary: JSON.stringify({ verdict: "accepted", notes: "" }), outputUnread: true };
+  it.each([
+    ["ended failed for it", [{ ...unreadReview, status: "failed" }], "run-00000004"],
+    ["was read on to a verdict after the gap", [unreadReview], "run-00000004"],
+    ["was the re-ask of one that gave no verdict", [{ summary: "Looks great." }, { ...unreadReview, status: "failed" }], "run-00000005"],
+  ])("never accepts on a final reviewer whose output was passed over unread after a restart — one that %s: the review stays open and the team fails with an alert saying why", async (_case, answers, reviewer) => {
+    outcomes = [{ summary: shaped({ parallelism: 1, review: "final", rationale: "" }, PLAN) }, { summary: "index", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+    reviews = [...answers];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    const why = `The merged work was not accepted: the output of its final reviewer (${reviewer}) could not be read after a restart.`;
+    expect(done.finalReview).toBeNull();
+    expect(done.status).toBe("failed");
+    expect(done.error).toBe(why);
+    expect(done.log.filter((e) => e.type === "alert").map((e) => e.message)).toEqual([`ALERT: ${why}`]);
   });
 
   it("asks the final reviewer once more, in its own session, when its answer holds no JSON object (TASK-1323)", async () => {
@@ -6083,6 +6399,23 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
       expect(c1).toMatchObject({ extraBrief: CHECKER_BRIEF, provider: "local" });
       // The team's final review is no checker: its role's provider, as before.
       expect(starts.filter((s) => roleOf(s) === "reviewer" && s.extraBrief !== CHECKER_BRIEF).every((s) => !("provider" in s))).toBe(true);
+    });
+
+    it.each([
+      ["checker", { parallelism: 1, review: "final", rationale: "" }, "completed"],
+      ["checker", { parallelism: 1, review: "final", rationale: "" }, "failed"],
+      ["reviewer", undefined, "completed"],
+    ] as const)("judges no check from a %s whose output was passed over unread after a restart (review %o, ended %s): the task is rejected and the next one's results are the record", async (who, shape, status) => {
+      outcomes = [{ summary: CHECKED_PLAN(shape) }, { summary: "index", filesTouched: ["index.html"] }, { summary: "index again", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+      const passed = answer({ verdict: "accepted", notes: "" }, [["pass", "ok"], ["pass", "ok"], ["pass", "ok"]]);
+      reviews = [{ ...passed, status, outputUnread: true }, passed];
+      const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(done.status).toBe("done");
+      const why = `t1 was not accepted: the output of its ${who} (run-00000003) could not be read after a restart.`;
+      expect(done.log.filter((e) => e.type === "review" && e.task_id === "t1").map((e) => e.message)[0]).toBe(`Task t1 rejected: ${why}`);
+      expect(done.log.filter((e) => e.type === "alert").map((e) => e.message)).toEqual([`ALERT: ${why}`]);
+      expect(done.tasks[0]).toMatchObject({ attempts: 2, review: { verdict: "accepted" }, acceptance: { state: "passed", rounds: 1, checkerRunId: "run-00000005" } });
     });
 
     it("writes no failed record for an attempt the owner stopped while the round hook was being asked", async () => {

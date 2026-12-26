@@ -65,6 +65,18 @@ describe("auth", () => {
       expect(secret).not.toBe("tooshort");
     });
 
+    it("never replaces a secret it could not read: the read error is thrown and the file kept", async () => {
+      const existing = crypto.randomBytes(32).toString("hex");
+      await fs.writeFile(SECRET_PATH, existing, "utf-8");
+      const read = vi.spyOn(fs, "readFile").mockRejectedValueOnce(Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" }));
+      try {
+        await expect(auth.getOrCreateSecret()).rejects.toThrow(/EIO/);
+      } finally {
+        read.mockRestore();
+      }
+      expect((await fs.readFile(SECRET_PATH, "utf-8")).trim()).toBe(existing);
+    });
+
     it("trims whitespace from existing secret", async () => {
       const existing = crypto.randomBytes(32).toString("hex");
       await fs.writeFile(SECRET_PATH, `  ${existing}  \n`, "utf-8");

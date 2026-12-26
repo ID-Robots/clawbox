@@ -1779,8 +1779,17 @@ async function closeOrphanedTeam(board: TeamBoard, sweep: { stopRequested: boole
         const n = harvested.files.length;
         bus.send(SYSTEM, { type: "note", task_id: task.task_id, text: `Committed ${n} uncommitted file(s) ${runId ?? "the worker"} left behind on ${task.branch}: ${harvested.files.slice(0, 5).join(", ")}${n > 5 ? ", …" : ""}` });
       }
+      // Passed over unread (CodingRun.outputUnread), as in finishWork: a commit
+      // on a detached HEAD goes with the worktree, so it is brought onto the
+      // worker's branch first; what cannot be brought there keeps the folder.
+      const brought = harvested.ok && run?.outputUnread === true ? await adoptOwnBranchWork(task.worktree, task.branch) : harvested;
       const ahead = await changedFiles(board.directory, task.branch);
-      if (run?.status === "completed" && harvested.ok && cameBack && ahead.length) {
+      if (run?.status === "completed" && run.outputUnread === true && ahead.length) {
+        // Finished, but the rest of its output was passed over unread after a
+        // restart (CodingRun.outputUnread): its work is not merged on trust.
+        kept.push(task.branch);
+        bus.send(SYSTEM, { type: "note", task_id: task.task_id, text: `${runId}'s output could not be read after a restart, so ${task.branch} was not merged into ${board.branch}.` });
+      } else if (run?.status === "completed" && harvested.ok && cameBack && ahead.length) {
         const result = await mergeWorkerBranch(board.directory, task.branch, `Coding team ${board.id}: ${task.task_id} — ${firstLine(task.task_description, 72)}`);
         if (result.ok) {
           if (result.merged) merged.push(task.branch);
@@ -1793,6 +1802,13 @@ async function closeOrphanedTeam(board: TeamBoard, sweep: { stopRequested: boole
         // Unfinished, or a run that ended any other way: its work is on its
         // branch for the owner to judge, never merged by guess.
         kept.push(task.branch);
+      }
+      if (run?.outputUnread === true && !brought.ok) {
+        // Its record may name none of what it wrote (finishWorker): what could
+        // not be committed, or not brought onto its branch, is in this folder
+        // alone, so the folder stays.
+        leftInPlace.push(`${task.worktree} (${runId}, ${harvested.ok ? `not on ${task.branch}` : "not committed"}: ${firstLine(brought.detail, 200)})`);
+        continue;
       }
       await removeWorktree(board.directory, task.worktree);
     }
@@ -3385,8 +3401,27 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
       bus.send(SYSTEM, { type: "note", task_id: task.task_id, text: `Worker ${run.id} ran on ${remoteAt.name}: ${came}${closed.detail ? ` (${closed.detail})` : ""}.` });
     }
   }
+  // The rest of its output was passed over unread after a restart
+  // (CodingRun.outputUnread): its record may name none of what it wrote, so
+  // nothing below would miss it. What it left uncommitted goes on its branch
+  // before any way out of here takes its worktree, however it ended; never
+  // merged. Committed where the worker left HEAD, then brought onto that branch
+  // (a commit on a detached HEAD goes with the worktree). What cannot be put
+  // there keeps its worktree, and is said.
+  let kept = false;
+  if (worktree && settled?.outputUnread === true) {
+    const harvested = await harvestWorktree(worktree.path, buildCommitMessage({ runId: run.id, task: settled.task, summary: settled.summary }));
+    const brought = harvested.ok ? await adoptOwnBranchWork(worktree.path, worktree.branch) : harvested;
+    if (!brought.ok) {
+      kept = true;
+      bus.send(SYSTEM, { type: "note", task_id: task.task_id, text: `Could not put what ${run.id} left uncommitted on ${worktree.branch}, so its worktree is kept at ${worktree.path}: ${firstLine(brought.detail, 200)}` });
+    } else if (harvested.ok && harvested.files.length) {
+      const n = harvested.files.length;
+      bus.send(SYSTEM, { type: "note", task_id: task.task_id, text: `Committed ${n} uncommitted file(s) ${run.id} left behind on ${worktree.branch}: ${harvested.files.slice(0, 5).join(", ")}${n > 5 ? ", …" : ""}` });
+    }
+  }
   if (team.stopRequested) {
-    if (worktree) await removeWorktree(board.directory, worktree.path);
+    if (worktree && !kept) await removeWorktree(board.directory, worktree.path);
     return false;
   }
   // HELD while it worked: a dependency was reopened under it and its worker
@@ -3396,7 +3431,7 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
   const held = team.held.get(task.task_id);
   if (held) {
     team.held.delete(task.task_id);
-    if (worktree) await removeWorktree(board.directory, worktree.path);
+    if (worktree && !kept) await removeWorktree(board.directory, worktree.path);
     bus.send(SYSTEM, { type: "hold", task_id: task.task_id, dependency: held.dependency, reason: held.reason });
     return true;
   }
@@ -3405,7 +3440,7 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
   // rather than failed, never against its two tries; a second such stop
   // ends it the ordinary way, below.
   if (team.budgetStopped.delete(run.id) && board.tasks.find((t) => t.task_id === task.task_id)?.budgetReoffers === 0) {
-    if (worktree) await removeWorktree(board.directory, worktree.path);
+    if (worktree && !kept) await removeWorktree(board.directory, worktree.path);
     bus.send(SYSTEM, { type: "budget_reopen", task_id: task.task_id, notes: `The previous worker (${run.id}) was paused for over ${Math.round(RUN_BUDGET_MS / 60_000)} minutes and nobody resumed it, so the team stopped it. Start the task afresh.` });
     return true;
   }
@@ -3419,8 +3454,9 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
     // probe that fails keeps the branch: it may still hold what came back.
     const ahead = await gitIn(board.directory, ["rev-list", "--count", `HEAD..${worktree.branch}`]);
     const count = Number.parseInt(ahead.stdout.trim(), 10);
-    const carried = ahead.code !== 0 || !Number.isFinite(count) || count > 0;
-    await removeWorktree(board.directory, worktree.path);
+    // Work whose output was passed over unread is never merged, so not carried on either: it stays on its branch.
+    const carried = settled?.outputUnread !== true && (ahead.code !== 0 || !Number.isFinite(count) || count > 0);
+    if (!kept) await removeWorktree(board.directory, worktree.path);
     // Stop, or a reopened dependency, may have come during the probe or the
     // removal: the board is not touched after a Stop, and a hold is this
     // attempt's — never left for the next worker to be set aside by.
@@ -3451,7 +3487,7 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
   // names it, for the lead or the owner to act on. Nothing of it is merged.
   const missing = ok && settled && board.inputs?.length ? missingInputs(settled.resultText ?? settled.summary) : [];
   if (missing.length) {
-    if (worktree) await removeWorktree(board.directory, worktree.path);
+    if (worktree && !kept) await removeWorktree(board.directory, worktree.path);
     const said = missing.map((name) => `${INPUT_MISSING} ${name}`);
     // Not the team's work going wrong, so not toward MAX_ALERTS: a file
     // nobody gave it would otherwise stop the team at its third task. Counted
@@ -3483,6 +3519,14 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
     mergeRefusal = `NOT COMMITTED: ${firstLine(settled.commitError, 300)}`;
     result = `${result}\n\n${mergeRefusal}`;
     bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `Commit failed for ${task.task_id} (${run.id}): ${firstLine(settled.commitError, 200)}` });
+  }
+  if (ok && !mergeRefusal && settled?.outputUnread === true) {
+    // Finished, but the rest of its output was passed over unread after a
+    // restart (CodingRun.outputUnread): never merged or accepted on trust,
+    // rejected and offered once more, its work left on its branch.
+    mergeRefusal = `NOT MERGED: the rest of the worker's output could not be read after a restart, so its work was left ${kept ? "in its worktree" : `on ${worktree?.branch ?? "its branch"}`}.`;
+    result = `${result}\n\n${mergeRefusal}`;
+    bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `${task.task_id} (${run.id}) was not merged: its output could not be read after a restart.` });
   }
   if (worktree) {
     if (mergeRefusal) {
@@ -3570,7 +3614,7 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
         }
       }
     }
-    await removeWorktree(board.directory, worktree.path);
+    if (!kept) await removeWorktree(board.directory, worktree.path);
   }
   bus.send(me, { type: "result", task_id: task.task_id, result, worker_id: run.id });
   bus.send(me, { type: "status_update", task_id: task.task_id, status: ok ? "complete" : "failed", worker_id: run.id });
@@ -3724,7 +3768,9 @@ function adoptTask(team: LiveTeam, task: TeamTask, source: CodingRunSource, star
  * The verdict on a task whose review the restart interrupted: its reviewer
  * run's own, once that run has settled — reattached, or settled while nobody
  * watched — or, when there was none or it gave no verdict, a review done
- * again (`reviewTask`). The reviewer's throwaway checkout goes either way.
+ * again (`reviewTask`). One whose output was passed over unread
+ * (CodingRun.outputUnread) gave none, whatever its record says. The
+ * reviewer's throwaway checkout goes either way.
  */
 async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSource, starting: ReadonlySet<string>): Promise<boolean> {
   const { board, bus } = team;
@@ -3735,6 +3781,10 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
   // Its machine lost under it (coding-machines-remote.ts): the review done
   // again runs on the box, as on the live path (`reviewIn`).
   let machineLost = false;
+  // Its output, or its re-ask's, passed over unread: why, as the owner reads it.
+  let unread: string | null = null;
+  // An earlier review of this attempt passed over unread (below): why.
+  let prior: string | null = null;
   if (task.reviewRunId) {
     let settled = await settle(team, task.reviewRunId);
     // Its re-ask (verdictOf), cast after it for the same task, carries the
@@ -3755,14 +3805,26 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
       if (fs.existsSync(checkout)) await removeWorktree(board.directory, checkout, { dropBranch: workerBranchName(board.id, `review-${task.task_id}`, task.attempts) });
     }
     if (!underReview(board, task.task_id)) return true;
-    const said = settled?.status === "completed" ? settled.resultText ?? settled.summary : null;
+    const unreadId = [task.reviewRunId, reask?.id].find((id) => id && getRun(id)?.outputUnread === true);
+    if (unreadId) {
+      unread = `${task.task_id} was not accepted: the output of its ${checkerMode ? "checker" : "reviewer"} (${unreadId}) could not be read after a restart.`;
+      team.uncountedAlerts += 1;
+      bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: unread });
+    }
+    // A review done again after an unread one, cut by a second restart: the
+    // first unread one still stands for this attempt, so this one saying
+    // nothing either is no rule's to accept. Read off the board's cast list.
+    const workerAt = board.runs.findIndex((r) => r.id === workerRunOf(board, task.task_id));
+    const earlier = unread ? undefined : board.runs.slice(workerAt + 1).find((r) => r.role === "reviewer" && r.taskId === task.task_id && r.id !== task.reviewRunId && r.id !== reask?.id && getRun(r.id)?.outputUnread === true);
+    if (earlier) prior = `${task.task_id} was not accepted: the output of its ${checkerMode ? "checker" : "reviewer"} (${earlier.id}) could not be read after a restart.`;
+    const said = !unread && settled?.status === "completed" ? settled.resultText ?? settled.summary : null;
     if (checkerMode) {
       // A team checker's answer is its checks alone: what it found decides,
       // and an answer with none is "not checked" — never a second checker.
       // One whose machine was lost under it said nothing: it is checked again,
-      // on the box, below — as on the live path (`reviewIn`).
-      if (settled && !machineLost) {
-        const ruled = await judgeChecks(team, task.task_id, { text: said, runId: settled.id }, null, { inPlace: !board.branch, workerRunId: workerRunOf(board, task.task_id), mode });
+      // on the box, below — as on the live path (`reviewIn`). So is one unread.
+      if (settled && !machineLost && !unread) {
+        const ruled = await judgeChecks(team, task.task_id, { text: said, runId: settled.id }, null, { inPlace: !board.branch, workerRunId: workerRunOf(board, task.task_id), mode, ...(prior ? { unread: prior } : {}) });
         if (team.stopRequested) return false;
         if (!underReview(board, task.task_id)) return true;
         postVerdict(team, task.task_id, ruled);
@@ -3788,11 +3850,13 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
   }
   const workerId = workerRunOf(board, task.task_id);
   const files = (workerId ? getRun(workerId)?.filesTouched : null) ?? [];
+  const why = unread ?? prior;
   if (checkerMode && !checkerApplies(board, task.task_id, files)) {
-    bus.send(REVIEWER, { type: "review", task_id: task.task_id, verdict: "accepted", notes: ruleNotes(mode) });
+    // An unread checker's task is never the rule's to accept: offered once more.
+    bus.send(REVIEWER, { type: "review", task_id: task.task_id, verdict: why ? "rejected" : "accepted", notes: why ?? ruleNotes(mode) });
     return true;
   }
-  const verdict = await reviewTask(team, task, source, { files, report: task.result ?? "", strayed: outsideHint(files, task.files_hint) }, starting, { workerRunId: workerId, ...(checkerMode ? { checker: true } : {}), ...(machineLost ? { machineLost } : {}) });
+  const verdict = await reviewTask(team, task, source, { files, report: task.result ?? "", strayed: outsideHint(files, task.files_hint) }, starting, { workerRunId: workerId, ...(checkerMode ? { checker: true } : {}), ...(machineLost ? { machineLost } : {}), ...(why ? { unread: why } : {}) });
   if (team.stopRequested) return false;
   if (!underReview(board, task.task_id)) return true;
   postVerdict(team, task.task_id, verdict);
@@ -3800,7 +3864,8 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
 }
 
 /**
- * The reviewer's run and its verdict; the rule's acceptance when the run cannot say.
+ * The reviewer's run and its verdict; the rule's acceptance when the run cannot
+ * say — but a rejection when its output was passed over unread (`reviewIn`).
  *
  * On a team with a branch the reviewer has a SHELL: a run that is not
  * read-only, in a throwaway worktree of the team's branch as it stands
@@ -3833,17 +3898,19 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
  * instead, in the same throwaway checkout, on the checker's brief, whose list
  * alone is the verdict. `opts.workerRunId` is what the round hook is asked with.
  * `opts.machineLost`: the review it does again lost its machine (`adoptReview`), so it runs on the box.
+ * `opts.unread`: the review it does again follows one passed over unread (`adoptReview`): where
+ * this one cannot say either, the task is rejected and offered once more, never accepted by rule (`byRule`).
  */
-async function reviewTask(team: LiveTeam, task: TeamTask, source: CodingRunSource, work: { files: string[]; report: string; strayed: string[] }, starting: ReadonlySet<string>, opts: { workerRunId: string | null; checker?: boolean; machineLost?: boolean } = { workerRunId: null }): Promise<Ruled> {
+async function reviewTask(team: LiveTeam, task: TeamTask, source: CodingRunSource, work: { files: string[]; report: string; strayed: string[] }, starting: ReadonlySet<string>, opts: ReviewOpts = { workerRunId: null }): Promise<Ruled> {
   const { board, bus } = team;
   const role: RunTeam = { id: board.id, role: "reviewer", taskId: task.task_id };
   const who = opts.checker ? "checker" : "reviewer";
-  const noReviewer = (reason: string): { verdict: "accepted"; notes: string } => {
+  const noReviewer = (reason: string): Ruled => {
     team.uncountedAlerts += 1;
     bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `No ${who} for ${task.task_id}: ${reason}` });
     // Only a list the review would have been asked for (the prompt's own rule).
     if (opts.checker || checkerApplies(board, task.task_id, work.files)) leaveUnchecked(team, task.task_id, `the ${who} could not start: ${reason}`, null);
-    return { verdict: "accepted", notes: `Accepted by rule: the ${who} could not start.` };
+    return byRule(opts, { verdict: "accepted", notes: `Accepted by rule: the ${who} could not start.` });
   };
   // The shell reviewer's throwaway worktree of the team's branch, or null in place.
   let shell: ReviewCheckout | null = null;
@@ -3860,6 +3927,13 @@ async function reviewTask(team: LiveTeam, task: TeamTask, source: CodingRunSourc
   return reviewIn(team, task, source, work, starting, role, null, noReviewer, opts);
 }
 
+type ReviewOpts = { workerRunId: string | null; checker?: boolean; machineLost?: boolean; unread?: string };
+
+/** The rule's acceptance — or, after a review passed over unread (`opts.unread`), a rejection saying why. */
+function byRule(opts: ReviewOpts, ruled: Ruled): Ruled {
+  return opts.unread ? { verdict: "rejected", notes: `${opts.unread} Its review done again gave no verdict either: ${ruled.notes.replace(/^Accepted by rule: /, "")}` } : ruled;
+}
+
 /** `reviewTask`'s run, in the shell reviewer's checkout (`shell`) or, in place, the project. */
 async function reviewIn(
   team: LiveTeam,
@@ -3869,8 +3943,8 @@ async function reviewIn(
   starting: ReadonlySet<string>,
   role: RunTeam,
   shell: ReviewCheckout | null,
-  noReviewer: (reason: string) => { verdict: "accepted"; notes: string },
-  opts: { workerRunId: string | null; checker?: boolean; machineLost?: boolean },
+  noReviewer: (reason: string) => Ruled,
+  opts: ReviewOpts,
 ): Promise<Ruled> {
   const { board, bus } = team;
   // Where the review went: a re-ask continues its session there (the session is where its run ran).
@@ -4019,23 +4093,34 @@ async function reviewIn(
     // Held meanwhile (`holdDependents` stops its reviewer too): nothing to rule on, and nothing to alert about.
     const dropped = { verdict: "accepted" as const, notes: "The task was held during its review." };
     if (!underReview(board, task.task_id)) return dropped;
+    // Passed over unread after a restart (CodingRun.outputUnread): no verdict —
+    // never judged, asked again or accepted by rule. The task is offered once
+    // more, as an unread worker's is (`finishWork`).
+    const notRead = (runId: string): Ruled => {
+      const reason = `${task.task_id} was not accepted: the output of its ${checker ? "checker" : "reviewer"} (${runId}) could not be read after a restart.`;
+      team.uncountedAlerts += 1;
+      bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason });
+      return { verdict: "rejected", notes: reason };
+    };
+    if (settled?.outputUnread === true) return notRead(run.id);
     if (checker) {
       // No verdict to ask again for: what the checker found decides, and an
       // answer with nothing found is "not checked" (`judgeChecks`).
-      return judgeChecks(team, task.task_id, { text: settled?.status === "completed" ? settled.resultText ?? settled.summary : null, runId: run.id, ended: settled?.status ?? "without a record" }, null, { inPlace: checker.shell === null, workerRunId: opts.workerRunId, mode });
+      return judgeChecks(team, task.task_id, { text: settled?.status === "completed" ? settled.resultText ?? settled.summary : null, runId: run.id, ended: settled?.status ?? "without a record" }, null, { inPlace: checker.shell === null, workerRunId: opts.workerRunId, mode, ...(opts.unread ? { unread: opts.unread } : {}) });
     }
     if (settled?.status !== "completed") {
       bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `The reviewer of ${task.task_id} (${run.id}) ended ${settled?.status ?? "without a record"}.` });
       if (listed.length) leaveUnchecked(team, task.task_id, `the reviewer ended ${settled?.status ?? "without a record"}`, run.id);
-      return { verdict: "accepted", notes: "Accepted by rule: the reviewer did not finish." };
+      return byRule(opts, { verdict: "accepted", notes: "Accepted by rule: the reviewer did not finish." });
     }
     const answer = await verdictOf(team, settled, `The reviewer of ${task.task_id}`, task.task_id, launch);
     if (answer === null) return { verdict: "accepted", notes: "The team was stopped during the review." };
     if (!underReview(board, task.task_id)) return dropped;
+    if (!answer.ok && answer.unread) return notRead(answer.unread);
     if (!answer.ok) {
       bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: answer.alert });
       if (listed.length) leaveUnchecked(team, task.task_id, `the reviewer gave no verdict: ${answer.reason}`, run.id);
-      return { verdict: "accepted", notes: `Accepted by rule: ${answer.reason}` };
+      return byRule(opts, { verdict: "accepted", notes: `Accepted by rule: ${answer.reason}` });
     }
     if (!listed.length) return answer.verdict;
     return judgeChecks(team, task.task_id, { text: answer.text, runId: answer.runId }, answer.verdict, { inPlace: shell === null, workerRunId: opts.workerRunId, mode });
@@ -4059,6 +4144,8 @@ async function reviewIn(
  *
  * `who` names the reviewer the way the board does; `reask` starts the
  * follow-up run on the settled one's id. Null once the team is stopped.
+ * `unread`: the re-ask whose output was passed over unread after a restart
+ * (CodingRun.outputUnread) — no answer, whatever its record says.
  */
 async function verdictOf(
   team: LiveTeam,
@@ -4066,7 +4153,7 @@ async function verdictOf(
   who: string,
   taskId: string | null,
   reask: (runId: string) => Promise<CodingRun | { reason: string } | null>,
-): Promise<{ ok: true; verdict: Verdict; text: string | null; runId: string } | { ok: false; reason: string; alert: string } | null> {
+): Promise<{ ok: true; verdict: Verdict; text: string | null; runId: string } | { ok: false; reason: string; alert: string; unread?: string } | null> {
   const { board, bus } = team;
   const first = settled.resultText ?? settled.summary;
   const parsed = parseVerdict(first);
@@ -4088,8 +4175,8 @@ async function verdictOf(
   saveBoard(board);
   const resettled = await settle(team, again.id);
   if (team.stopRequested) return null;
-  if (resettled?.status !== "completed") {
-    return { ok: false, reason: parsed.reason, alert: `${who} gave no verdict: ${parsed.reason} Asked once more, it (${again.id}) ended ${resettled?.status ?? "without a record"}.${said}` };
+  if (resettled?.status !== "completed" || resettled.outputUnread === true) {
+    return { ok: false, reason: parsed.reason, alert: `${who} gave no verdict: ${parsed.reason} Asked once more, it (${again.id}) ended ${resettled?.status ?? "without a record"}.${said}`, ...(resettled?.outputUnread === true ? { unread: resettled.id } : {}) };
   }
   const second = resettled.resultText ?? resettled.summary;
   const reparsed = parseVerdict(second);
@@ -4263,7 +4350,7 @@ async function judgeChecks(
   taskId: string,
   said: { text: string | null; runId: string; ended?: string },
   verdict: Verdict | null,
-  opts: { inPlace: boolean; workerRunId: string | null; mode: ReviewMode },
+  opts: { inPlace: boolean; workerRunId: string | null; mode: ReviewMode; unread?: string },
 ): Promise<Ruled> {
   const row = team.board.tasks.find((t) => t.task_id === taskId);
   const a = row?.acceptance;
@@ -4275,7 +4362,7 @@ async function judgeChecks(
     : reviewChecks(said.text, a.checks, opts.inPlace, (text) => redactForRun(said.runId, opts.workerRunId ? redactForRun(opts.workerRunId, text) : text));
   if (!read.ok) {
     leaveUnchecked(team, taskId, read.reason, said.runId);
-    return verdict ?? { verdict: "accepted", notes: `Accepted by rule: its checker gave no result for its acceptance checks (${read.reason.replace(/\.+$/, "")}).${tail}` };
+    return verdict ?? byRule({ workerRunId: opts.workerRunId, ...(opts.unread ? { unread: opts.unread } : {}) }, { verdict: "accepted", notes: `Accepted by rule: its checker gave no result for its acceptance checks (${read.reason.replace(/\.+$/, "")}).${tail}` });
   }
   const now = Date.now();
   // Bounded and redacted before it is stored: the evidence quotes what the run's commands printed.
@@ -4349,7 +4436,9 @@ function postVerdict(team: LiveTeam, taskId: string, ruled: Ruled): void {
  * Review mode `final`: ONE read-only reviewer over the merged result, once
  * every task passed the rule. Its verdict goes on the board either way; a
  * review that could not be done falls back to the rule with an alert, as a
- * task's reviewer does. Null when the team was stopped meanwhile. `tests` is
+ * task's reviewer does — but not one whose output was passed over unread after
+ * a restart (CodingRun.outputUnread): it is no verdict, and the team fails
+ * saying so. Null then, and when the team was stopped meanwhile. `tests` is
  * what the project's own suite said when the harness ran it green on this
  * tree (`suiteGate`) — the reviewer may not run it.
  */
@@ -4362,6 +4451,14 @@ async function finalReview(team: LiveTeam, source: CodingRunSource, tests: strin
     const verdict = { verdict: "accepted" as const, notes: `Accepted by rule: ${why}` };
     bus.send(REVIEWER, { type: "final_review", ...verdict });
     return verdict;
+  };
+  const failedUnread = (reviewer: CodingRun | null) => {
+    if (reviewer?.outputUnread !== true) return false;
+    const reason = `The merged work was not accepted: the output of its final reviewer (${reviewer.id}) could not be read after a restart.`;
+    bus.send(SYSTEM, { type: "alert", reason });
+    setTeamStatus(board, SYSTEM, "failed", reason);
+    saveBoard(board);
+    return true;
   };
   const files = [...new Set(board.tasks.filter((t) => t.status === "complete").flatMap((t) => t.files_hint))];
   const where = { goal: board.goal, branch: board.branch, base: board.base, files, tests };
@@ -4392,18 +4489,23 @@ async function finalReview(team: LiveTeam, source: CodingRunSource, tests: strin
   }
   const settled = await settle(team, run.id);
   if (team.stopRequested) return null;
+  if (failedUnread(settled)) return null;
   if (settled?.status !== "completed") {
     return byRule("the final reviewer did not finish.", `The final reviewer (${run.id}) ended ${settled?.status ?? "without a record"}.`);
   }
+  let answeredBy = settled.id;
   const reask = async (runId: string): Promise<CodingRun | { reason: string }> => {
     try {
-      return await startRun({ task: REVIEWER_NUDGE, resumeRunId: runId, source, team: { id: board.id, role: "reviewer", taskId: null }, readOnly: true, extraBrief: withRepoMap(FINAL_REVIEWER_BRIEF, board, null), effort: board.effort, ...givenFiles(board) });
+      const again = await startRun({ task: REVIEWER_NUDGE, resumeRunId: runId, source, team: { id: board.id, role: "reviewer", taskId: null }, readOnly: true, extraBrief: withRepoMap(FINAL_REVIEWER_BRIEF, board, null), effort: board.effort, ...givenFiles(board) });
+      answeredBy = again.id;
+      return again;
     } catch (err) {
       return { reason: err instanceof Error ? err.message : String(err) };
     }
   };
   const answer = await verdictOf(team, settled, "The final reviewer", null, reask);
   if (answer === null) return null;
+  if (failedUnread(getRun(answeredBy))) return null;
   if (!answer.ok) return byRule(answer.reason, answer.alert);
   bus.send(REVIEWER, { type: "final_review", ...answer.verdict });
   return answer.verdict;

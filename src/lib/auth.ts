@@ -12,7 +12,12 @@ export async function getOrCreateSecret(): Promise<string> {
   try {
     const existing = (await fs.readFile(SECRET_PATH, "utf-8")).trim();
     if (existing.length >= 32) return existing;
-  } catch { /* doesn't exist yet */ }
+  } catch (err) {
+    // Not there yet: made below. There and not readable now: never replaced,
+    // since every session and every stored secret (project-secrets.ts) is
+    // keyed on it — the error goes to the caller.
+    if ((err as NodeJS.ErrnoException | null)?.code !== "ENOENT") throw err;
+  }
 
   const secret = crypto.randomBytes(32).toString("hex");
   await fs.mkdir(path.dirname(SECRET_PATH), { recursive: true });

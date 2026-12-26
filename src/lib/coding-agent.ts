@@ -248,6 +248,7 @@ import {
   getInjectSecrets,
   isReservedSecretName,
   MAX_SECRETS,
+  readRunSecretsBack,
   recordRunSecretsHanded,
   releaseRunSecretNames,
   freeRunSecrets,
@@ -259,6 +260,7 @@ import {
   withoutExpiredSecrets,
   withoutPastDueSecrets,
   type ResolvedRunSecrets,
+  type RunSecretsReadBack,
 } from "@/lib/project-secrets";
 import { appendSecretAudit, SECRETS_AUDIT_FILE_NAME } from "@/lib/secrets-audit";
 import { MACHINES_FILE_NAME } from "@/lib/coding-machines-shape";
@@ -2229,6 +2231,29 @@ export interface CodingRun {
    * may already list the names (mcp/tools/coding-agent.ts).
    */
   secretNames: string[];
+  /**
+   * The scope each of those names came from — names and scopes, never a value.
+   * What a web server taking the run over after a restart reads each value
+   * back from (restoreSecretsAfterRestart): the name alone cannot tell that the
+   * project's own entry, removed since, is what the run holds. Absent on a
+   * record from before it was kept. A name under no scope ("") is one an
+   * earlier turn held whose value still masks the run (prepareRunSecrets): it
+   * is never read back.
+   */
+  secretScopes?: Record<string, string>;
+  /**
+   * When this turn's values were resolved (prepareRunSecrets). A restart's read
+   * back takes no entry saved after it: the start, shifted past a pause, can
+   * fall after it, and the run holds what was resolved then, not a later save.
+   */
+  secretsResolvedAt?: number;
+  /**
+   * This spawn's log was passed over unread after a restart (passOverStream):
+   * a later server that can read it on starts past what was skipped, where
+   * its closing result may have been, and says so (finishRun) rather than
+   * "lost" or "no result". Cleared by the next spawn.
+   */
+  outputUnread?: boolean;
   /** The effort the run was started with. Recorded per-run because the owner
    *  can change the setting while a run is in flight. */
   effort: CodingEffort;
@@ -5871,6 +5896,16 @@ function normalizeRun(raw: CodingRun): CodingRun {
           .filter((v): v is string => typeof v === "string" && SECRET_NAME_RE.test(v))
           .slice(0, MAX_SECRETS)
       : [],
+    // Re-filtered the same way. A scope no entry has reads back as nothing.
+    secretScopes: (() => {
+      const v = (raw as { secretScopes?: unknown }).secretScopes;
+      if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+      return Object.fromEntries(Object.entries(v)
+        .filter((e): e is [string, string] => SECRET_NAME_RE.test(e[0]) && typeof e[1] === "string")
+        .slice(0, MAX_SECRETS));
+    })(),
+    ...(Number.isFinite((raw as { secretsResolvedAt?: unknown }).secretsResolvedAt) ? { secretsResolvedAt: (raw as { secretsResolvedAt: number }).secretsResolvedAt } : {}),
+    ...((raw as { outputUnread?: unknown }).outputUnread === true ? { outputUnread: true } : {}),
     effort: isEffort(raw.effort) ? raw.effort : DEFAULT_EFFORT,
     // A record written before this field existed, or one left by a restart,
     // has no live sub-agents by definition.
@@ -6356,6 +6391,12 @@ interface LiveRun {
    * harness's silence as a crash of the harness.
    */
   lostToRestart: boolean;
+  /**
+   * A run taken over after a restart without every secret value it holds
+   * (restoreSecretsAfterRestart): the rest of its log is passed over unread
+   * (passOverStream), and finishRun says so rather than "no result".
+   */
+  outputUnread?: boolean;
   /** Rolling idle check — see RUN_IDLE_TIMEOUT_MS. */
   timeout: NodeJS.Timeout;
   killTimer: NodeJS.Timeout | null;
@@ -6602,6 +6643,8 @@ interface RunStore {
   runSecretScopes?: Map<string, Record<string, string>>;
   /** When each dated one of those stops being handed — see runSecretExpiry. Optional: a store from an older module. */
   runSecretExpiry?: Map<string, Record<string, number>>;
+  /** Runs holding values read back only to mask them — see secretsForMaskingOnly. Optional: a store from an older module. */
+  secretsForMaskingOnly?: Set<string>;
   /** The Anthropic account a run's next spawn uses, credential included — see runAnthropicCredential. */
   runAnthropicCredential: Map<string, RunAnthropicCredential>;
   /** The MCP servers a run's project opted into, credentials included — see runMcpPlan. */
@@ -6627,6 +6670,8 @@ interface RunStore {
   acceptanceDeciding?: Set<string>;
   /** Whether what each settled acceptance checker held is confirmed gone — see checkerCleanup. Optional: a store from an older module. */
   checkerCleanup?: Map<string, Promise<boolean>>;
+  /** A builder's values kept for its checker's redaction table — see acceptanceScrub. Optional: a store from an older module. */
+  acceptanceScrub?: Map<string, readonly RunSecret[]>;
   /** Runs whose record says settled while their commit is still being made — see waitForRun. */
   unannounced: Set<string>;
   /** Runs whose proof pack is being written, and how many writes — see heldOn. Optional: a store from an older module. */
@@ -6736,6 +6781,13 @@ function loadRuns(): CodingRun[] {
 /** What a run lost to a restart is told, when nothing in its log says otherwise. */
 const LOST_TO_RESTART = "The box restarted while the run was live, so it did not finish. Start it again.";
 
+/** What a run taken over without every secret value it holds is told (restoreSecretsAfterRestart). */
+const OUTPUT_UNREAD_AFTER_RESTART = "The web server restarted without every secret value this run held (a one-run secret is never read back), so the rest of its output was not read and how it ended is not known. Look at its work before you start it again.";
+/** Why the acceptance checks of such a run are not run, nor a checker's answer taken (reviewAndShip, settleAcceptanceChecker). */
+const ACCEPTANCE_OUTPUT_UNREAD = "the web server restarted without every secret value the run held, so the rest of its output was not read";
+/** Why the review loop of such a run, or of one whose round was, hands the pull request back (startFixRun, resumeReviewAfterFix). */
+const REVIEW_OUTPUT_UNREAD = "The web server restarted without every secret value the run held, so the rest of its output was not read: no review round starts from it, and the pull request is still open.";
+
 /**
  * What the previous web server left behind, from the boot hook
  * (src/instrumentation.ts) — before anyone asks. Returns how many runs were
@@ -6821,13 +6873,14 @@ export async function reconcileAfterRestart(): Promise<number> {
     const unitStillUp = answer === true;
     if (orphaned && (unitStillUp || (answer === null && run.unit !== null))) {
       // ALIVE. Its pgid and its unit are still the real handles on it, so
-      // neither is forgotten below.
-      // Its secret values went with the last server, as a lost run's did: its
-      // settle's empty list is not "it had none", so its proof pack is built
-      // without the proof command and screenshots.
+      // neither is forgotten below. Its secrets go back before a line is read,
+      // to mask what it prints; its proof pack is still built without the
+      // proof command and screenshots, as a lost run's.
       proofAfterRestart.add(run.id);
-      reattach(run, tools);
+      const readable = await restoreSecretsAfterRestart(run);
+      reattach(run, tools, readable);
       pushProgress(run, RUNNER_STEP.reattached);
+      if (!readable) pushProgress(run, RUNNER_STEP.outputUnread);
       changed = true;
       continue;
     }
@@ -6873,7 +6926,9 @@ export async function reconcileAfterRestart(): Promise<number> {
       if (scopeUnknown) store.keepTrees.add(run.id);
       // Its proof pack is built from the record: nothing is run on a restart's word.
       proofAfterRestart.add(run.id);
-      settleLostRun(run, tools);
+      const readable = await restoreSecretsAfterRestart(run);
+      if (!readable) pushProgress(run, RUNNER_STEP.outputUnread);
+      settleLostRun(run, tools, readable);
       repaired += 1;
       changed = true;
     }
@@ -7086,6 +7141,8 @@ function detachedState(run: CodingRun, tools: SpawnTools, lostToRestart: boolean
     inboxPosted: new Set<string>(run.midTurn === true ? safeInboxPending(run.id) : []),
     streamInputRefused: false,
     lostToRestart,
+    // What an earlier server passed over unread (CodingRun.outputUnread).
+    outputUnread: run.outputUnread === true,
     openSubagents: new Map<string, ActiveSubagent>(),
     billedMessageIds: new Set<string>(),
     outputBilledInSegment: 0,
@@ -7149,7 +7206,7 @@ function detachedState(run: CodingRun, tools: SpawnTools, lostToRestart: boolean
  * the fallback question: "we could not look" must never be read as "it is gone",
  * or a bus hiccup would settle a working run as lost.
  */
-function reattach(run: CodingRun, tools: SpawnTools): void {
+function reattach(run: CodingRun, tools: SpawnTools, readable: boolean): void {
   // The idle clock starts HERE, not at whatever the previous server last saw.
   // `detachedState` arms the watchdog against `lastActivityAt`, and a run that
   // outlived a restart longer than RUN_IDLE_TIMEOUT_MS would be judged idle on
@@ -7162,7 +7219,9 @@ function reattach(run: CodingRun, tools: SpawnTools): void {
   // Held again by this server, which did not see it start (TASK-3660 P7).
   if (runsOnLocalEngine(run.provider)) raiseLlamaCppWindow(run.id, MIN_LOCAL_CODING_CONTEXT_TOKENS);
   live.set(run.id, state);
-  if (!unscrubbableChecker(run)) followStream(run, state);
+  // Not without every value it holds (restoreSecretsAfterRestart).
+  if (readable) followStream(run, state);
+  else passOverStream(run, state);
   // What its hook handed over while no server was watching.
   collectInboxReceipts(run, state);
   installExitHook();
@@ -7210,33 +7269,119 @@ function reattach(run: CodingRun, tools: SpawnTools): void {
  * closing result event in the log is the box's only record of that. Only when
  * there is none is the restart reported as what ended it.
  */
-function settleLostRun(run: CodingRun, tools: SpawnTools): void {
+function settleLostRun(run: CodingRun, tools: SpawnTools, readable: boolean): void {
   const state = detachedState(run, tools, true);
   // Whatever it named is gone with the cgroup, so nothing here may be signalled.
   state.pgid = null;
   state.unit = null;
   live.set(run.id, state);
-  if (!unscrubbableChecker(run)) {
+  // Not without every value it holds (restoreSecretsAfterRestart).
+  if (readable) {
     state.stream = { path: streamLogPath(run.id), offset: run.streamOffset, buffer: "", decoder: new StringDecoder("utf8") };
     state.stderrPath = stderrLogPath(run.id);
+  } else {
+    // On the record too, as passOverStream has it: reviewAndShip reads it there.
+    state.outputUnread = true;
+    run.outputUnread = true;
   }
   drainForSettle(run, state);
   finishRun(run, state, null);
 }
 
+/** Every name a run's record says it held: this turn's, and an earlier turn's kept on it (prepareRunSecrets). */
+const heldNamesOf = (of: CodingRun): string[] => [...new Set([...of.secretNames, ...Object.keys(of.secretScopes ?? {})])];
+
+/** What the store gives back of the values a run held, by the names and scopes on its record (readRunSecretsBack). Never throws. */
+async function readSecretsBackOf(of: CodingRun): Promise<RunSecretsReadBack> {
+  const names = heldNamesOf(of);
+  try {
+    if (names.length === 0) return { env: {}, scopes: {}, expiresAt: {}, missing: [] };
+    return await readRunSecretsBack({ project: await projectScopeFor(of), scopes: of.secretScopes, runId: of.id, names, since: of.secretsResolvedAt ?? of.startedAt });
+  } catch {
+    // Not knowing its scope is not knowing which value it holds.
+    return { env: {}, scopes: {}, expiresAt: {}, missing: names };
+  }
+}
+
 /**
- * An acceptance checker this server took over from the last one, when the
- * values its output must be cleared of are gone with that server: its own
- * table and its builder's (acceptanceScrub) lived only in memory, and a
- * one-run or since-removed secret cannot be resolved again. Nothing it printed
- * is read then (reattach, settleLostRun): it ends with no answer, and its run's
- * chain goes on as for any checker lost to a restart. Fails closed: a builder
- * record no longer there counts as one that had secrets.
+ * Put back what a run this server takes over from the last one was handed,
+ * before a line of its log is read (TASK-3663). Its values, its redaction
+ * table and — for an acceptance checker — its builder's values kept for it
+ * (acceptanceScrub) lived only in the last server's memory; a log read
+ * without them put everything the run printed from the restart on, unmasked,
+ * into its progress, its summary and report.md.
+ *
+ * Read back from the store by the names and scopes on the record
+ * (readRunSecretsBack), into the tables a spawn arms (prepareRunSecrets), so its settle, its one
+ * automatic retry and its checker go on as without the restart. A checker's
+ * builder is read back the same way, into the values kept for its checker.
+ *
+ * False — nothing more of the run is read (reattach, settleLostRun), and it
+ * ends with no answer, its chain going on as for a run lost to a restart —
+ * when any value cannot be had back for certain: a one-run secret, which by
+ * the owner's rule is never read again; one changed or removed since; the
+ * builder of a checker whose record is gone; or the account credential of a
+ * checker that holds secrets, or whose builder does. Fails closed. Never throws.
  */
-function unscrubbableChecker(run: CodingRun): boolean {
-  if (typeof run.acceptanceOf !== "string") return false;
-  const origin = loadRuns().find((r) => r.id === run.acceptanceOf);
-  return !origin || origin.secretNames.length > 0 || run.secretNames.length > 0;
+async function restoreSecretsAfterRestart(run: CodingRun): Promise<boolean> {
+  const own = await readSecretsBackOf(run);
+  const missing = [...own.missing];
+  const origin = typeof run.acceptanceOf === "string" ? loadRuns().find((r) => r.id === run.acceptanceOf) : undefined;
+  const builder = origin ? await readSecretsBackOf(origin) : null;
+  if (typeof run.acceptanceOf === "string") missing.push(...(builder ? builder.missing : [`(its builder ${run.acceptanceOf})`]));
+  // The account credential such a checker was handed (registerRunRedaction) was
+  // in the last server's memory too, and no record says which value it was. A
+  // checker is handed no MCP server and no coding machine, whose secrets the
+  // table holds as well.
+  if (origin && [run, origin].some((r) => heldNamesOf(r).length > 0) && (run.provider === "anthropic" || runsOnCodex(run.provider))) missing.push(`(its ${run.provider} account)`);
+  if (missing.length > 0) {
+    // Nothing is armed for a run nothing more is read of.
+    console.error(`[coding-agent] ${run.id}: taken over after the restart without the values of ${missing.join(", ")}; the rest of its output is not read`);
+    return false;
+  }
+  if (Object.keys(own.env).length > 0) {
+    // Read back to mask, not handed: unless the switch is on, no new process gets them (secretsForMaskingOnly).
+    if (!(await getInjectSecrets().catch(() => false))) secretsForMaskingOnly.add(run.id);
+    runSecretEnv.set(run.id, own.env);
+    runSecretScopes.set(run.id, own.scopes);
+    runSecretExpiry.set(run.id, own.expiresAt);
+  }
+  const kept = Object.entries(builder?.env ?? {}).map(([name, value]) => ({ name, value }));
+  if (origin && kept.length > 0) acceptanceScrub.set(origin.id, [...(acceptanceScrub.get(origin.id) ?? []), ...kept]);
+  registerRunRedaction(run.id, run.acceptanceOf);
+  return true;
+}
+
+/**
+ * The tail of a run whose output may not be read (restoreSecretsAfterRestart):
+ * its log is looked at for its SIZE alone. Growth is the run's sign of life,
+ * so the idle watchdog does not end a run that is working, and what it wrote
+ * is passed over — its offset on the record moved past it too, so a later
+ * server that takes the run over starts after it.
+ */
+function passOverStream(run: CodingRun, state: LiveRun): void {
+  state.outputUnread = true;
+  run.outputUnread = true;
+  const log = streamLogPath(run.id);
+  const passOver = () => {
+    let size: number;
+    try {
+      size = fs.statSync(log).size;
+    } catch {
+      return;
+    }
+    if (size <= run.streamOffset) return;
+    run.streamOffset = size;
+    run.lastActivityAt = Date.now();
+    persist();
+  };
+  passOver();
+  state.streamTimer = setInterval(() => {
+    passOver();
+    // The hook's receipts, as followStream looks for them: the owner's own messages.
+    if (state.inboxPosted.size > 0) collectInboxReceipts(run, state);
+  }, STREAM_POLL_MS);
+  state.streamTimer.unref();
 }
 
 function persist(immediate = false, delayMs: number = FLUSH_INTERVAL_MS): void {
@@ -7299,6 +7444,7 @@ function cloneRun(run: CodingRun, positions?: ReadonlyMap<string, number>): Codi
       ? { dir: run.inputs.dir, shared: run.inputs.shared, files: run.inputs.files.map((f) => ({ ...f })), refused: run.inputs.refused.map((r) => ({ ...r })) }
       : null,
     secretNames: [...run.secretNames],
+    ...(run.secretScopes ? { secretScopes: { ...run.secretScopes } } : {}),
     activeSubagents: run.activeSubagents.map((a) => ({ ...a })),
     subagents: run.subagents.map((a) => ({ ...a })),
     subagentsByType: { ...run.subagentsByType },
@@ -9118,6 +9264,17 @@ const runSecretScopes: Map<string, Record<string, string>> =
 const runSecretExpiry: Map<string, Record<string, number>> =
   store.runSecretExpiry ?? (store.runSecretExpiry = new Map<string, Record<string, number>>());
 
+/**
+ * Runs this server took over holding values it read back from the store while
+ * the owner's injection switch was off, or could not be read
+ * (restoreSecretsAfterRestart). They are there to mask what the run prints and
+ * for its settle, never for a new process: such a run is not respawned with
+ * them (the transient retry, the context carry-on, the account switch) and ends
+ * failed; the owner's Resume re-resolves (prepareRunSecrets clears the mark).
+ */
+const secretsForMaskingOnly: Set<string> =
+  store.secretsForMaskingOnly ?? (store.secretsForMaskingOnly = new Set<string>());
+
 /** Statuses a run can still be handed its one-run secrets in (again). */
 const SECRET_HOLDING_STATUSES: ReadonlySet<CodingRunStatus> = new Set(["running", "paused", "queued", "draft"]);
 
@@ -9136,6 +9293,7 @@ function isRunGoing(runId: string): boolean {
 function endRunSecrets(run: CodingRun, neverStarted = false): void {
   runSecretScopes.delete(run.id);
   runSecretExpiry.delete(run.id);
+  secretsForMaskingOnly.delete(run.id);
   // A run on a coding machine: its connection (the key's temp folder, the
   // token) goes with it. Kept until here so a respawn of the same stretch —
   // the transient retry, an account switch — still reaches the machine.
@@ -9178,6 +9336,45 @@ function auditUnstartedSpawn(runId: string): void {
 }
 
 /**
+ * A run PAUSED before a web server restart, resumed after it (TASK-3663): the
+ * values its redaction table holds beside its own — its builder's, for a
+ * checker, and a builder's own earlier turns' — lived in the last server's
+ * memory (acceptanceScrub), and a resume armed from nothing prints them in
+ * plain text. Put back here, from the store (readSecretsBackOf), when this
+ * server holds none of them:
+ *  - an acceptance checker: every name its builder's record holds;
+ *  - a builder held to acceptance checks (its draft round too): the names of
+ *    its earlier turns this resume does not hand it again (`handed`). A name
+ *    handed again is in its table with the value it is handed NOW, so it is
+ *    taken only where that is the value it held: the one read back, or a
+ *    one-run copy it still holds from the same scope, not saved again since.
+ * Answers the names that cannot be had back for certain (a one-run secret, one
+ * changed or removed since, a checker's builder whose record is gone), or are
+ * handed again and not shown to be what was held: then
+ * nothing is put back, so a later try asks again. Only for a PAUSED run, and
+ * only for the names this server does not keep: the run it paused itself
+ * keeps them all (the settle of its pause sets them), so a resume with no
+ * restart in between reads nothing, whatever the store says now.
+ */
+async function keepSecretsAfterRestart(run: CodingRun, handed: Pick<ResolvedRunSecrets, "env" | "scopes">): Promise<string[]> {
+  if (run.status !== "paused") return [];
+  const of = typeof run.acceptanceOf === "string" ? run.acceptanceOf : null;
+  const builder = of ? loadRuns().find((r) => r.id === of) : run.acceptance && run.acceptanceOf === null ? run : undefined;
+  if (!builder) return of && !acceptanceScrub.has(of) ? [`(its builder ${of})`] : [];
+  const held = acceptanceScrub.get(builder.id) ?? [];
+  const lacking = heldNamesOf(builder).filter((n) => !held.some((s) => s.name === n));
+  if (lacking.length === 0) return [];
+  const back = await readSecretsBackOf(builder);
+  const again = (n: string) => of === null && n in handed.env;
+  const same = (n: string) => back.env[n] === handed.env[n] || (back.unchanged?.includes(n) === true && builder.secretScopes?.[n] === handed.scopes[n]);
+  const missing = lacking.filter((n) => (again(n) ? !same(n) : back.missing.includes(n)));
+  if (missing.length > 0) return missing;
+  const kept = lacking.filter((n) => !again(n) && n in back.env);
+  if (kept.length > 0) acceptanceScrub.set(builder.id, [...held, ...kept.map((name) => ({ name, value: back.env[name] }))]);
+  return [];
+}
+
+/**
  * Work out what this run may have, put it where the spawn can reach it, and
  * arm the redaction table for everything the run will say.
  *
@@ -9193,10 +9390,23 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
     console.error("[coding-agent] could not clear spent one-run secrets:", err instanceof Error ? err.message : err);
   });
   const project = await projectScopeFor(run);
+  // Taken before the store is read, a millisecond early: an entry saved from
+  // here on, in this same millisecond too, may be newer than what this resolve
+  // hands the run (secretsResolvedAt).
+  const resolvedAt = Date.now() - 1;
   const resolved = await resolveSecretsForRun({ project, runId: run.id });
+  // Before anything is armed: a resume that cannot keep what the run or its
+  // builder held out of its record is refused, the run left paused as it was —
+  // what this resolve claimed goes back, as for a resume the lock refuses.
+  const lost = await keepSecretsAfterRestart(run, resolved);
+  if (lost.length > 0) {
+    trackSettleWork(releaseRunSecretNames(run.id, resolved.claimed));
+    throw new CodingAgentError("invalid", `Not resumed: the box no longer keeps what hides the secret values this run or its builder held (${lost.join(", ")}), as after a web server restart, and they cannot be read back for certain (a one-run secret, or one changed or removed since), so what it prints could reach its record in plain text. It stays paused; Stop ends ${typeof run.acceptanceOf === "string" ? "the check" : "the run"}.`);
+  }
   runSecretEnv.set(run.id, resolved.env);
   runSecretScopes.set(run.id, resolved.scopes);
   runSecretExpiry.set(run.id, resolved.expiresAt);
+  secretsForMaskingOnly.delete(run.id);
   // The Anthropic account rides the same path: every async spawn comes through
   // here just before it, which is exactly where "which account is first in
   // line right now" should be asked (TASK-902).
@@ -9214,6 +9424,19 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   await prepareRemoteSpawn(run);
   registerRunRedaction(run.id, run.acceptanceOf);
   run.secretNames = resolved.names;
+  run.secretsResolvedAt = resolvedAt;
+  // A name an earlier turn held, whose value still masks this run and its
+  // checker (acceptanceScrub: a draft round's builder), stays on the record
+  // under no scope when this turn does not have it from the same one, or not
+  // with the same value (saved again in the pause, which the shifted start can
+  // hide from the read back): a server that takes either over after a restart
+  // cannot read that value back, and fails closed (restoreSecretsAfterRestart).
+  const earlier = acceptanceScrub.has(run.id) ? run.secretScopes ?? {} : {};
+  const held = acceptanceScrub.get(run.id) ?? [];
+  const unsure = Object.keys(earlier).filter((n) => earlier[n] !== resolved.scopes[n] || held.some((s) => s.name === n && s.value !== resolved.env[n]));
+  // Those first: the record's cap on load (normalizeRun) drops a name this
+  // turn has (read back then as on a record without scopes) before one of them.
+  run.secretScopes = Object.fromEntries([...unsure.map((n) => [n, ""]), ...Object.entries(resolved.scopes).filter(([n]) => !unsure.includes(n))]);
   if (resolved.names.length > 0) pushProgress(run, RUNNER_STEP.secretsInjected(resolved.names));
   // Said in the run's own feed rather than only in the log: an entry the owner
   // ticked and this box cannot open is a run working without a credential it
@@ -11947,12 +12170,29 @@ async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null, wro
   // pass — a review refused or failed there still holds back the merge.
   const carried = ended === null && run.status === "completed" && draftRoundSettle(run) ? run.acceptance?.chain ?? null : null;
   const from = (carried && loadRuns().find((r) => r.id === carried.runId)) || run;
-  const review = carried ? carried.review : ended !== null ? "skipped" : await maybeStartReviewPass(run, ownCommit, wrote);
+  // Output passed over unread after a restart (passOverStream): what it was
+  // seen to end with stands, but nothing carries it on by itself — no review
+  // pass, draft round, checker or fix round (a round resumes this very record,
+  // clearing the mark). A pass that was due goes on as refused, so the pull
+  // request never reads it as one that was not needed. Its checks are said as
+  // not run; the rest goes on.
+  const unread = ended === null && run.outputUnread === true;
+  const review = carried ? carried.review : ended !== null ? "skipped" : await maybeStartReviewPass(run, ownCommit, wrote, !unread);
+  if (unread) {
+    const origin = from.reviewOf === null ? from : loadRuns().find((r) => r.id === from.reviewOf);
+    const a = origin?.acceptance;
+    // No checker comes now: the builder's kept values go (acceptanceScrub).
+    if (origin && run.status !== "paused") acceptanceScrub.delete(origin.id);
+    if (origin && a && run.status !== "paused" && (a.state === "drafting" || a.state === "ready" || a.state === "fixing")) {
+      a.draftTurn = null;
+      markAcceptanceUnchecked(origin, a, ACCEPTANCE_OUTPUT_UNREAD);
+    }
+  }
   // The acceptance checker, once the review pass (if any) has settled — its
   // own settle comes back here — and before the pull request and the
   // deliverable gate: the checker's verdict decides whether either is due, and
   // its settle carries the chain on (settleAcceptanceChecker).
-  if (review !== "started" && (await maybeStartAcceptanceCheck(from, ended, review)) === "started") return;
+  if (!unread && review !== "started" && (await maybeStartAcceptanceCheck(from, ended, review)) === "started") return;
   // After the review pass is decided, not before: when one is starting, the
   // pull request waits for it, because the review's own commits belong in it.
   // Reached after the owner's Stop too — not to open anything then, but so the
@@ -12246,8 +12486,9 @@ async function maybeOpenPullRequest(finished: CodingRun, ended: "stop" | "pause"
     // The review's verdict gates the merge as well as the checks: they answer
     // different questions, and a green suite over a review that failed is not
     // consent to merge. A review that was due and could not start is no
-    // verdict either. Written on the record — see PrState.reviewOk.
-    const reviewOk = finished.reviewOf !== null ? finished.status === "completed" : review !== "refused";
+    // verdict either, nor one whose output was passed over unread after a
+    // restart (CodingRun.outputUnread). Written on the record — see PrState.reviewOk.
+    const reviewOk = finished.reviewOf !== null ? finished.status === "completed" && finished.outputUnread !== true : review !== "refused";
     await beginPullRequestWatch(origin, { number, url, branch: prBranch, base, foundBy, reviewOk });
   } catch (err) {
     console.error(`[coding-agent] pull request for ${finished.id} not opened:`, err instanceof Error ? err.message : err);
@@ -12503,7 +12744,7 @@ async function adoptRunPullRequest(
     foundBy: "adopted",
     // The same verdict the opening path records, from the same two facts: the
     // review pass either ran over this chain and completed, or was never due.
-    reviewOk: finished.reviewOf !== null ? finished.status === "completed" : review !== "refused",
+    reviewOk: finished.reviewOf !== null ? finished.status === "completed" && finished.outputUnread !== true : review !== "refused",
   });
 }
 
@@ -12888,7 +13129,10 @@ function watchPullRequest(runId: string): void {
       // the evening) left the pull request "waiting" for good: pending in the
       // history, and polled again after every restart by the boot sweep.
       if (Date.now() - run.pr.startedAt >= PR_MAX_WAIT_MS) {
-        settlePr(run, "blocked", `Gave up waiting: the pull request could not be read from GitHub. It may still be open. ${snapshot.error}`);
+        // No snapshot, so no reconciling either: over unread output the owner is
+        // told to look at GitHub's auto-merge, which may have been left on.
+        const unreadNote = reviewOutputUnread(run) ? ` ${REVIEW_OUTPUT_UNREAD} If GitHub's auto-merge is on for it, it may still merge by itself: check it on GitHub.` : "";
+        settlePr(run, "blocked", `Gave up waiting: the pull request could not be read from GitHub. It may still be open.${unreadNote} ${snapshot.error}`);
         prWatchers.delete(runId);
         return;
       }
@@ -12899,12 +13143,16 @@ function watchPullRequest(runId: string): void {
     persist(true);
 
     const readyAt = typeof run.pr.readyAt === "number" ? run.pr.readyAt : null;
+    // Output passed over unread after a restart (reviewOutputUnread) is no
+    // review verdict, whatever the record's says — one where no pass was due
+    // too: nothing merges it, GitHub's auto-merge neither.
+    const unread = reviewOutputUnread(run);
     const verdict = decideMerge({
       snapshot,
       // From the moment it was readied, once it was: the review that starts
       // then gets the whole wait, not what the suite left of it.
       waitedMs: Date.now() - (readyAt ?? run.pr.startedAt),
-      reviewOk: run.pr.reviewOk,
+      reviewOk: run.pr.reviewOk && !unread,
       sinceReadyMs: readyAt === null ? null : Date.now() - readyAt,
     });
 
@@ -12917,11 +13165,14 @@ function watchPullRequest(runId: string): void {
     if (verdict.action !== "merge" && snapshot.state === "OPEN"
       && (verdict.action === "block" || Date.now() - autoMergeLookedAt >= AUTO_MERGE_LOOK_MS)) {
       autoMergeLookedAt = Date.now();
+      const outstanding = snapshot.checks.failed > 0
+        ? "a check failed"
+        : snapshot.mergeable === "CONFLICTING" ? "the branch conflicts with its base" : null;
       autoMergeState = await reconcileAutoMerge(runId, {
-        refusal: run.pr.reviewOk ? null : "the automatic review pass did not finish cleanly",
-        outstanding: snapshot.checks.failed > 0
-          ? "a check failed"
-          : snapshot.mergeable === "CONFLICTING" ? "the branch conflicts with its base" : null,
+        // The unread refusal only where nothing is outstanding: a failed check
+        // or a conflict turns it off whoever armed it, as without the restart.
+        refusal: unread && outstanding === null ? "the rest of a run's output was not read after a restart" : run.pr.reviewOk ? null : "the automatic review pass did not finish cleanly",
+        outstanding,
         // Opened or readied moments ago: its checks are still arriving.
         early: Date.now() - (readyAt ?? run.pr.startedAt) < NO_CHECKS_GRACE_MS,
       });
@@ -12950,7 +13201,11 @@ function watchPullRequest(runId: string): void {
       if (snapshot.checks.failed > 0) await noteCiFailure(runId, prNumber);
       // Re-read: reconcileAutoMerge may have waited on `gh`.
       const current = loadRuns().find((r) => r.id === runId);
-      if (current?.pr?.phase === "waiting") settlePr(current, "blocked", withAutoMergeNote(verdict.detail, autoMergeState));
+      // Said as the loop says it over unread output, with the auto-merge it could not turn off or read.
+      const said = unread && snapshot.state === "OPEN"
+        ? autoMergeState?.on === null ? `${REVIEW_OUTPUT_UNREAD} GitHub's auto-merge could not be read: an auto-merge left on would merge it by itself. Check it on GitHub.` : withAutoMergeNote(REVIEW_OUTPUT_UNREAD, autoMergeState)
+        : withAutoMergeNote(verdict.detail, autoMergeState);
+      if (current?.pr?.phase === "waiting") settlePr(current, "blocked", said);
       prWatchers.delete(runId);
       return;
     }
@@ -12985,6 +13240,14 @@ function liveFixTurnFor(originId: string): boolean {
   return false;
 }
 
+/** Output passed over unread after a restart (passOverStream), the run's own or
+ *  its latest review round's: the loop neither polls on from it nor merges. */
+function reviewOutputUnread(origin: CodingRun): boolean {
+  if (origin.outputUnread === true) return true;
+  const fixRunId = origin.review?.fixRunId;
+  return !!fixRunId && loadRuns().find((r) => r.id === fixRunId)?.outputUnread === true;
+}
+
 export function resumePullRequestWatches(): void {
   for (const run of loadRuns()) {
     // The review loop first: its phase is pending too, and it owns the pull
@@ -13001,6 +13264,15 @@ export function resumePullRequestWatches(): void {
         // it settles. Polling beside it would drive one loop from two places —
         // a round opened over a fix that is still being written.
         if (liveFixTurnFor(run.id)) continue;
+        // Nor over a round lost with its output unread: its settle, still
+        // pending, would find the loop polling and never reach that guard.
+        // GitHub's auto-merge goes off with it, as the loop's own unread merge
+        // verdict turns it off; the owner's word does not wait for GitHub's answer.
+        if (reviewOutputUnread(run)) {
+          trackSettleWork(reconcileAutoMerge(run.id, { refusal: "the rest of a run's output was not read after a restart", outstanding: null, early: false }));
+          settleReview(run, "needs_owner", `${REVIEW_OUTPUT_UNREAD} If GitHub's auto-merge is on for it, it may still merge by itself: check it on GitHub.`);
+          continue;
+        }
         run.review = { ...run.review, state: "polling", roundStartedAt: Date.now() };
         persist(true);
       }
@@ -13249,7 +13521,10 @@ function watchReviewLoop(runId: string): void {
       // failing (a sign-in that expired, a box offline for the evening) would
       // leave the loop polling for good, and the run pending in the history.
       if (waitedMs >= REVIEW_MAX_WAIT_MS) {
-        settleReview(run, "needs_owner", `Gave up waiting: the pull request could not be read from GitHub. It may still be open. ${snapshot.error}`);
+        // No snapshot, so no reconciling: over unread output the owner is told
+        // to look at GitHub's auto-merge, as the checks-only watcher says it.
+        const unreadNote = reviewOutputUnread(run) ? ` ${REVIEW_OUTPUT_UNREAD} If GitHub's auto-merge is on for it, it may still merge by itself: check it on GitHub.` : "";
+        settleReview(run, "needs_owner", `Gave up waiting: the pull request could not be read from GitHub. It may still be open.${unreadNote} ${snapshot.error}`);
         stop();
         return;
       }
@@ -13299,15 +13574,22 @@ function watchReviewLoop(runId: string): void {
     let autoMergeState: AutoMergeReconciled | null = null;
     // …except for a loop an answer re-armed: an auto-merge the box armed before
     // goes off first, so a bound merge that is refused leaves nothing unbound on.
-    if ((verdict.action !== "merge" || review.rearmedByAnswer === true) && snapshot.state === "OPEN") {
+    // So too over a round passed over unread, which nothing merges, GitHub neither.
+    const unread = reviewOutputUnread(run);
+    if ((verdict.action !== "merge" || review.rearmedByAnswer === true || unread) && snapshot.state === "OPEN") {
+      const outstanding = autoMergeOutstanding(snapshot, waitedMs);
       autoMergeState = await reconcileAutoMerge(runId, {
-        refusal: !autoMerge
+        // The unread refusal only where nothing is outstanding: an outstanding
+        // finding turns it off whoever armed it, as without the restart.
+        refusal: unread && outstanding === null
+          ? "the rest of a run's output was not read after a restart"
+          : !autoMerge
           ? "merging by itself is switched off"
           : run.pr?.reviewOk === false ? "the automatic review pass did not finish cleanly"
           // GitHub's auto-merge takes no head: a loop an answer re-armed merges
           // only through its own merge, bound to the head its checks read.
           : review.rearmedByAnswer === true ? "its merge is bound to the commit its checks were read on" : null,
-        outstanding: autoMergeOutstanding(snapshot, waitedMs),
+        outstanding,
         // A head pushed moments ago has checks still arriving — its CodeRabbit
         // status among them — so nothing is turned on before the grace is out.
         early: waitedMs < REVIEW_NO_CHECKS_GRACE_MS,
@@ -13360,6 +13642,14 @@ function watchReviewLoop(runId: string): void {
       return;
     }
     if (verdict.action === "merge") {
+      if (unread) {
+        // Said with the auto-merge it could not turn off or read, as the bound merge below says it.
+        settleReview(run, "needs_owner", autoMergeState?.on === null
+          ? `${REVIEW_OUTPUT_UNREAD} GitHub's auto-merge could not be read: an auto-merge left on would merge it by itself. Check it on GitHub.`
+          : withAutoMergeNote(REVIEW_OUTPUT_UNREAD, autoMergeState));
+        stop();
+        return;
+      }
       // A loop an answer brought back merges only the head this snapshot read
       // (the merge carries its sha); one nobody answered merges as it always has.
       const bound = review.rearmedByAnswer === true;
@@ -13383,7 +13673,7 @@ function watchReviewLoop(runId: string): void {
     }
 
     // Something to fix. The round is spent here, not on the poll that found it.
-    const spawned = await startFixRun(runId, snapshot);
+    const spawned = await startFixRun(runId, snapshot, autoMergeState);
     if (spawned === "started") { stop(); return; }
     if (spawned === "retry") {
       // The box was busy with another run, or the harness is not ready this
@@ -13437,7 +13727,7 @@ function watchReviewLoop(runId: string): void {
  * budget. There is deliberately no setting for the choice: the box knows
  * whether the session is there, and the owner cannot.
  */
-async function startFixRun(runId: string, snapshot: ReviewSnapshot): Promise<"started" | "retry" | "failed"> {
+async function startFixRun(runId: string, snapshot: ReviewSnapshot, autoMergeRead: AutoMergeReconciled | null = null): Promise<"started" | "retry" | "failed"> {
   const run = loadRuns().find((r) => r.id === runId);
   if (!run?.review) return "failed";
   const review = run.review;
@@ -13470,6 +13760,20 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot): Promise<"st
   const previousRound = live.review.fixRunId
     ? loadRuns().find((r) => r.id === live.review?.fixRunId) ?? null
     : null;
+  // Output passed over unread after a restart (passOverStream), the run's own
+  // or its last round's: no round carries it on.
+  if (live.outputUnread === true || previousRound?.outputUnread === true) {
+    // The tick's own reading of GitHub's auto-merge, or one taken now when the
+    // output was passed over after that tick read it: said as the loop's other
+    // unread settlements say it, with what could not be turned off or read.
+    const autoMerge = autoMergeRead ?? await reconcileAutoMerge(runId, { refusal: "the rest of a run's output was not read after a restart", outstanding: null, early: false });
+    const current = loadRuns().find((r) => r.id === runId);
+    if (!current?.review || current.review.state !== "polling") return "failed";
+    settleReview(current, "needs_owner", autoMerge.on === null
+      ? `${REVIEW_OUTPUT_UNREAD} GitHub's auto-merge could not be read: an auto-merge left on would merge it by itself. Check it on GitHub.`
+      : withAutoMergeNote(REVIEW_OUTPUT_UNREAD, autoMerge));
+    return "failed";
+  }
   const seed = previousRound ?? live;
   const fixPath = decideReviewFixPath({
     id: seed.id,
@@ -13993,6 +14297,20 @@ async function resumeReviewAfterFix(finished: CodingRun, ended: "stop" | "pause"
     settleReview(origin, "needs_owner", `The review round was ${ended === "pause" ? "paused" : "stopped"}, so the pull request is still open.`);
     return;
   }
+  // Output passed over unread after a restart (passOverStream), this round's
+  // or the run's it fixes, a round that failed for it too: nothing of it is
+  // pushed, no round follows, and GitHub's auto-merge goes off first, as the
+  // loop's own unread merge verdict turns it off — said when it would not go
+  // off or could not be read.
+  if (finished.outputUnread === true || origin.outputUnread === true) {
+    const autoMerge = await reconcileAutoMerge(origin.id, { refusal: "the rest of a run's output was not read after a restart", outstanding: null, early: false });
+    const current = loadRuns().find((r) => r.id === origin.id);
+    if (!current?.review || current.review.state !== "working") return;
+    settleReview(current, "needs_owner", autoMerge.on === null
+      ? `${REVIEW_OUTPUT_UNREAD} GitHub's auto-merge could not be read: an auto-merge left on would merge it by itself. Check it on GitHub.`
+      : withAutoMergeNote(REVIEW_OUTPUT_UNREAD, autoMerge));
+    return;
+  }
   if (finished.status !== "completed") {
     settleReview(origin, "needs_owner", `A review round did not finish (${finished.status}), so the pull request is still open.`);
     return;
@@ -14113,8 +14431,9 @@ function reviewedAlready(finished: CodingRun, ownCommit: string | null): boolean
  * startRun re-checks the owner's switch, readiness and the one-run-at-a-time
  * slot, so this can refuse for the same reasons any start can — and a refusal
  * is a logged line, never an error the settled run feels.
+ * `start` false: none is started, and one that was due answers "refused".
  */
-async function maybeStartReviewPass(finished: CodingRun, ownCommit: string | null, wrote: string[]): Promise<ReviewPassOutcome> {
+async function maybeStartReviewPass(finished: CodingRun, ownCommit: string | null, wrote: string[], start = true): Promise<ReviewPassOutcome> {
   if (finished.status !== "completed") return "skipped";
   if (finished.reviewOf !== null || finished.acceptanceOf !== null) return "skipped";
   // A review-loop turn has already had its work reviewed — by GitHub's own
@@ -14141,6 +14460,7 @@ async function maybeStartReviewPass(finished: CodingRun, ownCommit: string | nul
   // The switch as it stood when THIS run started — the same decision its
   // brief was written from — never the switch as it stands now.
   if (!finished.reviewPass) return "skipped";
+  if (!start) return "refused";
   try {
     const review = await startRun({
       task: reviewPassTask(finished),
@@ -14965,9 +15285,13 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
     a.checkerRunId = checker.id;
     const answer = ended === "stop"
       ? { ok: false as const, reason: "the checker was stopped before it answered" }
-      : checker.status !== "completed"
-        ? { ok: false as const, reason: `the checker ended ${checker.status}` }
-        : parseCheckerAnswer(checker.resultText ?? checker.summary, a.checks, scrub);
+      // Nor one whose output was passed over unread (reviewAndShip): no fix round
+      // follows it, and the reason says so even when that also failed the checker.
+      : checker.outputUnread
+        ? { ok: false as const, reason: ACCEPTANCE_OUTPUT_UNREAD }
+        : checker.status !== "completed"
+          ? { ok: false as const, reason: `the checker ended ${checker.status}` }
+          : parseCheckerAnswer(checker.resultText ?? checker.summary, a.checks, scrub);
     if (!answer.ok) {
       markAcceptanceUnchecked(origin, a, answer.reason);
       await continueAcceptanceChain(finished, review);
@@ -15255,8 +15579,14 @@ async function settleFinishSteps(run: CodingRun, state: LiveRun, restoreCarried:
  * builder's own redaction table is dropped when it settles, and the checker
  * may quote what the builder's work holds. Never handed to the checker: only
  * its redaction table holds them (registerRunRedaction).
+ *
+ * In the process-shared store, like every other table of live state: after a
+ * restart the boot hook's copy of this module puts a checker's builder values
+ * back here (restoreSecretsAfterRestart), and the routes' copy arms the table
+ * of the same checker resumed through them from here (TASK-3663).
  */
-const acceptanceScrub = new Map<string, readonly RunSecret[]>();
+const acceptanceScrub: Map<string, readonly RunSecret[]> =
+  store.acceptanceScrub ?? (store.acceptanceScrub = new Map<string, readonly RunSecret[]>());
 
 /** Acceptance fix rounds whose harness reported a start error after its spawn (spawnRun's `error`): settled as gave_up on the checks. */
 const fixRoundUnstarted = new Set<string>();
@@ -16137,9 +16467,13 @@ function moveRunsOffDeadAccounts(): string[] {
     if (account && isUsable(account, now)) continue;
     const state = live.get(run.id);
     if (!state || state.endRequested !== null || state.accountMove || state.simulatedLimit) continue;
+    // Nor one holding values read back only to mask them (secretsForMaskingOnly):
+    // it would not be carried on (finishRun), so it is not ended for a move.
+    if (secretsForMaskingOnly.has(run.id)) continue;
     state.accountMove = true;
     endProcess(state);
-    moved.push(run.id);
+    // One whose output is passed over is not carried on (finishRun): it ends failed, not moved.
+    if (!state.outputUnread) moved.push(run.id);
   }
   return moved;
 }
@@ -16297,9 +16631,11 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       // to (continueOnAnotherAccount): a failure with the way out in it.
       run.status = "failed";
       run.error = state.forcedAccountFailure;
-    } else if (state.accountMove && state.endRequested === null && state.outcome?.status !== "completed") {
+    } else if (state.accountMove && state.endRequested === null && state.outcome?.status !== "completed" && !state.outputUnread) {
       // The swap ended this process to move the run (moveRunsOffDeadAccounts):
-      // not the work failing — the account switch below carries it on.
+      // not the work failing — the account switch below carries it on. Not
+      // one whose log was passed over unread: it is not carried on (below),
+      // and ends as the unread run it is.
       run.status = "failed";
       run.error = null;
     } else if (state.simulatedLimit) {
@@ -16335,6 +16671,12 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     } else if (state.timedOut) {
       run.status = "failed";
       run.error = `Stopped after ${Math.round(RUN_IDLE_TIMEOUT_MS / 60_000)} minutes with no sign of life. The run was not making progress.`;
+    } else if (state.outputUnread) {
+      // Its log was not read past the restart (passOverStream), so whether it
+      // finished is not known — said as that, not as a harness that never
+      // reported, nor as one the restart ended.
+      run.status = "failed";
+      run.error = OUTPUT_UNREAD_AFTER_RESTART;
     } else if (state.lostToRestart) {
       // Its scope was gone at boot and its log has no closing result, so the
       // restart is what ended it. Said as itself rather than as the harness
@@ -16475,7 +16817,11 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     // paused, with the reset time on the record — for the box to resume it at
     // the first reset. Only a run nobody asked to end, and only on the
     // harness's own limit line (see anthropicLimitOf).
-    if (run.status === "failed" && run.provider === "anthropic" && state.endRequested === null && !state.timedOut && !state.forcedAccountFailure) {
+    // Nor once part of its log was passed over unread (passOverStream): carried
+    // on — on another account, or by the box at the reset — it would go on
+    // from work nobody read, so it stays failed with its own words. So does one
+    // holding values read back only to mask them (secretsForMaskingOnly).
+    if (run.status === "failed" && run.provider === "anthropic" && state.endRequested === null && !state.timedOut && !state.forcedAccountFailure && !state.outputUnread && !secretsForMaskingOnly.has(run.id)) {
       accountLimit = state.accountMove ? null : anthropicLimitOf(run, state);
       // Refused rather than capped, or moved by a swap (TASK-1260): carried on
       // too, through the same continuation, after the cleanup below.
@@ -16601,7 +16947,10 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // far below what the session holds — and goes on from the summary.
   // Not under the local-only AI lock (TASK-2501), which may have gone on while
   // this run worked: the carry-on would be a new process on a cloud model.
-  if (contextCarryOn && run.status === "failed" && run.sessionId && (runsOnLocalEngine(run.provider) || !isCloudAiLockedSync())) {
+  // Nor once part of its log was passed over unread (passOverStream): the
+  // carry-on would go on from work nobody read, so it stays failed. Nor with
+  // values read back only to mask them (secretsForMaskingOnly).
+  if (contextCarryOn && !state.outputUnread && !secretsForMaskingOnly.has(run.id) && run.status === "failed" && run.sessionId && (runsOnLocalEngine(run.provider) || !isCloudAiLockedSync())) {
     const { overflow, maxReplyTokens, attempt } = contextCarryOn;
     run.contextRecoveries = attempt;
     run.status = "running";
@@ -16690,6 +17039,12 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     && run.filesTouched.length === 0
     && !state.sawWriteAttempt
     && !state.commandMayHaveSideEffects
+    // Nor once part of its log was passed over unread (passOverStream): the
+    // three above never saw what that part did, so it stays failed.
+    && !state.outputUnread
+    // Nor with values read back only to mask them (secretsForMaskingOnly):
+    // the switch was off, so a new process must not get them.
+    && !secretsForMaskingOnly.has(run.id)
     // Nor under the local-only AI lock (TASK-2501) for a cloud run: its retry
     // is a new process on a cloud model. Asked last, so an ordinary exit reads
     // no file for it. A run on the box's own engine (PR-E) retries as before.
@@ -16833,8 +17188,10 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // terminal error, lost to a restart — failed only the ask, never the work
   // it was asked about: its chain settles the run completed and sends the
   // notice (draftRoundUnstarted). The owner's Stop is still a Stop, one
-  // pressed before a restart too (on the record, stopRun).
-  if (run.status === "failed" && state.endRequested === null && !run.progress.includes(RUNNER_STEP.stopRequested) && draftRoundSettle(run)) draftRoundUnstarted.add(run.id);
+  // pressed before a restart too (on the record, stopRun). Nor a turn whose
+  // output was not read past a restart (OUTPUT_UNREAD_AFTER_RESTART): how it
+  // ended is not known, and its values were not put back for a checker.
+  if (run.status === "failed" && state.endRequested === null && !state.outputUnread && !run.progress.includes(RUNNER_STEP.stopRequested) && draftRoundSettle(run)) draftRoundUnstarted.add(run.id);
   // A draft round's failed ask is said as the run's ending it is: completed.
   let settled = draftRoundUnstarted.has(run.id) ? "completed" : run.status;
   // The owner's secrets as this stretch held them, for the finish steps alone
@@ -17388,6 +17745,7 @@ function spawnRun(
   // The web server tails the log instead — see STREAM_DIR.
   const logs = openStreamLogs(run.id);
   run.streamOffset = 0;
+  delete run.outputUnread;
   // The secrets were resolved on the async path just before this call
   // (prepareRunSecrets), or put back for the transient retry, which respawns
   // from a `close` handler and cannot read the disk (restoreRunSecrets).
@@ -18071,6 +18429,8 @@ async function reopenWorktree(previous: CodingRun): Promise<RunWorktree | null> 
 
 /** Why a stopped run's work is on its branch and not in the project — the record's, the feed's and the assistant's words. */
 const STOPPED_UNMERGED = "the run was stopped before it finished, so its work stays on its branch, unmerged; the owner decides whether to merge it";
+/** Why work whose output was passed over unread after a restart is on its branch and not in the project. */
+const UNREAD_UNMERGED = "the web server restarted without every secret value the run held, so the rest of its output was not read and its work stays on its branch, unmerged; the owner decides whether to merge it";
 
 /** Every live run working in this exact folder — the question "is anybody still in there?". */
 /**
@@ -18249,8 +18609,12 @@ async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.wo
       say(RUNNER_STEP.worktreeParked(wt.branch, reason));
       persist(true);
     };
-    if (run.status === "stopped" || unmerged) {
-      const why = unmerged ?? STOPPED_UNMERGED;
+    // Nor is work whose output was passed over unread after a restart
+    // (passOverStream), the run's own or the run its review pass reviewed:
+    // the owner looks at it before it goes home.
+    const unread = run.outputUnread === true || owner?.outputUnread === true ? UNREAD_UNMERGED : null;
+    if (run.status === "stopped" || unmerged || unread) {
+      const why = unmerged ?? unread ?? STOPPED_UNMERGED;
       wt.result = { kind: "unmerged", reason: "stopped", detail: why, base: null, commit: null };
       await park(why);
       return;
@@ -19847,6 +20211,8 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     const progressBefore = [...run.progress];
     const progressAtBefore = [...run.progressAt];
     const secretNamesBefore = run.secretNames;
+    const secretScopesBefore = run.secretScopes;
+    const secretsResolvedAtBefore = run.secretsResolvedAt;
     // The account the record was opened on, kept for the same reason as the
     // feed: `prepareRunAccount` moves `run.anthropicAccount` onto the account it
     // picked for this attempt, and a refused resume never used it — the record
@@ -19893,6 +20259,8 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
       run.progressAt.length = 0;
       run.progressAt.push(...progressAtBefore);
       run.secretNames = secretNamesBefore;
+      run.secretScopes = secretScopesBefore;
+      run.secretsResolvedAt = secretsResolvedAtBefore;
       run.anthropicAccount = accountBefore;
       dropRunSecrets(run.id);
       forgetRemoteSpawn(run.id);
