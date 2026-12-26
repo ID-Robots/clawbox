@@ -3,19 +3,23 @@ export const dynamic = "force-dynamic";
 import fsp from "fs/promises";
 import yaml from "js-yaml";
 import { NextResponse } from "next/server";
+import { readBackupChatModels } from "@/lib/automatic-model-switch";
 import { getActiveHarness } from "@/lib/harness";
 import { runHermesCli } from "@/lib/hermes-cli";
 import { hermesConfigPath } from "@/lib/hermes-config-yaml";
 import { logSafe } from "@/lib/log-safe";
-import { readConfig, runOpenclawConfigSet } from "@/lib/openclaw-config";
+import { readConfig, runOpenclawConfigSet, runOpenclawConfigSetBatch } from "@/lib/openclaw-config";
 import { hasPersonSession } from "@/lib/owner-session";
 import { setProviderEnabled } from "@/lib/provider-enablement";
+import { enableProviderPluginOps } from "@/lib/provider-plugin-ops";
 import { canonicalProviderId, readProviderStatus } from "@/lib/provider-status";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 /**
  * A provider switched off must not answer as a backup either (TASK-2522): its
- * models leave the runtime's fallback list. Best effort: the switch has landed.
+ * models leave the runtime's fallback list. On OpenClaw, where that list may name
+ * one provider only, the other connected ones take the place it leaves empty.
+ * Best effort: the switch has landed.
  */
 async function dropFromFallbacks(provider: string): Promise<void> {
   try {
@@ -28,10 +32,20 @@ async function dropFromFallbacks(provider: string): Promise<void> {
       if (r.code !== 0) throw new Error(r.stderr);
       return;
     }
-    const listed = (await readConfig()).agents?.defaults?.model?.fallbacks;
+    const configured = (await readConfig()).agents?.defaults?.model;
+    const listed = configured?.fallbacks;
     if (!Array.isArray(listed)) return;
     const kept = listed.filter((ref) => canonicalProviderId("openclaw", String(ref).split("/")[0]) !== provider);
-    if (kept.length < listed.length) await runOpenclawConfigSet(["agents.defaults.model.fallbacks", JSON.stringify(kept), "--json"]);
+    if (kept.length === listed.length) return;
+    await runOpenclawConfigSet(["agents.defaults.model.fallbacks", JSON.stringify(kept), "--json"]);
+    const primary = configured?.primary;
+    if (!primary || kept.some((ref) => ref !== primary)) return;
+    const backups = await readBackupChatModels(primary);
+    if (backups.length === 0) return;
+    await runOpenclawConfigSetBatch([
+      ...enableProviderPluginOps(backups),
+      ["agents.defaults.model.fallbacks", JSON.stringify([...kept, ...backups]), "--json"],
+    ]);
   } catch (err) {
     console.warn("[providers] could not take the provider out of the fallback list:", err instanceof Error ? logSafe(err.message) : err);
   }

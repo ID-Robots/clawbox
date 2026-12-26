@@ -38,8 +38,8 @@ vi.mock("@/lib/local-ai-runtime", () => ({
 const getConfigMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/config-store", () => ({ get: getConfigMock }));
 
-const clearFallbacksMock = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/hermes-auto-fallbacks", () => ({ clearAutoFallbacks: clearFallbacksMock }));
+const replaceFallbacksMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/hermes-auto-fallbacks", () => ({ replaceAutoFallbacks: replaceFallbacksMock }));
 
 import { hermesPickerModels } from "@/tests/helpers/hermes-picker-catalogue";
 import {
@@ -273,7 +273,7 @@ describe("registering the local model with Hermes", () => {
   it("writes the whole registration in ONE read-merge-write", async () => {
     await applyLocalAiToHermes({ provider: "ollama", model: "qwen2.5:3b", makeDefault: true });
     // ClawBox's cloud fallback list would back the local model up too (TASK-2522).
-    expect(clearFallbacksMock).toHaveBeenCalled();
+    expect(replaceFallbacksMock.mock.calls).toEqual([[[{ provider: HERMES_LOCAL_PROVIDER, model: "qwen2.5:3b" }]]]);
     expect(patchMock).toHaveBeenCalledTimes(1);
   });
 

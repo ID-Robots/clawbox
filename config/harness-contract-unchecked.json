@@ -37,6 +37,9 @@
   "setConfigBatch: operations from ...(restoreFallbacks ? [[\"agents.defaults.model.fallbacks\", ": 1,
   "setConfigBatch: operations from ...enableProviderPluginOps([restorablePrimary, ...(restoreFa": 1
  },
+ "src/app/setup-api/providers/enabled/route.ts": {
+  "runOpenclawConfigSetBatch: operations from ...enableProviderPluginOps(backups)": 1
+ },
  "src/app/setup-api/tts/route.ts": {
   "config set: the key's first segment is computed at runtime": 2
  },

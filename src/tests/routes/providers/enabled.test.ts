@@ -40,7 +40,9 @@ vi.mock("@/lib/openclaw-auth-ops", async () => {
   };
 });
 
-vi.mock("@/lib/openclaw-config", () => ({ readConfig: vi.fn(), runOpenclawConfigSet: vi.fn() }));
+vi.mock("@/lib/openclaw-config", () => ({ readConfig: vi.fn(), runOpenclawConfigSet: vi.fn(), runOpenclawConfigSetBatch: vi.fn() }));
+const backupsMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/automatic-model-switch", () => ({ readBackupChatModels: backupsMock }));
 vi.mock("@/lib/hermes-cli", () => ({ runHermesCli: vi.fn(async () => ({ code: 0, stdout: "", stderr: "" })) }));
 vi.mock("@/lib/hermes-model-options", () => ({ getModelOptions: vi.fn() }));
 // The catalogue is told out-of-band; the real one forks `openclaw models list`.
@@ -201,6 +203,21 @@ describe("the fallback list (TASK-2522)", () => {
 
     expect((await asOwner({ provider: "openrouter", enabled: true })).status).toBe(200);
     expect(runOpenclawConfigSet).toHaveBeenCalledTimes(1);
+  });
+
+  it("fills the place it leaves empty with the other connected providers, after the drop has landed", async () => {
+    const { runOpenclawConfigSet, runOpenclawConfigSetBatch } = await import("@/lib/openclaw-config");
+    readConfig.mockResolvedValue({
+      auth: { profiles: { "anthropic:default": { provider: "anthropic", mode: "oauth" } } },
+      models: { providers: { openrouter: { apiKey: "sk-or-secret" } } },
+      agents: { defaults: { model: { primary: "anthropic/claude-sonnet-4-6", fallbacks: ["openrouter/x/y"] } } },
+    });
+    backupsMock.mockResolvedValue(["google/gemini-2.5-flash"]);
+    expect((await asOwner({ provider: "openrouter", enabled: false })).status).toBe(200);
+    expect(backupsMock).toHaveBeenCalledWith("anthropic/claude-sonnet-4-6");
+    expect(vi.mocked(runOpenclawConfigSet).mock.calls).toEqual([[["agents.defaults.model.fallbacks", "[]", "--json"]]]);
+    expect(vi.mocked(runOpenclawConfigSetBatch).mock.calls.flatMap(([ops]) => ops).at(-1))
+      .toEqual(["agents.defaults.model.fallbacks", '["google/gemini-2.5-flash"]', "--json"]);
   });
 
   it("drops it from Hermes' own list", async () => {
