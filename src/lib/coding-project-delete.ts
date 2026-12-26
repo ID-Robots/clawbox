@@ -84,6 +84,7 @@ import { deleteSecretsForScope, listSecrets } from "@/lib/project-secrets";
 import { deleteProjectMcpAllowlist } from "@/lib/project-mcp-servers";
 import { deleteProjectFinishSteps } from "@/lib/coding-finish-steps-run";
 import { deleteProjectFolders } from "@/lib/project-folders";
+import { deleteProjectInstructions } from "@/lib/project-instructions";
 
 // ─── What may go wrong ───────────────────────────────────────────────────────
 
@@ -1157,6 +1158,8 @@ export async function deleteProject(input: {
     // The project's MCP servers go the same way, on the same condition: a
     // project that shares the scope still has its runs' tools.
     if (!sharedWith) await deleteProjectMcpAllowlist(target.folder);
+    // …and its instructions, on the same condition.
+    if (!sharedWith) await deleteProjectInstructions(target.folder);
     // …and its finish-step changes (TASK-3447), on the same condition.
     if (!sharedWith) await deleteProjectFinishSteps(target.folder).catch(() => undefined);
     // …and its folder list, when it was a multi-folder project (TASK-2757).
