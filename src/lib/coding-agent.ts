@@ -7319,8 +7319,9 @@ async function readSecretsBackOf(of: CodingRun): Promise<RunSecretsReadBack> {
  * False — nothing more of the run is read (reattach, settleLostRun), and it
  * ends with no answer, its chain going on as for a run lost to a restart —
  * when any value cannot be had back for certain: a one-run secret, which by
- * the owner's rule is never read again; one changed or removed since; or the
- * builder of a checker whose record is gone. Fails closed. Never throws.
+ * the owner's rule is never read again; one changed or removed since; the
+ * builder of a checker whose record is gone; or the account credential of a
+ * checker that holds secrets, or whose builder does. Fails closed. Never throws.
  */
 async function restoreSecretsAfterRestart(run: CodingRun): Promise<boolean> {
   const own = await readSecretsBackOf(run);
@@ -7328,6 +7329,11 @@ async function restoreSecretsAfterRestart(run: CodingRun): Promise<boolean> {
   const origin = typeof run.acceptanceOf === "string" ? loadRuns().find((r) => r.id === run.acceptanceOf) : undefined;
   const builder = origin ? await readSecretsBackOf(origin) : null;
   if (typeof run.acceptanceOf === "string") missing.push(...(builder ? builder.missing : [`(its builder ${run.acceptanceOf})`]));
+  // The account credential such a checker was handed (registerRunRedaction) was
+  // in the last server's memory too, and no record says which value it was. A
+  // checker is handed no MCP server and no coding machine, whose secrets the
+  // table holds as well.
+  if (origin && [run, origin].some((r) => heldNamesOf(r).length > 0) && (run.provider === "anthropic" || runsOnCodex(run.provider))) missing.push(`(its ${run.provider} account)`);
   if (missing.length > 0) {
     // Nothing is armed for a run nothing more is read of.
     console.error(`[coding-agent] ${run.id}: taken over after the restart without the values of ${missing.join(", ")}; the rest of its output is not read`);

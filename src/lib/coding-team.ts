@@ -1799,6 +1799,12 @@ async function closeOrphanedTeam(board: TeamBoard, sweep: { stopRequested: boole
         // branch for the owner to judge, never merged by guess.
         kept.push(task.branch);
       }
+      if (run?.outputUnread === true && !harvested.ok) {
+        // Its record may name none of what it wrote (finishWorker): what could
+        // not be committed is in this folder alone, so the folder stays.
+        leftInPlace.push(`${task.worktree} (${runId}, not committed: ${firstLine(harvested.detail, 200)})`);
+        continue;
+      }
       await removeWorktree(board.directory, task.worktree);
     }
     // A task's shell reviewer worked in a throwaway checkout of the team
@@ -4382,7 +4388,9 @@ function postVerdict(team: LiveTeam, taskId: string, ruled: Ruled): void {
  * Review mode `final`: ONE read-only reviewer over the merged result, once
  * every task passed the rule. Its verdict goes on the board either way; a
  * review that could not be done falls back to the rule with an alert, as a
- * task's reviewer does. Null when the team was stopped meanwhile. `tests` is
+ * task's reviewer does — but not one whose output was passed over unread after
+ * a restart (CodingRun.outputUnread): it is no verdict, and the team fails
+ * saying so. Null then, and when the team was stopped meanwhile. `tests` is
  * what the project's own suite said when the harness ran it green on this
  * tree (`suiteGate`) — the reviewer may not run it.
  */
@@ -4395,6 +4403,14 @@ async function finalReview(team: LiveTeam, source: CodingRunSource, tests: strin
     const verdict = { verdict: "accepted" as const, notes: `Accepted by rule: ${why}` };
     bus.send(REVIEWER, { type: "final_review", ...verdict });
     return verdict;
+  };
+  const failedUnread = (reviewer: CodingRun | null) => {
+    if (reviewer?.outputUnread !== true) return false;
+    const reason = `The merged work was not accepted: the output of its final reviewer (${reviewer.id}) could not be read after a restart.`;
+    bus.send(SYSTEM, { type: "alert", reason });
+    setTeamStatus(board, SYSTEM, "failed", reason);
+    saveBoard(board);
+    return true;
   };
   const files = [...new Set(board.tasks.filter((t) => t.status === "complete").flatMap((t) => t.files_hint))];
   const where = { goal: board.goal, branch: board.branch, base: board.base, files, tests };
@@ -4425,18 +4441,23 @@ async function finalReview(team: LiveTeam, source: CodingRunSource, tests: strin
   }
   const settled = await settle(team, run.id);
   if (team.stopRequested) return null;
+  if (failedUnread(settled)) return null;
   if (settled?.status !== "completed") {
     return byRule("the final reviewer did not finish.", `The final reviewer (${run.id}) ended ${settled?.status ?? "without a record"}.`);
   }
+  let answeredBy = settled.id;
   const reask = async (runId: string): Promise<CodingRun | { reason: string }> => {
     try {
-      return await startRun({ task: REVIEWER_NUDGE, resumeRunId: runId, source, team: { id: board.id, role: "reviewer", taskId: null }, readOnly: true, extraBrief: withRepoMap(FINAL_REVIEWER_BRIEF, board, null), effort: board.effort, ...givenFiles(board) });
+      const again = await startRun({ task: REVIEWER_NUDGE, resumeRunId: runId, source, team: { id: board.id, role: "reviewer", taskId: null }, readOnly: true, extraBrief: withRepoMap(FINAL_REVIEWER_BRIEF, board, null), effort: board.effort, ...givenFiles(board) });
+      answeredBy = again.id;
+      return again;
     } catch (err) {
       return { reason: err instanceof Error ? err.message : String(err) };
     }
   };
   const answer = await verdictOf(team, settled, "The final reviewer", null, reask);
   if (answer === null) return null;
+  if (failedUnread(getRun(answeredBy))) return null;
   if (!answer.ok) return byRule(answer.reason, answer.alert);
   bus.send(REVIEWER, { type: "final_review", ...answer.verdict });
   return answer.verdict;

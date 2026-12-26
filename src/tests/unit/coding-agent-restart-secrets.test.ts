@@ -1022,6 +1022,43 @@ describe("a web server restart under a live checker", () => {
     expect(await kept(started.id)).not.toContain(STORED);
   });
 
+  // The credential of the account it runs on was in the last server's memory too, and is on no record.
+  it.each([
+    ["anthropic", (text: string) => [init("sess-checker-1"), said(text), result(verdict(text))]],
+    ["openai", (text: string) => [
+      { type: "thread.started", thread_id: "01a1827d-0000-7000-8000-00000000c0de" },
+      { type: "item.completed", item: { id: "item_0", type: "agent_message", text: verdict(text) } },
+      { type: "turn.completed", usage: { input_tokens: 10, cached_input_tokens: 0, output_tokens: 5 } },
+    ]],
+  ])("fails closed for a checker on an %s account whose builder held secrets: its account credential cannot be put back, so nothing it prints is read", async (provider, prints) => {
+    await withSecrets(false);
+    writeConfig({ coding_agent_inject_secrets: true, coding_agent_role_models: { reviewer: { provider: "anthropic" } } });
+    const key = "account-key-of-the-owner-0123456789abcdef";
+    const account = await (await import("@/lib/anthropic-accounts")).addApiKeyAccount({ label: "Work", key });
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([init("sess-builder"), result("Done.")]));
+    hold("checker", 1);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "clawbox-ai", acceptance: GIVEN });
+    let checkerId = "";
+    const left = await leftOnDisk(started.id, (r) => {
+      const a = r.acceptance as { state?: string; checkerRunId?: string | null } | null;
+      if (a?.state !== "checking" || !a.checkerRunId || turns("checker") !== 1) return false;
+      checkerId = a.checkerRunId;
+      return onDisk().some((c) => c.id === checkerId && c.status === "running");
+    });
+    expect(left.runs.find((r) => r.id === checkerId)).toMatchObject({ provider: "anthropic", anthropicAccount: account.id });
+
+    // Its record alone puts it on the other provider: no Codex CLI here.
+    await restart({ runs: left.runs.map((r) => (r.id === checkerId ? { ...r, provider } : r)), secrets: left.secrets }, checkerId);
+    await printsThenEnds(checkerId, prints(`the environment holds ${key}`));
+    const done = await settled(started.id);
+
+    expect(await kept(checkerId)).not.toContain(key);
+    expect(await kept(started.id)).not.toContain(key);
+    expect(lib.getRun(checkerId)).toMatchObject({ status: "failed", outputUnread: true });
+    expect(done.acceptance?.state).toBe("unchecked");
+    expect(done.acceptance?.note).toMatch(/the rest of its output was not read/);
+  });
+
   it("keeps a builder-only value for the routes' copy of the module: the checker paused and resumed through it after the restart still has its answer masked", async () => {
     await withSecrets(false);
     fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([init("sess-builder"), result("Done.")]));

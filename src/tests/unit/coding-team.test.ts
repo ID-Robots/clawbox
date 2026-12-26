@@ -179,7 +179,7 @@ let starts: Array<Record<string, unknown>>;
 let seq: number;
 /** Worker/planner runs take the scripted `outcomes` in order; reviewer runs take `reviews`, accepting by default. */
 let workerSeq: number;
-let reviews: Array<{ summary?: string; status?: string; error?: string; tokensUsed?: number; tokenBreakdown?: TokenBreakdown }>;
+let reviews: Array<{ summary?: string; status?: string; error?: string; outputUnread?: boolean; tokensUsed?: number; tokenBreakdown?: TokenBreakdown }>;
 /** Lead runs take these in order; a lead with nothing scripted answers `{}` (the plan stands). */
 let leadAnswers: Array<{ summary?: string; status?: string; error?: string; tokensUsed?: number }>;
 let merges: Array<{ ok: boolean; conflict?: boolean }>;
@@ -2566,6 +2566,19 @@ describe("the closing sweep at boot (closeOrphanedTeams)", () => {
     expect(plumbing.removeWorktree.mock.calls[0][1]).toBe(path.join(root, "site/.clawbox/worktrees/t1-1"));
   });
 
+  it.each(["completed", "failed"])("keeps the worktree of a %s worker whose output was passed over unread, and names it, when what it left cannot be committed", async (status) => {
+    const board = await interrupted();
+    team._setSweepWaitForTests(50);
+    waitsBeforeSettle = Number.POSITIVE_INFINITY;
+    Object.assign(runs.get("run-00000002")!, { status, outputUnread: true });
+    plumbing.harvestWorktree.mockResolvedValueOnce({ ok: false, detail: "fatal: Unable to create index.lock" });
+    expect(await team.closeOrphanedTeams()).toBe(1);
+    const done = team.getTeam(board.id)!;
+    expect(plumbing.removeWorktree).not.toHaveBeenCalled();
+    expect(plumbing.mergeWorkerBranch).not.toHaveBeenCalled();
+    expect(done.error).toBe(`The web server restarted while the team was working. Unmerged work is on clawbox/${board.id}-t1-1. Left in place: ${path.join(root, "site/.clawbox/worktrees/t1-1")} (run-00000002, not committed: fatal: Unable to create index.lock), clawbox/${board.id}-t2-1 (run-00000003, still running).`);
+  });
+
   it.each([
     ["merges what came back", { reached: true, commits: 2, detail: null }, true, (branch: string) => `2 commits came back onto ${branch}`],
     ["keeps the branch unmerged when its work could not be brought back", { reached: false, commits: 0, detail: "build-pc could not be reached" }, false, () => "no commit came back (build-pc could not be reached)"],
@@ -3882,6 +3895,23 @@ describe("the planner's shape", () => {
     expect(done.status).toBe("done");
     expect(done.finalReview).toMatchObject({ verdict: "accepted", notes: expect.stringMatching(/^Accepted by rule/) });
     expect(done.log.filter((e) => e.type === "alert").map((e) => e.message)).toEqual([expect.stringMatching(/final reviewer gave no verdict/)]);
+  });
+
+  const unreadReview = { summary: JSON.stringify({ verdict: "accepted", notes: "" }), outputUnread: true };
+  it.each([
+    ["ended failed for it", [{ ...unreadReview, status: "failed" }], "run-00000004"],
+    ["was read on to a verdict after the gap", [unreadReview], "run-00000004"],
+    ["was the re-ask of one that gave no verdict", [{ summary: "Looks great." }, { ...unreadReview, status: "failed" }], "run-00000005"],
+  ])("never accepts on a final reviewer whose output was passed over unread after a restart — one that %s: the review stays open and the team fails with an alert saying why", async (_case, answers, reviewer) => {
+    outcomes = [{ summary: shaped({ parallelism: 1, review: "final", rationale: "" }, PLAN) }, { summary: "index", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+    reviews = [...answers];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    const why = `The merged work was not accepted: the output of its final reviewer (${reviewer}) could not be read after a restart.`;
+    expect(done.finalReview).toBeNull();
+    expect(done.status).toBe("failed");
+    expect(done.error).toBe(why);
+    expect(done.log.filter((e) => e.type === "alert").map((e) => e.message)).toEqual([`ALERT: ${why}`]);
   });
 
   it("asks the final reviewer once more, in its own session, when its answer holds no JSON object (TASK-1323)", async () => {
