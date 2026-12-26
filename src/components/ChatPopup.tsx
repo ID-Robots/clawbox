@@ -42,6 +42,7 @@ import {
   questionsAfterResolve,
   readQuestionCard,
   readQuestionResolution,
+  withdrawQuestion,
   QUESTION_REQUESTED_EVENT,
   QUESTION_RESOLVED_EVENT,
   type QuestionCard,
@@ -294,10 +295,12 @@ export function speakFailureIsNewest(
  *   after a skill change). Only the first kind is owed a clip: nobody is
  *   waiting to hear a project plan they never asked out loud for, and on a
  *   cold Kokoro that is the most expensive text on this surface to speak.
+ * `background` — nobody pressed anything in the chat for it (the question after
+ *   a skill change), so it never takes back a question the owner has open.
  */
-type QueuedSend = { id: string; text: string; attachments: ChatAttachment[]; voice?: boolean; asked?: boolean }
+type QueuedSend = { id: string; text: string; attachments: ChatAttachment[]; voice?: boolean; asked?: boolean; background?: boolean }
 /** Where a turn came from — see QueuedSend. */
-type TurnOrigin = { voice?: boolean; asked?: boolean }
+type TurnOrigin = { voice?: boolean; asked?: boolean; background?: boolean }
 // The server gives its upstream two minutes. Leave enough room for the upload
 // and response body, while still guaranteeing that a browser-side stall ends
 // in the existing retry UI instead of spinning forever.
@@ -1557,6 +1560,17 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     const timer = window.setTimeout(() => setQuestionNow(Date.now()), Math.max(0, soonest - Date.now()))
     return () => window.clearTimeout(timer)
   }, [questions, questionNow])
+  // The question this conversation is parked on. While there is one, a message
+  // does not wait behind the turn: it takes the question back (TASK-3977).
+  // Open until the gateway says otherwise, never by this browser's clock: one
+  // running ahead would send the message into a question still being asked.
+  const openQuestion = questions.find(card => card.status === 'pending')
+  // The conversations whose question is being taken back right now. Several:
+  // the owner may switch tabs before the first one is done.
+  const withdrawingKeysRef = useRef(new Set<string>())
+  // The last question + message tried: a refusal is not repeated until there
+  // is another message, or another connection.
+  const withdrawTriedRef = useRef('')
   /**
    * Which read of the approval queue is the current one.
    *
@@ -3972,7 +3986,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             // was stopped rather than lost (2026-10-13 smoke test).
             // Not for a run the BOX stopped to move it off a model this account
             // cannot run: the fallback's own line says what happened instead.
-            if (state === 'aborted' && !fallbackWatchRef.current.holdStop(payload.runId)) setMessages(msgs => [...msgs, stoppedMarker()])
+            // Nor for one that ended because the owner wrote instead of answering its question.
+            if (state === 'aborted' && !fallbackWatchRef.current.holdStop(payload.runId) && !withdrawingKeysRef.current.has(sk)) setMessages(msgs => [...msgs, stoppedMarker()])
             clearToolCalls()
             runIdRef.current = null
             sendingRef.current = false; setSending(false)
@@ -7269,8 +7284,10 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // window between "previous turn finished" committing and the drain's next
     // run committing, where the closure still says idle while a run is already
     // in flight — starting here would double-start (TASK-517). A non-empty
-    // queue also forces enqueueing, or this send would jump the line.
-    if (sending || sendingRef.current || queuedSendsRef.current.length > 0) {
+    // queue also forces enqueueing, or this send would jump the line. So does
+    // an open question, which would take this text as its answer, and one being
+    // taken back, whose turn has not ended yet.
+    if (sending || sendingRef.current || queuedSendsRef.current.length > 0 || openQuestion || withdrawingKeysRef.current.has(sessionKeyRef.current)) {
       setQueuedSends(prev => {
         const next = [...prev, { id: uuid(), text: trimmed, attachments: [], ...origin }]
         return next.length > MAX_QUEUED_SENDS ? next.slice(next.length - MAX_QUEUED_SENDS) : next
@@ -7278,7 +7295,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       return
     }
     startRun(trimmed, [], origin)
-  }, [sending, startRun, scrollToBottom])
+  }, [sending, openQuestion, startRun, scrollToBottom])
 
   // The owner's own words, spoken — both flags, and the only caller that sets
   // either. The UI's own lines (a skill change, and the two window events that
@@ -7404,7 +7421,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // land while the drain is mid-handoff and the closure still says idle.
     // A queued turn keeps its thumbnails: its chip shows them until it leaves
     // the queue, and the queue releases them then (see queuedPreviewUrlsRef).
-    if (sending || sendingRef.current || queuedSendsRef.current.length > 0) {
+    if (sending || sendingRef.current || queuedSendsRef.current.length > 0 || openQuestion || withdrawingKeysRef.current.has(sessionKeyRef.current)) {
       // Cap to bound memory; dropping the oldest matches "newest is freshest".
       setQueuedSends(prev => {
         const next = [...prev, { id: uuid(), text, attachments: currentAttachments, asked: true }]
@@ -7416,7 +7433,30 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // the pending copies are read for `name` and `path` alone.
     revokePreviews(currentAttachments)
     startRun(text, currentAttachments, { asked: true })
-  }, [input, sending, attachments, startRun, scrollToBottom])
+  }, [input, sending, openQuestion, attachments, startRun, scrollToBottom])
+
+  // A message is waiting and the agent is parked on a question: take the
+  // question back and end its turn, so the drain below sends the message as a
+  // turn of its own (TASK-3977). Whatever way it was queued, before the card
+  // came or after, except a `background` line, which waits for the answer.
+  // Refused, the card stays answerable and the message queued.
+  useEffect(() => {
+    if (status !== 'connected') { withdrawTriedRef.current = ''; return }
+    const key = sessionKeyRef.current
+    const newest = queuedSends.filter(q => !q.background).at(-1)
+    // Nothing goes out of a tab whose role is gone, so its question stands too.
+    if (!openQuestion || openQuestion.busy || !newest || goneRole || withdrawingKeysRef.current.has(key)) return
+    const { id } = openQuestion
+    const attempt = `${id}:${newest.id}`
+    if (withdrawTriedRef.current === attempt) return
+    withdrawTriedRef.current = attempt
+    withdrawingKeysRef.current.add(key)
+    setQuestions(prev => markQuestionBusy(prev, id))
+    void withdrawQuestion(wsRequest, openQuestion, key).then(() => null, (err: unknown) => (err instanceof Error ? err : new Error('failed'))).then((refusal) => {
+      withdrawingKeysRef.current.delete(key)
+      setQuestions(prev => (refusal ? questionsAfterResolve(prev, id, refusal) : prev.filter(card => card.id !== id)))
+    })
+  }, [status, openQuestion, queuedSends, wsRequest, goneRole])
 
   useEffect(() => {
     // sendingRef guards the commit-lag case: a send that started between this
@@ -7424,10 +7464,12 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // this effect closed over, and draining on top of it would double-start.
     // A role's tab whose role is gone sends nothing: its queue stays, to call off or for the role's return.
     if (sending || sendingRef.current || queuedSends.length === 0 || goneRole) return
+    // Not into an open question, nor before the turn it parked has ended.
+    if (openQuestion || withdrawingKeysRef.current.has(sessionKeyRef.current)) return
     const [next, ...rest] = queuedSends
     setQueuedSends(rest)
     startRun(next.text, next.attachments, { voice: next.voice === true, asked: next.asked === true })
-  }, [sending, queuedSends, startRun, goneRole])
+  }, [sending, queuedSends, questions, openQuestion, startRun, goneRole])
 
   const cancelQueuedSend = useCallback((id: string) => {
     setQueuedSends(prev => prev.filter(q => q.id !== id))
@@ -8349,7 +8391,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       // that is still answering, sent through startRun otherwise, which owns
       // the disconnected queue, the Hermes branch and the run bookkeeping.
       // Growing a second, thinner send path here is what would drift next.
-      enqueueRunRef.current(buildSkillChangeMessage(detail))
+      enqueueRunRef.current(buildSkillChangeMessage(detail), { background: true })
     }
     // Treat a primary-AI-provider change the same as a skill install:
     // the gateway is restarting, the chat WS is about to drop, and
@@ -8524,7 +8566,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     )
   )
   const renderSendButton = () => (
-    sending ? (
+    sending && !(openQuestion && (input.trim() || attachments.length > 0)) ? (
       <button
         onClick={abort}
         title={t("chat.stop")}
