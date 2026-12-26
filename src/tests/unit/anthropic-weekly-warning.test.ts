@@ -181,6 +181,20 @@ describe("the weekly limit warning", () => {
     expect(fetched).not.toHaveBeenCalled();
   });
 
+  it("goes by the account's own reset when an old-shape answer has a fuller Sonnet week", async () => {
+    const at = (ms: number) => new Date(ms).toISOString();
+    fetched.mockImplementation(async () => new Response(JSON.stringify({
+      seven_day: { utilization: 86, resets_at: at(reset) },
+      seven_day_sonnet: { utilization: 90, resets_at: at(reset + 30 * H) },
+    })));
+    await connect("Work");
+    await sweepAt({});
+    expect(notices()).toHaveLength(1);
+    expect(notices()[0]).toContain("86%");
+    const { sent } = JSON.parse(fs.readFileSync(path.join(root, "data", "anthropic-weekly-warnings.json"), "utf-8"));
+    expect(sent).toMatchObject([{ model: null, weekResetsAt: reset }]);
+  });
+
   it("is written in the box's language", async () => {
     fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({ "pref:ui_language": "de" }));
     await start();
