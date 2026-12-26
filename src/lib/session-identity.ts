@@ -20,11 +20,13 @@
 //
 // A phone paired by QR code (TASK-3703, src/lib/phone-pairing.ts) also carries
 // `pd`, its device id: that cookie counts only while `paired_devices` still
-// lists the id, so Revoke in Settings ends that one phone's session.
+// lists the id, so Revoke in Settings ends that one phone's session, and only
+// within that phone's idle limit and maximum age (TASK-3923).
 //
-// Pure and dependency-free (no `os`, no `fs`) so the edge of every caller can
-// hand it the facts it already read.
+// Pure (no reads of its own) so the edge of every caller can hand it the facts
+// it already read.
 
+import { pairedDeviceIdOf, pairedSessionEndsAt } from "../../scripts/session-cookie.js";
 import { USERNAME_RE } from "./username-rules";
 
 /** Top-level data/config.json key holding the non-owner users (the owner is never listed). */
@@ -38,6 +40,8 @@ export interface ClawboxUserRecord {
   sv: string;
   /** The owner picked this user to answer Coding Agent decisions (clawbox-users.ts `mayAnswerDecisions`). */
   answersDecisions?: true;
+  /** The owner made this user an admin: their own chat has the owner's rights (scripts/gateway-user-relay.js). */
+  admin?: true;
 }
 
 export interface SessionIdentity {
@@ -58,12 +62,12 @@ export function parseUserRegistry(raw: unknown, owner?: string): ClawboxUserReco
   const out: ClawboxUserRecord[] = [];
   for (const item of raw) {
     if (typeof item !== "object" || item === null) continue;
-    const { username, createdAt, sv, answersDecisions } = item as Record<string, unknown>;
+    const { username, createdAt, sv, answersDecisions, admin } = item as Record<string, unknown>;
     if (typeof username !== "string" || !USERNAME_RE.test(username)) continue;
     if (typeof sv !== "string" || !SV_RE.test(sv)) continue;
     if (username === owner || seen.has(username)) continue;
     seen.add(username);
-    out.push({ username, createdAt: typeof createdAt === "string" ? createdAt : "", sv, ...(answersDecisions === true ? { answersDecisions } : {}) });
+    out.push({ username, createdAt: typeof createdAt === "string" ? createdAt : "", sv, ...(answersDecisions === true ? { answersDecisions } : {}), ...(admin === true ? { admin } : {}) });
   }
   return out;
 }
@@ -73,13 +77,13 @@ export const PAIRED_DEVICES_CONFIG_KEY = "paired_devices";
 
 const DEVICE_ID_RE = /^[0-9a-f]{32}$/;
 
-/** The ids of the paired phones still listed, the only part a cookie check needs. */
+/** The ids of the paired phones still listed, within their limits and not signed out, the only part a cookie check needs. */
 export function pairedDeviceIds(raw: unknown): ReadonlySet<string> {
   const ids = new Set<string>();
   if (!Array.isArray(raw)) return ids;
   for (const item of raw) {
     const id = typeof item === "object" && item !== null ? (item as Record<string, unknown>).id : undefined;
-    if (typeof id === "string" && DEVICE_ID_RE.test(id)) ids.add(id);
+    if (typeof id === "string" && DEVICE_ID_RE.test(id) && !item.signedOut && pairedSessionEndsAt(item) > Date.now()) ids.add(id);
   }
   return ids;
 }
@@ -87,9 +91,9 @@ export function pairedDeviceIds(raw: unknown): ReadonlySet<string> {
 const NO_DEVICES: ReadonlySet<string> = new Set();
 
 /**
- * How long a paired phone's re-minted cookie may live (TASK-3703): what the
- * cookie it replaces has left, never more. So a phone stays signed in at most
- * as long as the cookie its pairing gave it, the time its device row is kept.
+ * How long a paired phone's cookie re-minted by a password change may live
+ * (TASK-3703): what the cookie it replaces has left, never more. Only the
+ * phone's use renews it (renewPairedSession, src/lib/phone-pairing.ts).
  */
 export function pairedCookieSeconds(exp: unknown, now = Date.now()): number {
   const left = typeof exp === "number" && Number.isFinite(exp) ? exp - Math.floor(now / 1000) : 0;
@@ -113,7 +117,7 @@ export function identityFromClaims(
   users: ReadonlyMap<string, string>,
   devices: ReadonlySet<string> = NO_DEVICES,
 ): SessionIdentity | null {
-  if (claims.pd !== undefined && (typeof claims.pd !== "string" || !devices.has(claims.pd))) return null;
+  if (claims.pd !== undefined && (typeof claims.pd !== "string" || !devices.has(pairedDeviceIdOf(claims.pd) ?? ""))) return null;
   const u = claims.u;
   if (u === undefined) return { username: owner, isOwner: true };
   if (typeof u !== "string") return null;

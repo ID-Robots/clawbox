@@ -1792,6 +1792,10 @@ export const zh: Record<string, string> = {
   "chat.allowanceGeneric": "这条消息未能发送 — 已达到 ClawBox AI 的用量上限。",
   "chat.allowanceExtraUsage": "如需在此之前继续使用，请添加额外用量包：{url}",
   "chat.modelUnavailableNoQuota": "这条消息未能发送 — 此 {provider} 账户无法使用 {model}：它的请求上限为 0，也就是还没有可用于它的 API 额度或配额。请在顶部选择其他模型，或在 {console} 充值后再发送一次。",
+  "chat.modelUnavailablePlanLimitWeekly": "这条消息未能发送 — {model} 已达到 {provider} 的每周上限。",
+  "chat.modelUnavailablePlanLimitFiveHour": "这条消息未能发送 — {model} 已达到 {provider} 的 5 小时上限。",
+  "chat.modelUnavailablePlanLimitUsage": "这条消息未能发送 — {model} 已达到 {provider} 的用量上限。",
+  "chat.modelUnavailablePlanLimitSwitch": "如需现在继续，请在聊天顶部选择其他模型，或在 设置 → 服务商 中选择其他服务商。",
   "chat.modelUnavailableZeroQuota": "此 {provider} 账户无法使用 {model} — 它的请求上限为 0（还没有可用于它的 API 额度或配额）。",
   "chat.modelUnavailableNotFound": "{provider} 已不再向此账户提供 {model}。",
   "chat.modelUnavailableResent": "已将聊天切换到 {fallback}，并重新发送了你的消息。",
@@ -1923,6 +1927,8 @@ export const zh: Record<string, string> = {
   "settings.anthropicAccounts.chatNoAccount": "这台设备上没有可以响应的 Claude 账户。请在 设置 → 服务商 中重新验证其中一个。",
   "settings.anthropicAccounts.chatThrottled": "Anthropic 正在短暂限制此 Claude 账户的速率。ClawBox 将在一分钟后重新发送你的消息。",
   "settings.anthropicAccounts.chatSwitching": "该 Claude 账户无法响应。ClawBox 正在切换到下一个账户，并将重新发送你的消息。",
+  "settings.anthropicAccounts.weeklyWarningAll": "Claude 账号“{account}”已用掉 所有模型 每周上限的 {percent}%。重置时间：{time}。如需切换，请使用聊天中的模型选择器或 设置 → 服务商。",
+  "settings.anthropicAccounts.weeklyWarningModel": "Claude 账号“{account}”已用掉 {model} 每周上限的 {percent}%。重置时间：{time}。如需切换，请使用聊天中的模型选择器或 设置 → 服务商。",
 
   // 因所有 Anthropic 账户都受限而等待的运行，以及切换账户时时间线上的步骤
   // （TASK-902）。
@@ -2074,6 +2080,8 @@ export const zh: Record<string, string> = {
   "users.scopeNote": "其他用户使用自己的密码登录，并获得同样的 ClawBox：所有应用、文件、浏览器、编程代理、应用商店、远程桌面和设置。每个人都有自己与助手的聊天，看不到别人的聊天。他们的终端以其自己的 Linux 账户运行。密钥和密码对他们隐藏显示，只有所有者可以更改所有者本人的账户。更新设备以及助手自己的控制台仍归你所有——但在你共享 OpenClaw 期间，它的控制台会向所有人显示这台设备上的每段对话。",
   "users.scopeNoteOrg": "在这台处于组织模式的设备上，其他用户使用自己的密码登录，只能使用聊天、文件和自己的设置（语言、密码、外观）。每个人都有自己与助手的聊天，永远看不到别人的聊天。设备上的其他一切仍归所有者。",
   "users.trustNote": "助手、文件和编程代理会以这台设备自己的账户为每位登录的人工作，因此只添加你信任、可以托付这台设备的人。",
+  "users.admin.title": "管理员",
+  "users.admin.hint": "管理员的助手可以像所有者的助手一样，更改这台 ClawBox 的 OpenClaw 设置和计划任务。",
   "users.shareOpenclaw.title": "与所有用户共享 OpenClaw",
   "users.shareOpenclaw.hint": "开启后，每位登录的人都会在桌面上看到 OpenClaw 应用。OpenClaw 会显示这台设备上的所有对话（包括你的和其他所有用户的），并能完全控制助手。只有在你愿意把这一切托付给这里的每个人时才开启。",
   "users.shareOpenclaw.on": "已与所有用户共享",
@@ -2223,6 +2231,7 @@ export const zh: Record<string, string> = {
   "users.audit.event.openclawSharing": "与所有用户共享 OpenClaw",
   "users.audit.event.userLimits": "修改了其他用户的限制",
   "users.audit.event.decisionAnswerers": "更改了谁可以答复 Coding Agent 的决定",
+  "users.audit.event.adminUsers": "更改了谁是管理员",
   "users.audit.event.factoryReset": "恢复出厂设置",
   "users.audit.event.updateStart": "开始更新",
   "users.audit.event.harnessSwap": "更换了助手的运行时",

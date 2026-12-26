@@ -19,6 +19,7 @@ const {
   PAIRED_DEVICES_CONFIG_KEY,
   ownerUsername,
   parseUserRegistry,
+  adminUsernames,
   pairedDeviceIds,
   sessionFromCookieHeader,
 } = require("./scripts/session-cookie.js");
@@ -28,7 +29,7 @@ const {
   createUpgradeSessionWatch,
   recheckMsFromEnv,
 } = require("./scripts/upgrade-session-watch.js");
-const { loadOrCreateRelayIdentity, readGatewayToken, relayUserChat, staffReadyReader } = require("./scripts/gateway-user-relay.js");
+const { isChatAdmin, loadOrCreateRelayIdentity, readGatewayToken, relayUserChat, staffReadyReader } = require("./scripts/gateway-user-relay.js");
 const { claimReplyMedia } = require("./scripts/chat-reply-media.js");
 const { createMediaOwners } = require("./scripts/chat-media-owners.js");
 const { staffAgentId } = require("./scripts/org-staff-policy.js");
@@ -198,6 +199,7 @@ function readSessionConfig() {
     const value = {
       gen,
       users: parseUserRegistry(parsed[USERS_CONFIG_KEY], ownerUsername()),
+      admins: adminUsernames(parsed[USERS_CONFIG_KEY], ownerUsername()),
       devices: pairedDeviceIds(parsed[PAIRED_DEVICES_CONFIG_KEY]),
       openclawShared: openclawSharedFrom(parsed[OPENCLAW_SHARED_KEY]),
       orgMode: orgModeFrom(parsed[ORG_MODE_KEY]),
@@ -208,7 +210,7 @@ function readSessionConfig() {
     sessionConfigCache = { mtimeMs: stat.mtimeMs, value };
     return value;
   } catch {
-    const value = { gen: 0, users: new Map(), devices: new Set(), openclawShared: false, orgMode: false, userLimits: userLimitsFrom(undefined) };
+    const value = { gen: 0, users: new Map(), admins: new Set(), devices: new Set(), openclawShared: false, orgMode: false, userLimits: userLimitsFrom(undefined) };
     sessionConfigCache = { mtimeMs: -1, value };
     return value;
   }
@@ -335,6 +337,28 @@ const orgMemberWatch = createUpgradeSessionWatch({
   recheckMs: recheckMsFromEnv(process.env.CLAWBOX_WS_SESSION_RECHECK_MS),
 });
 
+// A paired phone's HTTP answer still being sent — a chat reply, a log — was
+// admitted once, like a socket, so it is held to the same watch and cut when
+// its session ends (TASK-3923). Paired phones only: a browser's own login is
+// not looked at again. A project app's request brings the app token instead.
+// A request that arrived whole and has no answer yet is left to answer: it may
+// be the one that ends the session (a password change, two-factor turned on, a
+// factory reset). It is looked at again, so an answer that then streams is cut.
+function attachPairedPhoneWatch(server) {
+  server.prependListener("request", (req, res) => {
+    const app = splitAppTokenPath((req.url || "").split("?")[0]);
+    const key = app ? { appId: app.id, token: app.token, cookie: req.headers.cookie } : req.headers.cookie;
+    const session = app ? appSocketPerson(key) : upgradeSession(key);
+    if (!session?.pd) return;
+    let forget;
+    const hold = (current) => {
+      forget = (app ? appSocketWatch : upgradeSessionWatch).watch(key, current, () => (req.complete && !res.headersSent ? hold(null) : res.destroy()));
+    };
+    hold(session);
+    res.once("close", () => forget());
+  });
+}
+
 /** The watch an admitted socket is held to. */
 function sessionWatchFor(gate, identity) {
   if (!identity || identity.isOwner) return upgradeSessionWatch;
@@ -346,10 +370,11 @@ function sessionWatchFor(gate, identity) {
  * Watch a gated `ws` socket: end it with the session-expired close code, which
  * the browser reads as "signed out", and drop it outright if the peer never
  * answers the closing handshake. `onEnd` tears down what it is relayed to.
+ * Returns that ending, for a caller that finds the session over first.
  */
 function endWsWithSession(clientWs, req, identity, onEnd = () => {}, watcher = upgradeSessionWatch) {
-  if (!identity) return;
-  const unwatch = watcher.watch(req.headers.cookie, identity, () => {
+  if (!identity) return undefined;
+  const endNow = () => {
     // The browser's close first, so the code it reads is this one and not
     // whatever the upstream's teardown would have closed it with.
     try {
@@ -361,8 +386,10 @@ function endWsWithSession(clientWs, req, identity, onEnd = () => {}, watcher = u
     setTimeout(() => {
       if (clientWs.readyState !== WebSocket.CLOSED) clientWs.terminate();
     }, 2_000).unref();
-  });
+  };
+  const unwatch = watcher.watch(req.headers.cookie, identity, endNow);
   clientWs.once("close", unwatch);
+  return endNow;
 }
 
 // ─── A ClawBox user's chat (not the owner's) ───
@@ -428,11 +455,14 @@ function relayUserChatUpgrade(req, socket, head, url, identity) {
   userChatWss.handleUpgrade(req, socket, head, (clientWs) => {
     if (!relayIdentity) relayIdentity = loadOrCreateRelayIdentity(RELAY_IDENTITY_PATH);
     // The relay closes its gateway side when the browser's socket closes.
-    endWsWithSession(clientWs, req, identity);
+    const endSession = endWsWithSession(clientWs, req, identity);
     // On an organisation box a member of staff talks to their own agent, held
     // to the staff tool policy (scripts/org-staff-policy.js); the socket lasts
-    // only as long as the switch stays where it was when it opened.
-    const orgMode = readSessionConfig().orgMode;
+    // only as long as the switch, and the owner's admin mark on this user,
+    // stay where they were when it opened.
+    const config = readSessionConfig();
+    const orgMode = config.orgMode;
+    const admin = isChatAdmin(config, identity.username);
     const staffAgent = orgMode ? staffAgentId(identity.username) : null;
     if (orgMode && !staffAgent) {
       // A member of staff whose name cannot be an agent id gets no chat at
@@ -446,8 +476,18 @@ function relayUserChatUpgrade(req, socket, head, url, identity) {
       token: readGatewayToken(OPENCLAW_CONFIG_PATH),
       identity: relayIdentity,
       staffAgent,
+      admin,
       staffReady: staffAgent ? staffReadyReader(OPENCLAW_CONFIG_PATH, staffAgent) : undefined,
-      stillCurrent: () => readSessionConfig().orgMode === orgMode,
+      stillCurrent: () => {
+        // The session itself first: a password change or a removed user ends
+        // it before another turn starts, not at the watch's next look.
+        if (!upgradeSession(req.headers.cookie)) {
+          endSession();
+          return false;
+        }
+        const now = readSessionConfig();
+        return now.orgMode === orgMode && isChatAdmin(now, identity.username) === admin;
+      },
       // Each turn the user starts is counted against the owner's chat limits
       // for them, read fresh per turn (scripts/user-limits.js).
       admitChat: () => admitChatRequest(identity.username, readSessionConfig().userLimits),
@@ -1142,6 +1182,7 @@ http.Server.prototype.listen = function (...args) {
   // arrives from 127.0.0.1 — see scripts/proxy-peer.js for what trusting
   // loopback also trusts.
   attachProxyPeerGuard(this);
+  attachPairedPhoneWatch(this);
   if (attachAccessLog(this)) {
     console.log("[production-server] HTTP access log enabled");
   }

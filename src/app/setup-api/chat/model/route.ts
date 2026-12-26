@@ -25,6 +25,7 @@ import {
   isConfigMutationConflict,
 } from "@/lib/config-conflict";
 import { enableProviderPluginOps, providerPluginSwitchedOnBy } from "@/lib/provider-plugin-ops";
+import { readBackupChatModels } from "@/lib/automatic-model-switch";
 import { disarmLocalToolSearch, localToolSearchArmOps, localToolSearchDisarmNeeded } from "@/lib/local-tool-search";
 import {
   disarmLocalCompactionModel,
@@ -1779,6 +1780,14 @@ async function postChatModel(request: Request) {
       targetModel,
       typeof previousCloudPrimary === "string" ? previousCloudPrimary : null,
     );
+    // A fallback list left empty, or naming only the model picked here, is no
+    // fallback at all: the other connected providers' models join it. Added, not
+    // swapped in — the core skips the primary, and a later pick wants it back.
+    // Read before the switch, while the model being left is its provider's row.
+    const configured = configBeforeBatch?.agents?.defaults?.model;
+    const fallbacks = Array.isArray(configured?.fallbacks) ? configured.fallbacks : [];
+    const hasFallback = fallbacks.some((ref) => typeof ref === "string" && canonicalChatModel(ref) !== targetModel);
+    const backups = configured && !hasFallback ? await readBackupChatModels(targetModel) : [];
     try {
       await runOpenclawConfigSetBatch([
         ...enableProviderPluginOps([targetModel]),
@@ -1798,6 +1807,20 @@ async function postChatModel(request: Request) {
       const unresolvable = refuseUnresolvableModel(targetModel, err, chatgptRouted);
       if (unresolvable) return unresolvable;
       throw err;
+    }
+
+    // On its own: a backup reference the core refuses must not refuse the pick.
+    // The pick is listed too (the core skips it while it is the primary), so it
+    // backs up whatever is picked next, when the list is no longer filled here.
+    // Never beside the box's own model, which a cloud entry would back up too.
+    if (backups.length > 0) {
+      const list = backups.some(isLocalAiModelRef) ? backups : [...new Set([...fallbacks, targetModel, ...backups])];
+      await runOpenclawConfigSetBatch([
+        ...enableProviderPluginOps(backups),
+        ["agents.defaults.model.fallbacks", JSON.stringify(list), "--json"],
+      ]).catch((err: unknown) => {
+        console.warn("[chat/model] could not set a fallback model:", err instanceof Error ? err.message : err);
+      });
     }
 
     // 1b. The ON half of the plugin gate, counted. The batch above is the only

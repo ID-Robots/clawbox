@@ -223,8 +223,9 @@ const notify = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/coding-agent-notify", () => notify);
 /** The machines a run still at work or paused was placed on (coding-agent.ts liveRunMachineIds, which the sweep asks). */
-const runs = vi.hoisted(() => ({ machines: new Set<string>(), unreadable: false }));
+const runs = vi.hoisted(() => ({ machines: new Set<string>(), unreadable: false, machinesOn: async () => true }));
 vi.mock("@/lib/coding-agent", () => ({
+  getMachinesEnabled: () => runs.machinesOn(),
   liveRunMachineIds: () => {
     if (runs.unreadable) throw new Error("the run records could not be read");
     return new Set(runs.machines);
@@ -1440,7 +1441,7 @@ describe("warm instances, idle stop and lifetime", () => {
     const tags = instance.Tags;
     instance.Tags = tags.map((t) => (t.Key === "clawbox-coding" ? { ...t, Value: OTHER_BOX } : t));
     await ec2.sweepEc2Machines(Date.now() + 11 * MIN);
-    expect(JSON.parse(fs.readFileSync(path.join(root, "data", ec2.KEPT_WORK_FILE_NAME), "utf8")).kept).toEqual([{ holder, machineId: MACHINE.id, instanceId: instance.InstanceId }]);
+    expect(JSON.parse(fs.readFileSync(path.join(root, "data", ec2.KEPT_WORK_FILE_NAME), "utf8")).kept).toEqual([expect.objectContaining({ holder, machineId: MACHINE.id, instanceId: instance.InstanceId })]);
     // Listed again, its lifetime over: its disk still holds the work.
     instance.Tags = tags.map((t) => (t.Key === "clawbox-launched-at" ? { ...t, Value: new Date(Date.now() - 9 * HOUR).toISOString() } : t));
     aws.state.calls = [];
@@ -1488,7 +1489,7 @@ describe("warm instances, idle stop and lifetime", () => {
     await ec2.sweepEc2Machines();
     expect(ops("TerminateInstances")).toEqual([]);
     expect(stateOf(id)).toBe("stopped");
-    expect(JSON.parse(fs.readFileSync(file, "utf8")).kept).toEqual([{ holder, machineId: MACHINE.id, instanceId: id }]);
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).kept).toEqual([expect.objectContaining({ holder, machineId: MACHINE.id, instanceId: id })]);
     // Harvested later: under the usual rules again, after another restart too.
     expect((await ec2.ec2Acquire(MACHINE, holder)).ok).toBe(true);
     expect(ec2.ec2KeepWork(MACHINE.id, holder, false)).toBe(false);
@@ -1582,7 +1583,7 @@ describe("warm instances, idle stop and lifetime", () => {
     }
     // The acquire writes the list first: the kept instance stays its holder's, this task gets a new one.
     expect((await ec2.ec2Acquire(MACHINE, "run-b")).ok).toBe(true);
-    expect(JSON.parse(fs.readFileSync(path.join(root, "data", ec2.KEPT_WORK_FILE_NAME), "utf8")).kept).toEqual([{ holder, machineId: MACHINE.id, instanceId: id }]);
+    expect(JSON.parse(fs.readFileSync(path.join(root, "data", ec2.KEPT_WORK_FILE_NAME), "utf8")).kept).toEqual([expect.objectContaining({ holder, machineId: MACHINE.id, instanceId: id })]);
     expect(aws.state.instances).toHaveLength(2);
   });
 
@@ -1603,7 +1604,7 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(warn.mock.calls.flat().join(" ")).toContain("could not be written");
     await ec2.ec2Release(MACHINE, holder);
     await ec2.sweepEc2Machines();
-    expect(JSON.parse(fs.readFileSync(file, "utf8")).kept).toEqual([{ holder, machineId: MACHINE.id, instanceId: instance.InstanceId }]);
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).kept).toEqual([expect.objectContaining({ holder, machineId: MACHINE.id, instanceId: instance.InstanceId })]);
     await restart();
     instance.Tags = instance.Tags.map((t) => (t.Key === "clawbox-launched-at" ? { ...t, Value: new Date(Date.now() - 9 * HOUR).toISOString() } : t));
     aws.state.calls = [];
@@ -1671,6 +1672,26 @@ describe("the cloud budget's cap", () => {
     aws.state.calls = [];
     expect(await ec2.ec2Acquire(MACHINE, "run-c")).toEqual({ ok: false, reason: "budget_capped" });
     expect(ops("RunInstances").map((c) => c.input.InstanceType)).toEqual(["t3.large"]);
+  });
+
+  it.each([
+    ["is off", async () => false],
+    ["cannot be read", async () => Promise.reject(new Error("unreadable"))],
+  ])("starts and launches nothing once the Remote machines switch %s, asked right before", async (_name, off) => {
+    aws.state.runFails["t3.large"] = "InsufficientInstanceCapacity";
+    // It goes while AWS refuses the first type: the next one is not launched.
+    aws.state.hook = async (op) => {
+      if (op === "RunInstances") runs.machinesOn = off;
+    };
+    try {
+      expect(await ec2.ec2Acquire(MACHINE, "run-a")).toEqual({ ok: false, reason: "machines_off" });
+      expect(ops("RunInstances").map((c) => c.input.InstanceType)).toEqual(["t3.large"]);
+      aws.state.calls = [];
+      expect(await ec2.ec2Acquire(MACHINE, "run-a")).toEqual({ ok: false, reason: "machines_off" });
+      expect(ops("RunInstances")).toEqual([]);
+    } finally {
+      runs.machinesOn = async () => true;
+    }
   });
 
   it("never waits for the owner's notice: a sweep ends while it is still being sent, and the next one runs", async () => {

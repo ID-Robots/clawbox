@@ -659,6 +659,34 @@ d("clawbox-root-step.sh — the pinned family keeps its guarantees", () => {
     expect(ran()).toBe("");
   });
 
+  it("runs a pinned step after a failed update's checkout was moved back, and still refuses a changed tree", () => {
+    // The dashboard moves the checkout back as clawbox, with no root step of
+    // its own: root's record is still the new tree's. TASK-1423.
+    const write = (tag: string) => fs.writeFileSync(path.join(project, "install.sh"), stubInstall(tag), { mode: 0o755 });
+    sh(`"${helper}" --write`);
+    write("new");
+    expect(sh(`"${helper}" --write`).status).toBe(0);
+
+    // Changed by the clawbox user while the update is unfinished: neither record.
+    write("PAYLOAD");
+    expect(sh(`"${dispatcher}" chpasswd`).status).toBe(65);
+    expect(ran()).toBe("");
+
+    write("tree");
+    const r = sh(`"${dispatcher}" chpasswd`);
+    expect(r.status, r.stderr).toBe(0);
+    expect(ran()).toBe(`tree from=${path.join(mirror, "install.sh")} args=--step chpasswd`);
+
+    // ...and the record that is back guards the tree as before; the failed
+    // update's own tree is no longer accepted.
+    fs.rmSync(marker, { force: true });
+    for (const tag of ["PAYLOAD", "new"]) {
+      write(tag);
+      expect(sh(`"${dispatcher}" chpasswd`).status, tag).toBe(65);
+    }
+    expect(ran()).toBe("");
+  });
+
   it("still pins a password change to the on-disk copy — no git, no network", () => {
     sh(`"${helper}" --write`);
     expect(sh(`"${dispatcher}" chpasswd`).status).toBe(0);

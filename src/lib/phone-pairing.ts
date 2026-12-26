@@ -18,12 +18,20 @@
 //   device  { id, username, account, name, pairedAt, lastSeen, codeId } under
 //           `paired_devices`; `codeId` names the code it used, so the screen
 //           showing that code knows it was spent.
-//           The phone's session cookie carries `pd: id`, and every cookie
-//           check refuses it once the id is gone (src/lib/session-identity.ts).
-//           A row is kept only while a cookie could still use it: at most
-//           PAIRED_SESSION_SECONDS from pairing (a re-minted cookie never
-//           outlives the one it replaces: pairedCookieSeconds), and only while
-//           the account it was paired for (`account`: that account's creation
+//           The phone's session cookie names the id in its `pd` claim, and
+//           every cookie check refuses it once the id is gone
+//           (src/lib/session-identity.ts).
+//           The sign-in lasts while the phone is used (TASK-3923): each use
+//           moves `lastSeen` and renews the cookie (renewPairedSession), and it
+//           ends PAIRED_IDLE_SECONDS after the last one and PAIRED_MAX_SECONDS
+//           after the pairing, whichever comes first (scripts/session-cookie.js,
+//           asked by every cookie check). `renews` marks a row under these
+//           limits; one without it was paired before them and keeps its one
+//           day until its phone's first renewal. `signedOut`: the phone locked
+//           or signed in anew (endPairedSession), so no cookie naming it is
+//           good any more; it stays listed. A row is kept only while a cookie
+//           could still use it: within those limits, and only while the
+//           account it was paired for (`account`: that account's creation
 //           time) still exists: a user re-created under the same name is not
 //           its owner. Rows past either are not listed, a member cannot revoke
 //           them, and they go with the next write; a password change drops
@@ -36,7 +44,7 @@
 //           password change ends it even where dropping its row failed.
 
 import crypto from "crypto";
-import { getSessionGeneration, getSystemUsername } from "@/lib/auth";
+import { createSessionCookie, getSessionGeneration, getSessionSigningSecret, getSystemUsername } from "@/lib/auth";
 import { findUser } from "@/lib/clawbox-users";
 import { get, getKnown, setMany } from "@/lib/config-store";
 import {
@@ -46,11 +54,12 @@ import {
   type ClawboxUserRecord,
   type SessionIdentity,
 } from "@/lib/session-identity";
+import { pairedDeviceIdOf, pairedSessionEndsAt, renewingPd } from "../../scripts/session-cookie.js";
+
+export { PAIRED_IDLE_SECONDS, PAIRED_MAX_SECONDS, pairedDeviceIdOf, renewingPd } from "../../scripts/session-cookie.js";
 
 export const PAIRING_TOKENS_CONFIG_KEY = "phone_pairing_tokens";
 export const PAIRING_TOKEN_TTL_MS = 5 * 60_000;
-/** How long a paired phone stays signed in: the longest normal sign-in (/login-api); Revoke ends it sooner. */
-export const PAIRED_SESSION_SECONDS = 86_400;
 /** Codes one person may create per window. */
 export const PAIRING_RATE_LIMIT = 10;
 export const PAIRING_RATE_WINDOW_MS = 10 * 60_000;
@@ -92,6 +101,10 @@ export interface PairedDevice {
   name: string;
   pairedAt: string;
   lastSeen: string;
+  /** Its sign-in is renewed by use; absent for a phone paired before TASK-3923 until its first renewal. */
+  renews?: true;
+  /** Its own browser ended the session (endPairedSession): no cookie naming it is accepted. */
+  signedOut?: true;
   /** The id of the code the phone used. */
   codeId?: string;
   /** Notifications on: where its push service takes one, and the keys to encrypt it for (TASK-3704). */
@@ -143,14 +156,13 @@ async function accountsNow(): Promise<ClawboxUserRecord[] | null> {
 
 /**
  * Can a cookie naming `device` still sign its phone in, as far as the row
- * tells? Not once its PAIRED_SESSION_SECONDS are up, and not once the account
+ * tells? Not once its idle limit or maximum age is up, and not once the account
  * it was paired for is gone — removed, or removed and re-created under the
  * same name, which is another account. `accounts` null: the registry could not
  * be read, so only the time decides.
  */
 function deviceLive(device: PairedDevice, accounts: readonly ClawboxUserRecord[] | null, now: number): boolean {
-  const ends = Date.parse(device.pairedAt) + PAIRED_SESSION_SECONDS * 1000 + DEVICE_ROW_GRACE_MS;
-  if (!(ends > now)) return false;
+  if (!(pairedSessionEndsAt(device) + DEVICE_ROW_GRACE_MS > now)) return false;
   if (device.username === getSystemUsername() || accounts === null) return true;
   return accounts.some((a) => a.username === device.username && a.createdAt === device.account);
 }
@@ -313,6 +325,7 @@ export async function redeemPairingToken(
       name: deviceNameFromUserAgent(userAgent),
       pairedAt: at,
       lastSeen: at,
+      renews: true,
       ...(spent.id ? { codeId: spent.id } : {}),
     };
     // The rows no cookie can use any more go as this one is added, so the
@@ -360,9 +373,11 @@ export async function revokePairedDevice(viewer: SessionIdentity, id: string, no
  * Drop the rows of phones whose sessions a password change just ended:
  * every one of `username`'s, or every one at all for null (the owner's change
  * ends everyone's) — but `keep`, the phone that made the change and got a new
- * cookie. Leaves the list alone when there is nothing to drop.
+ * cookie, named by that cookie's `pd`. Leaves the list alone when there is
+ * nothing to drop.
  */
-export async function forgetPairedDevices(username: string | null, keep?: string): Promise<void> {
+export async function forgetPairedDevices(username: string | null, keepPd?: string): Promise<void> {
+  const keep = pairedDeviceIdOf(keepPd);
   await locked(async () => {
     const devices = readDevices(await get(PAIRED_DEVICES_CONFIG_KEY));
     const left = devices.filter((d) => d.id === keep || (username !== null && d.username !== username));
@@ -370,16 +385,88 @@ export async function forgetPairedDevices(username: string | null, keep?: string
   });
 }
 
-/** Record that a paired device was just used, at most every few minutes. */
-export async function touchPairedDevice(id: unknown, now = Date.now()): Promise<void> {
-  if (typeof id !== "string" || !DEVICE_ID_RE.test(id)) return;
+/**
+ * The phone's own browser left its paired session — Lock, or a sign-in that
+ * replaces it: from here on every cookie naming the phone is refused, so a
+ * renewal answered late cannot bring the session back (TASK-3923). Its
+ * notifications end too: it could no longer switch them off itself. The phone
+ * stays in the list. `claims` are the request's cookie's, VERIFIED; any other
+ * session is left alone. Throws when it cannot be recorded.
+ */
+export async function endPairedSession(claims: Record<string, unknown> | null): Promise<void> {
+  const id = pairedDeviceIdOf(claims?.pd);
+  if (id === undefined) return;
   await locked(async () => {
     const devices = readDevices(await get(PAIRED_DEVICES_CONFIG_KEY));
     const device = devices.find((d) => d.id === id);
-    if (!device || now - Date.parse(device.lastSeen) < LAST_SEEN_EVERY_MS) return;
-    device.lastSeen = new Date(now).toISOString();
+    if (!device || device.signedOut) return;
+    device.signedOut = true;
+    delete device.push;
     await setMany({ [PAIRED_DEVICES_CONFIG_KEY]: devices });
   });
+}
+
+/**
+ * Record that the paired device a cookie's `pd` names was just used, at most
+ * every few minutes. Its row, or null when it is not listed or signed out.
+ */
+export async function touchPairedDevice(pd: unknown, now = Date.now()): Promise<PairedDevice | null> {
+  const id = pairedDeviceIdOf(pd);
+  if (id === undefined || !DEVICE_ID_RE.test(id)) return null;
+  return locked(async () => {
+    const devices = readDevices(await get(PAIRED_DEVICES_CONFIG_KEY));
+    const device = devices.find((d) => d.id === id);
+    if (!device || device.signedOut) return null;
+    if (device.renews && now - Date.parse(device.lastSeen) < LAST_SEEN_EVERY_MS) return device;
+    device.lastSeen = new Date(now).toISOString();
+    device.renews = true;
+    await setMany({ [PAIRED_DEVICES_CONFIG_KEY]: devices });
+    return device;
+  });
+}
+
+/**
+ * A paired phone was just used (TASK-3923): move its `lastSeen`, and answer
+ * the cookie that carries its sign-in to the row's new end — or null when the
+ * one it sent already reaches that far. `claims` are that cookie's, VERIFIED:
+ * the new one speaks for the same person, phone, session version and session
+ * generation, so a Revoke or a password change meanwhile ends it as well.
+ *
+ * The old cookie is not refused from here on: it runs out at its own signed
+ * end. Requests already on their way with it are answered, and two at once are
+ * given the same new cookie.
+ */
+export async function renewPairedSession(
+  claims: Record<string, unknown>,
+  now = Date.now(),
+): Promise<{ value: string; maxAge: number } | null> {
+  const device = await touchPairedDevice(claims.pd, now);
+  if (!device || typeof claims.u !== "string" || typeof claims.exp !== "number") return null;
+  const end = Math.floor(pairedSessionEndsAt(device) / 1000);
+  if (!(end > claims.exp)) return null;
+  const maxAge = end - Math.floor(now / 1000);
+  const value = createSessionCookie(maxAge, await getSessionSigningSecret(), typeof claims.gen === "number" ? claims.gen : 0, {
+    u: claims.u,
+    ...(typeof claims.sv === "string" ? { sv: claims.sv } : {}),
+    pd: renewingPd(device.id),
+  }, end);
+  return { value, maxAge };
+}
+
+/** Same as /login's: Secure only over HTTPS (the tunnel), or the cookie never comes back. */
+function requestIsHttps(req: Request): boolean {
+  const xfp = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  if (xfp) return xfp === "https";
+  try {
+    return new URL(req.url).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/** The flags a paired phone's cookie is set with, by its pairing and by every renewal alike. */
+export function pairedCookieFlags(request: Request, maxAge: number) {
+  return { httpOnly: true, sameSite: "lax", path: "/", maxAge, secure: requestIsHttps(request) } as const;
 }
 
 /**
@@ -397,7 +484,7 @@ export async function setPairedDevicePush(id: string, push: (DevicePush & { gen:
     const device = devices.find((d) => d.id === id);
     if (!device) return false;
     if (push) {
-      if (device.username !== getSystemUsername() || !deviceLive(device, null, now)) return false;
+      if (device.username !== getSystemUsername() || device.signedOut || !deviceLive(device, null, now)) return false;
       if ((await generationNow().catch(() => null)) !== push.gen) return false;
       device.push = { endpoint: push.endpoint, p256dh: push.p256dh, auth: push.auth, gen: push.gen };
     } else if (device.push !== undefined) {

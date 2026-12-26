@@ -36,7 +36,7 @@ vi.mock("@/lib/openclaw-config", () => ({ readTelegramAllowFrom, readConfigStric
 const notifyOwnerPhones = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/web-push", () => ({ notifyOwnerPhones }));
 
-import { announceAnthropicLimit, announceCloudBudget, announceCodingAgent, announceCodingTeam, buildAnnouncement, buildAnthropicLimitNotice, buildCloudBudgetNotice, buildTeamAnnouncement } from "@/lib/coding-agent-notify";
+import { announceAnthropicLimit, announceCloudBudget, announceCodingAgent, announceCodingTeam, announceKeptWork, buildAnnouncement, buildAnthropicLimitNotice, buildCloudBudgetNotice, buildKeptWorkNotice, buildTeamAnnouncement } from "@/lib/coding-agent-notify";
 import type { TeamBoard } from "@/lib/coding-team-board";
 import type { CloudBudgetStatus } from "@/lib/coding-machines-budget";
 
@@ -723,5 +723,20 @@ describe("the cloud budget notice (TASK-3655)", () => {
     configGet.mockImplementation(async (key: string) => (key === "telegram_bot_token" ? "123:abc" : undefined));
     readTelegramAllowFrom.mockRejectedValue(new Error("no file"));
     expect(await announceCloudBudget(status)).toBe(false);
+  });
+});
+
+describe("the notices of work kept on EC2 (TASK-3900)", () => {
+  it("go to the desktop and to Telegram, whole on both, and say what the owner can do", async () => {
+    getActiveHarness.mockResolvedValue("hermes");
+    readHermesApprovedUsers.mockResolvedValue([{ id: "42" }]);
+    notifyHermesTelegramUser.mockResolvedValue(true);
+    const failed = { kind: "failed", teamId: "team-abcdefgh", taskId: "t12", machine: "m".repeat(32) } as const;
+    await announceKeptWork(failed);
+    expect(notifyHermesTelegramUser).toHaveBeenLastCalledWith("42", buildKeptWorkNotice(failed));
+    expect(ringEntry()).toMatchObject({ type: "notify", message: buildKeptWorkNotice(failed) });
+    expect(buildKeptWorkNotice(failed)).toContain("copy the work off, or remove the machine");
+    expect(buildKeptWorkNotice({ kind: "budget", tasks: 2 })).toContain("Unfinished work of 2 coding tasks is kept on EC2 and waits: there is no cloud budget left this month");
+    expect(buildKeptWorkNotice({ kind: "budget", tasks: 12 }).length).toBeLessThanOrEqual(280);
   });
 });

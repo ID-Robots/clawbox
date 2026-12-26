@@ -135,6 +135,13 @@ export function extractText(msg: unknown): string {
 }
 
 
+/** The words for a stored failure: the model it names, and when it happened ("resets 3pm" counts from then). */
+const wordsAsOf = (m: Record<string, unknown>, words: ChatFailureWords | undefined): ChatFailureWords | undefined => words && {
+  ...words,
+  ...(typeof m.timestamp === "number" ? { failedAt: m.timestamp } : {}),
+  ...(typeof m.model === "string" && typeof m.provider === "string" ? { failedOn: { model: m.model, provider: m.provider } } : {}),
+};
+
 /** The gateway's `customType` for a run that ended in an error before any reply. */
 const RUN_FAILED_BEFORE_REPLY = "run-failed-before-reply";
 
@@ -151,7 +158,7 @@ const STORED_FAILURE_PREFACE_RE = /^\s*Your request couldn['\u2019]t be complete
 function storedRunFailure(m: Record<string, unknown>, words: ChatFailureWords | undefined): HistoryMessage | null {
   if (m.customType !== RUN_FAILED_BEFORE_REPLY || m.display === false) return null;
   const stored = typeof m.content === "string" ? m.content : extractText(m);
-  const note = chatFailureNote(stored.replace(STORED_FAILURE_PREFACE_RE, ""), undefined, words);
+  const note = chatFailureNote(stored.replace(STORED_FAILURE_PREFACE_RE, ""), undefined, wordsAsOf(m, words));
   const meta = m.__openclaw && typeof m.__openclaw === "object" ? m.__openclaw as Record<string, unknown> : null;
   const runId = typeof meta?.runId === "string" && meta.runId ? meta.runId : undefined;
   return {
@@ -178,7 +185,7 @@ function recordedAssistantFailure(
 ): HistoryMessage | null {
   if (role !== "assistant" || m.stopReason !== "error") return null;
   const raw = typeof m.errorMessage === "string" && m.errorMessage.trim() ? m.errorMessage : extractText(m);
-  const note = chatFailureNote(raw, undefined, words);
+  const note = chatFailureNote(raw, undefined, wordsAsOf(m, words));
   const meta = m.__openclaw && typeof m.__openclaw === "object" ? m.__openclaw as Record<string, unknown> : null;
   const runId = typeof meta?.runId === "string" && meta.runId ? meta.runId : undefined;
   return {
@@ -551,6 +558,7 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
         message: messageText || "(file attached)",
         deliver: false,
         idempotencyKey: req.idempotencyKey,
+        ...(req.ownRun ? { queueMode: "followup" } : {}),
       });
     } catch (err) {
       throw gatewayError(err);
@@ -680,9 +688,11 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
   /**
    * The gateway deletes the session behind the tab — one kept would only
    * clutter it. A session still holding a run refuses deletion, so the run is
-   * aborted first and the delete gets one paced retry.
+   * aborted first and the delete gets one paced retry. Asked every time, whatever
+   * this page thinks: the run may be another window's, a call's among them, and
+   * the gateway answers an abort with nothing to stop just as well.
    */
-  async deleteSession(key: string, opts: { running: boolean }): Promise<void> {
+  async deleteSession(key: string): Promise<void> {
     // The transcript behind this key is going away; a cursor pointing into it
     // would graft a deleted conversation onto whatever takes its place.
     if (this.historyDelta?.sessionKey === key) this.historyDelta = null;
@@ -692,9 +702,7 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
       this.historyGeneration += 1;
       this.historyCommittedSeq = this.historyReadSeq;
     }
-    if (opts.running) {
-      await this.link.request("chat.abort", { sessionKey: key }).catch(() => { /* best effort */ });
-    }
+    await this.link.request("chat.abort", { sessionKey: key }).catch(() => { /* best effort */ });
     try {
       await this.link.request("sessions.delete", { key, deleteTranscript: true });
     } catch {

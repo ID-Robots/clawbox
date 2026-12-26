@@ -1781,6 +1781,10 @@ export const de: Record<string, string> = {
   "chat.allowanceGeneric": "Die Nachricht wurde nicht gesendet — ein Nutzungslimit von ClawBox AI ist erreicht.",
   "chat.allowanceExtraUsage": "Um vorher weiterzumachen, fügen Sie ein Zusatzpaket hinzu: {url}",
   "chat.modelUnavailableNoQuota": "Die Nachricht wurde nicht gesendet — {model} ist für dieses {provider}-Konto nicht verfügbar: Das Anfragelimit ist 0, es gibt also noch kein API-Guthaben und kein Kontingent dafür. Wählen Sie oben ein anderes Modell oder laden Sie Guthaben unter {console} auf und senden Sie sie dann erneut.",
+  "chat.modelUnavailablePlanLimitWeekly": "Die Nachricht wurde nicht gesendet — {model} hat das Wochenlimit bei {provider} erreicht.",
+  "chat.modelUnavailablePlanLimitFiveHour": "Die Nachricht wurde nicht gesendet — {model} hat das 5-Stunden-Limit bei {provider} erreicht.",
+  "chat.modelUnavailablePlanLimitUsage": "Die Nachricht wurde nicht gesendet — {model} hat das Nutzungslimit bei {provider} erreicht.",
+  "chat.modelUnavailablePlanLimitSwitch": "Um jetzt weiterzumachen, wählen Sie oben im Chat ein anderes Modell oder unter Einstellungen → Anbieter einen anderen Anbieter.",
   "chat.modelUnavailableZeroQuota": "{model} ist für dieses {provider}-Konto nicht verfügbar — das Anfragelimit ist 0 (noch kein API-Guthaben und kein Kontingent dafür).",
   "chat.modelUnavailableNotFound": "{provider} bietet {model} für dieses Konto nicht mehr an.",
   "chat.modelUnavailableResent": "Der Chat wurde auf {fallback} umgestellt und Ihre Nachricht erneut gesendet.",
@@ -1914,6 +1918,8 @@ export const de: Record<string, string> = {
   "settings.anthropicAccounts.chatNoAccount": "Kein Claude-Konto auf dieser Box kann antworten. Melden Sie eines unter Einstellungen → Anbieter erneut an.",
   "settings.anthropicAccounts.chatThrottled": "Anthropic drosselt dieses Claude-Konto kurzzeitig. ClawBox sendet Ihre Nachricht in einer Minute erneut.",
   "settings.anthropicAccounts.chatSwitching": "Dieses Claude-Konto konnte nicht antworten. ClawBox wechselt zum nächsten Konto und sendet Ihre Nachricht erneut.",
+  "settings.anthropicAccounts.weeklyWarningAll": "Das Claude-Konto „{account}“ hat {percent} % seines Wochenlimits für alle Modelle verbraucht. Zurückgesetzt wird: {time}. Zum Wechseln: Modellauswahl im Chat oder Einstellungen → Anbieter.",
+  "settings.anthropicAccounts.weeklyWarningModel": "Das Claude-Konto „{account}“ hat {percent} % seines Wochenlimits für {model} verbraucht. Zurückgesetzt wird: {time}. Zum Wechseln: Modellauswahl im Chat oder Einstellungen → Anbieter.",
 
   // Ein Lauf, der wartet, weil jedes Anthropic-Konto limitiert ist, und die
   // Schritte der Zeitleiste für den Kontowechsel (TASK-902).
@@ -2065,6 +2071,8 @@ export const de: Record<string, string> = {
   "users.scopeNote": "Andere Benutzer melden sich mit ihrem eigenen Passwort an und erhalten dieselbe ClawBox: jede App, Dateien, den Browser, den Coding-Agent, den App Store, den Remote-Desktop und die Einstellungen. Jeder hat einen eigenen Chat mit dem Assistenten und sieht nie den eines anderen. Ihr Terminal läuft unter ihrem eigenen Linux-Konto. Schlüssel und Passwörter bleiben für sie verdeckt, und nur der Eigentümer kann sein eigenes Konto ändern. Das Aktualisieren der Box und die eigenen Konsolen des Assistenten bleiben Ihnen vorbehalten — doch solange Sie OpenClaw teilen, zeigt seine Konsole allen jedes Gespräch auf dieser Box.",
   "users.scopeNoteOrg": "Auf dieser Box im Organisationsmodus melden sich andere Benutzer mit ihrem eigenen Passwort an und erhalten Chat, Dateien und ihre eigenen Einstellungen — Sprache, Passwort und Aussehen. Jeder hat einen eigenen Chat mit dem Assistenten und sieht nie den eines anderen. Alles andere auf der Box bleibt dem Eigentümer vorbehalten.",
   "users.trustNote": "Der Assistent, Dateien und der Coding-Agent arbeiten für alle, die sich anmelden, mit dem eigenen Konto dieser Box. Fügen Sie also nur Personen hinzu, denen Sie die Box anvertrauen.",
+  "users.admin.title": "Administrator",
+  "users.admin.hint": "Der Assistent eines Administrators kann die OpenClaw-Einstellungen und die geplanten Aufgaben dieser ClawBox ändern, wie der des Eigentümers.",
   "users.shareOpenclaw.title": "OpenClaw mit allen Benutzern teilen",
   "users.shareOpenclaw.hint": "Wenn dies aktiviert ist, erhalten alle, die sich anmelden, die OpenClaw-App auf ihrem Desktop. OpenClaw zeigt jede Unterhaltung auf dieser Box – Ihre und die aller anderen Benutzer – und hat volle Kontrolle über den Assistenten. Aktivieren Sie es nur, wenn Sie allen hier all das anvertrauen.",
   "users.shareOpenclaw.on": "Mit allen Benutzern geteilt",
@@ -2214,6 +2222,7 @@ export const de: Record<string, string> = {
   "users.audit.event.openclawSharing": "OpenClaw mit allen Personen teilen",
   "users.audit.event.userLimits": "Grenzen für andere Personen geändert",
   "users.audit.event.decisionAnswerers": "Geändert, wer Entscheidungen des Coding Agent beantworten darf",
+  "users.audit.event.adminUsers": "Geändert, wer Administrator ist",
   "users.audit.event.factoryReset": "Zurücksetzen auf Werkseinstellungen",
   "users.audit.event.updateStart": "Update gestartet",
   "users.audit.event.harnessSwap": "Laufzeitumgebung des Assistenten gewechselt",

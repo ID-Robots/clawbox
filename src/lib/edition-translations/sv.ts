@@ -1778,6 +1778,10 @@ export const sv: Record<string, string> = {
   "chat.allowanceGeneric": "Meddelandet gick inte fram — en användningsgräns i ClawBox AI är nådd.",
   "chat.allowanceExtraUsage": "För att fortsätta innan dess, lägg till ett extra användningspaket: {url}",
   "chat.modelUnavailableNoQuota": "Meddelandet gick inte fram — {model} är inte tillgänglig för det här {provider}-kontot: förfrågningsgränsen är 0, så det finns ännu ingen API-kredit eller kvot för modellen. Välj en annan modell i sidhuvudet eller lägg till kredit på {console} och skicka det sedan igen.",
+  "chat.modelUnavailablePlanLimitWeekly": "Meddelandet gick inte fram — {model} har nått sin veckogräns hos {provider}.",
+  "chat.modelUnavailablePlanLimitFiveHour": "Meddelandet gick inte fram — {model} har nått sin 5-timmarsgräns hos {provider}.",
+  "chat.modelUnavailablePlanLimitUsage": "Meddelandet gick inte fram — {model} har nått sin användningsgräns hos {provider}.",
+  "chat.modelUnavailablePlanLimitSwitch": "Välj en annan modell i chattens sidhuvud, eller en annan leverantör i Inställningar, under Leverantörer, för att fortsätta nu.",
   "chat.modelUnavailableZeroQuota": "{model} är inte tillgänglig för det här {provider}-kontot — förfrågningsgränsen är 0 (ingen API-kredit eller kvot för modellen ännu).",
   "chat.modelUnavailableNotFound": "{provider} erbjuder inte längre {model} till det här kontot.",
   "chat.modelUnavailableResent": "Chatten bytte till {fallback} och ditt meddelande skickades igen.",
@@ -1911,6 +1915,8 @@ export const sv: Record<string, string> = {
   "settings.anthropicAccounts.chatNoAccount": "Inget Claude-konto på den här boxen kan svara. Autentisera ett igen i Inställningar → Leverantörer.",
   "settings.anthropicAccounts.chatThrottled": "Anthropic begränsar det här Claude-kontot en kort stund. ClawBox skickar ditt meddelande igen om en minut.",
   "settings.anthropicAccounts.chatSwitching": "Det Claude-kontot kunde inte svara. ClawBox byter till nästa konto och skickar ditt meddelande igen.",
+  "settings.anthropicAccounts.weeklyWarningAll": "Claude-kontot \"{account}\" har använt {percent} % av sin veckogräns för alla modeller. Återställs: {time}. Byt med modellväljaren i chatten eller i Inställningar → Leverantörer.",
+  "settings.anthropicAccounts.weeklyWarningModel": "Claude-kontot \"{account}\" har använt {percent} % av sin veckogräns för {model}. Återställs: {time}. Byt med modellväljaren i chatten eller i Inställningar → Leverantörer.",
 
   // En körning som väntar för att alla Anthropic-konton är begränsade, och
   // tidslinjens steg när kontot byts (TASK-902).
@@ -2062,6 +2068,8 @@ export const sv: Record<string, string> = {
   "users.scopeNote": "Andra användare loggar in med sitt eget lösenord och får samma ClawBox: alla appar, Filer, webbläsaren, kodagenten, appbutiken, fjärrskrivbordet och Inställningar. Var och en har sin egen chatt med assistenten och ser aldrig någon annans. Deras Terminal körs som deras eget Linux-konto. Nycklar och lösenord visas maskerade för dem, och bara ägaren kan ändra ägarens eget konto. Att uppdatera boxen och assistentens egna konsoler förblir dina — men så länge du delar OpenClaw visar dess konsol alla varje konversation på den här boxen.",
   "users.scopeNoteOrg": "På den här boxen i organisationsläge loggar andra användare in med sitt eget lösenord och får Chatt, Filer och sina egna inställningar — språk, lösenord och utseende. Var och en har en egen chatt med assistenten och ser aldrig någon annans. Allt annat på boxen förblir ägarens.",
   "users.trustNote": "Assistenten, Filer och kodagenten arbetar med boxens eget konto för alla som loggar in, så lägg bara till personer som du anförtror boxen.",
+  "users.admin.title": "Administratör",
+  "users.admin.hint": "En administratörs assistent kan ändra den här ClawBoxens OpenClaw-inställningar och schemalagda jobb, precis som ägarens.",
   "users.shareOpenclaw.title": "Dela OpenClaw med alla användare",
   "users.shareOpenclaw.hint": "När detta är på får alla som loggar in OpenClaw-appen på sitt skrivbord. OpenClaw visar varje konversation på den här boxen, dina och alla andra användares, och har full kontroll över assistenten. Slå bara på det om du anförtror allt detta åt alla här.",
   "users.shareOpenclaw.on": "Delas med alla användare",
@@ -2211,6 +2219,7 @@ export const sv: Record<string, string> = {
   "users.audit.event.openclawSharing": "Dela OpenClaw med alla användare",
   "users.audit.event.userLimits": "Ändrade gränserna för andra användare",
   "users.audit.event.decisionAnswerers": "Ändrade vem som får besvara Coding Agents beslut",
+  "users.audit.event.adminUsers": "Ändrade vem som är administratör",
   "users.audit.event.factoryReset": "Fabriksåterställning",
   "users.audit.event.updateStart": "Startade en uppdatering",
   "users.audit.event.harnessSwap": "Bytte assistentens körmiljö",

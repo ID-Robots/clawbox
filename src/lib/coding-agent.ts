@@ -474,7 +474,7 @@ import { acceptanceDraftPath, addCheckCheckout, addCheckCopy, askAcceptanceRound
 import { failedSteps, FINISH_STEP_PENDING_REASON, finishStepsRecord, parseFinishStepsRecord, type FinishStepOutcome, type FinishStepPlan, type FinishStepsRecord } from "@/lib/coding-finish-steps";
 import { FINISH_STEPS_CONFIG_KEY, MAX_FINISH_ROUNDS, projectFinishStepsPlan, readFinishStepsSwitch, runFinishSteps, takeFinishRound } from "@/lib/coding-finish-steps-run";
 import { withProofSection, type ProofAbsent } from "@/lib/coding-proof-pack";
-import { collectProofPack, publicProofSections, readProjectProofPack, readProofPack, writeProofPack, type CaptureScreens, type ProofPackHeavy, type ProofProject } from "@/lib/coding-proof-pack-run";
+import { collectProofPack, folderInstance, publicProofSections, readProjectProofPack, readProofPack, writeProofPack, type CaptureScreens, type ProofPackHeavy, type ProofProject } from "@/lib/coding-proof-pack-run";
 import { captureProofScreens } from "@/lib/coding-proof-screens";
 import { commitRunWork, headCommitShort, lastCommit, type LastCommit, newestCommitSince } from "@/lib/coding-git";
 import { healWorktreePaths } from "@/lib/coding-worktree-heal";
@@ -1893,6 +1893,14 @@ export interface CodingRun {
    * it was kept.
    */
   folderProject?: string;
+  /**
+   * WHICH folder that project (or the code project `projectId` names) was when
+   * the run started, as `folderInstance` tells folders apart: a project removed
+   * and made again at the same path is another one, and its proof pack settings
+   * are not this run's. A run that continues another keeps that one's. Absent
+   * as `folderProject` is, and on a record from before it was kept.
+   */
+  projectInstance?: string;
   source: CodingRunSource;
   /**
    * The owner's chat the assistant asked for this run from — a tab's session
@@ -5098,7 +5106,7 @@ const CODEX_MISSING =
  */
 const OPENAI_SHARED_EXPIRED =
   "The access token of the ChatGPT sign-in from Settings → Providers ran out while the chat was not using it, and the Coding Agent cannot renew it itself. OpenClaw renews it the next time the chat answers on a ChatGPT model: send the chat one message on a ChatGPT model, then start the run again. If Settings → Providers shows that ChatGPT needs a new sign-in, sign in there instead.";
-/** The `code` that refusal carries, for the queue to tell it from any other `not_ready` (pumpRunQueue). */
+/** The `code` that refusal carries, and one for want of any OpenAI account, for the queue to tell them from any other `not_ready` (pumpRunQueue). */
 const OPENAI_SHARED_EXPIRED_CODE = "openai_shared_expired";
 
 /**
@@ -5964,6 +5972,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
     })(),
     leftover: raw.leftover === true,
     ...(typeof raw.folderProject === "string" && path.isAbsolute(raw.folderProject) ? { folderProject: raw.folderProject } : {}),
+    ...(typeof raw.projectInstance === "string" && raw.projectInstance ? { projectInstance: raw.projectInstance } : {}),
     ...(raw.proofPending === true ? { proofPending: true as const } : {}),
     ...(raw.pausedWithSecrets === true ? { pausedWithSecrets: true as const } : {}),
     commitError: typeof raw.commitError === "string" ? raw.commitError : null,
@@ -6607,6 +6616,8 @@ interface RunStore {
   unannounced: Set<string>;
   /** Runs whose proof pack is being written, and how many writes — see heldOn. Optional: a store from an older module. */
   proofPackWriting?: Map<string, number>;
+  /** Runs whose proof command or screenshots are being taken in their folder — see proofInFolder. Optional: a store from an older module. */
+  proofInFolder?: Set<string>;
   /** The secret values each chain's pack is scrubbed with — see proofScrub. Optional: a store from an older module. */
   proofScrub?: Map<string, readonly RunSecret[]>;
   /** Runs the boot sweep settled as lost or reattached — see proofAfterRestart. Optional: a store from an older module. */
@@ -6636,6 +6647,8 @@ interface RunStore {
   /** The run queue's pass in flight, and whether a slot freed while it ran — see pumpRunQueue. */
   queuePump?: Promise<string[]>;
   queuePumpAgain?: boolean;
+  /** What was asked of `startOrQueueRun` and has no record yet, by announced id — see refuseDuplicateStart. */
+  startsUnderWay?: Map<string, StartRunInput>;
   /** The queue's next look when it stopped for something that clears by itself (the switch, readiness). */
   queueRetry?: NodeJS.Timeout | null;
 }
@@ -8315,6 +8328,11 @@ const HARNESS_STATE_SECRETS = [
  */
 const MAX_UNLOCKED_STATE_RULE_BYTES = 256 * 1024;
 
+/** All a project folder's name is made of under the harness's `projects/` (its
+ *  path, every other character turned into a dash). The dash stays last: in a
+ *  `[…]` class it would otherwise read as a range. */
+const PROJECT_SLUG_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
+
 /**
  * Claude Code's Read/Edit/Write rules for the paths a run must not open.
  * `//` = absolute path in that rule syntax (a single leading slash would mean
@@ -8339,8 +8357,14 @@ const MAX_UNLOCKED_STATE_RULE_BYTES = 256 * 1024;
  * The OAuth token, the settings and every OTHER project stay denied; exactly one
  * folder opens. `HARNESS_STATE_SECRETS` is listed even when absent, the same
  * belt-and-braces `DATA_SECRET_FILES` gets, so a store that has not been written
- * yet is still denied. `allowRules` must already be validated — `buildRunArgs`
- * is the only caller that passes any, and it normalises first.
+ * yet is still denied. When that list is too long for argv, the other projects
+ * are denied by where their name leaves the open one's instead (beside an open
+ * `app`: `[…]*` without the a, `a[…]*` without the p, … and `app[…]*`), which is
+ * as long as the open name however many folders there are. The characters are
+ * spelled out because Claude Code reads `[!a]` as `[a]`. Only when even that is
+ * too long is the whole tree denied after all. `allowRules` must already be
+ * validated — `buildRunArgs` is the only caller that passes any, and it
+ * normalises first.
  *
  * @param allowRules the owner's rules for THIS run, already validated; none
  *                   means the wholesale denials every other caller gets
@@ -8407,15 +8431,43 @@ export function fileDenyRules(allowRules: readonly string[] = []): string[] {
       continue;
     }
     const start = rules.length;
-    // Pass one: the harness's own state beside `projects` stays shut.
-    denyEntries(root, HARNESS_STATE_SECRETS, (entry) => open.some((o) => o.entry === entry));
-    // Pass two: every project EXCEPT the ones the owner named. A project that
-    // does not exist on disk yet gets no rule either way — there is nothing to
-    // deny, and the allow rule is what would open it once it appears.
-    for (const { dir } of open) denyEntries(dir, [], (entry) => unlocked.includes(path.join(dir, entry)));
-    // Too many entries to list: the whole tree is denied after all and the
+    const listState = (byName: boolean): number => {
+      rules.length = start;
+      // Pass one: the harness's own state beside `projects` stays shut.
+      denyEntries(root, HARNESS_STATE_SECRETS, (entry) => open.some((o) => o.entry === entry));
+      // Pass two: every project EXCEPT the ones the owner named. A project that
+      // does not exist on disk yet gets no rule either way — there is nothing to
+      // deny, and the allow rule is what would open it once it appears.
+      for (const { dir } of open) {
+        // By every beginning of an open name: the characters that lead away from
+        // all of them. Both cases of a letter count as one, as in the harness.
+        const away = new Map<string, string>();
+        for (const name of byName ? unlocked.filter((p) => path.dirname(p) === dir).map((p) => path.basename(p)) : []) {
+          for (let i = 0; i <= name.length; i++) {
+            const stem = name.slice(0, i);
+            const on = name.charAt(i).toLowerCase();
+            away.set(stem, [...(away.get(stem) ?? PROJECT_SLUG_CHARS)].filter((c) => c.toLowerCase() !== on).join(""));
+          }
+        }
+        for (const [stem, chars] of away) {
+          denyFile(path.join(dir, `${stem}[${chars}]*`));
+          denyTree(path.join(dir, `${stem}[${chars}]*`));
+        }
+        // What those miss is still listed: a name that IS such a beginning, or
+        // one that leaves by any other character.
+        denyEntries(dir, [], (entry) => {
+          if (unlocked.includes(path.join(dir, entry))) return true;
+          let i = 0;
+          while (i < entry.length && away.has(entry.slice(0, i + 1))) i++;
+          return i < entry.length && !!away.get(entry.slice(0, i))?.includes(entry[i]);
+        });
+      }
+      return rules.slice(start).reduce((sum, rule) => sum + Buffer.byteLength(rule) + 1, 0);
+    };
+    let bytes = listState(false);
+    if (bytes > MAX_UNLOCKED_STATE_RULE_BYTES) bytes = listState(true);
+    // Still too many entries to list: the whole tree is denied after all and the
     // owner's rule opens nothing this run (fail closed, never E2BIG).
-    const bytes = rules.slice(start).reduce((sum, rule) => sum + Buffer.byteLength(rule) + 1, 0);
     if (bytes > MAX_UNLOCKED_STATE_RULE_BYTES) {
       rules.length = start;
       denyTree(root);
@@ -9015,6 +9067,13 @@ export async function folderProjectFor(at: { projectId: string | null; directory
   return home && isProjectScope(path.basename(home)) ? home : undefined;
 }
 
+/** The folder instance to record with that project (CodingRun.projectInstance): that of the run it continues, else the one standing there now. */
+export async function projectInstanceFor(at: { projectId: string | null; folderProject?: string }, continued: Pick<CodingRun, "projectInstance"> | null): Promise<string | undefined> {
+  if (continued?.projectInstance) return continued.projectInstance;
+  const home = at.projectId ? projectPath(at.projectId) : at.folderProject;
+  return home ? (await folderInstance(home)) || undefined : undefined;
+}
+
 /**
  * WHICH project a run's proof pack settings are read under: the one it started
  * in — its code project, else its recorded folder project — with the kind that
@@ -9030,8 +9089,13 @@ export async function folderProjectFor(at: { projectId: string | null; directory
  * run's directory. A record from before the project was kept, a run in no
  * project and a project folder moved since all answer null — the default
  * settings: no proof command, the default publish — and the log says which.
+ *
+ * A project whose folder is gone, or is another folder at the same path
+ * (removed, and perhaps made again), answers `removed`: its settings went with
+ * it, the ones there now are another project's, and the default publish could
+ * be more than its owner chose — so nothing is run or published for it.
  */
-export async function proofProjectFor(run: Pick<CodingRun, "projectId" | "directory" | "folderProject"> & { id?: string }): Promise<ProofProject | null> {
+export async function proofProjectFor(run: Pick<CodingRun, "projectId" | "directory" | "folderProject" | "projectInstance"> & { id?: string }): Promise<ProofProject | null> {
   const kind = typeof run.projectId === "string" && run.projectId ? "codeProject" : "folder";
   const home = kind === "codeProject" ? projectPath(run.projectId as string) : run.folderProject;
   const name = home ? path.basename(home) : "";
@@ -9039,6 +9103,10 @@ export async function proofProjectFor(run: Pick<CodingRun, "projectId" | "direct
   if (!home || !path.isAbsolute(home) || !isProjectScope(name)) {
     console.error(`[coding-agent] ${who}: no project was recorded when it started (a record from before, or a folder outside every project), so its proof pack uses the default settings`);
     return null;
+  }
+  if (run.projectInstance && (await folderInstance(home)) !== run.projectInstance) {
+    console.error(`[coding-agent] ${who}: its project "${name}" was removed since it started (its folder is gone, or another one stands at its path), so its proof pack uses no project's settings`);
+    return { kind, name, shared: true, removed: true };
   }
   if (!(await projectHolds(kind, name, home, run.directory))) {
     console.error(`[coding-agent] ${who}: its project "${name}" no longer leads to the folder it started in (the project folder moved?), so its proof pack uses the default settings`);
@@ -9058,10 +9126,11 @@ async function projectHolds(kind: ProofProject["kind"], name: string, home: stri
   return [path.resolve(home), realHome].some((root) => dir === root || dir.startsWith(root + path.sep));
 }
 
-/** A project's proof pack identity by its kind and name: `shared` looks for a project of the other kind of that name. */
+/** A project's proof pack identity by its kind and name: `shared` looks for a project of the other kind of that name, `instance` at the folder standing there now. */
 export async function proofProjectNamed(kind: ProofProject["kind"], name: string): Promise<ProofProject> {
-  const other = kind === "codeProject" ? path.join(await getDefaultDirectory(), name) : projectPath(name);
-  return { kind, name, shared: await fs.promises.stat(other).then((s) => s.isDirectory(), () => false) };
+  const [code, folder] = [projectPath(name), path.join(await getDefaultDirectory(), name)];
+  const [own, other] = kind === "codeProject" ? [code, folder] : [folder, code];
+  return { kind, name, shared: (await folderInstance(other)) !== "", instance: await folderInstance(own) };
 }
 
 /**
@@ -11757,6 +11826,14 @@ const proofAfterRestart: Set<string> = store.proofAfterRestart ?? (store.proofAf
  * a route's copy clears.
  */
 const proofPackWriting: Map<string, number> = store.proofPackWriting ?? (store.proofPackWriting = new Map<string, number>());
+/**
+ * Of those, the runs whose proof command and screenshots the box is taking:
+ * it works in their folder until they are over — up to a quarter of an hour
+ * for the command, minutes more for the screenshots — though their records
+ * read settled. No run starts in the folder meanwhile (folderHolder), and it is
+ * neither removed nor cleaned up (liveRunsIn, finishStepsRunning).
+ */
+const proofInFolder: Set<string> = store.proofInFolder ?? (store.proofInFolder = new Set<string>());
 
 const PROOF_PENDING_REASON = "the run's chain (its review pass, acceptance checks and pull request) is still going; the box completes the pack once it is over";
 const PROOF_NOT_YET: ProofAbsent = { status: "missing", reason: "not taken yet: the box takes it once the run's chain is over" };
@@ -11811,6 +11888,7 @@ function proofHeavyAbsent(run: CodingRun, ended: "stop" | "pause" | null): Proof
 async function writeRunProofPack(run: CodingRun, opts: { complete: boolean; reason?: string | null; ended: "stop" | "pause" | null; heavy: ProofAbsent | null; secrets: readonly RunSecret[]; keepMark?: true }): Promise<boolean> {
   // Held until written: a Clear meanwhile would delete the evidence folder the write then makes again.
   proofPackWriting.set(run.id, (proofPackWriting.get(run.id) ?? 0) + 1);
+  let inFolder = false;
   try {
     const heavy: ProofPackHeavy | ProofAbsent = opts.heavy ?? proofHeavyAbsent(run, opts.ended) ?? {
       sandbox: () => finishStepsSandbox(run),
@@ -11822,6 +11900,9 @@ async function writeRunProofPack(run: CodingRun, opts: { complete: boolean; reas
     // A run on a coding machine: its work is still there when its pack is written (closeCheckout comes after
     // the settle), and the checkout here is at its starting revision.
     const away: ProofAbsent | null = run.machine ? { status: "not_applicable", reason: `the run worked on ${run.machine.name}: its work was not on this ClawBox yet when this pack was written (a worker's commits are on the team's branch)` } : null;
+    // Before the first await: the caller found the folder free in this same step.
+    inFolder = !("status" in heavy) && !away;
+    if (inFolder) proofInFolder.add(run.id);
     const pack = await collectProofPack(run, {
       complete: opts.complete,
       reason: opts.reason ?? null,
@@ -11842,6 +11923,7 @@ async function writeRunProofPack(run: CodingRun, opts: { complete: boolean; reas
     console.error(`[coding-agent] ${run.id}: the proof pack could not be written:`, err instanceof Error ? err.message : err);
     return false;
   } finally {
+    if (inFolder) proofInFolder.delete(run.id);
     const left = (proofPackWriting.get(run.id) ?? 1) - 1;
     if (left > 0) proofPackWriting.set(run.id, left);
     else proofPackWriting.delete(run.id);
@@ -11979,13 +12061,15 @@ async function finishProofPacksAfterRestart(skip: ReadonlySet<string>): Promise<
 }
 
 /** After the commit and the wake: the project's assets, the review pass, the pull request. */
-async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null): Promise<void> {
+async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null, wrote: string[]): Promise<void> {
   // An acceptance checker ships nothing of its own: its settle is its answer,
   // handed to the run it checked, whose chain goes on from there.
   if (run.acceptanceOf !== null) {
     await settleAcceptanceChecker(run, ended);
     return;
   }
+  // Read before the box commits an icon of its own: that is not the run's work.
+  const ownCommit = run.commit;
   await commitProjectAssets(run);
   await registerProjectApp(run);
   // A completed draft round goes on with the chain of the settle that asked
@@ -12000,7 +12084,7 @@ async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null): Pr
   // request never reads it as one that was not needed. Its checks are said as
   // not run; the rest goes on.
   const unread = ended === null && run.outputUnread === true;
-  const review = carried ? carried.review : ended !== null ? "skipped" : await maybeStartReviewPass(run, !unread);
+  const review = carried ? carried.review : ended !== null ? "skipped" : await maybeStartReviewPass(run, ownCommit, wrote, !unread);
   if (unread) {
     const origin = from.reviewOf === null ? from : loadRuns().find((r) => r.id === from.reviewOf);
     const a = origin?.acceptance;
@@ -14223,16 +14307,37 @@ export function reviewPassTask(finished: Pick<CodingRun, "filesTouched">): strin
 type ReviewPassOutcome = "started" | "skipped" | "refused";
 
 /**
+ * Has a review pass already completed on this run's chain (itself and the runs
+ * it resumed, 20 back), with nothing committed since? What stood when a pass
+ * began, and what it committed itself, is not new (TASK-1182).
+ */
+function reviewedAlready(finished: CodingRun, ownCommit: string | null): boolean {
+  const runs = loadRuns();
+  const passes: CodingRun[] = [];
+  let at: CodingRun | undefined = finished;
+  for (let hops = 0; at && hops <= 20; hops++) {
+    const { id, resumedFrom }: CodingRun = at;
+    passes.push(...runs.filter((r) => r.status === "completed" && (r.reviewOf === id || (r.id === id && r.reviewOf !== null))));
+    at = resumedFrom ? runs.find((r) => r.id === resumedFrom) : undefined;
+  }
+  if (passes.length === 0) return false;
+  const folderCommits = (run: CodingRun) => run.multiFolder?.folders.map((f) => f.commit) ?? [];
+  const reviewed = new Set(passes.flatMap((p) => [p.headAtStart, p.commit, ...folderCommits(p)]));
+  return [ownCommit, ...folderCommits(finished)].every((commit) => !commit || reviewed.has(commit));
+}
+
+/**
  * One automatic follow-up run when the owner has switched the review pass on.
  *
  * The guards make it a pass and never a loop: only after a run that COMPLETED
- * and touched files, and never after a run that is itself a review pass
- * (reviewOf set). startRun re-checks the owner's switch, readiness and the
- * one-run-at-a-time slot, so this can refuse for the same reasons any start
- * can — and a refusal is a logged line, never an error the settled run feels.
+ * and changed a file in its own folder or committed, never twice over the same
+ * work, and never after a run that is itself a review pass (reviewOf set).
+ * startRun re-checks the owner's switch, readiness and the one-run-at-a-time
+ * slot, so this can refuse for the same reasons any start can — and a refusal
+ * is a logged line, never an error the settled run feels.
  * `start` false: none is started, and one that was due answers "refused".
  */
-async function maybeStartReviewPass(finished: CodingRun, start = true): Promise<ReviewPassOutcome> {
+async function maybeStartReviewPass(finished: CodingRun, ownCommit: string | null, wrote: string[], start = true): Promise<ReviewPassOutcome> {
   if (finished.status !== "completed") return "skipped";
   if (finished.reviewOf !== null || finished.acceptanceOf !== null) return "skipped";
   // A review-loop turn has already had its work reviewed — by GitHub's own
@@ -14244,7 +14349,13 @@ async function maybeStartReviewPass(finished: CodingRun, start = true): Promise<
   if (finished.team) return "skipped";
   // A draft round wrote its acceptance list, not the project: reviewed already.
   if (draftRoundSettle(finished)) return "skipped";
-  if (finished.filesTouched.length === 0) return "skipped";
+  // A file outside the run's folder is on the list as an absolute path
+  // (relativeToRun): a report written elsewhere is nothing a pass could review.
+  // Nor is a commit that holds only the favicons the box drew while it worked
+  // (one the run wrote itself is its work).
+  const inFolder = finished.filesTouched.filter((file) => !path.isAbsolute(file));
+  if (inFolder.length === 0 ? !ownCommit : inFolder.every((file) => BOX_FAVICONS.includes(file) && !wrote.includes(file))) return "skipped";
+  if (reviewedAlready(finished, ownCommit)) return "skipped";
   // The settle's own commit of this work failed (the folder belongs to another
   // repository, git refusing): the box has already said it cannot keep what a
   // pass would review, and the pass would resume into the same wall — 36 of
@@ -15403,9 +15514,9 @@ const runsInFinishSteps: Map<string, { stop: boolean }> =
  */
 const acceptanceDeciding: Set<string> = store.acceptanceDeciding ?? (store.acceptanceDeciding = new Set<string>());
 
-/** Are this run's finish steps running? Its record reads `finishing` meanwhile. */
+/** Is the box at work in this run's folder after its harness ended: its finish steps (its record reads `finishing` meanwhile), or its proof command and screenshots? */
 export function finishStepsRunning(runId: string): boolean {
-  return runsInFinishSteps.has(runId);
+  return runsInFinishSteps.has(runId) || proofInFolder.has(runId);
 }
 
 /**
@@ -15697,6 +15808,9 @@ export async function waitForRunSettled(runId: string, timeoutMs: number = RUN_S
     clearTimeout(timer);
   }
 }
+
+/** A continuation of a run whose settle outlasted the wait for it: refused, not started in a folder that settle still works in. */
+const stillSettlingError = () => new CodingAgentError("busy", "That run is not done yet: the box is still finishing it (its commit, pull request and proof pack). Try again in a few minutes.");
 
 /** A plain wait. NOT `unref`ed: the point of this path is that a caller can
  *  wait for it, and an unref'd timer cannot keep the loop alive to do that. */
@@ -16995,6 +17109,8 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // Read now, not after the commit below: the owner's Kill clears it while the
   // group it named may still be on its way out.
   const leftRunning = run.leftover;
+  // Read before the commit lists its files too: what the run's own tools wrote.
+  const wrote = [...run.filesTouched];
   // The settle's own question about it, when it is still being asked
   // (noteRunLeftover): its answer, not the provisional one, decides below.
   const leftoverCheck = leftoverChecks.get(run.id);
@@ -17079,7 +17195,7 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     // that is gone. The planner works in the project itself and keeps them.
     try {
       if (run.team && run.team.role !== "planner") return;
-      await reviewAndShip(run, state.endRequested);
+      await reviewAndShip(run, state.endRequested, wrote);
     } finally {
       // The copies the owner limited to this one run go once it is over — here,
       // at the END of the chain and not at the settle above it: the deliverable
@@ -18217,7 +18333,8 @@ async function teamStillWorkingOn(branch: string): Promise<boolean> {
 function liveRunsIn(directory: string): CodingRun[] {
   // A run whose finish steps work in it counts too, one sharing the folder
   // included (TASK-3760) — for the folder only: it holds no harness slot.
-  return loadRuns().filter((r) => (isLive(r.status) || r.status === "finishing" || runsInFinishSteps.has(r.id)) && r.directory === directory);
+  // So does one whose proof command and screenshots the box is taking there.
+  return loadRuns().filter((r) => (isLive(r.status) || r.status === "finishing" || finishStepsRunning(r.id)) && r.directory === directory);
 }
 
 /**
@@ -18564,7 +18681,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
   // later ("The current working directory was deleted", 0 s in). Not the
   // automatic review pass nor a review-loop turn: those are started BY that
   // settle, and waiting on it from inside would wait on itself.
-  if (resumeRunId && input.reviewOf == null && input.reviewLoopOf == null) await waitForRunSettled(resumeRunId);
+  if (resumeRunId && input.reviewOf == null && input.reviewLoopOf == null && !(await waitForRunSettled(resumeRunId))) throw stillSettlingError();
   const previous = resumeRunId ? loadRuns().find((r) => r.id === resumeRunId) ?? null : null;
 
   // WHICH ACCOUNT THIS RUN WILL USE, worked out before the spawn gate rather
@@ -18726,12 +18843,14 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     }
     // Nor does a run on the box's own engine (noCloudMediaOnLocalEngine).
     noCloudMediaOnLocalEngine(settings.provider, settings);
+    const folderProject = await folderProjectFor({ projectId, directory }, previous);
     const run = newRunRecord({
       ...(queuedRunId ? { id: queuedRunId } : announcedId ? { id: announcedId } : {}),
       task,
       directory,
       projectId,
-      folderProject: await folderProjectFor({ projectId, directory }, previous),
+      folderProject,
+      projectInstance: await projectInstanceFor({ projectId, folderProject }, previous),
       source: input.source,
       status: "running",
       settings,
@@ -18934,6 +19053,11 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     // Read before the insert, never between it and the write: the insert and
     // persist are one synchronous step (see the runs store).
     const history = await getHistoryPolicy().catch(abandon);
+    try {
+      refuseHeldFolder(run.directory, chainOriginOf(input), input.team ?? null, input.readOnly === true);
+    } catch (err) {
+      abandon(err);
+    }
     const list = loadRuns();
     // A QUEUED run's turn: this record takes the queued one's place, with what
     // it was told while it waited and the steps it already showed — never a
@@ -19233,6 +19357,8 @@ function newRunRecord(fields: {
   projectId: string | null;
   /** `folderProjectFor`'s answer for this start. */
   folderProject?: string;
+  /** `projectInstanceFor`'s answer for this start; a draft gets its own when it starts. */
+  projectInstance?: string;
   source: CodingRunSource;
   status: "running" | "draft" | "queued";
   settings: RunSettings;
@@ -19262,6 +19388,7 @@ function newRunRecord(fields: {
     directory: fields.directory,
     projectId: fields.projectId,
     ...(fields.folderProject ? { folderProject: fields.folderProject } : {}),
+    ...(fields.projectInstance ? { projectInstance: fields.projectInstance } : {}),
     source: fields.source === "owner" ? "owner" : "agent",
     status: fields.status,
     startedAt: now,
@@ -19869,7 +19996,7 @@ function resumableInPlace(status: CodingRunStatus, acceptanceRound: boolean): bo
 async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRound | null = null, answerer = "the owner"): Promise<CodingRun> {
   // The pause's own settle first — its commit and what it decides about the
   // worktree — for the reason `startRun` waits for a resumed run's (see there).
-  await waitForRunSettled(id);
+  if (!(await waitForRunSettled(id))) throw stillSettlingError();
   const run = loadRuns().find((r) => r.id === id);
   if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
   if (run.status === "running") return cloneRun(run);
@@ -19982,6 +20109,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     // and the spawn below, so there is no gap left to start a cloud process in.
     try {
       assertCodingAgentUnlockedSync(run.provider);
+      refuseHeldFolder(run.directory, chainOriginOf(run) ?? run.id, run.team ?? null, run.readOnly === true);
     } catch (err) {
       // Nothing has been flipped, so the only thing to give back is what the
       // preparation just handed this run: the tables in memory, the one-run
@@ -20204,6 +20332,8 @@ async function startDraftRunOnce(id: string): Promise<CodingRun> {
     run.media = { images: settings.generateImages, audio: settings.generateAudio };
     // A multi-folder run's folder is no repository (its copies are, one each).
     run.headAtStart = run.multiFolder ? null : await headCommitShort(run.directory);
+    run.projectInstance = await projectInstanceFor(run, null);
+    refuseHeldFolder(run.directory, run.id, run.team ?? null, run.readOnly === true);
     run.status = "running";
     run.queued = null;
     run.startedAt = Date.now();
@@ -20241,13 +20371,21 @@ const QUEUE_WAITS: ReadonlySet<CodingAgentErrorKind> = new Set(["disabled", "not
  * Is anything in the queue able to start as the box stands? A cloud entry the
  * lock refuses is not (TASK-2501 PR-E): with the lock on, the owner asks for
  * the box's own engine, and answering "you are behind a run that never starts"
- * is a queue that refuses work the box can do.
+ * is a queue that refuses work the box can do. Nor is an `openai` entry whose
+ * sign-in has run out or is gone (TASK-3883), as the pump would find it.
  */
 async function hasQueuedRunsThatCanStart(): Promise<boolean> {
   const queued = queuedRuns();
   if (queued.length === 0) return false;
-  if (!(await isCloudAiLocked())) return true;
-  return queued.some((r) => r.provider === undefined || providersUnderLock(true).includes(r.provider));
+  const locked = await isCloudAiLocked();
+  let openaiOut = false;
+  if (queued.some((r) => r.provider === "openai")) {
+    await refreshSharedChatGPT();
+    const openai = await getOpenAIConnection();
+    openaiOut = !openai.connected || (openai.source === "shared" && sharedChatGPTExpired());
+  }
+  return queued.some((r) => !(openaiOut && r.provider === "openai")
+    && (!locked || r.provider === undefined || providersUnderLock(true).includes(r.provider)));
 }
 
 /** The queued runs in the order they start in: the order they were asked for. */
@@ -20262,6 +20400,47 @@ export function queuePosition(id: string): number | null {
 }
 
 /**
+ * Refuse a start that asks for what a running or queued run already does: a
+ * fresh run with the same task in the same project, or a second resume of a run
+ * another one is already resuming (TASK-1189). A start still under way counts:
+ * its record comes only after its worktree. The box's own follow-ups neither
+ * ask nor count, and a request the start itself will refuse is left to it.
+ * A promise only when the task matches and the folders have to be compared:
+ * every other start is announced without waiting.
+ */
+function refuseDuplicateStart(input: StartRunInput): Promise<void> | void {
+  if (isBoxWrittenTask(input) || input.fixCi === true) return;
+  const refuse = (id: string, status: string): never => {
+    throw new CodingAgentError("busy", `Coding run ${id} is already doing this task (${status}). Wait for it, or stop it first.`);
+  };
+  const seedOf = (start: StartRunInput) => (typeof start.resumeRunId === "string" ? start.resumeRunId.trim() : "");
+  const runs = loadRuns().filter((r) => (isLive(r.status) || r.status === "queued") && !isBoxWrittenTask(r));
+  const starts = [...(store.startsUnderWay ?? [])].filter(([, start]) => !isBoxWrittenTask(start));
+  const seed = seedOf(input);
+  if (seed) {
+    const run = runs.find((r) => r.resumedFrom === seed);
+    if (run) refuse(run.id, run.status);
+    const start = starts.find(([, s]) => seedOf(s) === seed);
+    if (start) refuse(start[0], "starting");
+    return;
+  }
+  const taskOf = (start: StartRunInput) => { try { return normalizeTask(start.task); } catch { return null; } };
+  const task = taskOf(input);
+  if (task === null) return;
+  const sameRuns = runs.filter((r) => r.task === task);
+  const sameStarts = starts.filter(([, s]) => !seedOf(s) && taskOf(s) === task);
+  if (sameRuns.length === 0 && sameStarts.length === 0) return;
+  const folderOf = (start: StartRunInput) => resolveWorkingDirectory(start).then((r) => r.directory, () => null);
+  return (async () => {
+    const folder = await folderOf(input);
+    if (folder === null) return;
+    const run = sameRuns.find((r) => projectDirectoryOf(r) === folder);
+    if (run) refuse(run.id, run.status);
+    for (const [id, start] of sameStarts) if ((await folderOf(start)) === folder) refuse(id, "starting");
+  })();
+}
+
+/**
  * Start a run, or QUEUE it when the box is already running every run the
  * owner allows: the run route's start (owner and MCP bearer alike), so a
  * second ask is never refused with CONFLICT for want of a slot. In order — a
@@ -20269,12 +20448,21 @@ export function queuePosition(id: string): number | null {
  * Every other refusal (the switch, readiness, a bad folder) is still a refusal.
  */
 export async function startOrQueueRun(input: StartRunInput): Promise<{ run: CodingRun; queued: boolean }> {
+  const duplicate = refuseDuplicateStart(input);
   // ANNOUNCED before the first await: the runs list shows this start from
   // the moment the request arrived (src/lib/coding-start-phase.ts), under the
   // id its record will carry, and walks its steps — the checks, the worktree,
   // the launch — until that record is written. A team's run is its team's
   // card's to show, and a queued run's start already has a record.
   const announced = input.team || input.queuedRunId ? null : (announcedRunId(input) ?? newRunId());
+  // Counted before that comparison waits, so two at once see each other.
+  if (announced) (store.startsUnderWay ??= new Map()).set(announced, input);
+  try {
+    if (duplicate) await duplicate;
+  } catch (err) {
+    if (announced) store.startsUnderWay?.delete(announced);
+    throw err;
+  }
   if (announced) {
     beginCodingStart({
       id: announced,
@@ -20307,6 +20495,7 @@ export async function startOrQueueRun(input: StartRunInput): Promise<{ run: Codi
     }
     throw err;
   } finally {
+    if (announced) store.startsUnderWay?.delete(announced);
     if (announced && !failed) endCodingStart(announced);
   }
 }
@@ -20490,7 +20679,8 @@ export function pumpRunQueue(): Promise<string[]> {
       // often it is asked, and while the lock is on it must not hold the box's
       // own engine behind it. They keep their place in the queue, and the retry
       // below gives them their turn again. So does an `openai` run whose shared
-      // ChatGPT token has expired (TASK-3850): only OpenAI runs wait for that.
+      // ChatGPT token has expired (TASK-3850), or whose sign-in is gone because
+      // it could not be renewed (TASK-3883): only OpenAI runs wait for that.
       const lockBlocked = new Set<string>();
       for (;;) {
         const next = queuedRuns().find((r) => !lockBlocked.has(r.id));
@@ -20509,7 +20699,7 @@ export function pumpRunQueue(): Promise<string[]> {
           if (err instanceof SlotsFullError) break;
           // The lock's refusal is about WHERE this run's model lives, not about
           // the box being busy: the entries behind it may be able to start.
-          // Nor is an expired shared ChatGPT token in another provider's way.
+          // Nor is an expired or missing ChatGPT sign-in in another provider's way.
           if (isCloudAiLockedError(err) || (err as { code?: unknown } | null)?.code === OPENAI_SHARED_EXPIRED_CODE) {
             lockBlocked.add(next.id);
             continue;
@@ -20715,7 +20905,8 @@ async function assertCanSpawn(team: RunTeam | null = null, provider?: CodingProv
     }
   }
   if (refusal) {
-    throw new CodingAgentError("not_ready", refusal);
+    const signedOut = verdict?.problems.includes(OPENAI_MISSING) === true;
+    throw Object.assign(new CodingAgentError("not_ready", refusal), signedOut ? { code: OPENAI_SHARED_EXPIRED_CODE } : {});
   }
   if (team) {
     // A team's run shares the box with every other run: the owner's limit,
@@ -20804,10 +20995,12 @@ export function folderHolder<R extends Pick<CodingRun, "id" | "status" | "direct
     // pass `exceptRunId`, as its own fix round does).
     // So does a list still to be drafted, at the size that will be checked
     // (TASK-3514): its run is asked for one in this folder later in that chain.
-    (isLive(r.status) || runsInFinishSteps.has(r.id) || (!!r.acceptance && !r.acceptanceOf
+    // And its proof command and screenshots (proofInFolder), against its own
+    // chain's starts too: a review round can come while they are being taken.
+    (proofInFolder.has(r.id) || ((isLive(r.status) || runsInFinishSteps.has(r.id) || (!!r.acceptance && !r.acceptanceOf
       && (r.acceptance.checks.length > 0 || (r.acceptance.state === "drafting" && !r.acceptance.given && (r.filesTouched?.length ?? 0) >= r.acceptance.minFiles))
       && runChainOpen(r.id)))
-    && r.id !== exceptRunId
+    && r.id !== exceptRunId))
     && r.directory === directory
     && !(team && r.team?.id === team.id && (readOnly || r.readOnly === true)),
   ) ?? null;
@@ -20829,6 +21022,22 @@ function chainOriginOf(input: Pick<StartRunInput, "reviewOf" | "acceptanceOf" | 
   return [input.reviewOf, input.acceptanceOf, input.reviewLoopOf].find((id): id is string => typeof id === "string");
 }
 
+/**
+ * Asked at the start's folder check and again in the step that puts its record
+ * on the list: the chain of a run that worked there may reach its proof command
+ * in between, and it found no run live in the folder.
+ */
+function refuseHeldFolder(directory: string, exceptRunId?: string, team: RunTeam | null = null, readOnly = false): void {
+  const busy = folderHolder(loadRuns(), directory, team, exceptRunId, readOnly);
+  if (!busy) return;
+  throw new CodingAgentError(
+    "busy",
+    proofInFolder.has(busy.id)
+      ? `The box is still collecting the proof of coding run ${busy.id} in that folder: its proof command and screenshots. Try again once that is done.`
+      : `Another coding run (${busy.id}) is already working in that folder. Wait for it or stop it first.`,
+  );
+}
+
 function assertDirectoryFree(directory: string, exceptRunId?: string, team: RunTeam | null = null, readOnly = false): () => void {
   // A project the owner is REMOVING right now, before the run store is asked.
   //
@@ -20843,13 +21052,7 @@ function assertDirectoryFree(directory: string, exceptRunId?: string, team: RunT
       "That project folder is being removed right now. Wait for it to finish, or work somewhere else.",
     );
   }
-  const busy = folderHolder(loadRuns(), directory, team, exceptRunId, readOnly);
-  if (busy) {
-    throw new CodingAgentError(
-      "busy",
-      `Another coding run (${busy.id}) is already working in that folder. Wait for it or stop it first.`,
-    );
-  }
+  refuseHeldFolder(directory, exceptRunId, team, readOnly);
   // CLAIMED HERE, with no await between the read above and this write, and held
   // by the caller until the record is visible to `loadRuns()`.
   //
@@ -20991,6 +21194,7 @@ export function _resetCodingAgentStateForTests(): Promise<void> {
   if (store.queueRetry) clearTimeout(store.queueRetry);
   store.queueRetry = null;
   store.queuePumpAgain = false;
+  store.startsUnderWay?.clear();
   // `anthropicResume` is left as it is: a pass still in flight must stay the
   // one the next pass waits for.
   return drainForTests(killed, SETTLE_DRAIN_BUDGET_MS);
@@ -21032,6 +21236,7 @@ function endEveryLiveRun(): ChildProcess[] {
   proofScrub.clear();
   proofAfterRestart.clear();
   proofPackWriting.clear();
+  proofInFolder.clear();
   fixRoundUnstarted.clear();
   draftRoundUnstarted.clear();
   runMcpPlan.clear();

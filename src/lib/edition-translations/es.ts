@@ -1777,6 +1777,10 @@ export const es: Record<string, string> = {
   "chat.allowanceGeneric": "Ese mensaje no se ha enviado: se ha alcanzado un límite de uso de ClawBox AI.",
   "chat.allowanceExtraUsage": "Para seguir antes, añade un paquete de uso extra: {url}",
   "chat.modelUnavailableNoQuota": "Ese mensaje no se ha enviado: {model} no está disponible en esta cuenta de {provider}; su límite de solicitudes es 0, así que todavía no hay crédito de API ni cuota para él. Elige otro modelo en la cabecera o añade crédito en {console} y vuelve a enviarlo.",
+  "chat.modelUnavailablePlanLimitWeekly": "Ese mensaje no se ha enviado: {model} ha alcanzado su límite semanal con {provider}.",
+  "chat.modelUnavailablePlanLimitFiveHour": "Ese mensaje no se ha enviado: {model} ha alcanzado su límite de 5 horas con {provider}.",
+  "chat.modelUnavailablePlanLimitUsage": "Ese mensaje no se ha enviado: {model} ha alcanzado su límite de uso con {provider}.",
+  "chat.modelUnavailablePlanLimitSwitch": "Para continuar ahora, elige otro modelo en la cabecera del chat u otro proveedor en Ajustes, en Proveedores.",
   "chat.modelUnavailableZeroQuota": "{model} no está disponible en esta cuenta de {provider}: su límite de solicitudes es 0 (todavía no hay crédito de API ni cuota para él).",
   "chat.modelUnavailableNotFound": "{provider} ya no ofrece {model} a esta cuenta.",
   "chat.modelUnavailableResent": "He cambiado el chat a {fallback} y he vuelto a enviar tu mensaje.",
@@ -1910,6 +1914,8 @@ export const es: Record<string, string> = {
   "settings.anthropicAccounts.chatNoAccount": "Ninguna cuenta de Claude de esta caja puede responder. Vuelve a autenticar una en Ajustes → Proveedores.",
   "settings.anthropicAccounts.chatThrottled": "Anthropic está limitando brevemente esta cuenta de Claude. ClawBox volverá a enviar tu mensaje dentro de un minuto.",
   "settings.anthropicAccounts.chatSwitching": "Esa cuenta de Claude no pudo responder. ClawBox está pasando a la siguiente cuenta y volverá a enviar tu mensaje.",
+  "settings.anthropicAccounts.weeklyWarningAll": "La cuenta de Claude «{account}» ha usado el {percent} % de su límite semanal para todos los modelos. Se restablece: {time}. Para cambiar, usa el selector de modelo del chat o Ajustes → Proveedores.",
+  "settings.anthropicAccounts.weeklyWarningModel": "La cuenta de Claude «{account}» ha usado el {percent} % de su límite semanal para {model}. Se restablece: {time}. Para cambiar, usa el selector de modelo del chat o Ajustes → Proveedores.",
 
   // Una ejecución que espera porque todas las cuentas de Anthropic están
   // limitadas, y los pasos de la línea de tiempo del cambio de cuenta (TASK-902).
@@ -2061,6 +2067,8 @@ export const es: Record<string, string> = {
   "users.scopeNote": "Los demás usuarios inician sesión con su propia contraseña y obtienen el mismo ClawBox: todas las apps, Archivos, el navegador, el agente de programación, la tienda de apps, el escritorio remoto y la configuración. Cada uno tiene su propio chat con el asistente y nunca ve el de otra persona. Su Terminal se ejecuta con su propia cuenta de Linux. Las claves y contraseñas quedan ocultas para ellos, y solo el propietario puede cambiar su propia cuenta. Actualizar la caja y las consolas propias del asistente siguen siendo tuyos, pero mientras compartas OpenClaw, su consola muestra a todos cada conversación de esta caja.",
   "users.scopeNoteOrg": "En esta caja en modo organización, los demás usuarios inician sesión con su propia contraseña y tienen Chat, Archivos y sus propios ajustes: idioma, contraseña y aspecto. Cada uno tiene su propio chat con el asistente y nunca ve el de los demás. Todo lo demás de la caja queda para el propietario.",
   "users.trustNote": "El asistente, Archivos y el agente de programación trabajan con la propia cuenta de esta caja para todas las personas que inician sesión, así que añade solo a personas a las que confíes la caja.",
+  "users.admin.title": "Administrador",
+  "users.admin.hint": "El asistente de un administrador puede cambiar los ajustes de OpenClaw y las tareas programadas de esta ClawBox, como el del propietario.",
   "users.shareOpenclaw.title": "Compartir OpenClaw con todos los usuarios",
   "users.shareOpenclaw.hint": "Cuando está activado, todas las personas que inician sesión tienen la app OpenClaw en su escritorio. OpenClaw muestra todas las conversaciones de esta caja, las tuyas y las de todos los demás usuarios, y tiene control total del asistente. Actívalo solo si confías todo eso a todas las personas de aquí.",
   "users.shareOpenclaw.on": "Compartido con todos los usuarios",
@@ -2210,6 +2218,7 @@ export const es: Record<string, string> = {
   "users.audit.event.openclawSharing": "Compartir OpenClaw con todos los usuarios",
   "users.audit.event.userLimits": "Cambió los límites de los demás usuarios",
   "users.audit.event.decisionAnswerers": "Cambió quién puede responder a las decisiones de Coding Agent",
+  "users.audit.event.adminUsers": "Cambió quién es administrador",
   "users.audit.event.factoryReset": "Restablecimiento de fábrica",
   "users.audit.event.updateStart": "Inició una actualización",
   "users.audit.event.harnessSwap": "Cambió el entorno del asistente",

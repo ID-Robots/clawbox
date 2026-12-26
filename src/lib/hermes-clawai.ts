@@ -580,6 +580,11 @@ export async function applyClawaiToHermes(
     );
   }
 
+  // Channel voice notes move to ClawBox AI when it is the box's first speech
+  // engine (TASK-3994). Awaited, so no config.yaml write of ours races it.
+  const { reconcileHermesChannelAudio } = await import("@/lib/stt-channel");
+  await reconcileHermesChannelAudio();
+
   // Everything above wrote to DISK. The agent that will serve the next turn is
   // a process that has been running since long before any of it, and two of the
   // things just written — the credential in `~/.hermes/.env` and the backend in

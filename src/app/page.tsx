@@ -38,7 +38,7 @@ import TimezoneAdopter from "@/components/TimezoneAdopter";
 import type { StoreApp } from "@/components/AppStore";
 import WebappFrame from "@/components/WebappFrame";
 import Screensaver, { SCREENSAVER_DEFAULT_MINUTES, screensaverMinutes } from "@/components/Screensaver";
-import ChatPopup, { CHAT_PANEL_GAP } from "@/components/ChatPopup";
+import ChatPopup, { CHAT_PANEL_GAP, type RoleTabInstall } from "@/components/ChatPopup";
 import { onPopoutPress } from "@/components/PopoutWindow";
 import { noticeLayerZIndex, PHONE_WINDOW_LAYER } from "@/lib/notice-layer";
 
@@ -825,6 +825,8 @@ interface ChatTabWindowEntry {
   session: string;
   title: string;
   at: { x: number; y: number } | null;
+  /** A role's tab: the install it was opened on, as the chat knew it. */
+  install?: RoleTabInstall;
   zIndex: number;
 }
 
@@ -862,6 +864,7 @@ const ChatTabWindow = memo(function ChatTabWindow({ entry, chatUser, orgMember, 
       windowSession={session}
       windowTitle={entry.title}
       windowAt={entry.at}
+      windowInstall={entry.install}
       rightInset={rightInset}
       leftInset={leftInset}
     />
@@ -1728,7 +1731,7 @@ function ChromeDesktopInner() {
     chatWindowsRef.current = chatWindowsRef.current.map((w) => (w.session === session ? { ...w, zIndex: next } : w));
     setChatWindows(chatWindowsRef.current);
   }, []);
-  const openChatWindow = useCallback((session: string, title: string, at: { x: number; y: number } | null) => {
+  const openChatWindow = useCallback((session: string, title: string, at: { x: number; y: number } | null, install?: RoleTabInstall) => {
     // A tab that already has its window gets that window to the front.
     if (chatWindowsRef.current.some((w) => w.session === session)) {
       raiseChatWindow(session);
@@ -1743,7 +1746,7 @@ function ChromeDesktopInner() {
     const next = nextZIndexRef.current;
     nextZIndexRef.current = next + 1;
     setNextZIndex(next + 1);
-    chatWindowsRef.current = [...chatWindowsRef.current, { session, title, at: place, zIndex: next }];
+    chatWindowsRef.current = [...chatWindowsRef.current, { session, title, at: place, install, zIndex: next }];
     setChatWindows(chatWindowsRef.current);
   }, [raiseChatWindow]);
   const closeChatWindow = useCallback((session: string) => {
@@ -4823,7 +4826,7 @@ function ChromeDesktopInner() {
         {/* Renders the `clawbox:toast` events the pending-action poll above and
             the pairing flow dispatch. Without it ui_notify, `clawbox notify`
             and every server-side owner notice were fired and never shown. */}
-        <ToastHost onArrive={raiseNotices} budgetNotice={boxApis && settledSessionUser?.isOwner !== false} />
+        <ToastHost onArrive={raiseNotices} budgetNotice={boxApis && settledSessionUser?.isOwner !== false} birthdayNotice={!noticesHeld && boxApis && settledSessionUser?.isOwner !== false} />
       </div>
       {/* Desktop wallpaper background (see `wallpaperLayers`). */}
       {wallpaperLayers}

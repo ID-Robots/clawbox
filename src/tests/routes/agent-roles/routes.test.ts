@@ -22,6 +22,8 @@ const box = vi.hoisted(() => ({
   emailConfigured: true,
   harnessFails: false,
   reads: 0,
+  /** Which read of the store fails, counted like `reads`; 0 for none. */
+  failRead: 0,
   skillsFail: false,
 }));
 const installOpenclaw = vi.hoisted(() => vi.fn());
@@ -37,11 +39,14 @@ const bounceDashboard = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/hermes-dashboard-control", () => ({ hermesDashboardMainPid: dashboardMainPid }));
 vi.mock("@/lib/hermes-bounce-claim", () => ({ bounceHermesDashboardShared: bounceDashboard }));
 
+const readStore = vi.hoisted(() => (key: string) => {
+  box.reads += 1;
+  const known = box.reads !== box.failRead;
+  return { value: known ? structuredClone(box.store[key]) : undefined, known };
+});
 vi.mock("@/lib/config-store", () => ({
-  get: async (key: string) => {
-    box.reads += 1;
-    return structuredClone(box.store[key]);
-  },
+  get: async (key: string) => readStore(key).value,
+  getKnown: async (key: string) => readStore(key),
   set: async (key: string, value: unknown) => {
     box.store[key] = structuredClone(value);
   },
@@ -135,6 +140,7 @@ beforeEach(() => {
   box.emailConfigured = true;
   box.harnessFails = false;
   box.reads = 0;
+  box.failRead = 0;
   box.skillsFail = false;
   hermesSkills.rows = null;
   for (const m of [installOpenclaw, uninstallOpenclaw, installHermes, uninstallHermes, markedHermes]) m.mockReset();
@@ -317,6 +323,46 @@ describe.each(["openclaw", "hermes"] as const)("install and uninstall on %s", (r
     expect(remover()).not.toHaveBeenCalled();
     expect(box.store.agent_roles).toEqual(before);
   });
+
+  // Each read of the store the request makes fails once, in turn (TASK-3935).
+  const OTHERS = {
+    "bookkeeping-helper": { openclaw: { runtime: "openclaw", agentId: "clawbox-role-bookkeeping-helper", version: 1, installedAt: 5 } },
+    "research": { hermes: { runtime: "hermes", agentId: "clawbox-role-research", version: 1, installedAt: 6 } },
+  };
+
+  it("one failed read of the store while installing is reported and drops no other role's record", async () => {
+    let read = 1;
+    for (; ; read += 1) {
+      box.store.agent_roles = structuredClone(OTHERS);
+      box.failRead = box.reads + read;
+      const res = await install({ id: "customer-support" });
+      if (box.reads < box.failRead) break;
+      expect(box.store.agent_roles).toMatchObject(OTHERS);
+      expect(res.status).toBe(500);
+      expect(await res.json()).toMatchObject({ ok: false, code: "install_failed", retryable: true });
+      expect((await install({ id: "customer-support" })).status).toBe(200);
+      expect(box.store.agent_roles).toMatchObject({ ...OTHERS, "customer-support": { [runtime]: { runtime } } });
+    }
+    expect(read).toBeGreaterThan(1);
+  });
+
+  it("one failed read of the store while removing is reported, never a success, and asked again it removes the role", async () => {
+    let read = 1;
+    for (; ; read += 1) {
+      box.failRead = 0;
+      box.store.agent_roles = structuredClone(OTHERS);
+      await install({ id: "customer-support" });
+      box.failRead = box.reads + read;
+      const res = await uninstall({ id: "customer-support" });
+      if (box.reads < box.failRead) break;
+      expect(await res.json()).toMatchObject({ ok: false, code: "uninstall_failed", retryable: true });
+      expect(res.status).toBe(500);
+      expect(box.store.agent_roles).toMatchObject({ ...OTHERS, "customer-support": { [runtime]: { runtime } } });
+      expect((await uninstall({ id: "customer-support" })).status).toBe(200);
+      expect(box.store.agent_roles).toEqual(OTHERS);
+    }
+    expect(read).toBeGreaterThan(1);
+  });
 });
 
 describe.each(["openclaw", "hermes"] as const)("the files a role made, on %s", (runtime) => {
@@ -493,6 +539,44 @@ it("a Hermes Update or Uninstall while a turn of the role runs answers 409 role_
   }
   expect((await install({ id: "customer-support" })).status).toBe(200);
   expect(await (await uninstall({ id: "customer-support" })).json()).toEqual({ ok: true, id: "customer-support", removed: true });
+});
+
+it("an uninstall while a scheduled job of a Hermes role runs answers 409 role_busy and leaves the role installed as it was", async () => {
+  box.harness = "hermes";
+  await install({ id: "customer-support" });
+  const before = structuredClone(box.store.agent_roles);
+  uninstallHermes.mockRejectedValueOnce(Object.assign(new Error("a job is running"), { name: "RoleJobRunningError" }));
+  const res = await uninstall({ id: "customer-support" });
+  expect(res.status).toBe(409);
+  expect(await res.json()).toMatchObject({ ok: false, code: "role_busy", retryable: true });
+  expect(box.store.agent_roles).toEqual(before);
+  expect((await uninstall({ id: "customer-support" })).status).toBe(200);
+});
+
+it("one failed read of the store while a refused uninstall puts the record back leaves the role installed, with the reason said (TASK-3935)", async () => {
+  box.harness = "hermes";
+  await install({ id: "customer-support" });
+  const before = structuredClone(box.store.agent_roles);
+  uninstallHermes.mockImplementationOnce(async () => {
+    box.failRead = box.reads + 1;
+    throw Object.assign(new Error("a job is running"), { name: "RoleJobRunningError" });
+  });
+  const res = await uninstall({ id: "customer-support" });
+  expect(box.reads).toBeGreaterThanOrEqual(box.failRead);
+  expect(await res.json()).toMatchObject({ ok: false, code: "role_busy", retryable: true });
+  expect(box.store.agent_roles).toEqual(before);
+  expect(await roleInstalledOn("customer-support", "hermes")).toBe(true);
+});
+
+it("an uninstall that cannot read the jobs of a Hermes role leaves the role installed as it was (TASK-3935)", async () => {
+  box.harness = "hermes";
+  await install({ id: "customer-support" });
+  const before = structuredClone(box.store.agent_roles);
+  uninstallHermes.mockRejectedValueOnce(Object.assign(new Error("not read"), { name: "RoleJobsNotReadError" }));
+  const res = await uninstall({ id: "customer-support" });
+  expect(res.status).toBe(500);
+  expect(await res.json()).toMatchObject({ ok: false, code: "uninstall_failed", retryable: true });
+  expect(box.store.agent_roles).toEqual(before);
 });
 
 it("a Hermes refresh that fails midway leaves the role refused until Update is asked again", async () => {

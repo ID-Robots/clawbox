@@ -1782,6 +1782,10 @@ export const nl: Record<string, string> = {
   "chat.allowanceGeneric": "Dat bericht is niet verstuurd — een gebruikslimiet van ClawBox AI is bereikt.",
   "chat.allowanceExtraUsage": "Om eerder verder te gaan, voeg een extra gebruikspakket toe: {url}",
   "chat.modelUnavailableNoQuota": "Dat bericht is niet verstuurd — {model} is niet beschikbaar voor dit {provider}-account: de aanvraaglimiet is 0, dus er is nog geen API-tegoed of quotum voor dit model. Kies bovenaan een ander model of voeg tegoed toe op {console} en verstuur het daarna opnieuw.",
+  "chat.modelUnavailablePlanLimitWeekly": "Dat bericht is niet verstuurd — {model} heeft de weeklimiet bij {provider} bereikt.",
+  "chat.modelUnavailablePlanLimitFiveHour": "Dat bericht is niet verstuurd — {model} heeft de 5-uurslimiet bij {provider} bereikt.",
+  "chat.modelUnavailablePlanLimitUsage": "Dat bericht is niet verstuurd — {model} heeft de gebruikslimiet bij {provider} bereikt.",
+  "chat.modelUnavailablePlanLimitSwitch": "Kies bovenaan de chat een ander model, of een andere provider in Instellingen, onder Providers, om nu verder te gaan.",
   "chat.modelUnavailableZeroQuota": "{model} is niet beschikbaar voor dit {provider}-account — de aanvraaglimiet is 0 (nog geen API-tegoed of quotum voor dit model).",
   "chat.modelUnavailableNotFound": "{provider} biedt {model} niet meer aan voor dit account.",
   "chat.modelUnavailableResent": "De chat is overgezet naar {fallback} en je bericht is opnieuw verstuurd.",
@@ -1915,6 +1919,8 @@ export const nl: Record<string, string> = {
   "settings.anthropicAccounts.chatNoAccount": "Geen enkel Claude-account op deze box kan antwoorden. Verifieer er een opnieuw via Instellingen → Providers.",
   "settings.anthropicAccounts.chatThrottled": "Anthropic beperkt dit Claude-account even. ClawBox verstuurt je bericht over een minuut opnieuw.",
   "settings.anthropicAccounts.chatSwitching": "Dat Claude-account kon niet antwoorden. ClawBox gaat over op het volgende account en verstuurt je bericht opnieuw.",
+  "settings.anthropicAccounts.weeklyWarningAll": "Claude-account \"{account}\" heeft {percent}% van de weeklimiet voor alle modellen gebruikt. Reset: {time}. Wisselen kan met de modelkeuze in de chat of via Instellingen → Providers.",
+  "settings.anthropicAccounts.weeklyWarningModel": "Claude-account \"{account}\" heeft {percent}% van de weeklimiet voor {model} gebruikt. Reset: {time}. Wisselen kan met de modelkeuze in de chat of via Instellingen → Providers.",
 
   // Een run die wacht omdat elk Anthropic-account beperkt is, en de stappen op
   // de tijdlijn voor het wisselen van account (TASK-902).
@@ -2066,6 +2072,8 @@ export const nl: Record<string, string> = {
   "users.scopeNote": "Andere gebruikers melden zich aan met hun eigen wachtwoord en krijgen dezelfde ClawBox: elke app, Bestanden, de browser, de codeeragent, de app store, het externe bureaublad en Instellingen. Iedereen heeft een eigen chat met de assistent en ziet nooit die van een ander. Hun Terminal draait als hun eigen Linux-account. Sleutels en wachtwoorden blijven voor hen verborgen, en alleen de eigenaar kan het eigen account van de eigenaar wijzigen. Het bijwerken van de box en de eigen consoles van de assistent blijven van jou — maar zolang je OpenClaw deelt, toont de console ervan iedereen elk gesprek op deze box.",
   "users.scopeNoteOrg": "Op deze box in organisatiemodus melden andere gebruikers zich aan met hun eigen wachtwoord en krijgen ze Chat, Bestanden en hun eigen instellingen — taal, wachtwoord en uiterlijk. Iedereen heeft een eigen chat met de assistent en ziet nooit die van een ander. Al het andere op de box blijft van de eigenaar.",
   "users.trustNote": "De assistent, Bestanden en de codeeragent werken voor iedereen die zich aanmeldt met het eigen account van deze box, dus voeg alleen mensen toe aan wie je de box toevertrouwt.",
+  "users.admin.title": "Beheerder",
+  "users.admin.hint": "De assistent van een beheerder kan de OpenClaw-instellingen en geplande taken van deze ClawBox wijzigen, net als die van de eigenaar.",
   "users.shareOpenclaw.title": "OpenClaw delen met alle gebruikers",
   "users.shareOpenclaw.hint": "Als dit aan staat, krijgt iedereen die zich aanmeldt de OpenClaw-app op het bureaublad. OpenClaw toont elk gesprek op deze box, dat van jou en dat van elke andere gebruiker, en heeft volledige controle over de assistent. Zet het alleen aan als je iedereen hier dat allemaal toevertrouwt.",
   "users.shareOpenclaw.on": "Gedeeld met alle gebruikers",
@@ -2215,6 +2223,7 @@ export const nl: Record<string, string> = {
   "users.audit.event.openclawSharing": "OpenClaw delen met alle gebruikers",
   "users.audit.event.userLimits": "Limieten voor andere gebruikers gewijzigd",
   "users.audit.event.decisionAnswerers": "Gewijzigd wie beslissingen van Coding Agent mag beantwoorden",
+  "users.audit.event.adminUsers": "Gewijzigd wie beheerder is",
   "users.audit.event.factoryReset": "Fabrieksinstellingen hersteld",
   "users.audit.event.updateStart": "Update gestart",
   "users.audit.event.harnessSwap": "Omgeving van de assistent gewisseld",

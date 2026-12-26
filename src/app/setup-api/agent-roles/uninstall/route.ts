@@ -35,7 +35,8 @@ const roleChanged = () =>
  * A Hermes profile whose marker does not name the role is left, recorded: 409
  * `profile_conflict`. A record that changed while the request waited for the lock
  * is left: `role_changed` too.
- * On Hermes, while a turn of the role's chat runs: 409 `role_busy`. On OpenClaw,
+ * On Hermes, while a turn of the role's chat or a scheduled job of the role runs:
+ * 409 `role_busy`. On OpenClaw,
  * when the gateway restart that applies the withdrawal is refused or does not
  * come back: 503 `not_live`, the role's files kept, asking again restarts again.
  */
@@ -53,7 +54,7 @@ export async function POST(req: Request) {
   try {
     const { getActiveHarness } = await import("@/lib/harness");
     const active = await getActiveHarness();
-    const record = (await readInstalledRoles())[id]?.[active];
+    const record = (await readInstalledRoles(true))[id]?.[active];
     if (!record) {
       if (!(await findAgentRole(id))) return roleFailure(404, "unknown_role", "There is no agent role with that id on this ClawBox.", false);
       return roleFailure(409, "not_installed", "That agent role is not installed.", false);
@@ -81,7 +82,7 @@ export async function POST(req: Request) {
       // nor is one on a runtime that was switched away from meanwhile.
       const { getActiveHarness } = await import("@/lib/harness");
       if ((await getActiveHarness()) !== runtime) return roleChanged();
-      const record = (await readInstalledRoles())[id]?.[runtime];
+      const record = (await readInstalledRoles(true))[id]?.[runtime];
       if (!record || record.installedAt !== installedAt) return roleChanged();
       if (runtime === "openclaw") {
         const { uninstallRoleFromOpenclaw } = await import("@/lib/agent-roles-openclaw");
@@ -94,8 +95,14 @@ export async function POST(req: Request) {
         const { installedRoleHermesProfile, uninstallRoleFromHermes } = await import("@/lib/agent-roles-hermes");
         if (await installedRoleHermesProfile(id)) await recordRoleInstalled(id, { ...record, removing: true });
         const gone = await uninstallRoleFromHermes(id, undefined, confirmed).catch(async (err: unknown) => {
-          // Its files could not be put aside, or are to be confirmed, so nothing was taken apart: it stays as installed as it was.
-          if (err instanceof Error && (err.name === "RoleFilesNotKeptError" || err.name === "RoleFilesToConfirmError")) await recordRoleInstalled(id, record);
+          // Its files could not be put aside, or are to be confirmed, or a job of it runs, or its jobs could not be read, so nothing was taken apart: it stays as installed as it was.
+          if (err instanceof Error && ["RoleFilesNotKeptError", "RoleFilesToConfirmError", "RoleJobRunningError", "RoleJobsNotReadError"].includes(err.name)) {
+            // A failed read of the store is tried again: it must not leave the role withdrawn, nor hide why nothing was removed.
+            const putBack = () => recordRoleInstalled(id, record);
+            await putBack().catch(() => new Promise((resolve) => setTimeout(resolve, 250)).then(putBack)).catch((storeErr: unknown) => {
+              console.error(`[agent-roles] could not record ${id} as installed again:`, storeErr instanceof Error ? storeErr.message : storeErr);
+            });
+          }
           throw err;
         });
         if (!gone) {
@@ -115,6 +122,9 @@ export async function POST(req: Request) {
       console.error(`[agent-roles] could not uninstall ${id}:`, err instanceof Error ? err.message : err);
       if (err instanceof Error && err.name === "RoleRuntimeUnavailableError") {
         return roleFailure(503, "runtime_unavailable", "The assistant is not installed on this ClawBox yet.", true);
+      }
+      if (err instanceof Error && err.name === "RoleJobRunningError") {
+        return roleFailure(409, "role_busy", "A scheduled job of the role is running, so nothing was removed. Wait for it to finish, then try again.", true);
       }
       if (err instanceof Error && err.name === "RoleNotLiveError") {
         // Withdrawn, but the restart that applies it did not come back: the removal is not finished.

@@ -638,6 +638,48 @@ describe("ClawBox AI usage_limit refusals (TASK-1602)", () => {
   });
 });
 
+// The weekly and 5-hour windows of the owner's own subscription are 429s too,
+// and "wait a minute" is wrong for hours or days (the first wording captured
+// on a box, core 2026.12.6).
+describe("describeChatFailure — a spent weekly or 5-hour limit of a provider account", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse("2026-12-25T09:00:00.000Z"));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const words = { t: (key: string) => key, locale: "en", timeZone: "UTC" };
+  const opus = { provider: "anthropic", model: "claude-opus-4-8", reason: "rate_limit" };
+  const gpt = { provider: "openai", model: "openai/gpt-5.5", reason: "rate_limit" };
+
+  it.each([
+    ["⚠️ You've hit your weekly limit · resets Dec 29, 10am", opus, "claude-opus-4-8 has reached its weekly limit with Anthropic. It frees up at Tue 10:00."],
+    ["⚠️ 5-hour limit reached ∙ resets 3pm", opus, "claude-opus-4-8 has reached its 5-hour limit with Anthropic. It frees up at 15:00."],
+    ["You have hit your ChatGPT usage limit (plus plan). Try again in ~95 min.", gpt, "gpt-5.5 has reached its usage limit with OpenAI. It frees up at 10:35."],
+    [`429 {"error":{"type":"usage_limit_reached","message":"The usage limit has been reached","resets_at":${Date.parse("2026-12-25T11:00:00Z") / 1000}}}`, gpt, "gpt-5.5 has reached its usage limit with OpenAI. It frees up at 11:00."],
+  ])("names the model and the reset time: %s", (raw, context, says) => {
+    expect(describeChatFailure(raw, context, words))
+      .toBe(`That message did not go through — ${says} To carry on now, pick another model in the chat header, or another provider in Settings, under Providers.`);
+  });
+
+  it("reads the provider's words off the detail when the gateway says only 'short break'", () => {
+    const text = describeChatFailure("⚠️ The AI service needs a short break. Please try again in a few minutes.", { ...opus, detail: "429 You've hit your weekly limit" }, words);
+    expect(text).toContain("claude-opus-4-8 has reached its weekly limit with Anthropic. To carry on now");
+  });
+
+  it("leaves out a reset that has already passed", () => {
+    expect(describeChatFailure('429 {"error":{"type":"usage_limit_reached","resets_at":1700000000}}', gpt, words))
+      .toBe("That message did not go through — gpt-5.5 has reached its usage limit with OpenAI. To carry on now, pick another model in the chat header, or another provider in Settings, under Providers.");
+  });
+
+  it("keeps a per-minute throttle on the ordinary sentence", () => {
+    for (const raw of ["429 This request would exceed your account's rate limit.", "You've hit your rate limit", "API rate limit reached", "429 Usage limit reached for requests per minute."]) {
+      expect(describeChatFailure(raw, opus, words)).toMatch(/rate-limiting this box right now/);
+    }
+  });
+});
+
 // A 429 that states the account's limit as ZERO is not a throttle (xAI,
 // 2026-10: "Requests per Minute (actual/limit): 0/0" on grok-4.6, while Grok
 // 4.7 on the same account answered). "Wait a minute" cannot work there; the

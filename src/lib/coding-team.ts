@@ -99,6 +99,7 @@ import {
   MAX_WAIT_MS,
   noteTeamMessageSent,
   folderProjectFor,
+  projectInstanceFor,
   OwnerStoppedTeamError,
   proofProjectFor,
   queueRunMessage,
@@ -125,12 +126,14 @@ import {
   type TeamRoleModelMap,
   type TeamsPerProjectMode,
 } from "@/lib/coding-agent";
-import { announceCodingTeam } from "@/lib/coding-agent-notify";
+import { announceCodingTeam, announceKeptWork } from "@/lib/coding-agent-notify";
 import { publicProofSections } from "@/lib/coding-proof-pack-run";
 import { effortRefusal, isOfferedEffort } from "@/lib/coding-effort";
 import { isCodingProvider, type CodingProvider } from "@/lib/coding-provider";
 import { MODEL_ROLES, type ModelRole } from "@/lib/coding-role-models";
 import { isMachineFree, listMachines, machineViews } from "@/lib/coding-machines";
+import { cloudBudgetStatus } from "@/lib/coding-machines-budget";
+import { ec2KeptNote, ec2KeptWork, KEPT_FETCH_PAUSES_MS } from "@/lib/coding-machines-ec2";
 import {
   DEFAULT_ROLE_PLACEMENT,
   namedMachines,
@@ -144,7 +147,7 @@ import {
   type PlacementNote,
   type RolePlacement,
 } from "@/lib/coding-machines-placement";
-import { closeCheckout, MAX_MACHINE_LOSSES, REMOTE_NOT_READY, remoteRunLost, sendCheckout, type CloseResult } from "@/lib/coding-machines-remote";
+import { closeCheckout, fetchKeptCheckout, MAX_MACHINE_LOSSES, REMOTE_NOT_READY, remoteRunLost, sendCheckout, type CloseResult } from "@/lib/coding-machines-remote";
 import { RUNNER_STEP } from "@/lib/coding-agent-progress";
 import { onBatteryPower, teamWorkerCap } from "@/lib/coding-run-cpu";
 import { RunMessageError, teammatePrefix } from "@/lib/coding-run-messages";
@@ -441,6 +444,8 @@ interface TeamStore {
   live: Map<string, LiveTeam>;
   sweeping: Map<string, { stopRequested: boolean }>;
   queueRetry: NodeJS.Timeout | null;
+  /** A pass of fetchKeptWork is under way. */
+  fetchingKept?: boolean;
 }
 const teamStore = processStore<TeamStore>(`coding-team:${TEAM_DIR}`, () => ({ live: new Map(), sweeping: new Map(), queueRetry: null }));
 const live = teamStore.live;
@@ -669,6 +674,100 @@ function closeOnMachine(board: TeamBoard, machine: PlacedMachine, checkout: { pa
     .catch((err: unknown): CloseResult => ({ reached: false, commits: 0, detail: err instanceof Error ? firstLine(err.message, 200) : "the machine could not be closed" }));
 }
 
+/** The holder of a worker's checkout on a machine (remoteHolder): the team, `<task>-<attempt>`, and the task. */
+const KEPT_HOLDER_RE = /^coding-team:(team-[a-z0-9]{8})-((t[1-9][0-9]{0,2})-[1-9][0-9]*)$/;
+
+/**
+ * Go back for the work EC2 instances keep because it could not be brought home
+ * (coding-machines-ec2.ts ec2KeepWork) — after each sweep of the machines
+ * (src/instrumentation.ts). What is kept is read from disk, and its holder
+ * names the team and the attempt, whose board and branch are on this box
+ * whatever became of the team: one closed long ago, or a box restarted in the
+ * middle of a fetch, finds its work again. One try per KEPT_FETCH_PAUSES_MS,
+ * each counted on disk before anything starts. Nothing starts, and no try is
+ * counted, while Remote machines are off (nothing is said) or the month's
+ * cloud budget is spent (said once). After the last try the owner is told
+ * once, and the instance stays as it is: only the owner ends it. Never throws.
+ */
+export async function fetchKeptWork(): Promise<void> {
+  if (teamStore.fetchingKept) return;
+  teamStore.fetchingKept = true;
+  try {
+    const due = ec2KeptWork().filter((k) => k.told !== "failed" && (k.nextAt ?? 0) <= Date.now());
+    if (!due.length || !(await getMachinesEnabled())) return;
+    const budget = await cloudBudgetStatus();
+    if (budget.level === "capped") {
+      // A ledger that cannot be read is not a spent budget: nothing starts, and nothing is said.
+      const untold = budget.unreadable ? [] : due.filter((k) => !k.told && ec2KeptNote(k.holder, { told: "budget" }));
+      for (const k of untold) noteOfKept(k.holder, "Its work kept on EC2 waits: there is no cloud budget left this month. It is fetched once there is budget again.");
+      if (untold.length) await announceKeptWork({ kind: "budget", tasks: untold.length });
+      return;
+    }
+    for (const kept of due) await fetchKept(kept);
+  } catch (err) {
+    console.error("[coding-team] could not go back for kept work:", err instanceof Error ? err.message : err);
+  } finally {
+    teamStore.fetchingKept = false;
+  }
+}
+
+/** A note about kept work on its team's board, when that is still on this box: it stays, a notice does not. */
+function noteOfKept(holder: string, text: string): void {
+  const [, teamId, , taskId] = KEPT_HOLDER_RE.exec(holder) ?? [];
+  const board = teamId ? live.get(teamId)?.board ?? loadBoard(teamId) : null;
+  if (!board) return;
+  (live.get(teamId)?.bus ?? new TeamBus(board)).send(SYSTEM, { type: "note", ...(board.tasks.some((t) => t.task_id === taskId) ? { task_id: taskId } : {}), text });
+}
+
+/** One try at one workspace's kept work — see `fetchKeptWork`. */
+async function fetchKept(kept: ReturnType<typeof ec2KeptWork>[number]): Promise<void> {
+  const [, teamId, attempt, taskId] = KEPT_HOLDER_RE.exec(kept.holder) ?? [];
+  const machine = (await listMachines()).find((m) => m.id === kept.machineId);
+  // Asked again for each: the one before it may have taken minutes. A machine in use is left to its run.
+  if (!teamId || !machine || !(await getMachinesEnabled()) || placing.has(machine.id) || !isMachineFree(machine.id, machine.kind)) return;
+  const board = live.get(teamId)?.board ?? loadBoard(teamId);
+  const branch = `${teamBranchName(teamId)}-${attempt}`;
+  const task = board?.tasks.find((t) => t.task_id === taskId);
+  // Its team is at that very attempt (taken back after a restart, say): it closes the checkout itself.
+  if (sweeping.has(teamId) || (live.has(teamId) && task?.branch === branch && task.status === "in_progress")) return;
+  let tries = kept.tries ?? 0;
+  if (tries < KEPT_FETCH_PAUSES_MS.length) {
+    tries += 1;
+    if (!ec2KeptNote(kept.holder, { tries, nextAt: Date.now() + (KEPT_FETCH_PAUSES_MS[tries] ?? 0) })) return;
+    const repo = board ? board.copyOf ?? board.directory : null;
+    // Where the attempt left the team's branch: a commit the machine has, whatever became of either branch here since.
+    const fork = repo ? await gitIn(repo, ["merge-base", `refs/heads/${branch}`, `refs/heads/${teamBranchName(teamId)}`]) : null;
+    const base = fork?.code === 0 ? fork : repo ? await gitIn(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]) : null;
+    // Nowhere to bring it: no instance is started for that.
+    let detail = "its project or its branch is no longer on this ClawBox";
+    if (repo && base?.code === 0) {
+      const closed = await fetchKeptCheckout({ machine: { id: machine.id, name: machine.name }, teamId, checkout: { path: path.join(repo, WORKTREES_DIR, attempt), branch }, kept: { repo, base: base.stdout.trim() } })
+        .catch((err: unknown): Awaited<ReturnType<typeof fetchKeptCheckout>> => ({ reached: false, commits: 0, detail: err instanceof Error ? firstLine(err.message, 200) : "the machine could not be closed" }));
+      if (closed.refused === "busy" || closed.refused === "budget_capped" || closed.refused === "machines_off") {
+        // Not a try: as it was before.
+        ec2KeptNote(kept.holder, { tries: kept.tries, nextAt: kept.nextAt });
+        return;
+      }
+      if (closed.refused === "aws_unreachable") {
+        // A box that is offline: no try either, but asked again only after the same pause — AWS may have taken a start whose answer was lost.
+        ec2KeptNote(kept.holder, { tries: kept.tries, nextAt: Date.now() + KEPT_FETCH_PAUSES_MS[tries - 1] });
+        return;
+      }
+      if (closed.reached && !closed.detail) {
+        noteOfKept(kept.holder, `The work ${attempt} kept on ${machine.name} came back: ${closed.commits > 0 ? `${closed.commits} commit${closed.commits === 1 ? "" : "s"} on ${closed.branch ?? branch}, merged into nothing yet` : "this ClawBox has all of its commits already"}. The machine is released.`);
+        return;
+      }
+      detail = closed.detail ?? detail;
+    }
+    console.warn(`[coding-team] the work ${attempt} of ${teamId} keeps on ${machine.name} was not fetched, try ${tries} of ${KEPT_FETCH_PAUSES_MS.length}: ${detail}`);
+    if (tries < KEPT_FETCH_PAUSES_MS.length) return;
+  }
+  // The tries are over: noted first, so it is said once. False when nothing is kept any more (the owner ended the instance).
+  if (!ec2KeptNote(kept.holder, { told: "failed" })) return;
+  await announceKeptWork({ kind: "failed", teamId, taskId, machine: machine.name });
+  noteOfKept(kept.holder, `The work ${attempt} kept on ${machine.name} could not be fetched in ${tries} tries. Its instance is kept as it is; copy the work off, or remove the machine to discard it.`);
+}
+
 /**
  * Start a team on a goal — or QUEUE it, while the owner's teams at once are
  * all working, a team works in its project (teams per project `single`, or a
@@ -696,6 +795,7 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
   const { directory, projectId } = await resolveWorkingDirectory({ projectId: input.projectId ?? null, directory: input.directory ?? null });
   // The project the team starts in, kept on its board for its pull request's proof blocks.
   const folderProject = await folderProjectFor({ projectId, directory }, null);
+  const projectInstance = await projectInstanceFor({ projectId, folderProject }, null);
   if (input.source === "agent" && input.userAskedAgain !== true) {
     const held = ownerStopRefusal({ directory, text: goal });
     if (held) throw held;
@@ -729,7 +829,7 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
 
   // The owner's team is created in the owner's name; the assistant's by the
   // system on its behalf — the audit says which, and the routes gate on it.
-  const board = createBoard({ goal, projectId, directory, folderProject, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort, placement, ownerPlacement: input.ownerPlacement === true, fixRoundCap, inputs: readInputPaths(input.inputs) }, input.source === "owner" ? OWNER : SYSTEM);
+  const board = createBoard({ goal, projectId, directory, folderProject, projectInstance, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort, placement, ownerPlacement: input.ownerPlacement === true, fixRoundCap, inputs: readInputPaths(input.inputs) }, input.source === "owner" ? OWNER : SYSTEM);
   if ("wait" in turn) {
     setTeamStatus(board, SYSTEM, "queued", turn.wait);
     saveBoard(board);
@@ -5376,7 +5476,7 @@ async function teamProofSections(board: TeamBoard): Promise<string[]> {
   try {
     const runIds = board.tasks.filter((t) => t.status === "complete" && t.assigned_to).map((t) => t.assigned_to as string);
     if (!runIds.length) return [];
-    const project = await proofProjectFor({ id: board.id, projectId: board.projectId ?? null, directory: board.copyOf ?? board.directory, folderProject: board.folderProject }).catch(() => null);
+    const project = await proofProjectFor({ id: board.id, projectId: board.projectId ?? null, directory: board.copyOf ?? board.directory, folderProject: board.folderProject, projectInstance: board.projectInstance }).catch(() => null);
     return await publicProofSections(runIds, project);
   } catch {
     // A pull request without its proof blocks is still the team's pull request.
