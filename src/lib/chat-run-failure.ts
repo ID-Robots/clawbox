@@ -146,7 +146,11 @@ const LEDGER_CAP = 8;
  */
 interface RunNote {
   context: ChatRunFailureContext;
+  /** The first attempt that failed. A `fallback_step` names its model, never its provider. */
+  first?: { provider: string; model: string };
   ended?: { errorMessage: unknown };
+  /** A final settled this run with its "another model answered" line: the core's summary after it owes no second one. */
+  answered?: true;
 }
 
 /** What a `chat` error frame settles to. */
@@ -259,7 +263,14 @@ export class RunFailureLedger {
     const found = runFailureFromAgentEvent(agentPayload);
     if (!found) return;
     const previous = this.notes.get(found.runId);
-    this.keep(found.runId, { ...previous, context: { ...previous?.context, ...found.context } });
+    // The core sends its `fallback` summary, and a status notice of its own as
+    // a second final, AFTER the reply's final (TASK-2522).
+    if (previous?.answered && asText(asRecord(asRecord(agentPayload)?.data)?.phase) === "fallback") return;
+    const { provider, model, servedModel } = found.context;
+    const first = previous?.first ?? (provider && model && !servedModel ? { provider, model } : undefined);
+    // The backup can fail once and still answer: its provider is not the one the pick failed at.
+    const pickedAt = servedModel && !provider && first?.model === model ? { provider: first?.provider } : {};
+    this.keep(found.runId, { ...previous, ...(first ? { first } : {}), context: { ...previous?.context, ...found.context, ...pickedAt } });
   }
 
   /**
@@ -302,7 +313,8 @@ export class RunFailureLedger {
     if (frame?.state === "error") return this.settleError(chatPayload).context;
     const runId = frame ? asText(frame.runId) : undefined;
     const noted = runId ? this.notes.get(runId) : undefined;
-    if (runId) this.notes.delete(runId);
+    if (runId && noted?.context.servedModel) this.keep(runId, { context: {}, answered: true });
+    else if (runId) this.notes.delete(runId);
     return { ...noted?.context, ...runFailureFromChatError(chatPayload) };
   }
 }

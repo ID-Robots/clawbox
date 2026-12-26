@@ -296,6 +296,27 @@ describe("HermesAdapter", () => {
     expect(page.imageGenerationFailed).toBe(false);
   });
 
+  it("words a stored spent limit as the live line does, by the model that hit it and the time it did (TASK-2523)", async () => {
+    const HOUR = 3_600_000;
+    const row = (text: string, timestamp: number) =>
+      ({ role: "system", text, timestamp, variant: "error", model: "claude-opus-5.5", provider: "anthropic" });
+    const rows = [
+      row("Error: HTTP 429: ChatGPT usage limit reached. Try again in ~95 min.", Date.now() - 24 * HOUR),
+      row("Error: HTTP 429: You've hit your weekly limit. Try again in ~95 min.", Date.now() - HOUR),
+      row("Error: the dashboard went away", Date.now()),
+    ];
+    const fetchImpl = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ messages: rows }) } as unknown as Response));
+    const adapter = new HermesAdapter(caps, () => CONTEXT, fetchImpl as unknown as typeof fetch);
+    const failureWords = { t: (key: string) => key, locale: "en", timeZone: "UTC" };
+    const [yesterday, recent, other] = (await adapter.loadHistory({ failureWords })).messages;
+    // Yesterday's window is long over: no reset time is claimed for it.
+    expect(yesterday.text).toMatch(/^That message did not go through — claude-opus-5\.5 has reached/);
+    expect(yesterday.text).not.toMatch(/frees up at/);
+    expect(recent.text).toMatch(/claude-opus-5\.5 has reached its weekly limit with Anthropic\. It frees up at/);
+    expect(recent.variant).toBe("error");
+    expect(other.text).toBe("Error: the dashboard went away");
+  });
+
   it("asks for the transcript uncached, so a reset cannot be repainted from a stale 200", async () => {
     const fetchImpl = vi.fn(async () => ({
       ok: true, status: 200, json: async () => ({ messages: [] }),

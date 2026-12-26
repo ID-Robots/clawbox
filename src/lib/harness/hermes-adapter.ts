@@ -2,6 +2,7 @@ import { boundedFiles, splitAssistantMedia } from "@/lib/chat-media";
 import { userTabKeyFor } from "@/lib/chat-scope";
 import { uuid, type ChatToolSummary } from "@/lib/chat-history-cache";
 import { isSlashCommand, typedResetCommand, type SlashCommand } from "@/lib/chat-slash-commands";
+import { planLimitSentence, type ChatRunFailureContext } from "@/lib/chat-error-text";
 import type { ConversationSize } from "@/lib/chat-local-fit";
 import { HERMES_AUTO_PROVIDER, hermesProviderLabel } from "@/lib/hermes-providers";
 import { confirmSessionStillValid } from "@/lib/session-expiry";
@@ -213,6 +214,11 @@ function isHistoryMessage(row: unknown): row is HistoryMessage {
   );
 }
 
+/** The fallback a settled turn reports, when another model answered it (TASK-2522). */
+function fallbackOf(data: Record<string, unknown>): ChatRunFailureContext | undefined {
+  return data.fallback && typeof data.fallback === "object" ? data.fallback : undefined;
+}
+
 /** Is this the streamed answer, or the ordinary one-shot JSON body? */
 function isEventStream(res: { headers?: { get(name: string): string | null } }): boolean {
   return (res.headers?.get("content-type") || "").includes("text/event-stream");
@@ -260,6 +266,7 @@ async function readStreamedTurn(
   let answer = "";
   let settled: Record<string, unknown> | null = null;
   let failure = "";
+  let failedOn: unknown;
   let stopped = false;
 
   const consume = (frame: string) => {
@@ -336,6 +343,7 @@ async function readStreamedTurn(
       settled = payload;
     } else if (name === "error") {
       failure = typeof payload.error === "string" && payload.error ? payload.error : "Hermes chat failed";
+      failedOn = payload;
     } else if (name === "stopped") {
       // The box stopped the turn on the owner's word — this page's Stop or
       // another window's. Not a dropped stream, so not "cut off".
@@ -359,7 +367,7 @@ async function readStreamedTurn(
   if (buffer.trim()) consume(buffer);
 
   if (stopped) throw new HarnessError("aborted", "Stopped.");
-  if (failure) throw new HarnessError("upstream", failure);
+  if (failure) throw new HarnessError("upstream", failure, failedOn);
   if (!settled) {
     await onCutOff?.().catch(() => {});
     throw new HarnessError("upstream", "The reply was cut off before it finished.");
@@ -709,6 +717,7 @@ export class HermesAdapter implements HarnessAdapter {
       // the whole reason the record exists.
       ...(typeof data.model === "string" && data.model ? { model: data.model } : {}),
       ...(typeof data.provider === "string" && data.provider ? { provider: data.provider } : {}),
+      ...(fallbackOf(data) ? { fallback: fallbackOf(data) } : {}),
     };
   }
 
@@ -965,8 +974,10 @@ export class HermesAdapter implements HarnessAdapter {
    * model it already held, so that stays. A session this turn OPENED with
    * nothing recorded is unknown, and unknown claims nothing.
    */
-  private holdSessionModel(key: string, resumed: string | undefined, data: Record<string, unknown>): void {
+  private holdSessionModel(key: string, resumed: string | undefined, turn: Record<string, unknown>): void {
     const threaded = this.sessions.get(key);
+    // A fallback answers one turn; the session stays on the pick it stood in for.
+    const data: Record<string, unknown> = { ...(fallbackOf(turn) ?? turn) };
     const model = typeof data.model === "string" ? data.model.trim() : "";
     if (!threaded) {
       this.sessionModels.delete(key);
@@ -1032,7 +1043,13 @@ export class HermesAdapter implements HarnessAdapter {
         this.sessions.set(key, data.sessionId);
       }
       return {
-        messages: rows.filter(isHistoryMessage),
+        // A spent plan limit in the live line's own words (TASK-2523): the box stores the provider's.
+        messages: rows.filter(isHistoryMessage).map((row: HistoryMessage) => {
+          const text = row.variant === "error" && options?.failureWords
+            ? planLimitSentence(row.text, undefined, { ...options.failureWords, failedOn: row, failedAt: row.timestamp })
+            : null;
+          return text ? { ...row, text } : row;
+        }),
         // There is no image-generation wait to resolve on this path: the
         // OpenClaw failure notice this reports is a gateway artefact with no
         // Hermes equivalent, so the honest answer is always "no verdict".

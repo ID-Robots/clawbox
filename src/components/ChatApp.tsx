@@ -105,6 +105,7 @@ import {
   questionsAfterResolve,
   readQuestionCard,
   readQuestionResolution,
+  withdrawQuestion,
   QUESTION_REQUESTED_EVENT,
   QUESTION_RESOLVED_EVENT,
   type QuestionCard,
@@ -530,6 +531,14 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     const timer = window.setTimeout(() => setQuestionNow(Date.now()), Math.max(0, soonest - Date.now()))
     return () => window.clearTimeout(timer)
   }, [questions, questionNow])
+  // The question the agent is parked on: a message sent now takes it back
+  // (TASK-3977), as ChatPopup's.
+  const openQuestion = questions.find(card => card.status === 'pending')
+  const withdrawingRef = useRef(false)
+  // The same, drawn: the composer is held until the message has gone.
+  const [withdrawing, setWithdrawing] = useState(false)
+  // A message another surface put in the composer, still to be sent.
+  const handoffPendingRef = useRef(false)
   // The send is waiting out a gateway that is still starting (dispatchSend).
   const [startingUp, setStartingUp] = useState(false)
   // The send is held while a trial's claim sets up ClawBox AI (dispatchSend).
@@ -1409,7 +1418,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           const state = payload.state as string
           // A send refused because its session's preparation changed is asked
           // again under the same key (TASK-3510): its broadcast twin ends nothing.
-          if (state === 'error' && payload.runId === runIdRef.current && isSessionPreparationRefusal(payload.errorMessage)) return
+          // One the gateway took and failed later ends here (TASK-4012).
+          if (state === 'error' && payload.runId === runIdRef.current && startingWaitRef.current && isSessionPreparationRefusal(payload.errorMessage)) return
           const msg = payload.message
           // The gateway reports a failed run TWICE (lib/chat-run-failure.ts):
           // the ledger settles it once, and says when this frame is the repeat.
@@ -1557,7 +1567,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             // it read as an answer that got lost (2026-10-13 smoke test).
             // Not for a run the BOX stopped to move it off a model this account
             // cannot run: the fallback's own line says what happened instead.
-            if (state === 'aborted' && !fallbackWatchRef.current.holdStop(payload.runId)) setMessages(msgs => [...msgs, { role: 'system', text: 'Stopped.', timestamp: Date.now(), variant: 'stopped' }])
+            // Nor for one that ended because the owner wrote instead of answering its question.
+            if (state === 'aborted' && !fallbackWatchRef.current.holdStop(payload.runId) && !withdrawingRef.current) setMessages(msgs => [...msgs, { role: 'system', text: 'Stopped.', timestamp: Date.now(), variant: 'stopped' }])
             clearToolCalls()
             runIdRef.current = null
             setSending(false)
@@ -1930,7 +1941,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         ? undefined
         : err instanceof TrialClawaiNotReadyError
           ? TRIAL_CLAWAI_NOT_READY_TEXT
-          : describeChatFailure(err instanceof Error ? err.message : undefined, undefined, failureWordsRef.current)
+          : describeChatFailure(err instanceof Error ? err.message : undefined, undefined, {
+              ...failureWordsRef.current,
+              // What the Hermes route says the turn ran on.
+              ...(err instanceof HarnessError && err.cause ? { failedOn: err.cause } : {}),
+            })
       // What the box managed to write is the OWNER'S. Read, clear, THEN append,
       // all outside any updater, and before the failure line so the answer stays
       // above it. Only a harness that streams on this promise ever arrives here
@@ -1991,6 +2006,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         ...(result.model ? { model: result.model } : {}),
         ...(result.provider ? { provider: result.provider } : {}),
       })
+      // Hermes settles the turn here, so its fallback is said here too (TASK-2522).
+      const fallbackNote = describeFallbackReply(result.fallback ?? {})
+      if (fallbackNote) setMessages(prev => [...prev, { role: 'system', text: fallbackNote, timestamp: Date.now() }])
     }
     applyStreaming('')
     clearToolCalls()
@@ -2011,10 +2029,40 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     }
   }, [dispatchSend, applyStreaming])
 
-  const sendMessage = useCallback(async () => {
+  const sendMessage = useCallback(async ({ textOnly = false } = {}) => {
     const text = input.trim()
-    const staged = [...pendingAttachments]
-    if ((!text && staged.length === 0) || sending) return
+    // A message another app handed over leaves the owner's files on the strip, as in the mascot chat.
+    const staged = textOnly ? [] : [...pendingAttachments]
+    if (!text && staged.length === 0) return
+    // Parked on a question, the turn would hold this message for its whole
+    // window: take the question back first, then send (TASK-3977). Refused, the
+    // card stays answerable and the words stay in the composer.
+    if (openQuestion) {
+      if (openQuestion.busy || withdrawingRef.current) return
+      const { id } = openQuestion
+      withdrawingRef.current = true
+      setWithdrawing(true)
+      // A message handed over meanwhile took the composer: these words go back in front of it, and neither goes by itself.
+      const keepWords = () => {
+        if (!handoffPendingRef.current) return
+        handoffPendingRef.current = false
+        setInput(prev => [text, prev].filter(Boolean).join('\n\n'))
+      }
+      setQuestions(prev => markQuestionBusy(prev, id))
+      try {
+        await withdrawQuestion(wsRequest, openQuestion, sessionKeyRef.current)
+        setQuestions(prev => prev.filter(card => card.id !== id))
+      } catch (err) {
+        setQuestions(prev => questionsAfterResolve(prev, id, err instanceof Error ? err : new Error('failed')))
+        keepWords()
+        return
+      } finally {
+        withdrawingRef.current = false
+        setWithdrawing(false)
+      }
+      // Its turn could not be stopped: it holds the composer, as any other does.
+      if (runIdRef.current) return keepWords()
+    } else if (sending || withdrawingRef.current) return
     // A new prompt: the reply still speaking stops; its bubble keeps the clip.
     stopSpokenReply()
 
@@ -2034,8 +2082,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // No caption invented for a picture-only turn: the bubble draws the picture,
     // which is the message, and the mascot chat says nothing there either.
     const displayText = [fileNames, text].filter(Boolean).join('\n')
-    setInput('')
-    setPendingAttachments([])
+    // Only what is sent: more may have been added while a question was taken
+    // back, and a message handed over meanwhile has replaced it whole.
+    const handedOver = handoffPendingRef.current
+    setInput(prev => (!handedOver && prev.startsWith(input) ? prev.slice(input.length) : prev))
+    setPendingAttachments(prev => prev.filter(a => !staged.includes(a)))
     setAttachmentError(null)
     // Safe here and not later: a thumbnail is only ever rendered by the composer
     // strip, which this send has just emptied — the bubble above draws the box's
@@ -2070,14 +2121,13 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     }
 
     await dispatchSend(text, staged, idempotencyKey)
-  }, [input, sending, pendingAttachments, caps.hasLiveConnection, status, dispatchSend, applyStreaming, scrollToBottom])
+  }, [input, sending, openQuestion, wsRequest, pendingAttachments, caps.hasLiveConnection, status, dispatchSend, applyStreaming, scrollToBottom])
 
   // The Create card — and the Coding Agent app's hand-off buttons — send
   // their one message through CHAT_MESSAGE_EVENT, the way the mascot chat
   // takes it: into the composer, then sent on the render that sees it there
   // (sendMessage reads the composer). This page had no listener, so a card
   // here composed a message nobody sent.
-  const handoffPendingRef = useRef(false)
   useEffect(() => {
     const onMessage = (e: Event) => {
       const text = (e as CustomEvent<ChatMessageDetail>).detail?.text
@@ -2111,10 +2161,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     return () => window.removeEventListener(CHAT_ATTACH_EVENT, onAttach)
   }, [caps.canAttachImages, caps.canAttachDocuments])
   useEffect(() => {
-    if (!handoffPendingRef.current || !input.trim()) return
+    // One that came while a question is being taken back waits for that send.
+    if (!handoffPendingRef.current || !input.trim() || withdrawing) return
     handoffPendingRef.current = false
-    void sendMessage()
-  }, [input, sendMessage])
+    void sendMessage({ textOnly: true })
+  }, [input, withdrawing, sendMessage])
 
   // Drain queued sends on connect; flush them as system errors on error.
   // Sequential dispatch preserves user-typed order — chat.send acks fast
@@ -2338,7 +2389,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     value: input,
     setValue: setInput,
     inputRef,
-    enabled: status === 'connected',
+    // A pick would rewrite a message that is already on its way.
+    enabled: status === 'connected' && !withdrawing,
   })
 
   // The HANDLER, not the object it comes on: `useSlashCommands` returns a
@@ -2815,6 +2867,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
               )}
               <button
                 onClick={() => removePendingAttachment(item)}
+                // Already on its way with the message being sent, as the words are.
+                disabled={withdrawing}
                 aria-label={t('chat.attachment.remove', { name: item.name })}
                 style={{
                   position: 'absolute', top: -6, right: -6,
@@ -2890,6 +2944,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           aria-autocomplete="list"
           placeholder={status === 'connected' ? t("chat.messagePlaceholder") : t("chat.connectingPlaceholder")}
           disabled={status !== 'connected'}
+          readOnly={withdrawing}
           rows={1}
           style={{
             flex: 1, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)',
@@ -2920,7 +2975,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             hermes={harnessId === 'hermes'}
           />
         )}
-        {sending ? (
+        {sending && !withdrawing && !(openQuestion && sendable) ? (
           <button
             onClick={abort}
             title={t("chat.stop")}
@@ -2939,8 +2994,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           </button>
         ) : (
           <button
-            onClick={sendMessage}
-            disabled={!sendable || status !== 'connected'}
+            onClick={() => void sendMessage()}
+            disabled={!sendable || status !== 'connected' || withdrawing}
             title={t("chat.send")}
             style={{
               width: 36, height: 36, borderRadius: 10, border: 'none',

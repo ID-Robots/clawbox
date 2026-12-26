@@ -106,6 +106,8 @@ const MAIN = "agent:main:main";
 const ROLE_TAB_KEY = /^agent:clawbox-role-research:clawbox-[a-z0-9]{12}$/;
 const sent: Array<Record<string, unknown>> = [];
 const sockets: FakeGatewayWs[] = [];
+/** While true a turn on the gateway starts and does not end. */
+let turnsHang = false;
 
 class FakeGatewayWs {
   static readonly OPEN = 1;
@@ -136,6 +138,7 @@ class FakeGatewayWs {
       case "chat.send": {
         const key = String(params.sessionKey);
         this.respond(id, { runId: params.idempotencyKey, status: "started" });
+        if (turnsHang) return;
         setTimeout(() => this.emit({
           type: "event",
           event: "chat",
@@ -182,6 +185,7 @@ beforeEach(() => {
   resetHarnessCache();
   window.localStorage.clear();
   Element.prototype.scrollIntoView = vi.fn();
+  turnsHang = false;
   roleInstalled = true;
   roleRemoving = false;
   roleInstall = 1_700_000_000_000;
@@ -394,6 +398,38 @@ describe("a role chat on OpenClaw", () => {
     // Main is unaffected.
     fireEvent.click(tabs()[0]);
     await waitFor(() => expect(screen.queryByTestId("chat-role-gone")).toBeNull());
+  });
+
+  // TASK-3977: a waiting message takes an open question back, but only where it can then be sent.
+  it("a question in a tab whose role is gone is not taken back for a message that cannot go", async () => {
+    turnsHang = true;
+    await mountGatewayChat();
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    await waitFor(() => expect(textarea.value).toBe(ROLE.firstTask));
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(sent.filter((f) => f.method === "chat.send")).toHaveLength(1));
+    fireEvent.change(textarea, { target: { value: "and this" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await screen.findByTestId("chat-queued-send");
+    roleInstalled = false;
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    await screen.findByTestId("chat-role-gone");
+
+    const { sessionKey, idempotencyKey } = sent.find((f) => f.method === "chat.send")?.params as Record<string, string>;
+    act(() => sockets[sockets.length - 1].emit({
+      type: "event",
+      event: "question.requested",
+      payload: {
+        id: "ask_1", sessionKey, runId: idempotencyKey, status: "pending", createdAtMs: Date.now(), expiresAtMs: Date.now() + 900_000,
+        questions: [{ questionId: "q", header: "Topic", question: "Which topic?", options: [{ label: "A" }, { label: "B" }] }],
+      },
+    }));
+    await screen.findByTestId("chat-ask-user");
+    await settle(80);
+    expect(sent.some((f) => f.method === "question.resolve")).toBe(false);
+    expect(screen.getAllByTestId("chat-queued-send")).toHaveLength(1);
   });
 });
 
