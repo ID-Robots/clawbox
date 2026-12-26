@@ -20,7 +20,7 @@
  * sent slim (its log and its tasks' text), once.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useT } from "@/lib/i18n";
 import { isLive } from "@/lib/coding-agent-status";
 import { renderText } from "@/lib/chat-markdown";
@@ -128,6 +128,8 @@ export interface TeamView {
   goal: string;
   projectId: string | null;
   directory: string;
+  /** Who asked for it. Absent from an older server. */
+  source?: "agent" | "owner";
   /** The project folder, on a team that works in a copy of its own (`directory`). */
   copyOf?: string;
   status: "queued" | "planning" | "working" | "reviewing" | "done" | "failed" | "stopped";
@@ -348,9 +350,11 @@ interface Props {
   refreshKey?: unknown;
   /** What a run is called, where the host knows it: the log names its speakers. */
   runName?: (id: string) => string | null;
+  /** The way to say something to whoever works in it, under its Stop. */
+  tell?: ReactNode;
 }
 
-export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, onChanged, refreshKey, runName }: Props) {
+export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, onChanged, refreshKey, runName, tell }: Props) {
   const { t, locale } = useT();
   const { team, gone } = useTeamRead(teamId, known, refreshKey);
   const [busy, setBusy] = useState(false);
@@ -484,6 +488,7 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
           <Buttons><Button icon={queued ? "close" : "stop_circle"} busy={busy} onClick={() => setAsking(true)} testId={queued ? "coding-team-cancel" : "coding-team-stop"}>{t(queued ? "codingAgent.team.cancel" : "codingAgent.team.stop")}</Button></Buttons>
         </div>
       )}
+      {active && tell}
 
       {/* What came of it, once something did: the review of the whole, then the pull request the goal asked for. */}
       {team.finalReview && (

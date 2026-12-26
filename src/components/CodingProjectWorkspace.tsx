@@ -1,11 +1,9 @@
 "use client";
 
 /**
- * The project page's workspace: what happened here (Activity), the folder as
- * a tree (Files) and what changed as a diff (Changes) — three tabs, no
- * inputs. The chat composes; this shows (the 2026-10-30 redesign). A fourth,
- * Context, is the host's own: what every task here starts with
- * (coding/ProjectContext.tsx).
+ * A project's folder as a tree (Files) and what changed in it as a diff
+ * (Changes): two tabs, no inputs. A page of the project's Context
+ * (coding/ProjectPage.tsx).
  *
  * Files reads the project through `/setup-api/coding-agent/tree`, which is
  * rooted at the PROJECT (a project can live anywhere the owner pointed the
@@ -43,8 +41,7 @@ import { Button, Loading, Note, tabPanel, Tabs } from "./kit";
 import { setVisibleInterval } from "@/lib/visible-interval";
 import { saidBy } from "@/lib/failure-words";
 
-/** The Team tab went with the redesign's step 5: a team is a row in Activity and a page of its own (CodingTeamPage). */
-export type WorkspaceTab = "activity" | "files" | "changes" | "context";
+export type WorkspaceTab = "files" | "changes";
 
 interface Props {
   /** `projectId=<id>` for a code project, `directory=<abs>` for a folder —
@@ -59,14 +56,6 @@ interface Props {
   directory?: string;
   /** The project's folder as the Files app can be pointed at it; absent, no "Open in Files". */
   filesDirectory?: string;
-  /** What happened here — the project's teams and runs as one list — as the
-   *  first tab. The page hands the rows in, so they stay the one list it
-   *  draws. Absent: no tab (a run's own page). */
-  activity?: ReactNode;
-  /** Something in it is at work: the tab carries a live dot. */
-  activityLive?: boolean;
-  /** What every task here starts with, as the last tab, drawn when it is first opened. It is told how to open another tab of these. */
-  context?: (show: (tab: WorkspaceTab) => void) => ReactNode;
 }
 
 /** How often the change list is re-read while a run is writing. */
@@ -81,22 +70,15 @@ const STATUS_GLYPH: Record<ChangeStatus, { letter: string; tone: "good" | "warn"
   conflict: { letter: "!", tone: "bad" },
 };
 
-export default function CodingProjectWorkspace({ query, live, initialRef = null, initialTab, directory, filesDirectory, activity, activityLive = false, context }: Props) {
+export default function CodingProjectWorkspace({ query, live, initialRef = null, initialTab, directory, filesDirectory }: Props) {
   const { t } = useT();
-  // The project page opens on its ACTIVITY — what happened and what is
-  // happening here, teams and runs in one list — then the files and the
-  // changes one tab away; a host that hands no activity (a run's own page)
-  // opens on the files.
-  const [tab, setTab] = useState<WorkspaceTab>(initialTab ?? (activity ? "activity" : "files"));
+  const [tab, setTab] = useState<WorkspaceTab>(initialTab ?? "files");
   // A host may ask for a tab after mount too — a run's **See the diff**
   // opening Changes on its commit — through the same prop, one shot at a time.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (initialTab) setTab(initialTab);
   }, [initialTab]);
-  // Not read before somebody asks for it, and kept from then on, as the other panes are.
-  const [contextSeen, setContextSeen] = useState(false);
-  if (tab === "context" && !contextSeen) setContextSeen(true);
   const base = "coding-agent-workspace";
   const panel = (id: WorkspaceTab, children: ReactNode) => <div {...tabPanel(base, id)} hidden={tab !== id}>{children}</div>;
   return (
@@ -104,18 +86,13 @@ export default function CodingProjectWorkspace({ query, live, initialRef = null,
       <Tabs
         label={t("codingAgent.workspaceTitle")} base={base} value={tab} onPick={setTab}
         tabs={[
-          // Activity first and by default: the teams and the runs of this project, live first.
-          ...(activity ? [{ id: "activity" as const, label: t(activityLive ? "codingAgent.app.activityLive" : "codingAgent.activityTab"), testId: `${base}-runs` }] : []),
-          { id: "files" as const, label: t("codingAgent.filesTab"), testId: `${base}-files` },
-          { id: "changes" as const, label: t("codingAgent.changesTab"), testId: `${base}-changes` },
-          ...(context ? [{ id: "context" as const, label: t("codingAgent.app.context"), testId: `${base}-context` }] : []),
+          { id: "files", label: t("codingAgent.filesTab"), testId: `${base}-files` },
+          { id: "changes", label: t("codingAgent.changesTab"), testId: `${base}-changes` },
         ]}
       />
       {/* The panes stay mounted: a tree that was opened three folders deep would otherwise fold every time the owner glanced at the diff. */}
-      {activity && panel("activity", activity)}
       {panel("files", <FilesPane query={query} directory={directory} filesDirectory={filesDirectory} />)}
       {panel("changes", <ChangesPane query={query} live={live} initialRef={initialRef} active={tab === "changes"} />)}
-      {context && (tab === "context" || contextSeen) && panel("context", context(setTab))}
     </div>
   );
 }

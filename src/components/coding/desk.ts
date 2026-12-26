@@ -1,0 +1,98 @@
+import { useSyncExternalStore } from "react";
+import { isLive } from "@/lib/coding-agent-status";
+import { taskTitle } from "@/lib/task-title";
+import type { Item } from "./groups";
+import type { Run } from "./model";
+
+/**
+ * What a project's conversation is made of. The box keeps the jobs and what
+ * they were told, not a talk: so the talk is read off those records, with the
+ * few things only this window knows (a question and its answer, a start that
+ * was refused) between them.
+ */
+
+/** A picture on its way into the next job, or there already (`path`). */
+export interface Picture { key: string; name: string; path: string; previewUrl?: string }
+/** What Send does: a job for one agent, one for a team, a word to a job at work (`tell:<run id>`), or an answer from the records. */
+export type Way = "run" | "team" | "ask" | `tell:${string}`;
+export interface Plan { text: string; pictures: Picture[]; as: "run" | "team" }
+/** Said in this window only. `ref`: the job or the message it came to; once that is on record, the record's own turn is the one shown. */
+export interface Said { key: string; at: number; who: "you" | "box"; text: string; ref?: string; bad?: boolean; /** The question the records may not have answered. */ asks?: string }
+/** Everything half done in one project's conversation. */
+export interface Desk { text: string; pictures: Picture[]; /** Chosen by hand; null follows the words. */ way: Way | null; plan: Plan | null; said: Said[]; /** Where it was scrolled to; null is its newest. */ at: number | null }
+
+const EMPTY: Desk = { text: "", pictures: [], way: null, plan: null, said: [], at: null };
+// Beside the page, not in it: a message half written must be there after a look at another project, another app or a finished upload.
+const desks = new Map<string, Desk>();
+const heard = new Set<() => void>();
+export const deskOf = (id: string): Desk => desks.get(id) ?? EMPTY;
+export function changeDesk(id: string, to: Partial<Desk> | ((desk: Desk) => Partial<Desk>)): void {
+  const now = deskOf(id);
+  desks.set(id, { ...now, ...(typeof to === "function" ? to(now) : to) });
+  for (const tell of heard) tell();
+}
+export function clearDesks(): void { desks.clear(); for (const tell of heard) tell(); }
+const listen = (tell: () => void) => { heard.add(tell); return () => { heard.delete(tell); }; };
+export const useDesk = (id: string): Desk => useSyncExternalStore(listen, () => deskOf(id), () => EMPTY);
+
+let count = 0;
+export const newKey = (kind: string) => `${kind}-${(count += 1)}`;
+
+export type Turn =
+  | { key: string; at: number; who: "you"; text: string; /** The job it was said to. */ to?: string; /** Told and not read yet. */ unread?: boolean }
+  | { key: string; at: number; who: "box"; text: string | null; item?: Item; bad?: boolean; asks?: string };
+
+/** The talk, oldest first. */
+export function turnsOf(items: readonly Item[], said: readonly Said[], nameOf: (run: Run) => string): Turn[] {
+  const turns: Turn[] = [];
+  const known = new Set<string>();
+  for (const item of items) {
+    known.add(item.id);
+    const [at, source, task] = item.kind === "run" ? [item.run.queued?.at ?? item.run.startedAt, item.run.source, item.run.task] : [item.team.createdAt, item.team.source, item.team.goal];
+    if (source === "owner") turns.push({ key: `you-${item.id}`, at, who: "you", text: task });
+    turns.push({ key: `job-${item.id}`, at, who: "box", text: outcome(item), item });
+    if (item.kind === "team") continue;
+    for (const m of item.run.messages ?? []) {
+      if (m.from === "box") continue;
+      known.add(m.id);
+      turns.push({ key: m.id, at: m.at, who: "you", text: m.text, to: nameOf(item.run), unread: m.deliveredAt === null });
+    }
+  }
+  for (const one of said) if (!one.ref || !known.has(one.ref)) turns.push(one.who === "you" ? { key: one.key, at: one.at, who: "you", text: one.text } : { key: one.key, at: one.at, who: "box", text: one.text, bad: one.bad, asks: one.asks });
+  // The box's clock and this window's may differ by seconds: what was said here keeps its order among itself either way.
+  return turns.map((turn, i) => ({ turn, i })).sort((a, b) => a.turn.at - b.turn.at || a.i - b.i).map(({ turn }) => turn);
+}
+/** What came of a finished job, in its own first words: a report's first line that is no heading, without its marks. */
+function outcome(item: Item): string | null {
+  const says = item.kind === "run" ? (isLive(item.run.status) ? null : item.run.summary) : item.team.finalReview?.notes;
+  const line = (says ?? "").split("\n").map((one) => one.trim()).find((one) => /\p{L}/u.test(one) && !/^(#|\||```)/.test(one));
+  return line ? taskTitle(line.replace(/^(?:[-*•]|\d+[.)])\s+/, "").replace(/\*\*|__|`/g, ""), 220) : null;
+}
+
+// ── What a message is ──
+
+/** A question ends in its mark, in every language this app speaks. */
+export const isQuestion = (text: string) => /[?？]\s*$/.test(text);
+/** Several jobs in one message: a line each, or three and more in a row. */
+export function isBig(text: string): boolean {
+  const lines = text.split("\n").filter((line) => /^\s*(?:[-*•]|\d+[.)])\s+\S/.test(line));
+  const parts = text.split(/[,;\n]|\s(?:and|then|и|после)\s/i).filter((part) => part.trim().split(/\s+/).length > 1);
+  return lines.length > 1 || parts.length > 2;
+}
+/** The job at work a sentence is about: one of its longer words is in the name. */
+export function aboutJob(text: string, runs: readonly Run[]): Run | null {
+  const longer = (of: string) => new Set(of.toLocaleLowerCase().match(/\p{L}{5,}/gu) ?? []);
+  const words = longer(text);
+  return runs.find((run) => [...longer(taskTitle(run.task, 120))].some((word) => words.has(word))) ?? null;
+}
+
+export type Asked = "tokens" | "waits" | "works" | "ready";
+/** What a short question asks of the records, in English or Bulgarian; null when they hold no answer to it. */
+export function askedAbout(text: string): Asked | null {
+  if (text.trim().split(/\s+/).length > 9) return null;
+  if (/\b(tokens?|spen[dt]|costs?)\b|токен|похарч|струва/i.test(text)) return "tokens";
+  if (/\bwait(s|ing)?\b|\bneeds?\b.*\bme\b|\bdecide\b|чака|от мен|реш[аи]/i.test(text)) return "waits";
+  if (/\b(working|running|doing|progress|status|going)\b|работи|върви|прави|докъде|напредва/i.test(text)) return "works";
+  if (/\b(ready|review|finished|done)\b|готов|завърш|свърш|преглед/i.test(text)) return "ready";
+  return null;
+}

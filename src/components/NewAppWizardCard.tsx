@@ -269,7 +269,7 @@ type WizardMode = "new" | "existing";
  * generic "image.png"; it is stamped so a burst of pastes in one millisecond
  * cannot collide on disk (the chat composer's rule).
  */
-function stagedNames(files: File[]): string[] {
+export function stagedNames(files: File[]): string[] {
   const stamp = Date.now();
   return files.map((file, idx) => {
     const generic = !file.name || /^image\.(png|jpe?g|gif|webp)$/i.test(file.name);

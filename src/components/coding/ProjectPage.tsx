@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { buildRunNotesPrompt } from "@/lib/coding-project-prompts";
 import { isLive } from "@/lib/coding-agent-status";
 import { githubRepoName, githubWebUrl } from "@/lib/github-url";
@@ -8,35 +9,82 @@ import { dispatchChatMessage } from "@/lib/ui-events";
 import { timeAgo } from "../clawkeep-ui";
 import CodingProjectWorkspace from "../CodingProjectWorkspace";
 import { isTeamActive } from "../CodingTeamPage";
-import { Button, ButtonLink, Buttons, DangerZone, Pad, Row, Section, Status, Tag } from "../kit";
-import History from "./History";
-import { runBelongsTo, teamBelongsTo, type Project } from "./model";
+import { Button, ButtonLink, Buttons, Icon, Row, Section, Status, tabPanel, Tabs, Tag } from "../kit";
+import { groupWork, itemOfDecision, workOf, type Work } from "./groups";
+import { runBelongsTo, type Project } from "./model";
+import Overview, { Questions } from "./Overview";
 import { ProjectMark, TeamStatus, type App } from "./parts";
 import ProjectContext from "./ProjectContext";
+import Talk from "./Talk";
 import { targetOf } from "./use-actions";
 import { projectQuery, useProjectGit } from "./use-project";
 
-/** One project: open it, ask for more, see what happened in it. No inputs but in its Context: a run or a team is asked for in the chat. */
-export default function ProjectPage({ app, project, onDelete }: { app: App; project: Project; onDelete: () => void }) {
+/** What is open in the pane, over its two pages: a run or a team, whole. */
+export interface Opened { id: string; name: string; page: ReactNode }
+
+interface Props {
+  app: App;
+  project: Project;
+  work: Work;
+  opened: Opened | null;
+  /** One step back inside the pane; absent on its own pages. On a phone the frame draws it. */
+  back: { label: string; onBack: () => void } | null;
+  /** Room for one of the two: the conversation, or the pane. */
+  narrow: boolean;
+}
+
+/**
+ * One project: its conversation, and beside it what waits, what works and what
+ * the project knows. A row opens in that pane; Back leads to where it was
+ * pressed, which nothing has moved meanwhile. On a phone the conversation comes
+ * first, and the pane is one tap behind it.
+ */
+export default function ProjectPage({ app, project, work, opened, back, narrow }: Props) {
   const { t } = useT();
-  const { c, a, p, older, ask, standalone } = app;
-  const git = useProjectGit(project, a.gitVersion);
-  const all = [...c.runs, ...older.older.filter((o) => !c.runs.some((r) => r.id === o.id))];
-  const runs = all.filter((r) => runBelongsTo(r, project));
-  const teams = c.teams.filter((x) => teamBelongsTo(x, project));
-  const live = runs.some((r) => isLive(r.status)), team = teams.find((x) => isTeamActive(x.status)) ?? null;
-  // The pull request for the branch the project is on: one opened from this page, or one a run opened for that same branch.
-  const runPr = git?.branch ? c.runs.find((r) => runBelongsTo(r, project) && r.pr?.url && r.pr.number && r.pr.branch === git.branch)?.pr : undefined;
-  const pr = a.projectPrs[project.directory] ?? (runPr?.url && runPr.number ? { number: runPr.number, url: runPr.url } : null);
-  const last = git?.lastCommit ?? project.lastCommit ?? null;
-  const web = githubWebUrl(git?.remote), key = `project-${project.folder}`, query = projectQuery(project);
-  const opens = project.onDesktop || Boolean(project.app?.port);
+  const { c, a, p, older, ask } = app;
+  const root = useRef<HTMLDivElement>(null);
+  const pane = useRef<HTMLDivElement>(null);
+  const here = workOf(work, project), groups = groupWork(here, work, c.now);
+  const team = groups.working.teams.find((x) => isTeamActive(x.status)) ?? null, live = here.runs.some((r) => isLive(r.status));
+  const opens = project.onDesktop || Boolean(project.app?.port), waits = groups.waiting.length;
+  const front = !narrow || p.beside || opened !== null;
+  // What is asked about the thing that is open is answered there, and is not on the overview behind it.
+  const asks = opened ? here.decisions.filter((d) => d.runId === opened.id || itemOfDecision(d, work)?.id === opened.id) : [];
+  // Not read before somebody asks for it, and kept from then on.
+  const [contextSeen, setContextSeen] = useState(p.tab === "context");
+  if (p.tab === "context" && !contextSeen) setContextSeen(true);
+
+  // The keyboard goes along: onto what was opened, and off it back to the row it was pressed on.
+  const was = useRef<{ id: string | null; from: "talk" | "pane" }>({ id: null, from: "pane" });
+  const id = opened?.id ?? null;
+  useEffect(() => {
+    const left = was.current, now = document.activeElement;
+    if (left.id === id) return;
+    // Somebody is typing, here or in another window: the page changed under them, the cursor does not.
+    const elsewhere = now && now !== document.body && !root.current?.contains(now), typing = (now instanceof HTMLTextAreaElement || now instanceof HTMLInputElement) && now.value !== "";
+    was.current = { id, from: left.id ? left.from : now?.closest(".co-talk") ? "talk" : "pane" };
+    if (elsewhere || typing) return;
+    if (id) { pane.current?.focus({ preventScroll: true }); return; }
+    const row = `[data-item="${CSS.escape(left.id!)}"] button`;
+    const to = root.current?.querySelector<HTMLElement>(`${left.from === "talk" ? ".co-talk" : ".co-beside"} ${row}`) ?? root.current?.querySelector<HTMLElement>('.co-beside [role="tab"][aria-selected="true"]');
+    to?.focus();
+  }, [id]);
+
+  /** Escape is Back, one step. An open menu or window keeps its own, a terminal too, and so does a box with words in it. */
+  const keys = (e: KeyboardEvent) => {
+    const at = e.target as HTMLElement;
+    if (e.key !== "Escape" || e.defaultPrevented || !root.current?.contains(at) || at.closest(".xterm, [role='dialog']")) return;
+    if ((at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement) && at.value) return;
+    if (back) { e.preventDefault(); back.onBack(); } else if (narrow && p.beside) { e.preventDefault(); p.showPane(false); }
+  };
+
+  const overview = t("codingAgent.app.overview"), gear = t("codingAgent.openSettings"), open = t(project.onDesktop ? "codingAgent.open" : "launcher.addToDesktop");
   return (
-    <div className="co-page" data-testid="coding-agent-project-page">
-      <header className="co-head">
-        <ProjectMark project={project} big />
+    <div className="co-project" data-testid="coding-agent-project-page" ref={root} onKeyDown={keys}>
+      <header className="co-head co-project-head">
+        <ProjectMark project={project} />
         <div>
-          <h2 className="k-title">{project.name}</h2>
+          <h2 className="k-title" title={project.name}>{project.name}</h2>
           <p className="co-tags" data-testid="coding-agent-project-pills">
             <span data-testid="coding-agent-project-pill">
               {team ? <TeamStatus team={team} /> : live ? <Status tone="busy">{t("codingAgent.app.atWork")}</Status> : project.onDesktop ? <Tag>{t("codingAgent.onDesktop")}</Tag> : project.kind === "codeProject" ? <Tag>{t("codingAgent.codeProject")}</Tag> : null}
@@ -46,27 +94,64 @@ export default function ProjectPage({ app, project, onDelete }: { app: App; proj
           </p>
         </div>
         <Buttons>
-          {opens && <Button kind="main" icon="open_in_new" onClick={() => void a.openOrAdd(project)} testId="coding-agent-project-open">{t(project.onDesktop ? "codingAgent.open" : "launcher.addToDesktop")}</Button>}
-          <Button only icon="settings" onClick={() => p.showSettings(project.directory)} aria-label={t("codingAgent.openSettings")} title={t("codingAgent.openSettings")} testId="coding-agent-project-settings" />
+          {!front && <Button small onClick={() => p.showPane(true)} testId="coding-pane-open">{overview}{waits > 0 && <Tag tone="warn">{waits}<span className="k-sr"> {t("codingAgent.app.waiting")}</span></Tag>}</Button>}
+          {opens && <Button only={narrow} small={!narrow} kind={narrow ? "quiet" : undefined} icon="open_in_new" onClick={() => void a.openOrAdd(project)} aria-label={open} title={open} testId="coding-agent-project-open">{open}</Button>}
+          <Button only kind="quiet" icon="settings" onClick={() => p.showSettings(project.directory)} aria-label={gear} title={gear} testId="coding-agent-project-settings" />
         </Buttons>
       </header>
-      {/* The next run, or a team, is asked for in the chat's Create card with this project chosen: the card composes, the assistant carries it. */}
-      {ask && (
-        <div className="co-start" data-testid="coding-agent-project-start">
-          <Button kind={opens ? "key" : "main"} icon="add" onClick={() => ask({ project: project.directory })} testId="coding-agent-project-start-run">{t("codingAgent.projectStartRun")}</Button>
-          <Button kind="quiet" icon="groups" onClick={() => ask({ project: project.directory, team: true })} testId="coding-agent-project-start-team">{t("codingAgent.projectStartTeam")}</Button>
-        </div>
-      )}
+      <div className="co-split" data-open={opened ? "" : undefined}>
+        <Talk app={app} project={project} here={here} groups={groups} hidden={narrow && front} onOpen={(item) => (item.kind === "run" ? p.showRun(item.id) : p.showTeam(item.id))} />
+        <aside className="co-pane" hidden={!front} aria-label={opened?.name ?? t("codingAgent.app.project")} data-testid="coding-pane">
+          {opened && (
+            <div key={opened.id} className="co-pane-in co-item" ref={pane} tabIndex={-1} role="group" aria-label={opened.name} data-testid="coding-pane-item">
+              {!narrow && back && <PaneBack {...back} />}
+              {asks.length > 0 && <Questions app={app} decisions={asks} inItem />}
+              {opened.page}
+            </div>
+          )}
+          <div className="co-pane-in co-beside" hidden={opened !== null}>
+            <Tabs label={t("codingAgent.app.project")} base="coding-pane" value={p.tab} onPick={p.showTab} tabs={[{ id: "overview", label: overview, testId: "coding-pane-overview" }, { id: "context", label: t("codingAgent.app.context"), testId: "coding-pane-context" }]} />
+            <div {...tabPanel("coding-pane", "overview")} hidden={p.tab !== "overview"}><Overview app={app} project={project} groups={groups} elsewhere={new Set(asks.map((d) => d.id))} /></div>
+            {contextSeen && (
+              <div {...tabPanel("coding-pane", "context")} hidden={p.tab !== "context"}>
+                {p.files && !opened && <Folder app={app} project={project} live={live} back={narrow ? null : back} />}
+                <div hidden={p.files !== null}>
+                  <ProjectContext
+                    project={project} runs={[...c.runs, ...older.older]} candidates={c.projects.filter((x) => x.kind === "folder" && x.folder !== project.folder && x.lastCommit).map((x) => x.folder)}
+                    onOpenRun={p.showRun} onFiles={p.showFiles} onAsk={ask && (() => dispatchChatMessage(buildRunNotesPrompt({ name: project.name, directory: project.directory })))}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+const PaneBack = ({ label, onBack }: { label: string; onBack: () => void }) => <button type="button" className="k-back co-pane-back" onClick={onBack} data-testid="coding-pane-back"><Icon name="chevron_left" />{label}</button>;
+
+/** The project's folder: its files, what changed in them, and where the work is kept. */
+function Folder({ app, project, live, back }: { app: App; project: Project; live: boolean; back: Props["back"] }) {
+  const { t } = useT();
+  const { c, a, p, standalone } = app;
+  const title = useId();
+  const git = useProjectGit(project, a.gitVersion);
+  // The pull request for the branch the project is on: one opened from this page, or one a run opened for that same branch.
+  const runPr = git?.branch ? c.runs.find((r) => runBelongsTo(r, project) && r.pr?.url && r.pr.number && r.pr.branch === git.branch)?.pr : undefined;
+  const pr = a.projectPrs[project.directory] ?? (runPr?.url && runPr.number ? { number: runPr.number, url: runPr.url } : null);
+  const last = git?.lastCommit ?? project.lastCommit ?? null;
+  const web = githubWebUrl(git?.remote), key = `project-${project.folder}`, query = projectQuery(project);
+  return (
+    <section className="co-page" aria-labelledby={title} data-testid="coding-agent-project-files">
+      <div>
+        {back && <PaneBack {...back} />}
+        <h3 id={title} className="k-sr">{t("codingAgent.app.filesAndChanges")}</h3>
+      </div>
       <CodingProjectWorkspace
         key={`workspace-${query}`} query={query} live={live} directory={project.directory} filesDirectory={!standalone && project.kind === "folder" ? project.directory : undefined}
-        initialTab={p.workspaceTab?.directory === project.directory ? p.workspaceTab.tab : undefined} initialRef={p.workspaceTab?.directory === project.directory ? p.workspaceTab.ref ?? null : null}
-        activityLive={live || team !== null} activity={<div className="co-page" data-testid="coding-agent-project-runs"><History app={app} project={project.directory} runs={runs} teams={teams} /></div>}
-        context={(show) => (
-          <ProjectContext
-            project={project} runs={all} candidates={c.projects.filter((x) => x.kind === "folder" && x.folder !== project.folder && x.lastCommit).map((x) => x.folder)}
-            onOpenRun={p.showRun} onFiles={() => show("files")} onAsk={ask && (() => dispatchChatMessage(buildRunNotesPrompt({ name: project.name, directory: project.directory })))}
-          />
-        )}
+        initialTab={p.files?.tab} initialRef={p.files?.ref ?? null}
       />
       <Section title={t("codingAgent.app.whereWork")} testId="coding-agent-git-info">
         <Row icon="history" label={last ? t("codingAgent.app.changed", { when: timeAgo(last.date, t) }) : t("codingAgent.noCommits")} help={git && <>{git.branch && <span className="k-mono">{git.branch}</span>}{git.branch && " · "}{t("codingAgent.gitCommits", { n: git.commits })}</>} />
@@ -83,9 +168,6 @@ export default function ProjectPage({ app, project, onDelete }: { app: App; proj
             : c.github && <Button small kind="quiet" onClick={() => p.showSettings(project.directory, "accounts")} testId="coding-agent-project-github-connect">{t("codingAgent.app.connectGithub")}</Button>)}
         </Row>
       </Section>
-      <DangerZone title={t("codingAgent.delete.action")}>
-        <Pad><div className="k-split"><span>{t("codingAgent.app.deleteAbout")}</span><Button tone="bad" icon="delete" onClick={onDelete} aria-label={t("codingAgent.delete.actionFor", { name: project.name })} testId={`coding-agent-delete-${project.folder}`}>{t("codingAgent.delete.row")}</Button></div></Pad>
-      </DangerZone>
-    </div>
+    </section>
   );
 }

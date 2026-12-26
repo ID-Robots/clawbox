@@ -166,7 +166,7 @@ export function RunLine({ app, run, project }: { app: App; run: Run; /** Name th
   return (
     <Job
       mark={<AgentsMark source={source} />} title={runTitle(t, run, all)}
-      testId={`coding-agent-run-row-${run.id}`} openId={`coding-agent-details-${run.id}`} data={{ "data-run-id": run.id, "data-status": run.status }}
+      testId={`coding-agent-run-row-${run.id}`} openId={`coding-agent-details-${run.id}`} data={{ "data-item": run.id, "data-run-id": run.id, "data-status": run.status }}
       tag={pr && <Tag tone={pr.tone}>{pr.says}</Tag>}
       status={<RunStatus run={run} testId={`coding-agent-status-${run.id}`} />}
       says={
@@ -195,7 +195,7 @@ export function TeamLine({ app, team, project }: { app: App; team: TeamView; pro
   const wall = team.metrics?.wallMs ?? 0, over = !isTeamActive(team.status) && team.status !== "queued";
   return (
     <Job
-      mark={<AgentsMark source={{ kind: "team", team }} runOf={(id) => c.runs.find((r) => r.id === id)} />} title={taskTitle(team.goal, 120)} testId={`coding-team-row-${team.id}`} openId={`coding-team-row-open-${team.id}`} data={{ "data-team-id": team.id, "data-status": team.status }}
+      mark={<AgentsMark source={{ kind: "team", team }} runOf={(id) => c.runs.find((r) => r.id === id)} />} title={taskTitle(team.goal, 120)} testId={`coding-team-row-${team.id}`} openId={`coding-team-row-open-${team.id}`} data={{ "data-item": team.id, "data-team-id": team.id, "data-status": team.status }}
       tag={team.pr && <Tag>{t("codingAgent.viewPr", { n: team.pr.number })}</Tag>}
       status={<TeamStatus team={team} testId={`coding-team-row-status-${team.id}`} />}
       says={
