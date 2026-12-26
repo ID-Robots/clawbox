@@ -698,7 +698,8 @@ async function postLocalOnly(request: Request) {
     let back: Promise<unknown> = Promise.resolve();
     try {
       ({ back } = await restartGatewayAnsweringEarly());
-      await set(RESTART_OWED_KEY, undefined);
+      // Left behind it costs one more restart; it does not make this one a failed one.
+      await set(RESTART_OWED_KEY, undefined).catch((err: unknown) => console.error("[local-only] could not clear the owed restart:", err));
       warnings.push("Saved. The assistant is restarting to apply it and will be back in about a minute.");
     } catch (err) {
       warnings.push("Saved, but the gateway restart failed — local-only mode applies at the next restart.");

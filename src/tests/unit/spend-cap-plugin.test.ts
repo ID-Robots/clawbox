@@ -152,7 +152,7 @@ describe("OpenClaw plugin hooks", () => {
     for (const url of ["https://engine.example.com/v1", "http://8.8.8.8/v1", "http://134744072/v1", "http://[2001:4860:4860::8888]/v1", "not a url"]) {
       expect([url, refused("ollama/row", url), refused("clawext/big", url), refused("ollama/near", url)]).toEqual([url, true, true, false]);
     }
-    for (const url of ["http://localhost:1", "http://192.168.1.9:8000/v1", "http://100.64.0.7/v1", "http://[::1]:80/v1", "http://[fd00::1]/v1", "http://nas.lan/v1", "http://workstation:8000/v1"]) {
+    for (const url of ["http://localhost:1", "http://192.168.1.9:8000/v1", "http://100.64.0.7/v1", "http://[::1]:80/v1", "http://[fd00::1]/v1", "http://nas.lan/v1", "http://workstation:8000/v1"]) { // public-hygiene: allow a made-up address the rule must call local
       expect([url, refused("ollama/row", url), refused("clawext/big", url)]).toEqual([url, false, false]);
     }
     // A name without a provider is nobody's local one.

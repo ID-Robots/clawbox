@@ -193,6 +193,13 @@ describe("the switch and the lock", () => {
     expect(store()).toEqual(on);
   });
 
+  it("does not call a restart that was taken a failed one when the store fails right after it", async () => {
+    gateway.restart.mockImplementation(async () => { fs.writeFileSync(STORE, "{ torn"); });
+    const { warning } = (await toggle(true)).body;
+    expect(warning).toMatch(/is restarting to apply it/);
+    expect(warning).not.toMatch(/restart failed/);
+  });
+
   it("takes back the lock an earlier version's Off left behind", async () => {
     await toggle(true);
     // A version from before TASK-4000 clears the mode and knows nothing of the lock.

@@ -167,8 +167,10 @@ export function localOnlyMediaReply(body, env = process.env) {
 }
 
 const LOCAL_NETS = new BlockList();
-for (const [net, bits] of [["10.0.0.0", 8], ["127.0.0.0", 8], ["172.16.0.0", 12], ["192.168.0.0", 16], ["169.254.0.0", 16], ["100.64.0.0", 10]]) LOCAL_NETS.addSubnet(net, bits, "ipv4");
-for (const [net, bits] of [["::1", 128], ["fe80::", 10], ["fc00::", 7]]) LOCAL_NETS.addSubnet(net, bits, "ipv6");
+for (const range of ["10.0.0.0/8", "127.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10", "::1/128", "fe80::/10", "fc00::/7"]) {
+  const [net, bits] = range.split("/");
+  LOCAL_NETS.addSubnet(net, Number(bits), `ipv${isIP(net)}`);
+}
 
 /** `_clawbox_url_is_local` of gateway-pre-start.sh; keep the two in step. */
 function urlIsLocal(url) {
