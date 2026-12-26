@@ -14,6 +14,10 @@ html[data-desk-colours="classic"][data-desk]:root:not([data-chat-theme="light"])
 html[data-desk-colours="classic"][data-desk]:root[data-chat-theme="light"] .chat-surface {
   --chat-ink-4: #646f80; --chat-user: #e9edf3; --chat-user-ink: #111827; --chat-accent-wash: rgba(31, 41, 55, 0.05); --chat-accent-tint: rgba(31, 41, 55, 0.09);
 }
+/* An approval being answered: its buttons go grey at once instead of fading, so their words read all along. */
+html[data-desk-colours="classic"] [data-testid="chat-approval"] .chat-button[aria-disabled="true"] {
+  opacity: 1; background: var(--chat-fill-1); border-color: var(--chat-line); color: var(--chat-ink-3); transition: none;
+}
 
 /* ── What brought a gradient or a glow of its own ── */
 html[data-desk-colours="classic"] {
