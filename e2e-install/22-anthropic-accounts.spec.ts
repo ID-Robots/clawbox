@@ -387,7 +387,7 @@ async function openProviders(page: Page) {
   await page.getByTestId("app-launcher").getByRole("button", { name: /settings/i }).click();
   const settingsWindow = page.getByTestId("chrome-window-settings");
   await expect(settingsWindow).toBeVisible({ timeout: 10_000 });
-  await settingsWindow.getByRole("navigation").getByRole("button", { name: /Providers/ }).click();
+  await settingsWindow.getByTestId("settings-nav-ai").click();
   await expect(settingsWindow.getByTestId("ai-provider-list")).toBeVisible();
   await expect(settingsWindow.getByTestId("ai-provider-list-loading")).toHaveCount(0);
   return settingsWindow;
