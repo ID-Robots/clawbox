@@ -3,10 +3,11 @@
 //
 // A pool VM waits for its owner: tunnel up → a ready ping every 60 s → a 25 s
 // long-poll for a claim → the claim applied on this box → an ack to the portal.
-// Then the VM belongs to its owner: it never polls for a claim again, keeps the
-// ready ping going with state "claimed", reports the owner's first desktop
-// (the journey event) once the web server leaves the request for it, and
-// long-polls for a new sign-in link the portal issues the owner (TASK-3657).
+// Then the VM belongs to its owner: it keeps the ready ping going with state
+// "claimed", reports the owner's first desktop (the journey event) once the
+// web server leaves the request for it, and long-polls for a new sign-in link
+// the portal issues the owner (TASK-3657). While the owner has no password,
+// the claim long-poll goes on for a fresh one-time login (SPEC section 3a).
 //
 // The contract is docs/trial-vm SPEC sections 0-3 and the portal's routes under
 // /api/portal/trial-pool/ (ready, claim, claim-ack, journey, login-refresh and
@@ -49,6 +50,7 @@ export const DEFAULTS = {
   localUrl: "http://127.0.0.1",
   applyPath: "/setup-api/trial/apply",
   tunnelPath: "/setup-api/trial/tunnel",
+  reloginPath: "/setup-api/trial/relogin",
   loginRefreshPath: "/setup-api/trial/login-refresh",
   tunnelUrlFile: "/home/clawbox/clawbox/data/cloudflared/tunnel.url",
   buildInfoFile: "/home/clawbox/clawbox/.next/build-info.json",
@@ -56,6 +58,7 @@ export const DEFAULTS = {
   claimDir: "/run/clawbox-trial",
   claimFile: "claim.json",
   boxTunnelFile: "box-tunnel.json",
+  reloginFile: "relogin.json",
   claimedMarker: "/var/lib/clawbox/trial-claimed",
   /** Read by clawbox-setup and clawbox-gateway (the drop-in clawbox-trial-clawai.conf). */
   clawaiEnvFile: "/var/lib/clawbox/trial-clawai.env",
@@ -78,6 +81,8 @@ export const DEFAULTS = {
   /** Tries while the web server is not answering yet (it was just restarted); an answered failure is tried twice. */
   prepareAttempts: 10,
   ackBackoffMaxMs: 10_000,
+  /** How long the portal waits for a re-login's claim-ack (SPEC section 3a). */
+  reloginAnswerMs: 60_000,
   /**
    * The apply and the ack together, from the claim in hand: under the unit's
    * TimeoutStopSec=180 with room to spare. An ack still unanswered then is
@@ -104,6 +109,7 @@ const CLAWAI_TIERS = new Set(["free", "flash", "pro"]);
 const TUNNEL_URL_RE = /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:trycloudflare\.com|clawbox\.tech)$/;
 const LOCALE_RE = /^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})?$/;
 const SHA_RE = /^[0-9a-f]{7,40}$/;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 const SHA256_HEX_RE = /^[0-9a-fA-F]{64}$/;
 /** An error code the web server answered, passed on in an ack; anything else is `http_<status>`. */
 const CODE_RE = /^[a-z][a-z0-9_]{0,63}$/;
@@ -417,6 +423,8 @@ export function systemDeps(config, overrides = {}) {
     removeClaim: () => fs.rmSync(path.join(o.claimDir, o.claimFile), { force: true }),
     writeBoxTunnel: (boxTunnel) => writeClaimFile(o.claimDir, o.boxTunnelFile, boxTunnel),
     removeBoxTunnel: () => fs.rmSync(path.join(o.claimDir, o.boxTunnelFile), { force: true }),
+    writeRelogin: (relogin) => writeClaimFile(o.claimDir, o.reloginFile, relogin),
+    removeRelogin: () => fs.rmSync(path.join(o.claimDir, o.reloginFile), { force: true }),
     desktopReached: () => readSmallFile(o.desktopMarker, 256) !== null,
     version: () => readVersion(o.checkoutDir),
     sha: () => readBuildSha(o.buildInfoFile),
@@ -756,9 +764,151 @@ async function switchToNamedTunnel(deps, st, hostname, token, signal) {
   return true;
 }
 
+/** The web server's `trialPasswordPending()` (loopback, no bearer): true, false, or null when it did not say. */
+async function askPasswordPending(deps, signal) {
+  const o = deps.options;
+  try {
+    const res = await request(deps, `${o.localUrl}${o.reloginPath}`, { method: "GET", signal });
+    if (!res.ok) return null;
+    const body = await res.json();
+    return typeof body?.passwordPending === "boolean" ? body.passwordPending : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What the last claimed ping found; a re-login poll waiting for it to turn true goes on. */
+function setPasswordPending(st, pending) {
+  st.passwordPending = pending;
+  if (pending) st.wakeRelogin?.();
+}
+
+/**
+ * A fresh one-time login on the claim long-poll (SPEC section 3a):
+ * `{claimId, loginId, loginToken, loginTokenExpiresAt}`. For this box's claim,
+ * with a well-formed token and an ISO expiry not past, it is handed to the web
+ * server the way the claim is (a root-owned file, then
+ * `POST /setup-api/trial/relogin`), which stores its SHA-256 only while the
+ * owner has no password (`password_set` otherwise). Then answered on the
+ * claim-ack `{claimId, loginId, ok, error?}` within the portal's wait. The
+ * token is never logged.
+ */
+async function takeRelogin(deps, claimId, c) {
+  const o = deps.options;
+  if (!matches(ID_RE, c.claimId) || !matches(ID_RE, c.loginId)) {
+    deps.log("re-login refused by this box: missing or invalid ids");
+    return;
+  }
+  const receivedMs = deps.now();
+  const expires = matches(ISO_DATE_RE, c.loginTokenExpiresAt) ? Date.parse(c.loginTokenExpiresAt) : NaN;
+  let error = null;
+  if (c.claimId !== claimId) error = "claim_mismatch";
+  else if (!matches(TOKEN_RE, c.loginToken) || !Number.isFinite(expires) || expires <= receivedMs) error = "invalid_login";
+  else {
+    try {
+      deps.writeRelogin({ claimId, loginToken: c.loginToken, loginTokenExpiresAt: new Date(expires).toISOString() });
+      const res = await request(deps, `${o.localUrl}${o.reloginPath}`, { body: { claimId } });
+      let body = null;
+      try {
+        body = await res.json();
+      } catch {
+        /* below */
+      }
+      if (!res.ok || body?.ok !== true) error = typeof body?.code === "string" ? body.code : `http_${res.status}`;
+    } catch (err) {
+      error = "relogin_failed";
+      deps.log(`could not hand the re-login over: ${err?.code || err?.name || "error"}`);
+    } finally {
+      try {
+        deps.removeRelogin();
+      } catch (err) {
+        deps.log(`could not remove the re-login file: ${err?.code || err?.name || "error"}`);
+      }
+    }
+  }
+  deps.log(error ? `re-login ${short(c.loginId)} refused (${error})` : `re-login ${short(c.loginId)}: stored`);
+  const ack = { claimId: c.claimId, loginId: c.loginId, ok: !error, ...(error ? { error } : {}) };
+  const answerBy = receivedMs + o.reloginAnswerMs;
+  for (let attempt = 1; attempt <= o.ackAttempts; attempt += 1) {
+    const left = answerBy - deps.now();
+    if (left <= 0) break;
+    if ((await sendAck(deps, ack, Math.max(1_000, Math.min(o.requestTimeoutMs, left)))) !== "retry") return;
+    const wait = Math.min(backoffMs(attempt, { maxMs: o.ackBackoffMaxMs }), answerBy - deps.now());
+    if (wait > 0) await deps.sleep(wait);
+  }
+  deps.log(`re-login ${short(c.loginId)}: the portal did not take the answer in time`);
+}
+
+/**
+ * The claim long-poll of a claimed VM (SPEC section 3a), only while its last
+ * ready ping found the owner without a password of their own. A payload with
+ * a `loginId` is a fresh one-time login (`takeRelogin`); any other is not this
+ * box's to take and is left alone.
+ */
+async function pollRelogin(deps, st, claimId, signal) {
+  const { config, options: o } = deps;
+  let failures = 0;
+  while (!signal.aborted) {
+    if (st.passwordPending !== true) {
+      await new Promise((resolve) => {
+        const wake = () => {
+          signal.removeEventListener("abort", wake);
+          st.wakeRelogin = null;
+          resolve();
+        };
+        st.wakeRelogin = wake;
+        signal.addEventListener("abort", wake, { once: true });
+      });
+      continue;
+    }
+    const started = deps.now();
+    let res;
+    try {
+      res = await request(deps, `${config.portalUrl}${PORTAL.claimPath}?vmId=${encodeURIComponent(config.vmId)}`, {
+        method: "GET",
+        bearer: config.secret,
+        timeoutMs: (o.claimWaitSeconds + 10) * 1000,
+        signal,
+      });
+    } catch (err) {
+      if (signal.aborted) break;
+      failures += 1;
+      deps.log(`re-login poll failed: ${err?.name || "error"}`);
+      await deps.sleep(backoffMs(failures, { maxMs: o.backoffMaxMs }), signal);
+      continue;
+    }
+    if (res.status === 200) {
+      let body = null;
+      try {
+        body = await res.json();
+      } catch {
+        /* below */
+      }
+      const c = body && typeof body === "object" && body.claim && typeof body.claim === "object" ? body.claim : body;
+      if (!c || typeof c !== "object" || typeof c.loginId !== "string" || !c.loginId) {
+        failures += 1;
+        deps.log("claim poll: not a re-login, left alone");
+        await deps.sleep(backoffMs(failures, { maxMs: o.backoffMaxMs }), signal);
+        continue;
+      }
+      await takeRelogin(deps, claimId, c);
+    } else if (res.status !== 204) {
+      failures += 1;
+      deps.log(`re-login poll answered HTTP ${res.status}`);
+      const refused = res.status === 401 || res.status === 403 || !retryable(res.status);
+      await deps.sleep(backoffMs(failures, { maxMs: refused ? o.refusedBackoffMaxMs : o.backoffMaxMs }), signal);
+      continue;
+    }
+    failures = 0;
+    const elapsed = deps.now() - started;
+    if (elapsed < o.minClaimSpacingMs) await deps.sleep(o.minClaimSpacingMs - elapsed, signal);
+  }
+}
+
 /**
  * One ready ping: `{vmId, tunnelUrl, version, sha, state}`, and
- * `requestBoxTunnelToken` while the box is not on a named hostname. A
+ * `requestBoxTunnelToken` while the box is not on a named hostname; claimed,
+ * `passwordPending` as the web server answers it (`askPasswordPending`). A
  * `boxTunnel` in the answer is switched to before the next ping, which then
  * reports that hostname. Answers whether the portal took the ping.
  *
@@ -785,6 +935,8 @@ async function ping(deps, st, signal) {
   }
   st.deferred = false;
   const onNamed = /\.clawbox\.tech$/.test(st.tunnelUrl ?? "");
+  const passwordPending = st.state === "claimed" ? await askPasswordPending(deps, signal) : null;
+  if (st.state === "claimed") setPasswordPending(st, passwordPending === true);
   const res = await request(deps, `${config.portalUrl}${PORTAL.readyPath}`, {
     bearer: config.secret,
     body: {
@@ -793,6 +945,7 @@ async function ping(deps, st, signal) {
       version: deps.version() ?? "unknown",
       sha: deps.sha() ?? "unknown",
       state: st.state,
+      ...(typeof passwordPending === "boolean" ? { passwordPending } : {}),
       ...(onNamed ? {} : { requestBoxTunnelToken: true }),
     },
     signal,
@@ -1063,7 +1216,9 @@ export async function runAgent(deps, signal = new AbortController().signal) {
  * sent first (a failed claim's too, and nothing more for it), and a marker
  * the disk did not take is written again. Once the tunnel answers, the
  * long-poll for the owner's new sign-in links runs beside it all
- * (`pollLoginRefresh`, TASK-3657); a failed claim never starts it.
+ * (`pollLoginRefresh`, TASK-3657); a failed claim never starts it. While the
+ * owner has no password, the claim long-poll takes a fresh one-time login for
+ * them (`pollRelogin`).
  */
 export async function runClaimed(deps, signal = new AbortController().signal) {
   const { config, options: o } = deps;
@@ -1149,6 +1304,7 @@ export async function runClaimed(deps, signal = new AbortController().signal) {
   if (!signal.aborted) await owed();
   const st = { tunnelUrl: await waitForTunnel(deps, signal, owed), state: "claimed", handedTokens: new Set() };
   if (!st.tunnelUrl) return "stopped";
+  const relogins = pollRelogin(deps, st, record.claimId, signal).catch((err) => deps.log(`re-login poll stopped: ${err?.name || "error"}`));
   // The owner's new sign-in links, beside everything below: the tunnel answers, so the web server does.
   const refreshing = pollLoginRefresh(deps, signal).catch((err) => deps.log(`login refresh poll stopped: ${err?.name || "error"}`));
   let journeyDone = typeof record.journeyAt === "string" || !matches(ID_RE, record.journeyId);
@@ -1199,6 +1355,7 @@ export async function runClaimed(deps, signal = new AbortController().signal) {
     if (typeof record.clawaiReplayUntil === "number") until = Math.min(until, nextApply);
     await sleepUntil(until);
   }
+  await relogins;
   await refreshing;
   return "stopped";
 }

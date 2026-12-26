@@ -56,6 +56,7 @@ describe("proxy: the trial doors", () => {
     expect(unknown.status).toBe(401);
     expect(await shape("/setup-api/trial/apply", "POST")).toEqual(unknown);
     expect(await shape("/setup-api/trial/tunnel", "POST")).toEqual(unknown);
+    expect(await shape("/setup-api/trial/relogin", "POST")).toEqual(unknown);
     expect(await shape("/setup-api/trial/login-refresh", "POST")).toEqual(unknown);
   });
 
@@ -68,10 +69,11 @@ describe("proxy: the trial doors", () => {
     expect(new URL(unknown.location!, "http://localhost").pathname).toBe("/login");
   });
 
-  it("opens the agent's three hand-overs and the sign-in link, and nothing beside them, on a trial box", async () => {
+  it("opens the agent's four hand-overs and the sign-in link, and nothing beside them, on a trial box", async () => {
     trialOn = true;
     expect((await shape("/setup-api/trial/apply", "POST")).next).toBe("1");
     expect((await shape("/setup-api/trial/tunnel", "POST")).next).toBe("1");
+    expect((await shape("/setup-api/trial/relogin", "POST")).next).toBe("1");
     expect((await shape("/setup-api/trial/login-refresh", "POST")).next).toBe("1");
     expect((await shape("/trial-login?t=abc")).next).toBe("1");
     expect((await shape("/setup-api/trial/unknown", "POST")).status).toBe(401);
