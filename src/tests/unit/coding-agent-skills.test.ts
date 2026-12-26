@@ -147,7 +147,10 @@ describe("a run with one bundled skill switched on", () => {
     expect(fs.readFileSync(path.join(base, "memory", "CLAUDE.md"), "utf-8")).toBe("Always answer in haiku.\n");
     // Nothing of it outlives the run.
     expect(fs.readdirSync(streams()).filter((f) => f.includes(".skills-"))).toEqual([]);
-    expect(fs.existsSync(path.join(root, "data", "coding-agent-artifacts", argv[argv.indexOf("--add-dir") + 1].split("/").pop()!, ".clawbox-memory"))).toBe(false);
+    const artifacts = path.join(root, "data", "coding-agent-artifacts");
+    const runs = fs.readdirSync(artifacts);
+    expect(runs).toHaveLength(1);
+    expect(fs.existsSync(path.join(artifacts, runs[0], ".clawbox-memory"))).toBe(false);
   });
 
   it("starts as before with the experiment switched off again", async () => {
