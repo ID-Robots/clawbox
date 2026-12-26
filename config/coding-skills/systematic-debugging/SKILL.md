@@ -73,7 +73,7 @@ async function waitFor<T>(condition: () => T | undefined | null | false, what: s
   const start = Date.now();
   for (;;) {
     const result = condition();
-    if (result) return result;
+    if (result !== undefined && result !== null && result !== false) return result;
     if (Date.now() - start > timeoutMs) throw new Error(`Timed out after ${timeoutMs}ms waiting for ${what}`);
     await new Promise((r) => setTimeout(r, 10));
   }

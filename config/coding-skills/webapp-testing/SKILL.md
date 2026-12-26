@@ -30,19 +30,21 @@ Is it one static HTML file?
 
 ## The server
 
-Start it as a background child in the project folder, on a port that is free now (another run may have its own server up), keep its PID, and wait until YOUR server answers there instead of a fixed time:
+Start it as a background child in the project folder, on a port that is free now (another run may have its own server up), keep its process group, and wait until YOUR server answers there instead of a fixed time:
 
 ```bash
+NAME=web   # a second server: NAME=api, so that each has its own log and its own group to stop
+RUN="$CLAWBOX_RUN_ARTIFACTS_DIR/$NAME"; rm -f "$RUN.pid"
 PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-setsid npm run dev -- --port $PORT --host 127.0.0.1 > "$CLAWBOX_RUN_ARTIFACTS_DIR/server.log" 2>&1 & SERVER=$!
+setsid sh -c 'echo $$ > "$0"; exec "$@"' "$RUN.pid" npm run dev -- --port $PORT --host 127.0.0.1 > "$RUN.log" 2>&1 &
 # true when the program listening on the port belongs to the server started above
-mine() { ss -ltnHp "sport = :$PORT" | grep -oE 'pid=[0-9]+' | cut -d= -f2 | xargs -r ps -o pgid= -p | grep -qw "$SERVER"; }
-up() { mine && curl -s -m 2 -o /dev/null http://127.0.0.1:$PORT; }
+mine() { ss -ltnHp "sport = :$PORT" | grep -oE 'pid=[0-9]+' | cut -d= -f2 | xargs -r ps -o pgid= -p | grep -qw "$(cat "$RUN.pid")"; }
+up() { [ -s "$RUN.pid" ] && mine && curl -s -m 2 -o /dev/null http://127.0.0.1:$PORT; }
 for i in $(seq 60); do up && break; sleep 0.5; done
-up && echo "up: http://127.0.0.1:$PORT pid $SERVER" || { tail -n 40 "$CLAWBOX_RUN_ARTIFACTS_DIR/server.log"; kill -- -$SERVER; }
+up && echo "up: http://127.0.0.1:$PORT" || { tail -n 40 "$RUN.log"; kill -- -$(cat "$RUN.pid"); }
 ```
 
-A backend and a frontend: the same twice, backend first. The page never answers: read `server.log`, do not wait longer. Another program took the port first, or the server moved to another one (Vite does): run the block again, never test what answers on a port that is not yours. Give the server that port the way its framework takes it (a flag or the `PORT` variable). When the check is done, stop it with `kill -- -<pid>`: the minus reaches the whole group that `setsid` made, while `npm`'s PID alone would leave the server behind. Stop only what you started, never by name.
+A backend and a frontend: the same twice with two names, backend first, and both are stopped at the end. The page never answers: read the log, do not wait longer. Another program took the port first, or the server moved to another one (Vite does): run the block again, never test what answers on a port that is not yours. Give the server that port the way its framework takes it (a flag or the `PORT` variable). When the check is done, stop it with `kill -- -$(cat "$CLAWBOX_RUN_ARTIFACTS_DIR/web.pid")`: the minus reaches the whole group that `setsid` made, while `npm`'s PID alone would leave the server behind. `$!` is not that group in every shell, so the server writes it down itself. Stop only what you started, never by name.
 
 ## Look, then act
 
@@ -58,6 +60,7 @@ Spend the browser on ONE pass, one screenshot per state that matters: the normal
 The tools show the picture. Chrome from the shell shows the rest:
 
 ```bash
+URL=http://127.0.0.1:PORT/   # the address printed above, or file:///absolute/path/index.html for a static page
 PROFILE=$(mktemp -d)
 CHROME="$(command -v google-chrome-stable || command -v google-chrome) --headless=new --user-data-dir=$PROFILE --virtual-time-budget=5000"
 

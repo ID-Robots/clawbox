@@ -21,7 +21,7 @@ New features, bug fixes and behavior changes. Not for throwaway prototypes, gene
 
 - Tests only for the behavior you change, in the files you touch. Adding tests to code the task does not name is not part of it.
 - Use the project's own test runner and the place its tests already live. The project has none: do not add a framework. Write the test with what the language ships (`node --test`, `python3 -m unittest`).
-- The task names exactly which files to deliver and a test is not one of them: keep the test in `$CLAWBOX_RUN_ARTIFACTS_DIR`, importing the project's code by its absolute path, and say so.
+- The task names exactly which files to deliver and a test is not one of them: keep the test in `$CLAWBOX_RUN_ARTIFACTS_DIR`, importing the project's code by its absolute path, and say so. The project's runner finds no test there: copy it into the project's test folder to run it, and delete that copy after the last run, so that it is not delivered.
 - Wrote code before its test? Take back what YOU wrote in this run and start from the test. Never delete code that was there before you.
 
 ## Red-Green-Refactor

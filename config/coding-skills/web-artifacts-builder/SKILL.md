@@ -76,8 +76,16 @@ npm run build
 # files the page would need beside it: prints nothing
 find dist -type f ! -name index.html
 # addresses in your own source: only links a person clicks and `xmlns` names may be left
-grep -rnE "https?://|[\"'(]//" src index.html
+grep -rnE "https?://|[\"'(][[:space:]]*//" src index.html
+# the page in Chrome with everything outside the file refused: prints nothing
+T=$(mktemp -d)
+{ echo "<meta http-equiv='Content-Security-Policy' content=\"default-src data: blob: 'unsafe-inline' 'unsafe-eval'\">"; cat dist/index.html; } > $T/page.html
+$(command -v google-chrome-stable || command -v google-chrome) --headless=new --user-data-dir=$T/profile --virtual-time-budget=5000 \
+  --enable-logging=stderr --v=0 --dump-dom "file://$T/page.html" 2>&1 >/dev/null | grep 'Content Security Policy'
+rm -rf "$T"
 ```
+
+The last one also sees what a package brought in, but only for the first screen: the search in the source covers the rest.
 
 ## 4. Check it, once
 
