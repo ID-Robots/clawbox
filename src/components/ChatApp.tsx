@@ -1466,7 +1466,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           const state = payload.state as string
           // A send refused because its session's preparation changed is asked
           // again under the same key (TASK-3510): its broadcast twin ends nothing.
-          if (state === 'error' && payload.runId === runIdRef.current && isSessionPreparationRefusal(payload.errorMessage)) return
+          // One the gateway took and failed later ends here (TASK-4012).
+          if (state === 'error' && payload.runId === runIdRef.current && startingWaitRef.current && isSessionPreparationRefusal(payload.errorMessage)) return
           const msg = payload.message
           // The gateway reports a failed run TWICE (lib/chat-run-failure.ts):
           // the ledger settles it once, and says when this frame is the repeat.
