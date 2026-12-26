@@ -4556,7 +4556,7 @@ function ChromeDesktopInner() {
   const noticeTop = NOTICE_MARGIN + kioskBarInset + trialBannerInset + mainIns.top;
 
   if (!setupChecked || setupRequired) {
-    return <div className="bg-[var(--bg-deep)]" style={{ height: '100dvh' }} />;
+    return <div className="look-plain bg-[var(--bg-deep)]" style={{ height: '100dvh' }} />;
   }
 
   return (

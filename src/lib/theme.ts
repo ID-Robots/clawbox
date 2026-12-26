@@ -47,7 +47,11 @@ export function resolveTheme(theme: Theme): "dark" | "light" {
 
 /** The shipped look has one theme. */
 function apply(): void {
-  if (typeof document !== "undefined" && newLook) document.documentElement.dataset.deskTheme = resolveTheme(readTheme());
+  if (typeof document === "undefined" || !newLook) return;
+  const shown = resolveTheme(readTheme());
+  document.documentElement.dataset.deskTheme = shown;
+  // A phone's own bar around the page.
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", shown === "light" ? "#f5f6f8" : "#0a0f1a");
 }
 
 function announce(): void {
