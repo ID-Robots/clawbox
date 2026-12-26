@@ -156,13 +156,17 @@ import { splitEmailRefs, streamingEmailRefsText, dropUnfinishedDirective } from 
 import { EmailFullView } from '@/lib/chat-email'
 import {
   IDLE_STATUS,
+  LEVEL_EVERY_MS,
+  LISTEN_PENDING_MS,
   MAX_RECORDING_MS,
   classifyCaptureError,
+  createSpeechWatch,
   describeTranscribeFailure,
   pickRecordingMimeType,
   readCaptureAvailability,
   recordingFileName,
   type CaptureAvailability,
+  type SpeechVerdict,
   type VoiceState,
   type VoiceStatus,
 } from '@/lib/chat-voice-input'
@@ -318,6 +322,13 @@ type TurnOrigin = { voice?: boolean; asked?: boolean; runKey?: string }
 // and response body, while still guaranteeing that a browser-side stall ends
 // in the existing retry UI instead of spinning forever.
 const VOICE_TRANSCRIBE_TIMEOUT_MS = 180_000
+/**
+ * How to end the recording that is open on this page, whichever chat it is in
+ * (a tab's own window records too): a new one ends it first, so the page never
+ * has two microphones open. It is sent as its own Stop would, unless it is held:
+ * only the release sends that.
+ */
+let endOpenRecording: (() => void) | null = null
 // During a skill install the gateway restarts to load the new skill, so
 // extend the retry budget to quadruple so the chat reconnects automatically
 // once it comes back instead of forcing the user to click Try again.
@@ -448,6 +459,11 @@ interface ChatPopupProps {
   onBackToMain?: (session: string) => void
   /** The desktop asking the main chat to show one tab; `seq` makes a repeat a new request. */
   openTab?: { key: string; seq: number } | null
+  /**
+   * What the desktop's voice button can do here: null while this box cannot
+   * transcribe, else whether a recording is running (a press then sends it).
+   */
+  onVoiceState?: (state: 'ready' | 'recording' | null) => void
   /**
    * This popup is the SECOND chat of the main chat's split (TASK-3880): a
    * pinned popup, drawn in the part of the docked panel the split gives it
@@ -818,7 +834,7 @@ const dropHandoff = (key: string) => {
   releaseOwnPreviews(previewsOf(stash), null)
 }
 /** The chats on the page, for a file that lands after its tab has moved. */
-interface ComposerHost { session: () => string; add: (file: ChatAttachment) => void; stash: (key: string) => TabStash | undefined }
+interface ComposerHost { session: () => string; add: (file: ChatAttachment) => void; say: (text: string) => void; stash: (key: string) => TabStash | undefined }
 const composerHosts = new Set<ComposerHost>()
 /** An uploaded file goes to the tab it was added in, wherever that tab is now; a tab that is gone takes none. */
 function deliverAttachment(key: string, file: ChatAttachment): void {
@@ -828,6 +844,20 @@ function deliverAttachment(key: string, file: ChatAttachment): void {
   const kept = composerHandoffs.get(key) ?? hosts.map(h => h.stash(key)).find(Boolean)
   if (kept) kept.attachments = [...kept.attachments, file]
   else revokePreviews([file])
+}
+/**
+ * Spoken words go to the conversation they were said in, wherever that is now: sent
+ * by the chat that shows it, or in line for when its tab is opened (`waits`). A full
+ * line there takes none, so no message waiting in it is lost.
+ */
+function deliverSpoken(key: string, text: string): 'sent' | 'waits' | 'gone' {
+  const hosts = [...composerHosts]
+  const host = hosts.find(h => h.session() === key)
+  if (host) { host.say(text); return 'sent' }
+  const kept = composerHandoffs.get(key) ?? hosts.map(h => h.stash(key)).find(Boolean)
+  if (!kept || kept.queuedSends.length >= MAX_QUEUED_SENDS) return 'gone'
+  kept.queuedSends = [...kept.queuedSends, { id: uuid(), text: text.trim(), attachments: [], voice: true, asked: true }]
+  return 'waits'
 }
 /** Tabs deleted while the split or a window showed them: that chat leaves nothing behind. */
 const endedSplitTabs = new Set<string>()
@@ -1159,7 +1189,7 @@ function mainStripAt(x: number, y: number): HTMLElement | null {
   return null
 }
 
-function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, replySuggestions, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, onSplitShown, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow, onTabGone: onTabGoneProp, windowedSessions, paneBox, onBackToMain, openTab }: ChatPopupProps) {
+function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, replySuggestions, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, onSplitShown, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow, onTabGone: onTabGoneProp, windowedSessions, paneBox, onBackToMain, openTab, onVoiceState }: ChatPopupProps) {
   const { t, locale } = useT()
   // A tab opened in a window of its own (see `windowSession`). Fixed for the
   // popup's life: the desktop mounts one popup per window.
@@ -4949,7 +4979,23 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // A send still waiting for a starting gateway belongs to the conversation
     // being cleared: it must not land in the fresh one.
     startingWaitsRef.current.get(key)?.abort()
+    // Nor may words spoken in it. They are kept until it is cleared, so a
+    // refused restart loses none; Retry is offered only once that is known.
+    const ended = spokenInRef.current === key ? recorderRef.current : null
+    if (ended) {
+      interruptedRef.current = 'transcribe'
+      if (ended.state === 'recording') ended.stop()
+    } else if (!recorderRef.current && lastAudioRef.current?.key === key) {
+      transcribeAbortRef.current?.abort()
+      setVoice(prev => (prev.state === 'transcribing' ? { state: 'error', error: 'transcribe', message: null, canRetry: true } : prev))
+    }
     await adapter.resetSession()
+    // Its `stop` event may still be on its way: there is nothing to keep by then.
+    if (ended && (recorderRef.current ?? ended) === ended) cancelledRef.current = true
+    if (lastAudioRef.current?.key === key) {
+      lastAudioRef.current = null
+      setVoice(prev => (prev.state === 'error' ? IDLE_STATUS : prev))
+    }
     // The next turn opens a fresh session on whatever the header names.
     noteConversationModel(key)
     clearTranscript()
@@ -5613,7 +5659,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const cancelledStatusRef = useRef<VoiceStatus>(IDLE_STATUS)
   // The last recording, kept so a failed transcription can be retried without
   // making the user say it all again.
-  const lastAudioRef = useRef<{ blob: Blob; name: string } | null>(null)
+  const lastAudioRef = useRef<{ blob: Blob; name: string; key: string } | null>(null)
+  // The conversation this recording is for: the one it began in, unless the
+  // owner presses Send in another.
+  const spokenInRef = useRef('')
   // Bumped every time the microphone is released, which is every way out of a
   // capture including the panel closing and the component unmounting.
   //
@@ -5626,6 +5675,20 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // compares this counter against the value it captured and, if it moved,
   // stops the tracks it was just handed instead of recording with them.
   const captureGenerationRef = useRef(0)
+  // The generation a start already belongs to. One generation starts one
+  // capture: a second press landing before React has drawn the first finds it
+  // taken, instead of opening a second microphone over it.
+  const giveWayRef = useRef<() => void>(() => {})
+  const startedGenerationRef = useRef<number | null>(null)
+  // Why a recording ended without being sent, a dropped connection, no word
+  // noticed in it or a restart: the stop handler keeps the audio for Retry.
+  const interruptedRef = useRef<'connection' | 'empty' | 'transcribe' | null>(null)
+  // The shelf's voice button was pressed (when), and the chat is not connected
+  // yet: listening starts once it is, or not at all after LISTEN_PENDING_MS.
+  const [listenPending, setListenPending] = useState<number | null>(null)
+  // This recording ends itself after speech and a pause (createSpeechWatch):
+  // it is not held, and the browser lets the chat hear how loud it is.
+  const [sendsItself, setSendsItself] = useState(false)
   const sendVoiceTranscriptRef = useRef<(text: string) => void>(() => {})
   const transcribeAbortRef = useRef<AbortController | null>(null)
   // Hold to talk (src/lib/chat-hold-to-talk.ts): the mic button or the
@@ -6295,6 +6358,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     streamRef.current = null
     recorderRef.current = null
     if (stream) for (const track of stream.getTracks()) track.stop()
+    if (endOpenRecording === giveWayRef.current) endOpenRecording = null
   }, [])
 
   const abandonRecording = useCallback(() => {
@@ -6318,7 +6382,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     releaseMicrophone()
   }, [releaseMicrophone])
 
-  const transcribe = useCallback(async (blob: Blob, name: string) => {
+  const transcribe = useCallback(async ({ blob, name, key }: { blob: Blob; name: string; key: string }) => {
     const generation = captureGenerationRef.current
     const controller = new AbortController()
     const requestController = new AbortController()
@@ -6362,13 +6426,17 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         setVoice({ state: 'error', error: 'empty', message: null, canRetry: false })
         return
       }
-      setVoice(IDLE_STATUS)
-      lastAudioRef.current = null
       // A voice turn owns only the words captured by that recording. The
       // composer remains editable while transcription is in flight, so
       // merging its current value here would silently send and erase a draft
       // the user typed after pressing Stop.
-      sendVoiceTranscriptRef.current(text)
+      const went = deliverSpoken(key, text)
+      // Its conversation was closed meanwhile, or its line is full: the words
+      // go anywhere only when the owner asks for that, with Retry.
+      if (went === 'gone') { setVoice({ state: 'error', error: 'transcribe', message: null, canRetry: true }); return }
+      if (went === 'waits') setUnreadKeys(prev => new Set(prev).add(key))
+      setVoice(IDLE_STATUS)
+      lastAudioRef.current = null
     } catch {
       if (captureGenerationRef.current !== generation || controller.signal.aborted) return
       setVoice({ state: 'error', error: 'transcribe', message: null, canRetry: true })
@@ -6381,6 +6449,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
 
   const startRecording = useCallback(async () => {
     if (voice.state === 'recording' || voice.state === 'requesting') return
+    if (startedGenerationRef.current === captureGenerationRef.current) return
     // A new question starts here: the last answer stops talking, and does not
     // end up on the recording either.
     stopSpokenReply()
@@ -6396,9 +6465,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       return
     }
     if (availability !== 'ok') {
-      setVoice({ state: 'error', error: availability, message: null, canRetry: false })
+      setVoice({ state: 'error', error: availability, message: null, canRetry: lastAudioRef.current !== null })
       return
     }
+    // Another chat's recording on this page ends here.
+    if (endOpenRecording !== giveWayRef.current) endOpenRecording?.()
+    endOpenRecording = giveWayRef.current
+    startedGenerationRef.current = captureGenerationRef.current
     setVoice({ state: 'requesting', error: null, message: null, canRetry: false })
     // The earliest moment the box can know a spoken reply is coming. Kokoro's
     // server stops itself after five idle minutes, so without this the reply
@@ -6413,8 +6486,11 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     const generation = captureGenerationRef.current
     // A prompt answered after the capture was let go of: the composer goes back
     // to idle, unless whatever let go of it has already said something since
-    // (a held key released too soon says why — see cancelRecording).
-    const settledPrompt = (prev: VoiceStatus): VoiceStatus => (prev.state === 'requesting' ? IDLE_STATUS : prev)
+    // (a held key released too soon says why — see cancelRecording), or a newer
+    // start is asking for the microphone by now.
+    const settledPrompt = (prev: VoiceStatus): VoiceStatus => (
+      prev.state === 'requesting' && startedGenerationRef.current === generation ? IDLE_STATUS : prev
+    )
     let stream: MediaStream
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true })
@@ -6424,7 +6500,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // pinned to a panel nobody is looking at is waiting on screen the next
       // time it opens, describing a request that is no longer anyone's.
       if (captureGenerationRef.current !== generation) { setVoice(settledPrompt); return }
-      setVoice({ state: 'error', error: classifyCaptureError(err), message: null, canRetry: false })
+      releaseMicrophone()
+      setVoice({ state: 'error', error: classifyCaptureError(err), message: null, canRetry: lastAudioRef.current !== null })
       return
     }
     if (captureGenerationRef.current !== generation) {
@@ -6445,13 +6522,16 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // The stream is already open at this point; letting it stay open would
       // leave the microphone live with nothing on screen saying so.
       for (const track of stream.getTracks()) track.stop()
-      setVoice({ state: 'error', error: 'unsupported', message: null, canRetry: false })
+      releaseMicrophone()
+      setVoice({ state: 'error', error: 'unsupported', message: null, canRetry: lastAudioRef.current !== null })
       return
     }
     streamRef.current = stream
     recorderRef.current = recorder
     chunksRef.current = []
     cancelledRef.current = false
+    interruptedRef.current = null
+    spokenInRef.current = sessionKeyRef.current
     cancelledStatusRef.current = IDLE_STATUS
     recorder.ondataavailable = (event) => { if (event.data.size > 0) chunksRef.current.push(event.data) }
     recorder.onstop = () => {
@@ -6462,12 +6542,17 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       const type = recorder.mimeType || mimeType || 'audio/webm'
       const blob = new Blob(chunks, { type })
       if (blob.size === 0) {
-        setVoice({ state: 'error', error: 'empty', message: null, canRetry: false })
+        setVoice({ state: 'error', error: 'empty', message: null, canRetry: lastAudioRef.current !== null })
         return
       }
       const name = recordingFileName(type)
-      lastAudioRef.current = { blob, name }
-      void transcribe(blob, name)
+      const spoken = { blob, name, key: spokenInRef.current }
+      lastAudioRef.current = spoken
+      if (interruptedRef.current) {
+        setVoice({ state: 'error', error: interruptedRef.current, message: null, canRetry: true })
+        return
+      }
+      void transcribe(spoken)
     }
     recorder.onerror = () => {
       // `error` is not the end of the event sequence: the recorder still
@@ -6479,9 +6564,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       recorder.ondataavailable = null
       recorder.onstop = null
       chunksRef.current = []
-      lastAudioRef.current = null
       releaseMicrophone()
-      setVoice({ state: 'error', error: 'transcribe', message: null, canRetry: false })
+      setVoice({ state: 'error', error: 'transcribe', message: null, canRetry: lastAudioRef.current !== null })
     }
     try {
       recorder.start()
@@ -6493,9 +6577,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       recorder.onstop = null
       recorder.onerror = null
       chunksRef.current = []
-      lastAudioRef.current = null
       releaseMicrophone()
-      setVoice({ state: 'error', error: 'unsupported', message: null, canRetry: false })
+      setVoice({ state: 'error', error: 'unsupported', message: null, canRetry: lastAudioRef.current !== null })
       return
     }
     setVoice({ state: 'recording', error: null, message: null, canRetry: false })
@@ -6503,7 +6586,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
 
   const stopRecording = useCallback(() => {
     const recorder = recorderRef.current
-    if (!recorder || recorder.state === 'inactive') { releaseMicrophone(); setVoice(IDLE_STATUS); return }
+    if (!recorder || recorder.state === 'inactive') {
+      releaseMicrophone()
+      // Words kept from before this start stay kept.
+      setVoice(lastAudioRef.current ? { state: 'error', error: 'transcribe', message: null, canRetry: true } : IDLE_STATUS)
+      return
+    }
     // Cleared only for a recorder that is really still recording. One that is
     // already inactive was stopped by a cancel whose `stop` event has not been
     // delivered yet — a Stop click or a released hold landing in that gap used
@@ -6513,13 +6601,19 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     recorder.stop()
   }, [releaseMicrophone])
 
+  /** The owner's own Send: the words go to the conversation it is pressed in. */
+  const sendRecording = useCallback(() => {
+    spokenInRef.current = sessionKeyRef.current
+    stopRecording()
+  }, [stopRecording])
+
   // `next` is what the composer says once the capture has stopped: idle as a
   // rule, or the reason a held key's recording was not sent.
   const cancelRecording = useCallback((next: VoiceStatus = IDLE_STATUS) => {
     cancelledRef.current = true
     cancelledStatusRef.current = next
     const recorder = recorderRef.current
-    lastAudioRef.current = null
+    if (!next.canRetry) lastAudioRef.current = null
     if (recorder && recorder.state !== 'inactive') recorder.stop()
     else { releaseMicrophone(); setVoice(next) }
   }, [releaseMicrophone])
@@ -6535,10 +6629,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   useEffect(() => { startRecordingRef.current = startRecording }, [startRecording])
   const runHoldAction = useCallback((action: HoldAction) => {
     if (action === 'start') void startRecordingRef.current()
-    else if (action === 'finish') stopRecording()
+    else if (action === 'finish') sendRecording()
     else if (action === 'cancel') cancelRecording()
-    else if (action === 'tooShort') cancelRecording({ state: 'error', error: 'short', message: null, canRetry: false })
-  }, [stopRecording, cancelRecording])
+    else if (action === 'tooShort') cancelRecording({ state: 'error', error: 'short', message: null, canRetry: lastAudioRef.current !== null })
+  }, [sendRecording, cancelRecording])
   const applyHold = useCallback((event: HoldEvent) => {
     const before = holdRef.current
     const { hold, action } = stepHold(before, event)
@@ -6559,6 +6653,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     }
     runHoldAction(action)
   }, [runHoldAction])
+  useEffect(() => {
+    giveWayRef.current = () => { if (holdRef.current) applyHold({ type: 'interrupt' }); else stopRecording() }
+  }, [applyHold, stopRecording])
   // A capture that ended some other way while held — Stop or Cancel clicked,
   // the start refused, the cap reached — ends the hold with it, so the key's
   // release or a later blur cannot cancel a transcription already on its way.
@@ -6609,11 +6706,14 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     return true
   }, [])
   const cancelVoice = useCallback(() => {
+    setListenPending(null)
     // The Cancel link during a hold ends the hold with it, so the key's own
     // release that follows has nothing left to finish.
     if (holdRef.current) applyHold({ type: 'escape' })
+    // Nothing was recording yet: words kept from before the press stay kept.
+    else if (listenPending !== null && lastAudioRef.current) setVoice({ state: 'error', error: 'connection', message: null, canRetry: true })
     else cancelRecording()
-  }, [applyHold, cancelRecording])
+  }, [applyHold, cancelRecording, listenPending])
 
   // The key, Escape, and everything that takes a hold away without a release.
   // On the window's CAPTURE phase, ahead of the chat's own Escape (which would
@@ -6673,7 +6773,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const retryTranscribe = useCallback(() => {
     const last = lastAudioRef.current
     if (!last) { setVoice(IDLE_STATUS); return }
-    void transcribe(last.blob, last.name)
+    // Said in another conversation: that one is opened first (or its own window
+    // comes to the front), and gets the words. Only one that was closed
+    // meanwhile leaves them to this one.
+    if (last.key !== sessionKeyRef.current && (last.key === mainSessionKeyRef.current || tabsRef.current.some(tb => tb.key === last.key))) {
+      void switchSessionRef.current(last.key)
+    } else last.key = sessionKeyRef.current
+    void transcribe(last)
   }, [transcribe])
 
   const dismissVoiceError = useCallback(() => { lastAudioRef.current = null; setVoice(IDLE_STATUS) }, [])
@@ -6706,12 +6812,137 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     return () => clearTimeout(deadline)
   }, [voice.state, stopRecording])
 
+  // A recording nobody holds ends itself: sent once the person has spoken and
+  // then paused; not sent, only kept for Retry, when no word was noticed
+  // (createSpeechWatch). A held one ends on its release alone. The microphone is only listened to here for how
+  // loud it is, on the stream already being recorded. Where the browser gives
+  // no such reading, the recording waits for Stop, as it always did.
+  useEffect(() => {
+    const stream = streamRef.current
+    if (voice.state !== 'recording' || !stream || typeof AudioContext === 'undefined') return
+    const listen = (options?: AudioContextOptions) => {
+      let context: AudioContext | undefined
+      try {
+        context = new AudioContext(options)
+        // The longest look back there is (0.7 s at 48 kHz): a hidden tab's timers
+        // run once a second, and what was said since the last look is judged with
+        // it. At a faster rate one analyser holds less, so the next hears later.
+        const analysers: AnalyserNode[] = []
+        let node: AudioNode = context.createMediaStreamSource(stream)
+        while (analysers.length < Math.ceil(context.sampleRate / 48_000)) {
+          const analyser = context.createAnalyser()
+          analyser.fftSize = 32768
+          node.connect(analyser)
+          analysers.unshift(analyser)
+          const later = context.createDelay()
+          later.delayTime.value = analyser.fftSize / context.sampleRate
+          node.connect(later)
+          node = later
+        }
+        return { context, analysers }
+      } catch {
+        void context?.close()
+        return null
+      }
+    }
+    // 48 kHz whatever the device runs at, or the device's own rate where the
+    // browser takes a microphone at no other.
+    const ear = listen({ sampleRate: 48_000 }) ?? listen()
+    if (!ear) return
+    const { context, analysers } = ear
+    void context.resume().catch(() => { /* stays suspended: nothing is judged */ })
+    const samples = new Float32Array(analysers.length * 32768)
+    const perReading = Math.round(context.sampleRate * LEVEL_EVERY_MS / 1000)
+    const watch = createSpeechWatch()
+    let heardUntil: number | null = null
+    const timer = setInterval(() => {
+      // Between the recorder's end and the render that clears this timer there is
+      // nothing left to judge, and a second stop would drop the transcript.
+      if (recorderRef.current?.state !== 'recording') return
+      if (context.state !== 'running' || cancelledRef.current) return
+      // In another conversation than it began in, the recording waits for Send.
+      const here = sessionKeyRef.current === spokenInRef.current
+      setSendsItself(here)
+      analysers.forEach((analyser, i) => analyser.getFloatTimeDomainData(samples.subarray(i * 32768, (i + 1) * 32768)))
+      const now = Date.now()
+      const missed = Math.round((now - (heardUntil ?? now)) / LEVEL_EVERY_MS)
+      heardUntil = now
+      let verdict: SpeechVerdict = 'listening'
+      for (let ago = Math.min(Math.max(missed, 1), Math.floor(samples.length / perReading)) - 1; ago >= 0; ago--) {
+        const end = samples.length - ago * perReading
+        let sum = 0
+        for (let i = end - perReading; i < end; i++) sum += samples[i] * samples[i]
+        verdict = watch(Math.sqrt(sum / perReading), now - ago * LEVEL_EVERY_MS)
+      }
+      if (holdRef.current || verdict === 'listening') return
+      if (verdict === 'noSpeech') interruptedRef.current = 'empty'
+      if (verdict === 'noSpeech' || here) stopRecording()
+    }, LEVEL_EVERY_MS)
+    return () => {
+      clearInterval(timer)
+      setSendsItself(false)
+      void context.close().catch(() => { /* already closed */ })
+    }
+  }, [voice.state, stopRecording])
+
+  // The desktop's voice button (`listen` on OPEN_CHAT_EVENT; page.tsx opens the
+  // chat on the same event). Pressed again while recording, it sends at once.
+  useEffect(() => {
+    if (pinned) return
+    const handler = (e: Event) => {
+      if (!(e as CustomEvent<OpenChatDetail>).detail?.listen || !caps.canTranscribe) return
+      if (voice.state === 'recording') sendRecording()
+      else if (voice.state === 'idle' || voice.state === 'error') {
+        // Words kept for Retry are given up by the next recording, not by the press.
+        setVoice(IDLE_STATUS)
+        setListenPending((since) => since ?? Date.now())
+      }
+    }
+    window.addEventListener(OPEN_CHAT_EVENT, handler)
+    return () => window.removeEventListener(OPEN_CHAT_EVENT, handler)
+  }, [pinned, caps.canTranscribe, voice.state, sendRecording])
+  // The pending start: taken once the chat is open and connected — at once
+  // where there is no microphone to wait for, so the reason shows — and given
+  // up after LISTEN_PENDING_MS, so it never opens a microphone minutes later.
+  useEffect(() => {
+    if (listenPending === null) return
+    const left = listenPending + LISTEN_PENDING_MS - Date.now()
+    if (left > 0 && isOpen && (status === 'connected' || readCaptureAvailability() !== 'ok')) {
+      setListenPending(null)
+      void startRecordingRef.current()
+      return
+    }
+    const timer = setTimeout(() => {
+      setListenPending(null)
+      setVoice({ state: 'error', error: 'connection', message: null, canRetry: lastAudioRef.current !== null })
+    }, Math.max(0, left))
+    return () => clearTimeout(timer)
+  }, [listenPending, isOpen, status])
+  // A connection that drops takes the microphone with it: the chat is about to
+  // cover its composer with the reconnecting state, and nothing may record
+  // behind that. What was said is kept for Retry, never sent half finished.
+  useEffect(() => {
+    if (status === 'connected' || (voice.state !== 'recording' && voice.state !== 'requesting')) return
+    const recorder = recorderRef.current
+    if (cancelledRef.current && recorder) return
+    if (recorder && recorder.state !== 'inactive') {
+      interruptedRef.current = 'connection'
+      recorder.stop()
+    } else if (!recorder) {
+      releaseMicrophone()
+      setVoice({ state: 'error', error: 'connection', message: null, canRetry: lastAudioRef.current !== null })
+    }
+  }, [status, voice.state, releaseMicrophone])
+  const voiceForDesktop = !caps.canTranscribe ? null : voice.state === 'recording' ? 'recording' : 'ready'
+  useEffect(() => { onVoiceState?.(voiceForDesktop) }, [voiceForDesktop, onVoiceState])
+
   // Closing the panel, navigating away or unmounting must not leave the
   // microphone running or let its queued stop event upload abandoned audio.
   useEffect(() => () => abandonRecording(), [abandonRecording])
   useEffect(() => {
     if (isOpen) return
     abandonRecording()
+    setListenPending(null)
     setVoice(IDLE_STATUS)
   }, [isOpen, abandonRecording])
 
@@ -6720,7 +6951,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // would keep running with nothing left on screen to stop it. Nothing is
   // uploaded — there is no longer anything that could transcribe it.
   useEffect(() => {
-    if (caps.canTranscribe || voice.state === 'idle') return
+    if (caps.canTranscribe) return
+    setListenPending(null)
+    if (voice.state === 'idle') return
     abandonRecording()
     setVoice(IDLE_STATUS)
   }, [caps.canTranscribe, voice.state, abandonRecording])
@@ -8607,6 +8840,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     const host: ComposerHost = {
       session: () => windowSession ?? sessionKeyRef.current,
       add: file => setAttachments(prev => [...prev, file]),
+      say: text => sendVoiceTranscriptRef.current(text),
       stash: key => tabStashRef.current.get(key),
     }
     composerHosts.add(host)
@@ -9567,7 +9801,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       <ChatFullscreenButton fullscreen={fullscreenChat} onToggle={toggleFullscreenChat} size={size} />
     </>
   )
-  // Compact desktop mic; 44px in-flow phone target with shared recording feedback.
+  // A labelled mic on both: the phone's says it in one word and is 44px high.
   //
   // Both states take a press-and-hold (pressVoiceButton): the button must not
   // scroll the page, select text or open a long-press menu under a finger
@@ -9579,25 +9813,19 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         : t("chat.voice.stop")
       return (
         <button
-          onClick={(e) => { if (!clickWasThePress(e)) stopRecording() }}
+          onClick={(e) => { if (!clickWasThePress(e)) sendRecording() }}
           onPointerDown={pressVoiceButton}
           onContextMenu={(e) => e.preventDefault()}
           title={stopLabel}
-          aria-label={stopLabel}
+          aria-label={heldToSend ? stopLabel : `${t("chat.send")} — ${stopLabel}`}
           data-testid="voice-stop"
           data-size={large ? 'large' : 'compact'}
           data-held={heldToSend ?? undefined}
-          className={large ? `chat-voice-large chat-voice-large--recording${heldToSend ? ' chat-voice-large--held' : ''}` : undefined}
-          style={large ? HOLD_SURFACE_STYLE : {
-            ...HOLD_SURFACE_STYLE,
-            width: 36, height: 36, borderRadius: 10, border: 'none',
-            background: 'var(--chat-bad)', color: '#fff',
-            boxShadow: heldToSend ? '0 0 0 3px var(--chat-bad-edge)' : undefined,
-            cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-            flexShrink: 0,
-          }}
+          className={large ? `chat-voice-large chat-voice-large--recording${heldToSend ? ' chat-voice-large--held' : ''}` : 'chat-voice-pill'}
+          style={HOLD_SURFACE_STYLE}
         >
-          <span className="material-symbols-rounded" style={{ fontSize: large ? 38 : 20 }}>{large ? 'stop' : 'stop_circle'}</span>
+          <span className="material-symbols-rounded" style={{ fontSize: large ? 38 : 22 }}>{large ? 'stop' : 'stop_circle'}</span>
+          <span className="chat-voice-label" data-keep={t(large ? "chat.voice.short" : "chat.voice.message")}>{t("chat.send")}</span>
         </button>
       )
     }
@@ -9627,6 +9855,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           style={HOLD_SURFACE_STYLE}
         >
           <span className="material-symbols-rounded" style={{ fontSize: 38 }}>{icon}</span>
+          <span className="chat-voice-label">{t("chat.voice.short")}</span>
         </button>
       )
     }
@@ -9641,10 +9870,11 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         aria-keyshortcuts={HOLD_TO_TALK_KEY}
         data-testid="voice-record"
         data-size="compact"
-        className="chat-tool"
-        style={{ ...HOLD_SURFACE_STYLE, ...(voice.state === 'transcribing' ? { color: 'var(--chat-accent-ink)', opacity: 1 } : {}) }}
+        className="chat-voice-pill"
+        style={HOLD_SURFACE_STYLE}
       >
-        <span className="material-symbols-rounded" style={{ fontSize: 20 }}>{icon}</span>
+        <span className="material-symbols-rounded" style={{ fontSize: 22 }}>{icon}</span>
+        <span className="chat-voice-label">{t("chat.voice.message")}</span>
       </button>
     )
   }
@@ -10691,7 +10921,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           onOpenRemoteAccess={orgMember ? undefined : () => openFromChat(() => dispatchOpenSettingsSection('remote'))}
         />
       )}
-      {voice.state !== 'idle' && (
+      {(voice.state !== 'idle' || listenPending !== null) && (
         <div
           data-testid="voice-status"
           data-held={voice.state === 'recording' && heldToSend ? heldToSend : undefined}
@@ -10711,26 +10941,18 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
               ClawBox…" tells the owner a problem exists and hides the fix. */}
           <span style={voice.state === 'error'
             ? { flex: 1, whiteSpace: 'normal' }
-            : { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            : { flex: 1, minWidth: 0, display: 'flex', gap: 6, whiteSpace: 'nowrap' }}>
+            <span style={voice.state === 'error' ? undefined : { overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {listenPending !== null && t("chat.voice.opening")}
             {voice.state === 'requesting' && t("chat.voice.requesting")}
             {/* Held long enough that letting go SENDS: said in as many words,
-                with the way out. Before that — and for a click-started
-                capture — the plain "Recording". */}
-            {voice.state === 'recording' && <>{heldToSend === 'key'
+                with the way out. One that ends itself says that; before the
+                hold is long enough, or with no way to hear the pause, the
+                plain "Recording". */}
+            {voice.state === 'recording' && (heldToSend === 'key'
               ? t("chat.voice.holdingKey", { key: HOLD_TO_TALK_KEY })
-              : heldToSend === 'pointer' ? t("chat.voice.holding") : t("chat.voice.recording")}{' '}
-              {/* The clock is kept out of the accessibility tree, not out of
-                  the page. `role="status"` is implicitly atomic, so a live
-                  region re-announces ALL of its text on any change inside it:
-                  with the elapsed time in here the row would be read out in
-                  full every second, for as long as the capture runs — ten
-                  minutes of a screen reader talking over everything else the
-                  user is doing. Hidden, its ticking is not a change the tree
-                  can see, so the announcement fires on what a listener
-                  actually needs: the state going recording → transcribing →
-                  error. Sighted users lose nothing; this renders as before. */}
-              <RecordingClock />
-            </>}
+              : heldToSend === 'pointer' ? t("chat.voice.holding")
+              : sendsItself ? t("chat.voice.listening") : t("chat.voice.recording"))}
             {voice.state === 'transcribing' && t("chat.voice.transcribing")}
             {voice.state === 'error' && (
               voice.message
@@ -10738,18 +10960,31 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                 : voice.error === 'insecure' ? t("chat.voice.insecureContext")
                 : voice.error === 'unsupported' ? t("chat.voice.unsupported")
                 : voice.error === 'empty' ? t("chat.voice.nothingHeard")
+                : voice.error === 'connection' ? t("chat.voice.notConnected")
                 : voice.error === 'short' ? t("chat.voice.tooShort", { key: HOLD_TO_TALK_KEY })
                 : t("chat.voice.failed"))
             )}
+            </span>
+            {/* The clock is kept out of the accessibility tree, not out of
+                the page. `role="status"` is implicitly atomic, so a live
+                region re-announces ALL of its text on any change inside it:
+                with the elapsed time in here the row would be read out in
+                full every second, for as long as the capture runs — ten
+                minutes of a screen reader talking over everything else the
+                user is doing. Hidden, its ticking is not a change the tree
+                can see, so the announcement fires on what a listener
+                actually needs: the state going recording → transcribing →
+                error. Beside the sentence: a long one is cut, never the clock. */}
+            {voice.state === 'recording' && <>{' '}<RecordingClock /></>}
           </span>
-          {voice.state === 'recording' && (
+          {(voice.state === 'recording' || listenPending !== null) && (
             <button
               onClick={cancelVoice}
               data-testid="voice-cancel"
               className="chat-link-button"
             >{t("chat.voice.cancel")}</button>
           )}
-          {voice.state === 'error' && voice.canRetry && (
+          {voice.state === 'error' && voice.canRetry && !startingSession && (
             <button
               onClick={retryTranscribe}
               data-testid="voice-retry"
@@ -10886,8 +11121,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             text and Send, rather than on a row of its own (TASK-1003 — the
             lone centred mic cost a whole row of a phone screen and left dead
             space above and below it). Same button and same orange as before;
-            `[data-chat-mobile] .chat-composer-primary > button` sizes it to
-            the 44px tap target every control in this row gets. */}
+            `[data-chat-mobile] .chat-composer-primary > button` gives it
+            the 44px height every control in this row gets. */}
         {portraitComposer && hasComposerOptions && renderComposerToggle()}
         {portraitComposer && renderCameraButton()}
         {portraitComposer && (

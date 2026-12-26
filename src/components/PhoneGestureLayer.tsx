@@ -19,7 +19,7 @@
  * `touch-action: none` on the gesture zones, so the browser neither scrolls
  * nor zooms under a swipe and a mouse drags the same way a finger does.
  */
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useT } from "@/lib/i18n";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
 import {
@@ -196,6 +196,8 @@ const dockAppAt = (target: EventTarget) =>
 interface PhoneNavHandleProps {
   /** The dock in place of the handle: a swipe up from it is the handle's. */
   dock?: PhoneDock;
+  /** The dock's voice message button, beside the chat's own icon; absent where the box cannot transcribe. */
+  onVoice?: () => void;
   /** Opens the system panel; the dock's button for who cannot swipe. */
   onPanel?: () => void;
   /** An app (or the overview) fills the screen: the bar is only the handle strip, with back and recents beside it. */
@@ -212,7 +214,7 @@ interface PhoneNavHandleProps {
  * the open-apps row was; with an app open it is the whole bar. Upright, the
  * home screen has the dock instead: a row of apps, no handle drawn.
  */
-export function PhoneNavHandle({ dock, onPanel, compact = false, recentsOpen = false, onHome, onRecents, onBack }: PhoneNavHandleProps) {
+export function PhoneNavHandle({ dock, onVoice, onPanel, compact = false, recentsOpen = false, onHome, onRecents, onBack }: PhoneNavHandleProps) {
   const { t } = useT();
   const swipeRef = useRef<HandleSwipe | null>(null);
   const pointerRef = useRef<number | null>(null);
@@ -331,6 +333,7 @@ export function PhoneNavHandle({ dock, onPanel, compact = false, recentsOpen = f
   );
   if (dock) {
     // Out of sight until the keyboard is on them; a screen reader always finds them.
+    const cellWidth = `${100 / Math.max(1, dock.cols, dock.apps.length + (onVoice ? 1 : 0))}%`;
     const spare = "sr-only focus-visible:not-sr-only focus-visible:rounded-full focus-visible:bg-[#1e2939] focus-visible:px-4 focus-visible:py-2 text-sm text-white";
     return (
       <div
@@ -356,10 +359,11 @@ export function PhoneNavHandle({ dock, onPanel, compact = false, recentsOpen = f
         }}
       >
         <div aria-hidden="true" className="pointer-events-none absolute inset-x-2 top-0 h-[72px] rounded-[28px] bg-white/15" />
-        {dock.apps.map((app) => (
+        {dock.apps.map((app, i) => (
           // As wide as a column of the grid above; narrower only where the
-          // screen has fewer columns than the dock has apps.
-          <div key={app.id} className="relative flex h-[72px] min-w-0 items-center justify-center" style={{ width: `${100 / Math.max(1, dock.cols)}%` }}>
+          // screen has fewer columns than the dock has buttons.
+          <Fragment key={app.id}>
+          <div className="relative flex h-[72px] min-w-0 items-center justify-center" style={{ width: cellWidth }}>
             <button
               type="button"
               onClick={() => dock.onOpen(app.id)}
@@ -372,6 +376,22 @@ export function PhoneNavHandle({ dock, onPanel, compact = false, recentsOpen = f
               {app.icon}
             </button>
           </div>
+          {onVoice && i === 0 && (
+            <div className="relative flex h-[72px] min-w-0 items-center justify-center" style={{ width: cellWidth }}>
+              <button
+                type="button"
+                // A double press is one press, as on the shelf.
+                onClick={(e) => { if (e.detail < 2) onVoice(); }}
+                className="chat-voice-pill !h-14 !w-14 !p-0"
+                title={t("chat.voice.record")}
+                aria-label={t("chat.voice.record")}
+                data-testid="shelf-voice-button"
+              >
+                <span className="material-symbols-rounded" style={{ fontSize: 32 }} aria-hidden="true">mic</span>
+              </button>
+            </div>
+          )}
+          </Fragment>
         ))}
         <div className="absolute bottom-full right-3 flex gap-2">
           <button type="button" onClick={onPanel} className={spare} data-testid="shelf-panel-button">{t("shelf.systemPanel")}</button>

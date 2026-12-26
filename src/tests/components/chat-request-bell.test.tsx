@@ -200,7 +200,7 @@ describe.each(["popup", "page"] as const)("the bell in the %s", (surface) => {
     event("question.resolved", { id: cancelled.id, status: "cancelled" });
     expect(count()).toBe(2);
     await settle(450);
-    expect(count()).toBe(1);
+    await waitFor(() => expect(count()).toBe(1));
 
     // Answered on its own card, before the gateway's event says so.
     fireEvent.click(screen.getAllByTestId("chat-ask-user-option").find((el) => el.getAttribute("data-option-label") === "Yes")!);
