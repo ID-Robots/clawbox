@@ -1,0 +1,38 @@
+/**
+ * Coding Agent skills (TASK-3465), an experiment: the skills this build ships
+ * for coding runs (config/coding-skills/<id>/) and the switches over them.
+ * Pure — the settings page and the runner read the same list; what a run is
+ * actually given is made in coding-run-skills.ts.
+ */
+
+/**
+ * The box preference (`pref:ui_coding_skills`) that switches the experiment on
+ * — Settings → System update → Advanced options. Off until it is `true`.
+ */
+export const CODING_SKILLS_FLAG_PREF = "ui_coding_skills";
+
+/** Fired on `window`, with the new value as `detail`, after that switch is saved. */
+export const CODING_SKILLS_FLAG_EVENT = "clawbox:coding-skills-flag";
+
+/** The bundled skills by folder name, each with the keys of its name and its one line. */
+export const CODING_SKILL_KEYS: Readonly<Record<string, { name: string; about: string }>> = {
+  "verification-before-completion": {
+    name: "codingAgent.skills.verificationBeforeCompletion.name",
+    about: "codingAgent.skills.verificationBeforeCompletion.about",
+  },
+};
+
+export const CODING_SKILLS: readonly string[] = Object.keys(CODING_SKILL_KEYS);
+
+/** The switched-on skills in a stored value: bundled ones only, in the list's order. */
+export function enabledCodingSkillsFrom(raw: unknown): string[] {
+  return Array.isArray(raw) ? CODING_SKILLS.filter((id) => raw.includes(id)) : [];
+}
+
+export const CODING_SKILLS_REFUSAL = "Skills must name bundled skills, each true or false.";
+
+/** A change to the switches: bundled skills by id, each true or false. */
+export function isCodingSkillsPatch(raw: unknown): raw is Record<string, boolean> {
+  return typeof raw === "object" && raw !== null && !Array.isArray(raw)
+    && Object.entries(raw).every(([id, on]) => CODING_SKILLS.includes(id) && typeof on === "boolean");
+}

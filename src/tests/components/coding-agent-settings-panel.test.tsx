@@ -60,6 +60,7 @@ function stubFetch(
     /** Acceptance checks: absent unless a test says, as an older server answers. */
     acceptanceChecks?: boolean;
     acceptanceMinFiles?: number;
+    skills?: Record<string, boolean>;
     teamDynamic?: boolean;
     generateMedia?: boolean;
     realBrowser?: boolean;
@@ -127,6 +128,7 @@ function stubFetch(
   let reviewPass = status.reviewPass ?? false;
   let acceptanceChecks = status.acceptanceChecks;
   let acceptanceMinFiles = status.acceptanceMinFiles;
+  let skills = status.skills;
   let teamDynamic = status.teamDynamic;
   // The two that are ON when the device has never stored them.
   let generateMedia = status.generateMedia ?? true;
@@ -163,6 +165,7 @@ function stubFetch(
     reviewPass,
     ...(acceptanceChecks === undefined ? {} : { acceptanceChecks }),
     ...(acceptanceMinFiles === undefined ? {} : { acceptanceMinFiles }),
+    ...(skills === undefined ? {} : { skills }),
     // Absent unless the test says: an older server does not answer with it.
     ...(teamDynamic === undefined ? {} : { teamDynamic }),
     ...(opts.noGenerateMedia ? {} : { generateMedia }),
@@ -226,6 +229,7 @@ function stubFetch(
       if (typeof body.effort === "string") effort = body.effort;
       if (typeof body.reviewPass === "boolean") reviewPass = body.reviewPass;
       if (typeof body.acceptanceChecks === "boolean") acceptanceChecks = body.acceptanceChecks;
+      if (body.skills) skills = { ...skills, ...(body.skills as Record<string, boolean>) };
       if ("acceptanceMinFiles" in body) {
         const n = body.acceptanceMinFiles;
         if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > 100) {
@@ -871,6 +875,40 @@ describe("the automatic review pass", () => {
     stubFetch({ enabled: true, readiness: READY, reviewPass: true });
     render(<CodingAgentSettingsPanel />);
     expect(await screen.findByRole("switch", { name: REVIEW })).toHaveAttribute("aria-checked", "true");
+  });
+});
+
+describe("bundled skills (TASK-3465)", () => {
+  const ID = "verification-before-completion";
+  const NAME = translations.en["codingAgent.skills.verificationBeforeCompletion.name"];
+  /** The panel's own stub, plus the box preference that switches the experiment on. */
+  function stubWithFlag(on: boolean) {
+    stubFetch({ enabled: true, readiness: READY, skills: { [ID]: false } });
+    const panel = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => (
+      String(input) === "/setup-api/preferences?keys=ui_coding_skills" ? Response.json({ ui_coding_skills: on }) : panel(input, init)
+    )));
+  }
+
+  it("are not drawn while the experiment is off, and appear when it is switched on", async () => {
+    stubWithFlag(false);
+    render(<CodingAgentSettingsPanel />);
+    await screen.findByRole("switch", { name: translations.en["codingAgent.reviewPassLabel"] });
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith("/setup-api/preferences?keys=ui_coding_skills", expect.anything()));
+    expect(screen.queryByTestId("coding-agent-skills")).toBeNull();
+    act(() => { window.dispatchEvent(new CustomEvent("clawbox:coding-skills-flag", { detail: true })); });
+    expect(screen.getByTestId("coding-agent-skills")).toBeInTheDocument();
+  });
+
+  it("each have a switch with a name and one line, off until the owner switches it on", async () => {
+    stubWithFlag(true);
+    render(<CodingAgentSettingsPanel />);
+    const toggle = await screen.findByRole("switch", { name: NAME });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByText(translations.en["codingAgent.skills.verificationBeforeCompletion.about"])).toBeInTheDocument();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(posts).toEqual([{ url: "/setup-api/coding-agent/enable", body: { skills: { [ID]: true } } }]));
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
   });
 });
 
