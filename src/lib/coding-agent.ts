@@ -19171,14 +19171,14 @@ function retainRuns(list: CodingRun[], policy: HistoryPolicy): void {
   // A queued continuation starts from its original's record: it stays until the
   // continuation has started or been canceled, however long the queue (TASK-4006).
   const resumed = new Set(list.flatMap((run) => (run.status === "queued" && run.queued?.start?.resumeRunId ? [run.queued.start.resumeRunId] : [])));
-  // The limit is on history only: held runs, however many wait, never push the
-  // last finished ones out (TASK-4006).
-  let history = list.filter((run) => !resumed.has(run.id) && !heldOn(run) && !isPrPending(run.pr)).length;
-  while (history > MAX_RUNS_KEPT) {
+  // Queued runs are left out of the count: any number may wait now, and they
+  // must not push the finished history out of the list (TASK-4006).
+  let kept = list.filter((run) => run.status !== "queued").length;
+  while (kept > MAX_RUNS_KEPT) {
     const idx = findLastFinished(list, resumed);
     if (idx < 0) break;
     const [leaving] = list.splice(idx, 1);
-    history -= 1;
+    kept -= 1;
     if (!low && keepsOlderRuns(policy) && writeOlderRun(leaving as unknown as HistoryRecord)) continue;
     dropRun(leaving);
   }
