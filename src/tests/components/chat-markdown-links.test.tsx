@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { render } from "@/tests/helpers/test-utils";
-import { renderText } from "@/lib/chat-markdown";
+import { HttpsLinksOnly, renderText, renderUserText } from "@/lib/chat-markdown";
 
 /**
  * Bare URLs in the mascot chat must be clickable.
@@ -213,5 +213,107 @@ describe("the address of a markdown link", () => {
     const { container } = draw("[<img src=x onerror=alert(1)>](https://example.com)");
     expect(container.querySelector("img")).toBeNull();
     expect(links(container)).toEqual([{ href: "https://example.com", text: "<img src=x onerror=alert(1)>" }]);
+  });
+});
+
+/**
+ * TASK-1614: an https link is a chip. `data-chip` is the short label chat.css
+ * draws; the address stays the link's text, so it is what a copied line and the
+ * accessible name hold.
+ */
+describe("link chips", () => {
+  const REPO = "https://github.com/acme/widgets";
+  const chips = (container: HTMLElement) => [...container.querySelectorAll("a")].map((a) => [a.dataset.chipKind, a.dataset.chip]);
+
+  const CASES: [string, string, string][] = [
+    [`${REPO}/pull/1196`, "pull", "#1196"],
+    [`${REPO}/pull/1196/files?w=1#diff-1`, "pull", "#1196"],
+    [`${REPO}/issues/42`, "issue", "#42"],
+    [`${REPO}/issues/42#issuecomment-7`, "issue", "#42"],
+    [REPO, "repo", "widgets"],
+    [`${REPO}.git`, "repo", "widgets"],
+    [`${REPO}/commit/aa5a358d9c0ffee0123456789abcdef012345678`, "commit", "aa5a358"],
+    [`${REPO}/issues/new`, "web", "github.com"],
+    [`${REPO}/blob/main/README.md`, "web", "github.com"],
+    ["https://github.com/login/device", "web", "github.com"],
+    ["https://github.com/notifications/subscriptions", "web", "github.com"],
+    ["https://github.com.example.com/acme/widgets/pull/1", "web", "github.com.example.com"],
+    ["https://github.com@example.com/acme/widgets/pull/1", "web", "example.com"],
+    ["https://docs.example.com:8443/a/long/path?q=1", "web", "docs.example.com:8443"],
+  ];
+
+  it.each(CASES)("draws %s as a %s chip saying %s", (url, kind, label) => {
+    for (const drawn of [renderText(`see ${url} please`), renderUserText(`see ${url} please`)]) {
+      const { container, getByRole, unmount } = render(<div>{drawn}</div>);
+      const link = getByRole("link", { name: url });
+      expect(link).toHaveAttribute("href", url);
+      expect(link).toHaveAttribute("title", url);
+      expect(chips(container)).toEqual([[kind, label]]);
+      expect(container.textContent).toBe(`see ${url} please`);
+      unmount();
+    }
+  });
+
+  it("keeps a markdown link's own words, with its address in the accessible name", () => {
+    for (const drawn of [renderText(`see [the fix](${REPO}/pull/7)`), renderUserText(`see [the fix](${REPO}/pull/7)`)]) {
+      const { container, getByRole, unmount } = render(<div>{drawn}</div>);
+      expect(getByRole("link", { name: `the fix ${REPO}/pull/7` })).toHaveAttribute("href", `${REPO}/pull/7`);
+      expect(chips(container)).toEqual([["pull", undefined]]);
+      expect(container.textContent).toBe("see the fix");
+      unmount();
+    }
+  });
+
+  it("shortens a markdown link labelled with its own address, never one labelled with another", () => {
+    const { container } = draw(`[${REPO}/pull/7](${REPO}/pull/7) [https://a.example.com](https://b.example.com)`);
+    expect(chips(container)).toEqual([["pull", "#7"], ["web", undefined]]);
+  });
+
+  it("gives no chip to a link that is not https", () => {
+    const { container } = draw("[a](http://example.com) [b](mailto:owner@example.com) [c](/setup) [d](javascript:alert(1)) http://clawbox.local/setup");
+    expect(container.querySelectorAll("a").length).toBe(5);
+    expect(container.querySelector("[data-chip-kind]")).toBeNull();
+  });
+
+  it("links nothing the https-only gate refuses", () => {
+    const text = "http://example.com/x [y](http://example.com/y) javascript:alert(1)";
+    const { container } = render(<HttpsLinksOnly.Provider value={true}>{renderText(text)}</HttpsLinksOnly.Provider>);
+    expect(links(container)).toEqual([]);
+    expect(container.textContent).toBe("http://example.com/x y javascript:alert(1)");
+  });
+
+  it("leaves a card key as text", () => {
+    const { container } = render(<div>{renderText("TASK-123 is done")}{renderUserText("TASK-123 is done")}</div>);
+    expect(links(container)).toEqual([]);
+    expect(container.textContent).toBe("TASK-123 is doneTASK-123 is done");
+  });
+
+  it.each([
+    "http://example.com/x and clawbox.local/setup",
+    "[open](http://example.com) [open](javascript:alert(1)) javascript:alert(1)",
+    "run `curl https://example.com/x`",
+    "```\ncurl https://example.com/x\n```",
+    "~~~\ncurl https://example.com/x\n~~~",
+    "````\n```\ncurl https://example.com/x\n```\nhttps://example.com/y\n````",
+    "```\na\n```~\nhttps://example.com/x\n```",
+    "~~~\na\n~~~`\nhttps://example.com/x\n~~~",
+    "``echo `https://example.com` ``",
+    "````a ``` https://example.com/x````",
+    "**bold** # no heading\n- no list",
+  ])("draws the user's %j as typed, with no link", (text) => {
+    const { container } = render(<div>{renderUserText(text)}</div>);
+    expect(links(container)).toEqual([]);
+    expect(container.textContent).toBe(text);
+  });
+
+  it("links an address after the user's closed code", () => {
+    const { container } = render(<div>{renderUserText("```a``` https://a.example.com\n~~~\nb\n~~~~\nhttps://b.example.com ``c ` d`` https://c.example.com")}</div>);
+    expect(links(container).map((a) => a.text)).toEqual(["https://a.example.com", "https://b.example.com", "https://c.example.com"]);
+  });
+
+  it("keeps a bracket of the address inside the user's markdown link", () => {
+    const { container } = render(<div>{renderUserText("([Foo](https://example.org/Foo_(bar)))")}</div>);
+    expect(links(container)).toEqual([{ href: "https://example.org/Foo_(bar)", text: "Foo" }]);
+    expect(container.textContent).toBe("(Foo)");
   });
 });

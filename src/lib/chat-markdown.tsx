@@ -105,6 +105,67 @@ export function LinkGate({ href, link, text }: { href: string; link: React.React
   return <>{React.useContext(HttpsLinksOnly) && !/^https:\/\//i.test(href.trim()) ? text : link}</>;
 }
 
+/** First path segments of github.com that are its own pages, not an owner (`github.com/login/device`). */
+const GITHUB_PAGES = new Set([
+  "about", "account", "advisories", "apps", "codespaces", "collections", "customer-stories", "enterprise", "features",
+  "issues", "login", "marketplace", "notifications", "organizations", "orgs", "pulls", "resources", "search", "security",
+  "sessions", "settings", "site", "solutions", "sponsors", "stars", "topics", "trending", "users",
+]);
+
+/**
+ * What a link's chip shows (TASK-1614), read from the address alone — no
+ * request leaves for it, not even for a favicon: a GitHub pull request or issue
+ * is its number, a commit its short sha, a repository its name, any other https
+ * page its host. Null (http, mailto, a relative address): the link keeps its
+ * plain look.
+ */
+function linkChip(href: string): { kind: "pull" | "issue" | "commit" | "repo" | "web"; label: string } | null {
+  let url: URL;
+  try {
+    url = new URL(href);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:") return null;
+  if (url.host === "github.com" || url.host === "www.github.com") {
+    const [owner = "", repo = "", page, id = ""] = url.pathname.replace(/\/$/, "").split("/").slice(1);
+    if (owner && repo && !GITHUB_PAGES.has(owner.toLowerCase())) {
+      if (page === undefined) return { kind: "repo", label: repo.replace(/\.git$/, "") };
+      if (page === "pull" && /^\d+$/.test(id)) return { kind: "pull", label: `#${id}` };
+      if (page === "issues" && /^\d+$/.test(id)) return { kind: "issue", label: `#${id}` };
+      if (page === "commit" && /^[0-9a-f]{7,40}$/i.test(id)) return { kind: "commit", label: id.slice(0, 7) };
+    }
+  }
+  return { kind: "web", label: url.host };
+}
+
+/**
+ * One link. The chip is a look chat.css puts on it, inside a chat only: the
+ * icon and `data-chip`'s label are drawn by the stylesheet over an address that
+ * stays the link's text, so a copied line and a screen reader get the address
+ * itself. A markdown link keeps its own words beside the icon, and its address
+ * joins them in the accessible name.
+ */
+function chatLink(href: string, words: string, key?: string): React.ReactElement {
+  const chip = linkChip(href);
+  const address = chip !== null && WHOLE_URL_RE.test(words) && urlHref(words) === new URL(href).href;
+  return (
+    <a
+      key={key}
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="chat-md-link"
+      title={chip ? href : undefined}
+      data-chip-kind={chip?.kind}
+      data-chip={address ? chip.label : undefined}
+      aria-label={chip && !address ? `${words} ${href}` : undefined}
+    >
+      {address ? <span className="chat-md-link-address">{words}</span> : words}
+    </a>
+  );
+}
+
 function linkifyPlain(text: string, keyPrefix: string): React.ReactNode {
   if (!text) return text;
   BARE_URL_RE.lastIndex = 0;
@@ -124,7 +185,7 @@ function linkifyPlain(text: string, keyPrefix: string): React.ReactNode {
         key={`${keyPrefix}-url-${m.index}`}
         href={href}
         text={raw}
-        link={<a href={href} target="_blank" rel="noopener noreferrer" className="chat-md-link">{raw}</a>}
+        link={chatLink(href, raw)}
       />,
     );
     last = m.index + raw.length;
@@ -159,7 +220,7 @@ export function renderInline(text: string, keyPrefix: string) {
     const linkMatch = seg.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
     if (linkMatch) {
       const href = isSafeHref(linkMatch[2]) ? linkMatch[2] : "#";
-      return <a key={`${keyPrefix}-${j}`} href={href} target="_blank" rel="noopener noreferrer" className="chat-md-link">{linkMatch[1]}</a>;
+      return chatLink(href, linkMatch[1], `${keyPrefix}-${j}`);
     }
     return <span key={`${keyPrefix}-${j}`}>{linkifyPlain(seg, `${keyPrefix}-${j}`)}</span>;
   });
@@ -169,6 +230,35 @@ export function renderInline(text: string, keyPrefix: string) {
     React.isValidElement<{ href: string; children: React.ReactNode }>(node) && node.type === "a"
       ? <LinkGate key={node.key} href={node.props.href} text={node.props.children} link={node} />
       : node,
+  );
+}
+
+/**
+ * The user's code and markdown links. A fence is one the way `closesFence`
+ * reads it, and an open one runs to the end. A code span on one line closes at
+ * a run of exactly as many backticks as opened it.
+ */
+const USER_CODE_OR_LINK_RE = /(^[^\S\n]*(`{3,}(?![^\n]*`)|~{3,})[\s\S]*?(?:^[^\S\n]*(?![`~]*(?:`~|~`))\2[`~]*[^\S\n]*$|(?![\s\S]))|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\3(?!`)|```[\s\S]*?(?:```|(?![\s\S]))|\[[^[\]\n]+\]\(https:\/\/(?:[^()\s]|\([^()\s]*\))+\))/gm;
+
+/**
+ * The first `end` characters of the user's own message: the text as typed, with
+ * its https links drawn. No other markdown is read in it, code keeps its
+ * addresses as text, and so does an http address. Code is found in the whole
+ * text: the clamp may cut its close off.
+ */
+export function renderUserText(text: string, end = text.length): React.ReactNode {
+  let at = 0;
+  return (
+    <HttpsLinksOnly.Provider value={true}>
+      {text.split(USER_CODE_OR_LINK_RE).map((seg, i) => {
+        if (i % 4 > 1) return null; // the code's own marks, already in the segment before
+        const shown = seg.slice(0, Math.max(0, end - at));
+        at += seg.length;
+        if (i % 4 === 0) return <React.Fragment key={i}>{linkifyPlain(shown, `u-${i}`)}</React.Fragment>;
+        const link = shown.match(/^\[(.+)\]\((https:.+)\)$/);
+        return link && linkChip(link[2]) ? chatLink(link[2], link[1], `u-${i}`) : shown;
+      })}
+    </HttpsLinksOnly.Provider>
   );
 }
 

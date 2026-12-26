@@ -11,7 +11,7 @@ import { splitEmailRefs, streamingEmailRefsText } from '@/lib/chat-email-refs'
 import { EmailCard } from '@/lib/chat-email'
 import { splitDraftRefs, streamingDraftRefsText } from '@/lib/chat-email-draft-refs'
 import { EmailDraftCard } from '@/lib/chat-email-draft'
-import { renderText, audioLabel, type CommandLabels } from '@/lib/chat-markdown'
+import { renderText, renderUserText, audioLabel, type CommandLabels } from '@/lib/chat-markdown'
 import SpokenReplyPlayer from '@/components/SpokenReplyPlayer'
 import ChatNoticeActions from '@/components/ChatNoticeActions'
 import { samePlainData } from '@/lib/same-plain-data'
@@ -129,9 +129,10 @@ function ChatMessageRowImpl({
   const sentFiles = isUser ? (/^(?:📎 .+(?:\n|$))+/.exec(bodyText)?.[0] ?? '').split('\n').filter(Boolean).map(line => line.slice(3)) : [];
   const words = sentFiles.length ? bodyText.replace(/^(?:📎 .+(?:\n|$))+/, '') : bodyText;
   const isLongUser = isUser && words.length > USER_CLAMP_CHARS;
-  const shownText = isLongUser && !expanded
-    ? `${words.slice(0, USER_CLAMP_CHARS).trimEnd()}…`
-    : words;
+  const clamped = isLongUser && !expanded;
+  const shownText = clamped ? words.slice(0, USER_CLAMP_CHARS).trimEnd() : words;
+  // A word the clamp cut is no link: half an address opens another page.
+  const linkedLength = clamped && /\S/.test(words[USER_CLAMP_CHARS]) ? words.slice(0, USER_CLAMP_CHARS).search(/\S*$/) : shownText.length;
   // A line with nothing to act on is a whisper between turns; one that failed,
   // or that offers a way on, is a notice with an icon and its buttons.
   const isWhisper = isStopped || (isSystem && isSuccess);
@@ -238,7 +239,7 @@ function ChatMessageRowImpl({
             ))}
           </div>
         )}
-        {bodyText ? (isUser ? shownText : renderText(bodyText, t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, false, msg.role === 'assistant' ? commandLabels(t, terminal) : undefined)) : null}
+        {bodyText ? (isUser ? <>{renderUserText(words, linkedLength)}{shownText.slice(linkedLength)}{clamped && '…'}</> : renderText(bodyText, t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, false, msg.role === 'assistant' ? commandLabels(t, terminal) : undefined)) : null}
         {isLongUser && (
           <button
             type="button"

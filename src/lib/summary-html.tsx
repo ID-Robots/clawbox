@@ -385,6 +385,8 @@ function fill(node: React.ReactNode, held: React.ReactNode[], decode = true, inL
   for (const name of ["text", "link"]) {
     if (name in props) changed[name] = fill(props[name] as React.ReactNode, held, !inCode, label);
   }
+  // A chat link's spoken name is made of its label as typed, placeholders and all: the filled words name it here.
+  if (node.type === "a") changed["aria-label"] = undefined;
   if (!("children" in props)) return Object.keys(changed).length ? React.cloneElement(node, changed) : node;
   // Handed back as arguments, the way JSX passes several children: a list
   // item's marker and text carry no keys, and need none there.
