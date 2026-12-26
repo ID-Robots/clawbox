@@ -173,6 +173,12 @@ describe("a run with one bundled skill switched on", () => {
     }
   });
 
+  it("stays off when it is switched off while another change is being saved", async () => {
+    await lib.setCodingSkills({ [ID]: true });
+    await Promise.all([lib.setCodingSkills({ [ID]: false }), lib.setCodingSkills({})]);
+    expect(JSON.parse(fs.readFileSync(path.join(root, "data", "config.json"), "utf-8")).coding_agent_skills).toEqual([]);
+  });
+
   it("is left out, and the run starts as before, when the user's settings cannot be read", async () => {
     fs.writeFileSync(path.join(home, ".claude-ds", "settings.json"), "{ not json");
     await argvOf({});

@@ -3832,9 +3832,12 @@ function skillSwitches(raw: unknown): Record<string, boolean> {
 /** Switch bundled skills on or off for runs; the ones not named stay as they are. */
 export async function setCodingSkills(patch: unknown): Promise<Record<string, boolean>> {
   if (!isCodingSkillsPatch(patch)) throw new CodingAgentError("invalid", CODING_SKILLS_REFUSAL);
-  const next = { ...skillSwitches(await configGet(CODING_AGENT_SKILLS_CONFIG_KEY)), ...patch };
-  await configSet(CODING_AGENT_SKILLS_CONFIG_KEY, CODING_SKILLS.filter((id) => next[id]));
-  return next;
+  // One write at a time (fixRoundSettingsWrite): a change that read the list before another was saved would undo it.
+  return fixRoundSettingsWrite(async () => {
+    const next = { ...skillSwitches(await configGet(CODING_AGENT_SKILLS_CONFIG_KEY)), ...patch };
+    await configSet(CODING_AGENT_SKILLS_CONFIG_KEY, CODING_SKILLS.filter((id) => next[id]));
+    return next;
+  });
 }
 
 export async function getAutoPr(): Promise<boolean> {
