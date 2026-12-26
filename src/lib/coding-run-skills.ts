@@ -52,10 +52,20 @@ function runPermissions(permissions: Json, stateDir: string): Json {
   return Object.fromEntries(Object.entries(permissions).map(([key, value]) => [key, ["allow", "ask", "deny"].includes(key) && Array.isArray(value) ? value.map(anchored) : value]));
 }
 
+/** The user's sandbox settings: Claude Code reads a relative path in these lists from the folder of the settings file it is in, so each is written out from `stateDir`. */
+function runSandbox(sandbox: Json, stateDir: string): Json {
+  const absolute = (value: unknown) => (typeof value === "string" && !/^[/~]/.test(value) ? path.join(path.resolve(stateDir), value) : value);
+  const entry = (value: unknown) => (objectOf(value) === value ? { ...(value as Json), path: absolute((value as Json).path) } : absolute(value));
+  const lists = (group: unknown, keys: readonly string[]) =>
+    (objectOf(group) === group ? Object.fromEntries(Object.entries(group as Json).map(([key, value]) => [key, keys.includes(key) && Array.isArray(value) ? value.map(entry) : value])) : group);
+  return { ...sandbox, filesystem: lists(sandbox.filesystem, ["allowRead", "allowWrite", "ask", "denyRead", "denyWrite"]), credentials: lists(sandbox.credentials, ["files"]) };
+}
+
 /** The user's settings, from `stateDir`, for a run that does not load them itself — see the header. */
 function runSettings(user: Json, stateDir: string, hookSettings: string | null): Json {
   const rest = { ...user };
   if (objectOf(rest.permissions) === rest.permissions) rest.permissions = runPermissions(rest.permissions as Json, stateDir);
+  if (objectOf(rest.sandbox) === rest.sandbox) rest.sandbox = runSandbox(rest.sandbox as Json, stateDir);
   delete rest.enabledPlugins;
   delete rest.extraKnownMarketplaces;
   const run = objectOf(hookSettings ? JSON.parse(hookSettings) : null);

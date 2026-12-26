@@ -188,10 +188,10 @@ describe("a run with one bundled skill switched on", () => {
   });
 
   it("leaves nothing of a skills folder that could not be finished where the run can read it", async () => {
-    // Made last, after the user's CLAUDE.md has been copied: a rule that cannot be read.
+    // Made last, after the user's CLAUDE.md has been copied: a rule nobody can read, root included.
     const rules = path.join(home, ".claude-ds", "rules");
     fs.mkdirSync(rules);
-    fs.writeFileSync(path.join(rules, "locked.md"), "LOCKED\n", { mode: 0o000 });
+    fs.symlinkSync("loop.md", path.join(rules, "loop.md"));
     const seen = path.join(base, "seen.txt");
     const harness = path.join(home, ".local", "bin", "claude-ds");
     fs.writeFileSync(harness, fs.readFileSync(harness, "utf-8").replace("\n", `\nfind "${root}/data" -name .clawbox-memory -o -name '*.skills-*' > "${seen}"\n`));
@@ -244,6 +244,28 @@ describe("a run's own skills folder", () => {
     expect(settings.disableBundledSkills).toBe(true);
     expect(fs.statSync(skills.settingsFile).mode & 0o777).toBe(0o600);
     expect(fs.readFileSync(path.join(skills.memoryDir!, "CLAUDE.md"), "utf-8")).toBe("Always answer in haiku.\n");
+  });
+
+  it("keeps the user's relative sandbox paths about the folder they are about", async () => {
+    const state = path.join(home, ".claude-ds");
+    const file = path.join(state, "settings.json");
+    const sandbox = {
+      enabled: true,
+      filesystem: { denyRead: ["./secrets", "keys/**", "../up", "~/.aws", "/etc/x", "//etc/y"], allowRead: ["."], ask: ["a", { path: "./b", reason: "why" }], disabled: false },
+      credentials: { files: [{ path: "token", mode: "deny" }, { path: "~/.netrc", mode: "deny" }], envVars: [{ name: "KEY", mode: "deny" }] },
+    };
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf-8")), sandbox }));
+    const { skills } = await make();
+    expect(JSON.parse(fs.readFileSync(skills.settingsFile, "utf-8")).sandbox).toEqual({
+      enabled: true,
+      filesystem: {
+        denyRead: [`${state}/secrets`, `${state}/keys/**`, `${home}/up`, "~/.aws", "/etc/x", "//etc/y"],
+        allowRead: [state],
+        ask: [`${state}/a`, { path: `${state}/b`, reason: "why" }],
+        disabled: false,
+      },
+      credentials: { files: [{ path: `${state}/token`, mode: "deny" }, { path: "~/.netrc", mode: "deny" }], envVars: [{ name: "KEY", mode: "deny" }] },
+    });
   });
 
   it("keeps what the user's CLAUDE.md and rules @-import: Claude Code drops an import from the copy itself", async () => {
