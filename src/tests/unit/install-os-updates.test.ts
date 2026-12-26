@@ -77,7 +77,7 @@ beforeEach(() => {
       "-s "*) open ;;
       indextargets*) cat "$D/ubuntu-archives" ;;
       *" update"*|"update"*) cat "$D/update-says" 2>/dev/null; [ ! -e "$D/update-says" ] ;;
-      *--download-only*) [ ! -e "$D/download-slow" ] || exec sleep 20; [ ! -e "$D/download-fails" ] || { echo "E: Failed to fetch x"; exit 100; } ;;
+      *--download-only*) [ ! -e "$D/lists-change" ] || cat "$D/lists-change" >> "$D/waiting"; [ ! -e "$D/download-slow" ] || exec sleep 20; [ ! -e "$D/download-fails" ] || { echo "E: Failed to fetch x"; exit 100; } ;;
       *upgrade)
         cp "$D/held" "$D/held-during-install"
         cat "$D/install-says" 2>/dev/null
@@ -214,6 +214,38 @@ describe("os_updates_apply", () => {
     expect(r.status).not.toBe(0);
     expect(status("apply")).toMatchObject({ phase: "failed", step: "download", code: "download" });
     expect(text("installed")).toContain("curl 7.1");
+  });
+
+  it.each([
+    ["a new version of Ubuntu's own", "Inst wget [1.20] (1.21 Ubuntu:22.04/jammy-security [arm64])"],
+    ["another vendor's", "Inst google-chrome-stable [1] (2 Google LLC:stable [arm64])"],
+  ])("installs only what it looked at: lists that change during the download, with %s", (_what, line) => {
+    writeFileSync(at("lists-change"), `${line}\n`);
+    const foreign = line.includes("Google");
+    const r = run("step_os_updates_apply");
+    expect(r.status === 0, r.stderr).toBe(foreign);
+    if (foreign) {
+      expect(text("held-during-install")).toContain("google-chrome-stable");
+      expect(status("apply").packages.map((p) => p.name)).toEqual(["curl", "tzdata"]);
+    } else {
+      expect(status("apply")).toMatchObject({ phase: "failed", step: "download", code: "interrupted" });
+      expect(text("installed")).toContain("curl 7.1");
+    }
+    expect(text("installed")).not.toMatch(/google-chrome-stable 2|wget 1\.21/);
+    expect(held()).toEqual([]);
+  });
+
+  it("unpacks only what is on the disk already", () => {
+    expect(run("step_os_updates_apply").status).toBe(0);
+    expect(text("apt-calls").split("\n").filter((call) => / upgrade$/.test(call) && !/^-s |--download-only/.test(call)))
+      .toEqual([expect.stringContaining("--no-download upgrade")]);
+  });
+
+  it("says it is repairing while it finishes an install that was cut", () => {
+    const r = run("step_os_updates_check", 'recover_dpkg() { cp "$OS_UPDATES_DIR/check.json" "$OS_UPDATES_DIR/../during-repair.json"; }');
+    expect(r.status, r.stderr).toBe(0);
+    expect(JSON.parse(text("during-repair.json"))).toMatchObject({ phase: "running", step: "repair" });
+    expect(status("check")).toMatchObject({ phase: "done", packages: [{ name: "curl" }, { name: "tzdata" }] });
   });
 
   it("takes off what a killed run left held, and only that", () => {

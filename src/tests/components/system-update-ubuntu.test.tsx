@@ -115,6 +115,22 @@ describe("SystemUpdateApp — Ubuntu updates", () => {
     expect(await screen.findByTestId("ubuntu-update-progress", {}, { timeout: 4_000 })).toBeInTheDocument();
   });
 
+  it("follows an install whose start reached the box but whose answer was lost", async () => {
+    ubuntu = listed;
+    render(<SystemUpdateApp />);
+    fireEvent.click(await screen.findByRole("button", { name: "Update Ubuntu" }));
+    answer = () => {
+      ubuntu = { ...listed, running: { action: "apply", step: "download", detail: "", packages: [] } };
+      throw new TypeError("fetch failed");
+    };
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Install updates" }));
+    expect(await screen.findByTestId("ubuntu-update-error")).toHaveTextContent("Ubuntu could not be updated. Try again.");
+    expect(await screen.findByTestId("ubuntu-update-progress", {}, { timeout: 4_000 })).toBeInTheDocument();
+    ubuntu = { ...idle, apply: { ok: true, code: "", error: "", at: Date.now(), packages: [pkg("curl")] } };
+    await waitFor(() => expect(screen.queryByTestId("ubuntu-update-progress")).toBeNull(), { timeout: 4_000 });
+    expect(screen.queryByTestId("ubuntu-update-error")).toBeNull();
+  });
+
   it("draws nothing on a PC whose install has no such step", async () => {
     ubuntu = { ...idle, supported: false };
     render(<SystemUpdateApp />);

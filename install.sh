@@ -5041,7 +5041,12 @@ os_updates_begin() {
   if fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock >/dev/null 2>&1; then
     os_updates_fail_locked
   fi
+  # Its own step: the web server lets no restart land inside it (osUpdateInstalling).
+  OSU_STEP=repair
+  os_updates_write running
   recover_dpkg 8>&- || os_updates_fail dpkg "An earlier package install was interrupted and could not be repaired"
+  OSU_STEP=refresh
+  os_updates_write running
   os_updates_restore_holds || os_updates_fail failed "The package holds of an earlier run could not be taken off"
 
   os_updates_apt update --error-on=any || rc=$?
@@ -5114,7 +5119,7 @@ step_os_updates_check() {
 
 step_os_updates_apply() {
   (
-    local list="$OS_UPDATES_DIR/apply.list" name to missing="" rc=0 left said
+    local list="$OS_UPDATES_DIR/apply.list" name to missing="" rc=0 left said listed
     local -a upgrade=(-y --with-new-pkgs -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
     os_updates_begin apply
     if [ ! -s "$list" ]; then
@@ -5147,9 +5152,17 @@ step_os_updates_apply() {
       os_updates_fail download "The updates could not be downloaded: $said. Nothing was installed"
     fi
 
+    # The lists may have been refreshed under a long download: what is installed
+    # is what was looked at above, or nothing.
+    listed="$(cat "$list")"
+    os_updates_select
+    if [ "$(cat "$list")" != "$listed" ]; then
+      os_updates_fail interrupted "The package lists changed during the download. Nothing was installed"
+    fi
+
     OSU_STEP=install
     os_updates_write running
-    os_updates_apt "${upgrade[@]}" upgrade || rc=$?
+    os_updates_apt "${upgrade[@]}" --no-download upgrade || rc=$?
     if [ "$rc" -ne 0 ] && grep -q '^E: Could not get lock' "$OS_UPDATES_DIR/apt.out"; then os_updates_fail_locked; fi
 
     # Read back from dpkg, never from apt-get's exit code alone.

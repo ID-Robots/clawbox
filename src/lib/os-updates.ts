@@ -29,7 +29,7 @@ export interface OsPackage {
 
 interface OsUpdateRecord {
   phase: "running" | "done" | "failed";
-  /** refresh, download, install, finish. */
+  /** repair, refresh, download, install, finish. */
   step: string;
   code: string;
   error: string;
@@ -117,9 +117,12 @@ export function osUpdateRunning(): boolean {
   return runningAction() !== null;
 }
 
-/** Is an install going on? The box must not go down under it. */
+/** Are packages being changed: by an install, or by a check that repairs a cut one first? The box must not go down under it. */
 export function osUpdateInstalling(): boolean {
-  return runningAction() === "apply";
+  const action = runningAction();
+  if (action !== "check") return action === "apply";
+  const record = readRecord("check");
+  return record?.step === "repair" && alive("check", record);
 }
 
 function resultOf(action: OsUpdateAction): OsUpdateResult | null {

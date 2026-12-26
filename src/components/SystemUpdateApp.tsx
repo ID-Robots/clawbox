@@ -1120,6 +1120,8 @@ function UbuntuUpdateCard() {
       if (typeof data?.supported !== "boolean") return;
       setStatus(data);
       if (data.running?.action === "apply") setFollowed(true);
+      // The start whose answer was lost did reach the box.
+      if (data.running) setRefusal((was) => (was?.code === "" ? null : was));
       if (!data.rebootRequired) {
         restartAsked.current = 0;
         setRestarting(false);
@@ -1160,6 +1162,8 @@ function UbuntuUpdateCard() {
       await refresh();
     } catch {
       setRefusal({ code: "", error: "" });
+      // Only the answer may be lost: ask what the box is doing.
+      setUnread(true);
     } finally {
       setStarting(false);
     }

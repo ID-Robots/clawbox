@@ -164,6 +164,19 @@ describe("POST /setup-api/update/ubuntu", () => {
     await vi.waitFor(() => expect(lib.osUpdateRunning()).toBe(false));
   });
 
+  it("counts a check as one while it repairs what a cut install left", async () => {
+    const root = spawn("bash", ["-c", "read -r _", "--step", "os_updates_check"], { stdio: ["pipe", "ignore", "ignore"] });
+    try {
+      await vi.waitFor(() => expect(fs.readFileSync(`/proc/${root.pid}/cmdline`, "utf8")).toContain("--step"));
+      record("check", { phase: "running", step: "repair", pid: root.pid });
+      expect(lib.osUpdateInstalling()).toBe(true);
+      record("check", { phase: "running", step: "refresh", pid: root.pid });
+      expect(lib.osUpdateInstalling()).toBe(false);
+    } finally {
+      root.stdin.end("\n");
+    }
+  });
+
   it("reports the apt lock from the step's record", async () => {
     box.startRootStep.mockImplementation(async () => {
       record("apply", { phase: "failed", code: "apt_locked", error: "The apt lock is held", packages: [] });
