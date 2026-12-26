@@ -3842,7 +3842,7 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
     bus.send(REVIEWER, { type: "review", task_id: task.task_id, verdict: unread ? "rejected" : "accepted", notes: unread ?? ruleNotes(mode) });
     return true;
   }
-  const verdict = await reviewTask(team, task, source, { files, report: task.result ?? "", strayed: outsideHint(files, task.files_hint) }, starting, { workerRunId: workerId, ...(checkerMode ? { checker: true } : {}), ...(machineLost ? { machineLost } : {}) });
+  const verdict = await reviewTask(team, task, source, { files, report: task.result ?? "", strayed: outsideHint(files, task.files_hint) }, starting, { workerRunId: workerId, ...(checkerMode ? { checker: true } : {}), ...(machineLost ? { machineLost } : {}), ...(unread ? { unread } : {}) });
   if (team.stopRequested) return false;
   if (!underReview(board, task.task_id)) return true;
   postVerdict(team, task.task_id, verdict);
@@ -3884,17 +3884,19 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
  * instead, in the same throwaway checkout, on the checker's brief, whose list
  * alone is the verdict. `opts.workerRunId` is what the round hook is asked with.
  * `opts.machineLost`: the review it does again lost its machine (`adoptReview`), so it runs on the box.
+ * `opts.unread`: the review it does again follows one passed over unread (`adoptReview`): where
+ * this one cannot say either, the task is rejected and offered once more, never accepted by rule (`byRule`).
  */
-async function reviewTask(team: LiveTeam, task: TeamTask, source: CodingRunSource, work: { files: string[]; report: string; strayed: string[] }, starting: ReadonlySet<string>, opts: { workerRunId: string | null; checker?: boolean; machineLost?: boolean } = { workerRunId: null }): Promise<Ruled> {
+async function reviewTask(team: LiveTeam, task: TeamTask, source: CodingRunSource, work: { files: string[]; report: string; strayed: string[] }, starting: ReadonlySet<string>, opts: ReviewOpts = { workerRunId: null }): Promise<Ruled> {
   const { board, bus } = team;
   const role: RunTeam = { id: board.id, role: "reviewer", taskId: task.task_id };
   const who = opts.checker ? "checker" : "reviewer";
-  const noReviewer = (reason: string): { verdict: "accepted"; notes: string } => {
+  const noReviewer = (reason: string): Ruled => {
     team.uncountedAlerts += 1;
     bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `No ${who} for ${task.task_id}: ${reason}` });
     // Only a list the review would have been asked for (the prompt's own rule).
     if (opts.checker || checkerApplies(board, task.task_id, work.files)) leaveUnchecked(team, task.task_id, `the ${who} could not start: ${reason}`, null);
-    return { verdict: "accepted", notes: `Accepted by rule: the ${who} could not start.` };
+    return byRule(opts, { verdict: "accepted", notes: `Accepted by rule: the ${who} could not start.` });
   };
   // The shell reviewer's throwaway worktree of the team's branch, or null in place.
   let shell: ReviewCheckout | null = null;
@@ -3911,6 +3913,13 @@ async function reviewTask(team: LiveTeam, task: TeamTask, source: CodingRunSourc
   return reviewIn(team, task, source, work, starting, role, null, noReviewer, opts);
 }
 
+type ReviewOpts = { workerRunId: string | null; checker?: boolean; machineLost?: boolean; unread?: string };
+
+/** The rule's acceptance — or, after a review passed over unread (`opts.unread`), a rejection saying why. */
+function byRule(opts: ReviewOpts, ruled: Ruled): Ruled {
+  return opts.unread ? { verdict: "rejected", notes: `${opts.unread} Its review done again gave no verdict either: ${ruled.notes.replace(/^Accepted by rule: /, "")}` } : ruled;
+}
+
 /** `reviewTask`'s run, in the shell reviewer's checkout (`shell`) or, in place, the project. */
 async function reviewIn(
   team: LiveTeam,
@@ -3920,8 +3929,8 @@ async function reviewIn(
   starting: ReadonlySet<string>,
   role: RunTeam,
   shell: ReviewCheckout | null,
-  noReviewer: (reason: string) => { verdict: "accepted"; notes: string },
-  opts: { workerRunId: string | null; checker?: boolean; machineLost?: boolean },
+  noReviewer: (reason: string) => Ruled,
+  opts: ReviewOpts,
 ): Promise<Ruled> {
   const { board, bus } = team;
   // Where the review went: a re-ask continues its session there (the session is where its run ran).
@@ -4083,12 +4092,12 @@ async function reviewIn(
     if (checker) {
       // No verdict to ask again for: what the checker found decides, and an
       // answer with nothing found is "not checked" (`judgeChecks`).
-      return judgeChecks(team, task.task_id, { text: settled?.status === "completed" ? settled.resultText ?? settled.summary : null, runId: run.id, ended: settled?.status ?? "without a record" }, null, { inPlace: checker.shell === null, workerRunId: opts.workerRunId, mode });
+      return judgeChecks(team, task.task_id, { text: settled?.status === "completed" ? settled.resultText ?? settled.summary : null, runId: run.id, ended: settled?.status ?? "without a record" }, null, { inPlace: checker.shell === null, workerRunId: opts.workerRunId, mode, ...(opts.unread ? { unread: opts.unread } : {}) });
     }
     if (settled?.status !== "completed") {
       bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `The reviewer of ${task.task_id} (${run.id}) ended ${settled?.status ?? "without a record"}.` });
       if (listed.length) leaveUnchecked(team, task.task_id, `the reviewer ended ${settled?.status ?? "without a record"}`, run.id);
-      return { verdict: "accepted", notes: "Accepted by rule: the reviewer did not finish." };
+      return byRule(opts, { verdict: "accepted", notes: "Accepted by rule: the reviewer did not finish." });
     }
     const answer = await verdictOf(team, settled, `The reviewer of ${task.task_id}`, task.task_id, launch);
     if (answer === null) return { verdict: "accepted", notes: "The team was stopped during the review." };
@@ -4097,7 +4106,7 @@ async function reviewIn(
     if (!answer.ok) {
       bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: answer.alert });
       if (listed.length) leaveUnchecked(team, task.task_id, `the reviewer gave no verdict: ${answer.reason}`, run.id);
-      return { verdict: "accepted", notes: `Accepted by rule: ${answer.reason}` };
+      return byRule(opts, { verdict: "accepted", notes: `Accepted by rule: ${answer.reason}` });
     }
     if (!listed.length) return answer.verdict;
     return judgeChecks(team, task.task_id, { text: answer.text, runId: answer.runId }, answer.verdict, { inPlace: shell === null, workerRunId: opts.workerRunId, mode });
@@ -4327,7 +4336,7 @@ async function judgeChecks(
   taskId: string,
   said: { text: string | null; runId: string; ended?: string },
   verdict: Verdict | null,
-  opts: { inPlace: boolean; workerRunId: string | null; mode: ReviewMode },
+  opts: { inPlace: boolean; workerRunId: string | null; mode: ReviewMode; unread?: string },
 ): Promise<Ruled> {
   const row = team.board.tasks.find((t) => t.task_id === taskId);
   const a = row?.acceptance;
@@ -4339,7 +4348,7 @@ async function judgeChecks(
     : reviewChecks(said.text, a.checks, opts.inPlace, (text) => redactForRun(said.runId, opts.workerRunId ? redactForRun(opts.workerRunId, text) : text));
   if (!read.ok) {
     leaveUnchecked(team, taskId, read.reason, said.runId);
-    return verdict ?? { verdict: "accepted", notes: `Accepted by rule: its checker gave no result for its acceptance checks (${read.reason.replace(/\.+$/, "")}).${tail}` };
+    return verdict ?? byRule({ workerRunId: opts.workerRunId, ...(opts.unread ? { unread: opts.unread } : {}) }, { verdict: "accepted", notes: `Accepted by rule: its checker gave no result for its acceptance checks (${read.reason.replace(/\.+$/, "")}).${tail}` });
   }
   const now = Date.now();
   // Bounded and redacted before it is stored: the evidence quotes what the run's commands printed.

@@ -2943,6 +2943,33 @@ describe("picking a team back up after a restart (claimOrphanedTeams, resumeOrph
     expect(t1).toMatchObject({ attempts: 1, review: { verdict: "accepted", notes: who === "reviewer" ? "read afresh" : "Its acceptance checks passed: 3 passed. The plan asked for no reviewer run." }, acceptance: { state: "passed", rounds: 1, checkerRunId: t1.reviewRunId } });
   });
 
+  it.each([
+    ["could not start", "reviewer", null, null, "the reviewer could not start."],
+    ["did not finish", "reviewer", null, [{ status: "failed", error: "boom" }], "the reviewer did not finish."],
+    ["gave no verdict", "reviewer", null, [{ summary: "Looks fine." }, { summary: "Still fine." }], "The reviewer's answer holds no JSON object."],
+    ["could not start", "checker", noReviewers, null, "the checker could not start."],
+    ["did not finish", "checker", noReviewers, [{ status: "failed", error: "boom" }], "its checker gave no result for its acceptance checks (the checker ended failed). The plan asked for no reviewer run."],
+  ] as const)("rejects and offers the task once more, never accepted by rule, when the review done again after an unread %s's %s", async (_case, who, shape, answers, said) => {
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    const board = await interruptedWithChecks({ verdict: "accepted", notes: "index is right", checks: results("pass", "pass", "pass") }, shape);
+    Object.assign(runs.get("run-00000004")!, { outputUnread: true });
+    if (answers) reviews = [...answers];
+    else {
+      let t1Asks = 0;
+      runner.teamSpawnSlot.mockImplementation(async (r: { role: string; taskId: string | null }) => r.role === "reviewer" && r.taskId === "t1" && ++t1Asks === 1 ? { ok: false, wait: false, reason: "The coding agent is switched off." } : { ok: true });
+    }
+    team.claimOrphanedTeams();
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    const done = await finished(board.id);
+    const why = `t1 was not accepted: the output of its ${who} (run-00000004) could not be read after a restart.`;
+    const first = done.log.find((e) => e.type === "review" && e.task_id === "t1")!;
+    expect(first.message).toMatch(/^Task t1 rejected: /);
+    // The full notes go to t1's next worker.
+    const again = starts.filter((r) => (r.team as { role?: string; taskId?: string } | null)?.role === "worker" && (r.team as { taskId: string }).taskId === "t1");
+    expect(String(again.at(-1)?.task)).toContain(`${why} Its review done again gave no verdict either: ${said}`);
+    expect(done.tasks[0].attempts).toBe(2);
+  });
+
   it("offers a task once more, never accepted by rule, when its checker was passed over unread and its record names too few files for a checker", async () => {
     runner.getAcceptanceChecks.mockResolvedValue(true);
     const board = await interruptedWithChecks({ checks: results("pass", "pass", "pass") }, noReviewers);
