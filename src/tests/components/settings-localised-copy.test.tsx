@@ -82,7 +82,7 @@ describe("Settings copy comes from the locale pack", () => {
     pack.strings = GERMAN;
     vi.stubGlobal("fetch", vi.fn((input: string | URL | undefined) => {
       const url = String(input ?? "");
-      if (url === "/setup-api/system/hostname") return jsonResponse({ hostname: "clawbox", ipv4: "192.168.1.50" });
+      if (url === "/setup-api/system/hostname") return jsonResponse({ hostname: "clawbox", ipv4: "192.0.2.50" });
       if (url === "/setup-api/wifi/ethernet") return jsonResponse({ connected: true, iface: "eth0" });
       if (url === "/setup-api/wifi/status") return jsonResponse({ connected: false, ssid: null });
       if (url === "/setup-api/system/hotspot") return jsonResponse({ enabled: false, ssid: "ClawBox-Setup" });
@@ -112,7 +112,7 @@ describe("Settings copy comes from the locale pack", () => {
     // The name and the number, each with its own Copy.
     await waitFor(() => expect(screen.getAllByRole("button", { name: GERMAN["copy"] })).toHaveLength(2));
     expect(screen.getByRole("link", { name: "clawbox.local" })).toHaveClass("k-mono");
-    expect(screen.getByRole("link", { name: "192.168.1.50" })).toHaveClass("k-mono");
+    expect(screen.getByRole("link", { name: "192.0.2.50" })).toHaveClass("k-mono");
     expect(screen.getByText(/funktioniert auch in Netzwerken/)).toHaveTextContent("clawbox.local funktioniert auch in Netzwerken mit mDNS. Die IP kann sich ändern.");
   });
 

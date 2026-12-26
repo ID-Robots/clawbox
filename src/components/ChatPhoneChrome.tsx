@@ -521,7 +521,7 @@ export function ChatPhoneMenu({
           disabled={!connected}
           data-testid="chat-phone-menu-new"
           style={{
-            ...MENU_ROW_STYLE, width: '100%', background: 'var(--chat-accent-tint)', color: connected ? 'var(--chat-accent-ink)' : 'var(--chat-accent-ink)',
+            ...MENU_ROW_STYLE, width: '100%', background: 'var(--chat-accent-tint)', color: connected ? 'var(--chat-accent-ink)' : 'var(--chat-ink-3)',
             fontWeight: 600, cursor: connected ? 'pointer' : 'default',
           }}
         >
