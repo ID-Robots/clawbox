@@ -28,6 +28,23 @@ describe("how the demo opens", () => {
     expect(bare()).toMatchObject({ look: "classic", theme: "dark", wall: "current" });
   });
 
+  it("keeps the choice in the browser on a phone too, where the pretend box has put its own store over the page's", () => {
+    const own = window.localStorage, was = Object.getOwnPropertyDescriptor(window, "localStorage");
+    own.clear();
+    const kept = new Map<string, string>();
+    Object.defineProperty(window, "localStorage", { configurable: true, writable: true, value: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } } });
+    try {
+      keepDress({ look: "classic", theme: "light", wall: "current" });
+      expect(kept.size).toBe(0);
+    } finally {
+      if (was) Object.defineProperty(window, "localStorage", was);
+      else delete (window as { localStorage?: Storage }).localStorage;
+    }
+    expect(window.localStorage).toBe(own);
+    expect(own.getItem("clawbox.holidayDemo.dress")).toContain('"theme":"light"');
+    expect(readAsk(new URLSearchParams(""), keptDress())).toMatchObject({ look: "classic", theme: "light" });
+    own.clear();
+  });
 });
 
 type Rgb = [number, number, number];

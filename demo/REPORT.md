@@ -102,10 +102,10 @@ Scripts and pictures are in the run's evidence folder, `flat-evidence/`. Scripts
 | Chat contrast, `tools/chat.mjs`: all 91 scenes, both themes | words 4.5 or better once they have faded in; the small "waiting" ring is a sign and has 3.4 dark, 3.9 light |
 | Contrast of the desktop itself, `tools/shell-contrast.mjs`: taskbar, launcher, menus, tray, power, notices, Uninstall, phone bar and recents, both themes, both sizes | 34 views, all 4.5 or better. It found the initial of the signed-in person on the light taskbar at 2.98; that is fixed |
 | Home and Updates, 4 states, both themes, both sizes | 32 of 32 |
-| Demo bar and what it remembers | all pass |
+| Demo bar and what it remembers | all pass; on a phone, `tools/keep-phone.mjs`: opens dark, Light stays after a new visit to the bare address |
 | Crab and docked chat, on the page | all pass |
 | Today / New pressed with Files, the terminal and the map open, `tools/live.mjs` | the open window matches a freshly opened one, both ways |
-| c4 `new-look-first.test.tsx` | 11 of 11 |
+| c4 `new-look-first.test.tsx` | 12 of 12 |
 | "Today" against 28 pictures from before the work | 5 phone pictures identical; the rest differ only where things move (crab, meters, spinners, cursor, countdowns) or by up to 7 single points at an edge |
 | Tests of the touched files: 116 files | 1,931 pass, 14 fail; the same 14 fail without this work (they look for "Appearance" in Settings, now "Look and language") |
 | After the review fixes: tests of the files they touched | 178 of 178 |

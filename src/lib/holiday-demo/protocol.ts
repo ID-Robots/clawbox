@@ -20,11 +20,22 @@ export interface DemoDress { look: DemoLook; theme: DemoTheme; wall: DemoWall }
 /** What the page opens in with nothing in the address and nothing kept. */
 export const FIRST_DRESS: DemoDress = { look: "classic", theme: "dark", wall: "current" };
 const DRESS_KEY = "clawbox.holidayDemo.dress";
+/**
+ * The browser's own store, taken hold of when this file loads. On a phone the desktop runs in the page itself,
+ * and the pretend box (installDemoBox) then puts a store in memory in its place: what is kept there is gone on the next visit.
+ */
+const ownStore = ((): Storage | null => {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+})();
 
 /** This browser's last choice in the bar; what cannot be read is not there. */
 export function keptDress(): Partial<DemoDress> {
   try {
-    const kept = JSON.parse(window.localStorage.getItem(DRESS_KEY) ?? "null") as Partial<Record<keyof DemoDress, unknown>> | null;
+    const kept = JSON.parse(ownStore?.getItem(DRESS_KEY) ?? "null") as Partial<Record<keyof DemoDress, unknown>> | null;
     return {
       ...(kept?.look === "current" || kept?.look === "classic" ? { look: kept.look } : {}),
       ...(kept?.theme === "light" || kept?.theme === "dark" ? { theme: kept.theme } : {}),
@@ -36,7 +47,7 @@ export function keptDress(): Partial<DemoDress> {
 }
 export function keepDress({ look, theme, wall }: DemoDress): void {
   try {
-    window.localStorage.setItem(DRESS_KEY, JSON.stringify({ look, theme, wall }));
+    ownStore?.setItem(DRESS_KEY, JSON.stringify({ look, theme, wall }));
   } catch {
     // Storage refused (a private window): the choice lasts this visit, and stands in the address.
   }
