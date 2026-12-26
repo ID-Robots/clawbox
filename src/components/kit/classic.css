@@ -23,7 +23,7 @@ html[data-desk-colours="classic"] .k {
   --k-pop: #1f2a3c; --k-pop-shadow: 0 0 0 1px rgba(148, 163, 184, 0.24), 0 16px 40px -8px rgba(0, 0, 0, 0.55); --k-scrim: rgba(4, 7, 13, 0.66);
   --k-on: #ea650c; --k-on-edge: 0 0 #0000; --k-knob: #cbd3de; --k-knob-on: #ffffff; --k-knob-shadow: 0 0 #0000;
   --k-fill: #f97316; --k-fill-at: linear-gradient(#f97316, #f97316); --k-fill-good: #00b8a3; --k-fill-warn: #f59e0b; --k-fill-bad: #ef4444; --k-dial: #f97316;
-  --k-folder: #8695ab; --k-ring: #f97316; --k-ring-glow: 0 0 #0000; --k-accent: #ea580c; --k-thumb: #f1f5f9; --k-thumb-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  --k-folder: #f97316; --k-ring: #f97316; --k-ring-glow: 0 0 #0000; --k-accent: #ea580c; --k-thumb: #f1f5f9; --k-thumb-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
   --k-drawn: #2c3a4f; --k-drawn-edge: inset 0 0 0 1px rgba(148, 163, 184, 0.28); --k-lift: inset 0 0 0 1px rgba(148, 163, 184, 0.17);
   --k-picture: #0b111c; --k-on-picture: rgba(10, 15, 26, 0.86); --k-dot-shine: 0 0 #0000; --k-dot-halo: 0px; --k-flash-halo: 0 0 #0000;
   --k-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23a3aebd' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1.5 1.5 4.5 4.5 4.5-4.5'/%3E%3C/svg%3E");
@@ -38,6 +38,6 @@ html[data-desk-colours="classic"][data-desk-theme="light"] .k {
   --k-blue: #b93c07; --k-good: #0b6f66; --k-good-deep: #0d9488; --k-warn: #855000; --k-warn-deep: #d97706; --k-bad: #b31b1b; --k-bad-deep: #dc2626; --k-focus: #d9520a;
   --k-good-wash: rgba(13, 148, 136, 0.11); --k-warn-wash: rgba(217, 119, 6, 0.13); --k-bad-wash: rgba(220, 38, 38, 0.09); --k-blue-wash: rgba(71, 85, 105, 0.09); --k-tag: rgba(71, 85, 105, 0.13); --k-tag-ink: #334155;
   --k-pop: #ffffff; --k-pop-shadow: 0 0 0 1px rgba(31, 41, 55, 0.15), 0 16px 40px -10px rgba(17, 24, 39, 0.3); --k-scrim: rgba(17, 24, 39, 0.42);
-  --k-knob: #7c8798; --k-dial: #ea650c; --k-folder: #627187; --k-ring: #ea580c; --k-thumb: #ffffff; --k-thumb-shadow: 0 0 0 1px rgba(31, 41, 55, 0.35); --k-lift: inset 0 0 0 1px rgba(31, 41, 55, 0.12);
+  --k-knob: #7c8798; --k-dial: #ea650c; --k-folder: #f97316; --k-ring: #ea580c; --k-thumb: #ffffff; --k-thumb-shadow: 0 0 0 1px rgba(31, 41, 55, 0.35); --k-lift: inset 0 0 0 1px rgba(31, 41, 55, 0.12);
   --k-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%2356606f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1.5 1.5 4.5 4.5 4.5-4.5'/%3E%3C/svg%3E");
 }
