@@ -1,0 +1,1311 @@
+/**
+ * The secrets a run was handed, across a web server restart (TASK-3663).
+ *
+ * A run's secret values and its masking table live in the web server's memory
+ * only. A run that outlives a restart in its own scope is taken over by the
+ * next server, which reads its log on from where the last one stopped — and
+ * read it with an EMPTY table: whatever the run, or the checker judging it,
+ * printed from then on reached its progress, its summary and report.md in
+ * plain text.
+ *
+ * The restart is played the way coding-agent-acceptance.test.ts plays it: the
+ * runs file and the secret store put back as the last server left them while
+ * the run worked, the module's memory forgotten, the boot sweep. The run's
+ * process is the one thing that cannot live through the module reset, so its
+ * scope is answered for here (`unitActive`) and what it prints after the
+ * restart is written into its log by the test — the bytes a live harness
+ * would have written there.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "child_process";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { saveEnv } from "@/tests/helpers/env";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 40_000 });
+
+const announceCodingAgent = vi.hoisted(() => vi.fn(async (run: { id: string; status: string }) => { void run; }));
+vi.mock("@/lib/coding-agent-notify", () => ({ announceCodingAgent, announceCodingRunToChat: vi.fn(async () => {}), announceAnthropicLimit: vi.fn(async () => {}) }));
+vi.mock("@/lib/mem-available", () => ({ memAvailableMb: vi.fn(async () => 8000) }));
+vi.mock("@/lib/project-icon", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/project-icon")>()),
+  ensureProjectIcon: vi.fn(async () => ({ icon: "skipped", favicon: false })),
+}));
+/** A settle's commit waits on `commit.hold` when a test sets it: the pause between two turns, held open. It commits as `commit.sha` when a test sets that. */
+const commit = vi.hoisted(() => ({ hold: null as null | (() => Promise<void>), sha: null as null | string }));
+vi.mock("@/lib/coding-git", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-git")>()),
+  commitRunWork: vi.fn(async () => {
+    const hold = commit.hold;
+    commit.hold = null;
+    await hold?.();
+    return commit.sha ? { committed: true, sha: commit.sha, initialized: false } : { committed: false, reason: "no_changes" };
+  }),
+  newestCommitSince: vi.fn(async () => null),
+}));
+// Awaited by the next spawn's preparation (prepareRunMcp), after its secrets
+// were resolved and before a resume shifts its start past the pause.
+const mcpPlan = vi.hoisted(() => ({ hold: null as null | (() => Promise<void>) }));
+vi.mock("@/lib/project-mcp-servers", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/project-mcp-servers")>();
+  return {
+    ...real,
+    resolveRunMcpPlan: vi.fn(async (project: string | null) => {
+      const hold = mcpPlan.hold;
+      mcpPlan.hold = null;
+      await hold?.();
+      return real.resolveRunMcpPlan(project);
+    }),
+  };
+});
+/** GitHub's auto-merge as a test sets it: not read unless `facts` says, a turn-off answered with `off` and counted. */
+const autoMerge = vi.hoisted(() => ({ facts: { error: "not read in this test" } as unknown, off: { ok: true } as unknown, offCalls: 0 }));
+vi.mock("@/lib/coding-pr", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-pr")>()),
+  // Reached only with the auto-PR switch on: the run's own branch, its pull request opened at the settle, its checks not read here.
+  openPullRequest: vi.fn(async () => ({ ok: true, number: 7, url: "https://github.com/o/r/pull/7" })),
+  startRunBranch: vi.fn(async ({ runId }: { runId: string }) => ({ ok: true, branch: `clawbox/${runId}`, base: "beta" })),
+  readPullRequest: vi.fn(async () => ({ error: "not read in this test" })),
+  readAutoMergeFacts: vi.fn(async () => autoMerge.facts),
+  disableAutoMerge: vi.fn(async () => {
+    autoMerge.offCalls += 1;
+    return autoMerge.off;
+  }),
+}));
+
+/**
+ * systemd, as far as this file needs it: a run started here is a plain child
+ * (no host scope), and the scope of a run the last server left is up until
+ * the test ends it — which is how the run's end reaches the reattach watch.
+ */
+const scopes = vi.hoisted(() => ({ active: new Set<string>() }));
+vi.mock("@/lib/coding-run-unit", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-run-unit")>()),
+  probeSystemdRun: async () => ({ available: false, path: null, detail: "no scopes in this test" }),
+  unitActive: async (unit: string) => scopes.active.has(unit),
+  findRunScopeUnit: async () => null,
+  stopUnit: async (unit: string) => {
+    scopes.active.delete(unit);
+    return true;
+  },
+  unitGone: async (unit: string) => !scopes.active.has(unit),
+  runScopesGone: async () => true,
+}));
+
+type Lib = typeof import("@/lib/coding-agent");
+type Run = NonNullable<ReturnType<Lib["getRun"]>>;
+
+let lib: Lib;
+let base: string;
+let home: string;
+let root: string;
+let binDir: string;
+let restore: () => void;
+
+const END = "<<<clawbox-entry-end>>>";
+const STORED = "stored-deploy-token-0123456789abcdef";
+const ONE_RUN = "one-run-token-fedcba9876543210";
+
+const runsFile = () => path.join(root, "data", "coding-agent-runs.json");
+const secretsFile = () => path.join(root, "data", "secrets.json");
+const streamLog = (id: string) => path.join(root, "data", "coding-agent-streams", `${id}.jsonl`);
+const unitOf = (id: string) => `clawbox-run-${id}-r1.scope`;
+
+function stream(lines: unknown[]): string {
+  return `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`;
+}
+const init = (session: string) => ({ type: "system", subtype: "init", session_id: session, model: "deepseek-v4-flash", permissionMode: "acceptEdits" });
+const said = (text: string) => ({ type: "assistant", message: { id: `msg-${text.length}`, content: [{ type: "text", text }] } });
+const result = (text: string) => ({ type: "result", subtype: "success", is_error: false, result: text, num_turns: 1 });
+const verdict = (evidence: string) => `I ran the checks.\n${JSON.stringify({ checks: [{ id: "c1", result: "pass", evidence }, { id: "c2", result: "pass", evidence: "ran it, as expected" }] })}`;
+
+function turns(kind: "builder" | "checker"): number {
+  const file = path.join(base, `${kind}.count`);
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf-8").split("\n").filter(Boolean).length : 0;
+}
+
+/**
+ * The one harness, as coding-agent-acceptance.test.ts has it: a checker's turn
+ * is the one whose task opens with "Acceptance check of run-"; turn `n` runs
+ * `<kind>-<n>.sh` when there is one and answers `<kind>-<n>.jsonl`.
+ */
+function installHarness(): void {
+  fs.writeFileSync(path.join(binDir, "claude"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+  fs.writeFileSync(path.join(binDir, "claude-ds"), [
+    "#!/usr/bin/env bash",
+    'STDIN="$(head -n 1)"',
+    `B=${JSON.stringify(base)}`,
+    `printf '%s\\n%s\\n' "$STDIN" '${END}' >> "$B/stdin.log"`,
+    'if [[ "$STDIN" == *"Acceptance check of run-"* ]]; then K=checker; else K=builder; fi',
+    'echo x >> "$B/$K.count"; N=$(wc -l < "$B/$K.count" | tr -d " ")',
+    'if [ -f "$B/$K-$N.sh" ]; then source "$B/$K-$N.sh"; fi',
+    'if [ -f "$B/$K-$N.jsonl" ]; then cat "$B/$K-$N.jsonl"; else cat "$B/$K.jsonl"; fi',
+    "exit 0",
+  ].join("\n"), { mode: 0o755 });
+  fs.writeFileSync(path.join(base, "builder.jsonl"), stream([init("sess-builder"), result("Done.")]));
+  fs.writeFileSync(path.join(base, "checker.jsonl"), stream([init("sess-checker"), result("I could not decide.")]));
+}
+
+/** Turn `n` of `kind` waits — bounded, 30 s — so its run is live when the "server" goes. */
+function hold(kind: "builder" | "checker", n: number): void {
+  const gate = path.join(base, `release-${kind}-${n}`);
+  fs.writeFileSync(path.join(base, `${kind}-${n}.sh`), `for i in $(seq 1 600); do [ -f ${JSON.stringify(gate)} ] && break; sleep 0.05; done\n`);
+}
+
+/** As `hold`, for builder turn 1 — which first says its session, so its record has one to carry on in. */
+function holdAfterInit(): void {
+  hold("builder", 1);
+  const wait = fs.readFileSync(path.join(base, "builder-1.sh"), "utf-8");
+  fs.writeFileSync(path.join(base, "builder-1.sh"), `printf '%s\\n' '${JSON.stringify(init("sess-builder"))}'\n${wait}`);
+}
+
+function writeConfig(cfg: Record<string, unknown>): void {
+  fs.mkdirSync(path.join(root, "data"), { recursive: true });
+  fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({ clawai_token: "claw_test_token", coding_agent_enabled: true, coding_agent_review_rounds: 0, ...cfg }), "utf-8");
+}
+
+function makeProject(id: string): string {
+  const dir = path.join(root, "data", "code-projects", id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "project.json"), JSON.stringify({ projectId: id, name: id }));
+  fs.writeFileSync(path.join(dir, "index.html"), "<html></html>");
+  return dir;
+}
+
+const GIVEN = [
+  { text: "npm test passes", evidence: "test" },
+  { text: "GET /health answers 200", evidence: "command" },
+];
+
+type DiskRun = Record<string, unknown> & { id: string };
+const onDisk = (): DiskRun[] => (fs.existsSync(runsFile()) ? JSON.parse(fs.readFileSync(runsFile(), "utf-8")) as DiskRun[] : []);
+
+/** What the server leaves on disk while `id` works: its record live, with its secret names on it. */
+async function leftOnDisk(id: string, live: (r: DiskRun) => boolean): Promise<{ runs: DiskRun[]; secrets: string }> {
+  let runs: DiskRun[] = [];
+  await vi.waitFor(() => {
+    runs = onDisk();
+    const run = runs.find((r) => r.id === id);
+    expect(run && live(run)).toBe(true);
+  }, { timeout: 20_000, interval: 20 });
+  return { runs, secrets: fs.readFileSync(secretsFile(), "utf-8") };
+}
+
+/**
+ * The restart: this server's memory gone (its tables, its redaction table,
+ * the values kept for a checker), the runs file and the secret store exactly
+ * as `left` caught them with `live`'s run in a scope that is still up, then
+ * the boot sweep.
+ */
+async function restart(left: { runs: DiskRun[]; secrets: string }, live: string): Promise<void> {
+  await lib._resetCodingAgentStateForTests();
+  scopes.active.add(unitOf(live));
+  fs.writeFileSync(runsFile(), JSON.stringify(left.runs.map((r) => (r.id === live ? { ...r, status: "running", unit: unitOf(live), pgid: null, streamOffset: 0 } : r))));
+  fs.writeFileSync(secretsFile(), left.secrets);
+  fs.rmSync(streamLog(live), { force: true });
+  // Forgotten again: the drain above may have read the files back in.
+  await lib._resetCodingAgentStateForTests();
+  vi.resetModules();
+  lib = await import("@/lib/coding-agent");
+  expect(await lib.reconcileAfterRestart()).toBe(0);
+  expect(lib.getRun(live)?.status).toBe("running");
+}
+
+/** What the live run prints after the restart, then its end: its harness exits and its scope goes. */
+async function printsThenEnds(id: string, lines: unknown[]): Promise<void> {
+  fs.mkdirSync(path.dirname(streamLog(id)), { recursive: true });
+  const text = stream(lines);
+  fs.writeFileSync(streamLog(id), text);
+  // Taken in by this server — read, or passed over unread — before the end.
+  await vi.waitFor(() => expect(lib.getRun(id)?.streamOffset).toBe(Buffer.byteLength(text)), { timeout: 10_000, interval: 20 });
+  scopes.active.delete(unitOf(id));
+}
+
+async function settled(id: string): Promise<Run> {
+  const quiet = () => vi.waitFor(() => {
+    const run = lib.getRun(id);
+    expect(["running", "queued"].includes(run?.status ?? "running")).toBe(false);
+    expect(["checking", "fixing"].includes(run?.acceptance?.state ?? "")).toBe(false);
+    expect(lib.listRuns().some((r) => r.status === "running")).toBe(false);
+  }, { timeout: 40_000, interval: 50 });
+  await quiet();
+  // Its settle can still be on the way to a checker the record does not show yet: that one is waited for too.
+  expect(await lib.waitForRunSettled(id, 20_000)).toBe(true);
+  await quiet();
+  const checker = lib.getRun(id)?.acceptance?.checkerRunId;
+  if (checker) expect(await lib.waitForRunSettled(checker, 20_000)).toBe(true);
+  expect(await lib.waitForRunSettled(id, 20_000)).toBe(true);
+  return lib.getRun(id)!;
+}
+
+/** Everything the box keeps of a run that a reader can reach: its record, and its report. */
+async function kept(id: string): Promise<string> {
+  const { artifactsDir } = await import("@/lib/coding-agent-artifacts");
+  const report = path.join(artifactsDir(id), "report.md");
+  return `${JSON.stringify(lib.getRun(id))}\n${fs.existsSync(report) ? fs.readFileSync(report, "utf-8") : ""}`;
+}
+
+/**
+ * A run held by `holdAfterInit`: the first server after the restart cannot
+ * read the store, so what it prints — a write among it — is passed over
+ * unread; the next server can, and reads on from after that gap, where the
+ * run printed `after` and ended. Answers the run settled.
+ */
+async function readOnAfterGap(id: string, after: unknown[], turn = 1): Promise<Run> {
+  const left = await leftOnDisk(id, (r) => r.status === "running" && r.sessionId === "sess-builder" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === turn);
+  await restart({ runs: left.runs, secrets: "not json" }, id);
+  expect(lib.getRun(id)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+  const unread = stream([
+    { type: "assistant", message: { content: [{ type: "tool_use", id: "w-1", name: "Write", input: { file_path: path.join(root, "data", "code-projects", "site", "token.txt") } }] } },
+    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "w-1", content: "ok" }] } },
+  ]);
+  fs.mkdirSync(path.dirname(streamLog(id)), { recursive: true });
+  fs.writeFileSync(streamLog(id), unread);
+  const passed = await leftOnDisk(id, (r) => r.status === "running" && r.streamOffset === Buffer.byteLength(unread));
+
+  await lib._resetCodingAgentStateForTests();
+  scopes.active.clear();
+  fs.writeFileSync(runsFile(), JSON.stringify(passed.runs.map((r) => (r.id === id ? { ...r, status: "running", unit: unitOf(id), pgid: null } : r))));
+  fs.writeFileSync(secretsFile(), left.secrets);
+  fs.writeFileSync(streamLog(id), unread + stream(after));
+  await lib._resetCodingAgentStateForTests();
+  vi.resetModules();
+  lib = await import("@/lib/coding-agent");
+  expect(await lib.reconcileAfterRestart()).toBe(1);
+  return settled(id);
+}
+
+/** Two Anthropic accounts in the pool, the run's first and one it could be carried on to. */
+async function twoAccounts(): Promise<{ work: string; personal: string }> {
+  const pool = await import("@/lib/anthropic-accounts");
+  const work = await pool.addApiKeyAccount({ label: "Work", key: "sk-ant-api03-account-A-work-000000000000" });
+  const personal = await pool.addApiKeyAccount({ label: "Personal", key: "sk-ant-api03-account-B-personal-111111111" });
+  return { work: work.id, personal: personal.id };
+}
+
+async function withSecrets(oneRun: boolean): Promise<void> {
+  writeConfig({ coding_agent_inject_secrets: true });
+  const secrets = await import("@/lib/project-secrets");
+  secrets._resetSecretKeyCacheForTests();
+  await secrets.setSecret({ name: "DEPLOY_TOKEN", value: STORED, scope: "site", inject: true });
+  if (oneRun) {
+    // Borrowed for one run: the copy is claimed by the run that resolves it and
+    // stays in the store, under that run, while it lives.
+    await secrets.importSecret({ name: "ONE_RUN_TOKEN", value: ONE_RUN, scope: "site", source: "hermes", expiresAt: "run" });
+    await secrets.setSecretInject({ name: "ONE_RUN_TOKEN", scope: "site", inject: true });
+  }
+}
+
+beforeEach(async () => {
+  restore = saveEnv("HOME", "CLAWBOX_ROOT", "USER", "LOGNAME", "SESSION_SECRET", "CLAWBOX_MCP_TOKEN");
+  base = fs.mkdtempSync(path.join(os.tmpdir(), "coding-restart-secrets-"));
+  home = path.join(base, "home");
+  root = path.join(home, "clawbox");
+  binDir = path.join(home, ".local", "bin");
+  fs.mkdirSync(binDir, { recursive: true });
+  process.env.HOME = home;
+  process.env.CLAWBOX_ROOT = root;
+  process.env.SESSION_SECRET = "the-web-servers-secret";
+  process.env.CLAWBOX_MCP_TOKEN = "the-mcp-bearer-token-value";
+  scopes.active.clear();
+  writeConfig({});
+  vi.resetModules();
+  lib = await import("@/lib/coding-agent");
+  makeProject("site");
+  installHarness();
+});
+
+afterEach(async () => {
+  for (const gate of ["builder-1", "checker-1"]) {
+    try { fs.writeFileSync(path.join(base, `release-${gate}`), ""); } catch { /* the folder is already gone */ }
+  }
+  await lib._resetCodingAgentStateForTests();
+  scopes.active.clear();
+  commit.hold = null;
+  commit.sha = null;
+  mcpPlan.hold = null;
+  Object.assign(autoMerge, { facts: { error: "not read in this test" }, off: { ok: true }, offCalls: 0 });
+  restore();
+  announceCodingAgent.mockClear();
+  fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+});
+
+describe("a web server restart under a live builder", () => {
+  it("puts a stored secret back before a line is read: what the builder and then its checker print is masked in progress, summary and report.md", async () => {
+    await withSecrets(false);
+    hold("builder", 1);
+    fs.writeFileSync(path.join(base, "checker-1.jsonl"), stream([init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]));
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+
+    await restart(left, started.id);
+    await printsThenEnds(started.id, [
+      init("sess-builder"),
+      said(`I put ${STORED} in token.txt`),
+      result(`Done. The deploy token is ${STORED}.`),
+    ]);
+    const done = await settled(started.id);
+
+    // The builder: read after the restart, and masked.
+    expect(done.status).toBe("completed");
+    expect(done.summary).toContain("<secret:DEPLOY_TOKEN>");
+    expect(await kept(started.id)).not.toContain(STORED);
+    // Its checker, started by this server: its answer read, and masked.
+    expect(turns("checker")).toBe(1);
+    const checkerId = done.acceptance!.checkerRunId!;
+    expect(done.acceptance?.state).toBe("passed");
+    expect(done.acceptance?.results.find((r) => r.id === "c1")?.evidence).toContain("<secret:DEPLOY_TOKEN>");
+    expect(await kept(checkerId)).not.toContain(STORED);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+
+  it("fails closed for a one-run secret: nothing the builder prints after the restart is read, the record says so, and no checker reads its work", async () => {
+    await withSecrets(true);
+    hold("builder", 1);
+    fs.writeFileSync(path.join(base, "checker-1.jsonl"), stream([init("sess-checker-1"), said(`I saw ${ONE_RUN} and ${STORED}`), result(verdict(`token.txt holds ${ONE_RUN} and ${STORED}`))]));
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("ONE_RUN_TOKEN") && turns("builder") === 1);
+    // The one-run copy is in the store, claimed by this run — and still never read back.
+    expect(left.secrets).toContain(started.id);
+
+    await restart(left, started.id);
+    const line = "The web server restarted without every secret value this run holds, so the rest of its output is not read";
+    expect(lib.getRun(started.id)?.progress).toContain(line);
+    await printsThenEnds(started.id, [
+      init("sess-builder"),
+      said(`I put ${ONE_RUN} and ${STORED} in token.txt`),
+      result(`Done. The tokens are ${ONE_RUN} and ${STORED}.`),
+    ]);
+    const done = await settled(started.id);
+
+    expect(done.status).toBe("failed");
+    expect(done.summary).toBeNull();
+    expect(done.error).toMatch(/the rest of its output was not read/);
+    expect(done.progress).toContain(line);
+    for (const id of [started.id, done.acceptance?.checkerRunId].filter((x): x is string => typeof x === "string")) {
+      const text = await kept(id);
+      expect(text).not.toContain(ONE_RUN);
+      expect(text).not.toContain(STORED);
+    }
+    // Its ending is not known, so its checks are not looked at.
+    expect(turns("checker")).toBe(0);
+    expect(done.acceptance?.state).toBe("unchecked");
+  });
+
+  it("keeps on its record that its output was passed over: a later restart that can read its values back does not report it lost", async () => {
+    await withSecrets(false);
+    hold("builder", 1);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+
+    // The first restart cannot read the store (a passing fault): what the run prints, its closing result too, is passed over.
+    await restart({ runs: left.runs, secrets: "not json" }, started.id);
+    expect(lib.getRun(started.id)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+    const text = stream([init("sess-builder"), said(`I put ${STORED} in token.txt`), result(`Done. The deploy token is ${STORED}.`)]);
+    fs.mkdirSync(path.dirname(streamLog(started.id)), { recursive: true });
+    fs.writeFileSync(streamLog(started.id), text);
+    const passed = await leftOnDisk(started.id, (r) => r.status === "running" && r.streamOffset === Buffer.byteLength(text));
+
+    // That server goes too before the run's end reaches it; the next one reads the store, and the run's scope is gone.
+    await lib._resetCodingAgentStateForTests();
+    scopes.active.clear();
+    fs.writeFileSync(runsFile(), JSON.stringify(passed.runs.map((r) => (r.id === started.id ? { ...r, status: "running", unit: unitOf(started.id), pgid: null } : r))));
+    fs.writeFileSync(secretsFile(), left.secrets);
+    fs.writeFileSync(streamLog(started.id), text);
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    expect(await lib.reconcileAfterRestart()).toBe(1);
+    const done = await settled(started.id);
+
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/the rest of its output was not read/);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+
+  it("keeps the mark on its record when it ended before a restart that cannot read its values back: its log is not read", async () => {
+    await withSecrets(false);
+    hold("builder", 1);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+
+    // The run ends while no server watches; the next one cannot read the store, and the run's scope is gone.
+    await lib._resetCodingAgentStateForTests();
+    scopes.active.clear();
+    fs.writeFileSync(runsFile(), JSON.stringify(left.runs.map((r) => (r.id === started.id ? { ...r, status: "running", unit: unitOf(started.id), pgid: null, streamOffset: 0 } : r))));
+    fs.writeFileSync(secretsFile(), "not json");
+    fs.mkdirSync(path.dirname(streamLog(started.id)), { recursive: true });
+    fs.writeFileSync(streamLog(started.id), stream([init("sess-builder"), said(`I put ${STORED} in token.txt`), result(`Done. The deploy token is ${STORED}.`)]));
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    expect(await lib.reconcileAfterRestart()).toBe(1);
+    const done = await settled(started.id);
+
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/the rest of its output was not read/);
+    expect(await kept(started.id)).not.toContain(STORED);
+    // The same mark the live reattach leaves (passOverStream), where the steps after the settle read it.
+    expect(onDisk().find((r) => r.id === started.id)?.outputUnread).toBe(true);
+  });
+
+  it("is never retried automatically once its output was passed over: a later server that reads a transient failure after the gap leaves it failed", async () => {
+    await withSecrets(false);
+    hold("builder", 1);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+
+    // The first restart cannot read the store: what the run prints — a write among it — is passed over unread.
+    await restart({ runs: left.runs, secrets: "not json" }, started.id);
+    const unread = stream([
+      init("sess-builder"),
+      { type: "assistant", message: { content: [{ type: "tool_use", id: "w-1", name: "Write", input: { file_path: path.join(root, "data", "code-projects", "site", "token.txt") } }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "w-1", content: "ok" }] } },
+    ]);
+    fs.mkdirSync(path.dirname(streamLog(started.id)), { recursive: true });
+    fs.writeFileSync(streamLog(started.id), unread);
+    const passed = await leftOnDisk(started.id, (r) => r.status === "running" && r.streamOffset === Buffer.byteLength(unread));
+
+    // The next server reads the store, and finds after the gap the run's closing result: an upstream blink.
+    await lib._resetCodingAgentStateForTests();
+    scopes.active.clear();
+    fs.writeFileSync(runsFile(), JSON.stringify(passed.runs.map((r) => (r.id === started.id ? { ...r, status: "running", unit: unitOf(started.id), pgid: null } : r))));
+    fs.writeFileSync(secretsFile(), left.secrets);
+    fs.writeFileSync(streamLog(started.id), unread + stream([{ type: "result", subtype: "error_during_execution", is_error: true, result: "API Error: 503 Service Unavailable", num_turns: 1 }]));
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    expect(await lib.reconcileAfterRestart()).toBe(1);
+    const done = await settled(started.id);
+
+    // What the unread part did is not known, so it is not repeated: failed with its own error, no second attempt.
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/503/);
+    expect(done.retries).toBe(0);
+    expect(turns("builder")).toBe(1);
+  });
+
+  it("takes no automatic retry with values read back while the owner's injection switch is off: they mask its log, and no new process gets them", async () => {
+    await withSecrets(false);
+    hold("builder", 1);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    // The owner switches injection off while the run works; then the web server restarts.
+    writeConfig({ coding_agent_inject_secrets: false });
+    await restart(left, started.id);
+    await printsThenEnds(started.id, [said(`token is ${STORED}`), { type: "result", subtype: "error_during_execution", is_error: true, result: "API Error: 503 Service Unavailable", num_turns: 1 }]);
+    const done = await settled(started.id);
+
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/503/);
+    expect(done.retries).toBe(0);
+    expect(turns("builder")).toBe(1);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+
+  it("still takes its automatic retry with values read back while the switch is on: the retry is handed them, and its log is masked", async () => {
+    await withSecrets(false);
+    hold("builder", 1);
+    fs.writeFileSync(path.join(base, "builder-2.sh"), `printf '%s' "\${DEPLOY_TOKEN:-none}" > ${JSON.stringify(path.join(base, "retry-env"))}\n`);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    await restart(left, started.id);
+    await printsThenEnds(started.id, [said(`token is ${STORED}`), { type: "result", subtype: "error_during_execution", is_error: true, result: "API Error: 503 Service Unavailable", num_turns: 1 }]);
+    const done = await settled(started.id);
+
+    expect(done.retries).toBe(1);
+    expect(turns("builder")).toBe(2);
+    expect(done.status).toBe("completed");
+    expect(fs.readFileSync(path.join(base, "retry-env"), "utf-8")).toBe(STORED);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+
+  it("is never carried on past an outgrown context window once its output was passed over: a later server that reads the refusal after the gap leaves it failed", async () => {
+    await withSecrets(false);
+    holdAfterInit();
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const outgrown = "API Error: 400 This model's maximum context length is 1048576 tokens. However, you requested 1049351 tokens (1017351 in the messages, 32000 in the completion). Please reduce the length of the messages or completion.";
+    const done = await readOnAfterGap(started.id, [{ type: "result", subtype: "success", is_error: true, result: outgrown, num_turns: 1 }]);
+
+    // What the unread part did is not known, so the session is not carried on: failed with the provider's words.
+    expect(done.status).toBe("failed");
+    expect(done.error).toContain("maximum context length is 1048576 tokens");
+    expect(done.contextRecoveries ?? 0).toBe(0);
+    expect(turns("builder")).toBe(1);
+  });
+
+  it("is never carried on to another Anthropic account once its output was passed over: a later server that reads the account's limit after the gap leaves it failed", async () => {
+    await withSecrets(false);
+    const { work } = await twoAccounts();
+    holdAfterInit();
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic" });
+    expect(started.anthropicAccount).toBe(work);
+    const limit = "You've hit your session limit · resets 10:50pm";
+    const done = await readOnAfterGap(started.id, [
+      { type: "assistant", error: "rate_limit", message: { model: "<synthetic>", content: [{ type: "text", text: limit }] } },
+      { type: "result", subtype: "success", is_error: true, result: limit, num_turns: 1 },
+    ]);
+
+    // Neither moved to the second account nor paused for the box to resume at the reset: failed with the limit's words.
+    expect(done.status).toBe("failed");
+    expect(done.error).toContain(limit);
+    expect(done.anthropicAccount).toBe(work);
+    expect(done.accountSwitches).toEqual([]);
+    expect(turns("builder")).toBe(1);
+  });
+
+  it("is never moved to another Anthropic account by a swap while its output is passed over: it ends failed as the unread run it is", async () => {
+    await withSecrets(false);
+    const { work } = await twoAccounts();
+    holdAfterInit();
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && r.sessionId === "sess-builder" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    await restart({ runs: left.runs, secrets: "not json" }, started.id);
+    expect(lib.getRun(started.id)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+
+    // The chat hits the weekly limit on the run's account: the swap moves live runs off it.
+    await lib.armAnthropicAccounts();
+    await (await import("@/lib/anthropic-accounts")).markLimited(work, Date.now() + 60 * 60_000, "weekly", { source: "chat" });
+    const done = await settled(started.id);
+
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/the rest of its output was not read/);
+    expect(done.anthropicAccount).toBe(work);
+    expect(done.accountSwitches).toEqual([]);
+    expect(turns("builder")).toBe(1);
+  });
+
+  it("is not ended by an account swap while it holds values read back with the injection switch off: it works on and ends on its own account", async () => {
+    await withSecrets(false);
+    const { work } = await twoAccounts();
+    holdAfterInit();
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && r.sessionId === "sess-builder" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    // The switch alone: the config also holds the two accounts.
+    await (await import("@/lib/project-secrets")).setInjectSecrets(false);
+    await restart(left, started.id);
+
+    await lib.armAnthropicAccounts();
+    await (await import("@/lib/anthropic-accounts")).markLimited(work, Date.now() + 60 * 60_000, "weekly", { source: "chat" });
+    await new Promise((r) => setTimeout(r, 1000));
+    // Not ended for a move it would not get: its scope is still up.
+    expect(scopes.active.has(unitOf(started.id))).toBe(true);
+    expect(lib.getRun(started.id)?.status).toBe("running");
+    await printsThenEnds(started.id, [said(`token is ${STORED}`), result("Done.")]);
+    const done = await settled(started.id);
+
+    expect(done.status).toBe("completed");
+    expect(done.anthropicAccount).toBe(work);
+    expect(done.accountSwitches).toEqual([]);
+    expect(turns("builder")).toBe(1);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+
+  it("starts no review pass or checker once its output was passed over: a later server that reads its success after the gap keeps it completed, its checks not run and the mark on its record", async () => {
+    await withSecrets(false);
+    writeConfig({ coding_agent_inject_secrets: true, coding_agent_review_pass: true });
+    holdAfterInit();
+    fs.writeFileSync(path.join(base, "checker-1.jsonl"), stream([init("sess-checker-1"), result(verdict("ran it, as expected"))]));
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const done = await readOnAfterGap(started.id, [
+      { type: "assistant", message: { content: [{ type: "tool_use", id: "w-2", name: "Write", input: { file_path: path.join(root, "data", "code-projects", "site", "index.html") } }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "w-2", content: "ok" }] } },
+      result("Done."),
+    ]);
+
+    // What it was seen to end with stands...
+    expect(done.status).toBe("completed");
+    // ...but nothing carries it on: no review pass, no checker, no further turn in its session.
+    expect(turns("builder")).toBe(1);
+    expect(turns("checker")).toBe(0);
+    expect(lib.listRuns().map((r) => r.id)).toEqual([started.id]);
+    expect(done.acceptance?.state).toBe("unchecked");
+    expect(done.acceptance?.note).toMatch(/the rest of its output was not read/);
+    expect(onDisk().find((r) => r.id === started.id)?.outputUnread).toBe(true);
+    // The owner is still told.
+    expect(announceCodingAgent).toHaveBeenCalledWith(expect.objectContaining({ id: started.id, status: "completed" }));
+  });
+
+  it("carries a review pass that was due as refused once its output was passed over: its pull request is never read as reviewed", async () => {
+    await withSecrets(false);
+    writeConfig({ coding_agent_inject_secrets: true, coding_agent_review_pass: true, coding_agent_auto_pr: true });
+    commit.sha = "abc1234";
+    holdAfterInit();
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    expect(started.pr?.phase).toBe("opening");
+    const done = await readOnAfterGap(started.id, [
+      { type: "assistant", message: { content: [{ type: "tool_use", id: "w-2", name: "Write", input: { file_path: path.join(root, "data", "code-projects", "site", "index.html") } }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "w-2", content: "ok" }] } },
+      result("Done."),
+    ]);
+
+    expect(done.status).toBe("completed");
+    // No review pass is started...
+    expect(turns("builder")).toBe(1);
+    expect(lib.listRuns().map((r) => r.id)).toEqual([started.id]);
+    // ...and its pull request holds the pass as due and not run: no verdict, never a pass to merge on.
+    expect(done.pr?.number).toBe(7);
+    expect(done.pr?.reviewOk).toBe(false);
+  });
+
+  it("opens its pull request as not reviewed when the review pass's own output was passed over: a pass read on to its success after the gap is no verdict", async () => {
+    await withSecrets(false);
+    writeConfig({ coding_agent_inject_secrets: true, coding_agent_review_pass: true, coding_agent_auto_pr: true });
+    commit.sha = "abc1234";
+    // Turn 1, the builder, writes a file, so a review pass is due; turn 2, the pass, says its session and waits.
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([
+      init("sess-builder"),
+      { type: "assistant", message: { content: [{ type: "tool_use", id: "w-1", name: "Write", input: { file_path: path.join(root, "data", "code-projects", "site", "index.html") } }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "w-1", content: "ok" }] } },
+      result("Done."),
+    ]));
+    hold("builder", 2);
+    const wait = fs.readFileSync(path.join(base, "builder-2.sh"), "utf-8");
+    fs.writeFileSync(path.join(base, "builder-2.sh"), `printf '%s\\n' '${JSON.stringify(init("sess-builder"))}'\n${wait}`);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    let passId = "";
+    await vi.waitFor(() => {
+      passId = lib.listRuns().find((r) => r.reviewOf === started.id)?.id ?? "";
+      expect(passId).not.toBe("");
+    }, { timeout: 20_000, interval: 20 });
+
+    const pass = await readOnAfterGap(passId, [result("Reviewed: nothing to change.")], 2);
+
+    expect(pass.status).toBe("completed");
+    expect(pass.outputUnread).toBe(true);
+    const origin = lib.getRun(started.id);
+    expect(origin?.pr?.number).toBe(7);
+    expect(origin?.pr?.reviewOk).toBe(false);
+  });
+
+  it("fails closed for a record with no scopes on it (from before they were kept) whose project entry was removed since: the box's entry of that name never stands in", async () => {
+    await withSecrets(false);
+    const secrets = await import("@/lib/project-secrets");
+    await secrets.setSecret({ name: "DEPLOY_TOKEN", value: "box-wide-deploy-token-0011223344", scope: secrets.BOX_SCOPE, inject: true });
+    hold("builder", 1);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const holds = (r: DiskRun) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1;
+    await leftOnDisk(started.id, holds);
+    await secrets.deleteSecret({ name: "DEPLOY_TOKEN", scope: "site" });
+    const left = await leftOnDisk(started.id, holds);
+    left.runs = left.runs.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => k !== "secretScopes")) as DiskRun);
+
+    await restart(left, started.id);
+    expect(lib.getRun(started.id)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+    await printsThenEnds(started.id, [init("sess-builder"), said(`I put ${STORED} in token.txt`), result(`Done. The deploy token is ${STORED}.`)]);
+    const done = await settled(started.id);
+
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/the rest of its output was not read/);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+
+  it("fails closed for a folder run's record with no scopes on it once the owner's project folder moved: a box entry from before the run neither masks it nor reaches an automatic retry", async () => {
+    const BOX_VALUE = "box-wide-deploy-token-0011223344";
+    writeConfig({ coding_agent_inject_secrets: true });
+    const secrets = await import("@/lib/project-secrets");
+    secrets._resetSecretKeyCacheForTests();
+    await secrets.setSecret({ name: "DEPLOY_TOKEN", value: BOX_VALUE, scope: secrets.BOX_SCOPE, inject: true });
+    await secrets.setSecret({ name: "DEPLOY_TOKEN", value: STORED, scope: "shop", inject: true });
+    fs.mkdirSync(path.join(home, "Projects", "shop"), { recursive: true });
+    hold("builder", 1);
+    fs.writeFileSync(path.join(base, "builder-2.sh"), `printf '%s' "\${DEPLOY_TOKEN:-}" > ${JSON.stringify(path.join(base, "builder-2.env"))}\n`);
+    const started = await lib.startRun({ task: "build", directory: "shop", source: "owner" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    left.runs = left.runs.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => k !== "secretScopes")) as DiskRun);
+    // The owner's project folder moved since: the run's folder is in no project now.
+    fs.mkdirSync(path.join(home, "Elsewhere"), { recursive: true });
+    writeConfig({ coding_agent_inject_secrets: true, coding_agent_default_directory: path.join(home, "Elsewhere") });
+
+    await restart(left, started.id);
+    expect(lib.getRun(started.id)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+    await printsThenEnds(started.id, [
+      init("sess-builder"),
+      said(`I put ${STORED} in token.txt`),
+      { type: "result", subtype: "error_during_execution", is_error: true, result: "API Error: 503 Service Unavailable", num_turns: 1 },
+    ]);
+    const done = await settled(started.id);
+
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/the rest of its output was not read/);
+    expect(await kept(started.id)).not.toContain(STORED);
+    expect(turns("builder")).toBe(1);
+    expect(fs.existsSync(path.join(base, "builder-2.env"))).toBe(false);
+  });
+
+  it("never merges its work into the project's base branch once its output was passed over: with no pull request it ends failed and its branch stays unmerged", async () => {
+    const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@x" };
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env }).trim();
+    writeConfig({ coding_agent_inject_secrets: true });
+    const secrets = await import("@/lib/project-secrets");
+    secrets._resetSecretKeyCacheForTests();
+    await secrets.setSecret({ name: "DEPLOY_TOKEN", value: STORED, scope: "shop", inject: true });
+    const dir = path.join(home, "Projects", "shop");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "README.md"), "# shop\n");
+    git(dir, "init", "--quiet", "-b", "main");
+    git(dir, "add", "-A");
+    git(dir, "commit", "--quiet", "-m", "first");
+    // Its first turn commits its work on the run's branch, then works on.
+    hold("builder", 1);
+    const wait = fs.readFileSync(path.join(base, "builder-1.sh"), "utf-8");
+    fs.writeFileSync(path.join(base, "builder-1.sh"), `echo work > work.txt && git add -A && git -c user.name=t -c user.email=t@x commit --quiet -m work\n${wait}`);
+    const started = await lib.startRun({ task: "build", directory: "shop", source: "owner" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    const wt = left.runs.find((r) => r.id === started.id)!.worktree as { path: string; branch: string };
+    await vi.waitFor(() => expect(git(dir, "log", "--format=%s", wt.branch)).toContain("work"), { timeout: 10_000, interval: 20 });
+
+    await restart({ runs: left.runs, secrets: "not json" }, started.id);
+    // Its copy as the last server left it under the live run: this test's reset stopped that run, whose settle put the copy away.
+    if (!fs.existsSync(wt.path)) git(dir, "worktree", "add", "--quiet", wt.path, wt.branch);
+    expect(lib.getRun(started.id)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+    await printsThenEnds(started.id, [init("sess-builder"), said(`I put ${STORED} in work.txt`), result("Done.")]);
+    const done = await settled(started.id);
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.worktree?.result).not.toBeNull(), { timeout: 10_000, interval: 20 });
+
+    expect(done.status).toBe("failed");
+    expect(lib.getRun(started.id)?.worktree?.result).toMatchObject({ kind: "unmerged" });
+    expect(lib.getRun(started.id)?.worktree?.result?.detail).toMatch(/the rest of its output was not read/);
+    expect(git(dir, "ls-tree", "--name-only", "main")).not.toContain("work.txt");
+    expect(git(dir, "ls-tree", "--name-only", wt.branch)).toContain("work.txt");
+  });
+});
+
+describe("a web server restart under a builder's draft round", () => {
+  /** Turn 1 changes three files, so its settle asks the builder for its list; turn 2 writes `checks`, and waits when `held`. */
+  function draftRoundHeld(checks: unknown, held = true): void {
+    const wrote = (file: string, i: number) => [
+      { type: "assistant", message: { content: [{ type: "tool_use", id: `w-${i}`, name: "Write", input: { file_path: path.join(root, "data", "code-projects", "site", file) } }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: `w-${i}`, content: "ok" }] } },
+    ];
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([init("sess-builder"), ...["a.js", "b.js", "c.js"].flatMap(wrote), result("Done.")]));
+    const draft = path.join(base, "draft.json");
+    fs.writeFileSync(draft, JSON.stringify({ checks }));
+    if (held) hold("builder", 2);
+    const wait = held ? fs.readFileSync(path.join(base, "builder-2.sh"), "utf-8") : "";
+    fs.writeFileSync(path.join(base, "builder-2.sh"), `mkdir -p "$CLAWBOX_RUN_ARTIFACTS_DIR" && cp ${JSON.stringify(draft)} "$CLAWBOX_RUN_ARTIFACTS_DIR/acceptance.json"\n${wait}`);
+  }
+  /** A list the reader takes: three to five checks. */
+  const DRAFT = [...GIVEN, { text: "token.txt exists", evidence: "file" }];
+  const inDraftRound = (r: DiskRun) => r.status === "running" && (r.acceptance as { draftTurn?: string } | null)?.draftTurn === "running" && turns("builder") === 2;
+
+  it("keeps a turn whose output was not read failed, with its reason: its list is not checked, and no checker reads its work", async () => {
+    await withSecrets(false);
+    draftRoundHeld(DRAFT);
+    fs.writeFileSync(path.join(base, "checker-1.jsonl"), stream([init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]));
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    await leftOnDisk(started.id, inDraftRound);
+    // Saved again while the turn holds the value it was handed: that one cannot be had back.
+    const secrets = await import("@/lib/project-secrets");
+    await secrets.setSecret({ name: "DEPLOY_TOKEN", value: "a-new-deploy-token-0123456789", scope: "site", inject: true });
+    const left = await leftOnDisk(started.id, inDraftRound);
+
+    await restart(left, started.id);
+    await printsThenEnds(started.id, [init("sess-builder"), said(`I listed the checks; token.txt holds ${STORED}`), result("Listed.")]);
+    const done = await settled(started.id);
+
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/the rest of its output was not read/);
+    expect(turns("checker")).toBe(0);
+    expect(done.acceptance?.state).toBe("unchecked");
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+
+  it("fails its checker closed for a value the builder's first turn held and its draft round was not handed: that value is never read back", async () => {
+    const EXTRA = "extra-token-only-the-first-turn-held-00";
+    await withSecrets(false);
+    const secrets = await import("@/lib/project-secrets");
+    await secrets.setSecret({ name: "EXTRA_TOKEN", value: EXTRA, scope: "site", inject: true });
+    draftRoundHeld(DRAFT, false);
+    hold("builder", 1);
+    hold("checker", 1);
+    fs.writeFileSync(path.join(base, "checker-1.jsonl"), stream([init("sess-checker-1"), said(`token.txt holds ${EXTRA}`), result(verdict(`token.txt holds ${EXTRA}`))]));
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("EXTRA_TOKEN") && turns("builder") === 1);
+    // Un-ticked by the owner before the builder is asked for its list.
+    await secrets.setSecretInject({ name: "EXTRA_TOKEN", scope: "site", inject: false });
+    fs.writeFileSync(path.join(base, "release-builder-1"), "");
+    let checkerId = "";
+    const left = await leftOnDisk(started.id, (r) => {
+      const a = r.acceptance as { state?: string; checkerRunId?: string | null } | null;
+      if (a?.state !== "checking" || !a.checkerRunId || turns("checker") !== 1 || (r.secretNames as string[]).includes("EXTRA_TOKEN")) return false;
+      checkerId = a.checkerRunId;
+      return onDisk().some((c) => c.id === checkerId && c.status === "running");
+    });
+    expect(turns("builder")).toBe(2);
+
+    await restart(left, checkerId);
+    expect(lib.getRun(checkerId)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+    await printsThenEnds(checkerId, [init("sess-checker-1"), said(`token.txt holds ${EXTRA}`), result(verdict(`token.txt holds ${EXTRA}`))]);
+    await settled(started.id);
+
+    expect(await kept(checkerId)).not.toContain(EXTRA);
+    expect(await kept(started.id)).not.toContain(EXTRA);
+  });
+
+  it("fails closed for a value saved again in the same scope in the pause before its draft round: the start shifted past that save does not read the new value back as the one the run holds", async () => {
+    await withSecrets(false);
+    const secrets = await import("@/lib/project-secrets");
+    draftRoundHeld(DRAFT);
+    let savedAt = 0;
+    // The pause after the first turn, held open at its settle's commit: the
+    // owner saves the value again, and the pause outlasts the turn, so the
+    // resume's shifted start lands after that save.
+    commit.hold = async () => {
+      const [first] = lib.listRuns();
+      await secrets.setSecret({ name: "DEPLOY_TOKEN", value: "a-new-deploy-token-0123456789", scope: "site", inject: true });
+      savedAt = Date.now();
+      const until = (first.completedAt ?? savedAt) + (savedAt - first.startedAt) + 100;
+      while (Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+    };
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const left = await leftOnDisk(started.id, inDraftRound);
+    expect(savedAt).toBeGreaterThan(0);
+    expect(left.runs.find((r) => r.id === started.id)!.startedAt as number).toBeGreaterThan(savedAt);
+
+    await restart(left, started.id);
+    expect(lib.getRun(started.id)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+    await printsThenEnds(started.id, [init("sess-builder"), said(`I listed the checks; token.txt holds ${STORED}`), result("Listed.")]);
+    await settled(started.id);
+
+    expect(turns("checker")).toBe(0);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+
+  it("fails closed for a value saved again after its draft round's values were resolved: the start shifted past that save does not read the new value back as the one the run holds", async () => {
+    await withSecrets(false);
+    const secrets = await import("@/lib/project-secrets");
+    draftRoundHeld(DRAFT);
+    let savedAt = 0;
+    // Armed at the first turn's settle, so it holds the draft round's resume
+    // between its resolve (the value it hands the run) and its shifted start:
+    // the owner saves the value again there, and the resume outlasts the turn.
+    commit.hold = async () => {
+      mcpPlan.hold = async () => {
+        const [first] = lib.listRuns();
+        await secrets.setSecret({ name: "DEPLOY_TOKEN", value: "a-new-deploy-token-0123456789", scope: "site", inject: true });
+        savedAt = Date.now();
+        const until = (first.completedAt ?? savedAt) + (savedAt - first.startedAt) + 100;
+        while (Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+      };
+    };
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const left = await leftOnDisk(started.id, inDraftRound);
+    expect(savedAt).toBeGreaterThan(0);
+    expect(left.runs.find((r) => r.id === started.id)!.startedAt as number).toBeGreaterThan(savedAt);
+
+    await restart(left, started.id);
+    expect(lib.getRun(started.id)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+    await printsThenEnds(started.id, [init("sess-builder"), said(`I listed the checks; token.txt holds ${STORED}`), result("Listed.")]);
+    await settled(started.id);
+
+    expect(turns("checker")).toBe(0);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+
+  it("reads back a secret saved in the pause before its draft round's values were resolved, though its shifted start falls before that save: what the round prints is read, masked", async () => {
+    const NEW = "a-new-extra-token-0123456789";
+    await withSecrets(false);
+    const secrets = await import("@/lib/project-secrets");
+    draftRoundHeld(DRAFT);
+    // A first turn longer than the pause after it: the resume's start, shifted
+    // by that pause, lands before a secret saved in it, while the draft
+    // round's resolve, after the save, hands the run that secret.
+    fs.writeFileSync(path.join(base, "builder-1.sh"), "sleep 3\n");
+    let savedAt = 0;
+    commit.hold = async () => {
+      await secrets.setSecret({ name: "EXTRA_TOKEN", value: NEW, scope: "site", inject: true });
+      savedAt = Date.now();
+      // Two ms on, so the stamp the resolve takes (a millisecond back) is past it.
+      while (Date.now() < savedAt + 2) await new Promise((r) => setTimeout(r, 1));
+    };
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const left = await leftOnDisk(started.id, inDraftRound);
+    const held = left.runs.find((r) => r.id === started.id)!;
+    expect(savedAt).toBeGreaterThan(0);
+    expect(held.secretScopes).toMatchObject({ DEPLOY_TOKEN: "site", EXTRA_TOKEN: "site" });
+    expect(held.startedAt as number).toBeLessThan(savedAt);
+    expect(held.secretsResolvedAt as number).toBeGreaterThan(savedAt);
+
+    await restart(left, started.id);
+    expect(lib.getRun(started.id)?.progress).not.toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+    await printsThenEnds(started.id, [init("sess-builder"), said(`I listed the checks; token.txt holds ${NEW}`), result(`Listed; token.txt holds ${NEW}.`)]);
+    const done = await settled(started.id);
+
+    expect(done.error ?? "").not.toMatch(/the rest of its output was not read/);
+    expect(await kept(started.id)).toContain("<secret:EXTRA_TOKEN>");
+    expect(await kept(started.id)).not.toContain(NEW);
+  });
+});
+
+describe("a web server restart under a live review-loop round", () => {
+  it("takes GitHub's auto-merge back before the loop goes to the owner when the round ends failed for its unread output, and says it may still merge when it would not go off", async () => {
+    await withSecrets(false);
+    writeConfig({ coding_agent_inject_secrets: true, coding_agent_auto_merge: true });
+    hold("builder", 1);
+    const started = await lib.startRun({ task: "fix the review findings", projectId: "site", source: "owner" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    // The run is round 1 of a loop on an origin's pull request, whose GitHub auto-merge the box armed.
+    const ORIGIN = "run-origin00001";
+    const round = left.runs.find((r) => r.id === started.id)!;
+    const now = Date.now();
+    const url = "https://github.com/o/r/pull/12";
+    const origin = {
+      ...round, id: ORIGIN, status: "completed", completedAt: now - 60_000, unit: null, pgid: null, secretNames: [], secretScopes: {},
+      pr: { phase: "review", number: 12, url, branch: `clawbox/${ORIGIN}`, base: "beta", checks: { total: 0, passed: 0, failed: 0, pending: 0 }, detail: null, startedAt: now - 60_000, endedAt: null, reviewOk: true, autoMergeAt: now - 10 * 60_000 },
+      review: { prNumber: 12, url, base: "beta", round: 1, maxRounds: 3, state: "working", checks: [], unresolvedThreads: 0, reviewDecision: null, lastPolledAt: null, roundStartedAt: now - 60_000, detail: null, fixRunId: started.id },
+    };
+    autoMerge.facts = { state: "OPEN", draft: false, base: "beta", labels: [], mergeState: "BLOCKED", enabled: true };
+    autoMerge.off = { ok: false, detail: "GitHub refused: not permitted." };
+
+    await restart({ runs: [origin, { ...round, reviewLoopOf: ORIGIN, reviewRound: 1 }], secrets: "not json" }, started.id);
+    expect(lib.getRun(started.id)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+    await printsThenEnds(started.id, [init("sess-builder"), said(`I put ${STORED} in token.txt`), result("Fixed.")]);
+    const done = await settled(started.id);
+    await vi.waitFor(() => expect(lib.getRun(ORIGIN)?.review?.state).toBe("needs_owner"), { timeout: 10_000, interval: 20 });
+
+    expect(done.status).toBe("failed");
+    expect(autoMerge.offCalls).toBe(1);
+    const detail = lib.getRun(ORIGIN)?.review?.detail;
+    expect(detail).toMatch(/the rest of its output was not read/);
+    expect(detail).toMatch(/could not turn GitHub's auto-merge off, so it may still merge by itself/);
+    expect(detail).toMatch(/GitHub refused: not permitted\./);
+  });
+});
+
+describe("a web server restart under a live checker", () => {
+  it("puts its builder's stored secret back: the checker's answer is read, masked", async () => {
+    await withSecrets(false);
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([init("sess-builder"), result("Done.")]));
+    hold("checker", 1);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    let checkerId = "";
+    const left = await leftOnDisk(started.id, (r) => {
+      const a = r.acceptance as { state?: string; checkerRunId?: string | null } | null;
+      if (a?.state !== "checking" || !a.checkerRunId || turns("checker") !== 1) return false;
+      checkerId = a.checkerRunId;
+      return onDisk().some((c) => c.id === checkerId && c.status === "running");
+    });
+
+    await restart(left, checkerId);
+    await printsThenEnds(checkerId, [init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]);
+    const done = await settled(started.id);
+
+    expect(done.acceptance?.state).toBe("passed");
+    expect(done.acceptance?.results.find((r) => r.id === "c1")?.evidence).toContain("<secret:DEPLOY_TOKEN>");
+    expect(await kept(checkerId)).not.toContain(STORED);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+
+  it("says why its answer was not taken when its output was passed over: the checker that ended failed for it carries the unread reason, not the generic one", async () => {
+    await withSecrets(false);
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([init("sess-builder"), result("Done.")]));
+    hold("checker", 1);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    let checkerId = "";
+    const left = await leftOnDisk(started.id, (r) => {
+      const a = r.acceptance as { state?: string; checkerRunId?: string | null } | null;
+      if (a?.state !== "checking" || !a.checkerRunId || turns("checker") !== 1) return false;
+      checkerId = a.checkerRunId;
+      return onDisk().some((c) => c.id === checkerId && c.status === "running");
+    });
+
+    await restart({ runs: left.runs, secrets: "not json" }, checkerId);
+    await printsThenEnds(checkerId, [init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]);
+    const done = await settled(started.id);
+
+    expect(lib.getRun(checkerId)?.status).toBe("failed");
+    expect(done.acceptance?.state).toBe("unchecked");
+    expect(done.acceptance?.note).toMatch(/the rest of its output was not read/);
+    expect(done.acceptance?.note).not.toMatch(/the checker ended/);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+
+  // The credential of the account it runs on was in the last server's memory too, and is on no record.
+  it.each([
+    ["anthropic", (text: string) => [init("sess-checker-1"), said(text), result(verdict(text))]],
+    ["openai", (text: string) => [
+      { type: "thread.started", thread_id: "01a1827d-0000-7000-8000-00000000c0de" },
+      { type: "item.completed", item: { id: "item_0", type: "agent_message", text: verdict(text) } },
+      { type: "turn.completed", usage: { input_tokens: 10, cached_input_tokens: 0, output_tokens: 5 } },
+    ]],
+  ])("fails closed for a checker on an %s account whose builder held secrets: its account credential cannot be put back, so nothing it prints is read", async (provider, prints) => {
+    await withSecrets(false);
+    writeConfig({ coding_agent_inject_secrets: true, coding_agent_role_models: { reviewer: { provider: "anthropic" } } });
+    const key = "account-key-of-the-owner-0123456789abcdef";
+    const account = await (await import("@/lib/anthropic-accounts")).addApiKeyAccount({ label: "Work", key });
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([init("sess-builder"), result("Done.")]));
+    hold("checker", 1);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "clawbox-ai", acceptance: GIVEN });
+    let checkerId = "";
+    const left = await leftOnDisk(started.id, (r) => {
+      const a = r.acceptance as { state?: string; checkerRunId?: string | null } | null;
+      if (a?.state !== "checking" || !a.checkerRunId || turns("checker") !== 1) return false;
+      checkerId = a.checkerRunId;
+      return onDisk().some((c) => c.id === checkerId && c.status === "running");
+    });
+    expect(left.runs.find((r) => r.id === checkerId)).toMatchObject({ provider: "anthropic", anthropicAccount: account.id });
+
+    // Its record alone puts it on the other provider: no Codex CLI here.
+    await restart({ runs: left.runs.map((r) => (r.id === checkerId ? { ...r, provider } : r)), secrets: left.secrets }, checkerId);
+    await printsThenEnds(checkerId, prints(`the environment holds ${key}`));
+    const done = await settled(started.id);
+
+    expect(await kept(checkerId)).not.toContain(key);
+    expect(await kept(started.id)).not.toContain(key);
+    expect(lib.getRun(checkerId)).toMatchObject({ status: "failed", outputUnread: true });
+    expect(done.acceptance?.state).toBe("unchecked");
+    expect(done.acceptance?.note).toMatch(/the rest of its output was not read/);
+  });
+
+  it("keeps a builder-only value for the routes' copy of the module: the checker paused and resumed through it after the restart still has its answer masked", async () => {
+    await withSecrets(false);
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([init("sess-builder"), result("Done.")]));
+    hold("builder", 1);
+    hold("checker", 1);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    // The owner switches injection off while the builder works: its checker is handed nothing, so only the builder's kept values mask it.
+    await (await import("@/lib/project-secrets")).setInjectSecrets(false);
+    fs.writeFileSync(path.join(base, "release-builder-1"), "");
+    let checkerId = "";
+    const left = await leftOnDisk(started.id, (r) => {
+      const a = r.acceptance as { state?: string; checkerRunId?: string | null } | null;
+      if (a?.state !== "checking" || !a.checkerRunId || turns("checker") !== 1) return false;
+      checkerId = a.checkerRunId;
+      return onDisk().some((c) => c.id === checkerId && c.status === "running");
+    });
+    expect(left.runs.find((r) => r.id === checkerId)?.secretNames).toEqual([]);
+
+    // The boot hook's copy takes the checker over and reads its session.
+    await restart(left, checkerId);
+    const opened = stream([init("sess-checker-1")]);
+    fs.mkdirSync(path.dirname(streamLog(checkerId)), { recursive: true });
+    fs.writeFileSync(streamLog(checkerId), opened);
+    await vi.waitFor(() => expect(lib.getRun(checkerId)?.streamOffset).toBe(Buffer.byteLength(opened)), { timeout: 10_000, interval: 20 });
+    // The routes' copy: the same process, a module of its own (process-store.ts). The owner pauses the checker there, then resumes it.
+    vi.resetModules();
+    const routes = await import("@/lib/coding-agent");
+    routes.pauseRun(checkerId);
+    await vi.waitFor(() => expect(lib.getRun(checkerId)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    expect(await lib.waitForRunSettled(checkerId, 20_000)).toBe(true);
+    // Its copy of the work, which a real restart leaves and this one's settle of the last server's run took.
+    fs.mkdirSync(lib.getRun(checkerId)!.directory, { recursive: true });
+    // The resume opens with "You were paused…", not the checker's task: the harness counts it as its second builder turn.
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]));
+    await routes.resumeRun(checkerId);
+    const done = await settled(started.id);
+
+    expect(turns("builder")).toBe(2);
+    expect(done.acceptance?.state).toBe("passed");
+    expect(done.acceptance?.results.find((r) => r.id === "c1")?.evidence).toContain("<secret:DEPLOY_TOKEN>");
+    expect(await kept(checkerId)).not.toContain(STORED);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+});
+
+describe("a web server restart over a run already paused", () => {
+  /** A checker whose builder held DEPLOY_TOKEN, injection switched off before the checker started, paused after its session opened. */
+  async function checkerPausedBeforeRestart(): Promise<{ builderId: string; checkerId: string; left: { runs: DiskRun[]; secrets: string } }> {
+    await withSecrets(false);
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([init("sess-builder"), result("Done.")]));
+    hold("builder", 1);
+    hold("checker", 1);
+    const wait = fs.readFileSync(path.join(base, "checker-1.sh"), "utf-8");
+    fs.writeFileSync(path.join(base, "checker-1.sh"), `printf '%s\\n' '${JSON.stringify(init("sess-checker-1"))}'\n${wait}`);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    // Off before the checker starts: it is handed nothing, so only its builder's kept values mask it.
+    await (await import("@/lib/project-secrets")).setInjectSecrets(false);
+    fs.writeFileSync(path.join(base, "release-builder-1"), "");
+    let checkerId = "";
+    await leftOnDisk(started.id, (r) => {
+      const a = r.acceptance as { state?: string; checkerRunId?: string | null } | null;
+      if (a?.state !== "checking" || !a.checkerRunId || turns("checker") !== 1) return false;
+      checkerId = a.checkerRunId;
+      return onDisk().some((c) => c.id === checkerId && c.status === "running" && c.sessionId === "sess-checker-1");
+    });
+    lib.pauseRun(checkerId);
+    await vi.waitFor(() => expect(lib.getRun(checkerId)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    expect(await lib.waitForRunSettled(checkerId, 20_000)).toBe(true);
+    return { builderId: started.id, checkerId, left: await leftOnDisk(checkerId, (r) => r.status === "paused") };
+  }
+
+  /** The restart: the runs file and the store as `left` has them (or `secrets` instead), the module's memory forgotten, the boot sweep. */
+  async function restartPaused(left: { runs: DiskRun[]; secrets: string }, id: string, secrets = left.secrets): Promise<void> {
+    await lib._resetCodingAgentStateForTests();
+    fs.writeFileSync(runsFile(), JSON.stringify(left.runs));
+    fs.writeFileSync(secretsFile(), secrets);
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    expect(await lib.reconcileAfterRestart()).toBe(0);
+    expect(lib.getRun(id)?.status).toBe("paused");
+    // Its copy of the work, which a real restart leaves and this one's settle of the last server's run took.
+    fs.mkdirSync(lib.getRun(id)!.directory, { recursive: true });
+  }
+
+  it("masks a checker paused before the restart with its builder's values when it is resumed: its answer is masked in both records", async () => {
+    const { builderId, checkerId, left } = await checkerPausedBeforeRestart();
+    await restartPaused(left, checkerId);
+    // The resume opens with "You were paused…", not the checker's task: the harness counts it as its second builder turn.
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]));
+    await lib.resumeRun(checkerId);
+    const done = await settled(builderId);
+
+    expect(turns("builder")).toBe(2);
+    expect(done.acceptance?.state).toBe("passed");
+    expect(done.acceptance?.results.find((r) => r.id === "c1")?.evidence).toContain("<secret:DEPLOY_TOKEN>");
+    expect(await kept(checkerId)).not.toContain(STORED);
+    expect(await kept(builderId)).not.toContain(STORED);
+  });
+
+  it("refuses to resume a paused checker whose builder's value cannot be had back: it stays paused as it was, nothing is spawned and the value is nowhere", async () => {
+    const { builderId, checkerId, left } = await checkerPausedBeforeRestart();
+    // The store cannot be read by the next server.
+    await restartPaused(left, checkerId, "not json");
+    const before = JSON.stringify(lib.getRun(checkerId));
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]));
+    await expect(lib.resumeRun(checkerId)).rejects.toThrow(/DEPLOY_TOKEN[\s\S]*Stop/);
+
+    expect(lib.getRun(checkerId)?.status).toBe("paused");
+    expect(JSON.stringify(lib.getRun(checkerId))).toBe(before);
+    expect(turns("builder")).toBe(1);
+    expect(turns("checker")).toBe(1);
+    expect(await kept(checkerId)).not.toContain(STORED);
+    expect(await kept(builderId)).not.toContain(STORED);
+    expect(fs.readFileSync(runsFile(), "utf-8")).not.toContain(STORED);
+  });
+
+  it("resumes a paused builder after a restart when this resume hands it all its values again, a one-run copy it still holds included", async () => {
+    await withSecrets(true);
+    holdAfterInit();
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await leftOnDisk(started.id, (r) => r.status === "running" && r.sessionId === "sess-builder" && (r.secretNames as string[]).includes("ONE_RUN_TOKEN") && turns("builder") === 1);
+    lib.pauseRun(started.id);
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    expect(await lib.waitForRunSettled(started.id, 20_000)).toBe(true);
+    const left = await leftOnDisk(started.id, (r) => r.status === "paused");
+
+    await restartPaused(left, started.id);
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder"), said(`token.txt holds ${ONE_RUN} and ${STORED}`), result("Done.")]));
+    await lib.resumeRun(started.id);
+    await settled(started.id);
+
+    expect(turns("builder")).toBe(2);
+    expect(await kept(started.id)).toContain("<secret:ONE_RUN_TOKEN>");
+    expect(await kept(started.id)).not.toContain(ONE_RUN);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+
+  /** A builder that holds DEPLOY_TOKEN — or, for that `name`, ONE_RUN_TOKEN too — paused; then `name` saved again under the same scope, and the web server restarted. */
+  async function builderPausedThenSavedAgain(name: string): Promise<string> {
+    await withSecrets(name === "ONE_RUN_TOKEN");
+    holdAfterInit();
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await leftOnDisk(started.id, (r) => r.status === "running" && r.sessionId === "sess-builder" && (r.secretNames as string[]).includes(name) && turns("builder") === 1);
+    lib.pauseRun(started.id);
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    expect(await lib.waitForRunSettled(started.id, 20_000)).toBe(true);
+    await (await import("@/lib/project-secrets")).setSecret({ name, value: "a-new-token-saved-in-the-pause-0123", scope: "site", inject: true });
+    await restartPaused(await leftOnDisk(started.id, (r) => r.status === "paused"), started.id);
+    return started.id;
+  }
+
+  /** The resume was refused for `name`: the run is paused as `before` had it, nothing was spawned, and `value` is nowhere. */
+  async function expectStillPaused(id: string, before: string, refused: unknown, name: string, value: string): Promise<void> {
+    expect(await kept(id)).not.toContain(value);
+    expect(String(refused)).toMatch(new RegExp(`Not resumed: .*\\(${name}\\).*It stays paused`));
+    expect(JSON.stringify(lib.getRun(id))).toBe(before);
+    expect(lib.getRun(id)?.status).toBe("paused");
+    expect([turns("builder"), turns("checker")]).toEqual([1, 0]);
+    expect(fs.readFileSync(runsFile(), "utf-8")).not.toContain(value);
+  }
+
+  // The one-run copy saved again stays claimed by its run, so it is handed again like the stored one.
+  for (const [name, value] of [["DEPLOY_TOKEN", STORED], ["ONE_RUN_TOKEN", ONE_RUN]]) {
+    it(`never shows the value of ${name} a paused builder held, saved again under the same name in the pause, once the web server restarted: the resume is refused and it stays paused`, async () => {
+      const id = await builderPausedThenSavedAgain(name);
+      const before = JSON.stringify(lib.getRun(id));
+      fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder"), said(`token.txt holds ${value}`), result(`Done; token.txt holds ${value}.`)]));
+      const refused = await lib.resumeRun(id).then(() => null, (err: unknown) => err);
+      // Taken, it is played to its end: what it printed must be masked all the same.
+      if (refused === null) await settled(id);
+
+      await expectStillPaused(id, before, refused, name, value);
+    });
+  }
+
+  it("never shows the value a paused builder held, saved again in the pause, to a checker taken over by a second restart: the builder's resume is refused after either restart", async () => {
+    const id = await builderPausedThenSavedAgain("DEPLOY_TOKEN");
+    const before = JSON.stringify(lib.getRun(id));
+    hold("checker", 1);
+    const refused = await lib.resumeRun(id).then(() => null, (err: unknown) => err);
+    if (refused === null) {
+      // Taken, it is played on to its checker, which the second restart leaves live.
+      let checkerId = "";
+      const left = await leftOnDisk(id, (r) => {
+        const a = r.acceptance as { state?: string; checkerRunId?: string | null } | null;
+        if (a?.state !== "checking" || !a.checkerRunId || turns("checker") !== 1) return false;
+        checkerId = a.checkerRunId;
+        return onDisk().some((c) => c.id === checkerId && c.status === "running");
+      });
+      await restart(left, checkerId);
+      await printsThenEnds(checkerId, [init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]);
+      await settled(id);
+      expect(await kept(checkerId)).not.toContain(STORED);
+    }
+    await expectStillPaused(id, before, refused, "DEPLOY_TOKEN", STORED);
+
+    await restartPaused(await leftOnDisk(id, (r) => r.status === "paused"), id);
+    const again = await lib.resumeRun(id).then(() => null, (err: unknown) => err);
+    await expectStillPaused(id, before, again, "DEPLOY_TOKEN", STORED);
+  });
+
+  it("resumes a paused builder with no restart in between as before: a value it held and is not handed again stays masked, and nothing is refused", async () => {
+    await withSecrets(false);
+    holdAfterInit();
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await leftOnDisk(started.id, (r) => r.status === "running" && r.sessionId === "sess-builder" && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    lib.pauseRun(started.id);
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    expect(await lib.waitForRunSettled(started.id, 20_000)).toBe(true);
+    // Un-ticked in the pause: it cannot be read back, and need not be — this server still keeps it.
+    await (await import("@/lib/project-secrets")).setSecretInject({ name: "DEPLOY_TOKEN", scope: "site", inject: false });
+
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder"), said(`token.txt holds ${STORED}`), result(`Done; token.txt holds ${STORED}.`)]));
+    fs.writeFileSync(path.join(base, "checker-1.jsonl"), stream([init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]));
+    await lib.resumeRun(started.id);
+    const done = await settled(started.id);
+
+    expect(turns("builder")).toBe(2);
+    expect(turns("checker")).toBe(1);
+    expect(await kept(started.id)).not.toContain(STORED);
+    expect(await kept(done.acceptance!.checkerRunId!)).not.toContain(STORED);
+  });
+
+  it("masks what a builder held before its pause when it is resumed after a restart and is not handed it again: its turn and its checker's answer are masked", async () => {
+    await withSecrets(false);
+    holdAfterInit();
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await leftOnDisk(started.id, (r) => r.status === "running" && r.sessionId === "sess-builder" && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    // Off in the pause: the resumed turn is handed nothing, so only the kept values mask it.
+    await (await import("@/lib/project-secrets")).setInjectSecrets(false);
+    lib.pauseRun(started.id);
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    expect(await lib.waitForRunSettled(started.id, 20_000)).toBe(true);
+    const left = await leftOnDisk(started.id, (r) => r.status === "paused");
+
+    await restartPaused(left, started.id);
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder"), said(`token.txt holds ${STORED}`), result(`Done; token.txt holds ${STORED}.`)]));
+    fs.writeFileSync(path.join(base, "checker-1.jsonl"), stream([init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]));
+    await lib.resumeRun(started.id);
+    const done = await settled(started.id);
+
+    expect(turns("builder")).toBe(2);
+    expect(turns("checker")).toBe(1);
+    expect(await kept(started.id)).not.toContain(STORED);
+    expect(await kept(done.acceptance!.checkerRunId!)).not.toContain(STORED);
+  });
+});
