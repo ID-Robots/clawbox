@@ -118,7 +118,7 @@ import { CHAT_TABS_ROUTE, chatOriginKey, cleanTabLabel, conversationToFollow, is
 import { isRoleAgentId, OPEN_AGENT_ROLE_CHAT_EVENT, roleAgentId, type OpenAgentRoleChatDetail } from '@/lib/agent-roles'
 import { AGENT_ROLES_CHANGED_EVENT, readAgentRoles, roleChatDetail } from '@/components/AgentRolesSection'
 import { HarnessError, type HarnessStatus, type TurnEvent, type TurnResult, type HarnessAdapter, type RoleTabIdentity } from '@/lib/harness/transport'
-import { splitMediaDirectives, splitAssistantMedia, mediaFileName, mediaUrl, isAudioMedia, isImageMedia, boundedAudio, boundedFiles } from '@/lib/chat-media'
+import { splitMediaDirectives, splitAssistantMedia, mediaFileName, mediaUrl, isAudioMedia, isImageMedia, boundedAudio, boundedFiles, ownAudio } from '@/lib/chat-media'
 import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
 import { ChatNextReplies } from '@/components/ChatReplySuggestions'
 import { useReplySuggestions, type ReplySuggestion, type ReplySuggestionSource } from '@/lib/chat-reply-suggestions'
@@ -7336,7 +7336,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // the same decision. Two different tests here would mean an image that is a
     // thumbnail until you reload and a filename afterwards.
     const images = sendAttachments.filter(a => isImageMedia(a.path)).map(a => mediaUrl(a.path))
-    const audio = boundedAudio(sendAttachments.filter(a => isAudioMedia(a.path)).map(a => mediaUrl(a.path)))
+    const audio = ownAudio(sendAttachments.map(a => a.path))
     const fileNames = sendAttachments
       .filter(a => !isImageMedia(a.path) && !isAudioMedia(a.path))
       .map(a => `📎 ${a.name}`)

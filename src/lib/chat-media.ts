@@ -454,6 +454,11 @@ export function isAudioMedia(source: string): boolean {
   return AUDIO_EXT_RE.test(bare);
 }
 
+/** The sound files a person sent with one message, as the player's URLs. Every one: a cap is for replies. */
+export function ownAudio(paths: string[]): string[] {
+  return [...new Set(paths.filter((path) => isAudioMedia(path)).map((path) => mediaUrl(path)))];
+}
+
 /** Spoken replies kept per message. */
 const MAX_AUDIO_PER_MESSAGE = 4;
 
@@ -592,5 +597,5 @@ export function splitUserAttachments(
     else files.push(displayName(source));
   }
   const text = kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
-  return { text, images, audio, files };
+  return { text, images, audio: [...new Set(audio)], files };
 }

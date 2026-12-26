@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { splitUserAttachments } from "@/lib/chat-media";
+import { ownAudio, splitUserAttachments } from "@/lib/chat-media";
 
 /**
  * The customer's own attachments, as the gateway stores them.
@@ -86,6 +86,13 @@ describe("splitUserAttachments", () => {
     expect(splitUserAttachments("[Attached file: /m/memo.m4a]\n[Attached file: /m/plan.pdf]\nlisten")).toEqual({
       text: "listen", images: [], audio: ["/setup-api/chat/media?path=%2Fm%2Fmemo.m4a"], files: ["plan.pdf"],
     });
+  });
+
+  it("keeps every sound file of a message, however many: the bubble drawn at once and the one read back agree", () => {
+    const paths = [1, 2, 3, 4, 5, 6].map((n) => `/m/memo-${n}.m4a`);
+    const read = splitUserAttachments(`${paths.map((path) => `[Attached file: ${path}]`).join("\n")}\nlisten`);
+    expect(read.audio).toHaveLength(6);
+    expect(ownAudio([...paths, "/m/plan.pdf"])).toEqual(read.audio);
   });
 
   it("does not treat prose that mentions the syntax as an attachment", () => {

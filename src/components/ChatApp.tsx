@@ -67,6 +67,7 @@ import {
   splitMediaDirectives,
   splitAssistantMedia,
   boundedAudio,
+  ownAudio,
   boundedFiles,
   isAudioMedia,
   isImageMedia,
@@ -2015,7 +2016,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // shared projection produces, so the picture survives the reload that an
     // object URL would not.
     const images = staged.filter(a => isImageMedia(a.path)).map(a => mediaUrl(a.path))
-    const audio = boundedAudio(staged.filter(a => isAudioMedia(a.path)).map(a => mediaUrl(a.path)))
+    const audio = ownAudio(staged.map(a => a.path))
     const fileNames = staged
       .filter(a => !isImageMedia(a.path) && !isAudioMedia(a.path))
       .map(a => `📎 ${a.name}`)

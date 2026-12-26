@@ -313,7 +313,7 @@ export function projectGatewayHistory(
       // question that was not there.
       if (!cleaned && images.length === 0 && audio.length === 0) continue;
       const idempotencyKey = typeof m.idempotencyKey === "string" ? m.idempotencyKey : undefined;
-      chatMsgs.push({ role: "user", text: cleaned, timestamp, idempotencyKey, images, ...(audio.length ? { audio: boundedAudio(audio) } : {}) });
+      chatMsgs.push({ role: "user", text: cleaned, timestamp, idempotencyKey, images, ...(audio.length ? { audio } : {}) });
       continue;
     }
     // Replayed history carries the same MEDIA: lines the live turn did, so

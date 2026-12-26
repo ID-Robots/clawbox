@@ -75,7 +75,7 @@ import { personSession } from "@/lib/owner-session";
 import { sessionExpiredHeaders } from "@/lib/session-expiry";
 import { chatMediaRoot, resolveInMediaRoot } from "@/lib/harness/media-root";
 import { hermesDocumentPrompt } from "@/lib/harness/hermes-document-prompt";
-import { boundedAudio, boundedFiles, isAudioMedia, mediaUrl, splitAssistantMedia, splitMediaDirectives } from "@/lib/chat-media";
+import { boundedFiles, isAudioMedia, mediaUrl, ownAudio, splitAssistantMedia, splitMediaDirectives } from "@/lib/chat-media";
 import { splitEmailRefs } from "@/lib/chat-email-refs";
 import { extractReasoningPanels, stripAgentStatusFrames } from "@/lib/hermes-reasoning-panel";
 import {
@@ -2006,7 +2006,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
       timestamp: Date.now(),
       ...(turnId ? { turnId } : {}),
       ...(imagePaths.length ? { media: imagePaths.map((p) => mediaUrl(p)) } : {}),
-      ...(documentPaths.some(isAudioMedia) ? { audio: boundedAudio(documentPaths.filter(isAudioMedia).map((p) => mediaUrl(p))) } : {}),
+      ...(documentPaths.some(isAudioMedia) ? { audio: ownAudio(documentPaths) } : {}),
     }, sessionKey);
 
     // ── A slash command ─────────────────────────────────────────────────────
