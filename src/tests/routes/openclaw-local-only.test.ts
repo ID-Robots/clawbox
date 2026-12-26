@@ -170,7 +170,9 @@ describe("the switch and the lock", () => {
   it("asked again after a restart that was refused, it restarts; after one that was taken, it has nothing to do", async () => {
     gateway.restart.mockRejectedValueOnce(new Error("Unit is masked"));
     expect((await toggle(true)).body.warning).toMatch(/restart failed/);
-    const on = store();
+    // In the store, so a web server that restarts meanwhile still knows.
+    const { local_only_restart_owed: owed, ...on } = store();
+    expect(owed).toBe(true);
     expect((await toggle(true)).body.warning).toMatch(/is restarting to apply it/);
     expect((await toggle(true)).body).toEqual({ enabled: true });
     expect(gateway.restart).toHaveBeenCalledTimes(2);
