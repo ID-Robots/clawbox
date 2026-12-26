@@ -5122,7 +5122,7 @@ const table: Record<string, string> = {
   "settings.voice.channelVoiceNotesFailed": "インストールが完了しませんでした。本体のインターネット接続を確認して、もう一度お試しください。",
   "settings.voice.channelVoiceNotesFix": "エンコーダーをインストール",
   "settings.voice.channelVoiceNotesInstalling": "インストール中… {seconds} 秒",
-  "settings.voice.channelsUnavailable.body": "この ClawBox はこのチャット内では声に出して答えます。WhatsApp・Telegram・Discord で話すのは OpenClaw の機能のため、このエディションではそれらの返信はテキストのままです。",
+  "settings.voice.channelsUnavailable.body": "この ClawBox はこのチャット内では声に出して答えます。WhatsApp・Telegram・Discord ではチャットごとに選べます。そのチャットで /voice on を送るとボイスメッセージに音声で返信し、/voice off を送るとテキストで返信します。",
   "settings.voice.channelsUnavailable.title": "チャンネルでの音声応答",
   "settings.voice.error.busy": "前のサンプルをまだ読み上げ中です。少し待ってからもう一度お試しください。",
   "settings.voice.error.cannotChange": "この本体の声を変更できませんでした。",

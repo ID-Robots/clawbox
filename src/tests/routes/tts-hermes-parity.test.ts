@@ -217,13 +217,11 @@ describe("GET /setup-api/tts on a linked Hermes box", () => {
     expect(keys).toContain("tts.openai.base_url");
   });
 
-  it("keeps the edition fact for the half that really is OpenClaw's", async () => {
+  it("says a channel chat switches its own spoken replies", async () => {
     const { GET } = await route();
     const body = await (await GET()).json();
 
-    // Spoken replies in WhatsApp/Telegram/Discord are the gateway's own doing,
-    // and a Hermes box has no gateway. Same shape /setup-api/stt answers with.
-    expect(body.channels.supportedOnEdition).toBe(false);
+    expect(body.channels).toEqual({ supportedOnEdition: true, turnOnInChat: "/voice on" });
   });
 });
 
