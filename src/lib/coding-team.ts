@@ -3786,13 +3786,28 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
   // An earlier review of this attempt passed over unread (below): why.
   let prior: string | null = null;
   if (task.reviewRunId) {
+    // Passed over unread (CodingRun.outputUnread): put on the cast list as
+    // soon as its settled record is in hand, before anything else is awaited.
+    // The run history may trim that record any time after (retainRuns), and
+    // the cast list is what says it later — here, and for a review done again.
+    const markUnread = (id: string, record: CodingRun | null | undefined): void => {
+      const ref = board.runs.find((r) => r.id === id);
+      if (!ref || ref.outputUnread === true || (record ?? getRun(id))?.outputUnread !== true) return;
+      ref.outputUnread = true;
+      saveBoard(board);
+    };
     let settled = await settle(team, task.reviewRunId);
+    markUnread(task.reviewRunId, settled);
     // Its re-ask (verdictOf), cast after it for the same task, carries the
     // review on in the same workspace: waited for, and its answer read, before
     // that workspace is closed. The card's link stays on the first run.
     const first = board.runs.findIndex((r) => r.id === task.reviewRunId);
     const reask = first < 0 ? undefined : board.runs.slice(first + 1).find((r) => r.role === "reviewer" && r.taskId === task.task_id);
-    if (reask) settled = (await settle(team, reask.id)) ?? settled;
+    if (reask) {
+      const again = await settle(team, reask.id);
+      markUnread(reask.id, again);
+      settled = again ?? settled;
+    }
     // A review that ran on a coding machine: its workspace there goes too.
     const reviewedOn = placedMachineFrom((settled ?? getRun(task.reviewRunId))?.machine);
     if (reviewedOn && board.branch) {
@@ -3805,15 +3820,8 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
       if (fs.existsSync(checkout)) await removeWorktree(board.directory, checkout, { dropBranch: workerBranchName(board.id, `review-${task.task_id}`, task.attempts) });
     }
     if (!underReview(board, task.task_id)) return true;
-    const unreadId = [task.reviewRunId, reask?.id].find((id) => id && getRun(id)?.outputUnread === true);
+    const unreadId = [task.reviewRunId, reask?.id].find((id) => id && (board.runs.find((r) => r.id === id)?.outputUnread === true || getRun(id)?.outputUnread === true));
     if (unreadId) {
-      // On the cast list too: the run's own record may leave the history
-      // before a review done again after it is ruled on (below).
-      const ref = board.runs.find((r) => r.id === unreadId);
-      if (ref) {
-        ref.outputUnread = true;
-        saveBoard(board);
-      }
       unread = `${task.task_id} was not accepted: the output of its ${checkerMode ? "checker" : "reviewer"} (${unreadId}) could not be read after a restart.`;
       team.uncountedAlerts += 1;
       bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: unread });

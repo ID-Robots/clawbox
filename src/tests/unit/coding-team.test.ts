@@ -3062,6 +3062,49 @@ describe("picking a team back up after a restart (claimOrphanedTeams, resumeOrph
     expect(done.tasks[0].attempts).toBe(2);
   });
 
+  // The checker done again cannot start: what decides then is whether the unread reason was kept.
+  const refuseT1Reviewer = () => {
+    let t1Asks = 0;
+    runner.teamSpawnSlot.mockImplementation(async (r: { role: string; taskId: string | null }) => r.role === "reviewer" && r.taskId === "t1" && ++t1Asks === 1 ? { ok: false, wait: false, reason: "The coding agent is switched off." } : { ok: true });
+  };
+  const rejectedForUnread = async (boardId: string) => {
+    const done = await finished(boardId);
+    expect(done.log.find((e) => e.type === "review" && e.task_id === "t1")!.message).toMatch(/^Task t1 rejected: /);
+    const again = starts.filter((r) => (r.team as { role?: string; taskId?: string } | null)?.role === "worker" && (r.team as { taskId: string }).taskId === "t1");
+    expect(String(again.at(-1)?.task)).toContain("t1 was not accepted: the output of its checker (run-00000004) could not be read after a restart. Its review done again gave no verdict either: the checker could not start.");
+    expect(done.tasks[0].attempts).toBe(2);
+  };
+
+  it("rejects and offers the task once more when the unread checker it takes back is known only from the team's cast list, its record gone from the history", async () => {
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    const board = await interruptedWithChecks({ checks: results("pass", "pass", "pass") }, noReviewers);
+    const { saveBoard, loadBoard } = await import("@/lib/coding-team-board");
+    const b = loadBoard(board.id)!;
+    b.runs.find((r) => r.id === "run-00000004")!.outputUnread = true;
+    saveBoard(b);
+    runs.delete("run-00000004");
+    refuseT1Reviewer();
+    team.claimOrphanedTeams();
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    await rejectedForUnread(board.id);
+  });
+
+  it("rejects and offers the task once more when the unread checker's record leaves the history while its checkout is being closed", async () => {
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    const board = await interruptedWithChecks({ checks: results("pass", "pass", "pass") }, noReviewers);
+    Object.assign(runs.get("run-00000004")!, { status: "failed", outputUnread: true });
+    const checkout = path.join(root, "site", ".clawbox", "worktrees", "review-t1-1");
+    fs.mkdirSync(checkout, { recursive: true });
+    plumbing.removeWorktree.mockImplementation(async (_dir: string, where: string) => {
+      if (where === checkout) runs.delete("run-00000004");
+      return { ok: true };
+    });
+    refuseT1Reviewer();
+    team.claimOrphanedTeams();
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    await rejectedForUnread(board.id);
+  });
+
   it("keeps on the team's cast list that a review it takes back was passed over unread", async () => {
     runner.getAcceptanceChecks.mockResolvedValue(true);
     const board = await interruptedWithChecks({ checks: results("pass", "pass", "pass") }, noReviewers);
