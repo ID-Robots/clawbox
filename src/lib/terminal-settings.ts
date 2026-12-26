@@ -305,9 +305,9 @@ const QUIET_THEMES: Partial<Record<TerminalThemeId, TerminalThemeDef>> = {
   },
 };
 
-export function terminalThemeFor(id: TerminalThemeId): TerminalThemeDef {
+export function terminalThemeFor(id: TerminalThemeId, quiet = quietLook()): TerminalThemeDef {
   const known = TERMINAL_THEMES[id] ? id : "clawbox-dark";
-  return (quietLook() ? QUIET_THEMES[known] : undefined) ?? TERMINAL_THEMES[known];
+  return (quiet ? QUIET_THEMES[known] : undefined) ?? TERMINAL_THEMES[known];
 }
 
 // ── Faces ──────────────────────────────────────────────────────────────

@@ -21,11 +21,14 @@ export const EARTH = {
 export const quietLook = (): boolean =>
   typeof document !== "undefined" && document.documentElement.dataset.deskColours === "classic";
 
+/** The same as a hook: whoever paints from code is drawn again when the look changes under an open window. */
+export const useQuietLook = (): boolean => useDesktopStylePack()?.style === "classic";
+
 /** The earth tone nearest in meaning to an app's own colour: its hue decides, and a near grey stays grey. Blue and purple have no place in the family: they go to graphite and olive. */
 export function earthTile(colour: string): string {
-  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(colour)?.[1];
+  const hex = /^#(?:([0-9a-f]{3})[0-9a-f]?|([0-9a-f]{6})(?:[0-9a-f]{2})?)$/i.exec(colour);
   if (!hex) return EARTH.graphite;
-  const full = hex.length === 3 ? [...hex].map((c) => c + c).join("") : hex;
+  const full = hex[2] ?? [...hex[1]].map((c) => c + c).join("");
   const [r, g, b] = [0, 2, 4].map((at) => parseInt(full.slice(at, at + 2), 16));
   const most = Math.max(r, g, b);
   const spread = most - Math.min(r, g, b);
@@ -45,6 +48,5 @@ export function earthTile(colour: string): string {
 
 /** An installed app's tile: its own colour, or in the new look the earth tone for it. */
 export function useAppTile(): (colour: string) => string {
-  const classic = useDesktopStylePack()?.style === "classic";
-  return classic ? earthTile : (colour) => colour;
+  return useQuietLook() ? earthTile : (colour) => colour;
 }

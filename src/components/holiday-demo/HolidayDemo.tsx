@@ -29,14 +29,14 @@ function Choice<T extends string>({ label, options, value, onPick, shown, off, a
   return shown ? <div className="hd-named"><span aria-hidden="true">{label}</span>{group}</div> : group;
 }
 
-/** The bar's choices; a look that only the address knows (`?look=jewel`) is the new interface too. Today has one picture. */
+/** The bar's choices. A look that only the address knows (`?look=jewel`) is neither of the two; Calm is the new look's picture alone. */
 function Dress({ ask, onChange }: { ask: DemoAsk; onChange: (more: Partial<DemoDress>) => void }) {
-  const today = ask.look === "current";
+  const fresh = ask.look === "classic";
   return (
     <>
-      <Choice label="Style" options={LOOKS} value={today ? "current" : "classic"} onPick={(look) => onChange({ look })} />
+      <Choice label="Style" options={LOOKS} value={ask.look} onPick={(look) => onChange({ look })} />
       <Choice label="Theme" options={THEMES} value={ask.theme} onPick={(theme) => onChange({ theme })} />
-      <Choice label="Wallpaper" shown as="demo-wall" options={WALLS} value={today ? "current" : ask.wall} off={today} onPick={(wall) => onChange({ wall })} />
+      <Choice label="Wallpaper" shown as="demo-wall" options={WALLS} value={fresh ? ask.wall : "current"} off={!fresh} onPick={(wall) => onChange({ wall })} />
     </>
   );
 }

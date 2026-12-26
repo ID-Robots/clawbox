@@ -1,9 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { act } from "@testing-library/react";
 import { render } from "@/tests/helpers/test-utils";
+import ChromeWindow from "@/components/ChromeWindow";
 import { StateMark } from "@/components/kit";
 import { flatIcon, FLAT_APP_IDS, TILES } from "@/components/desk/styles/classic/tile";
 import { keepDress, keptDress, readAsk } from "@/lib/holiday-demo/protocol";
+import { setDesktopStylePack } from "@/lib/desktop-style";
 import { earthTile, EARTH } from "@/lib/quiet-look";
 
 // TASK-3907: the new look opens first and dark, light can be chosen and stays, and both can be read.
@@ -103,6 +106,8 @@ describe("the flat icons", () => {
     expect(earthTile("#22c55e")).toBe(EARTH.moss);
     expect(earthTile("#6b7280")).toBe(EARTH.graphite);
     expect(earthTile("#0af")).toBe(EARTH.teal);
+    expect(earthTile("#22c55eff")).toBe(EARTH.moss);
+    expect(earthTile("#0aff")).toBe(EARTH.teal);
     expect(earthTile("rebeccapurple")).toBe(EARTH.graphite);
   });
 });
@@ -114,5 +119,20 @@ describe("a state beside a heading", () => {
     expect(mark("good")).toBe("");
     expect(mark("none")).toBe("");
     for (const tone of ["warn", "bad", "busy"] as const) { expect(mark(tone)).toContain(`data-tone="${tone}"`); expect(mark(tone)).not.toMatch(/<svg|gem/i); }
+  });
+});
+
+describe("the look changed under an open window", () => {
+  it("paints the frame again both ways, though nothing else about the window changed", () => {
+    const noop = () => undefined;
+    const { container, unmount } = render(<ChromeWindow title="Files" appId="files" windowId="files-1" isActive zIndex={100} onClose={noop} onFocus={noop} onMinimize={noop}><div>body</div></ChromeWindow>);
+    const painted = () => container.innerHTML;
+    const today = painted();
+    act(() => setDesktopStylePack({ style: "classic", theme: "dark", appIcon: () => null, glyph: () => null, openMenu: () => noop }));
+    expect(painted()).not.toBe(today);
+    expect(painted()).not.toContain("gradient");
+    act(() => setDesktopStylePack(null));
+    expect(painted()).toBe(today);
+    unmount();
   });
 });

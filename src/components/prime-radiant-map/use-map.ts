@@ -1,6 +1,7 @@
 "use client";
 
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useQuietLook } from "@/lib/quiet-look";
 import type { VaultGraph } from "@/lib/prime-radiant/graph";
 import { isRelatedWeight, LINK_WEIGHT } from "@/lib/prime-radiant/graph-weights";
 import { API, errorText, pageUrl, prJson, useStableT } from "../prime-radiant-ui";
@@ -230,6 +231,7 @@ export function useMap({ revision, onOpenPage, canvasRef, tipRef, labelEls }: { 
     };
   }, [mode, model, canvasRef, tipRef, labelEls]);
 
+  const quiet = useQuietLook();
   const colours = useMemo(() => {
     if (!model) return null;
     const out = new Uint8Array(model.n * 4);
@@ -242,7 +244,7 @@ export function useMap({ revision, onOpenPage, canvasRef, tipRef, labelEls }: { 
       out.set([c[0], c[1], c[2], 255], i * 4);
     }
     return out;
-  }, [model, colourMode, analysis]);
+  }, [model, colourMode, analysis, quiet]);
 
   const needle = useDeferredValue(query.trim().toLowerCase());
   const matches = useMemo(() => {

@@ -42,6 +42,7 @@ import { createPortal } from "react-dom";
 import { useTr } from "@/lib/i18n-floor";
 import { SESSION_SWITCH_EVENT } from "@/lib/session-switch";
 import { DESKTOP_LAYERS, shelfHeight } from "@/lib/window-snap";
+import { useQuietLook } from "@/lib/quiet-look";
 import { chromeFor, useWindowChrome } from "@/lib/window-chrome";
 import { terminalWsUrl } from "@/lib/terminal-sessions";
 import {
@@ -1358,6 +1359,13 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
     return () => window.removeEventListener(SESSION_SWITCH_EVENT, leave);
   }, [updateStatus]);
 
+  // The desktop's look changed under an open terminal: the same scheme, in that look's colours.
+  const quiet = useQuietLook();
+  useEffect(() => {
+    const term = termRef.current;
+    if (term && appliedSettingsRef.current) term.options.theme = terminalThemeFor(settingsRef.current.theme, quiet).colors;
+  }, [quiet]);
+
   // ── Settings, live ────────────────────────────────────────────────────
   useEffect(() => {
     settingsRef.current = settings;
@@ -1584,9 +1592,9 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
     }
   }, [dropPendingPaste]);
 
-  const theme = terminalThemeFor(settings.theme);
+  const theme = terminalThemeFor(settings.theme, quiet);
   const colors = theme.colors;
-  const chrome = chromeFor(theme.tone);
+  const chrome = chromeFor(theme.tone, quiet);
   const light = theme.tone === "light";
 
   const statusDot = {

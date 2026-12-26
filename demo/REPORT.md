@@ -37,7 +37,7 @@ Colours that come from code read `var(--q-<meaning>, <today's value>)`; the `--q
 
 Icon tiles (`src/lib/quiet-look.ts`, `src/components/desk/styles/classic/tile.tsx`): graphite #45413d, brick #934434, clay #b55320, ochre #936a20, olive #6d6a38, moss #4e6a43, teal #2f605f, ink #24211f, sand #cfc1a3, paper #ece7db. Signs are #fbf6ea, on sand and paper #2b2620. Each sign has at least 4.5 on its tile.
 
-What each colour became: blue, sky, slate, indigo → grey. Purple, violet, pink, fuchsia → sand. Emerald, teal, cyan → the muted green of "works". Yellow → amber. Rose → red.
+What each colour became in the interface: blue, sky, slate, indigo → grey. Purple, violet, pink, fuchsia → sand. Emerald, teal, cyan → the muted green of "works". Yellow → amber. Rose → red. Tiles of installed apps go by hue: blue → graphite, purple → olive, pink → brick.
 
 ## Icons, old and new
 
@@ -69,7 +69,7 @@ One tile, one colour, one line 3 units thick on a 56 grid. Same shape on the des
 | Google Chrome | white tile | their own mark on a neutral tile |
 | New app | orange glass | clear tile, hairline, plus |
 
-Installed Store apps: a picture of their own stays as it is, on the same tile shape (Plant Watch, Pantry List). An app without a picture gets the earth colour nearest to its own and the shared puzzle piece. Hermes skills get one earth colour each, by name.
+Installed Store apps: a picture of their own stays as it is, on the same tile shape (Plant Watch, Pantry List). An app without a picture gets the earth colour for its own hue (graphite where that is grey, blue or not a hex colour) and the shared puzzle piece. Hermes skills get one earth colour each, by category, or by name where there is none.
 
 File icons: folders sand, all other files one warm grey, told apart by the sign.
 
@@ -85,6 +85,7 @@ File icons: folders sand, all other files one warm grey, told apart by the sign.
 - Marks of AI providers and other makers. The flag in the language picker.
 - The colours a person draws with in Screenshot and Clawdle.
 - Terminal colour schemes with a name (Solarized and so on). Only "ClawBox dark" and "ClawBox light" follow the look.
+- The ground of the map in Prime Radiant and of the terminal is dark in light too, as before.
 - The pixel crab on the desktop and in the chat, and the current wallpaper.
 - Films in "What's new", recorded in the old look.
 - Jewel: its files are there and `?look=jewel` still opens it. It is only out of the bar and the defaults.
@@ -102,7 +103,7 @@ Scripts and pictures are in the run's evidence folder, `flat-evidence/`. Scripts
 | Home and Updates, 4 states, both themes, both sizes | 32 of 32 |
 | Demo bar and what it remembers | all pass |
 | Crab and docked chat, on the page | all pass |
-| c4 `new-look-first.test.tsx` | 9 of 9 |
+| c4 `new-look-first.test.tsx` | 10 of 10 |
 | "Today" against 28 pictures from before the work | 5 phone pictures identical; the rest differ only where things move (crab, meters, spinners) or by 1 to 3 single points at an edge |
 | Tests of the touched files: 116 files | 1,931 pass, 14 fail; the same 14 fail without this work (they look for "Appearance" in Settings, now "Look and language") |
 | Type check | 163 errors, all in test files, as many as before the work |
@@ -112,9 +113,9 @@ c3 allows a ring of 1 or 2 px in one plain colour: that is how the kit draws its
 
 ## Choices made
 
-- "Calm" is offered only with New; Today keeps its own picture.
+- "Calm" works only with New; Today and Jewel keep their own picture.
 - The bar's last choice is kept in the browser (`clawbox.holidayDemo.dress`), so light stays light.
-- The crab rule is only for the new look.
+- The crab rule is only for the new look. The crab also waits until the box has said how the desktop was left, so on a box that answers late it comes late.
 - Two apps may share a tile colour (Files and Store, for one). The sign tells them apart.
 
 ## Not checked

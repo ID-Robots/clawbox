@@ -130,4 +130,6 @@ html[data-desk-colours="classic"][data-desk][data-desk] {
   [data-desk-part="tray"] button[class*="bg-yellow-500"] { background: color-mix(in srgb, var(--dk-ink) 10%, transparent); }
   [data-desk-part="tray"] button[class*="bg-yellow-500"] span { color: var(--q-ochre) !important; }
   [data-desk-part="tray"] button[class*="bg-red-500"], [data-testid="uninstall-dialog"] button:last-child, [data-window-controls] button:last-child:hover { background: #ad3f2f; color: #fff; }
+  /* A long skill page ends at a line, not in a fade; "Show all" stands under it. */
+  .hs-doc[data-short]::after { height: 1px; background: var(--k-line); }
 }

@@ -111,8 +111,8 @@ export default function DemoDesktop({ ask, dress, onProgress, onTheme }: DemoDes
     void (async () => {
       const pack = await import("@/components/desk/pack");
       const apply = ({ look, theme, wall }: DemoDress) => {
-        // Today keeps today's picture, whatever stands in the bar.
-        document.documentElement.dataset.demoWall = look === "current" ? "current" : wall;
+        // Calm belongs to the new look; every other look keeps its own picture, whatever stands in the bar.
+        document.documentElement.dataset.demoWall = look === "classic" ? wall : "current";
         setMockOwnWindow(() => look === "current");
         pack.activateDesktopStyle(look === "current" ? null : { style: look, theme });
         writeChatTheme(theme);
