@@ -14,13 +14,15 @@
  *                   the run's hooks and the switches that hide Claude Code's
  *                   own skills
  *
- * and a copy of the user's CLAUDE.md and rules as an `--add-dir`, in the run's
+ * and a copy of the user's CLAUDE.md and rules (each with the files it @-imports
+ * written into it, see `withImports`) as an `--add-dir`, in the run's
  * evidence folder: Claude Code reads no memory file its deny rules cover, and
  * those cover the folder above.
  *
  * The user's own agents and plugins are the part such a run goes without.
  */
 import fs from "fs";
+import os from "os";
 import path from "@/lib/runtime-path";
 import { CONFIG_ROOT } from "@/lib/config-store";
 
@@ -66,6 +68,42 @@ function runSettings(user: Json, hookSettings: string | null): Json {
 /** Where the memory copy goes: a dot-folder, which the evidence listings never show. */
 export const runMemoryDir = (evidenceDir: string): string => path.join(evidenceDir, ".clawbox-memory");
 
+/** Claude Code's own limits on a memory file: imports this deep, no file larger. */
+const MAX_IMPORT_DEPTH = 4;
+const MAX_MEMORY_FILE_BYTES = 4 * 1024 * 1024;
+
+/**
+ * A memory file's text, followed by the files it @-imports. Claude Code loads
+ * no import from an `--add-dir` memory file that lies outside the working
+ * folder, whether the path is relative or absolute, so the copy must hold the
+ * text itself. Found as Claude Code finds them: relative to the importing file,
+ * not in code or comments, and one that is not there is skipped.
+ */
+function withImports(file: string, seen = new Set<string>(), depth = 0): string {
+  const real = fs.realpathSync(file);
+  seen.add(real);
+  let text = fs.readFileSync(real, "utf-8");
+  if (depth === MAX_IMPORT_DEPTH) return text;
+  // Comments, fenced code and code spans in one pass: whichever opens first holds the others.
+  const prose = text.replace(/<!--[\s\S]*?-->|^[ \t]*(`{3,}(?![^\n]*`)|~{3,})(?:[\s\S]*?\n[ \t]*\1|[\s\S]*)|(?<!`)(`+)(?!`)(?:(?!\n\s*\n)[\s\S])*?(?<!`)\2(?!`)/gm, " ");
+  for (const [, ref] of prose.matchAll(/(?:^|\s)@((?:[^\s\\]|\\ )+)/g)) {
+    const name = ref.split("#")[0].replaceAll("\\ ", " ");
+    if (!/^(?:~\/|\/.|[\w.-])/.test(name)) continue;
+    try {
+      const imported = fs.realpathSync(path.resolve(path.dirname(real), name.replace(/^~(?=\/)/, () => os.homedir())));
+      const stat = fs.statSync(imported);
+      if (seen.has(imported) || !stat.isFile() || stat.size > MAX_MEMORY_FILE_BYTES) continue;
+      const content = withImports(imported, seen, depth + 1);
+      // Not a text file.
+      if (content.includes("\0")) continue;
+      text += `\n\nContents of ${imported}, imported above:\n\n${content}`;
+    } catch {
+      // Not there or not readable: an @name that is no import, or one Claude Code skips too.
+    }
+  }
+  return text;
+}
+
 /**
  * Make one spawn's folder at `dir` (which must not exist), and its memory copy
  * under `evidenceDir`. `stateDir` is the harness state folder the run's
@@ -88,7 +126,18 @@ export function writeRunSkills(dir: string, evidenceDir: string, skills: readonl
     const source = path.join(stateDir, from);
     if (!fs.existsSync(source)) continue;
     // Copies, never links: --add-dir is a folder the run may write.
-    fs.cpSync(source, path.join(memoryDir, to), { recursive: true, dereference: true });
+    const copy = path.join(memoryDir, to);
+    fs.cpSync(source, copy, { recursive: true, dereference: true });
+    for (const name of fs.statSync(copy).isDirectory() ? fs.readdirSync(copy, { recursive: true, encoding: "utf-8" }).filter((f) => f.endsWith(".md")) : [""]) {
+      const file = path.join(copy, name);
+      const stat = fs.statSync(file);
+      if (!stat.isFile() || stat.size > MAX_MEMORY_FILE_BYTES) continue;
+      const text = withImports(path.join(source, name));
+      // Made anew, in a folder that allows it: the copies keep the modes of their originals, which may be read-only.
+      fs.chmodSync(path.dirname(file), 0o700);
+      fs.rmSync(file);
+      fs.writeFileSync(file, text);
+    }
     memory = true;
   }
   const names = skills.map((id) => `${PLUGIN}:${id}`);

@@ -202,6 +202,47 @@ describe("a run's own skills folder", () => {
     expect(fs.readFileSync(path.join(skills.memoryDir!, "CLAUDE.md"), "utf-8")).toBe("Always answer in haiku.\n");
   });
 
+  it("keeps what the user's CLAUDE.md and rules @-import: Claude Code drops an import from the copy itself", async () => {
+    const state = path.join(home, ".claude-ds");
+    fs.mkdirSync(path.join(state, "rules", "sub"), { recursive: true });
+    fs.mkdirSync(path.join(state, "docs"));
+    fs.writeFileSync(path.join(state, "CLAUDE.md"), "Mine.\n```inline``` code\n@conventions.md and @~/home.md\n`@span.md` <!-- @comment.md -->\n```\n@fence.md\n```\n@missing.md @docs\n");
+    fs.writeFileSync(path.join(state, "conventions.md"), "CONVENTIONS\n@docs/deep.md @CLAUDE.md\n");
+    fs.writeFileSync(path.join(state, "docs", "deep.md"), "DEEP\n@../conventions.md\n");
+    fs.writeFileSync(path.join(home, "home.md"), "HOME\n");
+    for (const id of ["span", "comment", "fence"]) fs.writeFileSync(path.join(state, `${id}.md`), `NOT-${id}\n`);
+    // Read-only, as a file from a dotfiles store is.
+    fs.writeFileSync(path.join(state, "rules", "sub", "style.md"), "---\npaths: src/**\n---\nSTYLE\n@../../docs/deep.md\n", { mode: 0o444 });
+    fs.writeFileSync(path.join(state, "rules", "plain.md"), "PLAIN\n");
+    const { skills } = await make();
+    const copy = (...file: string[]) => fs.readFileSync(path.join(skills.memoryDir!, ...file), "utf-8");
+    expect(copy("CLAUDE.md").match(/^[A-Z][A-Za-z.]+$/gm)).toEqual(["Mine.", "CONVENTIONS", "DEEP", "HOME"]);
+    expect(copy("CLAUDE.md")).not.toContain("NOT-");
+    expect(copy(".claude", "rules", "sub", "style.md")).toMatch(/^---\npaths: src\/\*\*\n---\nSTYLE\n[^]*\nDEEP\n[^]*\nCONVENTIONS\n/);
+    expect(copy(".claude", "rules", "plain.md")).toBe("PLAIN\n");
+  });
+
+  it("reads imports past comment marks in code, Windows line ends and a read-only rules folder", async () => {
+    const state = path.join(home, ".claude-ds");
+    const rules = path.join(state, "rules");
+    fs.mkdirSync(rules);
+    for (const id of ["one", "two words", "fence"]) fs.writeFileSync(path.join(state, `${id}.md`), `IS-${id}\n`);
+    fs.writeFileSync(path.join(state, "CLAUDE.md"), "Open with `<!--`.\n@one.md#part\nClose with `-->`.\n");
+    fs.writeFileSync(path.join(rules, "crlf.md"), "```\r\n\r\n@../fence.md\r\n```\r\n@../two\\ words.md\r\n");
+    fs.chmodSync(rules, 0o555);
+    try {
+      const { skills } = await make();
+      expect(fs.readFileSync(path.join(skills.memoryDir!, "CLAUDE.md"), "utf-8")).toContain("IS-one");
+      const rule = fs.readFileSync(path.join(skills.memoryDir!, ".claude", "rules", "crlf.md"), "utf-8");
+      expect(rule).toContain("IS-two words");
+      expect(rule).not.toContain("IS-fence");
+      // And the copy can be deleted when the run ends.
+      fs.rmSync(skills.memoryDir!, { recursive: true });
+    } finally {
+      fs.chmodSync(rules, 0o755);
+    }
+  });
+
   it("is refused when the user's settings or hooks cannot be read: their rules are never dropped", async () => {
     fs.writeFileSync(path.join(home, ".claude-ds", "settings.json"), "{ not json");
     await expect(make()).rejects.toThrow();
