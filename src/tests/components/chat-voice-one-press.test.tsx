@@ -33,6 +33,8 @@ let canTranscribe = true;
 let capabilityReads = 0;
 /** Whether the fake gateway answers a new socket. */
 let resetRefused = false;
+/** Set: the box answers a restart only once this resolves. */
+let resetAnswer: Promise<void> | null = null;
 let gatewayUp = true;
 /** How loud the microphone is, 0..1, from each moment on. */
 let loudness: { from: number; level: number }[] = [];
@@ -74,6 +76,10 @@ class FakeGatewayWs {
       : frame.method === "chat.history"
       ? { messages: [{ role: "assistant", content: [{ type: "text", text: "hello" }], timestamp: 1787260000000 }] }
       : {};
+    if (frame.method === "sessions.reset" && resetAnswer) {
+      void resetAnswer.then(() => this.emit(resetRefused ? { type: "res", id: frame.id, ok: false, error: { code: "UNAVAILABLE", message: "refused" } } : { type: "res", id: frame.id, ok: true, payload }));
+      return;
+    }
     if (frame.method === "sessions.reset" && resetRefused) { setTimeout(() => this.emit({ type: "res", id: frame.id, ok: false, error: { code: "UNAVAILABLE", message: "refused" } }), 0); return; }
     setTimeout(() => this.emit({ type: "res", id: frame.id, ok: true, payload }), 0);
   }
@@ -88,6 +94,8 @@ class FakeGatewayWs {
 class FakeMediaRecorder {
   static instances: FakeMediaRecorder[] = [];
   static isTypeSupported = () => true;
+  /** Set: the end is told this much later, as a browser may. */
+  static endsAfter: Promise<void> | null = null;
   state: "inactive" | "recording" = "inactive";
   mimeType = "audio/webm";
   ondataavailable: ((event: { data: Blob }) => void) | null = null;
@@ -97,6 +105,10 @@ class FakeMediaRecorder {
   start() { this.state = "recording"; }
   stop() {
     this.state = "inactive";
+    if (FakeMediaRecorder.endsAfter) void FakeMediaRecorder.endsAfter.then(() => this.ended());
+    else this.ended();
+  }
+  private ended() {
     this.ondataavailable?.({ data: new Blob([new Uint8Array([1])], { type: this.mimeType }) });
     this.onstop?.();
     lateTick?.();
@@ -210,6 +222,7 @@ beforeEach(() => {
   sentTexts.length = 0;
   sentTo.length = 0;
   FakeMediaRecorder.instances.length = 0;
+  FakeMediaRecorder.endsAfter = null;
   FakeGatewayWs.last = null;
   transcribeCalls = 0;
   transcript = null;
@@ -217,6 +230,7 @@ beforeEach(() => {
   capabilityReads = 0;
   gatewayUp = true;
   resetRefused = false;
+  resetAnswer = null;
   loudness = [];
   openTracks = 0;
   streams = 0;
@@ -448,6 +462,29 @@ describe("a spoken message stays in the conversation it was said in", () => {
     expect(sentTo).toEqual([MAIN]);
   });
 
+  it("pushes no waiting message out of its own tab's full line", async () => {
+    let ready = () => {};
+    transcript = new Promise((resolve) => { ready = resolve; });
+    await pressAndListen();
+    await speak(1_000);
+    await advance(SEND_AFTER_QUIET_MS + 200);
+    expect(transcribeCalls).toBe(1);
+    const composer = screen.getByTestId("chat-popup").querySelector("textarea")!;
+    // The first one runs, and twenty wait behind it.
+    for (let i = 0; i <= 20; i++) {
+      fireEvent.change(composer, { target: { value: `typed ${i}` } });
+      fireEvent.keyDown(composer, { key: "Enter" });
+      await advance(20);
+    }
+    expect(screen.getByText("typed 1")).toBeInTheDocument();
+    await newTab();
+    await act(async () => { ready(); });
+    expect(await screen.findByTestId("voice-retry")).toBeInTheDocument();
+    openMain();
+    expect(await screen.findByText("typed 1")).toBeInTheDocument();
+    expect(sentTexts).toEqual(["typed 0"]);
+  });
+
   it("is retried into its conversation's own window", async () => {
     const button = await desktop();
     fireEvent.click(button);
@@ -568,6 +605,65 @@ describe("the microphone never outlives the chat", () => {
     await advance(500);
     expect(sentTexts).toEqual([]);
     expect(screen.queryByTestId("voice-status")).toBeNull();
+  });
+
+  it.each([false, true])("offers no Retry until the restart is answered (refused: %s)", async (refused) => {
+    let settle = () => {};
+    resetAnswer = new Promise((resolve) => { settle = resolve; });
+    resetRefused = refused;
+    await pressAndListen();
+    await speak(1_000);
+    fireEvent.click(screen.getByTestId("chat-tab-restart"));
+    await advance(300);
+    expect(openTracks).toBe(0);
+    expect(screen.queryByTestId("voice-retry")).toBeNull();
+    await act(async () => { settle(); });
+    await advance(300);
+    expect(screen.queryAllByTestId("voice-retry")).toHaveLength(refused ? 1 : 0);
+    expect(transcribeCalls).toBe(0);
+  });
+
+  it.each([false, true])("treats a recording that ends after the restart was answered the same (refused: %s)", async (refused) => {
+    let end = () => {};
+    FakeMediaRecorder.endsAfter = new Promise((resolve) => { end = resolve; });
+    resetRefused = refused;
+    await pressAndListen();
+    await speak(1_000);
+    fireEvent.click(screen.getByTestId("chat-tab-restart"));
+    await advance(500);
+    await act(async () => { end(); });
+    await advance(300);
+    expect(openTracks).toBe(0);
+    expect(transcribeCalls).toBe(0);
+    expect(screen.queryAllByTestId("voice-retry")).toHaveLength(refused ? 1 : 0);
+  });
+
+  it.each(["is refused", "cannot be recorded", "does not start", "fails", "is empty", "is too short"])("keeps those words for Retry when the next microphone %s", async (how) => {
+    await pressAndListen();
+    await speak(500);
+    await act(async () => { FakeGatewayWs.last!.drop(); });
+    await screen.findByTestId("voice-retry");
+    await waitFor(() => expect(screen.getByTestId("voice-record")).toBeEnabled(), { timeout: 10_000 });
+    if (how === "is refused") navigator.mediaDevices.getUserMedia = async () => { throw new DOMException("no", "NotAllowedError"); };
+    if (how === "cannot be recorded") vi.stubGlobal("MediaRecorder", Object.assign(function () { throw new Error("no"); }, { isTypeSupported: () => true }));
+    if (how === "does not start") vi.spyOn(FakeMediaRecorder.prototype, "start").mockImplementation(() => { throw new Error("no"); });
+    if (how === "is too short") {
+      // However long the test takes, the key was down for no time at all.
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+      fireEvent.keyDown(window, { key: HOLD_TO_TALK_KEY });
+      await listening();
+      fireEvent.keyUp(window, { key: HOLD_TO_TALK_KEY });
+      clock.mockRestore();
+    } else fireEvent.click(screen.getByTestId("voice-record"));
+    if (how === "fails" || how === "is empty") {
+      await listening();
+      const recorder = FakeMediaRecorder.instances.at(-1)!;
+      if (how === "fails") await act(async () => { recorder.onerror!(); });
+      else { recorder.ondataavailable = null; fireEvent.click(screen.getByTestId("voice-stop")); }
+    }
+    fireEvent.click(await screen.findByTestId("voice-retry"));
+    await waitFor(() => expect(sentTexts).toEqual(["turn on the lamp"]));
+    expect(openTracks).toBe(0);
   });
 
   it("retries those words in the conversation they were said in", async () => {

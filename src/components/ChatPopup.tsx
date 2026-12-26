@@ -847,15 +847,16 @@ function deliverAttachment(key: string, file: ChatAttachment): void {
 }
 /**
  * Spoken words go to the conversation they were said in, wherever that is now: sent
- * by the chat that shows it, or first in line when its tab is opened (`waits`).
+ * by the chat that shows it, or in line for when its tab is opened (`waits`). A full
+ * line there takes none, so no message waiting in it is lost.
  */
 function deliverSpoken(key: string, text: string): 'sent' | 'waits' | 'gone' {
   const hosts = [...composerHosts]
   const host = hosts.find(h => h.session() === key)
   if (host) { host.say(text); return 'sent' }
   const kept = composerHandoffs.get(key) ?? hosts.map(h => h.stash(key)).find(Boolean)
-  if (!kept) return 'gone'
-  kept.queuedSends = [...kept.queuedSends, { id: uuid(), text: text.trim(), attachments: [], voice: true, asked: true }].slice(-MAX_QUEUED_SENDS)
+  if (!kept || kept.queuedSends.length >= MAX_QUEUED_SENDS) return 'gone'
+  kept.queuedSends = [...kept.queuedSends, { id: uuid(), text: text.trim(), attachments: [], voice: true, asked: true }]
   return 'waits'
 }
 /** Tabs deleted while the split or a window showed them: that chat leaves nothing behind. */
@@ -4978,17 +4979,19 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // A send still waiting for a starting gateway belongs to the conversation
     // being cleared: it must not land in the fresh one.
     startingWaitsRef.current.get(key)?.abort()
-    // Nor may words spoken in it. They wait behind Retry until it is cleared,
-    // so a refused restart loses none.
-    const live = recorderRef.current?.state === 'recording'
-    if (live && spokenInRef.current === key) {
+    // Nor may words spoken in it. They are kept until it is cleared, so a
+    // refused restart loses none; Retry is offered only once that is known.
+    const ended = spokenInRef.current === key ? recorderRef.current : null
+    if (ended) {
       interruptedRef.current = 'transcribe'
-      recorderRef.current?.stop()
-    } else if (!live && lastAudioRef.current?.key === key) {
+      if (ended.state === 'recording') ended.stop()
+    } else if (!recorderRef.current && lastAudioRef.current?.key === key) {
       transcribeAbortRef.current?.abort()
       setVoice(prev => (prev.state === 'transcribing' ? { state: 'error', error: 'transcribe', message: null, canRetry: true } : prev))
     }
     await adapter.resetSession()
+    // Its `stop` event may still be on its way: there is nothing to keep by then.
+    if (ended && (recorderRef.current ?? ended) === ended) cancelledRef.current = true
     if (lastAudioRef.current?.key === key) {
       lastAudioRef.current = null
       setVoice(prev => (prev.state === 'error' ? IDLE_STATUS : prev))
@@ -6428,8 +6431,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // merging its current value here would silently send and erase a draft
       // the user typed after pressing Stop.
       const went = deliverSpoken(key, text)
-      // Its conversation was closed meanwhile: another one gets the words only
-      // when the owner asks for that, with Retry.
+      // Its conversation was closed meanwhile, or its line is full: the words
+      // go anywhere only when the owner asks for that, with Retry.
       if (went === 'gone') { setVoice({ state: 'error', error: 'transcribe', message: null, canRetry: true }); return }
       if (went === 'waits') setUnreadKeys(prev => new Set(prev).add(key))
       setVoice(IDLE_STATUS)
@@ -6462,7 +6465,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       return
     }
     if (availability !== 'ok') {
-      setVoice({ state: 'error', error: availability, message: null, canRetry: false })
+      setVoice({ state: 'error', error: availability, message: null, canRetry: lastAudioRef.current !== null })
       return
     }
     // Another chat's recording on this page ends here.
@@ -6498,7 +6501,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // time it opens, describing a request that is no longer anyone's.
       if (captureGenerationRef.current !== generation) { setVoice(settledPrompt); return }
       releaseMicrophone()
-      setVoice({ state: 'error', error: classifyCaptureError(err), message: null, canRetry: false })
+      setVoice({ state: 'error', error: classifyCaptureError(err), message: null, canRetry: lastAudioRef.current !== null })
       return
     }
     if (captureGenerationRef.current !== generation) {
@@ -6520,7 +6523,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // leave the microphone live with nothing on screen saying so.
       for (const track of stream.getTracks()) track.stop()
       releaseMicrophone()
-      setVoice({ state: 'error', error: 'unsupported', message: null, canRetry: false })
+      setVoice({ state: 'error', error: 'unsupported', message: null, canRetry: lastAudioRef.current !== null })
       return
     }
     streamRef.current = stream
@@ -6539,7 +6542,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       const type = recorder.mimeType || mimeType || 'audio/webm'
       const blob = new Blob(chunks, { type })
       if (blob.size === 0) {
-        setVoice({ state: 'error', error: 'empty', message: null, canRetry: false })
+        setVoice({ state: 'error', error: 'empty', message: null, canRetry: lastAudioRef.current !== null })
         return
       }
       const name = recordingFileName(type)
@@ -6561,9 +6564,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       recorder.ondataavailable = null
       recorder.onstop = null
       chunksRef.current = []
-      lastAudioRef.current = null
       releaseMicrophone()
-      setVoice({ state: 'error', error: 'transcribe', message: null, canRetry: false })
+      setVoice({ state: 'error', error: 'transcribe', message: null, canRetry: lastAudioRef.current !== null })
     }
     try {
       recorder.start()
@@ -6575,9 +6577,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       recorder.onstop = null
       recorder.onerror = null
       chunksRef.current = []
-      lastAudioRef.current = null
       releaseMicrophone()
-      setVoice({ state: 'error', error: 'unsupported', message: null, canRetry: false })
+      setVoice({ state: 'error', error: 'unsupported', message: null, canRetry: lastAudioRef.current !== null })
       return
     }
     setVoice({ state: 'recording', error: null, message: null, canRetry: false })
@@ -6612,7 +6613,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     cancelledRef.current = true
     cancelledStatusRef.current = next
     const recorder = recorderRef.current
-    lastAudioRef.current = null
+    if (!next.canRetry) lastAudioRef.current = null
     if (recorder && recorder.state !== 'inactive') recorder.stop()
     else { releaseMicrophone(); setVoice(next) }
   }, [releaseMicrophone])
@@ -6630,7 +6631,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     if (action === 'start') void startRecordingRef.current()
     else if (action === 'finish') sendRecording()
     else if (action === 'cancel') cancelRecording()
-    else if (action === 'tooShort') cancelRecording({ state: 'error', error: 'short', message: null, canRetry: false })
+    else if (action === 'tooShort') cancelRecording({ state: 'error', error: 'short', message: null, canRetry: lastAudioRef.current !== null })
   }, [sendRecording, cancelRecording])
   const applyHold = useCallback((event: HoldEvent) => {
     const before = holdRef.current
@@ -10983,7 +10984,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
               className="chat-link-button"
             >{t("chat.voice.cancel")}</button>
           )}
-          {voice.state === 'error' && voice.canRetry && (
+          {voice.state === 'error' && voice.canRetry && !startingSession && (
             <button
               onClick={retryTranscribe}
               data-testid="voice-retry"
