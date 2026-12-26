@@ -112,3 +112,22 @@ html[data-desk-colours="classic"][data-desk][data-desk-theme="light"] [data-desk
 html[data-desk-colours="classic"] { --background: #1a1918; --foreground: #f5f3ec; }
 html[data-desk-colours="classic"][data-desk-theme="light"] { --background: #f7f5ef; --foreground: #1b1a18; }
 html[data-desk-colours="classic"] { body.bg-stars { background-image: none; } body.bg-nebula::before { content: none; } }
+
+/* ── The shared sheet's few colours of its own (../../desk.css), said again in this look's: notices, the tray's power keys, the window's cross, Uninstall ── */
+html[data-desk-colours="classic"][data-desk][data-desk] {
+  .desktop-notice-stack button:is([class*="bg-orange-500"], [class*="#229ED9)]"], [class*="bg-green-500"]) { background: var(--q-main); color: var(--q-on-main); border-radius: 8px; }
+  .desktop-notice-stack button:is([class*="bg-orange-500"], [class*="#229ED9)]"], [class*="bg-green-500"]):hover { background: var(--q-main-over); }
+  .desktop-notice-stack :is(.text-orange-400, .text-orange-300) { color: var(--q-ink-2); }
+  .desktop-notice-stack :is(.text-emerald-400, .text-emerald-300, .text-green-300) { color: var(--q-moss); }
+  .desktop-notice-stack :is(.text-red-300, .text-red-400), [data-desk-part="shelf"] :is(.text-red-400, .text-red-500) { color: var(--q-brick); }
+  [data-desk-part="shelf"] :is(.text-amber-300, .text-amber-400, .text-orange-300) { color: var(--q-ochre); }
+  /* The sign of a notice stands on a plain tile, like an app's. */
+  .desktop-notice-stack [role="status"] .w-9.h-9.rounded-full { border-radius: 9px; background: color-mix(in srgb, var(--dk-ink) 6%, transparent) !important; border-color: var(--dk-line) !important; }
+  .desktop-notice-stack [data-glyph="person_add"] { color: var(--q-ink-2) !important; }
+  .desktop-notice-stack [class*="border-white/"], .desktop-notice-stack > [role="status"][class*="border-white/"] { border-color: var(--dk-line); }
+  [data-testid="coding-agent-notice"] .w-9 [data-glyph] { filter: none; }
+  [data-testid="shelf-security-scan-spinner"] > span { border-color: var(--dk-line); border-top-color: var(--q-moss); }
+  [data-desk-part="tray"] button[class*="bg-yellow-500"] { background: color-mix(in srgb, var(--dk-ink) 10%, transparent); }
+  [data-desk-part="tray"] button[class*="bg-yellow-500"] span { color: var(--q-ochre) !important; }
+  [data-desk-part="tray"] button[class*="bg-red-500"], [data-testid="uninstall-dialog"] button:last-child, [data-window-controls] button:last-child:hover { background: #ad3f2f; color: #fff; }
+}
