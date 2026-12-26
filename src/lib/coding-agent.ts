@@ -20355,8 +20355,12 @@ async function queueRun(input: StartRunInput): Promise<CodingRun> {
       ...(input.fixCi === true ? { fixCi: true } : {}),
     },
   };
+  const policy = await getHistoryPolicy();
+  // The run it continues was read before the waits above: one the owner
+  // cleared meanwhile is refused now, not acknowledged and failed at its turn.
+  if (resumeRunId && !loadRuns().some((r) => r.id === resumeRunId)) throw new CodingAgentError("not_found", "There is no coding run with that id to resume.");
   pushProgress(run, RUNNER_STEP.queued(queuedRuns().length + 1));
-  insertRun(loadRuns(), run, await getHistoryPolicy());
+  insertRun(loadRuns(), run, policy);
   persist(true);
   console.error(`[coding-agent] ${run.id} queued by ${run.source} for ${run.directory}`);
   return cloneRun(run);

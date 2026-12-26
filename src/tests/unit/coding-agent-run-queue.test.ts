@@ -127,6 +127,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.doUnmock("@/lib/config-store");
   fs.writeFileSync(flag, "go");
   await lib._resetCodingAgentStateForTests();
   restore();
@@ -426,6 +427,34 @@ describe("a run beyond the limit", () => {
     fs.writeFileSync(flag, "go");
     await finished(a.run.id);
     await vi.waitFor(() => { expect(lib.getRun(more.run.id)?.status).toBe("completed"); }, { timeout: 20_000 });
+  }, 30_000);
+
+  it("refuses a continuation whose run the owner cleared while it was being queued", async () => {
+    // A hook on the history setting's read, the last wait of a queued start:
+    // the owner clears the finished runs in that moment.
+    let onHistoryRead: null | (() => void) = null;
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    vi.doMock("@/lib/config-store", async (importOriginal) => {
+      const real = await importOriginal<typeof import("@/lib/config-store")>();
+      const get: typeof real.get = async (key) => {
+        const value = await real.get(key);
+        if (key === "coding_agent_history_retention" && onHistoryRead) { const fn = onHistoryRead; onHistoryRead = null; fn(); }
+        return value;
+      };
+      return { ...real, get };
+    });
+    lib = await import("@/lib/coding-agent");
+    fs.writeFileSync(flag, "go");
+    const p = await lib.startOrQueueRun({ task: "build it", directory: "alpha", source: "owner" });
+    expect((await finished(p.run.id)).status).toBe("completed");
+    fs.rmSync(flag, { force: true });
+    await lib.startOrQueueRun({ task: "busy", directory: "beta", source: "owner" });
+    // The original was read; the owner clears the finished runs before the record is written.
+    onHistoryRead = () => { expect(lib.clearFinishedRuns()).toBe(1); };
+    await expect(lib.startOrQueueRun({ task: "Go on with it.", resumeRunId: p.run.id, source: "owner" })).rejects.toMatchObject({ kind: "not_found" });
+    expect(onHistoryRead).toBeNull();
+    expect(lib.listRuns().filter((r) => r.status === "queued")).toHaveLength(0);
   }, 30_000);
 
   it("numbers every queued run in a listing by the order it was asked for", async () => {
