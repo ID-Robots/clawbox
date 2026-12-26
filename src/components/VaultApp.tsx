@@ -24,7 +24,7 @@ export default function VaultApp() {
       src={VAULT_FRAME_SRC}
       title={VAULT_TITLE}
       data-testid="vault-frame"
-      className="h-full w-full border-0 bg-[var(--bg-deep)]"
+      className="h-full w-full border-0 bg-[var(--background)]"
       referrerPolicy="no-referrer"
     />
   );
