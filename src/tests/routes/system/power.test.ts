@@ -6,6 +6,12 @@ vi.mock("child_process", () => ({
   execFile: vi.fn(),
 }));
 
+const ubuntu = vi.hoisted(() => ({ installing: false }));
+vi.mock("@/lib/os-updates", async (original) => ({
+  ...(await original<typeof import("@/lib/os-updates")>()),
+  osUpdateInstalling: () => ubuntu.installing,
+}));
+
 const mockExecFile = vi.mocked(execFile);
 
 // The route uses promisify(execFile), so the mock must invoke the trailing
@@ -95,6 +101,18 @@ describe("/setup-api/system/power", () => {
     const body = await res.json();
     expect(res.status).toBe(500);
     expect(body.error).toContain("password is required");
+  });
+
+  it.each(["restart", "shutdown"])("refuses a %s while Ubuntu packages are being installed", async (action) => {
+    ubuntu.installing = true;
+    const res = await POST(new Request("http://localhost/setup-api/system/power", {
+      headers: { Cookie: session.cookie },
+      method: "POST",
+      body: JSON.stringify({ action }),
+    })).finally(() => { ubuntu.installing = false; });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toContain("Ubuntu updates are being installed");
+    expect(mockExecFile).not.toHaveBeenCalled();
   });
 
   it("rejects an invalid action without invoking execFile", async () => {
