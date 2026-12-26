@@ -1,6 +1,6 @@
 import type { ChatMessage, ChatToolSummary } from "@/lib/chat-history-cache";
 import type { SlashCommand } from "@/lib/chat-slash-commands";
-import type { ChatFailureWords } from "@/lib/chat-error-text";
+import type { ChatFailureWords, ChatRunFailureContext } from "@/lib/chat-error-text";
 import type { ConversationSize } from "@/lib/chat-local-fit";
 
 /**
@@ -196,6 +196,8 @@ export type HarnessErrorCode =
   | "upstream"
   /** 400-class: a bad model, provider, reasoning level or session id. */
   | "invalid-input"
+  /** The conversation was cleared or deleted since the caller began (`TurnRequest.clears`). */
+  | "cleared"
   /** No credential for this edition (e.g. no ClawBox AI token). */
   | "not-configured"
   | "internal";
@@ -277,6 +279,23 @@ export interface TurnRequest {
    * still starting refuses it) must still reach the one it was typed in.
    */
   readonly sessionKey?: string;
+  /**
+   * Answered by a run of its own, after the one that is going, and never merged
+   * into it: whoever waits for THIS answer could not tell it from the other.
+   */
+  readonly ownRun?: boolean;
+  /**
+   * The page speaks the answer itself, as a voice call does. A box that speaks
+   * replies on its own (Hermes) makes no clip for it: the page would wait for
+   * that one before it could start its own.
+   */
+  readonly callerSpeaks?: boolean;
+  /**
+   * How often the conversation had been cleared when the caller began
+   * (`CallReadiness.clears`): Hermes refuses the turn with `cleared` when it has
+   * been cleared or deleted since, by whichever window or device.
+   */
+  readonly clears?: number;
   /** Whose chat `sessionKey` was when the turn was typed, for an agent role's tab on Hermes. */
   readonly role?: RoleTabIdentity;
 }
@@ -381,6 +400,8 @@ export interface TurnResult {
   /** What actually served this turn (not what was asked for), as the harness reports it. */
   readonly model?: string;
   readonly provider?: string;
+  /** Set when a fallback answered on a harness that settles the turn here: for `describeFallbackReply`. */
+  readonly fallback?: ChatRunFailureContext;
   /**
    * True when the harness merely ACKNOWLEDGED the turn and the answer will
    * arrive by another route (the gateway's own event stream). The caller must
@@ -566,8 +587,9 @@ export interface HarnessAdapter {
   ownsSessionKey(key: string): boolean;
 
   /**
-   * Forget a conversation this surface opened with `newSessionKey`: abort its
-   * run if `running`, then delete its transcript. Best effort and never
+   * Forget a conversation this surface opened with `newSessionKey`: stop what
+   * runs in it, then delete its transcript. `running` is what this page knows of;
+   * another window's run is stopped all the same. Best effort and never
    * rejects — a closed tab cannot be reopened, so nothing waits on the answer,
    * and a session that refuses deletion mid-run simply stays until its
    * transport's own cleanup. Never the main session. An agent role's tab also

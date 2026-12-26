@@ -17,6 +17,7 @@
  },
  "src/app/setup-api/ai-models/configure/route.ts": {
   "runConfigSetBatch: operations from ...(localReasoning && thinkingDefault === undefined ? [llama": 1,
+  "runConfigSetBatch: operations from ...enableProviderPluginOps(backups)": 1,
   "runConfigSetBatch: the operations are built at runtime": 5,
   "runOpenclawConfigSet: the key is computed at runtime": 2
  },
@@ -26,6 +27,7 @@
   "runOpenclawConfigSetBatch: operations from ...armOps": 1,
   "runOpenclawConfigSetBatch: operations from ...compactionArmOps": 1,
   "runOpenclawConfigSetBatch: operations from ...enableProviderPluginOps([targetModel])": 1,
+  "runOpenclawConfigSetBatch: operations from ...enableProviderPluginOps(backups)": 1,
   "runOpenclawConfigUnset: the key is computed at runtime": 1
  },
  "src/app/setup-api/local-ai/exclusive/route.ts": {
@@ -34,6 +36,9 @@
   "setConfigBatch: operations from ...(restorablePrimary ? [[\"agents.defaults.model.primary\", J": 1,
   "setConfigBatch: operations from ...(restoreFallbacks ? [[\"agents.defaults.model.fallbacks\", ": 1,
   "setConfigBatch: operations from ...enableProviderPluginOps([restorablePrimary, ...(restoreFa": 1
+ },
+ "src/app/setup-api/providers/enabled/route.ts": {
+  "runOpenclawConfigSetBatch: operations from ...enableProviderPluginOps(backups)": 1
  },
  "src/app/setup-api/tts/route.ts": {
   "config set: the key's first segment is computed at runtime": 2

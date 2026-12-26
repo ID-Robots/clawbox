@@ -9,6 +9,7 @@ import { withLocalAiTransitionLock } from "@/lib/local-ai-transition-lock";
 import { readConfig as readOpenClawConfig, inferConfiguredLocalModel, runOpenclawConfigSet, openclawIsAbsent } from "@/lib/openclaw-config";
 import { readGatewayConfigBaseline, restartGatewayAnsweringEarly, settleConfigWrite } from "@/lib/gateway-hot-apply";
 import { getActiveHarness } from "@/lib/harness";
+import { replaceAutoFallbacks } from "@/lib/hermes-auto-fallbacks";
 import { HermesLocalRemovalError, removeLocalAiFromHermes } from "@/lib/hermes-local-ai";
 import { CLAWBOX_AI_CHAT_MODEL, CLAWBOX_AI_PROVIDER } from "@/lib/clawbox-ai-models";
 import { DISABLED_PROVIDERS_KEY, parseDisabledProviders } from "@/lib/provider-status";
@@ -234,6 +235,9 @@ async function disableLocalAi(): Promise<NextResponse> {
       if (removal?.wasDefault || wasDefault) {
         await setMany({ local_ai_was_default: true });
       }
+    } else {
+      // On OpenClaw, the list ClawBox gave Hermes would name the stopped model after a swap.
+      await replaceAutoFallbacks();
     }
 
     // The clear is `agents.defaults.model.fallbacks`, which the gateway

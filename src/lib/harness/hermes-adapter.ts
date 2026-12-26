@@ -2,6 +2,7 @@ import { boundedFiles, splitAssistantMedia } from "@/lib/chat-media";
 import { userTabKeyFor } from "@/lib/chat-scope";
 import { uuid, type ChatToolSummary } from "@/lib/chat-history-cache";
 import { isSlashCommand, typedResetCommand, type SlashCommand } from "@/lib/chat-slash-commands";
+import { planLimitSentence, type ChatRunFailureContext } from "@/lib/chat-error-text";
 import type { ConversationSize } from "@/lib/chat-local-fit";
 import { HERMES_AUTO_PROVIDER, hermesProviderLabel } from "@/lib/hermes-providers";
 import { confirmSessionStillValid } from "@/lib/session-expiry";
@@ -213,6 +214,11 @@ function isHistoryMessage(row: unknown): row is HistoryMessage {
   );
 }
 
+/** The fallback a settled turn reports, when another model answered it (TASK-2522). */
+function fallbackOf(data: Record<string, unknown>): ChatRunFailureContext | undefined {
+  return data.fallback && typeof data.fallback === "object" ? data.fallback : undefined;
+}
+
 /** Is this the streamed answer, or the ordinary one-shot JSON body? */
 function isEventStream(res: { headers?: { get(name: string): string | null } }): boolean {
   return (res.headers?.get("content-type") || "").includes("text/event-stream");
@@ -260,6 +266,7 @@ async function readStreamedTurn(
   let answer = "";
   let settled: Record<string, unknown> | null = null;
   let failure = "";
+  let failedOn: unknown;
   let stopped = false;
 
   const consume = (frame: string) => {
@@ -336,6 +343,7 @@ async function readStreamedTurn(
       settled = payload;
     } else if (name === "error") {
       failure = typeof payload.error === "string" && payload.error ? payload.error : "Hermes chat failed";
+      failedOn = payload;
     } else if (name === "stopped") {
       // The box stopped the turn on the owner's word — this page's Stop or
       // another window's. Not a dropped stream, so not "cut off".
@@ -359,7 +367,7 @@ async function readStreamedTurn(
   if (buffer.trim()) consume(buffer);
 
   if (stopped) throw new HarnessError("aborted", "Stopped.");
-  if (failure) throw new HarnessError("upstream", failure);
+  if (failure) throw new HarnessError("upstream", failure, failedOn);
   if (!settled) {
     await onCutOff?.().catch(() => {});
     throw new HarnessError("upstream", "The reply was cut off before it finished.");
@@ -418,7 +426,8 @@ export class HermesAdapter implements HarnessAdapter {
 
   constructor(
     readonly capabilities: HarnessCapabilities,
-    private readonly context: () => HermesTurnContext,
+    /** `sessionKey`: the conversation asked about; the one on screen when absent. */
+    private readonly context: (sessionKey?: string) => HermesTurnContext,
     /** See the note on the gateway adapter: the narrow call, not `typeof fetch`. */
     private readonly fetchImpl: FetchLike = (input, init) => fetch(input, init),
   ) {}
@@ -483,10 +492,12 @@ export class HermesAdapter implements HarnessAdapter {
     // belong to the conversation the command was typed in — not to whichever
     // one is on screen by then. Nor is it the one on screen when the turn was
     // held before it came here (a trial box getting ClawBox AI ready): a turn
-    // that names its conversation goes to that one, and to that one's role.
-    const { devicePairing, modelsReady, ...shown } = this.context();
-    const ctx = { devicePairing, modelsReady, ...(req.sessionKey === undefined ? shown : { sessionKey: req.sessionKey, ...req.role }) };
-    const typed = req.attachments.length === 0 ? typedResetCommand(req.text) : null;
+    // that names its conversation goes to that one, and to that one's role. A
+    // voice call names no role (it goes on while the owner opens another tab):
+    // the role is then read for the conversation it names.
+    const { devicePairing, modelsReady, ...shown } = this.context(req.sessionKey);
+    const ctx = { devicePairing, modelsReady, ...(req.sessionKey === undefined || !req.role ? shown : { sessionKey: req.sessionKey, ...req.role }) };
+    const typed = req.attachments.length === 0 && !req.callerSpeaks ? typedResetCommand(req.text) : null;
     if (!typed?.tail) return (await this.postTurn(ctx, req, onEvent)).result;
     const started = await this.postTurn(ctx, req);
     // A box that did not start a fresh session answered the message some
@@ -604,6 +615,8 @@ export class HermesAdapter implements HarnessAdapter {
           // agent with no idea what "it" is.
           ...(resumed ? { sessionId: resumed } : {}),
           ...(turnId ? { turnId } : {}),
+          ...(req.callerSpeaks ? { callerSpeaks: true } : {}),
+          ...(req.clears !== undefined ? { clears: req.clears } : {}),
           // An agent role's tab: the turn runs on that role's profile. Read
           // from the context captured above, like the key, so a reply never
           // lands on the role of a tab the owner has since moved to.
@@ -639,7 +652,7 @@ export class HermesAdapter implements HarnessAdapter {
       if (res.status === 499) throw new HarnessError("aborted", "Stopped.");
       if (!res.ok) {
         throw new HarnessError(
-          res.status === 409 || res.status === 400 ? "invalid-input" : "upstream",
+          data?.code === "conversation_cleared" ? "cleared" : res.status === 409 || res.status === 400 ? "invalid-input" : "upstream",
           typeof data?.error === "string" && data.error ? data.error : "Hermes chat failed",
         );
       }
@@ -704,6 +717,7 @@ export class HermesAdapter implements HarnessAdapter {
       // the whole reason the record exists.
       ...(typeof data.model === "string" && data.model ? { model: data.model } : {}),
       ...(typeof data.provider === "string" && data.provider ? { provider: data.provider } : {}),
+      ...(fallbackOf(data) ? { fallback: fallbackOf(data) } : {}),
     };
   }
 
@@ -960,8 +974,10 @@ export class HermesAdapter implements HarnessAdapter {
    * model it already held, so that stays. A session this turn OPENED with
    * nothing recorded is unknown, and unknown claims nothing.
    */
-  private holdSessionModel(key: string, resumed: string | undefined, data: Record<string, unknown>): void {
+  private holdSessionModel(key: string, resumed: string | undefined, turn: Record<string, unknown>): void {
     const threaded = this.sessions.get(key);
+    // A fallback answers one turn; the session stays on the pick it stood in for.
+    const data: Record<string, unknown> = { ...(fallbackOf(turn) ?? turn) };
     const model = typeof data.model === "string" ? data.model.trim() : "";
     if (!threaded) {
       this.sessionModels.delete(key);
@@ -1027,7 +1043,13 @@ export class HermesAdapter implements HarnessAdapter {
         this.sessions.set(key, data.sessionId);
       }
       return {
-        messages: rows.filter(isHistoryMessage),
+        // A spent plan limit in the live line's own words (TASK-2523): the box stores the provider's.
+        messages: rows.filter(isHistoryMessage).map((row: HistoryMessage) => {
+          const text = row.variant === "error" && options?.failureWords
+            ? planLimitSentence(row.text, undefined, { ...options.failureWords, failedOn: row, failedAt: row.timestamp })
+            : null;
+          return text ? { ...row, text } : row;
+        }),
         // There is no image-generation wait to resolve on this path: the
         // OpenClaw failure notice this reports is a gateway artefact with no
         // Hermes equivalent, so the honest answer is always "no verdict".

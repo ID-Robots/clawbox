@@ -7,10 +7,22 @@ import { resetHarnessCache } from "@/lib/client-harness";
 import { OPEN_AGENT_ROLE_CHAT_EVENT, type OpenAgentRoleChatDetail } from "@/lib/agent-roles";
 import { installHermesBox, mountHermesChat, type HermesBox } from "@/tests/helpers/hermes-chat-box";
 import { translations } from "@/lib/translations";
+import type { CallEngine } from "@/lib/call/engine";
+import type { SimpleCallOptions } from "@/lib/call/engine-simple";
+import { FakeMic } from "@/tests/helpers/fake-call";
 import { _resetTrialClawaiForTest } from "@/lib/trial-client";
 import { _resetSessionUserForTest } from "@/lib/use-session-user";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+/** The call's engine without its own microphone and voice: a test says the words itself. */
+let sayInCall: SimpleCallOptions["sendTurn"];
+vi.mock("@/lib/call/engine-simple", () => ({
+  createSimpleCallEngine: (options: SimpleCallOptions): CallEngine => {
+    sayInCall = options.sendTurn;
+    return { id: "simple", fullDuplex: false, start: async () => {}, setMuted() {}, interrupt() {}, outputLevel: () => 0, stop: async () => {} };
+  },
+}));
 
 vi.mock("@/lib/i18n", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/i18n")>();
@@ -94,6 +106,8 @@ const MAIN = "agent:main:main";
 const ROLE_TAB_KEY = /^agent:clawbox-role-research:clawbox-[a-z0-9]{12}$/;
 const sent: Array<Record<string, unknown>> = [];
 const sockets: FakeGatewayWs[] = [];
+/** While true a turn on the gateway starts and does not end. */
+let turnsHang = false;
 
 class FakeGatewayWs {
   static readonly OPEN = 1;
@@ -124,6 +138,7 @@ class FakeGatewayWs {
       case "chat.send": {
         const key = String(params.sessionKey);
         this.respond(id, { runId: params.idempotencyKey, status: "started" });
+        if (turnsHang) return;
         setTimeout(() => this.emit({
           type: "event",
           event: "chat",
@@ -170,6 +185,7 @@ beforeEach(() => {
   resetHarnessCache();
   window.localStorage.clear();
   Element.prototype.scrollIntoView = vi.fn();
+  turnsHang = false;
   roleInstalled = true;
   roleRemoving = false;
   roleInstall = 1_700_000_000_000;
@@ -382,6 +398,38 @@ describe("a role chat on OpenClaw", () => {
     // Main is unaffected.
     fireEvent.click(tabs()[0]);
     await waitFor(() => expect(screen.queryByTestId("chat-role-gone")).toBeNull());
+  });
+
+  // TASK-3977: a waiting message takes an open question back, but only where it can then be sent.
+  it("a question in a tab whose role is gone is not taken back for a message that cannot go", async () => {
+    turnsHang = true;
+    await mountGatewayChat();
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    await waitFor(() => expect(textarea.value).toBe(ROLE.firstTask));
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(sent.filter((f) => f.method === "chat.send")).toHaveLength(1));
+    fireEvent.change(textarea, { target: { value: "and this" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await screen.findByTestId("chat-queued-send");
+    roleInstalled = false;
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    await screen.findByTestId("chat-role-gone");
+
+    const { sessionKey, idempotencyKey } = sent.find((f) => f.method === "chat.send")?.params as Record<string, string>;
+    act(() => sockets[sockets.length - 1].emit({
+      type: "event",
+      event: "question.requested",
+      payload: {
+        id: "ask_1", sessionKey, runId: idempotencyKey, status: "pending", createdAtMs: Date.now(), expiresAtMs: Date.now() + 900_000,
+        questions: [{ questionId: "q", header: "Topic", question: "Which topic?", options: [{ label: "A" }, { label: "B" }] }],
+      },
+    }));
+    await screen.findByTestId("chat-ask-user");
+    await settle(80);
+    expect(sent.some((f) => f.method === "question.resolve")).toBe(false);
+    expect(screen.getAllByTestId("chat-queued-send")).toHaveLength(1);
   });
 });
 
@@ -826,5 +874,57 @@ describe("a role chat on Hermes", () => {
     fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
     await settle(80);
     expect(box.chatPosts).toHaveLength(0);
+  });
+
+  describe("with a voice call placed from its tab", () => {
+    async function calling() {
+      installRoles();
+      const base = globalThis.fetch;
+      const answers = { tabsLeft: null as unknown[] | null };
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/setup-api/users/me")) return { ok: true, json: async () => ({ username: "owner", isOwner: true }) };
+        if (url.includes("/setup-api/call/readiness")) return { ok: true, json: async () => ({ engine: "simple", reason: null, pending: false, preference: "auto", voice: "cove", available: { "openclaw-live": false, simple: true }, liveSupported: false, assistantName: null }) };
+        if (url.includes("/setup-api/chat/tabs") && answers.tabsLeft) return { ok: true, json: async () => ({ tabs: answers.tabsLeft }) };
+        return base(input, init);
+      }));
+      const mic = new FakeMic();
+      Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+      Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia: async () => mic }, configurable: true });
+      vi.stubGlobal("MediaRecorder", class {});
+      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+      await mountHermesChat(box);
+      await openRole();
+      await waitFor(() => expect(tabs()).toHaveLength(2));
+      const key = activeTab()!.getAttribute("data-session-key")!;
+      fireEvent.click(await screen.findByTestId("chat-call"));
+      await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Listening"));
+      const say = (text: string) => act(async () => { await sayInCall({ text, idempotencyKey: "k", sessionKey: key }).catch(() => {}); });
+      return { mic, key, say, answers };
+    }
+
+    it("goes on, with the role, while the owner looks at another tab", async () => {
+      const { mic, key, say } = await calling();
+      fireEvent.click(tabs()[0]);
+      await waitFor(() => expect(activeTab()).toBe(tabs()[0]));
+      await settle(50);
+      expect(mic.tracks[0].readyState).toBe("live");
+      await say("What have you found?");
+      expect(box.chatPosts.at(-1)).toMatchObject({ message: "What have you found?", sessionKey: key, agent: ROLE.agentId });
+    });
+
+    it.each(["here", "on another device"])("ends when that tab is closed %s: nothing said later reaches a conversation without its role", async (where) => {
+      const { mic, key, answers } = await calling();
+      if (where === "here") {
+        fireEvent.click(screen.getByTestId("chat-tab-close"));
+      } else {
+        answers.tabsLeft = [];
+        fireEvent.click(tabs()[0]);
+      }
+      await waitFor(() => expect(tabs().map((tab) => tab.getAttribute("data-session-key"))).not.toContain(key));
+      expect(mic.tracks[0].readyState).toBe("ended");
+      expect(screen.getByTestId("call-status").textContent).toBe("Call ended");
+      expect(box.chatPosts).toHaveLength(0);
+    });
   });
 });

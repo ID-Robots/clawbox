@@ -5,11 +5,13 @@
  * across a web-server restart, and taken out of the queue by the owner alone.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { saveEnv } from "@/tests/helpers/env";
 import { readFirstTurn } from "@/tests/helpers/fake-harness";
+import { listCodingStarts, resetCodingStartsForTests } from "@/lib/coding-run-starts";
 
 vi.setConfig({ testTimeout: 40_000, hookTimeout: 40_000 });
 
@@ -79,6 +81,17 @@ async function finished(id: string) {
 
 const onDisk = () => JSON.parse(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf-8")) as Array<{ id: string; status: string; queued?: { at: number; start?: { kind: string; task?: string } } | null }>;
 
+/** Change a finished run's record on disk, and read the store again as a restart does. */
+async function editRecord(id: string, fields: Record<string, unknown>): Promise<void> {
+  expect(await lib.waitForRunSettled(id, 10_000)).toBe(true);
+  const file = path.join(root, "data", "coding-agent-runs.json");
+  const list = JSON.parse(fs.readFileSync(file, "utf-8")) as Array<Record<string, unknown>>;
+  fs.writeFileSync(file, JSON.stringify(list.map((r) => (r.id === id ? { ...r, ...fields } : r))), "utf-8");
+  await lib._resetCodingAgentStateForTests();
+  vi.resetModules();
+  lib = await import("@/lib/coding-agent");
+}
+
 beforeEach(async () => {
   restore = saveEnv("HOME", "CLAWBOX_ROOT", "USER", "LOGNAME", "SESSION_SECRET", "CLAWBOX_MCP_TOKEN");
   base = fs.mkdtempSync(path.join(os.tmpdir(), "coding-queue-"));
@@ -108,6 +121,7 @@ beforeEach(async () => {
     parallel: 1,
     imageInput: false,
   });
+  resetCodingStartsForTests();
   vi.resetModules();
   lib = await import("@/lib/coding-agent");
 });
@@ -361,6 +375,78 @@ describe("a run beyond the limit", () => {
       expect((await lib.startOrQueueRun({ task: `waiting ${i}`, directory: "beta", source: "owner" })).queued).toBe(true);
     }
     await expect(lib.startOrQueueRun({ task: "one too many", directory: "beta", source: "owner" })).rejects.toMatchObject({ kind: "busy" });
+  });
+});
+
+describe("a start that asks for what a run already does (TASK-1189)", () => {
+  const busy = (id: string, status: string) => ({
+    kind: "busy",
+    message: `Coding run ${id} is already doing this task (${status}). Wait for it, or stop it first.`,
+  });
+  const ask = (task: string, directory: string) => lib.startOrQueueRun({ task, directory, source: "agent" });
+
+  it("is refused while the first one runs, in its own copy of the project or in the folder itself", async () => {
+    const git = (...args: string[]) => execFileSync("git", ["-C", path.join(projects, "alpha"), "-c", "user.name=T", "-c", "user.email=t@example.com", ...args], { env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" } });
+    git("init", "--quiet"); git("add", "-A"); git("commit", "--quiet", "-m", "before");
+    writeConfig({ clawai_token: "claw_test_token", coding_agent_enabled: true, coding_agent_default_directory: projects, coding_agent_max_parallel_runs: 3 });
+    const copy = await ask("build it", "alpha");
+    const inPlace = await ask("build it", "beta");
+    expect(copy.run.worktree?.project).toBe(fs.realpathSync(path.join(projects, "alpha")));
+    expect(inPlace.run.worktree ?? null).toBeNull();
+    await expect(ask("  build it\n", "alpha")).rejects.toMatchObject(busy(copy.run.id, "running"));
+    await expect(ask("build it", path.join(projects, "beta"))).rejects.toMatchObject(busy(inPlace.run.id, "running"));
+    // Refused before it was announced: no card, no record.
+    expect(listCodingStarts()).toEqual([]);
+    expect(lib.listRuns()).toHaveLength(2);
+    // Another task there is another run.
+    expect((await ask("test it", "alpha")).run.id).not.toBe(copy.run.id);
+  });
+
+  it("is refused while the first one waits in the queue, and taken for another task or another project", async () => {
+    await ask("one", "alpha");
+    const waiting = await ask("two", "beta");
+    expect(waiting.queued).toBe(true);
+    await expect(ask("two", "beta")).rejects.toMatchObject(busy(waiting.run.id, "queued"));
+    expect((await ask("three", "beta")).queued).toBe(true);
+    expect((await ask("two", "gamma")).queued).toBe(true);
+  });
+
+  it("is refused while the first one is still starting and has no record yet", async () => {
+    const first = ask("one", "alpha");
+    await expect(ask("one", "alpha")).rejects.toMatchObject({ kind: "busy", message: expect.stringMatching(/^Coding run run-[0-9a-z]{8} is already doing this task \((starting|running)\)\./) });
+    await first;
+    expect(lib.listRuns()).toHaveLength(1);
+    // Two at once elsewhere, while that task runs here: still one of them.
+    const both = await Promise.allSettled([ask("one", "beta"), ask("one", "beta")]);
+    expect(both.map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
+    expect(lib.listRuns()).toHaveLength(2);
+  });
+
+  it.each(["completed", "failed", "paused"])("is taken once the first one is %s", async (status) => {
+    fs.writeFileSync(flag, "go");
+    const first = await ask("one", "alpha");
+    await finished(first.run.id);
+    await editRecord(first.run.id, { status });
+    fs.rmSync(flag, { force: true });
+    expect(lib.getRun(first.run.id)?.status).toBe(status);
+    const second = await ask("one", "alpha");
+    expect(second.run.id).not.toBe(first.run.id);
+  });
+
+  it("is refused as a second resume of a run another one is already resuming", async () => {
+    fs.writeFileSync(flag, "go");
+    const seed = await ask("one", "alpha");
+    await finished(seed.run.id);
+    expect(await lib.waitForRunSettled(seed.run.id, 10_000)).toBe(true);
+    fs.rmSync(flag, { force: true });
+    await ask("busy", "beta");
+    const resume = (task: string) => lib.startOrQueueRun({ task, resumeRunId: seed.run.id, source: "agent" });
+    const first = await resume("carry on");
+    expect(first.queued).toBe(true);
+    await expect(resume("carry on, please")).rejects.toMatchObject(busy(first.run.id, "queued"));
+    // Out of the queue, it resumes nothing: the run can be resumed again.
+    await lib.cancelQueuedRun(first.run.id);
+    expect((await resume("carry on, please")).queued).toBe(true);
   });
 });
 

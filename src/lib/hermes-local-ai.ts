@@ -8,6 +8,7 @@ import {
   resolveHermesConfigValue,
   type HermesConfigRead,
 } from "@/lib/hermes-config-yaml";
+import { replaceAutoFallbacks } from "@/lib/hermes-auto-fallbacks";
 import { invalidateModelOptions } from "@/lib/hermes-model-options";
 import { withProviderMcpRefresh } from "@/lib/provider-mcp-refresh";
 import { getLocalAiToken } from "@/lib/local-ai-token";
@@ -232,6 +233,8 @@ async function applyLocalAi(options: {
   if (await get("local_only_mode")) {
     await (await import("@/lib/hermes-local-only")).followHermesLocalOnly({ provider: options.provider, model });
   }
+  await replaceAutoFallbacks([{ provider: HERMES_LOCAL_PROVIDER, model }]);
+
   invalidateModelOptions();
   // The ownership record the removal reads; best effort — an unrecorded value
   // is merely one ClawBox will not take back.
@@ -577,6 +580,8 @@ async function removeLocalAi(): Promise<{ wasDefault: boolean; model: string | n
   } finally {
     invalidateModelOptions();
   }
+  // A list naming the model just taken out backs up nothing.
+  await replaceAutoFallbacks();
 
   // PROVED, not inferred. `patchHermesConfig`'s merge path reads every key back
   // (patchText), but its CLI fallback does not: `applyViaCli`'s unset loop
