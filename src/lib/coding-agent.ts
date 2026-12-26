@@ -19276,9 +19276,10 @@ function retainRuns(list: CodingRun[], policy: HistoryPolicy): void {
   // A queued continuation starts from its original's record: it stays until the
   // continuation has started or been canceled, however long the queue (TASK-4006).
   const resumed = resumedByQueue(list);
-  // Queued runs are left out of the count: any number may wait now, and they
-  // must not push the finished history out of the list (TASK-4006).
-  let kept = list.filter((run) => run.status !== "queued").length;
+  // Queued runs, and the originals they resume, are left out of the count: any
+  // number may wait now, and they must not push the finished history out of
+  // the list (TASK-4006).
+  let kept = list.filter((run) => run.status !== "queued" && !resumed.has(run.id)).length;
   while (kept > MAX_RUNS_KEPT) {
     const idx = findLastFinished(list, resumed);
     if (idx < 0) break;
@@ -19359,6 +19360,9 @@ function heldOn(r: CodingRun): boolean {
   // (pull request, gate, notice), or the fix round or the giving up, still
   // writes onto it.
   if (r.acceptance?.state === "checking" || r.acceptance?.state === "fixing" || acceptanceDeciding.has(r.id)) return true;
+  // …nor a queued one, whatever its folder says: its turn settles it, with the
+  // reason, and gives back what it claimed (TASK-4006).
+  if (r.status === "queued") return true;
   return holdsResumableSession(r.status) && (isLive(r.status) || folderPresent(r.directory));
 }
 

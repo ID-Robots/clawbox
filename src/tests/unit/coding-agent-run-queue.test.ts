@@ -429,6 +429,40 @@ describe("a run beyond the limit", () => {
     await vi.waitFor(() => { expect(lib.getRun(more.run.id)?.status).toBe("completed"); }, { timeout: 20_000 });
   }, 30_000);
 
+  it("keeps a queued run whose folder went away through the owner's Clear, and settles it in its turn", async () => {
+    fs.writeFileSync(flag, "go");
+    const done = await lib.startOrQueueRun({ task: "other", directory: "gamma", source: "owner" });
+    expect((await finished(done.run.id)).status).toBe("completed");
+    fs.rmSync(flag, { force: true });
+    const a = await lib.startOrQueueRun({ task: "busy", directory: "alpha", source: "owner" });
+    const gone = await lib.startOrQueueRun({ task: "two", directory: "beta", source: "owner" });
+    fs.rmSync(path.join(projects, "beta"), { recursive: true, force: true });
+    expect(lib.clearFinishedRuns()).toBe(1);
+    expect(lib.getRun(gone.run.id)?.status).toBe("queued");
+    fs.writeFileSync(flag, "go");
+    await finished(a.run.id);
+    await vi.waitFor(() => { expect(lib.getRun(gone.run.id)?.status).toBe("failed"); }, { timeout: 20_000 });
+    expect(lib.getRun(gone.run.id)?.error).toMatch(/^Its turn in the queue came, and it could not start: /);
+  }, 30_000);
+
+  it("does not count the runs queued continuations resume against the runs file's limit", async () => {
+    fs.writeFileSync(flag, "go");
+    const other = await lib.startOrQueueRun({ task: "other", directory: "gamma", source: "owner" });
+    expect((await finished(other.run.id)).status).toBe("completed");
+    const originals: string[] = [];
+    for (let i = 1; i <= 28; i++) {
+      const p = await lib.startOrQueueRun({ task: `build ${i}`, directory: "alpha", source: "owner" });
+      expect((await finished(p.run.id)).status).toBe("completed");
+      originals.push(p.run.id);
+    }
+    fs.rmSync(flag, { force: true });
+    await lib.startOrQueueRun({ task: "busy", directory: "beta", source: "owner" });
+    for (const id of originals) expect((await lib.startOrQueueRun({ task: "Go on with it.", resumeRunId: id, source: "owner" })).queued).toBe(true);
+    // 1 finished + 28 held originals + 1 working + 1 draft: past 30, but only one record is history.
+    await lib.createDraftRun({ task: "later", directory: "delta", source: "owner" });
+    expect(lib.getRun(other.run.id)?.status).toBe("completed");
+  }, 60_000);
+
   it("refuses a continuation whose run the owner cleared while it was being queued", async () => {
     // A hook on the history setting's read, the last wait of a queued start:
     // the owner clears the finished runs in that moment.
