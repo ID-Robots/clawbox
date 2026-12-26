@@ -47,6 +47,8 @@ export function codingBox(ask: AppAsk): AppBox {
   /** What the desktop hears without asking for it: a finished task, an app that came. */
   const ring: Record<string, unknown>[] = [];
   const notes: Record<string, string> = state === "new" ? {} : { "garden-planner": say("- Run `npm test` before anything is written down.\n- Amounts are in litres, dates as the box writes them.\n- The beds are in `config.yaml`; do not rename them.", "- Пускай `npm test`, преди нещо да се запише.\n- Количествата са в литри, датите са както ги пише кутията.\n- Лехите са в `config.yaml`; не ги преименувай.") };
+  /** What each project's tasks are told every time. */
+  const orders: Record<string, string> = state === "new" ? {} : { "garden-planner": say("Write for people who garden, not for programmers.\nEvery page must be easy to read on a phone.\nNever change the watering amounts without asking.", "Пишете за хора, които се грижат за градина, не за програмисти.\nВсяка страница трябва да се чете лесно на телефон.\nНе сменяйте количествата вода, без да попитате.") };
   const accounts = codingAccounts(ask, { say, mayNot, projects: () => projects, running: () => list().filter((run) => run.status === "running").length, counts: () => ({ live: Math.min(30, runs.length), older: Math.max(0, runs.length - 30) }), forget: () => { runs = []; projects = projects.map((one) => ({ ...one, latestRun: null })); } });
   const git = new Set(state === "new" ? [] : ["garden-planner"]);
   let count = 0;
@@ -167,6 +169,15 @@ export function codingBox(ask: AppAsk): AppBox {
     if (choice === "reply" || choice === "tryAgain" || choice === "anotherRound") notifyCodingRunStarted();
   }
 
+  /** What the tasks used, per project and one by one. */
+  function used() {
+    const spent = list().filter((run) => (run.tokensUsed ?? 0) > 0).sort((a, b) => b.startedAt - a.startedAt);
+    const row = (run: Run) => ({ project: folderOf(run) || null, directory: `${FOLDER}/${folderOf(run)}`, tokens: run.tokensUsed ?? 0 });
+    const per = new Map<string, ReturnType<typeof row> & { runs: number }>();
+    for (const one of spent.map(row)) { const now = per.get(one.directory); per.set(one.directory, { ...one, tokens: one.tokens + (now?.tokens ?? 0), runs: (now?.runs ?? 0) + 1 }); }
+    return { projects: [...per.values()].sort((a, b) => b.tokens - a.tokens), runs: spent.map((run) => ({ ...row(run), id: run.id, task: run.task.split("\n")[0], startedAt: run.startedAt })) };
+  }
+
   /** The buttons of one task. */
   function act(what: string, id: string): Response | null {
     const said = chat?.runs.find((one) => one.id === id);
@@ -197,6 +208,8 @@ export function codingBox(ask: AppAsk): AppBox {
     }
     // The box that does not answer.
     if (state === "trouble") return json({ error: "The coding agent's records could not be read." }, 503);
+    // What the runs used is on every run's own page, so whoever may see those may see this.
+    if (path === "history" && q.get("tokens") === "1") return json(used());
     const settings = await accounts({ method, path, url, body });
     if (settings) return settings;
 
@@ -267,7 +280,17 @@ export function codingBox(ask: AppAsk): AppBox {
         projects = projects.filter((one) => one !== project);
         return json({ folder, trashPath: `${FOLDER}/.trash/${folder}`, retentionDays: 30, retentionMax: 5, secretsRemoved: [], metadataKeptFor: null, prunedEarly: [], runsKept: list().filter((run) => folderOf(run) === folder).length });
       }
-      case "run-notes": return json({ notes: notes[named(url)] ?? "", maxChars: 8_000, file: ".clawbox/run-notes.md" });
+      case "run-notes": {
+        const folder = method === "PUT" ? named(new URL(`http://box/?${new URLSearchParams(Object.entries(body).filter(([key]) => key !== "notes").map(([key, value]) => [key, String(value)]))}`)) : named(url);
+        if (method === "PUT") notes[folder] = String(body.notes ?? "").trim();
+        if (method === "DELETE") delete notes[folder];
+        return json({ notes: notes[folder] ?? "", maxChars: 4_000, file: ".clawbox/run-notes.md" });
+      }
+      case "project-instructions": {
+        const project = String(body.project ?? q.get("project") ?? "");
+        if (method === "PUT") orders[project] = String(body.instructions ?? "").trim();
+        return json({ project, instructions: orders[project] ?? "", maxChars: 8_000 });
+      }
       case "tree": {
         const held = files[named(url)] ?? {}, file = q.get("file");
         if (file) { const one = oneFile(held, file); return one ? json({ file: one }) : missing("That file is not there."); }

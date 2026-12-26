@@ -1,25 +1,27 @@
 /**
  * The Coding Agent app has NO inputs (the 2026-10-30 redesign, the owner:
  * "delete all inputs from the coding agent ui" — "the chat composes, the app
- * shows"). Home, a project's page on each of its three tabs, a run's page live
- * and settled, and a team's page draw not one `input`, `textarea`, `select` or
- * contenteditable element: a task is composed in the chat's Create card, a
- * correction is a draft in the chat composer (`dispatchOpenChat`), a file is
- * edited in the Files app, and a folder is picked from a listing.
+ * shows"). Home, a project's page on its Activity, Files and Changes tabs, a
+ * run's page live and settled, and a team's page draw not one `input`,
+ * `textarea`, `select` or contenteditable element: a task is composed in the
+ * chat's Create card, a correction is a draft in the chat composer
+ * (`dispatchOpenChat`), a file is edited in the Files app, and a folder is
+ * picked from a listing.
  *
  * The exceptions, named here so the rule stays honest: the Settings page
- * (`CodingAgentSettingsPanel`, the consent face — the effort and role selects,
- * the commit-author fields, the GitHub and provider cards), the first-run
- * wizard (`CodingAgentSetupWizard`, the same consent as a flow) and the
- * project page's Tools fold AFTER the owner taps Change (the MCP-server
- * checklist, `CodingProjectMcpServersCard`, kept as inputs because the route
- * behind it refuses the agent — a sentence in the chat must not grant a run a
- * tool the owner never ticked; `coding-agent-app.test.tsx` pins that the fold
- * is closed on open), and a live run's acceptance list AFTER the owner taps
- * Edit checks (`CodingRunAcceptance`: the checks that define done are the
- * owner's to set before the checker looks, and the card itself is text). The Settings case below is the positive control: the
- * same query finds fields THERE, so a green run on the other faces means
- * "none drawn", not "nothing looked".
+ * (`CodingAgentSettingsPanel` and what the app adds under its Advanced, the
+ * consent face — the model, effort and role selects, the commit-author fields,
+ * the GitHub and account cards, and one project's MCP servers, whose route
+ * refuses the agent: a sentence in the chat must not grant a run a tool the
+ * owner never ticked), the first-run wizard (`CodingAgentSetupWizard`, the same
+ * consent as a flow), a project's Context tab (`ProjectContext`, TASK-4034: the
+ * owner writes the standing instructions and what the tasks should remember
+ * there, a tab beside the three below and not drawn until it is opened), and a
+ * live run's acceptance list AFTER the owner taps Edit checks
+ * (`CodingRunAcceptance`: the checks that define done are the owner's to set
+ * before the checker looks, and the card itself is text). The Settings case
+ * below is the positive control: the same query finds fields THERE, so a green
+ * run on the other faces means "none drawn", not "nothing looked".
  *
  * Realistic fixtures on purpose: a team at work with a chart on home, a live
  * run with its three-tab live card, a settled run with a result, files
@@ -286,7 +288,7 @@ describe("the Coding Agent app draws no inputs (the 2026-10-30 rule)", () => {
     stubBox();
     render(<CodingAgentApp />);
     fireEvent.click(await screen.findByTestId("coding-agent-panel-nav-settings"));
-    await screen.findByTestId("coding-agent-settings-how");
+    await screen.findByTestId("coding-agent-settings-advanced-open");
     await openFolds();
     await waitFor(() => expect(fields().length).toBeGreaterThan(0));
   });

@@ -11,7 +11,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
-import { openFolds } from "@/tests/helpers/open-folds";
+import { openAdvanced, openFolds } from "@/tests/helpers/open-folds";
 import { translations } from "@/lib/translations";
 import CodingAgentSettingsPanel from "@/components/CodingAgentSettingsPanel";
 
@@ -96,13 +96,15 @@ describe("the connected providers", () => {
   it("is not drawn at all by a server that predates the picker", async () => {
     stubDevice({ providers: null, connected: null });
     render(<CodingAgentSettingsPanel />);
-    await screen.findByTestId("coding-agent-settings-how");
+    await screen.findByTestId("coding-agent-settings-advanced-open");
+    await openFolds();
     expect(screen.queryByTestId("coding-agent-providers")).toBeNull();
   });
 
   it("shows both accounts, the connected one marked, the other with Connect", async () => {
     stubDevice({ provider: "clawbox-ai", connected: ["clawbox-ai"] });
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("accounts");
     await screen.findByTestId("coding-agent-providers");
     expect(screen.getByTestId("coding-agent-provider-clawbox-ai")).toHaveAttribute("data-connected", "true");
     expect(screen.getByTestId("coding-agent-provider-clawbox-ai-connected")).toHaveTextContent(t("codingAgent.providers.connected"));
@@ -114,6 +116,7 @@ describe("the connected providers", () => {
   it("reads a server from before the list as its default provider alone being connected", async () => {
     stubDevice({ provider: "anthropic", connected: null });
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("accounts");
     await screen.findByTestId("coding-agent-providers");
     expect(screen.getByTestId("coding-agent-provider-anthropic")).toHaveAttribute("data-connected", "true");
     expect(screen.getByTestId("coding-agent-provider-clawbox-ai")).toHaveAttribute("data-connected", "false");
@@ -122,6 +125,7 @@ describe("the connected providers", () => {
   it("connects an account with the whole list, and renders back what the route answered", async () => {
     stubDevice({ provider: "clawbox-ai", connected: ["clawbox-ai"] });
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("accounts");
     await screen.findByTestId("coding-agent-providers");
     fireEvent.click(screen.getByTestId("coding-agent-provider-connect-anthropic"));
     await waitFor(() => expect(posts).toEqual([{ url: "/setup-api/coding-agent/enable", body: { providers: ["clawbox-ai", "anthropic"] } }]));
@@ -142,6 +146,7 @@ describe("the connected providers", () => {
       verdicts: [{ id: "clawbox-ai", ready: true, problems: [] }, { id: "anthropic", ready: false, problems: [MISSING] }],
     });
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("accounts");
     await screen.findByTestId("coding-agent-providers");
     expect(screen.queryByTestId("coding-agent-provider-connect-anthropic")).toBeNull();
     expect(screen.getByTestId("coding-agent-provider-anthropic-not-set-up")).toHaveTextContent(t("codingAgent.app.accountNotSetUp"));
@@ -191,6 +196,7 @@ describe("the connected providers", () => {
     }));
 
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("accounts");
     await screen.findByTestId("coding-agent-providers");
 
     fireEvent.click(screen.getByTestId("coding-agent-provider-connect-anthropic"));

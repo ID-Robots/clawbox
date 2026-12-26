@@ -504,6 +504,7 @@ import {
 } from "@/lib/coding-run-unit";
 import { cpuBudgetBrief, hostCpuCount, MAX_CPU_BUDGET, onBatteryPower, RUN_CPU_BUDGET_ENV, runCpuBudget } from "@/lib/coding-run-cpu";
 import { LESSON_CHANNEL_BRIEF, readRunNotes, runNotesBlock, runNotesHaveRoom, settleRunNotes } from "@/lib/coding-run-notes";
+import { instructionsForRun, projectInstructionsBlock, projectNamer } from "@/lib/project-instructions";
 import { looksVisual, mentionsPullRequest } from "@/lib/coding-diet";
 import {
   applyRoleModelsPatch,
@@ -6997,6 +6998,40 @@ export async function runHistorySummary(): Promise<RunHistorySummary> {
   };
 }
 
+/** What the coding runs used: per project, and run by run for the live list. */
+export interface TokenUse {
+  /** The most used first. `project` is the listing's own name for it, null for a folder that is none of the owner's projects. */
+  projects: { project: string | null; directory: string; tokens: number; runs: number }[];
+  /** The live list, newest first. */
+  runs: { id: string; task: string; project: string | null; directory: string; startedAt: number; tokens: number }[];
+}
+
+/**
+ * The tokens of every run this box still holds a record of — the live list and
+ * the older runs — added up per project. A team's members count with their
+ * project, whatever copy of it they worked in.
+ */
+export function runTokenUse(): TokenUse {
+  const nameOf = projectNamer();
+  const live = loadRuns();
+  const projects = new Map<string, TokenUse["projects"][number]>();
+  const count = (project: string | null, directory: string, tokens: number) => {
+    const key = project ?? `/${directory}`;
+    const row = projects.get(key) ?? { project, directory, tokens: 0, runs: 0 };
+    projects.set(key, { ...row, tokens: row.tokens + tokens, runs: row.runs + 1 });
+  };
+  for (const run of live) count(nameOf(run), projectDirectoryOf(run), run.tokensUsed);
+  const known = new Set(live.map((run) => run.id));
+  for (const e of hasOlderRuns() ? olderRunIndex() : []) {
+    if (!known.has(e.id)) count(nameOf(e), e.project || e.directory, e.tokens);
+  }
+  return {
+    projects: [...projects.values()].filter((row) => row.tokens > 0).sort((a, b) => b.tokens - a.tokens),
+    runs: live.filter((run) => run.tokensUsed > 0).sort((a, b) => b.startedAt - a.startedAt)
+      .map((run) => ({ id: run.id, task: firstLineOf(run.task), project: nameOf(run), directory: projectDirectoryOf(run), startedAt: run.startedAt, tokens: run.tokensUsed })),
+  };
+}
+
 /**
  * Every file of the run history, for "Export all history" — the live list,
  * the older runs, their evidence, inputs and transcripts. See
@@ -8125,7 +8160,7 @@ export interface RunMcpArgs {
 }
 
 /** What a run's argv — and its brief — are built from. */
-export interface RunArgsOptions { resumeSessionId?: string | null; maxTurns?: number; effort?: CodingEffort; readOnly?: boolean; extraBrief?: string | null; experience?: string | null; reviewedSeparately?: boolean; draftPullRequests?: boolean; allowRules?: readonly string[]; provider?: CodingProvider; streamInput?: boolean; hookSettings?: string | null; cpuBudget?: number | null; runNotes?: string | null; lessonChannel?: boolean; run?: { id: string; directory: string; media?: RunMedia; team?: RunTeam | null };
+export interface RunArgsOptions { resumeSessionId?: string | null; maxTurns?: number; effort?: CodingEffort; readOnly?: boolean; extraBrief?: string | null; experience?: string | null; reviewedSeparately?: boolean; draftPullRequests?: boolean; allowRules?: readonly string[]; provider?: CodingProvider; streamInput?: boolean; hookSettings?: string | null; cpuBudget?: number | null; projectInstructions?: string | null; runNotes?: string | null; lessonChannel?: boolean; run?: { id: string; directory: string; media?: RunMedia; team?: RunTeam | null };
   /** The run's frozen visual decision (CodingRun.visual); omitted = visual. */
   visual?: boolean;
   /** The task talks about a pull request — the lean brief's auto-merge sentence. */
@@ -8160,8 +8195,8 @@ export interface RunArgsOptions { resumeSessionId?: string | null; maxTurns?: nu
 }
 
 /**
- * The run's system prompt: the device's brief, then the project's run notes and
- * the lessons of earlier runs. Claude Code gets it as `--append-system-prompt`,
+ * The run's system prompt: the device's brief, then the project's instructions,
+ * its run notes and the lessons of earlier runs. Claude Code gets it as `--append-system-prompt`,
  * Codex as `developer_instructions` — one text, so the two runners are told the
  * same things. Exported for the contract test.
  */
@@ -8266,13 +8301,14 @@ export function buildRunSystemPrompt(opts: RunArgsOptions): string {
     // or work to the list it holds (src/lib/coding-acceptance.ts).
     ...(opts.acceptance && !opts.readOnly ? [opts.acceptance] : []),
   ].join(" ");
-  // The project's run notes (src/lib/coding-run-notes.ts) — what earlier runs
-  // in this project learned and the owner kept — then the lessons from earlier
-  // verified runs (src/lib/coding-experience.ts), last and on their own lines:
-  // delimited blocks after every word of the device's own. In the system
-  // prompt rather than the task, so the task stays what the caller typed. A
-  // run given neither gets the brief above unchanged, byte for byte.
-  return [brief, opts.runNotes, opts.experience].filter((part): part is string => Boolean(part)).join("\n\n");
+  // The project's instructions (src/lib/project-instructions.ts) — the owner's
+  // orders for every run in it — then its run notes (src/lib/coding-run-notes.ts)
+  // — what earlier runs in this project learned and the owner kept — then the
+  // lessons from earlier verified runs (src/lib/coding-experience.ts), last and
+  // on their own lines: delimited blocks after every word of the device's own.
+  // In the system prompt rather than the task, so the task stays what the
+  // caller typed. A run given none gets the brief above unchanged, byte for byte.
+  return [brief, opts.projectInstructions, opts.runNotes, opts.experience].filter((part): part is string => Boolean(part)).join("\n\n");
 }
 
 /**
@@ -15983,8 +16019,10 @@ function spawnRun(
   // The CPU budget frozen at start; a record from before it existed gets the
   // lone-run figure rather than none.
   const cpuBudget = run.cpuBudget ?? runCpuBudget({ cpus: hostCpuCount() });
-  // The project's run notes, read at EVERY spawn (src/lib/coding-run-notes.ts):
-  // a resume sees a lesson the owner added meanwhile.
+  // The project's instructions and its run notes, read at EVERY spawn
+  // (src/lib/project-instructions.ts, src/lib/coding-run-notes.ts): a resume,
+  // and a team's next worker, see what the owner changed meanwhile.
+  const projectInstructions = projectInstructionsBlock(instructionsForRun(run));
   const projectNotes = readRunNotes(run.directory);
   const runNotes = runNotesBlock(projectNotes);
   // The visual decision, made ONCE — at this record's first spawn — and kept
@@ -16004,7 +16042,7 @@ function spawnRun(
         readOnlyTools: mcpPlan.readOnlyTools,
       }
     : null;
-  const runArgs: RunArgsOptions = { resumeSessionId, maxTurns: settings.maxTurns, effort: settings.effort, readOnly: run.readOnly, extraBrief: run.extraBrief, experience: run.experienceBrief, reviewedSeparately, draftPullRequests, allowRules: run.allowRules, provider: run.provider, streamInput, hookSettings: hookSettings?.json ?? null, cpuBudget, runNotes, lessonChannel: !run.readOnly && !run.acceptanceOf && runNotesHaveRoom(projectNotes), appStyles: run.visual === true || /\bapps?\b/i.test(run.task) || APP_STYLE_NAMED_RE.test(run.task), run: { id: run.id, directory: run.directory, media: run.media, team: run.team }, visual: run.visual, pullRequestMentioned: mentionsPullRequest(run.task), mcp: runMcp, acceptance: acceptanceBriefOf(run), noEdits: run.acceptanceOf !== null };
+  const runArgs: RunArgsOptions = { resumeSessionId, maxTurns: settings.maxTurns, effort: settings.effort, readOnly: run.readOnly, extraBrief: run.extraBrief, experience: run.experienceBrief, reviewedSeparately, draftPullRequests, allowRules: run.allowRules, provider: run.provider, streamInput, hookSettings: hookSettings?.json ?? null, cpuBudget, projectInstructions, runNotes, lessonChannel: !run.readOnly && !run.acceptanceOf && runNotesHaveRoom(projectNotes), appStyles: run.visual === true || /\bapps?\b/i.test(run.task) || APP_STYLE_NAMED_RE.test(run.task), run: { id: run.id, directory: run.directory, media: run.media, team: run.team }, visual: run.visual, pullRequestMentioned: mentionsPullRequest(run.task), mcp: runMcp, acceptance: acceptanceBriefOf(run), noEdits: run.acceptanceOf !== null };
   if (codex) writeCodexRules(run.id);
   const dropped = codex
     ? buildCodexSpawnArgv(tools.setprivPath, buildCodexRunArgs({ ...runArgs, model: run.requestedModel ?? defaultModelForProvider(run.provider) ?? DEFAULT_OPENAI_MODEL, readOnlyTools: mcpPlan?.readOnlyTools === true }))

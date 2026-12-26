@@ -36,7 +36,7 @@ export default function Projects({ app, removed, onSeen }: { app: App; /** Where
         </Note>
       )}
       {c.projects.length === 0 ? (
-        <State icon="folder_open" title={t(c.projectsDir ? "codingAgent.app.noProjects" : "codingAgent.app.noFolder")} testId="coding-agent-projects-empty-panel" action={c.projectsDir ? create("main") : <Button kind="main" onClick={() => p.go("settings")}>{t("codingAgent.app.chooseFolder")}</Button>}>
+        <State icon="folder_open" title={t(c.projectsDir ? "codingAgent.app.noProjects" : "codingAgent.app.noFolder")} testId="coding-agent-projects-empty-panel" action={c.projectsDir ? create("main") : <Button kind="main" onClick={() => p.showSettings(null, "folder")}>{t("codingAgent.app.chooseFolder")}</Button>}>
           <span data-testid="coding-agent-projects-empty">{c.projectsDir ? t("codingAgent.noProjects", { folder: c.projectsDir }) : t("codingAgent.projectFolderUnset")}</span>
         </State>
       ) : (

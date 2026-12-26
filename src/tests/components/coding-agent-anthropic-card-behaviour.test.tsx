@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
-import { openFolds } from "@/tests/helpers/open-folds";
+import { openAdvanced, openFolds } from "@/tests/helpers/open-folds";
 import { translations } from "@/lib/translations";
 import CodingAgentSettingsPanel from "@/components/CodingAgentSettingsPanel";
 
@@ -132,6 +132,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 /** The settings, with the account's own card pressed open. */
 async function openCard() {
   render(<CodingAgentSettingsPanel />);
+  await openAdvanced("accounts");
   await screen.findByTestId("coding-agent-anthropic-card");
   await openFolds(screen.getByTestId("coding-agent-providers"));
 }
@@ -143,6 +144,7 @@ describe("the Anthropic card", () => {
     // over a request that had simply fallen over.
     stubDevice({ providers: ["clawbox-ai", "anthropic"], anthropicReadFails: true });
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("accounts");
     await screen.findByTestId("coding-agent-anthropic-state");
     // The card says "checking…" from its first frame, so the claim is only
     // tested once the read has been made and has failed — read at once, this
@@ -159,6 +161,7 @@ describe("the Anthropic card", () => {
   it("reports an unconnected account and offers no Remove", async () => {
     stubDevice({ providers: ["clawbox-ai", "anthropic"] });
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("accounts");
     await screen.findByTestId("coding-agent-anthropic-card");
     // Every state of the badge carries the one test id, and the card mounts
     // saying "checking…" until its first read lands — so the badge is found

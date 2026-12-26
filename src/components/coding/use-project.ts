@@ -42,27 +42,6 @@ export function useProjectGit(project: Project | null, version: number): GitInfo
   return git && git.dir === dir ? git.info : null;
 }
 
-/** What earlier runs in this project wrote down (`<project>/.clawbox/run-notes.md`), read once per visit; "" when there is nothing. */
-export function useRunNotes(project: Project): string {
-  const [notes, setNotes] = useState<{ query: string; notes: string } | null>(null);
-  // The project's scope, not the object: the poll replaces the projects list every tick.
-  const query = projectQuery(project);
-  useEffect(() => {
-    let alive = true;
-    void (async () => {
-      try {
-        const res = await fetch(`/setup-api/coding-agent/run-notes?${query}`, { cache: "no-store" });
-        const data = await res.json().catch(() => null) as { notes?: string } | null;
-        if (alive && res.ok) setNotes({ query, notes: typeof data?.notes === "string" ? data.notes : "" });
-      } catch {
-        /* no fold: the notes are a convenience, and the page stands without them */
-      }
-    })();
-    return () => { alive = false; };
-  }, [query]);
-  return notes?.query === query ? notes.notes : "";
-}
-
 /**
  * Runs past the newest thirty that "Keep everything" kept: the pages a list's
  * "Show older" asked for, and one looked up by id. Kept beside the polled list

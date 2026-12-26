@@ -90,7 +90,10 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   // Handed in by the chat's card or the desktop's: it was opened from none of these pages, so Back leads to the project it belongs to.
   const from = open === "run" && !inTeam && run && p.handedId === run.id ? c.projects.find((x) => runBelongsTo(run, x))
     : open === "team" && team && p.handedId === team.id ? c.projects.find((x) => teamBelongsTo(team, x)) : undefined;
-  const back = from ? { id: p.openRunId ?? p.openTeamId!, label: from.name, onBack: () => p.showProject(from.directory) }
+  // The gear was pressed on a project's page: Back leads there.
+  const gearOf = at === "settings" && p.settingsFor?.project ? c.projects.find((x) => x.directory === p.settingsFor?.project) : undefined;
+  const back = gearOf ? { id: `settings-${gearOf.directory}`, label: gearOf.name, onBack: () => p.showProject(gearOf.directory) }
+    : from ? { id: p.openRunId ?? p.openTeamId!, label: from.name, onBack: () => p.showProject(from.directory) }
     : open === "run" ? { id: p.openRunId!, label: inTeam ? t("codingAgent.app.team") : project?.name ?? pageName, onBack: p.closeRun }
     : open === "team" ? { id: p.openTeamId!, label: project?.name ?? pageName, onBack: p.closeTeam }
       : open === "project" ? { id: project!.directory, label: pageName, onBack: p.closeProject } : null;
