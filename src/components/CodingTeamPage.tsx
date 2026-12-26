@@ -528,7 +528,7 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
               const reviewer = reviewerState(task);
               const look = TASK_LOOK[task.status] ?? TASK_LOOK.pending;
               // The model its worker runs on: the current attempt's.
-              const model = task.assigned_to ? runModelId(memberModelFields(team.runs?.find((r) => r.id === task.assigned_to), runOf(task.assigned_to))) : null;
+              const model = task.assigned_to ? runModelId(memberModelFields(team.runs?.find((r) => r.id === task.assigned_to), runOf(task.assigned_to))) : null, worker = task.assigned_to ? runOf(task.assigned_to) : undefined;
               const second = [
                 t("codingAgent.team.taskWorker", { state: workerState(task) }),
                 reviewer ? t("codingAgent.team.taskReviewer", { state: reviewer }) : null,
@@ -546,7 +546,7 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
                         {target ? <button type="button" className="co-open" onClick={() => onOpenRun(target)} data-testid={`coding-team-task-open-${task.task_id}`}>{name}</button> : <span className="co-open">{name}</span>}
                         <span className="k-small k-mono">{task.task_id}</span>
                       </span>
-                      <span className="co-about"><span data-testid={`coding-team-task-state-${task.task_id}`}>{second}</span>{model && <> · <ModelName ids={[model]} testId={`coding-team-task-model-${task.task_id}`} /></>}</span>
+                      <span className="co-about"><span data-testid={`coding-team-task-state-${task.task_id}`}>{second}</span>{(model || worker?.effort) && <> · <ModelName ids={model ? [model] : []} run={worker} testId={`coding-team-task-model-${task.task_id}`} /></>}</span>
                       {task.review?.notes && task.review.verdict === "rejected" && <span className="co-about co-bad">{task.review.notes}</span>}
                       <TeamTaskAcceptance acceptance={task.acceptance} taskId={task.task_id} />
                     </div>

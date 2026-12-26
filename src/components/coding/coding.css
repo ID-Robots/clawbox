@@ -37,6 +37,23 @@
 .co-mark .k-i { font-size: 19px; }
 .co-mark[data-big] { width: 48px; height: 48px; border-radius: var(--k-r-box); }
 .co-mark[data-big] .k-i { font-size: 26px; }
+/* The agents of a run or a team, small on its row. Each state has a form of its own, not only a colour. */
+.co-agents { flex: none; display: grid; place-items: center; width: 72px; height: 48px; }
+.co-agents svg { width: 100%; height: 100%; }
+.co-agents path { fill: none; stroke: var(--k-ink-3); stroke-opacity: .7; stroke-width: 1.3; }
+.co-agents :is(circle, rect) { fill: color-mix(in srgb, var(--co-state) 30%, var(--k-solid)); stroke: var(--co-state); stroke-width: 1.4; }
+.co-agents [data-state="accepted"] circle, .co-agents [data-state="done"] circle { fill: var(--co-state); }
+.co-agents :is([data-state="queued"], [data-state="reviewing"]) circle { fill: var(--k-solid); }
+.co-agents [data-state="reviewing"] .co-agents-eye { fill: var(--co-state); }
+.co-agents [data-planned] circle { stroke-dasharray: 2.2 1.7; }
+.co-agents g .co-agents-halo.co-agents-halo { fill: none; stroke-width: 1.1; }
+.co-agents .co-agents-cross { stroke: var(--co-state); stroke-opacity: 1; stroke-width: 2.4; }
+.co-agents .co-agents-tick { stroke: var(--k-solid); stroke-opacity: 1; stroke-width: 1.5; }
+@container k-main (max-width: 560px) {
+  .co-agents { width: 52px; height: 40px; }
+  .co-agents + .co-says { flex-basis: calc(100% - 64px); }
+  .co-agents ~ .co-side { padding-left: 64px; }
+}
 @media (prefers-reduced-motion: reduce) { .co-far i { transition: none; } }
 /* A question that waits for its answer. */
 .co-ask { display: flex; gap: 14px; padding: 16px 18px; }
@@ -234,13 +251,18 @@
 .co-node[data-placeholder] .co-node-face { border-style: dashed; color: var(--k-ink-3); }
 .co-node:hover .co-node-face { background: var(--k-chosen); }
 .co-node:is([data-selected], :focus-visible) .co-node-face { outline: 2px solid var(--k-ring); outline-offset: 3px; }
-.co-node[data-current]:not([data-selected]) .co-node-face { outline: 1.5px dashed var(--k-ink-3); outline-offset: 4px; }
+.co-node[data-current]:not([data-selected]) .co-node-face { outline: 1.5px solid var(--k-ink-3); outline-offset: 4px; }
 .co-node-pulse { position: absolute; inset: -4px; border-radius: 50%; border: 1px solid var(--co-state); opacity: .55; }
 .co-node-state { position: absolute; right: -5px; bottom: -5px; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--k-solid); color: var(--co-state); }
 .co-node-state .material-symbols-rounded { font-size: 15px; }
 .co-node-name, .co-node-model { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; line-height: 12px; color: var(--k-ink-2); }
 .co-node[data-selected] .co-node-name { color: var(--k-ink); font-weight: 600; }
 .co-node-model { margin-top: -4px; font-size: 10.5px; color: var(--k-ink-3); }
+/* Under the chart: its shape, why, and what its lines mean. */
+.co-why { display: grid; gap: 8px; margin-top: 12px; }
+.co-why p { margin: 0; font-size: 13px; line-height: 1.45; color: var(--k-ink-2); overflow-wrap: anywhere; }
+.co-why b { font-weight: 640; color: var(--k-ink); }
+.co-why .co-legend { font-size: 12px; }
 /* What one of them does right now. */
 .co-agent { flex: none; width: 336px; min-width: 0; display: grid; gap: 14px; padding: 14px 16px; border-radius: var(--k-r-plate); background: var(--k-well); }
 .co-agent[data-sheet] { width: auto; }

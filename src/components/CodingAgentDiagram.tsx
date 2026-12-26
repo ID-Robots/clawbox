@@ -9,7 +9,10 @@
  * One node per real agent (src/lib/coding-agent-graph.ts): a team's planner
  * and the lead's turns on the root row, a lane per task with its workers (an
  * attempt is a new worker) and reviewers left to right, dependents hanging
- * under the task they wait for; or one run and the helpers it sent out. A
+ * under the task they wait for; or one run, the helpers it sent out and
+ * whoever looks at its work after it. The ones still to come are dashed. Under
+ * the chart, the shape in a word and why (src/lib/coding-agent-shape.ts); on
+ * a row, the same agents small (`AgentsMark`). A
  * node is a role glyph, a short label, and its state twice — the colour of
  * its ring and the icon on its badge — so the chart reads without colour too.
  * The ones at work pulse (`ct-art-live`) and the edge into them flows
@@ -35,29 +38,35 @@ import { holdsResumableSession, isHeld, isLive } from "@/lib/coding-agent-status
 import {
   AGENT_STATES,
   FINAL_LANE,
-  GEOMETRY,
-  GEOMETRY_COMPACT,
-  HELPERS_PER_ROW,
-  HELPERS_PER_ROW_COMPACT,
+  GEOMETRY_MARK,
+  GEOMETRY_NAMED,
+  GEOMETRY_NAMED_COMPACT,
   directionOfKey,
   isActiveState,
   layoutGraph,
   neighbourOf,
+  relationsOf,
   runGraph,
   taskProgress,
   teamGraph,
   tokensByRole,
+  type AgentGraph,
   type AgentNode,
   type AgentState,
+  type EdgeKind,
   type GraphRun,
+  type GraphRunInfo,
+  type GraphTeam,
 } from "@/lib/coding-agent-graph";
+import { shapeNameKey, shapeOf } from "@/lib/coding-agent-shape";
 import type { RunMessage } from "@/lib/coding-run-messages";
 import { CODING_PROVIDERS, CODING_PROVIDER_NAME_KEY, isCodingProvider, type CodingProvider } from "@/lib/coding-provider";
 import { codingModelName, memberModelFields, runModelId } from "@/lib/coding-model-names";
 import type { TeamTaskView, TeamView } from "./CodingTeamPage";
 import { useSteppedFlow } from "@/lib/coding-agent-flow";
 import CodingRunTimeline, { describeStep } from "./CodingRunTimeline";
-import { Button, Fold, Icon, Note } from "./kit";
+import type { Effort } from "./coding/settings-types";
+import { Button, Fold, Icon, Note, Tag } from "./kit";
 import "./coding/coding.css";
 import { dispatchOpenChat } from "@/lib/ui-events";
 import { boxNowMs } from "@/lib/box-clock";
@@ -80,11 +89,14 @@ export interface DiagramRun extends GraphRun {
   model?: string | null;
   modelsUsed?: string[];
   requestedModel?: string | null;
+  /** How hard it thinks, where the record says. */
+  effort?: Effort;
 }
 
 export type DiagramSource =
   | { kind: "team"; team: TeamView }
-  | { kind: "run"; run: DiagramRun };
+  /** `runs`: the others on record, among them whoever looked at this one's work after it. */
+  | { kind: "run"; run: DiagramRun; runs?: readonly DiagramRun[] };
 
 /**
  * Below this width (px) the panel opens under the chart, as a sheet, instead of
@@ -97,6 +109,8 @@ const PANEL_WIDTH = 336;
 const PANEL_GAP = 16;
 /** Below this width the chart is drawn closer together. */
 export const COMPACT_BELOW = 520;
+/** The small drawing goes on underneath rather than shrink its dots: about five to a row. */
+const MARK_FIT = 130;
 /** How many of an agent's newest steps the panel lists. */
 export const PANEL_STEPS = 10;
 /** How many changed files the panel names before it counts the rest. */
@@ -205,23 +219,42 @@ function chipText(id: string): string {
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
+/** Who comes next is part of the picture, dashed; a plan and its record are drawn the same way wherever the app draws them. */
+function graphOf(source: { kind: "team"; team: GraphTeam } | { kind: "run"; run: GraphRun; runs?: readonly GraphRun[] }, runOf?: (id: string) => GraphRunInfo | undefined): AgentGraph {
+  return source.kind === "team" ? teamGraph(source.team, runOf, { planned: true }) : runGraph(source.run, { planned: true, perRow: Infinity, runs: source.runs });
+}
+
+/** How a node stands, in a word. One nobody started is planned, or, on a team that is over, never came. */
+function stateWord(t: Translate, n: AgentNode, team: Pick<TeamView, "status"> | null): string {
+  if (!n.placeholder) return t(`codingAgent.diagram.state.${n.state}`);
+  return t(team && ["done", "failed", "stopped"].includes(team.status) ? "codingAgent.diagram.state.notStarted" : "codingAgent.diagram.state.planned");
+}
+
 /** A node's short label — under its circle. */
 function shortLabel(t: Translate, n: AgentNode): string {
+  if (n.part === "check") return t("codingAgent.diagram.short.checker");
+  if (n.part === "look") return t("codingAgent.diagram.short.reviewer");
+  if (n.part === "round") return t("codingAgent.diagram.short.round", { n: n.attempt });
   switch (n.role) {
     case "planner": return t("codingAgent.diagram.short.planner");
     case "lead": return t("codingAgent.diagram.short.lead");
     case "reviewer": return n.taskId === null && n.lane >= 0 ? t("codingAgent.diagram.short.final") : t("codingAgent.diagram.short.reviewer");
-    case "run": return t("codingAgent.diagram.short.run");
+    case "run": return t("codingAgent.diagram.short.agent");
     case "helper": return n.helper?.type ?? t("codingAgent.diagram.short.helper");
     default:
-      if (n.placeholder) return t("codingAgent.diagram.short.next");
       return n.attempt > 1 ? t("codingAgent.diagram.short.workerAttempt", { n: n.attempt }) : t("codingAgent.diagram.short.worker");
   }
 }
 
-/** A node's full name — its button's name and its panel's title. */
+/** A node's full name — its button's name and its panel's title. `run` is the run it is, or, for one that came after a run, the run it is about. */
 export function fullName(t: Translate, n: AgentNode, run?: Pick<DiagramRun, "task"> | null): string {
-  const task = n.taskId ?? "";
+  const about = { task: run?.task ? firstLine(run.task) : "" };
+  if (n.part === "round") return t("codingAgent.diagram.name.round", { n: n.attempt, ...about });
+  if (n.part) {
+    const name = t(n.part === "check" ? "codingAgent.app.checking" : "codingAgent.app.secondLook", about);
+    return n.attempt > 1 ? t("codingAgent.diagram.name.attempt", { name, n: n.attempt }) : name;
+  }
+  const task = n.taskLabel ?? n.taskId ?? "";
   switch (n.role) {
     case "planner": return t("codingAgent.team.rolePlanner");
     case "lead": return t("codingAgent.team.roleLead", { task });
@@ -252,11 +285,82 @@ export function nodeModelId(n: AgentNode, run: Pick<DiagramRun, "model" | "model
   return runModelId(memberModelFields(cast, run));
 }
 
+/** How hard a run thinks, in a word, where its record says. Not before it starts: the settings are read then, and may have changed. */
+export function effortWord(t: Translate, run: Pick<DiagramRun, "effort" | "status"> | null | undefined): string | null {
+  return run?.effort && run.status !== "draft" && run.status !== "queued" ? t(`codingAgent.effort.${run.effort}`) : null;
+}
+
 function firstLine(text: string, max = 80): string {
   const line = text.split("\n").find((l) => l.trim()) ?? "";
   return line.length > max ? `${line.slice(0, max - 1)}…` : line.trim();
 }
 
+/** What a line says: who gives work to whom, who checks whom, who waits for whom, what was sent back, who may write to whom. */
+const LINES = ["work", "check", "wait", "again", "lead", "message"] as const;
+type LineKind = (typeof LINES)[number];
+const LINE_OF: Record<EdgeKind, LineKind> = { plan: "work", assign: "work", helper: "work", review: "check", depends: "wait", retry: "again", lead: "lead", message: "message" };
+
+/** How a line is drawn, on the chart and in its key: each kind by its dashes or its end, never by its colour alone. */
+function lineLook(line: LineKind, marker: string, { active = false, extra = false } = {}) {
+  const muted = line === "lead" || line === "again";
+  return {
+    fill: "none",
+    strokeLinecap: "round" as const,
+    stroke: line === "message" ? "var(--k-blue)" : active ? STATE_COLOR.working : line === "wait" ? WAITS : line === "again" ? STATE_COLOR.rejected : "var(--k-ink-3)",
+    strokeOpacity: active || line === "message" ? 0.9 : line === "wait" ? 0.8 : muted ? 0.7 : 0.6,
+    strokeWidth: line === "message" ? 2.2 : active ? 1.6 : 1.4,
+    strokeDasharray: line === "message" ? "0.1 5" : active ? "5 6" : line === "wait" && extra ? "4 4" : line === "lead" ? "9 4" : muted ? "3 5" : undefined,
+    markerEnd: line === "wait" ? `url(#${marker})` : line === "check" ? `url(#${marker}-dot)` : undefined,
+  };
+}
+
+/** The key to the lines, once there is more than one kind to tell apart. */
+function LineKey({ graph, marker, testId }: { graph: AgentGraph; marker: string; testId: string }) {
+  const { t } = useT();
+  const kinds = LINES.filter((line) => graph.edges.some((e) => LINE_OF[e.kind] === line));
+  if (kinds.length < 2) return null;
+  return (
+    <ul className="co-legend" aria-label={t("codingAgent.diagram.lines")} data-testid={`${testId}-lines`}>
+      {kinds.map((line) => (
+        <li key={line} data-line={line}>
+          <svg width="26" height="10" aria-hidden="true" focusable="false"><path d="M2 5 H23" {...lineLook(line, marker)} /></svg>
+          <span>{t(`codingAgent.diagram.line.${line}`)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * The agents of a run or a team on its row: the chart's own picture, small, dots
+ * and lines. Each state has a form of its own; what it says is said in words
+ * beside it, so it is hidden from assistive tech.
+ */
+export function AgentsMark({ source, runOf }: { source: Parameters<typeof graphOf>[0]; runOf?: (id: string) => GraphRunInfo | undefined }) {
+  const graph = graphOf(source, runOf);
+  const layout = layoutGraph(graph, GEOMETRY_MARK, MARK_FIT);
+  const lines = [...layout.trunks, ...layout.edges.filter((e) => !e.extra && e.kind !== "message").map((e) => e.d)];
+  return (
+    <span className="co-agents" aria-hidden="true" data-testid="coding-agent-mark" data-agents={graph.nodes.length}>
+      <svg viewBox={`0 0 ${layout.width} ${layout.height}`} style={{ maxWidth: layout.width * 1.15, maxHeight: layout.height * 1.15 }} focusable="false">
+        {lines.map((d, i) => <path key={i} d={d} />)}
+        {graph.nodes.map((n) => {
+          const { x, y } = layout.nodes[n.key];
+          return (
+            <g key={n.key} data-state={n.state} data-planned={n.placeholder || undefined} style={{ "--co-state": STATE_COLOR[n.state] } as CSSProperties}>
+              {isActiveState(n.state) && <circle className="co-agents-halo ct-art-live" cx={x} cy={y} r="7.4" />}
+              {n.state === "failed" ? <path className="co-agents-cross" d={`M${x - 4} ${y - 4} l8 8 m0 -8 l-8 8`} />
+                : n.state === "rejected" ? <rect x={x - 4} y={y - 4} width="8" height="8" transform={`rotate(45 ${x} ${y})`} />
+                  : <circle cx={x} cy={y} r={n.placeholder ? 4.2 : 5} />}
+              {n.state === "reviewing" && <circle className="co-agents-eye" cx={x} cy={y} r="1.8" />}
+              {n.state === "accepted" && <path className="co-agents-tick" d={`M${x - 2.4} ${y + 0.2} l1.8 1.8 l3 -3.6`} />}
+            </g>
+          );
+        })}
+      </svg>
+    </span>
+  );
+}
 
 /**
  * The run behind a node: the host's copy when it has one, else asked of the
@@ -324,14 +428,15 @@ interface Props {
   figures?: boolean;
   /**
    * The counted legend over the chart (what the colours mean). Off on the run
-   * page's helpers block (2026-10-30), where three nodes with their icons do
+   * page's block (2026-10-30), where three nodes with their icons do
    * not need a key and the legend was the widest line on a phone.
    */
   legend?: boolean;
   /**
    * The compact geometry whatever the width — home's Now cards (2026-10-30),
    * where a team's chart is a glance at who is at work, sized to its content,
-   * and the full geometry would be a second rendering of the Team page's.
+   * and the full geometry would be a second rendering of the Team page's. The
+   * line it hangs under names the shape, so nothing is written under it.
    * The panel's beside/sheet choice still follows the measured width.
    */
   compact?: boolean;
@@ -349,14 +454,11 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
   const compact = forceCompact || (width > 0 && width < COMPACT_BELOW);
 
   const lookup = useCallback(
-    (id: string): DiagramRun | undefined => (source.kind === "run" && source.run.id === id ? source.run : runOf?.(id)),
+    (id: string): DiagramRun | undefined => (source.kind === "run" ? (source.run.id === id ? source.run : source.runs?.find((r) => r.id === id)) : undefined) ?? runOf?.(id),
     [source, runOf],
   );
-  const graph = useMemo(
-    () => (source.kind === "team" ? teamGraph(source.team, lookup) : runGraph(source.run, { perRow: compact ? HELPERS_PER_ROW_COMPACT : HELPERS_PER_ROW })),
-    [source, lookup, compact],
-  );
-  const layout = useMemo(() => layoutGraph(graph, compact ? GEOMETRY_COMPACT : GEOMETRY), [graph, compact]);
+  const graph = useMemo(() => graphOf(source, lookup), [source, lookup]);
+  const layout = useMemo(() => layoutGraph(graph, compact ? GEOMETRY_NAMED_COMPACT : GEOMETRY_NAMED, width || undefined), [graph, compact, width]);
   const room = width - PANEL_WIDTH - PANEL_GAP;
   const sheet = width > 0 && (width < SHEET_BELOW || room < layout.width);
   const has = useCallback((key: string | null): key is string => key !== null && graph.nodes.some((n) => n.key === key), [graph]);
@@ -370,6 +472,7 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
   const panelId = `coding-agent-node-panel-${uid}`;
   const hintId = `coding-agent-diagram-hint-${uid}`;
   const arrowId = `coding-agent-diagram-arrow-${uid}`;
+  const shapeId = `coding-agent-diagram-shape-${uid}`;
 
   const focusNode = (key: string) => {
     setFocusKey(key);
@@ -400,7 +503,18 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
   const R = g.radius;
   const node = open ? graph.nodes.find((n) => n.key === open) ?? null : null;
   const team = source.kind === "team" ? source.team : null;
-  const counts = AGENT_STATES.map((s) => ({ s, n: graph.nodes.filter((x) => x.state === s).length })).filter((x) => x.n > 0);
+  const legendOf = (n: AgentNode) => (n.placeholder ? "planned" : n.state);
+  const counts = (["planned", ...AGENT_STATES] as const).map((s) => ({ s, of: graph.nodes.filter((x) => legendOf(x) === s) })).filter((x) => x.of.length > 0);
+  // Its name and why, for whoever sees the chart and whoever hears it; the row a compact one hangs under has the name.
+  const shape = forceCompact ? null : shapeOf(source);
+  const planned = graph.nodes.some((n) => n.placeholder) && graph.nodes.every((n) => n.placeholder || n.role === "planner");
+  /** What a node is called where another one is joined to it. */
+  const called = (key: string) => {
+    const n = graph.nodes.find((x) => x.key === key);
+    return n ? fullName(t, n, aboutOf(n)) : "";
+  };
+  /** The run a node's name speaks of: itself, or the run it came after. */
+  const aboutOf = (n: AgentNode) => (source.kind === "run" && (n.part || n.key === source.run.id) ? source.run : n.runId ? lookup(n.runId) : undefined);
   const name = team ? firstLine(team.goal, 60) : source.kind === "run" ? firstLine(source.run.task, 60) : "";
 
   return (
@@ -411,11 +525,11 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
           a state is never left without. */}
       {legend && (
         <ul className="co-legend" aria-label={t("codingAgent.diagram.legend")} data-testid={`${testId}-legend`}>
-          {counts.map(({ s, n }) => (
-            <li key={s} data-state={s} style={{ "--co-state": STATE_COLOR[s] } as CSSProperties}>
-              <Icon name={STATE_ICON[s]} />
-              <span>{t(`codingAgent.diagram.state.${s}`)}</span>
-              <b>{n}</b>
+          {counts.map(({ s, of }) => (
+            <li key={s} data-state={s} style={{ "--co-state": STATE_COLOR[of[0].state] } as CSSProperties}>
+              <Icon name={STATE_ICON[of[0].state]} />
+              <span>{stateWord(t, of[0], team)}</span>
+              <b>{of.length}</b>
             </li>
           ))}
         </ul>
@@ -425,7 +539,7 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
           <div
             role="group"
             aria-label={t("codingAgent.diagram.label", { name })}
-            aria-describedby={hintId}
+            aria-describedby={shape ? `${shapeId} ${hintId}` : hintId}
             className="co-graph"
             style={{ width: layout.width, height: layout.height }}
             data-testid={`${testId}-graph`}
@@ -435,47 +549,40 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
                 <marker id={arrowId} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
                   <path d="M0 0 L8 4 L0 8 z" fill={WAITS} />
                 </marker>
+                <marker id={`${arrowId}-dot`} viewBox="0 0 8 8" refX="5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse">
+                  <circle cx="4" cy="4" r="3" fill={WAITS} />
+                </marker>
               </defs>
               {layout.trunks.map((d, i) => (
                 <path key={`trunk${i}`} d={d} fill="none" stroke="var(--k-ink-3)" strokeOpacity="0.45" strokeWidth="1.4" strokeLinecap="round" />
               ))}
-              {layout.edges.map((e, i) => {
-                const depends = e.kind === "depends";
-                const muted = e.kind === "lead" || e.kind === "retry";
-                return (
-                  <path
-                    key={`${e.from}>${e.to}`}
-                    d={e.d}
-                    fill="none"
-                    stroke={e.active ? STATE_COLOR.working : depends ? WAITS : e.kind === "retry" ? STATE_COLOR.rejected : "var(--k-ink-3)"}
-                    strokeOpacity={e.active ? 0.9 : depends ? 0.8 : muted ? 0.7 : 0.6}
-                    strokeWidth={e.active ? 1.6 : 1.4}
-                    strokeDasharray={e.active ? "5 6" : depends && e.extra ? "4 4" : muted ? "3 5" : undefined}
-                    strokeLinecap="round"
-                    markerEnd={depends ? `url(#${arrowId})` : undefined}
-                    className={e.active ? "ct-art-flow" : undefined}
-                    style={e.active ? { animationDelay: `${(i % 5) * 0.3}s` } : undefined}
-                    data-kind={e.kind}
-                    data-active={e.active || undefined}
-                  />
-                );
-              })}
+              {layout.edges.map((e, i) => (
+                <path
+                  key={`${e.kind}:${e.from}>${e.to}`}
+                  d={e.d}
+                  {...lineLook(LINE_OF[e.kind], arrowId, e)}
+                  className={e.active ? "ct-art-flow" : undefined}
+                  style={e.active ? { animationDelay: `${(i % 5) * 0.3}s` } : undefined}
+                  data-kind={e.kind}
+                  data-active={e.active || undefined}
+                />
+              ))}
               {/* A task's chip: where its lane starts, its id on it. */}
-              {graph.lanes.filter((l) => l.kind !== "helpers").map((l) => {
+              {graph.lanes.filter((l) => l.kind === "task" || l.kind === "final").map((l) => {
                 const p = layout.lanes[l.key];
                 const final = l.key === FINAL_LANE;
                 return (
                   <g key={l.key}>
-                    <title>{final ? t("codingAgent.team.finalReview") : t("codingAgent.diagram.lane", { task: l.taskId ?? "" })}</title>
+                    <title>{final ? t("codingAgent.team.finalReview") : t("codingAgent.diagram.lane", { task: l.label ?? l.taskId ?? "" })}</title>
                     <rect x={p.x} y={p.y - g.chipHeight / 2} width={g.chipWidth} height={g.chipHeight} rx="7" fill="var(--k-solid)" stroke="var(--k-edge)" strokeWidth="1.2" />
                     <text x={p.x + g.chipWidth / 2} y={p.y + 4} textAnchor="middle" data-final={final || undefined}>
-                      {final ? "∑" : chipText(l.taskId ?? "")}
+                      {final ? "∑" : l.label ?? chipText(l.taskId ?? "")}
                     </text>
                   </g>
                 );
               })}
             </svg>
-            {graph.nodes.map((n) => {
+            {graph.nodes.map((n, i) => {
               const p = layout.nodes[n.key];
               const live = isActiveState(n.state);
               const isOpen = n.key === open;
@@ -484,7 +591,13 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
               const label = shortLabel(t, n);
               const modelId = nodeModelId(n, run, n.runId ? team?.runs?.find((r) => r.id === n.runId) : undefined);
               const modelName = modelId ? codingModelName(modelId) : null;
-              const named = [label, fullName(t, n, run), t(`codingAgent.diagram.state.${n.state}`), modelName, isCurrent ? t("codingAgent.diagram.name.thisRun") : null].filter(Boolean).join(" — ");
+              const effort = effortWord(t, run);
+              const joined = relationsOf(graph, n.key), relId = `coding-agent-node-rel-${uid}-${i}`;
+              const relations = [
+                joined.from && t(joined.kind === "review" ? "codingAgent.diagram.rel.checks" : joined.kind === "retry" || joined.kind === "lead" ? "codingAgent.diagram.rel.after" : "codingAgent.diagram.rel.from", { name: called(joined.from) }),
+                joined.messages.length > 0 && t("codingAgent.diagram.rel.message", { names: joined.messages.map(called).join(", ") }),
+              ].filter(Boolean).join(". ");
+              const named = [label, fullName(t, n, aboutOf(n)), stateWord(t, n, team), modelName, effort && `${t("codingAgent.effortLabel")}: ${effort}`, isCurrent ? t("codingAgent.diagram.name.thisRun") : null].filter(Boolean).join(" — ");
               return (
                 <button
                   key={n.key}
@@ -492,6 +605,7 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
                   type="button"
                   tabIndex={n.key === tabStop ? 0 : -1}
                   aria-label={named}
+                  aria-describedby={relations ? relId : undefined}
                   aria-expanded={isOpen}
                   aria-controls={isOpen ? panelId : undefined}
                   title={named}
@@ -525,11 +639,23 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
                       becomes known mid-run moves nothing. Named in the
                       button's label already, so hidden from assistive tech. */}
                   {modelName && <span className="co-node-model" aria-hidden="true" title={modelId ?? undefined} data-testid="coding-agent-node-model">{modelName}</span>}
+                  {effort && <span className="co-node-model" aria-hidden="true" data-testid="coding-agent-node-effort">{effort}</span>}
+                  {relations && <span id={relId} hidden>{relations}</span>}
                 </button>
               );
             })}
           </div>
           <p id={hintId} className="k-sr">{t("codingAgent.diagram.hint")}</p>
+          {shape && (
+            <div className="co-why">
+              <p id={shapeId} data-testid={`${testId}-shape`} data-shape-id={shape.id ?? undefined} data-planned={planned || undefined}>
+                {shape.id && <><b>{t(shapeNameKey(shape.id))}</b> </>}
+                {shape.id && planned && <><Tag>{t("codingAgent.diagram.state.planned")}</Tag> </>}
+                <span data-testid={`${testId}-why`}>{shape.said ?? t(shape.why, { n: shape.n })}</span>
+              </p>
+              <LineKey graph={graph} marker={arrowId} testId={testId} />
+            </div>
+          )}
         </div>
         {node && (
           <AgentPanel
@@ -539,6 +665,7 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
             team={team}
             supplied={node.runId ? lookup(node.runId) : undefined}
             parentRun={node.parentRunId ? lookup(node.parentRunId) : undefined}
+            title={fullName(t, node, aboutOf(node))}
             // What moves when the data does — never the source object itself,
             // which a host builds afresh on every render.
             refreshKey={refreshKey ?? (source.kind === "team" ? source.team.updatedAt : `${source.run.status}:${source.run.progress?.length ?? 0}`)}
@@ -606,7 +733,7 @@ export function DiagramFigures({ source, lookup }: { source: DiagramSource; look
   }
   const team = source.team;
   const p = taskProgress(team);
-  const inProgress = team.tasks.filter((x) => x.status === "in_progress").length;
+  const inProgress = (team.tasks ?? []).filter((x) => x.status === "in_progress").length;
   const total = Math.max(1, p.total);
   const tokens = tokensByRole(team, lookup);
   const tokenSum = tokens.planner + tokens.workers + tokens.reviewers;
@@ -652,9 +779,11 @@ export function DiagramFigures({ source, lookup }: { source: DiagramSource; look
 }
 
 /** What one agent is doing NOW: its step, its last steps, its figures, its task and what came of it, and what you can do. */
-function AgentPanel({ id, node, team, supplied, parentRun, refreshKey, isCurrent, current, sheet, onClose, onOpenRun, onChanged }: {
+function AgentPanel({ id, node, title, team, supplied, parentRun, refreshKey, isCurrent, current, sheet, onClose, onOpenRun, onChanged }: {
   id: string;
   node: AgentNode;
+  /** Its full name, as its button says it. */
+  title: string;
   team: TeamView | null;
   supplied: DiagramRun | undefined;
   parentRun: DiagramRun | undefined;
@@ -685,7 +814,7 @@ function AgentPanel({ id, node, team, supplied, parentRun, refreshKey, isCurrent
   const live = run ? isLive(run.status) : false;
   const stoppable = run !== null && isHeld(run.status) && run.status !== "draft";
   const now = useSecondTicker(live || (node.role === "helper" && node.state === "working"));
-  const task: TeamTaskView | null = node.taskId && team ? team.tasks.find((x) => x.task_id === node.taskId) ?? null : null;
+  const task: TeamTaskView | null = node.taskId && team ? team.tasks?.find((x) => x.task_id === node.taskId) ?? null : null;
   const helper = node.helper;
 
   const started = helper?.startedAt ?? run?.startedAt ?? null;
@@ -728,13 +857,13 @@ function AgentPanel({ id, node, team, supplied, parentRun, refreshKey, isCurrent
     : helper
       ? helper.description || t("codingAgent.diagram.nothingYet")
       : node.placeholder
-        ? t("codingAgent.diagram.notStarted")
+        ? t(node.role === "worker" ? "codingAgent.diagram.notStarted" : "codingAgent.diagram.plannedNow")
         : node.role === "planner" && team?.status === "planning"
           ? t("codingAgent.team.planning")
           : loading ? t("codingAgent.diagram.loading") : node.runId && !run ? t("codingAgent.diagram.noRecord") : t("codingAgent.diagram.nothingYet");
   const waiting = task && task.status === "pending"
     ? task.depends_on.filter((d) => {
-      const dep = team?.tasks.find((x) => x.task_id === d);
+      const dep = team?.tasks?.find((x) => x.task_id === d);
       return !dep || (dep.status !== "retired" && !(dep.status === "complete" && dep.review?.verdict === "accepted"));
     })
     : [];
@@ -749,7 +878,7 @@ function AgentPanel({ id, node, team, supplied, parentRun, refreshKey, isCurrent
     <section
       id={id}
       role="region"
-      aria-label={fullName(t, node, run ?? parentRun)}
+      aria-label={title}
       onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); onClose(); } }}
       ref={panel}
       className="co-agent"
@@ -763,9 +892,9 @@ function AgentPanel({ id, node, team, supplied, parentRun, refreshKey, isCurrent
       <div className="co-agent-head">
         <span className="co-node-face" aria-hidden="true"><Icon name={ROLE_ICON[node.role]} /></span>
         <div>
-          <h3 data-testid="coding-agent-node-panel-title">{fullName(t, node, run ?? parentRun)}</h3>
+          <h3 data-testid="coding-agent-node-panel-title">{title}</h3>
           <p>
-            <span className="co-agent-state" data-testid="coding-agent-node-panel-state"><Icon name={STATE_ICON[node.state]} />{t(`codingAgent.diagram.state.${node.state}`)}</span>
+            <span className="co-agent-state" data-testid="coding-agent-node-panel-state"><Icon name={STATE_ICON[node.state]} />{stateWord(t, node, team)}</span>
             {elapsed && <span data-testid="coding-agent-node-panel-elapsed">{elapsed}</span>}
             {isCurrent && <span>{t("codingAgent.diagram.name.thisRun")}</span>}
           </p>
@@ -783,11 +912,11 @@ function AgentPanel({ id, node, team, supplied, parentRun, refreshKey, isCurrent
           <dd className="co-agent-now" aria-live="polite" data-testid="coding-agent-node-panel-now">{nowLine}</dd>
         </div>
         {/* Its task, and what came of it. */}
-        {node.role === "planner" && team && says(t("codingAgent.diagram.goal"), <><span className="co-clamp">{team.goal}</span>{team.tasks.length > 0 && <small>{t("codingAgent.diagram.planned", { n: team.tasks.length })}</small>}</>)}
+        {node.role === "planner" && team && says(t("codingAgent.diagram.goal"), <><span className="co-clamp">{team.goal}</span>{team.tasks?.length > 0 && <small>{t("codingAgent.diagram.planned", { n: team.tasks.length })}</small>}</>)}
         {node.role === "run" && run && says(t("codingAgent.diagram.task"), <span className="co-clamp">{run.task}</span>)}
-        {task && says(<>{t("codingAgent.diagram.task")} <span className="k-mono">{task.task_id}</span></>, (
+        {task && says(<>{t("codingAgent.diagram.task")} <span className="k-mono">{node.taskLabel ?? task.task_id}</span></>, (
           <>
-            <span className="co-clamp">{task.task_description}</span>
+            <span className="co-clamp">{node.taskLabel ? team?.goal : task.task_description}</span>
             {waiting.length > 0 && <small className="co-warn">{t("codingAgent.team.waitingFor", { ids: waiting.join(", ") })}</small>}
             {task.hold?.reason && <small className="co-warn">{t("codingAgent.team.held", { task: task.hold.dependency })} — {task.hold.reason}</small>}
           </>
@@ -814,6 +943,7 @@ function AgentPanel({ id, node, team, supplied, parentRun, refreshKey, isCurrent
           {run && (run.tokensUsed ?? 0) > 0 && <span>{t("codingAgent.team.metricTokens", { n: compactCount(run.tokensUsed ?? 0) })}</span>}
           {run && files.length === 0 && <span>{t("codingAgent.diagram.files", { n: 0 })}</span>}
           {modelLine && <span data-testid="coding-agent-node-panel-model">{modelLine}</span>}
+          {effortWord(t, run) && <span data-testid="coding-agent-node-panel-effort">{t("codingAgent.effortLabel")}: {effortWord(t, run)}</span>}
           {helper && parentRun && <span>{t("codingAgent.diagram.sentBy", { run: parentRun.id })}</span>}
         </p>
       )}

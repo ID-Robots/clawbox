@@ -100,6 +100,10 @@ export interface Run {
   acceptance?: RunAcceptance | null;
   /** The run whose pull request this one is a REVIEW ROUND of, when it is one. */
   reviewLoopOf?: string | null;
+  /** The run whose failed checks on GitHub this one was started to fix. Absent on an older server. */
+  ciFixOf?: { runId: string } | null;
+  /** Whether a second look follows it, as the switch stood when it started. Absent on an older server. */
+  reviewPass?: boolean;
   /** Which round of that loop it is, 1-based. Absent on a run recorded before
    *  the field, where the chip falls back to naming the loop alone. */
   reviewRound?: number | null;

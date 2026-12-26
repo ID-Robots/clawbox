@@ -28,8 +28,9 @@ import { Button, ButtonLink, Buttons, CopyButton, Fold, Icon, Note, Section, Sta
 import { Facts, Working } from "../kit/app";
 import TerminalApp from "../TerminalApp";
 import VNCApp from "../VNCApp";
+import { runModelId } from "@/lib/coding-model-names";
 import { aboutLeft, duration, missingProjectOf, runBelongsTo, runModels, tokens, type Run } from "./model";
-import { prWord, RunStatus, runTitle, type App } from "./parts";
+import { ModelName, prWord, RunStatus, runTitle, type App } from "./parts";
 
 /** How many of a run's pictures and files, and how many changed files, its page shows before "Show all". */
 const PICTURES = 4, FILES = 6;
@@ -239,7 +240,7 @@ export default function RunPage({ app, run }: { app: App; run: Run }) {
   const report = (run.artifacts ?? []).find((x) => x.kind === "markdown" && x.name === "report.md") ?? (run.artifacts ?? []).find((x) => x.kind === "markdown");
   const todos = run.todos ?? [], done = todos.filter((x) => x.status === "completed").length;
   const pr = prWord(t, run), files = run.filesTouched.length, busy = c.busy === run.id, none = t("codingAgent.statNone");
-  const reviewedBy = c.runs.find((r) => r.reviewOf === run.id);
+  const reviewedBy = c.runs.find((r) => r.reviewOf === run.id), model = runModelId(run);
 
   /** The way to another run: a button when it is still on the box, its words alone when it was cleared. */
   const chip = (id: string, label: string, testId: string) => (all.some((r) => r.id === id)
@@ -342,6 +343,7 @@ export default function RunPage({ app, run }: { app: App; run: Run }) {
         <p className="k-small">
           {project && <><button type="button" className="k-link co-plainlink" onClick={() => p.showProject(project.directory)} data-testid="coding-agent-crumb-project">{project.name}</button> · </>}
           {t(run.source === "owner" ? "codingAgent.startedByOwner" : "codingAgent.startedByAgent")} · {timeAgo(run.startedAt, t)}
+          {started && (model || run.effort) && <> · <ModelName ids={model ? [model] : []} run={run} testId="coding-agent-run-model" /></>}
         </p>
         {(whole || relations.length > 0) && (
           <div className="co-refs">
@@ -370,6 +372,8 @@ export default function RunPage({ app, run }: { app: App; run: Run }) {
       {/* Whatever it started that still runs: an app that serves itself is meant to stay up, so the box says so, and the owner ends it.
           Only once the run is OVER: a paused one carries on against what it left. */}
       {run.leftover && settled && <Note live={false} icon="bolt" testId="coding-agent-run-leftover" action={<Button small busy={busy} onClick={() => void a.kill(run.id)} testId={`coding-agent-kill-${run.id}`}>{t("codingAgent.killLeftover")}</Button>}>{t("codingAgent.leftoverRunning")}</Note>}
+      {/* Who works on it, who looks at it after, and why so: before it starts, while it works, and after. */}
+      <RunAgentsDiagram run={run} runs={all} onOpenRun={p.showRun} onChanged={() => { void c.load(); }} refreshKey={c.runs} />
       {!working && summary}
       {!working && verdicts}
       {!working && <Changed app={app} run={run} />}
@@ -388,7 +392,6 @@ export default function RunPage({ app, run }: { app: App; run: Run }) {
           </ul>
         </Fold>
       )}
-      {started && <RunAgentsDiagram run={run} onOpenRun={p.showRun} onChanged={() => { void c.load(); }} refreshKey={c.runs} />}
       {working && verdicts}
       <Evidence key={run.id} run={run} />
       {!working && <CodingRunTimeline lines={run.progress} times={run.progressAt?.length === run.progress.length ? run.progressAt : []} startedAt={run.startedAt} live={false} folded provider={run.provider} modelRole={run.modelRole} />}
