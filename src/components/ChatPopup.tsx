@@ -2997,9 +2997,16 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // dial is per-turn carries the level on the turn instead, so pushing here
     // could only ever reject with 'Not connected' — see the predicate for why
     // the capability is checked outright rather than left to the key guard.
-    if (!shouldPatchSessionDefaults({ capabilities: caps, status, sessionKey: sessionKeyRef.current })) {
-      // The socket went away under a push still waiting on the agent: the wait
-      // goes with it, and the next hello pushes the level again.
+    //
+    // Not under a turn on its way either: on a conversation that does not exist
+    // yet this patch creates it, and the gateway then fails the turn it had
+    // already taken (a trial box's opener, TASK-4012). It goes when the turn
+    // has ended.
+    if (sending || !shouldPatchSessionDefaults({ capabilities: caps, status, sessionKey: sessionKeyRef.current })) {
+      // The socket went away under a push still waiting on the agent, or a turn
+      // began (here, or in the busy tab just opened, which the next try would
+      // have patched): the wait goes with it, and the next hello or the turn's
+      // end pushes the level again.
       if (effortPushRef.current) {
         effortPushRef.current.abort()
         effortPushRef.current = null
@@ -3008,10 +3015,6 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       }
       return
     }
-    // Not under a turn on its way: on a conversation that does not exist yet
-    // this patch creates it, and the gateway then fails the turn it had already
-    // taken (a trial box's opener, TASK-4012). It goes when the turn has ended.
-    if (sending) return
     // Let the model route repair a legacy Pro-only policy before asking the
     // gateway to pin this session to Flash.
     if (chatModelState?.needsFlashModelMigration) return

@@ -13,7 +13,7 @@
 // test runs in seconds; the rules themselves are unit-tested in
 // src/tests/unit/chat-agent-starting.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, renderHook, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@/tests/helpers/test-utils";
 import ChatPopup from "@/components/ChatPopup";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { gatewayFrameError } from "@/lib/chat-gateway-starting";
@@ -208,6 +208,54 @@ describe("the effort picker while the agent is starting", () => {
     noFaultShown();
     await waitFor(() => expect(patches()).toHaveLength(2), { timeout: 8_000 });
     await picker("Medium");
+    noFaultShown();
+  });
+
+  const send = async (text: string) => {
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: text } });
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    await waitFor(() => expect(sent.filter((f) => f.method === "chat.send")).toHaveLength(1));
+    return sent.find((f) => f.method === "chat.send")!.params as Record<string, unknown>;
+  };
+  const endTurn = (turn: Record<string, unknown>) => act(async () => {
+    sockets[0].emit({ type: "event", event: "chat", payload: {
+      state: "final", runId: turn.idempotencyKey, sessionKey: turn.sessionKey,
+      message: { role: "assistant", content: [{ type: "text", text: "Done." }], timestamp: 900 },
+    } });
+  });
+  const keysOf = () => patches().map((f) => (f.params as Record<string, unknown>).key);
+  const REFUSED = { code: "UNAVAILABLE", retryable: true, message: "Session patch failed unexpectedly. Retry the request." };
+
+  it("does not ask again under a message sent meanwhile, but once its turn has ended", async () => {
+    for (let i = 0; i < 20; i++) patchRefusals.push(REFUSED);
+    await mountChat();
+    await picker("Starting…");
+    const turn = await send("hello");
+    const before = patches().length;
+    patchRefusals.length = 0;
+    await act(async () => { await new Promise((r) => setTimeout(r, 700)); });
+    expect(patches()).toHaveLength(before);
+    await endTurn(turn);
+    await waitFor(() => expect(patches()).toHaveLength(before + 1), { timeout: 8_000 });
+    noFaultShown();
+  });
+
+  it("does not take a new tab's waiting pick to the busy tab the owner goes back to", async () => {
+    await mountChat();
+    await picker("Medium");
+    const turn = await send("hello");
+    const toBusyTab = () => keysOf().filter((key) => key === turn.sessionKey).length;
+    const before = toBusyTab();
+    // Refused for as long as the new tab is open, so its pick is still waiting when it is left.
+    for (let i = 0; i < 20; i++) patchRefusals.push(REFUSED);
+    fireEvent.click(screen.getByTestId("chat-new-tab"));
+    await picker("Starting…");
+    fireEvent.click(screen.getAllByTestId("chat-tab")[0]);
+    patchRefusals.length = 0;
+    await act(async () => { await new Promise((r) => setTimeout(r, 700)); });
+    expect(toBusyTab()).toBe(before);
+    await endTurn(turn);
+    await waitFor(() => expect(toBusyTab()).toBe(before + 1), { timeout: 8_000 });
     noFaultShown();
   });
 
