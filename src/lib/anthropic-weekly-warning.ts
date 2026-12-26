@@ -18,7 +18,7 @@
  */
 
 import { promises as fs } from "fs";
-import path from "@/lib/runtime-path";
+import path, { untraced } from "@/lib/runtime-path";
 import { describePool, type AnthropicPoolView } from "@/lib/anthropic-accounts";
 import { formatFreesUpAt } from "@/lib/clawai-allowance";
 import { DATA_DIR, get as configGet } from "@/lib/config-store";
@@ -64,7 +64,7 @@ async function readSent(): Promise<SentWarning[]> {
 }
 
 async function writeSent(sent: SentWarning[]): Promise<void> {
-  const tmp = `${recordFile()}.${process.pid}.tmp`;
+  const tmp = untraced(`${recordFile()}.${process.pid}.tmp`);
   // flush: a power cut just after the rename must not leave an empty record.
   await fs.writeFile(tmp, `${JSON.stringify({ version: 1, sent }, null, 2)}\n`, { mode: 0o600, flush: true });
   await fs.rename(tmp, recordFile());
