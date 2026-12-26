@@ -67,7 +67,7 @@ vi.mock("@/lib/stt-remux", async (importOriginal) => ({
   audioForCloud: async (audio: object) => ({ ...audio, prepared: "as-is" }),
 }));
 
-import { adoptLocalOnlyLock, isCloudAiLocked, settleLocalOnlyLock, readCloudAiLock, writeCloudAiLock } from "@/lib/ai-cloud-lock";
+import { adoptLocalOnlyLock, isCloudAiLocked, isCloudAiLockedSync, settleLocalOnlyLock, readCloudAiLock, writeCloudAiLock } from "@/lib/ai-cloud-lock";
 import { withLocalAiTransitionLock } from "@/lib/local-ai-transition-lock";
 import { getAll, setMany } from "@/lib/config-store";
 import { POST } from "@/app/setup-api/local-ai/exclusive/route";
@@ -200,6 +200,23 @@ describe("the switch and the lock", () => {
     expect(warning).not.toMatch(/restart failed/);
   });
 
+  it("still owes a restart that failed after it was taken, and an older one that comes back does not settle a newer one", async () => {
+    const early = vi.mocked((await import("@/lib/gateway-hot-apply")).restartGatewayAnsweringEarly);
+    early.mockResolvedValueOnce({ back: Promise.resolve(false) });
+    await toggle(true);
+    expect(store().local_only_restart_owed).toBe(true);
+    let older = (_up: boolean) => {};
+    early.mockResolvedValueOnce({ back: new Promise((settle) => { older = settle; }) });
+    expect((await POST(json("/setup-api/local-ai/exclusive", { enabled: true }))).status).toBe(200);
+    early.mockResolvedValueOnce({ back: Promise.resolve(false) });
+    await toggle(false);
+    older(true);
+    await new Promise((settle) => setTimeout(settle, 50));
+    expect(store().local_only_restart_owed).toBe(true);
+    await toggle(false);
+    expect(store()).toEqual({ local_ai_model: LOCAL });
+  });
+
   it("takes back the lock an earlier version's Off left behind", async () => {
     await toggle(true);
     // A version from before TASK-4000 clears the mode and knows nothing of the lock.
@@ -310,6 +327,21 @@ describe("a box whose mode was on before the mode set the lock", () => {
     expect(await isCloudAiLocked()).toBe(true);
     fs.writeFileSync(STORE, whole);
     await vi.waitFor(() => expect(store()).toMatchObject({ local_only_mode: true, ai_cloud_lock: true, local_only_kept_lock: false }));
+  });
+
+  it("is locked while the store can be read but not take the lock, and until it has", async () => {
+    const data = path.dirname(STORE);
+    fs.chmodSync(data, 0o500);
+    try {
+      await settleLocalOnlyLock(20);
+      expect(store()).not.toHaveProperty("ai_cloud_lock");
+      expect([await isCloudAiLocked(), isCloudAiLockedSync()]).toEqual([true, true]);
+    } finally {
+      fs.chmodSync(data, 0o700);
+    }
+    await vi.waitFor(() => expect(store()).toMatchObject({ ai_cloud_lock: true }));
+    await toggle(false);
+    expect([await isCloudAiLocked(), isCloudAiLockedSync()]).toEqual([false, false]);
   });
 
   it("writes nothing on a box whose mode is off", async () => {
@@ -652,6 +684,21 @@ function gatewayStart(): { changed: boolean; lockApplied: boolean; vision: strin
     gatewayStart();
     expect(config().agents.defaults.imageModel).toEqual({ primary: FLASH });
     expect(config().tools.media.models).toEqual([OWN_ROW]);
+  });
+
+  it("leaves pictures no cloud model on a locked box without a model of its own, and takes that one once it is there", async () => {
+    await setMany({ local_ai_model: undefined, ai_cloud_lock: true });
+    writeConfig({ ...LINKED, agents: { defaults: { ...LINKED.agents.defaults, pdfModel: { primary: FLASH } } } });
+    gatewayStart();
+    const none = { primary: "llamacpp/not-set-up" };
+    expect(config().agents.defaults).toMatchObject({ model: { primary: FLASH }, imageModel: none, pdfModel: none });
+    await setMany({ local_ai_model: LOCAL });
+    gatewayStart();
+    expect(config().agents.defaults).toMatchObject({ imageModel: { primary: LOCAL }, pdfModel: { primary: LOCAL } });
+    await setMany({ ai_cloud_lock: undefined });
+    gatewayStart();
+    expect(config().agents.defaults).toMatchObject({ pdfModel: { primary: FLASH } });
+    expect(JSON.stringify(config().agents.defaults)).not.toMatch(/not-set-up/);
   });
 
   it("keeps a picture model on the box, and one the owner picked while the mode was on", async () => {

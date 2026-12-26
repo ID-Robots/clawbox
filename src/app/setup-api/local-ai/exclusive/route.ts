@@ -437,6 +437,8 @@ async function postHermesLocalOnly(enabled: boolean) {
 
 /** The last switch is stored, but the gateway has not taken the restart that applies it. */
 const RESTART_OWED_KEY = "local_only_restart_owed";
+/** Which restart is the last one: an earlier one that comes back does not settle what a later press owes. */
+let lastRestart = 0;
 
 async function postLocalOnly(request: Request) {
   let body: { enabled?: boolean };
@@ -697,9 +699,13 @@ async function postLocalOnly(request: Request) {
     // CLI internals in an owner-facing string.
     let back: Promise<unknown> = Promise.resolve();
     try {
-      ({ back } = await restartGatewayAnsweringEarly());
+      const mine = ++lastRestart;
+      const taken = (await restartGatewayAnsweringEarly()).back;
+      // Owed until the gateway is back: it can still fail after systemd took it.
       // Left behind it costs one more restart; it does not make this one a failed one.
-      await set(RESTART_OWED_KEY, undefined).catch((err: unknown) => console.error("[local-only] could not clear the owed restart:", err));
+      back = taken
+        .then((up) => (up && mine === lastRestart ? set(RESTART_OWED_KEY, undefined) : undefined))
+        .catch((err: unknown) => console.error("[local-only] could not clear the owed restart:", err));
       warnings.push("Saved. The assistant is restarting to apply it and will be back in about a minute.");
     } catch (err) {
       warnings.push("Saved, but the gateway restart failed — local-only mode applies at the next restart.");

@@ -29,6 +29,12 @@ import { withLocalAiTransitionLock } from "@/lib/local-ai-transition-lock";
 export * from "@/lib/ai-cloud-lock-shared";
 
 /**
+ * Local-only mode is on and its lock could not be stored yet: locked until it
+ * is. On globalThis: the start hook and the routes each load this module.
+ */
+const unsettled = ((globalThis as { __clawboxUnsettledLock?: { localOnlyLock: boolean } }).__clawboxUnsettledLock ??= { localOnlyLock: false });
+
+/**
  * The lock as stored, failing CLOSED. An absent store (no data/config.json
  * yet) is known and empty, so unlocked — the state every box ships in. A store
  * that is there and cannot be read (EACCES, a torn or corrupt file) is not
@@ -49,8 +55,8 @@ export async function readCloudAiLock(): Promise<CloudAiLockState> {
       return cloudAiLockFrom(undefined);
     }
   }
-  if (!read.known) return { locked: true, pinned: false };
-  return cloudAiLockFrom(read.value);
+  const lock = cloudAiLockFrom(read.value);
+  return read.known && (lock.locked || !unsettled.localOnlyLock) ? lock : { locked: true, pinned: false };
 }
 
 /** Is cloud AI locked on this box? Read per call: the owner can flip it at any time. */
@@ -70,7 +76,7 @@ export function isCloudAiLockedSync(): boolean {
   } catch {
     return false;
   }
-  return read.known ? cloudAiLockFrom(read.value).locked : true;
+  return read.known && !unsettled.localOnlyLock ? cloudAiLockFrom(read.value).locked : true;
 }
 
 /**
@@ -130,7 +136,9 @@ export async function settleLocalOnlyLock(retryMs = 2_000, retrying = false): Pr
   try {
     // In turn with the switch, which may be turning the mode off just now.
     if (await withLocalAiTransitionLock(adoptLocalOnlyLock)) console.log("[ai-cloud-lock] Local-only mode is on: the cloud AI lock is on with it now");
+    unsettled.localOnlyLock = false;
   } catch (err) {
+    unsettled.localOnlyLock = true;
     if (!retrying) console.error("[ai-cloud-lock] could not set the lock for Local-only mode yet, trying again:", err instanceof Error ? err.message : err);
     setTimeout(() => void settleLocalOnlyLock(retryMs, true), retryMs).unref();
   }

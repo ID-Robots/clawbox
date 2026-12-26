@@ -4537,14 +4537,16 @@ def _clawbox_media_lock_pass():
         except Exception:
             _own = []
     if not _own:
-        # The chat itself is on a cloud model here, which is the switch's to move and not this pass's.
-        print("  WARNING: local-only AI is on, but this box has no model of its own set up: the picture models stay as they are", file=sys.stderr)
+        # A local name no engine answers to: an empty slot would go to any provider with a key.
+        # The chat's own model is the switch's to move and not this pass's.
+        _own = ["llamacpp/not-set-up"]
+        print("  WARNING: local-only AI is on, but this box has no model of its own set up: pictures are not read until it has one", file=sys.stderr)
     for _key in ("imageModel", "pdfModel"):
         _now = _defaults.get(_key)
         _refs = _clawbox_model_refs(_now)
         # `before`: what this pass had put there last, should the config write after it have failed.
         _set_by_lock = isinstance(_held.get(_key), dict) and _now in (_held[_key].get("now"), _held[_key].get("before"))
-        if (not _refs and _key == "pdfModel") or not _own:
+        if not _refs and _key == "pdfModel":
             continue
         if _refs and all(_clawbox_model_is_local(_ref) for _ref in _refs) and not _set_by_lock:
             continue
@@ -5438,7 +5440,11 @@ def _clawbox_tts_lock_pass():
                 _fd = os.open(_tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                 with os.fdopen(_fd, "w") as _fh:
                     json.dump(_next, _fh)
+                    # On the disk before the config goes on without them, as the media rows are.
+                    _fh.flush()
+                    os.fsync(_fh.fileno())
                 os.replace(_tmp, _held_path)
+                _clawbox_sync_dir(os.path.dirname(_held_path))
             except OSError:
                 _in_file = False
         for _target, _key, _how in _moves:
@@ -6017,7 +6023,7 @@ if changed:
         tmp_fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(cfg_path), prefix=".openclaw.", suffix=".tmp")
         with os.fdopen(tmp_fd, "w") as f:
             json.dump(cfg, f, indent=2)
-            if globals().get("_clawbox_media_held_to_remove"):
+            if globals().get("_clawbox_media_held_to_remove") or globals().get("_clawbox_tts_held_to_remove"):
                 f.flush()
                 os.fsync(f.fileno())
         os.replace(tmp_path, cfg_path)
@@ -6026,6 +6032,8 @@ if changed:
         # Read through globals(): the block is also run on its own (tests).
         if globals().get("_clawbox_tts_held_to_remove"):
             try:
+                # Not before the config that has them back is on the disk itself.
+                _clawbox_sync_dir(os.path.dirname(cfg_path))
                 os.unlink(globals()["_clawbox_tts_held_to_remove"])
             except OSError:
                 pass
@@ -6036,7 +6044,7 @@ if changed:
                 pass
         if globals().get("_clawbox_media_held_to_remove"):
             try:
-                # Not before the config that has them back is on the disk itself.
+                # As above.
                 _clawbox_sync_dir(os.path.dirname(cfg_path))
                 os.unlink(globals()["_clawbox_media_held_to_remove"])
             except OSError:
