@@ -610,8 +610,8 @@ export function carryUnconfirmedReplies(previous: ChatMessage[], next: ChatMessa
  * The transcript after a history read: the server's list, with the turns it has
  * not echoed yet kept at the end and live spoken replies carried over.
  *
- * The full-page chat also asks for two carries: `keepUnconfirmedReplies`, the
- * live replies the box has not stored yet (see `carryUnconfirmedReplies`), and
+ * Both chats ask for `keepUnconfirmedReplies`, the live replies the box has not
+ * stored yet (see `carryUnconfirmedReplies`), and the full-page chat for
  * `keepLocalNotes`, its own notes (see `carryLocalNotes`). The mascot chat
  * clears and repaints those on its own schedule — except a failed turn's line
  * (`keepFailureNotes`, the notes tagged with their run): nothing repaints that

@@ -112,7 +112,9 @@ export async function GET(request: Request) {
   // Hermes provider), which is exactly why the guard belongs at the call site
   // rather than in two modules that each assume their own edition.
   if ((await getActiveHarness()) === "hermes") {
-    await reconcileLocalAiWithHermes();
+    // Under the lock below too: with Local-only mode on it writes that mode's
+    // layer, and one written behind a switch-off would outlive the mode.
+    await withLocalAiTransitionLock(() => reconcileLocalAiWithHermes());
     await reconcileClawaiModelsWithHermes();
     // A dual box that switched here after the external engine was saved on
     // OpenClaw (TASK-2376): register the provider, leave the selection alone.

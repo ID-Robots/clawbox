@@ -499,6 +499,33 @@ function parseRecord(line: string): TranscriptRecord | null {
   };
 }
 
+/** Does the conversation already hold the message sent under this id? With `reset`, or was it cleared by it ({@link noteTranscriptReset})? */
+export async function transcriptHasTurn(turnId: string, key: string = DESKTOP_TRANSCRIPT_KEY, reset = false): Promise<boolean> {
+  if (reset) {
+    const raw = await fsp.readFile(transcriptPath(key), "utf8").catch(() => "");
+    if (raw.split("\n").includes(resetLine(turnId))) return true;
+  }
+  return (await readTranscript(MAX_RECORDS, key)).some((record) => record.role === "user" && record.turnId === turnId);
+}
+
+const resetLine = (turnId: string) => JSON.stringify({ role: "reset", turnId });
+const RESET_LINE = '{"role":"reset",';
+const MAX_KEPT_RESETS = 20;
+
+/**
+ * Write into a conversation a typed `/new words` just cleared which message did
+ * it, so the same one sent again after a restart does not clear it once more.
+ * No reader shows the line (`parseRecord`). Never throws, as `appendTranscript`.
+ */
+export async function noteTranscriptReset(turnId: string, key: string = DESKTOP_TRANSCRIPT_KEY): Promise<void> {
+  try {
+    await ensureDir();
+    await fsp.appendFile(transcriptPath(key), `${resetLine(turnId)}\n`, { mode: FILE_MODE, encoding: "utf8" });
+  } catch {
+    /* the server's own memory still knows it (`noteTaken`) */
+  }
+}
+
 /** On `globalThis` for every route bundle of this server, like the live turns (`hermes-live-turn.ts`). */
 const CLEARS_KEY = Symbol.for("clawbox.transcript-clears");
 function clears(): Map<string, number> {
@@ -518,14 +545,21 @@ export function transcriptClears(key: string): number {
 /**
  * Forget the conversation. Idempotent — "new chat" is a double-clickable
  * button, and a transcript that is already gone is the desired end state.
+ *
+ * `keepResets`: a typed reset leaves the notes of those before it
+ * ({@link noteTranscriptReset}), so one of them sent again still clears nothing.
  */
-export async function clearTranscript(key: string = DESKTOP_TRANSCRIPT_KEY): Promise<void> {
+export async function clearTranscript(key: string = DESKTOP_TRANSCRIPT_KEY, { keepResets = false } = {}): Promise<void> {
   // Before the first wait: a call's turn that arrives from here on is refused,
   // and one admitted a moment earlier is running (the chat route checks and
   // registers it in one step), so it is stopped before its lines are removed.
   clears().set(key, transcriptClears(key) + 1);
   await stopLiveTurns(key);
+  const resets = keepResets
+    ? (await fsp.readFile(transcriptPath(key), "utf8").catch(() => "")).split("\n").filter((line) => line.startsWith(RESET_LINE)).slice(-MAX_KEPT_RESETS)
+    : [];
   await fsp.rm(transcriptPath(key), { force: true });
+  if (resets.length) await fsp.appendFile(transcriptPath(key), `${resets.join("\n")}\n`, { mode: FILE_MODE, encoding: "utf8" }).catch(() => {});
   // The trim's temp file is the one thing that could survive a crash holding a
   // copy of what was just deleted.
   await fsp.rm(untraced(`${transcriptPath(key)}.tmp`), { force: true });

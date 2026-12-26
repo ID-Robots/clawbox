@@ -318,6 +318,52 @@ function staffRequest(state, method, params) {
   return { params };
 }
 
+/**
+ * What the users' chats sent lately, by conversation: the idempotency keys
+ * counted against a user's limits, the ones whose typed reset was run, and the
+ * typed resets running now. A chat whose connection dropped sends the message
+ * it heard nothing about again under the same key, on a new socket (TASK-3965):
+ * it is the same message, counted once, and its /new must not clear what the
+ * conversation holds by then. A reset forgets the counted keys, as the gateway
+ * does, and so does a deleted conversation.
+ */
+const MAX_SENT_CONVERSATIONS = 200;
+const MAX_SENT_KEYS = 100;
+const sentLately = new Map();
+
+function sentIn(sessionKey) {
+  let sent = sentLately.get(sessionKey);
+  if (!sent) {
+    // The oldest goes, but never one whose reset still runs: its page may yet ask for it again.
+    const spent = sentLately.size >= MAX_SENT_CONVERSATIONS && [...sentLately].find(([, old]) => old.running.size === 0);
+    if (spent) sentLately.delete(spent[0]);
+    sent = { counted: new Set(), resets: new Set(), running: new Map() };
+    sentLately.set(sessionKey, sent);
+  }
+  return sent;
+}
+
+/** Remember `key`, the oldest forgotten first. */
+function remember(keys, key) {
+  if (keys.size >= MAX_SENT_KEYS) keys.delete(keys.values().next().value);
+  keys.add(key);
+}
+
+/** The key a `chat.send` goes by, "" without one — and for one too long to remember whole, which is then a new message each time. */
+function sendKeyOf(params) {
+  const key = params?.idempotencyKey;
+  return typeof key === "string" && key.length <= 128 ? key : "";
+}
+
+/** A user's conversation was reset by the message sent under `sendKey`, if one was; `counted` when words followed the command. */
+function noteReset(sessionKey, sendKey, counted) {
+  const sent = sentIn(sessionKey);
+  sent.counted.clear();
+  if (!sendKey) return;
+  if (counted) sent.counted.add(`reset ${sendKey}`);
+  remember(sent.resets, sendKey);
+}
+
 function isRecord(value) {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
@@ -325,8 +371,9 @@ function isRecord(value) {
 /**
  * What to do with one frame from the browser, once the handshake is done:
  * `{ toGateway }` to pass it on, `{ toClient }` to answer it here, `{ reset }`
- * to run a reset of the user's own session on the relay's admin socket, or
- * `{}` to drop it.
+ * to run a reset of the user's own session on the relay's admin socket,
+ * `{ notice }` to answer a bare typed reset that was run already, or `{}` to
+ * drop it.
  *
  * A `reset` that came from a typed command carries `chat`, what follows the
  * reset once it has succeeded: `{ send }`, the message after the command as an
@@ -363,16 +410,22 @@ function filterClientFrame(state, frame) {
     if (!mayUseKey(state, params[keyParam])) {
       return { toClient: refusalFrame(id, "That conversation belongs to someone else on this ClawBox.") };
     }
+    const sendKey = sendKeyOf(params);
     if (method === "chat.send" && state.admitChat) {
       // Counted against the owner's chat limits for this user, and refused
       // here — before the model is asked — past them. A bare /new or /reset
       // starts no turn of the model's and is never counted.
       const typed = typedResetCommand(params.message);
-      if (!typed || typed.tail) {
+      const { counted } = sentIn(params.sessionKey);
+      // Its reset makes the gateway forget the key, so a typed one is counted apart from a message under the same key.
+      const countKey = sendKey && `${typed ? "reset" : "message"} ${sendKey}`;
+      if ((!typed || typed.tail) && !(countKey && counted.has(countKey))) {
         const verdict = state.admitChat();
         if (verdict && verdict.ok === false) return { toClient: chatLimitFrame(id, verdict) };
+        if (countKey) remember(counted, countKey);
       }
     }
+    if (method === "sessions.delete") sentIn(params.key).counted.clear();
     if (method === "sessions.reset") {
       // Only the key and the reason travel: nothing else of the browser's frame
       // reaches a socket that holds operator.admin.
@@ -392,10 +445,16 @@ function filterClientFrame(state, frame) {
           // The message after the command: what `forwarded` would have sent,
           // without the command, for the user's own socket once the reset is done.
           const send = { type: "req", id, method, params: { ...forwarded.params, message: typed.tail } };
+          if (sendKey && sentIn(params.sessionKey).resets.has(sendKey)) {
+            state.pending.set(id, method);
+            return { toGateway: send };
+          }
           return { reset: { id, params: resetParams, chat: { send } } };
         }
         const runId = typeof params.idempotencyKey === "string" && params.idempotencyKey ? params.idempotencyKey.slice(0, 128) : crypto.randomUUID();
-        return { reset: { id, params: resetParams, chat: { notice: { runId, sessionKey: params.sessionKey, action: typed.action } } } };
+        const notice = { runId, sessionKey: params.sessionKey, action: typed.action };
+        if (sendKey && sentIn(params.sessionKey).resets.has(sendKey)) return { notice: { id, ...notice } };
+        return { reset: { id, params: resetParams, chat: { notice } } };
       }
     }
     if (method === "progressCard.put") {
@@ -702,6 +761,10 @@ function safeCloseCode(code) {
 
 const MAX_QUEUED_FRAMES = 64;
 
+// The relay drops the gateway's ticks, so a quiet chat carries no traffic and
+// a tunnel in front of the box closes it after about two minutes.
+const CLIENT_PING_MS = 30_000;
+
 /**
  * Relay one user's chat socket. `clientWs` is the browser's socket (already
  * upgraded), `connectUpstream()` opens the gateway's.
@@ -711,6 +774,7 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
   const state = createRelayState(username, { staffAgent, staffReady, admitChat });
   const queued = [];
   let upstream;
+  let pingTimer;
   let closed = false;
   let recheck;
   // One admin reset socket per browser connection at a time: a burst of
@@ -726,6 +790,7 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
   const closeBoth = (code, reason) => {
     if (closed) return;
     closed = true;
+    clearInterval(pingTimer);
     clearInterval(recheck);
     try { clientWs.close(safeCloseCode(code), typeof reason === "string" ? reason.slice(0, 120) : undefined); } catch { /* gone */ }
     try { upstream?.close(); } catch { /* gone */ }
@@ -749,8 +814,6 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
     closeBoth(1001, "This ClawBox's settings changed. Reconnecting.");
     return true;
   };
-  recheck = setInterval(closeIfStale, recheckMs);
-  recheck.unref();
 
   const handleClient = (raw) => {
     let frame;
@@ -766,6 +829,7 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
     const out = filterClientFrame(state, frame);
     if (out.toClient) sendClient(out.toClient);
     if (out.toGateway) sendGateway(out.toGateway);
+    if (out.notice) for (const answer of resetNoticeFrames(out.notice.id, out.notice)) sendClient(answer);
     if (out.reset) {
       if (resetInFlight) {
         sendClient(refusalFrame(out.reset.id, "A reset is already running. Try again in a moment."));
@@ -773,7 +837,17 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
       }
       resetInFlight = true;
       const { id, params, chat } = out.reset;
-      runAdminReset({ id, params, connectUpstream, token, identity })
+      const sendKey = chat ? sendKeyOf(frame.params) : "";
+      const { running } = sentIn(params.key);
+      // The same command, sent again on this socket while the reset it started
+      // on the dropped one still runs, waits for that one.
+      const reset = running.get(sendKey) ?? runAdminReset({ id, params, connectUpstream, token, identity }).then((res) => {
+        running.delete(sendKey);
+        if (res.ok) noteReset(params.key, sendKey, !!chat?.send);
+        return res;
+      });
+      if (sendKey) running.set(sendKey, reset);
+      reset
         .then((res) => {
           if (closed) return;
           // A `sessions.reset` is answered with the gateway's own answer. So is
@@ -781,7 +855,7 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
           // failed, and nothing of the message goes out to a session that was
           // not reset.
           if (!chat || !res.ok) {
-            sendClient(res);
+            sendClient({ ...res, id });
             return;
           }
           if (chat.send) {
@@ -811,6 +885,14 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
   clientWs.on("error", () => closeBoth(1011));
 
   upstream = connectUpstream();
+  // Both timers start only once the gateway is dialled, so a failed dial leaves none.
+  recheck = setInterval(closeIfStale, recheckMs);
+  recheck.unref();
+  // Keep-alive only: a missing pong never ends the chat.
+  pingTimer = setInterval(() => {
+    if (clientWs.readyState === WebSocket.OPEN) clientWs.ping();
+  }, CLIENT_PING_MS);
+  pingTimer.unref();
   upstream.on("open", () => {
     for (const raw of queued.splice(0)) handleClient(raw);
   });

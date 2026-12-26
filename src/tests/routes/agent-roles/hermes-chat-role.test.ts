@@ -35,7 +35,7 @@ vi.mock("@/lib/harness/hermes-live-turn", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/harness/hermes-live-turn")>();
   return { ...actual, stopLiveTurns: vi.fn(actual.stopLiveTurns) };
 });
-vi.mock("@/lib/harness/transcript-store", () => ({ appendTranscript: appendMock, clearTranscript: vi.fn() }));
+vi.mock("@/lib/harness/transcript-store", () => ({ appendTranscript: appendMock, clearTranscript: vi.fn(), transcriptHasTurn: async () => false }));
 vi.mock("@/lib/harness/hermes-turn-record", () => ({
   withHermesStateHome: (home: string | null | undefined, fn: () => unknown) => {
     stateHomes.push(home);
@@ -507,7 +507,7 @@ describe("a role tab's typed reset and Stop name the install the tab was opened 
       const res = await POST(post({ message, agent: AGENT, sessionKey: AGENT, install: OLD }));
       expect(res.status).toBe(200);
       expect(await res.json()).toMatchObject({ freshSession: true });
-      expect(clearTranscript).toHaveBeenCalledWith(AGENT);
+      expect(clearTranscript).toHaveBeenCalledWith(AGENT, { keepResets: true });
       expect(held()).toBe(false);
     });
 
@@ -528,7 +528,7 @@ describe("a role tab's typed reset and Stop name the install the tab was opened 
       const mine = await POST(post({ message, agent: AGENT, sessionKey: AGENT, install: NEW }));
       expect(mine.status).toBe(200);
       expect(running.signal().aborted).toBe(true);
-      expect(clearTranscript).toHaveBeenCalledWith(AGENT);
+      expect(clearTranscript).toHaveBeenCalledWith(AGENT, { keepResets: true });
       await running.res.text();
       expect(held()).toBe(false);
     });
@@ -561,7 +561,7 @@ describe("a role tab's typed reset and Stop name the install the tab was opened 
       reinstalled();
       const res = await POST(post({ message: "/new", sessionKey: "desktop" }));
       expect(res.status).toBe(200);
-      expect(clearTranscript).toHaveBeenCalledWith("desktop");
+      expect(clearTranscript).toHaveBeenCalledWith("desktop", { keepResets: true });
     });
   });
 
@@ -613,7 +613,7 @@ describe("a role tab's typed reset and Stop name the install the tab was opened 
       reinstalled();
       const other = await runningTurn(NEW);
       const otherSignal = other.signal();
-      const turnId = "0b8e1f5e-7f0b-4b3c-8a51-3a5f7f7e9d10";
+      const turnId = crypto.randomUUID();
       const mine = await runningTurn(OLD, turnId);
       expect(await (await stop(`&turnId=${turnId}${query}`)).json()).toMatchObject({ stopped: 1 });
       expect(mine.signal().aborted).toBe(true);

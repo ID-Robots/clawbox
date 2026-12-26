@@ -1,8 +1,9 @@
 name: clawbox_spend_cap
 version: 1.0.0
-description: "Refuses an agent's next turn once it reaches a spending cap the owner set in ClawBox."
+description: "Refuses an agent's next turn once it reaches a spending cap the owner set in ClawBox, and any cloud AI while Local-only mode is on."
 author: ID-Robots
 kind: standalone
 # `hermes plugins doctor` compares this against what register() adds.
 provides_hooks:
   - pre_llm_call
+  - pre_tool_call

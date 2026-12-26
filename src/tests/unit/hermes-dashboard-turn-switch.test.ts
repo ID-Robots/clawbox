@@ -262,6 +262,13 @@ describe("carrying the picked model onto a conversation already in progress", ()
     socket.event("message.complete", { text: "ok", status: "complete" });
     await running;
 
+    // A turn Local-only mode lent its model to is no answer from the pick (TASK-3993).
+    fake.made.length = 0;
+    const lent = await connect({ sessionId: "20260823_190319_3e9e35", model: "gemma4-e2b-it-q4_0", provider: "clawlocal", modelForThisTurnOnly: true });
+    const lentRun = lent.turn!.run(() => {});
+    await Promise.resolve();
+    lent.socket.event("message.complete", { text: "ok", status: "complete" });
+    await lentRun;
     // Hermes resumes the session on the fallback's model; the pick is asked for, and once it answers, no more.
     expect(await answer("20260823_190319_3e9e35")).toEqual(["/model claude-opus-5.5 --provider anthropic --session"]);
     expect(await answer("20260823_190319_3e9e35")).toEqual([]);
@@ -307,6 +314,20 @@ describe("carrying the picked model onto a conversation already in progress", ()
     expect(command).toContain("--session");
     expect(command).not.toContain("--global");
     expect(command).not.toContain("--once");
+  });
+
+  it("lends a session the model for one turn when the route asks for that (Local-only mode, TASK-3993)", async () => {
+    const { turn, socket } = await connect({ sessionId: "20260823_185842_1eabd5", model: "gemma4-e2b-it-q4_0", provider: "clawlocal", modelForThisTurnOnly: true });
+    expect(socket.method("slash.exec")?.params).toMatchObject({ command: "/model gemma4-e2b-it-q4_0 --provider clawlocal --once" });
+    expect(turn?.model).toBe("gemma4-e2b-it-q4_0");
+  });
+
+  it("starts a chat on a lent model as one that follows the config, so it does not keep it (TASK-3993)", async () => {
+    const { turn, socket } = await connect({ model: "gemma4-e2b-it-q4_0", provider: "clawlocal", modelForThisTurnOnly: true });
+    const created = socket.method("session.create")?.params as Record<string, unknown>;
+    expect(created).toMatchObject({ follow_profile_config: true });
+    expect([created.model, created.provider]).toEqual([undefined, undefined]);
+    expect(turn?.model).toBe("gemma4-e2b-it-q4_0");
   });
 
   it("does not pay for a switch when the session already runs that model", async () => {

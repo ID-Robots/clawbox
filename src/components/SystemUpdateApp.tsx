@@ -21,7 +21,8 @@ import { UpdateStepList, UpdateStepMeter } from "@/components/UpdateStep";
 import WeeklyUpdateCheckCard from "@/components/WeeklyUpdateCheckCard";
 import { cleanVersion, shipsOpenclaw } from "@/lib/version-utils";
 import { LINKED_BOXES_FLAG_EVENT, LINKED_BOXES_FLAG_PREF, VIEWER_SCREENS_FLAG_EVENT, VIEWER_SCREENS_FLAG_PREF } from "@/lib/box-switcher";
-import { useLinkedBoxesFlag, useViewerScreensFlag } from "@/lib/use-box-switcher";
+import { CODING_SKILLS_FLAG_EVENT, CODING_SKILLS_FLAG_PREF } from "@/lib/coding-skills";
+import { useCodingSkillsFlag, useLinkedBoxesFlag, useViewerScreensFlag } from "@/lib/use-box-switcher";
 import {
   HARNESS_DOWNGRADE_CODE,
   HARNESS_DOWNGRADE_OVERRIDE_FLAG,
@@ -178,6 +179,7 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
   const branchInputId = useId();
   const linkedBoxesLabelId = useId();
   const viewerScreensLabelId = useId();
+  const codingSkillsLabelId = useId();
   const [versions, setVersions] = useState<VersionInfo | null>(null);
   const [versionsError, setVersionsError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -196,6 +198,8 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
   const [linkedBoxesSaving, setLinkedBoxesSaving] = useState(false);
   const viewerScreensOn = useViewerScreensFlag(true);
   const [viewerScreensSaving, setViewerScreensSaving] = useState(false);
+  const codingSkillsOn = useCodingSkillsFlag(true);
+  const [codingSkillsSaving, setCodingSkillsSaving] = useState(false);
 
   // Fetched once on mount, from the same endpoint the About screen uses, so
   // the two surfaces cannot disagree about whether this box is running its own
@@ -764,6 +768,21 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
                       labelledBy={viewerScreensLabelId}
                       onEnable={() => void saveFlag(VIEWER_SCREENS_FLAG_PREF, VIEWER_SCREENS_FLAG_EVENT, setViewerScreensSaving, true)}
                       onDisable={() => void saveFlag(VIEWER_SCREENS_FLAG_PREF, VIEWER_SCREENS_FLAG_EVENT, setViewerScreensSaving, false)}
+                    />
+                  </div>
+
+                  {/* Coding Agent skills — an experiment, off until switched on here */}
+                  <div className="border-t border-[var(--border-subtle)] pt-4 flex items-start justify-between gap-4">
+                    <div id={codingSkillsLabelId} className="text-sm text-gray-100 inline-flex items-center gap-2">
+                      <span className="material-symbols-rounded text-amber-400" style={{ fontSize: 18 }} aria-hidden="true">school</span>
+                      {tr("update.codingSkillsExperimental", "Coding Agent skills (experimental)")}
+                    </div>
+                    <BetaToggle
+                      enabled={codingSkillsOn === true}
+                      saving={codingSkillsSaving}
+                      labelledBy={codingSkillsLabelId}
+                      onEnable={() => void saveFlag(CODING_SKILLS_FLAG_PREF, CODING_SKILLS_FLAG_EVENT, setCodingSkillsSaving, true)}
+                      onDisable={() => void saveFlag(CODING_SKILLS_FLAG_PREF, CODING_SKILLS_FLAG_EVENT, setCodingSkillsSaving, false)}
                     />
                   </div>
 
