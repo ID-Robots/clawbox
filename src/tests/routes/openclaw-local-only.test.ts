@@ -77,8 +77,8 @@ const REPO = path.resolve(__dirname, "../../..");
 const SCRIPT = path.join(REPO, "scripts/gateway-pre-start.sh");
 const hasPython3 = spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0;
 const STORE = path.join(box.dir, "data", "config.json");
-const HELD = path.join(box.dir, "data", ".media-local-only-held.json");
 const CONFIG = path.join(box.dir, ".openclaw", "openclaw.json");
+const HELD = path.join(box.dir, ".openclaw", ".media-local-only-held.json");
 const PROXY = "https://clawbox.com/api/ai";
 const FLASH = "deepseek/deepseek-v4-flash";
 const LOCAL = "llamacpp/gemma4-e2b-it-q4_0";
@@ -136,6 +136,7 @@ afterAll(() => {
 
 beforeEach(async () => {
   fs.rmSync(path.join(box.dir, "data"), { recursive: true, force: true });
+  fs.rmSync(HELD, { force: true });
   await setMany({ local_ai_model: LOCAL });
   writeConfig(LINKED);
   gateway.restart.mockReset().mockResolvedValue(undefined);
@@ -387,6 +388,46 @@ function gatewayStart(): { changed: boolean; lockApplied: boolean; vision: strin
     await toggle(false);
     gatewayStart();
     expect(config().tools.media.models).toEqual([...shared, added]);
+  });
+
+  it("takes out a command of a cloud service, and a row whose pictures would still go out, but no engine of the box's own", async () => {
+    const whisper = { type: "cli", command: "/usr/local/bin/whisper-cli", args: ["{{MediaPath}}"], capabilities: ["audio"] };
+    const gemini = { type: "cli", command: "gemini", args: ["{{MediaPath}}"], capabilities: ["audio", "image"] };
+    const mixed = { provider: "google", model: "gemini-3-flash", capabilities: ["audio", "image"] };
+    const media = { audio: { baseUrl: "http://nas.lan:8000/v1" }, models: [gemini, whisper, mixed] };
+    writeConfig({ ...LINKED, tools: { media } });
+    await toggle(true);
+    gatewayStart();
+    expect(config().tools.media.models).toEqual([whisper]);
+    await toggle(false);
+    gatewayStart();
+    expect(config().tools.media).toEqual(media);
+  });
+
+  it("Off does not bring back a row of their network the owner took out or changed meanwhile", async () => {
+    const second = { ...LAN_ROW, baseUrl: "http://attic.lan:8000/v1" };
+    writeConfig({ ...LINKED, tools: { media: { audio: {}, models: [LAN_ROW, OWN_ROW, second] } } });
+    await toggle(true);
+    gatewayStart();
+    const since = config();
+    const moved = { ...second, model: "whisper-2" };
+    since.tools.media.models = [moved] as never;
+    writeConfig(since);
+    await toggle(false);
+    gatewayStart();
+    expect(config().tools.media.models).toEqual([OWN_ROW, moved]);
+  });
+
+  it("does not start on a config it could not keep the owner's models of, and leaves that config whole", async () => {
+    const own = { ...LINKED, tools: { media: { audio: {}, models: [OWN_ROW] } } };
+    writeConfig(own);
+    await toggle(true);
+    const before = config();
+    fs.mkdirSync(`${HELD}.tmp`);
+    expect(() => gatewayStart()).toThrow(/could not be kept for later/);
+    fs.rmdirSync(`${HELD}.tmp`);
+    expect(config()).toEqual(before);
+    expect(config().tools.media.models).toEqual([OWN_ROW]);
   });
 
   it("asks the cloud nothing when the settings store cannot be read", () => {

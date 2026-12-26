@@ -845,7 +845,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // skin marker: it mounts on <body>, outside this surface's ancestor, so it
   // cannot inherit the theme. Every other branch here is on `caps.*`, and
   // deliberately stays that way.
-  const { adapter, capabilities: caps, harnessId, resolved: harnessLoaded } = useHarnessAdapter(harnessWiring)
+  const { adapter, capabilities: caps, harnessId, resolved: harnessLoaded, refreshFacts } = useHarnessAdapter(harnessWiring)
   // Read by the callbacks that must stay stable: `connect` and `loadHistory` are
   // closed over by long-lived socket handlers, so neither may capture whichever
   // adapter was current on the first render — before the box had answered.
@@ -1229,6 +1229,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         resolve: (hello: unknown) => {
           clearHandshakeTimer()
           setStatus('connected')
+          // Not the first: the gateway may have come back with other models.
+          if (connectedOnceRef.current) refreshFacts()
           connectedOnceRef.current = true
           startingRetriesRef.current = 0
           const h = hello as Record<string, unknown>

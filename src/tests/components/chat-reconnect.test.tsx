@@ -201,6 +201,15 @@ describe.each([
     expect(box_()).toBeEnabled();
   });
 
+  it("asks what the box can do again, once: it may be back with other models", async () => {
+    const asked = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/chat/capabilities")).length;
+    const before = asked();
+    await gatewayGone();
+    box.up = true;
+    await advance(20_000);
+    expect(asked()).toBe(before + 1);
+  });
+
   it.each([
     ["the tab gets focus", () => window.dispatchEvent(new Event("focus"))],
     ["the network returns", () => window.dispatchEvent(new Event("online"))],

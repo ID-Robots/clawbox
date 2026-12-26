@@ -4417,9 +4417,11 @@ def _is_clawbox_audio_models(_models):
 # `tools.media.models` are asked before either. So under the local-only AI lock
 # the slots name this box's own model, and the cloud rows that are not ClawBox's
 # (the transcription migration below takes those out) leave the list. What was
-# there waits in a file beside the device store and comes back when the lock
+# there waits in a file beside the gateway config and comes back when the lock
 # goes, but never over a later pick of the owner's.
 CLAWBOX_LOCAL_AI_PROVIDERS = ("llamacpp", "ollama", "clawlocal", "clawext")  # LOCAL_AI_PROVIDER_IDS, src/lib/ai-cloud-lock-shared.ts
+# The transcription CLIs the core knows that run on the box itself (docs/nodes/audio.md); `gemini` is a cloud one.
+CLAWBOX_LOCAL_MEDIA_CLIS = ("whisper", "whisper-cli", "sherpa-onnx-offline")
 # Removed after the gateway config write, as `_clawbox_tts_held_to_remove`.
 _clawbox_media_held_to_remove = None
 
@@ -4463,7 +4465,7 @@ def _clawbox_media_lock_pass():
     _store_path = os.environ.get("CLAWBOX_DEVICE_STORE") or ""
     if not _store_path:
         return
-    _held_path = os.path.join(os.path.dirname(_store_path), ".media-local-only-held.json")
+    _held_path = os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), ".media-local-only-held.json")
     try:
         with open(_held_path) as _fh:
             _held = json.load(_fh)
@@ -4475,6 +4477,25 @@ def _clawbox_media_lock_pass():
     _media = cfg["tools"].get("media") if isinstance(cfg.get("tools"), dict) else None
     _media = _media if isinstance(_media, dict) else {}
     _rows = _media.get("models") if isinstance(_media.get("models"), list) else []
+    _audio = _media.get("audio") if isinstance(_media.get("audio"), dict) else {}
+    _base = _audio.get("baseUrl")
+    _owner_base = bool(_base) and not str(_base).rstrip("/") == str(globals().get("_clawai_proxy_base_url")).rstrip("/")
+
+    def _stays(_row, _all):
+        if not isinstance(_row, dict) or _row.get("provider") in CLAWBOX_LOCAL_AI_PROVIDERS:
+            return True
+        if _row.get("type") == "cli" or _row.get("command"):
+            # Another command may well be a cloud service's own. Ours only ever reach this network.
+            return _is_clawbox_audio_model(_row) or os.path.basename(str(_row.get("command"))) in CLAWBOX_LOCAL_MEDIA_CLIS
+        # Ours goes with the migration below, which takes it only out of a list that is all ours.
+        if _is_clawbox_audio_models(_all) and globals().get("_clawai_openai_route_is_ours") and not _owner_base:
+            return True
+        if _row.get("baseUrl"):
+            return _clawbox_url_is_local(_row["baseUrl"])
+        # Without its own, each kind of media it takes goes to that kind's.
+        _caps = _row.get("capabilities") if isinstance(_row.get("capabilities"), list) else []
+        _kinds = [_media.get(_cap) if isinstance(_cap, str) else None for _cap in _caps]
+        return bool(_kinds) and all(isinstance(_kind, dict) and _clawbox_url_is_local(_kind.get("baseUrl")) for _kind in _kinds)
 
     if not globals().get("_clawbox_ai_locked"):
         if not _held:
@@ -4495,7 +4516,9 @@ def _clawbox_media_lock_pass():
                 _defaults.pop(_key, None)
         _list = _held.get("models")
         if _media and isinstance(_list, list):
-            # With what the owner added since; ClawBox's own rows are its to write.
+            # Without what stayed and the owner took out or changed since, with what
+            # they added; ClawBox's own rows are its to write.
+            _list = [_row for _row in _list if _row in _rows or not _stays(_row, _list)]
             _media["models"] = _list + [_row for _row in _rows if _row not in _list and not _is_clawbox_audio_model(_row)]
         changed = True
         _clawbox_media_held_to_remove = _held_path
@@ -4527,24 +4550,10 @@ def _clawbox_media_lock_pass():
         cfg.setdefault("agents", {}).setdefault("defaults", {})[_key] = _want
         _moved = True
 
-    _audio = _media.get("audio") if isinstance(_media.get("audio"), dict) else {}
-    _base = _audio.get("baseUrl")
-    _owner_base = bool(_base) and not str(_base).rstrip("/") == str(globals().get("_clawai_proxy_base_url")).rstrip("/")
-
-    def _stays(_row):
-        if not isinstance(_row, dict) or _row.get("type") == "cli" or _row.get("command") or _row.get("provider") in CLAWBOX_LOCAL_AI_PROVIDERS:
-            return True
-        # Ours goes with the migration below, which takes it only out of a list that is all ours.
-        if _is_clawbox_audio_models(_rows) and globals().get("_clawai_openai_route_is_ours") and not _owner_base:
-            return True
-        _caps = _row.get("capabilities") if isinstance(_row.get("capabilities"), list) else []
-        _bases = [_media[_cap].get("baseUrl") for _cap in _caps if isinstance(_cap, str) and isinstance(_media.get(_cap), dict)]
-        return _clawbox_url_is_local(_row.get("baseUrl") or next(iter(_bases), None))
-
-    if not all(_stays(_row) for _row in _rows):
+    if not all(_stays(_row, _rows) for _row in _rows):
         _list = _held.get("models") if isinstance(_held.get("models"), list) else []
         _next["models"] = _rows + [_row for _row in _list if _row not in _rows]
-        _media["models"] = [_row for _row in _rows if _stays(_row)]
+        _media["models"] = [_row for _row in _rows if _stays(_row, _rows)]
         _moved = True
     if not _moved:
         return
@@ -4553,7 +4562,10 @@ def _clawbox_media_lock_pass():
             json.dump(_next, _fh)
         os.replace(_held_path + ".tmp", _held_path)
     except OSError as _exc:
-        print("  WARNING: the picture and transcription models local-only AI takes out could not be kept for later (%s)" % _exc)
+        # Taking them out would lose them, leaving them in would break the lock:
+        # no start, as when the gateway config itself cannot be written (below).
+        print("  ERROR: local-only AI is on and the picture and transcription models it takes out could not be kept for later (%s); the gateway is not started on them" % _exc, file=sys.stderr)
+        sys.exit(1)
     changed = True
     _clawbox_lock_applied = True
     print("  Local-only AI is on: pictures go to this box's own model only (cloud picture and transcription models held aside)")

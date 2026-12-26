@@ -50,6 +50,8 @@ export interface UseHarnessAdapterResult {
    * is what would open an OpenClaw socket on a Hermes device.
    */
   resolved: boolean;
+  /** Ask the box for its facts again: a gateway that came back may have started with other models. */
+  refreshFacts: () => void;
 }
 
 /**
@@ -276,7 +278,7 @@ export function useHarnessAdapter(wiring: HarnessWiring): UseHarnessAdapterResul
     [harnessId, capabilities, wiring],
   );
 
-  return { adapter, capabilities, harnessId, resolved };
+  return { adapter, capabilities, harnessId, resolved, refreshFacts: reprobe };
 }
 
 /**

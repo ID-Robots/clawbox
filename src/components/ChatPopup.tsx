@@ -2820,7 +2820,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     () => ({ gateway: gatewayLink, hermesContext }),
     [gatewayLink, hermesContext],
   )
-  const { adapter, capabilities: caps, harnessId, resolved: harnessLoaded } =
+  const { adapter, capabilities: caps, harnessId, resolved: harnessLoaded, refreshFacts } =
     useHarnessAdapter(harnessWiring)
   useEffect(() => { adapterRef.current = adapter }, [adapter])
   // Is this chat on Local AI — a model on this box itself (llama.cpp or
@@ -3406,7 +3406,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           // A reconnect follows every restart, and a restart follows some model
           // switches made elsewhere: what the box runs may have changed. The
           // first handshake is not a reconnect; the open effect already read it.
-          if (hasEverConnectedRef.current) refreshChatModelState()
+          if (hasEverConnectedRef.current) { refreshChatModelState(); refreshFacts() }
           hasEverConnectedRef.current = true
 
           retryCountRef.current = 0
