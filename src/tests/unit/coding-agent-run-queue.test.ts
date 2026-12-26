@@ -350,7 +350,7 @@ describe("a run beyond the limit", () => {
     });
 
     it("takes a new run on another provider however many of them wait, and tells a new OpenAI one why it cannot start", async () => {
-      await queueOpenAI(lib.MAX_QUEUED_RUNS);
+      await queueOpenAI(12);
       signInIsGone();
       fs.writeFileSync(flag, "go");
       await finished(busy);
@@ -358,7 +358,7 @@ describe("a run beyond the limit", () => {
       const anthropic = await lib.startOrQueueRun({ task: "three", directory: "gamma", source: "owner", provider: "anthropic" });
       expect((await finished(anthropic.run.id)).status).toBe("completed");
       await expect(lib.startOrQueueRun({ task: "four", directory: "delta", source: "owner", provider: "openai" })).rejects.toMatchObject({ kind: "not_ready", message: expect.stringContaining("OpenAI account is not connected") });
-      expect(waiting()).toHaveLength(lib.MAX_QUEUED_RUNS);
+      expect(waiting()).toHaveLength(12);
     });
   });
 
@@ -395,6 +395,27 @@ describe("a run beyond the limit", () => {
     fs.writeFileSync(flag, "go");
     await finished(a.run.id);
     await vi.waitFor(() => { expect(lib.getRun(more.run.id)?.status).toBe("completed"); }, { timeout: 20_000 });
+  });
+
+  it("keeps the last finished run however many runs wait behind the one at work", async () => {
+    fs.writeFileSync(flag, "go");
+    const p = await lib.startOrQueueRun({ task: "build it", directory: "alpha", source: "owner" });
+    expect((await finished(p.run.id)).status).toBe("completed");
+    fs.rmSync(flag, { force: true });
+    await lib.startOrQueueRun({ task: "busy", directory: "beta", source: "owner" });
+    // 1 finished + 1 working + 31 waiting: past the runs file's 30, but only one record is history.
+    for (let i = 1; i <= 31; i++) await lib.startOrQueueRun({ task: `waiting ${i}`, directory: "gamma", source: "agent" });
+    expect(lib.getRun(p.run.id)?.status).toBe("completed");
+  }, 30_000);
+
+  it("numbers every queued run in a listing by the order it was asked for", async () => {
+    await lib.startOrQueueRun({ task: "busy", directory: "alpha", source: "owner" });
+    const ids: string[] = [];
+    for (let i = 1; i <= 5; i++) ids.push((await lib.startOrQueueRun({ task: `waiting ${i}`, directory: "beta", source: "agent" })).run.id);
+    await lib.cancelQueuedRun(ids[1]);
+    const listed = new Map(lib.listRuns(2).map((r) => [r.id, r.queued?.position]));
+    expect([ids[0], ids[2], ids[3], ids[4]].map((id) => listed.get(id))).toEqual([1, 2, 3, 4]);
+    expect(lib.getRun(ids[3])?.queued?.position).toBe(3);
   });
 
   it("starts a queued run with the effort it was asked for, and with the owner's setting when none was", async () => {

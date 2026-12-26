@@ -7224,7 +7224,7 @@ function persist(immediate = false, delayMs: number = FLUSH_INTERVAL_MS): void {
   store.flushTimer = timer;
 }
 
-function cloneRun(run: CodingRun): CodingRun {
+function cloneRun(run: CodingRun, positions?: ReadonlyMap<string, number>): CodingRun {
   const clone: CodingRun = {
     ...run,
     workflowTelemetry: cachedWorkflowTelemetry(transcriptPath(run), run.startedAt, run.completedAt),
@@ -7261,7 +7261,7 @@ function cloneRun(run: CodingRun): CodingRun {
     experience: run.experience ? { ...run.experience, ruleIds: [...run.experience.ruleIds] } : null,
     // Where it stands, never what it asked for: the request (inputs, an
     // experience block) is the runner's to start it with, not a reader's.
-    queued: run.queued ? { at: run.queued.at, position: queuePosition(run.id) ?? undefined } : null,
+    queued: run.queued ? { at: run.queued.at, position: (positions ? positions.get(run.id) : queuePosition(run.id)) ?? undefined } : null,
     ci: run.ci ? { ...run.ci, checks: [...run.ci.checks], tests: [...run.ci.tests], files: [...run.ci.files], unread: [...run.ci.unread] } : null,
     ciFixOf: run.ciFixOf ? { ...run.ciFixOf } : null,
     // Nested, for `pr`'s reason: a route holding a clone must not be able to
@@ -7291,7 +7291,9 @@ export function getRun(id: string): CodingRun | null {
  */
 export function listRuns(limit = Infinity): CodingRun[] {
   const newest = Math.max(0, limit);
-  return loadRuns().filter((run, index) => index < newest || isHeld(run.status)).map(cloneRun);
+  // One queue order for the whole listing, not one per queued run cloned.
+  const positions = new Map(queuedRuns().map((run, index) => [run.id, index + 1]));
+  return loadRuns().filter((run, index) => index < newest || isHeld(run.status)).map((run) => cloneRun(run, positions));
 }
 
 /** An older run's record off its own file, normalised like the runs file's, or null. */
@@ -19169,10 +19171,14 @@ function retainRuns(list: CodingRun[], policy: HistoryPolicy): void {
   // A queued continuation starts from its original's record: it stays until the
   // continuation has started or been canceled, however long the queue (TASK-4006).
   const resumed = new Set(list.flatMap((run) => (run.status === "queued" && run.queued?.start?.resumeRunId ? [run.queued.start.resumeRunId] : [])));
-  while (list.length > MAX_RUNS_KEPT) {
+  // The limit is on history only: held runs, however many wait, never push the
+  // last finished ones out (TASK-4006).
+  let history = list.filter((run) => !resumed.has(run.id) && !heldOn(run) && !isPrPending(run.pr)).length;
+  while (history > MAX_RUNS_KEPT) {
     const idx = findLastFinished(list, resumed);
     if (idx < 0) break;
     const [leaving] = list.splice(idx, 1);
+    history -= 1;
     if (!low && keepsOlderRuns(policy) && writeOlderRun(leaving as unknown as HistoryRecord)) continue;
     dropRun(leaving);
   }
