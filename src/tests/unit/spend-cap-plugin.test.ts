@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { agentHasCap, createCapsReader, createGate, primaryModelRef, readBearer } from "../../../scripts/openclaw-plugins/clawbox-spend-cap/spend-cap.mjs";
+import { agentHasCap, createCapsReader, createGate, localOnlyRefusal, primaryModelRef, readBearer } from "../../../scripts/openclaw-plugins/clawbox-spend-cap/spend-cap.mjs";
 
 // Starts real processes (python3) and imports the plugin fresh: past vitest's 5 s default on a loaded runner.
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -140,6 +140,29 @@ describe("OpenClaw plugin hooks", () => {
     store('{"ai_cloud_lock":true}');
     expect(await reason()).toMatch(/^This ClawBox is locked to its own AI, and this needs a cloud AI model\./);
     expect(await reason()).not.toMatch(/Local-only mode|Settings/);
+  });
+
+  it("goes by the address of a picture call's model before its provider's name (TASK-4000)", async () => {
+    const at = (baseUrl: string) => ({ models: { providers: {
+      ollama: { baseUrl: "http://127.0.0.1:11434", models: [{ id: "near" }, { id: "row", baseUrl }] },
+      clawext: { baseUrl, models: [{ id: "big" }] },
+    } } });
+    const refused = (model: string, baseUrl: string) => localOnlyRefusal("view_image", { model }, { CLAWBOX_ROOT: root } as unknown as NodeJS.ProcessEnv, at(baseUrl)) !== null;
+    fs.writeFileSync(path.join(root, "data", "config.json"), '{"local_only_mode":true}');
+    for (const url of ["https://engine.example.com/v1", "http://8.8.8.8/v1", "http://134744072/v1", "http://[2001:4860:4860::8888]/v1", "not a url"]) {
+      expect([url, refused("ollama/row", url), refused("clawext/big", url), refused("ollama/near", url)]).toEqual([url, true, true, false]);
+    }
+    for (const url of ["http://localhost:1", "http://192.168.1.9:8000/v1", "http://100.64.0.7/v1", "http://[::1]:80/v1", "http://[fd00::1]/v1", "http://nas.lan/v1", "http://workstation:8000/v1"]) {
+      expect([url, refused("ollama/row", url), refused("clawext/big", url)]).toEqual([url, false, false]);
+    }
+    // A name without a provider is nobody's local one.
+    expect([refused("ollama", "http://localhost:1"), refused("ollama1", "http://localhost:1")]).toEqual([true, true]);
+    // And the hook hands the config in force over.
+    const plugin = (await import("../../../scripts/openclaw-plugins/clawbox-spend-cap/index.mjs")).default;
+    const hooks: typeof handlers = {};
+    plugin.register({ on: (name: string, fn: (event: unknown, ctx: unknown) => Promise<unknown>) => { hooks[name] = fn; }, config: at("https://engine.example.com/v1") });
+    expect(await hooks.before_tool_call({ toolName: "pdf", params: { model: "clawext/big" } }, {})).toMatchObject({ block: true });
+    expect(await hooks.before_tool_call({ toolName: "pdf", params: { model: "ollama/near" } }, {})).toBeUndefined();
   });
 
   it("does nothing at all with no caps file", async () => {

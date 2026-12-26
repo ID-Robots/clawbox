@@ -85,7 +85,7 @@ const clawboxSpendCapPlugin = {
       return undefined;
     });
     api.on("before_tool_call", async (event) => {
-      const blockReason = localOnlyRefusal(event?.toolName, event?.params);
+      const blockReason = localOnlyRefusal(event?.toolName, event?.params, process.env, currentConfig(api));
       return blockReason ? { block: true, blockReason } : undefined;
     });
   },

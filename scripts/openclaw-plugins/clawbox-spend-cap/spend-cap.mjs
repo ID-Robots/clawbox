@@ -2,6 +2,7 @@
 // (src/tests/unit/spend-cap-plugin.test.ts) can drive it directly. See index.mjs.
 
 import { closeSync, fstatSync, openSync, readFileSync } from "node:fs";
+import { BlockList, isIP } from "node:net";
 import { join } from "node:path";
 
 /** How long one answer of the box stands for the same agent and model: a tool loop asks once per few seconds, not per call. */
@@ -165,10 +166,38 @@ export function localOnlyMediaReply(body, env = process.env) {
   return by ? UNREAD_MEDIA_REPLIES[kind](by) : null;
 }
 
-/** Local-only mode's refusal of one tool call, or null (TASK-4000) — the words of the Hermes plugin's. */
-export function localOnlyRefusal(toolName, params, env = process.env) {
+const LOCAL_NETS = new BlockList();
+for (const [net, bits] of [["10.0.0.0", 8], ["127.0.0.0", 8], ["172.16.0.0", 12], ["192.168.0.0", 16], ["169.254.0.0", 16], ["100.64.0.0", 10]]) LOCAL_NETS.addSubnet(net, bits, "ipv4");
+for (const [net, bits] of [["::1", 128], ["fe80::", 10], ["fc00::", 7]]) LOCAL_NETS.addSubnet(net, bits, "ipv6");
+
+/** `_clawbox_url_is_local` of gateway-pre-start.sh; keep the two in step. */
+function urlIsLocal(url) {
+  try {
+    const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
+    const family = isIP(host);
+    return family ? LOCAL_NETS.check(host, `ipv${family}`) : /^[a-z0-9-]+$|\.(localhost|local|lan|internal|home\.arpa)$/.test(host);
+  } catch {
+    return false;
+  }
+}
+
+/** `_clawbox_model_is_local` there: by the provider's name, and by the address the config gives the model, else the provider. */
+function modelIsLocal(ref, cfg) {
+  const [id] = ref.split("/", 1);
+  if (!["llamacpp", "ollama", "clawlocal", "clawext"].includes(id) || id === ref) return false;
+  const entry = cfg?.models?.providers?.[id];
+  const row = Array.isArray(entry?.models) ? entry.models.find((model) => model?.id === ref.slice(id.length + 1)) : null;
+  const url = row?.baseUrl || entry?.baseUrl;
+  return !url || urlIsLocal(url);
+}
+
+/**
+ * Local-only mode's refusal of one tool call, or null (TASK-4000) — the words of the Hermes plugin's.
+ * @param {any} [cfg] the gateway config in force
+ */
+export function localOnlyRefusal(toolName, params, env = process.env, cfg = null) {
   const model = PICTURE_TOOLS.has(toolName) && typeof params?.model === "string" ? params.model.trim() : "";
-  if (!CLOUD_AI_TOOLS.has(toolName) && (!model || /^(llamacpp|ollama|clawlocal|clawext)\//.test(model))) return null;
+  if (!CLOUD_AI_TOOLS.has(toolName) && (!model || modelIsLocal(model, cfg))) return null;
   const by = localOnly(env);
   if (!by) return null;
   return `${WHY[by]}, and this needs a cloud AI model. `
