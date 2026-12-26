@@ -32,6 +32,7 @@ let transcript: Promise<void> | null = null;
 let canTranscribe = true;
 let capabilityReads = 0;
 /** Whether the fake gateway answers a new socket. */
+let resetRefused = false;
 let gatewayUp = true;
 /** How loud the microphone is, 0..1, from each moment on. */
 let loudness: { from: number; level: number }[] = [];
@@ -73,6 +74,7 @@ class FakeGatewayWs {
       : frame.method === "chat.history"
       ? { messages: [{ role: "assistant", content: [{ type: "text", text: "hello" }], timestamp: 1787260000000 }] }
       : {};
+    if (frame.method === "sessions.reset" && resetRefused) { setTimeout(() => this.emit({ type: "res", id: frame.id, ok: false, error: { code: "UNAVAILABLE", message: "refused" } }), 0); return; }
     setTimeout(() => this.emit({ type: "res", id: frame.id, ok: true, payload }), 0);
   }
 
@@ -214,6 +216,7 @@ beforeEach(() => {
   canTranscribe = true;
   capabilityReads = 0;
   gatewayUp = true;
+  resetRefused = false;
   loudness = [];
   openTracks = 0;
   streams = 0;
@@ -530,6 +533,28 @@ describe("the microphone never outlives the chat", () => {
     expect(await screen.findByTestId("voice-retry")).toBeInTheDocument();
   });
 
+  it("ends a recording on a restart, and sends nothing of it", async () => {
+    await pressAndListen();
+    await speak(1_000);
+    fireEvent.click(screen.getByTestId("chat-tab-restart"));
+    await advance(SEND_AFTER_QUIET_MS + 1_000);
+    expect(openTracks).toBe(0);
+    expect(transcribeCalls).toBe(0);
+    expect(sentTexts).toEqual([]);
+    expect(screen.queryByTestId("voice-status")).toBeNull();
+  });
+
+  it("keeps those words for Retry when the restart is refused", async () => {
+    resetRefused = true;
+    await pressAndListen();
+    await speak(1_000);
+    fireEvent.click(screen.getByTestId("chat-tab-restart"));
+    await screen.findByText(/Could not start a new chat/);
+    expect(openTracks).toBe(0);
+    fireEvent.click(screen.getByTestId("voice-retry"));
+    await waitFor(() => expect(sentTexts).toEqual(["turn on the lamp"]));
+  });
+
   it("never lets words said before a restart land in the fresh conversation", async () => {
     let ready = () => {};
     transcript = new Promise((resolve) => { ready = resolve; });
@@ -588,6 +613,25 @@ describe("the microphone never outlives the chat", () => {
     expect(streams).toBe(2);
     expect(openTracks).toBe(1);
     expect(FakeMediaRecorder.instances).toHaveLength(1);
+  });
+
+  it("keeps words for Retry when another chat window takes the microphone during the request", async () => {
+    render(<ChatPopup isOpen onClose={() => {}} windowSession="agent:main:clawbox-abcdefabcdef" windowTitle="Lisbon trip" />);
+    const other = await screen.findByTestId("chat-popup");
+    await waitFor(() => expect(within(other).getByTestId("voice-record")).toBeEnabled());
+    const socket = FakeGatewayWs.last!;
+    const button = await desktop();
+    fireEvent.click(within(other).getByTestId("voice-record"));
+    await within(other).findByTestId("voice-stop");
+    await act(async () => { socket.drop(); });
+    await within(other).findByTestId("voice-retry");
+    await waitFor(() => expect(within(other).getByTestId("voice-record")).toBeEnabled(), { timeout: 10_000 });
+    const open = navigator.mediaDevices.getUserMedia;
+    navigator.mediaDevices.getUserMedia = () => { navigator.mediaDevices.getUserMedia = open; return new Promise<MediaStream>(() => {}); };
+    fireEvent.click(within(other).getByTestId("voice-record"));
+    fireEvent.click(button);
+    await waitFor(() => expect(streams).toBe(2), { timeout: 15_000 });
+    expect(await within(other).findByTestId("voice-retry")).toBeInTheDocument();
   });
 
   it("sends no held words when another chat window starts recording", async () => {

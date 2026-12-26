@@ -4978,13 +4978,21 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // A send still waiting for a starting gateway belongs to the conversation
     // being cleared: it must not land in the fresh one.
     startingWaitsRef.current.get(key)?.abort()
-    // Nor may words spoken in it, still being transcribed or kept for Retry.
-    if (lastAudioRef.current?.key === key) {
+    // Nor may words spoken in it. They wait behind Retry until it is cleared,
+    // so a refused restart loses none.
+    const live = recorderRef.current?.state === 'recording'
+    if (live && spokenInRef.current === key) {
+      interruptedRef.current = 'transcribe'
+      recorderRef.current?.stop()
+    } else if (!live && lastAudioRef.current?.key === key) {
       transcribeAbortRef.current?.abort()
-      lastAudioRef.current = null
-      setVoice(prev => (prev.state === 'recording' || prev.state === 'requesting' ? prev : IDLE_STATUS))
+      setVoice(prev => (prev.state === 'transcribing' ? { state: 'error', error: 'transcribe', message: null, canRetry: true } : prev))
     }
     await adapter.resetSession()
+    if (lastAudioRef.current?.key === key) {
+      lastAudioRef.current = null
+      setVoice(prev => (prev.state === 'error' ? IDLE_STATUS : prev))
+    }
     // The next turn opens a fresh session on whatever the header names.
     noteConversationModel(key)
     clearTranscript()
@@ -5669,9 +5677,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // taken, instead of opening a second microphone over it.
   const giveWayRef = useRef<() => void>(() => {})
   const startedGenerationRef = useRef<number | null>(null)
-  // Why a recording ended without being sent, a dropped connection or no word
-  // noticed in it: the stop handler keeps the audio for Retry.
-  const interruptedRef = useRef<'connection' | 'empty' | null>(null)
+  // Why a recording ended without being sent, a dropped connection, no word
+  // noticed in it or a restart: the stop handler keeps the audio for Retry.
+  const interruptedRef = useRef<'connection' | 'empty' | 'transcribe' | null>(null)
   // The shelf's voice button was pressed (when), and the chat is not connected
   // yet: listening starts once it is, or not at all after LISTEN_PENDING_MS.
   const [listenPending, setListenPending] = useState<number | null>(null)
@@ -6577,7 +6585,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
 
   const stopRecording = useCallback(() => {
     const recorder = recorderRef.current
-    if (!recorder || recorder.state === 'inactive') { releaseMicrophone(); setVoice(IDLE_STATUS); return }
+    if (!recorder || recorder.state === 'inactive') {
+      releaseMicrophone()
+      // Words kept from before this start stay kept.
+      setVoice(lastAudioRef.current ? { state: 'error', error: 'transcribe', message: null, canRetry: true } : IDLE_STATUS)
+      return
+    }
     // Cleared only for a recorder that is really still recording. One that is
     // already inactive was stopped by a cancel whose `stop` event has not been
     // delivered yet — a Stop click or a released hold landing in that gap used

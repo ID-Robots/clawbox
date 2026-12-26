@@ -231,7 +231,7 @@ const MIN_LOUD_RUN = 3;
  * quiet that came later than this, that slow fade would pass for a word.
  */
 const WORD_END_MS = 300;
-/** The first sound of a microphone comes through half-filled: no measure of the room. */
+/** The first sound of a microphone comes in a burst or half-filled: no measure of the room, and no word unless it lasts longer. */
 const MIC_OPENING_MS = 200;
 /** Below this (-80 dBFS) a microphone that is still opening has delivered nothing. */
 const NO_SIGNAL_LEVEL = 0.0001;
@@ -264,7 +264,7 @@ export function createSpeechWatch(): (level: number, at: number) => SpeechVerdic
       for (let j = i; j < readings.length && readings[j].at - reading.at <= WORD_END_MS; j++) floor = Math.min(floor, readings[j].level);
       if (reading.at >= roomFrom) before = Math.min(before, reading.level);
       run = reading.level > Math.max(MIN_SPEECH_LEVEL, floor * SPEECH_OVER_NOISE) ? run + 1 : 0;
-      if (run < MIN_LOUD_RUN) return;
+      if (run < MIN_LOUD_RUN || reading.at < roomFrom) return;
       spoke = true;
       quietSince = Math.max(quietSince ?? at, reading.at);
     });

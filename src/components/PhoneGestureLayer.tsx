@@ -380,7 +380,8 @@ export function PhoneNavHandle({ dock, onVoice, onPanel, compact = false, recent
             <div className="relative flex h-[72px] min-w-0 items-center justify-center" style={{ width: cellWidth }}>
               <button
                 type="button"
-                onClick={onVoice}
+                // A double press is one press, as on the shelf.
+                onClick={(e) => { if (e.detail < 2) onVoice(); }}
                 className="chat-voice-pill !h-14 !w-14 !p-0"
                 title={t("chat.voice.record")}
                 aria-label={t("chat.voice.record")}
