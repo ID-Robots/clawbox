@@ -4447,6 +4447,8 @@ const table: Record<string, string> = {
   "settings.anthropicAccounts.useForChatHint": "Switches the chat, Telegram and scheduled tasks to Claude on these accounts. When one runs out they move to the next by themselves, like coding runs. No extra sign-in.",
   "settings.anthropicAccounts.useForChatWorking": "Setting up the chat…",
   "settings.anthropicAccounts.useSignIn": "Sign in with a Claude account instead",
+  "settings.anthropicAccounts.weeklyWarningAll": "Claude account \"{account}\" has used {percent}% of its weekly limit for all models. Resets: {time}. To switch, use the model picker in the chat or Settings → Providers.",
+  "settings.anthropicAccounts.weeklyWarningModel": "Claude account \"{account}\" has used {percent}% of its weekly limit for {model}. Resets: {time}. To switch, use the model picker in the chat or Settings → Providers.",
   "settings.appearance": "Appearance",
   "settings.arch": "Arch",
   "settings.availableNetworks": "Available Networks",

@@ -912,6 +912,15 @@ export async function register() {
     console.error('[instrumentation] Could not arm the spending-cap notices:', err instanceof Error ? err.message : err)
   }
   try {
+    // One warning per week when a Claude account is close to a weekly limit
+    // (src/lib/anthropic-weekly-warning.ts), from the readings the pool keeps.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const weeklyWarning = require('./lib/anthropic-weekly-warning')
+    weeklyWarning.startWeeklyWarningSweep()
+  } catch (err) {
+    console.error('[instrumentation] Could not arm the weekly limit warnings:', err instanceof Error ? err.message : err)
+  }
+  try {
     // The weekly update check (src/lib/update-notice.ts): Monday ~10:00 on the
     // box's clock, the updater's own check, and ONE notice per new version —
     // Telegram with an Update button, or the desktop when no bot is connected.

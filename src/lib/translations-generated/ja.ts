@@ -4447,6 +4447,8 @@ const table: Record<string, string> = {
   "settings.anthropicAccounts.useForChatHint": "チャット、Telegram、予定タスクをこれらのアカウントの Claude に切り替えます。1 つを使い切ると、コーディングの実行と同じように自動で次に移ります。追加のサインインは不要です。",
   "settings.anthropicAccounts.useForChatWorking": "チャットを設定しています…",
   "settings.anthropicAccounts.useSignIn": "代わりに Claude アカウントでサインイン",
+  "settings.anthropicAccounts.weeklyWarningAll": "Claude アカウント「{account}」は、全モデル共通の週間上限の {percent}% を使いました。リセット: {time}。切り替えるには、チャットのモデル選択か 設定 → プロバイダー を使ってください。",
+  "settings.anthropicAccounts.weeklyWarningModel": "Claude アカウント「{account}」は、{model} の週間上限の {percent}% を使いました。リセット: {time}。切り替えるには、チャットのモデル選択か 設定 → プロバイダー を使ってください。",
   "settings.appearance": "外観",
   "settings.arch": "アーキテクチャ",
   "settings.availableNetworks": "利用可能なネットワーク",
