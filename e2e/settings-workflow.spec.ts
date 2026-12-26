@@ -230,23 +230,18 @@ test("settings covers home, AI and its box tab, chat apps, voice, internet, look
   await page.getByTestId("shelf-app-coding").click();
   const codingWindow = page.getByTestId("chrome-window-coding");
   await expect(codingWindow).toBeVisible();
-  // One header row at every width (2026-10-30): the state chip beside the
-  // title and the Settings gear on the right — no sidebar to find it in.
-  const stateChip = codingWindow.getByTestId("coding-agent-state");
-  await expect(stateChip).toContainText("Off");
-  await codingWindow.getByTestId("coding-agent-open-settings").click();
+  // Off and never used, the app opens on its front door; the settings are one of its pages.
+  await expect(codingWindow.getByTestId("coding-agent-wizard")).toBeVisible();
+  await codingWindow.getByRole("navigation").getByRole("button", { name: "Settings" }).click();
   const codingAgent = codingWindow.getByTestId("coding-agent-settings-panel");
-  const agentSwitch = codingAgent.getByRole("switch", { name: "Let the assistant delegate coding work" });
+  const agentSwitch = codingAgent.getByRole("switch", { name: "Let the assistant build things" });
   await expect(agentSwitch).toHaveAttribute("aria-checked", "false");
   // The folder is text plus Browse since 2026-10-30 — no field to read a value from.
   await expect(codingAgent.getByTestId("coding-agent-folder")).toHaveText("/home/clawbox/projects");
-  await expect(codingAgent.getByTestId("coding-agent-effort-max")).toBeVisible();
+  await codingAgent.getByTestId("coding-agent-settings-how").click();
+  await expect(codingAgent.getByTestId("coding-agent-effort")).toContainText("Max");
   await agentSwitch.click();
   await expect(agentSwitch).toHaveAttribute("aria-checked", "true");
-  // Home's state chip reads the status the panel just published: back up
-  // the header's arrow and the chip says On.
-  await codingWindow.getByTestId("coding-agent-settings-back").click();
-  await expect(stateChip).toContainText("On");
 });
 
 // The other half of the Voice tab's contract: a cloud voice this box cannot
