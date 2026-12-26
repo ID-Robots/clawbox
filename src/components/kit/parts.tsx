@@ -129,9 +129,9 @@ export function Verdict({ said }: { said: { type: "success" | "error" | "info"; 
 }
 
 /** How far. `null` is "no figure": an empty bar, or a moving one while work runs that cannot say how far it is. */
-export function Bar({ percent, tone, label, said, moving }: { percent: number | null; tone?: Exclude<Tone, "busy">; label?: string; /** The figure in words, where a percentage is not it. */ said?: string; moving?: boolean }) {
+export function Bar({ percent, tone, color, label, said, moving }: { percent: number | null; tone?: Exclude<Tone, "busy">; /** Its own colour, where a figure has one. */ color?: string; label?: string; /** The figure in words, where a percentage is not it. */ said?: string; moving?: boolean }) {
   const at = Math.max(0, Math.min(100, percent ?? 0));
-  return <div className="k-bar" data-tone={tone} data-moving={moving && percent === null ? "" : undefined} role={label ? "progressbar" : undefined} aria-label={label} aria-valuenow={label && percent !== null ? Math.round(at) : undefined} aria-valuetext={said} aria-valuemin={label ? 0 : undefined} aria-valuemax={label ? 100 : undefined}><i style={{ width: `${at}%` }} /></div>;
+  return <div className="k-bar" data-tone={tone} data-moving={moving && percent === null ? "" : undefined} role={label ? "progressbar" : undefined} aria-label={label} aria-valuenow={label && percent !== null ? Math.round(at) : undefined} aria-valuetext={said} aria-valuemin={label ? 0 : undefined} aria-valuemax={label ? 100 : undefined}><i style={{ width: `${at}%`, ...(color ? { background: color } : {}) }} /></div>;
 }
 
 const TICKS = 41;

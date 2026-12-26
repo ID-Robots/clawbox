@@ -149,8 +149,12 @@
 .set-pet-busy { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 4px; border-radius: var(--k-r-box); background: var(--k-on-picture); color: var(--k-drawn-ink); font-size: 12.5px; }
 
 /* Health */
-.set-gauges { display: grid; grid-template-columns: repeat(4, 1fr); padding: 6px 8px 4px; }
-@container k-main (max-width: 560px) { .set-gauges { grid-template-columns: repeat(2, 1fr); } }
+.set-figure { padding: 12px 18px; } .set-figure + * { border-top: 1px solid var(--k-line); }
+.set-figure > div:not(.k-bar) { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; font-variant-numeric: tabular-nums; }
+.set-figure > div:not(.k-bar) > :first-child { min-width: 0; overflow-wrap: anywhere; } .set-figure > div:not(.k-bar) > :last-child { margin-inline-start: auto; text-align: end; }
+.set-figure > div:first-child > :first-child { font-weight: 530; }
+.set-figure > .k-bar { height: 8px; margin: 8px 0 6px; } .set-figure > .k-bar:last-child { margin-bottom: 4px; }
+:is(.set-figure, .set-cores) .k-bar { background: color-mix(in srgb, var(--k-ink) 11%, transparent); box-shadow: none; }
 .set-cores { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 28px; }
 .set-cores > div { display: grid; grid-template-columns: 16px 1fr 38px; align-items: center; gap: 10px; }
 .set-cores > div > :last-child { text-align: end; }

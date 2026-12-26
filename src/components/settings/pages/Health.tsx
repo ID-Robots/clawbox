@@ -1,29 +1,41 @@
 "use client";
 
-import { useState } from "react";
-import { Bar, Button, Fold, Gauge, Loading, Note, Pad, PageHeader, Row, Section, Segments, State } from "@/components/kit";
+import { useState, type ReactNode } from "react";
+import { Bar, Button, Fold, Loading, Note, Pad, PageHeader, Row, Section, Segments, State } from "@/components/kit";
 import { durationWords } from "@/lib/duration";
 import { useT } from "@/lib/i18n";
 import type { PageProps } from "../SettingsPage";
-import { diskFigure, formatBytes, formatLoad, localeFixed } from "../figures";
+import { barColor, diskFigure, formatBytes, formatLoad, localeFixed, temperatureColor } from "../figures";
 
 type Level = "warn" | "bad" | undefined;
 const level = (percent: number, warn = 75, bad = 90): Level => (percent >= bad ? "bad" : percent >= warn ? "warn" : undefined);
 
-/** How the box is doing, first as a sentence, then as four dials, then as far down as anyone wants to look. */
+/** One figure and its bar: the name, the figure at the right, and what it says in small underneath. */
+function Meter({ name, percent, shown, color, note, aside, testId }: { name: ReactNode; percent: number; shown: string; color: string; note?: ReactNode; aside?: string; testId?: string }) {
+  return (
+    <div className="set-figure" data-testid={testId}>
+      <div><span>{name}</span><span>{shown}</span></div>
+      <Bar percent={percent} color={color} />
+      {(note || aside) && <div className="k-small"><span>{aside}</span><span>{note}</span></div>}
+    </div>
+  );
+}
+
+/** How the box is doing, first as a sentence, then as bars, then as far down as anyone wants to look. */
 export default function Health({ titleId, state, go, canGo }: PageProps) {
   const { t, figures, reads } = state;
   const { locale } = useT();
   const { stats, statsFailed } = figures;
   const [details, setDetails] = useState(false);
   const top = <PageHeader id={titleId} title={t("set.health")} about={t("set.health.about")} />;
-  // Half a reading (an older box) is not one: every dial needs its figure.
+  // Half a reading (an older box) is not one: every bar needs its figure.
   if (!stats?.cpu || !stats.memory || !Array.isArray(stats.storage)) return <>{top}{statsFailed ? <State icon="cloud_off" alert title={t("set.noAnswer")}>{t("set.noAnswerHint")}</State> : <Loading label={t(reads ? "settings.loadingStats" : "set.loading")} rows={5} />}</>;
 
   const disks = stats.storage.filter((one) => one.mountpoint !== "/boot/efi");
   const disk = disks.find((one) => one.mountpoint === "/") ?? disks[0];
   const heat = stats.temperature?.value ?? null;
   const { memory, cpu } = stats;
+  const free = (percent: number, amount: string) => `${percent}% · ${t("settings.freeAmount", { amount })}`;
   // The one reason worth saying, the most pressing first.
   const why = memory.usedPercent >= 90 ? "memory" : (disk?.usePercent ?? 0) >= 90 ? "disk" : heat !== null && heat > 80 ? "heat" : cpu.usage >= 85 ? "cpu" : "calm";
   return (
@@ -33,16 +45,12 @@ export default function Health({ titleId, state, go, canGo }: PageProps) {
       <Note tone={why === "calm" ? "good" : "warn"} live={false} title={t(`set.health.${why}`)} testId="settings-health-verdict" action={why === "calm" || why === "disk" || why === "heat" || !canGo("power") ? undefined : <Button small icon="restart_alt" onClick={() => go("power")}>{t("set.power.restart")}</Button>}>{t(`set.health.${why}About`)}</Note>
 
       <Section testId="settings-resources" title={t("settings.resources")}>
-        <div className="set-gauges">
-          <Gauge name={t("set.health.processor")} percent={cpu.usage} shown={String(cpu.usage)} unit="%" tone={level(cpu.usage, 70)} />
-          <Gauge name={t("set.health.memoryName")} percent={memory.usedPercent} shown={String(memory.usedPercent)} unit="%" tone={level(memory.usedPercent, 80)} note={t("settings.freeAmount", { amount: formatBytes(memory.free, locale) })} />
-          {disk && <Gauge name={t("set.health.disk1")} percent={disk.usePercent} shown={String(disk.usePercent)} unit="%" tone={level(disk.usePercent, 80)} note={t("settings.freeAmount", { amount: diskFigure(disk.avail, locale) })} />}
-          {heat !== null && <Gauge name={t("set.health.heatName")} percent={heat} shown={localeFixed(heat, 0, locale)} unit="°C" tone={heat > 80 ? "bad" : heat > 60 ? "warn" : undefined} note={t(heat > 80 ? "settings.critical" : heat > 60 ? "settings.warm" : "settings.normal")} testId="settings-resource-temperature" />}
-        </div>
-        <Row label={t("set.health.memoryName")} value={`${formatBytes(memory.used, locale)} / ${formatBytes(memory.total, locale)}`} />
-        {memory.swap.total > 0 && <Row label={t("set.health.swap")} help={t("settings.percentUsed", { percent: memory.swap.percent })} value={`${formatBytes(memory.swap.used, locale)} / ${formatBytes(memory.swap.total, locale)}`} />}
-        {stats.gpu != null && <Row label={t("set.health.graphics")} value={`${stats.gpu.usage}%`} />}
-        {disks.map((one) => <Row key={one.mountpoint} testId="settings-resource-storage" label={<>{t("set.health.disk1")} <span className="k-mono">{one.mountpoint}</span></>} help={`${one.usePercent}% · ${t("settings.freeAmount", { amount: diskFigure(one.avail, locale) })}`} value={`${diskFigure(one.used, locale)} / ${diskFigure(one.size, locale)}`} />)}
+        <Meter name={t("set.health.processor")} percent={cpu.usage} shown={`${cpu.usage}%`} color={barColor(cpu.usage)} note={<>{cpu.cores} {t("settings.cores")} · {t("settings.load")} {cpu.loadAvg.map((one) => formatLoad(one, locale)).join(" · ")}</>} aside={cpu.model} />
+        <Meter name={t("set.health.memoryName")} percent={memory.usedPercent} shown={`${formatBytes(memory.used, locale)} / ${formatBytes(memory.total, locale)}`} color={barColor(memory.usedPercent)} note={free(memory.usedPercent, formatBytes(memory.free, locale))} />
+        {memory.swap.total > 0 && <Meter name={t("set.health.swap")} percent={memory.swap.percent} shown={`${formatBytes(memory.swap.used, locale)} / ${formatBytes(memory.swap.total, locale)}`} color="#a855f7" note={t("settings.percentUsed", { percent: memory.swap.percent })} />}
+        {stats.gpu != null && <Meter name={t("set.health.graphics")} percent={stats.gpu.usage} shown={`${stats.gpu.usage}%`} color={barColor(stats.gpu.usage)} />}
+        {heat !== null && <Meter testId="settings-resource-temperature" name={t("set.health.heatName")} percent={heat} shown={`${localeFixed(heat, 1, locale)}°C`} color={temperatureColor(heat)} note={t(heat > 80 ? "settings.critical" : heat > 60 ? "settings.warm" : "settings.normal")} />}
+        {disks.map((one) => <Meter key={one.mountpoint} testId="settings-resource-storage" name={<>{t("set.health.disk1")} <span className="k-mono">{one.mountpoint}</span></>} percent={one.usePercent} shown={`${diskFigure(one.used, locale)} / ${diskFigure(one.size, locale)}`} color={barColor(one.usePercent)} note={free(one.usePercent, diskFigure(one.avail, locale))} />)}
         <Row label={t("set.health.running")} value={durationWords(stats.overview.uptime, locale)} />
       </Section>
 
@@ -63,9 +71,8 @@ export default function Health({ titleId, state, go, canGo }: PageProps) {
         <Pad>
           {/* The first answer after it is opened has nothing to compare with and comes back empty: that is said, never a row of zeros. */}
           {cpu.perCore && cpu.perCore.length > 0
-            ? <div className="set-cores">{cpu.perCore.map((busy, n) => <div key={n}><span className="k-small">{n}</span><Bar percent={busy} tone={level(busy, 70)} /><span className="k-small">{busy}%</span></div>)}</div>
+            ? <div className="set-cores">{cpu.perCore.map((busy, n) => <div key={n}><span className="k-small">{n}</span><Bar percent={busy} color={barColor(busy)} /><span className="k-small">{busy}%</span></div>)}</div>
             : <p role="status" className="k-small">{t("settings.checking")}</p>}
-          <p className="k-small">{t("settings.load")} {cpu.loadAvg.map((one) => formatLoad(one, locale)).join(" · ")}</p>
         </Pad>
       </Fold>
       <Fold icon="memory_alt" title={t("set.health.about1")} open={details} onToggle={setDetails} buttonTestId="settings-device-toggle">
@@ -73,7 +80,6 @@ export default function Health({ titleId, state, go, canGo }: PageProps) {
         <Row label={t("settings.os")} value={stats.overview.os} />
         <Row label={t("settings.kernel")} value={<span className="k-mono">{stats.overview.kernel}</span>} />
         <Row label={t("settings.arch")} value={stats.overview.arch} />
-        <Row label={t("settings.cpu")} value={cpu.model} help={`${cpu.cores} ${t("settings.cores")} · ${t("settings.load")} ${formatLoad(cpu.loadAvg[0], locale)}`} />
       </Fold>
     </>
   );
