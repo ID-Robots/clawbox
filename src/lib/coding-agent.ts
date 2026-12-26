@@ -6602,6 +6602,8 @@ interface RunStore {
   /** The run queue's pass in flight, and whether a slot freed while it ran — see pumpRunQueue. */
   queuePump?: Promise<string[]>;
   queuePumpAgain?: boolean;
+  /** What was asked of `startOrQueueRun` and has no record yet, by announced id — see refuseDuplicateStart. */
+  startsUnderWay?: Map<string, StartRunInput>;
   /** The queue's next look when it stopped for something that clears by itself (the switch, readiness). */
   queueRetry?: NodeJS.Timeout | null;
 }
@@ -8186,6 +8188,11 @@ const HARNESS_STATE_SECRETS = [
  */
 const MAX_UNLOCKED_STATE_RULE_BYTES = 256 * 1024;
 
+/** All a project folder's name is made of under the harness's `projects/` (its
+ *  path, every other character turned into a dash). The dash stays last: in a
+ *  `[…]` class it would otherwise read as a range. */
+const PROJECT_SLUG_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
+
 /**
  * Claude Code's Read/Edit/Write rules for the paths a run must not open.
  * `//` = absolute path in that rule syntax (a single leading slash would mean
@@ -8210,8 +8217,14 @@ const MAX_UNLOCKED_STATE_RULE_BYTES = 256 * 1024;
  * The OAuth token, the settings and every OTHER project stay denied; exactly one
  * folder opens. `HARNESS_STATE_SECRETS` is listed even when absent, the same
  * belt-and-braces `DATA_SECRET_FILES` gets, so a store that has not been written
- * yet is still denied. `allowRules` must already be validated — `buildRunArgs`
- * is the only caller that passes any, and it normalises first.
+ * yet is still denied. When that list is too long for argv, the other projects
+ * are denied by where their name leaves the open one's instead (beside an open
+ * `app`: `[…]*` without the a, `a[…]*` without the p, … and `app[…]*`), which is
+ * as long as the open name however many folders there are. The characters are
+ * spelled out because Claude Code reads `[!a]` as `[a]`. Only when even that is
+ * too long is the whole tree denied after all. `allowRules` must already be
+ * validated — `buildRunArgs` is the only caller that passes any, and it
+ * normalises first.
  *
  * @param allowRules the owner's rules for THIS run, already validated; none
  *                   means the wholesale denials every other caller gets
@@ -8278,15 +8291,43 @@ export function fileDenyRules(allowRules: readonly string[] = []): string[] {
       continue;
     }
     const start = rules.length;
-    // Pass one: the harness's own state beside `projects` stays shut.
-    denyEntries(root, HARNESS_STATE_SECRETS, (entry) => open.some((o) => o.entry === entry));
-    // Pass two: every project EXCEPT the ones the owner named. A project that
-    // does not exist on disk yet gets no rule either way — there is nothing to
-    // deny, and the allow rule is what would open it once it appears.
-    for (const { dir } of open) denyEntries(dir, [], (entry) => unlocked.includes(path.join(dir, entry)));
-    // Too many entries to list: the whole tree is denied after all and the
+    const listState = (byName: boolean): number => {
+      rules.length = start;
+      // Pass one: the harness's own state beside `projects` stays shut.
+      denyEntries(root, HARNESS_STATE_SECRETS, (entry) => open.some((o) => o.entry === entry));
+      // Pass two: every project EXCEPT the ones the owner named. A project that
+      // does not exist on disk yet gets no rule either way — there is nothing to
+      // deny, and the allow rule is what would open it once it appears.
+      for (const { dir } of open) {
+        // By every beginning of an open name: the characters that lead away from
+        // all of them. Both cases of a letter count as one, as in the harness.
+        const away = new Map<string, string>();
+        for (const name of byName ? unlocked.filter((p) => path.dirname(p) === dir).map((p) => path.basename(p)) : []) {
+          for (let i = 0; i <= name.length; i++) {
+            const stem = name.slice(0, i);
+            const on = name.charAt(i).toLowerCase();
+            away.set(stem, [...(away.get(stem) ?? PROJECT_SLUG_CHARS)].filter((c) => c.toLowerCase() !== on).join(""));
+          }
+        }
+        for (const [stem, chars] of away) {
+          denyFile(path.join(dir, `${stem}[${chars}]*`));
+          denyTree(path.join(dir, `${stem}[${chars}]*`));
+        }
+        // What those miss is still listed: a name that IS such a beginning, or
+        // one that leaves by any other character.
+        denyEntries(dir, [], (entry) => {
+          if (unlocked.includes(path.join(dir, entry))) return true;
+          let i = 0;
+          while (i < entry.length && away.has(entry.slice(0, i + 1))) i++;
+          return i < entry.length && !!away.get(entry.slice(0, i))?.includes(entry[i]);
+        });
+      }
+      return rules.slice(start).reduce((sum, rule) => sum + Buffer.byteLength(rule) + 1, 0);
+    };
+    let bytes = listState(false);
+    if (bytes > MAX_UNLOCKED_STATE_RULE_BYTES) bytes = listState(true);
+    // Still too many entries to list: the whole tree is denied after all and the
     // owner's rule opens nothing this run (fail closed, never E2BIG).
-    const bytes = rules.slice(start).reduce((sum, rule) => sum + Buffer.byteLength(rule) + 1, 0);
     if (bytes > MAX_UNLOCKED_STATE_RULE_BYTES) {
       rules.length = start;
       denyTree(root);
@@ -11803,13 +11844,15 @@ async function finishProofPacksAfterRestart(skip: ReadonlySet<string>): Promise<
 }
 
 /** After the commit and the wake: the project's assets, the review pass, the pull request. */
-async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null): Promise<void> {
+async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null, wrote: string[]): Promise<void> {
   // An acceptance checker ships nothing of its own: its settle is its answer,
   // handed to the run it checked, whose chain goes on from there.
   if (run.acceptanceOf !== null) {
     await settleAcceptanceChecker(run, ended);
     return;
   }
+  // Read before the box commits an icon of its own: that is not the run's work.
+  const ownCommit = run.commit;
   await commitProjectAssets(run);
   await registerProjectApp(run);
   // A completed draft round goes on with the chain of the settle that asked
@@ -11817,7 +11860,7 @@ async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null): Pr
   // pass — a review refused or failed there still holds back the merge.
   const carried = ended === null && run.status === "completed" && draftRoundSettle(run) ? run.acceptance?.chain ?? null : null;
   const from = (carried && loadRuns().find((r) => r.id === carried.runId)) || run;
-  const review = carried ? carried.review : ended !== null ? "skipped" : await maybeStartReviewPass(run);
+  const review = carried ? carried.review : ended !== null ? "skipped" : await maybeStartReviewPass(run, ownCommit, wrote);
   // The acceptance checker, once the review pass (if any) has settled — its
   // own settle comes back here — and before the pull request and the
   // deliverable gate: the checker's verdict decides whether either is due, and
@@ -13955,15 +13998,36 @@ export function reviewPassTask(finished: Pick<CodingRun, "filesTouched">): strin
 type ReviewPassOutcome = "started" | "skipped" | "refused";
 
 /**
+ * Has a review pass already completed on this run's chain (itself and the runs
+ * it resumed, 20 back), with nothing committed since? What stood when a pass
+ * began, and what it committed itself, is not new (TASK-1182).
+ */
+function reviewedAlready(finished: CodingRun, ownCommit: string | null): boolean {
+  const runs = loadRuns();
+  const passes: CodingRun[] = [];
+  let at: CodingRun | undefined = finished;
+  for (let hops = 0; at && hops <= 20; hops++) {
+    const { id, resumedFrom }: CodingRun = at;
+    passes.push(...runs.filter((r) => r.status === "completed" && (r.reviewOf === id || (r.id === id && r.reviewOf !== null))));
+    at = resumedFrom ? runs.find((r) => r.id === resumedFrom) : undefined;
+  }
+  if (passes.length === 0) return false;
+  const folderCommits = (run: CodingRun) => run.multiFolder?.folders.map((f) => f.commit) ?? [];
+  const reviewed = new Set(passes.flatMap((p) => [p.headAtStart, p.commit, ...folderCommits(p)]));
+  return [ownCommit, ...folderCommits(finished)].every((commit) => !commit || reviewed.has(commit));
+}
+
+/**
  * One automatic follow-up run when the owner has switched the review pass on.
  *
  * The guards make it a pass and never a loop: only after a run that COMPLETED
- * and touched files, and never after a run that is itself a review pass
- * (reviewOf set). startRun re-checks the owner's switch, readiness and the
- * one-run-at-a-time slot, so this can refuse for the same reasons any start
- * can — and a refusal is a logged line, never an error the settled run feels.
+ * and changed a file in its own folder or committed, never twice over the same
+ * work, and never after a run that is itself a review pass (reviewOf set).
+ * startRun re-checks the owner's switch, readiness and the one-run-at-a-time
+ * slot, so this can refuse for the same reasons any start can — and a refusal
+ * is a logged line, never an error the settled run feels.
  */
-async function maybeStartReviewPass(finished: CodingRun): Promise<ReviewPassOutcome> {
+async function maybeStartReviewPass(finished: CodingRun, ownCommit: string | null, wrote: string[]): Promise<ReviewPassOutcome> {
   if (finished.status !== "completed") return "skipped";
   if (finished.reviewOf !== null || finished.acceptanceOf !== null) return "skipped";
   // A review-loop turn has already had its work reviewed — by GitHub's own
@@ -13975,7 +14039,13 @@ async function maybeStartReviewPass(finished: CodingRun): Promise<ReviewPassOutc
   if (finished.team) return "skipped";
   // A draft round wrote its acceptance list, not the project: reviewed already.
   if (draftRoundSettle(finished)) return "skipped";
-  if (finished.filesTouched.length === 0) return "skipped";
+  // A file outside the run's folder is on the list as an absolute path
+  // (relativeToRun): a report written elsewhere is nothing a pass could review.
+  // Nor is a commit that holds only the favicons the box drew while it worked
+  // (one the run wrote itself is its work).
+  const inFolder = finished.filesTouched.filter((file) => !path.isAbsolute(file));
+  if (inFolder.length === 0 ? !ownCommit : inFolder.every((file) => BOX_FAVICONS.includes(file) && !wrote.includes(file))) return "skipped";
+  if (reviewedAlready(finished, ownCommit)) return "skipped";
   // The settle's own commit of this work failed (the folder belongs to another
   // repository, git refusing): the box has already said it cannot keep what a
   // pass would review, and the pass would resume into the same wall — 36 of
@@ -16691,6 +16761,8 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // Read now, not after the commit below: the owner's Kill clears it while the
   // group it named may still be on its way out.
   const leftRunning = run.leftover;
+  // Read before the commit lists its files too: what the run's own tools wrote.
+  const wrote = [...run.filesTouched];
   // The settle's own question about it, when it is still being asked
   // (noteRunLeftover): its answer, not the provisional one, decides below.
   const leftoverCheck = leftoverChecks.get(run.id);
@@ -16775,7 +16847,7 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     // that is gone. The planner works in the project itself and keeps them.
     try {
       if (run.team && run.team.role !== "planner") return;
-      await reviewAndShip(run, state.endRequested);
+      await reviewAndShip(run, state.endRequested, wrote);
     } finally {
       // The copies the owner limited to this one run go once it is over — here,
       // at the END of the chain and not at the settle above it: the deliverable
@@ -19969,6 +20041,47 @@ export function queuePosition(id: string): number | null {
 }
 
 /**
+ * Refuse a start that asks for what a running or queued run already does: a
+ * fresh run with the same task in the same project, or a second resume of a run
+ * another one is already resuming (TASK-1189). A start still under way counts:
+ * its record comes only after its worktree. The box's own follow-ups neither
+ * ask nor count, and a request the start itself will refuse is left to it.
+ * A promise only when the task matches and the folders have to be compared:
+ * every other start is announced without waiting.
+ */
+function refuseDuplicateStart(input: StartRunInput): Promise<void> | void {
+  if (isBoxWrittenTask(input) || input.fixCi === true) return;
+  const refuse = (id: string, status: string): never => {
+    throw new CodingAgentError("busy", `Coding run ${id} is already doing this task (${status}). Wait for it, or stop it first.`);
+  };
+  const seedOf = (start: StartRunInput) => (typeof start.resumeRunId === "string" ? start.resumeRunId.trim() : "");
+  const runs = loadRuns().filter((r) => (isLive(r.status) || r.status === "queued") && !isBoxWrittenTask(r));
+  const starts = [...(store.startsUnderWay ?? [])].filter(([, start]) => !isBoxWrittenTask(start));
+  const seed = seedOf(input);
+  if (seed) {
+    const run = runs.find((r) => r.resumedFrom === seed);
+    if (run) refuse(run.id, run.status);
+    const start = starts.find(([, s]) => seedOf(s) === seed);
+    if (start) refuse(start[0], "starting");
+    return;
+  }
+  const taskOf = (start: StartRunInput) => { try { return normalizeTask(start.task); } catch { return null; } };
+  const task = taskOf(input);
+  if (task === null) return;
+  const sameRuns = runs.filter((r) => r.task === task);
+  const sameStarts = starts.filter(([, s]) => !seedOf(s) && taskOf(s) === task);
+  if (sameRuns.length === 0 && sameStarts.length === 0) return;
+  const folderOf = (start: StartRunInput) => resolveWorkingDirectory(start).then((r) => r.directory, () => null);
+  return (async () => {
+    const folder = await folderOf(input);
+    if (folder === null) return;
+    const run = sameRuns.find((r) => projectDirectoryOf(r) === folder);
+    if (run) refuse(run.id, run.status);
+    for (const [id, start] of sameStarts) if ((await folderOf(start)) === folder) refuse(id, "starting");
+  })();
+}
+
+/**
  * Start a run, or QUEUE it when the box is already running every run the
  * owner allows: the run route's start (owner and MCP bearer alike), so a
  * second ask is never refused with CONFLICT for want of a slot. In order — a
@@ -19976,12 +20089,21 @@ export function queuePosition(id: string): number | null {
  * Every other refusal (the switch, readiness, a bad folder) is still a refusal.
  */
 export async function startOrQueueRun(input: StartRunInput): Promise<{ run: CodingRun; queued: boolean }> {
+  const duplicate = refuseDuplicateStart(input);
   // ANNOUNCED before the first await: the runs list shows this start from
   // the moment the request arrived (src/lib/coding-start-phase.ts), under the
   // id its record will carry, and walks its steps — the checks, the worktree,
   // the launch — until that record is written. A team's run is its team's
   // card's to show, and a queued run's start already has a record.
   const announced = input.team || input.queuedRunId ? null : (announcedRunId(input) ?? newRunId());
+  // Counted before that comparison waits, so two at once see each other.
+  if (announced) (store.startsUnderWay ??= new Map()).set(announced, input);
+  try {
+    if (duplicate) await duplicate;
+  } catch (err) {
+    if (announced) store.startsUnderWay?.delete(announced);
+    throw err;
+  }
   if (announced) {
     beginCodingStart({
       id: announced,
@@ -20014,6 +20136,7 @@ export async function startOrQueueRun(input: StartRunInput): Promise<{ run: Codi
     }
     throw err;
   } finally {
+    if (announced) store.startsUnderWay?.delete(announced);
     if (announced && !failed) endCodingStart(announced);
   }
 }
@@ -20712,6 +20835,7 @@ export function _resetCodingAgentStateForTests(): Promise<void> {
   if (store.queueRetry) clearTimeout(store.queueRetry);
   store.queueRetry = null;
   store.queuePumpAgain = false;
+  store.startsUnderWay?.clear();
   // `anthropicResume` is left as it is: a pass still in flight must stay the
   // one the next pass waits for.
   return drainForTests(killed, SETTLE_DRAIN_BUDGET_MS);

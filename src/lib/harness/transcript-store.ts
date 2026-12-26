@@ -1,6 +1,7 @@
 import fsp from "fs/promises";
 import path, { untraced } from "@/lib/runtime-path";
 import { DATA_DIR } from "@/lib/config-store";
+import { stopLiveTurns } from "./hermes-live-turn";
 import { DESKTOP_TRANSCRIPT_KEY, safeTranscriptKey, transcriptKeyIsSafe } from "./transcript-key";
 
 /**
@@ -523,11 +524,32 @@ export async function noteTranscriptReset(turnId: string, key: string = DESKTOP_
   }
 }
 
+/** On `globalThis` for every route bundle of this server, like the live turns (`hermes-live-turn.ts`). */
+const CLEARS_KEY = Symbol.for("clawbox.transcript-clears");
+function clears(): Map<string, number> {
+  const holder = globalThis as unknown as Record<symbol, Map<string, number> | undefined>;
+  return (holder[CLEARS_KEY] ??= new Map());
+}
+
+/**
+ * How often `key` was cleared or deleted since this server started. A voice
+ * call names the number it was placed under with every turn, and the chat route
+ * refuses another one: the key alone is the same before and after a clear.
+ */
+export function transcriptClears(key: string): number {
+  return clears().get(key) ?? 0;
+}
+
 /**
  * Forget the conversation. Idempotent — "new chat" is a double-clickable
  * button, and a transcript that is already gone is the desired end state.
  */
 export async function clearTranscript(key: string = DESKTOP_TRANSCRIPT_KEY): Promise<void> {
+  // Before the first wait: a call's turn that arrives from here on is refused,
+  // and one admitted a moment earlier is running (the chat route checks and
+  // registers it in one step), so it is stopped before its lines are removed.
+  clears().set(key, transcriptClears(key) + 1);
+  await stopLiveTurns(key);
   await fsp.rm(transcriptPath(key), { force: true });
   // The trim's temp file is the one thing that could survive a crash holding a
   // copy of what was just deleted.
