@@ -295,6 +295,10 @@ describe("link chips", () => {
     "```\ncurl https://example.com/x\n```",
     "~~~\ncurl https://example.com/x\n~~~",
     "````\n```\ncurl https://example.com/x\n```\nhttps://example.com/y\n````",
+    "```\na\n```~\nhttps://example.com/x\n```",
+    "~~~\na\n~~~`\nhttps://example.com/x\n~~~",
+    "``echo `https://example.com` ``",
+    "````a ``` https://example.com/x````",
     "**bold** # no heading\n- no list",
   ])("draws the user's %j as typed, with no link", (text) => {
     const { container } = render(<div>{renderUserText(text)}</div>);
@@ -303,8 +307,8 @@ describe("link chips", () => {
   });
 
   it("links an address after the user's closed code", () => {
-    const { container } = render(<div>{renderUserText("```a``` https://a.example.com\n~~~\nb\n~~~\nhttps://b.example.com")}</div>);
-    expect(links(container).map((a) => a.text)).toEqual(["https://a.example.com", "https://b.example.com"]);
+    const { container } = render(<div>{renderUserText("```a``` https://a.example.com\n~~~\nb\n~~~~\nhttps://b.example.com ``c ` d`` https://c.example.com")}</div>);
+    expect(links(container).map((a) => a.text)).toEqual(["https://a.example.com", "https://b.example.com", "https://c.example.com"]);
   });
 
   it("keeps a bracket of the address inside the user's markdown link", () => {

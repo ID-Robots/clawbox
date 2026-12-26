@@ -235,9 +235,10 @@ export function renderInline(text: string, keyPrefix: string) {
 
 /**
  * The user's code and markdown links. A fence is one the way `closesFence`
- * reads it, and an open one runs to the end.
+ * reads it, and an open one runs to the end. A code span on one line closes at
+ * a run of exactly as many backticks as opened it.
  */
-const USER_CODE_OR_LINK_RE = /(^[^\S\n]*(`{3,}(?![^\n]*`)|~{3,})[\s\S]*?(?:^[^\S\n]*\2[`~]*[^\S\n]*$|(?![\s\S]))|```[\s\S]*?(?:```|(?![\s\S]))|`[^`\n]+`|\[[^[\]\n]+\]\(https:\/\/(?:[^()\s]|\([^()\s]*\))+\))/gm;
+const USER_CODE_OR_LINK_RE = /(^[^\S\n]*(`{3,}(?![^\n]*`)|~{3,})[\s\S]*?(?:^[^\S\n]*(?![`~]*(?:`~|~`))\2[`~]*[^\S\n]*$|(?![\s\S]))|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\3(?!`)|```[\s\S]*?(?:```|(?![\s\S]))|\[[^[\]\n]+\]\(https:\/\/(?:[^()\s]|\([^()\s]*\))+\))/gm;
 
 /**
  * The first `end` characters of the user's own message: the text as typed, with
@@ -250,10 +251,10 @@ export function renderUserText(text: string, end = text.length): React.ReactNode
   return (
     <HttpsLinksOnly.Provider value={true}>
       {text.split(USER_CODE_OR_LINK_RE).map((seg, i) => {
-        if (i % 3 === 2) return null; // the fence's own marks, already in the segment before
+        if (i % 4 > 1) return null; // the code's own marks, already in the segment before
         const shown = seg.slice(0, Math.max(0, end - at));
         at += seg.length;
-        if (i % 3 === 0) return <React.Fragment key={i}>{linkifyPlain(shown, `u-${i}`)}</React.Fragment>;
+        if (i % 4 === 0) return <React.Fragment key={i}>{linkifyPlain(shown, `u-${i}`)}</React.Fragment>;
         const link = shown.match(/^\[(.+)\]\((https:.+)\)$/);
         return link && linkChip(link[2]) ? chatLink(link[2], link[1], `u-${i}`) : shown;
       })}
