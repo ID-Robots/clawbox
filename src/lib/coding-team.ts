@@ -3783,6 +3783,8 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
   let machineLost = false;
   // Its output, or its re-ask's, passed over unread: why, as the owner reads it.
   let unread: string | null = null;
+  // An earlier review of this attempt passed over unread (below): why.
+  let prior: string | null = null;
   if (task.reviewRunId) {
     let settled = await settle(team, task.reviewRunId);
     // Its re-ask (verdictOf), cast after it for the same task, carries the
@@ -3809,6 +3811,12 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
       team.uncountedAlerts += 1;
       bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: unread });
     }
+    // A review done again after an unread one, cut by a second restart: the
+    // first unread one still stands for this attempt, so this one saying
+    // nothing either is no rule's to accept. Read off the board's cast list.
+    const workerAt = board.runs.findIndex((r) => r.id === workerRunOf(board, task.task_id));
+    const earlier = unread ? undefined : board.runs.slice(workerAt + 1).find((r) => r.role === "reviewer" && r.taskId === task.task_id && r.id !== task.reviewRunId && r.id !== reask?.id && getRun(r.id)?.outputUnread === true);
+    if (earlier) prior = `${task.task_id} was not accepted: the output of its ${checkerMode ? "checker" : "reviewer"} (${earlier.id}) could not be read after a restart.`;
     const said = !unread && settled?.status === "completed" ? settled.resultText ?? settled.summary : null;
     if (checkerMode) {
       // A team checker's answer is its checks alone: what it found decides,
@@ -3816,7 +3824,7 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
       // One whose machine was lost under it said nothing: it is checked again,
       // on the box, below — as on the live path (`reviewIn`). So is one unread.
       if (settled && !machineLost && !unread) {
-        const ruled = await judgeChecks(team, task.task_id, { text: said, runId: settled.id }, null, { inPlace: !board.branch, workerRunId: workerRunOf(board, task.task_id), mode });
+        const ruled = await judgeChecks(team, task.task_id, { text: said, runId: settled.id }, null, { inPlace: !board.branch, workerRunId: workerRunOf(board, task.task_id), mode, ...(prior ? { unread: prior } : {}) });
         if (team.stopRequested) return false;
         if (!underReview(board, task.task_id)) return true;
         postVerdict(team, task.task_id, ruled);
@@ -3842,12 +3850,13 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
   }
   const workerId = workerRunOf(board, task.task_id);
   const files = (workerId ? getRun(workerId)?.filesTouched : null) ?? [];
+  const why = unread ?? prior;
   if (checkerMode && !checkerApplies(board, task.task_id, files)) {
     // An unread checker's task is never the rule's to accept: offered once more.
-    bus.send(REVIEWER, { type: "review", task_id: task.task_id, verdict: unread ? "rejected" : "accepted", notes: unread ?? ruleNotes(mode) });
+    bus.send(REVIEWER, { type: "review", task_id: task.task_id, verdict: why ? "rejected" : "accepted", notes: why ?? ruleNotes(mode) });
     return true;
   }
-  const verdict = await reviewTask(team, task, source, { files, report: task.result ?? "", strayed: outsideHint(files, task.files_hint) }, starting, { workerRunId: workerId, ...(checkerMode ? { checker: true } : {}), ...(machineLost ? { machineLost } : {}), ...(unread ? { unread } : {}) });
+  const verdict = await reviewTask(team, task, source, { files, report: task.result ?? "", strayed: outsideHint(files, task.files_hint) }, starting, { workerRunId: workerId, ...(checkerMode ? { checker: true } : {}), ...(machineLost ? { machineLost } : {}), ...(why ? { unread: why } : {}) });
   if (team.stopRequested) return false;
   if (!underReview(board, task.task_id)) return true;
   postVerdict(team, task.task_id, verdict);

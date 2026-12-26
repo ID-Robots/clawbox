@@ -3013,6 +3013,47 @@ describe("picking a team back up after a restart (claimOrphanedTeams, resumeOrph
     expect(done.tasks[0].attempts).toBe(2);
   });
 
+  // A second restart cut the review done again after an unread one: that one ended failed, its output read.
+  async function cutAgain(shape: typeof noReviewers | null, second: Record<string, unknown>): Promise<Board> {
+    const board = await interruptedWithChecks({ verdict: "accepted", notes: "index is right", checks: results("pass", "pass", "pass") }, shape);
+    const { saveBoard, loadBoard } = await import("@/lib/coding-team-board");
+    const b = loadBoard(board.id)!;
+    b.runs.push({ id: "run-00000005", role: "reviewer", taskId: "t1" });
+    b.tasks[0].reviewRunId = "run-00000005";
+    saveBoard(b);
+    seq = 5;
+    Object.assign(runs.get("run-00000004")!, { status: "failed", outputUnread: true });
+    runs.set("run-00000005", { id: "run-00000005", directory: path.join(root, "site"), ...second });
+    return board;
+  }
+
+  it.each([
+    ["checker", noReviewers, null, "its checker gave no result for its acceptance checks (the checker ended without an answer). The plan asked for no reviewer run."],
+    ["reviewer", null, [{ status: "failed", error: "boom" }], "the reviewer did not finish."],
+  ] as const)("rejects and offers the task once more, never accepted by rule, when a second restart cut the %s's review done again after an unread one", async (who, shape, answers, said) => {
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    const board = await cutAgain(shape, { status: "failed", error: "The web server restarted.", summary: null });
+    if (answers) reviews = [...answers];
+    team.claimOrphanedTeams();
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    const done = await finished(board.id);
+    const why = `t1 was not accepted: the output of its ${who} (run-00000004) could not be read after a restart.`;
+    const first = done.log.find((e) => e.type === "review" && e.task_id === "t1")!;
+    expect(first.message).toMatch(/^Task t1 rejected: /);
+    const again = starts.filter((r) => (r.team as { role?: string; taskId?: string } | null)?.role === "worker" && (r.team as { taskId: string }).taskId === "t1");
+    expect(String(again.at(-1)?.task)).toContain(`${why} Its review done again gave no verdict either: ${said}`);
+    expect(done.tasks[0].attempts).toBe(2);
+  });
+
+  it("takes the answer of a checker's review done again after an unread one when a second restart left it readable", async () => {
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    const board = await cutAgain(noReviewers, { status: "completed", summary: JSON.stringify({ checks: results("pass", "pass", "pass") }) });
+    team.claimOrphanedTeams();
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    const done = await finished(board.id);
+    expect(done.tasks[0]).toMatchObject({ attempts: 1, review: { verdict: "accepted" }, acceptance: { state: "passed", checkerRunId: "run-00000005" } });
+  });
+
   it("offers a task once more, never accepted by rule, when its checker was passed over unread and its record names too few files for a checker", async () => {
     runner.getAcceptanceChecks.mockResolvedValue(true);
     const board = await interruptedWithChecks({ checks: results("pass", "pass", "pass") }, noReviewers);
