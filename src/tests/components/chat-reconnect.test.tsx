@@ -532,9 +532,19 @@ describe.each([
     await start(chat(), false);
     await advance(12 * 60_000);
     expect(screen.getByText("Could not connect to gateway")).toBeVisible();
-    box.up = true;
+    // The button starts the wait afresh, whichever of them it is: the gateway may still be starting.
+    const buttons = screen.getAllByText(/^chat\.(retry|reconnect)$/).length;
+    for (let at = 0; at < buttons; at++) {
+      await act(async () => { fireEvent.click(screen.getAllByText(/^chat\.(retry|reconnect)$/)[at]); });
+      await advance(30_000);
+      expect(screen.queryByText("Could not connect to gateway")).toBeNull();
+      await advance(12 * 60_000);
+      expect(screen.getByText("Could not connect to gateway")).toBeVisible();
+    }
     await act(async () => { fireEvent.click(screen.getAllByText(/^chat\.(retry|reconnect)$/)[0]); });
     await advance(5_000);
+    box.up = true;
+    await advance(20_000);
     expect(screen.getByText("Good morning.")).toBeVisible();
   });
 });

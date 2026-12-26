@@ -2676,7 +2676,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           )}
           {caps.hasLiveConnection && status === 'error' && !signedOut && (
             <button
-              onClick={connect}
+              onClick={() => { startingRetriesRef.current = 0; void connect() }}
               style={{
                 background: 'rgba(249,115,22,0.2)', border: '1px solid rgba(249,115,22,0.3)',
                 color: '#f97316', borderRadius: 6, padding: '2px 10px', cursor: 'pointer',
@@ -3028,7 +3028,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           <ChatConnectionLine
             away={away}
             error={status === 'error' ? errorMsg || t("chat.connectionFailed") : null}
-            onRetry={signedOut ? undefined : () => { void connect() }}
+            onRetry={signedOut ? undefined : () => { startingRetriesRef.current = 0; void connect() }}
             t={t}
           />
         </div>
