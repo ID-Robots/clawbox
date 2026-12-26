@@ -66,7 +66,7 @@ beforeEach(() => {
   stub("dpkg-query", `
     case "$*" in
       *binary:Package*) awk '{ print "installed " $1 }' "$D/installed" ;;
-      *) awk -v p="\${@: -1}" '$1 == p { printf "installed %s", $2 }' "$D/installed" ;;
+      *) awk -v p="\${@: -1}" -v end="$(case "$*" in *'\\n'*) echo nl ;; esac)" '$1 == p { printf "installed %s%s", $2, (end ? "\\n" : "") }' "$D/installed" ;;
     esac`);
   // What is held is not in the answer, and an install changes what is installed.
   stub("apt-get", `
@@ -78,6 +78,7 @@ beforeEach(() => {
       *--download-only*) [ ! -e "$D/download-slow" ] || exec sleep 20; [ ! -e "$D/download-fails" ] || { echo "E: Failed to fetch x"; exit 100; } ;;
       *upgrade)
         cp "$D/held" "$D/held-during-install"
+        cat "$D/install-says" 2>/dev/null
         [ ! -e "$D/install-fails" ] || { echo "E: Sub-process /usr/bin/dpkg returned an error code (1)"; exit 100; }
         open | while read -r _ name _ to _; do sed -i "s/^$name .*/$name \${to#(}/" "$D/installed"; done ;;
     esac`);
@@ -137,6 +138,8 @@ describe("os_updates_check", () => {
   it.each([
     "E: Failed to fetch https://deb.nodesource.com/node_24.x/dists/nodistro/InRelease  503",
     "W: GPG error: https://deb.nodesource.com/node_24.x nodistro InRelease: NO_PUBKEY 2F59B5F99B1BE0B4\nE: The repository 'https://deb.nodesource.com/node_24.x nodistro InRelease' is not signed.",
+    "E: Failed to fetch https://download.docker.com/linux/ubuntu/dists/jammy/InRelease  503",
+    "E: Failed to fetch https://ppa.launchpadcontent.net/x/y/ubuntu/dists/jammy/InRelease  503",
   ])("goes on when only another vendor's archive failed: %s", (said) => {
     writeFileSync(at("update-says"), `${said}\n`);
     expect(run("step_os_updates_check").status).toBe(0);
@@ -168,6 +171,20 @@ describe("os_updates_apply", () => {
     expect(status("apply")).toMatchObject({ phase: "failed", code: "install" });
     expect(status("apply").error).toContain("not installed: curl tzdata");
     expect(held()).toEqual([]);
+  });
+
+  it("does not call a failed install an apt lock because apt had waited for the lock first", () => {
+    writeFileSync(at("install-says"), "Waiting for cache lock: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 7 (apt-get)\n");
+    writeFileSync(at("install-fails"), "");
+    expect(run("step_os_updates_apply").status).not.toBe(0);
+    expect(status("apply")).toMatchObject({ phase: "failed", code: "install" });
+  });
+
+  it("reads back a package that is installed for two architectures", () => {
+    writeFileSync(at("installed"), `${text("installed")}curl 7.1\n`);
+    const r = run("step_os_updates_apply");
+    expect(r.status, r.stderr).toBe(0);
+    expect(status("apply")).toMatchObject({ phase: "done" });
   });
 
   it("stops a download that has used up its hour, before anything is installed", () => {

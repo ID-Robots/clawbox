@@ -5046,13 +5046,15 @@ os_updates_begin() {
 
   os_updates_apt update --error-on=any || rc=$?
   if [ "$rc" -ne 0 ]; then
-    if grep -q 'Could not get lock' "$OS_UPDATES_DIR/apt.out"; then os_updates_fail_locked; fi
+    if grep -q '^E: Could not get lock' "$OS_UPDATES_DIR/apt.out"; then os_updates_fail_locked; fi
     # Another vendor's archive being down, or its key expired, must not cost the
     # box Ubuntu's security updates. Ubuntu's own failing must not read as "up
     # to date", nor a failure that names no source.
     local said
     said="$(grep -E '^[WE]: .*https?://' "$OS_UPDATES_DIR/apt.out" | grep -v 'legacy trusted.gpg' || true)"
-    if [ -z "$said" ] || grep -Eq 'https?://[^ ]*/ubuntu(-ports)?([/ ]|$)' <<< "$said"; then
+    # Docker's archive and the PPAs have /ubuntu in their address too.
+    if [ -z "$said" ] || grep -Ev 'https?://([^/ ]*\.)?(docker\.com|launchpad\.net|launchpadcontent\.net)/' <<< "$said" \
+      | grep -Eq 'https?://[^ ]*/ubuntu(-ports)?([/ ]|$)'; then
       os_updates_fail offline "The package list could not be refreshed from Ubuntu's servers"
     fi
     echo "  Warning: a package source that is not Ubuntu's did not answer; going on with Ubuntu's" >&2
@@ -5134,7 +5136,7 @@ step_os_updates_apply() {
     [ "$left" -gt 0 ] || left=1
     OSU_LIMIT="$left" os_updates_apt "${upgrade[@]}" --download-only upgrade || rc=$?
     if [ "$rc" -ne 0 ]; then
-      if grep -q 'Could not get lock' "$OS_UPDATES_DIR/apt.out"; then os_updates_fail_locked; fi
+      if grep -q '^E: Could not get lock' "$OS_UPDATES_DIR/apt.out"; then os_updates_fail_locked; fi
       said="$(os_updates_apt_said)"
       [ "$rc" -ne 124 ] || said="it took longer than an hour. The next run goes on with what is already here"
       os_updates_fail download "The updates could not be downloaded: $said. Nothing was installed"
@@ -5143,13 +5145,14 @@ step_os_updates_apply() {
     OSU_STEP=install
     os_updates_write running
     os_updates_apt "${upgrade[@]}" upgrade || rc=$?
-    if [ "$rc" -ne 0 ] && grep -q 'Could not get lock' "$OS_UPDATES_DIR/apt.out"; then os_updates_fail_locked; fi
+    if [ "$rc" -ne 0 ] && grep -q '^E: Could not get lock' "$OS_UPDATES_DIR/apt.out"; then os_updates_fail_locked; fi
 
     # Read back from dpkg, never from apt-get's exit code alone.
     OSU_STEP=finish
     os_updates_write running
     while IFS=$'\t' read -r name _ to _; do
-      [ "$(dpkg-query -W -f '${db:Status-Status} ${Version}' "$name" 2>/dev/null || true)" = "installed $to" ] || missing="$missing $name"
+      # One line per architecture the package is installed for.
+      grep -Fxq -- "installed $to" <<< "$(dpkg-query -W -f '${db:Status-Status} ${Version}\n' "$name" 2>/dev/null || true)" || missing="$missing $name"
     done < <(awk -F'\t' -v OFS='\t' '$2 == "" { $2 = "-" } { print }' "$list")
     if [ "$rc" -ne 0 ] || [ -n "$missing" ]; then
       os_updates_fail install "Not every update was installed: $(os_updates_apt_said)${missing:+ (not installed:$missing)}"
