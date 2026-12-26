@@ -17,8 +17,8 @@ import { useEffect, useState } from "react";
  * the desktop always had.
  */
 
-/** Where "Get the full ClawBox" and the real-ClawBox-only pop-up's "Get ClawBox" go. */
-export const CLAWBOX_BUY_URL = "https://clawbox.com/buy/clawbox";
+// Kept in a module the server can read too (the Hermes chat route records it).
+export { CLAWBOX_BUY_URL } from "@/lib/max-subscription";
 
 /** Fired on `window` whenever the banner's height changes (to 0 when it goes). */
 export const TRIAL_BANNER_EVENT = "clawbox:trial-banner";
