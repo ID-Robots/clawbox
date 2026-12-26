@@ -17657,7 +17657,7 @@ function deliverRunMessages(run: CodingRun, state: LiveRun): RunMessageDelivery 
  * skills, never its start.
  */
 function spawnSkills(run: CodingRun, hookSettings: string | null): RunSkills | null {
-  if (run.readOnly || run.acceptanceOf !== null) return null;
+  if (run.readOnly || run.acceptanceOf !== null || isTeamChecker(run)) return null;
   if (configGetKnownSync(`${PREFERENCE_KEY_PREFIX}${CODING_SKILLS_FLAG_PREF}`).value !== true) return null;
   const enabled = enabledCodingSkillsFrom(configGetKnownSync(CODING_AGENT_SKILLS_CONFIG_KEY).value);
   if (enabled.length === 0) return null;

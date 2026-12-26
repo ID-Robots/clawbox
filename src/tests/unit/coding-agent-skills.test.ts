@@ -161,8 +161,11 @@ describe("a run with one bundled skill switched on", () => {
     expect(await argvOf({ "pref:ui_coding_skills": false, coding_agent_skills: [ID] })).toEqual(off);
   });
 
-  it("goes to no run that only reads or judges", async () => {
-    for (const input of [{ readOnly: true }, { acceptanceOf: "run-abcd1234" }]) {
+  it("goes to no run that only reads or judges, a team's checker included", async () => {
+    const { CHECKER_BRIEF } = await import("@/lib/coding-acceptance");
+    // A team's checker in a throwaway checkout: it may write there, so nothing but its brief says it judges.
+    const teamChecker = { extraBrief: CHECKER_BRIEF, team: { id: "team-abcd1234", role: "reviewer" as const, taskId: null } };
+    for (const input of [{ readOnly: true }, { acceptanceOf: "run-abcd1234" }, teamChecker]) {
       await argvOf({}, input);
       const off = await argvOf({}, input);
       expect(off.join("\n")).not.toMatch(/\bSkill\b/);
