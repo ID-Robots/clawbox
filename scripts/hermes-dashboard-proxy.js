@@ -687,6 +687,19 @@ function forward(req, res, injected, bodyBuf, allowRelogin) {
   upstream.on("close", clearHeaderDeadline);
   // Sink for any late stream error on the client connection, same reasoning.
   res.on("error", () => {});
+  // Nobody reads the rest once the client's connection has closed under an
+  // unfinished answer — a closed tab, a session the watch cut — so the dashboard's
+  // connection goes too. An answer that finished also closes, and is left alone.
+  // A request already here in full is still handed over first: it may be a write.
+  const cutUpstream = () => {
+    if (res.writableFinished) return;
+    if (upstream.writableEnded && !upstream.writableFinished) upstream.once("finish", () => upstream.destroy());
+    else upstream.destroy();
+  };
+  // Gone before this was sent (a sign-in was brokered first): the dashboard
+  // still gets the request, and its answer is dropped.
+  if (res.destroyed) upstream.once("response", cutUpstream);
+  else res.once("close", cutUpstream);
 
   if (bodyBuf === undefined) {
     req.pipe(upstream);
@@ -843,6 +856,13 @@ function handleRequest(req, res) {
     });
     res.end("Unauthorized — sign in to ClawBox first.");
     return;
+  }
+
+  // A paired phone's answer still being sent is held to the socket watch too,
+  // as on :80 (TASK-3923).
+  const session = ownerSession(req.headers.cookie);
+  if (session?.pd) {
+    res.once("close", upgradeSessionWatch.watch(req.headers.cookie, session, () => res.destroy()));
   }
 
   // Browser already holds a Hermes session — pass through untouched. Bodyless

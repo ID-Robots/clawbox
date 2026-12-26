@@ -337,6 +337,9 @@ const TURN_SPINNER_STYLE: React.CSSProperties = { width: 12, height: 12, border:
 // into a mascot bag that must be in the UI locale. The server deletes the
 // legacy KV key on first read.
 
+/** The install a Hermes role's tab was opened on, or the read that still has to say it: see `tabInstallsRef` and `roleAsksRef`. */
+export type RoleTabInstall = number | Promise<ReadonlyMap<string, number> | null>
+
 interface ChatPopupProps {
   isOpen: boolean
   /**
@@ -421,8 +424,10 @@ interface ChatPopupProps {
   windowTitle?: string
   /** Where this window first stands, chosen by the chat it was opened from. */
   windowAt?: { x: number; y: number } | null
+  /** Whose chat a role's tab was when it was opened in this window (TASK-3935). */
+  windowInstall?: RoleTabInstall
   /** The main chat's "Open in new window": the desktop opens a window for the session. */
-  onOpenInWindow?: (session: string, title: string, at: { x: number; y: number } | null) => void
+  onOpenInWindow?: (session: string, title: string, at: { x: number; y: number } | null, install?: RoleTabInstall) => void
   /** A tab left the main chat's strip (closed here or on another device): its window, if any, closes with it. */
   onTabGone?: (session: string) => void
 }
@@ -1082,7 +1087,7 @@ function shownCodingCardIds(transcript: HTMLElement | null): string[] {
   return Array.from(transcript.querySelectorAll(CODING_CARD_SELECTOR), el => el.getAttribute('data-run-id') ?? '')
 }
 
-function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow, onTabGone }: ChatPopupProps) {
+function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, windowInstall, onOpenInWindow, onTabGone }: ChatPopupProps) {
   const { t, locale } = useT()
   // A tab opened in a window of its own (see `windowSession`). Fixed for the
   // popup's life: the desktop mounts one popup per window.
@@ -2305,11 +2310,12 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // The install each Hermes role tab was opened on, by tab key: what it names in
   // its reset and Stop, so the box refuses them once the role was installed
   // again. Set once: a later read of the list (the menu, a change) does not move
-  // an open tab to the new install, only asking for the role's chat does.
-  const tabInstallsRef = useRef<Map<string, number>>(new Map())
+  // an open tab to the new install, only asking for the role's chat does. A tab's
+  // own window starts with what the chat it was opened from knew.
+  const tabInstallsRef = useRef<Map<string, number>>(new Map(windowSession && typeof windowInstall === 'number' ? [[windowSession, windowInstall]] : []))
   // The read a role's chat was asked for with, by tab key, until it answers with the role's install: that
   // answer is what the tab is bound to, and what its reset, Stop and close wait for.
-  const roleAsksRef = useRef<Map<string, Promise<ReadonlyMap<string, number> | null>>>(new Map())
+  const roleAsksRef = useRef<Map<string, Promise<ReadonlyMap<string, number> | null>>>(new Map(windowSession && typeof windowInstall === 'object' ? [[windowSession, windowInstall]] : []))
   const bindRoleTabs = useCallback(() => {
     for (const tab of tabsRef.current) {
       const install = tab.agent ? roleInstallsRef.current.get(tab.agent) : undefined
@@ -6833,6 +6839,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // owner may be in another tab by the time the reply lands, and painting
     // it there would put one conversation inside another.
     const keyAtSend = sessionKeyRef.current
+    const roleAtSend = roleTabIdentity(keyAtSend)
     if (!attach) {
       // Tell the box this is where the owner is now, so the phone (or the
       // desktop) they pick up next opens this conversation (TASK-1364). Best
@@ -6938,6 +6945,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           idempotencyKey,
           // Every try to the conversation it was typed in, a tab switch during the wait included.
           sessionKey: keyAtSend,
+          role: roleAtSend,
           // Ignored by a harness with no such dial. Read here, at send time, so a
           // pill changed mid-run applies to the NEXT turn rather than
           // retroactively to this one.
@@ -7147,7 +7155,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // where the batch card appears.
     void settleEmailDrafts()
     runIdRef.current = null
-  }, [adapter, applyToolEvent, nudgeCodingAgent, refreshCodingAgent, nudgeClawdleCards, clearToolCalls, clearClarifies, settleEmailDrafts, settleRun, applyStreaming, refreshChatModelState, noteConversationModel])
+  }, [adapter, applyToolEvent, nudgeCodingAgent, refreshCodingAgent, nudgeClawdleCards, clearToolCalls, clearClarifies, settleEmailDrafts, settleRun, applyStreaming, refreshChatModelState, noteConversationModel, roleTabIdentity])
   useEffect(() => { dispatchTurnRef.current = dispatchTurn }, [dispatchTurn])
 
   // Follow a turn the box is still running for the conversation on screen
@@ -7406,11 +7414,12 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // sendingRef guards the commit-lag case: a send that started between this
     // commit and now (stale-window Enter) is invisible to the `sending` state
     // this effect closed over, and draining on top of it would double-start.
-    if (sending || sendingRef.current || queuedSends.length === 0) return
+    // A role's tab whose role is gone sends nothing: its queue stays, to call off or for the role's return.
+    if (sending || sendingRef.current || queuedSends.length === 0 || goneRole) return
     const [next, ...rest] = queuedSends
     setQueuedSends(rest)
     startRun(next.text, next.attachments, { voice: next.voice === true, asked: next.asked === true })
-  }, [sending, queuedSends, startRun])
+  }, [sending, queuedSends, startRun, goneRole])
 
   const cancelQueuedSend = useCallback((id: string) => {
     setQueuedSends(prev => prev.filter(q => q.id !== id))
@@ -8892,7 +8901,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       : panelMode ? (dockSide === 'left' ? r.right + DESKTOP_GAP : Math.max(VIEWPORT_MARGIN, leftOf))
       : leftOf >= VIEWPORT_MARGIN ? leftOf : r.right + DESKTOP_GAP
     const at = r ? clampFloatingRect({ x, y: r.top, width: size.w, height: size.h }, VIEWPORT_MARGIN) : null
-    onOpenInWindow(activeTabKey, activeTabLabel, at)
+    onOpenInWindow(activeTabKey, activeTabLabel, at, roleAsksRef.current.get(activeTabKey) ?? roleTabIdentity(activeTabKey).install)
     void switchSession(mainSessionKey)
   }
   const shownSessionKey = activeTabKey ?? mainSessionKey
@@ -9471,6 +9480,12 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             </button>
             {roleMenuOpen && (
               <div
+                // The popup clips what leaves it: no taller than the room under the button.
+                ref={(menu) => {
+                  const popup = popupRef.current?.getBoundingClientRect()
+                  const button = roleMenuRef.current?.getBoundingClientRect()
+                  if (menu && popup && button) menu.style.maxHeight = `${Math.min(320, popup.bottom - button.bottom - 12)}px`
+                }}
                 role="group"
                 aria-label={t('agentRoles.chatMenu')}
                 data-testid="chat-role-menu"

@@ -296,6 +296,8 @@ export interface TurnRequest {
    * been cleared or deleted since, by whichever window or device.
    */
   readonly clears?: number;
+  /** Whose chat `sessionKey` was when the turn was typed, for an agent role's tab on Hermes. */
+  readonly role?: RoleTabIdentity;
 }
 
 /**
