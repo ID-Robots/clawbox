@@ -489,8 +489,10 @@ describe("switching Local-only on and off on Hermes", () => {
     await post(true);
     fs.rmSync(LAYER);
     expect(await claimed()).toBe(false);
-    fs.writeFileSync(LAYER, '{"model":{"provider":"clawlocal"}}');
-    expect(await claimed()).toBe(false);
+    for (const model of [undefined, "", 42]) {
+      fs.writeFileSync(LAYER, JSON.stringify({ model: { provider: "clawlocal", default: model } }));
+      expect(await claimed()).toBe(false);
+    }
     await post(true);
     expect(await claimed()).toBe(true);
     await writeCloudAiLock({ locked: false, pinned: false });

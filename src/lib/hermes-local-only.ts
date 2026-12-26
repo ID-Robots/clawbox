@@ -275,7 +275,8 @@ async function readLayer(): Promise<ReturnType<typeof layerFor> | null> {
 export async function hermesLocalOnlyModel(): Promise<string | null> {
   if (!(await get(MODE_KEY)) || !(await isCloudAiLocked())) return null;
   const layer = await readLayer();
-  return (layer?.model?.provider === HERMES_LOCAL_PROVIDER && layer.model.default) || null;
+  const model: unknown = layer?.model?.provider === HERMES_LOCAL_PROVIDER ? layer.model.default : null;
+  return typeof model === "string" && model ? model : null;
 }
 
 /** A switch-on has something to give back, finished or not: this harness and its model have to stay until it did. */
