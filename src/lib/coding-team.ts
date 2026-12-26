@@ -457,14 +457,6 @@ const live = teamStore.live;
  */
 const sweeping = teamStore.sweeping;
 
-/**
- * Teams that may wait at once behind the ones working. As many teams work at
- * a time as the owner's teams-at-once setting allows (one by default, one on
- * battery), one per project unless teams per project is `multi` — and a queue
- * is a promise to start each of them unattended, in order; beyond this the
- * caller is told to wait.
- */
-export const MAX_QUEUED_TEAMS = 5;
 /** How soon a queued team is looked at again when its turn came while the coding agent was switched off. */
 const TEAM_QUEUE_RETRY_MS = 60_000;
 
@@ -775,8 +767,7 @@ async function fetchKept(kept: ReturnType<typeof ec2KeptWork>[number]): Promise<
  * ahead of it: the board is saved `queued` and started by the box itself, the
  * oldest that may start first, when the teams ahead of it settle
  * (`startNextQueuedTeam`), across a restart too. Refuses while the switch is
- * off, for a folder a run could not be pointed at, and past MAX_QUEUED_TEAMS
- * waiting.
+ * off and for a folder a run could not be pointed at; any number may wait.
  */
 export async function startTeam(input: StartTeamInput): Promise<TeamView> {
   if (!(await isCodingAgentEnabled())) {
@@ -823,9 +814,6 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
   const turn = waiting.some((q) => "copy" in teamTurn(q, limit, perProject, homes))
     ? { wait: `Waiting behind ${waiting.length} queued team(s)` }
     : teamTurn({ projectId, directory }, limit, perProject, homes);
-  if ("wait" in turn && waiting.length >= MAX_QUEUED_TEAMS) {
-    throw new CodingAgentError("busy", `There are already ${MAX_QUEUED_TEAMS} coding teams waiting on this ClawBox. Wait for the queue to move, or ask the owner to cancel one.`);
-  }
 
   // The owner's team is created in the owner's name; the assistant's by the
   // system on its behalf — the audit says which, and the routes gate on it.
@@ -1335,12 +1323,17 @@ export async function waitForTeam(id: string, timeoutMs: number): Promise<TeamVi
   return getTeam(id);
 }
 
+/**
+ * The newest `limit` teams, and every one not settled (queued or at work)
+ * past them: any number may wait, and the teams at work are older than the
+ * ones queued behind them (TASK-4006).
+ */
 export function listTeams(limit = 20): TeamView[] {
   const boards = listBoards();
   // The queue's order once per list, from the boards already read — not one
   // directory scan per queued team.
   const queue = boards.filter((b) => b.status === "queued").sort((a, b) => a.createdAt - b.createdAt).map((b) => b.id);
-  return boards.slice(0, limit).map((b) => live.get(b.id)?.board ?? settleOrphan(b)).map((b) => snapshot(b, queue));
+  return boards.filter((b, index) => index < limit || !isSettledStatus(b.status)).map((b) => live.get(b.id)?.board ?? settleOrphan(b)).map((b) => snapshot(b, queue));
 }
 
 /** The team a run belongs to, for the run page's chip. */
