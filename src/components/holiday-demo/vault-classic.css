@@ -5,12 +5,12 @@
 html[data-vault-look="classic"] {
   --bg: #1a1918; --bg-2: #151413; --panel: #211f1e; --panel-2: #2a2826; --line: rgba(236, 230, 218, 0.1); --line-2: rgba(236, 230, 218, 0.18);
   --text: #f5f3ec; --muted: #9d998f; --accent: #e8692c; --accent-2: #e8692c; --ok: #a5bd88; --warn: #d9b06a; --bad: #e59a8a; --radius: 12px;
-  --v-on-accent: #1a0f07; --v-over: #33302d; --v-side: #151413; --v-soft: #ddd8cb; --v-paper: #211f1e; --v-float: 0 16px 40px rgba(0, 0, 0, 0.45); --v-danger: #a83b2c;
+  --v-on-accent: #1a0f07; --v-over: #33302d; --v-nav-on: #2f2c2a; --v-side: #151413; --v-soft: #ddd8cb; --v-paper: #211f1e; --v-float: 0 16px 40px rgba(0, 0, 0, 0.45); --v-danger: #a83b2c;
 }
 html[data-vault-look="classic"][data-vault-theme="light"] {
   --bg: #f7f5ef; --bg-2: #f3f0e8; --panel: #ffffff; --panel-2: #ffffff; --line: rgba(45, 40, 30, 0.13); --line-2: rgba(45, 40, 30, 0.24);
   --text: #1b1a18; --muted: #69655b; --accent: #c2500f; --accent-2: #c2500f; --ok: #4a6330; --warn: #7d5410; --bad: #a43424;
-  --v-on-accent: #ffffff; --v-over: #efece4; --v-side: #efece4; --v-soft: #3d3a34; --v-paper: #ffffff; --v-float: 0 16px 40px rgba(45, 40, 30, 0.24); --v-danger: #a43424; color-scheme: light;
+  --v-on-accent: #ffffff; --v-over: #efece4; --v-nav-on: #e3dfd4; --v-side: #efece4; --v-soft: #3d3a34; --v-paper: #ffffff; --v-float: 0 16px 40px rgba(45, 40, 30, 0.24); --v-danger: #a43424; color-scheme: light;
 }
 html[data-vault-look="classic"] {
   --background: var(--bg);
@@ -29,8 +29,8 @@ html[data-vault-look="classic"] {
   .gate-card { background: var(--v-paper); border-radius: 16px; box-shadow: none; }
   .gate-logo { box-shadow: none; }
   .nav { background: var(--v-side); }
-  .nav-item:hover { background: var(--v-over); }
-  .nav-item.active { background: var(--v-over); border-color: transparent; box-shadow: none; }
+  .nav-item:hover { background: var(--v-nav-on); }
+  .nav-item.active { background: var(--v-nav-on); border-color: transparent; box-shadow: none; }
   .entry-item:hover, .entry-item.selected { background: var(--v-over); border-color: transparent; }
   .avatar { background: #934434; color: #fbf6ea; font-weight: 650; }
   .avatar.alt1 { background: #45413d; }
