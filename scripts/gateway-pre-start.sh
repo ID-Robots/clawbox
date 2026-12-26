@@ -4540,6 +4540,9 @@ def _clawbox_media_lock_pass():
     try:
         with os.fdopen(os.open(_held_path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as _fh:
             json.dump(_next, _fh)
+            # On the disk before the config goes on without them: a power cut must not leave this one empty.
+            _fh.flush()
+            os.fsync(_fh.fileno())
         os.replace(_held_path + ".tmp", _held_path)
     except OSError as _exc:
         # Taking them out would lose them, leaving them in would break the lock:

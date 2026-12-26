@@ -5,6 +5,8 @@ import { transcriptClears } from "@/lib/harness/transcript-store";
 import { hermesSpeaksReplies } from "@/lib/hermes-tts";
 import { openclawIsAbsent } from "@/lib/openclaw-config";
 import { GatewayRpcError, gatewayWsCall } from "@/lib/openclaw-gateway-ws";
+import { readSttEndpoint } from "@/lib/stt-endpoint";
+import { localSttInstalled } from "@/lib/stt-local";
 import { probeBox } from "@/lib/voice-box";
 import { buildVoiceOutputStatus, DEFAULT_VOICE_STATE } from "@/lib/voice-output";
 import { CALL_LIVE_MODEL, CALL_LIVE_PROVIDER } from "./engine";
@@ -149,6 +151,11 @@ async function canSpeak(harness: "openclaw" | "hermes"): Promise<boolean> {
   }
 }
 
+/** Under the lock the ClawBox AI credential reads as absent; the owner's own server or the box's Whisper still writes. */
+async function transcribesItself(): Promise<boolean> {
+  return (await readSttEndpoint()) !== null || (await localSttInstalled()).installed;
+}
+
 export async function readCallReadiness(
   sessionKey: string,
   { fresh = false, waitMs = CALL_READINESS_WAIT_MS }: { fresh?: boolean; waitMs?: number } = {},
@@ -159,7 +166,7 @@ export async function readCallReadiness(
   const locked = await isCloudAiLocked();
   const [settings, canTranscribe, speaks, facts] = await Promise.all([
     readCallSettings(),
-    hasClawaiToken().catch(() => false),
+    (locked && harness === "openclaw" ? transcribesItself() : hasClawaiToken()).catch(() => false),
     canSpeak(harness),
     liveSupported && !locked
       ? liveFacts(sessionKey, waitMs, fresh)
