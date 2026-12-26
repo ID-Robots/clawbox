@@ -14,6 +14,7 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 const box = vi.hoisted(() => ({
   owner: true,
   updateRunning: false,
+  startsMeanwhile: false,
   startRootStep: vi.fn(),
   recordAudit: vi.fn(async () => {}),
 }));
@@ -22,7 +23,10 @@ vi.mock("@/lib/route-auth", () => ({
   requireSession: async () => (box.owner ? null : new Response("{}", { status: 403 })),
 }));
 vi.mock("@/lib/audit-log", () => ({ auditActorOf: async () => "clawbox", recordAudit: box.recordAudit }));
-vi.mock("@/lib/updater", () => ({ startWouldOverlapUpdate: async () => box.updateRunning }));
+vi.mock("@/lib/updater", () => ({
+  startWouldOverlapUpdate: async () => box.updateRunning,
+  updateOwned: () => box.updateRunning || box.startsMeanwhile,
+}));
 vi.mock("@/lib/root-step-runner", () => ({ startRootStep: box.startRootStep, rootStepImplementedHere: () => null }));
 vi.mock("@/lib/root-step-journal", async (original) => ({
   ...(await original<typeof import("@/lib/root-step-journal")>()),
@@ -52,6 +56,7 @@ beforeEach(async () => {
   delete (globalThis as Record<symbol, unknown>)[Symbol.for("clawbox.osUpdates")];
   box.owner = true;
   box.updateRunning = false;
+  box.startsMeanwhile = false;
   box.startRootStep.mockReset().mockImplementation(async () => { record("apply", {}); });
   box.recordAudit.mockClear();
   vi.resetModules();
@@ -69,6 +74,14 @@ afterEach(async () => {
 describe("POST /setup-api/update/ubuntu", () => {
   it("is refused while a ClawBox update runs, and starts no root step", async () => {
     box.updateRunning = true;
+    const res = await post("apply");
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "clawbox_update" });
+    expect(box.startRootStep).not.toHaveBeenCalled();
+  });
+
+  it("is refused when a ClawBox update starts while the question is being answered", async () => {
+    box.startsMeanwhile = true;
     const res = await post("apply");
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ code: "clawbox_update" });

@@ -6242,7 +6242,7 @@ const runtime = processRuntime[runtimeKey] ??= {
  * as much as during one, so nothing starts a run beside that unit. Truthy, not
  * `!== null`: a fresh process's runtime has no recheck field at all.
  */
-function updateOwned(): boolean {
+export function updateOwned(): boolean {
   return runtime.running || runtime.continuationInFlight !== null || Boolean(runtime.continuationRecheck);
 }
 

@@ -5004,7 +5004,7 @@ os_updates_recover_holds() {
 # apt-get with its output live in the step's log and a copy to read the reason from.
 os_updates_apt() {
   LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l UCF_FORCE_CONFFOLD=1 \
-    apt-get -o DPkg::Lock::Timeout=120 -o Dpkg::Use-Pty=0 "$@" 8>&- 2>&1 | tee "$OS_UPDATES_DIR/apt.out"
+    ${OSU_LIMIT:+timeout "$OSU_LIMIT"} apt-get -o DPkg::Lock::Timeout=120 -o Dpkg::Use-Pty=0 "$@" 8>&- 2>&1 | tee "$OS_UPDATES_DIR/apt.out"
   return "${PIPESTATUS[0]}"
 }
 
@@ -5110,7 +5110,7 @@ step_os_updates_check() {
 
 step_os_updates_apply() {
   (
-    local list="$OS_UPDATES_DIR/apply.list" name to missing="" rc=0
+    local list="$OS_UPDATES_DIR/apply.list" name to missing="" rc=0 left said
     local -a upgrade=(-y --with-new-pkgs -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
     os_updates_begin apply
     if [ ! -s "$list" ]; then
@@ -5128,9 +5128,16 @@ step_os_updates_apply() {
     # drops leaves the box as it was.
     OSU_STEP=download
     os_updates_write running
-    if ! os_updates_apt "${upgrade[@]}" --download-only upgrade; then
+    # Done within an hour of the start, or not today: systemd stops this unit
+    # after two (TimeoutStartSec), and that must not land inside an install.
+    left=$((OSU_STARTED + 3600 - $(date +%s)))
+    [ "$left" -gt 0 ] || left=1
+    OSU_LIMIT="$left" os_updates_apt "${upgrade[@]}" --download-only upgrade || rc=$?
+    if [ "$rc" -ne 0 ]; then
       if grep -q 'Could not get lock' "$OS_UPDATES_DIR/apt.out"; then os_updates_fail_locked; fi
-      os_updates_fail download "The updates could not be downloaded: $(os_updates_apt_said). Nothing was installed"
+      said="$(os_updates_apt_said)"
+      [ "$rc" -ne 124 ] || said="it took longer than an hour. The next run goes on with what is already here"
+      os_updates_fail download "The updates could not be downloaded: $said. Nothing was installed"
     fi
 
     OSU_STEP=install

@@ -14,7 +14,7 @@ import { osUpdateStatus, startOsUpdate } from "@/lib/os-updates";
 import { hasOwnerSession } from "@/lib/owner-session";
 import { requireSession } from "@/lib/route-auth";
 import { isSameOriginRequest } from "@/lib/same-origin";
-import { startWouldOverlapUpdate } from "@/lib/updater";
+import { startWouldOverlapUpdate, updateOwned } from "@/lib/updater";
 
 export const dynamic = "force-dynamic";
 
@@ -38,10 +38,11 @@ export async function POST(request: Request) {
   if (action !== "check" && action !== "apply") {
     return refuse(400, "bad_action", "action must be \"check\" or \"apply\"");
   }
-  if (await startWouldOverlapUpdate()) {
+  const who = await auditActorOf(request);
+  // Asked once more after the await: nothing may come between that answer and the claim below.
+  if ((await startWouldOverlapUpdate()) || updateOwned()) {
     return refuse(409, "clawbox_update", "A ClawBox update is running. Update Ubuntu when it has finished.");
   }
-  const who = await auditActorOf(request);
   if (!startOsUpdate(action, who)) {
     return refuse(409, "running", "An Ubuntu update is already running.");
   }

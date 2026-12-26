@@ -75,7 +75,7 @@ beforeEach(() => {
     case "$*" in
       "-s "*) open ;;
       *" update"*|"update"*) cat "$D/update-says" 2>/dev/null; [ ! -e "$D/update-says" ] ;;
-      *--download-only*) [ ! -e "$D/download-fails" ] || { echo "E: Failed to fetch x"; exit 100; } ;;
+      *--download-only*) [ ! -e "$D/download-slow" ] || exec sleep 20; [ ! -e "$D/download-fails" ] || { echo "E: Failed to fetch x"; exit 100; } ;;
       *upgrade)
         cp "$D/held" "$D/held-during-install"
         [ ! -e "$D/install-fails" ] || { echo "E: Sub-process /usr/bin/dpkg returned an error code (1)"; exit 100; }
@@ -167,6 +167,17 @@ describe("os_updates_apply", () => {
     expect(run("step_os_updates_apply").status).not.toBe(0);
     expect(status("apply")).toMatchObject({ phase: "failed", code: "install" });
     expect(status("apply").error).toContain("not installed: curl tzdata");
+    expect(held()).toEqual([]);
+  });
+
+  it("stops a download that has used up its hour, before anything is installed", () => {
+    writeFileSync(at("download-slow"), "");
+    // The clock an hour less two seconds on, once the run has noted its start.
+    const r = run("step_os_updates_apply", 'date() { echo $(( $(command date "$@") + ${OSU_STARTED:+3598}+0 )); }');
+    expect(r.status).not.toBe(0);
+    expect(status("apply")).toMatchObject({ phase: "failed", step: "download", code: "download" });
+    expect(status("apply").error).toContain("longer than an hour");
+    expect(text("installed")).toContain("curl 7.1");
     expect(held()).toEqual([]);
   });
 

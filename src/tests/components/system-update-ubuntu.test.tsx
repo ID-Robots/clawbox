@@ -74,6 +74,26 @@ describe("SystemUpdateApp — Ubuntu updates", () => {
     await waitFor(() => expect(screen.getByTestId("ubuntu-update-error")).toHaveTextContent("A ClawBox update is running."));
   });
 
+  it("asks again when the first read, or the one after a start, gets no answer", async () => {
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    let down = true;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (down && !init?.method && String(input).includes("/setup-api/update/ubuntu")) throw new TypeError("fetch failed");
+      return real(input, init);
+    });
+    ubuntu = listed;
+    render(<SystemUpdateApp />);
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith("/setup-api/update/ubuntu", { cache: "no-store" }));
+    down = false;
+    fireEvent.click(await screen.findByRole("button", { name: "Update Ubuntu" }, { timeout: 4_000 }));
+    answer = () => { down = true; return new Response('{"started":true}'); };
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Install updates" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    ubuntu = { ...listed, running: { action: "apply", step: "download", detail: "", packages: [] } };
+    down = false;
+    expect(await screen.findByTestId("ubuntu-update-progress", {}, { timeout: 4_000 })).toBeInTheDocument();
+  });
+
   it("draws nothing on a PC whose install has no such step", async () => {
     ubuntu = { ...idle, supported: false };
     render(<SystemUpdateApp />);

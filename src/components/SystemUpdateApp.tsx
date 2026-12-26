@@ -1106,10 +1106,13 @@ function UbuntuUpdateCard() {
   const [logOpen, setLogOpen] = useState(false);
   // An install seen from this screen: its log is the newest one on the box.
   const [followed, setFollowed] = useState(false);
+  // The last read got no answer: asked again until one comes. A refusal (4xx) is an answer.
+  const [unread, setUnread] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
       const res = await fetch(UBUNTU_ENDPOINT, { cache: "no-store" });
+      setUnread(res.status >= 500);
       const data = (res.ok ? await res.json() : null) as UbuntuStatus | null;
       if (typeof data?.supported !== "boolean") return;
       setStatus(data);
@@ -1117,12 +1120,13 @@ function UbuntuUpdateCard() {
       if (!data.rebootRequired) setRestarting(false);
     } catch {
       /* The box is not answering (a restart): what was last seen stays, and the poll asks again. */
+      setUnread(true);
     }
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
-  const polling = !!status?.running || restarting;
+  const polling = !!status?.running || restarting || unread;
   useEffect(() => {
     if (!polling) return;
     const id = window.setInterval(() => void refresh(), UBUNTU_POLL_MS);
