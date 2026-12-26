@@ -7,13 +7,14 @@ import {
   lockoutBuckets,
   reproveOwnerPassword,
 } from "@/lib/password-reprove";
+import { osUpdateInstalling, OS_UPDATE_INSTALLING } from "@/lib/os-updates";
 import { resetUpdateState } from "@/lib/updater";
 import { DATA_DIR } from "@/lib/config-store";
 import { CLAWKEEP_DATA_DIR } from "@/lib/clawkeep";
 import { getSystemUsername } from "@/lib/auth";
 import { CHPASSWD_INPUT_PATH, CHPASSWD_SERVICE_NAME, CHPASSWD_STEP, chpasswdRecord } from "@/lib/chpasswd";
 import { FACTORY_DEFAULT_PASSWORD } from "@/lib/system-password";
-import { FACTORY_RESET_CONFIRMATION, isFactoryResetConfirmed } from "@/lib/factory-reset";
+import { FACTORY_RESET_CONFIRMATION, isFactoryResetConfirmed, resetFlight } from "@/lib/factory-reset";
 import { readEdition } from "@/lib/edition-source";
 import { startOllamaService } from "@/lib/local-ai-runtime";
 import { execFile as execFileCb } from "child_process";
@@ -757,18 +758,6 @@ async function resetSystemPasswordToDefault(): Promise<void> {
   }
 }
 
-/** Whether a factory reset is running in this process — one flag for every route bundle's copy. */
-function resetFlight(): { running: boolean } {
-  const g = globalThis as unknown as Record<symbol, { running: boolean } | undefined>;
-  const key = Symbol.for("clawbox.factoryReset.running");
-  let state = g[key];
-  if (!state) {
-    state = { running: false };
-    g[key] = state;
-  }
-  return state;
-}
-
 function scheduleReboot(): void {
   setTimeout(async () => {
     try {
@@ -856,6 +845,11 @@ export async function POST(request: Request) {
       { error: "A factory reset is already running on this ClawBox.", code: "reset_in_progress" },
       { status: 409 },
     );
+  }
+  // It ends in a reboot, which must not land inside a package install.
+  if (osUpdateInstalling()) {
+    await padResponseTime(startedAt);
+    return NextResponse.json({ error: OS_UPDATE_INSTALLING, code: "ubuntu_update" }, { status: 409 });
   }
   flight.running = true;
   let wentThrough = false;

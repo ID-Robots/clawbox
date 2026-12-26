@@ -20,6 +20,7 @@
 // about it — send it again — so the fallback says that rather than apologising.
 import { redactCredentialShapes, redactQuotedCredentialValues } from "@/lib/incident-sanitize";
 import { sanitizeErrorMessage } from "@/lib/safe-error-text";
+import { isSessionPreparationRefusal } from "@/lib/chat-gateway-starting";
 import {
   formatFreesUpAt,
   isTrialAiCapRefusal,
@@ -992,7 +993,7 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
     const described = describeProviderFailure(context);
     if (described) return described;
   }
-  if (!text || isGatewayShrug(text)) return GENERIC;
+  if (!text || isGatewayShrug(text) || isSessionPreparationRefusal(text)) return GENERIC;
   const safe = sanitizeErrorMessage(text);
   // A message that passes the leak rules is worth showing: "Request exceeds the
   // size limit" tells the customer what to change, and replacing it with the
