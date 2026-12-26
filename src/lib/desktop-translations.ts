@@ -286,6 +286,7 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "tray.batteryHoursMinutes": "{hours} h {minutes} min",
     "tray.batteryMinutes": "{minutes} min",
     "desktop.toast.dismiss": "Dismiss",
+    "desktop.toast.birthday": "{name} is {age} old today. Happy birthday!",
     "desktop.toast.openSettings": "Open Settings → {section}",
     "desktop.trial.bannerText": "This is the test version of ClawBox.",
     "desktop.trial.bannerBuy": "Get the full ClawBox",

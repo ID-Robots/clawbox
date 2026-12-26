@@ -75,6 +75,8 @@ import { CHANNEL_SETUP_GROUP } from "@/lib/background-task-kinds";
 import { settingsJobFetch, type SettingsJob } from "@/lib/settings-job-client";
 import { customWallpaperId, customWallpaperIndex } from "@/lib/custom-wallpapers";
 import { readTrialPasswordPending } from "@/lib/trial-client";
+import { clockLocaleTag } from "@/lib/use-desktop-clock";
+import { formatAge, formatDay, type SystemAge } from "@/lib/system-age";
 import { SCREENSAVER_MAX_MINUTES, SCREENSAVER_MIN_MINUTES } from "./Screensaver";
 
 /* ── Types ── */
@@ -1060,6 +1062,16 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   // Which commit this box is really running, and whether that agrees with the
   // code on its disk. Fetched only where it is shown (About + System).
   const buildIdentity = useBuildIdentity(!orgMember && (section === "system" || section === "about"));
+  // How old this ClawBox is, for About; null on a box that never saved the day.
+  const [systemAge, setSystemAge] = useState<(SystemAge & { since: string }) | null>(null);
+  useEffect(() => {
+    if (!boxReads || section !== "about") return;
+    fetch("/setup-api/system/age", { cache: "no-store" })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => setSystemAge(typeof data?.age?.since === "string" ? data.age : null))
+      .catch(() => {});
+  }, [boxReads, section]);
+  const ageLocale = clockLocaleTag(locale, typeof navigator === "undefined" ? undefined : navigator.languages);
   // `processes` has always been the by-CPU list, so a server that predates the
   // second ordering simply has no memory view to switch to.
   const processRows = (processOrder === "mem" ? stats?.processesByMemory : stats?.processes) ?? stats?.processes ?? [];
@@ -7221,6 +7233,13 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
                   <span className="text-[var(--text-muted)]">{t("settings.platform")}</span>
                   <span className="text-[var(--text-primary)]">{stats ? `${stats.overview.arch} ${stats.overview.platform}` : "..."}</span>
                 </div>
+                {systemAge && (
+                  <div className="flex justify-between gap-4 text-sm" data-testid="settings-about-running-since">
+                    <span className="shrink-0 text-[var(--text-muted)]">{t("settings.runningSince")}</span>
+                    {/* A phone breaks the line between the date and the age. */}
+                    <span className="text-right text-[var(--text-primary)]">{formatDay(systemAge.since, ageLocale)} <span className="inline-block">({formatAge(systemAge, ageLocale)})</span></span>
+                  </div>
+                )}
               </div>
             </div>
 
