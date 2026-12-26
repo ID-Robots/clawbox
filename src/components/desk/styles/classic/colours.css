@@ -55,11 +55,11 @@ html[data-desk-colours="classic"][data-desk]:root:not([data-chat-theme="light"])
   --chat-shadow: 0 24px 56px -12px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--chat-line); --chat-shadow-pop: 0 12px 32px -8px rgba(0, 0, 0, 0.5); --chat-r-card: 12px; --chat-r-control: 8px;
 }
 html[data-desk-colours="classic"][data-desk][data-desk-theme]:root[data-chat-theme="light"] .chat-surface {
-  --chat-ground: #ffffff; --chat-bar: #ffffff; --chat-raised: #ffffff; --chat-raised-2: #ffffff; --chat-well: #f7f5ef;
+  --chat-ground: #f7f5ef; --chat-bar: #f7f5ef; --chat-raised: #ffffff; --chat-raised-2: #ffffff; --chat-well: #efece4;
   --chat-fill-1: rgba(45, 40, 30, 0.03); --chat-fill-2: rgba(45, 40, 30, 0.06); --chat-fill-3: rgba(45, 40, 30, 0.11); --chat-line: rgba(45, 40, 30, 0.13); --chat-line-2: rgba(45, 40, 30, 0.24);
-  --chat-ink: #1b1a18; --chat-ink-2: #4d4a43; --chat-ink-3: #69655b; --chat-ink-4: #9d998f;
+  --chat-ink: #1b1a18; --chat-ink-2: #4d4a43; --chat-ink-3: #69655b; --chat-ink-4: #858176;
   --chat-accent: #c2500f; --chat-accent-hover: #ad460b; --chat-on-accent: #ffffff; --chat-accent-ink: #3d3a34; --chat-accent-wash: rgba(45, 40, 30, 0.05); --chat-accent-tint: rgba(45, 40, 30, 0.1); --chat-accent-edge: rgba(45, 40, 30, 0.32); --chat-focus: #c2500f;
-  --chat-user: #efece4; --chat-user-ink: #1b1a18;
+  --chat-user: #e9e5da; --chat-user-ink: #1b1a18;
   --chat-ok: #6b8749; --chat-ok-ink: #4a6330; --chat-ok-wash: rgba(107, 135, 73, 0.1); --chat-ok-tint: rgba(107, 135, 73, 0.18); --chat-ok-edge: rgba(107, 135, 73, 0.4);
   --chat-wait: #b07a17; --chat-wait-ink: #7d5410; --chat-wait-wash: rgba(196, 140, 30, 0.1); --chat-wait-tint: rgba(196, 140, 30, 0.18); --chat-wait-edge: rgba(176, 122, 23, 0.42);
   --chat-bad: #c2452f; --chat-bad-ink: #a43424; --chat-bad-wash: rgba(194, 69, 47, 0.07); --chat-bad-tint: rgba(194, 69, 47, 0.14); --chat-bad-edge: rgba(194, 69, 47, 0.36);
