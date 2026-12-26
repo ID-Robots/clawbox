@@ -34,10 +34,10 @@ An MCP server is good when an agent can do a real job with its tools: find the r
 
 **Safety:** keys come from environment variables, are checked at the start, and are never written in code, logs or answers. Validate paths, URLs and IDs before use, and build no shell command from input. An HTTP server binds to `127.0.0.1` and checks `Host` and `Origin`; one that others can reach needs authentication.
 
-## 3a. TypeScript (Node 20+)
+## 3a. TypeScript (Node 20.3+)
 
 ```bash
-npm install @modelcontextprotocol/server zod
+npm install @modelcontextprotocol/server@2 zod@4
 npm install -D typescript @types/node
 ```
 
@@ -89,7 +89,7 @@ function createServer(): McpServer {
     {
       title: "Get user",
       description: "Get one Example user by ID. Use example_search_users to find IDs.",
-      inputSchema: z.strictObject({ user_id: z.string().min(1).describe("User ID, e.g. 'U123'") }),
+      inputSchema: z.strictObject({ user_id: z.string().regex(/^[A-Za-z0-9_-]+$/).describe("User ID, e.g. 'U123'") }),
       outputSchema: User,
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -107,6 +107,7 @@ console.error("example-mcp-server running on stdio");
 
 - stdout carries the protocol: one `console.log` breaks it. Log with `console.error`.
 - v1 to v2: `server.tool()` is now `registerTool()`, `inputSchema` is a whole `z.object()`, Zod is version 4, `new StdioServerTransport()` is now `serveStdio(createServer)`.
+- An ID that goes into a URL gets a pattern of the characters the service uses, as here. Encoding alone lets `..` through, and that reaches another endpoint with your key.
 - With an `outputSchema`, every successful result needs a matching `structuredContent`.
 - Streamable HTTP: `createMcpHandler(createServer)` from the same package, with `@modelcontextprotocol/express` and `@modelcontextprotocol/node`. Read the page on serving in the index above first.
 
@@ -115,7 +116,7 @@ console.error("example-mcp-server running on stdio");
 In a virtual environment inside the project, never into the system:
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install mcp httpx
+python3 -m venv .venv && .venv/bin/pip install 'mcp>=2,<3' httpx
 ```
 
 ```python
@@ -140,7 +141,7 @@ class User(BaseModel):
 
 
 @mcp.tool(name="example_get_user", annotations={"title": "Get user", "readOnlyHint": True, "openWorldHint": True})
-async def example_get_user(user_id: Annotated[str, Field(min_length=1, description="User ID, e.g. 'U123'")]) -> User:
+async def example_get_user(user_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]+$", description="User ID, e.g. 'U123'")]) -> User:
     """Get one Example user by ID. Use example_search_users to find IDs."""
     async with httpx.AsyncClient(base_url="https://api.example.com/v1/", timeout=30) as client:
         response = await client.get(f"users/{user_id}", headers={"Authorization": f"Bearer {API_KEY}"})
@@ -167,13 +168,13 @@ if __name__ == "__main__":
 Build it, then ask the built server for its tools and call one, with the inspector's command line. Its web page is for a person; a run uses `--cli`:
 
 ```bash
-npm run build
-npx -y @modelcontextprotocol/inspector --cli -e EXAMPLE_API_KEY=test node dist/index.js --method tools/list
-npx -y @modelcontextprotocol/inspector --cli -e EXAMPLE_API_KEY=test node dist/index.js \
+npm run build   # TypeScript only
+npx -y @modelcontextprotocol/inspector@2.21.0 --cli -e EXAMPLE_API_KEY=test node dist/index.js --method tools/list
+npx -y @modelcontextprotocol/inspector@2.21.0 --cli -e EXAMPLE_API_KEY=test node dist/index.js \
   --method tools/call --tool-name example_get_user --tool-arg user_id=U123
 ```
 
-For Python the command is `.venv/bin/python server.py` instead of `node dist/index.js`.
+For Python there is no build, and the command is `.venv/bin/python server.py` instead of `node dist/index.js`. The inspector itself needs a current Node 22 or 24, also for a Python server. Where it refuses the Node it finds, call the server with a small client from the SDK instead. The version is the one these commands were checked with: keep it.
 
 Look at one good call, one bad argument and one error of the service. No key for the real service: put a small local stand-in behind the API address and say in the report that the real one was not called. Never call a tool that writes, sends or deletes on somebody's real account to test it.
 

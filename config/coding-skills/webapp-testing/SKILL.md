@@ -30,22 +30,25 @@ Is it one static HTML file?
 
 ## The server
 
-Start it as a background child in the project folder, on a port that is free now (another run may have its own server up), keep its PID, and wait for the port instead of a fixed time:
+Start it as a background child in the project folder, on a port that is free now (another run may have its own server up), keep its PID, and wait until YOUR server answers there instead of a fixed time:
 
 ```bash
 PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 setsid npm run dev -- --port $PORT --host 127.0.0.1 > "$CLAWBOX_RUN_ARTIFACTS_DIR/server.log" 2>&1 & SERVER=$!
-for i in $(seq 60); do curl -s -o /dev/null http://127.0.0.1:$PORT && break; sleep 0.5; done
-curl -s -o /dev/null http://127.0.0.1:$PORT && echo "up: http://127.0.0.1:$PORT pid $SERVER" || { tail -n 40 "$CLAWBOX_RUN_ARTIFACTS_DIR/server.log"; kill -- -$SERVER; }
+# true when the program listening on the port belongs to the server started above
+mine() { ss -ltnHp "sport = :$PORT" | grep -oE 'pid=[0-9]+' | cut -d= -f2 | xargs -r ps -o pgid= -p | grep -qw "$SERVER"; }
+up() { mine && curl -s -m 2 -o /dev/null http://127.0.0.1:$PORT; }
+for i in $(seq 60); do up && break; sleep 0.5; done
+up && echo "up: http://127.0.0.1:$PORT pid $SERVER" || { tail -n 40 "$CLAWBOX_RUN_ARTIFACTS_DIR/server.log"; kill -- -$SERVER; }
 ```
 
-A backend and a frontend: the same twice, backend first. The page never answers: read `server.log`, do not wait longer. Give the server that port the way its framework takes it (a flag or the `PORT` variable). When the check is done, stop it with `kill -- -<pid>`: the minus reaches the whole group that `setsid` made, while `npm`'s PID alone would leave the server behind. Stop only what you started, never by name.
+A backend and a frontend: the same twice, backend first. The page never answers: read `server.log`, do not wait longer. Another program took the port first, or the server moved to another one (Vite does): run the block again, never test what answers on a port that is not yours. Give the server that port the way its framework takes it (a flag or the `PORT` variable). When the check is done, stop it with `kill -- -<pid>`: the minus reaches the whole group that `setsid` made, while `npm`'s PID alone would leave the server behind. Stop only what you started, never by name.
 
 ## Look, then act
 
 1. **Look:** open the page and take a screenshot. A dynamic page needs its scripts to have run; when it still shows a loading state, look again before you decide anything.
 2. **Find the selectors** in what rendered, not in what you expect from the source: visible text, roles, labels, ids.
-3. **Act:** fill fields and click with the tools. Never drive a page key by key.
+3. **Act:** fill fields and click with the browser tools, or with the project's own Playwright specs. Never drive a page key by key. A run that has neither only looks: the rendered HTML and a picture from Chrome, and the report says that the interaction was not checked.
 4. **Look again:** the result on screen is the evidence, not the click.
 
 Spend the browser on ONE pass, one screenshot per state that matters: the normal case, the empty or error state, a phone width when the layout changed. Logic (parsing, sums, validation) is quicker and surer in a small script.
@@ -56,7 +59,7 @@ The tools show the picture. Chrome from the shell shows the rest:
 
 ```bash
 PROFILE=$(mktemp -d)
-CHROME="google-chrome-stable --headless=new --user-data-dir=$PROFILE --virtual-time-budget=5000"
+CHROME="$(command -v google-chrome-stable || command -v google-chrome) --headless=new --user-data-dir=$PROFILE --virtual-time-budget=5000"
 
 # console messages and script errors
 $CHROME --enable-logging=stderr --v=0 --dump-dom "$URL" 2>&1 >/dev/null | grep CONSOLE
@@ -71,6 +74,8 @@ rm -rf "$PROFILE"
 ```
 
 `--virtual-time-budget` lets timers and loading finish before Chrome answers. Always give it its own `--user-data-dir`: the owner's browser and its profile are not yours.
+
+These commands load the page fresh, signed out, and do nothing on it. A clean console here says nothing about errors that come after a click or a sign-in: report those as not checked, unless a spec of the project covers them.
 
 An error in the console is a finding even when the page looks right.
 

@@ -18,7 +18,7 @@ One HTML file with everything inside: it opens on any computer, offline, with no
 The source goes in a folder of its own, `web/`, so that the delivered file and the source do not mix. Uses only `npm`; nothing is installed on the system.
 
 ```bash
-npm create -y vite@latest web -- --template react-ts --no-interactive
+npm create -y vite@9.4.2 web -- --template react-ts --no-interactive
 cd web
 npm install --silent
 npm install --silent tailwindcss @tailwindcss/vite
@@ -49,11 +49,13 @@ Then:
 shadcn/ui, only the components you use:
 
 ```bash
-npx -y shadcn@latest init -y -d
-npx -y shadcn@latest add -y button dialog
+npx -y shadcn@4.24.1 init -y -d
+npx -y shadcn@4.24.1 add -y button dialog
 ```
 
 It writes them into `src/components/ui/`, where they are yours to change: `import { Button } from "@/components/ui/button"`.
+
+The two versions above are the ones these steps were checked with: keep them. `package-lock.json` holds the rest, so it stays with the source.
 
 ## 2. Build it
 
@@ -68,10 +70,13 @@ It writes them into `src/components/ui/`, where they are yours to change: `impor
 npm run build
 ```
 
-`dist/index.html` is the whole page. Copy it to the file the task names; it names none: `index.html` in the project's folder. Check that nothing points outside it, which should print nothing:
+`dist/index.html` is the whole page. Copy it to the file the task names; it names none: `index.html` in the project's folder. Check that nothing points outside it:
 
 ```bash
-grep -oE '<(script|link|img)[^>]+(src|href)="[^"]+"' dist/index.html | grep -v '="data:'
+# files the page would need beside it: prints nothing
+find dist -type f ! -name index.html
+# addresses in your own source: only links a person clicks and `xmlns` names may be left
+grep -rnE "https?://|[\"'(]//" src index.html
 ```
 
 ## 4. Check it, once

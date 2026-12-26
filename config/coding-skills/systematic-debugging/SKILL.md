@@ -22,7 +22,7 @@ Before any fix:
 1. **Read the error.** All of it: the message, the stack trace, line numbers, file paths, error codes. It often holds the answer.
 2. **Reproduce it.** Find the one command that triggers it, and run that one: a single test file, not the suite. If it does not reproduce, gather more data; do not guess.
 3. **Check recent changes.** Git diff, recent commits, new dependencies, config, differences between environments.
-4. **With several components, find where it breaks.** For each boundary (request to service, service to database, script to script) log what goes in and what comes out, run once, and read which layer fails. Then investigate that layer.
+4. **With several components, find where it breaks.** For each boundary (request to service, service to database, script to script) log what goes in and what comes out, run once, and read which layer fails. Then investigate that layer. Use made-up data; where only real data shows the bug, log its shape (type, length, which fields are there), never keys, tokens or personal details.
 5. **Trace the bad value back to its source.** See below.
 
 ### Tracing backward
@@ -56,7 +56,7 @@ Ask "what called this, and with which value?" until you reach the place that mad
 
 1. **Have the failing case first:** a test where the project has tests, otherwise a small script kept in the evidence folder. Watch it fail.
 2. **Make ONE fix,** at the root cause. No "while I'm here" improvements and no bundled refactoring.
-3. **Check it.** The failing case passes now. That case, with the tests of the files you touched, is this run's one verification pass: once it passes, report and stop.
+3. **Check it.** First take out every log line you added to investigate. The failing case passes now. That case, with the tests of the files you touched, is this run's one verification pass: once it passes, report and stop.
 4. **The fix did not work?** Undo it. Fewer than 3 tried: back to Phase 1 with what you learned.
 5. **3 fixes failed?** STOP. Each one revealing a new problem somewhere else means the design is wrong, not the hypothesis. Nobody can answer you during a run, so do not start a redesign: leave the code in its last good state and report what you tried, what each attempt showed and what you would change.
 

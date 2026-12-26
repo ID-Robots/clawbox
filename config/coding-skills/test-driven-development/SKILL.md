@@ -74,9 +74,9 @@ Only when green: remove duplication, improve names, extract helpers. No new beha
 
 ## The end: one pass
 
-After your last change, run the tests of the files you touched once more, together, or the check the task names. That is the run's one verification pass: once it passes, report and stop. Do not run it again to be sure. Run the project's full suite only when the task asks for it or the change reaches everywhere.
+After your last change, run the tests of the files you touched once more, together, or the check the task names. That is the run's one verification pass: once it passes, report and stop. Do not run it again to be sure. Run the project's full suite only when the task asks for it.
 
-A test that fails and is not yours goes in the report by name; do not hide it and do not fix it.
+An existing test that expects the old behavior the task changes is part of the change: update that expectation and say so. A test that already failed before you started goes in the report by name; do not hide it and do not fix it.
 
 ## Good Tests
 
