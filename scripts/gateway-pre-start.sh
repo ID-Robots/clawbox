@@ -4487,7 +4487,8 @@ def _clawbox_media_lock_pass():
         if isinstance(_list, list):
             # Without what stayed and the owner took out or changed since, with what
             # they added; ClawBox's own rows are its to write.
-            _list = [_row for _row in _list if _row in _rows or not _stays(_row, _list)]
+            _out = _held.get("out") if isinstance(_held.get("out"), list) else []
+            _list = [_row for _row in _list if _row in _rows or _row in _out]
             _media["models"] = _list + [_row for _row in _rows if _row not in _list and not _is_clawbox_audio_model(_row)]
             # The section may have gone meanwhile, and these are the only copy.
             if not isinstance(cfg.get("tools"), dict):
@@ -4529,6 +4530,9 @@ def _clawbox_media_lock_pass():
     if not all(_stays(_row, _rows) for _row in _rows):
         _list = _held.get("models") if isinstance(_held.get("models"), list) else []
         _next["models"] = _rows + [_row for _row in _list if _row not in _rows]
+        # What was taken out, by name: what a row's address is by then may differ.
+        _out = _held.get("out") if isinstance(_held.get("out"), list) else []
+        _next["out"] = _out + [_row for _row in _rows if _row not in _out and not _stays(_row, _rows)]
         _media["models"] = [_row for _row in _rows if _stays(_row, _rows)]
         _moved = True
     if not _moved:

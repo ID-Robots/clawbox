@@ -454,6 +454,21 @@ function gatewayStart(): { changed: boolean; lockApplied: boolean; vision: strin
     expect(config().tools.media.models).toEqual([LAN_ROW]);
   });
 
+  it("gives back what it took out, and only that, when the audio address changed meanwhile", async () => {
+    // Without an address of its own, where a row goes is up to this one.
+    const bare = { provider: "openai", model: "whisper-1", capabilities: ["audio"] };
+    writeConfig({ ...LINKED, tools: { media: { audio: { baseUrl: "https://stt.example.com/v1" }, models: [bare, LAN_ROW] } } });
+    await toggle(true);
+    gatewayStart();
+    const since = config();
+    expect(since.tools.media.models).toEqual([LAN_ROW]);
+    since.tools.media.audio = { baseUrl: "http://nas.lan:8000/v1" } as never;
+    writeConfig(since);
+    await toggle(false);
+    gatewayStart();
+    expect(config().tools.media.models).toEqual([bare, LAN_ROW]);
+  });
+
   it("goes by a row's own address before its provider's name", async () => {
     const inside = { provider: "ollama", model: "qwen3-vl", baseUrl: "http://nas.lan:11434", capabilities: ["image"] };
     const outside = { ...inside, baseUrl: "https://ollama.example.com" };
