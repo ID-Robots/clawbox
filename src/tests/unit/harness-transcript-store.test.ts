@@ -303,6 +303,17 @@ describe("transcript store", () => {
     expect(record.toolCalls).toHaveLength(store.TRANSCRIPT_LIMITS.MAX_TOOL_CALLS);
   });
 
+  it("still knows an earlier typed reset after a later one, and forgets it with the conversation", async () => {
+    await store.noteTranscriptReset("turn-1");
+    await store.appendTranscript({ role: "user", text: "between", timestamp: 1 });
+    await store.clearTranscript(undefined, { keepResets: true });
+    store = await loadStore();
+    expect(await store.transcriptHasTurn("turn-1", undefined, true)).toBe(true);
+    expect(await store.readTranscript()).toEqual([]);
+    await store.clearTranscript();
+    expect(fs.existsSync(file())).toBe(false);
+  });
+
   it("lives under the data directory a factory reset wipes by default", async () => {
     // Location as a security property: the reset route erases everything under
     // DATA_DIR that is not in its keep-list, so putting transcripts here means

@@ -165,7 +165,7 @@ describe("a slash command typed into the Hermes chat", () => {
     expect(await res.json()).toEqual({ text: "New session started.", harness: "hermes", freshSession: true });
     // The conversation's stored transcript is cleared, then the command and its
     // answer are written into it, like any command's.
-    expect(clearMock.mock.calls).toEqual([[key]]);
+    expect(clearMock.mock.calls).toEqual([[key, { keepResets: true }]]);
     expect(appendMock.mock.calls.map(([record, k]) => [(record as { role: string }).role, (record as { text: string }).text, k])).toEqual([
       ["user", message, key],
       ["assistant", "New session started.", key],

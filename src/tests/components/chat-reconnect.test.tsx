@@ -29,6 +29,8 @@ const box = {
   /** The runs it started, by idempotency key: a second send of one starts nothing. */
   runs: [] as string[],
   historyRefusal: null as Record<string, unknown> | null,
+  /** Holds back the answers of history reads while it is a list. */
+  heldReads: null as Array<() => void> | null,
   closeCode: 1006,
   closeReason: "",
   /** The box's own list of tabs, when a test has another device change it. */
@@ -66,7 +68,9 @@ class FakeGateway {
         setTimeout(() => this.emit({ type: "res", id: frame.id, ok: false, error }), 1);
         return;
       }
-      answer({ messages: [...box.history], sessionInfo: { hasActiveRun: box.activeRun } });
+      const read = { messages: [...box.history], sessionInfo: { hasActiveRun: box.activeRun } };
+      if (box.heldReads) box.heldReads.push(() => this.emit({ type: "res", id: frame.id, ok: true, payload: read }));
+      else answer(read);
       return;
     }
     if (frame.method === "chat.send") {
@@ -150,7 +154,7 @@ function expectCalm(conversation: string) {
 async function start(chat: React.ReactElement) {
   vi.useFakeTimers();
   Object.assign(box, {
-    up: true, ackSends: true, ackStops: true, finishAtOnce: false, activeRun: false, runs: [], historyRefusal: null, closeCode: 1006, closeReason: "", tabs: null,
+    up: true, ackSends: true, ackStops: true, finishAtOnce: false, activeRun: false, runs: [], historyRefusal: null, heldReads: null, closeCode: 1006, closeReason: "", tabs: null,
     history: [reply("Good morning.", "r0")],
   });
   sockets = [];
@@ -530,6 +534,30 @@ describe("the desktop chat's other conversations when its gateway goes away (TAS
     expect(sends().at(-1)?.text).toBe("a short one");
     await newTab();
     await act(async () => { live().emit({ type: "event", event: "chat", payload: { runId: key, sessionKey: to, state: "aborted" } }); });
+    await pickTab(0);
+    expect(screen.getByTitle("chat.stop")).toBeVisible();
+  });
+
+  it("keeps the next message running when a late read ends the one before it again", async () => {
+    box.ackSends = false;
+    box.finishAtOnce = true;
+    await type("name a colour");
+    await type("write a long story");
+    await gatewayGone();
+    box.up = true;
+    box.ackSends = true;
+    box.heldReads = [];
+    await advance(20_000);
+    expect(sends().map((s) => s.text)).toEqual(["name a colour", "name a colour"]);
+    const late = box.heldReads.at(-1)!;
+    box.heldReads = null;
+    box.finishAtOnce = false;
+    await act(async () => { live().emit({ type: "event", event: "session.message", payload: { sessionKey: sends()[0].to, message: box.history.at(-1) } }); });
+    await advance(5_000);
+    expect(sends().at(-1)?.text).toBe("write a long story");
+    await newTab();
+    await act(async () => { late(); });
+    await advance(100);
     await pickTab(0);
     expect(screen.getByTitle("chat.stop")).toBeVisible();
   });

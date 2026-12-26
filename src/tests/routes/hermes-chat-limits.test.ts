@@ -44,6 +44,7 @@ vi.mock("@/lib/harness/transcript-store", () => ({
   readTranscript: async () => [],
   appendTranscript: appendMock,
   clearTranscript: clearMock,
+  noteTranscriptReset: async () => {},
   transcriptHasTurn: async (turnId: string) => appendMock.mock.calls.some(([record]) => record.role === "user" && record.turnId === turnId),
 }));
 vi.mock("@/lib/harness/hermes-turn-record", () => ({

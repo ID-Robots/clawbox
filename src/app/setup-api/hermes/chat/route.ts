@@ -1844,7 +1844,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
     }
     await stopLiveTurns(sessionKey);
     try {
-      await clearTranscript(sessionKey);
+      await clearTranscript(sessionKey, { keepResets: true });
     } catch (err) {
       return NextResponse.json(
         { error: err instanceof Error ? err.message : "Could not start a new session" },
@@ -1853,9 +1853,8 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
     }
     // The words after the command come as a turn of their own, under the same id.
     if (turnId) noteTaken(sessionKey, `reset:${turnId}`);
-    if (fresh.tail) {
-      if (turnId) await noteTranscriptReset(turnId, sessionKey);
-    } else {
+    if (turnId) await noteTranscriptReset(turnId, sessionKey);
+    if (!fresh.tail) {
       await appendTranscript({ role: "user", text: message, timestamp: Date.now(), ...(turnId ? { turnId } : {}) }, sessionKey);
       await appendTranscript({ role: "assistant", text: FRESH_SESSION_NOTICE, timestamp: Date.now() }, sessionKey);
     }

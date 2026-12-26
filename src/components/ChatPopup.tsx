@@ -7157,7 +7157,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         if (sessionKeyRef.current !== keyAtSend) return
         const run = { runId: idempotencyKey, key: keyAtSend, ended: true }
         cutOffRunRef.current = run
-        void loadHistory().then(() => endMissedRunRef.current(run))
+        // Unless a read ended it: its conversation may be on the next run by now.
+        void loadHistory().then(() => { if (cutOffRunRef.current === run) endMissedRunRef.current(run) })
       }
       return
     }

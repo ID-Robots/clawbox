@@ -507,7 +507,7 @@ describe("a role tab's typed reset and Stop name the install the tab was opened 
       const res = await POST(post({ message, agent: AGENT, sessionKey: AGENT, install: OLD }));
       expect(res.status).toBe(200);
       expect(await res.json()).toMatchObject({ freshSession: true });
-      expect(clearTranscript).toHaveBeenCalledWith(AGENT);
+      expect(clearTranscript).toHaveBeenCalledWith(AGENT, { keepResets: true });
       expect(held()).toBe(false);
     });
 
@@ -528,7 +528,7 @@ describe("a role tab's typed reset and Stop name the install the tab was opened 
       const mine = await POST(post({ message, agent: AGENT, sessionKey: AGENT, install: NEW }));
       expect(mine.status).toBe(200);
       expect(running.signal().aborted).toBe(true);
-      expect(clearTranscript).toHaveBeenCalledWith(AGENT);
+      expect(clearTranscript).toHaveBeenCalledWith(AGENT, { keepResets: true });
       await running.res.text();
       expect(held()).toBe(false);
     });
@@ -561,7 +561,7 @@ describe("a role tab's typed reset and Stop name the install the tab was opened 
       reinstalled();
       const res = await POST(post({ message: "/new", sessionKey: "desktop" }));
       expect(res.status).toBe(200);
-      expect(clearTranscript).toHaveBeenCalledWith("desktop");
+      expect(clearTranscript).toHaveBeenCalledWith("desktop", { keepResets: true });
     });
   });
 
