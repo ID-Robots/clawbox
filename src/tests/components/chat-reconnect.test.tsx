@@ -708,3 +708,16 @@ describe("the desktop chat's other conversations when its gateway goes away (TAS
     expect(screen.queryByTitle("chat.stop")).toBeNull();
   });
 });
+
+it.each([
+  ["the desktop chat", () => <ChatPopup isOpen onClose={() => {}} />],
+  ["the full-page chat", () => <ChatApp />],
+])("%s opened while the gateway starts asks what the box can do once it is there (TASK-4000)", async (_name, chat) => {
+  await start(chat(), false);
+  const asked = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/chat/capabilities")).length;
+  const before = asked();
+  box.up = true;
+  await advance(20_000);
+  expect(screen.getByText("Good morning.")).toBeVisible();
+  expect(asked()).toBe(before + 1);
+});

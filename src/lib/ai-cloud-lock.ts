@@ -103,7 +103,9 @@ const KEPT_LOCK_KEY = "local_only_kept_lock";
 export async function localOnlyLockEntries(enabled: boolean): Promise<Record<string, unknown>> {
   const now = cloudAiLockFrom(await get(AI_CLOUD_LOCK_KEY));
   if (enabled) {
-    return { [KEPT_LOCK_KEY]: now.locked, [AI_CLOUD_LOCK_KEY]: storedCloudAiLock({ locked: true, pinned: now.pinned }) };
+    // `false` with the mode off: an earlier version's Off left our lock behind.
+    const ours = (await get(KEPT_LOCK_KEY)) === false;
+    return { [KEPT_LOCK_KEY]: now.locked && !ours, [AI_CLOUD_LOCK_KEY]: storedCloudAiLock({ locked: true, pinned: now.pinned }) };
   }
   const own = (await get(KEPT_LOCK_KEY)) === false && !now.pinned;
   return { [KEPT_LOCK_KEY]: undefined, ...(own ? { [AI_CLOUD_LOCK_KEY]: undefined } : {}) };
@@ -112,13 +114,24 @@ export async function localOnlyLockEntries(enabled: boolean): Promise<Record<str
 /**
  * The lock for a box whose Local-only mode was switched on before the mode took
  * it. Asked at every web-server start, which an update is too; answers whether
- * it wrote.
+ * it wrote, and throws where the store cannot say or take it.
  */
 export async function adoptLocalOnlyLock(): Promise<boolean> {
   const { known, values } = await getKnownMany(["local_only_mode", KEPT_LOCK_KEY]);
-  if (!known || !values.local_only_mode || values[KEPT_LOCK_KEY] !== undefined) return false;
+  if (!known) throw new Error("the settings could not be read");
+  if (!values.local_only_mode || values[KEPT_LOCK_KEY] !== undefined) return false;
   await setMany(await localOnlyLockEntries(true));
   return true;
+}
+
+/** That, asked again until it is settled: the first answer is awaited, a store that fails then must not leave the cloud open once it is back. */
+export async function settleLocalOnlyLock(retryMs = 2_000, retrying = false): Promise<void> {
+  try {
+    if (await adoptLocalOnlyLock()) console.log("[ai-cloud-lock] Local-only mode is on: the cloud AI lock is on with it now");
+  } catch (err) {
+    if (!retrying) console.error("[ai-cloud-lock] could not set the lock for Local-only mode yet, trying again:", err instanceof Error ? err.message : err);
+    setTimeout(() => void settleLocalOnlyLock(retryMs, true), retryMs).unref();
+  }
 }
 
 /** Thrown by a cloud AI path the lock refused. `code` is always `cloud_ai_locked`. */

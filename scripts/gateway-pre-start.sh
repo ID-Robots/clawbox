@@ -4372,6 +4372,7 @@ def _is_clawbox_audio_models(_models):
 # there waits in a file beside the gateway config and comes back when the lock
 # goes, but never over a later pick of the owner's.
 CLAWBOX_LOCAL_AI_PROVIDERS = ("llamacpp", "ollama", "clawlocal", "clawext")  # LOCAL_AI_PROVIDER_IDS, src/lib/ai-cloud-lock-shared.ts
+CLAWBOX_CLOUD_AI_TOOLS = ("image_generate", "video_generate", "music_generate", "x_search")  # CLOUD_AI_TOOLS, clawbox-spend-cap/spend-cap.mjs
 # The transcription CLIs the core knows that run on the box itself (docs/nodes/audio.md); `gemini` is a cloud one.
 CLAWBOX_LOCAL_MEDIA_CLIS = ("whisper", "whisper-cli", "sherpa-onnx-offline")
 # Removed after the gateway config write, as `_clawbox_tts_held_to_remove`.
@@ -4409,6 +4410,17 @@ def _clawbox_model_refs(_slot):
 
 def _clawbox_model_is_local(_ref):
     return _ref.split("/")[0] in CLAWBOX_LOCAL_AI_PROVIDERS
+
+
+def _clawbox_sync_dir(_path):
+    """A renamed file has its name on the disk only once its folder is written through."""
+    import os
+
+    _fd = os.open(_path or ".", os.O_RDONLY)
+    try:
+        os.fsync(_fd)
+    finally:
+        os.close(_fd)
 
 
 def _clawbox_media_lock_pass():
@@ -4469,7 +4481,7 @@ def _clawbox_media_lock_pass():
             return
         for _key in ("imageModel", "pdfModel"):
             _record = _held.get(_key)
-            if not isinstance(_record, dict) or _defaults.get(_key) != _record.get("now"):
+            if not isinstance(_record, dict) or not _defaults.get(_key) or _defaults[_key] not in (_record.get("now"), _record.get("before")):
                 continue
             _was = _record.get("was")
             if _key == "imageModel" and "_vision_ref" in globals() and (_clawbox_model_refs(_was) or [""])[0] in ["deepseek/" + _id for _id in (
@@ -4494,6 +4506,11 @@ def _clawbox_media_lock_pass():
             if not isinstance(cfg.get("tools"), dict):
                 cfg["tools"] = {}
             cfg["tools"]["media"] = _media
+        _tools = cfg.get("tools")
+        if isinstance(_tools, dict) and isinstance(_tools.get("deny"), list) and _held.get("deny"):
+            _tools["deny"] = [_tool for _tool in _tools["deny"] if _tool not in _held["deny"]]
+            if not _tools["deny"]:
+                del _tools["deny"]
         changed = True
         _clawbox_media_held_to_remove = _held_path
         print("  Local-only AI is off: the picture and transcription models it held aside are back")
@@ -4515,7 +4532,8 @@ def _clawbox_media_lock_pass():
     for _key in ("imageModel", "pdfModel"):
         _now = _defaults.get(_key)
         _refs = _clawbox_model_refs(_now)
-        _set_by_lock = isinstance(_held.get(_key), dict) and _held[_key].get("now") == _now
+        # `before`: what this pass had put there last, should the config write after it have failed.
+        _set_by_lock = isinstance(_held.get(_key), dict) and _now in (_held[_key].get("now"), _held[_key].get("before"))
         if (not _refs and _key == "pdfModel") or not _own:
             continue
         if _refs and all(_clawbox_model_is_local(_ref) for _ref in _refs) and not _set_by_lock:
@@ -4523,7 +4541,7 @@ def _clawbox_media_lock_pass():
         _want = {"primary": _own[0]}
         if _now == _want:
             continue
-        _next[_key] = {"was": _held[_key].get("was") if _set_by_lock else _now, "now": _want}
+        _next[_key] = {"was": _held[_key].get("was"), "now": _want, "before": _now} if _set_by_lock else {"was": _now, "now": _want}
         cfg.setdefault("agents", {}).setdefault("defaults", {})[_key] = _want
         _moved = True
 
@@ -4535,6 +4553,16 @@ def _clawbox_media_lock_pass():
         _next["out"] = _out + [_row for _row in _rows if _row not in _out and not _stays(_row, _rows)]
         _media["models"] = [_row for _row in _rows if _stays(_row, _rows)]
         _moved = True
+    # The tools whose model is always a cloud one, out in the core's own list: the
+    # clawbox-spend-cap plugin says why in words, and may fail to load.
+    _tools = cfg.setdefault("tools", {})
+    if isinstance(_tools, dict) and isinstance(_tools.get("deny", []), list):
+        _deny = _tools.get("deny", [])
+        _added = [_tool for _tool in CLAWBOX_CLOUD_AI_TOOLS if _tool not in _deny]
+        if _added:
+            _tools["deny"] = _deny + _added
+            _next["deny"] = [_tool for _tool in _held.get("deny") or [] if _tool not in _added] + _added
+            _moved = True
     if not _moved:
         return
     try:
@@ -4544,6 +4572,7 @@ def _clawbox_media_lock_pass():
             _fh.flush()
             os.fsync(_fh.fileno())
         os.replace(_held_path + ".tmp", _held_path)
+        _clawbox_sync_dir(os.path.dirname(_held_path))
     except OSError as _exc:
         # Taking them out would lose them, leaving them in would break the lock:
         # no start, as when the gateway config itself cannot be written (below).
@@ -5978,6 +6007,9 @@ if changed:
         tmp_fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(cfg_path), prefix=".openclaw.", suffix=".tmp")
         with os.fdopen(tmp_fd, "w") as f:
             json.dump(cfg, f, indent=2)
+            if globals().get("_clawbox_media_held_to_remove"):
+                f.flush()
+                os.fsync(f.fileno())
         os.replace(tmp_path, cfg_path)
         cfg_written = True
         print("  Updated gateway config")
@@ -5994,6 +6026,8 @@ if changed:
                 pass
         if globals().get("_clawbox_media_held_to_remove"):
             try:
+                # Not before the config that has them back is on the disk itself.
+                _clawbox_sync_dir(os.path.dirname(cfg_path))
                 os.unlink(globals()["_clawbox_media_held_to_remove"])
             except OSError:
                 pass

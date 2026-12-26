@@ -10,7 +10,7 @@ import {
 import { refreshHarnessToolsIfSwitched } from "@/lib/harness-mcp-refresh";
 import { CONFIG_ROOT, get } from "@/lib/config-store";
 import { retireOnboardingRitual } from "@/lib/language-persona";
-import { localAiTransitionMark } from "@/lib/local-ai-transition-lock";
+import { localAiTransitionMark, withLocalAiTransitionLock } from "@/lib/local-ai-transition-lock";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 const exec = promisify(execFile);
@@ -20,11 +20,12 @@ const exec = promisify(execFile);
 /**
  * OpenClaw's Local-only mode moved OpenClaw's model, not Hermes', and its cloud
  * AI lock would stay on there (TASK-4000): the edition swap's rule. The mode is
- * stored at the end of its switch, so one still running counts.
+ * stored at the end of its switch, so one still running counts, except to a
+ * caller that holds the transition lock itself (`switching`).
  */
-async function localOnlyRefusal(harness: Harness): Promise<NextResponse | null> {
+async function localOnlyRefusal(harness: Harness, switching = false): Promise<NextResponse | null> {
   if (harness !== "hermes") return null;
-  if (localAiTransitionMark().running) {
+  if (!switching && localAiTransitionMark().running) {
     return NextResponse.json(
       { error: "Settings → Local AI is still applying a change. Wait for it to finish before changing the harness.", code: "local_ai_changing" },
       { status: 409 },
@@ -107,10 +108,6 @@ export async function POST(request: Request) {
     );
   }
 
-  // Asked again: the mode can have gone on during the sync.
-  const refusedNow = await localOnlyRefusal(harness);
-  if (refusedNow) return refusedNow;
-
   // Persist the selection. Identity is already synced, so on a persistence
   // failure the device is in an uncertain state (synced but maybe not flipped);
   // return the JSON error contract and tell the client to re-read status rather
@@ -125,7 +122,10 @@ export async function POST(request: Request) {
   // one harness with the agent's whole tool list built for the other.
   let previous: Harness;
   try {
-    previous = await setActiveHarness(harness, edition);
+    // Asked again, in turn with the mode's switch: it can have gone on during the sync.
+    const persisted = await withLocalAiTransitionLock(async () => (await localOnlyRefusal(harness, true)) ?? (await setActiveHarness(harness, edition)));
+    if (typeof persisted !== "string") return persisted;
+    previous = persisted;
   } catch (err) {
     console.error("[harness/select] failed to persist active harness:", err instanceof Error ? err.message : err);
     return NextResponse.json(

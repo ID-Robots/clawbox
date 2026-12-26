@@ -121,6 +121,23 @@ describe("POST /setup-api/harness/select", () => {
     await change;
     expect([during.status, (await during.json()).code]).toEqual([409, "local_ai_changing"]);
 
+    // The switch and the last look take turns: one that starts during the sync is waited for, and seen.
+    holdSync = true;
+    const waiting = post("hermes");
+    await vi.waitFor(() => expect(pendingSyncs).toHaveLength(1));
+    let stored = () => {};
+    const switching = withLocalAiTransitionLock(() => new Promise<void>((done) => { stored = done; }));
+    await vi.waitFor(() => expect(localAiTransitionMark().running).toBe(true));
+    pendingSyncs[0]();
+    await new Promise((settle) => setTimeout(settle, 20));
+    expect(setActiveHarness).not.toHaveBeenCalled();
+    localOnly.mockResolvedValueOnce(true);
+    stored();
+    await switching;
+    const seen = await waiting;
+    expect([seen.status, (await seen.json()).code]).toEqual([409, "local_only_mode"]);
+    holdSync = false;
+
     // Pressed while the sync runs: free at the first look, on at the second.
     localOnly.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     const late = await post("hermes");

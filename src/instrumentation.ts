@@ -436,10 +436,8 @@ export async function register() {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { gatewayIsAbsent } = require('./lib/openclaw-config')
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { adoptLocalOnlyLock } = require('./lib/ai-cloud-lock')
-    if (!gatewayIsAbsent() && (await adoptLocalOnlyLock())) {
-      console.log('[instrumentation] Local-only mode is on: the cloud AI lock is on with it now')
-    }
+    const { settleLocalOnlyLock } = require('./lib/ai-cloud-lock')
+    if (!gatewayIsAbsent()) await settleLocalOnlyLock()
   } catch (err) {
     console.error('[instrumentation] Could not set the cloud AI lock for Local-only mode:', err instanceof Error ? err.message : err)
   }

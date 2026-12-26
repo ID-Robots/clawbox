@@ -434,6 +434,9 @@ async function postHermesLocalOnly(enabled: boolean) {
   }
 }
 
+/** The last switch is stored, but the gateway did not take the restart that applies it. */
+let restartOwed = false;
+
 async function postLocalOnly(request: Request) {
   let body: { enabled?: boolean };
   try {
@@ -450,12 +453,15 @@ async function postLocalOnly(request: Request) {
 
   try {
     const currentMode = !!(await get(MODE_KEY));
-    if (currentMode === body.enabled) {
+    const saved = currentMode === body.enabled;
+    if (saved && !restartOwed) {
       return NextResponse.json({ enabled: body.enabled });
     }
     const warnings: string[] = [];
 
-    if (body.enabled) {
+    if (saved) {
+      // Stored by an earlier press whose restart was refused: only that is left to do.
+    } else if (body.enabled) {
       // Local-only promises that no conversation leaves this box; an external
       // engine is by definition somewhere else (TASK-2376).
       if (await externalEngineSelected()) return externalEngineRefusal();
@@ -682,8 +688,10 @@ async function postLocalOnly(request: Request) {
     let back: Promise<unknown> = Promise.resolve();
     try {
       ({ back } = await restartGatewayAnsweringEarly());
+      restartOwed = false;
       warnings.push("Saved. The assistant is restarting to apply it and will be back in about a minute.");
     } catch (err) {
+      restartOwed = true;
       warnings.push("Saved, but the gateway restart failed — local-only mode applies at the next restart.");
       console.error("Failed to restart gateway after exclusive config change:", err);
     }

@@ -52,6 +52,8 @@ export interface UseHarnessAdapterResult {
   resolved: boolean;
   /** Ask the box for its facts again: a gateway that came back may have started with other models. */
   refreshFacts: () => void;
+  /** OpenClaw under the local-only AI lock: no recording goes to ClawBox AI. */
+  cloudAiLocked: boolean;
 }
 
 /**
@@ -278,7 +280,7 @@ export function useHarnessAdapter(wiring: HarnessWiring): UseHarnessAdapterResul
     [harnessId, capabilities, wiring],
   );
 
-  return { adapter, capabilities, harnessId, resolved, refreshFacts: reprobe };
+  return { adapter, capabilities, harnessId, resolved, refreshFacts: reprobe, cloudAiLocked: facts.openclawCloudAiLocked === true };
 }
 
 /**

@@ -67,7 +67,7 @@ vi.mock("@/lib/stt-remux", async (importOriginal) => ({
   audioForCloud: async (audio: object) => ({ ...audio, prepared: "as-is" }),
 }));
 
-import { adoptLocalOnlyLock, isCloudAiLocked, readCloudAiLock, writeCloudAiLock } from "@/lib/ai-cloud-lock";
+import { adoptLocalOnlyLock, isCloudAiLocked, settleLocalOnlyLock, readCloudAiLock, writeCloudAiLock } from "@/lib/ai-cloud-lock";
 import { getAll, setMany } from "@/lib/config-store";
 import { POST } from "@/app/setup-api/local-ai/exclusive/route";
 import { localOnlyRefusal } from "../../../scripts/openclaw-plugins/clawbox-spend-cap/spend-cap.mjs";
@@ -155,15 +155,34 @@ beforeEach(async () => {
 
 describe("the switch and the lock", () => {
   it("On sets the lock with the mode, before the gateway restarts; Off gives back the unlocked box", async () => {
-    gateway.restart.mockImplementation(async () => {
-      expect([store().local_only_mode === true, await isCloudAiLocked()]).toEqual(gateway.restart.mock.calls.length === 1 ? [true, true] : [false, false]);
-    });
+    // Recorded, not asserted here: the route answers 200 over a restart that threw.
+    const seen: unknown[] = [];
+    gateway.restart.mockImplementation(async () => { seen.push([store().local_only_mode === true, await isCloudAiLocked()]); });
     expect((await toggle(true)).status).toBe(200);
     expect(store()).toMatchObject({ local_only_mode: true, ai_cloud_lock: true });
     expect((await toggle(false)).status).toBe(200);
     // Nothing of the mode's is left behind, the lock's key included.
     expect(store()).toEqual({ local_ai_model: LOCAL });
+    expect(seen).toEqual([[true, true], [false, false]]);
+  });
+
+  it("asked again after a restart that was refused, it restarts; after one that was taken, it has nothing to do", async () => {
+    gateway.restart.mockRejectedValueOnce(new Error("Unit is masked"));
+    expect((await toggle(true)).body.warning).toMatch(/restart failed/);
+    const on = store();
+    expect((await toggle(true)).body.warning).toMatch(/is restarting to apply it/);
+    expect((await toggle(true)).body).toEqual({ enabled: true });
     expect(gateway.restart).toHaveBeenCalledTimes(2);
+    expect(store()).toEqual(on);
+  });
+
+  it("takes back the lock an earlier version's Off left behind", async () => {
+    await toggle(true);
+    // A version from before TASK-4000 clears the mode and knows nothing of the lock.
+    await setMany({ local_only_mode: undefined, local_only_saved_primary: undefined });
+    await toggle(true);
+    await toggle(false);
+    expect(store()).toEqual({ local_ai_model: LOCAL });
   });
 
   it("gives back a lock set by hand before the mode, pinned or not", async () => {
@@ -244,7 +263,16 @@ describe("a box whose mode was on before the mode set the lock", () => {
 
   it("is asked at every start, on an OpenClaw box only, before the server answers", () => {
     const boot = fs.readFileSync(path.join(REPO, "src/instrumentation.ts"), "utf-8");
-    expect(boot).toMatch(/if \(!gatewayIsAbsent\(\) && \(await adoptLocalOnlyLock\(\)\)\)/);
+    expect(boot).toMatch(/if \(!gatewayIsAbsent\(\)\) await settleLocalOnlyLock\(\)/);
+  });
+
+  it("is locked while the store cannot be read at that start, and gets the lock once it can", async () => {
+    const whole = fs.readFileSync(STORE, "utf-8");
+    fs.writeFileSync(STORE, "{ torn");
+    await settleLocalOnlyLock(20);
+    expect(await isCloudAiLocked()).toBe(true);
+    fs.writeFileSync(STORE, whole);
+    await vi.waitFor(() => expect(store()).toMatchObject({ local_only_mode: true, ai_cloud_lock: true, local_only_kept_lock: false }));
   });
 
   it("writes nothing on a box whose mode is off", async () => {
@@ -467,6 +495,40 @@ function gatewayStart(): { changed: boolean; lockApplied: boolean; vision: strin
     await toggle(false);
     gatewayStart();
     expect(config().tools.media.models).toEqual([bare, LAN_ROW]);
+  });
+
+  it("takes the cloud AI tools away from the assistant in the core's own list, and only those it took come back", async () => {
+    writeConfig({ ...LINKED, tools: { ...LINKED.tools, deny: ["x_search", "exec"] } });
+    await toggle(true);
+    gatewayStart();
+    expect(config().tools).toMatchObject({ deny: ["x_search", "exec", "image_generate", "video_generate", "music_generate"] });
+    await toggle(false);
+    gatewayStart();
+    expect(config().tools).toMatchObject({ deny: ["x_search", "exec"] });
+
+    writeConfig(LINKED);
+    await toggle(true);
+    gatewayStart();
+    await toggle(false);
+    gatewayStart();
+    expect(config().tools).not.toHaveProperty("deny");
+  });
+
+  it("still knows the owner's picture model after a start whose config write failed", async () => {
+    await toggle(true);
+    gatewayStart();
+    // Another model of the box's own answers the chat, so the picture slot moves with it ...
+    const next = config();
+    next.agents.defaults.model = { primary: "ollama/qwen3", fallbacks: [] };
+    writeConfig(next);
+    gatewayStart();
+    expect(config().agents.defaults.imageModel).toEqual({ primary: "ollama/qwen3" });
+    // ... but that config never reached the disk.
+    writeConfig(next);
+    gatewayStart();
+    await toggle(false);
+    gatewayStart();
+    expect(config().agents.defaults.imageModel).toEqual({ primary: FLASH });
   });
 
   it("goes by a row's own address before its provider's name", async () => {

@@ -1229,8 +1229,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         resolve: (hello: unknown) => {
           clearHandshakeTimer()
           setStatus('connected')
-          // Not the first: the gateway may have come back with other models.
-          if (connectedOnceRef.current) refreshFacts()
+          // The first one too: a gateway start can change the picture models after this page asked.
+          refreshFacts()
           connectedOnceRef.current = true
           startingRetriesRef.current = 0
           const h = hello as Record<string, unknown>
@@ -2570,11 +2570,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // reach the model. A chip on screen says "this went with your message",
   // and on a box that cannot carry it that chip is a lie the customer
   // only discovers from an answer that never looked at the picture.
-  const attachControls = caps.canAttachImages ? (
+  const attachControls = caps.canAttachImages || caps.canAttachDocuments ? (
     <div style={{ display: 'flex', gap: 2, flexShrink: 0, alignItems: 'flex-end' }}>
       <button
         onClick={() => fileInputRef.current?.click()}
-        title={t("chat.attachImage")}
+        title={t(caps.canAttachImages ? "chat.attachImage" : "chat.attachFile")}
         style={{
           width: 32, height: 32, borderRadius: 8, border: 'none',
           background: 'transparent', color: 'rgba(255,255,255,0.35)',
@@ -2590,7 +2590,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           <path d="M21 15l-5-5L5 21" />
         </svg>
       </button>
-      <button
+      {caps.canAttachImages && <button
         onClick={() => cameraInputRef.current?.click()}
         title={t("chat.takePhoto")}
         style={{
@@ -2606,7 +2606,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           <path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z" />
           <circle cx="12" cy="13" r="4" />
         </svg>
-      </button>
+      </button>}
     </div>
   ) : null
   // A phone folds them behind one control (TASK-1157) — where there is

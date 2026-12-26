@@ -137,6 +137,9 @@ describe("the offer that is refused", () => {
   it("under the local-only AI lock: the microphone would go to a cloud model (TASK-4000)", async () => {
     locked.mockReturnValue(true);
     await refused(offer(), 409, "cloud_ai_locked");
+    // Switched on while the offer was still arriving.
+    locked.mockReturnValueOnce(false);
+    await refused(offer(), 409, "cloud_ai_locked");
   });
 
   it("of another content type", async () => {
