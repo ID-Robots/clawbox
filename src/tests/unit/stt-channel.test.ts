@@ -433,7 +433,7 @@ describe("the local-only AI lock on channel voice notes", () => {
     local.installed = false;
     config.read.mockResolvedValue(linked({ tools: { media: { audio: { baseUrl: PROXY }, models: [CLOUD] } } }));
     expect(await lib.syncChannelAudio(["cloud", "local"], false)).toBe(true);
-    expect(written()).toEqual(["tools.media.models", "-tools.media.audio.baseUrl", "tools.media.audio.enabled"]);
+    expect(written()).toEqual(["tools.media.models", "tools.media.audio.enabled", "-tools.media.audio.baseUrl"]);
     expect(writtenModels()).toEqual([]);
     expect(fs.existsSync(marker)).toBe(true);
     expect(lib.channelAudioLockOffPath()).toBe(marker);
@@ -446,6 +446,22 @@ describe("the local-only AI lock on channel voice notes", () => {
     expect(await lib.syncChannelAudio(["cloud", "local"], false)).toBe(true);
     expect(written()).toEqual(["tools.media.models", "-tools.media.audio.enabled"]);
     expect(fs.existsSync(marker)).toBe(false);
+    fs.rmSync(root.dir, { recursive: true, force: true });
+    root.dir = "/home/clawbox/clawbox";
+  });
+
+  it("has transcription off before our endpoint's removal, which can fail", async () => {
+    const fs = await import("fs");
+    const os = await import("os");
+    const path = await import("path");
+    root.dir = fs.mkdtempSync(path.join(os.tmpdir(), "stt-channel-root-"));
+    store.set("ai_cloud_lock", true);
+    local.installed = false;
+    config.read.mockResolvedValue(linked({ tools: { media: { audio: { baseUrl: PROXY }, models: [CLOUD] } } }));
+    // The file is caught half-written by the second read.
+    config.strict.mockImplementationOnce((...a: unknown[]) => config.read(...a)).mockRejectedValueOnce(new Error("half-written"));
+    await expect(lib.syncChannelAudio(["cloud", "local"], false)).rejects.toThrow("half-written");
+    expect(written()).toEqual(["tools.media.models", "tools.media.audio.enabled"]);
     fs.rmSync(root.dir, { recursive: true, force: true });
     root.dir = "/home/clawbox/clawbox";
   });
