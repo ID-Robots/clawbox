@@ -160,17 +160,7 @@ function coercePreference(key: string, value: string): string | number {
 // ClawKeep archives EITHER agent now — `clawkeep/clawkeep/agent.py` is the seam
 // that hands the runner an OpenClaw or a Hermes backend, `getStatus()` answers
 // `supportedOnEdition: true` unconditionally (`src/lib/clawkeep.ts`), and the
-// daemon is installed on both boxes. The paragraph that used to stand here said
-// the opposite; it described the state before that seam existed.
-//
-// `backup_list` and `backup_now` are nevertheless still registered on OpenClaw
-// only (see the registrations below), so on a Hermes box the whole exit-code
-// taxonomy below is unreachable FROM THE AGENT even though the daemon can back
-// that box up — the owner reaches it from the ClawKeep app, which is on both.
-// Widening the registration is a decision about what the agent may start, not a
-// comment fix, so it is left for its own change and named in the PR body.
-// `backup_status` is on both editions, because the agent has to be able to
-// answer "do you back up?" honestly wherever it runs.
+// daemon is installed on both boxes. So all three backup tools are on both.
 const BACKUP_RULES: ErrorRule[] = [
   // Ordered: the first match wins. Since TASK-672 the daemon's whole `EXIT_*`
   // taxonomy reaches this tool as a real status instead of a 200 with
@@ -907,7 +897,7 @@ export function registerSystemTools(reg: Registrar, ctx: McpContext): void {
     "backup_list",
     "List the cloud backups this ClawBox has stored, newest first. Use it to tell the user what they could restore. Restoring is deliberately not available as a tool — it is done in Settings -> Backup.",
     {},
-    { editions: ["openclaw"], readOnly: true, maxChars: 6_000 },
+    { editions: ["openclaw", "hermes"], readOnly: true, maxChars: 6_000 },
     async () => json(await apiGet("/setup-api/clawkeep/snapshots", { timeoutMs: 60_000, rules: BACKUP_RULES })),
   );
 
@@ -915,7 +905,7 @@ export function registerSystemTools(reg: Registrar, ctx: McpContext): void {
     "backup_now",
     "Start a cloud backup of this ClawBox now. It can take several minutes; if this call times out the backup may still be running, so do not start another one — call backup_list later to confirm it landed.",
     { label: zText(64, "Short name for this backup, e.g. \"before update\"").optional() },
-    { editions: ["openclaw"], readOnly: false },
+    { editions: ["openclaw", "hermes"], readOnly: false },
     async ({ label }: { label?: string }) => {
       if (label !== undefined && !/^[A-Za-z0-9][A-Za-z0-9 ._-]*$/.test(label)) {
         throw new ToolError(

@@ -301,7 +301,7 @@ describe("/setup-api/chat/model", () => {
       "openai/gpt-5.4",
       // The row POST /setup-api/providers/default reads for "Make default ->
       // Anthropic" when the box has no Anthropic model of its own.
-      "anthropic/claude-opus-5-5",
+      "anthropic/claude-opus-5-6",
       "llamacpp/gemma4-e2b-it-q4_0",
     ]);
   });
@@ -615,6 +615,86 @@ describe("/setup-api/chat/model", () => {
     expect(restartGateway).not.toHaveBeenCalled();
     expect(body.activeSource).toBe("local");
     expect(body.activeLabel).toBe("Gemma 4 Local");
+  });
+
+  // The core tries the fallback list minus the primary, so a list that is empty
+  // or names only the model picked ends a rate-limited turn on `next=none`.
+  describe("a pick that would leave the core nothing to fall back to", () => {
+    const LOCAL = { local_ai_configured: true, local_ai_provider: "llamacpp", local_ai_model: "llamacpp/gemma4-e2b-it-q4_0" };
+    beforeEach(() => {
+      vi.mocked(getAll).mockResolvedValue({ ai_model_provider: "clawai" });
+    });
+
+    const boxWith = (primary: string, fallbacks: string[], extraProfiles: Record<string, unknown> = {}) => {
+      const config = {
+        auth: {
+          profiles: {
+            "deepseek:default": { provider: "deepseek", mode: "api_key" },
+            "anthropic:default": { provider: "anthropic", mode: "api_key" },
+            ...extraProfiles,
+          },
+        },
+        models: { mode: "merge", providers: { anthropic: { models: [{ id: "claude-opus-4-8", name: "Opus" }] } } },
+        agents: { defaults: { model: { primary, fallbacks } } },
+      } as never;
+      vi.mocked(readConfig).mockResolvedValue(config);
+      vi.mocked(readConfigStrict).mockResolvedValue(config);
+    };
+    const pick = async (model: string) => {
+      const response = await POST(new Request("http://localhost/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model }),
+      }));
+      expect(response.status).toBe(200);
+      return vi.mocked(runOpenclawConfigSetBatch).mock.calls.flatMap(([ops]) => ops)
+        .filter(([path]) => path === "agents.defaults.model.fallbacks")
+        .map(([, value]) => JSON.parse(value));
+    };
+
+    it("backs ClawBox AI up with the connected provider the chat is leaving", async () => {
+      boxWith("anthropic/claude-opus-4-8", ["deepseek/deepseek-v4-flash"]);
+      expect(await pick("deepseek/deepseek-v4-flash")).toEqual([["deepseek/deepseek-v4-flash", "anthropic/claude-opus-4-8"]]);
+    });
+
+    it("fills an empty list too", async () => {
+      boxWith("deepseek/deepseek-v4-flash", []);
+      expect(await pick("anthropic/claude-opus-4-8")).toEqual([["anthropic/claude-opus-4-8", "deepseek/deepseek-v4-flash"]]);
+    });
+
+    it("names every connected provider, ClawBox AI before the others, so one dead key is not the end of the chain", async () => {
+      boxWith("xai/grok-4.7", [], { "xai:default": { provider: "xai", mode: "api_key" } });
+      expect(await pick("anthropic/claude-opus-4-8")).toEqual([["anthropic/claude-opus-4-8", "deepseek/deepseek-v4-flash", "xai/grok-4.7"]]);
+    });
+
+    it("names the box's own model alone when Local AI is on, and nothing once that model is picked", async () => {
+      vi.mocked(getAll).mockResolvedValue(LOCAL);
+      boxWith("deepseek/deepseek-v4-flash", []);
+      expect(await pick("anthropic/claude-opus-4-8")).toEqual([[LOCAL.local_ai_model]]);
+
+      vi.mocked(runOpenclawConfigSetBatch).mockClear();
+      boxWith("anthropic/claude-opus-4-8", [LOCAL.local_ai_model]);
+      expect(await pick(LOCAL.local_ai_model)).toEqual([]);
+    });
+
+    it("does not name a local model the owner turned off", async () => {
+      vi.mocked(getAll).mockResolvedValue({ ...LOCAL, local_ai_configured: false });
+      boxWith("deepseek/deepseek-v4-flash", []);
+      expect(await pick("anthropic/claude-opus-4-8")).toEqual([["anthropic/claude-opus-4-8", "deepseek/deepseek-v4-flash"]]);
+    });
+
+    it("keeps the pick when the core refuses the backup", async () => {
+      boxWith("anthropic/claude-opus-4-8", []);
+      vi.mocked(runOpenclawConfigSetBatch).mockImplementation(async (ops) => {
+        if (ops.some(([path]) => path === "agents.defaults.model.fallbacks")) throw new Error("Unknown model");
+      });
+      expect(await pick("deepseek/deepseek-v4-flash")).toEqual([["deepseek/deepseek-v4-flash", "anthropic/claude-opus-4-8"]]);
+    });
+
+    it("leaves a list that names another model alone", async () => {
+      boxWith("deepseek/deepseek-v4-flash", ["llamacpp/gemma4-e2b-it-q4_0"]);
+      expect(await pick("anthropic/claude-opus-4-8")).toEqual([]);
+    });
   });
 
   it("never restarts the gateway for a plugin flip — the core hot-applies plugins.entries", async () => {
@@ -2384,8 +2464,8 @@ describe("/setup-api/chat/model", () => {
 
   describe("the anthropic plugin around the primary write", () => {
     const UNKNOWN_MODEL =
-      'Cannot set model reference "anthropic/claude-opus-5-5" at agents.defaults.model.primary: '
-      + "Unknown model: anthropic/claude-opus-5-5. Run openclaw models list to list available models.";
+      'Cannot set model reference "anthropic/claude-opus-5-6" at agents.defaults.model.primary: '
+      + "Unknown model: anthropic/claude-opus-5-6. Run openclaw models list to list available models.";
     const ENABLE_OP = ["plugins.entries.anthropic.enabled", "true", "--json"];
 
     /** Where in vitest's global call sequence the first call `pick` accepts sits. */
@@ -2431,7 +2511,7 @@ describe("/setup-api/chat/model", () => {
       const response = await POST(new Request("http://localhost/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "anthropic/claude-opus-5-5" }),
+        body: JSON.stringify({ model: "anthropic/claude-opus-5-6" }),
       }));
       const body = await response.json();
 
@@ -2439,7 +2519,7 @@ describe("/setup-api/chat/model", () => {
       expect(response.status).toBe(200);
       expect(runOpenclawConfigSetBatch).toHaveBeenCalledWith([
         ENABLE_OP,
-        ["agents.defaults.model.primary", "anthropic/claude-opus-5-5"],
+        ["agents.defaults.model.primary", "anthropic/claude-opus-5-6"],
       ]);
       // A plugin enabled by the batch loads on the next gateway start, so the
       // restart that already follows the switch has to stay after it.
@@ -2454,7 +2534,7 @@ describe("/setup-api/chat/model", () => {
       const response = await POST(new Request("http://localhost/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "anthropic/claude-opus-5-5" }),
+        body: JSON.stringify({ model: "anthropic/claude-opus-5-6" }),
       }));
       const body = await response.json();
 
@@ -2504,7 +2584,7 @@ describe("/setup-api/chat/model", () => {
         const response = await POST(new Request("http://localhost/test", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ model: "anthropic/claude-opus-5-5" }),
+          body: JSON.stringify({ model: "anthropic/claude-opus-5-6" }),
         }));
 
         expect(response.status).toBe(200);
@@ -2521,7 +2601,7 @@ describe("/setup-api/chat/model", () => {
         const response = await POST(new Request("http://localhost/test", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ model: "anthropic/claude-opus-5-5" }),
+          body: JSON.stringify({ model: "anthropic/claude-opus-5-6" }),
         }));
 
         expect(response.status).toBe(200);
@@ -2539,7 +2619,7 @@ describe("/setup-api/chat/model", () => {
         const response = await POST(new Request("http://localhost/test", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ model: "anthropic/claude-opus-5-5" }),
+          body: JSON.stringify({ model: "anthropic/claude-opus-5-6" }),
         }));
 
         expect(response.status).toBe(200);
@@ -2556,7 +2636,7 @@ describe("/setup-api/chat/model", () => {
         const response = await POST(new Request("http://localhost/test", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ model: "anthropic/claude-opus-5-5" }),
+          body: JSON.stringify({ model: "anthropic/claude-opus-5-6" }),
         }));
 
         expect(response.status).toBe(409);
@@ -2573,7 +2653,7 @@ describe("/setup-api/chat/model", () => {
       await POST(new Request("http://localhost/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "anthropic/claude-opus-5-5" }),
+        body: JSON.stringify({ model: "anthropic/claude-opus-5-6" }),
       }));
 
       const batch = vi.mocked(runOpenclawConfigSetBatch).mock.calls.at(-1)?.[0] as string[][];

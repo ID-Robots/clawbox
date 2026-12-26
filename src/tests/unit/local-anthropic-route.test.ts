@@ -18,7 +18,7 @@ vi.mock("@/lib/local-ai-token", () => ({ getLocalAiToken: () => "0123456789abcde
 
 import {
   handleLocalCountTokens,
-  handleLocalMessages,
+  handleLocalMessages as handleLocalMessagesRaw,
   handleLocalModels,
   localCodingEngine,
   localCodingToken,
@@ -26,6 +26,9 @@ import {
   NO_ENGINE_ERROR,
   verifyLocalCodingRequest,
 } from "@/lib/local-anthropic-route";
+
+// Type-only: the route's fetchImpl is typed `typeof fetch`, which a vi.fn() mock does not carry (preconnect). Runtime is the same function.
+const handleLocalMessages = handleLocalMessagesRaw as unknown as (request: Request, options?: { fetchImpl?: unknown }) => Promise<Response>;
 
 const ENGINE: LocalEngine = {
   kind: "clawext",

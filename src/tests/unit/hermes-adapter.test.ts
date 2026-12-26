@@ -296,6 +296,27 @@ describe("HermesAdapter", () => {
     expect(page.imageGenerationFailed).toBe(false);
   });
 
+  it("words a stored spent limit as the live line does, by the model that hit it and the time it did (TASK-2523)", async () => {
+    const HOUR = 3_600_000;
+    const row = (text: string, timestamp: number) =>
+      ({ role: "system", text, timestamp, variant: "error", model: "claude-opus-5.5", provider: "anthropic" });
+    const rows = [
+      row("Error: HTTP 429: ChatGPT usage limit reached. Try again in ~95 min.", Date.now() - 24 * HOUR),
+      row("Error: HTTP 429: You've hit your weekly limit. Try again in ~95 min.", Date.now() - HOUR),
+      row("Error: the dashboard went away", Date.now()),
+    ];
+    const fetchImpl = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ messages: rows }) } as unknown as Response));
+    const adapter = new HermesAdapter(caps, () => CONTEXT, fetchImpl as unknown as typeof fetch);
+    const failureWords = { t: (key: string) => key, locale: "en", timeZone: "UTC" };
+    const [yesterday, recent, other] = (await adapter.loadHistory({ failureWords })).messages;
+    // Yesterday's window is long over: no reset time is claimed for it.
+    expect(yesterday.text).toMatch(/^That message did not go through — claude-opus-5\.5 has reached/);
+    expect(yesterday.text).not.toMatch(/frees up at/);
+    expect(recent.text).toMatch(/claude-opus-5\.5 has reached its weekly limit with Anthropic\. It frees up at/);
+    expect(recent.variant).toBe("error");
+    expect(other.text).toBe("Error: the dashboard went away");
+  });
+
   it("asks for the transcript uncached, so a reset cannot be repainted from a stale 200", async () => {
     const fetchImpl = vi.fn(async () => ({
       ok: true, status: 200, json: async () => ({ messages: [] }),
@@ -334,6 +355,19 @@ describe("HermesAdapter", () => {
     } as unknown as Response));
     const adapter = new HermesAdapter(caps, () => CONTEXT, fetchImpl as unknown as typeof fetch);
     await expect(adapter.loadHistory()).rejects.toBeInstanceOf(HarnessError);
+  });
+
+  it("names how often the conversation was cleared, and says so when that has changed", async () => {
+    const { adapter, calls } = makeAdapter(() => ({ ok: false, status: 409, payload: { error: "This conversation was cleared.", code: "conversation_cleared" } }));
+    const turn = adapter.sendTurn({ text: "said in a call", attachments: [], idempotencyKey: "k", clears: 2 });
+    await expect(turn).rejects.toMatchObject({ code: "cleared" });
+    expect(calls[0].body.clears).toBe(2);
+  });
+
+  it("sends words said in a call once and whole, also when they look like a reset", async () => {
+    const { adapter, calls } = makeAdapter(ok({ text: "done", freshSession: true }));
+    await adapter.sendTurn({ text: "/new hello", attachments: [], idempotencyKey: "k", clears: 2, callerSpeaks: true });
+    expect(calls.map((call) => call.body.message)).toEqual(["/new hello"]);
   });
 
   it("clears the stored transcript as part of starting a new chat", async () => {
@@ -461,6 +495,19 @@ describe("HermesAdapter", () => {
     expect(adapter.threadedSessionId).toBe("");
     onScreen = "desktop";
     expect(adapter.threadedSessionId).toBe("sess-9");
+  });
+
+  it("sends a turn that names its conversation there, whatever is on screen", async () => {
+    // A voice call goes on while the owner reads another tab (TASK-3941).
+    const turns: Array<Record<string, unknown>> = [];
+    const fetchImpl = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      turns.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return { ok: true, status: 200, json: async () => ({ text: "hi", harness: "hermes", sessionId: "sess-9" }) } as unknown as Response;
+    });
+    const adapter = new HermesAdapter(caps, (key = "desktop-on-screen") => ({ ...CONTEXT, sessionKey: key }), fetchImpl as unknown as typeof fetch);
+    await adapter.sendTurn({ text: "spoken", attachments: [], idempotencyKey: "a", sessionKey: "desktop" });
+    await adapter.sendTurn({ text: "typed", attachments: [], idempotencyKey: "b" });
+    expect(turns.map((t) => [t.message, t.sessionKey])).toEqual([["spoken", "desktop"], ["typed", "desktop-on-screen"]]);
   });
 
   it("clears nothing and sends nothing more when the box refuses the command", async () => {

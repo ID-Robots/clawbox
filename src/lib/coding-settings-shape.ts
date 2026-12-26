@@ -14,6 +14,14 @@ export const AGENT_SETTABLE_FIELDS = [
   "gitAuthorEmail",
   "effort",
   "roleModels",
+  // Where a team's workers and reviewers run: the box, any free machine, or
+  // one the OWNER added (src/lib/coding-machines-placement.ts). Adding a
+  // machine and its key stays the owner's, on the Machines list.
+  "rolePlacement",
+  // The owner's Remote machines switch (src/lib/coding-machines-placement.ts):
+  // off by default; off, a placement is refused and every run is on the box.
+  // The assistant may only switch it OFF (coding-settings-patch.ts).
+  "machinesEnabled",
   "reviewPass",
   "acceptanceChecks",
   "acceptanceMinFiles",
@@ -34,6 +42,12 @@ export const AGENT_SETTABLE_FIELDS = [
   // alone, and switching a step off or on is anyone's who may be here.
   "finishSteps",
   "projectFinishSteps",
+  // One project's proof pack (src/lib/coding-proof-pack.ts): what its pull
+  // requests publish, its screenshots, its own proof command. The command,
+  // its time limit and publishing the detailed part are the owner's alone;
+  // switching screenshots, publishing less and clearing the command are
+  // anyone's who may be here.
+  "projectProofPack",
 ] as const;
 export type AgentSettableField = (typeof AGENT_SETTABLE_FIELDS)[number];
 
@@ -79,6 +93,9 @@ export const AGENT_MAX_TEAMS_AT_ONCE = 4;
 /** coding-fix-rounds.ts's MAX_FIX_ROUNDS and coding-review-state.ts's MAX_REVIEW_BOTS, restated for the same reason and pinned by the same test. */
 export const AGENT_MAX_FIX_ROUNDS = 6;
 export const AGENT_MAX_REVIEW_BOTS = 20;
+
+/** coding-proof-pack.ts's PROOF_PUBLISH_MODES, restated for the same reason and pinned by the same test. */
+export const AGENT_PROOF_PUBLISH_MODES = ["summary", "detailed", "none"] as const;
 
 /** The MCP tool's way of saying "the role's default" for a half — either word maps to `ROLE_AUTO`. */
 export const ROLE_RESET_WORDS = ["auto", "default"] as const;

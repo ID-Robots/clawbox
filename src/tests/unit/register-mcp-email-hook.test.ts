@@ -175,7 +175,7 @@ d("register-mcp.sh — the outbound EMAIL: directive hook", () => {
   it("installs the shipped plugin and enables it by name", () => {
     const r = run();
     expect(r.status).toBe(0);
-    expect(installedFiles()).toEqual(["__init__.py", "approvals.py", "decision_commands.py", "email_directives.py", "plugin.yaml", "update_commands.py"]);
+    expect(installedFiles()).toEqual(["__init__.py", "approvals.py", "decision_commands.py", "email_directives.py", "exec_approvals.py", "plugin.yaml", "update_commands.py"]);
     expect(enabledPlugins()).toEqual([PLUGIN, LEAN, STAFF, SPEND]);
   });
 
@@ -282,6 +282,16 @@ d("register-mcp.sh — the outbound EMAIL: directive hook", () => {
     expect(fs.existsSync(cache)).toBe(false);
   });
 
+  it("writes __init__.py last, so a copy cut off before it leaves the old one with every module it imports", () => {
+    const bin = path.join(home, "cp-bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "cp"), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${home}/cp.log"\nexec ${execFileSync("bash", ["-c", "command -v cp"], { encoding: "utf-8" }).trim()} "$@"\n`);
+    fs.chmodSync(path.join(bin, "cp"), 0o755);
+    run({ PATH: `${bin}:${process.env.PATH}` });
+    const copy = fs.readFileSync(path.join(home, "cp.log"), "utf-8").split("\n").find((line) => line.includes(`${PLUGIN}/exec_approvals.py`))!;
+    expect(copy.split(" ").slice(-2)[0]).toMatch(/__init__\.py$/);
+  });
+
   it("removes a partial copy rather than leaving Hermes to import it", () => {
     // `cp -f` truncates each target before it writes it, so a write that dies
     // part-way leaves a mixture of new, truncated and stale files — while
@@ -335,14 +345,14 @@ d("register-mcp.sh — the outbound EMAIL: directive hook", () => {
     // "the box keeps stripping with what it already had" into "no plugin, and a
     // config that names one".
     run();
-    expect(installedFiles()).toEqual(["__init__.py", "approvals.py", "decision_commands.py", "email_directives.py", "plugin.yaml", "update_commands.py"]);
+    expect(installedFiles()).toEqual(["__init__.py", "approvals.py", "decision_commands.py", "email_directives.py", "exec_approvals.py", "plugin.yaml", "update_commands.py"]);
     const bare = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-unreadable-src-"));
     try {
       fs.mkdirSync(path.join(bare, "mcp"), { recursive: true });
       fs.writeFileSync(path.join(bare, "mcp", "clawbox-mcp.ts"), "// stand-in\n");
       const src = path.join(bare, "scripts", "hermes-plugins", PLUGIN);
       fs.mkdirSync(src, { recursive: true });
-      for (const f of ["__init__.py", "plugin.yaml", "email_directives.py", "approvals.py", "update_commands.py", "decision_commands.py"]) {
+      for (const f of ["__init__.py", "plugin.yaml", "email_directives.py", "approvals.py", "update_commands.py", "decision_commands.py", "exec_approvals.py"]) {
         fs.writeFileSync(path.join(src, f), "x");
         fs.chmodSync(path.join(src, f), 0o000);
       }
@@ -350,7 +360,7 @@ d("register-mcp.sh — the outbound EMAIL: directive hook", () => {
       expect(r.status).toBe(0);
       expect(r.stdout).toMatch(/WARNING: could not read/);
       expect(r.stdout).toContain("leaving whatever is already installed in place");
-      expect(installedFiles()).toEqual(["__init__.py", "approvals.py", "decision_commands.py", "email_directives.py", "plugin.yaml", "update_commands.py"]);
+      expect(installedFiles()).toEqual(["__init__.py", "approvals.py", "decision_commands.py", "email_directives.py", "exec_approvals.py", "plugin.yaml", "update_commands.py"]);
     } finally {
       fs.rmSync(bare, { recursive: true, force: true });
     }

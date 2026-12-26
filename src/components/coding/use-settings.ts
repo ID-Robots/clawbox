@@ -17,12 +17,13 @@ import type { AgentStatus, CodingProviderId, GitHubState } from "./settings-type
  * Where a refusal is said: beside the control that was refused. One message at the foot of the page used to stand for almost every
  * setting, a screen away from the press it answered.
  */
-export type Place = "top" | "folder" | "accounts" | "github" | "how" | "pr" | "many" | "history";
+export type Place = "top" | "folder" | "accounts" | "github" | "how" | "pr" | "many" | "history" | "skills" | "machines";
 const PLACE_OF: Record<string, Place> = {
   dir: "folder", providers: "accounts",
   effort: "how", review: "how", acceptance: "how", acceptanceMinFiles: "how", finishSteps: "how", realBrowser: "how", genMedia: "how",
   autoPr: "pr", autoMerge: "pr", prBodyIncludesTask: "pr", gitAuthor: "pr",
-  maxParallelRuns: "many", teamDynamic: "many", teamsAtOnce: "many", teamsPerProject: "many", roleModels: "many",
+  maxParallelRuns: "many", teamDynamic: "many", teamsAtOnce: "many", teamsPerProject: "many", roleModels: "many", rolePlacement: "many",
+  machinesEnabled: "machines", skills: "skills",
   history: "history",
 };
 
@@ -72,6 +73,8 @@ export function useSettings() {
    *  while this is above zero, so no second write can be started by hand. */
   const [pendingWrites, setPendingWrites] = useState(0);
   /** The roles a disconnect put back on their default, named under the providers until the next change. */
+  /** The coding machines' names, as the Machines card read them: what a role's placement may name. Null until it has. */
+  const [machineNames, setMachineNames] = useState<string[] | null>(null);
   const [rolesReset, setRolesReset] = useState<{ roles: ModelRole[]; provider: CodingProviderId } | null>(null);
   const [refused, setRefused] = useState<{ place: Place; message: string } | null>(null);
   /** True after a status read that did not answer, until one does. */
@@ -483,7 +486,7 @@ export function useSettings() {
     status, loading, unread, busy, saving: pendingWrites > 0, refused, loadStatus, refreshStatus, saveSetting, toggle, pickDirectory,
     claudeInstalling, retryClaudeInstall,
     github, deviceLogin, connectGithub, cancelGithubLogin, connectGithubTerminal, disconnectGithub,
-    connectedProviders, providerVerdicts, sharedProblems, disconnectProvider, rolesReset,
+    connectedProviders, providerVerdicts, sharedProblems, disconnectProvider, rolesReset, machineNames, setMachineNames,
     authorNameDraft, setAuthorNameDraft, authorEmailDraft, setAuthorEmailDraft, saveGitAuthor, minFilesDraft, setMinFilesDraft,
   };
 }

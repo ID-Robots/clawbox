@@ -1,6 +1,9 @@
 /* What only Settings needs beside the kit (src/components/kit/kit.css). */
 .set-stack.set-stack > * + * { margin-top: 24px; }
 .set-stack > :empty { display: none; }
+.set-codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 4px 14px; }
+.set-packages > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 3px 0; }
+.set-packages > li > :last-child { margin-inline-start: auto; }
 .set-rows > * + * { border-top: 1px solid var(--k-line); }
 
 /* Home and Updates open on a sentence: how it is. */

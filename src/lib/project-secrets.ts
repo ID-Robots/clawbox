@@ -946,6 +946,21 @@ export async function releaseRunSecrets(isOver: (runId: string) => boolean): Pro
 }
 
 /**
+ * A run that never started was handed nothing: its one-run copies are free
+ * again for the run that does its work instead (a coding machine that could not
+ * be used: the team starts a new run, here or on another machine).
+ */
+export async function freeRunSecrets(runId: string): Promise<void> {
+  return serialised(async () => {
+    const entries = await readStore();
+    const mine = entries.filter((entry) => readSecretExpiry(entry.expiresAt) === SECRET_EXPIRY_RUN && entry.usedBy === runId);
+    if (!mine.length) return;
+    for (const entry of mine) delete entry.usedBy;
+    await writeStore(entries);
+  });
+}
+
+/**
  * Give back exactly the one-run copies `claims` took for `runId`, and nothing
  * else. The undo for a resolve whose run was then refused (a resume the local-
  * only lock stopped): the copies this run ALREADY held before that resolve stay

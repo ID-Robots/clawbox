@@ -19,10 +19,13 @@
 // would resurrect sent mail as approvable. Nothing outside this module knows
 // this file exists, so nothing older can misread it.
 //
-// NO BODY, EVER. The surfaces that show a decided draft already have its text
-// (the chat card froze it; Settings shows the subject). Copying 20,000
-// characters of agent-composed prose into a second file would be a second place
-// to be careful with it for no gain.
+// NO BODY, with one exception. The surfaces that show a decided draft already
+// have its text (the chat card froze it; Settings shows the subject). Copying
+// 20,000 characters of agent-composed prose into a second file would be a
+// second place to be careful with it for no gain. The exception: an
+// `unconfirmed` send from the Approvals view, whose answer hands no draft back
+// and whose draft is never requeued, keeps its body here so the text is not
+// lost — capped and expiring like every receipt, and out of the sendable queue.
 //
 // IT IS A RECEIPT, NOT AN ARCHIVE: capped and expiring, so a box that sends
 // mail every day does not accumulate a log nobody reads.
@@ -34,6 +37,7 @@ import { DATA_DIR } from "@/lib/config-store";
 // nothing about receipts. Reversing that would make a draft's ending a
 // precondition of queueing one.
 import { dropDuplicatesOf, type PendingEmail } from "@/lib/email-pending";
+import { getEmailCredentials } from "@/lib/email-config";
 // For the one judgement below, and nothing else: whether a send that threw was
 // a refusal the mail server spoke or a silence this box cannot read.
 import { SmtpError } from "@/lib/smtp-client";
@@ -93,6 +97,8 @@ export interface EmailOutcome {
   sentAs?: string;
   /** For "failed" and "unconfirmed": customer-readable, never an SMTP transcript. */
   error?: string;
+  /** Only for an "unconfirmed" Approvals send: the text, which has no other copy. */
+  body?: string;
 }
 
 /** What a caller has to be able to name. The queue's own rows satisfy it. */
@@ -145,6 +151,8 @@ function writeAll(entries: EmailOutcome[]): void {
 /**
  * Write down what happened to one draft.
  *
+ * False when it could not be written.
+ *
  * Never throws. Every caller has already done the thing being recorded — the
  * message is sent, the draft is deleted — and a receipt that could not be
  * written must not turn a completed action into a failed one. It is logged
@@ -158,8 +166,8 @@ function writeAll(entries: EmailOutcome[]): void {
 export function recordOutcome(
   draft: DecidedDraft,
   kind: EmailOutcomeKind,
-  extra: { sentAs?: string; error?: string } = {},
-): void {
+  extra: { sentAs?: string; error?: string; body?: string } = {},
+): boolean {
   try {
     const now = Date.now();
     const entry: EmailOutcome = {
@@ -170,14 +178,17 @@ export function recordOutcome(
       subject: draft.subject,
       ...(extra.sentAs ? { sentAs: extra.sentAs } : {}),
       ...(extra.error ? { error: extra.error } : {}),
+      ...(kind === "unconfirmed" && extra.body ? { body: extra.body } : {}),
     };
     // A repeat for the same id is the newer word on it; there is only ever one
     // ending per draft.
     const kept = readAll(now).filter((o) => o.id !== entry.id);
     // Oldest dropped first: `kept` is append-ordered, so the tail is newest.
     writeAll([...kept, entry].slice(-MAX_OUTCOMES));
+    return true;
   } catch (err) {
     console.error("[email/outcomes] could not record:", err instanceof Error ? err.message : err);
+    return false;
   }
 }
 
@@ -238,8 +249,10 @@ export function resolveSent(draft: PendingEmail): PendingEmail[] {
  * reason. The receipt says the same thing rather than a confident "not sent"
  * the owner would act on by re-sending.
  *
- * A network-kind SmtpError is the same uncertainty wearing the mail server's
- * type, so it is treated as unconfirmed too.
+ * So is any SmtpError raised once the message was on the wire without a 4xx/5xx
+ * reply refusing it (`mayHaveBeenSent`): a lost connection or an unreadable
+ * answer there may follow an accepted mail. A network-kind one from before that
+ * (no such server, connection refused, box offline) sent nothing: `failed`.
  *
  * HERE, not beside either caller: the desktop route and the Telegram callback
  * both classify a failed send, and this one judgement decides whether the owner
@@ -247,7 +260,7 @@ export function resolveSent(draft: PendingEmail): PendingEmail[] {
  * path — the one nobody exercises by hand — comes to disagree.
  */
 export function outcomeKindFor(err: unknown): "failed" | "unconfirmed" {
-  return err instanceof SmtpError && err.kind !== "network" ? "failed" : "unconfirmed";
+  return err instanceof SmtpError && !err.mayHaveBeenSent ? "failed" : "unconfirmed";
 }
 
 /** Newest first — the same order the queue itself is listed in. */
@@ -261,8 +274,49 @@ export function getOutcome(id: string): EmailOutcome | null {
   return readAll(Date.now()).find((o) => o.id === id) ?? null;
 }
 
+/**
+ * Take back the `failed` receipt of a draft that went back in the queue: it
+ * is waiting again, and Settings lists every receipt as an ending. Never
+ * throws, like `recordOutcome`.
+ */
+export function forgetFailedOutcome(id: string): void {
+  try {
+    const now = Date.now();
+    const all = readAll(now);
+    const kept = all.filter((o) => !(o.id === id && o.kind === "failed"));
+    if (kept.length !== all.length) writeAll(kept);
+  } catch (err) {
+    console.error("[email/outcomes] could not take a receipt back:", err instanceof Error ? err.message : err);
+  }
+}
+
+const CLEARED_KEY = Symbol.for("clawbox.email-outcomes.cleared");
+
+/**
+ * How many disconnects this process has seen. A send started under one value
+ * puts nothing back under another: the stores it came from are gone, even if
+ * the same account was connected again meanwhile.
+ */
+export function emailStoresCleared(): number {
+  return (globalThis as unknown as Record<symbol, number | undefined>)[CLEARED_KEY] ?? 0;
+}
+
+/**
+ * Whether the account that authorised a send is still connected, with no
+ * disconnect since `cleared` (`emailStoresCleared` at its claim). Asked before
+ * a send's result is settled: otherwise the queue and the receipts belong to
+ * the next account, and nothing of the old one's result goes into them.
+ */
+export async function stillConnectedAs(address: string, cleared: number): Promise<boolean> {
+  if (emailStoresCleared() !== cleared) return false;
+  const current = await getEmailCredentials().catch(() => null);
+  // Again after the read: a disconnect and reconnect of the same address may land while it runs.
+  return emailStoresCleared() === cleared && current?.address === address;
+}
+
 /** Used when the account is disconnected, alongside clearPending(). */
 export function clearOutcomes(): void {
+  (globalThis as unknown as Record<symbol, number | undefined>)[CLEARED_KEY] = emailStoresCleared() + 1;
   try {
     if (fs.existsSync(OUTCOMES_PATH)) fs.unlinkSync(OUTCOMES_PATH);
   } catch {

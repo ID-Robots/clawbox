@@ -82,8 +82,9 @@ describe("the floating chat's place in the stacking order", () => {
     const popup = await screen.findByTestId("chat-popup");
     // On a phone both surfaces fill the screen and the window is drawn at
     // z 200 — above the whole window band — so a chat taking its turn in the
-    // focus order would be opened and never seen.
-    expect(popup.style.zIndex).toBe(String(DESKTOP_LAYERS.chat));
+    // focus order would be opened and never seen. Under the bar all the same,
+    // whose handle strip is the way out of it (TASK-3949).
+    expect(popup.style.zIndex).toBe(String(DESKTOP_LAYERS.phoneChat));
   });
 
   it("asks to be raised on a press anywhere inside it", async () => {
@@ -108,9 +109,8 @@ describe("a docked chat on a phone", () => {
     // drawn at x=-381, with the header and every way back off the left edge.
     expect(popup.style.left).toBe("0px");
     expect(popup.style.right).toBe("0px");
-    // …and at the top of what the keyboard leaves of it (use-visible-area.ts).
-    expect(popup.style.top).toBe("max(0px, var(--view-top, 0px))");
-    expect(popup.style.height).toContain("var(--view-bottom, 100%)");
+    expect(popup.style.top).toBe("0px");
+    expect(popup.style.bottom).toBe("0px");
     expect(popup.style.width).not.toBe("765px");
   });
 

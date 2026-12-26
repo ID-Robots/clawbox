@@ -1,8 +1,6 @@
 import { uuid } from "@/lib/chat-history-cache";
 import { chatFailureNote, type ChatFailureWords } from "@/lib/chat-error-text";
-import { gatewayFrameError } from "@/lib/chat-gateway-starting";
 import { userTabKeyFor } from "@/lib/chat-scope";
-import { isChatTabKey } from "@/lib/chat-tabs";
 import { isSentinel, isInterSessionEnvelope } from "@/lib/chat-sentinels";
 import { commandsFromOpenClawList, type SlashCommand } from "@/lib/chat-slash-commands";
 import { openclawSessionTokens, type ConversationSize } from "@/lib/chat-local-fit";
@@ -86,16 +84,6 @@ export const SPOKEN_HISTORY_TIMEOUT_MS = 10_000;
  * exactly the full read it always was, and no caller has to know which box it
  * is talking to.
  */
-/**
- * Does this `chat.history` answer say the session is at rest? `hasActiveRun` is
- * true from the ack of a `chat.send` to its final frame; a turn queued behind
- * another shows in `pendingInputs`. A gateway that says neither says nothing.
- */
-function sessionAtRest(result: Record<string, unknown>): boolean {
-  const info = result.sessionInfo as { hasActiveRun?: unknown } | null | undefined;
-  return info?.hasActiveRun === false && !(Array.isArray(result.pendingInputs) && result.pendingInputs.length > 0);
-}
-
 /** The cursor that continues a delta, when the gateway offered one. */
 function asDeltaCursor(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
@@ -147,6 +135,13 @@ export function extractText(msg: unknown): string {
 }
 
 
+/** The words for a stored failure: the model it names, and when it happened ("resets 3pm" counts from then). */
+const wordsAsOf = (m: Record<string, unknown>, words: ChatFailureWords | undefined): ChatFailureWords | undefined => words && {
+  ...words,
+  ...(typeof m.timestamp === "number" ? { failedAt: m.timestamp } : {}),
+  ...(typeof m.model === "string" && typeof m.provider === "string" ? { failedOn: { model: m.model, provider: m.provider } } : {}),
+};
+
 /** The gateway's `customType` for a run that ended in an error before any reply. */
 const RUN_FAILED_BEFORE_REPLY = "run-failed-before-reply";
 
@@ -163,7 +158,7 @@ const STORED_FAILURE_PREFACE_RE = /^\s*Your request couldn['\u2019]t be complete
 function storedRunFailure(m: Record<string, unknown>, words: ChatFailureWords | undefined): HistoryMessage | null {
   if (m.customType !== RUN_FAILED_BEFORE_REPLY || m.display === false) return null;
   const stored = typeof m.content === "string" ? m.content : extractText(m);
-  const note = chatFailureNote(stored.replace(STORED_FAILURE_PREFACE_RE, ""), undefined, words);
+  const note = chatFailureNote(stored.replace(STORED_FAILURE_PREFACE_RE, ""), undefined, wordsAsOf(m, words));
   const meta = m.__openclaw && typeof m.__openclaw === "object" ? m.__openclaw as Record<string, unknown> : null;
   const runId = typeof meta?.runId === "string" && meta.runId ? meta.runId : undefined;
   return {
@@ -190,7 +185,7 @@ function recordedAssistantFailure(
 ): HistoryMessage | null {
   if (role !== "assistant" || m.stopReason !== "error") return null;
   const raw = typeof m.errorMessage === "string" && m.errorMessage.trim() ? m.errorMessage : extractText(m);
-  const note = chatFailureNote(raw, undefined, words);
+  const note = chatFailureNote(raw, undefined, wordsAsOf(m, words));
   const meta = m.__openclaw && typeof m.__openclaw === "object" ? m.__openclaw as Record<string, unknown> : null;
   const runId = typeof meta?.runId === "string" && meta.runId ? meta.runId : undefined;
   return {
@@ -420,6 +415,16 @@ function gatewayError(err: unknown): HarnessError {
   return asHarnessError(err, "upstream");
 }
 
+/**
+ * The answer to a `chat.send` the gateway had already taken under this key:
+ * `started` and `in_flight` are followed by the run's events, these three (the
+ * core's `normalizeTerminalChatSendAckStatus`) by nothing.
+ */
+function turnAlreadyEnded(ack: unknown): boolean {
+  const status = (ack as { status?: unknown } | null | undefined)?.status;
+  return status === "ok" || status === "timeout" || status === "error";
+}
+
 /** The refusal a multi-agent gateway gives a call that names no agent. */
 const AGENT_SELECTION_REQUIRED = "AGENT_SELECTION_REQUIRED";
 
@@ -564,6 +569,7 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
         message: messageText || "(file attached)",
         deliver: false,
         idempotencyKey: req.idempotencyKey,
+        ...(req.ownRun ? { queueMode: "followup" } : {}),
       });
     } catch (err) {
       throw gatewayError(err);
@@ -571,13 +577,7 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     // A Stop that landed while the ack was in flight still ends the run here:
     // the turn is on the gateway, and `abortTurn` is what calls it back.
     if (req.signal?.aborted) throw new HarnessError("aborted", "Stopped.");
-    // A new turn is "started"; a key the gateway has seen answers with how it stands.
-    const { status, summary, stopReason } = (ack ?? {}) as { status?: unknown; summary?: unknown; stopReason?: unknown };
-    // Cancelled by a restart before it started, which the core answers as a success.
-    if (summary === "aborted" && stopReason === "restart") {
-      throw gatewayError(gatewayFrameError({ code: "UNAVAILABLE", message: "chat.send unavailable during gateway restart" }));
-    }
-    return { text: "", acknowledgedOnly: true, ...(typeof status === "string" && status !== "started" ? { alreadyTaken: true } : {}) };
+    return { text: "", acknowledgedOnly: true, ...(turnAlreadyEnded(ack) ? { settled: true } : {}) };
   }
 
   /**
@@ -585,7 +585,11 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
    * the run to finish on its own, and a red banner about the Stop button would
    * tell the customer nothing they can act on.
    */
-  async abortTurn(): Promise<void> {
+  async abortTurn(turn?: { sessionKey: string; turnId: string }): Promise<void> {
+    if (turn) {
+      await this.link.request("chat.abort", { sessionKey: turn.sessionKey, runId: turn.turnId });
+      return;
+    }
     try {
       await this.link.request("chat.abort", { sessionKey: this.link.sessionKey() });
     } catch {
@@ -699,9 +703,11 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
   /**
    * The gateway deletes the session behind the tab — one kept would only
    * clutter it. A session still holding a run refuses deletion, so the run is
-   * aborted first and the delete gets one paced retry.
+   * aborted first and the delete gets one paced retry. Asked every time, whatever
+   * this page thinks: the run may be another window's, a call's among them, and
+   * the gateway answers an abort with nothing to stop just as well.
    */
-  async deleteSession(key: string, opts: { running: boolean }): Promise<void> {
+  async deleteSession(key: string): Promise<void> {
     // The transcript behind this key is going away; a cursor pointing into it
     // would graft a deleted conversation onto whatever takes its place.
     if (this.historyDelta?.sessionKey === key) this.historyDelta = null;
@@ -711,9 +717,7 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
       this.historyGeneration += 1;
       this.historyCommittedSeq = this.historyReadSeq;
     }
-    if (opts.running) {
-      await this.link.request("chat.abort", { sessionKey: key }).catch(() => { /* best effort */ });
-    }
+    await this.link.request("chat.abort", { sessionKey: key }).catch(() => { /* best effort */ });
     try {
       await this.link.request("sessions.delete", { key, deleteTranscript: true });
     } catch {
@@ -729,16 +733,14 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     const readSeq = ++this.historyReadSeq;
     let rows: unknown[];
     let cursor: string | null;
-    let idle: boolean;
+    let activeRun: boolean | undefined;
     let spokenPayload: unknown;
     try {
       // Both halves at once: the transcript's rows and the durable spoken-reply
       // supplement are independent, and the supplement is a local route.
-      [{ rows, cursor, idle }, spokenPayload] = await Promise.all([
+      [{ rows, cursor, activeRun }, spokenPayload] = await Promise.all([
         this.readHistoryRows(sessionKey, limit),
-        // The route answers for the MAIN conversation only, so a side tab has
-        // nothing to wait for there: the transcript paints on its own read.
-        isChatTabKey(sessionKey) ? Promise.resolve({ items: [] }) : this.fetchImpl("/setup-api/chat/spoken-history", {
+        this.fetchImpl("/setup-api/chat/spoken-history", {
           cache: "no-store",
           // `.catch` covers a REJECTED request; it does nothing for one that
           // never settles, and this sits inside a `Promise.all` the transcript
@@ -767,7 +769,7 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
       this.historyDelta = cursor ? { sessionKey, rows, cursor } : null;
     }
     const page = projectGatewayHistory(rows, spokenPayload, { imageWaitFrom: options?.imageWaitFrom, failureWords: options?.failureWords });
-    return idle ? { ...page, idle } : page;
+    return activeRun === undefined ? page : { ...page, activeRun };
   }
 
   /**
@@ -783,7 +785,7 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
   private async readHistoryRows(
     sessionKey: string,
     limit: number,
-  ): Promise<{ rows: unknown[]; cursor: string | null; idle: boolean }> {
+  ): Promise<{ rows: unknown[]; cursor: string | null; activeRun?: boolean }> {
     const base = this.historyDelta?.sessionKey === sessionKey ? this.historyDelta : null;
     let result = await this.requestHistory(sessionKey, limit, base?.cursor ?? null);
     // "I cannot describe what changed" — the session was cleared, the gateway
@@ -792,18 +794,20 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     if (result.kind === "reset" || (result.kind === "delta" && !base)) {
       result = await this.requestHistory(sessionKey, limit, null);
     }
+    const said = (result.sessionInfo as { hasActiveRun?: unknown } | null | undefined)?.hasActiveRun;
+    const activeRun = typeof said === "boolean" ? said : undefined;
     if (result.kind === "delta" && base) {
       const appended = deltaHistoryRows(result.messages);
       return {
         rows: [...base.rows, ...appended].slice(-limit),
         cursor: asDeltaCursor(result.deltaCursor),
-        idle: sessionAtRest(result),
+        activeRun,
       };
     }
     return {
       rows: Array.isArray(result.messages) ? result.messages : [],
       cursor: asDeltaCursor(result.deltaCursor),
-      idle: sessionAtRest(result),
+      activeRun,
     };
   }
 

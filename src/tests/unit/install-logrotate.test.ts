@@ -205,6 +205,7 @@ esac
 const AMBIENT = [
   "refresh_root_update_log_limit() { :; }",
   "wait_for_apt() { :; }",
+  "os_updates_recover_holds() { :; }",
   'node_satisfies_openclaw_engine() { printf "node-check\\n" >> "$ST/calls"; return 0; }',
   "node_engine_remedy() { :; }",
   "node() { printf 'v24.22.1\\n'; }",

@@ -17,6 +17,7 @@ import type { Mock } from "vitest";
  * has a store here, so these cases are only about the config writes.
  */
 
+vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: async () => true }));
 vi.mock("@/lib/config-store", () => ({
   get: vi.fn(),
   set: vi.fn(async () => {}),
@@ -102,7 +103,7 @@ function refuseAnthropicRefsUnlessEnabledFirst() {
 }
 
 describe("POST /setup-api/local-ai/exclusive — restoring the saved primary and fallbacks", () => {
-  let POST: (request: Request) => Promise<Response>;
+  let POST: (request: Request) => Promise<Response> | Response;
   let store: Record<string, unknown>;
 
   beforeEach(async () => {
@@ -378,7 +379,7 @@ describe("POST /setup-api/local-ai/exclusive — restoring the saved primary and
 
 describe("POST /setup-api/local-ai/exclusive — OpenClaw's Tool Search follows the local primary", () => {
   const TOOL_SEARCH_OFF = ["tools.toolSearch", JSON.stringify({ enabled: false }), "--json"];
-  let POST: (request: Request) => Promise<Response>;
+  let POST: (request: Request) => Promise<Response> | Response;
   let store: Record<string, unknown>;
   const toggle = (enabled: boolean) => POST(new Request("http://localhost/test", {
     method: "POST",
@@ -438,7 +439,7 @@ describe("POST /setup-api/local-ai/exclusive — OpenClaw's Tool Search follows 
 
 describe("POST /setup-api/local-ai/exclusive — no cloud summary in Local-only (TASK-2127)", () => {
   const COMPACTION = "agents.defaults.compaction.model";
-  let POST: (request: Request) => Promise<Response>;
+  let POST: (request: Request) => Promise<Response> | Response;
   let store: Record<string, unknown>;
   const toggle = (enabled: boolean) => POST(new Request("http://localhost/test", {
     method: "POST",

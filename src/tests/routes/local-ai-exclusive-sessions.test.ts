@@ -13,6 +13,7 @@ import path from "path";
 
 const state = vi.hoisted(() => ({ store: new Map<string, unknown>() }));
 
+vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: async () => true }));
 vi.mock("@/lib/config-store", () => ({
   get: vi.fn(async (key: string) => state.store.get(key)),
   set: vi.fn(async (key: string, value: unknown) => {
@@ -100,7 +101,7 @@ function answering(refuse: Record<string, { code: string; message: string }> = {
 const DEEPSEEK_PIN = { providerOverride: "deepseek", modelOverride: "deepseek-v4-flash" };
 
 let agentsDir: string;
-let POST: (request: Request) => Promise<Response>;
+let POST: (request: Request) => Promise<Response> | Response;
 
 const post = (enabled: boolean) =>
   POST(new Request("http://clawbox.local/setup-api/local-ai/exclusive", { method: "POST", body: JSON.stringify({ enabled }) }));

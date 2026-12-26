@@ -43,6 +43,13 @@
 .co-ask + .co-ask { border-top: 1px solid var(--k-line); }
 .co-ask > .k-i { flex: none; margin-top: 1px; color: var(--k-ink-2); font-size: 22px; }
 .co-ask > div { flex: 1; min-width: 0; display: grid; justify-items: start; gap: 10px; }
+.co-from { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.co-ask pre { margin: 0; }
+.co-whole { max-height: none; width: 100%; box-sizing: border-box; font-size: 13px; }
+.co-lines-kept { white-space: pre-wrap; }
+.co-wide, .co-detail { width: 100%; }
+.co-detail > summary { width: max-content; cursor: pointer; color: var(--k-ink-2); font-size: 13px; }
+.co-detail > div { box-sizing: border-box; margin-top: 8px; }
 .co-ask strong { font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
 .co-ask p { margin: -4px 0 0; }
 .co-ask .k-field, .co-ask .k-note { width: 100%; }
@@ -98,6 +105,8 @@
 .co-fold > .k-note, .co-fold > ul, .co-fold > form { width: 100%; }
 .co-checks, .co-plain { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .co-line2 { display: block; }
+.co-break { overflow-wrap: anywhere; }
+.co-price { display: grid; grid-template-columns: minmax(0, 1fr) 110px auto; gap: 8px; width: 100%; max-width: 440px; }
 .co-edit { padding: 2px 0 8px 32px; display: flex; flex-wrap: wrap; gap: 6px; }
 .co-edit .k-field { flex: 1 1 240px; }
 .co-plain > li { display: flex; align-items: center; gap: 10px; min-height: 38px; }
@@ -133,6 +142,11 @@
 .co-results > li[data-tone="warn"] :is(.k-i, .co-result) { color: var(--k-warn); }
 .co-results > li[data-tone="bad"] :is(.k-i, .co-result) { color: var(--k-bad); }
 .co-result { color: var(--k-ink-2); }
+.co-proof > li { padding: 8px 0; }
+.co-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.co-shots a { display: block; overflow: hidden; border-radius: var(--k-r); box-shadow: 0 0 0 1px var(--k-line); }
+.co-shots a:hover { box-shadow: 0 0 0 2px var(--k-edge); }
+.co-shots img { display: block; width: 100%; height: 96px; object-fit: cover; object-position: top; }
 .co-ask-here { display: grid; justify-items: start; gap: 8px; margin-top: 6px; padding: 12px 14px; border-radius: var(--k-r-box); background: var(--k-well); }
 .co-out { margin: 6px 0 0; max-height: 260px; overflow: auto; padding: 10px 12px; border-radius: 12px; background: var(--k-well); font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .co-names { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
@@ -241,6 +255,7 @@
 .co-node-name, .co-node-model { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; line-height: 12px; color: var(--k-ink-2); }
 .co-node[data-selected] .co-node-name { color: var(--k-ink); font-weight: 600; }
 .co-node-model { margin-top: -4px; font-size: 10.5px; color: var(--k-ink-3); }
+.co-node-machine .k-i { margin-right: 3px; font-size: 11px; vertical-align: -1px; }
 /* What one of them does right now. */
 .co-agent { flex: none; width: 336px; min-width: 0; display: grid; gap: 14px; padding: 14px 16px; border-radius: var(--k-r-plate); background: var(--k-well); }
 .co-agent[data-sheet] { width: auto; }
@@ -281,6 +296,7 @@
 .k-row[data-stack]:has(> .k-row-side > :is(.co-roles, .co-author)) > .k-row-side { flex-basis: 100%; }
 .co-role-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; margin: 8px 0 5px; }
 .co-role-picks .k-select { width: 100%; }
+.co-where { margin-bottom: 5px; }
 .co-rows > li + li { border-top: 1px solid var(--k-line); }
 .co-grow { flex: 1; min-width: 0; }
 .co-sub { margin: 6px 0 0; font-size: 13.5px; font-weight: 640; }

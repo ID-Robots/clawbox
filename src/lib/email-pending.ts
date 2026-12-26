@@ -238,7 +238,28 @@ export function draftContentKey(message: { to: string[]; subject: string; body: 
   return createHash("sha256").update(canonical, "utf8").digest("hex").slice(0, 32);
 }
 
+/**
+ * Drafts put back after a refused send while the queue file could not be written
+ * (a full disk): still waiting, and their text has no other copy. Every read of
+ * the queue includes them and the next write that lands saves them. Until then
+ * they are in memory only. On globalThis, like `recentlySent`.
+ */
+const UNSAVED_KEY = Symbol.for("clawbox.email-pending.unsaved");
+
+function unsaved(): PendingEmail[] {
+  return (globalThis as unknown as Record<symbol, PendingEmail[] | undefined>)[UNSAVED_KEY] ?? [];
+}
+
+function setUnsaved(drafts: PendingEmail[]): void {
+  (globalThis as unknown as Record<symbol, PendingEmail[] | undefined>)[UNSAVED_KEY] = drafts;
+}
+
 function readAll(): PendingEmail[] {
+  const saved = readSaved();
+  return [...saved, ...unsaved().filter((d) => !saved.some((s) => s.id === d.id))];
+}
+
+function readSaved(): PendingEmail[] {
   try {
     if (!fs.existsSync(PENDING_PATH)) return [];
     const parsed: unknown = JSON.parse(fs.readFileSync(PENDING_PATH, "utf-8"));
@@ -276,6 +297,8 @@ function writeAll(drafts: PendingEmail[]): void {
     // best-effort; a failed chmod must not break the queue
   }
   fs.renameSync(tmp, PENDING_PATH);
+  // `drafts` came from `readAll`, so what was unsaved is in the file now, or was taken out of the queue.
+  setUnsaved([]);
 }
 
 /**
@@ -419,6 +442,7 @@ export function queuePending(input: { to: string[]; subject: string; body: strin
 export function dropDuplicatesOf(draft: PendingEmail): PendingEmail[] {
   try {
     const key = draftContentKey(draft);
+    noteSent(key, draft);
     const drafts = readAll();
     const twins = drafts.filter(
       (d) =>
@@ -434,6 +458,45 @@ export function dropDuplicatesOf(draft: PendingEmail): PendingEmail[] {
     console.error("[email/pending] could not sweep duplicates:", err instanceof Error ? err.message : err);
     return [];
   }
+}
+
+/**
+ * What this process sent lately, by what it says (`draftContentKey`). A draft
+ * claimed for a send is off disk, so the queue can admit an identical retry
+ * meanwhile, and that twin's send cannot sweep the claimed one. A refused send
+ * asks here before it puts its draft back (`twinSentSince`): the same words
+ * already went out. In memory, like the claim: one server process, and a
+ * restart ends every send in flight. On globalThis, like the disconnect counter
+ * (email-outcomes.ts): the twin may be approved from a route bundle, or the
+ * Telegram poller, holding another copy of this module.
+ */
+type SentRecord = { key: string; id: string; createdAt: number; at: number };
+const SENT_KEY = Symbol.for("clawbox.email-pending.recently-sent");
+
+function recentlySent(): SentRecord[] {
+  return (globalThis as unknown as Record<symbol, SentRecord[] | undefined>)[SENT_KEY] ?? [];
+}
+
+/**
+ * Every send is kept, not only the last of its words: a later identical one may
+ * have been queued too far from the refused draft to be its twin. A record can
+ * only cover a send that was claimed before it, so it goes once none of those
+ * can still be running (the SMTP client's own time limits end one inside this).
+ */
+function noteSent(key: string, draft: PendingEmail): void {
+  const now = Date.now();
+  (globalThis as unknown as Record<symbol, SentRecord[] | undefined>)[SENT_KEY] = [
+    ...recentlySent().filter((sent) => sent.at >= now - 2 * DEDUPE_WINDOW_MS),
+    { key, id: draft.id, createdAt: draft.createdAt, at: now },
+  ];
+}
+
+/** The id of a twin of `draft` (`dropDuplicatesOf`'s rule) sent at or after `since`, or null. */
+export function twinSentSince(draft: PendingEmail, since: number): string | null {
+  const key = draftContentKey(draft);
+  return recentlySent().find(
+    (sent) => sent.key === key && sent.id !== draft.id && sent.at >= since && Math.abs(sent.createdAt - draft.createdAt) < DEDUPE_WINDOW_MS,
+  )?.id ?? null;
 }
 
 /** Newest first — the owner wants to see what just arrived. */
@@ -515,24 +578,83 @@ export function claimPendingIfUnchanged(id: string, fingerprint: string): ClaimR
  * the failure hands the whole message back to them, and NOT acceptable when the
  * request has been abandoned and nobody will read that response.
  *
- * So this exists for exactly one caller: a batch that has claimed a draft and
+ * So this exists for two cases only: a batch that has claimed a draft and
  * then discovers, BEFORE anything has touched the network, that it must stop.
- * At that instant no duplicate is possible, because no message was sent.
+ * At that instant no duplicate is possible, because no message was sent. And
+ * the Approvals view's send that the mail server itself REFUSED (ending
+ * `failed`, `outcomeKindFor`): it said no, so nothing went out, and that view
+ * hands no draft back to the person, so the queue is where its text survives —
+ * unless a Reject came in while it was on the wire (`holdWhileSending`).
  *
- * It must never be used to put back a draft whose send already began. Once
+ * It must never be used to put back a draft whose send may have landed. Once
  * bytes have gone to a mail server, "it failed" and "it was accepted and the
  * connection dropped before it said so" are indistinguishable from here, and
  * requeueing the second one mails a stranger the same message twice.
  *
  * `id` and `createdAt` come back untouched, so the draft fingerprints exactly
  * as it did before — an approval card still on screen stays valid.
+ *
+ * False when the queue file could not be written: the draft is waiting again,
+ * but only in memory (`unsaved`) until a later write lands.
  */
-export function restorePending(draft: PendingEmail): void {
+export function restorePending(draft: PendingEmail): boolean {
   const drafts = readAll();
   // Already there: nothing to do, and re-adding would duplicate the draft in
   // the owner's queue.
-  if (drafts.some((d) => d.id === draft.id)) return;
-  writeAll([...drafts, draft]);
+  if (drafts.some((d) => d.id === draft.id)) return true;
+  try {
+    writeAll([...drafts, draft]);
+    return true;
+  } catch (err) {
+    console.error("[email/pending] could not save a draft put back:", err instanceof Error ? err.message : err);
+    setUnsaved([...unsaved(), draft]);
+    return false;
+  }
+}
+
+/**
+ * Drafts a send has taken out of the queue and may still put back
+ * (`restorePending` after a refusal), and whether a Reject came in meanwhile.
+ *
+ * A Reject that lands while the draft is on the wire finds it gone, and is
+ * answered as decided elsewhere. Without this the refusal then put the same
+ * draft back, sendable, after the owner had been told it was dealt with. Held
+ * by count, so a second approve of the same id (which finds it gone) cannot end
+ * the first one's hold. In memory, like the claim itself: one server process,
+ * and a restart ends every send in flight. On `globalThis`, like
+ * `recentlySent`: a Reject may come through another route bundle's copy.
+ */
+type SendHolds = Map<string, { holds: number; rejects: (string | null)[] }>;
+const HOLDS_KEY = Symbol.for("clawbox.email-pending.send-holds");
+
+function sendHolds(): SendHolds {
+  return ((globalThis as unknown as Record<symbol, SendHolds | undefined>)[HOLDS_KEY] ??= new Map());
+}
+
+/** Hold `id`, as the version `fingerprint` names, from before its claim until the put-back is decided; `release` in a finally. */
+export function holdWhileSending(id: string, fingerprint: string): { readonly rejected: boolean; release(): void } {
+  const entry = sendHolds().get(id) ?? { holds: 0, rejects: [] };
+  entry.holds += 1;
+  sendHolds().set(id, entry);
+  return {
+    get rejected() {
+      return entry.rejects.some((rejected) => rejected === null || rejected === fingerprint);
+    },
+    release() {
+      entry.holds -= 1;
+      if (entry.holds === 0) sendHolds().delete(id);
+    },
+  };
+}
+
+/**
+ * A Reject that found `id` out of the queue: kept if a send holds it, so a refusal
+ * cannot put it back. One that names a version (`fingerprint`) counts for that
+ * version only, as it would for a draft still queued.
+ */
+export function rejectWhileSending(id: string, fingerprint: string | null = null): void {
+  const entry = sendHolds().get(id);
+  entry?.rejects.push(fingerprint);
 }
 
 /** Reject. Returns false when there was nothing with that id. */
@@ -546,6 +668,7 @@ export function removePending(id: string): boolean {
 
 /** Used when the account is disconnected — drafts for a dead account are noise. */
 export function clearPending(): void {
+  setUnsaved([]);
   try {
     if (fs.existsSync(PENDING_PATH)) fs.unlinkSync(PENDING_PATH);
   } catch {

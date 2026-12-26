@@ -206,14 +206,14 @@ function withoutKey<T>(record: Record<string, T>, key: string): Record<string, T
 /** An engine whose extra settings are worth drawing: here, and not switched off. */
 const usable = (entry: LocalModelEntry) => entry.installed && entry.enabled !== false;
 
-export default function LocalAiPanel({ active, edition }: { active: boolean; edition: string | null }) {
+export default function LocalAiPanel({ active }: { active: boolean; edition: string | null }) {
   const { t, locale } = useT();
   /**
    * What the red banner is allowed to say about a refused change.
    *
    * The banner paints the server's `error` verbatim, which is how "The
    * OpenClaw CLI is not available on this edition." once reached a Hermes
-   * owner (see the local-only route's UNSUPPORTED block). The config-mutation
+   * owner. The config-mutation
    * conflict is the same shape and reads worse — it tells the owner to re-run
    * a command they have never typed — so it is claimed here and answered in
    * the box's own language.
@@ -390,17 +390,15 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => setEmbedNotOffered((was) => (typeof d?.localOffered === "boolean" ? !d.localOffered : was)))
       .catch(() => {});
-    if (edition !== "hermes") {
-      fetch("/setup-api/local-ai/exclusive", { cache: "no-store" })
-        .then((r) => r.json())
-        .then((d) => setLocalOnly(!!d.enabled))
-        .catch(() => setLocalOnly(false));
-    }
+    fetch("/setup-api/local-ai/exclusive", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => setLocalOnly(!!d.enabled))
+      .catch(() => setLocalOnly(false));
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") void refresh();
     }, 5000);
     return () => clearInterval(timer);
-  }, [active, edition, refresh, refreshRoles]);
+  }, [active, refresh, refreshRoles]);
 
   // One change to one part. The menu gives its button the focus back by itself.
   const runAction = useCallback(async (entry: LocalModelEntry, action: Action) => {
@@ -532,11 +530,13 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
       if (typeof data?.warning === "string" && data.warning) setNotice(data.warning);
       if (!res.ok) setError(failureText(data));
       setLocalOnly(res.ok ? next : !next);
+      // The flip moves the primary: without this the model's row stays "fallback", with Uninstall on.
+      if (res.ok) void refreshRoles();
     } catch {
       setError(t("localModels.error.unreachable"));
       setLocalOnly(!next);
     }
-  }, [failureText, t]);
+  }, [failureText, refreshRoles, t]);
 
   // A card finished an install or a removal: the inventory above it is stale
   // the moment that happens, and so are the roles read from the tts/stt/provider
@@ -735,8 +735,8 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
       <div role="status" aria-live="polite" data-testid="local-ai-notice" data-tone="warn" className={notice ? "k-note" : "sr-only"}>{notice ?? ""}</div>
       {snapshot.unavailable.length > 0 && <Note tone="warn" live={false} testId="local-ai-unavailable">{t("localModels.unavailable", { list: snapshot.unavailable.map((id) => unavailableName(id, t)).join(", ") })}</Note>}
 
-      {/* Local-only mode is OpenClaw's; Hermes has nothing like it, so the switch is not offered there. */}
-      {edition !== "hermes" && roles.llm != null && (
+      {/* On both editions, once the box's own model is the chat's or its fallback. */}
+      {(roles.llm != null || localOnly) && (
         <Section>
           <Row label={t("localModels.localOnly.title")} help={t("localModels.localOnly.hint")}>
             <Switch on={!!localOnly} label={t("localModels.localOnly.title")} busy={localOnly === null} testId="local-ai-local-only" onChange={(on) => void toggleLocalOnly(on)} />

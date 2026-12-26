@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useModalDialog } from "@/hooks/useModalDialog";
 import { useT } from "@/lib/i18n";
 import { useTr } from "@/lib/i18n-floor";
@@ -16,18 +16,20 @@ import {
   type VersionInfo,
 } from "@/components/UpdateRunView";
 import UpdateHandover from "@/components/UpdateHandover";
+import UpdateRawLog from "@/components/UpdateRawLog";
+import { UpdateStepList, UpdateStepMeter } from "@/components/UpdateStep";
 import WeeklyUpdateCheckCard from "@/components/WeeklyUpdateCheckCard";
 import { cleanVersion, shipsOpenclaw } from "@/lib/version-utils";
 import { LINKED_BOXES_FLAG_EVENT, LINKED_BOXES_FLAG_PREF, VIEWER_SCREENS_FLAG_EVENT, VIEWER_SCREENS_FLAG_PREF } from "@/lib/box-switcher";
-import { useLinkedBoxesFlag, useSecurityScanFlag, useViewerScreensFlag } from "@/lib/use-box-switcher";
-import { SECURITY_SCAN_FLAG_EVENT, SECURITY_SCAN_FLAG_PREF } from "@/lib/security-scan-flag";
+import { CODING_SKILLS_FLAG_EVENT, CODING_SKILLS_FLAG_PREF } from "@/lib/coding-skills";
+import { useCodingSkillsFlag, useLinkedBoxesFlag, useViewerScreensFlag } from "@/lib/use-box-switcher";
 import {
   HARNESS_DOWNGRADE_CODE,
   HARNESS_DOWNGRADE_OVERRIDE_FLAG,
   readHarnessDowngradeDetail,
   type HarnessDowngradeDetail,
 } from "@/lib/harness-downgrade";
-import { Button, Buttons, Dialog, Field, Fold, Note, Pad, Row, Section, StateMark, Status as Says, Switch, useInKit } from "@/components/kit";
+import { Button, Buttons, Dialog, Field, Fold, Note, Pad, Row, Section, StateMark, Status as Says, Switch, Tag, useInKit } from "@/components/kit";
 
 // The run view and its types moved to UpdateRunView.tsx, which /updating
 // draws too; these stay importable from here.
@@ -178,7 +180,7 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
   const branchInputId = useId();
   const linkedBoxesLabelId = useId();
   const viewerScreensLabelId = useId();
-  const securityScanLabelId = useId();
+  const codingSkillsLabelId = useId();
   const [versions, setVersions] = useState<VersionInfo | null>(null);
   const [versionsError, setVersionsError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -197,8 +199,8 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
   const [linkedBoxesSaving, setLinkedBoxesSaving] = useState(false);
   const viewerScreensOn = useViewerScreensFlag(true);
   const [viewerScreensSaving, setViewerScreensSaving] = useState(false);
-  const securityScanOn = useSecurityScanFlag(true);
-  const [securityScanSaving, setSecurityScanSaving] = useState(false);
+  const codingSkillsOn = useCodingSkillsFlag(true);
+  const [codingSkillsSaving, setCodingSkillsSaving] = useState(false);
 
   // Fetched once on mount, from the same endpoint the About screen uses, so
   // the two surfaces cannot disagree about whether this box is running its own
@@ -612,6 +614,7 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
             )}
           </>
         )}
+        {status !== "updating" && <UbuntuUpdateCard />}
         {status !== "updating" && <WeeklyUpdateCheckCard />}
         {status !== "updating" && (
           <Fold icon="tune" title={tr("update.advancedOptions", "Advanced options")} open={showAdvanced} onToggle={setShowAdvanced}>
@@ -626,7 +629,7 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
               </Row>
               {experiment("update.linkedBoxesExperimental", "Linked ClawBoxes (experimental)", linkedBoxesOn === true, linkedBoxesSaving, (on) => void saveFlag(LINKED_BOXES_FLAG_PREF, LINKED_BOXES_FLAG_EVENT, setLinkedBoxesSaving, on))}
               {experiment("update.linkedBoxesScreensExperimental", "Linked ClawBoxes use this ClawBox's monitors (experimental)", viewerScreensOn === true, viewerScreensSaving, (on) => void saveFlag(VIEWER_SCREENS_FLAG_PREF, VIEWER_SCREENS_FLAG_EVENT, setViewerScreensSaving, on))}
-              {experiment("update.securityScanExperimental", "ClawKeep security scan (experimental)", securityScanOn === true, securityScanSaving, (on) => void saveFlag(SECURITY_SCAN_FLAG_PREF, SECURITY_SCAN_FLAG_EVENT, setSecurityScanSaving, on))}
+              {experiment("update.codingSkillsExperimental", "Coding Agent skills (experimental)", codingSkillsOn === true, codingSkillsSaving, (on) => void saveFlag(CODING_SKILLS_FLAG_PREF, CODING_SKILLS_FLAG_EVENT, setCodingSkillsSaving, on))}
               <Pad>
                 <label htmlFor={branchInputId} className="k-field-label">{tr("update.branchOverride", "Branch override")}</label>
                 <div className="k-join">
@@ -788,6 +791,8 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
           </>
           )}
 
+          {status !== "updating" && <div className="k"><UbuntuUpdateCard /></div>}
+
           {/* The weekly check's switch: on by default, and a notice the owner
               gets without opening this screen — so it sits in plain view,
               not behind Advanced. */}
@@ -928,18 +933,18 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
                     />
                   </div>
 
-                  {/* ClawKeep's daily security scan — an experiment (TASK-3477), off until switched on here */}
+                  {/* Coding Agent skills — an experiment, off until switched on here */}
                   <div className="border-t border-[var(--border-subtle)] pt-4 flex items-start justify-between gap-4">
-                    <div id={securityScanLabelId} className="text-sm text-gray-100 inline-flex items-center gap-2">
-                      <span className="material-symbols-rounded text-amber-400" style={{ fontSize: 18 }} aria-hidden="true">security</span>
-                      {tr("update.securityScanExperimental", "ClawKeep security scan (experimental)")}
+                    <div id={codingSkillsLabelId} className="text-sm text-gray-100 inline-flex items-center gap-2">
+                      <span className="material-symbols-rounded text-amber-400" style={{ fontSize: 18 }} aria-hidden="true">school</span>
+                      {tr("update.codingSkillsExperimental", "Coding Agent skills (experimental)")}
                     </div>
                     <BetaToggle
-                      enabled={securityScanOn === true}
-                      saving={securityScanSaving}
-                      labelledBy={securityScanLabelId}
-                      onEnable={() => void saveFlag(SECURITY_SCAN_FLAG_PREF, SECURITY_SCAN_FLAG_EVENT, setSecurityScanSaving, true)}
-                      onDisable={() => void saveFlag(SECURITY_SCAN_FLAG_PREF, SECURITY_SCAN_FLAG_EVENT, setSecurityScanSaving, false)}
+                      enabled={codingSkillsOn === true}
+                      saving={codingSkillsSaving}
+                      labelledBy={codingSkillsLabelId}
+                      onEnable={() => void saveFlag(CODING_SKILLS_FLAG_PREF, CODING_SKILLS_FLAG_EVENT, setCodingSkillsSaving, true)}
+                      onDisable={() => void saveFlag(CODING_SKILLS_FLAG_PREF, CODING_SKILLS_FLAG_EVENT, setCodingSkillsSaving, false)}
                     />
                   </div>
 
@@ -1140,6 +1145,268 @@ function ComponentCard({
           ? tr("update.updateComponent", "Update {name}", { name })
           : unknown ? tr("update.couldNotCheck", "Couldn't check") : tr("update.upToDateShort", "Up to date")}
       </button>
+    </div>
+  );
+}
+
+/** GET /setup-api/update/ubuntu (src/lib/os-updates.ts; that module is the server's). */
+interface UbuntuPackage { name: string; from: string; to: string; security: boolean }
+interface UbuntuResult { ok: boolean; code: string; error: string; at: number; packages: UbuntuPackage[] }
+interface UbuntuStatus {
+  supported: boolean;
+  running: { action: "check" | "apply"; step: string; detail: string; packages: UbuntuPackage[] } | null;
+  check: UbuntuResult | null;
+  apply: UbuntuResult | null;
+  rebootRequired: boolean;
+}
+
+const UBUNTU_ENDPOINT = "/setup-api/update/ubuntu";
+const UBUNTU_POLL_MS = 1500;
+/** A box that still answers and still wants its restart this long after the click never went down. */
+const UBUNTU_RESTART_WAIT_MS = 120_000;
+const UBUNTU_STEPS = ["refresh", "download", "install", "finish"] as const;
+
+function ubuntuStepLabel(step: (typeof UBUNTU_STEPS)[number], tr: ReturnType<typeof useTr>): string {
+  switch (step) {
+    case "refresh": return tr("update.ubuntu.stepRefresh", "Refreshing the package list");
+    case "download": return tr("update.ubuntu.stepDownload", "Downloading the updates");
+    case "install": return tr("update.ubuntu.stepInstall", "Installing the updates");
+    case "finish": return tr("update.ubuntu.stepFinish", "Checking the result");
+  }
+}
+
+/** A failure in the owner's language. */
+function ubuntuFailure(code: string, tr: ReturnType<typeof useTr>): string {
+  switch (code) {
+    case "apt_locked":
+      return tr("update.ubuntu.errorLocked", "Another update is installing packages right now, often Ubuntu's own automatic updates. Try again in a few minutes.");
+    case "clawbox_update":
+      return tr("update.ubuntu.errorClawboxUpdate", "A ClawBox update is running. Update Ubuntu when it has finished.");
+    case "running":
+      return tr("update.ubuntu.errorRunning", "An Ubuntu update is already running.");
+    case "offline":
+      return tr("update.ubuntu.errorOffline", "The box could not reach Ubuntu's update servers. Check its internet connection and try again.");
+    case "interrupted":
+      return tr("update.ubuntu.errorInterrupted", "The last run was cut short. Check for updates again.");
+    case "download":
+      return tr("update.ubuntu.errorDownload", "The updates could not be downloaded, so nothing was installed. Check the internet connection and try again.");
+    case "install":
+      return tr("update.ubuntu.errorInstall", "Not every update was installed. Check for updates again to see what is left.");
+    case "restart":
+      return tr("update.ubuntu.restartFailed", "The box could not be restarted. Try again.");
+    default:
+      return tr("update.ubuntu.errorOther", "Ubuntu could not be updated. Try again.");
+  }
+}
+
+function UbuntuPackageList({ packages, label }: { packages: UbuntuPackage[]; label: string }) {
+  const tr = useTr();
+  return (
+    // Scrolls by keyboard too: hundreds of rows are the usual case on a box that never did this.
+    <ul aria-label={label} tabIndex={0} className="k-log set-packages" data-testid="ubuntu-update-packages">
+      {packages.map((pkg) => (
+        <li key={pkg.name}>
+          <span>{pkg.name}</span>
+          {pkg.security && <Tag tone="warn">{tr("update.ubuntu.security", "Security")}</Tag>}
+          <span className="k-small">{pkg.from ? `${pkg.from} → ${pkg.to}` : pkg.to}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * Ubuntu's own package updates, beside the ClawBox update (TASK-2756): look,
+ * read the list, confirm, follow the install the way a ClawBox update is
+ * followed, and restart when Ubuntu asks for it.
+ */
+function UbuntuUpdateCard() {
+  const { locale } = useT();
+  const tr = useTr();
+  const logId = useId();
+  const [status, setStatus] = useState<UbuntuStatus | null>(null);
+  const [refusal, setRefusal] = useState<{ code: string; error: string } | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [confirm, setConfirm] = useState<"apply" | "restart" | null>(null);
+  const [restarting, setRestarting] = useState(false);
+  const restartAsked = useRef(0);
+  const [logOpen, setLogOpen] = useState(false);
+  // An install seen from this screen: its log is the newest one on the box.
+  const [followed, setFollowed] = useState(false);
+  // The last read got no answer: asked again until one comes. A refusal (4xx) is an answer.
+  const [unread, setUnread] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      const res = await fetch(UBUNTU_ENDPOINT, { cache: "no-store" });
+      setUnread(res.status >= 500);
+      const data = (res.ok ? await res.json() : null) as UbuntuStatus | null;
+      if (typeof data?.supported !== "boolean") return;
+      setStatus(data);
+      if (data.running?.action === "apply") setFollowed(true);
+      // A run is on the screen now, and its own end is the answer that counts: not the
+      // start whose answer was lost, nor the one refused because of this run.
+      if (data.running) setRefusal(null);
+      if (!data.rebootRequired) {
+        restartAsked.current = 0;
+        setRestarting(false);
+      } else if (restartAsked.current && Date.now() - restartAsked.current > UBUNTU_RESTART_WAIT_MS) {
+        restartAsked.current = 0;
+        setRestarting(false);
+        setRefusal({ code: "restart", error: "" });
+      }
+    } catch {
+      /* The box is not answering (a restart): what was last seen stays, and the poll asks again. */
+      setUnread(true);
+    }
+  }, []);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const polling = !!status?.running || restarting || unread;
+  useEffect(() => {
+    if (!polling) return;
+    const id = window.setInterval(() => void refresh(), UBUNTU_POLL_MS);
+    return () => window.clearInterval(id);
+  }, [polling, refresh]);
+
+  const start = useCallback(async (action: "check" | "apply") => {
+    setConfirm(null);
+    setRefusal(null);
+    setStarting(true);
+    try {
+      const res = await fetch(UBUNTU_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { code?: unknown; error?: unknown };
+        setRefusal({ code: String(data.code ?? ""), error: typeof data.error === "string" ? data.error : "" });
+      }
+      await refresh();
+    } catch {
+      setRefusal({ code: "", error: "" });
+      // Only the answer may be lost: ask what the box is doing.
+      setUnread(true);
+    } finally {
+      setStarting(false);
+    }
+  }, [refresh]);
+
+  const restart = useCallback(async () => {
+    setConfirm(null);
+    setRefusal(null);
+    setRestarting(true);
+    restartAsked.current = Date.now();
+    try {
+      const res = await fetch("/setup-api/system/power", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "restart" }),
+      });
+      if (!res.ok) {
+        restartAsked.current = 0;
+        setRestarting(false);
+        setRefusal({ code: "restart", error: "" });
+      }
+    } catch { /* It is going down, or was never asked: the poll finds out which. */ }
+  }, []);
+
+  if (!status?.supported) return null;
+
+  const { running, check, apply } = status;
+  const installing = running?.action === "apply";
+  const checking = running?.action === "check" || (starting && !running);
+  const waiting = check?.ok ? check.packages : [];
+  const security = waiting.filter((pkg) => pkg.security).length;
+  const when = (ms: number) => new Date(ms).toLocaleString(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  // The newest answer is the one that counts: a check that worked replaces an older failure.
+  const last = [check, apply].filter((r) => r !== null).sort((a, b) => b.at - a.at)[0];
+  const failure = refusal ?? (!running && last && !last.ok ? last : null);
+  const listLabel = tr("update.ubuntu.waiting", "Ubuntu updates waiting: {count} ({security} security)", { count: waiting.length, security });
+  const logLabel = tr("update.fullLog", "Full update log");
+  const at = Math.max(0, UBUNTU_STEPS.findIndex((id) => id === running?.step));
+  const steps = UBUNTU_STEPS.map((id, i) => ({
+    id,
+    label: ubuntuStepLabel(id, tr),
+    status: i < at ? "completed" as const : i === at ? "running" as const : "pending" as const,
+    ...(i === at && running?.detail ? { detail: running.detail } : {}),
+  }));
+
+  return (
+    <div data-testid="ubuntu-update" data-running={running?.action}>
+    <Section title="Ubuntu" about={tr("update.ubuntu.helper", "Package and security updates for the Ubuntu release this box runs. NVIDIA, kernel and boot packages are left as they are.")}>
+      {status.rebootRequired && !installing && (
+        <Pad>
+          <Note tone="warn" title={tr("update.ubuntu.restartNeeded", "Restart needed")} testId="ubuntu-update-restart" action={<Button small busy={restarting} disabled={!!running} onClick={() => setConfirm("restart")}>{restarting ? tr("update.ubuntu.restarting", "Restarting…") : tr("update.ubuntu.restartNow", "Restart now")}</Button>}>
+            {tr("update.ubuntu.restartNeededBody", "Some installed updates take effect after the box restarts.")}
+          </Note>
+        </Pad>
+      )}
+      {installing ? (
+        <Pad testId="ubuntu-update-progress">
+          <p>{tr("update.ubuntu.installing", "Installing Ubuntu updates. Keep the box on; this can take a while.")}</p>
+          <div className="k-host">
+            <UpdateStepMeter steps={steps} phase="running" label={tr("update.ubuntu.update", "Update Ubuntu")} />
+            <div className="mt-3"><UpdateStepList steps={steps} phase="running" /></div>
+          </div>
+        </Pad>
+      ) : (
+        <>
+          {failure && (
+            <Pad>
+              <Note tone="bad" testId="ubuntu-update-error" title={ubuntuFailure(failure.code, tr)}>
+                {/* What the step said, where the sentence above cannot name the cause. */}
+                {failure.error && ["download", "install", "failed", "dpkg", "not_started"].includes(failure.code) ? <p className="k-mono">{failure.error}</p> : undefined}
+              </Note>
+            </Pad>
+          )}
+          <Row wrap testId="ubuntu-update-summary" label={check?.ok ? (waiting.length > 0 ? listLabel : tr("update.ubuntu.upToDate", "Ubuntu is up to date.")) : tr("update.ubuntu.check", "Check for Ubuntu updates")} help={check?.ok ? tr("update.ubuntu.checkedAt", "Checked {time}", { time: when(check.at) }) : undefined}>
+            <Button small busy={checking} disabled={restarting} onClick={() => void start("check")}>{checking ? tr("update.checking", "Checking…") : tr("update.ubuntu.check", "Check for Ubuntu updates")}</Button>
+            {waiting.length > 0 && <Button small disabled={checking || restarting} onClick={() => setConfirm("apply")}>{tr("update.ubuntu.update", "Update Ubuntu")}</Button>}
+          </Row>
+          {waiting.length > 0 && <Pad><UbuntuPackageList packages={waiting} label={listLabel} /></Pad>}
+          {apply?.ok && apply.packages.length > 0 && (
+            <Fold plain title={tr("update.ubuntu.installed", "Installed {time}: {count} packages", { time: when(apply.at), count: apply.packages.length })} testId="ubuntu-update-installed">
+              <Pad><UbuntuPackageList packages={apply.packages} label={tr("update.ubuntu.installedLabel", "Installed packages")} /></Pad>
+            </Fold>
+          )}
+        </>
+      )}
+      {followed && <Fold plain title={logLabel} open={logOpen} onToggle={setLogOpen} panelId={logId}><Pad><UpdateRawLog id={`${logId}-log`} label={logLabel} live={installing} /></Pad></Fold>}
+
+      {confirm === "apply" && (
+        <ConfirmModal
+          titleId="ubuntu-confirm-title"
+          title={tr("update.ubuntu.confirmTitle", "Update Ubuntu now?")}
+          icon="system_update_alt"
+          confirmLabel={tr("update.ubuntu.confirmAction", "Install updates")}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => void start("apply")}
+        >
+          <p>
+            {tr(
+              "update.ubuntu.confirmBody",
+              "This installs the waiting Ubuntu packages: {count}. It can take from a few minutes to an hour. Keep the box on. The network and the desktop can drop for a moment, and a restart may be needed at the end.",
+              { count: waiting.length },
+            )}
+          </p>
+        </ConfirmModal>
+      )}
+      {confirm === "restart" && (
+        <ConfirmModal
+          titleId="ubuntu-restart-title"
+          title={tr("update.ubuntu.restartTitle", "Restart the box now?")}
+          icon="restart_alt"
+          confirmLabel={tr("update.ubuntu.restartNow", "Restart now")}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => void restart()}
+        >
+          <p>{tr("update.ubuntu.restartBody", "Anything that is running stops, and the box is offline for a few minutes.")}</p>
+        </ConfirmModal>
+      )}
+    </Section>
     </div>
   );
 }

@@ -656,26 +656,26 @@ describe("404 mapping — the id or the edition", () => {
 
 // ── ClawKeep ─────────────────────────────────────────────────────────────────
 
-describe("ClawKeep is gated on the edition that can actually run it", () => {
+describe("ClawKeep is offered on both editions", () => {
   function system(edition: "openclaw" | "hermes") {
     const h = captureRegistrar(edition);
     registerSystemTools(h.reg, ctx(edition));
     return h;
   }
 
-  it("does not offer the write and list backup tools on Hermes", () => {
-    const h = system("hermes");
-    expect(h.has("backup_now")).toBe(false);
-    expect(h.has("backup_list")).toBe(false);
-    // Kept, so the agent can answer "do you back up?" instead of going silent.
-    expect(h.has("backup_status")).toBe(true);
-  });
-
-  it("offers all three on OpenClaw, where ClawKeep runs", () => {
-    const h = system("openclaw");
+  it.each(["openclaw", "hermes"] as const)("offers all three backup tools on %s", (edition) => {
+    const h = system(edition);
     expect(h.has("backup_now")).toBe(true);
     expect(h.has("backup_list")).toBe(true);
     expect(h.has("backup_status")).toBe(true);
+  });
+
+  it.each(["openclaw", "hermes"] as const)("offers the page control tools on %s", (edition) => {
+    const h = captureRegistrar(edition);
+    registerBrowserTools(h.reg);
+    for (const name of ["browser_click", "browser_type", "browser_fill", "browser_keypress", "browser_scroll"]) {
+      expect(h.has(name), name).toBe(true);
+    }
   });
 
   it("keeps every system and desktop tool inside the contract check:mcp-tools enforces", () => {

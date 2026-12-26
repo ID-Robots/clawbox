@@ -320,6 +320,16 @@ describe("resolveHermesConfigValue over the shapes a removal leaves behind", () 
     // signature every other caller reads.
     expect(await readHermesConfigValue("providers.clawlocal.models")).toBeNull();
   });
+
+  it("reads a profile's own config.yaml when handed its home (an agent role's, TASK-3711)", async () => {
+    await fs.writeFile(configPath, "compression:\n  enabled: true\n", { mode: 0o600 });
+    const profile = path.join(home, "profiles", "clawbox-role-research");
+    await fs.mkdir(profile, { recursive: true });
+    await fs.writeFile(path.join(profile, "config.yaml"), "compression:\n  enabled: false\n", { mode: 0o600 });
+    const { readHermesConfigValue } = await loadModule();
+    expect(await readHermesConfigValue("compression.enabled", profile)).toBe("false");
+    expect(await readHermesConfigValue("compression.enabled")).toBe("true");
+  });
 });
 
 /**

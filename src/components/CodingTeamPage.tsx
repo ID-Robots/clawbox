@@ -29,17 +29,27 @@ import { FIX_CAP_REASON_KEYS, type FixCapStop } from "@/lib/coding-fix-rounds";
 import { taskProgress, teamGraph } from "@/lib/coding-agent-graph";
 import type { CodingProvider } from "@/lib/coding-provider";
 import type { ModelRole } from "@/lib/coding-role-models";
-import { Bar, Button, ButtonLink, Buttons, Dialog, Fold, Icon, Loading, Note, Row, Section, State, Status, Tag, type Tone } from "./kit";
+import { Bar, Button, ButtonLink, Buttons, Dialog, Fold, Icon, Loading, Note, Pad, Row, Section, State, Status, Tag, type Tone } from "./kit";
 import { ModelName, TeamStatus, teamModelIds } from "./coding/parts";
 import { taskTitle } from "@/lib/task-title";
 import "./coding/coding.css";
 import CodingAgentDiagram, { DiagramDetails, type DiagramRun } from "./CodingAgentDiagram";
 import CodingTaskDialog from "./CodingTaskDialog";
 import { memberModelFields, runModelId } from "@/lib/coding-model-names";
+import { isPlacementNote, type PlacementNote } from "@/lib/coding-machines-placement";
 import { timeAgo } from "./clawkeep-ui";
 import type { RunAcceptance } from "@/lib/coding-acceptance";
 import { saidBy } from "@/lib/failure-words";
 import { TeamTaskAcceptance } from "./CodingRunAcceptance";
+
+/** A sum of euros in the owner's locale. */
+function eur(locale: string, n: number): string {
+  try {
+    return new Intl.NumberFormat(locale, { style: "currency", currency: "EUR" }).format(n);
+  } catch {
+    return `€${n.toFixed(2)}`;
+  }
+}
 
 export interface TeamTaskView {
   task_id: string;
@@ -76,6 +86,74 @@ export interface TeamRunView {
   provider?: CodingProvider | null;
   model?: string | null;
   modelRole?: ModelRole | null;
+  /** Where it was placed (TASK-3655, coding-machines-placement.ts): the coding
+   *  machine's name, or — on this box although something else was asked
+   *  for — why. Both absent for a run on this box by choice, and from an
+   *  older server. */
+  machine?: string | null;
+  placementNote?: string | null;
+}
+
+/** The translation key for each placement note: the run is on this box although a machine was asked for. */
+const PLACEMENT_NOTE_KEY: Record<PlacementNote, string> = {
+  no_free_machine: "codingAgent.team.placement.note.noFreeMachine",
+  machine_busy: "codingAgent.team.placement.note.machineBusy",
+  machine_unhealthy: "codingAgent.team.placement.note.machineUnhealthy",
+  machine_missing: "codingAgent.team.placement.note.machineMissing",
+  budget_capped: "codingAgent.team.placement.note.budgetCapped",
+  not_remote_capable: "codingAgent.team.placement.note.notRemoteCapable",
+  machine_lost: "codingAgent.team.placement.note.machineLost",
+};
+
+/** The team's runs that went to a coding machine, or stayed on this box although one was asked for. */
+export function placedRuns(team: Pick<TeamView, "runs">): TeamRunView[] {
+  return (team.runs ?? []).filter((r) => (typeof r.machine === "string" && r.machine) || isPlacementNote(r.placementNote));
+}
+
+/**
+ * This month's cloud budget, for the team's "where it ran" card — read only
+ * when the team has a placed run (a team that never asked for a machine reads
+ * nothing it would not have read before), and drawn only when the box has an
+ * EC2 machine: SSH hosts cost nothing. Read again when a run is placed, and
+ * on the page's refresh at most once a minute (EC2 spending grows while the
+ * placed runs stay the same). Null for anything else, a non-owner's 403 included.
+ */
+const CLOUD_BUDGET_REFRESH_MS = 60_000;
+
+function useCloudBudget(placedCount: number, refreshKey: unknown): CloudBudgetView | null {
+  const [budget, setBudget] = useState<CloudBudgetView | null>(null);
+  const mounted = useRef(false);
+  const lastRead = useRef({ at: 0, placed: 0 });
+  const latest = useRef(0);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  useEffect(() => {
+    if (placedCount === 0) return;
+    if (lastRead.current.placed === placedCount && Date.now() - lastRead.current.at < CLOUD_BUDGET_REFRESH_MS) return;
+    lastRead.current = { at: Date.now(), placed: placedCount };
+    const seq = ++latest.current;
+    void (async () => {
+      try {
+        const res = await fetch("/setup-api/coding-agent/machines", { cache: "no-store" });
+        const data = await res.json().catch(() => null) as { machines?: { kind?: string }[]; budget?: CloudBudgetView } | null;
+        if (!mounted.current || seq !== latest.current) return;
+        const ec2 = res.ok && Array.isArray(data?.machines) && data.machines.some((m) => m?.kind === "ec2");
+        setBudget(ec2 && data?.budget && typeof data.budget.spentEur === "number" ? data.budget : null);
+      } catch {
+        if (mounted.current && seq === latest.current) setBudget(null);
+      }
+    })();
+  }, [placedCount, refreshKey]);
+  return budget;
+}
+
+interface CloudBudgetView {
+  spentEur: number;
+  leftEur: number;
+  forecastEur: number;
+  level: "ok" | "warn" | "capped";
 }
 
 /**
@@ -353,6 +431,8 @@ interface Props {
 export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, onChanged, refreshKey, runName }: Props) {
   const { t, locale } = useT();
   const { team, gone } = useTeamRead(teamId, known, refreshKey);
+  const placed = useMemo(() => (team ? placedRuns(team) : []), [team]);
+  const cloudBudget = useCloudBudget(placed.length, refreshKey ?? team?.updatedAt);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [goalOpen, setGoalOpen] = useState(false);
@@ -556,6 +636,32 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
               );
             })}
           </ol>
+        </Section>
+      )}
+
+      {/* Where it ran: a line per run placed on a coding machine or kept on this box although one was asked for, and the cloud's budget with an EC2 machine. Nothing for a team that never asked. */}
+      {placed.length > 0 && (
+        <Section title={t("codingAgent.team.placement.title")} testId="coding-team-placement">
+          <ul className="co-results">
+            {placed.map((r) => {
+              const note = isPlacementNote(r.placementNote) && !r.machine ? r.placementNote : null;
+              return (
+                <li key={r.id} data-tone={note ? "warn" : undefined} data-testid="coding-team-placement-run" data-run={r.id} data-machine={note ? undefined : r.machine ?? undefined} data-note={note ?? undefined}>
+                  <Icon name={note ? "home" : "dns"} />
+                  <div>
+                    <span>{t(r.role === "reviewer" ? "codingAgent.team.roleReviewer" : "codingAgent.team.roleWorker", { task: r.taskId ?? "" })}<span aria-hidden="true"> · </span>{note ? t(PLACEMENT_NOTE_KEY[note]) : t("codingAgent.team.placement.onMachine", { machine: r.machine ?? "" })}</span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {cloudBudget && (
+            <Pad>
+              <p className={`k-small${cloudBudget.level === "capped" ? " co-bad" : cloudBudget.level === "warn" ? " co-warn" : ""}`} data-testid="coding-team-cloud-budget" data-level={cloudBudget.level}>
+                {t("codingAgent.team.placement.cloudBudget", { spent: eur(locale, cloudBudget.spentEur), left: eur(locale, cloudBudget.leftEur), forecast: eur(locale, cloudBudget.forecastEur) })}
+              </p>
+            </Pad>
+          )}
         </Section>
       )}
 

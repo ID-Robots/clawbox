@@ -1,12 +1,13 @@
 "use client";
 
 import { useRef, useState } from "react";
+import AgentRolesSection from "@/components/AgentRolesSection";
 import { AppFrame } from "@/components/kit";
 import { useT } from "@/lib/i18n";
 import { CLAWBOX_APPS_CATEGORY } from "@/lib/store-categories";
 import Browse from "./store/Browse";
 import Detail from "./store/Detail";
-import type { StoreApp } from "./store/model";
+import { AGENT_ROLES_PAGE, type StoreApp } from "./store/model";
 import { useInstall } from "./store/use-install";
 import { useStore } from "./store/use-store";
 
@@ -35,13 +36,14 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
     <AppFrame
       label={t("app.store")} testId="app-store" page={store.category} onPage={(page) => { leave(); store.setCategory(page); }}
       groups={[
-        { id: "main", items: [{ id: "All", label: t("st.browse"), icon: "storefront" }, { id: "Installed", label: t("store.installed"), icon: "check_circle", note: installedAppIds.length ? String(installedAppIds.length) : null }] },
+        { id: "main", items: [{ id: "All", label: t("st.browse"), icon: "storefront" }, { id: "Installed", label: t("store.installed"), icon: "check_circle", note: installedAppIds.length ? String(installedAppIds.length) : null }, { id: AGENT_ROLES_PAGE, label: t("agentRoles.tab"), icon: "groups" }] },
         ...(store.categories.length ? [{ id: "kinds", label: t("st.kinds"), items: store.categories.map((c) => ({ id: c.id, label: c.name, icon: PICTURES[c.id.toLowerCase()] ?? "category" })) }] : []),
       ]}
       back={open ? { label: t("store.back"), onBack: leave } : null}
     >
       {open
         ? <Detail app={open} installed={installedAppIds.includes(open.id)} install={install} onUninstall={onUninstall} category={store.categoryLabel(open.category)} />
+        : store.category === AGENT_ROLES_PAGE ? <AgentRolesSection />
         : <Browse store={store} install={install} installedAppIds={installedAppIds} onUninstall={onUninstall} cameFromRef={cameFrom} sentinelRef={sentinelRef} onOpen={(app) => { cameFrom.current = app.id; setOpen(app); }} />}
     </AppFrame>
   );

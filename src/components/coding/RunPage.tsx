@@ -20,6 +20,7 @@ import CodingRunAcceptance from "../CodingRunAcceptance";
 import CodingRunCiCard from "../CodingRunCiCard";
 import CodingRunDenials from "../CodingRunDenials";
 import CodingRunFinishSteps from "../CodingRunFinishSteps";
+import CodingRunProofPack from "../CodingRunProofPack";
 import CodingRunSummary from "../CodingRunSummary";
 import CodingRunTimeline, { describeStep } from "../CodingRunTimeline";
 import CodingRunWorktreeCard, { worktreeCardApplies } from "../CodingRunWorktreeCard";
@@ -279,6 +280,8 @@ export default function RunPage({ app, run }: { app: App; run: Run }) {
         />
       )}
       {run.finishSteps && <CodingRunFinishSteps record={run.finishSteps} />}
+      {/* The box's proof pack: every section, and why one is missing. */}
+      {settled && <CodingRunProofPack key={`proof-${run.id}`} runId={run.id} pack={run.proofPack} />}
       <Review run={run} chip={chip} />
       {run.fixRounds?.stop && (
         // Where the cap on fix rounds stopped it (TASK-3448): how many it used, why it stopped, and the three choices.

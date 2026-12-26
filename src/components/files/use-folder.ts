@@ -61,13 +61,13 @@ export function useSaid(): [Said | null, Say] {
 // ── Kept from one opening to the next ──
 
 const SHOW_HIDDEN = "clawbox.files.showHidden";
-const VIEW = "clawbox.files.view";
+const VIEW = "clawbox.files.viewMode";
 const kept = (key: string) => (typeof window === "undefined" ? null : window.localStorage.getItem(key));
 const keep = (key: string, value: string) => { if (typeof window !== "undefined") window.localStorage.setItem(key, value); };
 
 /** Pictures or a list, as it was left. */
 export function useView(): [ViewMode, (view: ViewMode) => void] {
-  const [view, setView] = useState<ViewMode>(() => (kept(VIEW) === "list" ? "list" : "grid"));
+  const [view, setView] = useState<ViewMode>(() => (kept(VIEW) === "grid" ? "grid" : "list"));
   return [view, useCallback((next: ViewMode) => { setView(next); keep(VIEW, next); }, [])];
 }
 

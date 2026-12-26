@@ -1,10 +1,13 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { BuildIdentityRows, useBuildIdentity } from "@/components/BuildIdentityPanel";
 import { shipsOpenclaw } from "@/components/SystemUpdateApp";
 import { Button, Note, PageHeader, Row, Section } from "@/components/kit";
 import { DISCORD_INVITE_URL } from "@/lib/community";
+import { useT } from "@/lib/i18n";
+import { formatAge, formatDay, type SystemAge } from "@/lib/system-age";
+import { clockLocaleTag } from "@/lib/use-desktop-clock";
 import { cleanVersion } from "@/lib/version-utils";
 import type { PageProps } from "../SettingsPage";
 
@@ -13,6 +16,16 @@ export default function About({ titleId, state, go, canGo, versions, sessionUser
   const { info } = versions;
   // Which commit this box really runs, and whether that agrees with the code on its disk.
   const identity = useBuildIdentity(reads);
+  const ageLocale = clockLocaleTag(useT().locale, typeof navigator === "undefined" ? undefined : navigator.languages);
+  // How old this ClawBox is; null on a box that never saved the day.
+  const [age, setAge] = useState<(SystemAge & { since: string }) | null>(null);
+  useEffect(() => {
+    if (!reads) return;
+    fetch("/setup-api/system/age", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => setAge(typeof data?.age?.since === "string" ? data.age : null))
+      .catch(() => {});
+  }, [reads]);
   return (
     <>
       <PageHeader id={titleId} title={t("set.about")} about={t("set.about.about")} />
@@ -32,6 +45,7 @@ export default function About({ titleId, state, go, canGo, versions, sessionUser
         <BuildIdentityRows identity={identity} />
         <Row label={t("settings.runtime")} value="Next.js + Bun" />
         <Row label={t("settings.platform")} value={stats ? `${stats.overview.arch} ${stats.overview.platform}` : "…"} />
+        {age && <Row label={t("settings.runningSince")} testId="settings-about-running-since" value={`${formatDay(age.since, ageLocale)} (${formatAge(age, ageLocale)})`} />}
       </Section>
     </>
   );

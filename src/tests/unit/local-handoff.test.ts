@@ -281,7 +281,7 @@ describe("settleLocalHandoff", () => {
 
   it("gives two hand-offs of the same task at once a folder each", async () => {
     const answers = await Promise.all([1, 2, 3].map(() => settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: undefined, model: undefined })));
-    const dirs = answers.map((a) => (a.ok ? a.directory : null));
+    const dirs = answers.map((a) => (a!.ok ? a!.directory : null));
     expect(new Set(dirs).size).toBe(3);
     expect(fs.readdirSync(coding.base).sort()).toEqual(["build-a-one-page-app", "build-a-one-page-app-2", "build-a-one-page-app-3"]);
   });

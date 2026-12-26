@@ -280,6 +280,7 @@ export const RUNNER_STEP = {
   stopRequested: "Stop requested",
   pauseRequested: "Pause requested",
   resumedByOwner: "Resumed by the owner",
+  resumedBy: (name: string) => `Resumed by ${name}`,
   drafted: "Drafted — start it when ready",
   startedFromDraft: "Started from a draft",
   // The run queue (coding-agent.ts startOrQueueRun): every slot was taken.

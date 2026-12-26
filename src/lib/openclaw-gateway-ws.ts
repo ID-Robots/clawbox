@@ -33,7 +33,8 @@ const GATEWAY_PORT = envPort(process.env.GATEWAY_PORT, 18789);
 /** The gateway is not there to talk to: connect refused, timed out, or the
  *  handshake itself failed. The CLI path is the answer for these. */
 export class GatewayWsUnavailableError extends Error {
-  constructor(message: string) {
+  /** `requestSent`: the line was lost after the request went out, so the gateway may have carried it out. */
+  constructor(message: string, readonly requestSent = false) {
     super(message);
     this.name = "GatewayWsUnavailableError";
   }
@@ -100,6 +101,19 @@ export async function gatewayWsCall(
   options: GatewayWsCallOptions = {},
 ): Promise<Record<string, unknown>> {
   return callAfterHello(method, () => params, options);
+}
+
+/**
+ * {@link gatewayWsCall}, answering the payload exactly as the gateway sent it.
+ * For the methods whose answer is not an object: `exec.approval.list` and its
+ * siblings answer a bare array, which {@link gatewayWsCall} reads as `{}`.
+ */
+export async function gatewayWsCallPayload(
+  method: string,
+  params: Record<string, unknown>,
+  options: GatewayWsCallOptions = {},
+): Promise<unknown> {
+  return callAfterHelloPayload(method, () => params, options);
 }
 
 /**
@@ -242,6 +256,18 @@ async function callAfterHello(
   paramsFor: (hello: Record<string, unknown>) => Record<string, unknown>,
   options: GatewayWsCallOptions,
 ): Promise<Record<string, unknown>> {
+  const payload = await callAfterHelloPayload(method, paramsFor, options);
+  return payload && typeof payload === "object" && !Array.isArray(payload)
+    ? (payload as Record<string, unknown>)
+    : {};
+}
+
+/** {@link callAfterHello}, with the response payload as the gateway sent it. */
+async function callAfterHelloPayload(
+  method: string,
+  paramsFor: (hello: Record<string, unknown>) => Record<string, unknown>,
+  options: GatewayWsCallOptions,
+): Promise<unknown> {
   // Loaded here, not at the top: `gateway-proxy` pulls the config store and
   // the session module in behind it, and `openclaw-config` (which calls this)
   // is imported by half the codebase — suites that mock the store would
@@ -251,7 +277,7 @@ async function callAfterHello(
   if (!token) throw new GatewayWsUnavailableError("no gateway token");
   const timeoutMs = options.timeoutMs ?? DEFAULT_CALL_TIMEOUT_MS;
 
-  return new Promise<Record<string, unknown>>((resolve, reject) => {
+  return new Promise<unknown>((resolve, reject) => {
     const ws = new WebSocket(`ws://127.0.0.1:${GATEWAY_PORT}`);
     const connectId = `c-${crypto.randomBytes(6).toString("hex")}`;
     const requestId = `r-${crypto.randomBytes(6).toString("hex")}`;
@@ -298,8 +324,8 @@ async function callAfterHello(
       });
     };
 
-    ws.on("error", (err: Error) => finish(() => reject(new GatewayWsUnavailableError(err.message))));
-    ws.on("close", () => finish(() => reject(new GatewayWsUnavailableError(`gateway closed during ${stage}`))));
+    ws.on("error", (err: Error) => finish(() => reject(new GatewayWsUnavailableError(err.message, stage === "call"))));
+    ws.on("close", () => finish(() => reject(new GatewayWsUnavailableError(`gateway closed during ${stage}`, stage === "call"))));
     ws.on("message", (raw: Buffer | string) => {
       let frame: Frame;
       try {
@@ -343,10 +369,7 @@ async function callAfterHello(
           finish(() => reject(new GatewayRpcError(frame.error?.message ?? `${method} failed`, frame.error?.code ?? "ERROR")));
           return;
         }
-        const payload = frame.payload;
-        finish(() => resolve(payload && typeof payload === "object" && !Array.isArray(payload)
-          ? (payload as Record<string, unknown>)
-          : {}));
+        finish(() => resolve(frame.payload));
       }
     });
     // A gateway older than the challenge would never send one; the docs allow

@@ -111,18 +111,6 @@ export function withEmptyRunNote<T extends ChatMessage>(transcript: T[], note: T
 }
 
 /**
- * The transcript once a turn is known to have ended while the chat was cut
- * off. The box's reply, when it stored one, is already here from the read; if
- * the turn has nothing under it, what had streamed before the cut is kept, and
- * a turn with nothing at all says so. One a restart `interrupted` says so under
- * what had streamed too: half an answer does not look like one.
- */
-export function withMissedTurnEnd<T extends ChatMessage>(transcript: T[], partial: T | null, note: T & { failedRun: string }, interrupted = false): T[] {
-  const noted = withEmptyRunNote(transcript, note);
-  return partial && noted !== transcript ? [...transcript, partial, ...(interrupted ? [note] : [])] : noted;
-}
-
-/**
  * Has the transcript re-read already put this reply on screen, WITH the media
  * the live frame is missing?
  *
@@ -622,8 +610,8 @@ export function carryUnconfirmedReplies(previous: ChatMessage[], next: ChatMessa
  * The transcript after a history read: the server's list, with the turns it has
  * not echoed yet kept at the end and live spoken replies carried over.
  *
- * The full-page chat also asks for two carries: `keepUnconfirmedReplies`, the
- * live replies the box has not stored yet (see `carryUnconfirmedReplies`), and
+ * Both chats ask for `keepUnconfirmedReplies`, the live replies the box has not
+ * stored yet (see `carryUnconfirmedReplies`), and the full-page chat for
  * `keepLocalNotes`, its own notes (see `carryLocalNotes`). The mascot chat
  * clears and repaints those on its own schedule — except a failed turn's line
  * (`keepFailureNotes`, the notes tagged with their run): nothing repaints that

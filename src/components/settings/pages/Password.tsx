@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import OwnPasswordCard from "@/components/OwnPasswordCard";
+import TwoFactorCard from "@/components/TwoFactorCard";
 import { Button, Buttons, Dialog, Note, Pad, PageHeader, SecretField, Section, Tag, Verdict } from "@/components/kit";
 import type { PageProps } from "../SettingsPage";
 
@@ -13,6 +14,8 @@ export default function Password({ titleId, state, sessionUser }: PageProps) {
     <>
       <PageHeader id={titleId} title={t("set.password")} about={other ? undefined : t("set.password.about")} />
       {other ? <div className="k-host"><OwnPasswordCard /></div> : <OwnerPassword state={state} />}
+      {/* The second step of the owner's own sign-in (TASK-3114). */}
+      {!other && <TwoFactorCard />}
     </>
   );
 }

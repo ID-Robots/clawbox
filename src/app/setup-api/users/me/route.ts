@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { listUsers } from "@/lib/clawbox-users";
 import { cookieClaims } from "@/lib/owner-session";
-import { touchPairedDevice } from "@/lib/phone-pairing";
+import { pairedCookieFlags, renewPairedSession } from "@/lib/phone-pairing";
 import { sessionIdentity } from "@/lib/route-auth";
 import { readOpenclawShared } from "@/lib/openclaw-sharing";
 import { readOrgMode } from "@/lib/org-mode-server";
@@ -24,9 +24,13 @@ export async function GET(request: Request) {
   if (!identity) {
     return NextResponse.json({ error: "Authentication required" }, { status: 401, headers: sessionExpiredHeaders() });
   }
-  // A paired phone's "last seen" in Settings → Remote Control (TASK-3703).
+  // A paired phone asks this whenever it opens or returns to the desktop: its
+  // "last seen" in Settings → Remote Control (TASK-3703) and, with it, its
+  // session renewed (TASK-3923). No other session is renewed.
+  let renewed: Awaited<ReturnType<typeof renewPairedSession>> = null;
   try {
-    await touchPairedDevice((await cookieClaims(request))?.pd);
+    const claims = await cookieClaims(request);
+    if (claims?.pd !== undefined) renewed = await renewPairedSession(claims);
   } catch {
     // best-effort: the answer never waits on it failing
   }
@@ -37,10 +41,12 @@ export async function GET(request: Request) {
     multiUser = false;
   }
   const [openclawShared, orgMode, trial] = await Promise.all([readOpenclawShared(), readOrgMode(), isTrialBox()]);
-  return NextResponse.json(
+  const res = NextResponse.json(
     // `trial` only on a trial VM (TASK-3117), so the desktop never offers a
     // ClawBox AI login there; every other box answers as before.
     { username: identity.username, isOwner: identity.isOwner, multiUser, openclawShared, orgMode, ...(trial ? { trial: true } : {}) },
     { headers: { "cache-control": "no-store" } },
   );
+  if (renewed) res.cookies.set("clawbox_session", renewed.value, pairedCookieFlags(request, renewed.maxAge));
+  return res;
 }

@@ -5,7 +5,9 @@ import { codingModelName } from "@/lib/coding-model-names";
 import type { PrBodyTaskMode } from "@/lib/coding-pr-body";
 import { CODING_PROVIDER_NAME_KEY } from "@/lib/coding-provider";
 import { MODEL_ROLES, ROLE_AUTO, ROLE_DEFAULTS, ROLE_MODEL_TIERS, roleModelOptions, type ModelRole } from "@/lib/coding-role-models";
+import { CODING_SKILL_KEYS } from "@/lib/coding-skills";
 import { useT } from "@/lib/i18n";
+import { useCodingSkillsFlag } from "@/lib/use-box-switcher";
 import { Button, Buttons, Field, Fold, Note, Pad, Row, Select } from "../../kit";
 import type { CodingProviderId, Effort } from "../settings-types";
 import type { SettingsState } from "../use-settings";
@@ -43,6 +45,23 @@ export function HowItWorks({ s }: { s: SettingsState }) {
         patch={(on) => ({ generateMedia: on })} failed={t("codingAgent.genMediaFailed")}
       />
       <Refused s={s} place="how" />
+    </Fold>
+  );
+}
+
+/** The bundled skills a task may load (@/lib/coding-skills): an experiment, so nothing is drawn until its switch in System update → Advanced options is on. */
+export function Skills({ s }: { s: SettingsState }) {
+  const { t } = useT();
+  const on = useCodingSkillsFlag(true);
+  const skills = Object.entries(s.status?.skills ?? {}).filter(([id]) => CODING_SKILL_KEYS[id]);
+  if (on !== true || skills.length === 0) return null;
+  return (
+    <Fold icon="school" title={t("codingAgent.skills.title")} testId="coding-agent-skills" buttonTestId="coding-agent-settings-skills" keep>
+      <Pad><p className="k-small">{t("codingAgent.skills.intro")}</p></Pad>
+      {skills.map(([id, given]) => (
+        <OnOff key={id} s={s} id={`coding-agent-skill-${id}`} name={`skills.${id}`} label={t(CODING_SKILL_KEYS[id].name)} help={t(CODING_SKILL_KEYS[id].about)} on={given} patch={(next) => ({ skills: { [id]: next } })} failed={t("codingAgent.skills.failed")} />
+      ))}
+      <Refused s={s} place="skills" />
     </Fold>
   );
 }
@@ -160,6 +179,9 @@ function Roles({ s }: { s: SettingsState }) {
   const status = s.status!;
   const providerName = (id: CodingProviderId) => t(CODING_PROVIDER_NAME_KEY[id]);
   const unready = s.providerVerdicts.filter((v) => !v.ready && connectedProviders.includes(v.id));
+  // Where a role runs (TASK-3655): drawn while Remote machines are on, once the box has a machine or a role already points away from it.
+  const placement = status.machinesEnabled === true ? status.rolePlacement : undefined;
+  const placed = placement && ((s.machineNames?.length ?? 0) > 0 || placement.worker !== "local" || placement.reviewer !== "local") ? placement : null;
   const save = (role: ModelRole, half: Record<string, string>) => void s.saveSetting({ roleModels: { [role]: half } }, `roleModels.${role}`, t("codingAgent.roleModelsFailed"));
   return (
     <Row stack label={t("codingAgent.roleModelsLabel")} help={t("codingAgent.roleModelsHint")} testId="coding-agent-role-models">
@@ -176,6 +198,9 @@ function Roles({ s }: { s: SettingsState }) {
           const offered = pinned ? roleModelOptions(pinned) : [];
           const strayModel = pinned && current.model !== ROLE_AUTO && !offered.includes(current.model) && !(ROLE_MODEL_TIERS as readonly string[]).includes(current.model) ? current.model : null;
           const resolved = status.roleModelMap?.[role];
+          const where = placed && (role === "worker" || role === "reviewer") ? placed[role] : null;
+          // A machine the list does not name: gone once the list is read, still unknown before (named plainly until then).
+          const strayMachine = where && where !== "local" && where !== "auto" && !(s.machineNames ?? []).includes(where) ? where : null;
           return (
             <div key={role} data-testid={`coding-agent-role-${role}`}>
               <p data-testid={`coding-agent-role-${role}-label`}><strong>{roleName}</strong> <span className="k-help">{t(ROLE_JOB_KEY[role])}</span></p>
@@ -199,6 +224,21 @@ function Roles({ s }: { s: SettingsState }) {
                   {levels.map((level) => <option key={level} value={level}>{t(`codingAgent.effort.${level}`)}</option>)}
                 </Select>
               </div>
+              {where !== null && (
+                <div className="co-from co-where">
+                  <span className="k-help">{t("codingAgent.placement.label")}</span>
+                  <Select
+                    value={where} disabled={s.saving} aria-label={t("codingAgent.placement.for", { role: roleName })} testId={`coding-agent-role-${role}-placement`}
+                    onChange={(e) => void s.saveSetting({ rolePlacement: { [role]: e.target.value } }, `rolePlacement.${role}`, t("codingAgent.placement.failed"))}
+                  >
+                    <option value="local">{t("codingAgent.placement.local")}</option>
+                    <option value="auto">{t("codingAgent.placement.auto")}</option>
+                    {(s.machineNames ?? []).map((name) => <option key={name} value={name}>{name}</option>)}
+                    {strayMachine && <option value={strayMachine}>{s.machineNames ? t("codingAgent.placement.removed", { name: strayMachine }) : strayMachine}</option>}
+                  </Select>
+                </div>
+              )}
+              {placed && role === "planner" && <p className="k-help" data-testid="coding-agent-role-planner-placement">{t("codingAgent.placement.plannerStays")}</p>}
               {/* What the role starts on right now, so "Default" is never a mystery. */}
               {resolved && (
                 <p className="k-help" data-testid={`coding-agent-role-${role}-about`}>

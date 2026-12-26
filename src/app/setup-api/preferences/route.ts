@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import * as config from "@/lib/config-store";
+import { CODING_SKILLS_FLAG_PREF } from "@/lib/coding-skills";
 import { getActiveHarness } from "@/lib/harness";
 import {
   PREFERENCE_KEY_PREFIX,
@@ -15,11 +16,11 @@ import {
 } from "@/lib/language-persona";
 import { logSafe } from "@/lib/log-safe";
 import { requireSession, sessionIdentity } from "@/lib/route-auth";
+import { isSameOriginRequest } from "@/lib/same-origin";
 import { UI_LANGUAGE_READ } from "@/lib/ui-language-read";
 import { languageFor, setUserLanguage } from "@/lib/user-language";
 import { readOrgMode } from "@/lib/org-mode-server";
 import { MAX_USER_PREFERENCES, setUserPreferences, userPreferencesFor } from "@/lib/user-preferences";
-import { SECURITY_SCAN_FLAG_PREF } from "@/lib/security-scan-flag";
 
 export const dynamic = "force-dynamic";
 
@@ -81,6 +82,13 @@ function readableKey(key: string): string | null {
 // The read side keeps serving the prefix: `ui_list_apps` and the desktop both
 // read it, and reading is not the door.
 const OWNER_ONLY_WRITE_PREFIX = "installed_";
+
+// And the one switch whose writes need the owner: the Coding Agent skills
+// experiment (src/lib/coding-skills.ts). Which skills a run gets is the
+// owner's alone (coding-agent/enable refuses the bearer), so whether runs get
+// any is too — the bearer, or another person here, could otherwise switch it back on after the owner
+// switched it off. The owner's switch is in System Update.
+const OWNER_ONLY_WRITE_KEY = CODING_SKILLS_FLAG_PREF;
 
 // Most keys one read may name, so the work and the response a request can ask
 // for do not follow the length of its query string.
@@ -300,17 +308,9 @@ export async function POST(req: Request) {
         { status: 403 },
       );
     }
-    // The security scan switch (TASK-3477) is what the daily timer obeys with
-    // its own credential, so it is written by exactly whom the scan route
-    // admits: the owner's own browser on this box's pages. Another signed-in
-    // user and the agent's bearer are refused, the whole request with them.
-    if (
-      Object.prototype.hasOwnProperty.call(body, SECURITY_SCAN_FLAG_PREF)
-      && !((await (await import("@/lib/owner-session")).hasOwnerSession(req))
-        && (await import("@/lib/same-origin")).isSameOriginRequest(req))
-    ) {
+    if (Object.prototype.hasOwnProperty.call(body, OWNER_ONLY_WRITE_KEY) && !(isSameOriginRequest(req) && await (await import("@/lib/owner-session")).hasOwnerSession(req))) {
       return NextResponse.json(
-        { error: "Only the box owner can switch the security scan", code: "owner_only" },
+        { error: "Coding Agent skills can only be switched on or off from the owner's own session", code: "owner_only" },
         { status: 403 },
       );
     }

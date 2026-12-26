@@ -13,6 +13,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
+import AdminUsersCard from "./AdminUsersCard";
 import OpenClawSharingCard from "./OpenClawSharingCard";
 import OrgModeCard from "./OrgModeCard";
 import StaffMcpCard from "./StaffMcpCard";
@@ -334,6 +335,8 @@ export default function UsersPanel() {
         <Pad><p data-testid="users-scope-note">{t(orgMode ? "users.scopeNoteOrg" : "users.scopeNote")}</p><p className="k-small">{t("users.trustNote")}</p></Pad>
       </Section>
       {/* The owner may share OpenClaw (hidden from anyone else). */}
+      {/* Who the owner made an admin (hidden from anyone else, on Hermes and on an organisation box). */}
+      {listing && <AdminUsersCard roster={JSON.stringify([orgMode, listing.users])} />}
       <OpenClawSharingCard />
       {/* For a box a company or a shared house runs: the staff mode, its tools, the limits, and who did what. */}
       <Fold bare icon="domain" title={t("set.people.company")} about={t("set.people.companyAbout")} open={orgMode} key={orgMode ? "org" : "home"} buttonTestId="settings-people-company">

@@ -14,15 +14,17 @@
  */
 import { useT } from "@/lib/i18n";
 import { enableBlockedBy } from "@/lib/paid-plan-gate";
+import CodingAgentMachinesCard from "./CodingAgentMachinesCard";
 import CodingAgentJanitorSection from "./CodingAgentJanitorSection";
 import CodingAgentRulesCard from "./CodingAgentRulesCard";
 import CodingAgentSecretsCard from "./CodingAgentSecretsCard";
+import CodingDecisionAnswerersCard from "./CodingDecisionAnswerersCard";
 import CodingRunHistoryCard from "./CodingRunHistoryCard";
 import { Button, Fold, Loading, Note, Pad, Row, Section, Switch } from "./kit";
 import { PaidPlanNotice } from "./PaidFeatureGate";
 import { Accounts, Folder, GitHub } from "./coding/settings/Needs";
 import { Refused } from "./coding/settings/parts";
-import { HowItWorks, ManyAtOnce, PullRequests, Unread } from "./coding/settings/Rest";
+import { HowItWorks, ManyAtOnce, PullRequests, Skills, Unread } from "./coding/settings/Rest";
 import { useSettings } from "./coding/use-settings";
 import "./coding/coding.css";
 
@@ -72,6 +74,7 @@ export default function CodingAgentSettingsPanel() {
           <div className="co-folds">
             {status && <>
             <HowItWorks s={s} />
+            <Skills s={s} />
             <PullRequests s={s} />
             <ManyAtOnce s={s} />
             <Fold icon="history" title={t("codingAgent.app.kept")} about={t("codingAgent.app.keptAbout")} buttonTestId="coding-agent-settings-kept">
@@ -82,6 +85,15 @@ export default function CodingAgentSettingsPanel() {
               <CodingAgentJanitorSection />
             </Fold>
             </>}
+            {/* Who else may answer the decision inbox. The owner's alone, on a box with other users: nothing is drawn otherwise. */}
+            <CodingDecisionAnswerersCard />
+            {/* Where a team's workers and reviewers may run besides this box, and the monthly cloud budget (TASK-3655). It hands the machines'
+                names up for the placement selects of the roles; its switch (off by default) is saved through this page's chain. */}
+            <CodingAgentMachinesCard
+              onMachines={s.setMachineNames} enabled={status?.machinesEnabled === true}
+              toggle={<Switch on={status?.machinesEnabled === true} busy={s.busy === "machinesEnabled"} disabled={!status || s.saving} label={t("codingAgent.machines.title")} testId="coding-agent-machines-enabled" onChange={(next) => void s.saveSetting({ machinesEnabled: next }, "machinesEnabled", t("codingAgent.machines.switchFailed"))} />}
+              refused={<Refused s={s} place="machines" />}
+            />
             {/* Their own routes and their own writes: a list with its own add and remove does not belong in this page's write chain,
                 and is there when the rest of the page could not be read. */}
             <Fold icon="folder_shared" title={t("codingAgent.rulesTitle")} about={t("codingAgent.app.rulesAbout")} buttonTestId="coding-agent-settings-rules"><CodingAgentRulesCard /></Fold>

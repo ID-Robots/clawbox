@@ -1,3 +1,4 @@
+import { describeFallbackReply } from "@/lib/chat-error-text";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -759,6 +760,26 @@ describe("reporting what a turn is DOING while it does it", () => {
       { kind: "compaction", phase: "start" },
       { kind: "compaction", phase: "end" },
     ]);
+  });
+
+  it("says which model a fallback switch moved the turn to, and why (TASK-2522)", async () => {
+    const { turn, socket } = await connect();
+    const running = turn!.run(() => {});
+    await Promise.resolve();
+    // Hermes files a spent weekly limit under "billing"; the 429 says it is a limit.
+    socket.event("status.update", {
+      kind: "fallback",
+      text: "⚠️ Model fallback: claude-opus-5.5 via custom could not respond (billing or quota exhausted: HTTP 429: You've hit your weekly limit · resets Dec 29, 10am); using deepseek-v4-flash via clawai. Primary retry eligible in ~60 s; recovery is not guaranteed.",
+    });
+    socket.event("message.delta", { text: "pong" });
+    socket.event("message.complete", { text: "pong", status: "complete" });
+    const final = await running;
+    expect(final).toMatchObject({
+      model: "deepseek-v4-flash",
+      provider: "clawai",
+      fallback: { model: turn!.model, reason: "rate_limit", servedModel: "deepseek-v4-flash", servedProvider: "clawai" },
+    });
+    expect(describeFallbackReply(final.fallback!)).toMatch(/^This reply came from deepseek-v4-flash, not .+ is rate-limiting this box/);
   });
 
   it("runs exactly as it did for a caller that passes no onActivity", async () => {

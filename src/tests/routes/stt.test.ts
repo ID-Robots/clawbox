@@ -9,19 +9,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * — which holds a credential middleware accepts — from making the choice.
  */
 
-import { tokenFingerprint } from "@/lib/anthropic-gateway-auth";
-
 const readConfigMock = vi.fn();
 const batchMock = vi.fn();
 const unsetMock = vi.fn();
 const restartMock = vi.fn();
-const boundProfileMock = vi.fn();
-const openaiAuthMock = vi.fn();
 const openclawAbsentMock = vi.fn();
 const ownerSessionMock = vi.fn();
 const localInstalledMock = vi.fn();
 const tokenMock = vi.fn();
 const store = vi.hoisted(() => new Map<string, unknown>());
+/** Hermes' own `stt` config, as `hermes config get` answers it; `pending` = it did not answer. */
+const hermesStt = vi.hoisted(() => ({ values: {} as Record<string, string>, pending: false }));
 const configRoot = vi.hoisted(() => ({ dir: "" }));
 
 vi.mock("@/lib/openclaw-config", () => ({
@@ -40,6 +38,10 @@ vi.mock("@/lib/openclaw-config", () => ({
       this.name = "GatewayNotReadyError";
     }
   },
+}));
+vi.mock("@/lib/hermes-config-cache", () => ({
+  hermesConfigGetMany: async (keys: string[]) => Object.fromEntries(keys.map((k) => [k, hermesStt.values[k] ?? ""])),
+  hermesConfigReadPending: () => hermesStt.pending,
 }));
 vi.mock("@/lib/owner-session", () => ({
   hasPersonSession: (...a: unknown[]) => ownerSessionMock(...a),
@@ -67,37 +69,22 @@ vi.mock("@/lib/config-store", () => ({
     }
   },
 }));
-// The gateway's credential store, which decides whether the cloud row is
-// written at all (stt-channel.ts). Mocked so no test reads a real one.
-vi.mock("@/lib/openclaw-auth-store", () => ({
-  readGatewayAuthProfile: (...a: unknown[]) => boundProfileMock(...a),
-  readGatewayProviderAuth: (...a: unknown[]) => openaiAuthMock(...a),
-}));
-
 const PROXY = "https://clawbox.com/api/ai";
-/** `deepseek:default` holding this box's ClawBox AI token as an API key: what backs the cloud row. */
-const BACKED = {
-  kind: "present",
-  store: "shared",
-  type: "api_key",
-  fingerprint: tokenFingerprint("claw_token"),
-  refreshFingerprint: null,
-  expires: null,
-  fenced: false,
-  fence: null,
-  storeUpdatedAtMs: null,
+/** The ClawBox AI row: the client that sends the token itself. The app's root is this file's `configRoot`. */
+const CLOUD = {
+  type: "cli",
+  command: "/usr/bin/python3",
+  args: ["scripts/stt-cloud-client.py", "{{MediaPath}}"],
+  timeoutSeconds: 120,
+  capabilities: ["audio"],
 };
-const NO_OPENAI_PROFILES = { kind: "present", profiles: [], order: null, failures: {} };
-/** The owner signed in with ChatGPT: an OAuth profile of the openai provider. */
-const CHATGPT_SIGNED_IN = {
-  kind: "present",
-  profiles: [{ ...BACKED, type: "oauth", fingerprint: "f00dfeedf00dfeed", profileId: "openai:chatgpt" }],
-  order: null,
-  failures: {},
-};
-// The cloud row names the ClawBox AI auth profile: the transcription credential
-// no longer rides on the openai provider entry (it shadowed the ChatGPT sign-in).
-const CLOUD = { provider: "openai", model: "gpt-4o-mini-transcribe", profile: "deepseek:default", capabilities: ["audio"] };
+/** As earlier releases wrote it; the pinned core refuses its profile on every voice note (TASK-3997). */
+const OLD_CLOUD = { provider: "openai", model: "gpt-4o-mini-transcribe", profile: "deepseek:default", capabilities: ["audio"] };
+/** The list the route wrote, whichever call carried it. */
+function writtenModels(): Record<string, unknown>[] {
+  const ops = batchMock.mock.calls.flatMap(([batch]) => batch as string[][]);
+  return JSON.parse(ops.find(([key]) => key === "tools.media.models")![1]);
+}
 const INSTALLED = { installed: true, detail: "faster-whisper, kept warm by whisper-server." };
 const MISSING = { installed: false, detail: "The on-box transcriber is not installed." };
 
@@ -115,8 +102,7 @@ function post(body: unknown) {
 
 /** The CLI row the route writes for this box, read back from what it wrote. */
 function localRow(): Record<string, unknown> {
-  const models = JSON.parse(batchMock.mock.calls[0][0][1][1]) as Record<string, unknown>[];
-  return models.find((m) => m.type === "cli")!;
+  return writtenModels().find((m) => (m.args as string[])[0].endsWith("/stt-client.py"))!;
 }
 
 /** What every ClawBox AI sign-in records in openclaw.json beside the token: the profile, as a key. */
@@ -129,12 +115,12 @@ beforeEach(() => {
   batchMock.mockReset().mockResolvedValue(undefined);
   unsetMock.mockReset().mockResolvedValue(undefined);
   restartMock.mockReset().mockResolvedValue(undefined);
-  boundProfileMock.mockReset().mockReturnValue(BACKED);
-  openaiAuthMock.mockReset().mockReturnValue(NO_OPENAI_PROFILES);
   openclawAbsentMock.mockReset().mockReturnValue(false);
   ownerSessionMock.mockReset().mockResolvedValue(true);
   localInstalledMock.mockReset().mockResolvedValue(INSTALLED);
   tokenMock.mockReset().mockResolvedValue("claw_token");
+  hermesStt.values = { "stt.provider": "clawbox", "stt.enabled": "true" };
+  hermesStt.pending = false;
 });
 
 describe("GET /setup-api/stt", () => {
@@ -165,19 +151,16 @@ describe("GET /setup-api/stt", () => {
   });
 
   /**
-   * The real box: a ClawBox AI token still on it, the owner signed in with
-   * ChatGPT. The microphone sends the token to the proxy itself and keeps the
-   * cloud; a channel voice note goes through the gateway, which refuses the
-   * proxy endpoint for an OAuth credential — so the channel chain is the box's
-   * engine alone, and says why.
+   * An owner signed in with ChatGPT whose box still holds a ClawBox AI token: the
+   * core refused the old provider row there, and the client asks it for nothing.
    */
-  it("reports what a channel voice note tries apart from the microphone, and why the cloud is not in it", async () => {
+  it("keeps the cloud in both chains beside a ChatGPT sign-in", async () => {
     store.set("stt_primary", "cloud");
-    openaiAuthMock.mockReturnValue(CHATGPT_SIGNED_IN);
+    readConfigMock.mockResolvedValue({ auth: { profiles: { ...LINKED_AUTH.auth.profiles, "openai:chatgpt": { provider: "openai", mode: "oauth" } } } });
     const { GET } = await route();
     const body = await (await GET()).json();
     expect(body.chain).toEqual(["cloud", "local"]);
-    expect(body.channels).toEqual({ supportedOnEdition: true, chain: ["local"], cloudUnavailable: "openai_oauth" });
+    expect(body.channels).toEqual({ supportedOnEdition: true, chain: ["cloud", "local"], cloudUnavailable: null });
   });
 
   /**
@@ -256,17 +239,45 @@ describe("GET /setup-api/stt", () => {
     expect(body.chain).toEqual(["local", "cloud"]);
   });
 
-  it("still answers on the Hermes edition, with only the channel half marked unsupported", async () => {
-    // The chat microphone works on every edition; only channel voice notes go
-    // through a gateway this SKU does not have.
-    openclawAbsentMock.mockReturnValue(true);
-    store.set("stt_primary", "cloud");
-    const { GET } = await route();
-    const body = await (await GET()).json();
-    expect(body.primary).toBe("cloud");
-    expect(body.chain).toEqual(["cloud", "local"]);
-    expect(body.channels.supportedOnEdition).toBe(false);
-    expect(body.channels.error).toMatch(/not part of this edition/i);
+  describe("channel voice notes on Hermes", () => {
+    const channels = async () => {
+      openclawAbsentMock.mockReturnValue(true);
+      const { GET } = await route();
+      return (await (await GET()).json()).channels;
+    };
+
+    it("take the microphone's chain, whatever engine leads it", async () => {
+      store.set("stt_primary", "cloud");
+      expect(await channels()).toEqual({ supportedOnEdition: true, chain: ["cloud", "local"], setInHermes: null });
+      store.set("stt_primary", "local");
+      expect((await channels()).chain).toEqual(["local", "cloud"]);
+    });
+
+    it("have no engine on a box that has none", async () => {
+      tokenMock.mockResolvedValue(null);
+      localInstalledMock.mockResolvedValue(MISSING);
+      expect(await channels()).toEqual({ supportedOnEdition: true, chain: [], setInHermes: null });
+    });
+
+    it("never name the cloud under the local-only AI lock", async () => {
+      store.set("ai_cloud_lock", true);
+      expect((await channels()).chain).toEqual(["local"]);
+    });
+
+    it.each([
+      ["a provider the owner chose", { "stt.provider": "groq", "stt.enabled": "true" }, "groq"],
+      ["Hermes' own pick", {}, "auto"],
+      ["speech to text switched off", { "stt.provider": "clawbox", "stt.enabled": "False" }, "off"],
+    ])("report %s as set in Hermes, with none of our engines", async (_label, values, setInHermes) => {
+      hermesStt.values = values;
+      expect(await channels()).toEqual({ supportedOnEdition: true, chain: [], setInHermes });
+    });
+
+    it("claim nothing while Hermes' config did not answer", async () => {
+      hermesStt.values = {};
+      hermesStt.pending = true;
+      expect(await channels()).toEqual({ supportedOnEdition: true, chain: [], setInHermes: "unknown" });
+    });
   });
 });
 
@@ -340,19 +351,17 @@ describe("POST /setup-api/stt — validation", () => {
 });
 
 describe("POST /setup-api/stt — the write", () => {
-  it("writes the endpoint and the models in the chosen order in one batch, restarts, and answers the status", async () => {
+  it("writes the models in the chosen order, restarts, and answers the status", async () => {
     const { POST } = await route();
     const res = await POST(post({ primary: "local" }));
     expect(res.status).toBe(200);
 
     expect(batchMock).toHaveBeenCalledTimes(1);
     const [ops] = batchMock.mock.calls[0];
-    expect(ops[0]).toEqual(["tools.media.audio.baseUrl", JSON.stringify(PROXY), "--json"]);
-    expect(ops[1][0]).toBe("tools.media.models");
-    expect(ops[1][2]).toBe("--json");
-    const models = JSON.parse(ops[1][1]);
+    expect(ops).toEqual([["tools.media.models", expect.any(String), "--json"]]);
+    const models = writtenModels();
     expect(models).toHaveLength(2);
-    expect(models[0].type).toBe("cli");
+    expect(models[0]).toEqual(localRow());
     expect(models[1]).toEqual(CLOUD);
     expect(localRow()).toMatchObject({
       command: "/usr/bin/python3",
@@ -373,9 +382,9 @@ describe("POST /setup-api/stt — the write", () => {
     store.set("stt_primary", "local");
     const { POST } = await route();
     await POST(post({ primary: "cloud" }));
-    const models = JSON.parse(batchMock.mock.calls[0][0][1][1]);
+    const models = writtenModels();
     expect(models[0]).toEqual(CLOUD);
-    expect(models[1].type).toBe("cli");
+    expect(models[1]).toEqual(localRow());
   });
 
   /**
@@ -400,45 +409,23 @@ describe("POST /setup-api/stt — the write", () => {
     expect((await res.json()).primary).toBe("local");
   });
 
-  /**
-   * The box this was found on: Settings had written the cloud row bound to
-   * `deepseek:default` with our endpoint, and the owner then signed in with
-   * ChatGPT. Every Telegram voice note was refused ("OpenAI OAuth audio
-   * transcription requires the official endpoint without custom request
-   * overrides") while Whisper sat installed beside it.
-   */
-  it("never writes the openai row with our endpoint once the openai credential is a ChatGPT sign-in", async () => {
-    openaiAuthMock.mockReturnValue(CHATGPT_SIGNED_IN);
-    readConfigMock.mockResolvedValue({ ...LINKED_AUTH, tools: { media: { audio: { baseUrl: PROXY }, models: [CLOUD] } } });
+  it("replaces the provider row of an earlier release and takes our endpoint with it", async () => {
+    readConfigMock.mockResolvedValue({ ...LINKED_AUTH, tools: { media: { audio: { baseUrl: PROXY }, models: [OLD_CLOUD] } } });
     const { POST } = await route();
     const res = await POST(post({ primary: "cloud" }));
     expect(res.status).toBe(200);
-    const written = batchMock.mock.calls.flatMap(([ops]) => ops as string[][]);
-    expect(written.map(([key]) => key)).toEqual(["tools.media.models"]);
-    expect(JSON.parse(written[0][1])).toEqual([expect.objectContaining({ type: "cli" })]);
-    // And the endpoint goes with the row: it would also apply to a provider
-    // the core picked by itself.
-    expect(unsetMock).toHaveBeenCalledWith("tools.media.audio.baseUrl");
-  });
-
-  it("drops the cloud row once the profile it names is gone from the gateway's store", async () => {
-    boundProfileMock.mockReturnValue({ kind: "absent", store: "shared" });
-    readConfigMock.mockResolvedValue({ tools: { media: { audio: { baseUrl: PROXY }, models: [CLOUD] } } });
-    const { POST } = await route();
-    await POST(post({ primary: "local" }));
-    const models = JSON.parse(batchMock.mock.calls[0][0][0][1]);
-    expect(models.some((row: { provider?: string }) => row.provider === "openai")).toBe(false);
+    expect(writtenModels()).toEqual([CLOUD, localRow()]);
     expect(unsetMock).toHaveBeenCalledWith("tools.media.audio.baseUrl");
   });
 
   /**
-   * The box this card was found on: a ClawBox AI sign-in from a release that
-   * signed in by subscription left `deepseek:default` recorded as OAuth, the
-   * core took the row's bearer for an OAuth credential, and every Telegram
-   * voice note was refused while Whisper sat installed beside it.
+   * A ClawBox AI sign-in from a release that
+   * signed in by subscription left `deepseek:default` recorded as OAuth, a
+   * sign-in that is out of date for the microphone and channels alike.
    */
-  it("drops the cloud row for a ClawBox AI sign-in left over as an OAuth profile, whatever the store holds", async () => {
+  it("drops the cloud row for a ClawBox AI sign-in left over as an OAuth profile", async () => {
     readConfigMock.mockResolvedValue({
+      models: { providers: { deepseek: { apiKey: "claw_token" } } },
       auth: { profiles: { "deepseek:default": { provider: "deepseek", mode: "oauth" } } },
       tools: { media: { audio: { baseUrl: PROXY }, models: [CLOUD] } },
     });
@@ -455,7 +442,7 @@ describe("POST /setup-api/stt — the write", () => {
     localInstalledMock.mockResolvedValue(MISSING);
     const { POST } = await route();
     await POST(post({ primary: "cloud" }));
-    expect(JSON.parse(batchMock.mock.calls[0][0][1][1])).toEqual([CLOUD]);
+    expect(writtenModels()).toEqual([CLOUD]);
   });
 
   it("does not rewrite, and does not restart, when the file already says exactly this", async () => {
@@ -465,10 +452,9 @@ describe("POST /setup-api/stt — the write", () => {
       ...LINKED_AUTH,
       tools: {
         media: {
-          audio: { baseUrl: PROXY },
           // OpenClaw 2's shared list, beside audio rather than under it.
           models: [
-            { model: "gpt-4o-mini-transcribe", provider: "openai", profile: "deepseek:default", capabilities: ["audio"] },
+            { capabilities: ["audio"], timeoutSeconds: 120, args: CLOUD.args, command: "/usr/bin/python3", type: "cli" },
             {
               capabilities: ["audio"],
               timeoutSeconds: 120,
@@ -491,7 +477,7 @@ describe("POST /setup-api/stt — the write", () => {
 
   it("rewrites when only the order differs", async () => {
     readConfigMock.mockResolvedValue({
-      tools: { media: { audio: { baseUrl: PROXY }, models: [CLOUD, { type: "cli", command: "/usr/bin/python3", args: ["/x/stt-client.py", "{{MediaPath}}"] }] } },
+      tools: { media: { models: [CLOUD, { type: "cli", command: "/usr/bin/python3", args: ["/x/stt-client.py", "{{MediaPath}}"] }] } },
     });
     const { POST } = await route();
     await POST(post({ primary: "local" }));
@@ -507,7 +493,7 @@ describe("POST /setup-api/stt — the write", () => {
     expect(readConfigMock).not.toHaveBeenCalled();
     expect(batchMock).not.toHaveBeenCalled();
     expect(restartMock).not.toHaveBeenCalled();
-    expect((await res.json()).channels.supportedOnEdition).toBe(false);
+    expect((await res.json()).channels.chain).toEqual(["local", "cloud"]);
   });
 
   it("keeps the preference out of the store when the config write failed", async () => {
@@ -637,7 +623,7 @@ describe("POST /setup-api/stt — the local-only AI lock (TASK-2501)", () => {
     // The list alone: no endpoint write, since no row reads it any more.
     expect(batchMock.mock.calls[0][0]).toEqual([["tools.media.models", expect.any(String), "--json"]]);
     const models = JSON.parse(batchMock.mock.calls[0][0][0][1]) as Record<string, unknown>[];
-    expect(models.map((m) => m.type)).toEqual(["cli"]);
+    expect(models).toEqual([localRow()]);
     expect(unsetMock).toHaveBeenCalledWith("tools.media.audio.baseUrl");
     const body = await res.json();
     expect(body.channels).toEqual({ supportedOnEdition: true, chain: ["local"], cloudUnavailable: "cloud_ai_locked" });
@@ -649,7 +635,7 @@ describe("POST /setup-api/stt — the local-only AI lock (TASK-2501)", () => {
     const { POST } = await route();
     const res = await POST(post({ primary: "cloud" }));
     expect(res.status).toBe(200);
-    expect(JSON.parse(batchMock.mock.calls[0][0][1][1])[0]).toEqual(CLOUD);
+    expect(writtenModels()[0]).toEqual(CLOUD);
   });
 });
 
@@ -752,6 +738,41 @@ describe("the owner's own speech server and the local-only AI lock", () => {
     const models = JSON.parse(batchMock.mock.calls.at(-1)![0].find((op: string[]) => op[0] === "tools.media.models")[1]);
     expect(models[0].args[0]).toMatch(/scripts\/stt-endpoint-client\.py$/);
     expect(restartMock).toHaveBeenCalled();
+  });
+
+  it.each([
+    ["has Hermes' own setting decided again on that edition", "hermes", 0, false, undefined],
+    ["is kept, with a warning, when Hermes' config could not be written", "hermes", 1, false, "Saved, but channel voice notes could not be updated"],
+    ["warns the same on a box with both", "dual", 1, false, "Saved, but channel voice notes could not be updated"],
+    ["warns the same when OpenClaw's gateway does not restart either", "dual", 1, true, "Saved, but channel voice notes could not be updated"],
+    ["promises no restart when OpenClaw's list was not written either", "dual", 1, "write", "they switch over the next time the transcription engine is changed"],
+  ])("a saved server %s (TASK-3994)", async (_label, edition, exit, gatewayFails, warning) => {
+    const fs = await import("fs");
+    const ran = `${configRoot.dir}/ran`;
+    fs.mkdirSync(`${configRoot.dir}/scripts`);
+    fs.writeFileSync(`${configRoot.dir}/scripts/register-mcp.sh`, `echo "$@" > ${ran}; exit ${exit}\n`);
+    fs.writeFileSync(`${configRoot.dir}/edition.env`, `CLAWBOX_EDITION=${edition}\n`);
+    vi.stubEnv("CLAWBOX_EDITION_FILE", `${configRoot.dir}/edition.env`);
+    vi.resetModules();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    openclawAbsentMock.mockReturnValue(edition === "hermes");
+    if (gatewayFails === "write") batchMock.mockRejectedValue(new Error("config set failed"));
+    else if (gatewayFails) restartMock.mockRejectedValue(new Error("systemctl: job failed"));
+    try {
+      const { POST } = await endpointRoute();
+      const res = await POST(endpointPost({ baseUrl: ENDPOINT }));
+      expect(res.status).toBe(200);
+      const said = (await res.json()).warning;
+      if (warning) expect(said).toContain(warning);
+      else expect(said).toBeUndefined();
+      if (gatewayFails === true) expect(restartMock).toHaveBeenCalled();
+      expect(fs.readFileSync(ran, "utf-8")).toBe("--config-only\n");
+      expect(store.get("stt_endpoint")).toEqual({ baseUrl: ENDPOINT, model: expect.anything() });
+    } finally {
+      error.mockRestore();
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
   });
 
   it("only tests when asked to, and writes nothing", async () => {

@@ -25,7 +25,25 @@ vi.mock("@/lib/updater", () => ({
   startWouldOverlapUpdate: () => updateInFlight(),
 }));
 const readUpdateWhatsNew = vi.fn();
-vi.mock("@/lib/update-whats-new-server", () => ({ readUpdateWhatsNew: () => readUpdateWhatsNew() }));
+// The files on the ref the updater syncs to, for the real multi-release read
+// (TASK-3817); "" is the top of the tree as `git show <ref>:` lists it.
+const gitFiles = new Map<string, string>();
+vi.mock("@/lib/update-whats-new-server", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/update-whats-new-server")>();
+  const sources = {
+    ...real.DEFAULT_SOURCES,
+    upstream: async () => "origin/main",
+    gitShow: async (_ref: string, file: string) => gitFiles.get(file) ?? null,
+  };
+  return {
+    readUpdateWhatsNew: () => readUpdateWhatsNew(),
+    readHighlightTitlesSince: (current: string, target: string, max: number) =>
+      real.readHighlightTitlesSince(current, target, max, sources),
+  };
+});
+// The box's permanent address while ClawBox AI's named tunnel serves it, else null.
+const stableLinkHost = vi.fn(async (): Promise<string | null> => null);
+vi.mock("@/lib/public-app-links", () => ({ stableLinkHost: () => stableLinkHost() }));
 const ownerChatIds = vi.fn(async (_h?: string) => ["6001"]);
 vi.mock("@/lib/email-approval", () => ({ ownerChatIds: (h?: string) => ownerChatIds(h) }));
 const sendOwnerTelegramButtons = vi.fn(async (..._a: unknown[]) => true);
@@ -89,6 +107,8 @@ beforeEach(async () => {
   vi.resetModules();
   for (const m of [versionInfo, invalidateVersionCache, readUpdateWhatsNew, ownerChatIds, sendOwnerTelegramButtons,
     sendOwnerTelegramText, notifyOwner, requestPowerApproval]) m.mockClear();
+  gitFiles.clear();
+  stableLinkHost.mockResolvedValue(null);
   versionInfo.mockResolvedValue(AVAILABLE);
   readUpdateWhatsNew.mockResolvedValue(NOTES);
   ownerChatIds.mockResolvedValue(["6001"]);
@@ -293,6 +313,122 @@ describe("the weekly run", () => {
     readUpdateWhatsNew.mockResolvedValue({ ...NOTES, version: "4.2.0" });
     await notice.runWeeklyUpdateCheck(monday(10, 30));
     expect(sendOwnerTelegramButtons.mock.calls[0][1]).not.toContain("What's new:");
+  });
+
+  describe("a box more than one release behind (TASK-3817)", () => {
+    const notesWith = (version: string, titles: string[]) =>
+      `# ClawBox ${version}\n\n## Highlights\n\n${titles.map((x) => `- **${x}.** Body of ${x}.`).join("\n")}\n\n## Fixes\n`;
+    beforeEach(() => {
+      versionInfo.mockResolvedValue({ ...AVAILABLE, clawbox: { current: "v4.4.2", target: "v4.5.1", updateAvailable: true } });
+      readUpdateWhatsNew.mockResolvedValue({ ...NOTES, version: "4.5.1", highlights: [{ title: "A clean checkout after every update", body: "…" }] });
+      gitFiles.set("", ["tree origin/main:", "", "README.md", "RELEASE-NOTES-4.4.1.md", "RELEASE-NOTES-4.4.2.md",
+        "RELEASE-NOTES-4.5.0.md", "RELEASE-NOTES-4.5.1.md", "src/"].join("\n"));
+      gitFiles.set("RELEASE-NOTES-4.4.2.md", notesWith("4.4.2", ["Record the screen"]));
+      gitFiles.set("RELEASE-NOTES-4.5.0.md", notesWith("4.5.0", ["ClawBox on your phone", "One Claude sign-in for the whole box", "Make me an app"]));
+      gitFiles.set("RELEASE-NOTES-4.5.1.md", notesWith("4.5.1", ["A clean checkout after every update"]));
+    });
+
+    it("hears every release it skips, newest release first, three at most", async () => {
+      await writeState({ lastCheckedWeek: "2026-11-02" });
+      await notice.runWeeklyUpdateCheck(monday(10, 30));
+      const text = sendOwnerTelegramButtons.mock.calls[0][1] as string;
+      expect(text).toContain("ClawBox 4.5.1 is available — this box runs 4.4.2.");
+      expect(text).toContain("What's new:\n• A clean checkout after every update\n• ClawBox on your phone\n• One Claude sign-in for the whole box\n");
+      expect(text).not.toContain("Make me an app");
+      // The release it already runs is not news.
+      expect(text).not.toContain("Record the screen");
+    });
+
+    it("says a title once when a later release repeats it, and reads only notes after the installed version", async () => {
+      gitFiles.set("RELEASE-NOTES-4.5.1.md", notesWith("4.5.1", ["ClawBox on your phone", "A clean checkout after every update"]));
+      readUpdateWhatsNew.mockResolvedValue({ ...NOTES, version: "4.5.1", highlights: [
+        { title: "ClawBox on your phone", body: "…" }, { title: "A clean checkout after every update", body: "…" },
+      ] });
+      await writeState({ lastCheckedWeek: "2026-11-02" });
+      await notice.runWeeklyUpdateCheck(monday(10, 30));
+      expect(sendOwnerTelegramButtons.mock.calls[0][1]).toContain(
+        "What's new:\n• ClawBox on your phone\n• A clean checkout after every update\n• One Claude sign-in for the whole box\n",
+      );
+    });
+
+    it("keeps the target's titles first when the historical read only has older releases", async () => {
+      // The ref lists 4.5.1 but its notes file is unreadable there: the read answers with 4.5.0's titles only.
+      gitFiles.delete("RELEASE-NOTES-4.5.1.md");
+      await writeState({ lastCheckedWeek: "2026-11-02" });
+      await notice.runWeeklyUpdateCheck(monday(10, 30));
+      const text = sendOwnerTelegramButtons.mock.calls[0][1] as string;
+      expect(text).toContain("What's new:\n• A clean checkout after every update\n• ClawBox on your phone\n• One Claude sign-in for the whole box\n");
+      expect(text).not.toContain("Make me an app");
+    });
+
+    it("says a title once when the older notes only capitalize it differently", async () => {
+      gitFiles.delete("RELEASE-NOTES-4.5.1.md");
+      readUpdateWhatsNew.mockResolvedValue({ ...NOTES, version: "4.5.1", highlights: [{ title: "clawbox on your PHONE", body: "…" }] });
+      await writeState({ lastCheckedWeek: "2026-11-02" });
+      await notice.runWeeklyUpdateCheck(monday(10, 30));
+      expect(sendOwnerTelegramButtons.mock.calls[0][1]).toContain(
+        "What's new:\n• clawbox on your PHONE\n• One Claude sign-in for the whole box\n• Make me an app\n",
+      );
+    });
+
+    it("one release behind: the target's own Highlights, as before", async () => {
+      versionInfo.mockResolvedValue({ ...AVAILABLE, clawbox: { current: "v4.5.0", target: "v4.5.1", updateAvailable: true } });
+      await writeState({ lastCheckedWeek: "2026-11-02" });
+      await notice.runWeeklyUpdateCheck(monday(10, 30));
+      const text = sendOwnerTelegramButtons.mock.calls[0][1] as string;
+      expect(text).toContain("What's new:\n• A clean checkout after every update\n");
+      expect(text).not.toContain("ClawBox on your phone");
+    });
+  });
+
+  it("links the full list of what's new after the highlights", async () => {
+    await writeState({ lastCheckedWeek: "2026-11-02" });
+    await notice.runWeeklyUpdateCheck(monday(10, 30));
+    expect(sendOwnerTelegramButtons.mock.calls[0][1]).toContain(
+      "• Quieter fans\nEverything new: https://docs.clawbox.com/whats-new\n",
+    );
+  });
+
+  it("opens the box at http://clawbox.local, in the text, when it has no permanent address", async () => {
+    await writeState({ lastCheckedWeek: "2026-11-02" });
+    await notice.runWeeklyUpdateCheck(monday(10, 30));
+    const [, text, buttons] = sendOwnerTelegramButtons.mock.calls[0];
+    expect(text).toMatch(/\n\nOpen ClawBox: http:\/\/clawbox\.local$/);
+    expect(buttons).toEqual([{ text: "Update", callback_data: "clawbox-update" }]);
+  });
+
+  it("opens the box at its named tunnel, as a button beside Update, while ClawBox AI's tunnel serves it", async () => {
+    stableLinkHost.mockResolvedValue("box-1a2b.clawbox.tech");
+    await writeState({ lastCheckedWeek: "2026-11-02" });
+    await notice.runWeeklyUpdateCheck(monday(10, 30));
+    const [, text, buttons] = sendOwnerTelegramButtons.mock.calls[0];
+    expect(buttons).toEqual([
+      { text: "Update", callback_data: "clawbox-update" },
+      { text: "Open ClawBox", url: "https://box-1a2b.clawbox.tech" },
+    ]);
+    expect(text).not.toContain("clawbox.local");
+    expect(text).not.toContain("Open ClawBox");
+  });
+
+  it("puts the docs link and the box's address in the plain-text notice too", async () => {
+    sendOwnerTelegramButtons.mockResolvedValue(false);
+    await writeState({ lastCheckedWeek: "2026-11-02" });
+    await notice.runWeeklyUpdateCheck(monday(10, 30));
+    let text = sendOwnerTelegramText.mock.calls[0][1] as string;
+    expect(text).toContain("Everything new: https://docs.clawbox.com/whats-new");
+    expect(text).toMatch(/\n\nOpen ClawBox: http:\/\/clawbox\.local$/);
+    expect(notice.buildPlainNotice(
+      { status: "available", current: "4.4.2", target: "v4.5.1", version: "4.5.1", highlights: [] },
+      notice.translatorFor({}),
+      "https://box-1a2b.clawbox.tech",
+    )).toMatch(/\n\nOpen ClawBox: https:\/\/box-1a2b\.clawbox\.tech$/);
+    text = notice.buildTelegramNotice(
+      { status: "available", current: "4.4.2", target: "v4.5.1", version: "4.5.1", highlights: [] },
+      notice.translatorFor({}),
+    );
+    // No highlights: still the link to the full list.
+    expect(text).not.toContain("What's new:");
+    expect(text).toContain("Everything new: https://docs.clawbox.com/whats-new");
   });
 
   it("creates its state with a jitter on first read and keeps that jitter", async () => {

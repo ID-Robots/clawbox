@@ -73,7 +73,7 @@ export default function Now({ app }: { app: App }) {
       )}
       {c.status && <Readiness status={c.status} app={app} />}
       <CodingDecisionInbox
-        quiet decisions={c.decisions} readState={c.decisionsRead} onRetry={() => { void c.readDecisions(); }} focusId={p.focusDecisionId}
+        quiet decisions={c.decisions} readState={c.decisionsRead} canAnswer={c.canAnswer} onRefused={c.answerRefused} onRetry={() => { void c.readDecisions(); }} focusId={p.focusDecisionId}
         onAnswered={(entry) => c.setDecisions((prev) => prev.map((d) => (d.id === entry.id ? entry : d)))} onOpenRun={p.showRun} onOpenTeam={p.showTeam} onOpenProject={p.showProjectById}
         names={{ run: nameOf, team: (id) => { const team = c.teams.find((x) => x.id === id); return team ? taskTitle(team.goal, 80) : null; }, project: (id) => c.projects.find((x) => x.folder === id)?.name }}
       >

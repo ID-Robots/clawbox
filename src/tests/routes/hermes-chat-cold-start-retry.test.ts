@@ -37,7 +37,7 @@ vi.mock("@/lib/hermes-session-refusal", async (importOriginal) => ({
   waitForDashboard: waitMock,
 }));
 vi.mock("child_process", () => ({ spawn: spawnMock }));
-vi.mock("@/lib/harness/transcript-store", () => ({ appendTranscript: appendMock }));
+vi.mock("@/lib/harness/transcript-store", () => ({ appendTranscript: appendMock, transcriptHasTurn: async () => false }));
 vi.mock("@/lib/harness/hermes-turn-record", () => ({
   withHermesStateHome: (_home: unknown, fn: () => unknown) => fn(),
   readHermesTurn: async () => null,

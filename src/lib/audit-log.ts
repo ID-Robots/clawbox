@@ -52,9 +52,12 @@ export const AUDIT_EVENTS = [
   "org_mode",
   "openclaw_sharing",
   "user_limits",
+  "decision_answerers",
+  "admin_users",
   "factory_reset",
   "update_start",
   "harness_swap",
+  "two_factor",
 ] as const;
 export type AuditEvent = (typeof AUDIT_EVENTS)[number];
 

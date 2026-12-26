@@ -4,6 +4,7 @@ import type { PrState } from "@/lib/coding-pr-state";
 import type { Deliverable, DeliverableVerdict, RunAttempt } from "@/lib/coding-deliverable";
 import type { RunAcceptance } from "@/lib/coding-acceptance";
 import type { FinishStepsRecord } from "@/lib/coding-finish-steps";
+import type { ProofPackView } from "../CodingRunProofPack";
 import type { ReviewLoop } from "@/lib/coding-review-state";
 import type { FixRounds } from "@/lib/coding-fix-rounds";
 import type { RunMessage } from "@/lib/coding-run-messages";
@@ -144,6 +145,10 @@ export interface Run {
   attempts?: RunAttempt[];
   /** The project's finish steps as the box last ran them (src/lib/coding-finish-steps.ts). Absent on an older server and where none ran. */
   finishSteps?: FinishStepsRecord | null;
+  /** The box's proof pack (src/lib/coding-proof-pack.ts) on a full read of a
+   *  settled run: the pack, or why there is none. Absent from the slim poll
+   *  and on an older server; CodingRunProofPack reads it then. */
+  proofPack?: ProofPackView | null;
   /** What the owner (or the assistant) has told this run while it works, and
    *  whether the harness has had each of them yet. Absent on a server that
    *  predates the queue, which is why the card reads it defensively. */

@@ -1,10 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { createRequire } from "module";
 import crypto from "crypto";
+import { EventEmitter } from "events";
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { WebSocket, WebSocketServer } from "ws";
+import { roleAgentId } from "@/lib/agent-roles";
 
 // The chat socket of a ClawBox user who is not the owner
 // (scripts/gateway-user-relay.js): they never hold the gateway's token, their
@@ -31,10 +33,13 @@ const relay = requireCjs("../../../scripts/gateway-user-relay.js") as {
   loadOrCreateRelayIdentity(file: string): { privateKey: crypto.KeyObject; publicKey: string };
   readGatewayToken(file: string): string;
   relayUserChat(opts: Record<string, unknown>): void;
+  isChatAdmin(config: { orgMode: boolean; admins: Set<string> }, username: string): boolean;
 };
+const { adminUsernames } = requireCjs("../../../scripts/session-cookie.js") as { adminUsernames(raw: unknown, owner: string): Set<string> };
 
 const ALICE_MAIN = "agent:main:clawbox-user-alice";
 const ALICE_TAB = "agent:main:clawbox-utab-0123456789ab-alice";
+const ROLE_AGENT = roleAgentId("customer-support");
 
 function connected(): ReturnType<typeof relay.createRelayState> {
   const state = relay.createRelayState("alice");
@@ -116,6 +121,24 @@ describe("requests from a user's chat", () => {
       expect(out.toClient).toMatchObject({ ok: false, error: { code: "FORBIDDEN" } });
     },
   );
+
+  // TASK-3711: an agent role is the owner's alone. The owner's chat never
+  // meets this filter (ws-config hands the owner the gateway's own socket).
+  it.each([
+    ["chat.send", { sessionKey: `agent:${ROLE_AGENT}:clawbox-user-alice`, message: "hi", idempotencyKey: "k" }],
+    ["chat.send", { sessionKey: `agent:${ROLE_AGENT.toUpperCase()}:clawbox-utab-0123456789ab-alice`, message: "hi" }],
+    ["chat.send", { sessionKey: `AGENT:${ROLE_AGENT}:clawbox-user-alice`, message: "hi" }],
+    ["chat.send", { sessionKey: ALICE_MAIN, message: "hi", agentId: [ROLE_AGENT] }],
+    ["chat.history", { sessionKey: `agent:${ROLE_AGENT}:clawbox-utab-0123456789ab-alice` }],
+    ["sessions.reset", { key: `agent:${ROLE_AGENT}:clawbox-user-alice` }],
+    ["chat.send", { sessionKey: ALICE_MAIN, message: "hi", agentId: ROLE_AGENT }],
+    ["commands.list", { scope: "text", agentId: ROLE_AGENT }],
+  ])("refuses %s to an agent role, on the user's own key or by its name", (method, params) => {
+    const out = relay.filterClientFrame(connected(), { type: "req", id: "r4", method, params });
+    expect(out.toGateway).toBeUndefined();
+    expect(out.reset).toBeUndefined();
+    expect(out.toClient).toMatchObject({ type: "res", id: "r4", ok: false, error: { code: "FORBIDDEN" } });
+  });
 
   it("refuses a second connect, and drops anything that is not a request", () => {
     expect(relay.filterClientFrame(connected(), { type: "req", id: "x", method: "connect", params: {} }).toClient).toMatchObject({ ok: false });
@@ -434,6 +457,128 @@ describe("a user's chat end to end through the relay", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  describe("an admin user", () => {
+    const SV = "a1b2c3d4e5f60718";
+    // What production-server.js's readSessionConfig holds: here from a registry with alice's mark.
+    const configOf = (users: unknown, orgMode = false) => ({ orgMode, admins: adminUsernames(users, "clawbox") });
+    const registry = (over: object = {}) => [{ username: "alice", createdAt: "x", sv: SV, ...over }];
+    let config: ReturnType<typeof configOf>;
+    let adminFront: WebSocketServer;
+    let adminPort: number;
+    let recheckMs: number;
+    const scopesSeen = () => seenByGateway.filter((f) => f.method === "connect").map((f) => f.params?.scopes);
+
+    beforeEach(async () => {
+      config = configOf(registry({ admin: true }));
+      recheckMs = 20;
+      adminFront = new WebSocketServer({ port: 0 });
+      adminFront.on("connection", (clientWs) => {
+        const admin = relay.isChatAdmin(config, "alice");
+        relay.relayUserChat({
+          clientWs,
+          username: "alice",
+          token: "gw-token",
+          identity,
+          admin,
+          staffAgent: config.orgMode ? "clawbox-staff-alice" : null,
+          stillCurrent: () => relay.isChatAdmin(config, "alice") === admin,
+          recheckMs,
+          connectUpstream: () => new WebSocket(`ws://127.0.0.1:${gwPort}/`),
+        });
+      });
+      await new Promise<void>((resolve) => adminFront.on("listening", () => resolve()));
+      adminPort = (adminFront.address() as { port: number }).port;
+    });
+    afterEach(async () => {
+      await new Promise<void>((resolve) => adminFront.close(() => resolve()));
+    });
+
+    const connectOnly = () => browse(adminPort, (send, main) => send({ type: "req", id: "h", method: "chat.history", params: { sessionKey: main } }), (frame, _send, done) => { if (frame.id === "h") done(); });
+
+    it("declares operator.admin on their own socket, never operator.pairing", async () => {
+      await connectOnly();
+      expect(scopesSeen()).toEqual([[...relay.RELAY_SCOPES, "operator.admin"]]);
+      expect(JSON.stringify(scopesSeen())).not.toContain("operator.pairing");
+    });
+
+    it.each([
+      ["an ordinary user", () => configOf(registry())],
+      ["a mark that is not exactly true", () => configOf(registry({ admin: "true" }))],
+      ["an unreadable registry", () => configOf(undefined)],
+      ["a member of staff on an organisation box", () => configOf(registry({ admin: true }), true)],
+    ])("is nobody else: %s", async (_who, make) => {
+      config = make();
+      await connectOnly();
+      expect(scopesSeen()).toEqual([[...relay.RELAY_SCOPES]]);
+    });
+
+    it("the relay itself never gives a member of staff admin", async () => {
+      const staffFront = new WebSocketServer({ port: 0 });
+      staffFront.on("connection", (clientWs) => relay.relayUserChat({ clientWs, username: "alice", token: "gw-token", identity, admin: true, staffAgent: "clawbox-staff-alice", connectUpstream: () => new WebSocket(`ws://127.0.0.1:${gwPort}/`) }));
+      await new Promise<void>((resolve) => staffFront.on("listening", () => resolve()));
+      await browse((staffFront.address() as { port: number }).port, (send, main) => send({ type: "req", id: "h", method: "chat.history", params: { sessionKey: main } }), (frame, _send, done) => { if (frame.id === "h") done(); });
+      await new Promise<void>((resolve) => staffFront.close(() => resolve()));
+      expect(scopesSeen()).toEqual([[...relay.RELAY_SCOPES]]);
+    });
+
+    it("is still refused the owner's and another user's sessions and every method off the list, and sees only their own events", async () => {
+      const asked: Array<[string, Record<string, unknown>]> = [
+        ["chat.history", { sessionKey: "agent:main:main" }],
+        ["chat.send", { sessionKey: "agent:main:main", message: "hi", idempotencyKey: "i" }],
+        ["chat.history", { sessionKey: "agent:main:clawbox-user-bob" }],
+        ["sessions.patch", { key: "agent:main:clawbox-user-bob" }],
+        ["sessions.delete", { key: "agent:main:main" }],
+        ["sessions.reset", { key: "agent:main:main" }],
+        ...["config.get", "config.patch", "device.pair.approve", "device.pair.list", "sessions.list", "cron.add"].map((m): [string, Record<string, unknown>] => [m, {}]),
+      ];
+      const received = await browse(adminPort, (send, main) => {
+        asked.forEach(([method, params], i) => send({ type: "req", id: `x${i}`, method, params }));
+        send({ type: "req", id: "own", method: "chat.history", params: { sessionKey: main } });
+      }, (frame, _send, done) => { if (frame.id === "own") done(); });
+      asked.forEach(([method], i) => expect(received.find((f) => f.id === `x${i}`)?.error?.code, method).toBe("FORBIDDEN"));
+      expect(seenByGateway.map((f) => f.method)).toEqual(["connect", "chat.history"]);
+      expect(JSON.stringify(received)).not.toMatch(/OWNER-SECRET-TURN|gw-token|"dt"/);
+    });
+
+    it("a message waiting behind its /new is not sent once the mark is gone", async () => {
+      recheckMs = 60_000; // only the check at the send itself can catch it
+      let release!: () => void;
+      resetGate = new Promise<void>((resolve) => { release = resolve; });
+      const browser = new WebSocket(`ws://127.0.0.1:${adminPort}/`);
+      const closed = new Promise<number>((resolve) => browser.on("close", resolve));
+      browser.on("message", (raw) => {
+        const frame = JSON.parse(String(raw));
+        if (frame.event === "connect.challenge") browser.send(JSON.stringify({ type: "req", id: "conn", method: "connect", params: {} }));
+        else if (frame.id === "conn") browser.send(JSON.stringify(typedSend("w1", ALICE_MAIN, "/new hello")));
+      });
+      await vi.waitFor(() => expect(seenByGateway.some((f) => f.method === "sessions.reset")).toBe(true));
+      config = configOf(registry());
+      release();
+      expect(await closed).toBe(1001);
+      expect(seenByGateway.some((f) => f.method === "chat.send")).toBe(false);
+    });
+
+    it.each([
+      ["the owner takes the mark back", () => configOf(registry({ admin: true })), () => configOf(registry())],
+      ["the owner gives the mark", () => configOf(registry()), () => configOf(registry({ admin: true }))],
+      ["the owner removes the user", () => configOf(registry({ admin: true })), () => configOf([])],
+    ])("%s: the open socket closes without a frame from the browser, and the next one has the right scopes", async (_what, before, after) => {
+      config = before();
+      const browser = new WebSocket(`ws://127.0.0.1:${adminPort}/`);
+      const closed = new Promise<number>((resolve) => browser.on("close", resolve));
+      await new Promise<void>((resolve) => browser.on("message", (raw) => {
+        const frame = JSON.parse(String(raw));
+        if (frame.event === "connect.challenge") browser.send(JSON.stringify({ type: "req", id: "conn", method: "connect", params: {} }));
+        else if (frame.id === "conn") resolve();
+      }));
+      config = after();
+      expect(await closed).toBe(1001);
+      await connectOnly();
+      const scopes = (c: typeof config) => (c.admins.has("alice") ? [...relay.RELAY_SCOPES, "operator.admin"] : [...relay.RELAY_SCOPES]);
+      expect(scopesSeen()).toEqual([scopes(before()), scopes(after())]);
+    });
+  });
+
   it("connects with the box's token for a browser that has none, and shows only the user's own chat", async () => {
     const browser = new WebSocket(`ws://127.0.0.1:${port}/`);
     const received: Frame[] = [];
@@ -468,6 +613,21 @@ describe("a user's chat end to end through the relay", () => {
     expect(JSON.stringify(received)).not.toContain("OWNER-SECRET-TURN");
     expect(JSON.stringify(received)).not.toContain("\"dt\"");
     expect(received.find((f) => f.event === "chat")).toMatchObject({ payload: { sessionKey: ALICE_MAIN, message: "hello alice" } });
+  });
+
+  it("never passes a user's turn to an agent role, and still sends their own (TASK-3711)", async () => {
+    const received = await browse(port, (send, main) => {
+      send({ type: "req", id: "role-key", method: "chat.send", params: { sessionKey: `agent:${ROLE_AGENT}:clawbox-user-alice`, message: "hi", idempotencyKey: "k1" } });
+      send({ type: "req", id: "role-name", method: "chat.send", params: { sessionKey: main, message: "hi", agentId: ROLE_AGENT, idempotencyKey: "k2" } });
+      send({ type: "req", id: "own", method: "chat.send", params: { sessionKey: main, message: "hi", idempotencyKey: "k3" } });
+    }, (frame, _send, done) => {
+      if (frame.event === "chat") done();
+    });
+    for (const id of ["role-key", "role-name"]) {
+      expect(received.find((f) => f.id === id)).toMatchObject({ ok: false, error: { code: "FORBIDDEN", message: "Agent roles are only for the owner of this ClawBox." } });
+    }
+    expect(seenByGateway.filter((f) => f.method === "chat.send").map((f) => f.params?.sessionKey)).toEqual([ALICE_MAIN]);
+    expect(JSON.stringify(seenByGateway)).not.toContain(ROLE_AGENT);
   });
 
   it("runs a user's /new on the relay's own admin socket, for their session only", async () => {
@@ -596,6 +756,46 @@ describe("a user's chat end to end through the relay", () => {
     expect(JSON.stringify(seenByGateway.filter((f) => f.admin).map((f) => f.params))).not.toContain("hello");
   });
 
+  it("does not reset again for a \"/new hello\" sent again after a dropped connection, not even once the conversation was reset since", async () => {
+    const say = (id: string, message: string): Frame => ({ type: "req", id, method: "chat.send", params: { sessionKey: ALICE_MAIN, message, deliver: false, idempotencyKey: "run-again" } });
+    const once = () => browse(port, (send) => send(say("a1", "/new hello")), (frame, _send, done) => { if (frame.event === "chat") done(); });
+    const seen = (method: string) => seenByGateway.filter((f) => f.method === method);
+    await once();
+    await once();
+    // The gateway knows the key it took; it is asked on the user's own socket, without the command.
+    expect(seen("sessions.reset")).toHaveLength(1);
+    expect(seen("chat.send").map((f) => [f.admin, f.params?.message, f.params?.idempotencyKey])).toEqual([[false, "hello", "run-again"], [false, "hello", "run-again"]]);
+    await browse(port, (send, main) => send({ type: "req", id: "button", method: "sessions.reset", params: { key: main, reason: "new" } }), (frame, _send, done) => { if (frame.id === "button") done(); });
+    // What the conversation holds since then is not this message's to clear.
+    await once();
+    expect(seen("sessions.reset")).toHaveLength(2);
+  });
+
+  it("runs one reset for a \"/new hello\" sent again while its reset still runs, then sends the message once", async () => {
+    let release!: () => void;
+    resetGate = new Promise<void>((resolve) => { release = resolve; });
+    const say = (id: string): Frame => ({ type: "req", id, method: "chat.send", params: { sessionKey: ALICE_MAIN, message: "/new hello", deliver: false, idempotencyKey: "run-pending" } });
+    const history = (id: string): Frame => ({ type: "req", id, method: "chat.history", params: { sessionKey: ALICE_MAIN } });
+    // The first socket is gone before its reset is answered.
+    await browse(port, (send) => { send(say("p1")); send(history("sent")); }, (frame, _send, done) => { if (frame.id === "sent") done(); });
+    // However many other conversations were written in meanwhile.
+    for (let i = 0; i < 250; i++) relay.filterClientFrame(connected(), typedSend(`f${i}`, `agent:main:clawbox-utab-${i.toString(16).padStart(12, "0")}-alice`, "/new hi"));
+    await browse(port, (send) => { send(say("p2")); send(history("again")); }, (frame, _send, done) => {
+      if (frame.id === "again") release();
+      if (frame.event === "chat") done();
+    });
+    expect(seenByGateway.filter((f) => f.method === "sessions.reset")).toHaveLength(1);
+    expect(seenByGateway.filter((f) => f.method === "chat.send").map((f) => f.id)).toEqual(["p2"]);
+  });
+
+  it("answers a bare \"/new\" sent again after a dropped connection without a second reset", async () => {
+    const once = () => browse(port, (send, main) => send(typedSend("b1", main, "/new")), (frame, _send, done) => { if (runFinal([frame], "run-b1")) done(); });
+    await once();
+    const again = await once();
+    expect(seenByGateway.filter((f) => f.method === "sessions.reset")).toHaveLength(1);
+    expect(finalText(runFinal(again, "run-b1"))).toBe("✅ New session started.");
+  });
+
   it("refuses a typed /new or /reset on a session the user does not own, and opens no admin socket for it", async () => {
     const received = await browse(
       port,
@@ -701,5 +901,91 @@ describe("a user's chat end to end through the relay", () => {
     const browser = new WebSocket(`ws://127.0.0.1:${(front.address() as { port: number }).port}/`);
     const code = await new Promise<number>((resolve) => browser.on("close", (c) => resolve(c)));
     expect(code).toBe(1011);
+  });
+});
+
+describe("keeping a quiet user chat connected", () => {
+  // The relay's two sockets, reduced to what it calls on them.
+  class StubSocket extends EventEmitter {
+    readyState: number = WebSocket.OPEN;
+    ping = vi.fn();
+    send = vi.fn();
+    close = vi.fn();
+  }
+  const PING_MS = 30_000;
+  const RECHECK_MS = 2_000;
+  let clientWs: StubSocket;
+  let upstream: StubSocket;
+  let setIntervalSpy: MockInstance<typeof setInterval>;
+  /** The relay's own timers, told apart by their period: the ping and the settings recheck. */
+  const timerEvery = (ms: number) => {
+    const made = setIntervalSpy.mock.calls.flatMap((call, i) => (call[1] === ms ? [setIntervalSpy.mock.results[i].value] : []));
+    expect(made).toHaveLength(1);
+    return made[0];
+  };
+  const open = (token = "gw-token") => relay.relayUserChat({ clientWs, username: "alice", token, identity: null, connectUpstream: () => upstream });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+    clientWs = new StubSocket();
+    upstream = new StubSocket();
+  });
+  afterEach(() => {
+    setIntervalSpy.mockRestore();
+    vi.useRealTimers();
+  });
+
+  it("pings the browser every 30 seconds, answered or not, on a timer that does not hold the process", () => {
+    open();
+    vi.advanceTimersByTime(29_999);
+    expect(clientWs.ping).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(clientWs.ping).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(90_000);
+    expect(clientWs.ping).toHaveBeenCalledTimes(4);
+    expect(clientWs.close).not.toHaveBeenCalled();
+    expect(upstream.ping).not.toHaveBeenCalled();
+    expect(timerEvery(PING_MS).hasRef()).toBe(false);
+  });
+
+  it("sends no ping to a browser socket that is no longer open", () => {
+    open();
+    vi.advanceTimersByTime(30_000);
+    expect(clientWs.ping).toHaveBeenCalledTimes(1);
+    clientWs.readyState = WebSocket.CLOSING;
+    vi.advanceTimersByTime(60_000);
+    expect(clientWs.ping).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the browser's socket closed", () => clientWs.emit("close", 1000)],
+    ["the browser's socket failed", () => clientWs.emit("error", new Error("reset"))],
+    ["the gateway's socket closed", () => upstream.emit("close", 1000, "")],
+    ["the gateway's socket failed", () => upstream.emit("error", new Error("refused"))],
+  ])("clears the ping and the recheck once %s", (_how, end) => {
+    const clearIntervalSpy = vi.spyOn(globalThis, "clearInterval");
+    open();
+    vi.advanceTimersByTime(30_000);
+    expect(clientWs.ping).toHaveBeenCalledTimes(1);
+    const timers = [timerEvery(PING_MS), timerEvery(RECHECK_MS)];
+    end();
+    for (const timer of timers) expect(clearIntervalSpy).toHaveBeenCalledWith(timer);
+    clearIntervalSpy.mockRestore();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(120_000);
+    expect(clientWs.ping).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves no timer behind when the gateway cannot be dialled", () => {
+    expect(() => relay.relayUserChat({ clientWs, username: "alice", token: "gw-token", identity: null, connectUpstream: () => { throw new Error("bad address"); } })).toThrow("bad address");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("starts no timer when there is no gateway token", () => {
+    open("");
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(120_000);
+    expect(clientWs.ping).not.toHaveBeenCalled();
   });
 });

@@ -37,6 +37,8 @@ import {
   FINAL_LANE,
   GEOMETRY,
   GEOMETRY_COMPACT,
+  GEOMETRY_COMPACT_MACHINE,
+  GEOMETRY_MACHINE,
   HELPERS_PER_ROW,
   HELPERS_PER_ROW_COMPACT,
   directionOfKey,
@@ -46,6 +48,7 @@ import {
   runGraph,
   taskProgress,
   teamGraph,
+  teamHasMachines,
   tokensByRole,
   type AgentNode,
   type AgentState,
@@ -252,6 +255,12 @@ export function nodeModelId(n: AgentNode, run: Pick<DiagramRun, "model" | "model
   return runModelId(memberModelFields(cast, run));
 }
 
+/** The coding machine a node's run was placed on (TASK-3655), from the cast list; null on this box. */
+export function nodeMachine(n: AgentNode, cast: { machine?: string | null } | undefined): string | null {
+  if (n.placeholder || n.role === "helper") return null;
+  return typeof cast?.machine === "string" && cast.machine ? cast.machine : null;
+}
+
 function firstLine(text: string, max = 80): string {
   const line = text.split("\n").find((l) => l.trim()) ?? "";
   return line.length > max ? `${line.slice(0, max - 1)}…` : line.trim();
@@ -356,7 +365,13 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
     () => (source.kind === "team" ? teamGraph(source.team, lookup) : runGraph(source.run, { perRow: compact ? HELPERS_PER_ROW_COMPACT : HELPERS_PER_ROW })),
     [source, lookup, compact],
   );
-  const layout = useMemo(() => layoutGraph(graph, compact ? GEOMETRY_COMPACT : GEOMETRY), [graph, compact]);
+  // A team with a run placed on a coding machine keeps a line for the
+  // machine's name under each model (TASK-3655); any other chart is as before.
+  const machines = source.kind === "team" && teamHasMachines(source.team);
+  const layout = useMemo(
+    () => layoutGraph(graph, compact ? (machines ? GEOMETRY_COMPACT_MACHINE : GEOMETRY_COMPACT) : (machines ? GEOMETRY_MACHINE : GEOMETRY)),
+    [graph, compact, machines],
+  );
   const room = width - PANEL_WIDTH - PANEL_GAP;
   const sheet = width > 0 && (width < SHEET_BELOW || room < layout.width);
   const has = useCallback((key: string | null): key is string => key !== null && graph.nodes.some((n) => n.key === key), [graph]);
@@ -482,9 +497,12 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
               const isCurrent = n.key === current;
               const run = n.runId ? lookup(n.runId) : n.role === "run" && source.kind === "run" ? source.run : undefined;
               const label = shortLabel(t, n);
-              const modelId = nodeModelId(n, run, n.runId ? team?.runs?.find((r) => r.id === n.runId) : undefined);
+              const cast = n.runId ? team?.runs?.find((r) => r.id === n.runId) : undefined;
+              const modelId = nodeModelId(n, run, cast);
               const modelName = modelId ? codingModelName(modelId) : null;
-              const named = [label, fullName(t, n, run), t(`codingAgent.diagram.state.${n.state}`), modelName, isCurrent ? t("codingAgent.diagram.name.thisRun") : null].filter(Boolean).join(" — ");
+              // The machine it was placed on (TASK-3655), on its own line under the model's: the geometry keeps it (GEOMETRY_MACHINE).
+              const machine = nodeMachine(n, cast);
+              const named = [label, fullName(t, n, run), t(`codingAgent.diagram.state.${n.state}`), modelName, machine ? t("codingAgent.diagram.onMachine", { machine }) : null, isCurrent ? t("codingAgent.diagram.name.thisRun") : null].filter(Boolean).join(" — ");
               return (
                 <button
                   key={n.key}
@@ -525,6 +543,7 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
                       becomes known mid-run moves nothing. Named in the
                       button's label already, so hidden from assistive tech. */}
                   {modelName && <span className="co-node-model" aria-hidden="true" title={modelId ?? undefined} data-testid="coding-agent-node-model">{modelName}</span>}
+                  {machine && <span className="co-node-model co-node-machine" aria-hidden="true" title={machine} data-testid="coding-agent-node-machine"><Icon name="dns" />{machine}</span>}
                 </button>
               );
             })}
@@ -698,7 +717,10 @@ function AgentPanel({ id, node, team, supplied, parentRun, refreshKey, isCurrent
   const files = run?.filesTouched ?? [];
   const openTarget = node.runId ?? node.parentRunId ?? null;
   // What this member runs on, from the cast list — the one list of agents.
-  const modelLine = node.runId && team ? memberModelLine(t, team.runs?.find((r) => r.id === node.runId) ?? {}) : undefined;
+  const cast = node.runId && team ? team.runs?.find((r) => r.id === node.runId) : undefined;
+  const modelLine = node.runId && team ? memberModelLine(t, cast ?? {}) : undefined;
+  // And where it runs, when that is a coding machine (TASK-3655).
+  const machine = nodeMachine(node, cast);
 
   const stop = async () => {
     if (!run) return;
@@ -808,12 +830,13 @@ function AgentPanel({ id, node, team, supplied, parentRun, refreshKey, isCurrent
         ))}
       </dl>
 
-      {(run || modelLine || (helper && parentRun)) && (
+      {(run || modelLine || machine || (helper && parentRun)) && (
         <p className="co-agent-figures" data-testid="coding-agent-node-panel-figures">
           {run && turnsKnown(run) && <span data-testid="coding-agent-node-panel-turns">{t("codingAgent.diagram.turns", { n: run.numTurns ?? 0 })}</span>}
           {run && (run.tokensUsed ?? 0) > 0 && <span>{t("codingAgent.team.metricTokens", { n: compactCount(run.tokensUsed ?? 0) })}</span>}
           {run && files.length === 0 && <span>{t("codingAgent.diagram.files", { n: 0 })}</span>}
           {modelLine && <span data-testid="coding-agent-node-panel-model">{modelLine}</span>}
+          {machine && <span data-testid="coding-agent-node-panel-machine">{t("codingAgent.diagram.onMachine", { machine })}</span>}
           {helper && parentRun && <span>{t("codingAgent.diagram.sentBy", { run: parentRun.id })}</span>}
         </p>
       )}

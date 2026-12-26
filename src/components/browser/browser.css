@@ -4,6 +4,14 @@
 .br-how { display: grid; gap: 1px; min-width: 0; font-size: 14px; }
 .br-how > p { color: var(--k-ink-3); font-size: 12.5px; text-wrap: pretty; }
 .br-do { display: flex; flex-wrap: wrap; gap: 7px; margin-inline-start: auto; }
+.br-tabs { flex: none; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px 12px; border-bottom: 1px solid var(--k-line); }
+.br-tabs > .k-select { flex: none; width: auto; max-width: min(260px, 45%); min-height: 32px; padding-block: 4px; }
+.br-tabs > div { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 3px; }
+.k .br-tab { flex: none; display: inline-flex; align-items: center; gap: 6px; max-width: 200px; min-height: 30px; padding: 4px 10px; border: 0; border-radius: var(--k-r-in); background: none; color: var(--k-ink-2); font-size: 13px; cursor: pointer; }
+.k .br-tab:hover { background: var(--k-over); }
+.k .br-tab[aria-current] { background: var(--k-key); box-shadow: var(--k-key-edge); color: var(--k-ink); }
+.br-tab > .k-i { flex: none; font-size: 16px; }
+.br-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .br-said { flex: none; padding: 12px 12px 0; }
 .br-screen { position: relative; flex: 1; min-height: 0; background: var(--k-picture); }
 .br-starting { position: absolute; z-index: 20; inset-block-start: 12px; inset-inline-start: 12px; display: flex; align-items: center; gap: 8px; padding: 7px 13px 7px 10px; border-radius: var(--k-r); background: var(--k-pop); box-shadow: var(--k-pop-shadow); font-size: 13px; }

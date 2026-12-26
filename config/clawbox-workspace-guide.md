@@ -103,7 +103,7 @@ These tools are registered when your session starts, when the coding agent is on
 | `coding_agent_status` | One run in full: the summary to relay, its deliverable, where its work is. `wait_seconds` blocks up to two minutes; use it only when the user wants to wait. |
 | `coding_run_list` | Every run at a glance: status, branch and whether the work is merged home, attempts and the deliverable verdict, why a paused one is paused, `detached` (survives a web-server restart), `left_running`. |
 | `coding_run_message` | Steer a run that is still working — one plain-text correction, instead of stopping it. |
-| `coding_agent_resume` | Carry on a paused or gave-up run you started, when the user asks; `message` tells it what it missed. |
+| `coding_agent_resume` | Carry on a paused or gave-up run you started, when the user asks or its finish notice says you decide; `message` tells it what it missed. |
 | `coding_agent_stop` | End a run early, only on the user's word. Its files stay. |
 | `app_publish` | Publish a project that has a `clawbox.json` to the ClawBox Store under the box's ClawBox account — only when the user asks, with the version they confirm. A "coming soon" answer means publishing is not open for that account yet: say so, do not retry. |
 

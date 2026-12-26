@@ -30,6 +30,11 @@
 .st-icon[data-big] { width: 76px; height: 76px; border-radius: 19px; font-size: 30px; }
 .st-icon > * { max-width: 100%; } .st-icon > .k-i { color: inherit; font-size: 24px; } .st-icon[data-big] > .k-i { font-size: 36px; }
 .st-icon { position: relative; } .st-icon > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.st-role { background: var(--k-blue-wash); color: var(--k-blue); }
+.st-needs { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.st-needs > li { display: flex; gap: 10px; }
+.st-needs .k-i { color: var(--k-good); font-size: 20px; }
+.st-needs [data-tone="warn"] .k-i { color: var(--k-warn); }
 .st-head { display: flex; align-items: flex-start; gap: 20px; }
 .st-head > div:last-child { flex: 1; min-width: 0; }
 .st-head h2 { outline: none; }

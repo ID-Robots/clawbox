@@ -16,6 +16,8 @@
  * unlike the old per-UTC-day picture allowance, no zone is privileged here.
  */
 
+import { CLAWBOX_BUY_URL } from "@/lib/max-subscription";
+
 export const CLAWAI_ALLOWANCE_KINDS = ["weekly", "burst", "embeddings"] as const;
 
 export type ClawaiAllowanceKind = (typeof CLAWAI_ALLOWANCE_KINDS)[number];
@@ -115,6 +117,30 @@ export function parseClawaiAllowanceRefusal(raw: unknown): ClawaiAllowanceRefusa
   const resetAt = at && !Number.isNaN(Date.parse(at)) ? at : null;
   const lifted = liftMessage(raw)?.trim() ?? "";
   return { kind, resetAt, message: lifted ? lifted.slice(0, MAX_MESSAGE_CHARS) : null };
+}
+
+/** The proxy's 403 for a trial ClawBox whose AI allowance is spent (`error.code`). */
+export const TRIAL_AI_CAP_CODE = "trial_ai_cap_reached";
+
+/**
+ * What a trial ClawBox says about it (TASK-4016). That allowance never comes
+ * back on this box, so neither "try again" nor a sign-in: only where a ClawBox
+ * of the visitor's own is ordered.
+ */
+export const TRIAL_AI_CAP_TEXT = `That message did not go through — this trial's ClawBox AI allowance is used up. A ClawBox of your own carries on: ${CLAWBOX_BUY_URL}`;
+
+/**
+ * Is this the trial's spent allowance? By its code, or by the proxy's own
+ * sentence where a harness keeps only that: Hermes answers "HTTP 403:
+ * <message>", OpenClaw's failure detail "403 <message>". Never by the 403 or
+ * its `auth_error` type, which a refused token has too. The amount in the
+ * sentence is configurable, so it is not read.
+ */
+export function isTrialAiCapRefusal(raw: string): boolean {
+  // OpenClaw's history escapes the provider's underscores; read them as written.
+  const text = raw.replace(/\\(.)/g, "$1");
+  return /\btrial_ai_cap_reached\b/.test(text)
+    || /ClawBox AI is paused:\s+this trial['\u2019]s\s+EUR\s+\d[\d.,]*(?:\s\d[\d.,]*)*\s+of\s+AI\s+usage\s+is\s+used\s+up/i.test(text);
 }
 
 /** A refusal envelope is a few hundred bytes; past this a 429's body is not one. */

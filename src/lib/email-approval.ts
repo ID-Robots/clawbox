@@ -43,12 +43,27 @@
 // that draft and says so; it never offers a one-tap send for text the owner was
 // only shown part of.
 
+import { MAX_APPROVAL_ACTION_CHARS, MAX_APPROVAL_DETAIL_CHARS, shownWhole, type ApprovalAnswer, type ApprovalChoice, type ApprovalRow } from "@/lib/coding-decision-state";
 import { getEmailCredentials, toSmtpConfig } from "@/lib/email-config";
-import { claimPendingIfUnchanged, draftFingerprint, type PendingEmail } from "@/lib/email-pending";
+import {
+  claimPendingIfUnchanged,
+  draftFingerprint,
+  getPending,
+  holdWhileSending,
+  listPending,
+  rejectWhileSending,
+  restorePending,
+  twinSentSince,
+  type PendingEmail,
+  type PendingEmailView,
+} from "@/lib/email-pending";
+import type { OpenDraftApproval } from "@/lib/mail-draft-approval";
+import type { DraftView } from "@/lib/mail-draft-backend";
+import type { SessionIdentity } from "@/lib/session-identity";
 // A tap is a THIRD approval surface, not a special one: it writes the same
 // receipt and resolves the same duplicates as the desktop panel and the chat
 // card, so all three agree about what is still waiting.
-import { getOutcome, outcomeKindFor, recordOutcome, resolveSent } from "@/lib/email-outcomes";
+import { emailStoresCleared, forgetFailedOutcome, getOutcome, outcomeKindFor, recordOutcome, resolveSent, stillConnectedAs } from "@/lib/email-outcomes";
 import {
   advanceOffset,
   claimPrompt,
@@ -482,6 +497,8 @@ export async function settlePrompt(prompt: ApprovalPrompt, approve: boolean): Pr
     // "this exact message".
     const dropped = claimPendingIfUnchanged(prompt.draftId, prompt.fingerprint);
     if (!dropped.ok) {
+      // Gone may be an Approvals send still on the wire: kept, so a refusal does not put it back.
+      if (dropped.reason === "gone") rejectWhileSending(prompt.draftId, prompt.fingerprint);
       const text =
         dropped.reason === "gone"
           ? staleTapAnswer(prompt.draftId)
@@ -518,6 +535,7 @@ export async function settlePrompt(prompt: ApprovalPrompt, approve: boolean): Pr
   }
 
   const draft = claim.draft;
+  const cleared = emailStoresCleared();
   try {
     await sendMail(toSmtpConfig(settings), {
       from: settings.address,
@@ -530,7 +548,8 @@ export async function settlePrompt(prompt: ApprovalPrompt, approve: boolean): Pr
     // is resolved rather than left with a live button in Settings or in chat —
     // which is what the owner met: one request, two identical drafts, one of
     // them still asking to be sent after the other had gone.
-    const twins = resolveSent(draft);
+    // Not when the account changed meanwhile: the queue is the next account's.
+    const twins = (await stillConnectedAs(settings.address, cleared)) ? resolveSent(draft) : [];
     for (const twin of twins) await retireChatPrompt(twin.id);
     return {
       outcome: "sent",
@@ -549,7 +568,7 @@ export async function settlePrompt(prompt: ApprovalPrompt, approve: boolean): Pr
     // process cannot know either way — and "not sent" there is how an owner is
     // talked into sending the same message twice.
     const ending = outcomeKindFor(err);
-    recordOutcome(draft, ending, { error: reason });
+    if (await stillConnectedAs(settings.address, cleared)) recordOutcome(draft, ending, { error: reason });
     // AND THE SAME JUDGEMENT IN THE WORDS HE READS. The receipt has said
     // `unconfirmed` since this feature shipped; the sentence in the owner's own
     // chat still said "Not sent", two lines under the comment above explaining
@@ -596,6 +615,319 @@ async function settle(token: string | null, prompt: ApprovalPrompt, verdict: str
     await clearApprovalKeyboard(token, message.chatId, message.messageId).catch(() => undefined);
     await replyInChat(token, message.chatId, verdict, message.messageId).catch(() => undefined);
   }
+}
+
+// ── The Approvals view ───────────────────────────────────────────────────────
+//
+// One inbox for every action an agent waits on. Each e-mail source keeps its
+// own store and its own decide path; these two functions only list it and
+// answer through that path. Rows are read live from the stores, so a draft
+// answered on Telegram, in the chat card or in Settings → Email is gone from
+// the next list, and answering it here then says `already`.
+//
+// A ROW'S ID CARRIES THE VERSION IT SHOWED: `<draft id>.<fingerprint>` for the
+// SMTP queue, `<card id>.<content hash>` for a mailbox draft (the card's short
+// id, since a mailbox's own draft ids run to hundreds of characters). The view
+// sends back only an id, and an answer must be about the text the owner read —
+// the freeze `approve_batch` keeps — not about whatever the draft says by the
+// time the click lands.
+//
+// A MAILBOX DRAFT THE VIEW COULD NOT READ is listed with `.unread` after that
+// id and `approvable: false`: the owner saw no recipients and no body, so it
+// may be kept (Reject) but never sent from that row — a matching hash says the
+// draft did not change, not that anyone read it.
+//
+// No auth here: the route that calls these admits the owner's session only.
+
+const SEND_REF_RE = /^(.+)\.([0-9a-f]{32})$/;
+const DRAFT_REF_RE = /^([A-Za-z0-9_-]{22})\.([0-9a-f]{64})(\.unread)?$/;
+const UNREAD_SUFFIX = ".unread";
+
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function refused(status: number, code: string, error: string): ApprovalAnswer {
+  return { ok: false, status, code, error };
+}
+
+/** Said in the row of a queued e-mail longer than the view shows, and when one is approved anyway. */
+const TOO_LONG_NOTE = "This e-mail is too long to show here in full: read and approve it in Settings → Email, or reject it here.";
+
+/** The whole message as the row shows it. */
+function sendDetail(draft: Pick<PendingEmailView, "to" | "subject" | "body">): string {
+  return [`To: ${draft.to.join(", ")}`, `Subject: ${draft.subject}`, "", draft.body].join("\n");
+}
+
+function sendRow(draft: PendingEmailView): ApprovalRow {
+  const to = draft.to.join(", ");
+  const detail = sendDetail(draft);
+  const whole = shownWhole(detail, MAX_APPROVAL_DETAIL_CHARS);
+  return {
+    source: "email-send",
+    id: `${draft.id}.${draft.fingerprint}`,
+    agent: "assistant",
+    action: oneLine(`Send e-mail to ${to} — ${draft.subject}`),
+    // The whole message, never a preview: the reading is what lets the owner
+    // catch an injected instruction (see "THE FULL TEXT" above).
+    detail: whole ? detail : `${TOO_LONG_NOTE}\n${detail}`,
+    detailOpen: true,
+    createdAt: draft.createdAt,
+    expiresAt: null,
+    ...(whole ? {} : { approvable: false as const }),
+  };
+}
+
+/** Said in the row of a mailbox draft longer than the view shows, and when one is approved anyway. */
+const DRAFT_TOO_LONG_NOTE = "This draft is too long to show here in full, so it cannot be sent from here: send it from your mail app, or reject it here.";
+
+/** Leads the row of a draft an earlier Send of which lost its answer: approving it may mail it twice. */
+const EARLIER_SEND_LOST_NOTE = "An earlier send of this draft lost the mail service's answer, so it may have gone out already. Check your Sent folder before you approve it.";
+
+const draftAction = (view: DraftView) => oneLine(`Send e-mail draft to ${view.to.join(", ")} — ${view.subject}`);
+
+/** The whole draft as the row shows it: everyone it goes to, and all it says. */
+function draftDetail(view: DraftView, earlierSendLost: boolean): string {
+  const list = (label: string, values: readonly string[]) => (values.length ? [`${label}: ${values.join(", ")}`] : []);
+  return [
+    ...(earlierSendLost ? [EARLIER_SEND_LOST_NOTE, ""] : []),
+    ...(view.from ? [`From: ${view.from}`] : []),
+    ...list("To", view.to),
+    ...list("Cc", view.cc),
+    ...list("Bcc", view.bcc),
+    ...list("Reply-To", view.replyTo),
+    `Subject: ${view.subject}`,
+    ...list("Attachments", view.attachments.map((file) => file.name)),
+    "",
+    view.body,
+  ].join("\n");
+}
+
+/** Whether the row shows all of the draft: the mailbox's preview cut nothing, and neither does this view. */
+function draftShownWhole(view: DraftView, earlierSendLost: boolean): boolean {
+  return !view.bodyTruncated && !view.headerTruncated
+    && shownWhole(draftAction(view), MAX_APPROVAL_ACTION_CHARS)
+    && shownWhole(draftDetail(view, earlierSendLost), MAX_APPROVAL_DETAIL_CHARS);
+}
+
+function draftRow(entry: OpenDraftApproval): ApprovalRow {
+  const view = entry.view;
+  const whole = view !== null && draftShownWhole(view, entry.earlierSendLost);
+  return {
+    source: "email-draft",
+    id: `${entry.cardId}.${entry.hash}${view ? "" : UNREAD_SUFFIX}`,
+    agent: "assistant",
+    action: view ? draftAction(view) : "Send an e-mail draft",
+    // Unfolded: a Cc or Bcc is named nowhere else, and Approve mails them too.
+    detailOpen: true,
+    detail: view
+      ? `${whole ? "" : `${DRAFT_TOO_LONG_NOTE}\n`}${draftDetail(view, entry.earlierSendLost)}`
+      : "ClawBox could not read this draft from the mail service just now, so it cannot be sent from here. Open Approvals again to read it.",
+    createdAt: entry.createdAt,
+    expiresAt: entry.expiresAt,
+    // No preview, or one too long to show whole: Reject only.
+    ...(whole ? {} : { approvable: false as const }),
+  };
+}
+
+/** The SMTP queue (`email-send`): this box's own file, never held up by the mailbox below. */
+export async function listQueuedEmailApprovals(): Promise<ApprovalRow[]> {
+  return listPending().map(sendRow);
+}
+
+/**
+ * The mailbox drafts this person has an undecided card for (`email-draft`,
+ * empty while that feature is off). Throws when the draft settings or ledger
+ * cannot be read.
+ */
+export async function listDraftEmailApprovals(identity: SessionIdentity): Promise<ApprovalRow[]> {
+  // Loaded here: the draft-card module pulls the session secret in behind it,
+  // and every Telegram and chat path that imports this file would pay for it.
+  const { listOpenDraftApprovals } = await import("@/lib/mail-draft-approval");
+  return (await listOpenDraftApprovals(identity)).map(draftRow);
+}
+
+/** Every e-mail waiting on the owner: both of the above. Throws when the drafts cannot be read. */
+export async function listEmailApprovals(identity: SessionIdentity): Promise<ApprovalRow[]> {
+  return [...(await listQueuedEmailApprovals()), ...(await listDraftEmailApprovals(identity))];
+}
+
+/**
+ * Approve or reject one row, through its source's own decide path:
+ *
+ *   email-send   approve = `approveQueuedDraft`, the frozen step `approve_batch`
+ *                takes; reject = `reject_batch`'s step — the same frozen claim,
+ *                a `rejected` receipt, the chat button retired.
+ *   email-draft  `mintCard`, then `decideCard` — Send, or Keep as a draft.
+ *
+ * Decided elsewhere first → `{ ok: true, already: true }`, nothing done.
+ */
+export async function answerEmailApproval(
+  source: "email-send" | "email-draft",
+  id: string,
+  choice: ApprovalChoice,
+  identity: SessionIdentity,
+  signal?: AbortSignal,
+): Promise<ApprovalAnswer> {
+  if (choice !== "approve" && choice !== "reject") return refused(400, "invalid_choice", "The answer must be approve or reject.");
+  if (source === "email-send") return answerQueuedDraft(id, choice, signal);
+  if (source === "email-draft") return answerDraftCard(id, choice, identity);
+  return refused(400, "invalid_source", "That is not an e-mail approval.");
+}
+
+async function answerQueuedDraft(id: string, choice: ApprovalChoice, signal?: AbortSignal): Promise<ApprovalAnswer> {
+  const ref = typeof id === "string" ? SEND_REF_RE.exec(id) : null;
+  if (!ref) return refused(400, "invalid_id", "That is not an e-mail approval id.");
+  const entry = { id: ref[1], fingerprint: ref[2] };
+
+  if (choice === "reject") {
+    const claim = claimPendingIfUnchanged(entry.id, entry.fingerprint);
+    if (!claim.ok) {
+      if (claim.reason === "changed") return refused(409, "changed", "That draft changed after it was shown, so it was not deleted.");
+      // Gone may be an approve still on the wire: kept, so a refusal does not put it back.
+      rejectWhileSending(entry.id, entry.fingerprint);
+      return { ok: true, already: true };
+    }
+    // Not resolveSent's duplicate sweep: nothing was delivered, so nothing is
+    // covered, and a twin the owner did not name is still theirs.
+    recordOutcome(claim.draft, "rejected");
+    await retireChatPrompt(claim.draft.id);
+    return { ok: true, already: false };
+  }
+
+  const queued = getPending(entry.id);
+  if (queued && !shownWhole(sendDetail(queued), MAX_APPROVAL_DETAIL_CHARS)) return refused(409, "too_long_to_show", TOO_LONG_NOTE);
+  const settings = await getEmailCredentials();
+  if (!settings) return refused(409, "unconfigured", "This device has no email account connected.");
+  const cleared = emailStoresCleared();
+  // Loaded here: that module imports this one for the chat button it retires.
+  const { approveQueuedDraft } = await import("@/lib/email-pending-settle");
+  // Held from before the claim until the put-back below is decided: a Reject
+  // that finds the draft out of the queue meanwhile is kept, not lost.
+  const sending = holdWhileSending(entry.id, entry.fingerprint);
+  const claimedAt = Date.now();
+  try {
+    const settled = await approveQueuedDraft(entry, settings, signal);
+    switch (settled.kind) {
+      case "sent":
+        return { ok: true, already: false };
+      case "gone":
+        // An earlier send lost its answer: not "answered", its ending is unknown.
+        if (getOutcome(entry.id)?.kind === "unconfirmed") return refused(409, "earlier_send_lost", `Nothing was sent now. ${staleTapAnswer(entry.id)}`);
+        return { ok: true, already: true };
+      case "changed":
+        return refused(409, "changed", "That draft changed after it was shown, so it was not sent.");
+      case "aborted":
+        return refused(503, "aborted", "Nothing was sent. Try again.");
+      case "send_failed":
+        // Never the recipient, never the subject, never a line of the body.
+        console.error(`[email/approvals] approved send failed: kind=${settled.smtpKind} host=${settings.smtpHost}`);
+        if (settled.ending === "unconfirmed") {
+          // Never put back: the server may have taken it, and a second send mails it twice.
+          // Its text goes on the receipt instead — out of the queue, so nothing can send
+          // it again — because this view hands back no draft, as the batch route does.
+          const kept = await stillConnectedAs(settings.address, cleared)
+            && recordOutcome(settled.draft, "unconfirmed", { error: settled.error, body: settled.draft.body });
+          return refused(502, "send_unconfirmed", `Handed to the mail server, and the answer never came back — check your Sent folder before sending it again.${kept ? "" : " This ClawBox could not keep a copy of its text: copy it from here before you close this view."}`);
+        }
+        // Disconnected, or another account connected, while it was on the wire: the
+        // queue now belongs to that state, and this draft does not go back into it.
+        if (!(await stillConnectedAs(settings.address, cleared))) {
+          // Its text is nowhere else now, so the view keeps the row to copy from (`send_not_kept`).
+          return refused(502, "send_not_kept", `Not sent: ${settled.error} The e-mail account was disconnected or changed meanwhile, so the draft was not put back in the queue: copy its text from here before you close this view.`);
+        }
+        // Rejected while it was on the wire, and that Reject was answered: the
+        // owner's last word, so it stays out of the queue and its receipt says so.
+        // Checked with no await before the put-back, so no Reject can slip between.
+        if (sending.rejected) {
+          recordOutcome(settled.draft, "rejected");
+          return refused(502, "send_failed", `Not sent: ${settled.error} It was rejected meanwhile, so the draft was not put back in the queue.`);
+        }
+        // An identical retry the queue took while this draft was out of it, sent
+        // meanwhile: the same words went out, so it is covered, not offered again.
+        const sentAs = twinSentSince(settled.draft, claimedAt);
+        if (sentAs) {
+          recordOutcome(settled.draft, "duplicate", { sentAs });
+          return refused(502, "send_failed", `Not sent: ${settled.error} An identical e-mail was sent meanwhile, so the draft was not put back in the queue.`);
+        }
+        // The mail server said no, so nothing went out: back in the queue,
+        // unchanged, so its text is not lost with this answer (this view hands
+        // back no draft, as the batch route does) and the owner can send it again
+        // from Approvals or Settings. Its chat button was retired before the send
+        // and is not posted again.
+        const saved = restorePending(settled.draft);
+        // Waiting again, so no ending: Settings would show it as both queued and "Not sent".
+        forgetFailedOutcome(settled.draft.id);
+        return refused(502, "send_failed", `Not sent: ${settled.error} The draft is back in the queue.${saved ? "" : " This ClawBox could not save it there, so a restart would lose it: free some storage, or copy its text now."}`);
+    }
+  } finally {
+    sending.release();
+  }
+}
+
+async function answerDraftCard(id: string, choice: ApprovalChoice, identity: SessionIdentity): Promise<ApprovalAnswer> {
+  const ref = typeof id === "string" ? DRAFT_REF_RE.exec(id) : null;
+  if (!ref) return refused(400, "invalid_id", "That is not an e-mail approval id.");
+  // Served without a preview: Keep still works, Send never does from this row.
+  if (ref[3] && choice === "approve") {
+    return refused(409, "no_preview", "ClawBox could not show this draft, so it was not sent. Open Approvals again to read it first.");
+  }
+  const { cardDraft, decideCard, mintCard } = await import("@/lib/mail-draft-approval");
+  const refusedBy = (answer: { status: number; body: Record<string, unknown> }) =>
+    refused(
+      answer.status,
+      typeof answer.body.kind === "string" ? answer.body.kind : "refused",
+      typeof answer.body.error === "string" ? answer.body.error : "ClawBox could not answer this draft.",
+    );
+
+  let shown: ReturnType<typeof cardDraft>;
+  try {
+    shown = cardDraft(identity, ref[1]);
+  } catch {
+    return refused(503, "unavailable", "ClawBox could not check this approval right now. Nothing was sent.");
+  }
+  // A card the ledger no longer holds was answered and aged out long ago.
+  if (!shown) return { ok: true, already: true };
+
+  // The card for the version this row showed, and no other: a draft the
+  // assistant revised since is refused as `changed` before any card is made.
+  const card = await mintCard(identity, shown.draftId, { expectHash: ref[2] });
+  // 404 is the mailbox saying the draft is not there: sent or deleted already.
+  if (card.status === 404) return { ok: true, already: true };
+  if (card.status !== 200) return refusedBy(card);
+  // Lost in sending, and nobody has asked again since: whether it went out is
+  // unknown, so an approve is told that, not "answered". No card was made, so
+  // the draft is not listed here again.
+  if (choice === "approve" && card.body.state === "uncertain") {
+    return refused(409, "earlier_send_lost", `Nothing was sent now. ${EARLIER_SEND_LOST_NOTE} To send it after that, use Review again on its card in the chat.`);
+  }
+  // Sent, being sent, lost in sending (a reject), kept or sent back for changes: answered.
+  if (card.body.state !== "open" || typeof card.body.token !== "string") return { ok: true, already: true };
+  // A click on a row older than its approval sends nothing, as on the card
+  // itself: the card made above lists the draft again, to be read first.
+  if (choice === "approve" && shown.expired) {
+    return refused(410, "expired", "This approval expired, so nothing was sent. The draft is listed here again: read it, then approve it.");
+  }
+  // Nor does a click on a row from before a Send of this draft lost its answer:
+  // the card made above may be another tab's, given out after that warning,
+  // and this click's row did not carry it. Read again here: the loss may be
+  // newer than the first read. One after this read stops the card itself.
+  try {
+    shown = cardDraft(identity, ref[1]) ?? shown;
+  } catch {
+    return refused(503, "unavailable", "ClawBox could not check this approval right now. Nothing was sent.");
+  }
+  if (choice === "approve" && shown.lostSince) {
+    return refused(409, "earlier_send_lost", `Nothing was sent now. ${EARLIER_SEND_LOST_NOTE} It is listed here again.`);
+  }
+  // The row's own rule, asked again: this view's room is smaller than the card's.
+  if (choice === "approve" && !draftShownWhole(card.body.draft as DraftView, shown.earlierSendLost)) return refused(409, "too_long_to_show", DRAFT_TOO_LONG_NOTE);
+
+  const decided = await decideCard(identity, card.body.token, choice === "approve" ? "send" : "keep");
+  if (decided.status === 200) return { ok: true, already: false };
+  // Gone from the mailbox, or answered from another card in the meantime.
+  if (decided.status === 404 || decided.body.kind === "reused") return { ok: true, already: true };
+  return refusedBy(decided);
 }
 
 // ── The poller ───────────────────────────────────────────────────────────────

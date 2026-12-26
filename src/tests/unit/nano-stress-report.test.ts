@@ -13,6 +13,9 @@ import { parseOptions, replyHolds, takeSseFrames } from "../../../scripts/nano-s
 // turn, a sample every few seconds, each unit's MainPID/NRestarts at a step's
 // edges) into per-step numbers and the markdown summary (TASK-2500).
 
+// summarizeRaw is untyped JS: findings is added after the object is built, so its inferred type lacks it.
+type Report = ReturnType<typeof summarizeRaw> & { findings: string[] };
+
 const MB = 1024;
 const sample = (t: number, over: Record<string, number | null> = {}) => ({
   t,
@@ -95,29 +98,29 @@ describe("samplesFor", () => {
   it("takes the samples inside the step and the last one before it as its start", () => {
     const s = raw().samples;
     const { inside, start, end } = samplesFor(s, 30_000, 90_000);
-    expect(inside.map((x) => x.t)).toEqual([31_000, 60_000, 89_000]);
+    expect(inside.map((x: { t: number }) => x.t)).toEqual([31_000, 60_000, 89_000]);
     expect(start?.t).toBe(25_000);
     expect(end?.t).toBe(89_000);
   });
 });
 
 describe("summarizeRaw", () => {
-  const report = summarizeRaw(raw());
+  const report = summarizeRaw(raw()) as unknown as Report;
 
   it("counts turns and leaves a timed-out turn out of the latency", () => {
-    const r8 = report.steps.find((s) => s.id === "ramp-8")!;
+    const r8 = report.steps.find((s: { id: string }) => s.id === "ramp-8")!;
     expect(r8.turns).toEqual({ total: 3, ok: 1, failed: 2 });
     expect(r8.errors.kinds).toEqual({ "wrong-answer": 1, timeout: 1 });
     expect(r8.latencyMs.p50).toBe(10_000);
     expect(r8.latencyMs.max).toBe(30_000);
-    const r1 = report.steps.find((s) => s.id === "ramp-1")!;
+    const r1 = report.steps.find((s: { id: string }) => s.id === "ramp-1")!;
     expect(r1.latencyMs.p50).toBe(2000);
     expect(r1.latencyMs.p95).toBe(4000);
     expect(r1.latencyMs.firstTokenP50).toBe(1000);
   });
 
   it("reads memory, swap, temperature and RSS over the step in MB", () => {
-    const x = report.steps.find((s) => s.id === "ramp-8")!.resources;
+    const x = report.steps.find((s: { id: string }) => s.id === "ramp-8")!.resources;
     expect(x.memAvailableMb).toEqual({ start: 5000, min: 250, end: 1500 });
     expect(x.swapUsedMb.max).toBe(2000);
     expect(x.tempC.max).toBe(71.3);
@@ -126,7 +129,7 @@ describe("summarizeRaw", () => {
   });
 
   it("finds restarts, a new main process, OOM kills and an unhealthy runtime", () => {
-    const r8 = report.steps.find((s) => s.id === "ramp-8")!;
+    const r8 = report.steps.find((s: { id: string }) => s.id === "ramp-8")!;
     expect(r8.units.gateway).toMatchObject({ restarts: 1, pidChanged: true });
     expect(r8.oomKills).toBe(2);
     expect(report.totals).toMatchObject({ turns: 13, ok: 10, failed: 3, oomKills: 2, restarts: 1, memAvailableMinMb: 250 });
@@ -143,7 +146,7 @@ describe("summarizeRaw", () => {
   });
 
   it("compares the long session's first and last turns", () => {
-    const long = report.steps.find((s) => s.id === "long")!;
+    const long = report.steps.find((s: { id: string }) => s.id === "long")!;
     expect(long.long).toEqual({ firstFiveP50Ms: 4000, lastFiveP50Ms: 5000, recall: { asked: 1, ok: 0 } });
     expect(report.models).toEqual(["test-model"]);
   });
@@ -263,7 +266,7 @@ describe("answeredTurn", () => {
       turn("ramp-1", 3, 120, { ok: false, replyChars: 0, error: { kind: "agent-error", message: "rate limited" } }),
       turn("ramp-1", 4, 110, { ok: false, replyChars: 0, error: { kind: "aborted", message: "aborted" } }),
     ];
-    const step = summarizeRaw(r).steps.find((s) => s.id === "ramp-1")!;
+    const step = (summarizeRaw(r) as unknown as Report).steps.find((s: { id: string }) => s.id === "ramp-1")!;
     expect(step.turns).toEqual({ total: 4, ok: 2, failed: 2 });
     expect(step.latencyMs).toMatchObject({ p50: 4000, min: 4000, max: 6000 });
   });
@@ -275,7 +278,7 @@ describe("a step a stop cut short", () => {
     r.final = false;
     r.steps = [{ id: "ramp-8", kind: "ramp", concurrency: 8, startedAt: 30_000, endedAt: null, unitsBefore: units(10, 0), oomKillsBefore: 0, failure: "the run was stopped (SIGTERM) during the step" } as never];
     r.turns = [turn("ramp-8", 1, 10_000), turn("ramp-8", 2, null, { ok: false, error: { kind: "stopped", message: "the run was stopped (SIGTERM)" } })];
-    const report = summarizeRaw(r);
+    const report = summarizeRaw(r) as unknown as Report;
     const step = report.steps[0];
     expect(step.wallS).toBe(120);
     expect(step.resources.memAvailableMb.min).toBe(250);
@@ -293,13 +296,13 @@ describe("a step a stop cut short", () => {
   it("does not count a recall question the stop cut off as a missed recall", () => {
     const r = raw();
     r.final = false;
-    r.steps = [{ ...r.steps[2], healthyAfter: true, failure: "the run was stopped (SIGTERM) during the step" }];
+    r.steps = [{ ...r.steps[2], healthyAfter: true, failure: "the run was stopped (SIGTERM) during the step" } as never];
     r.turns = [
       turn("long", 1, 1000, { kind: "remember" }),
       turn("long", 8, 2000, { kind: "recall" }),
       turn("long", 16, null, { kind: "recall", ok: false, error: { kind: "stopped", message: "the run was stopped" } }),
     ];
-    const report = summarizeRaw(r);
+    const report = summarizeRaw(r) as unknown as Report;
     expect(report.steps[0].long?.recall).toEqual({ asked: 1, ok: 1 });
     expect(report.findings.filter((f) => f.includes("recalled"))).toEqual([]);
   });

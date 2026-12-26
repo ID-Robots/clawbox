@@ -72,10 +72,10 @@ import os from "os";
 import path, { untraced } from "@/lib/runtime-path";
 import { CAPABILITY_DROP_ARGS, CAPABILITY_DROP_COMMAND, SETPRIV_PATH } from "@/lib/capability-drop";
 import { randomBytes } from "crypto";
-import { CONFIG_ROOT, DATA_DIR, get as configGet, getAll as configGetAll, set as configSet, setMany as configSetMany } from "@/lib/config-store";
+import { CONFIG_ROOT, DATA_DIR, get as configGet, getAll as configGetAll, getKnownSync as configGetKnownSync, set as configSet, setMany as configSetMany } from "@/lib/config-store";
 import { ensureMcpRunTokenFile } from "@/lib/mcp-token";
 import { APP_STYLES, DEFAULT_APP_STYLE_ID } from "@/lib/app-styles";
-import { ARTIFACT_RUN_ID_RE, artifactsDir, ensureArtifactsDir, pruneArtifacts, removeArtifacts, writeRunReport, type PrunedArtifact } from "@/lib/coding-agent-artifacts";
+import { ARTIFACT_RUN_ID_RE, artifactsDir, artifactsRoot, ensureArtifactsDir, PROOF_PACKS_SUBTREE, pruneArtifacts, removeArtifacts, writeRunReport, type PrunedArtifact } from "@/lib/coding-agent-artifacts";
 import {
   type InputRefusalCode,
   type RunInputFile,
@@ -179,6 +179,7 @@ import {
   lockedProviderRefusal,
   providersUnderLock,
   DEFAULT_OPENAI_MODEL,
+  ECONOMY_MODELS,
   type CodingProvider,
 } from "@/lib/coding-provider";
 // The local-only AI lock (TASK-2501), read by its stored value and FAILING
@@ -205,15 +206,21 @@ import {
   codexHome,
   ensureCodexHome,
   getOpenAIConnection,
+  hasCodexLogin,
   noteOpenAILimit,
+  OPENAI_SHARED_SIGNIN_CONFIG_KEY,
   openAILimitedUntil,
   readOpenAIKey,
+  refreshSharedChatGPT,
+  setSharedChatGPT,
+  sharedChatGPTExpired,
   type OpenAISource,
 } from "@/lib/coding-openai";
 import { DATA_DIR_PUBLIC_SUBTREES, isInside, isProtectedFilePath, PROTECTED_HOME_DIRS } from "@/lib/file-guard";
 import { chosenProjectFolderFrom, defaultProjectFolder, ensureDefaultProjectFolder, PROJECT_FOLDER_CONFIG_KEY, projectFolderFrom } from "@/lib/project-folder";
 import { beginRunStart, isProjectBeingRemoved } from "@/lib/coding-project-removal-lock";
 import { readClawboxManifest } from "@/lib/clawbox-manifest";
+import { readOnlyDenial } from "@/lib/coding-refusals";
 import { isSettledTeamStatus } from "@/lib/coding-team-status";
 import { registerServerApp } from "@/lib/app-proxy";
 import { registerOrStartServerApp } from "@/lib/app-server-start";
@@ -243,6 +250,7 @@ import {
   MAX_SECRETS,
   recordRunSecretsHanded,
   releaseRunSecretNames,
+  freeRunSecrets,
   releaseRunSecrets,
   resolveSecretsForRun,
   SECRET_INJECT_CONFIG_KEY,
@@ -253,9 +261,10 @@ import {
   type ResolvedRunSecrets,
 } from "@/lib/project-secrets";
 import { appendSecretAudit, SECRETS_AUDIT_FILE_NAME } from "@/lib/secrets-audit";
-import { forgetRunSecrets, redactForRun, redactSecrets, registerRunSecrets, type RunSecret } from "@/lib/secret-redact";
+import { MACHINES_FILE_NAME } from "@/lib/coding-machines-shape";
+import { forgetRunSecrets, redactForRun, redactSecrets, registerRunSecrets, runSecretsOf, type RunSecret } from "@/lib/secret-redact";
 import { CLAWBOX_READ_ONLY_TOOLS, RUN_READ_PROFILE } from "@/lib/clawbox-run-read-tools";
-import { CLAWBOX_READ_ONLY_ENTRY, resolveRunMcpPlan, type RunMcpPlan } from "@/lib/project-mcp-servers";
+import { CLAWBOX_READ_ONLY_ENTRY, isProjectScope, resolveRunMcpPlan, type RunMcpPlan } from "@/lib/project-mcp-servers";
 import { listProjectFolders as listMultiFolderProjects, readProjectFolders as readMultiFolderList, type ProjectFolder } from "@/lib/project-folders";
 import {
   anotherAccountLikely,
@@ -355,7 +364,7 @@ import {
   worktreeHasChanges,
   type MergeHomeBlocker,
 } from "@/lib/coding-run-worktree";
-import { worktreeHintFor, worktreeHintText, worktreeProject } from "@/lib/coding-worktree-paths";
+import { toFolderPaths, worktreeHintFor, worktreeHintText, worktreeProject } from "@/lib/coding-worktree-paths";
 import { classifyFolders } from "@/lib/coding-folder-kind";
 import {
   countFixRound,
@@ -363,6 +372,7 @@ import {
   FIX_ROUND_SOURCES,
   fixCapDetail,
   fixCapSentence,
+  capStopIsAssistants,
   fixCapStop,
   isFixRoundProject,
   isFixRoundSource,
@@ -407,9 +417,11 @@ import {
   fixRoundsOutDecision,
   reviewDecision,
   reviewDecisionKey,
+  type DecisionEntry,
   type ReviewDecisionReason,
 } from "@/lib/coding-decision-state";
-import { openDecision, supersedeDecisions } from "@/lib/coding-decisions";
+import { listDecisions, openDecision, supersedeDecisions, supersedeUnactionable } from "@/lib/coding-decisions";
+import { runCanBeTold } from "@/lib/coding-decision-effects";
 import {
   completionNudge,
   describeDeliverable,
@@ -459,6 +471,9 @@ import {
 import { acceptanceDraftPath, addCheckCheckout, addCheckCopy, askAcceptanceRound, readAcceptanceDraft, removeCheckCheckout } from "@/lib/coding-acceptance-check";
 import { failedSteps, FINISH_STEP_PENDING_REASON, finishStepsRecord, parseFinishStepsRecord, type FinishStepOutcome, type FinishStepPlan, type FinishStepsRecord } from "@/lib/coding-finish-steps";
 import { FINISH_STEPS_CONFIG_KEY, MAX_FINISH_ROUNDS, projectFinishStepsPlan, readFinishStepsSwitch, runFinishSteps, takeFinishRound } from "@/lib/coding-finish-steps-run";
+import { withProofSection, type ProofAbsent } from "@/lib/coding-proof-pack";
+import { collectProofPack, folderInstance, publicProofSections, readProjectProofPack, readProofPack, writeProofPack, type CaptureScreens, type ProofPackHeavy, type ProofProject } from "@/lib/coding-proof-pack-run";
+import { captureProofScreens } from "@/lib/coding-proof-screens";
 import { commitRunWork, headCommitShort, lastCommit, type LastCommit, newestCommitSince } from "@/lib/coding-git";
 import { healWorktreePaths } from "@/lib/coding-worktree-heal";
 import {
@@ -521,6 +536,32 @@ import {
   type RoleModels,
 } from "@/lib/coding-role-models";
 import {
+  applyRolePlacementPatch,
+  CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY,
+  CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY,
+  MACHINES_OFF_KIND,
+  MACHINES_OFF_REFUSAL,
+  placedMachineFrom,
+  rolePlacementFrom,
+  type PlacedMachine,
+  type RolePlacement,
+} from "@/lib/coding-machines-placement";
+import { listMachines } from "@/lib/coding-machines";
+import {
+  envBlock,
+  forgetRemoteSpawn,
+  prepareRemoteSpawn,
+  remoteClaudeArgs,
+  remoteRunEnv,
+  remoteSpawnCommand,
+  remoteSpawnOf,
+  REMOTE_LOST_EXIT,
+  REMOTE_NOT_READY,
+  REMOTE_RUN_BRIEF,
+  stopRemoteRun,
+  type RemoteCredential,
+} from "@/lib/coding-machines-remote";
+import {
   appendRunMessage,
   noteStreamInputRefused,
   noteStreamInputWorked,
@@ -553,6 +594,9 @@ import {
   runHookScriptPath,
   runHookSettings,
 } from "@/lib/coding-run-inbox";
+import { CODING_SKILLS, CODING_SKILLS_FLAG_PREF, CODING_SKILLS_REFUSAL, enabledCodingSkillsFrom, isCodingSkillsPatch } from "@/lib/coding-skills";
+import { runMemoryDir, writeRunSkills, type RunSkills } from "@/lib/coding-run-skills";
+import { PREFERENCE_KEY_PREFIX } from "@/lib/preference-schema";
 
 // ─── Tunables ────────────────────────────────────────────────────────────────
 
@@ -697,6 +741,9 @@ export const CODING_AGENT_ACCEPTANCE_CONFIG_KEY = "coding_agent_acceptance_check
  * run like the switch.
  */
 export const CODING_AGENT_ACCEPTANCE_MIN_FILES_CONFIG_KEY = "coding_agent_acceptance_min_files";
+
+/** The bundled skills the owner switched on for runs, by id (src/lib/coding-skills.ts). Absent means none; read only while the experiment's flag is on. */
+export const CODING_AGENT_SKILLS_CONFIG_KEY = "coding_agent_skills";
 
 /**
  * Has the owner been through the setup wizard?
@@ -1001,6 +1048,7 @@ export const CODING_AGENT_RESET_KEYS = [
   CODING_AGENT_REVIEW_CONFIG_KEY,
   CODING_AGENT_ACCEPTANCE_CONFIG_KEY,
   CODING_AGENT_ACCEPTANCE_MIN_FILES_CONFIG_KEY,
+  CODING_AGENT_SKILLS_CONFIG_KEY,
   CODING_AGENT_AUTO_PR_CONFIG_KEY,
   CODING_AGENT_PR_BODY_TASK_CONFIG_KEY,
   CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY,
@@ -1023,6 +1071,12 @@ export const CODING_AGENT_RESET_KEYS = [
   // the placeholder underneath it.
   CODING_AGENT_GIT_NAME_CONFIG_KEY,
   CODING_AGENT_GIT_EMAIL_CONFIG_KEY,
+  // Remote machines (TASK-3655): the switch is consent for runs to leave the
+  // box, and the placement says where they go — both settings, so "start over"
+  // turns the switch off and the roles back to the box. The machines and their
+  // keys are things the owner added, and stay.
+  CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY,
+  CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY,
   // The CONSENT for handing a run the owner's stored secrets, so "start over"
   // withdraws it. The SECRETS themselves are deliberately not cleared — they
   // are credentials the owner pasted, and the same reasoning applies as to the
@@ -1282,6 +1336,8 @@ function stderrLogPath(runId: string): string {
  * (cleanupRunResources), and the boot hook takes what a crash left.
  */
 const RUN_MCP_CONFIG_RE = /^(run-[A-Za-z0-9_-]+)\.mcp-[0-9a-f]+\.json$/;
+/** One spawn's skills folder (spawnSkills), in the same place for the same reason; the settle deletes it, and at boot sweepRunSkills what a crash left. */
+const RUN_SKILLS_RE = /^(run-[A-Za-z0-9_-]+)\.skills-[0-9a-f]+$/;
 
 /** Write one spawn's MCP config; answers the path for `--mcp-config`. Synchronous — the spawn is. */
 export function writeRunMcpConfig(runId: string, json: string): string {
@@ -1299,14 +1355,24 @@ export function writeRunMcpConfig(runId: string, json: string): string {
 /** Best effort: a file that will not go is logged, and the next one is still tried. `force` covers only ENOENT. */
 function removeRunMcpConfigFile(name: string): void {
   try {
-    fs.rmSync(path.join(STREAM_DIR, name), { force: true });
+    fs.rmSync(path.join(STREAM_DIR, name), { force: true, recursive: true });
   } catch (err) {
     console.warn(`[coding-agent] could not remove MCP config ${name}:`, err instanceof Error ? err.message : err);
   }
 }
 
-/** Remove every MCP config this run's spawns were given. */
+/** Best effort, as removeRunMcpConfigFile: the copy of the user's memory files a run with skills was given. */
+function removeRunMemory(runId: string): void {
+  try {
+    fs.rmSync(runMemoryDir(artifactsDir(runId)), { recursive: true, force: true });
+  } catch (err) {
+    console.warn(`[coding-agent] could not remove the memory copy of ${runId}:`, err instanceof Error ? err.message : err);
+  }
+}
+
+/** Remove every MCP config and skills folder this run's spawns were given. */
 export function removeRunMcpConfigs(runId: string): void {
+  removeRunMemory(runId);
   let names: string[];
   try {
     names = fs.readdirSync(STREAM_DIR);
@@ -1314,7 +1380,7 @@ export function removeRunMcpConfigs(runId: string): void {
     return;
   }
   for (const name of names) {
-    if (RUN_MCP_CONFIG_RE.exec(name)?.[1] === runId) removeRunMcpConfigFile(name);
+    if ((RUN_MCP_CONFIG_RE.exec(name) ?? RUN_SKILLS_RE.exec(name))?.[1] === runId) removeRunMcpConfigFile(name);
   }
 }
 
@@ -1329,6 +1395,22 @@ function sweepRunMcpConfigs(): void {
   for (const name of names) {
     if (RUN_MCP_CONFIG_RE.test(name)) removeRunMcpConfigFile(name);
   }
+}
+
+/** At boot, once the runs that survived are live again: the skills folder and memory copy of every other run, one whose record is gone included. A reattached run still reads its own. */
+function sweepRunSkills(): void {
+  const namesIn = (dir: string): string[] => {
+    try {
+      return fs.readdirSync(dir);
+    } catch {
+      return [];
+    }
+  };
+  for (const name of namesIn(STREAM_DIR)) {
+    const id = RUN_SKILLS_RE.exec(name)?.[1];
+    if (id && !live.has(id)) removeRunMcpConfigFile(name);
+  }
+  for (const id of namesIn(artifactsRoot())) if (ARTIFACT_RUN_ID_RE.test(id) && !live.has(id)) removeRunMemory(id);
 }
 
 /** How often the tail of a live run's stream log is read. */
@@ -1363,6 +1445,8 @@ export { CAPABILITY_DROP_COMMAND, CAPABILITY_DROP_ARGS };
  *  tool is always on (SUBAGENT_DEFINITIONS gives it something to delegate to);
  *  the Workflow tool joins it under ultracode only — see WORKFLOW_TOOL. */
 export const CLAUDE_TOOLS = "Read,Write,Edit,Glob,Grep,Bash,NotebookEdit";
+/** Claude Code's skill tool: only for a run the owner switched a bundled skill on for (spawnSkills). */
+const SKILL_TOOL = "Skill";
 /**
  * Claude Code's sub-agent tool, as it appears in `--tools` and in the stream.
  *
@@ -1833,6 +1917,25 @@ export interface CodingRun {
   /** Absolute working folder. */
   directory: string;
   projectId: string | null;
+  /**
+   * The folder project the run started in: the path of the first folder under
+   * the owner's project folder its directory sat in THEN, for a run in a folder
+   * rather than in a code project (`projectId` names that one). The project its
+   * proof pack settings belong to (`proofProjectFor`) — never found again from
+   * the path, which leads into another project once the owner has moved the
+   * project folder. A run that continues another keeps that one's. Absent: a
+   * code project's run, a run outside every project, and a record from before
+   * it was kept.
+   */
+  folderProject?: string;
+  /**
+   * WHICH folder that project (or the code project `projectId` names) was when
+   * the run started, as `folderInstance` tells folders apart: a project removed
+   * and made again at the same path is another one, and its proof pack settings
+   * are not this run's. A run that continues another keeps that one's. Absent
+   * as `folderProject` is, and on a record from before it was kept.
+   */
+  projectInstance?: string;
   source: CodingRunSource;
   /**
    * The owner's chat the assistant asked for this run from — a tab's session
@@ -1885,6 +1988,13 @@ export interface CodingRun {
    * record from before the field.
    */
   modelRole: ModelRole | null;
+  /**
+   * The coding machine this run was PLACED on (src/lib/coding-machines-placement.ts):
+   * a team's worker or reviewer the owner's placement sent off the box. Absent
+   * (or null) for a run on the box — every run that is not a team's, every run
+   * while no machine is set, and a record from before the field.
+   */
+  machine?: PlacedMachine | null;
   /**
    * The Anthropic ACCOUNT — an id in the box's pool (src/lib/anthropic-accounts.ts)
    * — the run's current process is on. Null for a ClawBox AI run and for a
@@ -2020,6 +2130,13 @@ export interface CodingRun {
    * own record carries none. Absent on a run nothing ever sent back.
    */
   fixRounds?: FixRounds | null;
+  /**
+   * The cap stop the ASSISTANT decides on instead of the owner
+   * (`askAssistantAtCap`): the ending it is about (`completedAt`), and whether
+   * its chat has been told. Not told by the next boot: a restart cut the notice
+   * off, and the owner is asked after all. Null when the owner is the one asked.
+   */
+  capWake?: { at: number; told: boolean } | null;
   /** Things Claude Code wanted to do and was not allowed to. */
   permissionDenials: number;
   /**
@@ -2060,6 +2177,13 @@ export interface CodingRun {
    * them as soft: a note, not an alert, and never a rejection on their own.
    */
   worktreeHints: number;
+  /**
+   * How many of the refusals (all of them, not the kept few) only LOOKED
+   * (`readOnlyDenial`), those `worktreeHints` counts left out: how a coding
+   * team tells a refused read the record did not keep from a write. Absent on
+   * a record from before the count, whose unkept refusals may be writes.
+   */
+  readOnlyRefusals?: number;
   /**
    * The owner's permission rules as they stood when this run STARTED.
    *
@@ -2317,6 +2441,16 @@ export interface CodingRun {
    * pattern and a leak nobody can see.
    */
   leftover: boolean;
+  /**
+   * The run settled and the box still owes it a proof pack: set with the
+   * settled status, in the same write, and gone once a pack is written (a
+   * chain's complete one: once its pull request's refresh was tried). A
+   * restart in between finishes the pack (finishProofPacksAfterRestart); a run
+   * from before proof packs, with no pack and no mark, is left as it is.
+   */
+  proofPending?: true;
+  /** The run paused holding secret values, lost to a restart before its Resume: its pack is then built without the proof command and screenshots (reconcileAfterRestart). */
+  pausedWithSecrets?: true;
   /** Why the run's work could not be committed at settle — null when it was, or when there was nothing to commit. A team acts on it: a worker whose commit failed has no branch to merge. */
   commitError: string | null;
   /**
@@ -2444,6 +2578,8 @@ export interface QueuedStart {
   resumeRunId?: string | null;
   provider?: unknown;
   model?: unknown;
+  /** Absent: the owner's setting as it stands when the run starts. */
+  effort?: unknown;
   deliverable?: unknown;
   acceptance?: unknown;
   inputs?: unknown;
@@ -2675,9 +2811,9 @@ export interface CodingHarnessReadiness {
   anthropicSource: AnthropicSource | null;
   /** Is the Codex CLI an `openai` run needs where install.sh puts it? */
   codexInstalled: boolean;
-  /** Has the owner's own OpenAI access — a saved key or a ChatGPT sign-in for coding runs? */
+  /** Has the owner's own OpenAI access — a saved key, a ChatGPT sign-in for coding runs, or the shared one from Settings → Providers? */
   openaiConnected: boolean;
-  /** Which of the two an `openai` run would use, or null. Never the credential. */
+  /** Which of the three an `openai` run would use, or null. Never the credential. */
   openaiSource: OpenAISource | null;
   /**
    * Whether `setpriv` is here to strip the web server's inherited network
@@ -2791,6 +2927,8 @@ export interface CodingAgentStatus {
   acceptanceChecks: boolean;
   /** The files a run must change before a list its builder drafted is checked. */
   acceptanceMinFiles: number;
+  /** Every bundled skill and whether runs get it, once the experiment is on (src/lib/coding-skills.ts). */
+  skills: Record<string, boolean>;
   /** The owner's switch for branch -> pull request -> wait for checks -> merge. */
   autoPr: boolean;
   /** How much of the task that pull request carries, always redacted. */
@@ -2874,6 +3012,10 @@ export interface CodingAgentStatus {
   roleModels: ReturnType<typeof roleModelsView>;
   /** What each of those roles resolves to right now, whether its provider can run, and what it costs — see TeamRoleModelMap. */
   roleModelMap: TeamRoleModelMap;
+  /** The owner's Remote machines switch — OFF unless it is exactly `true` (src/lib/coding-machines-placement.ts). */
+  machinesEnabled: boolean;
+  /** Where a team's workers and reviewers run: local, auto or a machine's name (src/lib/coding-machines-placement.ts). */
+  rolePlacement: RolePlacement;
   /** Folders in the default project folder the assistant may work in. */
   projectFolders: string[];
   /** The step ceiling a writing run gets — DEFAULT_MAX_TURNS, a safety net
@@ -2958,6 +3100,12 @@ export interface StartRunInput {
   freshSession?: boolean;
   /** Internal: set only by a coding team, for its planner and its workers. */
   team?: RunTeam | null;
+  /**
+   * Internal: the coding machine a team's placement chose for this run
+   * (coding-team.ts `placeTeamRun`), kept as CodingRun.machine. Absent or
+   * null: the box, as every run before machines.
+   */
+  machine?: PlacedMachine | null;
   /**
    * Internal: the role whose provider, model and effort a run WITHOUT `team`
    * starts on — a team's plan folded into one ordinary run is its worker.
@@ -3053,7 +3201,7 @@ export interface RunTeam {
  * the first reset time in its sentence, so a queue waits instead of spending
  * an attempt on a run that would only be refused upstream.
  */
-export type CodingAgentErrorKind = "disabled" | "not_ready" | "busy" | "invalid" | "not_found" | "limited";
+export type CodingAgentErrorKind = "disabled" | "not_ready" | "busy" | "invalid" | "not_found" | "limited" | typeof MACHINES_OFF_KIND;
 
 /**
  * Thrown by startRun/stopRun; the routes map `kind` to a status code.
@@ -3243,6 +3391,48 @@ async function existingAncestorInside(target: string, home: string): Promise<boo
   }
 }
 
+/**
+ * A folder in the home that is not there yet, judged by resolveWorkingDirectory's
+ * home, checkout and credential rules BEFORE anything is made: as the folder it would be once made
+ * (the real path of the nearest ancestor that exists, then the missing rest).
+ * Throws the same refusal; a folder that exists, or one outside the home, is
+ * left to resolveWorkingDirectory.
+ */
+export async function refuseProtectedNewFolder(directory: string): Promise<void> {
+  const target = path.resolve(directory);
+  const home = path.resolve(homeDir());
+  if (!target.startsWith(home + path.sep) || fs.existsSync(target)) return;
+  const realHome = await fs.promises.realpath(home).catch(() => home);
+  const rest: string[] = [];
+  let probe = target;
+  let real: string | null = null;
+  while (real === null) {
+    try {
+      real = await fs.promises.realpath(probe);
+    } catch {
+      const parent = path.dirname(probe);
+      if (parent === probe) return;
+      rest.unshift(path.basename(probe));
+      probe = parent;
+    }
+  }
+  // Longer than a file name may be: mkdir would fail once the request's other settings are saved.
+  if (rest.some((name) => Buffer.byteLength(name) > 255)) throw new CodingAgentError("invalid", "A folder name in the working folder's path is too long.");
+  // The nearest part that exists is where the folder would be made: a file cannot hold one.
+  // untraced: `real` can still be null to the build's reading, and a stat it traces walks data/ (runtime-path.ts).
+  if (!(await fs.promises.stat(untraced(real))).isDirectory()) throw new CodingAgentError("invalid", "The working folder must be a directory.");
+  const made = path.join(real, ...rest);
+  if (!isInside(made, realHome)) throw new CodingAgentError("invalid", "The working folder must be inside the ClawBox home directory.");
+  const checkout = await fs.promises.realpath(CONFIG_ROOT).catch(() => path.resolve(CONFIG_ROOT));
+  const realProjects = path.join(checkout, "data", "code-projects");
+  if (isInside(made, checkout) && !(isInside(made, realProjects) && made !== realProjects)) {
+    throw new CodingAgentError("invalid", "The ClawBox OS checkout itself is off limits. Use a code project or another folder in the home directory.");
+  }
+  if (isProtectedFilePath(made) || DENIED_HOME_SUBTREES.some((sub) => isInside(made, path.join(realHome, sub)))) {
+    throw new CodingAgentError("invalid", "That folder holds credentials or ClawBox's own state and cannot be a working folder.");
+  }
+}
+
 /** The owner's project folder: the one they chose, else ~/Projects. Never null. */
 export async function getDefaultDirectory(): Promise<string> {
   return defaultDirectoryFrom(await configGet(CODING_AGENT_DIR_CONFIG_KEY));
@@ -3290,6 +3480,8 @@ export async function setDefaultDirectory(directory: string | null): Promise<str
   // fresh box does not have, and "that folder does not exist" is a strange
   // thing to tell someone who just accepted the folder the device proposed.
   // Fenced to the owner's home: outside it, a missing folder is still an error.
+  // One the rules below would refuse is never made at all.
+  await refuseProtectedNewFolder(directory.trim());
   await ensureDirectoryInsideHome(directory.trim());
   const { directory: resolved } = await resolveWorkingDirectory({ directory, asDefault: true });
   await configSet(CODING_AGENT_DIR_CONFIG_KEY, resolved);
@@ -3465,6 +3657,95 @@ export async function checkRoleModelsPatch(patch: unknown): Promise<string | nul
   return checked.ok ? null : checked.error;
 }
 
+/** The owner's Remote machines switch: OFF unless it is exactly `true` (src/lib/coding-machines-placement.ts). */
+export async function getMachinesEnabled(): Promise<boolean> {
+  return (await configGet(CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY)) === true;
+}
+
+/** Off keeps the saved machines: nothing is deleted, nothing is placed on them. */
+export async function setMachinesEnabled(on: unknown): Promise<boolean> {
+  if (typeof on !== "boolean") throw new CodingAgentError("invalid", "The remote machines switch must be true or false.");
+  await configSet(CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY, on);
+  return on;
+}
+
+/**
+ * Where a team's workers and reviewers run (src/lib/coding-machines-placement.ts):
+ * `local`, `auto` or a machine's name per role; both `local` on a box that
+ * never chose. Its own key, not a half of the role models: the local-only lock
+ * strips a role's provider, and `roleModelsFrom` drops a half it does not know.
+ */
+export async function getRolePlacement(): Promise<RolePlacement> {
+  return rolePlacementFrom(await configGet(CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY));
+}
+
+/**
+ * A placement edit against what is stored now. A list of machines that cannot
+ * be read is said as that (`not_ready`), never as a name that is not one:
+ * `local` and `auto` need no list and are saved, a name is not.
+ */
+async function checkedRolePlacement(patch: unknown): Promise<ReturnType<typeof applyRolePlacementPatch>> {
+  const [current, machines] = [await getRolePlacement(), await listMachines().catch(() => null)];
+  const checked = applyRolePlacementPatch(current, patch, (machines ?? []).map((m) => m.name));
+  if (!checked.ok && !machines && applyRolePlacementPatch(current, patch).ok) {
+    throw new CodingAgentError("not_ready", "This ClawBox could not read its list of machines; try again.");
+  }
+  return checked;
+}
+
+/**
+ * Why a placement edit would be refused, or null: either half alone, each
+ * `local`, `auto` or the name of a machine this box has — the same check
+ * `setRolePlacement` makes, without a write. Throws `not_ready` for a name
+ * while the list of machines cannot be read.
+ */
+export async function checkRolePlacementPatch(patch: unknown): Promise<string | null> {
+  const checked = await checkedRolePlacement(patch);
+  return checked.ok ? null : checked.error;
+}
+
+export async function setRolePlacement(patch: unknown): Promise<RolePlacement> {
+  return (await setMachineSettings({ placement: patch })).placement!;
+}
+
+/** The machine settings' writes, one after another (every route's module shares it, like the runs). */
+const machineSettingsTurn = processStore<{ chain: Promise<unknown> }>("coding-agent-machine-settings", () => ({ chain: Promise.resolve() }));
+
+/**
+ * The Remote machines switch and/or where a team's workers and reviewers run,
+ * in ONE config write after the placement was checked: a placement refused (a
+ * machine removed meanwhile, a list that could not be read) leaves the switch
+ * as it was. Each call reads, checks and writes in its turn, so two edits of
+ * different roles never write back the other's stale half. A placement alone
+ * is refused `machines_off` while the switch is off — read in that turn, so an
+ * owner's switch-off that came first is never written over by a placement the
+ * route let through before it.
+ */
+export function setMachineSettings(input: { enabled?: unknown; placement?: unknown }): Promise<{ enabled?: boolean; placement?: RolePlacement }> {
+  const work = async () => {
+    if ("placement" in input && !("enabled" in input) && !(await getMachinesEnabled())) throw new CodingAgentError(MACHINES_OFF_KIND, MACHINES_OFF_REFUSAL);
+    const entries: Record<string, unknown> = {};
+    const saved: { enabled?: boolean; placement?: RolePlacement } = {};
+    if ("enabled" in input) {
+      if (typeof input.enabled !== "boolean") throw new CodingAgentError("invalid", "The remote machines switch must be true or false.");
+      entries[CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY] = input.enabled;
+      saved.enabled = input.enabled;
+    }
+    if ("placement" in input) {
+      const next = await checkedRolePlacement(input.placement);
+      if (!next.ok) throw new CodingAgentError("invalid", next.error);
+      entries[CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY] = next.value;
+      saved.placement = next.value;
+    }
+    if (Object.keys(entries).length > 0) await configSetMany(entries);
+    return saved;
+  };
+  const turn = machineSettingsTurn;
+  const next = turn.chain.then(work, work);
+  turn.chain = next.then(() => undefined, () => undefined);
+  return next;
+}
+
 /**
  * What every role of a coding team starts on right now — provider, model,
  * effort — whether that provider can run, and roughly what a token costs
@@ -3563,6 +3844,22 @@ export async function setAcceptanceMinFiles(files: unknown, recheck?: () => Prom
     if (refusal) throw new CodingAgentError("invalid", refusal);
     await configSet(CODING_AGENT_ACCEPTANCE_MIN_FILES_CONFIG_KEY, files);
     return files;
+  });
+}
+
+function skillSwitches(raw: unknown): Record<string, boolean> {
+  const on = enabledCodingSkillsFrom(raw);
+  return Object.fromEntries(CODING_SKILLS.map((id) => [id, on.includes(id)]));
+}
+
+/** Switch bundled skills on or off for runs; the ones not named stay as they are. */
+export async function setCodingSkills(patch: unknown): Promise<Record<string, boolean>> {
+  if (!isCodingSkillsPatch(patch)) throw new CodingAgentError("invalid", CODING_SKILLS_REFUSAL);
+  // One write at a time (fixRoundSettingsWrite): a change that read the list before another was saved would undo it.
+  return fixRoundSettingsWrite(async () => {
+    const next = { ...skillSwitches(await configGet(CODING_AGENT_SKILLS_CONFIG_KEY)), ...patch };
+    await configSet(CODING_AGENT_SKILLS_CONFIG_KEY, CODING_SKILLS.filter((id) => next[id]));
+    return next;
   });
 }
 
@@ -4829,10 +5126,20 @@ async function trialClawaiFailed(): Promise<boolean> {
 
 /** Why an `openai` run cannot start, in the owner's words. */
 const OPENAI_MISSING =
-  "Your OpenAI account is not connected. Open the Coding Agent app → Settings and save an OpenAI API key, or sign in with ChatGPT there.";
+  "Your OpenAI account is not connected. Open the Coding Agent app → Settings and save an OpenAI API key, or sign in with ChatGPT there. On the OpenClaw edition, a ChatGPT sign-in in Settings → Providers counts too.";
 
 const CODEX_MISSING =
   "The Codex CLI that OpenAI runs use is not installed on this ClawBox. Run: sudo bash install.sh --step codex_cli";
+
+/**
+ * An `openai` run on the shared ChatGPT sign-in whose access token has run out.
+ * Not "sign in again": OpenClaw renews the token only when the chat uses it
+ * (sharedChatGPTExpired), and the next start copies the renewed one.
+ */
+const OPENAI_SHARED_EXPIRED =
+  "The access token of the ChatGPT sign-in from Settings → Providers ran out while the chat was not using it, and the Coding Agent cannot renew it itself. OpenClaw renews it the next time the chat answers on a ChatGPT model: send the chat one message on a ChatGPT model, then start the run again. If Settings → Providers shows that ChatGPT needs a new sign-in, sign in there instead.";
+/** The `code` that refusal carries, and one for want of any OpenAI account, for the queue to tell them from any other `not_ready` (pumpRunQueue). */
+const OPENAI_SHARED_EXPIRED_CODE = "openai_shared_expired";
 
 /**
  * The readiness probe proper, given the config values the caller already read.
@@ -5097,6 +5404,68 @@ export async function connectAnthropicForCoding(): Promise<void> {
 }
 
 /**
+ * The owner just signed in to ChatGPT in Settings → Providers (TASK-3850):
+ * coding runs may use that sign-in — an access-token-only copy, the gateway
+ * stays its one holder (coding-openai.ts) — and OpenAI joins the connected
+ * providers. The same add as `connectAnthropicForCoding`: the default provider
+ * and the role pins never move. A Disconnect is undone by nothing but this,
+ * a new sign-in. Never throws; under the local-only AI lock it changes nothing.
+ */
+export async function connectOpenAIForCoding(): Promise<void> {
+  try {
+    if (await cloudAiLockOn()) return;
+    // OpenClaw's sign-in only: Hermes holds its ChatGPT sign-in itself. A dual
+    // box signing in for its OpenClaw while on Hermes is adopted on its first
+    // boot on OpenClaw (adoptSharedChatGPTSignIn): an earlier answer is
+    // cleared, so that boot asks again.
+    const { getActiveHarness } = await import("@/lib/harness");
+    if ((await getActiveHarness()) !== "openclaw") {
+      await configSet(OPENAI_SHARED_SIGNIN_CONFIG_KEY, undefined);
+      return;
+    }
+    await connectedProvidersLock(async () => {
+      const config = await configGetAll();
+      const stored = connectedProvidersFrom(config[CODING_AGENT_CONNECTED_PROVIDERS_CONFIG_KEY], codingProviderFrom(config[CODING_AGENT_PROVIDER_CONFIG_KEY]));
+      if (stored.includes("openai")) return;
+      await configSet(CODING_AGENT_CONNECTED_PROVIDERS_CONFIG_KEY, [...stored, "openai"]);
+    });
+    // Only once OpenAI is on the list: a failed write leaves an undecided
+    // box's adoption to the next boot instead of storing its answer.
+    await setSharedChatGPT(true);
+  } catch (err) {
+    console.warn("[coding-agent] could not connect OpenAI for coding runs:", err instanceof Error ? err.message : err);
+  }
+}
+
+/**
+ * A box signed in to ChatGPT in Settings → Providers before TASK-3850 gets
+ * what a new sign-in gives (`connectOpenAIForCoding`) with no new one — ONCE:
+ * the answer is stored either way, so a Disconnect pressed after it holds
+ * through every restart. Asked of openclaw.json (the profile's entry, never the
+ * credential store) and the provider switch, on OpenClaw only: Hermes holds its
+ * ChatGPT sign-in itself. Unreadable, it stays undecided for the next boot.
+ * Never throws.
+ */
+export async function adoptSharedChatGPTSignIn(): Promise<void> {
+  try {
+    if ((await configGet(OPENAI_SHARED_SIGNIN_CONFIG_KEY)) !== undefined) return;
+    const [{ getActiveHarness }, { readConfigStrict }, { hasChatgptOauthProfile }, { isProviderEnabled }] = await Promise.all([
+      import("@/lib/harness"),
+      import("@/lib/openclaw-config"),
+      import("@/lib/chatgpt-subscription"),
+      import("@/lib/provider-enablement"),
+    ]);
+    if ((await getActiveHarness()) !== "openclaw" || (await cloudAiLockOn())) return;
+    const signedIn = hasChatgptOauthProfile((await readConfigStrict()).auth?.profiles) && (await isProviderEnabled("openai"));
+    if (signedIn) await connectOpenAIForCoding();
+    // Unless a sign-in in Providers answered it while this one read.
+    else if ((await configGet(OPENAI_SHARED_SIGNIN_CONFIG_KEY)) === undefined) await configSet(OPENAI_SHARED_SIGNIN_CONFIG_KEY, false);
+  } catch (err) {
+    console.warn("[coding-agent] could not adopt the ChatGPT sign-in for coding runs:", err instanceof Error ? err.message : err);
+  }
+}
+
+/**
  * The shape a stored model id may have. Not the OFFERED list — see below —
  * but a floor, because this value is handed to the CLI through an environment
  * variable and the file it comes from is the only thing vouching for it.
@@ -5198,6 +5567,7 @@ export async function getCodingAgentStatus(): Promise<CodingAgentStatus> {
     reviewPass: config[CODING_AGENT_REVIEW_CONFIG_KEY] === true,
     acceptanceChecks: acceptanceChecksOnFrom(config[CODING_AGENT_ACCEPTANCE_CONFIG_KEY]),
     acceptanceMinFiles: acceptanceMinFilesFrom(config[CODING_AGENT_ACCEPTANCE_MIN_FILES_CONFIG_KEY]),
+    skills: skillSwitches(config[CODING_AGENT_SKILLS_CONFIG_KEY]),
     autoPr: config[CODING_AGENT_AUTO_PR_CONFIG_KEY] === true,
     // Absent means "summary": a box that predates the setting stops pasting a
     // whole task into a public pull request the day it updates.
@@ -5272,6 +5642,9 @@ export async function getCodingAgentStatus(): Promise<CodingAgentStatus> {
     roleModels: roleModelsView(roleModelsFrom(config[CODING_AGENT_ROLE_MODELS_CONFIG_KEY])),
     // Off the same snapshot and the readiness above: no second probe per poll.
     roleModelMap: roleModelMapFrom(config, readiness, locked),
+    machinesEnabled: config[CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY] === true,
+    // Both "local" on a box that never chose: every run on the box.
+    rolePlacement: rolePlacementFrom(config[CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY]),
     projectFolders,
     // The ceiling a writing run gets — a safety net the panel no longer
     // edits (SCA3), so no range travels with it.
@@ -5419,6 +5792,8 @@ function normalizeRun(raw: CodingRun): CodingRun {
     requestedModel: normalizeRequestedModel(raw.provider, raw.requestedModel),
     // Null on a record from before the field, a solo run's, or a hand edit.
     modelRole: readModelRole((raw as { modelRole?: unknown }).modelRole),
+    // Only where a team placed it off the box, and only as this build writes it.
+    ...(placedMachineFrom(raw.machine) ? { machine: placedMachineFrom(raw.machine) } : {}),
     anthropicAccount: typeof raw.anthropicAccount === "string" && /^[0-9a-f]{8}$/.test(raw.anthropicAccount) ? raw.anthropicAccount : null,
     accountSwitches: normalizeAccountSwitches((raw as { accountSwitches?: unknown }).accountSwitches),
     summary: typeof raw.summary === "string" ? raw.summary : null,
@@ -5452,6 +5827,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
         }))
       : [],
     worktreeHints: typeof raw.worktreeHints === "number" && Number.isFinite(raw.worktreeHints) && raw.worktreeHints > 0 ? Math.floor(raw.worktreeHints) : 0,
+    ...(typeof raw.readOnlyRefusals === "number" && Number.isInteger(raw.readOnlyRefusals) && raw.readOnlyRefusals > 0 ? { readOnlyRefusals: raw.readOnlyRefusals } : {}),
     // Re-validated rather than trusted: this list is what a resume hands to the
     // CLI, and the floor it had to clear when the run started may have risen.
     allowRules: normalizeAllowRules(raw.allowRules, allowRuleHomeContext()),
@@ -5563,6 +5939,10 @@ function normalizeRun(raw: CodingRun): CodingRun {
     // reason it does not recognise.
     review: parseReviewLoop((raw as { review?: unknown }).review),
     fixRounds: parseFixRounds((raw as { fixRounds?: unknown }).fixRounds),
+    capWake: (() => {
+      const w = (raw as { capWake?: { at?: unknown; told?: unknown } | null }).capWake;
+      return w && typeof w.at === "number" ? { at: w.at, told: w.told === true } : null;
+    })(),
     reviewLoopOf: typeof (raw as { reviewLoopOf?: unknown }).reviewLoopOf === "string"
       ? (raw as { reviewLoopOf: string }).reviewLoopOf
       : null,
@@ -5614,6 +5994,10 @@ function normalizeRun(raw: CodingRun): CodingRun {
       return typeof at === "number" && Number.isFinite(at) && at > 0 ? Math.floor(at) : 0;
     })(),
     leftover: raw.leftover === true,
+    ...(typeof raw.folderProject === "string" && path.isAbsolute(raw.folderProject) ? { folderProject: raw.folderProject } : {}),
+    ...(typeof raw.projectInstance === "string" && raw.projectInstance ? { projectInstance: raw.projectInstance } : {}),
+    ...(raw.proofPending === true ? { proofPending: true as const } : {}),
+    ...(raw.pausedWithSecrets === true ? { pausedWithSecrets: true as const } : {}),
     commitError: typeof raw.commitError === "string" ? raw.commitError : null,
     // Only a worktree this code could have written: the path reaches
     // `git worktree remove` and `rm`, so a hand-edited record with half a
@@ -5684,6 +6068,8 @@ function parseQueueEntry(raw: unknown): RunQueueEntry {
       resumeRunId: text(start.resumeRunId),
       provider: start.provider,
       model: start.model,
+      // A record from before the field, or a level no longer offered: the owner's setting at the start.
+      ...(isOfferedEffort(start.effort) ? { effort: start.effort } : {}),
       deliverable: start.deliverable,
       ...(start.acceptance !== undefined ? { acceptance: start.acceptance } : {}),
       inputs: start.inputs,
@@ -6003,6 +6389,8 @@ interface LiveRun {
    * Null until a pause is requested; see requestEnd and finishRun.
    */
   pauseReason: CodingPauseReason | null;
+  /** A pause's stop of the run's processes on its machine, not answered yet (requestEnd, TASK-3655). */
+  remoteStopPending?: boolean;
   timedOut: boolean;
   sawResult: boolean;
   /** The first init has been seen; any later one is the CLI continuing. */
@@ -6241,6 +6629,14 @@ interface RunStore {
   checkerCleanup?: Map<string, Promise<boolean>>;
   /** Runs whose record says settled while their commit is still being made — see waitForRun. */
   unannounced: Set<string>;
+  /** Runs whose proof pack is being written, and how many writes — see heldOn. Optional: a store from an older module. */
+  proofPackWriting?: Map<string, number>;
+  /** Runs whose proof command or screenshots are being taken in their folder — see proofInFolder. Optional: a store from an older module. */
+  proofInFolder?: Set<string>;
+  /** The secret values each chain's pack is scrubbed with — see proofScrub. Optional: a store from an older module. */
+  proofScrub?: Map<string, readonly RunSecret[]>;
+  /** Runs the boot sweep settled as lost or reattached — see proofAfterRestart. Optional: a store from an older module. */
+  proofAfterRestart?: Set<string>;
   /** One lifecycle change at a time per run — see transitions. */
   transitions: Map<string, Promise<CodingRun>>;
   /** Starts past the gate and not yet visible to loadRuns() — see startingRuns. */
@@ -6266,6 +6662,8 @@ interface RunStore {
   /** The run queue's pass in flight, and whether a slot freed while it ran — see pumpRunQueue. */
   queuePump?: Promise<string[]>;
   queuePumpAgain?: boolean;
+  /** What was asked of `startOrQueueRun` and has no record yet, by announced id — see refuseDuplicateStart. */
+  startsUnderWay?: Map<string, StartRunInput>;
   /** The queue's next look when it stopped for something that clears by itself (the switch, readiness). */
   queueRetry?: NodeJS.Timeout | null;
 }
@@ -6378,6 +6776,10 @@ export async function reconcileAfterRestart(): Promise<number> {
   const tools: SpawnTools = await reattachTools();
   const cutFinishing: string[] = [];
   for (const run of list) {
+    // Paused holding secret values: they went with the last server, and its
+    // Resume is handed only what resolves now — so its pack is built without
+    // the proof command and screenshots, as a lost run's. One that held none keeps them.
+    if (run.status === "paused" && run.pausedWithSecrets) proofAfterRestart.add(run.id);
     // Its finish steps were running when the web server went (TASK-3760):
     // the run completed, the steps not run yet are not judged, and it is
     // parked the way a Stop parks it — nothing is pushed or merged on a
@@ -6420,6 +6822,10 @@ export async function reconcileAfterRestart(): Promise<number> {
     if (orphaned && (unitStillUp || (answer === null && run.unit !== null))) {
       // ALIVE. Its pgid and its unit are still the real handles on it, so
       // neither is forgotten below.
+      // Its secret values went with the last server, as a lost run's did: its
+      // settle's empty list is not "it had none", so its proof pack is built
+      // without the proof command and screenshots.
+      proofAfterRestart.add(run.id);
       reattach(run, tools);
       pushProgress(run, RUNNER_STEP.reattached);
       changed = true;
@@ -6465,11 +6871,14 @@ export async function reconcileAfterRestart(): Promise<number> {
       // handle to watch it by — but its worktree is left exactly as it is,
       // never merged or removed under a run that may still be working in it.
       if (scopeUnknown) store.keepTrees.add(run.id);
+      // Its proof pack is built from the record: nothing is run on a restart's word.
+      proofAfterRestart.add(run.id);
       settleLostRun(run, tools);
       repaired += 1;
       changed = true;
     }
   }
+  sweepRunSkills();
   if (changed) {
     try {
       writeAll(list);
@@ -6479,6 +6888,8 @@ export async function reconcileAfterRestart(): Promise<number> {
   }
   reconcileAcceptanceChecks();
   for (const id of cutFinishing) trackSettleWork(resumeCutFinishing(id), id);
+  // The proof packs a restart left not complete, once the chains still going are known.
+  trackSettleWork(finishProofPacksAfterRestart(new Set(cutFinishing)));
   return repaired;
 }
 
@@ -6526,6 +6937,8 @@ async function resumeCutFinishing(id: string): Promise<void> {
     runsInFinishSteps.delete(id);
     return;
   }
+  // Its proof pack, complete from the record: nothing more is run for it.
+  await writeRunProofPack(run, { complete: true, ended: null, heavy: PROOF_RESTART_FINISHING, secrets: [] });
   const confirmed = await stopFinishStepScopes(run.id);
   // A Stop on disk, from before the restart or during this (stopRun).
   const why = run.progress.includes(RUNNER_STEP.stopRequested) ? STOPPED_UNMERGED : RESTART_UNMERGED;
@@ -6567,7 +6980,7 @@ function reconcileAcceptanceChecks(): void {
       // Not as the run's own settle: the fix round's resume waits for that.
       trackSettleWork((async () => {
         try {
-          await decideFailedChecks(origin, origin, failed);
+          await decideFailedChecks(origin, origin, failed, true);
         } catch (err) {
           console.error(`[coding-agent] ${origin.id}: acceptance decision after the restart failed:`, err instanceof Error ? err.message : err);
         } finally {
@@ -6601,7 +7014,7 @@ function reconcileAcceptanceChecks(): void {
       // No cleanup of this process watched it: its checkout goes only once
       // systemd confirms it held nothing that is still there.
       checkerCleanup.set(checker.id, cleanupConfirmedAtRecovery(checker));
-      trackSettleWork(settleAcceptanceChecker(checker, null), checker.id);
+      trackSettleWork(settleAcceptanceChecker(checker, null, true), checker.id);
       continue;
     }
     const finished = (a.chain ? loadRuns().find((r) => r.id === a.chain?.runId) : undefined) ?? origin;
@@ -6868,7 +7281,7 @@ function persist(immediate = false, delayMs: number = FLUSH_INTERVAL_MS): void {
   store.flushTimer = timer;
 }
 
-function cloneRun(run: CodingRun): CodingRun {
+function cloneRun(run: CodingRun, positions?: ReadonlyMap<string, number>): CodingRun {
   const clone: CodingRun = {
     ...run,
     workflowTelemetry: cachedWorkflowTelemetry(transcriptPath(run), run.startedAt, run.completedAt),
@@ -6905,7 +7318,7 @@ function cloneRun(run: CodingRun): CodingRun {
     experience: run.experience ? { ...run.experience, ruleIds: [...run.experience.ruleIds] } : null,
     // Where it stands, never what it asked for: the request (inputs, an
     // experience block) is the runner's to start it with, not a reader's.
-    queued: run.queued ? { at: run.queued.at, position: queuePosition(run.id) ?? undefined } : null,
+    queued: run.queued ? { at: run.queued.at, position: (positions ? positions.get(run.id) : queuePosition(run.id)) ?? undefined } : null,
     ci: run.ci ? { ...run.ci, checks: [...run.ci.checks], tests: [...run.ci.tests], files: [...run.ci.files], unread: [...run.ci.unread] } : null,
     ciFixOf: run.ciFixOf ? { ...run.ciFixOf } : null,
     // Nested, for `pr`'s reason: a route holding a clone must not be able to
@@ -6928,8 +7341,17 @@ export function getRun(id: string): CodingRun | null {
   return older ? cloneRun(older) : null;
 }
 
-export function listRuns(limit = MAX_RUNS_KEPT): CodingRun[] {
-  return loadRuns().slice(0, Math.max(0, limit)).map(cloneRun);
+/**
+ * The newest `limit` runs, and every held one (live, paused, drafted, queued)
+ * past them: any number may wait in the queue, and the runs at work are older
+ * than the ones waiting behind them (TASK-4006). No limit: the whole list.
+ */
+export function listRuns(limit = Infinity): CodingRun[] {
+  const newest = Math.max(0, limit);
+  // One queue order for the whole listing, not one per queued run cloned.
+  const positions = new Map(queuedRuns().map((run, index) => [run.id, index + 1]));
+  const resumed = resumedByQueue(loadRuns());
+  return loadRuns().filter((run, index) => index < newest || isHeld(run.status) || resumed.has(run.id)).map((run) => cloneRun(run, positions));
 }
 
 /** An older run's record off its own file, normalised like the runs file's, or null. */
@@ -7072,7 +7494,9 @@ export function clearFinishedRuns(): number {
   // drop a record and keep its artifacts, or the other way round.
   const keep: CodingRun[] = [];
   const dropped: CodingRun[] = [];
-  for (const r of list) (heldOn(r) || isPrPending(r.pr) ? keep : dropped).push(r);
+  // …nor the run a queued continuation will resume (TASK-4006).
+  const resumed = resumedByQueue(list);
+  for (const r of list) (heldOn(r) || isPrPending(r.pr) || resumed.has(r.id) ? keep : dropped).push(r);
   // The older runs "keep everything" kept are finished runs of this same list,
   // so the owner's Clear takes them too.
   const older = hasOlderRuns() ? olderRunIndex() : [];
@@ -7094,6 +7518,16 @@ export function clearFinishedRuns(): number {
 
 export function runningCount(): number {
   return loadRuns().filter((r) => isLive(r.status)).length;
+}
+
+/**
+ * The coding machines a run still at work — or paused, which a resume picks up
+ * where it was — was placed on: one task per machine (coding-machines-placement.ts).
+ */
+export function liveRunMachineIds(): Set<string> {
+  const ids = new Set<string>();
+  for (const r of loadRuns()) if (r.machine && (isLive(r.status) || r.status === "paused")) ids.add(r.machine.id);
+  return ids;
 }
 
 /** The run executing right now, or null. (The record itself, not a clone: internal.) */
@@ -7765,10 +8199,29 @@ const FILE_TOOLS = ["Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep"] as 
 // and which runs were handed them is the owner's to read, not a run's. Named
 // for the same reason: the first copy, tick or injection creates it.
 //
+// coding-agent-proof-packs/ is the box's own copy of each run's proof pack
+// (PROOF_PACKS_SUBTREE), the one it shows and publishes as written by the box:
+// a run that could write it, or plant it as a link before the first pack makes
+// it, could vouch for itself. Named for the stream logs' reason.
+//
+// coding-machines.json is the coding Machines list (src/lib/coding-machines.ts):
+// every host a run may be sent to, its user and its pinned host key. The keys
+// themselves are in secrets.json; named because the first machine creates it.
+// coding-machines-ledger.json is the cloud budget's ledger
+// (src/lib/coding-machines-budget.ts): it also keeps the pinned host keys of
+// the EC2 instances the box started, so no run may write it before it exists.
+// coding-machines-kept.json names the instances that keep work not brought
+// back (coding-machines-ec2.ts): a run that emptied it would let the sweep end one.
+// coding-machines-holds.json names who holds which instance (same file): one a run changed would let the sweep stop the instance of a live run.
+//
 // .mcp-run-token is a run's own bearer (mcp-token.ts): its MCP server reads it,
 // its shell may not — the token opens every /setup-api route, not just the
 // tools the run was given. Named because the first spawn mints it.
-const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".mcp-run-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", "coding-agent-archive", SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME];
+//
+// two-factor.json is the key of the owner's two-factor sign-in
+// (src/lib/two-factor.ts). Named because turning it on, possibly while a run
+// is already working, creates it; .tmp is the same key while it is written.
+const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".mcp-run-token", ".hermes-approvals-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "two-factor.json", "two-factor.json.tmp", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", "coding-agent-archive", PROOF_PACKS_SUBTREE, SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME, MACHINES_FILE_NAME, "coding-machines-ledger.json", "coding-machines-kept.json", "coding-machines-holds.json"];
 
 /**
  * Entries of the harness's state directories (`HARNESS_STATE_SUBTREES`) that
@@ -7807,6 +8260,11 @@ const HARNESS_STATE_SECRETS = [
  */
 const MAX_UNLOCKED_STATE_RULE_BYTES = 256 * 1024;
 
+/** All a project folder's name is made of under the harness's `projects/` (its
+ *  path, every other character turned into a dash). The dash stays last: in a
+ *  `[…]` class it would otherwise read as a range. */
+const PROJECT_SLUG_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
+
 /**
  * Claude Code's Read/Edit/Write rules for the paths a run must not open.
  * `//` = absolute path in that rule syntax (a single leading slash would mean
@@ -7831,8 +8289,14 @@ const MAX_UNLOCKED_STATE_RULE_BYTES = 256 * 1024;
  * The OAuth token, the settings and every OTHER project stay denied; exactly one
  * folder opens. `HARNESS_STATE_SECRETS` is listed even when absent, the same
  * belt-and-braces `DATA_SECRET_FILES` gets, so a store that has not been written
- * yet is still denied. `allowRules` must already be validated — `buildRunArgs`
- * is the only caller that passes any, and it normalises first.
+ * yet is still denied. When that list is too long for argv, the other projects
+ * are denied by where their name leaves the open one's instead (beside an open
+ * `app`: `[…]*` without the a, `a[…]*` without the p, … and `app[…]*`), which is
+ * as long as the open name however many folders there are. The characters are
+ * spelled out because Claude Code reads `[!a]` as `[a]`. Only when even that is
+ * too long is the whole tree denied after all. `allowRules` must already be
+ * validated — `buildRunArgs` is the only caller that passes any, and it
+ * normalises first.
  *
  * @param allowRules the owner's rules for THIS run, already validated; none
  *                   means the wholesale denials every other caller gets
@@ -7899,15 +8363,43 @@ export function fileDenyRules(allowRules: readonly string[] = []): string[] {
       continue;
     }
     const start = rules.length;
-    // Pass one: the harness's own state beside `projects` stays shut.
-    denyEntries(root, HARNESS_STATE_SECRETS, (entry) => open.some((o) => o.entry === entry));
-    // Pass two: every project EXCEPT the ones the owner named. A project that
-    // does not exist on disk yet gets no rule either way — there is nothing to
-    // deny, and the allow rule is what would open it once it appears.
-    for (const { dir } of open) denyEntries(dir, [], (entry) => unlocked.includes(path.join(dir, entry)));
-    // Too many entries to list: the whole tree is denied after all and the
+    const listState = (byName: boolean): number => {
+      rules.length = start;
+      // Pass one: the harness's own state beside `projects` stays shut.
+      denyEntries(root, HARNESS_STATE_SECRETS, (entry) => open.some((o) => o.entry === entry));
+      // Pass two: every project EXCEPT the ones the owner named. A project that
+      // does not exist on disk yet gets no rule either way — there is nothing to
+      // deny, and the allow rule is what would open it once it appears.
+      for (const { dir } of open) {
+        // By every beginning of an open name: the characters that lead away from
+        // all of them. Both cases of a letter count as one, as in the harness.
+        const away = new Map<string, string>();
+        for (const name of byName ? unlocked.filter((p) => path.dirname(p) === dir).map((p) => path.basename(p)) : []) {
+          for (let i = 0; i <= name.length; i++) {
+            const stem = name.slice(0, i);
+            const on = name.charAt(i).toLowerCase();
+            away.set(stem, [...(away.get(stem) ?? PROJECT_SLUG_CHARS)].filter((c) => c.toLowerCase() !== on).join(""));
+          }
+        }
+        for (const [stem, chars] of away) {
+          denyFile(path.join(dir, `${stem}[${chars}]*`));
+          denyTree(path.join(dir, `${stem}[${chars}]*`));
+        }
+        // What those miss is still listed: a name that IS such a beginning, or
+        // one that leaves by any other character.
+        denyEntries(dir, [], (entry) => {
+          if (unlocked.includes(path.join(dir, entry))) return true;
+          let i = 0;
+          while (i < entry.length && away.has(entry.slice(0, i + 1))) i++;
+          return i < entry.length && !!away.get(entry.slice(0, i))?.includes(entry[i]);
+        });
+      }
+      return rules.slice(start).reduce((sum, rule) => sum + Buffer.byteLength(rule) + 1, 0);
+    };
+    let bytes = listState(false);
+    if (bytes > MAX_UNLOCKED_STATE_RULE_BYTES) bytes = listState(true);
+    // Still too many entries to list: the whole tree is denied after all and the
     // owner's rule opens nothing this run (fail closed, never E2BIG).
-    const bytes = rules.slice(start).reduce((sum, rule) => sum + Buffer.byteLength(rule) + 1, 0);
     if (bytes > MAX_UNLOCKED_STATE_RULE_BYTES) {
       rules.length = start;
       denyTree(root);
@@ -8139,6 +8631,12 @@ export interface RunArgsOptions { resumeSessionId?: string | null; maxTurns?: nu
    */
   mcp?: RunMcpArgs | null;
   /**
+   * This spawn's skills folder (src/lib/coding-run-skills.ts). Omitted — the
+   * experiment off, or no skill switched on — is today's argv and prompt, byte
+   * for byte.
+   */
+  skills?: RunSkills | null;
+  /**
    * The run has no helper agents to delegate to — a Codex run (provider
    * `openai`), which has no `--agents`. Its brief says so instead of the
    * delegation sentence.
@@ -8201,6 +8699,9 @@ export function appStylesBrief(origin = `http://127.0.0.1:${process.env.PORT || 
   return `When this run builds a new app, site, page or dashboard, it uses one of the 20 ClawBox app styles (an existing one keeps its own look unless the task asks for a style): the one the task names, otherwise the one that fits the app (${DEFAULT_APP_STYLE_ID} when nothing else does). The box serves the kit at ${origin}/fonts/app-styles/ (fetch it with curl): styles.json lists the styles (id, name, feel, fits), <id>/tokens.css holds a style's @font-face rules and CSS variables, base.css the shared page defaults, and <id>/style.md the style's rules. Start the app's CSS with that tokens.css and base.css, keep their font URLs (/fonts/app-styles/…, served by the box, offline), write the rest with the style's variables and follow its style.md; no other fonts, no CDN, no WebGL, no endless animation. An app that will be hosted outside the box copies the font files it uses (and their OFL.txt) from the kit into the project and points the @font-face rules at those copies. Say in your result which style the app is in.`;
 }
 
+/** For a run with skills switched on. Named, and as part of the task: on a board a run that was only shown the Skill tool's list finished without loading its one skill. */
+const skillsBrief = (skills: RunSkills): string => `The owner switched these skills on for this run, and they are part of the task: ${skills.names.join(", ")}. Load each one with the Skill tool as soon as its description applies (one about finishing: after your last change, before the final check and report) and follow it within the rules above.`;
+
 /**
  * A task that names a kit style ("Make a Swiss Grid pomodoro timer", "in
  * 16-playful-pop") is building something on screen even when it says neither
@@ -8258,6 +8759,7 @@ export function buildRunSystemPrompt(opts: RunArgsOptions): string {
     // How a writing run adds a lesson to its project's run notes
     // (src/lib/coding-run-notes.ts); a read-only run cannot write one.
     ...(opts.lessonChannel && !opts.readOnly ? [LESSON_CHANNEL_BRIEF] : []),
+    ...(opts.skills ? [skillsBrief(opts.skills)] : []),
     // A team's role for this run — the planner's "answer with a JSON array",
     // a worker's "this is your task among these" — after the device's own
     // words, never instead of them.
@@ -8339,7 +8841,9 @@ export function buildRunArgs(given: RunArgsOptions): string[] {
     // read-only git, so it gets the default mode: what its rules do not
     // approve, -p refuses.
     "--permission-mode", opts.readOnly ? "default" : "acceptEdits",
-    "--setting-sources", "user",
+    // None for a run with skills: `user` would bring the box user's own along
+    // (src/lib/coding-run-skills.ts), so its settings and CLAUDE.md travel below.
+    "--setting-sources", opts.skills ? "" : "user",
     "--max-turns", String(opts.maxTurns ?? DEFAULT_MAX_TURNS),
     "--append-system-prompt", systemPrompt,
   ];
@@ -8382,10 +8886,13 @@ export function buildRunArgs(given: RunArgsOptions): string[] {
   // The run's hooks (src/lib/coding-run-inbox.ts): its inbox, read after every
   // tool call, and a team run's merge guard. Inline JSON, like the MCP config:
   // `--settings` is read whatever `--setting-sources` says.
-  if (opts.hookSettings) args.push("--settings", opts.hookSettings);
+  // A run with skills has them in its own settings file.
+  if (opts.skills) args.push("--settings", opts.skills.settingsFile, "--plugin-dir", opts.skills.pluginDir, ...(opts.skills.memoryDir ? ["--add-dir", opts.skills.memoryDir] : []));
+  else if (opts.hookSettings) args.push("--settings", opts.hookSettings);
   // The three tool flags are variadic and swallow any positional that follows,
   // which is why the task travels on stdin and these come last.
-  args.push("--tools", opts.readOnly ? `${READ_ONLY_TOOLS},Bash` : opts.noEdits ? withoutEditTools(toolsFor(true, opts.effort)) : toolsFor(true, opts.effort));
+  const tools = opts.readOnly ? `${READ_ONLY_TOOLS},Bash` : opts.noEdits ? withoutEditTools(toolsFor(true, opts.effort)) : toolsFor(true, opts.effort);
+  args.push("--tools", opts.skills ? `${tools},${SKILL_TOOL}` : tools);
   // The Agent tool with nothing to delegate to is a tool that never fires.
   // Per provider: the helper models named in the definitions are the cheap
   // tier of the account that answers, and the two accounts do not share a
@@ -8436,7 +8943,7 @@ export function buildRunArgs(given: RunArgsOptions): string[] {
     // the read-only ClawBox tools by name, a harness server as a whole or by
     // the tools its own filter names.
     const mcpAllowed = mcp ? [...(mcp.readOnlyTools ? MCP_READ_ONLY_TOOLS : []), ...mcp.allowedTools] : [];
-    args.push("--allowedTools", ...(opts.readOnly ? [...READ_ONLY_TOOLS.split(","), ...READ_ONLY_GIT_RULES] : ["Bash(*)"]), ...(opts.effort === ULTRACODE_EFFORT && !opts.readOnly ? [WORKFLOW_TOOL] : []), ...(opts.run && !opts.readOnly && visual ? runMcpTools(opts.run.media) : []), ...(opts.run?.team ? [MCP_TEAM_TOOL] : opts.run && !opts.readOnly ? [MCP_SOLO_TOOL] : []), ...mcpAllowed, TMP_READ_RULE, inputsReadRule(), ...allowRules);
+    args.push("--allowedTools", ...(opts.readOnly ? [...READ_ONLY_TOOLS.split(","), ...READ_ONLY_GIT_RULES] : ["Bash(*)"]), ...(opts.effort === ULTRACODE_EFFORT && !opts.readOnly ? [WORKFLOW_TOOL] : []), ...(opts.run && !opts.readOnly && visual ? runMcpTools(opts.run.media) : []), ...(opts.run?.team ? [MCP_TEAM_TOOL] : opts.run && !opts.readOnly ? [MCP_SOLO_TOOL] : []), ...mcpAllowed, ...(opts.skills?.allowedTools ?? []), TMP_READ_RULE, inputsReadRule(), ...allowRules);
     // The file rules, and the one command list that is enforced: nothing a
     // run runs may kill the box's own server by name (BASH_KILL_DENYLIST).
     //
@@ -8470,20 +8977,107 @@ export function buildRunArgs(given: RunArgsOptions): string[] {
  * outside the project folder). Such a run gets the box-scoped entries
  * alone; it is not a project, so no project's secrets are its own.
  */
-async function projectScopeFor(run: Pick<CodingRun, "projectId" | "directory">): Promise<string | null> {
+export async function projectScopeFor(run: Pick<CodingRun, "projectId" | "directory">): Promise<string | null> {
   if (typeof run.projectId === "string" && run.projectId) return run.projectId;
   if (typeof run.directory !== "string" || !run.directory) return null;
+  const home = await folderProjectHome(run.directory);
+  return home ? path.basename(home) : null;
+}
+
+/** The folder project a directory sits in: the FIRST folder under the owner's project folder on its path, as that folder's path. Null when it sits in none. */
+async function folderProjectHome(directory: string): Promise<string | null> {
   const folders = await readProjectFolders();
   // Both spellings of the base, the way listProjects matches them: a run
   // records its folder symlink-resolved, and the owner's setting may not be.
   const realBase = await fs.promises.realpath(folders.base).catch(() => folders.base);
   for (const base of new Set([folders.base, realBase])) {
-    if (!run.directory.startsWith(base + path.sep)) continue;
-    const first = path.relative(base, run.directory).split(path.sep)[0];
+    if (!directory.startsWith(base + path.sep)) continue;
+    const first = path.relative(base, directory).split(path.sep)[0];
     // A dot-folder is state, not a project — the same cut listProjects makes.
-    if (first && !first.startsWith(".")) return first;
+    if (first && !first.startsWith(".")) return path.join(base, first);
   }
   return null;
+}
+
+/**
+ * The folder project to record on a run being made (CodingRun.folderProject):
+ * that of the run it continues, else the one `directory` sits in now — its
+ * folder's path, so that a project of the same NAME elsewhere is not it. A run
+ * that continues another is not placed again from its path, which may lead into
+ * another project by now. A code project is named by its `projectId`, and a
+ * folder in no project has none: nothing is recorded for either.
+ */
+export async function folderProjectFor(at: { projectId: string | null; directory: string }, continued: Pick<CodingRun, "folderProject"> | null): Promise<string | undefined> {
+  if (at.projectId) return undefined;
+  if (continued) return continued.folderProject;
+  const home = await folderProjectHome(at.directory).catch(() => null);
+  return home && isProjectScope(path.basename(home)) ? home : undefined;
+}
+
+/** The folder instance to record with that project (CodingRun.projectInstance): that of the run it continues, else the one standing there now. */
+export async function projectInstanceFor(at: { projectId: string | null; folderProject?: string }, continued: Pick<CodingRun, "projectInstance"> | null): Promise<string | undefined> {
+  if (continued?.projectInstance) return continued.projectInstance;
+  const home = at.projectId ? projectPath(at.projectId) : at.folderProject;
+  return home ? (await folderInstance(home)) || undefined : undefined;
+}
+
+/**
+ * WHICH project a run's proof pack settings are read under: the one it started
+ * in — its code project, else its recorded folder project — with the kind that
+ * names. A code project's id and a folder project's name can be the same word,
+ * and the two must never share a proof command or what their pull requests
+ * publish. `shared`: the other kind has that name too.
+ *
+ * Never found again from the run's path: with the owner's project folder moved
+ * to an ancestor, the first folder on that path can be ANOTHER project, whose
+ * command and publish choice are not the owner's choice for this run. A project
+ * is the run's own only while its name still leads, under the owner's project
+ * folder now, to the very folder it started in, and that folder holds the
+ * run's directory. A record from before the project was kept, a run in no
+ * project and a project folder moved since all answer null — the default
+ * settings: no proof command, the default publish — and the log says which.
+ *
+ * A project whose folder is gone, or is another folder at the same path
+ * (removed, and perhaps made again), answers `removed`: its settings went with
+ * it, the ones there now are another project's, and the default publish could
+ * be more than its owner chose — so nothing is run or published for it.
+ */
+export async function proofProjectFor(run: Pick<CodingRun, "projectId" | "directory" | "folderProject" | "projectInstance"> & { id?: string }): Promise<ProofProject | null> {
+  const kind = typeof run.projectId === "string" && run.projectId ? "codeProject" : "folder";
+  const home = kind === "codeProject" ? projectPath(run.projectId as string) : run.folderProject;
+  const name = home ? path.basename(home) : "";
+  const who = run.id ?? "a run";
+  if (!home || !path.isAbsolute(home) || !isProjectScope(name)) {
+    console.error(`[coding-agent] ${who}: no project was recorded when it started (a record from before, or a folder outside every project), so its proof pack uses the default settings`);
+    return null;
+  }
+  if (run.projectInstance && (await folderInstance(home)) !== run.projectInstance) {
+    console.error(`[coding-agent] ${who}: its project "${name}" was removed since it started (its folder is gone, or another one stands at its path), so its proof pack uses no project's settings`);
+    return { kind, name, shared: true, removed: true };
+  }
+  if (!(await projectHolds(kind, name, home, run.directory))) {
+    console.error(`[coding-agent] ${who}: its project "${name}" no longer leads to the folder it started in (the project folder moved?), so its proof pack uses the default settings`);
+    return null;
+  }
+  return proofProjectNamed(kind, name);
+}
+
+/** Does the project's name still lead to its `home`, under the owner's project folder as it is now, and does that folder hold `directory`? Both spellings of each path, as projectScopeFor reads them. */
+async function projectHolds(kind: ProofProject["kind"], name: string, home: string, directory: string): Promise<boolean> {
+  if (typeof directory !== "string" || !directory) return false;
+  const there = kind === "codeProject" ? home : path.join(await getDefaultDirectory(), name);
+  const real = (p: string) => fs.promises.realpath(p).catch(() => path.resolve(p));
+  const [realHome, realThere] = [await real(home), await real(there)];
+  if (path.resolve(home) !== path.resolve(there) && realHome !== realThere) return false;
+  const dir = path.resolve(directory);
+  return [path.resolve(home), realHome].some((root) => dir === root || dir.startsWith(root + path.sep));
+}
+
+/** A project's proof pack identity by its kind and name: `shared` looks for a project of the other kind of that name, `instance` at the folder standing there now. */
+export async function proofProjectNamed(kind: ProofProject["kind"], name: string): Promise<ProofProject> {
+  const [code, folder] = [projectPath(name), path.join(await getDefaultDirectory(), name)];
+  const [own, other] = kind === "codeProject" ? [code, folder] : [folder, code];
+  return { kind, name, shared: (await folderInstance(other)) !== "", instance: await folderInstance(own) };
 }
 
 /**
@@ -8539,10 +9133,14 @@ function isRunGoing(runId: string): boolean {
  * the owner limited to it go from the store, with their audit line. Tracked
  * settle work: the store write is asynchronous and must not be lost to a reset.
  */
-function endRunSecrets(run: CodingRun): void {
+function endRunSecrets(run: CodingRun, neverStarted = false): void {
   runSecretScopes.delete(run.id);
   runSecretExpiry.delete(run.id);
-  trackSettleWork(releaseRunSecrets((runId) => runId === run.id));
+  // A run on a coding machine: its connection (the key's temp folder, the
+  // token) goes with it. Kept until here so a respawn of the same stretch —
+  // the transient retry, an account switch — still reaches the machine.
+  forgetRemoteSpawn(run.id);
+  trackSettleWork(neverStarted ? freeRunSecrets(run.id) : releaseRunSecrets((runId) => runId === run.id));
 }
 
 /** What one spawn's environment carries of the owner's secrets: names and scopes, never a value. */
@@ -8610,6 +9208,10 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   await prepareRunMcp(run, project);
   // …and who its own commits are authored as.
   await prepareRunGitIdentity(run);
+  // …and, for a team's run placed on a coding machine, its connection there
+  // (coding-machines-remote.ts) — before the redaction table, which arms the
+  // ClawBox AI token such a run is handed. Nothing at all for a run on the box.
+  await prepareRemoteSpawn(run);
   registerRunRedaction(run.id, run.acceptanceOf);
   run.secretNames = resolved.names;
   if (resolved.names.length > 0) pushProgress(run, RUNNER_STEP.secretsInjected(resolved.names));
@@ -8767,7 +9369,13 @@ async function prepareRunAccount(run: CodingRun): Promise<void> {
   armCodingSwapConsumer();
   let prepared: PreparedAccount | null = null;
   try {
-    ({ prepared } = await prepareAccount({ fallback: true, exclude: store.anthropicAuthTrail?.get(run.id)?.refused, model: runModelOf(run) }));
+    // A run on a coding machine takes its credential with it: a Claude Code
+    // sign-in on the box cannot travel, so the pool's sign-ins are passed over.
+    const refused = store.anthropicAuthTrail?.get(run.id)?.refused;
+    const exclude = run.machine
+      ? new Set([...(refused ?? []), ...(await readAccounts()).filter((a) => a.kind === "login").map((a) => a.id)])
+      : refused;
+    ({ prepared } = await prepareAccount({ fallback: true, exclude, model: runModelOf(run) }));
   } catch (err) {
     console.error(`[coding-agent] ${run.id}: the Anthropic account pool could not be read:`, err instanceof Error ? err.message : err);
   }
@@ -8811,6 +9419,10 @@ function registerRunRedaction(runId: string, acceptanceOf?: string | null): void
   if (account?.credential.secret) list.push({ name: "ANTHROPIC_ACCOUNT", value: account.credential.secret });
   const openaiKey = runOpenAIKey.get(runId);
   if (openaiKey) list.push({ name: "OPENAI_API_KEY", value: openaiKey });
+  // A run on a coding machine is handed the ClawBox AI token itself (the
+  // wrapper on the box reads it from the config and never hands it over).
+  const proxyToken = remoteSpawnOf(runId)?.proxy?.token;
+  if (proxyToken) list.push({ name: "CLAWBOX_AI_TOKEN", value: proxyToken });
   // Every env and header value of the project's MCP servers: the run holds
   // them through its config file, and one it echoes must not reach the record.
   list.push(...(runMcpPlan.get(runId)?.secrets ?? []));
@@ -9778,7 +10390,7 @@ interface StreamEvent {
 /** How many refused actions a run keeps. Enough to see the pattern. */
 const MAX_DENIALS_KEPT = 5;
 const MAX_DENIAL_CHARS = 160;
-/** The bound on a refused action's whole text (`CodingDenial.fullText`); mirrored by DENIAL_FULL_TEXT_CUT in coding-team-board.ts. */
+/** The bound on a refused action's whole text (`CodingDenial.fullText`); mirrored by DENIAL_FULL_TEXT_CUT in coding-refusals.ts. */
 const MAX_DENIAL_FULL_CHARS = 2000;
 
 /**
@@ -10177,7 +10789,9 @@ function noteAnthropicLimitSignal(run: CodingRun, state: LiveRun, event: StreamE
 }
 
 function handleEvent(run: CodingRun, state: LiveRun, event: StreamEvent): void {
-  if (typeof event.session_id === "string" && event.session_id && !run.sessionId) run.sessionId = event.session_id;
+  if (typeof event.session_id === "string" && event.session_id && !run.sessionId) {
+    run.sessionId = event.session_id;
+  }
 
   // ANY event is a sign of life, whatever it is.
   run.lastActivityAt = Date.now();
@@ -10256,7 +10870,11 @@ function handleEvent(run: CodingRun, state: LiveRun, event: StreamEvent): void {
     // A model answered — unless the CLI wrote this message itself to carry an
     // API error, which is exactly the shape of a harness that never got one to
     // answer. First, ahead of the billing below and its early return.
-    if (event.message?.model !== "<synthetic>" && !event.error) state.sawModelAnswer = true;
+    if (event.message?.model !== "<synthetic>" && !event.error && !state.sawModelAnswer) {
+      state.sawModelAnswer = true;
+      // It is at work: what waited on work it carries on closes now (laterRunCarriedOn).
+      void closeStaleDecisions();
+    }
     // Every request pays for the input it carries, so input is summed per turn
     // even though the conversation repeats — that is what a bill counts. Per
     // MESSAGE, not per event: see LiveRun.lastBilledMessageId.
@@ -10476,15 +11094,21 @@ function handleEvent(run: CodingRun, state: LiveRun, event: StreamEvent): void {
       // next turn. Counted whole, not in the kept few: a team reads every one
       // of them as a note, never as a rejection.
       let hinted = 0;
+      // Those that only looked, judged by the whole text and counted whole too.
+      let looked = 0;
       event.permission_denials.forEach((entry, i) => {
         const e = (entry && typeof entry === "object" ? entry : {}) as { tool_name?: unknown; tool_input?: unknown };
         const counterpart = worktreeHintFor(run.directory, e.tool_name, e.tool_input);
-        if (!counterpart) return;
+        if (!counterpart) {
+          if (readOnlyDenial(wholeDenial(entry))) looked += 1;
+          return;
+        }
         hinted += 1;
         parsed[i].worktreePath = counterpart;
         hintWorktree(run, state, e.tool_name as string, counterpart, false);
       });
       run.worktreeHints = (continuation ? run.worktreeHints : 0) + hinted;
+      run.readOnlyRefusals = (continuation ? run.readOnlyRefusals ?? 0 : 0) + looked;
       const described = parsed.map((d) => d.text);
       run.permissionDenials = (continuation ? run.permissionDenials : 0) + event.permission_denials.length;
       run.deniedActions = (continuation ? [...run.deniedActions, ...described] : described).slice(0, MAX_DENIALS_KEPT);
@@ -10607,10 +11231,13 @@ function applyCodexUsage(run: CodingRun, state: LiveRun, usage: CodexThreadUsage
  */
 function handleCodexEvent(run: CodingRun, state: LiveRun, event: unknown): void {
   run.lastActivityAt = Date.now();
+  const answeredBefore = state.sawModelAnswer;
   for (const action of codexEventActions(event)) {
     switch (action.kind) {
       case "session":
-        if (!run.sessionId) run.sessionId = action.id;
+        if (!run.sessionId) {
+          run.sessionId = action.id;
+        }
         if (!state.sawInit) {
           // Codex does not name the model on the stream; the run asked for it
           // by name (`-m`), so the record says the model it asked for.
@@ -10690,6 +11317,7 @@ function handleCodexEvent(run: CodingRun, state: LiveRun, event: unknown): void 
         break;
     }
   }
+  if (!answeredBefore && state.sawModelAnswer) void closeStaleDecisions();
 }
 
 /**
@@ -11037,14 +11665,281 @@ function startProjectIcon(run: CodingRun): void {
   });
 }
 
+// ─── The proof pack (src/lib/coding-proof-pack.ts) ───────────────────────────
+
+/**
+ * What takes a proof pack's screenshots: the box's own camera
+ * (src/lib/coding-proof-screens.ts), handed the run's preview script, the
+ * finish steps' sandbox and their low-priority launcher by collectProofPack,
+ * and only where the project's screens switch is on and a changed file shows
+ * on a screen. Bounded by its own deadline; never throws.
+ */
+const PROOF_SCREENS: CaptureScreens = (request) => captureProofScreens(request);
+
+/**
+ * The owner's secret values as a run's settle carried them, kept until the
+ * pack its chain ends with is written: the proof command's output is scrubbed
+ * with them (the run's own redaction table is dropped at its settle). Per
+ * PROCESS, as proofPackWriting below: the chain may end in another copy.
+ */
+const proofScrub: Map<string, readonly RunSecret[]> = store.proofScrub ?? (store.proofScrub = new Map<string, readonly RunSecret[]>());
+/**
+ * Runs the boot sweep settled as lost or reattached: their packs are built
+ * from the record, without the proof command and screenshots. Per PROCESS: the
+ * boot hook's copy marks them, a route's copy may settle them (its Resume).
+ */
+const proofAfterRestart: Set<string> = store.proofAfterRestart ?? (store.proofAfterRestart = new Set<string>());
+/**
+ * Runs whose pack is being gathered and written, and how many writes: Clear
+ * keeps them meanwhile (heldOn). Per PROCESS: the boot hook's copy of this
+ * module writes the packs a restart left (finishProofPacksAfterRestart) while
+ * a route's copy clears.
+ */
+const proofPackWriting: Map<string, number> = store.proofPackWriting ?? (store.proofPackWriting = new Map<string, number>());
+/**
+ * Of those, the runs whose proof command and screenshots the box is taking:
+ * it works in their folder until they are over — up to a quarter of an hour
+ * for the command, minutes more for the screenshots — though their records
+ * read settled. No run starts in the folder meanwhile (folderHolder), and it is
+ * neither removed nor cleaned up (liveRunsIn, finishStepsRunning).
+ */
+const proofInFolder: Set<string> = store.proofInFolder ?? (store.proofInFolder = new Set<string>());
+
+const PROOF_PENDING_REASON = "the run's chain (its review pass, acceptance checks and pull request) is still going; the box completes the pack once it is over";
+const PROOF_NOT_YET: ProofAbsent = { status: "missing", reason: "not taken yet: the box takes it once the run's chain is over" };
+const PROOF_RESTART: ProofAbsent = { status: "missing", reason: "not taken: the web server restarted while the run was working" };
+const PROOF_RESTART_FINISHING: ProofAbsent = { status: "missing", reason: "not taken: the web server restarted while the run's finish steps ran" };
+const PROOF_RESTART_CHAIN: ProofAbsent = { status: "missing", reason: "not taken: the web server restarted before the run's chain was over" };
+/** A Pause that raced the run's final message: the run settled as it ended, and nothing more is run for it. */
+const PROOF_PAUSED_AS_FINISHED = "the owner pressed Pause as the run finished";
+
+/** Does this run's chain end with a pack of its own (settleChainProofPack) — a single run, or a team's planner? */
+function proofChainOrigin(run: CodingRun): boolean {
+  return !(run.team && run.team.role !== "planner") && run.reviewOf === null && run.reviewLoopOf === null && run.acceptanceOf === null;
+}
+
+/** Why a run has no finish-step record; null when it has one. */
+async function proofFinishStepsAbsent(run: CodingRun, ended: "stop" | "pause" | null): Promise<ProofAbsent | null> {
+  if (run.finishSteps) return null;
+  const na = (reason: string): ProofAbsent => ({ status: "not_applicable", reason });
+  if (run.team) return na("a team's runs have no finish steps of their own: the team checks its merged work");
+  if (run.reviewOf !== null) return na(`a review pass is judged with the run it reviewed (${run.reviewOf})`);
+  if (run.reviewLoopOf !== null) return na("a review round on a pull request has no finish steps of its own");
+  if (run.acceptanceOf !== null) return na("an acceptance checker changes nothing");
+  if (run.readOnly) return na("a read-only run changes nothing");
+  if (run.multiFolder) return na("finish steps do not run for a multi-folder run");
+  if (ended === "stop") return na("the owner stopped the run");
+  if (run.status !== "completed") return na(`finish steps run only for a run that completed; this one ended ${run.status}`);
+  if (ended === "pause") return na(PROOF_PAUSED_AS_FINISHED);
+  if (run.filesTouched.length === 0 && run.commit === null) return na("the run changed nothing to check");
+  if (!(await readFinishStepsSwitch().catch(() => true))) return na("the owner switched finish steps off");
+  return na("the box found no finish steps for this project");
+}
+
+/** Why the proof command and the screenshots are not taken for this run; null when they are. */
+function proofHeavyAbsent(run: CodingRun, ended: "stop" | "pause" | null): ProofAbsent | null {
+  if (proofAfterRestart.has(run.id)) return PROOF_RESTART;
+  if (run.acceptanceOf !== null) return { status: "not_applicable", reason: "an acceptance checker changes nothing" };
+  if (run.readOnly) return { status: "not_applicable", reason: "a read-only run changes nothing" };
+  if (ended === "stop") return { status: "not_applicable", reason: "the owner stopped the run" };
+  if (run.status !== "completed") return { status: "not_applicable", reason: `taken only for a run that completed; this one ended ${run.status}` };
+  if (ended === "pause") return { status: "not_applicable", reason: PROOF_PAUSED_AS_FINISHED };
+  return null;
+}
+
+/**
+ * Gather one run's pack and write it to its evidence folder. `heavy`: why the
+ * proof command and the screenshots are not taken this time, or null to take
+ * them where the run allows. `keepMark`: the record's proofPending is left for
+ * the caller, which clears it once the pull request's refresh was tried.
+ * Whether all three files landed. Never throws: a pack that could not be
+ * written is logged, and the run settles as it would have without it.
+ */
+async function writeRunProofPack(run: CodingRun, opts: { complete: boolean; reason?: string | null; ended: "stop" | "pause" | null; heavy: ProofAbsent | null; secrets: readonly RunSecret[]; keepMark?: true }): Promise<boolean> {
+  // Held until written: a Clear meanwhile would delete the evidence folder the write then makes again.
+  proofPackWriting.set(run.id, (proofPackWriting.get(run.id) ?? 0) + 1);
+  let inFolder = false;
+  try {
+    const heavy: ProofPackHeavy | ProofAbsent = opts.heavy ?? proofHeavyAbsent(run, opts.ended) ?? {
+      sandbox: () => finishStepsSandbox(run),
+      scrub: (text: string) => redactSecrets(redactForRun(run.id, text), opts.secrets),
+      previewScript: previewScriptPath(),
+      captureScreens: PROOF_SCREENS,
+    };
+    const checker = run.acceptanceOf !== null;
+    // A run on a coding machine: its work is still there when its pack is written (closeCheckout comes after
+    // the settle), and the checkout here is at its starting revision.
+    const away: ProofAbsent | null = run.machine ? { status: "not_applicable", reason: `the run worked on ${run.machine.name}: its work was not on this ClawBox yet when this pack was written (a worker's commits are on the team's branch)` } : null;
+    // Before the first await: the caller found the folder free in this same step.
+    inFolder = !("status" in heavy) && !away;
+    if (inFolder) proofInFolder.add(run.id);
+    const pack = await collectProofPack(run, {
+      complete: opts.complete,
+      reason: opts.reason ?? null,
+      project: await proofProjectFor(run).catch(() => null),
+      finishSteps: await proofFinishStepsAbsent(run, opts.ended),
+      acceptance: checker ? { status: "not_applicable", reason: `an acceptance checker's answer is on the run it checked (${run.acceptanceOf})` } : null,
+      diff: checker || run.readOnly ? { status: "not_applicable", reason: checker ? "an acceptance checker changes nothing" : "a read-only run changes nothing" } : away,
+      heavy: "status" in heavy ? heavy : away ?? heavy,
+    });
+    if (!writeProofPack(pack)) return false;
+    if (run.proofPending && !opts.keepMark) {
+      delete run.proofPending;
+      // At once: a mark left on disk has the next restart write a complete pack's exports again.
+      persist(true);
+    }
+    return true;
+  } catch (err) {
+    console.error(`[coding-agent] ${run.id}: the proof pack could not be written:`, err instanceof Error ? err.message : err);
+    return false;
+  } finally {
+    if (inFolder) proofInFolder.delete(run.id);
+    const left = (proofPackWriting.get(run.id) ?? 1) - 1;
+    if (left > 0) proofPackWriting.set(run.id, left);
+    else proofPackWriting.delete(run.id);
+  }
+}
+
+/**
+ * The pack a run's settle writes (finishRun), before anyone is told it
+ * finished. A team's run, a review pass, a review round and a checker are
+ * complete here — nothing of theirs comes back for it. A chain's origin gets
+ * what is known now; the proof command and the screenshots wait for the end
+ * of its chain (settleChainProofPack), which completes it.
+ */
+async function settleProofPack(run: CodingRun, ended: "stop" | "pause" | null, secrets: readonly RunSecret[]): Promise<void> {
+  if (proofChainOrigin(run)) {
+    proofScrub.set(run.id, secrets);
+    await writeRunProofPack(run, { complete: false, reason: PROOF_PENDING_REASON, ended, heavy: proofHeavyAbsent(run, ended) ?? PROOF_NOT_YET, secrets });
+    return;
+  }
+  if (run.reviewOf !== null) {
+    // Its origin's pack is scrubbed with these too: the pass worked in the same folder.
+    proofScrub.set(run.id, secrets);
+    await writeRunProofPack(run, { complete: true, ended, heavy: { status: "not_applicable", reason: `taken once, for the run this pass reviewed (${run.reviewOf}): see its proof pack` }, secrets });
+    return;
+  }
+  if (run.reviewLoopOf !== null) {
+    await writeRunProofPack(run, { complete: true, ended, heavy: { status: "not_applicable", reason: `taken for the run whose pull request this round works on (${run.reviewLoopOf}): see its proof pack` }, secrets });
+    return;
+  }
+  // A team's worker, reviewer or lead, or an acceptance checker: complete now.
+  await writeRunProofPack(run, { complete: true, ended, heavy: null, secrets });
+  proofAfterRestart.delete(run.id);
+}
+
+/**
+ * The chain is over: its origin's COMPLETE pack, then the public part of it on
+ * the pull request, when there is one (refreshPrProof). Before the copies are
+ * settled: the proof command and the screenshots run in the run's folder. Not
+ * while a review pass, a checker or another attempt still works on it — that
+ * one's settle comes back here — and not for a paused run. A Pause that raced
+ * the final message left a run that is over: its pack is completed, without
+ * the proof command and the screenshots (proofHeavyAbsent).
+ */
+async function settleChainProofPack(from: CodingRun, ended: "stop" | "pause" | null): Promise<void> {
+  if (from.status === "paused" || from.reviewLoopOf !== null || from.acceptanceOf !== null || (from.team && from.team.role !== "planner")) return;
+  try {
+    const origin = loadRuns().find((r) => r.id === (from.reviewOf ?? from.id));
+    if (!origin || !isSettled(origin.status) || origin.acceptance?.state === "checking") return;
+    if (live.has(origin.id) || liveRunsIn(origin.directory).length > 0) return;
+    const secrets = [...(proofScrub.get(origin.id) ?? []), ...(from.id !== origin.id ? proofScrub.get(from.id) ?? [] : [])];
+    // A settle this process did not see (a restart) took its secret values with
+    // it: nothing whose output could not be scrubbed is run, the pack says why.
+    const scrubbable = proofScrub.has(origin.id) && (from.id === origin.id || proofScrub.has(from.id));
+    // …and a chain whose pack another end of it already completed (and dropped them) keeps that pack.
+    if (!scrubbable && readProofPack(origin.id)?.complete) return;
+    // Owed again until all three files land (finishProofPacksAfterRestart): the settle's not-complete pack cleared the mark.
+    origin.proofPending = true;
+    persist(true);
+    const written = await writeRunProofPack(origin, { complete: true, ended, heavy: scrubbable ? null : proofHeavyAbsent(origin, ended) ?? PROOF_RESTART_CHAIN, secrets, keepMark: true });
+    proofScrub.delete(origin.id);
+    proofScrub.delete(from.id);
+    proofAfterRestart.delete(origin.id);
+    await refreshPrProof(origin);
+    // Owed until the pull request's refresh was tried: a restart before it has the sweep refresh it.
+    if (written && origin.proofPending) {
+      delete origin.proofPending;
+      persist(true);
+    }
+  } catch (err) {
+    console.error(`[coding-agent] ${from.id}: the chain's proof pack could not be completed:`, err instanceof Error ? err.message : err);
+  }
+}
+
+/**
+ * Bring an open pull request's proof block up to date with the complete pack:
+ * the run's own, and each repository's of a multi-folder run. Only that block
+ * is touched; best effort — a body that could not be rewritten is logged, and
+ * the pull request is still a pull request. Never throws.
+ */
+async function refreshPrProof(origin: CodingRun): Promise<void> {
+  try {
+    const run = loadRuns().find((r) => r.id === origin.id) ?? origin;
+    const targets: { directory: string; number: number; repo: string }[] = [];
+    // The pull request on the record — its URL's repository and number — never the one the folder's repository has under that number now.
+    const add = (pr: { number: number | null; url: string | null } | null, directory: () => string): void => {
+      if (typeof pr?.number !== "number") return;
+      const at = /^https:\/\/([^/\s]+\/[^/\s]+\/[^/\s]+)\/pull\/(\d+)\/?$/.exec(pr.url ?? "");
+      if (at) targets.push({ directory: directory(), number: Number(at[2]), repo: at[1] });
+      else console.error(`[coding-agent] ${run.id} PR #${pr.number} proof pack not updated: its record has no pull request URL to bind the edit to`);
+    };
+    add(run.pr, () => (fs.existsSync(run.directory) ? run.directory : run.worktree?.project ?? run.directory));
+    for (const f of run.multiFolder?.folders ?? []) add(f.pr, () => (fs.existsSync(f.path) ? f.path : f.project));
+    if (targets.length === 0) return;
+    const section = await publicProofFor(run);
+    // No section is "take the block out" only under `none`: a pack or setting that
+    // could not be read this time leaves the block the pull request has.
+    if (section === null && (await readProjectProofPack(await proofProjectFor(run).catch(() => null))).publish !== "none") return;
+    for (const { directory, number, repo } of targets) {
+      try {
+        const updated = await updatePullRequestBody({ directory, number, repo, rewrite: (body) => withProofSection(body, section) });
+        if (!updated.ok) console.error(`[coding-agent] ${run.id} PR #${number} proof pack not updated: ${updated.detail}`);
+      } catch (err) {
+        console.error(`[coding-agent] ${run.id} PR #${number} proof pack not updated:`, err instanceof Error ? err.message : err);
+      }
+    }
+  } catch (err) {
+    console.error(`[coding-agent] ${origin.id}: the pull request's proof pack was not updated:`, err instanceof Error ? err.message : err);
+  }
+}
+
+/**
+ * The packs a restart left unfinished: a settled run whose chain is over (no
+ * review pass, checker or settle of its own still going) and whose pack still
+ * reads not complete — or that has none while its record says one is owed
+ * (proofPending) — is completed from its record, without the proof command
+ * and screenshots. One whose box copy is complete while its record still says
+ * a pack is owed gets its exports written from that copy. `skip`: the runs the
+ * sweep handles itself. Never throws.
+ */
+async function finishProofPacksAfterRestart(skip: ReadonlySet<string>): Promise<void> {
+  for (const run of loadRuns()) {
+    if (skip.has(run.id) || !isSettled(run.status) || live.has(run.id) || runChainOpen(run.id)) continue;
+    const pack = readProofPack(run.id);
+    // No mark, and no pack (a run from before proof packs, which gains none) or a complete one.
+    if (!run.proofPending && (!pack || pack.complete)) continue;
+    // Marked, its box copy complete: the restart came before the exports, or before its pull request's refresh. They are written from that copy, its proof kept.
+    const written = pack?.complete ? writeProofPack(pack) : await writeRunProofPack(run, { complete: true, ended: null, heavy: PROOF_RESTART_CHAIN, secrets: [], keepMark: true });
+    // Its pull request still carries the part marked not complete: the mark is held until its refresh was tried.
+    await refreshPrProof(run);
+    if (written && run.proofPending) {
+      delete run.proofPending;
+      persist(true);
+    }
+  }
+}
+
 /** After the commit and the wake: the project's assets, the review pass, the pull request. */
-async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null): Promise<void> {
+async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null, wrote: string[]): Promise<void> {
   // An acceptance checker ships nothing of its own: its settle is its answer,
   // handed to the run it checked, whose chain goes on from there.
   if (run.acceptanceOf !== null) {
     await settleAcceptanceChecker(run, ended);
     return;
   }
+  // Read before the box commits an icon of its own: that is not the run's work.
+  const ownCommit = run.commit;
   await commitProjectAssets(run);
   await registerProjectApp(run);
   // A completed draft round goes on with the chain of the settle that asked
@@ -11052,7 +11947,7 @@ async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null): Pr
   // pass — a review refused or failed there still holds back the merge.
   const carried = ended === null && run.status === "completed" && draftRoundSettle(run) ? run.acceptance?.chain ?? null : null;
   const from = (carried && loadRuns().find((r) => r.id === carried.runId)) || run;
-  const review = carried ? carried.review : ended !== null ? "skipped" : await maybeStartReviewPass(run);
+  const review = carried ? carried.review : ended !== null ? "skipped" : await maybeStartReviewPass(run, ownCommit, wrote);
   // The acceptance checker, once the review pass (if any) has settled — its
   // own settle comes back here — and before the pull request and the
   // deliverable gate: the checker's verdict decides whether either is due, and
@@ -11073,6 +11968,9 @@ async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null): Pr
   // that finds the tree idle and decides what becomes of it. The owner's
   // Stop goes with it: a run stopped during its finish steps reads
   // `completed`, and its branch still stays unmerged (TASK-3760).
+  // The chain's complete proof pack first: its proof command and screenshots
+  // run in this very tree.
+  await settleChainProofPack(from, ended);
   await settleRunCopies(from, ended === "stop" ? STOPPED_UNMERGED : null);
 }
 
@@ -11331,7 +12229,7 @@ async function maybeOpenPullRequest(finished: CodingRun, ended: "stop" | "pause"
         branch: prBranch,
         base: prBase,
         title: pullRequestTitle(origin.task, { hostNames: boxHostNames() }),
-        body: prBody(origin, finished, taskMode),
+        body: prBody(origin, finished, taskMode, await publicProofFor(origin)),
         // A draft until its checks pass: the watcher readies it then, and that
         // is when CodeRabbit gives the one review it gives a pull request.
         draft: true,
@@ -11451,7 +12349,7 @@ async function openFolderPullRequests(origin: CodingRun, finished: CodingRun, en
     } else {
       // The body names THIS repository's commit, not the first one the run made anywhere.
       const commit = fs.existsSync(f.path) ? (await headCommitShort(f.path)) ?? f.commit : f.commit;
-      const body = prBody({ ...origin, commit }, finished, taskMode);
+      const body = prBody({ ...origin, commit }, finished, taskMode, await publicProofFor(origin));
       const created = await openPullRequest({ directory: where(f), branch: f.branch, base: f.base, title, body, draft: false });
       if (!created.ok) {
         pushProgress(origin, RUNNER_STEP.folderNoPullRequest(f.name, created.detail));
@@ -11621,7 +12519,7 @@ function firstLineOf(task: string): string {
  * owner's paths, addresses, names or tokens (TASK-1366). `origin.task` itself
  * is not touched — it is what the run was given and what its page shows.
  */
-function prBody(origin: CodingRun, last: CodingRun, taskMode: PrBodyTaskMode): string {
+function prBody(origin: CodingRun, last: CodingRun, taskMode: PrBodyTaskMode, proof: string | null = null): string {
   const hostNames = boxHostNames();
   const body = composePullRequestBody({
     task: origin.task,
@@ -11637,7 +12535,15 @@ function prBody(origin: CodingRun, last: CodingRun, taskMode: PrBodyTaskMode): s
   // descriptions are the run's own words about its pages, and a page served on
   // the LAN is described by its address — so they are redacted too.
   const evidence = visualEvidenceSection(last, origin);
-  return withEvidenceSection(body, evidence === null ? null : redactForGitHub(evidence));
+  // The public part of the run's proof pack as it stands (publicProofFor):
+  // refreshed once the chain is over (refreshPrProof).
+  return withProofSection(withEvidenceSection(body, evidence === null ? null : redactForGitHub(evidence)), proof);
+}
+
+/** The public part of a run's proof pack as its project publishes it, ready for GitHub; null for none. */
+async function publicProofFor(run: CodingRun): Promise<string | null> {
+  const [section] = await publicProofSections([run.id], await proofProjectFor(run).catch(() => null));
+  return section ?? null;
 }
 
 /**
@@ -12197,6 +13103,8 @@ function noteReviewDecision(run: CodingRun, state: "clean" | "merged" | "needs_o
   // round re-arms the loop. A finish step's or a checker's stop is answered by
   // resuming the run (`fixRoundsOut`), whatever loop it had.
   if (stop && stop.source !== "review_loop") {
+    // The assistant's own run: it is asked when the run ends (askAssistantAtCap).
+    if (capStopIsAssistants(run)) return;
     openDecision(fixRoundsOutDecision({ runId: run.id, projectId: run.projectId, rounds: stop.rounds, max: stop.max }));
     return;
   }
@@ -12210,6 +13118,14 @@ function noteReviewDecision(run: CodingRun, state: "clean" | "merged" | "needs_o
     reason: asked,
     protectedBase,
   }));
+}
+
+/** What stops `answerReviewDecision` from acting on a run, or null — also what closes an entry nobody can answer (`decisionIsGone`). */
+function reviewAnswerRefusal(run: CodingRun | null | undefined, runId: string): string | null {
+  if (!run?.review) return `Run ${runId} has no review loop.`;
+  if (isReviewPending(run.review)) return `The review loop of run ${runId} is already going.`;
+  if (run.review.state === "merged") return "The pull request is already merged.";
+  return null;
 }
 
 /**
@@ -12231,11 +13147,10 @@ function noteReviewDecision(run: CodingRun, state: "clean" | "merged" | "needs_o
  * A loop that watches again takes the pull request back into its pending
  * phase, so its next ending settles it the way the first one did.
  */
-export async function answerReviewDecision(runId: string, choice: string): Promise<{ ok: boolean; detail: string | null }> {
+export async function answerReviewDecision(runId: string, choice: string, answerer = "the owner"): Promise<{ ok: boolean; detail: string | null }> {
   const run = loadRuns().find((r) => r.id === runId);
-  if (!run?.review) return { ok: false, detail: `Run ${runId} has no review loop.` };
-  if (isReviewPending(run.review)) return { ok: false, detail: `The review loop of run ${runId} is already going.` };
-  if (run.review.state === "merged") return { ok: false, detail: "The pull request is already merged." };
+  const refused = reviewAnswerRefusal(run, runId);
+  if (refused || !run?.review) return { ok: false, detail: refused };
   const prNumber = run.review.prNumber;
 
   if (choice === "mergeNow") {
@@ -12282,6 +13197,7 @@ export async function answerReviewDecision(runId: string, choice: string): Promi
       detail: null,
       // Its own merge, when it comes, is bound to the head its checks were read on.
       rearmedByAnswer: true,
+      anotherRoundBy: choice === "anotherRound" && answerer !== "the owner" ? answerer : null,
     };
     if (run.pr) run.pr = { ...run.pr, phase: "review", detail: null, endedAt: null };
     persist(true);
@@ -12578,6 +13494,7 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot): Promise<"st
     // one of the two readers has never seen this branch.
     fresh: fixPath.mode === "fresh",
     reviewBots: snapshot.reviewBots,
+    givenBy: live.review.anotherRoundBy,
   });
 
   try {
@@ -12605,6 +13522,7 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot): Promise<"st
         roundStartedAt: Date.now(),
         fixMode: fixPath.mode,
         fixDetail: fixPath.detail,
+        anotherRoundBy: null,
       };
       // One more round against the change's cap (TASK-3448). A record from
       // before the count starts it from the loop's own rounds.
@@ -12714,7 +13632,8 @@ export async function recordFixRound(runId: string, input: { source: FixRoundSou
   if (isReviewPending(origin.review)) settleReview(origin, "needs_owner", detail, "reviewRoundsOut");
   else {
     persist(true);
-    noteFixCapDecision(origin);
+    // The assistant's own run: it is asked when the run ends (askAssistantAtCap).
+    if (!capStopIsAssistants(origin)) noteFixCapDecision(origin);
   }
   console.error(`[coding-agent] ${origin.id} stopped at the fix-round cap (${decision.rounds} of ${decision.max}, ${input.source})`);
   return { action: "stop", rounds: decision.rounds, max: decision.max, detail };
@@ -12724,28 +13643,122 @@ export async function recordFixRound(runId: string, input: { source: FixRoundSou
  * The decision inbox's side of a cap stop no review loop was watching (TASK-3449):
  * a run whose pull request loop already ended asks on its review entry, any
  * other run on a `fixRoundsOut` entry under the same key — one entry per
- * change. A team's run is its team's to ask about (W5). Never throws.
+ * change. A team's run is its team's to ask about (W5). Never throws; false
+ * only when the entry could not be written.
  */
-function noteFixCapDecision(origin: CodingRun): void {
+function noteFixCapDecision(origin: CodingRun): boolean {
   const stop = origin.fixRounds?.stop;
-  if (!stop || origin.team || origin.reviewLoopOf) return;
+  if (!stop || origin.team || origin.reviewLoopOf) return true;
   // By what stopped it: only the loop's own round asks on the loop's entry,
   // whose One more round re-arms the loop. A finish step's or a checker's stop
   // is answered by resuming the run (`fixRoundsOut`), whatever loop it had.
   if (stop.source === "review_loop" && origin.review && origin.review.state !== "merged") {
     noteReviewDecision(origin, "needs_owner", "reviewRoundsOut");
-    return;
+    return true;
   }
-  openDecision(fixRoundsOutDecision({ runId: origin.id, projectId: origin.projectId, rounds: stop.rounds, max: stop.max }));
+  return openDecision(fixRoundsOutDecision({ runId: origin.id, projectId: origin.projectId, rounds: stop.rounds, max: stop.max })) !== null;
 }
 
 /**
- * Runs whose One more round (answerFixCapDecision) is starting: a launch that
+ * Tell the ASSISTANT that its own run stopped at the cap, in place of the
+ * owner's entry and notices (TASK-3924). Where no chat could be told — none
+ * asked for the run, or the send failed — the owner is asked as before.
+ */
+function askAssistantAtCap(run: CodingRun, at: number): void {
+  void announceCodingAgent(cloneRun(run)).catch((err: unknown) => {
+    console.error("[coding-agent] announce failed:", err instanceof Error ? err.message : err);
+  }).then((told) => settleCapWake(run.id, at, told === true));
+}
+
+/**
+ * The cap wakes this process sent, by run, for every copy of this module
+ * (process-store.ts): their own announce settles them, not the boot's look at
+ * what a restart cut off. `told` is null until that announce has ended.
+ */
+const capWakesHere = processStore("coding-agent:cap-wakes", () => new Map<string, { at: number; told: boolean | null }>());
+
+function markCapWake(run: CodingRun): void {
+  run.capWake = { at: run.completedAt ?? Date.now(), told: false };
+  capWakesHere.set(run.id, { at: run.capWake.at, told: null });
+}
+
+/**
+ * The end of `askAssistantAtCap`, or of one a restart cut off. A run resumed
+ * meanwhile has no stop left to ask about, unless its launch fails: then
+ * `launchOrPutBack` settles it again. An owner's entry that could not be
+ * written keeps the marker, so the next boot asks again.
+ */
+function settleCapWake(runId: string, at: number, told: boolean): void {
+  const sent = capWakesHere.get(runId);
+  if (sent?.at === at) sent.told = told;
+  const run = loadRuns().find((r) => r.id === runId);
+  if (!run || run.capWake?.at !== at || run.capWake.told) return;
+  if (!told && !noteFixCapDecision(run)) return;
+  run.capWake = told ? { at, told } : null;
+  persist(true);
+}
+
+/**
+ * Runs whose one more round (launchOrPutBack) is starting: a launch that
  * fails settles the record `failed` for a moment, and the normal settle would
  * merge that unverified copy home before the answer puts the run back as it
  * waited. Held until the launch is known to have started, or put back.
  */
 const capAnswerLaunching = new Set<string>();
+
+/**
+ * Resume a run that waits at the cap: the owner's answer, or the assistant's
+ * own resume of a run it was asked about. A launch that never started throws,
+ * and leaves the run as it waited, its unverified copy not merged home.
+ */
+async function launchOrPutBack(run: CodingRun, resume: () => Promise<CodingRun>): Promise<CodingRun> {
+  const runId = run.id;
+  // How it waited, for a launch that never started (below).
+  const waited = {
+    status: run.status, error: run.error, startedAt: run.startedAt, completedAt: run.completedAt, resumable: run.resumable, pauseReason: run.pauseReason, pr: run.pr,
+    fixRounds: run.fixRounds, capWake: run.capWake ? { ...run.capWake } : null,
+  };
+  const attempts = run.attempts.length;
+  capAnswerLaunching.add(runId);
+  try {
+    // A resume that found the run no longer waiting (stopped meanwhile) answers without throwing.
+    const resumed = await resume();
+    // The spawn returned, but the harness may still not start (its "error"
+    // comes after): then the run settles failed, and is put back as below.
+    if (resumed.status === "running" && !(await runLaunched(runId))) {
+      await waitForRunSettled(runId);
+      throw new CodingAgentError("not_ready", loadRuns().find((r) => r.id === runId)?.error ?? "its harness did not start");
+    }
+    return resumed;
+  } catch (err) {
+    // The launch never started: spawnOrSettle settled the record `failed`
+    // (its settle held off its copy: `capAnswerLaunching`). It is put back as
+    // it waited, resumable, so it can be answered again. An owner's Stop
+    // meanwhile (stopped) and a launch that went (running) stay.
+    await waitForRunSettled(runId);
+    const current = loadRuns().find((r) => r.id === runId);
+    if (current?.status === "failed") {
+      // The attempt the resume opened never ran: taken off again.
+      current.attempts.splice(attempts);
+      Object.assign(current, waited);
+      persist(true);
+      // Its wake's announce ended during the launch, when there was no stop to settle.
+      const sent = capWakesHere.get(runId);
+      if (sent && sent.told !== null) settleCapWake(runId, sent.at, sent.told);
+    }
+    throw err;
+  } finally {
+    capAnswerLaunching.delete(runId);
+  }
+}
+
+/** What stops `answerFixCapDecision` from acting on a run, or null — also what closes an entry nobody can answer (`decisionIsGone`). */
+function fixCapRefusal(run: CodingRun | null | undefined, runId: string): string | null {
+  if (!run) return `There is no coding run ${runId} any more.`;
+  if (!run.fixRounds?.stop) return `Run ${runId} is no longer stopped at the fix-round cap.`;
+  if (run.status !== "gave_up" && run.status !== "paused") return `Run ${runId} is ${run.status}, so it cannot be resumed for one more round.`;
+  return null;
+}
 
 /**
  * The answer "One more round" to a `fixRoundsOut` entry (coding-decision-effects.ts):
@@ -12756,17 +13769,13 @@ const capAnswerLaunching = new Set<string>();
  * checker judges it again when it settles, and the next finding stops it again. A resume that does not go
  * through gives the round back, so the stop and its entry stay as they were.
  */
-export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean; detail: string | null }> {
+export async function answerFixCapDecision(runId: string, answerer = "the owner"): Promise<{ ok: boolean; detail: string | null }> {
   const run = loadRuns().find((r) => r.id === runId);
-  if (!run) return { ok: false, detail: `There is no coding run ${runId} any more.` };
+  const refused = fixCapRefusal(run, runId);
+  if (refused || !run?.fixRounds?.stop) return { ok: false, detail: refused };
   const before = run.fixRounds;
-  const stop = before?.stop;
-  if (!before || !stop) return { ok: false, detail: `Run ${runId} is no longer stopped at the fix-round cap.` };
-  if (run.status !== "gave_up" && run.status !== "paused") return { ok: false, detail: `Run ${runId} is ${run.status}, so it cannot be resumed for one more round.` };
+  const stop = before.stop!;
   const max = before.used + 1;
-  // How it waited, for a launch that never started (below).
-  const waited = { status: run.status, error: run.error, completedAt: run.completedAt, resumable: run.resumable, pauseReason: run.pauseReason, pr: run.pr };
-  const attempts = run.attempts.length;
   run.fixRounds = countFixRound({ ...before, max, stop: null }, stop.source, max);
   persist(true);
   const giveBack = (why: string): { ok: false; detail: string } => {
@@ -12777,37 +13786,15 @@ export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean
     }
     return { ok: false, detail: `Run ${runId} could not be resumed: ${why}` };
   };
-  capAnswerLaunching.add(runId);
   try {
-    // A resume that found the run no longer waiting (stopped meanwhile) answers without throwing.
-    const resumed = await resumeRun(runId);
+    const resumed = await launchOrPutBack(run, () => resumeRun(runId, { answerer }));
     if (resumed.status !== "running") return giveBack(`it is ${resumed.status}.`);
-    // The spawn returned, but the harness may still not start (its "error"
-    // comes after): then the run settles failed, and is put back as below.
-    if (!(await runLaunched(runId))) {
-      await waitForRunSettled(runId);
-      throw new Error(loadRuns().find((r) => r.id === runId)?.error ?? "its harness did not start");
-    }
   } catch (err) {
-    // The launch never started: spawnOrSettle settled the record `failed`
-    // (its settle held off its copy: `capAnswerLaunching`). It is put back as
-    // it waited, resumable, so the owner can answer again. An owner's Stop
-    // meanwhile (stopped) and a launch that went (running) stay.
-    await waitForRunSettled(runId);
-    const current = loadRuns().find((r) => r.id === runId);
-    if (current?.status === "failed") {
-      // The attempt the resume opened never ran: taken off again.
-      current.attempts.splice(attempts);
-      Object.assign(current, waited);
-      persist(true);
-    }
     return giveBack(err instanceof Error ? err.message : String(err));
-  } finally {
-    capAnswerLaunching.delete(runId);
   }
   // What is still open goes as a message: a resume carries no checker's output.
   // Part of this answer (`answersDecision`): the run's own questions stay open, unanswered.
-  try { queueRunMessage(runId, `The owner gave this change one more fix round. Still open: ${stop.openPoint}`, { answersDecision: true }); } catch { /* the resume already carries the run on */ }
+  try { queueRunMessage(runId, `${answerer === "the owner" ? "The owner" : answerer} gave this change one more fix round. Still open: ${stop.openPoint}`, { answersDecision: true }); } catch { /* the resume already carries the run on */ }
   const resumed = loadRuns().find((r) => r.id === runId);
   if (resumed) {
     pushProgress(resumed, RUNNER_STEP.fixRound(max, max, stop.source));
@@ -12815,6 +13802,177 @@ export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean
   }
   console.error(`[coding-agent] ${runId} given one more fix round from the decision inbox (${max} in all)`);
   return { ok: true, detail: `Run ${runId} has one more fix round (${max} in all) and was resumed.` };
+}
+
+/**
+ * The run an inbox entry names, from the live list — the only one its answer
+ * can act on (an older run cannot be resumed or told): null when it is not
+ * there, undefined when that cannot be told — an empty or unreadable runs file
+ * reads as no runs at all, which says nothing about this one.
+ */
+export function decisionRun(runId: string): CodingRun | null | undefined {
+  const runs = loadRuns();
+  return runs.find((r) => r.id === runId) ?? (runs.length > 0 ? null : undefined);
+}
+
+/** A run that is starting, working or finishing: where it is going, an answer may be what moves it. */
+function runInMotion(run: CodingRun): boolean {
+  return run.status === "running" || run.status === "queued" || run.status === "finishing"
+    || runsInFinishSteps.has(run.id) || capAnswerLaunching.has(run.id);
+}
+
+/**
+ * A later run that took this run's work on: it resumed it, or forked from its
+ * branch. A checker, a review pass or a review round on its pull request (it
+ * delivers nothing of the run's own) does not, nor one no model has answered
+ * yet: it waits in the queue, or its launch can still fail (a session id alone
+ * comes before a refused sign-in). A fork leaves an entry of the review loop
+ * alone: that waits on the run's own pull request, which is still open.
+ */
+function laterRunCarriedOn(run: CodingRun, entry: DecisionEntry): boolean {
+  const branches = [run.worktree?.branch, run.pr?.branch].filter((b): b is string => typeof b === "string" && b !== "");
+  return loadRuns().some((r) => r.id !== run.id
+    && r.startedAt >= entry.createdAt
+    && !r.acceptanceOf && !r.reviewOf && !r.reviewLoopOf
+    && r.status !== "failed" && r.status !== "stopped"
+    && (r.status === "completed" || r.tokenBreakdown.output > 0 || live.get(r.id)?.sawModelAnswer === true)
+    && (r.resumedFrom === run.id
+      || (entry.effect !== "reviewLoop" && !!r.worktree?.base && branches.includes(r.worktree.base) && r.worktree.project === projectDirectoryOf(run))));
+}
+
+/** A folder certainly not there: one that cannot be read, or whose parent is away too (a drive not mounted), says nothing. */
+function folderCertainlyGone(directory: string): boolean {
+  try {
+    fs.statSync(directory);
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT" && fs.existsSync(path.dirname(directory));
+  }
+}
+
+/** A run's copy certainly not there, its parent or not (a dropped copy takes its folder along): one that cannot be read is not. */
+function copyCertainlyGone(directory: string): boolean {
+  try {
+    fs.statSync(directory);
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
+
+/**
+ * Whether a resume finds no folder to work in. A run's own copy that is gone is
+ * put back from its branch, or from its base when an empty branch was dropped
+ * (reopenWorktree, reopenRunFolders) — only its project gone too ends that.
+ */
+function runFolderGone(run: CodingRun): boolean {
+  const copies = run.multiFolder?.folders ?? (run.worktree ? [run.worktree] : null);
+  if (!copies) return folderCertainlyGone(run.directory);
+  return copies.some((c) => copyCertainlyGone(c.path) && folderCertainlyGone(c.project));
+}
+
+/**
+ * Whether an open entry of a run can no longer be acted on — true only when it
+ * is certain. The conditions are the ones its effect checks itself
+ * (coding-decision-effects.ts): `fixCapRefusal`, `reviewAnswerRefusal`,
+ * `resumableInPlace`, `runCanBeTold`, and a run's folder. Unknown is false.
+ */
+function decisionIsGone(entry: DecisionEntry): boolean {
+  if (!entry.runId) return false;
+  const run = decisionRun(entry.runId);
+  if (run === undefined) return false;
+  if (run === null) return true;
+  if (runInMotion(run)) return false;
+  if (laterRunCarriedOn(run, entry)) return true;
+  const folderGone = runFolderGone(run);
+  if (entry.effect === "reviewLoop") return run.pr?.phase === "merged" || reviewAnswerRefusal(run, run.id) !== null || folderGone;
+  if (entry.effect === "resumeRun") {
+    if (entry.reason === "fixRoundsOut") return run.pr?.phase === "merged" || fixCapRefusal(run, run.id) !== null || folderGone;
+    return !resumableInPlace(run.status, false) || folderGone;
+  }
+  if (entry.effect === "tellRun") return !runCanBeTold(run) || folderGone;
+  return false;
+}
+
+/**
+ * Close the open entries nobody can act on any more (supersedeUnactionable):
+ * at the events that make it so, when the open list is read, and on the slow
+ * sweep below. Reads the box's own records only — no network. Never throws.
+ */
+export async function closeStaleDecisions(): Promise<void> {
+  // A second server on the same data (serving only) leaves it to the main one, whose claims it cannot see.
+  if (process.env.CLAWBOX_SKIP_BOOT_JOBS === "1") return;
+  try {
+    const open = listDecisions({ status: "open", limit: 1_000 });
+    if (!open.length) return;
+    const team = open.some((e) => e.teamId) ? await import("@/lib/coding-team") : null;
+    supersedeUnactionable((e) => (e.teamId ? team?.teamDecisionGone(e) === true : decisionIsGone(e)));
+  } catch (err) {
+    console.error("[coding-agent] could not close the stale inbox entries:", err instanceof Error ? err.message : err);
+  }
+}
+
+const DECISION_PR_SWEEP_MS = 10 * 60_000;
+const DECISION_PR_LOOK_MS = 30 * 60_000;
+const DECISION_PR_READS = 3;
+const decisionPrLooks = new Map<string, number>();
+let decisionSweepTimer: ReturnType<typeof setInterval> | null = null;
+
+/**
+ * A pull request merged or closed by hand on GitHub: nothing polls the pull
+ * request of a run that stopped at a cap, so this reads those few — at most
+ * DECISION_PR_READS runs per sweep, each at most every DECISION_PR_LOOK_MS —
+ * and closes the entries of the ones GitHub says are over (a team's pull
+ * request likewise). A read that fails
+ * says nothing, and one says nothing about an entry opened while it was under
+ * way. Never from a request.
+ */
+export async function checkDecisionPullRequests(): Promise<void> {
+  let reads = 0;
+  const { loadBoard } = await import("@/lib/coding-team-board");
+  /** The pull request an entry waits on, as the record has it NOW — bound to its URL, never to what the folder's remote is today; null when it waits on none. */
+  const waitsOn = (e: DecisionEntry): { directory: string; number: number; repo: string } | null => {
+    let pr: { url: string | null } | null | undefined;
+    let directory: string;
+    if (e.teamId) {
+      const board = ["teamPrGreen", "teamPrLeftOpen", "teamCiRoundsOut"].includes(e.reason) ? loadBoard(e.teamId) : null;
+      if (!board) return null;
+      ({ pr, directory } = board);
+    } else {
+      const run = e.effect === "reviewLoop" || e.reason === "fixRoundsOut" ? loadRuns().find((r) => r.id === e.runId) : undefined;
+      if (!run || runInMotion(run)) return null;
+      pr = run.pr;
+      directory = projectDirectoryOf(run);
+    }
+    const at = /^https:\/\/([^/\s]+\/[^/\s]+\/[^/\s]+)\/pull\/(\d+)\/?$/.exec(pr?.url ?? "");
+    return at ? { directory, repo: at[1], number: Number(at[2]) } : null;
+  };
+  // The longest unread first, so every one gets its turn however many wait.
+  const lookedAt = (e: DecisionEntry) => decisionPrLooks.get(e.teamId ?? e.runId ?? "") ?? 0;
+  for (const entry of listDecisions({ status: "open", limit: 1_000 }).sort((a, b) => lookedAt(a) - lookedAt(b))) {
+    if (reads >= DECISION_PR_READS) return;
+    const pr = waitsOn(entry);
+    if (!pr || Date.now() - lookedAt(entry) < DECISION_PR_LOOK_MS) continue;
+    decisionPrLooks.set((entry.teamId ?? entry.runId)!, Date.now());
+    reads += 1;
+    const snapshot = await readPullRequest(pr.directory, pr.number, pr.repo);
+    if ("error" in snapshot || (snapshot.state !== "MERGED" && snapshot.state !== "CLOSED")) continue;
+    supersedeUnactionable((e) => {
+      const now = e.id === entry.id ? waitsOn(e) : null;
+      return now?.number === pr.number && now.repo === pr.repo;
+    });
+  }
+}
+
+/** Boot: clean what the old version left open, then keep looking slowly. Once; the timer never holds the process open. */
+export function watchStaleDecisions(): void {
+  if (decisionSweepTimer) return;
+  // A cap stop whose notice to the assistant the restart cut off: the owner is asked.
+  for (const run of loadRuns()) if (run.capWake && !capWakesHere.has(run.id)) settleCapWake(run.id, run.capWake.at, false);
+  const sweep = () => { void closeStaleDecisions().then(checkDecisionPullRequests).catch(() => { /* the next sweep looks again */ }); };
+  sweep();
+  decisionSweepTimer = setInterval(sweep, DECISION_PR_SWEEP_MS);
+  decisionSweepTimer.unref?.();
 }
 
 /**
@@ -12927,15 +14085,36 @@ export function reviewPassTask(finished: Pick<CodingRun, "filesTouched">): strin
 type ReviewPassOutcome = "started" | "skipped" | "refused";
 
 /**
+ * Has a review pass already completed on this run's chain (itself and the runs
+ * it resumed, 20 back), with nothing committed since? What stood when a pass
+ * began, and what it committed itself, is not new (TASK-1182).
+ */
+function reviewedAlready(finished: CodingRun, ownCommit: string | null): boolean {
+  const runs = loadRuns();
+  const passes: CodingRun[] = [];
+  let at: CodingRun | undefined = finished;
+  for (let hops = 0; at && hops <= 20; hops++) {
+    const { id, resumedFrom }: CodingRun = at;
+    passes.push(...runs.filter((r) => r.status === "completed" && (r.reviewOf === id || (r.id === id && r.reviewOf !== null))));
+    at = resumedFrom ? runs.find((r) => r.id === resumedFrom) : undefined;
+  }
+  if (passes.length === 0) return false;
+  const folderCommits = (run: CodingRun) => run.multiFolder?.folders.map((f) => f.commit) ?? [];
+  const reviewed = new Set(passes.flatMap((p) => [p.headAtStart, p.commit, ...folderCommits(p)]));
+  return [ownCommit, ...folderCommits(finished)].every((commit) => !commit || reviewed.has(commit));
+}
+
+/**
  * One automatic follow-up run when the owner has switched the review pass on.
  *
  * The guards make it a pass and never a loop: only after a run that COMPLETED
- * and touched files, and never after a run that is itself a review pass
- * (reviewOf set). startRun re-checks the owner's switch, readiness and the
- * one-run-at-a-time slot, so this can refuse for the same reasons any start
- * can — and a refusal is a logged line, never an error the settled run feels.
+ * and changed a file in its own folder or committed, never twice over the same
+ * work, and never after a run that is itself a review pass (reviewOf set).
+ * startRun re-checks the owner's switch, readiness and the one-run-at-a-time
+ * slot, so this can refuse for the same reasons any start can — and a refusal
+ * is a logged line, never an error the settled run feels.
  */
-async function maybeStartReviewPass(finished: CodingRun): Promise<ReviewPassOutcome> {
+async function maybeStartReviewPass(finished: CodingRun, ownCommit: string | null, wrote: string[]): Promise<ReviewPassOutcome> {
   if (finished.status !== "completed") return "skipped";
   if (finished.reviewOf !== null || finished.acceptanceOf !== null) return "skipped";
   // A review-loop turn has already had its work reviewed — by GitHub's own
@@ -12947,7 +14126,13 @@ async function maybeStartReviewPass(finished: CodingRun): Promise<ReviewPassOutc
   if (finished.team) return "skipped";
   // A draft round wrote its acceptance list, not the project: reviewed already.
   if (draftRoundSettle(finished)) return "skipped";
-  if (finished.filesTouched.length === 0) return "skipped";
+  // A file outside the run's folder is on the list as an absolute path
+  // (relativeToRun): a report written elsewhere is nothing a pass could review.
+  // Nor is a commit that holds only the favicons the box drew while it worked
+  // (one the run wrote itself is its work).
+  const inFolder = finished.filesTouched.filter((file) => !path.isAbsolute(file));
+  if (inFolder.length === 0 ? !ownCommit : inFolder.every((file) => BOX_FAVICONS.includes(file) && !wrote.includes(file))) return "skipped";
+  if (reviewedAlready(finished, ownCommit)) return "skipped";
   // The settle's own commit of this work failed (the folder belongs to another
   // repository, git refusing): the box has already said it cannot keep what a
   // pass would review, and the pass would resume into the same wall — 36 of
@@ -13392,6 +14577,11 @@ function draftRoundSettle(run: CodingRun): boolean {
 /** The builder's acceptance instruction for its next spawn, or null — none when the feature is off for it, none for a checker. */
 function acceptanceBriefOf(run: CodingRun): string | null {
   if (!run.acceptance || run.acceptanceOf !== null || run.readOnly) return null;
+  // A run on a coding machine has no evidence folder (REMOTE_RUN_BRIEF) and its
+  // argv names nothing of the box's: it works to a list it was handed, and is
+  // never asked to draft one there — the draft could not reach the box, and a
+  // run without one carries on without a list, as on the box.
+  if (run.machine && run.acceptance.checks.length === 0) return null;
   // A team's worker still drafts its list up front: the team takes it from the
   // worker's evidence folder for the task's reviewer (coding-team.ts), and a
   // team's run never reaches the settle that asks for one.
@@ -13713,6 +14903,7 @@ function startDraftRound(origin: CodingRun, finished: CodingRun, review: "skippe
 async function continueAcceptanceChain(finished: CodingRun, review: "skipped" | "refused", judged: DeliverableVerdict | null = null): Promise<void> {
   await maybeOpenPullRequest(finished, null, review);
   await enforceDeliverable(finished, null, review, judged);
+  await settleChainProofPack(finished, null);
   await settleRunCopies(finished);
 }
 
@@ -13731,8 +14922,10 @@ async function continueAcceptanceChain(finished: CodingRun, review: "skipped" | 
  *   hook says stop: `gave_up` (`giveUpOnChecks`).
  *
  * Never throws: it is the settle path of the run it checked.
+ * `afterRestart`: the boot sweep replays it (reconcileAcceptanceChecks), so a
+ * fix round it hands back is one whose secret values went with the last server.
  */
-async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "pause" | null): Promise<void> {
+async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "pause" | null, afterRestart = false): Promise<void> {
   // Whether what it held is confirmed gone (cleanupRunResources, or the boot
   // sweep's cleanupConfirmedAtRecovery), taken whatever happens below. None is
   // no confirmation: the checkout stays.
@@ -13835,7 +15028,7 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
     a.state = "failed";
     pushProgress(origin, RUNNER_STEP.acceptanceFailed(failed.length, results.length));
     persist(true);
-    await decideFailedChecks(origin, finished, failed);
+    await decideFailedChecks(origin, finished, failed, afterRestart);
   } catch (err) {
     console.error(`[coding-agent] ${origin.id}: acceptance verdict failed:`, err instanceof Error ? err.message : err);
     // Never left "checking": the run is told nothing was decided, and the
@@ -13858,8 +15051,10 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
  * instead. A round the cap already counted for this verdict — a restart came
  * between the count and the hand-back — is handed back as counted, never
  * counted again (checkerRoundCounted). Held in `acceptanceDeciding` by the caller.
+ * `afterRestart`: the boot sweep applies it, so the secret values the run's
+ * settle carried went with the last server, as a reattached run's did.
  */
-async function decideFailedChecks(origin: CodingRun, finished: CodingRun, failed: ReturnType<typeof failedChecks>): Promise<void> {
+async function decideFailedChecks(origin: CodingRun, finished: CodingRun, failed: ReturnType<typeof failedChecks>, afterRestart = false): Promise<void> {
   const a = origin.acceptance!;
   const deliverable = origin.deliverable;
   const openPoint = acceptanceOpenPoint(failed);
@@ -13884,9 +15079,15 @@ async function decideFailedChecks(origin: CodingRun, finished: CodingRun, failed
       if (deliverable && deliverable.kind !== "pr" && origin.attempts.some((x) => x.endedAt === null)) {
         closeAttempt(origin, origin.deliverableCheck?.ok === false ? origin.deliverableCheck.missing : null);
       }
+      // Its fix round's settle then has only what the resume re-resolved: its
+      // pack is built without the proof command and screenshots.
+      if (afterRestart) proofAfterRestart.add(origin.id);
       await resumeRun(origin.id, { acceptanceFix: { nudge: acceptanceNudge(failed, round), round } });
       return;
     } catch (err) {
+      // Not handed back: it ends here, as it would have without the restart —
+      // unless a child of it is running all the same, whose settle stays lost.
+      if (afterRestart && !live.has(origin.id)) proofAfterRestart.delete(origin.id);
       // The round could not be handed back (no slot, the folder gone): the
       // run ends here, resumable, as when the rounds are spent — and the
       // cap's count goes back to what it was, its line off the timeline.
@@ -13944,14 +15145,18 @@ async function giveUpOnChecks(origin: CodingRun, finished: CodingRun, failed: Re
   origin.resumable = true;
   origin.completedAt = origin.completedAt ?? Date.now();
   pushProgress(origin, RUNNER_STEP.finished(origin.status));
+  // On disk with the ending itself: a restart between the two would leave nobody asked.
+  if (capStopIsAssistants(origin)) markCapWake(origin);
   persist(true);
   console.error(`[coding-agent] ${origin.id} gave up: acceptance checks still failing (${failed.map((f) => f.id).join(", ")})`);
-  announceGatedRun(origin);
+  if (origin.capWake) askAssistantAtCap(origin, origin.capWake.at);
+  else announceGatedRun(origin);
   // The decision inbox: a missed deliverable is still giveUp's "try again?",
   // now that the checker judges it — unless the cap's stop opened its own entry.
   if (!origin.team && !origin.reviewLoopOf && !origin.fixRounds?.stop && failed.some((f) => f.id === DELIVERABLE_CHECK_ID)) {
     openDecision(deliverableDecision({ runId: origin.id, projectId: origin.projectId, attempts: origin.attempts.length }));
   }
+  await settleChainProofPack(finished, null);
   await settleRunCopies(finished);
 }
 
@@ -14075,9 +15280,9 @@ const runsInFinishSteps: Map<string, { stop: boolean }> =
  */
 const acceptanceDeciding: Set<string> = store.acceptanceDeciding ?? (store.acceptanceDeciding = new Set<string>());
 
-/** Are this run's finish steps running? Its record reads `finishing` meanwhile. */
+/** Is the box at work in this run's folder after its harness ended: its finish steps (its record reads `finishing` meanwhile), or its proof command and screenshots? */
 export function finishStepsRunning(runId: string): boolean {
-  return runsInFinishSteps.has(runId);
+  return runsInFinishSteps.has(runId) || proofInFolder.has(runId);
 }
 
 /**
@@ -14314,6 +15519,15 @@ export async function waitForRunHome(runId: string, timeoutMs: number = RUN_SETT
       id = pass.id;
     }
     const a = loadRuns().find((r) => r.id === runId)?.acceptance;
+    // A draft round handed to the builder's own session (startDraftRound) and
+    // not started yet: the record still reads completed while the hand-off —
+    // the resume's slot, folder and secrets — holds the chain open. Waited for
+    // until it has started, or could not and carried the chain on; then looked
+    // at again. Taken as over, a team's single run was judged still landing.
+    if (a?.draftTurn === "pending" && acceptanceDeciding.has(runId) && left() > 0) {
+      while (acceptanceDeciding.has(runId) && left() > 0) await wait(Math.min(left(), 100));
+      continue;
+    }
     if (!a || (a.state !== "checking" && a.state !== "fixing") || left() <= 0) {
       // A verdict already in: the checker's own settle (the pull request, the
       // deliverable gate, the copies) may still be going — joined, bounded.
@@ -14360,6 +15574,9 @@ export async function waitForRunSettled(runId: string, timeoutMs: number = RUN_S
     clearTimeout(timer);
   }
 }
+
+/** A continuation of a run whose settle outlasted the wait for it: refused, not started in a folder that settle still works in. */
+const stillSettlingError = () => new CodingAgentError("busy", "That run is not done yet: the box is still finishing it (its commit, pull request and proof pack). Try again in a few minutes.");
 
 /** A plain wait. NOT `unref`ed: the point of this path is that a caller can
  *  wait for it, and an unref'd timer cannot keep the loop alive to do that. */
@@ -14675,7 +15892,12 @@ function accountSwitchContinuation(run: CodingRun, why: AccountTrouble["kind"] =
       : "the Anthropic account this run was using reached its usage limit";
   return `Your previous turn was cut off because ${cause}.`
     + " ClawBox has moved the run to another Anthropic account; the session, the folder, the branch and everything you have done are unchanged."
-    + ` Continue the task exactly where the transcript leaves off — do not start over and do not repeat work that is already done. Your evidence folder is ${artifactsDir(run.id)}.`;
+    + ` Continue the task exactly where the transcript leaves off — do not start over and do not repeat work that is already done.${evidenceNote(run)}`;
+}
+
+/** A continuation's sentence naming the run's evidence folder; none for a run on a coding machine, which has none (REMOTE_RUN_BRIEF). */
+function evidenceNote(run: Pick<CodingRun, "id" | "machine">, lead = " "): string {
+  return run.machine ? "" : `${lead}Your evidence folder is ${artifactsDir(run.id)}.`;
 }
 
 /**
@@ -14755,6 +15977,8 @@ async function continueOnAnotherAccount(
   // the pool knows? Null when the pool could not be read at all.
   let otherAccountOk: boolean | null = null;
   try {
+    // A run on a coding machine never goes on with a sign-in: it cannot travel (prepareRunAccount).
+    if (run.machine) for (const account of await readAccounts()) if (account.kind === "login") exclude.add(account.id);
     const answer = await prepareAccount({ exclude, prefer: prefer ? { id: prefer, refused: held } : null, model: limitModelOf(run, why.kind === "limit" ? why.found : null) });
     prepared = answer.prepared;
     if (prefer && prepared?.account.id !== prefer) {
@@ -14771,6 +15995,20 @@ async function continueOnAnotherAccount(
     console.error(`[coding-agent] ${run.id}: the Anthropic account pool could not be read:`, err instanceof Error ? err.message : err);
   }
   if (run.status !== "running" || live.has(run.id)) return;
+
+  // A run on a coding machine whose process the BOX ended (a swap's move, the
+  // owner's test limit), or whose ssh itself was lost (REMOTE_LOST_EXIT) after
+  // its harness said it was refused or limited: its ssh is gone, its harness
+  // there may not be. Never a second one in that workspace — it ends as a
+  // machine lost, and its team ends what is left of it there, brings its work
+  // back and offers it again. (RUN_SCRIPT also ends an earlier process in the
+  // workspace before it starts one.)
+  if (run.machine && (state.accountMove || state.simulatedLimit || exitCode === REMOTE_LOST_EXIT)) {
+    // No machine name in it: a name can read as a transient failure (`isTransientFailure`), whose retry would start it there again.
+    state.forcedAccountFailure = `The run was moved off its Anthropic account and is not started again where its first process may still be running: handled as if ${REMOTE_NOT_READY}.`;
+    finishRun(run, state, exitCode);
+    return;
+  }
 
   // The local-only AI lock (TASK-2501) went on while this run waited for an
   // account: no new process is started on a cloud model. The run ends failed,
@@ -15086,6 +16324,11 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       // Why, recorded at the gesture — see requestEnd. `?? owner` covers a
       // pause signalled by a path that never went through requestEnd.
       run.pauseReason = state.pauseReason ?? { kind: "owner" };
+      // Its ssh ended before the stop on its machine answered (requestEnd).
+      if (state.remoteStopPending && run.machine) {
+        state.remoteStopPending = false;
+        pushProgress(run, `Paused, but its processes on ${run.machine.name} are not confirmed stopped yet: they may still be working there until the stop answers.`);
+      }
     } else if (state.endRequested === "stop") {
       run.status = "stopped";
       run.error = run.error ?? "Stopped before it finished.";
@@ -15166,7 +16409,16 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
         run.error = `OpenAI turned this run away at its usage limit; it should be back at about ${formatResetClock(resetsAt)}: ${state.codexLimit}`.slice(0, MAX_ERROR_CHARS);
         if (run.sessionId) run.resumable = true;
       } else if (run.status === "failed" && state.codexAuth) {
-        run.error = `OpenAI did not accept this ClawBox's credential (${state.codexAuth}). Reconnect OpenAI in the Coding Agent app → Settings.`.slice(0, MAX_ERROR_CHARS);
+        // On the shared sign-in only the gateway may renew the token: Codex
+        // got an access token alone and does not try (coding-openai.ts). The
+        // copy may be gone by now — taken away at the spawn-time pass because
+        // the gateway's renewal failed — so no key and no own login says it.
+        // A copy still there whose token ran out during the run is not a
+        // refused sign-in: the same words as at the spawn gate.
+        const fix = !runOpenAIKey.has(run.id) && !hasCodexLogin()
+          ? sharedChatGPTExpired() ? OPENAI_SHARED_EXPIRED : "The ChatGPT sign-in from Settings → Providers was refused or has run out: sign in to ChatGPT again in Settings → Providers, or save an OpenAI API key in the Coding Agent app → Settings."
+          : "Reconnect OpenAI in the Coding Agent app → Settings.";
+        run.error = `OpenAI did not accept this ClawBox's credential (${state.codexAuth}). ${fix}`.slice(0, MAX_ERROR_CHARS);
       }
     }
     // ClawBox AI refused the run's MODEL calls because one of its rolling
@@ -15252,7 +16504,10 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
         // below read the status. `null` — the pool has not been read since
         // boot — goes the slow way, which settles the pause itself if it must.
         const another = run.anthropicAccount ? anotherAccountLikely(run.anthropicAccount, Date.now(), limitModelOf(run, accountLimit)) : false;
-        if (another === false) {
+        // Never a pause for a run on a coding machine the box's test limit ended, or
+        // whose ssh was lost: its resume would start it again where its first process
+        // may still run. The continuation ends it as a machine lost (continueOnAnotherAccount).
+        if (another === false && !(run.machine && (state.simulatedLimit || exitCode === REMOTE_LOST_EXIT))) {
           const resetsAt = earliestAccountReset(run.anthropicAccount, accountLimit.until, limitModelOf(run, accountLimit));
           run.status = "paused";
           run.resumable = true;
@@ -15296,6 +16551,9 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   const carriedMcp = runMcpPlan.get(run.id);
   // …and an `openai` run's key, for the retry.
   const carriedOpenAIKey = runOpenAIKey.get(run.id);
+  // …and every value its redaction table held (the account's token, the
+  // OpenAI key, the MCP servers' credentials), for its proof pack's scrub.
+  const carriedScrub = runSecretsOf(run.id);
   // …and its process group, which the cleanup forgets once it has signalled
   // it: the prune below waits for that group to be gone.
   const settledGroup = run.pgid;
@@ -15330,6 +16588,8 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       : accountDecision === "auth"
         ? { kind: "auth", text: accountAuthText ?? "" }
         : { kind: "moved" };
+    // The next stretch's table holds the next account's token only: this stretch's values stay for the pack's scrub.
+    if (carriedScrub.length > 0) proofScrub.set(run.id, [...(proofScrub.get(run.id) ?? []), ...carriedScrub]);
     trackSettleWork(continueOnAnotherAccount(run, state, exitCode, why, carriedSecrets, carriedAccount, carriedMcp));
     return;
   }
@@ -15359,6 +16619,8 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     pushProgress(run, RUNNER_STEP.contextCompacted(attempt, MAX_CONTEXT_RECOVERIES, overflow.context, overflow.window));
     persist(true);
     console.error(`[coding-agent] ${run.id}: the provider refused a request past the context window (${overflow.context ?? "?"} of ${overflow.window ?? "?"} tokens); carrying on in session ${run.sessionId}, compacted, with replies of at most ${maxReplyTokens} tokens (attempt ${attempt} of ${MAX_CONTEXT_RECOVERIES})`);
+    // …and its values stay for the pack's scrub: a dated copy past its day is not carried on below.
+    if (carriedScrub.length > 0) proofScrub.set(run.id, [...(proofScrub.get(run.id) ?? []), ...carriedScrub]);
     // The same run's next stretch of the same work: the same credentials,
     // less a dated copy whose day ended meanwhile (see the retry below).
     if (carriedSecrets || carriedAccount || carriedMcp || carriedOpenAIKey) {
@@ -15366,7 +16628,7 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     }
     runContextReply.set(run.id, maxReplyTokens);
     try {
-      spawnOrSettle(run, run.sessionId, state.tools, state.settings, contextRecoveryContinuation(artifactsDir(run.id)), true);
+      spawnOrSettle(run, run.sessionId, state.tools, state.settings, contextRecoveryContinuation(run.machine ? null : artifactsDir(run.id)), true);
       // A model has answered this run — a million tokens of it — so the
       // harness-fault verdict must judge the carry-on with the stretch before
       // it, as it does the transient retry's (TASK-1320): a refusal before the
@@ -15419,6 +16681,10 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     // does: the harness never started, so nothing happened that a second
     // attempt could trip over — and this one goes without the flag.
     && (isTransientFailure(run.error) || state.scopeRefused || state.streamInputRefused)
+    // A coding machine that DROPPED the run (ssh's own exit) is the team's to
+    // place again (coding-team.ts finishWork), never this retry's: it would
+    // go back to the same dead machine.
+    && !(run.machine && exitCode === REMOTE_LOST_EXIT)
     // An outgrown window is never a blink, and its numbers may hold a "503".
     && !contextOverflowed
     && run.filesTouched.length === 0
@@ -15516,7 +16782,8 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // Claude Code's harness only: a Codex run that could not get an answer is
   // OpenAI's or the Codex CLI's to explain, and a fault recorded for it would
   // refuse every Claude run on the box for nothing.
-  const harnessVerdict = run.status === "failed" && !runsOnCodex(run.provider)
+  // Nor a run on a coding machine: its harness is that machine's, not this box's.
+  const harnessVerdict = run.status === "failed" && !runsOnCodex(run.provider) && !run.machine
     ? classifyHarnessFailure(run.error, { tokensUsed: spawnTokens, sawModelAnswer: state.sawModelAnswer })
     : null;
   if (harnessVerdict === "run_failure") {
@@ -15532,7 +16799,8 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       // that should be in the log rather than inferred from behaviour.
       console.warn("[coding-agent] could not persist the harness fault:", err instanceof Error ? err.message : err);
     });
-  } else if (run.status === "completed") {
+  } else if (run.status === "completed" && !run.machine) {
+    // A run on a coding machine proves that machine's harness, not this box's.
     // The only proof that matters. A box that was refusing runs because of a
     // fault is plainly working now, so the fault goes rather than waiting out
     // its clock.
@@ -15580,12 +16848,20 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // Read now, not after the commit below: the owner's Kill clears it while the
   // group it named may still be on its way out.
   const leftRunning = run.leftover;
+  // Read before the commit lists its files too: what the run's own tools wrote.
+  const wrote = [...run.filesTouched];
   // The settle's own question about it, when it is still being asked
   // (noteRunLeftover): its answer, not the provisional one, decides below.
   const leftoverCheck = leftoverChecks.get(run.id);
   // Until the wake below, a wait that begins now waits too (waitForRun): the
   // status already says settled, the branch does not have the work yet.
   store.unannounced.add(run.id);
+  // Its pack is owed from here (settleProofPack): on the record before any
+  // write of the settled status, so a restart first still finishes it.
+  if (settled !== "paused") run.proofPending = true;
+  // …and a pause holding secret values — this stretch's, an earlier pause's, or ones a restart lost — says so until the run settles, for a restart before its Resume (reconcileAfterRestart).
+  if (settled !== "paused") delete run.pausedWithSecrets;
+  else if (carriedScrub.length > 0 || (proofScrub.get(run.id)?.length ?? 0) > 0 || proofAfterRestart.has(run.id)) run.pausedWithSecrets = true;
   trackSettleWork((async () => {
     try {
       await adoptRunBranchWork(run);
@@ -15629,6 +16905,18 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
         const pruned = await pruneArtifacts(run.id);
         if (pruned.length > 0) pushProgress(run, RUNNER_STEP.evidencePruned(prunedPaths(pruned)));
       }
+      // The proof pack, before anyone is told the run finished: a team's run
+      // is complete here (its copy goes the moment its team is woken); a
+      // chain's origin gets what is known now, and its complete pack once the
+      // chain is over (settleChainProofPack). Not for a pause: it is not over.
+      // A pause keeps its values for that pack: its Resume is handed only what resolves then.
+      const scrub = [...(proofScrub.get(run.id) ?? []), ...carriedScrub, ...Object.entries(carriedSecrets ?? {}).map(([name, value]) => ({ name, value }))];
+      if (settled === "paused") proofScrub.set(run.id, scrub);
+      else {
+        // Taken again by the chain's origin and a review pass (settleProofPack); no other run keeps it.
+        proofScrub.delete(run.id);
+        await settleProofPack(run, state.endRequested, scrub);
+      }
       pushProgress(run, settled === "paused" ? RUNNER_STEP.paused : RUNNER_STEP.finished(settled));
       persist(true);
     } finally {
@@ -15646,7 +16934,7 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     // that is gone. The planner works in the project itself and keeps them.
     try {
       if (run.team && run.team.role !== "planner") return;
-      await reviewAndShip(run, state.endRequested);
+      await reviewAndShip(run, state.endRequested, wrote);
     } finally {
       // The copies the owner limited to this one run go once it is over — here,
       // at the END of the chain and not at the settle above it: the deliverable
@@ -15928,6 +17216,49 @@ function writeCodexRules(runId: string): void {
   }
 }
 
+/**
+ * A run on a coding machine (coding-machines-remote.ts): its own argv as it
+ * makes sense there — output format, permission mode, step cap, effort, brief
+ * (with the remote note), session — and nothing that names the box: no MCP
+ * config, no hooks, no evidence folder, no CPU budget or run-notes channel,
+ * no browser block. Its tool rules are the command fences alone; the file
+ * deny rules are about the box's own stores.
+ */
+function remoteRunArgs(runArgs: RunArgsOptions): string[] {
+  const effort = runArgs.provider && runArgs.effort ? effortOnProvider(runArgs.provider, runArgs.effort) : runArgs.effort;
+  const tail = runArgs.readOnly
+    ? { allowed: [...READ_ONLY_TOOLS.split(","), ...READ_ONLY_GIT_RULES], disallowed: READ_ONLY_BASH_DENYLIST }
+    : { allowed: ["Bash(*)", ...(effort === ULTRACODE_EFFORT ? [WORKFLOW_TOOL] : []), TMP_READ_RULE], disallowed: [...BASH_KILL_DENYLIST, ...(runArgs.run?.team ? TEAM_MERGE_DENYLIST : [])] };
+  // No app styles brief either: it tells the run to fetch the kit from the box's own loopback.
+  const local = buildRunArgs({ ...runArgs, mcp: null, skills: null, hookSettings: null, cpuBudget: null, lessonChannel: false, visual: false, appStyles: false, allowRules: [] });
+  return remoteClaudeArgs(local, tail, REMOTE_RUN_BRIEF);
+}
+
+/**
+ * The env block of a run on a coding machine — what scripts/claude-ds would
+ * export for its provider, with the commit identity and the owner's secrets
+ * exactly as this spawn's own environment carries them. Throws (with
+ * REMOTE_NOT_READY, so the team re-places it) when the credential cannot
+ * travel: a Claude Code sign-in, no ClawBox AI token.
+ */
+function remoteRunEnvBlock(run: CodingRun, runEnv: Record<string, string>, credential: AnthropicCredential | null, proxy: { baseUrl: string; token: string } | null): string {
+  let travel: RemoteCredential | null = null;
+  if (run.provider === "anthropic" && credential?.secret && (credential.kind === "api_key" || credential.kind === "oauth")) travel = { kind: credential.kind, secret: credential.secret };
+  else if (run.provider === "clawbox-ai" && proxy) travel = { kind: "proxy", baseUrl: proxy.baseUrl, token: proxy.token };
+  if (!travel) throw new Error(`The run's ${run.provider} credential cannot travel to ${run.machine?.name ?? "its machine"}, so ${REMOTE_NOT_READY}.`);
+  const pass: Record<string, string> = {};
+  // The reply cap of a context recovery (buildRunEnv's maxReplyTokens) travels too: without it the compaction fails again.
+  for (const name of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "CLAUDE_CODE_MAX_OUTPUT_TOKENS"]) if (runEnv[name]) pass[name] = runEnv[name];
+  for (const [name, value] of Object.entries(runSecretEnv.get(run.id) ?? {})) if (runEnv[name] === value) pass[name] = value;
+  return envBlock(remoteRunEnv({
+    credential: travel,
+    model: runEnv.CLAUDE_DS_MODEL || defaultModelForProvider(run.provider) || ECONOMY_MODELS["clawbox-ai"],
+    smallModel: runEnv.CLAUDE_DS_SMALL_MODEL || ECONOMY_MODELS["clawbox-ai"],
+    effort: runEnv.CLAUDE_DS_EFFORT ?? null,
+    pass,
+  }));
+}
+
 function spawnRun(
   run: CodingRun,
   resumeSessionId: string | null,
@@ -15957,6 +17288,19 @@ function spawnRun(
   const reviewedSeparately = run.reviewPass || run.reviewOf !== null || run.acceptanceOf !== null || run.team !== null;
   // An `openai` run is the Codex CLI, not Claude Code (src/lib/coding-codex.ts).
   const codex = runsOnCodex(run.provider);
+  // A team's run PLACED ON A CODING MACHINE (coding-machines-remote.ts): the
+  // same process plumbing, with `ssh` to its workspace there as the process.
+  // Its connection was prepared on the async path (prepareRunSecrets); without
+  // one it never starts — least of all on the box, in a worktree that is not
+  // where its work is.
+  const remote = run.machine ? remoteSpawnOf(run.id) : null;
+  if (run.machine && (!remote || codex)) throw new Error(`The run was placed on ${run.machine.name}, but ${REMOTE_NOT_READY}.`);
+  // Remote machines switched off since the team's check (the secrets and the
+  // history policy were read in between): nothing starts there — the team
+  // gives the checkout back and starts the run on the box.
+  if (run.machine && configGetKnownSync(CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY).value !== true) {
+    throw new Error(`Remote machines were switched off before the run started on ${run.machine.name}: handled as if ${REMOTE_NOT_READY}.`);
+  }
   // Streaming input unless this box's harness has been caught refusing the
   // flag (coding-run-messages.ts). It is what keeps the harness's stdin open
   // for the life of the run, so a message the owner sends at minute three can
@@ -15978,7 +17322,8 @@ function spawnRun(
   // clock, which is how a settle — or the next server, after a restart —
   // finds the clock from the unit on the record (commandClockOfUnit).
   const spawnToken = Date.now().toString(36);
-  const hookSettings = codex ? null : spawnHookSettings(run, spawnToken);
+  // Nor on a machine: its hooks are scripts on the box.
+  const hookSettings = codex || remote ? null : spawnHookSettings(run, spawnToken);
   run.midTurn = hookSettings !== null && hookSettings.inbox;
   // The CPU budget frozen at start; a record from before it existed gets the
   // lone-run figure rather than none.
@@ -15995,7 +17340,7 @@ function spawnRun(
   // 0600 file the harness reads at start; the settle deletes it. A run whose
   // project ticked nothing has no plan, writes nothing and keeps today's argv.
   removeRunMcpConfigs(run.id);
-  const mcpPlan = run.readOnly ? undefined : runMcpPlan.get(run.id);
+  const mcpPlan = run.readOnly || remote ? undefined : runMcpPlan.get(run.id);
   const runMcp: RunMcpArgs | null = mcpPlan && !codex
     ? {
         configFile: writeRunMcpConfig(run.id, buildRunMcpFileConfig({ id: run.id, directory: run.directory, media: run.media, team: run.team, readOnly: run.readOnly, ...(run.provider === "anthropic" ? { seesImages: true } : {}) }, mcpPlan, { visual: runHoldsVisualTools(run.visual), solo: !run.team && !run.readOnly })),
@@ -16004,11 +17349,22 @@ function spawnRun(
         readOnlyTools: mcpPlan.readOnlyTools,
       }
     : null;
-  const runArgs: RunArgsOptions = { resumeSessionId, maxTurns: settings.maxTurns, effort: settings.effort, readOnly: run.readOnly, extraBrief: run.extraBrief, experience: run.experienceBrief, reviewedSeparately, draftPullRequests, allowRules: run.allowRules, provider: run.provider, streamInput, hookSettings: hookSettings?.json ?? null, cpuBudget, runNotes, lessonChannel: !run.readOnly && !run.acceptanceOf && runNotesHaveRoom(projectNotes), appStyles: run.visual === true || /\bapps?\b/i.test(run.task) || APP_STYLE_NAMED_RE.test(run.task), run: { id: run.id, directory: run.directory, media: run.media, team: run.team }, visual: run.visual, pullRequestMentioned: mentionsPullRequest(run.task), mcp: runMcp, acceptance: acceptanceBriefOf(run), noEdits: run.acceptanceOf !== null };
+  const runArgs: RunArgsOptions = { resumeSessionId, maxTurns: settings.maxTurns, effort: settings.effort, readOnly: run.readOnly, extraBrief: run.extraBrief, experience: run.experienceBrief, reviewedSeparately, draftPullRequests, allowRules: run.allowRules, provider: run.provider, streamInput, hookSettings: hookSettings?.json ?? null, cpuBudget, runNotes, lessonChannel: !run.readOnly && !run.acceptanceOf && runNotesHaveRoom(projectNotes), appStyles: run.visual === true || /\bapps?\b/i.test(run.task) || APP_STYLE_NAMED_RE.test(run.task), run: { id: run.id, directory: run.directory, media: run.media, team: run.team }, visual: run.visual, pullRequestMentioned: mentionsPullRequest(run.task), mcp: runMcp, skills: codex || remote ? null : spawnSkills(run, hookSettings?.json ?? null), acceptance: acceptanceBriefOf(run), noEdits: run.acceptanceOf !== null };
   if (codex) writeCodexRules(run.id);
+  // On a machine: the run's own argv as it makes sense there, behind ssh.
+  // Its copy of the project there is the folder it starts in (REMOTE_RUN_BRIEF),
+  // at a path the box does not know: the box's paths of the project — and of a
+  // worktree of it, the run's own — in its argv (the brief, its acceptance
+  // checks) and its task are said relative to that folder.
+  const onMachine = (text: string): string => (remote ? toFolderPaths(text, worktreeProject(run.directory) ?? run.directory, ".") : text);
+  const remoteSsh = remote ? remoteSpawnCommand(run.id, remoteRunArgs(runArgs).map(onMachine)) : null;
+  if (remote && !remoteSsh) throw new Error(`The run was placed on ${run.machine?.name}, but ${REMOTE_NOT_READY}.`);
   const dropped = codex
     ? buildCodexSpawnArgv(tools.setprivPath, buildCodexRunArgs({ ...runArgs, model: run.requestedModel ?? defaultModelForProvider(run.provider) ?? DEFAULT_OPENAI_MODEL, readOnlyTools: mcpPlan?.readOnlyTools === true }))
-    : buildSpawnArgv(tools.setprivPath, buildRunArgs(runArgs));
+    : remoteSsh
+      // The same capability drop in front of ssh as in front of the wrapper.
+      ? { bin: tools.setprivPath, argv: [...CAPABILITY_DROP_ARGS, remoteSsh.bin, ...remoteSsh.argv] }
+      : buildSpawnArgv(tools.setprivPath, buildRunArgs(runArgs));
   // One evidence path everywhere — env, MCP config and --add-dir must never
   // disagree about where it is. Creation is best-effort: the MCP layer also
   // mkdirs lazily, so a failure here degrades evidence, never the run.
@@ -16052,11 +17408,17 @@ function spawnRun(
   // once the child's fate is known — see auditRunHandOff.
   const handOff = runHandOffOf(run.id);
   let child: ChildProcess;
+  // A run on a machine: its credential, its commit identity and the owner's
+  // secrets as the env block its bootstrap reads off stdin (never argv, never
+  // a file there) — and ssh's own environment for the process here.
+  let remoteBlock: string | null = null;
   try {
+    if (remoteSsh) remoteBlock = remoteRunEnvBlock(run, runEnv, account?.credential ?? null, remote?.proxy ?? null);
     // Inside the `try`: the handoff can throw (a full disk, a folder it cannot
     // make), and the `finally` must still close the two logs opened above. The
     // settle path takes any file it did write (removeCredentialHandoffs).
-    if (account) runEnv.CLAUDE_DS_ANTHROPIC_CREDENTIAL_FILE = writeCredentialHandoff(run.id, account.credential);
+    if (account && !remoteSsh) runEnv.CLAUDE_DS_ANTHROPIC_CREDENTIAL_FILE = writeCredentialHandoff(run.id, account.credential);
+    const spawnEnv: Record<string, string> = remoteSsh ? { ...(remoteSsh.env as Record<string, string>) } : runEnv;
     // An `openai` run on the owner's saved key: the one variable `codex exec`
     // authenticates with. Codex keeps it from the commands the run starts
     // (shell_environment_policy, coding-codex.ts) and the redaction table holds
@@ -16078,7 +17440,7 @@ function spawnRun(
       // `scopeEnv` adds the one variable systemd-run needs from a SYSTEM service
       // — the user runtime dir it composes the bus address from — and nothing
       // else: the run's environment is still built from scratch, not inherited.
-      env: (unit ? scopeEnv(runEnv) : runEnv) as NodeJS.ProcessEnv,
+      env: (unit ? scopeEnv(spawnEnv) : spawnEnv) as NodeJS.ProcessEnv,
       detached: true,
       // `spawn` dups these into the child before it returns, which is why the
       // `finally` below may close this process's copies at once.
@@ -16253,15 +17615,19 @@ function spawnRun(
   // file names up front opens them rather than globbing for them. Said even
   // when nothing was staged, because "you were given nothing" is what stops a
   // run hunting for a picture the assistant only meant to generate.
-  const inputsNote = runInputsNote(run);
-  const firstTurn = stdinText ?? (resumeSessionId
-    ? `${run.task}\n\n[ClawBox harness: this continuation is a NEW run. Its evidence folder is ${artifactsDir(run.id)} — save screenshots and report.md there, not in any previous run's folder. ${inputsNote}]`
-    : `${run.task}\n\n[ClawBox harness: ${folderListing(run.directory)} ${multiFolderNote(run)}${inputsNote}]`);
+  // A run on a machine has neither folder (REMOTE_RUN_BRIEF): neither is named to it.
+  const inputsNote = remote ? "" : runInputsNote(run);
+  const firstTurn = onMachine(stdinText ?? (resumeSessionId
+    ? `${run.task}\n\n[ClawBox harness: this continuation is a NEW run.${remote ? "" : ` Its evidence folder is ${artifactsDir(run.id)} — save screenshots and report.md there, not in any previous run's folder. ${inputsNote}`}]`
+    : `${run.task}\n\n[ClawBox harness: ${`${folderListing(run.directory)} ${multiFolderNote(run)}${inputsNote}`.trimEnd()}]`));
   try {
     child.stdin?.on("error", () => {
       // EPIPE when the wrapper dies before reading the task; `exit` reports it.
       state.stdinOpen = false;
     });
+    // A run on a machine: its env block goes first on the same pipe, read and
+    // exported by the bootstrap there, which then execs Claude Code on the rest.
+    if (remoteBlock !== null) child.stdin?.write(remoteBlock);
     if (streamInput) {
       // One JSON line, and the pipe stays open. The CLI answers the turn and
       // then waits for more — which is what `afterTurn` closes, once there is
@@ -16393,6 +17759,31 @@ function deliverRunMessages(run: CodingRun, state: LiveRun): RunMessageDelivery 
   if (state.midTurn && state.turnOpen && postQueuedToInbox(run, state) > 0) return "after_tool_call";
   if (state.midTurn && state.turnOpen && state.inboxPosted.size > 0) return "after_tool_call";
   return flushRunMessages(run, state) > 0 ? "delivered" : "next_start";
+}
+
+/**
+ * This spawn's skills folder (src/lib/coding-run-skills.ts), or null: the
+ * experiment is off, no skill is switched on, or the run is one that only
+ * reads or judges. Codex has no such tool and a coding machine not the folder,
+ * so those spawns never ask. A folder that cannot be made costs the run its
+ * skills, never its start.
+ */
+function spawnSkills(run: CodingRun, hookSettings: string | null): RunSkills | null {
+  if (run.readOnly || run.acceptanceOf !== null || isTeamChecker(run)) return null;
+  if (configGetKnownSync(`${PREFERENCE_KEY_PREFIX}${CODING_SKILLS_FLAG_PREF}`).value !== true) return null;
+  const enabled = enabledCodingSkillsFrom(configGetKnownSync(CODING_AGENT_SKILLS_CONFIG_KEY).value);
+  if (enabled.length === 0) return null;
+  const folder = `${run.id}.skills-${randomBytes(6).toString("hex")}`;
+  try {
+    ensureArtifactsDir(run.id);
+    return writeRunSkills(path.join(STREAM_DIR, folder), artifactsDir(run.id), enabled, harnessStateDir(run.provider), hookSettings);
+  } catch (err) {
+    console.error(`[coding-agent] ${run.id}: starting without its skills:`, err instanceof Error ? err.message : err);
+    // What was already written: the run reads its evidence folder.
+    removeRunMcpConfigFile(folder);
+    removeRunMemory(run.id);
+    return null;
+  }
 }
 
 /** The spawn's `--settings` hooks, or null when the hook script is not in this checkout. */
@@ -16703,7 +18094,8 @@ async function teamStillWorkingOn(branch: string): Promise<boolean> {
 function liveRunsIn(directory: string): CodingRun[] {
   // A run whose finish steps work in it counts too, one sharing the folder
   // included (TASK-3760) — for the folder only: it holds no harness slot.
-  return loadRuns().filter((r) => (isLive(r.status) || r.status === "finishing" || runsInFinishSteps.has(r.id)) && r.directory === directory);
+  // So does one whose proof command and screenshots the box is taking there.
+  return loadRuns().filter((r) => (isLive(r.status) || r.status === "finishing" || finishStepsRunning(r.id)) && r.directory === directory);
 }
 
 /**
@@ -17046,7 +18438,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
   // later ("The current working directory was deleted", 0 s in). Not the
   // automatic review pass nor a review-loop turn: those are started BY that
   // settle, and waiting on it from inside would wait on itself.
-  if (resumeRunId && input.reviewOf == null && input.reviewLoopOf == null) await waitForRunSettled(resumeRunId);
+  if (resumeRunId && input.reviewOf == null && input.reviewLoopOf == null && !(await waitForRunSettled(resumeRunId))) throw stillSettlingError();
   const previous = resumeRunId ? loadRuns().find((r) => r.id === resumeRunId) ?? null : null;
 
   // WHICH ACCOUNT THIS RUN WILL USE, worked out before the spawn gate rather
@@ -17120,7 +18512,11 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       // simply finished — and continuing it is what carries the built-up context
       // into a follow-up ("fix these review findings", the automatic review
       // pass). A stopped run, or a failure that is not a ceiling, starts fresh.
-      resumeSessionId = input.freshSession === true
+      // A run that ran on a coding machine left its session THERE: continued
+      // on the box (no team placement carried forward, as a team's re-ask
+      // does), it starts a fresh session — the box cannot resume that one.
+      const sessionLeftOnMachine = placedMachineFrom(previous.machine) !== null && !(input.team && placedMachineFrom(input.machine));
+      resumeSessionId = input.freshSession === true || sessionLeftOnMachine
         ? null
         : previous.resumable || previous.status === "completed" ? previous.sessionId : null;
       inherited = { provider: previous.provider, model: previous.requestedModel };
@@ -17204,11 +18600,14 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     }
     // Nor does a run on the box's own engine (noCloudMediaOnLocalEngine).
     noCloudMediaOnLocalEngine(settings.provider, settings);
+    const folderProject = await folderProjectFor({ projectId, directory }, previous);
     const run = newRunRecord({
       ...(queuedRunId ? { id: queuedRunId } : announcedId ? { id: announcedId } : {}),
       task,
       directory,
       projectId,
+      folderProject,
+      projectInstance: await projectInstanceFor({ projectId, folderProject }, previous),
       source: input.source,
       status: "running",
       settings,
@@ -17221,6 +18620,8 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       reviewRound: typeof input.reviewRound === "number" && input.reviewRound > 0 ? Math.floor(input.reviewRound) : null,
       team: input.team ?? null,
       modelRole,
+      // A team's placement (coding-team.ts); the spawn does not read it yet.
+      machine: input.team ? placedMachineFrom(input.machine) : null,
       readOnly: input.readOnly === true,
       extraBrief: typeof input.extraBrief === "string" && input.extraBrief.trim() ? input.extraBrief.trim() : null,
       cpuBudget,
@@ -17409,6 +18810,11 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     // Read before the insert, never between it and the write: the insert and
     // persist are one synchronous step (see the runs store).
     const history = await getHistoryPolicy().catch(abandon);
+    try {
+      refuseHeldFolder(run.directory, chainOriginOf(input), input.team ?? null, input.readOnly === true);
+    } catch (err) {
+      abandon(err);
+    }
     const list = loadRuns();
     // A QUEUED run's turn: this record takes the queued one's place, with what
     // it was told while it waited and the steps it already showed — never a
@@ -17604,6 +19010,30 @@ async function ownerOrRoleProvider(role: ModelRole | null): Promise<CodingProvid
   return resolveRoleRun(role, owner, defaultModelForProvider(owner), DEFAULT_EFFORT, await getRunRoleModels()).provider;
 }
 
+/**
+ * Whether a team's `role` can run on a coding machine (coding-machines-remote.ts):
+ * its provider's credential must be able to TRAVEL there by environment —
+ * the ClawBox AI token, or an Anthropic API key or account token in the pool.
+ * A Claude Code sign-in on the box, the box's own engine and the Codex CLI
+ * cannot: such a run stays on the box (`not_remote_capable`), decided before
+ * a machine is acquired. Never throws.
+ */
+export async function remoteCapableRole(role: ModelRole): Promise<boolean> {
+  try {
+    const provider = await ownerOrRoleProvider(role);
+    if (provider === "clawbox-ai") {
+      const token = await configGet("clawai_token");
+      return typeof token === "string" && token.trim().length > 0;
+    }
+    if (provider === "anthropic") {
+      return (await readAccounts()).some((a) => a.status !== "revoked" && a.status !== "expired" && (a.kind === "api_key" || a.kind === "oauth"));
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 async function readRunSettings(): Promise<RunSettings> {
   const [provider, effort, maxTurns, generateImages, generateAudio, reviewPass, allowRules, locked, acceptance, acceptanceMinFiles] = await Promise.all([
     getCodingProvider(), getEffort(), getMaxTurns(), getGenerateImages(), getGenerateAudio(), getReviewPass(),
@@ -17682,6 +19112,10 @@ function newRunRecord(fields: {
   task: string;
   directory: string;
   projectId: string | null;
+  /** `folderProjectFor`'s answer for this start. */
+  folderProject?: string;
+  /** `projectInstanceFor`'s answer for this start; a draft gets its own when it starts. */
+  projectInstance?: string;
   source: CodingRunSource;
   status: "running" | "draft" | "queued";
   settings: RunSettings;
@@ -17691,6 +19125,8 @@ function newRunRecord(fields: {
   team?: RunTeam | null;
   /** The role the settings were resolved for — a team's run, or a team's plan folded into one run. */
   modelRole?: ModelRole | null;
+  /** The coding machine a team placed the run on; absent or null on the box. */
+  machine?: PlacedMachine | null;
   readOnly?: boolean;
   extraBrief?: string | null;
   cpuBudget?: number | null;
@@ -17708,6 +19144,8 @@ function newRunRecord(fields: {
     task: fields.task,
     directory: fields.directory,
     projectId: fields.projectId,
+    ...(fields.folderProject ? { folderProject: fields.folderProject } : {}),
+    ...(fields.projectInstance ? { projectInstance: fields.projectInstance } : {}),
     source: fields.source === "owner" ? "owner" : "agent",
     status: fields.status,
     startedAt: now,
@@ -17717,6 +19155,8 @@ function newRunRecord(fields: {
     provider: fields.settings.provider,
     requestedModel: fields.settings.model,
     modelRole: fields.modelRole ?? null,
+    // Written only for a run placed off the box: a run on the box is the record it always was.
+    ...(fields.machine ? { machine: { id: fields.machine.id, name: fields.machine.name } } : {}),
     // Chosen at each spawn from the pool (prepareRunSecrets), not here.
     anthropicAccount: null,
     accountSwitches: [],
@@ -17824,14 +19264,27 @@ function insertRun(list: CodingRun[], run: CodingRun, policy: HistoryPolicy = ST
   retainRuns(list, policy);
 }
 
+/** The runs a queued continuation will resume: kept, and listed, until it has started or been canceled (TASK-4006). */
+function resumedByQueue(list: CodingRun[]): Set<string> {
+  return new Set(list.flatMap((run) => (run.status === "queued" && run.queued?.start?.resumeRunId ? [run.queued.start.resumeRunId] : [])));
+}
+
 function retainRuns(list: CodingRun[], policy: HistoryPolicy): void {
   // A standard box never asks the disk anything — its trim is the one it
   // always had.
   const low = policy.mode !== "standard" && isDiskLow(diskSpace());
-  while (list.length > MAX_RUNS_KEPT) {
-    const idx = findLastFinished(list);
+  // A queued continuation starts from its original's record: it stays until the
+  // continuation has started or been canceled, however long the queue (TASK-4006).
+  const resumed = resumedByQueue(list);
+  // Queued runs, and the originals they resume, are left out of the count: any
+  // number may wait now, and they must not push the finished history out of
+  // the list (TASK-4006).
+  let kept = list.filter((run) => run.status !== "queued" && !resumed.has(run.id)).length;
+  while (kept > MAX_RUNS_KEPT) {
+    const idx = findLastFinished(list, resumed);
     if (idx < 0) break;
     const [leaving] = list.splice(idx, 1);
+    kept -= 1;
     if (!low && keepsOlderRuns(policy) && writeOlderRun(leaving as unknown as HistoryRecord)) continue;
     dropRun(leaving);
   }
@@ -17897,19 +19350,27 @@ function folderPresent(directory: string): boolean {
 function heldOn(r: CodingRun): boolean {
   // A run whose finish steps are running is not history either: its record reads `finishing` meanwhile.
   if (runsInFinishSteps.has(r.id)) return true;
+  // …nor one whose proof pack is still to be written at its settle (finishRun
+  // reads it settled before it wakes the waiters) or is being written: the
+  // write would make its evidence folder again.
+  if (store.unannounced.has(r.id) || proofPackWriting.has(r.id)) return true;
   // …nor one whose acceptance checker is still to answer: its verdict, and the
   // removal of the checker's checkout, are written onto this record — nor one
   // whose checker's verdict is being applied (acceptanceDeciding): its chain
   // (pull request, gate, notice), or the fix round or the giving up, still
   // writes onto it.
   if (r.acceptance?.state === "checking" || r.acceptance?.state === "fixing" || acceptanceDeciding.has(r.id)) return true;
+  // …nor a queued one, whatever its folder says: its turn settles it, with the
+  // reason, and gives back what it claimed (TASK-4006).
+  if (r.status === "queued") return true;
   return holdsResumableSession(r.status) && (isLive(r.status) || folderPresent(r.directory));
 }
 
 /** The oldest run that is history — see heldOn for what is not, and
  *  isPrPending for the run that has settled but is still being watched. */
-function findLastFinished(list: CodingRun[]): number {
+function findLastFinished(list: CodingRun[], keep: ReadonlySet<string> = new Set()): number {
   for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (keep.has(list[i].id)) continue;
     // `heldOn`, not `isHeld`: a run that GAVE UP is settled, but its session is
     // intact and its card offers Resume, so trimming it to make room for a new
     // run would take that session and its evidence folder with it — unasked,
@@ -17934,6 +19395,29 @@ function requestEnd(run: CodingRun, state: LiveRun, kind: "stop" | "pause"): voi
   // shutting down. finishRun applies it if the pause is what actually lands.
   if (kind === "pause") state.pauseReason = takePauseReason(state);
   pushProgress(run, kind === "stop" ? RUNNER_STEP.stopRequested : RUNNER_STEP.pauseRequested);
+  if (kind === "pause" && run.machine) {
+    // A run on a coding machine (TASK-3655) — one the last web server started
+    // too: its processes THERE are ended first, and the pause lands as its ssh
+    // then ends. One that could not be ended there is said in its feed — its
+    // next start, harvest or wipe there ends it — and its ssh is ended anyway:
+    // a pause (the local-only AI lock's too) never leaves the run's process on
+    // the box going.
+    // Its ssh may end on its own before the stop answers: the pause then lands
+    // saying the processes there are not confirmed stopped (finishRun), and
+    // this says how it ended.
+    const where = run.machine.name;
+    state.remoteStopPending = true;
+    trackSettleWork(stopRemoteRun(run).then((stopped) => {
+      const landed = state.remoteStopPending === false;
+      state.remoteStopPending = undefined;
+      if (!stopped) pushProgress(run, `Its processes on ${where} could not be stopped there: they may still be working until the run is resumed, closed or wiped there.`);
+      else if (landed) pushProgress(run, `Its processes on ${where} are stopped there now.`);
+      if (live.get(run.id) === state) endProcess(state);
+      persist();
+    }));
+    persist();
+    return;
+  }
   endProcess(state);
   persist();
 }
@@ -17993,6 +19477,9 @@ export function stopRun(id: string): CodingRun {
     run.completedAt = run.completedAt ?? Date.now();
     // The book is closed on the pause, so its reason describes nothing now.
     run.pauseReason = null;
+    // Its pack is owed (settleProofPack below), across a restart too.
+    run.proofPending = true;
+    delete run.pausedWithSecrets;
     // A pause left the group alone (a paused run may be resumed into the same
     // folder, and anything it started is still wanted); closing the book on it
     // is where that stops being true.
@@ -18012,8 +19499,14 @@ export function stopRun(id: string): CodingRun {
     persist(true);
     wakeWaiters(id);
     // The pause kept the worktree for its Resume; the stop is where its work
-    // is parked on the branch, unmerged, like any stopped run's.
-    trackSettleWork(settleRunCopies(run), run.id);
+    // is parked on the branch, unmerged, like any stopped run's. First its
+    // proof pack, which finishRun skipped for the pause: written as a Stop's
+    // (no proof command, no screenshots), and its chain's origin completed.
+    trackSettleWork((async () => {
+      await settleProofPack(run, "stop", []);
+      await settleChainProofPack(run, "stop");
+      await settleRunCopies(run);
+    })(), run.id);
     // A paused REVIEW PASS is what its origin's finish notice was held back
     // for (deliverableGateApplies), and the gate that releases it skipped the
     // pause. A running pass's Stop reaches it through finishRun; this one is
@@ -18111,8 +19604,10 @@ export function runMessageRevision(runId: string): number {
  *
  * `fromTeammate`: a coding team's sibling message (coding-team.ts) — words from
  * another run, which answer nothing the run asked the owner.
+ *
+ * `fromAssistant`: the box's own assistant sent it, not a person signed in.
  */
-export function queueRunMessage(id: string, text: unknown, opts: { fromTeammate?: boolean; answersDecision?: boolean } = {}): { run: CodingRun; delivered: boolean; delivery: RunMessageDelivery; messageId: string } {
+export function queueRunMessage(id: string, text: unknown, opts: { fromTeammate?: boolean; answersDecision?: boolean; fromAssistant?: boolean } = {}): { run: CodingRun; delivered: boolean; delivery: RunMessageDelivery; messageId: string } {
   const run = loadRuns().find((r) => r.id === id);
   if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
   if (!holdsResumableSession(run.status)) {
@@ -18132,8 +19627,9 @@ export function queueRunMessage(id: string, text: unknown, opts: { fromTeammate?
   // Whatever the run asked the owner before this has had its answer, or been
   // overtaken by it: its open inbox questions close (coding-decisions.ts).
   // An inbox answer (`answersDecision`) is the answer to ONE entry, which its
-  // claim already closed: the run's other questions are still open.
-  if (!opts.fromTeammate && !opts.answersDecision) {
+  // claim already closed: the run's other questions are still open. So they are
+  // when the assistant says what one more round is to fix, whoever was asked.
+  if (!opts.fromTeammate && !opts.answersDecision && !(opts.fromAssistant && run.status === "gave_up" && capStopIsAssistants(run))) {
     supersedeDecisions({ runId: id, reasons: ["runQuestion", "teamQuestion"] });
     runMessageRevisions.set(id, (runMessageRevisions.get(id) ?? 0) + 1);
   }
@@ -18237,8 +19733,11 @@ function singleFlight(id: string, transition: () => Promise<CodingRun>): Promise
  * where the transcript left off. Runs through the same gates a start does —
  * the owner's switch, readiness, the capability drop, one run at a time.
  */
-export function resumeRun(id: string, opts: { automatic?: boolean; acceptanceFix?: AcceptanceFixRound } = {}): Promise<CodingRun> {
-  return singleFlight(id, () => resumeRunOnce(id, opts.automatic === true, opts.acceptanceFix ?? null));
+export function resumeRun(id: string, opts: { automatic?: boolean; acceptanceFix?: AcceptanceFixRound; answerer?: string } = {}): Promise<CodingRun> {
+  const resume = () => singleFlight(id, () => resumeRunOnce(id, opts.automatic === true, opts.acceptanceFix ?? null, opts.answerer));
+  // One more round on a cap stop the assistant was asked about.
+  const asked = loadRuns().find((r) => r.id === id && r.capWake);
+  return asked ? launchOrPutBack(asked, resume) : resume();
 }
 
 /**
@@ -18255,17 +19754,23 @@ interface AcceptanceFixRound {
   draft?: boolean;
 }
 
+/** The statuses `resumeRun` takes on in place (and, for the box's own acceptance round, a completed one). */
+function resumableInPlace(status: CodingRunStatus, acceptanceRound: boolean): boolean {
+  return status === "paused" || status === "gave_up" || (acceptanceRound && status === "completed");
+}
+
 /**
  * `automatic` is the BOX resuming a run that was waiting for an Anthropic
  * limit to reset (TASK-902) — not the owner pressing Resume. So it is not an
  * attempt of theirs (the attempt count stays what it was), the permission rules
  * the run was started with stay frozen, and the run is told the limit reset
- * rather than that somebody resumed it.
+ * rather than that somebody resumed it. `answerer`: whose answer in the decision
+ * inbox resumed it, as the run is told.
  */
-async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRound | null = null): Promise<CodingRun> {
+async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRound | null = null, answerer = "the owner"): Promise<CodingRun> {
   // The pause's own settle first — its commit and what it decides about the
   // worktree — for the reason `startRun` waits for a resumed run's (see there).
-  await waitForRunSettled(id);
+  if (!(await waitForRunSettled(id))) throw stillSettlingError();
   const run = loadRuns().find((r) => r.id === id);
   if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
   if (run.status === "running") return cloneRun(run);
@@ -18275,7 +19780,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
   // that session is the one thing that helps. It is the only other status this
   // accepts, and the card's Resume button on a `gave_up` run is this call.
   // ...and a completed one the box hands its failed acceptance checks back to.
-  const resumable = (status: CodingRunStatus) => status === "paused" || status === "gave_up" || (fix !== null && status === "completed");
+  const resumable = (status: CodingRunStatus) => resumableInPlace(status, fix !== null);
   if (!resumable(run.status)) {
     throw new CodingAgentError("invalid", "Only a paused run, or one that gave up, can be resumed in place. Start a new run instead.");
   }
@@ -18360,6 +19865,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     const live = loadRuns().find((r) => r.id === id);
     if (!live || live !== run || !resumable(run.status)) {
       dropRunSecrets(run.id);
+      forgetRemoteSpawn(run.id);
       runSecretScopes.delete(run.id);
       runSecretExpiry.delete(run.id);
       // Only what THIS resolve claimed: the copies a stopped run's own settle
@@ -18375,6 +19881,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     // and the spawn below, so there is no gap left to start a cloud process in.
     try {
       assertCodingAgentUnlockedSync(run.provider);
+      refuseHeldFolder(run.directory, chainOriginOf(run) ?? run.id, run.team ?? null, run.readOnly === true);
     } catch (err) {
       // Nothing has been flipped, so the only thing to give back is what the
       // preparation just handed this run: the tables in memory, the one-run
@@ -18388,6 +19895,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
       run.secretNames = secretNamesBefore;
       run.anthropicAccount = accountBefore;
       dropRunSecrets(run.id);
+      forgetRemoteSpawn(run.id);
       runSecretScopes.delete(run.id);
       runSecretExpiry.delete(run.id);
       // Only what THIS resolve claimed: `endRunSecrets` would take the paused
@@ -18422,6 +19930,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     // stop is over, and so is its entry; the cap stays (TASK-3449).
     const capStopped = gaveUp && !!run.fixRounds?.stop;
     if (capStopped && run.fixRounds) run.fixRounds = { ...run.fixRounds, stop: null };
+    run.capWake = null;
     if (!automatic) openAttempt(run);
     if (fix?.draft && run.acceptance) run.acceptance.draftTurn = "running";
     // The box's own resume after a limit carries the paused turn on as it was:
@@ -18435,9 +19944,10 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
       run.acceptance.fixRounds += 1;
       run.acceptance.state = "fixing";
     }
+    const byOwner = answerer === "the owner";
     pushProgress(run, fix
       ? (fix.draft ? RUNNER_STEP.acceptanceDraftRound(fix.round.round, fix.round.max) : RUNNER_STEP.acceptanceFixRound(fix.round.round, fix.round.max))
-      : automatic ? RUNNER_STEP.resumedAfterLimit : RUNNER_STEP.resumedByOwner);
+      : automatic ? RUNNER_STEP.resumedAfterLimit : byOwner ? RUNNER_STEP.resumedByOwner : RUNNER_STEP.resumedBy(answerer));
     persist(true);
     console.error(`[coding-agent] ${run.id} resumed ${fix?.draft ? "to write its acceptance checks" : `from ${fix ? "failed acceptance checks" : gaveUp ? "giving up" : automatic ? "waiting for an Anthropic limit to reset" : "pause"}`}`);
     // Resumed, however it came about: its "try again?" is answered.
@@ -18460,14 +19970,14 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     const continuation = !run.sessionId
       ? undefined
       : fix
-        ? `${fix.nudge}\n\nYour evidence folder is ${artifactsDir(run.id)}.`
+        ? `${fix.nudge}${evidenceNote(run, "\n\n")}`
       : failedOnChecks.length
-        ? `${acceptanceNudge(failedOnChecks)}\n\nThe owner resumed this run themselves. Your evidence folder is ${artifactsDir(run.id)}.`
+        ? `${acceptanceNudge(failedOnChecks)}\n\n${byOwner ? "The owner" : answerer} resumed this run themselves.${evidenceNote(run)}`
       : missing && deliverable
-        ? `${completionNudge(deliverable, missing)}\n\nThe owner resumed this run themselves. Your evidence folder is ${artifactsDir(run.id)}.`
+        ? `${completionNudge(deliverable, missing)}\n\n${byOwner ? "The owner" : answerer} resumed this run themselves.${evidenceNote(run)}`
         : automatic
-          ? `You were paused because every Anthropic account on this ClawBox had reached its usage limit. The limit has reset and you are resumed in the same session. Continue the task where the transcript leaves off; do not start over. Your evidence folder is ${artifactsDir(run.id)}.`
-          : `You were ${gaveUp ? "stopped short and have been resumed by the owner" : "paused by the owner and are now resumed"} in the same session. Continue the task where the transcript leaves off; do not start over. Your evidence folder is ${artifactsDir(run.id)}.`;
+          ? `You were paused because every Anthropic account on this ClawBox had reached its usage limit. The limit has reset and you are resumed in the same session. Continue the task where the transcript leaves off; do not start over.${evidenceNote(run)}`
+          : `You were ${gaveUp ? `stopped short and have been resumed by ${answerer}` : `paused by the owner and are now resumed${byOwner ? "" : ` by ${answerer}`}`} in the same session. Continue the task where the transcript leaves off; do not start over.${evidenceNote(run)}`;
     spawnOrSettle(run, run.sessionId, tools, { effort: run.effort, maxTurns: run.maxTurns }, continuation);
     return cloneRun(run);
   } finally {
@@ -18502,6 +20012,7 @@ export async function createDraftRun(input: StartRunInput): Promise<CodingRun> {
     task,
     directory,
     projectId,
+    folderProject: await folderProjectFor({ projectId, directory }, null),
     source: input.source,
     status: "draft",
     settings,
@@ -18591,6 +20102,8 @@ async function startDraftRunOnce(id: string): Promise<CodingRun> {
     run.media = { images: settings.generateImages, audio: settings.generateAudio };
     // A multi-folder run's folder is no repository (its copies are, one each).
     run.headAtStart = run.multiFolder ? null : await headCommitShort(run.directory);
+    run.projectInstance = await projectInstanceFor(run, null);
+    refuseHeldFolder(run.directory, run.id, run.team ?? null, run.readOnly === true);
     run.status = "running";
     run.queued = null;
     run.startedAt = Date.now();
@@ -18614,11 +20127,6 @@ async function startDraftRunOnce(id: string): Promise<CodingRun> {
 
 // ─── The run queue ───────────────────────────────────────────────────────────
 
-/**
- * Runs that may wait for a slot at once. A queue is a promise to start each
- * of them, unattended, in order; beyond this, the caller is told to wait.
- */
-export const MAX_QUEUED_RUNS = 10;
 /** How soon the queue looks again after it stopped for something that clears by itself — the switch off, the harness not ready. */
 export const QUEUE_RETRY_MS = 60_000;
 /** Refusals that are the BOX's state, not the run's: the queue waits them out rather than failing the run. */
@@ -18628,13 +20136,21 @@ const QUEUE_WAITS: ReadonlySet<CodingAgentErrorKind> = new Set(["disabled", "not
  * Is anything in the queue able to start as the box stands? A cloud entry the
  * lock refuses is not (TASK-2501 PR-E): with the lock on, the owner asks for
  * the box's own engine, and answering "you are behind a run that never starts"
- * is a queue that refuses work the box can do.
+ * is a queue that refuses work the box can do. Nor is an `openai` entry whose
+ * sign-in has run out or is gone (TASK-3883), as the pump would find it.
  */
 async function hasQueuedRunsThatCanStart(): Promise<boolean> {
   const queued = queuedRuns();
   if (queued.length === 0) return false;
-  if (!(await isCloudAiLocked())) return true;
-  return queued.some((r) => r.provider === undefined || providersUnderLock(true).includes(r.provider));
+  const locked = await isCloudAiLocked();
+  let openaiOut = false;
+  if (queued.some((r) => r.provider === "openai")) {
+    await refreshSharedChatGPT();
+    const openai = await getOpenAIConnection();
+    openaiOut = !openai.connected || (openai.source === "shared" && sharedChatGPTExpired());
+  }
+  return queued.some((r) => !(openaiOut && r.provider === "openai")
+    && (!locked || r.provider === undefined || providersUnderLock(true).includes(r.provider)));
 }
 
 /** The queued runs in the order they start in: the order they were asked for. */
@@ -18649,19 +20165,70 @@ export function queuePosition(id: string): number | null {
 }
 
 /**
+ * Refuse a start that asks for what a running or queued run already does: a
+ * fresh run with the same task in the same project, or a second resume of a run
+ * another one is already resuming (TASK-1189). A start still under way counts:
+ * its record comes only after its worktree. The box's own follow-ups neither
+ * ask nor count, and a request the start itself will refuse is left to it.
+ * A promise only when the task matches and the folders have to be compared:
+ * every other start is announced without waiting.
+ */
+function refuseDuplicateStart(input: StartRunInput): Promise<void> | void {
+  if (isBoxWrittenTask(input) || input.fixCi === true) return;
+  const refuse = (id: string, status: string): never => {
+    throw new CodingAgentError("busy", `Coding run ${id} is already doing this task (${status}). Wait for it, or stop it first.`);
+  };
+  const seedOf = (start: StartRunInput) => (typeof start.resumeRunId === "string" ? start.resumeRunId.trim() : "");
+  const runs = loadRuns().filter((r) => (isLive(r.status) || r.status === "queued") && !isBoxWrittenTask(r));
+  const starts = [...(store.startsUnderWay ?? [])].filter(([, start]) => !isBoxWrittenTask(start));
+  const seed = seedOf(input);
+  if (seed) {
+    const run = runs.find((r) => r.resumedFrom === seed);
+    if (run) refuse(run.id, run.status);
+    const start = starts.find(([, s]) => seedOf(s) === seed);
+    if (start) refuse(start[0], "starting");
+    return;
+  }
+  const taskOf = (start: StartRunInput) => { try { return normalizeTask(start.task); } catch { return null; } };
+  const task = taskOf(input);
+  if (task === null) return;
+  const sameRuns = runs.filter((r) => r.task === task);
+  const sameStarts = starts.filter(([, s]) => !seedOf(s) && taskOf(s) === task);
+  if (sameRuns.length === 0 && sameStarts.length === 0) return;
+  const folderOf = (start: StartRunInput) => resolveWorkingDirectory(start).then((r) => r.directory, () => null);
+  return (async () => {
+    const folder = await folderOf(input);
+    if (folder === null) return;
+    const run = sameRuns.find((r) => projectDirectoryOf(r) === folder);
+    if (run) refuse(run.id, run.status);
+    for (const [id, start] of sameStarts) if ((await folderOf(start)) === folder) refuse(id, "starting");
+  })();
+}
+
+/**
  * Start a run, or QUEUE it when the box is already running every run the
  * owner allows: the run route's start (owner and MCP bearer alike), so a
  * second ask is never refused with CONFLICT for want of a slot. In order — a
  * start while runs are waiting goes behind them, even when a slot just freed.
+ * Any number may wait (TASK-4006).
  * Every other refusal (the switch, readiness, a bad folder) is still a refusal.
  */
 export async function startOrQueueRun(input: StartRunInput): Promise<{ run: CodingRun; queued: boolean }> {
+  const duplicate = refuseDuplicateStart(input);
   // ANNOUNCED before the first await: the runs list shows this start from
   // the moment the request arrived (src/lib/coding-start-phase.ts), under the
   // id its record will carry, and walks its steps — the checks, the worktree,
   // the launch — until that record is written. A team's run is its team's
   // card's to show, and a queued run's start already has a record.
   const announced = input.team || input.queuedRunId ? null : (announcedRunId(input) ?? newRunId());
+  // Counted before that comparison waits, so two at once see each other.
+  if (announced) (store.startsUnderWay ??= new Map()).set(announced, input);
+  try {
+    if (duplicate) await duplicate;
+  } catch (err) {
+    if (announced) store.startsUnderWay?.delete(announced);
+    throw err;
+  }
   if (announced) {
     beginCodingStart({
       id: announced,
@@ -18694,6 +20261,7 @@ export async function startOrQueueRun(input: StartRunInput): Promise<{ run: Codi
     }
     throw err;
   } finally {
+    if (announced) store.startsUnderWay?.delete(announced);
     if (announced && !failed) endCodingStart(announced);
   }
 }
@@ -18735,10 +20303,8 @@ async function queueRun(input: StartRunInput): Promise<CodingRun> {
   }
   const task = normalizeTask(input.task, isBoxWrittenTask(input));
   requireExperience(input.experience);
+  const givenEffort = requireEffort(input.effort);
   requireBaseBranch(input.baseBranch);
-  if (queuedRuns().length >= MAX_QUEUED_RUNS) {
-    throw new CodingAgentError("busy", `There are already ${MAX_QUEUED_RUNS} coding runs waiting for a slot on this ClawBox. Wait for the queue to move, or ask the owner to cancel one.`);
-  }
   const resumeRunId = typeof input.resumeRunId === "string" ? input.resumeRunId.trim() : "";
   let directory: string;
   let projectId: string | null;
@@ -18767,8 +20333,9 @@ async function queueRun(input: StartRunInput): Promise<CodingRun> {
   // queued record keeps it, and its start hands it on.
   const origin = startOrigin(input, seed);
   const settings = await applyProviderChoice(await readRunSettings(), input, inherited);
+  if (givenEffort) settings.effort = givenEffort;
   const announcedId = announcedRunId(input);
-  const run = newRunRecord({ ...(announcedId ? { id: announcedId } : {}), task, directory, projectId, source: input.source, status: "queued", settings, deliverable: requireDeliverable(input), acceptance: runAcceptanceFor(settings, input) });
+  const run = newRunRecord({ ...(announcedId ? { id: announcedId } : {}), task, directory, projectId, folderProject: await folderProjectFor({ projectId, directory }, seed), source: input.source, status: "queued", settings, deliverable: requireDeliverable(input), acceptance: runAcceptanceFor(settings, input) });
   if (origin) run.originSessionKey = origin;
   if (resumeRunId) run.resumedFrom = resumeRunId;
   // Claimed now, so the failure is not offered a second Fix CI while this one waits.
@@ -18783,6 +20350,7 @@ async function queueRun(input: StartRunInput): Promise<CodingRun> {
       resumeRunId: resumeRunId || null,
       provider: input.provider,
       model: input.model,
+      ...(givenEffort ? { effort: givenEffort } : {}),
       deliverable: input.deliverable,
       ...(input.acceptance !== undefined ? { acceptance: input.acceptance } : {}),
       inputs: input.inputs,
@@ -18791,8 +20359,12 @@ async function queueRun(input: StartRunInput): Promise<CodingRun> {
       ...(input.fixCi === true ? { fixCi: true } : {}),
     },
   };
+  const policy = await getHistoryPolicy();
+  // The run it continues was read before the waits above: one the owner
+  // cleared meanwhile is refused now, not acknowledged and failed at its turn.
+  if (resumeRunId && !loadRuns().some((r) => r.id === resumeRunId)) throw new CodingAgentError("not_found", "There is no coding run with that id to resume.");
   pushProgress(run, RUNNER_STEP.queued(queuedRuns().length + 1));
-  insertRun(loadRuns(), run, await getHistoryPolicy());
+  insertRun(loadRuns(), run, policy);
   persist(true);
   console.error(`[coding-agent] ${run.id} queued by ${run.source} for ${run.directory}`);
   return cloneRun(run);
@@ -18838,6 +20410,7 @@ function startQueuedRun(id: string): Promise<CodingRun> {
       resumeRunId: start.resumeRunId ?? null,
       provider: start.provider,
       model: start.model,
+      effort: start.effort,
       deliverable: start.deliverable,
       ...(start.acceptance !== undefined ? { acceptance: start.acceptance } : {}),
       inputs: start.inputs,
@@ -18876,7 +20449,9 @@ export function pumpRunQueue(): Promise<string[]> {
       // (TASK-2501 PR-E): a cloud run waiting on the lock cannot start however
       // often it is asked, and while the lock is on it must not hold the box's
       // own engine behind it. They keep their place in the queue, and the retry
-      // below gives them their turn again.
+      // below gives them their turn again. So does an `openai` run whose shared
+      // ChatGPT token has expired (TASK-3850), or whose sign-in is gone because
+      // it could not be renewed (TASK-3883): only OpenAI runs wait for that.
       const lockBlocked = new Set<string>();
       for (;;) {
         const next = queuedRuns().find((r) => !lockBlocked.has(r.id));
@@ -18895,7 +20470,8 @@ export function pumpRunQueue(): Promise<string[]> {
           if (err instanceof SlotsFullError) break;
           // The lock's refusal is about WHERE this run's model lives, not about
           // the box being busy: the entries behind it may be able to start.
-          if (isCloudAiLockedError(err)) {
+          // Nor is an expired or missing ChatGPT sign-in in another provider's way.
+          if (isCloudAiLockedError(err) || (err as { code?: unknown } | null)?.code === OPENAI_SHARED_EXPIRED_CODE) {
             lockBlocked.add(next.id);
             continue;
           }
@@ -19035,6 +20611,17 @@ async function assertCanSpawn(team: RunTeam | null = null, provider?: CodingProv
   // sentence: a resume or a draft's start on a cloud provider keeps the lock's
   // code (TASK-2501); a run on the box's own engine goes on (PR-E).
   await assertCodingAgentUnlocked(provider);
+  // The shared ChatGPT sign-in (TASK-3850) first takes the gateway's freshest
+  // access token, or goes when the gateway's renewal failed: a start, a resume
+  // and a draft's start never begin on a token the gateway has replaced, and a
+  // sign-in that has to be made again is refused here in words. So is a run
+  // whose shared token has expired: OpenClaw has not renewed it while idle.
+  if (provider === "openai") {
+    await refreshSharedChatGPT();
+    if (sharedChatGPTExpired() && (await getOpenAIConnection()).source === "shared") {
+      throw Object.assign(new CodingAgentError("not_ready", OPENAI_SHARED_EXPIRED), { code: OPENAI_SHARED_EXPIRED_CODE });
+    }
+  }
   const readiness = await checkReadiness();
   // The provider THIS run will use, when the caller knows it — not the owner's
   // default. `readiness.ready` is the default provider's verdict, and
@@ -19089,7 +20676,8 @@ async function assertCanSpawn(team: RunTeam | null = null, provider?: CodingProv
     }
   }
   if (refusal) {
-    throw new CodingAgentError("not_ready", refusal);
+    const signedOut = verdict?.problems.includes(OPENAI_MISSING) === true;
+    throw Object.assign(new CodingAgentError("not_ready", refusal), signedOut ? { code: OPENAI_SHARED_EXPIRED_CODE } : {});
   }
   if (team) {
     // A team's run shares the box with every other run: the owner's limit,
@@ -19178,10 +20766,12 @@ export function folderHolder<R extends Pick<CodingRun, "id" | "status" | "direct
     // pass `exceptRunId`, as its own fix round does).
     // So does a list still to be drafted, at the size that will be checked
     // (TASK-3514): its run is asked for one in this folder later in that chain.
-    (isLive(r.status) || runsInFinishSteps.has(r.id) || (!!r.acceptance && !r.acceptanceOf
+    // And its proof command and screenshots (proofInFolder), against its own
+    // chain's starts too: a review round can come while they are being taken.
+    (proofInFolder.has(r.id) || ((isLive(r.status) || runsInFinishSteps.has(r.id) || (!!r.acceptance && !r.acceptanceOf
       && (r.acceptance.checks.length > 0 || (r.acceptance.state === "drafting" && !r.acceptance.given && (r.filesTouched?.length ?? 0) >= r.acceptance.minFiles))
       && runChainOpen(r.id)))
-    && r.id !== exceptRunId
+    && r.id !== exceptRunId))
     && r.directory === directory
     && !(team && r.team?.id === team.id && (readOnly || r.readOnly === true)),
   ) ?? null;
@@ -19203,6 +20793,22 @@ function chainOriginOf(input: Pick<StartRunInput, "reviewOf" | "acceptanceOf" | 
   return [input.reviewOf, input.acceptanceOf, input.reviewLoopOf].find((id): id is string => typeof id === "string");
 }
 
+/**
+ * Asked at the start's folder check and again in the step that puts its record
+ * on the list: the chain of a run that worked there may reach its proof command
+ * in between, and it found no run live in the folder.
+ */
+function refuseHeldFolder(directory: string, exceptRunId?: string, team: RunTeam | null = null, readOnly = false): void {
+  const busy = folderHolder(loadRuns(), directory, team, exceptRunId, readOnly);
+  if (!busy) return;
+  throw new CodingAgentError(
+    "busy",
+    proofInFolder.has(busy.id)
+      ? `The box is still collecting the proof of coding run ${busy.id} in that folder: its proof command and screenshots. Try again once that is done.`
+      : `Another coding run (${busy.id}) is already working in that folder. Wait for it or stop it first.`,
+  );
+}
+
 function assertDirectoryFree(directory: string, exceptRunId?: string, team: RunTeam | null = null, readOnly = false): () => void {
   // A project the owner is REMOVING right now, before the run store is asked.
   //
@@ -19217,13 +20823,7 @@ function assertDirectoryFree(directory: string, exceptRunId?: string, team: RunT
       "That project folder is being removed right now. Wait for it to finish, or work somewhere else.",
     );
   }
-  const busy = folderHolder(loadRuns(), directory, team, exceptRunId, readOnly);
-  if (busy) {
-    throw new CodingAgentError(
-      "busy",
-      `Another coding run (${busy.id}) is already working in that folder. Wait for it or stop it first.`,
-    );
-  }
+  refuseHeldFolder(directory, exceptRunId, team, readOnly);
   // CLAIMED HERE, with no await between the read above and this write, and held
   // by the caller until the record is visible to `loadRuns()`.
   //
@@ -19290,8 +20890,10 @@ function spawnOrSettle(
     // Nothing settles this run through finishRun either, so the tab a previous
     // attempt of the same record opened is closed here.
     cleanupRunResources(run, null);
-    // …and a run that never started has ended: its one-run copies go too.
-    endRunSecrets(run);
+    // …and a run that never started has ended: its one-run copies go too — but
+    // those of a new run placed on a coding machine, which the team starts again
+    // as another run: that one is handed them.
+    endRunSecrets(run, run.machine != null && resumeSessionId === null && !continuingRecord && !live.has(run.id));
     // …and neither does the aftermath run, which is where a run's copy of the
     // project is normally decided. A run that never started left nothing on
     // its branch, so this removes both — but not an acceptance fix round's:
@@ -19354,6 +20956,7 @@ export function _resetCodingAgentStateForTests(): Promise<void> {
   // Module state like the rest: left set, it would refuse the next test file's
   // runs from a fault the box under test never had.
   liveHarnessFault = null;
+  capWakesHere.clear();
   // A start this reset interrupted would otherwise leave its slot held for the
   // life of the process, which is a permanent discount on the limit.
   store.keepTrees.clear();
@@ -19362,6 +20965,7 @@ export function _resetCodingAgentStateForTests(): Promise<void> {
   if (store.queueRetry) clearTimeout(store.queueRetry);
   store.queueRetry = null;
   store.queuePumpAgain = false;
+  store.startsUnderWay?.clear();
   // `anthropicResume` is left as it is: a pass still in flight must stay the
   // one the next pass waits for.
   return drainForTests(killed, SETTLE_DRAIN_BUDGET_MS);
@@ -19400,6 +21004,10 @@ function endEveryLiveRun(): ChildProcess[] {
   transitions.clear();
   runSecretEnv.clear();
   acceptanceScrub.clear();
+  proofScrub.clear();
+  proofAfterRestart.clear();
+  proofPackWriting.clear();
+  proofInFolder.clear();
   fixRoundUnstarted.clear();
   draftRoundUnstarted.clear();
   runMcpPlan.clear();

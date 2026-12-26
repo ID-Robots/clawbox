@@ -9,6 +9,7 @@ import { dispatchChatMessage } from "@/lib/ui-events";
 import { renderText } from "@/lib/chat-markdown";
 import { timeAgo } from "../clawkeep-ui";
 import CodingProjectFinishStepsCard from "../CodingProjectFinishStepsCard";
+import CodingProjectProofPackCard from "../CodingProjectProofPackCard";
 import CodingProjectFoldersCard from "../CodingProjectFoldersCard";
 import CodingProjectMcpServersCard from "../CodingProjectMcpServersCard";
 import CodingProjectWorkspace from "../CodingProjectWorkspace";
@@ -95,6 +96,8 @@ export default function ProjectPage({ app, project, onDelete }: { app: App; proj
           {/* The owner's consent, kept as the owner's own checklist (src/lib/project-mcp-servers.ts): read only once unfolded. */}
           <Fold icon="hub" title={t("codingAgent.mcp.toolsLine")} open={tools} onToggle={setTools} testId="coding-project-tools" buttonTestId="coding-project-tools-change"><CodingProjectMcpServersCard key={`mcp-${project.folder}`} project={project.folder} /></Fold>
           <CodingProjectFinishStepsCard key={`finish-${project.folder}`} project={project.folder} />
+          {/* What the box keeps of every finished run here and what a pull request carries of it (src/lib/coding-proof-pack.ts). */}
+          <CodingProjectProofPackCard key={`proof-${project.kind}-${project.folder}`} project={project.folder} kind={project.kind} />
           {project.kind === "folder" && (
             <Fold icon="folder_copy" title={t("codingAgent.folders.title")} about={t("codingAgent.app.foldersShort")} testId="coding-project-folders-fold" buttonTestId="coding-project-folders-open">
               <CodingProjectFoldersCard key={`folders-${project.folder}`} project={project.folder} candidates={c.projects.filter((x) => x.kind === "folder" && x.folder !== project.folder && x.lastCommit).map((x) => x.folder)} />

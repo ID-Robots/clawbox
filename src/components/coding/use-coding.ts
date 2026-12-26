@@ -36,6 +36,8 @@ export function useCoding() {
   const [decisions, setDecisions] = useState<DecisionEntry[]>([]);
   /** How the last read of the inbox went: "none waiting" is said only after one that worked. */
   const [decisionsRead, setDecisionsRead] = useState<"pending" | "ok" | "failed">("pending");
+  // Whether the signed-in user may answer, as the decisions route says (see readDecisions).
+  const [canAnswer, setCanAnswer] = useState(true);
   /** The last read of the box itself failed: what is on screen may be old, or there is nothing yet. */
   const [unread, setUnread] = useState(false);
 
@@ -67,15 +69,20 @@ export function useCoding() {
   // Reads applied in the order they were ISSUED: an older read landing after a
   // newer one's list never puts its older list back.
   const decisionReads = useRef({ issued: 0, applied: 0 });
+  // And a read that left before a refused answer does not give the buttons back.
+  const answerRefusals = useRef(0);
+  const answerRefused = useCallback(() => { answerRefusals.current += 1; setCanAnswer(false); }, []);
   const readDecisions = useCallback(() => {
     const seq = ++decisionReads.current.issued;
+    const refusals = answerRefusals.current;
     const stale = () => seq < decisionReads.current.applied;
     return fetch(`${DECISIONS_ROUTE}?status=all`, { cache: "no-store" }).then(async (r) => {
       if (!r.ok) { if (!stale()) setDecisionsRead("failed"); return; }
-      const data = await r.json().catch(() => null) as { decisions?: unknown } | null;
+      const data = await r.json().catch(() => null) as { decisions?: unknown; canAnswer?: unknown } | null;
       if (!Array.isArray(data?.decisions)) { if (!stale()) setDecisionsRead("failed"); return; }
       if (stale()) return;
       decisionReads.current.applied = seq;
+      if (refusals === answerRefusals.current) setCanAnswer(data.canAnswer !== false);
       const next = readDecisionList(data.decisions);
       setDecisions((prev) => (samePlainData(prev, next) ? prev : next));
       setDecisionsRead("ok");
@@ -362,7 +369,7 @@ export function useCoding() {
 
   return {
     status, runs, starts, teams, loading, busy, setBusy, unread, github, projects, setProjects, projectsDir,
-    decisions, setDecisions, decisionsRead, readDecisions, load, loadGithub, now, claudeInstalling,
+    decisions, setDecisions, decisionsRead, canAnswer, answerRefused, readDecisions, load, loadGithub, now, claudeInstalling,
   };
 }
 export type Coding = ReturnType<typeof useCoding>;
