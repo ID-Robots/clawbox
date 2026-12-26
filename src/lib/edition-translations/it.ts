@@ -1929,6 +1929,8 @@ export const it: Record<string, string> = {
   "settings.anthropicAccounts.chatNoAccount": "Nessun account Claude di questo box può rispondere. Autenticane di nuovo uno in Impostazioni → Provider.",
   "settings.anthropicAccounts.chatThrottled": "Anthropic sta limitando per poco questo account Claude. ClawBox invierà di nuovo il tuo messaggio tra un minuto.",
   "settings.anthropicAccounts.chatSwitching": "Quell'account Claude non ha potuto rispondere. ClawBox sta passando all'account successivo e invierà di nuovo il tuo messaggio.",
+  "settings.anthropicAccounts.weeklyWarningAll": "L'account Claude «{account}» ha usato il {percent}% del suo limite settimanale per tutti i modelli. Si azzera: {time}. Per cambiare, usa il selettore del modello nella chat o Impostazioni → Provider.",
+  "settings.anthropicAccounts.weeklyWarningModel": "L'account Claude «{account}» ha usato il {percent}% del suo limite settimanale per {model}. Si azzera: {time}. Per cambiare, usa il selettore del modello nella chat o Impostazioni → Provider.",
 
   // Un'esecuzione in attesa perché tutti gli account Anthropic sono limitati, e
   // i passaggi della cronologia per il cambio di account (TASK-902).
