@@ -7293,7 +7293,8 @@ export function listRuns(limit = Infinity): CodingRun[] {
   const newest = Math.max(0, limit);
   // One queue order for the whole listing, not one per queued run cloned.
   const positions = new Map(queuedRuns().map((run, index) => [run.id, index + 1]));
-  return loadRuns().filter((run, index) => index < newest || isHeld(run.status)).map((run) => cloneRun(run, positions));
+  const resumed = resumedByQueue(loadRuns());
+  return loadRuns().filter((run, index) => index < newest || isHeld(run.status) || resumed.has(run.id)).map((run) => cloneRun(run, positions));
 }
 
 /** An older run's record off its own file, normalised like the runs file's, or null. */
@@ -7436,7 +7437,9 @@ export function clearFinishedRuns(): number {
   // drop a record and keep its artifacts, or the other way round.
   const keep: CodingRun[] = [];
   const dropped: CodingRun[] = [];
-  for (const r of list) (heldOn(r) || isPrPending(r.pr) ? keep : dropped).push(r);
+  // …nor the run a queued continuation will resume (TASK-4006).
+  const resumed = resumedByQueue(list);
+  for (const r of list) (heldOn(r) || isPrPending(r.pr) || resumed.has(r.id) ? keep : dropped).push(r);
   // The older runs "keep everything" kept are finished runs of this same list,
   // so the owner's Clear takes them too.
   const older = hasOlderRuns() ? olderRunIndex() : [];
@@ -19164,13 +19167,18 @@ function insertRun(list: CodingRun[], run: CodingRun, policy: HistoryPolicy = ST
   retainRuns(list, policy);
 }
 
+/** The runs a queued continuation will resume: kept, and listed, until it has started or been canceled (TASK-4006). */
+function resumedByQueue(list: CodingRun[]): Set<string> {
+  return new Set(list.flatMap((run) => (run.status === "queued" && run.queued?.start?.resumeRunId ? [run.queued.start.resumeRunId] : [])));
+}
+
 function retainRuns(list: CodingRun[], policy: HistoryPolicy): void {
   // A standard box never asks the disk anything — its trim is the one it
   // always had.
   const low = policy.mode !== "standard" && isDiskLow(diskSpace());
   // A queued continuation starts from its original's record: it stays until the
   // continuation has started or been canceled, however long the queue (TASK-4006).
-  const resumed = new Set(list.flatMap((run) => (run.status === "queued" && run.queued?.start?.resumeRunId ? [run.queued.start.resumeRunId] : [])));
+  const resumed = resumedByQueue(list);
   // Queued runs are left out of the count: any number may wait now, and they
   // must not push the finished history out of the list (TASK-4006).
   let kept = list.filter((run) => run.status !== "queued").length;

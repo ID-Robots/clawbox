@@ -391,6 +391,8 @@ describe("a run beyond the limit", () => {
     for (let i = 1; i <= 32; i++) behind.push((await lib.startOrQueueRun({ task: `waiting ${i}`, directory: "gamma", source: "agent" })).run.id);
     // Past the runs file's 30, every other record is held: the original is the one a trim would take.
     expect(lib.getRun(p.run.id)?.status).toBe("completed");
+    // …and the list still shows it, past its newest 30.
+    expect(lib.listRuns(30).some((r) => r.id === p.run.id)).toBe(true);
     for (const id of behind) await lib.cancelQueuedRun(id);
     fs.writeFileSync(flag, "go");
     await finished(a.run.id);
@@ -406,6 +408,24 @@ describe("a run beyond the limit", () => {
     // 1 finished + 1 working + 31 waiting: past the runs file's 30, but only one record is history.
     for (let i = 1; i <= 31; i++) await lib.startOrQueueRun({ task: `waiting ${i}`, directory: "gamma", source: "agent" });
     expect(lib.getRun(p.run.id)?.status).toBe("completed");
+  }, 30_000);
+
+  it("keeps the run a queued continuation resumes when the owner clears the finished runs", async () => {
+    fs.writeFileSync(flag, "go");
+    const p = await lib.startOrQueueRun({ task: "build it", directory: "alpha", source: "owner" });
+    expect((await finished(p.run.id)).status).toBe("completed");
+    const done = await lib.startOrQueueRun({ task: "other", directory: "gamma", source: "owner" });
+    expect((await finished(done.run.id)).status).toBe("completed");
+    fs.rmSync(flag, { force: true });
+    const a = await lib.startOrQueueRun({ task: "busy", directory: "beta", source: "owner" });
+    const more = await lib.startOrQueueRun({ task: "Go on with it.", resumeRunId: p.run.id, source: "owner" });
+    expect(more.queued).toBe(true);
+    expect(lib.clearFinishedRuns()).toBe(1);
+    expect(lib.getRun(done.run.id)).toBeNull();
+    expect(lib.getRun(p.run.id)?.status).toBe("completed");
+    fs.writeFileSync(flag, "go");
+    await finished(a.run.id);
+    await vi.waitFor(() => { expect(lib.getRun(more.run.id)?.status).toBe("completed"); }, { timeout: 20_000 });
   }, 30_000);
 
   it("numbers every queued run in a listing by the order it was asked for", async () => {
@@ -428,9 +448,11 @@ describe("a run beyond the limit", () => {
     // The request is on disk, so a restart of the web server keeps it.
     expect(onDisk().find((r) => r.id === named.run.id)?.queued?.start).toMatchObject({ effort: "low" });
     expect(onDisk().find((r) => r.id === plain.run.id)?.queued?.start).not.toHaveProperty("effort");
+    // The owner's setting is read when the run starts, not when it was queued.
+    await lib.setEffort("high");
     fs.writeFileSync(flag, "go");
     await finished(a.run.id);
-    for (const [id, effort] of [[named.run.id, "low"], [plain.run.id, "max"]] as const) {
+    for (const [id, effort] of [[named.run.id, "low"], [plain.run.id, "high"]] as const) {
       await vi.waitFor(() => { expect(lib.getRun(id)?.status).toBe("completed"); }, { timeout: 20_000 });
       expect(lib.getRun(id)?.effort).toBe(effort);
     }
@@ -454,9 +476,11 @@ describe("a queued run's effort across a restart (TASK-3909)", () => {
     await lib.reconcileAfterRestart();
     expect(lib.getRun(named.run.id)).toMatchObject({ status: "queued", queued: { position: 1 } });
     expect(lib.getRun(a.run.id)?.status).not.toBe("running");
+    // The fallback is the owner's setting when it starts, not when it was queued.
+    await lib.setEffort("high");
     fs.writeFileSync(flag, "go");
     await lib.pumpRunQueue();
-    for (const [id, effort] of [[named.run.id, "low"], [odd.run.id, "max"]] as const) {
+    for (const [id, effort] of [[named.run.id, "low"], [odd.run.id, "high"]] as const) {
       await vi.waitFor(() => { expect(lib.getRun(id)?.status).toBe("completed"); }, { timeout: 20_000 });
       expect(lib.getRun(id)?.effort).toBe(effort);
     }
