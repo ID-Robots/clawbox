@@ -65,6 +65,22 @@ describe("chat limits on the relay", () => {
     });
   });
 
+  it("counts a message sent again after a dropped connection once, on whichever socket it comes", () => {
+    const admit = vi.fn(() => ({ ok: true }));
+    for (let i = 0; i < 3; i++) expect(relay.filterClientFrame(stateWith(admit), send("again", "hello")).toGateway).toBeDefined();
+    expect(admit).toHaveBeenCalledTimes(1);
+    relay.filterClientFrame(stateWith(admit), send("another", "hello"));
+    expect(admit).toHaveBeenCalledTimes(2);
+  });
+
+  it("counts a message sent again into a conversation deleted since", () => {
+    const admit = vi.fn(() => ({ ok: true }));
+    relay.filterClientFrame(stateWith(admit), send("gone", "hello"));
+    relay.filterClientFrame(stateWith(admit), { type: "req", id: "del", method: "sessions.delete", params: { key: ALICE_MAIN } });
+    relay.filterClientFrame(stateWith(admit), send("gone", "hello"));
+    expect(admit).toHaveBeenCalledTimes(2);
+  });
+
   it("does not count a bare /new or /reset, but does count one that carries a message", () => {
     const admit = vi.fn(() => ({ ok: true }));
     const state = stateWith(admit);
@@ -73,6 +89,31 @@ describe("chat limits on the relay", () => {
     expect(admit).not.toHaveBeenCalled();
     relay.filterClientFrame(state, send("n3", "/new what is on today?"));
     expect(admit).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts a /new that carries a message under the key of a message counted before it, itself once", () => {
+    const admit = vi.fn(() => ({ ok: true }));
+    relay.filterClientFrame(stateWith(admit), send("same", "hello"));
+    for (let i = 0; i < 2; i++) expect(relay.filterClientFrame(stateWith(admit), send("same", "/new something else")).reset).toBeDefined();
+    expect(admit).toHaveBeenCalledTimes(2);
+  });
+
+  it("counts a message whose key is spelled like the entry of a /new counted before it", () => {
+    const admit = vi.fn(() => ({ ok: true }));
+    relay.filterClientFrame(stateWith(admit), send("twin", "/new something else"));
+    const frame = send("twin", "hello");
+    relay.filterClientFrame(stateWith(admit), { ...frame, params: { ...frame.params, idempotencyKey: `reset:${frame.params.idempotencyKey}` } });
+    expect(admit).toHaveBeenCalledTimes(2);
+  });
+
+  it("counts two messages whose long keys only begin alike", () => {
+    const admit = vi.fn(() => ({ ok: true }));
+    const state = stateWith(admit);
+    for (const end of ["1", "2"]) {
+      const frame = send(`k${end}`, `hi ${end}`);
+      relay.filterClientFrame(state, { ...frame, params: { ...frame.params, idempotencyKey: "k".repeat(128) + end } });
+    }
+    expect(admit).toHaveBeenCalledTimes(2);
   });
 
   it("counts only turns: reading history or stopping a turn is never limited", () => {

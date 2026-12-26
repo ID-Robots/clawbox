@@ -70,3 +70,19 @@ describe("OpenClawGatewayAdapter.deleteSession", () => {
     expect(l.request).toHaveBeenLastCalledWith("sessions.delete", { key: "agent:main:clawbox-tab1", deleteTranscript: true });
   });
 });
+
+describe("OpenClawGatewayAdapter.sendTurn of a message sent again under its key (TASK-3965)", () => {
+  it.each([
+    ["ok", true],
+    ["error", true],
+    ["timeout", true],
+    ["started", undefined],
+    ["in_flight", undefined],
+  ])("an acknowledgement of %s settles the turn: %s", async (status, settled) => {
+    const l = link("agent:main:main");
+    l.request.mockResolvedValue({ runId: "k1", status });
+    const adapter = new OpenClawGatewayAdapter({} as HarnessCapabilities, l);
+    const result = await adapter.sendTurn({ text: "hello", attachments: [], idempotencyKey: "k1" });
+    expect(result.settled).toBe(settled);
+  });
+});

@@ -55,6 +55,18 @@ describe("isRetryableRestoreRefusal", () => {
     expect(classifyRestoreFailure(wrapped(gatewayFrameError({ code: "INVALID_REQUEST", retryable: false, message: notReady })))).toBe("busy");
   });
 
+  it("waits for session storage that is not ready yet, with or without the retryable flag", () => {
+    const message = "Session access facts are unavailable; retry after session storage is ready";
+    expect(isRetryableRestoreRefusal(gatewayFrameError({ code: "UNAVAILABLE", retryable: true, message }))).toBe(true);
+    expect(isRetryableRestoreRefusal(gatewayFrameError({ code: "UNAVAILABLE", message }))).toBe(true);
+    expect(isRetryableRestoreRefusal(wrapped(gatewayFrameError({ message })))).toBe(true);
+    expect(classifyRestoreFailure(wrapped(gatewayFrameError({ code: "UNAVAILABLE", message })))).toBe("busy");
+    // The gateway's explicit "never" stays final, under the adapter's wrapper too.
+    const never = gatewayFrameError({ code: "UNAVAILABLE", retryable: false, message });
+    expect(isRetryableRestoreRefusal(never)).toBe(false);
+    expect(isRetryableRestoreRefusal(wrapped(never))).toBe(false);
+  });
+
   it("does not retry what waiting will not change", () => {
     // UNAVAILABLE with retryable:false is the gateway's word for "never" (a
     // build mismatch answers that way) — retrying it is a loop.

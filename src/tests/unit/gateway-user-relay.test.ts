@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { createRequire } from "module";
 import crypto from "crypto";
+import { EventEmitter } from "events";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -755,6 +756,46 @@ describe("a user's chat end to end through the relay", () => {
     expect(JSON.stringify(seenByGateway.filter((f) => f.admin).map((f) => f.params))).not.toContain("hello");
   });
 
+  it("does not reset again for a \"/new hello\" sent again after a dropped connection, not even once the conversation was reset since", async () => {
+    const say = (id: string, message: string): Frame => ({ type: "req", id, method: "chat.send", params: { sessionKey: ALICE_MAIN, message, deliver: false, idempotencyKey: "run-again" } });
+    const once = () => browse(port, (send) => send(say("a1", "/new hello")), (frame, _send, done) => { if (frame.event === "chat") done(); });
+    const seen = (method: string) => seenByGateway.filter((f) => f.method === method);
+    await once();
+    await once();
+    // The gateway knows the key it took; it is asked on the user's own socket, without the command.
+    expect(seen("sessions.reset")).toHaveLength(1);
+    expect(seen("chat.send").map((f) => [f.admin, f.params?.message, f.params?.idempotencyKey])).toEqual([[false, "hello", "run-again"], [false, "hello", "run-again"]]);
+    await browse(port, (send, main) => send({ type: "req", id: "button", method: "sessions.reset", params: { key: main, reason: "new" } }), (frame, _send, done) => { if (frame.id === "button") done(); });
+    // What the conversation holds since then is not this message's to clear.
+    await once();
+    expect(seen("sessions.reset")).toHaveLength(2);
+  });
+
+  it("runs one reset for a \"/new hello\" sent again while its reset still runs, then sends the message once", async () => {
+    let release!: () => void;
+    resetGate = new Promise<void>((resolve) => { release = resolve; });
+    const say = (id: string): Frame => ({ type: "req", id, method: "chat.send", params: { sessionKey: ALICE_MAIN, message: "/new hello", deliver: false, idempotencyKey: "run-pending" } });
+    const history = (id: string): Frame => ({ type: "req", id, method: "chat.history", params: { sessionKey: ALICE_MAIN } });
+    // The first socket is gone before its reset is answered.
+    await browse(port, (send) => { send(say("p1")); send(history("sent")); }, (frame, _send, done) => { if (frame.id === "sent") done(); });
+    // However many other conversations were written in meanwhile.
+    for (let i = 0; i < 250; i++) relay.filterClientFrame(connected(), typedSend(`f${i}`, `agent:main:clawbox-utab-${i.toString(16).padStart(12, "0")}-alice`, "/new hi"));
+    await browse(port, (send) => { send(say("p2")); send(history("again")); }, (frame, _send, done) => {
+      if (frame.id === "again") release();
+      if (frame.event === "chat") done();
+    });
+    expect(seenByGateway.filter((f) => f.method === "sessions.reset")).toHaveLength(1);
+    expect(seenByGateway.filter((f) => f.method === "chat.send").map((f) => f.id)).toEqual(["p2"]);
+  });
+
+  it("answers a bare \"/new\" sent again after a dropped connection without a second reset", async () => {
+    const once = () => browse(port, (send, main) => send(typedSend("b1", main, "/new")), (frame, _send, done) => { if (runFinal([frame], "run-b1")) done(); });
+    await once();
+    const again = await once();
+    expect(seenByGateway.filter((f) => f.method === "sessions.reset")).toHaveLength(1);
+    expect(finalText(runFinal(again, "run-b1"))).toBe("✅ New session started.");
+  });
+
   it("refuses a typed /new or /reset on a session the user does not own, and opens no admin socket for it", async () => {
     const received = await browse(
       port,
@@ -860,5 +901,91 @@ describe("a user's chat end to end through the relay", () => {
     const browser = new WebSocket(`ws://127.0.0.1:${(front.address() as { port: number }).port}/`);
     const code = await new Promise<number>((resolve) => browser.on("close", (c) => resolve(c)));
     expect(code).toBe(1011);
+  });
+});
+
+describe("keeping a quiet user chat connected", () => {
+  // The relay's two sockets, reduced to what it calls on them.
+  class StubSocket extends EventEmitter {
+    readyState: number = WebSocket.OPEN;
+    ping = vi.fn();
+    send = vi.fn();
+    close = vi.fn();
+  }
+  const PING_MS = 30_000;
+  const RECHECK_MS = 2_000;
+  let clientWs: StubSocket;
+  let upstream: StubSocket;
+  let setIntervalSpy: MockInstance<typeof setInterval>;
+  /** The relay's own timers, told apart by their period: the ping and the settings recheck. */
+  const timerEvery = (ms: number) => {
+    const made = setIntervalSpy.mock.calls.flatMap((call, i) => (call[1] === ms ? [setIntervalSpy.mock.results[i].value] : []));
+    expect(made).toHaveLength(1);
+    return made[0];
+  };
+  const open = (token = "gw-token") => relay.relayUserChat({ clientWs, username: "alice", token, identity: null, connectUpstream: () => upstream });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+    clientWs = new StubSocket();
+    upstream = new StubSocket();
+  });
+  afterEach(() => {
+    setIntervalSpy.mockRestore();
+    vi.useRealTimers();
+  });
+
+  it("pings the browser every 30 seconds, answered or not, on a timer that does not hold the process", () => {
+    open();
+    vi.advanceTimersByTime(29_999);
+    expect(clientWs.ping).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(clientWs.ping).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(90_000);
+    expect(clientWs.ping).toHaveBeenCalledTimes(4);
+    expect(clientWs.close).not.toHaveBeenCalled();
+    expect(upstream.ping).not.toHaveBeenCalled();
+    expect(timerEvery(PING_MS).hasRef()).toBe(false);
+  });
+
+  it("sends no ping to a browser socket that is no longer open", () => {
+    open();
+    vi.advanceTimersByTime(30_000);
+    expect(clientWs.ping).toHaveBeenCalledTimes(1);
+    clientWs.readyState = WebSocket.CLOSING;
+    vi.advanceTimersByTime(60_000);
+    expect(clientWs.ping).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the browser's socket closed", () => clientWs.emit("close", 1000)],
+    ["the browser's socket failed", () => clientWs.emit("error", new Error("reset"))],
+    ["the gateway's socket closed", () => upstream.emit("close", 1000, "")],
+    ["the gateway's socket failed", () => upstream.emit("error", new Error("refused"))],
+  ])("clears the ping and the recheck once %s", (_how, end) => {
+    const clearIntervalSpy = vi.spyOn(globalThis, "clearInterval");
+    open();
+    vi.advanceTimersByTime(30_000);
+    expect(clientWs.ping).toHaveBeenCalledTimes(1);
+    const timers = [timerEvery(PING_MS), timerEvery(RECHECK_MS)];
+    end();
+    for (const timer of timers) expect(clearIntervalSpy).toHaveBeenCalledWith(timer);
+    clearIntervalSpy.mockRestore();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(120_000);
+    expect(clientWs.ping).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves no timer behind when the gateway cannot be dialled", () => {
+    expect(() => relay.relayUserChat({ clientWs, username: "alice", token: "gw-token", identity: null, connectUpstream: () => { throw new Error("bad address"); } })).toThrow("bad address");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("starts no timer when there is no gateway token", () => {
+    open("");
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(120_000);
+    expect(clientWs.ping).not.toHaveBeenCalled();
   });
 });

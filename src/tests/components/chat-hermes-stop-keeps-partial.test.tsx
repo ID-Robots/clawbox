@@ -31,6 +31,8 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 const REPLY = "Half an answer before the owner pressed Stop.";
 
 let releaseChunk: ((chunk: string | null) => void) | null = null;
+/** The ids the messages were sent under, in order. */
+let turnIds: unknown[] = [];
 /** A Hermes box runs no gateway; asserted, not merely counted. */
 let socketsOpened = 0;
 
@@ -126,7 +128,10 @@ function installFetch() {
     if (url.includes("/setup-api/chat/history")) {
       return { ok: true, json: async () => ({ messages: [{ role: "assistant", text: "Earlier.", timestamp: 1 }] }) };
     }
-    if (url.includes("/setup-api/hermes/chat")) return pacedStream(init?.signal);
+    if (url.includes("/setup-api/hermes/chat")) {
+      if (init?.method === "POST") turnIds.push((JSON.parse(String(init.body)) as { turnId?: unknown }).turnId);
+      return pacedStream(init?.signal);
+    }
     return { ok: true, json: async () => ({}) };
   }));
 }
@@ -167,6 +172,7 @@ async function push(chunk: string | null) {
 describe("Stop on a Hermes box", () => {
   beforeEach(() => {
     releaseChunk = null;
+    turnIds = [];
     socketsOpened = 0;
     resetHarnessCache();
     window.localStorage.clear();
@@ -270,17 +276,27 @@ describe("Stop on a Hermes box", () => {
     expect(screen.queryByText(/did not go through|Stopped\./i)).toBeNull();
   });
 
-  it("still says so when the stream ends without finishing and no Stop was pressed", async () => {
+  it("asks for the reply again when the stream ends without finishing and no Stop was pressed", async () => {
     // The case the abort fixture used to stand in for, kept as its own: a body
-    // that closes with no `done` frame is a genuine failure and must still be
-    // reported.
+    // that closes with no `done` frame is a connection that went away, so the
+    // message goes again under its own id and the box hands its reply over
+    // (TASK-3965). Nothing red, and the fragment is on screen once.
     const textarea = await mount();
     await send(textarea, "Tell me a story");
     await push(frame("delta", { text: REPLY }));
     await push(null);
 
+    expect(await screen.findByTestId("chat-away")).toBeTruthy();
+    expect(screen.queryByText(/^Error: /)).toBeNull();
+    await waitFor(() => expect(turnIds).toHaveLength(2), { timeout: 10_000 });
+    expect(turnIds[1]).toBe(turnIds[0]);
+    await push(frame("delta", { text: REPLY }));
+    await push(frame("done", { text: REPLY, harness: "hermes" }));
+    await push(null);
+
     await waitFor(() => expect(screen.queryByTitle("chat.stop")).toBeNull());
-    expect(await screen.findByText(/^Error: /)).toBeTruthy();
+    expect(screen.queryByTestId("chat-away")).toBeNull();
+    expect(screen.queryByText(/^Error: /)).toBeNull();
     expect(occurrences(REPLY)).toBe(1);
   });
 });
