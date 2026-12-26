@@ -416,6 +416,19 @@ describe.each([
     expect(box_()).toBeEnabled();
   });
 
+  it("tells the gateway of a Stop pressed while it waits out a refusal", async () => {
+    await type("write a long story");
+    const [{ key, to }] = sends();
+    box.closeCode = 1008;
+    box.closeReason = "rate limited";
+    await gatewayGone();
+    await act(async () => { fireEvent.click(screen.getByTitle("chat.stop")); });
+    expect(screen.queryByTitle("chat.stop")).toBeNull();
+    box.up = true;
+    await advance(35_000);
+    expect(stops()).toEqual([{ sessionKey: to, runId: key }]);
+  });
+
   it("keeps a message held through a refusal that passes, and sends it once", async () => {
     await gatewayGone();
     await type("still there?");

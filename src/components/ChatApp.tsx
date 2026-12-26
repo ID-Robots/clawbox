@@ -2287,7 +2287,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // is stopped here now, and there once it can be told.
     const runId = runIdRef.current
     const held = pendingSendsRef.current.find(q => q.idempotencyKey === runId)
-    if (runId && (held || (away && ackedRunRef.current === runId))) {
+    if (runId && (held || ((away || retryAhead) && ackedRunRef.current === runId))) {
       pendingSendsRef.current = pendingSendsRef.current.filter(q => q !== held)
       if (!held || held.sent) stoppedAwayRef.current.set(runId, sessionKeyRef.current)
       endMissedRunRef.current({ runId, key: sessionKeyRef.current })
@@ -2296,7 +2296,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     }
     if (!adapterRef.current.capabilities.canAbortTurn) return
     await adapterRef.current.abortTurn()
-  }, [away])
+  }, [away, retryAhead])
 
   // "Call your assistant" (ChatCall.tsx), as the desktop's chat has it. Without
   // a live connection this page is always on the box's own main thread.

@@ -7664,7 +7664,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // is stopped here now, and there once it can be told.
     const runId = runIdRef.current
     const held = pendingSendsRef.current.find(q => q.idempotencyKey === runId)
-    if (runId && (held || (away && ackedRunsRef.current.has(runId)))) {
+    if (runId && (held || ((away || retryAhead) && ackedRunsRef.current.has(runId)))) {
       pendingSendsRef.current = pendingSendsRef.current.filter(q => q !== held)
       const key = sessionKeyRef.current
       if (!held || held.sent) stoppedAwayRef.current.set(runId, key)
@@ -7677,7 +7677,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     } catch (err) {
       console.warn('[chat] abort failed:', err)
     }
-  }, [adapter, away])
+  }, [adapter, away, retryAhead])
 
   // `provider` is the UI id of the ROW the pick came from, and it is the only
   // thing that can say a `openai/<id>` pick is the ChatGPT subscription rather
