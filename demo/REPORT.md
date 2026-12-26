@@ -138,6 +138,6 @@ c3 allows a ring of 1 or 2 px in one plain colour: that is how the kit draws its
 
 ## Where it is
 
-- Branch `clawbox/run-ozlhfu93`, on top of 5524a2649. Served build: 59f74713f. Later commits change only this report.
+- Branch `clawbox/run-ozlhfu93`, on top of 5524a2649. Served build: the code of e3bd1caf6. Later commits change only this report.
 - Evidence: `~/clawbox/data/coding-agent-artifacts/run-ozlhfu93/flat-evidence/`. Writing to `~/scratch/holiday/flat-evidence` was refused.
 - Build again and serve: `flat-evidence/tools/build-serve.sh`; `serve` after it only restarts. The server runs from its own copy.
