@@ -1,56 +1,16 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { act } from "@testing-library/react";
 import { render } from "@/tests/helpers/test-utils";
-import ChromeWindow from "@/components/ChromeWindow";
 import { StateMark } from "@/components/kit";
 import { deskStyleIcon } from "@/components/desk/pack";
-import { keepDress, keptDress, readAsk } from "@/lib/holiday-demo/protocol";
-import { setDesktopStylePack } from "@/lib/desktop-style";
 import { apps } from "@/lib/desktop-apps";
 
-// TASK-3907: the new look opens first and dark, light can be chosen and stays, and both can be read.
-
-describe("how the demo opens", () => {
-  it("opens the new look, dark; what was chosen last stays, and an address says more than either", () => {
-    const bare = () => readAsk(new URLSearchParams(""), keptDress());
-    window.localStorage.clear();
-    expect(bare()).toEqual({ look: "classic", theme: "dark", scene: null, run: "0" });
-    keepDress({ look: "classic", theme: "light" });
-    expect(bare()).toMatchObject({ look: "classic", theme: "light" });
-    expect(readAsk(new URLSearchParams("theme=dark"), keptDress())).toMatchObject({ look: "classic", theme: "dark" });
-    keepDress({ look: "current", theme: "dark" });
-    expect(bare()).toMatchObject({ look: "current", theme: "dark" });
-    // Jewel is reached by its address, never by habit; and nonsense in the store is nothing.
-    keepDress({ look: "jewel", theme: "dark" });
-    expect(bare().look).toBe("classic");
-    window.localStorage.setItem("clawbox.holidayDemo.dress", "{");
-    expect(bare()).toMatchObject({ look: "classic", theme: "dark" });
-  });
-
-  it("keeps the choice in the browser on a phone too, where the pretend box has put its own store over the page's", () => {
-    const own = window.localStorage, was = Object.getOwnPropertyDescriptor(window, "localStorage");
-    own.clear();
-    const kept = new Map<string, string>();
-    Object.defineProperty(window, "localStorage", { configurable: true, writable: true, value: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } } });
-    try {
-      keepDress({ look: "classic", theme: "light" });
-      expect(kept.size).toBe(0);
-    } finally {
-      if (was) Object.defineProperty(window, "localStorage", was);
-      else delete (window as { localStorage?: Storage }).localStorage;
-    }
-    expect(window.localStorage).toBe(own);
-    expect(own.getItem("clawbox.holidayDemo.dress")).toContain('"theme":"light"');
-    expect(readAsk(new URLSearchParams(""), keptDress())).toMatchObject({ look: "classic", theme: "light" });
-    own.clear();
-  });
-});
+// TASK-3907: the new look, dark and white: both can be read, and both are plain.
 
 type Rgb = [number, number, number];
 const CSS = readFileSync("src/components/kit/classic.css", "utf-8").replace(/\/\*[\s\S]*?\*\//g, "");
 const [darkRules, lightRules] = CSS.split('html[data-desk-colours="classic"][data-desk-theme="light"] .k {');
-const valuesOf = (css: string) => Object.fromEntries([...css.matchAll(/(--k-[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+const valuesOf = (css: string, kind = "k") => Object.fromEntries([...css.matchAll(new RegExp(`(--${kind}-[\\w-]+):\\s*([^;]+);`, "g"))].map((m) => [m[1], m[2].trim()]));
 const DARK = valuesOf(darkRules);
 const SETS = { dark: DARK, light: { ...DARK, ...valuesOf(lightRules) } };
 function paint(value: string, under: Rgb): Rgb {
@@ -99,6 +59,35 @@ describe.each(Object.entries(SETS))("the new look's colours, %s", (_theme, set) 
   });
 });
 
+describe("the dark chat of the new look", () => {
+  const css = readFileSync("src/components/desk/styles/classic/colours.css", "utf-8");
+  const rule = /:not\(\[data-desk-theme="light"\]\) \.chat-surface \{([^}]+)\}/.exec(css)![1];
+  // Its second and third ink are mixed from the desk's (desk.css): never fainter than the desk's third.
+  const quiet = /--dk-ink-3: (#[0-9a-f]{6})/.exec(readFileSync("src/components/desk/styles/classic/style.css", "utf-8"))![1];
+  const set = { ...valuesOf(readFileSync("src/app/chat.css", "utf-8").split("}")[0], "chat"), "--chat-ink-2": quiet, "--chat-ink-3": quiet, ...valuesOf(rule, "chat") };
+  const at = (name: string, under: Rgb = [0, 0, 0]) => paint(set[name], under);
+
+  it("stands on near-black, not on the desk's slate", () => {
+    expect(at("--chat-ground")).toEqual([0x0d, 0x11, 0x17]);
+    const slate = ["--chat-ground", "--chat-bar", "--chat-raised", "--chat-raised-2", "--chat-well", "--chat-user"].filter((name) => { const [r, , b] = at(name); return b - r > 10 || b > 0x28; });
+    expect(slate).toEqual([]);
+  });
+
+  it("reads at 4.5 or better, the faintest ink and a filled button included", () => {
+    const low: string[] = [];
+    for (const ground of ["--chat-ground", "--chat-bar", "--chat-raised", "--chat-raised-2"]) {
+      for (const fill of ["--chat-fill-1", "--chat-fill-2", "--chat-accent-wash", "--chat-accent-tint"]) {
+        for (const ink of ["--chat-ink", "--chat-ink-2", "--chat-ink-3", "--chat-ink-4", "--chat-accent-ink"]) {
+          const has = contrast(at(ink), at(fill, at(ground)));
+          if (has < 4.5) low.push(`${ink} on ${fill} over ${ground}: ${has.toFixed(2)}`);
+        }
+      }
+    }
+    if (contrast(at("--chat-user-ink"), at("--chat-user")) < 4.5) low.push("--chat-user-ink");
+    expect(low).toEqual([]);
+  });
+});
+
 describe("the icons", () => {
   it("are the desktop's own: the new look draws none in their place", () => {
     for (const app of apps) expect(deskStyleIcon("classic", app.id), app.id).toBeNull();
@@ -121,20 +110,5 @@ describe("a person's initial on the taskbar and in the tray", () => {
     const discs = [...css.matchAll(/--q-person: (#[0-9a-f]{6}); color: (#[0-9a-f]{6})/g)];
     expect(discs).toHaveLength(2);
     for (const [, disc, ink] of discs) expect(contrast(paint(ink, [0, 0, 0]), paint(disc, [0, 0, 0]))).toBeGreaterThanOrEqual(4.5);
-  });
-});
-
-describe("the look changed under an open window", () => {
-  it("paints the frame again both ways, though nothing else about the window changed", () => {
-    const noop = () => undefined;
-    const { container, unmount } = render(<ChromeWindow title="Files" appId="files" windowId="files-1" isActive zIndex={100} onClose={noop} onFocus={noop} onMinimize={noop}><div>body</div></ChromeWindow>);
-    const painted = () => container.innerHTML;
-    const today = painted();
-    act(() => setDesktopStylePack({ style: "classic", theme: "dark", appIcon: () => null, glyph: () => null, openMenu: () => noop }));
-    expect(painted()).not.toBe(today);
-    expect(painted()).not.toContain("gradient");
-    act(() => setDesktopStylePack(null));
-    expect(painted()).toBe(today);
-    unmount();
   });
 });

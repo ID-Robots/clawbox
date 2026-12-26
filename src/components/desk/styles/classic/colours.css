@@ -7,9 +7,10 @@
  * Without data-desk-colours="classic" nothing here matches.
  */
 
-/* ── The chat (src/app/chat.css): an owner's words and a quiet fill are slate, not a tint of orange; the faintest ink reads too ── */
+/* ── The chat (src/app/chat.css): near-black in the dark, not the desk's slate; an owner's words and a quiet fill are no tint of orange; the faintest ink reads too ── */
 html[data-desk-colours="classic"][data-desk]:root:not([data-desk-theme="light"]) .chat-surface {
-  --chat-ink-4: #98a4b5; --chat-user: #2c3a4f; --chat-user-ink: #f9fafb; --chat-accent-wash: rgba(148, 163, 184, 0.1); --chat-accent-tint: rgba(148, 163, 184, 0.18);
+  --chat-ground: #0d1117; --chat-bar: #0a0e12; --chat-raised: #181c20; --chat-raised-2: #1e2227; --chat-well: #070a0e; --chat-line: rgba(255, 255, 255, 0.06); --chat-line-2: rgba(255, 255, 255, 0.12);
+  --chat-ink-4: #98a4b5; --chat-user: #1e2227; --chat-user-ink: #f9fafb; --chat-accent-wash: rgba(255, 255, 255, 0.065); --chat-accent-tint: rgba(255, 255, 255, 0.1);
 }
 html[data-desk-colours="classic"][data-desk]:root[data-desk-theme="light"] .chat-surface {
   --chat-ink-4: #646f80; --chat-user: #e9edf3; --chat-user-ink: #111827; --chat-accent-wash: rgba(31, 41, 55, 0.05); --chat-accent-tint: rgba(31, 41, 55, 0.09);
