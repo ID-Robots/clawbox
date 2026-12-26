@@ -17,7 +17,7 @@ export default function PerProject({ projects, start }: { projects: readonly Pro
   const project = named.find((p) => p.directory === directory) ?? named[0];
   if (!project) return null;
   return (
-    <Section
+    <div className="co-one"><Section
       title={t("codingAgent.app.oneProject")} about={t("codingAgent.app.oneProjectAbout")} testId="coding-agent-settings-project" bare
       action={
         <Select value={project.directory} aria-label={t("codingAgent.app.oneProject")} onChange={(e) => setDirectory(e.target.value)} testId="coding-agent-settings-project-pick">
@@ -30,6 +30,6 @@ export default function PerProject({ projects, start }: { projects: readonly Pro
         <Fold icon="hub" title={t("codingAgent.app.mcpServers")} about={t("codingAgent.app.mcpServersAbout")} testId="coding-project-tools" buttonTestId="coding-project-tools-change"><CodingProjectMcpServersCard key={`mcp-${project.directory}`} project={project.folder} /></Fold>
         <CodingProjectFinishStepsCard key={`finish-${project.directory}`} project={project.folder} />
       </div>
-    </Section>
+    </Section></div>
   );
 }

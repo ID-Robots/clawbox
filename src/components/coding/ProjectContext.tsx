@@ -153,17 +153,25 @@ function Instructions({ project, named }: { project: string; named: boolean }) {
 /** One note, and the lines of the file it stands on. */
 export interface NoteBlock { text: string; from: number; to: number }
 
-/** The notes as a person reads them: a bullet with what is indented under it, a heading, a paragraph. */
+/** The notes as a person reads them: a bullet with what is indented under it, a heading, a paragraph. A fenced block stays whole, its blank lines too. */
 export function noteBlocks(notes: string): NoteBlock[] {
   const out: NoteBlock[] = [];
-  let open: NoteBlock | null = null;
+  let open: NoteBlock | null = null, fenced = false;
   notes.split("\n").forEach((line, at) => {
+    const fence = /^\s*(```|~~~)/.test(line);
+    if (fenced && open) { open.text += `\n${line}`; open.to = at; if (fence) fenced = false; return; }
     if (!line.trim()) { open = null; return; }
     if (!open || /^([-*+]|\d+[.)])\s/.test(line) || /^#{1,6}\s/.test(line)) { open = { text: line, from: at, to: at }; out.push(open); }
     else { open.text += `\n${line}`; open.to = at; }
-    if (/^#{1,6}\s/.test(line)) open = null;
+    if (fence) fenced = true;
+    else if (/^#{1,6}\s/.test(line)) open = null;
   });
   return out;
+}
+/** The same note in a newer reading of the file: of several with the same words, the one that was pressed, counted from the top. */
+function again(block: NoteBlock, shown: NoteBlock[], now: NoteBlock[]): NoteBlock | undefined {
+  const same = now.filter((b) => b.text === block.text);
+  return same[shown.filter((b) => b.text === block.text && b.from < block.from).length] ?? same.at(-1);
 }
 /** The words of a note without its bullet. */
 const wordsOf = (block: NoteBlock) => block.text.replace(/^[-*+]\s+/, "").replace(/\n\s+/g, "\n");
@@ -228,7 +236,7 @@ function Remembered({ project, onAsk }: { project: Project; onAsk?: () => void }
     if (text && await change((now) => `${now.trimEnd()}\n- ${text}`.trimStart())) setAdding("");
   };
   const remove = (block: NoteBlock) => void change((now) => {
-    const same = noteBlocks(now).find((b) => b.text === block.text);
+    const same = again(block, noteBlocks(notes ?? ""), noteBlocks(now));
     return same ? now.split("\n").filter((_, at) => at < same.from || at > same.to).join("\n") : now;
   });
 

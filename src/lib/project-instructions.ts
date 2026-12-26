@@ -135,14 +135,14 @@ export function projectNamer(): (run: RunPlace) => string | null {
   };
 }
 
-/** The instructions this spawn carries, "" for none. Never throws: a run with an unreadable store runs without them. */
-export function instructionsForRun(run: RunPlace): string {
+/** The instructions this spawn carries, "" for none, null when the store cannot be read: the run still starts, and is told so. Never throws. */
+export function instructionsForRun(run: RunPlace): string | null {
   const project = projectNamer()(run);
   if (!isProject(project)) return "";
   const { value, known } = getKnownSync(PROJECT_INSTRUCTIONS_KEY);
   if (!known) {
     console.error("[project-instructions] the settings file could not be read: this run starts without its project's instructions");
-    return "";
+    return null;
   }
   return storedMap(value)[project] ?? "";
 }
@@ -152,7 +152,9 @@ export function instructionsForRun(run: RunPlace): string {
  * are facts — delimited, so the run can tell them from the device's own words,
  * and with the delimiter itself taken out of the text.
  */
-export function projectInstructionsBlock(instructions: string): string | null {
+export function projectInstructionsBlock(instructions: string | null): string | null {
+  // Not silence: whoever reads the result must not take it for work that followed them.
+  if (instructions === null) return "Project instructions — this device could not read them for this run, so any the owner of this project wrote are missing here. Say so at the start of your final message.";
   const text = instructions.replace(/<\/?project-instructions>/gi, "").trim();
   if (!text) return null;
   return [

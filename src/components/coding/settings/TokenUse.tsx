@@ -10,6 +10,8 @@ import { tokens, type Project } from "../model";
 
 /** How many projects stand here before the rest is asked for. */
 const FIRST = 6;
+/** How many tasks are listed at first, and at each press after that. */
+const PAGE = 10;
 
 /** What the tasks used: each project against the one that used most, then task by task. The figures are the box's, over every task it still keeps. */
 export default function TokenUse({ projects, onOpenRun }: { projects: readonly Project[]; onOpenRun: (id: string) => void }) {
@@ -17,6 +19,7 @@ export default function TokenUse({ projects, onOpenRun }: { projects: readonly P
   const [use, setUse] = useState<Use | null>(null);
   const [trouble, setTrouble] = useState<string | null>(null);
   const [all, setAll] = useState(false);
+  const [shown, setShown] = useState(PAGE);
   const load = useCallback(async () => {
     const says = t("codingAgent.app.tokensUnread");
     setTrouble(null);
@@ -48,8 +51,9 @@ export default function TokenUse({ projects, onOpenRun }: { projects: readonly P
               </ul>
               {!all && use.projects.length > FIRST && <Pad><Button small onClick={() => setAll(true)} testId="coding-agent-tokens-more">{t("codingAgent.more")} ({use.projects.length - FIRST})</Button></Pad>}
               {use.runs.length > 0 && (
-                <Fold plain icon="task_alt" title={t("codingAgent.app.tokensByTask")} buttonTestId="coding-agent-tokens-runs">
-                  {use.runs.map((run) => <Row key={run.id} label={run.task} help={`${nameOf(run)} · ${timeAgo(run.startedAt, t)}`} value={tokens(run.tokens)} onPress={() => onOpenRun(run.id)} testId={`coding-agent-tokens-${run.id}`} />)}
+                <Fold plain icon="task_alt" title={t("codingAgent.app.tokensByTask")} about={t("codingAgent.app.tokensByTaskAbout")} buttonTestId="coding-agent-tokens-runs">
+                  {use.runs.slice(0, shown).map((run) => <Row key={run.id} label={run.task} help={`${nameOf(run)} · ${timeAgo(run.startedAt, t)}`} value={tokens(run.tokens)} onPress={() => onOpenRun(run.id)} testId={`coding-agent-tokens-${run.id}`} />)}
+                  {use.runs.length > shown && <Pad><Button small onClick={() => setShown((n) => n + PAGE)} testId="coding-agent-tokens-runs-more">{t("codingAgent.more")} ({use.runs.length - shown})</Button></Pad>}
                 </Fold>
               )}
             </>

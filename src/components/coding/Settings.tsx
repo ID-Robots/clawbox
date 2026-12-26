@@ -11,7 +11,7 @@ import type { App } from "./parts";
 import PerProject from "./settings/PerProject";
 import TokenUse from "./settings/TokenUse";
 
-/** The one gear: what is changed often, what the tasks used, and everything else under Advanced, what cannot be taken back last. */
+/** The one gear: what is changed often, what the tasks used, and everything else under Advanced, each project's own last. */
 export default function Settings({ app }: { app: App }) {
   const { t } = useT();
   const { c, a, p } = app;
@@ -19,7 +19,6 @@ export default function Settings({ app }: { app: App }) {
   const nothing = !c.runs.some((r) => isSettled(r.status));
   const more = (
     <>
-      <PerProject projects={c.projects} start={p.settingsFor?.project ?? null} />
       <div className="co-folds" data-testid="coding-agent-owner-tools">
         <Fold icon="science" title={t("codingAgent.app.check")} about={t("codingAgent.app.testTitle")} buttonTestId="coding-agent-settings-check">
           {/* A hand-off, not a run start: a run already in flight does not grey it (the chat queues). An agent that is off has nothing to hand over. */}
@@ -33,6 +32,7 @@ export default function Settings({ app }: { app: App }) {
           <CodingAgentResetCard onReset={() => p.go("now")} />
         </Fold>
       </div>
+      <PerProject projects={c.projects} start={p.settingsFor?.project ?? null} />
     </>
   );
   return (

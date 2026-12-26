@@ -117,6 +117,9 @@ describe("what it remembers", () => {
       { text: "# Notes", from: 0, to: 0 }, { text: "- Tests: `bun test`", from: 1, to: 1 }, { text: "- Port 3100,\n  never 80", from: 2, to: 3 }, { text: "A loose line", from: 5, to: 5 },
     ]);
     expect(noteBlocks(" \n")).toEqual([]);
+    // A fenced block is one note with what it is under: half of one would leave the rest of the file inside it.
+    const fenced = "- Run:\n  ```sh\n  bun test\n\n  - not a note\n  ```\n- Next";
+    expect(noteBlocks(fenced).map((b) => [b.from, b.to])).toEqual([[0, 5], [6, 6]]);
   });
 
   it("takes one more, onto what a task wrote since the page was read", async () => {
@@ -142,6 +145,15 @@ describe("what it remembers", () => {
     box.notes = `- Newer\n${NOTES}`;
     fireEvent.click(screen.getByTestId("coding-run-note-remove-yes"));
     await waitFor(() => expect(writes().map((one) => one.body?.notes)).toEqual(["- Newer\n# Notes\n- Tests: `bun test`\n\nA loose line"]));
+  });
+
+  it("forgets the one that was pressed when two say the same", async () => {
+    box.notes = "- Same\n- Other\n- Same";
+    draw();
+    await screen.findByTestId("coding-run-notes-body");
+    fireEvent.click(screen.getAllByTestId("coding-run-note-remove")[2]);
+    fireEvent.click(screen.getByTestId("coding-run-note-remove-yes"));
+    await waitFor(() => expect(writes().map((one) => one.body?.notes)).toEqual(["- Same\n- Other"]));
   });
 
   it("says when there is nothing, when there is no room and when it cannot be read", async () => {
@@ -218,6 +230,17 @@ describe("what the tasks used", () => {
     expect(screen.getByTestId("coding-agent-tokens-run-a")).toHaveTextContent("48k");
     fireEvent.click(screen.getByTestId("coding-agent-tokens-run-a"));
     expect(onOpenRun).toHaveBeenCalledWith("run-a");
+  });
+
+  it("lists ten tasks at first, and the rest when asked", async () => {
+    const runs = Array.from({ length: 13 }, (_, i) => ({ id: `run-${i}`, task: `Task ${i}`, project: "shop", directory: DIR, startedAt: Date.now() - i, tokens: 1_000 }));
+    answer({ projects: [{ project: "shop", directory: DIR, tokens: 13_000, runs: 13 }], runs });
+    render(<TokenUse projects={[]} onOpenRun={() => {}} />);
+    fireEvent.click(await screen.findByTestId("coding-agent-tokens-runs"));
+    expect(screen.getAllByTestId(/^coding-agent-tokens-run-/)).toHaveLength(10);
+    fireEvent.click(screen.getByTestId("coding-agent-tokens-runs-more"));
+    expect(screen.getAllByTestId(/^coding-agent-tokens-run-/)).toHaveLength(13);
+    expect(screen.queryByTestId("coding-agent-tokens-runs-more")).toBeNull();
   });
 
   it("says when nothing was used, and when the figures could not be read", async () => {

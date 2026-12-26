@@ -233,7 +233,7 @@ describe("the store", () => {
     expect("coding_agent_project_instructions" in config()).toBe(false);
   });
 
-  it("cuts and skips what a hand-edited file holds, and answers a run nothing rather than fail when it cannot be read", async () => {
+  it("cuts and skips what a hand-edited file holds, and has a run told rather than fail when it cannot be read", async () => {
     const file = path.join(root, "data", "config.json");
     const { set } = await import("@/lib/config-store");
     await set("coding_agent_project_instructions", { shop: "y".repeat(20_000), "a/b": "no", calc: 7 });
@@ -241,7 +241,8 @@ describe("the store", () => {
     expect(await store.readProjectInstructions("calc")).toBe("");
     fs.writeFileSync(file, "{ not json");
     const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    expect(store.instructionsForRun({ projectId: "shop", directory: "" })).toBe("");
+    expect(store.instructionsForRun({ projectId: "shop", directory: "" })).toBeNull();
+    expect(store.projectInstructionsBlock(null)).toContain("could not read them");
     await expect(store.readProjectInstructions("shop")).rejects.toMatchObject({ code: "store_unreadable" });
     await expect(store.setProjectInstructions("shop", "z")).rejects.toMatchObject({ code: "store_unreadable" });
     quiet.mockRestore();
