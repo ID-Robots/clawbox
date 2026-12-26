@@ -151,10 +151,10 @@ function expectCalm(conversation: string) {
   expect(line.compareDocumentPosition(box_()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 }
 
-async function start(chat: React.ReactElement) {
+async function start(chat: React.ReactElement, up = true) {
   vi.useFakeTimers();
   Object.assign(box, {
-    up: true, ackSends: true, ackStops: true, finishAtOnce: false, activeRun: false, runs: [], historyRefusal: null, heldReads: null, closeCode: 1006, closeReason: "", tabs: null,
+    up, ackSends: true, ackStops: true, finishAtOnce: false, activeRun: false, runs: [], historyRefusal: null, heldReads: null, closeCode: 1006, closeReason: "", tabs: null,
     history: [reply("Good morning.", "r0")],
   });
   sockets = [];
@@ -174,7 +174,7 @@ async function start(chat: React.ReactElement) {
   }));
   render(chat);
   for (let i = 0; i < 5; i++) await advance(100);
-  expect(screen.getByText("Good morning.")).toBeVisible();
+  if (up) expect(screen.getByText("Good morning.")).toBeVisible();
 }
 
 afterEach(() => {
@@ -365,6 +365,19 @@ describe.each([
     expect(screen.queryByText(/MEDIA:/)).toBeNull();
   });
 
+  it("keeps the picture of a reply cut off before it said a word", async () => {
+    await type("draw me a boat");
+    await act(async () => {
+      live().emit({ type: "event", event: "chat", payload: { runId: sends()[0].key, sessionKey: sends()[0].to, state: "delta", message: { role: "assistant", content: [{ type: "text", text: "MEDIA:/home/clawbox/.openclaw/media/hull.png\n" }] } } });
+    });
+    await advance(500);
+    await gatewayGone();
+    box.activeRun = false;
+    box.up = true;
+    await advance(20_000);
+    expect(document.querySelectorAll('img[src*="hull.png"]')).toHaveLength(1);
+  });
+
   it("keeps what was said of a reply whose run the restarted gateway reports as failed", async () => {
     await type("write a long story");
     const [{ key, to }] = sends();
@@ -499,6 +512,30 @@ describe.each([
     await advance(20_000);
     expect(sends().map((s) => s.text)).toEqual(["first", "first", "second"]);
     expect(box.runs).toHaveLength(2);
+  });
+});
+
+describe.each([
+  ["the desktop chat", () => <ChatPopup isOpen onClose={() => {}} />],
+  ["the full-page chat", () => <ChatApp />],
+])("%s opened while its gateway starts (TASK-3965)", (_name, chat) => {
+  it("connects by itself once the gateway is there", async () => {
+    await start(chat(), false);
+    await advance(60_000);
+    expect(screen.queryByText("Could not connect to gateway")).toBeNull();
+    box.up = true;
+    await advance(20_000);
+    expect(screen.getByText("Good morning.")).toBeVisible();
+  });
+
+  it("says so, with a button, when the gateway never comes", async () => {
+    await start(chat(), false);
+    await advance(12 * 60_000);
+    expect(screen.getByText("Could not connect to gateway")).toBeVisible();
+    box.up = true;
+    await act(async () => { fireEvent.click(screen.getAllByText(/^chat\.(retry|reconnect)$/)[0]); });
+    await advance(5_000);
+    expect(screen.getByText("Good morning.")).toBeVisible();
   });
 });
 

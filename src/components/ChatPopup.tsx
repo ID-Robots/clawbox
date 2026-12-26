@@ -3823,6 +3823,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
               streamingRef.current = raw
               // Short spoken answers start from here, not from the final.
               speakFromStreamRef.current(runIdRef.current, text)
+            } else if (!text && raw) {
+              streamingRef.current = raw
             }
           } else if (state === 'final') {
             // A generated picture arrives as a MEDIA: line inside the reply

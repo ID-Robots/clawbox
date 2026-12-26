@@ -344,24 +344,23 @@ describe("the standalone chat page (ChatApp) on a lapsed session", () => {
     expect(screen.queryByText("chat.reconnect")).toBeNull();
   });
 
-  it("a socket refused before any hello while the session probe goes unanswered still ends on the error and its Reconnect", async () => {
-    // A phone that left the Wi-Fi: the probe is swallowed, never refused. The
-    // chat must not spin on it for ever with nothing to press.
+  it("a socket refused before any hello while the session probe goes unanswered is tried again, and nobody is signed out", async () => {
+    // A phone that left the Wi-Fi: the probe is swallowed, never refused.
     upgradeRefusals = 1;
     probeAnswer = "swallowed";
     render(<ChatApp />);
     // The probe gives up after SESSION_PROBE_TIMEOUT_MS (5 s).
-    expect(await screen.findByText("Could not connect to gateway", {}, { timeout: 8_000 })).toBeInTheDocument();
+    await waitFor(() => expect(connects).toBe(1), { timeout: 12_000 });
     expect(replace).not.toHaveBeenCalled();
-    expect(screen.getByText("chat.reconnect")).toBeInTheDocument();
+    expect(screen.queryByText("chat.reconnect")).toBeNull();
   });
 
-  it("a socket refused before any hello on a session that is still good is an ordinary failed connect, with its Reconnect", async () => {
+  it("a socket refused before any hello on a session that is still good is tried again by itself", async () => {
     upgradeRefusals = 1;
     render(<ChatApp />);
-    expect(await screen.findByText("Could not connect to gateway")).toBeInTheDocument();
+    await waitFor(() => expect(connects).toBe(1), { timeout: 10_000 });
     expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input) === SESSION_PROBE_URL)).toBe(true);
     expect(replace).not.toHaveBeenCalled();
-    expect(screen.getByText("chat.reconnect")).toBeInTheDocument();
+    expect(screen.queryByText("chat.reconnect")).toBeNull();
   });
 });

@@ -1687,6 +1687,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // A sign-in the gateway refuses is said there too. A page that had been
       // connected tries again, but only after the long wait, as in ChatPopup.
       const refused = isRefusedSignInClose(event)
+      // A page opened while the gateway starts keeps trying for some minutes, as ChatPopup does.
+      if (!refused && !connectedOnceRef.current && startingRetriesRef.current < STARTING_MAX_RETRIES) {
+        reconnectIfStillSignedIn()
+        return
+      }
       if ((refused || !connectedOnceRef.current) && !isSessionExpiredClose(event)) {
         void confirmSessionStillValid().then((live) => {
           if (!live || signedOutRef.current || unmountedRef.current || wsRef.current) return
