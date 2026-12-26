@@ -1779,6 +1779,10 @@ async function closeOrphanedTeam(board: TeamBoard, sweep: { stopRequested: boole
         const n = harvested.files.length;
         bus.send(SYSTEM, { type: "note", task_id: task.task_id, text: `Committed ${n} uncommitted file(s) ${runId ?? "the worker"} left behind on ${task.branch}: ${harvested.files.slice(0, 5).join(", ")}${n > 5 ? ", …" : ""}` });
       }
+      // Passed over unread (CodingRun.outputUnread), as in finishWork: a commit
+      // on a detached HEAD goes with the worktree, so it is brought onto the
+      // worker's branch first; what cannot be brought there keeps the folder.
+      const brought = harvested.ok && run?.outputUnread === true ? await adoptOwnBranchWork(task.worktree, task.branch) : harvested;
       const ahead = await changedFiles(board.directory, task.branch);
       if (run?.status === "completed" && run.outputUnread === true && ahead.length) {
         // Finished, but the rest of its output was passed over unread after a
@@ -1799,10 +1803,11 @@ async function closeOrphanedTeam(board: TeamBoard, sweep: { stopRequested: boole
         // branch for the owner to judge, never merged by guess.
         kept.push(task.branch);
       }
-      if (run?.outputUnread === true && !harvested.ok) {
+      if (run?.outputUnread === true && !brought.ok) {
         // Its record may name none of what it wrote (finishWorker): what could
-        // not be committed is in this folder alone, so the folder stays.
-        leftInPlace.push(`${task.worktree} (${runId}, not committed: ${firstLine(harvested.detail, 200)})`);
+        // not be committed, or not brought onto its branch, is in this folder
+        // alone, so the folder stays.
+        leftInPlace.push(`${task.worktree} (${runId}, ${harvested.ok ? `not on ${task.branch}` : "not committed"}: ${firstLine(brought.detail, 200)})`);
         continue;
       }
       await removeWorktree(board.directory, task.worktree);

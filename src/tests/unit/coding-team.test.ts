@@ -103,9 +103,13 @@ const plumbing = vi.hoisted(() => ({
   changedFiles: vi.fn(),
   harvestWorktree: vi.fn(),
   committableFiles: vi.fn(),
+  adoptOwnBranchWork: vi.fn(),
 }));
+// The real adoptOwnBranchWork, for every case that stages no answer of its own.
+const realAdopt = vi.hoisted(() => ({ fn: null as null | ((worktreePath: string, branch: string) => Promise<{ ok: true; from: string | null } | { ok: false; detail: string }>) }));
 vi.mock("@/lib/coding-team-worktree", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/coding-team-worktree")>();
+  realAdopt.fn = actual.adoptOwnBranchWork;
   return { ...actual, ...plumbing };
 });
 // The path heal before a merge is git too (coding-worktree-heal.ts): faked
@@ -245,6 +249,9 @@ beforeEach(async () => {
   // case that stages an empty branch says so.
   plumbing.changedFiles.mockImplementation(async (_dir: string, branch: string) => committedOn(branch));
   plumbing.harvestWorktree.mockResolvedValue({ ok: true, files: [] });
+  // The real one unless a case stages its answer: it spawns git, and the
+  // order side-by-side runs settle in leans on that.
+  plumbing.adoptOwnBranchWork.mockImplementation((wt: string, branch: string) => realAdopt.fn!(wt, branch));
   // Every file a worker says it wrote is still there and not ignored.
   plumbing.committableFiles.mockImplementation(async (_wt: string, files: string[]) => files);
   runner.isCodingAgentEnabled.mockResolvedValue(true);
@@ -2619,6 +2626,42 @@ describe("the closing sweep at boot (closeOrphanedTeams)", () => {
     expect(plumbing.removeWorktree).not.toHaveBeenCalled();
     expect(plumbing.mergeWorkerBranch).not.toHaveBeenCalled();
     expect(done.error).toBe(`The web server restarted while the team was working. Unmerged work is on clawbox/${board.id}-t1-1. Left in place: ${path.join(root, "site/.clawbox/worktrees/t1-1")} (run-00000002, not committed: fatal: Unable to create index.lock), clawbox/${board.id}-t2-1 (run-00000003, still running).`);
+  });
+
+  it("brings what a worker whose output was passed over unread committed on a detached HEAD onto its branch before its worktree goes, and never merges it", async () => {
+    const board = await interrupted();
+    team._setSweepWaitForTests(50);
+    waitsBeforeSettle = Number.POSITIVE_INFINITY;
+    runs.get("run-00000002")!.outputUnread = true;
+    plumbing.adoptOwnBranchWork.mockResolvedValueOnce({ ok: true, from: "0123456789ab" });
+    expect(await team.closeOrphanedTeams()).toBe(1);
+    const t1 = path.join(root, "site/.clawbox/worktrees/t1-1");
+    expect(plumbing.adoptOwnBranchWork).toHaveBeenCalledWith(t1, `clawbox/${board.id}-t1-1`);
+    const removedAt = plumbing.removeWorktree.mock.calls.findIndex((c) => c[1] === t1);
+    expect(removedAt).toBeGreaterThanOrEqual(0);
+    expect(plumbing.adoptOwnBranchWork.mock.invocationCallOrder[0]).toBeLessThan(plumbing.removeWorktree.mock.invocationCallOrder[removedAt]);
+    expect(plumbing.mergeWorkerBranch).not.toHaveBeenCalled();
+  });
+
+  it("keeps the worktree of a worker whose output was passed over unread, and names it, when its commits cannot be brought onto its branch", async () => {
+    const board = await interrupted();
+    team._setSweepWaitForTests(50);
+    waitsBeforeSettle = Number.POSITIVE_INFINITY;
+    runs.get("run-00000002")!.outputUnread = true;
+    plumbing.adoptOwnBranchWork.mockResolvedValueOnce({ ok: false, detail: `clawbox/${board.id}-t1-1, the branch this work belongs on, is gone from the repository.` });
+    expect(await team.closeOrphanedTeams()).toBe(1);
+    const done = team.getTeam(board.id)!;
+    expect(plumbing.removeWorktree).not.toHaveBeenCalled();
+    expect(plumbing.mergeWorkerBranch).not.toHaveBeenCalled();
+    expect(done.error).toContain(`Left in place: ${path.join(root, "site/.clawbox/worktrees/t1-1")} (run-00000002, not on clawbox/${board.id}-t1-1: clawbox/${board.id}-t1-1, the branch this work belongs on, is gone from the repository.)`);
+  });
+
+  it("does not touch the branch of a worker whose output was read: nothing is brought onto it in the sweep", async () => {
+    await interrupted();
+    team._setSweepWaitForTests(50);
+    waitsBeforeSettle = Number.POSITIVE_INFINITY;
+    expect(await team.closeOrphanedTeams()).toBe(1);
+    expect(plumbing.adoptOwnBranchWork).not.toHaveBeenCalled();
   });
 
   it.each([
