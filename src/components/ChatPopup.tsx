@@ -8204,6 +8204,9 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // switched to while the facts were in flight must not be greeted into.
     if (sessionKeyRef.current !== mainSessionKeyRef.current) return
     greetedRef.current = true
+    // The owner wrote first: their message opens the conversation, and a second
+    // turn beside it makes the gateway fail both (TASK-4012).
+    if (sendingRef.current) return
     sendingRef.current = true
     setSending(true)
     const idempotencyKey = uuid()

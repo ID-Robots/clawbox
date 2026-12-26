@@ -282,6 +282,31 @@ describe("gateway wire contract", () => {
     await waitFor(() => expect(framesFor("sessions.patch")).toHaveLength(1));
   });
 
+  // The owner typed before the box had said that an introduction is waiting.
+  it("sends no opener beside a first message the owner already sent", async () => {
+    history = [];
+    const answer = globalThis.fetch;
+    let armed = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/setup-api/chat/capabilities") && !armed) {
+        return { ok: true, json: async () => ({ harness: "openclaw", facts: { hasClawaiToken: true } }) } as Response;
+      }
+      return answer(input, init);
+    }));
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await waitFor(() => expect((screen.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(false));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "hello there" } });
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    await waitFor(() => expect(framesFor("chat.send")).toHaveLength(1));
+    armed = true;
+    await act(async () => {
+      window.dispatchEvent(new Event("clawbox:providers-changed"));
+      await new Promise((r) => setTimeout(r, 1_500));
+    });
+    expect(framesFor("chat.send").map((f) => (f.params as Record<string, unknown>).message)).toEqual(["hello there"]);
+    expect(screen.getByText("hello there")).toBeTruthy();
+  });
+
   // The same words for a turn the gateway had already taken: nobody asks again,
   // so the frame ends it. Ignored, the first chat span for good, its box locked.
   it("ends a turn that was taken and then failed on its session preparation", async () => {
