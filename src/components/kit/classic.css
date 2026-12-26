@@ -15,7 +15,7 @@ html[data-desk-colours="classic"] .k {
   --k-plate: #1b2536; --k-plate-shadow: 0 0 #0000; --k-raise: #222e41; --k-over: rgba(148, 163, 184, 0.1);
   --k-key: #2a374a; --k-key-over: #344359; --k-key-edge: inset 0 0 0 1px rgba(148, 163, 184, 0.2);
   --k-well: #0d1420; --k-well-edge: rgba(148, 163, 184, 0.34); --k-well-in: 0 0 #0000;
-  --k-main: #f97316; --k-main-over: #fb8634; --k-main-edge: 0 0 #0000; --k-main-ink: #1a0f07; --k-over-light: none;
+  --k-main: #f97316; --k-main-over: #fb8634; --k-main-edge: 0 0 #0000; --k-main-ink: #111827; --k-over-light: none;
   --k-chosen: #2c3a4f; --k-chosen-edge: inset 0 0 0 1px rgba(249, 115, 22, 0.5); --k-chosen-ink: #ffffff; --k-chosen-mark: #fb923c;
   --k-ruby: #b92828; --k-ruby-over: #c93434; --k-ruby-edge: 0 0 #0000; --k-ruby-ink: #ffffff;
   --k-blue: #ffa25e; --k-good: #34e0cb; --k-good-deep: #00b8a3; --k-warn: #fbc34d; --k-warn-deep: #f59e0b; --k-bad: #fca5a5; --k-bad-deep: #ef4444; --k-focus: #fb923c;

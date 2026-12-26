@@ -20,7 +20,7 @@ Kit: `src/components/kit/classic.css`. Shell: `src/components/desk/styles/classi
 | Key / under the pointer | `--k-key`, `--k-key-over` | #2a374a / #344359 | #ffffff / #eef1f5 |
 | Ink 1 / 2 / 3 | `--k-ink`, `-2`, `-3` | #f9fafb / #cbd3de / #a3aebd | #111827 / #374151 / #56606f |
 | Main action | `--k-main` | #f97316 | #f97316 |
-| Words on it | `--k-main-ink` | #1a0f07 | #1a0f07 |
+| Words on it | `--k-main-ink` | #111827 | #111827 |
 | Links | `--k-blue` | #ffa25e | #b93c07 |
 | Chosen row | `--k-chosen`, `-edge` | #2c3a4f, thin orange line | #e4e9f0, thin orange line |
 | Works / needs you / failed | `--k-good`, `--k-warn`, `--k-bad` | #34e0cb / #fbc34d / #fca5a5 | #0b6f66 / #855000 / #b31b1b |

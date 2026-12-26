@@ -18,19 +18,19 @@ html[data-desk-colours="classic"][data-desk]:root[data-chat-theme="light"] .chat
 /* ── What brought a gradient or a glow of its own ── */
 html[data-desk-colours="classic"] {
   .title-gradient { background: none; -webkit-text-fill-color: currentColor; color: var(--text-primary); }
-  .btn-gradient, .btn-gradient:hover { background: var(--coral-bright); box-shadow: none; transform: none; color: #1a0f07; }
+  .btn-gradient, .btn-gradient:hover { background: var(--coral-bright); box-shadow: none; transform: none; color: #111827; }
   .chat-voice-large { background: var(--chat-accent); color: var(--chat-on-accent); box-shadow: none; }
   .chat-voice-large--recording { background: var(--chat-bad); }
   /* A gradient or a coloured shadow from Tailwind: its first colour, flat. The wallpaper is a picture and keeps its own. */
   :is(.bg-gradient-to-r, .bg-gradient-to-br, .bg-gradient-to-b, .bg-gradient-to-t):not([data-testid*="wallpaper"], [data-testid*="wallpaper"] *) { background-image: none; background-color: var(--tw-gradient-from); }
   [class*="drop-shadow-["] { filter: none; }
-  .text-white:is(.from-fuchsia-500, .from-pink-500, .from-orange-500, .bg-orange-500, .bg-green-500, .bg-pink-500) { color: #111827; }
+  .text-white:is(.from-fuchsia-500, .from-pink-500, .from-orange-500, .bg-orange-500, .bg-green-500, .bg-pink-500, [class*=" bg-[var(--coral-bright)]"]) { color: #111827; }
   [data-testid="whats-new-showcase-glow"] { display: none; }
   .wns-pts { background: var(--q-well); }
   .wns-ring { box-shadow: none; }
   /* A long skill page ends at a line, not in a fade; "Show all" stands under it. */
   .hs-doc[data-short]::after { height: 1px; background: var(--k-line); }
-  /* An app without a picture in the Store: its own colour as it is (darkened, orange turns brown), and its letter white or black, whichever reads. */
+  /* An app without a picture in the Store: its own colour, not the darkened one (that makes orange brown), and its letter white or black, whichever reads. */
   .st-icon[style*="--st-own"] { background: var(--st-own) !important; }
   .st-icon[style*="--st-own"] > span { color: oklch(from var(--st-own) clamp(0, (0.565 - l) * 1000, 1) 0 0); }
   /* The page behind everything: no stars, no nebula. A wallpaper that has them is a picture and keeps them. */
@@ -46,7 +46,7 @@ html[data-desk-colours="classic"] {
   --q-pick-wash: rgba(249, 115, 22, 0.12); --q-pick-edge: rgba(249, 115, 22, 0.55);
   --q-bubble: #1f2a3c; --q-bubble-ring: 0 0 0 1px #35445a; --q-glow: 0 0 #0000; --q-glow-drop: none;
   /* A person's initial: the owner's disc is orange, anyone else's indigo, as the bar has them. */
-  [style*="--q-person"] { --q-person: #f97316; color: #1a0f07 !important; }
+  [style*="--q-person"] { --q-person: #f97316; color: #111827 !important; }
   [style*="--q-person"][style*="6366f1"] { --q-person: #4f46e5; color: #ffffff !important; }
 }
 html[data-desk-colours="classic"][data-desk-theme="light"] {

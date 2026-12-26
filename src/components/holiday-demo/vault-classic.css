@@ -5,7 +5,7 @@
 html[data-vault-look="classic"] {
   --bg: #131c2b; --bg-2: #0d1420; --panel: #1b2536; --panel-2: #2a374a; --line: rgba(148, 163, 184, 0.17); --line-2: rgba(148, 163, 184, 0.3);
   --text: #f9fafb; --muted: #a3aebd; --accent: #f97316; --accent-2: #f97316; --ok: #34e0cb; --warn: #fbc34d; --bad: #fca5a5;
-  --v-on-accent: #1a0f07; --v-over: #2f3d52; --v-nav-on: #2c3a4f; --v-side: #0f1725; --v-soft: #ffa25e; --v-float: 0 16px 40px rgba(0, 0, 0, 0.5);
+  --v-on-accent: #111827; --v-over: #2f3d52; --v-nav-on: #2c3a4f; --v-side: #0f1725; --v-soft: #ffa25e; --v-float: 0 16px 40px rgba(0, 0, 0, 0.5);
 }
 html[data-vault-look="classic"][data-vault-theme="light"] {
   --bg: #f5f6f8; --bg-2: #ffffff; --panel: #ffffff; --panel-2: #ffffff; --line: rgba(31, 41, 55, 0.13); --line-2: rgba(31, 41, 55, 0.24);

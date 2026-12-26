@@ -74,7 +74,7 @@ const QUIET_CHROME: Record<WindowTone, WindowChromePalette> = {
     shadow: "0 12px 40px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(148, 163, 184, 0.24)", shadowInactive: "0 4px 20px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(148, 163, 184, 0.17)",
   },
   light: {
-    ...WINDOW_CHROME.light, titleBar: "#ffffff", titleBarInactive: "#f5f6f8", strip: "#ffffff", hairline: "rgba(31, 41, 55, 0.12)", ground: "#ffffff",
+    ...WINDOW_CHROME.light, titleInactiveClass: "text-black/60", titleBar: "#ffffff", titleBarInactive: "#f5f6f8", strip: "#ffffff", hairline: "rgba(31, 41, 55, 0.12)", ground: "#ffffff",
     shadow: "0 12px 40px rgba(17, 24, 39, 0.3), 0 0 0 1px rgba(31, 41, 55, 0.2)", shadowInactive: "0 4px 20px rgba(17, 24, 39, 0.2), 0 0 0 1px rgba(31, 41, 55, 0.15)",
   },
 };
