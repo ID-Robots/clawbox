@@ -1812,10 +1812,12 @@ async function postChatModel(request: Request) {
     // On its own: a backup reference the core refuses must not refuse the pick.
     // The pick is listed too (the core skips it while it is the primary), so it
     // backs up whatever is picked next, when the list is no longer filled here.
+    // Never beside the box's own model, which a cloud entry would back up too.
     if (backups.length > 0) {
+      const list = backups.some(isLocalAiModelRef) ? backups : [...new Set([...fallbacks, targetModel, ...backups])];
       await runOpenclawConfigSetBatch([
         ...enableProviderPluginOps(backups),
-        ["agents.defaults.model.fallbacks", JSON.stringify([...new Set([...fallbacks, targetModel, ...backups])]), "--json"],
+        ["agents.defaults.model.fallbacks", JSON.stringify(list), "--json"],
       ]).catch((err: unknown) => {
         console.warn("[chat/model] could not set a fallback model:", err instanceof Error ? err.message : err);
       });

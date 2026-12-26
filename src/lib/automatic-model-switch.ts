@@ -7,7 +7,9 @@
 // rather than through a second, thinner write that skips half of that.
 
 import { isLocalAiModelRef } from "@/lib/ai-cloud-lock";
+import { getAll } from "@/lib/config-store";
 import { readConfig } from "@/lib/openclaw-config";
+import { DISABLED_PROVIDERS_KEY, parseDisabledProviders } from "@/lib/provider-status";
 
 /** `agents.defaults.model.primary` as written, or null when there is none to read. */
 export async function readPrimaryModelRef(): Promise<string | null> {
@@ -88,18 +90,27 @@ export async function readAlternativeChatProvider(provider: string): Promise<{ m
 }
 
 /**
- * The models that back up a cloud `primary` when Local AI does not: every
- * other connected cloud provider's, ClawBox AI first. The core tries only the
- * configured fallbacks, minus the primary, so a list that is empty or names
- * just the primary ends a turn on a spent limit (`next=none`) beside a provider
- * that could answer it; and one backup with a dead key would do the same.
- * Never an on-device model: whether that one may back the chat up is
- * `pickLocalFallbackModel`'s to say (ai-models/configure).
+ * The models that back up a cloud `primary`: the box's own model alone when
+ * Local AI is on, for a cloud one listed beside it would back that model up as
+ * soon as the owner picks it; else every other connected cloud provider's,
+ * ClawBox AI first. The core tries only the configured fallbacks, minus the
+ * primary, so a list that is empty or names just the primary ends a turn on a
+ * spent limit (`next=none`) beside a provider that could answer it; and one
+ * backup with a dead key would do the same.
  */
 export async function readBackupChatModels(primary: string): Promise<string[]> {
   const provider = primary.split("/")[0];
   if (isLocalAiModelRef(primary)) return [];
-  const rows = (await readOtherPickerRows(provider)).filter((row) => !isLocalAiModelRef(row.model));
-  const clawaiFirst = [...rows.filter((row) => row.provider === "clawai"), ...rows.filter((row) => row.provider !== "clawai")];
+  const rows = await readOtherPickerRows(provider);
+  const local = rows.find((row) => isLocalAiModelRef(row.model));
+  if (local) {
+    // The picker can still list a model the owner turned off: OpenClaw keeps its entry.
+    const store = await getAll();
+    const off = store.local_ai_configured === false
+      || parseDisabledProviders(store[DISABLED_PROVIDERS_KEY]).has(String(local.model).split("/")[0]);
+    if (!off) return [String(local.model)];
+  }
+  const cloud = rows.filter((row) => !isLocalAiModelRef(row.model));
+  const clawaiFirst = [...cloud.filter((row) => row.provider === "clawai"), ...cloud.filter((row) => row.provider !== "clawai")];
   return [...new Set(clawaiFirst.map((row) => String(row.model)))];
 }

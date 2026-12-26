@@ -1073,7 +1073,11 @@ async function runStreamedTurn(
           sessionKey,
           final.text,
           final.reasoning,
-          { ...(await servedPair(final, turn, threaded, usageBefore)), fallback: final.fallback },
+          {
+            ...(await servedPair(final, turn, threaded, usageBefore)),
+            // The provider's own words, held to the rule the error branch above holds them to.
+            fallback: final.fallback && { ...final.fallback, detail: withoutErrorPrefix(safeHermesFailureMessage("", final.fallback.detail ?? "")) || undefined },
+          },
           live.startedAt,
           roleHome,
         ),

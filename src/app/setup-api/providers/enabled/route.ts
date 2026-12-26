@@ -18,7 +18,8 @@ import { isSameOriginRequest } from "@/lib/same-origin";
 /**
  * A provider switched off must not answer as a backup either (TASK-2522): its
  * models leave the runtime's fallback list. On OpenClaw, where that list may name
- * one provider only, the other connected ones take the place it leaves empty.
+ * one provider only, the backups a model pick would write take the place it
+ * leaves empty.
  * Best effort: the switch has landed.
  */
 async function dropFromFallbacks(provider: string): Promise<void> {
@@ -44,7 +45,7 @@ async function dropFromFallbacks(provider: string): Promise<void> {
     if (backups.length === 0) return;
     await runOpenclawConfigSetBatch([
       ...enableProviderPluginOps(backups),
-      ["agents.defaults.model.fallbacks", JSON.stringify([...kept, ...backups]), "--json"],
+      ["agents.defaults.model.fallbacks", JSON.stringify(backups), "--json"],
     ]);
   } catch (err) {
     console.warn("[providers] could not take the provider out of the fallback list:", err instanceof Error ? logSafe(err.message) : err);
