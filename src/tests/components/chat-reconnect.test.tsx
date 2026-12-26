@@ -435,6 +435,21 @@ describe.each([
     expect(box_()).toBeEnabled();
   });
 
+  it("sends nothing again when Stop came before the chat noticed the drop", async () => {
+    box.ackSends = false;
+    box.ackStops = false;
+    await type("write a long story");
+    expect(sends()).toHaveLength(1);
+    await act(async () => { fireEvent.click(screen.getByTitle("chat.stop")); });
+    await gatewayGone();
+    box.ackSends = true;
+    box.up = true;
+    await advance(20_000);
+    expect(sends()).toHaveLength(1);
+    await type("something else");
+    expect(sends().map((s) => s.text)).toEqual(["write a long story", "something else"]);
+  });
+
   it("tells the gateway of a Stop pressed while it waits out a refusal", async () => {
     await type("write a long story");
     const [{ key, to }] = sends();
