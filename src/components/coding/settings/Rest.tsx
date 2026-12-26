@@ -35,14 +35,20 @@ export function Common({ s }: { s: SettingsState }) {
         />
       )}
       {/* A server that does not answer a field has no such feature, and nothing is drawn. */}
-      {typeof status.maxParallelRuns === "number" && (
+      {typeof status.maxParallelRuns === "number" && (many.length > 4 ? (
+        // A bigger host offers up to sixteen: a row of buttons that long does not fit a phone.
+        <Pick
+          s={s} id="coding-agent-max-parallel-runs" name="maxParallelRuns" label={t("codingAgent.maxParallelRunsLabel")} help={t("codingAgent.maxParallelRunsHint")} value={String(status.maxParallelRuns)}
+          options={many} patch={(n) => ({ maxParallelRuns: Number(n) })} failed={t("codingAgent.maxParallelRunsFailed")}
+        />
+      ) : (
         <Row label={t("codingAgent.maxParallelRunsLabel")} help={t("codingAgent.maxParallelRunsHint")} wrap testId="coding-agent-max-parallel-runs">
           <Segments
             label={t("codingAgent.maxParallelRunsLabel")} value={String(status.maxParallelRuns)} options={many.map((one) => ({ ...one, testId: `coding-agent-max-parallel-runs-${one.id}` }))} disabled={s.saving}
             onPick={(n) => { if (n !== String(status.maxParallelRuns)) void s.saveSetting({ maxParallelRuns: Number(n) }, "maxParallelRuns", t("codingAgent.maxParallelRunsFailed")); }}
           />
         </Row>
-      )}
+      ))}
       <OnOff s={s} id="coding-agent-review-pass" name="review" label={t("codingAgent.reviewPassLabel")} help={t("codingAgent.reviewPassHint")} on={status.reviewPass} patch={(on) => ({ reviewPass: on })} failed={t("codingAgent.reviewPassFailed")} />
       <OnOff s={s} id="coding-agent-auto-pr" name="autoPr" label={t("codingAgent.autoPrLabel")} help={t("codingAgent.autoPrHint")} on={status.autoPr ?? false} patch={(on) => ({ autoPr: on })} failed={t("codingAgent.autoPrFailed")} />
       <Refused s={s} place="common" />

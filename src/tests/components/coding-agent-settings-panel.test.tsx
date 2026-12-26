@@ -92,6 +92,7 @@ function stubFetch(
     /** A server from before worktrees: no runs-at-once field, so that control
      *  must not be drawn either. */
     noMaxParallelRuns?: boolean;
+    maxMaxParallelRuns?: number;
     /** A server from before the commit-author setting: no fields at all, so the
      *  two inputs must not be drawn — their Save would post a body it refuses. */
     noGitAuthor?: boolean;
@@ -162,7 +163,7 @@ function stubFetch(
     ...(opts.noGenerateMedia ? {} : { generateMedia }),
     ...(opts.noRealBrowser ? {} : { realBrowser }),
     ...(opts.noReviewLoop ? {} : { autoMerge }),
-    ...(opts.noMaxParallelRuns ? {} : { maxParallelRuns, minMaxParallelRuns: 1, maxMaxParallelRuns: 4 }),
+    ...(opts.noMaxParallelRuns ? {} : { maxParallelRuns, minMaxParallelRuns: 1, maxMaxParallelRuns: opts.maxMaxParallelRuns ?? 4 }),
     ...(opts.noGitAuthor ? {} : { gitAuthorName, gitAuthorEmail, maxGitAuthorChars: 200 }),
     ...(opts.noPrBodyTask ? {} : { prBodyIncludesTask }),
     ...(opts.noRoleModels ? {} : { roleModels: JSON.parse(JSON.stringify(roleModels)) }),
@@ -253,7 +254,7 @@ function stubFetch(
         }
       }
       if (typeof body.maxParallelRuns === "number") {
-        if (body.maxParallelRuns < 1 || body.maxParallelRuns > 4) {
+        if (body.maxParallelRuns < 1 || body.maxParallelRuns > (opts.maxMaxParallelRuns ?? 4)) {
           return json({ error: "The number of runs at once must be between 1 and 4.", kind: "invalid" }, 400);
         }
         maxParallelRuns = body.maxParallelRuns;
@@ -1413,6 +1414,17 @@ describe("the runs-at-once control", () => {
     fireEvent.click(screen.getByTestId("coding-agent-max-parallel-runs-3"));
     await waitFor(() => { expect(posts).toEqual([{ url: "/setup-api/coding-agent/enable", body: { maxParallelRuns: 3 } }]); });
     await waitFor(() => { expect(pressed()).toEqual(["1", "2", "3*", "4"]); });
+  });
+
+  it("is a list on a bigger host, where fifteen buttons would not fit a phone", async () => {
+    stubFetch({ enabled: true, readiness: READY, maxParallelRuns: 8 }, { maxMaxParallelRuns: 15 });
+    await openPanel();
+    const list = screen.getByTestId("coding-agent-max-parallel-runs");
+    expect(list).toHaveValue("8");
+    expect(within(list).getAllByRole("option")).toHaveLength(15);
+    fireEvent.change(list, { target: { value: "12" } });
+    await waitFor(() => { expect(posts).toEqual([{ url: "/setup-api/coding-agent/enable", body: { maxParallelRuns: 12 } }]); });
+    await waitFor(() => { expect(screen.getByTestId("coding-agent-max-parallel-runs")).toHaveValue("12"); });
   });
 
   it("shows no control at all on a server that predates it", async () => {
