@@ -27,6 +27,8 @@ const sentTexts: string[] = [];
 /** The conversation each of them went to. */
 const sentTo: (string | undefined)[] = [];
 let transcribeCalls = 0;
+/** A transcription waits for this, once. */
+let transcript: Promise<void> | null = null;
 let canTranscribe = true;
 let capabilityReads = 0;
 /** Whether the fake gateway answers a new socket. */
@@ -156,7 +158,7 @@ function installFetch() {
     }
     if (url.includes("/setup-api/chat/model")) return answer({ options: [], activeOptionId: "" });
     if (url.includes("/setup-api/gateway/ws-config")) return answer({ token: "t", wsUrl: "ws://localhost/gw" });
-    if (url.includes("/setup-api/chat/transcribe")) { transcribeCalls += 1; return answer({ ok: true, text: "turn on the lamp" }); }
+    if (url.includes("/setup-api/chat/transcribe")) { transcribeCalls += 1; await transcript; return answer({ ok: true, text: "turn on the lamp" }); }
     return answer({});
   }));
 }
@@ -208,6 +210,7 @@ beforeEach(() => {
   FakeMediaRecorder.instances.length = 0;
   FakeGatewayWs.last = null;
   transcribeCalls = 0;
+  transcript = null;
   canTranscribe = true;
   capabilityReads = 0;
   gatewayUp = true;
@@ -382,6 +385,75 @@ describe("a recording started with one press", () => {
   });
 });
 
+describe("a spoken message stays in the conversation it was said in", () => {
+  const MAIN = "agent:main:main";
+  const newTab = async () => {
+    await waitFor(() => expect(screen.getByTestId("chat-new-tab")).toBeEnabled(), { timeout: 10_000 });
+    fireEvent.click(screen.getByTestId("chat-new-tab"));
+    await waitFor(() => expect(screen.getAllByTestId("chat-tab")).toHaveLength(2));
+    expect(screen.getAllByTestId("chat-tab")[0]).toHaveAttribute("aria-selected", "false");
+  };
+  const openMain = () => fireEvent.click(screen.getAllByTestId("chat-tab")[0]);
+
+  it("does not send itself from another tab, only once its own is back", async () => {
+    await pressAndListen();
+    await speak(1_000);
+    await newTab();
+    await advance(SEND_AFTER_QUIET_MS + 1_000);
+    expect(transcribeCalls).toBe(0);
+    expect(screen.getByTestId("voice-status")).not.toHaveTextContent("sends when you pause");
+    openMain();
+    await advance(SEND_AFTER_QUIET_MS + 500);
+    await waitFor(() => expect(sentTexts).toEqual(["turn on the lamp"]));
+    expect(sentTo).toEqual([MAIN]);
+  });
+
+  it("goes to another tab when Send is pressed there", async () => {
+    await pressAndListen();
+    await speak(1_000);
+    await newTab();
+    fireEvent.click(screen.getByTestId("voice-stop"));
+    await waitFor(() => expect(sentTexts).toEqual(["turn on the lamp"]));
+    expect(sentTo[0]).not.toBe(MAIN);
+  });
+
+  it("waits for its own tab when that was left before the words were ready", async () => {
+    let ready = () => {};
+    transcript = new Promise((resolve) => { ready = resolve; });
+    await pressAndListen();
+    await speak(1_000);
+    await advance(SEND_AFTER_QUIET_MS + 200);
+    expect(transcribeCalls).toBe(1);
+    await newTab();
+    await act(async () => { ready(); });
+    await advance(500);
+    expect(sentTexts).toEqual([]);
+    openMain();
+    await waitFor(() => expect(sentTexts).toEqual(["turn on the lamp"]));
+    expect(sentTo).toEqual([MAIN]);
+  });
+
+  it("is retried into its conversation's own window", async () => {
+    const button = await desktop();
+    fireEvent.click(button);
+    await listening();
+    fireEvent.click(screen.getByTestId("voice-cancel"));
+    await newTab();
+    fireEvent.click(await screen.findByTestId("voice-record"));
+    await listening();
+    await act(async () => { FakeGatewayWs.last!.drop(); });
+    await screen.findByTestId("voice-retry");
+    await waitFor(() => expect(screen.getByTestId("chat-open-in-window")).toBeEnabled(), { timeout: 10_000 });
+    fireEvent.click(screen.getByTestId("chat-open-in-window"));
+    await waitFor(() => expect(screen.getAllByTestId("chat-popup")).toHaveLength(2));
+    fireEvent.click(screen.getByTestId("voice-retry"));
+    await waitFor(() => expect(sentTexts).toEqual(["turn on the lamp"]), { timeout: 10_000 });
+    expect(sentTo[0]).not.toBe(MAIN);
+    expect(screen.queryByTestId("voice-retry")).toBeNull();
+    expect(transcribeCalls).toBe(1);
+  });
+});
+
 describe("the microphone never outlives the chat", () => {
   it("is released when the chat closes, and nothing is sent", async () => {
     await pressAndListen();
@@ -459,6 +531,23 @@ describe("the microphone never outlives the chat", () => {
     expect(within(other).queryByTestId("voice-stop")).toBeNull();
     expect(transcribeCalls).toBe(1);
     expect(openTracks).toBe(1);
+  });
+
+  it("gives up a start in another chat window that still waits for permission", async () => {
+    const open = navigator.mediaDevices.getUserMedia;
+    let allow = () => {};
+    const asked = new Promise<void>((resolve) => { allow = resolve; });
+    navigator.mediaDevices.getUserMedia = async (c) => { navigator.mediaDevices.getUserMedia = open; await asked; return open(c); };
+    render(<ChatPopup isOpen onClose={() => {}} windowSession="agent:main:clawbox-abcdefabcdef" windowTitle="Lisbon trip" />);
+    const other = await screen.findByTestId("chat-popup");
+    await waitFor(() => expect(within(other).getByTestId("voice-record")).toBeEnabled());
+    fireEvent.click(within(other).getByTestId("voice-record"));
+    fireEvent.click(await desktop());
+    await listening();
+    await act(async () => { allow(); await new Promise((r) => setTimeout(r, 50)); });
+    expect(streams).toBe(2);
+    expect(openTracks).toBe(1);
+    expect(FakeMediaRecorder.instances).toHaveLength(1);
   });
 
   it("sends no held words when another chat window starts recording", async () => {
