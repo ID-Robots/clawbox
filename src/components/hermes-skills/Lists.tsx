@@ -73,7 +73,7 @@ export function Browse({ catalog, groups, changes, onOpen, filters, setFilters }
   return (
     <>
       <PageHeader title={COPY.tabBrowse} about={catalog.catalog?.skillCount ? COPY.subtitleWithCount(catalog.catalog.skillCount) : COPY.subtitleFallback} />
-      <div className="k-tools" role="search">
+      <div className="k-tools st-tools" role="search">
         <SearchBox value={catalog.query} onChange={catalog.setQuery} label={COPY.searchLabel} clear={COPY.clearSearch} busy={catalog.loading && catalog.results.length > 0 ? COPY.searchBusy : null} testId="hs-browse-search" />
         <FilterButton open={filters} onToggle={() => setFilters(!filters)} count={catalog.activeCount} />
       </div>
@@ -156,7 +156,7 @@ export function Installed({ installed, filter, changes, onOpen, onBrowse, filter
     <>
       <PageHeader title={COPY.tabInstalled} about={t('sk.mine.about')} action={<Button icon="add" onClick={onBrowse}>{COPY.browseSkills}</Button>} />
       {skills.length > 0 && (
-        <div className="k-tools" role="search">
+        <div className="k-tools st-tools" role="search">
           <SearchBox value={filter.query} onChange={filter.setQuery} label={COPY.searchLabel} clear={COPY.clearSearch} testId="hs-installed-search" />
           <FilterButton open={filters} onToggle={() => setFilters(!filters)} count={filter.activeCount} />
         </div>

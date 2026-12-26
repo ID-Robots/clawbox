@@ -427,7 +427,7 @@ export default function AgentRolesSection() {
     <section ref={rootRef} className="k-stack" data-testid="agent-roles-section" aria-labelledby="agent-roles-title">
       {dialog}
       {selected ? <h2 id="agent-roles-title" className="k-sr">{t('agentRoles.title')}</h2> : <PageHeader id="agent-roles-title" title={t('agentRoles.title')} about={t('agentRoles.intro')} />}
-      {!selected && roles.length > 0 && <div className="k-tools" role="search"><SearchBox value={query} onChange={setQuery} label={t('store.searchApps')} clear={t('st.clear')} /></div>}
+      {!selected && roles.length > 0 && <div className="k-tools st-tools" role="search"><SearchBox value={query} onChange={setQuery} label={t('store.searchApps')} clear={t('st.clear')} /></div>}
       {/* A re-read after an action failed: the list on screen is the last one read. */}
       {phase === 'ready' && loadError !== null && (
         <Note tone="bad" title={t('agentRoles.loadError')} testId="agent-roles-refresh-error" action={<Button small icon="refresh" onClick={() => { void load(); }}>{t('agentRoles.retry')}</Button>}>{loadError || undefined}</Note>
