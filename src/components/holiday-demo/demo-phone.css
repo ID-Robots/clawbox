@@ -1,4 +1,4 @@
 /* The demo on a phone's screen: the picture behind the icons at the size a phone shows (1.1 MB otherwise). */
 @media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
-  html:not([data-demo-wall="calm"]) [data-testid="desktop-root"] > div[style*="lobster-orbital-wallpaper"] { background-image: url("./wallpaper-phone.webp") !important; }
+  [data-testid="desktop-root"] > div[style*="lobster-orbital-wallpaper"] { background-image: url("./wallpaper-phone.webp") !important; }
 }

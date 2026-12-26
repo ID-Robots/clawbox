@@ -1,11 +1,10 @@
 "use client";
 
-import { useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { useMemo, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { Button, Dialog, Icon, Section, Status, Working } from "@/components/kit";
 import { useT } from "@/lib/i18n";
 import { useTr } from "@/lib/i18n-floor";
 import { CLAWBOX_APP_SOURCE } from "@/lib/store-categories";
-import { useAppTile } from "@/lib/quiet-look";
 import type { StoreApp } from "./model";
 import type { Install } from "./use-install";
 import "./store.css";
@@ -13,10 +12,9 @@ import "./store.css";
 /** An app's picture, or its first letter. One source only: the icon route walks local-then-remote by itself. */
 export function StoreIcon({ appId, name, color, big }: { appId: string; name: string; color: string; big?: boolean }) {
   const [failed, setFailed] = useState(false);
-  const tile = useAppTile();
   return (
     // The letter is there from the start and the picture comes over it, so a slow one leaves no blank tile.
-    <span className="st-icon" data-big={big ? "" : undefined} style={{ backgroundColor: `color-mix(in srgb, ${tile(color)} var(--q-tile-share, 62%), #10131c)` }}>
+    <span className="st-icon" data-big={big ? "" : undefined} style={{ "--st-own": color, backgroundColor: `color-mix(in srgb, ${color} 62%, #10131c)` } as CSSProperties}>
       <span aria-hidden="true">{name[0]}</span>
       {/* Lazy and async: the catalogue is ~200 cards, and only the ones on screen should pay for a picture. */}
       {!failed && <img src={`/setup-api/apps/icon/${appId}`} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />}

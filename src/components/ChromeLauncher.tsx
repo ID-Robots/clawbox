@@ -1,7 +1,6 @@
 "use client";
 
 import { memo, useState, useEffect, useRef, ReactNode, useCallback } from "react";
-import { useAppTile } from "@/lib/quiet-look";
 import { useT } from "@/lib/i18n";
 import { useTr } from "@/lib/i18n-floor";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
@@ -149,7 +148,6 @@ function ChromeLauncher({
   onUnpinApp,
 }: ChromeLauncherProps) {
   const { t } = useT();
-  const tile = useAppTile();
   // The English floor: a raw `launcher.page` is worse copy than an
   // untranslated "Page 2", and on an aria-label it is what a screen reader
   // would read out. One hook for the whole desktop (src/lib/i18n-floor.ts) —
@@ -496,7 +494,7 @@ function ChromeLauncher({
                   <div
                     data-desk-part="tile"
                     className="w-12 h-12 rounded-full flex items-center justify-center shadow-lg group-hover:scale-105 transition-transform"
-                    style={{ backgroundColor: tile(app.color) }}
+                    style={{ backgroundColor: app.color }}
                   >
                     {app.icon}
                   </div>

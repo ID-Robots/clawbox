@@ -4,28 +4,28 @@ import { act } from "@testing-library/react";
 import { render } from "@/tests/helpers/test-utils";
 import ChromeWindow from "@/components/ChromeWindow";
 import { StateMark } from "@/components/kit";
-import { flatIcon, FLAT_APP_IDS, TILES } from "@/components/desk/styles/classic/tile";
+import { deskStyleIcon } from "@/components/desk/pack";
 import { keepDress, keptDress, readAsk } from "@/lib/holiday-demo/protocol";
 import { setDesktopStylePack } from "@/lib/desktop-style";
-import { earthTile, EARTH } from "@/lib/quiet-look";
+import { apps } from "@/lib/desktop-apps";
 
 // TASK-3907: the new look opens first and dark, light can be chosen and stays, and both can be read.
 
 describe("how the demo opens", () => {
-  it("opens the new look, dark, on the box's own picture; what was chosen last stays, and an address says more than either", () => {
+  it("opens the new look, dark; what was chosen last stays, and an address says more than either", () => {
     const bare = () => readAsk(new URLSearchParams(""), keptDress());
     window.localStorage.clear();
-    expect(bare()).toEqual({ look: "classic", theme: "dark", wall: "current", scene: null, run: "0" });
-    keepDress({ look: "classic", theme: "light", wall: "calm" });
-    expect(bare()).toMatchObject({ look: "classic", theme: "light", wall: "calm" });
-    expect(readAsk(new URLSearchParams("theme=dark"), keptDress())).toMatchObject({ look: "classic", theme: "dark", wall: "calm" });
-    keepDress({ look: "current", theme: "dark", wall: "current" });
+    expect(bare()).toEqual({ look: "classic", theme: "dark", scene: null, run: "0" });
+    keepDress({ look: "classic", theme: "light" });
+    expect(bare()).toMatchObject({ look: "classic", theme: "light" });
+    expect(readAsk(new URLSearchParams("theme=dark"), keptDress())).toMatchObject({ look: "classic", theme: "dark" });
+    keepDress({ look: "current", theme: "dark" });
     expect(bare()).toMatchObject({ look: "current", theme: "dark" });
     // Jewel is reached by its address, never by habit; and nonsense in the store is nothing.
-    keepDress({ look: "jewel", theme: "dark", wall: "current" });
+    keepDress({ look: "jewel", theme: "dark" });
     expect(bare().look).toBe("classic");
     window.localStorage.setItem("clawbox.holidayDemo.dress", "{");
-    expect(bare()).toMatchObject({ look: "classic", theme: "dark", wall: "current" });
+    expect(bare()).toMatchObject({ look: "classic", theme: "dark" });
   });
 
   it("keeps the choice in the browser on a phone too, where the pretend box has put its own store over the page's", () => {
@@ -34,7 +34,7 @@ describe("how the demo opens", () => {
     const kept = new Map<string, string>();
     Object.defineProperty(window, "localStorage", { configurable: true, writable: true, value: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } } });
     try {
-      keepDress({ look: "classic", theme: "light", wall: "current" });
+      keepDress({ look: "classic", theme: "light" });
       expect(kept.size).toBe(0);
     } finally {
       if (was) Object.defineProperty(window, "localStorage", was);
@@ -87,45 +87,21 @@ describe.each(Object.entries(SETS))("the new look's colours, %s", (_theme, set) 
     expect(low).toEqual([]);
   });
 
-  it("nothing in it is blue, purple or pink", () => {
-    const cold = Object.entries(set).flatMap(([name, value]) => [...value.matchAll(/#[0-9a-f]{6}|rgba\([^)]+\)/gi)].map((m) => [name, m[0]] as const)).filter(([, value]) => {
-      const [r, g, b] = paint(value.replace(/,\s*[\d.]+\)$/, ", 1)"), [0, 0, 0]);
-      return b > Math.min(r, g) + 6;
-    });
-    expect(cold).toEqual([]);
+  it("its surfaces are slate, white or grey: none is warm", () => {
+    const warm = ["--k-solid", "--k-side", "--k-plate", "--k-raise", "--k-pop", "--k-well", "--k-key", "--k-key-over", "--k-chosen", "--k-drawn", "--k-picture"].filter((name) => { const [r, , b] = at(name); return r > b; });
+    expect(warm).toEqual([]);
+  });
+
+  it("is plain: no gradient, and no light along an edge", () => {
+    // A slider's track is painted as a picture, so its one colour is written as a gradient from itself to itself.
+    const shiny = Object.entries(set).filter(([name, value]) => (/gradient/.test(value) && !/^linear-gradient\((#[0-9a-f]{6}), \1\)$/.test(value)) || /inset 0 1px/.test(value) || (name === "--k-top" && value !== "transparent"));
+    expect(shiny).toEqual([]);
   });
 });
 
-describe("the flat icons", () => {
-  it("are one family: the same box, one line's weight, one plain earth colour each", () => {
-    for (const id of FLAT_APP_IDS) {
-      const { container, unmount } = render(<>{flatIcon(id)}</>);
-      const tile = container.querySelector<HTMLElement>(".desk-app-flat")!;
-      expect(Object.keys(TILES), id).toContain(tile.dataset.tile);
-      expect(tile.querySelector("svg")!.getAttribute("viewBox"), id).toBe("0 0 56 56");
-      expect(tile.style.background, id).not.toMatch(/gradient/);
-      expect(tile.style.boxShadow, id).toBe("");
-      const lines = new Set([...tile.querySelectorAll(":scope > svg > .sym > path[stroke], .crab > path[stroke]")].map((line) => line.getAttribute("stroke-width")));
-      expect([...lines].filter((width) => width !== "3"), id).toEqual([]);
-      unmount();
-    }
-  });
-
-  it("carry their sign, and an app's first letter, at 4.5 or better", () => {
-    const low = Object.entries(TILES).map(([name, tile]) => [name, contrast(paint(tile, [0, 0, 0]), paint(["sand", "paper"].includes(name) ? "#2b2620" : "#fbf6ea", [0, 0, 0]))] as const).filter(([, has]) => has < 4.5);
-    expect(low).toEqual([]);
-  });
-
-  it("gives an installed app's own colour an earth tone, and purple, pink and blue none of theirs", () => {
-    expect(earthTile("#8b5cf6")).toBe(EARTH.olive);
-    expect(earthTile("#ec4899")).toBe(EARTH.brick);
-    expect(earthTile("#3b82f6")).toBe(EARTH.graphite);
-    expect(earthTile("#22c55e")).toBe(EARTH.moss);
-    expect(earthTile("#6b7280")).toBe(EARTH.graphite);
-    expect(earthTile("#0af")).toBe(EARTH.teal);
-    expect(earthTile("#22c55eff")).toBe(EARTH.moss);
-    expect(earthTile("#0aff")).toBe(EARTH.teal);
-    expect(earthTile("rebeccapurple")).toBe(EARTH.graphite);
+describe("the icons", () => {
+  it("are the desktop's own: the new look draws none in their place", () => {
+    for (const app of apps) expect(deskStyleIcon("classic", app.id), app.id).toBeNull();
   });
 });
 
@@ -140,12 +116,11 @@ describe("a state beside a heading", () => {
 });
 
 describe("a person's initial on the taskbar and in the tray", () => {
-  it("is light on its dark disc in both themes, 4.5 or better", () => {
+  it("reads at 4.5 or better on the owner's orange disc and on anyone else's", () => {
     const css = readFileSync("src/components/desk/styles/classic/colours.css", "utf-8");
-    const ink = /\[data-desk-part="shelf"\] \[style\*="--q-person"\], \[data-desk-part="tray"\] \[style\*="--q-person"\] \{ color: (#[0-9a-f]{6});/.exec(css)?.[1];
-    const discs = [...css.matchAll(/--q-person: (#[0-9a-f]{6})/g)].map((found) => found[1]);
+    const discs = [...css.matchAll(/--q-person: (#[0-9a-f]{6}); color: (#[0-9a-f]{6})/g)];
     expect(discs).toHaveLength(2);
-    for (const disc of discs) expect(contrast(paint(ink ?? "", [0, 0, 0]), paint(disc, [0, 0, 0]))).toBeGreaterThanOrEqual(4.5);
+    for (const [, disc, ink] of discs) expect(contrast(paint(ink, [0, 0, 0]), paint(disc, [0, 0, 0]))).toBeGreaterThanOrEqual(4.5);
   });
 });
 

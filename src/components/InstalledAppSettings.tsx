@@ -4,7 +4,6 @@ import type { ReactNode } from "react";
 import { DangerZone, OnePage, Pad, Button, Row, Section, Status } from "@/components/kit";
 import { useT } from "@/lib/i18n";
 import { useTr } from "@/lib/i18n-floor";
-import { useAppTile } from "@/lib/quiet-look";
 import type { StoreApp } from "./AppStore";
 import InstalledPanel from "./store/InstalledPanel";
 import { useInstalledApp } from "./store/use-installed-app";
@@ -23,11 +22,10 @@ export default function InstalledAppSettings({ appId, storeApp, icon, onUninstal
   const tr = useTr();
   const app = useInstalledApp(appId, storeApp);
   const plugin = !!storeApp.plugin;
-  const tile = useAppTile();
   return (
     <OnePage label={storeApp.name} testId="installed-app">
       <div className="st-head">
-        <span className="st-icon" data-big="" style={{ backgroundColor: tile(storeApp.color), opacity: app.enabled ? 1 : 0.55 }}>{icon}</span>
+        <span className="st-icon" data-big="" style={{ backgroundColor: storeApp.color, opacity: app.enabled ? 1 : 0.55 }}>{icon}</span>
         <div>
           <h2 className="k-title">{storeApp.name}</h2>
           <div className="st-do">

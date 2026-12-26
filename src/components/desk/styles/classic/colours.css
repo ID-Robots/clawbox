@@ -1,137 +1,56 @@
 /*
- * Classic (TASK-3907): the rest of the page in the same colours. What is not
- * built from the kit yet (the chat, the shell's cards, older panels) reads the
- * page's own tokens and Tailwind's palette; under Classic both are the same warm
- * greys, one orange, and three muted colours for a state. A name says what it
- * MEANT, so each goes by meaning: slate, blue, sky and indigo were "neutral" or
- * "for your information" and are grey; purple, pink and fuchsia marked a plan or
- * a kind and are sand; emerald, teal and cyan said "works" and are moss.
+ * Classic (TASK-3907): the rest of the page. What is not built from the kit (the
+ * chat, the shell's cards, older panels) already wears ClawBox's own slate and
+ * orange, so only three things are said here: the chat's few warm fills and its faintest ink, what
+ * brought a gradient or a glow of its own, and the colours set from code
+ * (`var(--q-…, today's)`), which are dark by default and need a light theme.
  * Without data-desk-colours="classic" nothing here matches.
  */
-html[data-desk-colours="classic"] {
-  --bg-deep: #1a1918; --bg-deep-veil: rgba(26, 25, 24, 0.4); --bg-surface: #211f1e; --bg-elevated: #2a2826; --bg-app: #1a1918;
-  --ground: #1a1918; --ground-fade: rgba(26, 25, 24, 0.9); --ground-0: rgba(26, 25, 24, 0);
-  --coral-bright: #e8692c; --coral-mid: #e8692c; --coral-dark: #e8692c; --shadow-coral-soft: transparent; --shadow-coral-mid: transparent;
-  --logo-gradient-start: #e8692c; --logo-gradient-end: #e8692c; --logo-glow: transparent; --border-accent: rgba(232, 105, 44, 0.4);
-  --coral-wash: rgba(236, 230, 218, 0.06); --coral-tint: rgba(236, 230, 218, 0.1); --coral-halo: transparent; --coral-ring: #e8692c; --coral-edge: rgba(236, 230, 218, 0.2);
-  --cyan-bright: #a5bd88; --cyan-mid: #86a268; --cyan-wash: rgba(134, 162, 104, 0.12); --cyan-edge: rgba(134, 162, 104, 0.3); --cyan-rim: rgba(134, 162, 104, 0.36); --cyan-mist: rgba(134, 162, 104, 0.08); --cyan-veil: rgba(134, 162, 104, 0.05); --cyan-ink: #161c0f;
-  --red-wash: rgba(207, 91, 72, 0.13); --red-edge: rgba(207, 91, 72, 0.34); --red-ink: #e59a8a; --amber-wash: rgba(201, 152, 63, 0.12); --amber-edge: rgba(201, 152, 63, 0.32); --amber-ink: #d9b06a;
-  --text-primary: #f5f3ec; --text-secondary: #c4c0b5; --text-muted: #9d998f;
-  --border-subtle: rgba(236, 230, 218, 0.12); --border-strong: rgba(236, 230, 218, 0.22); --surface-card: #211f1e; --surface-card-strong: #211f1e;
-  --fill-1: rgba(236, 230, 218, 0.03); --fill-2: rgba(236, 230, 218, 0.06); --fill-3: rgba(236, 230, 218, 0.1); --fill-4: rgba(236, 230, 218, 0.15); --hair: rgba(236, 230, 218, 0.08); --hair-2: rgba(236, 230, 218, 0.12);
 
-  --color-gray-50: #faf8f3; --color-gray-100: #f5f3ec; --color-gray-200: #e4e0d5; --color-gray-300: #c4c0b5; --color-gray-400: #9d998f; --color-gray-500: #7d796f; --color-gray-600: #55514a; --color-gray-700: #3a3734; --color-gray-800: #2a2826; --color-gray-900: #1f1d1c; --color-gray-950: #151413;
-  --color-orange-50: #fbeee5; --color-orange-100: #f6dccb; --color-orange-200: #f0c2a6; --color-orange-300: #eea27a; --color-orange-400: #ec8350; --color-orange-500: #e8692c; --color-orange-600: #c2500f; --color-orange-700: #a3430d; --color-orange-800: #7d3510; --color-orange-900: #4c2513; --color-orange-950: #2b170d;
-  --color-green-50: #f0f4e9; --color-green-100: #dfe8d2; --color-green-200: #c6d6b1; --color-green-300: #a5bd88; --color-green-400: #a5bd88; --color-green-500: #86a268; --color-green-600: #5d7a3f; --color-green-700: #4a6330; --color-green-800: #36481f; --color-green-900: #263317; --color-green-950: #181f10;
-  --color-amber-50: #fbf4e4; --color-amber-100: #f4e5c2; --color-amber-200: #e9cf98; --color-amber-300: #d9b06a; --color-amber-400: #d9b06a; --color-amber-500: #c9983f; --color-amber-600: #a1741f; --color-amber-700: #7d5410; --color-amber-800: #5c3f10; --color-amber-900: #3d2b0f; --color-amber-950: #261b0b;
-  --color-red-50: #faece8; --color-red-100: #f4d5cd; --color-red-200: #edb9ad; --color-red-300: #e59a8a; --color-red-400: #e59a8a; --color-red-500: #cf5b48; --color-red-600: #ad3f2f; --color-red-700: #8f2b1d; --color-red-800: #6e2418; --color-red-900: #4a1b13; --color-red-950: #2b110c;
-  --color-pink-50: #f8f3e8; --color-pink-100: #efe6d3; --color-pink-200: #e0d2b4; --color-pink-300: #cfc1a3; --color-pink-400: #cfc1a3; --color-pink-500: #a78f63; --color-pink-600: #857046; --color-pink-700: #675636; --color-pink-800: #4a3e28; --color-pink-900: #332b1d; --color-pink-950: #201b12;
+/* ── The chat (src/app/chat.css): an owner's words and a quiet fill are slate, not a tint of orange; the faintest ink reads too ── */
+html[data-desk-colours="classic"][data-desk]:root:not([data-chat-theme="light"]) .chat-surface {
+  --chat-ink-4: #98a4b5; --chat-user: #2c3a4f; --chat-user-ink: #f9fafb; --chat-accent-wash: rgba(148, 163, 184, 0.1); --chat-accent-tint: rgba(148, 163, 184, 0.18);
 }
-/* The names that mean the same. */
-html[data-desk-colours="classic"] {
-  --color-slate-50: var(--color-gray-50); --color-slate-100: var(--color-gray-100); --color-slate-200: var(--color-gray-200); --color-slate-300: var(--color-gray-300); --color-slate-400: var(--color-gray-400); --color-slate-500: var(--color-gray-500); --color-slate-600: var(--color-gray-600); --color-slate-700: var(--color-gray-700); --color-slate-800: var(--color-gray-800); --color-slate-900: var(--color-gray-900); --color-slate-950: var(--color-gray-950);
-  --color-blue-100: var(--color-gray-100); --color-blue-200: var(--color-gray-200); --color-blue-300: var(--color-gray-300); --color-blue-400: var(--color-gray-300); --color-blue-500: var(--color-gray-400); --color-blue-600: var(--color-gray-600); --color-blue-700: var(--color-gray-700); --color-blue-900: var(--color-gray-900);
-  --color-sky-100: var(--color-gray-100); --color-sky-200: var(--color-gray-200); --color-sky-300: var(--color-gray-300); --color-sky-400: var(--color-gray-300); --color-sky-500: var(--color-gray-400); --color-sky-600: var(--color-gray-600);
-  --color-indigo-200: var(--color-gray-200); --color-indigo-300: var(--color-gray-300); --color-indigo-400: var(--color-gray-300); --color-indigo-500: var(--color-gray-400); --color-indigo-600: var(--color-gray-600);
-  --color-emerald-50: var(--color-green-50); --color-emerald-100: var(--color-green-100); --color-emerald-200: var(--color-green-200); --color-emerald-300: var(--color-green-300); --color-emerald-400: var(--color-green-400); --color-emerald-500: var(--color-green-500); --color-emerald-600: var(--color-green-600); --color-emerald-700: var(--color-green-700); --color-emerald-900: var(--color-green-900);
-  --color-teal-300: var(--color-green-300); --color-teal-400: var(--color-green-400); --color-teal-500: var(--color-green-500); --color-cyan-300: var(--color-green-300); --color-cyan-400: var(--color-green-400); --color-cyan-500: var(--color-green-500); --color-lime-400: var(--color-green-400);
-  --color-yellow-200: var(--color-amber-200); --color-yellow-300: var(--color-amber-300); --color-yellow-400: var(--color-amber-400); --color-yellow-500: var(--color-amber-500); --color-yellow-600: var(--color-amber-600);
-  --color-rose-300: var(--color-red-300); --color-rose-400: var(--color-red-400); --color-rose-500: var(--color-red-500);
-  --color-purple-200: var(--color-pink-200); --color-purple-300: var(--color-pink-300); --color-purple-400: var(--color-pink-400); --color-purple-500: var(--color-pink-500); --color-violet-200: var(--color-pink-200); --color-violet-300: var(--color-pink-300); --color-violet-400: var(--color-pink-400); --color-violet-500: var(--color-pink-500);
-  --color-fuchsia-50: var(--color-pink-50); --color-fuchsia-100: var(--color-pink-100); --color-fuchsia-200: var(--color-pink-200); --color-fuchsia-300: var(--color-pink-300); --color-fuchsia-400: var(--color-pink-400); --color-fuchsia-500: var(--color-pink-500); --color-fuchsia-600: var(--color-pink-600);
-}
-
-/* ── The chat (src/app/chat.css): ink for words and links, orange for Send, what is on, and focus ── */
-html[data-desk-colours="classic"][data-desk]:root:not([data-chat-theme="light"]), html[data-desk-colours="classic"][data-desk][data-desk-theme]:root:not([data-chat-theme="light"]) .chat-surface {
-  --chat-ground: #1a1918; --chat-bar: #1a1918; --chat-raised: #211f1e; --chat-raised-2: #2a2826; --chat-well: #151413;
-  --chat-fill-1: rgba(236, 230, 218, 0.035); --chat-fill-2: rgba(236, 230, 218, 0.07); --chat-fill-3: rgba(236, 230, 218, 0.12); --chat-line: rgba(236, 230, 218, 0.1); --chat-line-2: rgba(236, 230, 218, 0.18);
-  --chat-ink: #f5f3ec; --chat-ink-2: #c4c0b5; --chat-ink-3: #9d998f; --chat-ink-4: #75716a;
-  --chat-accent: #e8692c; --chat-accent-hover: #f07a40; --chat-on-accent: #1a0f07; --chat-accent-ink: #ddd8cb; --chat-accent-wash: rgba(236, 230, 218, 0.05); --chat-accent-tint: rgba(236, 230, 218, 0.1); --chat-accent-edge: rgba(236, 230, 218, 0.26); --chat-focus: #e8692c;
-  --chat-user: #2a2826; --chat-user-ink: #f5f3ec;
-  --chat-ok: #86a268; --chat-ok-ink: #a5bd88; --chat-ok-wash: rgba(134, 162, 104, 0.1); --chat-ok-tint: rgba(134, 162, 104, 0.2); --chat-ok-edge: rgba(134, 162, 104, 0.34);
-  --chat-wait: #c9983f; --chat-wait-ink: #d9b06a; --chat-wait-wash: rgba(201, 152, 63, 0.1); --chat-wait-tint: rgba(201, 152, 63, 0.18); --chat-wait-edge: rgba(201, 152, 63, 0.34);
-  --chat-bad: #cf5b48; --chat-bad-ink: #e59a8a; --chat-bad-wash: rgba(207, 91, 72, 0.11); --chat-bad-tint: rgba(207, 91, 72, 0.22); --chat-bad-edge: rgba(207, 91, 72, 0.4);
-  --chat-info-ink: #c4c0b5; --chat-info-wash: rgba(236, 230, 218, 0.05); --chat-info-tint: rgba(236, 230, 218, 0.1); --chat-info-edge: rgba(236, 230, 218, 0.2);
-  --chat-shadow: 0 24px 56px -12px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--chat-line); --chat-shadow-pop: 0 12px 32px -8px rgba(0, 0, 0, 0.5); --chat-r-card: 12px; --chat-r-control: 8px;
-}
-html[data-desk-colours="classic"][data-desk][data-desk-theme]:root[data-chat-theme="light"] .chat-surface {
-  --chat-ground: #f7f5ef; --chat-bar: #f7f5ef; --chat-raised: #ffffff; --chat-raised-2: #ffffff; --chat-well: #efece4;
-  --chat-fill-1: rgba(45, 40, 30, 0.03); --chat-fill-2: rgba(45, 40, 30, 0.06); --chat-fill-3: rgba(45, 40, 30, 0.11); --chat-line: rgba(45, 40, 30, 0.13); --chat-line-2: rgba(45, 40, 30, 0.24);
-  --chat-ink: #1b1a18; --chat-ink-2: #4d4a43; --chat-ink-3: #69655b; --chat-ink-4: #858176;
-  --chat-accent: #c2500f; --chat-accent-hover: #ad460b; --chat-on-accent: #ffffff; --chat-accent-ink: #3d3a34; --chat-accent-wash: rgba(45, 40, 30, 0.05); --chat-accent-tint: rgba(45, 40, 30, 0.1); --chat-accent-edge: rgba(45, 40, 30, 0.32); --chat-focus: #c2500f;
-  --chat-user: #e9e5da; --chat-user-ink: #1b1a18;
-  --chat-ok: #6b8749; --chat-ok-ink: #4a6330; --chat-ok-wash: rgba(107, 135, 73, 0.1); --chat-ok-tint: rgba(107, 135, 73, 0.18); --chat-ok-edge: rgba(107, 135, 73, 0.4);
-  --chat-wait: #b07a17; --chat-wait-ink: #7d5410; --chat-wait-wash: rgba(196, 140, 30, 0.1); --chat-wait-tint: rgba(196, 140, 30, 0.18); --chat-wait-edge: rgba(176, 122, 23, 0.42);
-  --chat-bad: #c2452f; --chat-bad-ink: #a43424; --chat-bad-wash: rgba(194, 69, 47, 0.07); --chat-bad-tint: rgba(194, 69, 47, 0.14); --chat-bad-edge: rgba(194, 69, 47, 0.36);
-  --chat-info-ink: #4d4a43; --chat-info-wash: rgba(45, 40, 30, 0.04); --chat-info-tint: rgba(45, 40, 30, 0.08); --chat-info-edge: rgba(45, 40, 30, 0.18);
-  --chat-shadow: 0 24px 56px -14px rgba(45, 40, 30, 0.38), 0 0 0 1px var(--chat-line); --chat-shadow-pop: 0 12px 32px -10px rgba(45, 40, 30, 0.3); --chat-r-card: 12px; --chat-r-control: 8px;
+html[data-desk-colours="classic"][data-desk]:root[data-chat-theme="light"] .chat-surface {
+  --chat-ink-4: #646f80; --chat-user: #e9edf3; --chat-user-ink: #111827; --chat-accent-wash: rgba(31, 41, 55, 0.05); --chat-accent-tint: rgba(31, 41, 55, 0.09);
 }
 
 /* ── What brought a gradient or a glow of its own ── */
 html[data-desk-colours="classic"] {
   .title-gradient { background: none; -webkit-text-fill-color: currentColor; color: var(--text-primary); }
-  .btn-gradient, .btn-gradient:hover { background: var(--coral-bright); box-shadow: none; transform: none; color: #1a0f07; }
-  .chat-composer-frame { border-radius: 12px; }
-  .chat-composer-frame:focus-within { border-color: var(--chat-accent); }
-  .chat-send { border-radius: 8px; }
-  .chat-user { border-radius: 12px 12px 4px 12px; }
-  .chat-reply, .chat-queued { border-radius: 12px 12px 4px 12px; }
-  .chat-suggestion .material-symbols-rounded { color: var(--chat-ink-3); }
+  .btn-gradient, .btn-gradient:hover { background: var(--coral-bright); box-shadow: none; transform: none; color: #111827; }
   .chat-voice-large { background: var(--chat-accent); color: var(--chat-on-accent); box-shadow: none; }
   .chat-voice-large--recording { background: var(--chat-bad); }
-}
-
-/* ── Colours set from code (`var(--q-…, today's)`, src/lib/quiet-look.ts): by what the thing is, not by how loud it was ── */
-html[data-desk-colours="classic"] {
-  --q-surface: #211f1e; --q-raised: #2a2826; --q-well: #151413; --q-line: #3a3734; --q-ink: #f5f3ec; --q-ink-2: #c4c0b5; --q-ink-3: #9d998f; --q-ink-dark: #1b1a18;
-  --q-main: #e8692c; --q-main-over: #f07a40; --q-on-main: #1a0f07; --q-accent-ink: #ec8350;
-  --q-brick: #e08a78; --q-clay: #dd9468; --q-ochre: #d9b06a; --q-olive: #bdb878; --q-moss: #a5bd88; --q-teal: #8fb3ad; --q-sand: #cfc1a3; --q-stone: #aba69a;
-  --q-person: #5b554d; --q-tile-share: 100%; --q-pick-wash: rgba(236, 230, 218, 0.1); --q-pick-edge: rgba(236, 230, 218, 0.45);
-  --q-bubble: #2a2826; --q-bubble-ring: 0 0 0 1px #3a3734; --q-glow: 0 0 #0000; --q-glow-drop: none;
-}
-html[data-desk-colours="classic"][data-desk-theme="light"] {
-  --q-surface: #ffffff; --q-raised: #ffffff; --q-well: #f7f5ef; --q-line: #dcd7cb; --q-ink: #1b1a18; --q-ink-2: #4d4a43; --q-ink-3: #69655b;
-  --q-main: #c2500f; --q-main-over: #ad460b; --q-on-main: #ffffff; --q-accent-ink: #b34a0e;
-  --q-brick: #94412e; --q-clay: #a04f22; --q-ochre: #7d5a16; --q-olive: #62602f; --q-moss: #4a6330; --q-teal: #35605c; --q-sand: #756543; --q-stone: #69655b;
-  --q-person: #6b645a; --q-pick-wash: rgba(45, 40, 30, 0.1); --q-pick-edge: rgba(45, 40, 30, 0.4);
-  --q-bubble: #ffffff; --q-bubble-ring: 0 0 0 1px #dcd7cb;
-}
-
-/* ── A gradient or a coloured shadow from Tailwind: its first colour, flat. The wallpaper is a picture and keeps its own. ── */
-html[data-desk-colours="classic"] {
+  /* A gradient or a coloured shadow from Tailwind: its first colour, flat. The wallpaper is a picture and keeps its own. */
   :is(.bg-gradient-to-r, .bg-gradient-to-br, .bg-gradient-to-b, .bg-gradient-to-t):not([data-testid*="wallpaper"], [data-testid*="wallpaper"] *) { background-image: none; background-color: var(--tw-gradient-from); }
   [class*="drop-shadow-["] { filter: none; }
-  .text-white:is(.from-fuchsia-500, .from-pink-500, .from-orange-500, .bg-orange-500, .bg-green-500, .bg-pink-500) { color: #1a130c; }
+  .text-white:is(.from-fuchsia-500, .from-pink-500, .from-orange-500, .bg-orange-500, .bg-green-500, .bg-pink-500, [class*=" bg-[var(--coral-bright)]"]) { color: #111827; }
   [data-testid="whats-new-showcase-glow"] { display: none; }
   .wns-pts { background: var(--q-well); }
   .wns-ring { box-shadow: none; }
-}
-/* The desktop's shield, which the shared sheet paints a cold green on the light taskbar. */
-html[data-desk-colours="classic"][data-desk][data-desk-theme="light"] [data-desk-part="shelf"] .text-emerald-300 { color: var(--q-moss); }
-/* The page behind everything: no stars, no nebula. A wallpaper that has them is a picture and keeps them. */
-html[data-desk-colours="classic"] { --background: #1a1918; --foreground: #f5f3ec; }
-html[data-desk-colours="classic"][data-desk-theme="light"] { --background: #f7f5ef; --foreground: #1b1a18; }
-html[data-desk-colours="classic"] { body.bg-stars { background-image: none; } body.bg-nebula::before { content: none; } }
-
-/* ── The shared sheet's few colours of its own (../../desk.css), said again in this look's: notices, the tray's power keys, the window's cross, Uninstall ── */
-html[data-desk-colours="classic"][data-desk][data-desk] {
-  .desktop-notice-stack button:is([class*="bg-orange-500"], [class*="#229ED9)]"], [class*="bg-green-500"]) { background: var(--q-main); color: var(--q-on-main); border-radius: 8px; }
-  .desktop-notice-stack button:is([class*="bg-orange-500"], [class*="#229ED9)]"], [class*="bg-green-500"]):hover { background: var(--q-main-over); }
-  .desktop-notice-stack :is(.text-orange-400, .text-orange-300) { color: var(--q-ink-2); }
-  .desktop-notice-stack :is(.text-emerald-400, .text-emerald-300, .text-green-300) { color: var(--q-moss); }
-  .desktop-notice-stack :is(.text-red-300, .text-red-400), [data-desk-part="shelf"] :is(.text-red-400, .text-red-500) { color: var(--q-brick); }
-  [data-desk-part="shelf"] :is(.text-amber-300, .text-amber-400, .text-orange-300) { color: var(--q-ochre); }
-  /* The sign of a notice stands on a plain tile, like an app's. */
-  .desktop-notice-stack [role="status"] .w-9.h-9.rounded-full { border-radius: 9px; background: color-mix(in srgb, var(--dk-ink) 6%, transparent) !important; border-color: var(--dk-line) !important; }
-  .desktop-notice-stack [data-glyph="person_add"] { color: var(--q-ink-2) !important; }
-  .desktop-notice-stack [class*="border-white/"], .desktop-notice-stack > [role="status"][class*="border-white/"] { border-color: var(--dk-line); }
-  [data-testid="coding-agent-notice"] .w-9 [data-glyph] { filter: none; }
-  [data-testid="shelf-security-scan-spinner"] > span { border-color: var(--dk-line); border-top-color: var(--q-moss); }
-  [data-desk-part="tray"] button[class*="bg-yellow-500"] { background: color-mix(in srgb, var(--dk-ink) 10%, transparent); }
-  [data-desk-part="tray"] button[class*="bg-yellow-500"] span { color: var(--q-ochre) !important; }
-  [data-desk-part="tray"] button[class*="bg-red-500"], [data-testid="uninstall-dialog"] button:last-child, [data-window-controls] button:last-child:hover { background: #ad3f2f; color: #fff; }
   /* A long skill page ends at a line, not in a fade; "Show all" stands under it. */
   .hs-doc[data-short]::after { height: 1px; background: var(--k-line); }
-  /* A person's initial stands on its own dark disc in both themes, so it stays light where the bar's other words are ink. */
-  [data-desk-part="shelf"] [style*="--q-person"], [data-desk-part="tray"] [style*="--q-person"] { color: #fbf6ea; }
+  /* An app without a picture in the Store: its own colour, not the darkened one (that makes orange brown), and its letter white or black, whichever reads. */
+  .st-icon[style*="--st-own"] { background: var(--st-own) !important; }
+  .st-icon[style*="--st-own"] > span { color: oklch(from var(--st-own) clamp(0, (0.565 - l) * 1000, 1) 0 0); }
+  /* The page behind everything: no stars, no nebula. A wallpaper that has them is a picture and keeps them. */
+  --background: #131c2b;
+  /* White words stand on the test version's bar. */
+  [data-testid="trial-banner"] { --coral-mid: #c2410c; }
+  body.bg-stars { background-image: none; } body.bg-nebula::before { content: none; }
+}
+
+/* ── Colours set from code (`var(--q-…, today's)`) ── */
+html[data-desk-colours="classic"] {
+  --q-surface: #1b2536; --q-raised: #1f2a3c; --q-well: #0d1420; --q-line: #35445a; --q-ink: #f9fafb; --q-ink-2: #cbd3de; --q-ink-3: #a3aebd;
+  --q-pick-wash: rgba(249, 115, 22, 0.12); --q-pick-edge: rgba(249, 115, 22, 0.55);
+  --q-bubble: #1f2a3c; --q-bubble-ring: 0 0 0 1px #35445a; --q-glow: 0 0 #0000; --q-glow-drop: none;
+  /* A person's initial: the owner's disc is orange, anyone else's indigo, as the bar has them. */
+  [style*="--q-person"] { --q-person: #f97316; color: #111827 !important; }
+  [style*="--q-person"][style*="6366f1"] { --q-person: #4f46e5; color: #ffffff !important; }
+}
+html[data-desk-colours="classic"][data-desk-theme="light"] {
+  --background: #f5f6f8; --foreground: #111827;
+  --q-surface: #ffffff; --q-raised: #ffffff; --q-well: #f5f6f8; --q-line: #d3d9e2; --q-ink: #111827; --q-ink-2: #374151; --q-ink-3: #56606f; --q-accent-ink: #b93c07;
+  --q-bubble: #ffffff; --q-bubble-ring: 0 0 0 1px #d3d9e2;
 }

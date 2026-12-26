@@ -67,15 +67,15 @@ export const WINDOW_CHROME: Record<WindowTone, WindowChromePalette> = {
   },
 };
 
-/** The same two faces in the new look (TASK-3907): one flat bar, one hairline, warm greys. */
+/** The same two faces in the new look (TASK-3907): one flat bar, one hairline, slate or white. */
 const QUIET_CHROME: Record<WindowTone, WindowChromePalette> = {
   dark: {
-    ...WINDOW_CHROME.dark, titleBar: "#211f1e", titleBarInactive: "#1d1b1a", strip: "#211f1e", hairline: "rgba(236, 230, 218, 0.1)", ground: "#151413",
-    shadow: "0 12px 40px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(236, 230, 218, 0.1)", shadowInactive: "0 4px 20px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(236, 230, 218, 0.08)",
+    ...WINDOW_CHROME.dark, titleBar: "#1b2536", titleBarInactive: "#172030", strip: "#1b2536", hairline: "rgba(148, 163, 184, 0.17)", ground: "#0f1725",
+    shadow: "0 12px 40px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(148, 163, 184, 0.24)", shadowInactive: "0 4px 20px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(148, 163, 184, 0.17)",
   },
   light: {
-    ...WINDOW_CHROME.light, titleBar: "#f7f5ef", titleBarInactive: "#f2efe7", strip: "#f7f5ef", hairline: "rgba(45, 40, 30, 0.13)", ground: "#ffffff",
-    shadow: "0 12px 40px rgba(45, 40, 30, 0.28), 0 0 0 1px rgba(45, 40, 30, 0.16)", shadowInactive: "0 4px 20px rgba(45, 40, 30, 0.18), 0 0 0 1px rgba(45, 40, 30, 0.12)",
+    ...WINDOW_CHROME.light, titleInactiveClass: "text-black/60", titleBar: "#ffffff", titleBarInactive: "#f5f6f8", strip: "#ffffff", hairline: "rgba(31, 41, 55, 0.12)", ground: "#ffffff",
+    shadow: "0 12px 40px rgba(17, 24, 39, 0.3), 0 0 0 1px rgba(31, 41, 55, 0.2)", shadowInactive: "0 4px 20px rgba(17, 24, 39, 0.2), 0 0 0 1px rgba(31, 41, 55, 0.15)",
   },
 };
 

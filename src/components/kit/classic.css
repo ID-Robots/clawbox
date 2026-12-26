@@ -1,48 +1,43 @@
 /*
- * Classic: the kit in ClawBox's own calm colours, and the look the new interface
+ * Classic: today's ClawBox colours for the kit, and the look the new interface
  * opens in. Another set of --k-* values and nothing else: the layout, the space
  * and the parts are the kit's. On when <html> carries data-desk-colours="classic".
  *
- * Flat: solid fills and 1 px hairlines. No gradient, glow, bevel or coloured
- * shadow; one soft neutral shadow, and only under what floats (--k-pop-shadow).
- * Warm greys, and ONE accent: orange is the main action, what is on, and focus.
- * A chosen row is a lighter grey with its sign in orange, so it never competes
- * with the button. Links and quiet buttons are ink. Green, amber and red say a
- * state and nothing else.
+ * Slate surfaces in the dark, white and light grey in the light, one orange in
+ * both: the main action, what is on, and focus. Plain fills and 1 px lines, no
+ * light laid over anything; one soft neutral shadow, only under what floats
+ * (--k-pop-shadow). A chosen row is a lighter slate with its sign and a thin line
+ * in orange, so it never competes with the button. Links are orange words.
  */
 html[data-desk-colours="classic"] .k {
-  --k-r-in: 6px; --k-r: 8px; --k-r-pop: 12px; --k-r-box: 12px; --k-r-plate: 12px; --k-r-dialog: 16px; --k-r-search: 8px; --k-title-w: 600;
-  --k-ink: #f5f3ec; --k-ink-2: #c4c0b5; --k-ink-3: #9d998f; --k-line: rgba(236, 230, 218, 0.1); --k-edge: rgba(236, 230, 218, 0.16); --k-top: transparent;
-  --k-ground: none; --k-solid: #1a1918; --k-side: #151413;
-  --k-plate: #211f1e; --k-plate-shadow: 0 0 #0000; --k-raise: #2a2826; --k-over: rgba(236, 230, 218, 0.06);
-  --k-key: #2a2826; --k-key-over: #353230; --k-key-edge: inset 0 0 0 1px rgba(236, 230, 218, 0.12);
-  --k-well: #151413; --k-well-edge: rgba(236, 230, 218, 0.2); --k-well-in: 0 0 #0000;
-  --k-main: #e8692c; --k-main-over: #f07a40; --k-main-edge: 0 0 #0000; --k-main-ink: #1a0f07; --k-over-light: none;
-  --k-chosen: #2f2c2a; --k-chosen-edge: 0 0 #0000; --k-chosen-ink: #f5f3ec; --k-chosen-mark: #e8692c;
-  --k-ruby: #ad3f2f; --k-ruby-over: #bd4a39; --k-ruby-edge: 0 0 #0000; --k-ruby-ink: #ffffff;
-  --k-blue: #ddd8cb; --k-good: #a5bd88; --k-good-deep: #86a268; --k-warn: #d9b06a; --k-warn-deep: #c9983f; --k-bad: #e59a8a; --k-bad-deep: #cf5b48; --k-focus: #e8692c;
-  --k-good-wash: rgba(134, 162, 104, 0.12); --k-warn-wash: rgba(201, 152, 63, 0.12); --k-bad-wash: rgba(207, 91, 72, 0.13); --k-blue-wash: rgba(236, 230, 218, 0.06); --k-tag: rgba(236, 230, 218, 0.1); --k-tag-ink: #d8d3c7;
-  --k-pop: #2a2826; --k-pop-shadow: 0 0 0 1px rgba(236, 230, 218, 0.12), 0 16px 40px -8px rgba(0, 0, 0, 0.5); --k-scrim: rgba(10, 9, 8, 0.6);
-  --k-on: #e8692c; --k-on-edge: 0 0 #0000; --k-on-mark: #ffffff; --k-knob: #c4c0b5; --k-knob-on: #ffffff; --k-knob-shadow: 0 0 #0000;
-  --k-fill: #e8692c; --k-fill-at: linear-gradient(#e8692c, #e8692c); --k-fill-good: #86a268; --k-fill-warn: #c9983f; --k-fill-bad: #cf5b48; --k-dial: #c4c0b5;
-  --k-folder: #c2a878; --k-ring: #e8692c; --k-ring-glow: 0 0 #0000; --k-accent: #e8692c; --k-thumb: #f5f3ec; --k-thumb-shadow: 0 0 0 1px rgba(20, 18, 16, 0.4);
-  --k-drawn: #2f2c2a; --k-drawn-edge: inset 0 0 0 1px rgba(236, 230, 218, 0.16); --k-drawn-ink: #f5f3ec; --k-drawn-tag: rgba(236, 230, 218, 0.14); --k-lift: inset 0 0 0 1px rgba(236, 230, 218, 0.1);
-  --k-picture: #121110; --k-on-picture: rgba(18, 17, 16, 0.86); --k-dot-shine: 0 0 #0000; --k-dot-halo: 0px; --k-flash-halo: 0 0 #0000;
-  --k-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%239d998f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1.5 1.5 4.5 4.5 4.5-4.5'/%3E%3C/svg%3E");
+  --k-ink: #f9fafb; --k-ink-2: #cbd3de; --k-ink-3: #a3aebd; --k-line: rgba(148, 163, 184, 0.17); --k-edge: rgba(148, 163, 184, 0.28); --k-top: transparent;
+  --k-ground: none; --k-solid: #131c2b; --k-side: #0f1725;
+  --k-plate: #1b2536; --k-plate-shadow: 0 0 #0000; --k-raise: #222e41; --k-over: rgba(148, 163, 184, 0.1);
+  --k-key: #2a374a; --k-key-over: #344359; --k-key-edge: inset 0 0 0 1px rgba(148, 163, 184, 0.2);
+  --k-well: #0d1420; --k-well-edge: rgba(148, 163, 184, 0.34); --k-well-in: 0 0 #0000;
+  --k-main: #f97316; --k-main-over: #fb8634; --k-main-edge: 0 0 #0000; --k-main-ink: #111827; --k-over-light: none;
+  --k-chosen: #2c3a4f; --k-chosen-edge: inset 0 0 0 1px rgba(249, 115, 22, 0.5); --k-chosen-ink: #ffffff; --k-chosen-mark: #fb923c;
+  --k-ruby: #b92828; --k-ruby-over: #c93434; --k-ruby-edge: 0 0 #0000; --k-ruby-ink: #ffffff;
+  --k-blue: #ffa25e; --k-good: #34e0cb; --k-good-deep: #00b8a3; --k-warn: #fbc34d; --k-warn-deep: #f59e0b; --k-bad: #fca5a5; --k-bad-deep: #ef4444; --k-focus: #fb923c;
+  --k-good-wash: rgba(0, 229, 204, 0.09); --k-warn-wash: rgba(251, 191, 36, 0.1); --k-bad-wash: rgba(239, 68, 68, 0.13); --k-blue-wash: rgba(148, 163, 184, 0.12); --k-tag: rgba(148, 163, 184, 0.2); --k-tag-ink: #e2e8f0;
+  --k-pop: #1f2a3c; --k-pop-shadow: 0 0 0 1px rgba(148, 163, 184, 0.24), 0 16px 40px -8px rgba(0, 0, 0, 0.55); --k-scrim: rgba(4, 7, 13, 0.66);
+  --k-on: #ea650c; --k-on-edge: 0 0 #0000; --k-knob: #cbd3de; --k-knob-on: #ffffff; --k-knob-shadow: 0 0 #0000;
+  --k-fill: #f97316; --k-fill-at: linear-gradient(#f97316, #f97316); --k-fill-good: #00b8a3; --k-fill-warn: #f59e0b; --k-fill-bad: #ef4444; --k-dial: #f97316;
+  --k-folder: #8695ab; --k-ring: #f97316; --k-ring-glow: 0 0 #0000; --k-accent: #ea580c; --k-thumb: #f1f5f9; --k-thumb-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  --k-drawn: #2c3a4f; --k-drawn-edge: inset 0 0 0 1px rgba(148, 163, 184, 0.28); --k-lift: inset 0 0 0 1px rgba(148, 163, 184, 0.17);
+  --k-picture: #0b111c; --k-on-picture: rgba(10, 15, 26, 0.86); --k-dot-shine: 0 0 #0000; --k-dot-halo: 0px; --k-flash-halo: 0 0 #0000;
+  --k-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23a3aebd' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1.5 1.5 4.5 4.5 4.5-4.5'/%3E%3C/svg%3E");
 }
 html[data-desk-colours="classic"][data-desk-theme="light"] .k {
-  --k-ink: #1b1a18; --k-ink-2: #4d4a43; --k-ink-3: #69655b; --k-line: rgba(45, 40, 30, 0.12); --k-edge: rgba(45, 40, 30, 0.2);
-  --k-ground: none; --k-solid: #f7f5ef; --k-side: #efece4;
-  --k-plate: #ffffff; --k-plate-shadow: 0 0 #0000; --k-raise: #ffffff; --k-over: rgba(45, 40, 30, 0.055);
-  --k-key: #ffffff; --k-key-over: #f1eee6; --k-key-edge: inset 0 0 0 1px rgba(45, 40, 30, 0.2);
-  --k-well: #ffffff; --k-well-edge: rgba(45, 40, 30, 0.3); --k-well-in: 0 0 #0000;
-  --k-main: #c2500f; --k-main-over: #ad460b; --k-main-ink: #ffffff;
-  --k-chosen: #e3dfd4; --k-chosen-ink: #1b1a18; --k-chosen-mark: #b0480c;
-  --k-ruby: #a43424; --k-ruby-over: #8f2b1d;
-  --k-blue: #3d3a34; --k-good: #4a6330; --k-good-deep: #6b8749; --k-warn: #7d5410; --k-warn-deep: #b07a17; --k-bad: #a43424; --k-bad-deep: #c2452f; --k-focus: #c2500f;
-  --k-good-wash: rgba(107, 135, 73, 0.13); --k-warn-wash: rgba(196, 140, 30, 0.14); --k-bad-wash: rgba(194, 69, 47, 0.09); --k-blue-wash: rgba(45, 40, 30, 0.05); --k-tag: rgba(45, 40, 30, 0.09); --k-tag-ink: #45423b;
-  --k-pop: #ffffff; --k-pop-shadow: 0 0 0 1px rgba(45, 40, 30, 0.14), 0 16px 40px -10px rgba(45, 40, 30, 0.28); --k-scrim: rgba(40, 36, 28, 0.38);
-  --k-on: #c2500f; --k-knob: #7d786c; --k-fill: #c2500f; --k-fill-at: linear-gradient(#c2500f, #c2500f); --k-fill-good: #6b8749; --k-fill-warn: #b07a17; --k-fill-bad: #c2452f; --k-dial: #6b675d;
-  --k-folder: #a98b52; --k-ring: #c2500f; --k-accent: #c2500f; --k-thumb: #ffffff; --k-thumb-shadow: 0 0 0 1px rgba(45, 40, 30, 0.35); --k-lift: inset 0 0 0 1px rgba(45, 40, 30, 0.12);
-  --k-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%2369655b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1.5 1.5 4.5 4.5 4.5-4.5'/%3E%3C/svg%3E");
+  --k-ink: #111827; --k-ink-2: #374151; --k-ink-3: #56606f; --k-line: rgba(31, 41, 55, 0.12); --k-edge: rgba(31, 41, 55, 0.2);
+  --k-ground: none; --k-solid: #f5f6f8; --k-side: #eceff3;
+  --k-plate: #ffffff; --k-plate-shadow: 0 0 #0000; --k-raise: #ffffff; --k-over: rgba(31, 41, 55, 0.055);
+  --k-key: #ffffff; --k-key-over: #eef1f5; --k-key-edge: inset 0 0 0 1px rgba(31, 41, 55, 0.22);
+  --k-well: #ffffff; --k-well-edge: rgba(31, 41, 55, 0.36); --k-well-in: 0 0 #0000;
+  --k-chosen: #e4e9f0; --k-chosen-edge: inset 0 0 0 1px rgba(214, 82, 10, 0.5); --k-chosen-ink: #111827; --k-chosen-mark: #b93c07;
+  --k-blue: #b93c07; --k-good: #0b6f66; --k-good-deep: #0d9488; --k-warn: #855000; --k-warn-deep: #d97706; --k-bad: #b31b1b; --k-bad-deep: #dc2626; --k-focus: #d9520a;
+  --k-good-wash: rgba(13, 148, 136, 0.11); --k-warn-wash: rgba(217, 119, 6, 0.13); --k-bad-wash: rgba(220, 38, 38, 0.09); --k-blue-wash: rgba(71, 85, 105, 0.09); --k-tag: rgba(71, 85, 105, 0.13); --k-tag-ink: #334155;
+  --k-pop: #ffffff; --k-pop-shadow: 0 0 0 1px rgba(31, 41, 55, 0.15), 0 16px 40px -10px rgba(17, 24, 39, 0.3); --k-scrim: rgba(17, 24, 39, 0.42);
+  --k-knob: #7c8798; --k-dial: #ea650c; --k-folder: #627187; --k-ring: #ea580c; --k-thumb: #ffffff; --k-thumb-shadow: 0 0 0 1px rgba(31, 41, 55, 0.35); --k-lift: inset 0 0 0 1px rgba(31, 41, 55, 0.12);
+  --k-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%2356606f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1.5 1.5 4.5 4.5 4.5-4.5'/%3E%3C/svg%3E");
 }

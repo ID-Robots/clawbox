@@ -1,13 +1,12 @@
 "use client";
 
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
-import { useQuietLook } from "@/lib/quiet-look";
 import type { VaultGraph } from "@/lib/prime-radiant/graph";
 import { isRelatedWeight, LINK_WEIGHT } from "@/lib/prime-radiant/graph-weights";
 import { API, errorText, pageUrl, prJson, useStableT } from "../prime-radiant-ui";
 import {
-  DENSITY_FEWEST, DENSITY_KEY, LIST_LIMIT, MATCH_LABELS, SPIN_KEY,
-  keepMap, keepSummary, keepVerified, keptMap, keptVerified, noGroup, remember, remembered, rgb, summaries, summaryKey, toModel, warmStart,
+  DENSITY_FEWEST, DENSITY_KEY, GREY, LIST_LIMIT, MATCH_LABELS, SPIN_KEY,
+  keepMap, keepSummary, keepVerified, keptMap, keptVerified, remember, remembered, rgb, summaries, summaryKey, toModel, warmStart,
   type Analysis, type Mode, type Model,
 } from "./model";
 import { STATE_DIM, STATE_HIDDEN, STATE_MATCH, STATE_SELECTED } from "./renderer-gl";
@@ -231,20 +230,19 @@ export function useMap({ revision, onOpenPage, canvasRef, tipRef, labelEls }: { 
     };
   }, [mode, model, canvasRef, tipRef, labelEls]);
 
-  const quiet = useQuietLook();
   const colours = useMemo(() => {
     if (!model) return null;
     const out = new Uint8Array(model.n * 4);
     const comm = colourMode === "community" ? analysis?.communities : null;
     const size = new Int32Array(model.n);
     if (comm) for (let i = 0; i < model.n; i++) size[comm[i]]++;
-    const domainRgb = model.domains.map((d, k) => (d === "" ? noGroup() : rgb(k)));
+    const domainRgb = model.domains.map((d, k) => (d === "" ? GREY : rgb(k)));
     for (let i = 0; i < model.n; i++) {
-      const c = comm ? (size[comm[i]] > 1 ? rgb(comm[i]) : noGroup()) : domainRgb[model.domainOf[i]];
+      const c = comm ? (size[comm[i]] > 1 ? rgb(comm[i]) : GREY) : domainRgb[model.domainOf[i]];
       out.set([c[0], c[1], c[2], 255], i * 4);
     }
     return out;
-  }, [model, colourMode, analysis, quiet]);
+  }, [model, colourMode, analysis]);
 
   const needle = useDeferredValue(query.trim().toLowerCase());
   const matches = useMemo(() => {

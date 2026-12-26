@@ -247,7 +247,7 @@
 .co-graph .co-node { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 0; border: 0; background: none; cursor: pointer; }
 .co-graph .co-node:focus-visible { outline: none; }
 .co-node-face { position: relative; flex: none; display: grid; place-items: center; border-radius: 50%; border: 1.6px solid var(--co-state); background: var(--k-solid); color: var(--k-ink); }
-.co-node[data-state="working"] .co-node-face { background: color-mix(in srgb, var(--co-state) 14%, var(--k-solid)); }
+.co-node[data-state="working"] .co-node-face { background: var(--k-chosen); }
 .co-node[data-placeholder] .co-node-face { border-style: dashed; color: var(--k-ink-3); }
 .co-node:hover .co-node-face { background: var(--k-chosen); }
 .co-node:is([data-selected], :focus-visible) .co-node-face { outline: 2px solid var(--k-ring); outline-offset: 3px; }

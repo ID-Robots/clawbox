@@ -3,7 +3,7 @@
 import { useId, useRef, type KeyboardEvent } from "react";
 import { useT } from "@/lib/i18n";
 import { Button, Icon, Loading, SearchBox, Segments, Slider, State } from "./kit";
-import { CHIPS, LIST_LIMIT, css, noGroup, rgb, summaries, summaryKey } from "./prime-radiant-map/model";
+import { CHIPS, GREY, LIST_LIMIT, css, rgb, summaries, summaryKey } from "./prime-radiant-map/model";
 import { useMap } from "./prime-radiant-map/use-map";
 
 export { toModel } from "./prime-radiant-map/model";
@@ -70,7 +70,7 @@ export default function PrimeRadiantMap({ revision, onOpenPage, onIngest, focusM
   const cardKey = card !== null ? summaryKey(model.revision, model.ids[card]) : null;
   /** Undefined while it is being read; null when the page has none (or it could not be read). */
   const cardSummary = cardKey === null ? null : summaries.has(cardKey) ? summaries.get(cardKey)! : map.summaryFailed === cardKey ? null : undefined;
-  const dot = (k: number) => <span className="pr-dot" style={{ background: css(model.domains[k] === "" ? noGroup() : rgb(k)) }} aria-hidden="true" />;
+  const dot = (k: number) => <span className="pr-dot" style={{ background: css(model.domains[k] === "" ? GREY : rgb(k)) }} aria-hidden="true" />;
   /** Some pages are off the canvas (the slider or a hidden domain): the chip says how many of all are shown. */
   const partial = mode !== "none" && edges !== null && edges.pages < model.n;
   const densityText = t("primeRadiant.map.densityValue", { shown: edges?.pages ?? model.n, total: model.n });

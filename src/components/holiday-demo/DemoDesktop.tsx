@@ -20,7 +20,6 @@ import { todayApp } from "./DemoApp";
 import DemoSettings from "./DemoSettings";
 import "@/components/desk-mockup/mockup.css";
 import "./demo-phone.css";
-import "./calm.css";
 
 interface DemoDesktopProps {
   ask: DemoAsk;
@@ -110,9 +109,7 @@ export default function DemoDesktop({ ask, dress, onProgress, onTheme }: DemoDes
     teller.progress = (progress) => tell.current(progress);
     void (async () => {
       const pack = await import("@/components/desk/pack");
-      const apply = ({ look, theme, wall }: DemoDress) => {
-        // Calm belongs to the new look; every other look keeps its own picture, whatever stands in the bar.
-        document.documentElement.dataset.demoWall = look === "classic" ? wall : "current";
+      const apply = ({ look, theme }: DemoDress) => {
         setMockOwnWindow(() => look === "current");
         pack.activateDesktopStyle(look === "current" ? null : { style: look, theme });
         writeChatTheme(theme);
@@ -129,8 +126,8 @@ export default function DemoDesktop({ ask, dress, onProgress, onTheme }: DemoDes
     return () => { live = false; };
   }, []);
 
-  const { look, theme, wall } = dress;
-  useEffect(() => { dressUp?.({ look, theme, wall }); }, [dressUp, look, theme, wall]);
+  const { look, theme } = dress;
+  useEffect(() => { dressUp?.({ look, theme }); }, [dressUp, look, theme]);
   const [chosen] = useChatTheme();
   const shown = Desktop ? resolveChatTheme(chosen) : null;
   const wanted = useRef(theme);
@@ -139,5 +136,5 @@ export default function DemoDesktop({ ask, dress, onProgress, onTheme }: DemoDes
   useEffect(() => { report.current = onTheme; }, [onTheme]);
   useEffect(() => { if (shown && shown !== wanted.current) report.current(shown); }, [shown]);
 
-  return Desktop ? <Desktop /> : <div style={{ height: "100dvh", background: look === "current" ? "#111827" : theme === "light" ? "#f7f5ef" : "#1a1918" }} />;
+  return Desktop ? <Desktop /> : <div style={{ height: "100dvh", background: look === "current" ? "#111827" : theme === "light" ? "#f5f6f8" : "#131c2b" }} />;
 }
