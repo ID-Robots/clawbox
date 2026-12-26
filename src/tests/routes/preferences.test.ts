@@ -275,6 +275,37 @@ describe("/setup-api/preferences", () => {
       });
     });
 
+    // The experiment a run's skills hang on: switched off by the owner, the
+    // agent's bearer must not be able to switch it back on.
+    describe("ui_coding_skills writes", () => {
+      const write = (body: unknown) => POST(new Request("http://localhost/setup-api/preferences", { method: "POST", body: JSON.stringify(body) }));
+
+      it("refuses the whole request from a caller without a person's session", async () => {
+        const { hasPersonSession } = await import("@/lib/owner-session");
+        vi.mocked(hasPersonSession).mockResolvedValue(false);
+        const res = await write({ wp_opacity: 80, ui_coding_skills: true });
+        expect(res.status).toBe(403);
+        expect(await res.json()).toMatchObject({ code: "owner_only" });
+        expect(mockSetMany).not.toHaveBeenCalled();
+      });
+
+      it("lands from the owner's own session, on and off", async () => {
+        const { hasPersonSession } = await import("@/lib/owner-session");
+        vi.mocked(hasPersonSession).mockResolvedValue(true);
+        for (const on of [true, false]) {
+          expect((await write({ ui_coding_skills: on })).status).toBe(200);
+          expect(mockSetMany).toHaveBeenLastCalledWith({ "pref:ui_coding_skills": on });
+        }
+      });
+
+      it("leaves the other experiments' switches as they were", async () => {
+        const { hasPersonSession } = await import("@/lib/owner-session");
+        vi.mocked(hasPersonSession).mockResolvedValue(false);
+        expect((await write({ ui_linked_boxes: true })).status).toBe(200);
+        expect(hasPersonSession).not.toHaveBeenCalled();
+      });
+    });
+
     it("returns error on invalid JSON", async () => {
       const req = new Request("http://localhost/setup-api/preferences", {
         method: "POST",
