@@ -389,11 +389,6 @@ async function lockWithoutMode(): Promise<StoredCloudAiLock> {
 async function putBack(lock: StoredCloudAiLock): Promise<PinnedJob[]> {
   await giveBackSettings();
   const saved = await savedState();
-  // With the mode already off the main model is the owner's to have changed since.
-  if (saved?.primary && (await get(MODE_KEY)) && saved.primary !== (await ownPrimary())) {
-    const slash = saved.primary.indexOf("/");
-    await patchHermesConfig({ set: { "model.provider": saved.primary.slice(0, slash), "model.default": saved.primary.slice(slash + 1) } });
-  }
   const lost: PinnedJob[] = [];
   const existing = saved?.jobs.length ? await scheduledJobs() : [];
   for (const job of saved?.jobs ?? []) {
@@ -409,6 +404,12 @@ async function putBack(lock: StoredCloudAiLock): Promise<PinnedJob[]> {
   try {
     // Once more: until just now Hermes dropped what the layer held from any config.yaml it saved.
     await giveBackSettings();
+    // With the mode already off the main model is the owner's to have changed since. After
+    // the settings: those bring back the one from before the mode, not a later local one.
+    if (saved?.primary && (await get(MODE_KEY)) && saved.primary !== (await ownPrimary())) {
+      const slash = saved.primary.indexOf("/");
+      await patchHermesConfig({ set: { "model.provider": saved.primary.slice(0, slash), "model.default": saved.primary.slice(slash + 1) } });
+    }
     await setMany({ [AI_CLOUD_LOCK_KEY]: lock, [MODE_KEY]: undefined, [KEPT_LOCK_KEY]: undefined, [SAVED_PRIMARY_KEY]: undefined, [SAVED_JOBS_KEY]: lost.length > 0 ? lost : undefined });
   } catch (err) {
     if (held) await moved(ENDED_LAYER_FILE, LAYER_FILE);

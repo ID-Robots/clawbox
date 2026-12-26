@@ -74,8 +74,8 @@ def _without_own_server(channel):
     return {name: _without_own_server(value) if name == "extra" else value for name, value in channel.items() if name != "base_url"}
 
 
-def _provider_hosts():
-    """Every AI provider Hermes knows or its config names, this box aside."""
+def _provider_endpoints():
+    """Host and port of every AI provider Hermes knows or its config names, this box aside."""
     from hermes_cli.auth import PROVIDER_REGISTRY
     from hermes_cli.config import load_config_readonly
     from hermes_constants import OPENROUTER_BASE_URL
@@ -89,13 +89,14 @@ def _provider_hosts():
             parts.extend(_without_own_server(value) if name == "telegram" else value for name, value in part.items())
         elif isinstance(part, list):
             parts.extend(part)
-    hosts = set()
+    endpoints = set()
     for url in urls:
         try:
-            hosts.add(urlsplit(url).hostname if isinstance(url, str) else None)
+            at = urlsplit(url if isinstance(url, str) else "")
+            endpoints.add((at.hostname, at.port or (80 if at.scheme == "http" else 443)))
         except ValueError:
             pass  # not an address: nothing can be reached at it either
-    return hosts
+    return endpoints
 
 
 def _hold_connections():
@@ -109,7 +110,9 @@ def _hold_connections():
         host = args[0].decode() if isinstance(args[0], bytes) else args[0]
         if host in (None, "localhost", "127.0.0.1", "::1") or local_only_model() is None:
             return
-        if host.lower().rstrip(".") in _provider_hosts():
+        # The owner's own Bot API server may share a machine with an AI one: only a lookup that names its port passes.
+        port = args[1] if event == "socket.getaddrinfo" and isinstance(args[1], int) else 0
+        if any(host.lower().rstrip(".") == name and port in (0, at) for name, at in _provider_endpoints()):
             raise ConnectionRefusedError("Local-only mode is on: %s was not contacted" % host)
 
     sys.addaudithook(hold)

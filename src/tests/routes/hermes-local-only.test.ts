@@ -390,6 +390,14 @@ describe("switching Local-only on and off on Hermes", () => {
     expect(fs.readFileSync(CONFIG, "utf-8")).toBe(OWN);
   });
 
+  it("changes nothing while the profiles cannot be listed: one left out would have no saved copy", async () => {
+    const before = await snapshot();
+    fs.chmodSync(path.join(box.root, "hermes/profiles"), 0);
+    const { status } = await post(true);
+    fs.chmodSync(path.join(box.root, "hermes/profiles"), 0o755);
+    expect([status, await snapshot()]).toEqual([500, before]);
+  });
+
   it("takes the switch from the owner only", async () => {
     box.owner = false;
     expect((await post(true)).status).toBe(403);
@@ -519,10 +527,11 @@ describe("switching Local-only on and off on Hermes", () => {
     expect(effective().providers.clawai).toBeDefined();
   });
 
-  it("gives an owner who was on the box's model already the one the box has now", async () => {
+  it.each([false, true])("gives an owner who was on the box's model already the one the box has now (Hermes saves meanwhile: %s)", async (saves) => {
     fs.writeFileSync(CONFIG, OWN.replace("provider: clawai\n  default: deepseek-v4-flash", `provider: clawlocal\n  default: ${LOCAL}`));
     await post(true);
     await followHermesLocalOnly({ provider: "ollama", model: "qwen3" });
+    if (saves) box.onCronEdit = () => save(CONFIG);
     await post(false);
     expect(effective().model).toMatchObject({ provider: "clawlocal", default: "qwen3" });
   });
