@@ -67,7 +67,7 @@ vi.mock("@/lib/coding-git", async (importOriginal) => ({
   commitRunWork,
   newestCommitSince,
 }));
-vi.mock("@/lib/coding-agent-notify", () => ({ announceCodingAgent: vi.fn(async () => undefined) }));
+vi.mock("@/lib/coding-agent-notify", () => ({ announceCodingAgent: vi.fn(async () => undefined), announceCodingRunToChat: vi.fn(async () => undefined) }));
 
 type Lib = typeof import("@/lib/coding-agent");
 
@@ -486,6 +486,27 @@ describe("the review loop's watcher", () => {
     const fix = { ...record(), id: FIX_ID, status: "failed", pr: null, review: undefined, reviewLoopOf: RUN_ID, reviewRound: 1, outputUnread: true };
     fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([origin, fix]));
   }
+
+  it.each([
+    ["its output was passed over unread", true],
+    ["its output was read", false],
+  ])("ends the loop for the owner when a paused review round is stopped, and says to check GitHub's auto-merge only when %s", async (_case, unread) => {
+    await boot({ coding_agent_auto_merge: true });
+    const FIX_ID = "run-review0002";
+    const loop = record({ state: "working", round: 1 });
+    const origin = { ...loop, review: { ...loop.review, fixRunId: FIX_ID } };
+    const fix = { ...record(), id: FIX_ID, status: "paused", pr: null, review: undefined, reviewLoopOf: RUN_ID, reviewRound: 1, ...(unread ? { outputUnread: true } : {}) };
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([origin, fix]));
+
+    lib.stopRun(FIX_ID);
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); });
+
+    const detail = lib.getRun(RUN_ID)?.review?.detail ?? "";
+    expect(detail).toMatch(/^The review round was stopped while it was paused, so the pull request is still open\./);
+    if (unread) expect(detail).toMatch(/the rest of its output was not read.*auto-merge is on for it, it may still merge by itself: check it on GitHub\.$/);
+    else expect(detail).not.toMatch(/auto-merge/);
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+  });
 
   it("does not poll on after a restart from a round whose output was passed over unread: green and mergeable, the loop goes to the owner and the pull request stays open", async () => {
     review.readReviewSnapshot.mockResolvedValue(snap());

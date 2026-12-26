@@ -3045,6 +3045,35 @@ describe("picking a team back up after a restart (claimOrphanedTeams, resumeOrph
     expect(done.tasks[0].attempts).toBe(2);
   });
 
+  it("rejects and offers the task once more when the earlier unread checker's own record left the history: the team's cast list still says it was unread", async () => {
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    const board = await cutAgain(noReviewers, { status: "failed", error: "The web server restarted.", summary: null });
+    const { saveBoard, loadBoard } = await import("@/lib/coding-team-board");
+    const b = loadBoard(board.id)!;
+    b.runs.find((r) => r.id === "run-00000004")!.outputUnread = true;
+    saveBoard(b);
+    runs.delete("run-00000004");
+    team.claimOrphanedTeams();
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    const done = await finished(board.id);
+    expect(done.log.find((e) => e.type === "review" && e.task_id === "t1")!.message).toMatch(/^Task t1 rejected: /);
+    const again = starts.filter((r) => (r.team as { role?: string; taskId?: string } | null)?.role === "worker" && (r.team as { taskId: string }).taskId === "t1");
+    expect(String(again.at(-1)?.task)).toContain("t1 was not accepted: the output of its checker (run-00000004) could not be read after a restart.");
+    expect(done.tasks[0].attempts).toBe(2);
+  });
+
+  it("keeps on the team's cast list that a review it takes back was passed over unread", async () => {
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    const board = await interruptedWithChecks({ checks: results("pass", "pass", "pass") }, noReviewers);
+    Object.assign(runs.get("run-00000004")!, { outputUnread: true });
+    reviews = [{ summary: JSON.stringify({ checks: results("pass", "pass", "pass") }) }];
+    team.claimOrphanedTeams();
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    await finished(board.id);
+    const { loadBoard } = await import("@/lib/coding-team-board");
+    expect(loadBoard(board.id)!.runs.find((r) => r.id === "run-00000004")).toMatchObject({ outputUnread: true });
+  });
+
   it("takes the answer of a checker's review done again after an unread one when a second restart left it readable", async () => {
     runner.getAcceptanceChecks.mockResolvedValue(true);
     const board = await cutAgain(noReviewers, { status: "completed", summary: JSON.stringify({ checks: results("pass", "pass", "pass") }) });

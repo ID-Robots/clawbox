@@ -3807,6 +3807,13 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
     if (!underReview(board, task.task_id)) return true;
     const unreadId = [task.reviewRunId, reask?.id].find((id) => id && getRun(id)?.outputUnread === true);
     if (unreadId) {
+      // On the cast list too: the run's own record may leave the history
+      // before a review done again after it is ruled on (below).
+      const ref = board.runs.find((r) => r.id === unreadId);
+      if (ref) {
+        ref.outputUnread = true;
+        saveBoard(board);
+      }
       unread = `${task.task_id} was not accepted: the output of its ${checkerMode ? "checker" : "reviewer"} (${unreadId}) could not be read after a restart.`;
       team.uncountedAlerts += 1;
       bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: unread });
@@ -3815,7 +3822,7 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
     // first unread one still stands for this attempt, so this one saying
     // nothing either is no rule's to accept. Read off the board's cast list.
     const workerAt = board.runs.findIndex((r) => r.id === workerRunOf(board, task.task_id));
-    const earlier = unread ? undefined : board.runs.slice(workerAt + 1).find((r) => r.role === "reviewer" && r.taskId === task.task_id && r.id !== task.reviewRunId && r.id !== reask?.id && getRun(r.id)?.outputUnread === true);
+    const earlier = unread ? undefined : board.runs.slice(workerAt + 1).find((r) => r.role === "reviewer" && r.taskId === task.task_id && r.id !== task.reviewRunId && r.id !== reask?.id && (r.outputUnread === true || getRun(r.id)?.outputUnread === true));
     if (earlier) prior = `${task.task_id} was not accepted: the output of its ${checkerMode ? "checker" : "reviewer"} (${earlier.id}) could not be read after a restart.`;
     const said = !unread && settled?.status === "completed" ? settled.resultText ?? settled.summary : null;
     if (checkerMode) {

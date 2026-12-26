@@ -13240,6 +13240,12 @@ function liveFixTurnFor(originId: string): boolean {
   return false;
 }
 
+/** A Stop that ends a loop over unread output (`reviewOutputUnread`) turns off
+ *  nothing on GitHub: said, as the loop's own unread settle says it. */
+function unreadAutoMergeNote(origin: CodingRun): string {
+  return reviewOutputUnread(origin) ? ` ${REVIEW_OUTPUT_UNREAD} If GitHub's auto-merge is on for it, it may still merge by itself: check it on GitHub.` : "";
+}
+
 /** Output passed over unread after a restart (passOverStream), the run's own or
  *  its latest review round's: the loop neither polls on from it nor merges. */
 function reviewOutputUnread(origin: CodingRun): boolean {
@@ -13866,7 +13872,7 @@ function endReviewLoopFor(finished: CodingRun, detail: string): void {
   if (!finished.reviewLoopOf) return;
   const origin = loadRuns().find((r) => r.id === finished.reviewLoopOf);
   if (!origin?.review || origin.review.state !== "working") return;
-  settleReview(origin, "needs_owner", detail);
+  settleReview(origin, "needs_owner", `${detail}${unreadAutoMergeNote(origin)}`);
 }
 
 /**
@@ -14294,7 +14300,7 @@ async function resumeReviewAfterFix(finished: CodingRun, ended: "stop" | "pause"
   // "opening" through it.
   if (finished.status === "paused") return;
   if (ended !== null) {
-    settleReview(origin, "needs_owner", `The review round was ${ended === "pause" ? "paused" : "stopped"}, so the pull request is still open.`);
+    settleReview(origin, "needs_owner", `The review round was ${ended === "pause" ? "paused" : "stopped"}, so the pull request is still open.${unreadAutoMergeNote(origin)}`);
     return;
   }
   // Output passed over unread after a restart (passOverStream), this round's
