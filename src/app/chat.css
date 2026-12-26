@@ -393,7 +393,9 @@
 .chat-restore-chip:hover { color: var(--chat-ink); border-color: var(--chat-accent-edge); }
 
 /* ── The shared pickers, inside a chat surface ──────────────────────────── */
-.chat-surface .chat-header-pills .header-dropdown-trigger { background: transparent; border-color: transparent; color: var(--chat-ink-2); border-radius: 9px; font-size: 12px; min-height: 30px; }
+.chat-surface .chat-header-pills .header-dropdown-trigger { background: transparent; border-color: transparent; color: var(--chat-ink-2); border-radius: 9px; font-size: 12px; }
+/* A phone keeps its thumb-high ones (globals.css). */
+.chat-surface:not([data-chat-mobile="true"]) .chat-header-pills .header-dropdown-trigger { min-height: 30px; }
 .chat-surface .chat-header-pills .header-dropdown-trigger:hover:not(:disabled) { background: var(--chat-fill-2); border-color: transparent; color: var(--chat-ink); }
 .chat-surface .chat-voice-large--busy:disabled { background: var(--chat-accent-tint); color: var(--chat-accent-ink); opacity: 1; }
 .chat-surface .chat-header-pills .header-dropdown-trigger { padding: 5px 21px 5px 9px; }
