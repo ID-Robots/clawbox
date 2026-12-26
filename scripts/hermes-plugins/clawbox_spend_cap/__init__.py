@@ -67,22 +67,37 @@ def local_only_model():
         return ""
 
 
-def _provider_hosts():
-    """Every AI provider Hermes knows or its config names, this box aside."""
+def _without_own_server(channel):
+    """Telegram's block without the address of the owner's own Bot API server, which is no AI. The rest can route a chat to a model."""
+    if not isinstance(channel, dict):
+        return channel
+    return {name: _without_own_server(value) if name == "extra" else value for name, value in channel.items() if name != "base_url"}
+
+
+def _provider_endpoints():
+    """Host and port of every AI provider Hermes knows or its config names, this box aside."""
     from hermes_cli.auth import PROVIDER_REGISTRY
-    from hermes_cli.config import load_config_readonly
+    from hermes_cli.config import load_config_readonly, read_raw_config_readonly
     from hermes_constants import OPENROUTER_BASE_URL
 
     urls = [OPENROUTER_BASE_URL, *(getattr(row, "inference_base_url", "") for row in PROVIDER_REGISTRY.values())]
-    parts = [load_config_readonly()]
+    # The owner's file as well: the mode's layer blanks an address given beside the model.
+    parts = [load_config_readonly(), read_raw_config_readonly()]
     while parts:
         part = parts.pop()
         if isinstance(part, dict):
             urls.append(part.get("base_url"))
-            parts.extend(part.values())
+            parts.extend(_without_own_server(value) if name == "telegram" else value for name, value in part.items())
         elif isinstance(part, list):
             parts.extend(part)
-    return {urlsplit(url).hostname for url in urls if isinstance(url, str)}
+    endpoints = set()
+    for url in urls:
+        try:
+            at = urlsplit(url if isinstance(url, str) else "")
+            endpoints.add((at.hostname, at.port or (80 if at.scheme == "http" else 443)))
+        except ValueError:
+            pass  # not an address: nothing can be reached at it either
+    return endpoints
 
 
 def _hold_connections():
@@ -91,12 +106,18 @@ def _hold_connections():
         return
 
     def hold(event, args):
-        if event not in ("socket.getaddrinfo", "socket.gethostbyname"):
+        if event == "socket.connect":  # asyncio looks up no address that is a number already
+            host, port = args[1][:2] if isinstance(args[1], tuple) and len(args[1]) > 1 else (None, 0)
+        elif event in ("socket.getaddrinfo", "socket.gethostbyname"):
+            # The owner's own Bot API server may share a machine with an AI one: only a lookup that names its port passes.
+            host, port = args[0], args[1] if event == "socket.getaddrinfo" and isinstance(args[1], int) else 0
+        else:
             return
-        host = args[0].decode() if isinstance(args[0], bytes) else args[0]
-        if host in (None, "localhost", "127.0.0.1", "::1") or local_only_model() is None:
+        if isinstance(host, bytes):
+            host = host.decode("utf-8", "replace")
+        if not isinstance(host, str) or host in ("localhost", "127.0.0.1", "::1") or local_only_model() is None:
             return
-        if host.lower().rstrip(".") in _provider_hosts():
+        if any(host.lower().rstrip(".") == name and port in (0, at) for name, at in _provider_endpoints()):
             raise ConnectionRefusedError("Local-only mode is on: %s was not contacted" % host)
 
     sys.addaudithook(hold)

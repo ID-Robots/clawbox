@@ -8,6 +8,9 @@
  * nowhere to send the next message, so the refusal — with the fix in its
  * message — lands here rather than in every consumer.
  */
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { createSessionCookie } from "@/lib/auth";
 import { saveEnv } from "@/tests/helpers/env";
@@ -37,7 +40,10 @@ vi.mock("@/lib/openclaw-auth-ops", async () => {
   };
 });
 
-vi.mock("@/lib/openclaw-config", () => ({ readConfig: vi.fn() }));
+vi.mock("@/lib/openclaw-config", () => ({ readConfig: vi.fn(), runOpenclawConfigSet: vi.fn(), runOpenclawConfigSetBatch: vi.fn() }));
+const backupsMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/automatic-model-switch", () => ({ readBackupChatModels: backupsMock }));
+vi.mock("@/lib/hermes-cli", () => ({ runHermesCli: vi.fn(async () => ({ code: 0, stdout: "", stderr: "" })) }));
 vi.mock("@/lib/hermes-model-options", () => ({ getModelOptions: vi.fn() }));
 // The catalogue is told out-of-band; the real one forks `openclaw models list`.
 vi.mock("@/app/setup-api/ai-models/catalog/route", () => ({
@@ -181,6 +187,70 @@ describe("what it refuses before writing", () => {
     expect(res.status).toBe(404);
     expect((await res.json()).kind).toBe("unknown_provider");
     expect(configSet).not.toHaveBeenCalled();
+  });
+});
+
+describe("the fallback list (TASK-2522)", () => {
+  it("drops the switched-off provider's models on OpenClaw, and only those", async () => {
+    const { runOpenclawConfigSet } = await import("@/lib/openclaw-config");
+    readConfig.mockResolvedValue({
+      auth: { profiles: { "anthropic:default": { provider: "anthropic", mode: "oauth" } } },
+      models: { providers: { openrouter: { apiKey: "sk-or-secret" } } },
+      agents: { defaults: { model: { primary: "anthropic/claude-sonnet-4-6", fallbacks: ["deepseek/deepseek-v4-flash", "openrouter/x/y"] } } },
+    });
+    expect((await asOwner({ provider: "openrouter", enabled: false })).status).toBe(200);
+    expect(vi.mocked(runOpenclawConfigSet).mock.calls).toEqual([[["agents.defaults.model.fallbacks", '["deepseek/deepseek-v4-flash"]', "--json"]]]);
+
+    expect((await asOwner({ provider: "openrouter", enabled: true })).status).toBe(200);
+    expect(runOpenclawConfigSet).toHaveBeenCalledTimes(1);
+  });
+
+  it("fills the place it leaves empty with the other connected providers, after the drop has landed", async () => {
+    const { runOpenclawConfigSet, runOpenclawConfigSetBatch } = await import("@/lib/openclaw-config");
+    readConfig.mockResolvedValue({
+      auth: { profiles: { "anthropic:default": { provider: "anthropic", mode: "oauth" } } },
+      models: { providers: { openrouter: { apiKey: "sk-or-secret" } } },
+      agents: { defaults: { model: { primary: "anthropic/claude-sonnet-4-6", fallbacks: ["openrouter/x/y"] } } },
+    });
+    backupsMock.mockResolvedValue(["google/gemini-2.5-flash"]);
+    expect((await asOwner({ provider: "openrouter", enabled: false })).status).toBe(200);
+    expect(backupsMock).toHaveBeenCalledWith("anthropic/claude-sonnet-4-6");
+    expect(vi.mocked(runOpenclawConfigSet).mock.calls).toEqual([[["agents.defaults.model.fallbacks", "[]", "--json"]]]);
+    expect(vi.mocked(runOpenclawConfigSetBatch).mock.calls.flatMap(([ops]) => ops).at(-1))
+      .toEqual(["agents.defaults.model.fallbacks", '["google/gemini-2.5-flash"]', "--json"]);
+  });
+
+  it("takes ClawBox's own cloud list back when a local engine is switched on again on Hermes", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "providers-enabled-"));
+    vi.stubEnv("HERMES_HOME", home);
+    try {
+      writeFileSync(path.join(home, "config.yaml"), "fallback_providers:\n  - provider: clawai\n    model: deepseek-v4-flash\n");
+      store.set("hermes_auto_fallbacks", [{ provider: "clawai", model: "deepseek-v4-flash" }]);
+      getActiveHarness.mockResolvedValue("hermes");
+      setProviderEnabled.mockResolvedValue({ ok: true, provider: "clawext" });
+      expect((await asOwner({ provider: "clawext", enabled: true })).status).toBe(200);
+      const { runHermesCli } = await import("@/lib/hermes-cli");
+      expect(vi.mocked(runHermesCli).mock.calls).toEqual([[["config", "set", "fallback_providers", "[]"]]]);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("drops it from Hermes' own list", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "providers-enabled-"));
+    vi.stubEnv("HERMES_HOME", home);
+    try {
+      writeFileSync(path.join(home, "config.yaml"), "fallback_providers:\n  - provider: clawai\n    model: deepseek-v4-flash\n  - provider: nous\n    model: hermes-4\n");
+      getActiveHarness.mockResolvedValue("hermes");
+      setProviderEnabled.mockResolvedValue({ ok: true, provider: "nous" });
+      expect((await asOwner({ provider: "nous", enabled: false })).status).toBe(200);
+      const { runHermesCli } = await import("@/lib/hermes-cli");
+      expect(vi.mocked(runHermesCli).mock.calls).toEqual([[["config", "set", "fallback_providers", '[{"provider":"clawai","model":"deepseek-v4-flash"}]']]]);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 

@@ -49,6 +49,8 @@ vi.mock("@/lib/stt-channel", async (importOriginal) => {
     },
   };
 });
+// Who may switch is hermes-local-only.test.ts's subject: this is the owner.
+vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: async () => true }));
 vi.mock("@/lib/harness", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/harness")>()),
   getActiveHarness: async () => "openclaw",

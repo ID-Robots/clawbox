@@ -177,7 +177,7 @@ describe("a member of staff's command", () => {
     const res = await POST(post({ message: "/new", sessionId: "20261111_100000_abcdef" }));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ text: "New session started.", harness: "hermes", freshSession: true });
-    expect(clearMock.mock.calls).toEqual([["desktop-user-maria"]]);
+    expect(clearMock.mock.calls).toEqual([["desktop-user-maria", { keepResets: true }]]);
     expect(slashMock).not.toHaveBeenCalled();
   });
 

@@ -1791,6 +1791,10 @@ export const zh: Record<string, string> = {
   "chat.allowanceGeneric": "这条消息未能发送 — 已达到 ClawBox AI 的用量上限。",
   "chat.allowanceExtraUsage": "如需在此之前继续使用，请添加额外用量包：{url}",
   "chat.modelUnavailableNoQuota": "这条消息未能发送 — 此 {provider} 账户无法使用 {model}：它的请求上限为 0，也就是还没有可用于它的 API 额度或配额。请在顶部选择其他模型，或在 {console} 充值后再发送一次。",
+  "chat.modelUnavailablePlanLimitWeekly": "这条消息未能发送 — {model} 已达到 {provider} 的每周上限。",
+  "chat.modelUnavailablePlanLimitFiveHour": "这条消息未能发送 — {model} 已达到 {provider} 的 5 小时上限。",
+  "chat.modelUnavailablePlanLimitUsage": "这条消息未能发送 — {model} 已达到 {provider} 的用量上限。",
+  "chat.modelUnavailablePlanLimitSwitch": "如需现在继续，请在聊天顶部选择其他模型，或在 设置 → 服务商 中选择其他服务商。",
   "chat.modelUnavailableZeroQuota": "此 {provider} 账户无法使用 {model} — 它的请求上限为 0（还没有可用于它的 API 额度或配额）。",
   "chat.modelUnavailableNotFound": "{provider} 已不再向此账户提供 {model}。",
   "chat.modelUnavailableResent": "已将聊天切换到 {fallback}，并重新发送了你的消息。",
@@ -1922,6 +1926,8 @@ export const zh: Record<string, string> = {
   "settings.anthropicAccounts.chatNoAccount": "这台设备上没有可以响应的 Claude 账户。请在 设置 → 服务商 中重新验证其中一个。",
   "settings.anthropicAccounts.chatThrottled": "Anthropic 正在短暂限制此 Claude 账户的速率。ClawBox 将在一分钟后重新发送你的消息。",
   "settings.anthropicAccounts.chatSwitching": "该 Claude 账户无法响应。ClawBox 正在切换到下一个账户，并将重新发送你的消息。",
+  "settings.anthropicAccounts.weeklyWarningAll": "Claude 账号“{account}”已用掉 所有模型 每周上限的 {percent}%。重置时间：{time}。如需切换，请使用聊天中的模型选择器或 设置 → 服务商。",
+  "settings.anthropicAccounts.weeklyWarningModel": "Claude 账号“{account}”已用掉 {model} 每周上限的 {percent}%。重置时间：{time}。如需切换，请使用聊天中的模型选择器或 设置 → 服务商。",
 
   // 因所有 Anthropic 账户都受限而等待的运行，以及切换账户时时间线上的步骤
   // （TASK-902）。

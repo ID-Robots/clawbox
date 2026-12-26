@@ -9,6 +9,7 @@ import { withLocalAiTransitionLock } from "@/lib/local-ai-transition-lock";
 import { readConfig as readOpenClawConfig, inferConfiguredLocalModel, runOpenclawConfigSet, openclawIsAbsent } from "@/lib/openclaw-config";
 import { readGatewayConfigBaseline, restartGatewayAnsweringEarly, settleConfigWrite } from "@/lib/gateway-hot-apply";
 import { getActiveHarness } from "@/lib/harness";
+import { replaceAutoFallbacks } from "@/lib/hermes-auto-fallbacks";
 import { HermesLocalRemovalError, removeLocalAiFromHermes } from "@/lib/hermes-local-ai";
 import { CLAWBOX_AI_CHAT_MODEL, CLAWBOX_AI_PROVIDER } from "@/lib/clawbox-ai-models";
 import { DISABLED_PROVIDERS_KEY, parseDisabledProviders } from "@/lib/provider-status";
@@ -102,8 +103,8 @@ async function disableLocalAi(): Promise<NextResponse> {
 
   // The mode holds every AI path to this model (TASK-3993), on OpenClaw too:
   // its lock leaves the chat no cloud model to go back to (TASK-4000).
-  if ((await get("local_only_mode")) && (!openclawIsAbsent() || (await (await import("@/lib/hermes-local-only")).hermesLocalOnlyModel()))) {
-    return NextResponse.json({ error: "Turn off Local-only mode first: it answers with this model.", code: "local_only_mode" }, { status: 409 });
+  if ((await get("local_only_mode")) && (!openclawIsAbsent() || (await (await import("@/lib/hermes-local-only")).hermesLocalOnlyOwed()))) {
+    return NextResponse.json({ error: "Turn off Local-only mode first: it answers with this model. If it shows off already, turn it on and off once more.", code: "local_only_mode" }, { status: 409 });
   }
 
   try {
@@ -235,6 +236,9 @@ async function disableLocalAi(): Promise<NextResponse> {
       if (removal?.wasDefault || wasDefault) {
         await setMany({ local_ai_was_default: true });
       }
+    } else {
+      // On OpenClaw, the list ClawBox gave Hermes would name the stopped model after a swap.
+      await replaceAutoFallbacks();
     }
 
     // The clear is `agents.defaults.model.fallbacks`, which the gateway

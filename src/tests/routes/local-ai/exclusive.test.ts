@@ -17,6 +17,7 @@ import type { Mock } from "vitest";
  * has a store here, so these cases are only about the config writes.
  */
 
+vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: async () => true }));
 vi.mock("@/lib/config-store", () => ({
   get: vi.fn(),
   set: vi.fn(async () => {}),

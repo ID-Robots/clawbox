@@ -171,8 +171,12 @@ export function detectAnthropicLimitNotice(text: string | null | undefined): "co
  * really is gone — and the organisation's error type is the stable part.
  */
 const RATE_RE = /\brate_limit_error\b|\b429\b[^\n]{0,80}rate limit|exceed (?:the|your) (?:organization'?s? )?rate limit/i;
-/** A prepaid key with nothing left on it — capped as surely as a window. */
-const CREDIT_RE = /credit balance is too low/i;
+/**
+ * A prepaid key with nothing left on it — capped as surely as a window — or a
+ * subscription that ended or is unpaid (TASK-4003). Neither names a reset: the
+ * account is tried again after the default window, so one paid since comes back.
+ */
+const CREDIT_RE = /credit balance is too low|can(?:'|’)t use your claude subscription/i;
 
 /**
  * Is this failure an Anthropic account at its limit?

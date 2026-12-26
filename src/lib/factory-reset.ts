@@ -13,3 +13,15 @@ export const FACTORY_RESET_CONFIRMATION = "RESET";
 export function isFactoryResetConfirmed(typed: unknown): boolean {
   return typeof typed === "string" && typed.trim().toUpperCase() === FACTORY_RESET_CONFIRMATION;
 }
+
+/** Whether a factory reset is running in this process — one flag for every route bundle's copy. */
+export function resetFlight(): { running: boolean } {
+  const g = globalThis as unknown as Record<symbol, { running: boolean } | undefined>;
+  const key = Symbol.for("clawbox.factoryReset.running");
+  let state = g[key];
+  if (!state) {
+    state = { running: false };
+    g[key] = state;
+  }
+  return state;
+}

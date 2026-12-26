@@ -61,6 +61,8 @@ export interface LiveTurn {
   readonly id: string;
   /** When the turn began (epoch ms): a file its reply names is the member's only if written since (TASK-2516). */
   readonly startedAt: number;
+  /** The page speaks this turn's answer itself (a voice call): the route makes no clip of it. */
+  readonly callerSpeaks: boolean;
   /** Fires on the owner's Stop and on nothing else. */
   readonly signal: AbortSignal;
   /** Forward a frame to everyone attached, and keep it for whoever attaches later. */
@@ -107,13 +109,17 @@ interface Registry {
   readonly turns: Map<string, LiveTurnState[]>;
   /** `<sessionKey>\n<turnId>` → when the early Stop stops counting. */
   readonly earlyStops: Map<string, number>;
+  /** `<sessionKey>\n<turnId>` → the request about to begin that turn, see {@link claimTurn}. */
+  readonly claims: Map<string, Promise<void>>;
+  /** What each conversation took already, see {@link noteTaken}. */
+  readonly taken: Set<string>;
 }
 
 function shared(): Registry {
   const holder = globalThis as unknown as Record<symbol, Registry | undefined>;
   let current = holder[STATE_KEY];
   if (!current) {
-    current = { turns: new Map(), earlyStops: new Map() };
+    current = { turns: new Map(), earlyStops: new Map(), claims: new Map(), taken: new Set() };
     holder[STATE_KEY] = current;
   }
   return current;
@@ -144,6 +150,26 @@ function pruneEarlyStops(now: number): void {
     if (earlyStops.size <= MAX_EARLY_STOPS) break;
     earlyStops.delete(key);
   }
+}
+
+/** How many taken messages are remembered at once, the oldest forgotten first. */
+const MAX_TAKEN = 2_000;
+
+/**
+ * Remember that a conversation took the message a page sent as `id`, so a page
+ * that sends it again after a dropped connection does not run it twice
+ * (TASK-3965). The transcript says so too, and across a restart; this holds
+ * where it cannot: its write failed, it was trimmed, or it was cleared since.
+ */
+export function noteTaken(sessionKey: string, id: string): void {
+  const { taken } = shared();
+  if (taken.size >= MAX_TAKEN) taken.delete(taken.values().next().value as string);
+  taken.add(`${sessionKey}\n${id}`);
+}
+
+/** Whether {@link noteTaken} remembers this message. */
+export function wasTaken(sessionKey: string, id: string): boolean {
+  return shared().taken.has(`${sessionKey}\n${id}`);
 }
 
 /** Take (and spend) an early Stop for this turn, if one is waiting for it. */
@@ -196,7 +222,7 @@ function attach(state: LiveTurnState, listener: Listener): () => void {
  * `turnId` is the id the page sent the turn with. A Stop that named it before
  * the turn got here (see {@link EARLY_STOP_RETENTION_MS}) aborts it at once.
  */
-export function beginLiveTurn(sessionKey: string, opts: { turnId?: string; now?: number } = {}): LiveTurn {
+export function beginLiveTurn(sessionKey: string, opts: { turnId?: string; now?: number; callerSpeaks?: boolean } = {}): LiveTurn {
   let resolveSettled: () => void = () => {};
   const settled = new Promise<void>((resolve) => {
     resolveSettled = resolve;
@@ -219,6 +245,7 @@ export function beginLiveTurn(sessionKey: string, opts: { turnId?: string; now?:
   return {
     id: state.id,
     startedAt: state.startedAt,
+    callerSpeaks: opts.callerSpeaks === true,
     signal: state.controller.signal,
     emit(event, data) {
       if (state.ended) return;
@@ -273,9 +300,9 @@ function deltaText(data: unknown): string | null {
   return typeof text === "string" ? text : null;
 }
 
-/** The turn a re-attaching page should follow: the newest running one, else the newest kept. */
-function latest(sessionKey: string): LiveTurnState | null {
-  const turns = registry().get(sessionKey) ?? [];
+/** The turn a re-attaching page should follow: the newest running one, else the newest kept. With `turnId`, only that one. */
+function latest(sessionKey: string, turnId?: string): LiveTurnState | null {
+  const turns = (registry().get(sessionKey) ?? []).filter((turn) => !turnId || turn.id === turnId);
   for (let i = turns.length - 1; i >= 0; i -= 1) {
     if (!turns[i].ended) return turns[i];
   }
@@ -497,16 +524,38 @@ export function liveTurnResponse(
  * ran, or it ended long enough ago that the transcript is the only account of
  * it. A turn that ended within {@link ENDED_TURN_RETENTION_MS} is replayed to
  * its end, so a page that read the history a moment before the answer landed
- * is still handed it.
+ * is still handed it. With `turnId`, that turn alone.
  */
-export function liveTurnResponseFor(sessionKey: string, options: LiveTurnListenerOptions = {}): Response | null {
-  const state = latest(sessionKey);
+export function liveTurnResponseFor(sessionKey: string, options: LiveTurnListenerOptions = {}, turnId?: string): Response | null {
+  const state = latest(sessionKey, turnId);
   if (!state) return null;
   return liveTurnResponse((listener) => attach(state, listener), options);
+}
+
+/**
+ * Hold the id a message was sent under until its turn has begun, or the request
+ * has ended without one (TASK-3965). A page that lost its connection sends the
+ * message again under the same id, and the first copy may still be on its way
+ * to {@link beginLiveTurn}: the second waits here, then finds it running.
+ * Returns the release; safe to call more than once.
+ */
+export async function claimTurn(sessionKey: string, turnId: string): Promise<() => void> {
+  const { claims } = shared();
+  const key = earlyStopKey(sessionKey, turnId);
+  for (let held = claims.get(key); held; held = claims.get(key)) await held;
+  let done: () => void = () => {};
+  const claim = new Promise<void>((resolve) => { done = resolve; });
+  claims.set(key, claim);
+  return () => {
+    if (claims.get(key) === claim) claims.delete(key);
+    done();
+  };
 }
 
 /** Test seam: forget every turn and every held Stop. */
 export function resetLiveTurns(): void {
   registry().clear();
   shared().earlyStops.clear();
+  shared().claims.clear();
+  shared().taken.clear();
 }

@@ -1333,8 +1333,8 @@ def hermes_can_transcribe_itself():
         return True
     for name, pattern in (
         (".env", r"(?m)^\s*(?:export\s+)?(?:GROQ_API_KEY|VOICE_TOOLS_OPENAI_KEY|OPENAI_API_KEY|MISTRAL_API_KEY"
-                 r"|XAI_API_KEY|ELEVENLABS_API_KEY|DEEPINFRA_API_KEY|HERMES_LOCAL_STT_COMMAND)=[ \t]*[\"']?[^\s\"'#]"),
-        ("auth.json", r'"(?:groq|openai|mistral|xai|xai-oauth|elevenlabs|deepinfra)"\s*:\s*\[\s*\{'),
+                 r"|XAI_API_KEY|ELEVENLABS_API_KEY|DEEPINFRA_API_KEY|HERMES_LOCAL_STT_COMMAND)[ \t]*=[ \t]*[\"']?[^\s\"'#]"),
+        ("auth.json", r'"(?:groq|openai|openai-api|mistral|xai|xai-oauth|elevenlabs|deepinfra)"\s*:\s*\[\s*\{'),
     ):
         try:
             with open(os.path.join(hermes_home, name), encoding="utf-8") as fh:

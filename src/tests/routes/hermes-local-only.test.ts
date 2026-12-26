@@ -28,8 +28,12 @@ const box = vi.hoisted(() => {
     bounces: 0,
     /** Runs at a dashboard restart, the last step of a switch-on. */
     onBounce: null as null | (() => void),
+    /** Runs at each `hermes cron edit`. */
+    onCronEdit: null as null | (() => void),
     /** The gateway `hermes chat` starts by itself, which is no service: "", "running", "stuck" or "restarted". */
     gateway: "",
+    /** False for a caller with no session of the owner's: the assistant's own token. */
+    owner: true,
     /** Whether the lock was stored at each run of the channel voice-note rule. */
     speechRule: [] as boolean[],
   };
@@ -40,6 +44,7 @@ const ROLE_CONFIG = path.join(box.root, "hermes/profiles/coder/config.yaml");
 const JOBS = path.join(box.root, "hermes/cron/jobs.json");
 const LAYER = path.join(box.root, "data/hermes-managed/config.yaml");
 const GUARD = path.join(box.root, "hermes/plugins/clawbox_spend_cap/__init__.py");
+const ROLE_PLUGINS = path.join(box.root, "hermes/profiles/coder/plugins");
 
 function merged(base: unknown, over: unknown): unknown {
   if (!base || !over || typeof base !== "object" || typeof over !== "object" || Array.isArray(base) || Array.isArray(over)) return over;
@@ -64,12 +69,19 @@ vi.mock("@/lib/hermes-cli", () => ({
       if (value === undefined) return refused;
       return done(args.includes("--json") ? JSON.stringify(value) : String(value));
     }
+    if (args[0] === "config" && args[1] === "set") {
+      // Hermes refuses a key the managed layer holds.
+      if (fs.existsSync(LAYER) && args[2] in (yaml.load(fs.readFileSync(LAYER, "utf-8")) as Json)) return refused;
+      fs.writeFileSync(CONFIG, yaml.dump({ ...(yaml.load(fs.readFileSync(CONFIG, "utf-8")) as Json), [args[2]]: JSON.parse(args[3]) }));
+      return done();
+    }
     if (args[0] === "gateway" && args[1] === "status") return done(box.gateway ? "✓ Gateway is running (PID: 42)" : "✗ Gateway is not running");
     if (args.join(" ") === "gateway restart --detach --yes" && box.gateway === "running") {
       box.gateway = "restarted";
       return done();
     }
     if (args[0] === "cron" && args[1] === "edit") {
+      box.onCronEdit?.();
       const file = path.join(opts.env?.HERMES_HOME ?? "", "cron/jobs.json");
       const store = JSON.parse(fs.readFileSync(file, "utf-8")) as { jobs: Json[] };
       const job = store.jobs.find((row) => row.id === args[2]);
@@ -106,10 +118,17 @@ vi.mock("@/lib/stt-channel", async (importOriginal) => ({
   },
 }));
 
+vi.mock("@/lib/owner-session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/owner-session")>()),
+  hasOwnerSession: async () => box.owner,
+}));
+
 import { GET, POST } from "@/app/setup-api/local-ai/exclusive/route";
 import { readCloudAiLock, writeCloudAiLock } from "@/lib/ai-cloud-lock";
 import { getAll, setMany } from "@/lib/config-store";
+import { replaceAutoFallbacks } from "@/lib/hermes-auto-fallbacks";
 import { queueHermesConfigWrite } from "@/lib/hermes-config-yaml";
+import { withLocalAiTransitionLock } from "@/lib/local-ai-transition-lock";
 import { followHermesLocalOnly, hermesLocalOnlyModel } from "@/lib/hermes-local-only";
 
 const OWN = `# the owner's own notes
@@ -141,7 +160,7 @@ plugins:
   enabled:
     - clawbox_spend_cap
 `;
-const ROLE = "model:\n  provider: anthropic\n  default: claude-opus-5-6\n";
+const ROLE = "model:\n  provider: anthropic\n  default: claude-opus-5-6\nplugins:\n  enabled:\n    - clawbox_spend_cap\n";
 const PINNED = { id: "brief", name: "Brief", model: "claude-sonnet-5-6", provider: "anthropic" };
 const FOLLOWS = { id: "plain", name: "Plain", model: null, provider: null };
 const LOCAL = "gemma4-e2b-it-q4_0";
@@ -164,8 +183,9 @@ beforeEach(async () => {
   fs.writeFileSync(ROLE_CONFIG, ROLE);
   fs.writeFileSync(JOBS, JSON.stringify({ jobs: [PINNED, FOLLOWS] }));
   fs.copyFileSync(path.resolve(__dirname, "../../../scripts/hermes-plugins/clawbox_spend_cap/__init__.py"), GUARD);
+  fs.symlinkSync(path.join(box.root, "hermes/plugins"), ROLE_PLUGINS);
   fs.symlinkSync(path.join(box.root, "data/hermes-managed"), path.join(box.root, "etc-hermes"));
-  Object.assign(box, { ignoresLayer: false, dashboard: "restarted", stuckJob: "", bounces: 0, onBounce: null, gateway: "", speechRule: [] });
+  Object.assign(box, { ignoresLayer: false, dashboard: "restarted", stuckJob: "", bounces: 0, onBounce: null, onCronEdit: null, gateway: "", owner: true, speechRule: [] });
   await setMany({ local_ai_configured: true, local_ai_provider: "llamacpp", local_ai_model: `llamacpp/${LOCAL}` });
 });
 afterAll(() => fs.rmSync(box.root, { recursive: true, force: true }));
@@ -179,7 +199,7 @@ describe("switching Local-only on and off on Hermes", () => {
     expect(await on.json()).toEqual({ enabled: true });
     expect(await claimed()).toBe(true);
     expect((await readCloudAiLock()).locked).toBe(true);
-    expect((await getAll()).local_only_saved_primary).toBe("clawai/deepseek-v4-flash");
+    expect((await getAll()).local_only_hermes_primary).toBe("clawai/deepseek-v4-flash");
 
     // The owner's profile and a role's own one: one model, and no way off it.
     for (const file of [CONFIG, ROLE_CONFIG]) {
@@ -217,7 +237,7 @@ describe("switching Local-only on and off on Hermes", () => {
     expect(fs.readFileSync(CONFIG, "utf-8")).toBe(OWN);
   });
 
-  /** Hermes' `save_config` as the pinned one has it: every leaf the layer holds goes. */
+  /** Hermes' `save_config` as the pinned one has it: every leaf the layer holds goes, its blocks stay behind empty. */
   const without = (own: unknown, held: Json): Json => Object.fromEntries(Object.entries(own as Json).flatMap(([key, value]) => {
     const over = held[key];
     if (over === undefined) return [[key, value]];
@@ -226,7 +246,7 @@ describe("switching Local-only on and off on Hermes", () => {
   }));
   const save = (file: string, extra: Json = {}) => {
     const held = yaml.load(fs.readFileSync(LAYER, "utf-8")) as Json;
-    fs.writeFileSync(file, yaml.dump({ ...without(yaml.load(fs.readFileSync(file, "utf-8")), held), ...extra }));
+    fs.writeFileSync(file, yaml.dump({ ...without(merged(yaml.load(fs.readFileSync(file, "utf-8")), held), held), ...extra }));
   };
 
   it("gives back what Hermes drops from a config.yaml it saves while the mode is on", async () => {
@@ -264,8 +284,35 @@ describe("switching Local-only on and off on Hermes", () => {
     fs.rmdirSync(tmp);
     expect(res.status).toBe(500);
     expect([await claimed(), fs.existsSync(LAYER), (await readCloudAiLock()).locked]).toEqual([true, true, true]);
+    // On the box's model again, or the mode would refuse its runs.
+    expect(jobs()[0]).toMatchObject({ id: "brief", model: null, provider: null });
     expect((await post(false)).status).toBe(200);
     expect(await claimed()).toBe(false);
+    expect(jobs()).toEqual([PINNED, FOLLOWS]);
+  });
+
+  it("says the mode may still be on when a failed switch-on cannot be stored either", async () => {
+    const tmp = path.join(box.root, "data/config.json.tmp");
+    Object.assign(box, { dashboard: "failed", onBounce: () => fs.mkdirSync(tmp) });
+    const failed = await post(true);
+    fs.rmdirSync(tmp);
+    expect([failed.status, (await failed.json()).error]).toEqual([500, expect.stringContaining("may still be on")]);
+    expect([await claimed(), fs.existsSync(LAYER)]).toEqual([true, true]);
+    expect((await post(false)).status).toBe(200);
+    expect(fs.readFileSync(CONFIG, "utf-8")).toBe(OWN);
+    expect(jobs()).toEqual([PINNED, FOLLOWS]);
+  });
+
+  it("does not repair the local model in Hermes in the middle of a switch", async () => {
+    const { GET: models } = await import("@/app/setup-api/hermes/models/route");
+    let end = () => {};
+    const switching = withLocalAiTransitionLock(() => new Promise<void>((done) => { end = done; }));
+    const read = models(new Request("http://localhost/setup-api/hermes/models"));
+    await new Promise((done) => setTimeout(done, 200));
+    expect(effective().providers.clawlocal).toBeUndefined();
+    end();
+    await Promise.all([switching, read]);
+    expect(effective().providers.clawlocal).toMatchObject({ api_mode: "openai" });
   });
 
   it("keeps the only copy of dropped settings when a failed switch-on cannot give them back", async () => {
@@ -275,7 +322,9 @@ describe("switching Local-only on and off on Hermes", () => {
       save(ROLE_CONFIG);
       fs.chmodSync(roleDir, 0o500);
     };
-    expect((await post(true)).status).toBe(500);
+    const failed = await post(true);
+    expect(failed.status).toBe(500);
+    expect((await failed.json()).error).toMatch(/not back yet.*Brief \(claude-sonnet-5-6\)/);
     expect([await claimed(), fs.existsSync(LAYER)]).toEqual([false, false]);
     // Still impossible: nothing is saved over the copy.
     expect((await post(true)).status).toBe(500);
@@ -297,10 +346,13 @@ describe("switching Local-only on and off on Hermes", () => {
     box.stuckJob = "brief";
     await post(false);
     box.stuckJob = "";
+    // The box may be on OpenClaw in between, whose switch saves its sessions and clears them again.
+    await setMany({ local_only_saved_session_overrides: {} });
+    await setMany({ local_only_saved_session_overrides: undefined });
     // The switch is off; switching it off again tries what is left.
     await post(false);
     expect(jobs()).toEqual([PINNED, FOLLOWS]);
-    expect((await getAll()).local_only_saved_session_overrides).toBeUndefined();
+    expect((await getAll()).local_only_hermes_jobs).toBeUndefined();
   });
 
   it("leaves a cloud AI lock it did not set alone", async () => {
@@ -332,11 +384,69 @@ describe("switching Local-only on and off on Hermes", () => {
   });
 
   it("switches off over a saved copy that was never readable", async () => {
-    fs.writeFileSync(ROLE_CONFIG, "model: [");
+    // A member of staff's: it is written anew, plugins included, before each of their turns.
+    const staff = path.join(box.root, "hermes/profiles/clawbox-staff-ivan/config.yaml");
+    fs.mkdirSync(path.dirname(staff));
+    fs.writeFileSync(staff, "model: [");
+    expect((await post(true)).status).toBe(200);
+    fs.writeFileSync(staff, ROLE);
+    expect((await post(false)).status).toBe(200);
+    expect(fs.readFileSync(staff, "utf-8")).toBe(ROLE);
+  });
+
+  it.each([
+    ["saved-configs.json", '{"/hermes/config.yam'],
+    ["saved-configs.json", "null"],
+    ["saved-configs.json", '{"/hermes/config.yaml":null}'],
+    ["config.yaml", '{"model":{"provider"'],
+    ["config.yaml", "null"],
+  ])("is not stuck on a damaged %s: %s", async (name, text) => {
+    const file = path.join(path.dirname(LAYER), name);
     await post(true);
-    fs.writeFileSync(ROLE_CONFIG, ROLE);
+    // The copy is whole when only the layer is damaged: what Hermes dropped still comes back.
+    if (name === "config.yaml") save(CONFIG);
+    fs.writeFileSync(file, text);
+    expect((await post(false)).status).toBe(200);
+    expect([await claimed(), (await readCloudAiLock()).locked, jobs()]).toEqual([false, false, [PINNED, FOLLOWS]]);
+    expect(effective()).toEqual(yaml.load(OWN));
+  });
+
+  it("keeps the saved settings while the layer that says what to give back cannot be read", async () => {
+    await post(true);
+    save(ROLE_CONFIG);
+    fs.renameSync(LAYER, `${LAYER}.aside`);
+    fs.mkdirSync(LAYER);
+    expect((await post(false)).status).toBe(500);
+    fs.rmdirSync(LAYER);
+    fs.renameSync(`${LAYER}.aside`, LAYER);
     expect((await post(false)).status).toBe(200);
     expect(fs.readFileSync(ROLE_CONFIG, "utf-8")).toBe(ROLE);
+  });
+
+  it("gives back what Hermes drops while the switch-off is on its way", async () => {
+    await post(true);
+    box.onCronEdit = () => save(CONFIG);
+    expect((await post(false)).status).toBe(200);
+    expect(fs.readFileSync(CONFIG, "utf-8")).toBe(OWN);
+  });
+
+  it("changes nothing while the profiles cannot be listed: one left out would have no saved copy", async () => {
+    const before = await snapshot();
+    fs.chmodSync(path.join(box.root, "hermes/profiles"), 0);
+    const { status } = await post(true);
+    fs.chmodSync(path.join(box.root, "hermes/profiles"), 0o755);
+    expect([status, await snapshot()]).toEqual([500, before]);
+  });
+
+  it("takes the switch from the owner only", async () => {
+    box.owner = false;
+    expect((await post(true)).status).toBe(403);
+    expect(await claimed()).toBe(false);
+    box.owner = true;
+    await post(true);
+    box.owner = false;
+    expect((await post(false)).status).toBe(403);
+    expect([await claimed(), (await readCloudAiLock()).locked]).toEqual([true, true]);
   });
 
   it("does not switch on under a harness change", async () => {
@@ -395,6 +505,22 @@ describe("switching Local-only on and off on Hermes", () => {
     fs.renameSync(GUARD, `${GUARD}.away`);
     await refuse(409, "guard_missing");
     fs.renameSync(`${GUARD}.away`, GUARD);
+    // Another plugin's name, or a list Hermes reads as none because it is text.
+    for (const enabled of ["\n    - clawbox_spend_cap_old", ` '["clawbox_spend_cap"]'`]) {
+      fs.writeFileSync(CONFIG, OWN.replace("\n    - clawbox_spend_cap", enabled));
+      await refuse(409, "guard_missing");
+    }
+    fs.writeFileSync(CONFIG, OWN);
+    // A profile made by hand has no plugins, or a config that is no copy.
+    fs.rmSync(ROLE_PLUGINS);
+    await refuse(409, "guard_missing");
+    expect((await (await post(true)).json()).error).toContain('"coder"');
+    fs.symlinkSync(path.join(box.root, "hermes/plugins"), ROLE_PLUGINS);
+    for (const config of ["model:\n  default: x\n", "model: ["]) {
+      fs.writeFileSync(ROLE_CONFIG, config);
+      await refuse(409, "guard_missing");
+    }
+    fs.writeFileSync(ROLE_CONFIG, ROLE);
     // Somebody's own /etc/hermes, or a box not updated yet.
     fs.rmSync(path.join(box.root, "etc-hermes"));
     await refuse(409, "update_required");
@@ -406,6 +532,10 @@ describe("switching Local-only on and off on Hermes", () => {
     await post(true);
     fs.rmSync(LAYER);
     expect(await claimed()).toBe(false);
+    for (const model of [undefined, "", 42]) {
+      fs.writeFileSync(LAYER, JSON.stringify({ model: { provider: "clawlocal", default: model } }));
+      expect(await claimed()).toBe(false);
+    }
     await post(true);
     expect(await claimed()).toBe(true);
     await writeCloudAiLock({ locked: false, pinned: false });
@@ -445,10 +575,38 @@ describe("switching Local-only on and off on Hermes", () => {
     expect(effective().model).toMatchObject({ provider: "clawai", default: "deepseek-v4-flash" });
   });
 
-  it("gives an owner who was on the box's model already the one the box has now", async () => {
+  it.each([false, true])("leaves the backup list ClawBox wrote on the model the box has now (Hermes saves meanwhile: %s)", async (saves) => {
+    const list = (model: string) => [{ provider: "clawlocal", model }];
+    fs.writeFileSync(CONFIG, yaml.dump({ ...(yaml.load(OWN) as Json), fallback_providers: list(LOCAL) }));
+    await setMany({ hermes_auto_fallbacks: list(LOCAL) });
+    await post(true);
+    if (saves) save(CONFIG);
+    // What saving another on-box model does.
+    await setMany({ local_ai_model: "ollama/qwen3" });
+    await replaceAutoFallbacks(list("qwen3"));
+    await followHermesLocalOnly({ provider: "ollama", model: "qwen3" });
+    await post(false);
+    expect(effective().fallback_providers).toEqual(list("qwen3"));
+    expect((await getAll()).hermes_auto_fallbacks).toEqual(list("qwen3"));
+  });
+
+  it("gives back the engine the box has now when Hermes dropped it after the owner changed it", async () => {
+    const engine = (provider: string, models: string) => `  clawlocal:\n    base_url: http://127.0.0.1/setup-api/local-ai/${provider}/v1\n    models: ${models}\n`;
+    fs.writeFileSync(CONFIG, OWN.replace("providers:\n", `providers:\n${engine("llamacpp", LOCAL)}`));
+    await post(true);
+    fs.writeFileSync(CONFIG, OWN.replace("providers:\n", `providers:\n${engine("ollama", "qwen3")}`));
+    await followHermesLocalOnly({ provider: "ollama", model: "qwen3" });
+    save(CONFIG);
+    await post(false);
+    expect(effective().providers.clawlocal).toMatchObject({ base_url: expect.stringContaining("/local-ai/ollama/v1"), models: "qwen3" });
+    expect(effective().providers.clawai).toBeDefined();
+  });
+
+  it.each([false, true])("gives an owner who was on the box's model already the one the box has now (Hermes saves meanwhile: %s)", async (saves) => {
     fs.writeFileSync(CONFIG, OWN.replace("provider: clawai\n  default: deepseek-v4-flash", `provider: clawlocal\n  default: ${LOCAL}`));
     await post(true);
     await followHermesLocalOnly({ provider: "ollama", model: "qwen3" });
+    if (saves) box.onCronEdit = () => save(CONFIG);
     await post(false);
     expect(effective().model).toMatchObject({ provider: "clawlocal", default: "qwen3" });
   });
@@ -484,12 +642,19 @@ describe("with the mode on", () => {
     expect(await resolveClawaiToken()).toBeNull();
   });
 
-  it("does not leave the mode standing without its model, or on the other harness", async () => {
+  // "unfinished": a power cut came before the layer was there, and the switch shows off.
+  it.each(["on", "unfinished"])("does not leave the mode standing without its model, or on the other harness (%s)", async (state) => {
+    if (state === "unfinished") fs.rmSync(LAYER);
     const { POST: localAi } = await import("@/app/setup-api/local-ai/route");
     const off = await localAi(request("/setup-api/local-ai", { action: "disable" }));
     expect([off.status, (await off.json()).code]).toEqual([409, "local_only_mode"]);
     const { preflightSwap } = await import("@/lib/harness-swap");
-    expect(await preflightSwap("openclaw", { updateLocked: async () => false })).toMatchObject({ status: 409, code: "local_only_mode" });
-    expect(await claimed()).toBe(true);
+    const probes = { updateLocked: async () => false, codingRuns: async () => 0 };
+    expect(await preflightSwap("openclaw", probes)).toMatchObject({ status: 409, code: "local_only_mode" });
+    expect(await claimed()).toBe(state === "on");
+    // The way out the refusal names.
+    await post(true);
+    await post(false);
+    expect((await preflightSwap("openclaw", probes))?.code).not.toBe("local_only_mode");
   });
 });

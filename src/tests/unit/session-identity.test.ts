@@ -57,7 +57,14 @@ describe("identityFromClaims — the same answers in TypeScript and in the CJS m
 
 describe("a phone paired by QR code (TASK-3703) — the same answers in both", () => {
   const PHONE = "0123456789abcdef0123456789abcdef";
-  const LISTED = [{ id: PHONE, username: "alice" }, { id: "not-an-id" }, null];
+  const DAY = 86_400_000;
+  /** PHONE's row, paired and last used this many days ago. */
+  const row = (paired: number, used: number) => ({
+    id: PHONE, username: "alice", pairedAt: new Date(Date.now() - paired * DAY).toISOString(), lastSeen: new Date(Date.now() - used * DAY).toISOString(), renews: true,
+  });
+  /** One the build before TASK-3923 wrote: no word on renewal. */
+  const legacy = (paired: number) => ({ ...row(paired, 0), renews: undefined });
+  const LISTED = [row(0, 0), { ...row(0, 0), id: "not-an-id" }, null];
   const DEVICE_TABLE: Array<[string, Record<string, unknown>, unknown, { username: string; isOwner: boolean } | null]> = [
     ["a listed device", { u: "alice", sv: ALICE_SV, pd: PHONE }, LISTED, { username: "alice", isOwner: false }],
     ["the owner's listed device", { u: OWNER, pd: PHONE }, LISTED, { username: OWNER, isOwner: true }],
@@ -65,6 +72,15 @@ describe("a phone paired by QR code (TASK-3703) — the same answers in both", (
     ["the owner's revoked device", { u: OWNER, pd: PHONE }, undefined, null],
     ["a non-string device id", { u: OWNER, pd: 7 }, LISTED, null],
     ["no device claim is unaffected", { u: "alice", sv: ALICE_SV }, [], { username: "alice", isOwner: false }],
+    // TASK-3923: 30 days without use, 180 days from the pairing.
+    ["a device paired months ago and in use", { u: OWNER, pd: PHONE }, [row(179, 29)], { username: OWNER, isOwner: true }],
+    ["a device not used for 30 days", { u: OWNER, pd: PHONE }, [row(40, 30)], null],
+    ["a device in use, 180 days after its pairing", { u: OWNER, pd: PHONE }, [row(180, 0)], null],
+    ["a renewing cookie of a listed device", { u: OWNER, pd: `r${PHONE}` }, LISTED, { username: OWNER, isOwner: true }],
+    ["a device that signed out itself", { u: OWNER, pd: PHONE }, [{ ...row(1, 0), signedOut: true }], null],
+    ["a device from before renewal, within its day", { u: OWNER, pd: PHONE }, [legacy(0.9)], { username: OWNER, isOwner: true }],
+    ["a device from before renewal, past its day", { u: OWNER, pd: PHONE }, [legacy(1)], null],
+    ["a device row without its times", { u: OWNER, pd: PHONE }, [{ id: PHONE, username: "alice" }], null],
   ];
   it.each(DEVICE_TABLE)("%s", (_label, claims, listed, expected) => {
     expect(tsIdentity(claims, OWNER, USERS, pairedDeviceIds(listed))).toEqual(expected);

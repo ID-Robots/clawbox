@@ -795,6 +795,7 @@ describe("the owner's own speech server and the local-only AI lock", () => {
     ["is kept, with a warning, when Hermes' config could not be written", "hermes", 1, false, "Saved, but channel voice notes could not be updated"],
     ["warns the same on a box with both", "dual", 1, false, "Saved, but channel voice notes could not be updated"],
     ["warns the same when OpenClaw's gateway does not restart either", "dual", 1, true, "Saved, but channel voice notes could not be updated"],
+    ["promises no restart when OpenClaw's list was not written either", "dual", 1, "write", "they switch over the next time the transcription engine is changed"],
   ])("a saved server %s (TASK-3994)", async (_label, edition, exit, gatewayFails, warning) => {
     const fs = await import("fs");
     const ran = `${configRoot.dir}/ran`;
@@ -805,7 +806,8 @@ describe("the owner's own speech server and the local-only AI lock", () => {
     vi.resetModules();
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     openclawAbsentMock.mockReturnValue(edition === "hermes");
-    if (gatewayFails) restartMock.mockRejectedValue(new Error("systemctl: job failed"));
+    if (gatewayFails === "write") batchMock.mockRejectedValue(new Error("config set failed"));
+    else if (gatewayFails) restartMock.mockRejectedValue(new Error("systemctl: job failed"));
     try {
       const { POST } = await endpointRoute();
       const res = await POST(endpointPost({ baseUrl: ENDPOINT }));
@@ -813,7 +815,7 @@ describe("the owner's own speech server and the local-only AI lock", () => {
       const said = (await res.json()).warning;
       if (warning) expect(said).toContain(warning);
       else expect(said).toBeUndefined();
-      if (gatewayFails) expect(restartMock).toHaveBeenCalled();
+      if (gatewayFails === true) expect(restartMock).toHaveBeenCalled();
       expect(fs.readFileSync(ran, "utf-8")).toBe("--config-only\n");
       expect(store.get("stt_endpoint")).toEqual({ baseUrl: ENDPOINT, model: expect.anything() });
     } finally {

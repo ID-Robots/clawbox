@@ -38,7 +38,7 @@ export interface HarnessWiring {
   /** The gateway socket, still owned by the component. */
   gateway: GatewayLink;
   /** What a Hermes turn needs from the chat header, read at send time. */
-  hermesContext: () => HermesTurnContext;
+  hermesContext: (sessionKey?: string) => HermesTurnContext;
 }
 
 export interface UseHarnessAdapterResult {

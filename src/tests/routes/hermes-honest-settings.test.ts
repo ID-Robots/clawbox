@@ -23,6 +23,10 @@ vi.mock("@/app/setup-api/ai-models/catalog/route", () => ({
   refreshInBackground: vi.fn(),
 }));
 
+vi.mock("@/lib/owner-session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/owner-session")>()),
+  hasOwnerSession: async () => true,
+}));
 vi.mock("@/lib/config-store", () => ({
   get: vi.fn(async () => undefined),
   set: vi.fn(async () => {}),

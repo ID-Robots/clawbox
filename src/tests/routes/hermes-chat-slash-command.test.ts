@@ -19,6 +19,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const slashMock = vi.hoisted(() => vi.fn());
 const openTurnMock = vi.hoisted(() => vi.fn());
 const spawnMock = vi.hoisted(() => vi.fn());
+const forgetPickMock = vi.hoisted(() => vi.fn());
 const appendMock = vi.hoisted(() => vi.fn());
 const readTurnMock = vi.hoisted(() => vi.fn());
 const clearMock = vi.hoisted(() => vi.fn());
@@ -33,6 +34,7 @@ vi.mock("@/lib/hermes-slash-exec", async (importOriginal) => ({
 vi.mock("@/lib/hermes-dashboard-turn", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/hermes-dashboard-turn")>()),
   openDashboardTurn: openTurnMock,
+  forgetFallbackPick: forgetPickMock,
 }));
 vi.mock("child_process", () => ({ spawn: spawnMock }));
 vi.mock("@/lib/harness/transcript-store", () => ({ appendTranscript: appendMock, clearTranscript: clearMock }));
@@ -163,7 +165,7 @@ describe("a slash command typed into the Hermes chat", () => {
     expect(await res.json()).toEqual({ text: "New session started.", harness: "hermes", freshSession: true });
     // The conversation's stored transcript is cleared, then the command and its
     // answer are written into it, like any command's.
-    expect(clearMock.mock.calls).toEqual([[key]]);
+    expect(clearMock.mock.calls).toEqual([[key, { keepResets: true }]]);
     expect(appendMock.mock.calls.map(([record, k]) => [(record as { role: string }).role, (record as { text: string }).text, k])).toEqual([
       ["user", message, key],
       ["assistant", "New session started.", key],
@@ -280,6 +282,10 @@ describe("a slash command typed into the Hermes chat", () => {
     slashMock.mockResolvedValue(slashResult("Switched to gpt-5.6-sol", "gpt-5.6-sol", "openai"));
     const res = await POST(post({ message: "/model gpt-5.6-sol", sessionId: SESSION_ID }));
     expect((await res.json()).text).toBe("Switched to gpt-5.6-sol");
+    // Nor is a pick remembered from an earlier fallback put back over it (TASK-2522).
+    expect(forgetPickMock.mock.calls).toEqual([[SESSION_ID]]);
+    await POST(post({ message: "/status", sessionId: SESSION_ID }));
+    expect(forgetPickMock).toHaveBeenCalledTimes(1);
   });
 
   it("leaves an ordinary message to the ordinary transports", async () => {

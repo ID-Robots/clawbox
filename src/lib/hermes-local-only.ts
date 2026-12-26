@@ -28,6 +28,7 @@ import yaml from "js-yaml";
 import path from "@/lib/runtime-path";
 import { AI_CLOUD_LOCK_KEY, isCloudAiLocked, readCloudAiLock, storedCloudAiLock, type StoredCloudAiLock } from "@/lib/ai-cloud-lock";
 import { CONFIG_ROOT, DATA_DIR, get, setMany } from "@/lib/config-store";
+import { replaceAutoFallbacks } from "@/lib/hermes-auto-fallbacks";
 import { runHermesCli } from "@/lib/hermes-cli";
 import { invalidateHermesConfigCache } from "@/lib/hermes-config-cache";
 import { hermesConfigPath, patchHermesConfig, queueHermesConfigWrite, resolveHermesConfigValue } from "@/lib/hermes-config-yaml";
@@ -40,12 +41,14 @@ import { HERMES_LOCAL_TTS_PROVIDER } from "@/lib/hermes-tts";
 import { hermesJobFiles } from "@/lib/job-alerts-sources";
 import { getLocalAiOpenAiBaseUrl } from "@/lib/local-ai-runtime";
 import { getLocalAiToken } from "@/lib/local-ai-token";
+import { isStaffAgentId } from "@/lib/org-staff-policy";
 import { reconcileHermesChannelAudio } from "@/lib/stt-channel";
 
-/** The keys OpenClaw's half of the switch keeps its state in (the exclusive route). */
+/** One switch for both editions (the exclusive route). */
 const MODE_KEY = "local_only_mode";
-const SAVED_PRIMARY_KEY = "local_only_saved_primary";
-const SAVED_JOBS_KEY = "local_only_saved_session_overrides";
+/** This half's own: what waits here to be given back outlives a change to OpenClaw, whose switch saves its state too. */
+const SAVED_PRIMARY_KEY = "local_only_hermes_primary";
+const SAVED_JOBS_KEY = "local_only_hermes_jobs";
 /** Set when the lock was on before the mode was: it is not the mode's to take off. */
 const KEPT_LOCK_KEY = "local_only_kept_lock";
 
@@ -128,12 +131,14 @@ function layerFor({ provider, model }: LocalModel, tasks: Iterable<string>) {
   };
 }
 
-/** 0600: all of these carry tokens. */
+/** 0600: all of these carry tokens. On disk before the rename: a power cut leaves the whole file or none. */
 async function writePrivate(file: string, text: string): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.local-only-tmp`;
-  await fs.writeFile(tmp, text, { mode: 0o600 });
+  await fs.writeFile(tmp, text, { mode: 0o600, flush: true });
   await fs.rename(tmp, file);
+  const dir = await fs.open(path.dirname(file));
+  await dir.sync().finally(() => dir.close());
 }
 
 /** JSON is YAML. */
@@ -153,27 +158,60 @@ async function readConfigs(): Promise<Record<string, string>> {
   return configs;
 }
 
-async function savedConfigs(): Promise<Record<string, string>> {
-  try {
-    return JSON.parse(await fs.readFile(SAVED_CONFIGS_FILE, "utf-8"));
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
-    throw err;
-  }
-}
-
 type Tree = Record<string, unknown>;
 const isTree = (value: unknown): value is Tree => !!value && typeof value === "object" && !Array.isArray(value);
 
-/** `into` with every value the layer holds that it lacks and `from` has. */
+/** A file's text, or null when there is none. One that is there and cannot be read throws. */
+async function textOf(file: string): Promise<string | null> {
+  return fs.readFile(file, "utf-8").catch((err) => {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  });
+}
+
+function treeIn(text: string): Tree | null {
+  try {
+    const value: unknown = JSON.parse(text);
+    return isTree(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+async function savedConfigs(): Promise<Record<string, string>> {
+  const text = await textOf(SAVED_CONFIGS_FILE);
+  if (text === null) return {};
+  const saved = treeIn(text);
+  if (saved && Object.values(saved).every((config) => typeof config === "string")) return saved as Record<string, string>;
+  // No later try reads it either, and the switch must not be stuck on it.
+  console.error("[local-only] the saved settings are damaged; every config.yaml stays as it is now");
+  return {};
+}
+
+const isEmptied = (value: unknown): boolean => isTree(value) && Object.values(value).every(isEmptied);
+
+/** `into` with every value the layer holds that it lacks and `from` has, less the empty blocks Hermes leaves of the layer's own. */
 function filled(into: Tree, from: Tree, layer: Tree): Tree {
   const out = { ...into };
   for (const [key, held] of Object.entries(layer)) {
-    if (from[key] === undefined) continue;
+    if (from[key] === undefined) {
+      if (isEmptied(out[key])) delete out[key];
+      continue;
+    }
     if (out[key] === undefined) out[key] = from[key];
     else if (isTree(held) && isTree(out[key]) && isTree(from[key])) out[key] = filled(out[key], from[key], held);
   }
   return out;
+}
+
+/** `saved` with the box's own engine as the layer has it: the owner may have changed that while the mode was on. */
+function withEngine(saved: Tree, layer: Tree | null): Tree {
+  const engineIn = (config: Tree | null) => (isTree(config?.providers) ? config.providers[HERMES_LOCAL_PROVIDER] : undefined);
+  const [old, engine] = [engineIn(saved), engineIn(layer)];
+  if (!isTree(old) || !isTree(engine)) return saved;
+  // A catalogue Hermes found by itself is no single model of ours.
+  const now = { ...old, ...engine, ...(isTree(old.models) ? { models: old.models } : {}) };
+  return { ...saved, providers: { ...(saved.providers as Tree), [HERMES_LOCAL_PROVIDER]: now } };
 }
 
 /**
@@ -187,8 +225,10 @@ async function giveBackSettings(): Promise<void> {
 
 async function fillConfigs(): Promise<void> {
   const saved = await savedConfigs();
-  const layer = await fs.readFile(LAYER_FILE, "utf-8").catch(() => fs.readFile(ENDED_LAYER_FILE, "utf-8")).then(JSON.parse, () => null);
-  if (!layer) return;
+  // Not read is not "nothing to do": the caller deletes the saved copies next.
+  const layerText = (await textOf(LAYER_FILE)) ?? (await textOf(ENDED_LAYER_FILE));
+  if (layerText === null) return;
+  const layer = treeIn(layerText);
   for (const [file, text] of Object.entries(await readConfigs())) {
     const before = saved[file] ?? saved[hermesConfigPath()];
     if (!before || before === text) continue;
@@ -208,7 +248,9 @@ async function fillConfigs(): Promise<void> {
       // It could not be read when the mode went on either: there is nothing to take from it.
     }
     if (!isTree(was)) continue;
-    const whole = filled(now, was, layer);
+    // A damaged layer no longer says what it held: what one made for this file would.
+    const held = layer ?? layerFor({ provider: "llamacpp", model: "" }, isTree(was.auxiliary) ? Object.keys(was.auxiliary) : []);
+    const whole = filled(now, withEngine(was, layer), held);
     if (isDeepStrictEqual(whole, now)) continue;
     await writePrivate(file, isDeepStrictEqual(whole, was) ? before : yaml.dump(whole, { noRefs: true, lineWidth: -1 }));
   }
@@ -234,7 +276,13 @@ async function readLayer(): Promise<ReturnType<typeof layerFor> | null> {
 export async function hermesLocalOnlyModel(): Promise<string | null> {
   if (!(await get(MODE_KEY)) || !(await isCloudAiLocked())) return null;
   const layer = await readLayer();
-  return layer?.model?.provider === HERMES_LOCAL_PROVIDER ? layer.model.default : null;
+  const model: unknown = layer?.model?.provider === HERMES_LOCAL_PROVIDER ? layer.model.default : null;
+  return typeof model === "string" && model ? model : null;
+}
+
+/** A switch-on has something to give back, finished or not: this harness and its model have to stay until it did. */
+export async function hermesLocalOnlyOwed(): Promise<boolean> {
+  return Boolean(await get(MODE_KEY)) && (await savedState()) !== null;
 }
 
 /** What the switch shows. */
@@ -304,11 +352,7 @@ async function editJob(job: PinnedJob, args: string[]): Promise<boolean> {
   return r?.code === 0;
 }
 
-/**
- * What a switch-on saved, or null. OpenClaw's half of the switch keeps an
- * object under the same key, left there when the box changed edition: only a
- * list is this one's.
- */
+/** What a switch-on saved, or null. */
 async function savedState(): Promise<{ primary: string; jobs: PinnedJob[] } | null> {
   const [primary, jobs] = await Promise.all([get(SAVED_PRIMARY_KEY), get(SAVED_JOBS_KEY)]);
   return Array.isArray(jobs) ? { primary: typeof primary === "string" ? primary : "", jobs } : null;
@@ -348,11 +392,6 @@ async function lockWithoutMode(): Promise<StoredCloudAiLock> {
 async function putBack(lock: StoredCloudAiLock): Promise<PinnedJob[]> {
   await giveBackSettings();
   const saved = await savedState();
-  // With the mode already off the main model is the owner's to have changed since.
-  if (saved?.primary && (await get(MODE_KEY)) && saved.primary !== (await ownPrimary())) {
-    const slash = saved.primary.indexOf("/");
-    await patchHermesConfig({ set: { "model.provider": saved.primary.slice(0, slash), "model.default": saved.primary.slice(slash + 1) } });
-  }
   const lost: PinnedJob[] = [];
   const existing = saved?.jobs.length ? await scheduledJobs() : [];
   for (const job of saved?.jobs ?? []) {
@@ -366,6 +405,14 @@ async function putBack(lock: StoredCloudAiLock): Promise<PinnedJob[]> {
   // store that cannot be written leaves the mode on, whole.
   const held = await moved(LAYER_FILE, ENDED_LAYER_FILE);
   try {
+    // Once more: until just now Hermes dropped what the layer held from any config.yaml it saved.
+    await giveBackSettings();
+    // With the mode already off the main model is the owner's to have changed since. After
+    // the settings: those bring back the one from before the mode, not a later local one.
+    if (saved?.primary && (await get(MODE_KEY)) && saved.primary !== (await ownPrimary())) {
+      const slash = saved.primary.indexOf("/");
+      await patchHermesConfig({ set: { "model.provider": saved.primary.slice(0, slash), "model.default": saved.primary.slice(slash + 1) } });
+    }
     await setMany({ [AI_CLOUD_LOCK_KEY]: lock, [MODE_KEY]: undefined, [KEPT_LOCK_KEY]: undefined, [SAVED_PRIMARY_KEY]: undefined, [SAVED_JOBS_KEY]: lost.length > 0 ? lost : undefined });
   } catch (err) {
     if (held) await moved(ENDED_LAYER_FILE, LAYER_FILE);
@@ -378,10 +425,36 @@ async function putBack(lock: StoredCloudAiLock): Promise<PinnedJob[]> {
   // A web-server start under the lock may have moved channel voice notes in
   // config.yaml itself, and this lock is not stored through writeCloudAiLock.
   await reconcileHermesChannelAudio();
+  // The list ClawBox wrote may name a local model the owner has changed since.
+  const local = localModelFrom(await get("local_ai_model"));
+  if (local) await replaceAutoFallbacks([{ provider: HERMES_LOCAL_PROVIDER, model: local.model }]);
   return lost;
 }
 
+/** Under a mode that stays on, the jobs a cut-off switch-off gave their own model back run on the box's again. */
+async function unpinAgain(): Promise<void> {
+  if (!(await hermesLocalOnlyModel())) return;
+  const saved = (await savedState())?.jobs ?? [];
+  for (const job of await scheduledJobs()) {
+    if (saved.some((own) => sameJob(own, job) && own.model === job.model && own.provider === job.provider)) await editJob(job, ["--unpin"]);
+  }
+}
+
 const named = (jobs: PinnedJob[]) => jobs.map((job) => `${job.name} (${job.model || job.provider})`).join(", ");
+
+/** Does the profile in `home` load the plugin that holds it to the mode? Hermes takes plugins from each profile's own folder. */
+async function loadsGuard(home: string, config: string | undefined): Promise<boolean> {
+  const guard = await fs.readFile(path.join(home, "plugins", SPEND_CAP_HERMES_PLUGIN, "__init__.py"), "utf-8").catch(() => "");
+  let plugins: Tree | undefined;
+  try {
+    plugins = (yaml.load(config ?? "") as Tree | undefined)?.plugins as Tree | undefined;
+  } catch {
+    // Hermes takes nothing from a file it cannot read, plugins included.
+  }
+  // Nor either list from a string (`_get_enabled_plugins`).
+  const names = (list: unknown) => Array.isArray(list) && list.includes(SPEND_CAP_HERMES_PLUGIN);
+  return guard.includes("local_only_model") && names(plugins?.enabled) && !names(plugins?.disabled);
+}
 
 /** False when a gateway that runs did not restart. */
 async function restartGateway(): Promise<boolean> {
@@ -413,12 +486,14 @@ export async function turnHermesLocalOnlyOn(): Promise<{ warning?: string }> {
   // Everything that can refuse comes first, while nothing has changed. The plugin
   // is what holds a conversation pinned to a cloud model.
   const configs = await readConfigs();
-  const guard = await fs.readFile(path.join(path.dirname(hermesConfigPath()), "plugins", SPEND_CAP_HERMES_PLUGIN, "__init__.py"), "utf-8").catch(() => "");
-  const plugins = (yaml.load(configs[hermesConfigPath()] ?? "") as Tree | undefined)?.plugins as Tree | undefined;
-  // `hermes config set` can leave either list as a string.
-  const names = (list: unknown) => String(list).includes(SPEND_CAP_HERMES_PLUGIN);
-  if (!guard.includes("local_only_model") || !names(plugins?.enabled) || names(plugins?.disabled)) {
-    throw new HermesLocalOnlyError(409, "A part of Hermes that Local-only mode needs is not loaded. Restart this ClawBox, then try again.", "guard_missing");
+  const main = path.dirname(hermesConfigPath());
+  for (const jobs of await hermesJobFiles()) {
+    const home = path.dirname(path.dirname(jobs));
+    // A member of staff's gets the plugin before each turn (src/lib/hermes-staff-profile.ts).
+    if (isStaffAgentId(path.basename(home)) || (await loadsGuard(home, configs[hermesConfigPath(home)]))) continue;
+    throw new HermesLocalOnlyError(409, home === main
+      ? "A part of Hermes that Local-only mode needs is not loaded. Restart this ClawBox, then try again."
+      : `The Hermes profile "${path.basename(home)}" would not keep to Local-only mode: it does not load ClawBox's plugin. Remove it, or make it again as a copy of the main one (hermes profile create NAME --clone), then try again.`, "guard_missing");
   }
   const tasks = Object.entries(await hermesJson("auxiliary"))
     .filter(([, value]) => value !== null && typeof value === "object" && !Array.isArray(value))
@@ -465,10 +540,17 @@ export async function turnHermesLocalOnlyOn(): Promise<{ warning?: string }> {
     console.error("[local-only] the switch did not finish; putting the box back:", err);
     const lost = await putBack(before).catch(async (fault) => {
       console.error("[local-only] and could not be put back whole; the next switch tries again:", fault);
-      await setMany({ [AI_CLOUD_LOCK_KEY]: before, [MODE_KEY]: undefined });
+      await setMany({ [AI_CLOUD_LOCK_KEY]: before, [MODE_KEY]: undefined }).catch((stuck) => {
+        console.error("[local-only] nor could that be stored:", stuck);
+        throw new HermesLocalOnlyError(500, "ClawBox could not save its settings, so Local-only mode may still be on. Everything from before is still saved. Check that the disk is not full, then switch it off.");
+      });
       await moved(LAYER_FILE, ENDED_LAYER_FILE);
-      return [];
+      return null;
     });
+    if (!lost) {
+      throw new HermesLocalOnlyError(500, "Local-only mode could not be switched on, and some settings from before are not back yet. They are still saved. Switch it on again in a moment: that puts them back first."
+        + (jobs.length > 0 ? ` Until then these scheduled jobs may use the main model: ${named(jobs)}.` : ""));
+    }
     throw new HermesLocalOnlyError(500, "Local-only mode could not be switched on, so the box keeps the AI it had. Try again in a moment."
       + (lost.length > 0 ? ` These scheduled jobs did not get their own model back yet: ${named(lost)}.` : ""));
   } finally {
@@ -482,8 +564,9 @@ export async function turnHermesLocalOnlyOff(): Promise<{ warning?: string }> {
   }
   // Off already, with nothing to give back: a lock that is on is not this mode's.
   if (!(await get(MODE_KEY)) && !(await savedState())) return {};
-  const lost = await putBack(await lockWithoutMode()).catch((err) => {
+  const lost = await putBack(await lockWithoutMode()).catch(async (err) => {
     console.error("[local-only] the switch-off did not finish:", err);
+    await unpinAgain().catch((fault) => console.error("[local-only] and its scheduled jobs keep their cloud model, which the mode refuses:", fault));
     throw new HermesLocalOnlyError(500, "The settings from before could not be put back, so Local-only mode is still on and they are still saved. Try again in a moment.");
   });
   return lost.length > 0

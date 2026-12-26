@@ -66,6 +66,7 @@ import {
 } from "@/lib/openclaw-auth-store";
 import { logoutOpenclawAuthProfiles, providerOfProfileId, saveOpenclawApiKey, setOpenclawAuthOrder } from "@/lib/openclaw-auth-ops";
 import { enableProviderPluginOps } from "@/lib/provider-plugin-ops";
+import { readBackupChatModels } from "@/lib/automatic-model-switch";
 import { getActiveHarness } from "@/lib/harness";
 import { refreshCodingAgentToolsIfReadinessChanged } from "@/lib/coding-agent-mcp-refresh";
 import { applyLocalAiToHermes, HermesLocalApplyError } from "@/lib/hermes-local-ai";
@@ -2248,8 +2249,19 @@ async function ensureFallbackModel(
         return;
       }
 
+      // Neither: the other providers the box can chat with, or none.
+      // Cleared first: a backup the core refuses must not leave the stale list.
+      const backups = primaryModel ? await readBackupChatModels(primaryModel) : [];
       await setFallbackModels([]);
-      console.log("[AI Config] Cleared stale fallback (no enabled local or ClawBox AI backup available)");
+      if (backups.length > 0) {
+        await runConfigSetBatch([
+          ...enableProviderPluginOps(backups),
+          ["agents.defaults.model.fallbacks", JSON.stringify(backups), "--json"],
+        ]);
+      }
+      console.log(backups.length > 0
+        ? `[AI Config] Configured other connected providers as fallback models: ${logSafe(backups.join(", "))}`
+        : "[AI Config] Cleared stale fallback (no enabled local or ClawBox AI backup available)");
     },
   );
 }
@@ -4957,6 +4969,9 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
       // that decision and `models.mode` to the single pass, so the whole
       // ClawBox AI provisioning is one `config set --batch-json` (TASK-483).
       const localFallback = await pickLocalFallbackModel(config.defaultModel, undefined);
+      // ClawBox AI is the primary here and the core skips the primary, so alone
+      // it is no fallback: the other connected providers' models join it.
+      const backups = localFallback ? [] : await readBackupChatModels(config.defaultModel);
       // The two fallback outcomes keep the fatality they had when they lived in
       // ensureFallbackModel: a local fallback was written before its try block
       // and so was fatal, while the ClawBox AI one was written inside it and so
@@ -4973,11 +4988,7 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
               console.log(`[AI Config] Configured local fallback model: ${logSafe(localFallback)}`),
           }
         : {
-            ops: [[
-              "agents.defaults.model.fallbacks",
-              JSON.stringify([CLAWBOX_AI_MODEL]),
-              "--json",
-            ]],
+            ops: [["agents.defaults.model.fallbacks", JSON.stringify([CLAWBOX_AI_MODEL]), "--json"]],
             onApplied: () => console.log("[AI Config] Configured ClawBox AI as fallback model"),
             onError: (err) =>
               console.warn(
@@ -4985,13 +4996,24 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
                 err instanceof Error ? logSafe(err.message) : err,
               ),
           };
+      // Its own group: a backup the core refuses must not keep the stale list.
+      const backupGroup: ConfigSetGroup | null = backups.length > 0
+        ? {
+            ops: [
+              ...enableProviderPluginOps(backups),
+              ["agents.defaults.model.fallbacks", JSON.stringify([CLAWBOX_AI_MODEL, ...backups]), "--json"],
+            ],
+            onApplied: () => console.log("[AI Config] Added the other connected providers as fallback models"),
+            onError: fallbackGroup.onError,
+          }
+        : null;
       const speechKeyGroup = await clawaiSpeechKeyRefresh(previousClawaiToken, clawboxAiToken);
       const clawboxAiConfigured = await configureClawboxAi(
         false,
         clawboxAiToken,
         {
           requiredOps: [["models.mode", "merge"]],
-          groups: speechKeyGroup ? [fallbackGroup, speechKeyGroup] : [fallbackGroup],
+          groups: [fallbackGroup, backupGroup, speechKeyGroup].filter((group): group is ConfigSetGroup => group !== null),
           // Answered HERE, from the snapshot taken before this request's own
           // `setMany` — see the field's docblock. `previousClawaiToken` is the
           // same value the ClawKeep account-switch guard below reads, so a
