@@ -246,6 +246,14 @@ describe("a run's own skills folder", () => {
     expect(fs.readFileSync(path.join(skills.memoryDir!, "CLAUDE.md"), "utf-8")).toBe("Always answer in haiku.\n");
   });
 
+  it("takes no instructions from the evidence folder, which an earlier attempt of the run could write", async () => {
+    const { skills } = await make();
+    const evidence = path.join(base, "evidence");
+    // Claude Code loads a CLAUDE.md, .claude/CLAUDE.md and .claude/rules from every --add-dir once the copy's is on.
+    expect(JSON.parse(fs.readFileSync(skills.settingsFile, "utf-8")).claudeMdExcludes).toEqual([path.join(evidence, "CLAUDE.md"), path.join(evidence, ".claude", "**")]);
+    expect(path.relative(evidence, skills.memoryDir!)).toBe(".clawbox-memory");
+  });
+
   it("keeps the user's relative sandbox paths about the folder they are about", async () => {
     const state = path.join(home, ".claude-ds");
     const file = path.join(state, "settings.json");
@@ -359,6 +367,10 @@ describe("a run's own skills folder", () => {
     fs.writeFileSync(path.join(rules, "inline.md"), "---\npaths: src/**\n---\n@../denied.md\n");
     fs.writeFileSync(path.join(rules, "list.md"), "\uFEFF---\r\ntitle: x\r\n\"paths\":\r\n  - src/**\r\n---\r\n@../denied.md\r\n");
     fs.writeFileSync(path.join(rules, "dashes.md"), "---\ntitle: before---after\npaths: src/**\n---\n@../denied.md\n");
+    // Every one measured on Claude Code 2.1.354: a rule for some paths.
+    const heads = { flow: '{ paths: ["src/**"] }', quoted: '{ "title": "x", "paths": ["src/**"] }', lines: '{\n  title: x, paths: "src/**"\n}', explicit: "? paths\n: src/**", escaped: '"\\x70aths": src/**', merge: "b: &b { paths: src/** }\n<<: *b", tag: "!!str paths: src/**" };
+    for (const [name, head] of Object.entries(heads)) fs.writeFileSync(path.join(rules, `${name}.md`), `---\n${head}\n---\n@../denied.md\n`);
+    fs.writeFileSync(path.join(rules, "unread.md"), "---\n{ title: a: b, paths: src/**\n---\n@../denied.md\n");
     fs.writeFileSync(path.join(rules, "plain.md"), "---\ntitle: x\n---\npaths: are only prose here\n");
     const { skills } = await make();
     expect(fs.readdirSync(path.join(skills.memoryDir!, ".claude", "rules"))).toEqual(["plain.md"]);

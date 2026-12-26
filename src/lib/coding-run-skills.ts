@@ -24,6 +24,7 @@
 import fs from "fs";
 import os from "os";
 import path from "@/lib/runtime-path";
+import yaml from "js-yaml";
 import { CONFIG_ROOT } from "@/lib/config-store";
 
 /** The per-run plugin's name: the run sees `clawbox:<skill>`. */
@@ -62,7 +63,7 @@ function runSandbox(sandbox: Json, stateDir: string): Json {
 }
 
 /** The user's settings, from `stateDir`, for a run that does not load them itself — see the header. */
-function runSettings(user: Json, stateDir: string, hookSettings: string | null): Json {
+function runSettings(user: Json, stateDir: string, evidenceDir: string, hookSettings: string | null): Json {
   const rest = { ...user };
   if (objectOf(rest.permissions) === rest.permissions) rest.permissions = runPermissions(rest.permissions as Json, stateDir);
   if (objectOf(rest.sandbox) === rest.sandbox) rest.sandbox = runSandbox(rest.sandbox as Json, stateDir);
@@ -79,6 +80,8 @@ function runSettings(user: Json, stateDir: string, hookSettings: string | null):
     hooks,
     // Read when Claude Code collects its memory files: without it an --add-dir's CLAUDE.md is not one.
     env: { ...objectOf(rest.env), CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" },
+    // It counts for every --add-dir, and the evidence folder is one: what an earlier attempt wrote there is no instruction.
+    claudeMdExcludes: [path.join(evidenceDir, "CLAUDE.md"), path.join(evidenceDir, ".claude", "**")],
     disableBundledSkills: true,
     // The two of its own that switch leaves on.
     skillOverrides: { "plugin-authoring": "off", doctor: "off" },
@@ -98,7 +101,16 @@ const FRONTMATTER = /^\uFEFF?---[ \t\r]*\n[\s\S]*?---\s*\n?/;
 const ruleHead = (text: string): string => (/^\uFEFF?---[ \t\r]*\n(?:[^\n]*\n)*?---[ \t\r]*(?:\n|$)/.exec(text) ?? FRONTMATTER.exec(text))?.[0] ?? "";
 
 /** Whether a rule is for some paths only: Claude Code never loads one from an `--add-dir`, so a copy would be nothing but a second, readable place for what it imports. */
-const isPathRule = (file: string): boolean => /^[ \t]*["']?paths["']?[ \t]*:/m.test(ruleHead(fs.readFileSync(file, "utf-8")));
+function isPathRule(file: string): boolean {
+  const head = ruleHead(fs.readFileSync(file, "utf-8"));
+  if (/^[ \t]*["']?paths["']?[ \t]*:/m.test(head)) return true;
+  try {
+    // YAML has other ways to write the key: `{ paths: … }`, `? paths`, an escape, a merge.
+    return "paths" in objectOf(yaml.load(head.slice(0, head.lastIndexOf("---"))));
+  } catch {
+    return head.includes("paths");
+  }
+}
 
 /**
  * The kinds of file Claude Code imports, by the extension the @-import is
@@ -184,7 +196,7 @@ export function writeRunSkills(dir: string, evidenceDir: string, skills: readonl
   // Its patterns name the originals: held against the copy, they would let through what the user keeps out.
   const { claudeMdExcludes } = objectOf(user);
   if (Array.isArray(claudeMdExcludes) && claudeMdExcludes.length > 0) throw new Error("the user's claudeMdExcludes cannot be kept for a copy of their memory files");
-  const settings = JSON.stringify(runSettings(objectOf(user), stateDir, hookSettings));
+  const settings = JSON.stringify(runSettings(objectOf(user), stateDir, evidenceDir, hookSettings));
   const pluginDir = path.join(dir, "plugin");
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.mkdirSync(path.join(pluginDir, ".claude-plugin"), { recursive: true });
