@@ -4452,6 +4452,8 @@ const table: Record<string, string> = {
   "settings.anthropicAccounts.useForChatHint": "Ställer om chatten, Telegram och de schemalagda uppgifterna till Claude på de här kontona. När ett tar slut går de själva över till nästa, precis som kodningskörningar. Ingen extra inloggning.",
   "settings.anthropicAccounts.useForChatWorking": "Chatten ställs in …",
   "settings.anthropicAccounts.useSignIn": "Logga in med ett Claude-konto i stället",
+  "settings.anthropicAccounts.weeklyWarningAll": "Claude-kontot \"{account}\" har använt {percent} % av sin veckogräns för alla modeller. Återställs: {time}. Byt med modellväljaren i chatten eller i Inställningar → Leverantörer.",
+  "settings.anthropicAccounts.weeklyWarningModel": "Claude-kontot \"{account}\" har använt {percent} % av sin veckogräns för {model}. Återställs: {time}. Byt med modellväljaren i chatten eller i Inställningar → Leverantörer.",
   "settings.appearance": "Utseende",
   "settings.arch": "Arkitektur",
   "settings.availableNetworks": "Tillgängliga nätverk",

@@ -1923,6 +1923,8 @@ export const ja: Record<string, string> = {
   "settings.anthropicAccounts.chatNoAccount": "このボックスで応答できる Claude アカウントがありません。設定 → プロバイダーでいずれかを再認証してください。",
   "settings.anthropicAccounts.chatThrottled": "Anthropic がこの Claude アカウントを一時的にレート制限しています。ClawBox が 1 分後にメッセージを再送信します。",
   "settings.anthropicAccounts.chatSwitching": "その Claude アカウントは応答できませんでした。ClawBox が次のアカウントに切り替えて、メッセージを再送信します。",
+  "settings.anthropicAccounts.weeklyWarningAll": "Claude アカウント「{account}」は、全モデル共通の週間上限の {percent}% を使いました。リセット: {time}。切り替えるには、チャットのモデル選択か 設定 → プロバイダー を使ってください。",
+  "settings.anthropicAccounts.weeklyWarningModel": "Claude アカウント「{account}」は、{model} の週間上限の {percent}% を使いました。リセット: {time}。切り替えるには、チャットのモデル選択か 設定 → プロバイダー を使ってください。",
 
   // すべての Anthropic アカウントが上限に達して待機している実行と、アカウント
   // 切り替えのタイムライン上のステップ（TASK-902）。

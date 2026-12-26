@@ -1923,6 +1923,8 @@ export const fr: Record<string, string> = {
   "settings.anthropicAccounts.chatNoAccount": "Aucun compte Claude de ce boîtier ne peut répondre. Authentifiez-en un de nouveau dans Paramètres → Fournisseurs.",
   "settings.anthropicAccounts.chatThrottled": "Anthropic limite brièvement le débit de ce compte Claude. ClawBox renverra votre message dans une minute.",
   "settings.anthropicAccounts.chatSwitching": "Ce compte Claude n'a pas pu répondre. ClawBox passe au compte suivant et renverra votre message.",
+  "settings.anthropicAccounts.weeklyWarningAll": "Le compte Claude « {account} » a utilisé {percent} % de sa limite hebdomadaire pour tous les modèles. Réinitialisation : {time}. Pour changer : le choix du modèle dans le chat ou Paramètres → Fournisseurs.",
+  "settings.anthropicAccounts.weeklyWarningModel": "Le compte Claude « {account} » a utilisé {percent} % de sa limite hebdomadaire pour {model}. Réinitialisation : {time}. Pour changer : le choix du modèle dans le chat ou Paramètres → Fournisseurs.",
 
   // Une exécution qui attend parce que tous les comptes Anthropic sont limités,
   // et les étapes de la chronologie pour le changement de compte (TASK-902).

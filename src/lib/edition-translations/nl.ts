@@ -1923,6 +1923,8 @@ export const nl: Record<string, string> = {
   "settings.anthropicAccounts.chatNoAccount": "Geen enkel Claude-account op deze box kan antwoorden. Verifieer er een opnieuw via Instellingen → Providers.",
   "settings.anthropicAccounts.chatThrottled": "Anthropic beperkt dit Claude-account even. ClawBox verstuurt je bericht over een minuut opnieuw.",
   "settings.anthropicAccounts.chatSwitching": "Dat Claude-account kon niet antwoorden. ClawBox gaat over op het volgende account en verstuurt je bericht opnieuw.",
+  "settings.anthropicAccounts.weeklyWarningAll": "Claude-account \"{account}\" heeft {percent}% van de weeklimiet voor alle modellen gebruikt. Reset: {time}. Wisselen kan met de modelkeuze in de chat of via Instellingen → Providers.",
+  "settings.anthropicAccounts.weeklyWarningModel": "Claude-account \"{account}\" heeft {percent}% van de weeklimiet voor {model} gebruikt. Reset: {time}. Wisselen kan met de modelkeuze in de chat of via Instellingen → Providers.",
 
   // Een run die wacht omdat elk Anthropic-account beperkt is, en de stappen op
   // de tijdlijn voor het wisselen van account (TASK-902).

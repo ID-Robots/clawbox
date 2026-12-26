@@ -1909,6 +1909,8 @@ export const bg: Record<string, string> = {
   "settings.anthropicAccounts.chatNoAccount": "Нито един акаунт в Claude на тази кутия не може да отговаря. Удостоверете повторно някой в Настройки → Доставчици.",
   "settings.anthropicAccounts.chatThrottled": "Anthropic временно ограничава скоростта на този акаунт в Claude. ClawBox ще изпрати съобщението Ви отново след минута.",
   "settings.anthropicAccounts.chatSwitching": "Този акаунт в Claude не можа да отговори. ClawBox преминава към следващия акаунт и ще изпрати съобщението Ви отново.",
+  "settings.anthropicAccounts.weeklyWarningAll": "Claude акаунтът „{account}“ използва {percent}% от седмичния си лимит за всички модели. Нулира се: {time}. За да смените: изборът на модел в чата или Настройки → Доставчици.",
+  "settings.anthropicAccounts.weeklyWarningModel": "Claude акаунтът „{account}“ използва {percent}% от седмичния си лимит за {model}. Нулира се: {time}. За да смените: изборът на модел в чата или Настройки → Доставчици.",
 
   // Изпълнение, което чака, защото всеки акаунт в Anthropic е ограничен, и
   // стъпките във времевата линия при смяна на акаунта (TASK-902).

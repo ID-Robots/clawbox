@@ -4452,6 +4452,8 @@ const table: Record<string, string> = {
   "settings.anthropicAccounts.useForChatHint": "Bascule le chat, Telegram et les tâches planifiées sur Claude avec ces comptes. Quand l'un est épuisé, ils passent d'eux-mêmes au suivant, comme les exécutions de programmation. Aucune connexion supplémentaire.",
   "settings.anthropicAccounts.useForChatWorking": "Configuration du chat…",
   "settings.anthropicAccounts.useSignIn": "Se connecter plutôt avec un compte Claude",
+  "settings.anthropicAccounts.weeklyWarningAll": "Le compte Claude « {account} » a utilisé {percent} % de sa limite hebdomadaire pour tous les modèles. Réinitialisation : {time}. Pour changer : le choix du modèle dans le chat ou Paramètres → Fournisseurs.",
+  "settings.anthropicAccounts.weeklyWarningModel": "Le compte Claude « {account} » a utilisé {percent} % de sa limite hebdomadaire pour {model}. Réinitialisation : {time}. Pour changer : le choix du modèle dans le chat ou Paramètres → Fournisseurs.",
   "settings.appearance": "Apparence",
   "settings.arch": "Architecture",
   "settings.availableNetworks": "Réseaux disponibles",

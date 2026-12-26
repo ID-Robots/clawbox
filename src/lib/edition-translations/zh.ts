@@ -1931,6 +1931,8 @@ export const zh: Record<string, string> = {
   "settings.anthropicAccounts.chatNoAccount": "这台设备上没有可以响应的 Claude 账户。请在 设置 → 服务商 中重新验证其中一个。",
   "settings.anthropicAccounts.chatThrottled": "Anthropic 正在短暂限制此 Claude 账户的速率。ClawBox 将在一分钟后重新发送你的消息。",
   "settings.anthropicAccounts.chatSwitching": "该 Claude 账户无法响应。ClawBox 正在切换到下一个账户，并将重新发送你的消息。",
+  "settings.anthropicAccounts.weeklyWarningAll": "Claude 账号“{account}”已用掉 所有模型 每周上限的 {percent}%。重置时间：{time}。如需切换，请使用聊天中的模型选择器或 设置 → 服务商。",
+  "settings.anthropicAccounts.weeklyWarningModel": "Claude 账号“{account}”已用掉 {model} 每周上限的 {percent}%。重置时间：{time}。如需切换，请使用聊天中的模型选择器或 设置 → 服务商。",
 
   // 因所有 Anthropic 账户都受限而等待的运行，以及切换账户时时间线上的步骤
   // （TASK-902）。
