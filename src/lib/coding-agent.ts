@@ -75,7 +75,7 @@ import { randomBytes } from "crypto";
 import { CONFIG_ROOT, DATA_DIR, get as configGet, getAll as configGetAll, getKnownSync as configGetKnownSync, set as configSet, setMany as configSetMany } from "@/lib/config-store";
 import { ensureMcpRunTokenFile } from "@/lib/mcp-token";
 import { APP_STYLES, DEFAULT_APP_STYLE_ID } from "@/lib/app-styles";
-import { ARTIFACT_RUN_ID_RE, artifactsDir, ensureArtifactsDir, PROOF_PACKS_SUBTREE, pruneArtifacts, removeArtifacts, writeRunReport, type PrunedArtifact } from "@/lib/coding-agent-artifacts";
+import { ARTIFACT_RUN_ID_RE, artifactsDir, artifactsRoot, ensureArtifactsDir, PROOF_PACKS_SUBTREE, pruneArtifacts, removeArtifacts, writeRunReport, type PrunedArtifact } from "@/lib/coding-agent-artifacts";
 import {
   type InputRefusalCode,
   type RunInputFile,
@@ -1336,7 +1336,7 @@ function stderrLogPath(runId: string): string {
  * (cleanupRunResources), and the boot hook takes what a crash left.
  */
 const RUN_MCP_CONFIG_RE = /^(run-[A-Za-z0-9_-]+)\.mcp-[0-9a-f]+\.json$/;
-/** One spawn's skills folder (spawnSkills), in the same place for the same reason; the settle deletes it, never the boot hook: a run that is reattached still reads it. */
+/** One spawn's skills folder (spawnSkills), in the same place for the same reason; the settle deletes it, and at boot sweepRunSkills what a crash left. */
 const RUN_SKILLS_RE = /^(run-[A-Za-z0-9_-]+)\.skills-[0-9a-f]+$/;
 
 /** Write one spawn's MCP config; answers the path for `--mcp-config`. Synchronous — the spawn is. */
@@ -1361,13 +1361,18 @@ function removeRunMcpConfigFile(name: string): void {
   }
 }
 
-/** Remove every MCP config and skills folder this run's spawns were given. */
-export function removeRunMcpConfigs(runId: string): void {
+/** Best effort, as removeRunMcpConfigFile: the copy of the user's memory files a run with skills was given. */
+function removeRunMemory(runId: string): void {
   try {
     fs.rmSync(runMemoryDir(artifactsDir(runId)), { recursive: true, force: true });
   } catch (err) {
     console.warn(`[coding-agent] could not remove the memory copy of ${runId}:`, err instanceof Error ? err.message : err);
   }
+}
+
+/** Remove every MCP config and skills folder this run's spawns were given. */
+export function removeRunMcpConfigs(runId: string): void {
+  removeRunMemory(runId);
   let names: string[];
   try {
     names = fs.readdirSync(STREAM_DIR);
@@ -1390,6 +1395,22 @@ function sweepRunMcpConfigs(): void {
   for (const name of names) {
     if (RUN_MCP_CONFIG_RE.test(name)) removeRunMcpConfigFile(name);
   }
+}
+
+/** At boot, once the runs that survived are live again: the skills folder and memory copy of every other run, one whose record is gone included. A reattached run still reads its own. */
+function sweepRunSkills(): void {
+  const namesIn = (dir: string): string[] => {
+    try {
+      return fs.readdirSync(dir);
+    } catch {
+      return [];
+    }
+  };
+  for (const name of namesIn(STREAM_DIR)) {
+    const id = RUN_SKILLS_RE.exec(name)?.[1];
+    if (id && !live.has(id)) removeRunMcpConfigFile(name);
+  }
+  for (const id of namesIn(artifactsRoot())) if (ARTIFACT_RUN_ID_RE.test(id) && !live.has(id)) removeRunMemory(id);
 }
 
 /** How often the tail of a live run's stream log is read. */
@@ -6851,6 +6872,7 @@ export async function reconcileAfterRestart(): Promise<number> {
       changed = true;
     }
   }
+  sweepRunSkills();
   if (changed) {
     try {
       writeAll(list);
