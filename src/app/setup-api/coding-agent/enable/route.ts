@@ -32,6 +32,7 @@ import {
   setReviewPass,
   setAcceptanceChecks,
   setAcceptanceMinFiles,
+  setCodingSkills,
   setRoleModels,
   getMachinesEnabled,
   resolveWorkingDirectory,
@@ -48,6 +49,7 @@ import {
 } from "@/lib/coding-agent";
 import { MACHINES_OFF_KIND, MACHINES_OFF_REFUSAL } from "@/lib/coding-machines-placement";
 import { MAX_ACCEPTANCE_MIN_FILES, MIN_ACCEPTANCE_MIN_FILES } from "@/lib/coding-acceptance";
+import { CODING_SKILLS_REFUSAL, isCodingSkillsPatch } from "@/lib/coding-skills";
 import { CODING_AGENT_PROVIDER_CONFIG_KEY, CODING_PROVIDERS, codingProviderFrom, isCodingProvider, lockedProviderRefusal, providersUnderLock, type CodingProvider } from "@/lib/coding-provider";
 import { cloudAiLockOn } from "@/lib/feature-engine";
 import fs from "fs";
@@ -196,6 +198,8 @@ function forbidden() {
  * POST { acceptanceMinFiles: number } → how many files a run must change
  * before a list its builder DRAFTED is checked (a given list is checked
  * whatever the size); a whole number in range, refused rather than clamped.
+ * POST { skills: { [id]: boolean } } → which bundled skills a run gets while the
+ * experiment is on (src/lib/coding-skills.ts); the ones not named stay as they are.
  * POST { finishSteps: boolean } → the finish steps a single run's work is held
  * to once its agent says it is done (src/lib/coding-finish-steps.ts), for every
  * project; on unless the owner switches them off.
@@ -258,6 +262,7 @@ export async function POST(request: Request) {
     reviewPass?: unknown;
     acceptanceChecks?: unknown;
     acceptanceMinFiles?: unknown;
+    skills?: unknown;
     finishSteps?: unknown;
     autoPr?: unknown;
     prBodyIncludesTask?: unknown;
@@ -284,6 +289,8 @@ export async function POST(request: Request) {
   const hasAcceptanceChecks = typeof fields.acceptanceChecks === "boolean";
   // Presence decides, like the teams at once: a wrong type is refused below.
   const hasAcceptanceMinFiles = "acceptanceMinFiles" in fields;
+  // Presence decides here too: a wrong shape is refused below, whole.
+  const hasSkills = "skills" in fields;
   const hasFinishSteps = typeof fields.finishSteps === "boolean";
   const hasSetupComplete = typeof fields.setupComplete === "boolean";
   const hasAutoPr = typeof fields.autoPr === "boolean";
@@ -330,11 +337,11 @@ export async function POST(request: Request) {
   // STORED one, which the local-only lock hides from a run but keeps. The
   // acceptance switch and its size with the finish steps: both are the check
   // on the agent's own work.
-  if (!who.isOwner && (hasFinishSteps || hasAcceptanceChecks || hasAcceptanceMinFiles || hasReviewPass || hasProvider || hasAutoPr || hasMachinesEnabled || hasRolePlacement
+  if (!who.isOwner && (hasFinishSteps || hasAcceptanceChecks || hasAcceptanceMinFiles || hasSkills || hasReviewPass || hasProvider || hasAutoPr || hasMachinesEnabled || hasRolePlacement
     || (hasProviders && !(fields.providers as unknown[]).includes(codingProviderFrom(await configGet(CODING_AGENT_PROVIDER_CONFIG_KEY)))))) {
     return NextResponse.json({ error: "Only the box owner can change the coding team's settings.", kind: "owner_only" }, { status: 403 });
   }
-  if (!hasEnabled && !hasDirectory && !hasEffort && !hasProvider && !hasProviders && !hasReviewPass && !hasFinishSteps && !hasAcceptanceChecks && !hasAcceptanceMinFiles && !hasSetupComplete && !hasAutoPr && !hasPrBodyIncludesTask && !hasAutoMerge && !hasMaxParallelRuns && !hasGenMedia && !hasRealBrowser && !hasTeamDynamic && !hasTeamsAtOnce && !hasTeamsPerProject && !hasGitAuthorName && !hasGitAuthorEmail && !hasHistoryRetention && !hasRoleModels && !hasRolePlacement && !hasMachinesEnabled && !clearsFault) {
+  if (!hasEnabled && !hasDirectory && !hasEffort && !hasProvider && !hasProviders && !hasReviewPass && !hasFinishSteps && !hasAcceptanceChecks && !hasAcceptanceMinFiles && !hasSkills && !hasSetupComplete && !hasAutoPr && !hasPrBodyIncludesTask && !hasAutoMerge && !hasMaxParallelRuns && !hasGenMedia && !hasRealBrowser && !hasTeamDynamic && !hasTeamsAtOnce && !hasTeamsPerProject && !hasGitAuthorName && !hasGitAuthorEmail && !hasHistoryRetention && !hasRoleModels && !hasRolePlacement && !hasMachinesEnabled && !clearsFault) {
     return NextResponse.json(
       {
         error:
@@ -342,6 +349,7 @@ export async function POST(request: Request) {
           + "{ effort: string }, { provider: string }, "
           + "{ reviewPass: boolean }, { finishSteps: boolean }, "
           + "{ acceptanceChecks: boolean }, { acceptanceMinFiles: number }, "
+          + "{ skills: { [id]: boolean } }, "
           + "{ generateMedia: boolean }, "
           + "{ realBrowser: boolean }, { teamDynamic: boolean }, "
           + "{ teamsAtOnce: number }, { teamsPerProject: string }, "
@@ -439,6 +447,7 @@ export async function POST(request: Request) {
   // `machinesEnabled: true` and a bad effort switched Remote machines on and
   // then answered 400. (What they refuse from the disk or the lock: below.)
   const refuse = (error: string) => NextResponse.json({ error, kind: "invalid" }, { status: 400 });
+  if (hasSkills && !isCodingSkillsPatch(fields.skills)) return refuse(CODING_SKILLS_REFUSAL);
   if (hasEffort && !isEffort(fields.effort)) return refuse(`Effort must be one of: ${EFFORT_LEVELS.join(", ")}.`);
   const folder = typeof fields.defaultDirectory === "string" ? fields.defaultDirectory.trim() : "";
   if (hasDirectory && folder && !path.isAbsolute(folder)) return refuse(`Give an absolute path, e.g. ${path.join(os.homedir(), "Projects")}.`);
@@ -576,6 +585,10 @@ export async function POST(request: Request) {
       await setAcceptanceMinFiles(fields.acceptanceMinFiles);
       // The number is not in the line, for the reason the runs at once give below.
       console.error("[coding-agent] the size a run must reach before its drafted acceptance checks are run was changed by the owner");
+    }
+    if (hasSkills) {
+      const saved = await setCodingSkills(fields.skills);
+      console.error(`[coding-agent] skills for runs set by the owner: ${Object.keys(saved).filter((id) => saved[id]).join(", ") || "none"}`);
     }
     if (hasFinishSteps) {
       const saved = await setFinishStepsSwitch(fields.finishSteps);

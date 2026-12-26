@@ -181,6 +181,18 @@ describe("Settings → System Update", () => {
 
     // The second experiment (TASK-2771): a linked box shown in this kiosk is laid
     // out by this kiosk's monitors. Its own switch, built like the first.
+    it("has the Coding Agent skills switch, off by default and saved as its own preference (TASK-3465)", async () => {
+      render(<SettingsApp ui={defaultUi} />);
+      await screen.findByRole("navigation");
+      fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.en["settings.systemUpdate"]) }));
+      fireEvent.click(await screen.findByRole("button", { name: translations.en["update.advancedOptions"] }));
+      const toggle = await screen.findByRole("switch", { name: "Coding Agent skills (experimental)" });
+      expect(toggle).toHaveAttribute("aria-checked", "false");
+      fireEvent.click(toggle);
+      await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+      expect(prefs).toEqual({ ui_coding_skills: true });
+    });
+
     describe("the monitors switch", () => {
       const heard: unknown[] = [];
       const onHeard = (e: Event) => { heard.push((e as CustomEvent<unknown>).detail); };

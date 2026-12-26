@@ -75,7 +75,7 @@ import { randomBytes } from "crypto";
 import { CONFIG_ROOT, DATA_DIR, get as configGet, getAll as configGetAll, getKnownSync as configGetKnownSync, set as configSet, setMany as configSetMany } from "@/lib/config-store";
 import { ensureMcpRunTokenFile } from "@/lib/mcp-token";
 import { APP_STYLES, DEFAULT_APP_STYLE_ID } from "@/lib/app-styles";
-import { ARTIFACT_RUN_ID_RE, artifactsDir, ensureArtifactsDir, PROOF_PACKS_SUBTREE, pruneArtifacts, removeArtifacts, writeRunReport, type PrunedArtifact } from "@/lib/coding-agent-artifacts";
+import { ARTIFACT_RUN_ID_RE, artifactsDir, artifactsRoot, ensureArtifactsDir, PROOF_PACKS_SUBTREE, pruneArtifacts, removeArtifacts, writeRunReport, type PrunedArtifact } from "@/lib/coding-agent-artifacts";
 import {
   type InputRefusalCode,
   type RunInputFile,
@@ -596,6 +596,9 @@ import {
   runHookScriptPath,
   runHookSettings,
 } from "@/lib/coding-run-inbox";
+import { CODING_SKILLS, CODING_SKILLS_FLAG_PREF, CODING_SKILLS_REFUSAL, enabledCodingSkillsFrom, isCodingSkillsPatch } from "@/lib/coding-skills";
+import { runMemoryDir, writeRunSkills, type RunSkills } from "@/lib/coding-run-skills";
+import { PREFERENCE_KEY_PREFIX } from "@/lib/preference-schema";
 
 // ─── Tunables ────────────────────────────────────────────────────────────────
 
@@ -740,6 +743,9 @@ export const CODING_AGENT_ACCEPTANCE_CONFIG_KEY = "coding_agent_acceptance_check
  * run like the switch.
  */
 export const CODING_AGENT_ACCEPTANCE_MIN_FILES_CONFIG_KEY = "coding_agent_acceptance_min_files";
+
+/** The bundled skills the owner switched on for runs, by id (src/lib/coding-skills.ts). Absent means none; read only while the experiment's flag is on. */
+export const CODING_AGENT_SKILLS_CONFIG_KEY = "coding_agent_skills";
 
 /**
  * Has the owner been through the setup wizard?
@@ -1044,6 +1050,7 @@ export const CODING_AGENT_RESET_KEYS = [
   CODING_AGENT_REVIEW_CONFIG_KEY,
   CODING_AGENT_ACCEPTANCE_CONFIG_KEY,
   CODING_AGENT_ACCEPTANCE_MIN_FILES_CONFIG_KEY,
+  CODING_AGENT_SKILLS_CONFIG_KEY,
   CODING_AGENT_AUTO_PR_CONFIG_KEY,
   CODING_AGENT_PR_BODY_TASK_CONFIG_KEY,
   CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY,
@@ -1331,6 +1338,8 @@ function stderrLogPath(runId: string): string {
  * (cleanupRunResources), and the boot hook takes what a crash left.
  */
 const RUN_MCP_CONFIG_RE = /^(run-[A-Za-z0-9_-]+)\.mcp-[0-9a-f]+\.json$/;
+/** One spawn's skills folder (spawnSkills), in the same place for the same reason; the settle deletes it, and at boot sweepRunSkills what a crash left. */
+const RUN_SKILLS_RE = /^(run-[A-Za-z0-9_-]+)\.skills-[0-9a-f]+$/;
 
 /** Write one spawn's MCP config; answers the path for `--mcp-config`. Synchronous — the spawn is. */
 export function writeRunMcpConfig(runId: string, json: string): string {
@@ -1348,14 +1357,24 @@ export function writeRunMcpConfig(runId: string, json: string): string {
 /** Best effort: a file that will not go is logged, and the next one is still tried. `force` covers only ENOENT. */
 function removeRunMcpConfigFile(name: string): void {
   try {
-    fs.rmSync(path.join(STREAM_DIR, name), { force: true });
+    fs.rmSync(path.join(STREAM_DIR, name), { force: true, recursive: true });
   } catch (err) {
     console.warn(`[coding-agent] could not remove MCP config ${name}:`, err instanceof Error ? err.message : err);
   }
 }
 
-/** Remove every MCP config this run's spawns were given. */
+/** Best effort, as removeRunMcpConfigFile: the copy of the user's memory files a run with skills was given. */
+function removeRunMemory(runId: string): void {
+  try {
+    fs.rmSync(runMemoryDir(artifactsDir(runId)), { recursive: true, force: true });
+  } catch (err) {
+    console.warn(`[coding-agent] could not remove the memory copy of ${runId}:`, err instanceof Error ? err.message : err);
+  }
+}
+
+/** Remove every MCP config and skills folder this run's spawns were given. */
 export function removeRunMcpConfigs(runId: string): void {
+  removeRunMemory(runId);
   let names: string[];
   try {
     names = fs.readdirSync(STREAM_DIR);
@@ -1363,7 +1382,7 @@ export function removeRunMcpConfigs(runId: string): void {
     return;
   }
   for (const name of names) {
-    if (RUN_MCP_CONFIG_RE.exec(name)?.[1] === runId) removeRunMcpConfigFile(name);
+    if ((RUN_MCP_CONFIG_RE.exec(name) ?? RUN_SKILLS_RE.exec(name))?.[1] === runId) removeRunMcpConfigFile(name);
   }
 }
 
@@ -1378,6 +1397,22 @@ function sweepRunMcpConfigs(): void {
   for (const name of names) {
     if (RUN_MCP_CONFIG_RE.test(name)) removeRunMcpConfigFile(name);
   }
+}
+
+/** At boot, once the runs that survived are live again: the skills folder and memory copy of every other run, one whose record is gone included. A reattached run still reads its own. */
+function sweepRunSkills(): void {
+  const namesIn = (dir: string): string[] => {
+    try {
+      return fs.readdirSync(dir);
+    } catch {
+      return [];
+    }
+  };
+  for (const name of namesIn(STREAM_DIR)) {
+    const id = RUN_SKILLS_RE.exec(name)?.[1];
+    if (id && !live.has(id)) removeRunMcpConfigFile(name);
+  }
+  for (const id of namesIn(artifactsRoot())) if (ARTIFACT_RUN_ID_RE.test(id) && !live.has(id)) removeRunMemory(id);
 }
 
 /** How often the tail of a live run's stream log is read. */
@@ -1412,6 +1447,8 @@ export { CAPABILITY_DROP_COMMAND, CAPABILITY_DROP_ARGS };
  *  tool is always on (SUBAGENT_DEFINITIONS gives it something to delegate to);
  *  the Workflow tool joins it under ultracode only — see WORKFLOW_TOOL. */
 export const CLAUDE_TOOLS = "Read,Write,Edit,Glob,Grep,Bash,NotebookEdit";
+/** Claude Code's skill tool: only for a run the owner switched a bundled skill on for (spawnSkills). */
+const SKILL_TOOL = "Skill";
 /**
  * Claude Code's sub-agent tool, as it appears in `--tools` and in the stream.
  *
@@ -2913,6 +2950,8 @@ export interface CodingAgentStatus {
   acceptanceChecks: boolean;
   /** The files a run must change before a list its builder drafted is checked. */
   acceptanceMinFiles: number;
+  /** Every bundled skill and whether runs get it, once the experiment is on (src/lib/coding-skills.ts). */
+  skills: Record<string, boolean>;
   /** The owner's switch for branch -> pull request -> wait for checks -> merge. */
   autoPr: boolean;
   /** How much of the task that pull request carries, always redacted. */
@@ -3828,6 +3867,22 @@ export async function setAcceptanceMinFiles(files: unknown, recheck?: () => Prom
     if (refusal) throw new CodingAgentError("invalid", refusal);
     await configSet(CODING_AGENT_ACCEPTANCE_MIN_FILES_CONFIG_KEY, files);
     return files;
+  });
+}
+
+function skillSwitches(raw: unknown): Record<string, boolean> {
+  const on = enabledCodingSkillsFrom(raw);
+  return Object.fromEntries(CODING_SKILLS.map((id) => [id, on.includes(id)]));
+}
+
+/** Switch bundled skills on or off for runs; the ones not named stay as they are. */
+export async function setCodingSkills(patch: unknown): Promise<Record<string, boolean>> {
+  if (!isCodingSkillsPatch(patch)) throw new CodingAgentError("invalid", CODING_SKILLS_REFUSAL);
+  // One write at a time (fixRoundSettingsWrite): a change that read the list before another was saved would undo it.
+  return fixRoundSettingsWrite(async () => {
+    const next = { ...skillSwitches(await configGet(CODING_AGENT_SKILLS_CONFIG_KEY)), ...patch };
+    await configSet(CODING_AGENT_SKILLS_CONFIG_KEY, CODING_SKILLS.filter((id) => next[id]));
+    return next;
   });
 }
 
@@ -5535,6 +5590,7 @@ export async function getCodingAgentStatus(): Promise<CodingAgentStatus> {
     reviewPass: config[CODING_AGENT_REVIEW_CONFIG_KEY] === true,
     acceptanceChecks: acceptanceChecksOnFrom(config[CODING_AGENT_ACCEPTANCE_CONFIG_KEY]),
     acceptanceMinFiles: acceptanceMinFilesFrom(config[CODING_AGENT_ACCEPTANCE_MIN_FILES_CONFIG_KEY]),
+    skills: skillSwitches(config[CODING_AGENT_SKILLS_CONFIG_KEY]),
     autoPr: config[CODING_AGENT_AUTO_PR_CONFIG_KEY] === true,
     // Absent means "summary": a box that predates the setting stops pasting a
     // whole task into a public pull request the day it updates.
@@ -6873,6 +6929,7 @@ export async function reconcileAfterRestart(): Promise<number> {
       changed = true;
     }
   }
+  sweepRunSkills();
   if (changed) {
     try {
       writeAll(list);
@@ -8699,6 +8756,12 @@ export interface RunArgsOptions { resumeSessionId?: string | null; maxTurns?: nu
    */
   mcp?: RunMcpArgs | null;
   /**
+   * This spawn's skills folder (src/lib/coding-run-skills.ts). Omitted — the
+   * experiment off, or no skill switched on — is today's argv and prompt, byte
+   * for byte.
+   */
+  skills?: RunSkills | null;
+  /**
    * The run has no helper agents to delegate to — a Codex run (provider
    * `openai`), which has no `--agents`. Its brief says so instead of the
    * delegation sentence.
@@ -8761,6 +8824,9 @@ export function appStylesBrief(origin = `http://127.0.0.1:${process.env.PORT || 
   return `When this run builds a new app, site, page or dashboard, it uses one of the 20 ClawBox app styles (an existing one keeps its own look unless the task asks for a style): the one the task names, otherwise the one that fits the app (${DEFAULT_APP_STYLE_ID} when nothing else does). The box serves the kit at ${origin}/fonts/app-styles/ (fetch it with curl): styles.json lists the styles (id, name, feel, fits), <id>/tokens.css holds a style's @font-face rules and CSS variables, base.css the shared page defaults, and <id>/style.md the style's rules. Start the app's CSS with that tokens.css and base.css, keep their font URLs (/fonts/app-styles/…, served by the box, offline), write the rest with the style's variables and follow its style.md; no other fonts, no CDN, no WebGL, no endless animation. An app that will be hosted outside the box copies the font files it uses (and their OFL.txt) from the kit into the project and points the @font-face rules at those copies. Say in your result which style the app is in.`;
 }
 
+/** For a run with skills switched on. Named, and as part of the task: on a board a run that was only shown the Skill tool's list finished without loading its one skill. */
+const skillsBrief = (skills: RunSkills): string => `The owner switched these skills on for this run, and they are part of the task: ${skills.names.join(", ")}. Load each one with the Skill tool as soon as its description applies (one about finishing: after your last change, before the final check and report) and follow it within the rules above.`;
+
 /**
  * A task that names a kit style ("Make a Swiss Grid pomodoro timer", "in
  * 16-playful-pop") is building something on screen even when it says neither
@@ -8818,6 +8884,7 @@ export function buildRunSystemPrompt(opts: RunArgsOptions): string {
     // How a writing run adds a lesson to its project's run notes
     // (src/lib/coding-run-notes.ts); a read-only run cannot write one.
     ...(opts.lessonChannel && !opts.readOnly ? [LESSON_CHANNEL_BRIEF] : []),
+    ...(opts.skills ? [skillsBrief(opts.skills)] : []),
     // A team's role for this run — the planner's "answer with a JSON array",
     // a worker's "this is your task among these" — after the device's own
     // words, never instead of them.
@@ -8899,7 +8966,9 @@ export function buildRunArgs(given: RunArgsOptions): string[] {
     // read-only git, so it gets the default mode: what its rules do not
     // approve, -p refuses.
     "--permission-mode", opts.readOnly ? "default" : "acceptEdits",
-    "--setting-sources", "user",
+    // None for a run with skills: `user` would bring the box user's own along
+    // (src/lib/coding-run-skills.ts), so its settings and CLAUDE.md travel below.
+    "--setting-sources", opts.skills ? "" : "user",
     "--max-turns", String(opts.maxTurns ?? DEFAULT_MAX_TURNS),
     "--append-system-prompt", systemPrompt,
   ];
@@ -8942,10 +9011,13 @@ export function buildRunArgs(given: RunArgsOptions): string[] {
   // The run's hooks (src/lib/coding-run-inbox.ts): its inbox, read after every
   // tool call, and a team run's merge guard. Inline JSON, like the MCP config:
   // `--settings` is read whatever `--setting-sources` says.
-  if (opts.hookSettings) args.push("--settings", opts.hookSettings);
+  // A run with skills has them in its own settings file.
+  if (opts.skills) args.push("--settings", opts.skills.settingsFile, "--plugin-dir", opts.skills.pluginDir, ...(opts.skills.memoryDir ? ["--add-dir", opts.skills.memoryDir] : []));
+  else if (opts.hookSettings) args.push("--settings", opts.hookSettings);
   // The three tool flags are variadic and swallow any positional that follows,
   // which is why the task travels on stdin and these come last.
-  args.push("--tools", opts.readOnly ? `${READ_ONLY_TOOLS},Bash` : opts.noEdits ? withoutEditTools(toolsFor(true, opts.effort)) : toolsFor(true, opts.effort));
+  const tools = opts.readOnly ? `${READ_ONLY_TOOLS},Bash` : opts.noEdits ? withoutEditTools(toolsFor(true, opts.effort)) : toolsFor(true, opts.effort);
+  args.push("--tools", opts.skills ? `${tools},${SKILL_TOOL}` : tools);
   // The Agent tool with nothing to delegate to is a tool that never fires.
   // Per provider: the helper models named in the definitions are the cheap
   // tier of the account that answers, and the two accounts do not share a
@@ -8996,7 +9068,7 @@ export function buildRunArgs(given: RunArgsOptions): string[] {
     // the read-only ClawBox tools by name, a harness server as a whole or by
     // the tools its own filter names.
     const mcpAllowed = mcp ? [...(mcp.readOnlyTools ? MCP_READ_ONLY_TOOLS : []), ...mcp.allowedTools] : [];
-    args.push("--allowedTools", ...(opts.readOnly ? [...READ_ONLY_TOOLS.split(","), ...READ_ONLY_GIT_RULES] : ["Bash(*)"]), ...(opts.effort === ULTRACODE_EFFORT && !opts.readOnly ? [WORKFLOW_TOOL] : []), ...(opts.run && !opts.readOnly && visual ? runMcpTools(opts.run.media) : []), ...(opts.run?.team ? [MCP_TEAM_TOOL] : opts.run && !opts.readOnly ? [MCP_SOLO_TOOL] : []), ...mcpAllowed, TMP_READ_RULE, inputsReadRule(), ...allowRules);
+    args.push("--allowedTools", ...(opts.readOnly ? [...READ_ONLY_TOOLS.split(","), ...READ_ONLY_GIT_RULES] : ["Bash(*)"]), ...(opts.effort === ULTRACODE_EFFORT && !opts.readOnly ? [WORKFLOW_TOOL] : []), ...(opts.run && !opts.readOnly && visual ? runMcpTools(opts.run.media) : []), ...(opts.run?.team ? [MCP_TEAM_TOOL] : opts.run && !opts.readOnly ? [MCP_SOLO_TOOL] : []), ...mcpAllowed, ...(opts.skills?.allowedTools ?? []), TMP_READ_RULE, inputsReadRule(), ...allowRules);
     // The file rules, and the one command list that is enforced: nothing a
     // run runs may kill the box's own server by name (BASH_KILL_DENYLIST).
     //
@@ -17494,7 +17566,7 @@ function remoteRunArgs(runArgs: RunArgsOptions): string[] {
     ? { allowed: [...READ_ONLY_TOOLS.split(","), ...READ_ONLY_GIT_RULES], disallowed: READ_ONLY_BASH_DENYLIST }
     : { allowed: ["Bash(*)", ...(effort === ULTRACODE_EFFORT ? [WORKFLOW_TOOL] : []), TMP_READ_RULE], disallowed: [...BASH_KILL_DENYLIST, ...(runArgs.run?.team ? TEAM_MERGE_DENYLIST : [])] };
   // No app styles brief either: it tells the run to fetch the kit from the box's own loopback.
-  const local = buildRunArgs({ ...runArgs, mcp: null, hookSettings: null, cpuBudget: null, lessonChannel: false, visual: false, appStyles: false, allowRules: [] });
+  const local = buildRunArgs({ ...runArgs, mcp: null, skills: null, hookSettings: null, cpuBudget: null, lessonChannel: false, visual: false, appStyles: false, allowRules: [] });
   return remoteClaudeArgs(local, tail, REMOTE_RUN_BRIEF);
 }
 
@@ -17613,7 +17685,7 @@ function spawnRun(
         readOnlyTools: mcpPlan.readOnlyTools,
       }
     : null;
-  const runArgs: RunArgsOptions = { resumeSessionId, maxTurns: settings.maxTurns, effort: settings.effort, readOnly: run.readOnly, extraBrief: run.extraBrief, experience: run.experienceBrief, reviewedSeparately, draftPullRequests, allowRules: run.allowRules, provider: run.provider, streamInput, hookSettings: hookSettings?.json ?? null, cpuBudget, runNotes, lessonChannel: !run.readOnly && !run.acceptanceOf && runNotesHaveRoom(projectNotes), appStyles: run.visual === true || /\bapps?\b/i.test(run.task) || APP_STYLE_NAMED_RE.test(run.task), run: { id: run.id, directory: run.directory, media: run.media, team: run.team }, visual: run.visual, pullRequestMentioned: mentionsPullRequest(run.task), mcp: runMcp, acceptance: acceptanceBriefOf(run), noEdits: run.acceptanceOf !== null };
+  const runArgs: RunArgsOptions = { resumeSessionId, maxTurns: settings.maxTurns, effort: settings.effort, readOnly: run.readOnly, extraBrief: run.extraBrief, experience: run.experienceBrief, reviewedSeparately, draftPullRequests, allowRules: run.allowRules, provider: run.provider, streamInput, hookSettings: hookSettings?.json ?? null, cpuBudget, runNotes, lessonChannel: !run.readOnly && !run.acceptanceOf && runNotesHaveRoom(projectNotes), appStyles: run.visual === true || /\bapps?\b/i.test(run.task) || APP_STYLE_NAMED_RE.test(run.task), run: { id: run.id, directory: run.directory, media: run.media, team: run.team }, visual: run.visual, pullRequestMentioned: mentionsPullRequest(run.task), mcp: runMcp, skills: codex || remote ? null : spawnSkills(run, hookSettings?.json ?? null), acceptance: acceptanceBriefOf(run), noEdits: run.acceptanceOf !== null };
   if (codex) writeCodexRules(run.id);
   // On a machine: the run's own argv as it makes sense there, behind ssh.
   // Its copy of the project there is the folder it starts in (REMOTE_RUN_BRIEF),
@@ -18024,6 +18096,31 @@ function deliverRunMessages(run: CodingRun, state: LiveRun): RunMessageDelivery 
   if (state.midTurn && state.turnOpen && postQueuedToInbox(run, state) > 0) return "after_tool_call";
   if (state.midTurn && state.turnOpen && state.inboxPosted.size > 0) return "after_tool_call";
   return flushRunMessages(run, state) > 0 ? "delivered" : "next_start";
+}
+
+/**
+ * This spawn's skills folder (src/lib/coding-run-skills.ts), or null: the
+ * experiment is off, no skill is switched on, or the run is one that only
+ * reads or judges. Codex has no such tool and a coding machine not the folder,
+ * so those spawns never ask. A folder that cannot be made costs the run its
+ * skills, never its start.
+ */
+function spawnSkills(run: CodingRun, hookSettings: string | null): RunSkills | null {
+  if (run.readOnly || run.acceptanceOf !== null || isTeamChecker(run)) return null;
+  if (configGetKnownSync(`${PREFERENCE_KEY_PREFIX}${CODING_SKILLS_FLAG_PREF}`).value !== true) return null;
+  const enabled = enabledCodingSkillsFrom(configGetKnownSync(CODING_AGENT_SKILLS_CONFIG_KEY).value);
+  if (enabled.length === 0) return null;
+  const folder = `${run.id}.skills-${randomBytes(6).toString("hex")}`;
+  try {
+    ensureArtifactsDir(run.id);
+    return writeRunSkills(path.join(STREAM_DIR, folder), artifactsDir(run.id), enabled, harnessStateDir(run.provider), hookSettings);
+  } catch (err) {
+    console.error(`[coding-agent] ${run.id}: starting without its skills:`, err instanceof Error ? err.message : err);
+    // What was already written: the run reads its evidence folder.
+    removeRunMcpConfigFile(folder);
+    removeRunMemory(run.id);
+    return null;
+  }
 }
 
 /** The spawn's `--settings` hooks, or null when the hook script is not in this checkout. */

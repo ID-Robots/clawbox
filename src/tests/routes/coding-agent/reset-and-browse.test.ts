@@ -232,6 +232,8 @@ describe("POST /setup-api/coding-agent/reset", () => {
       // The acceptance checks' switch and size: settings, back to on and 3.
       "coding_agent_acceptance_checks",
       "coding_agent_acceptance_min_files",
+      // The skills switched on for runs (TASK-3465): back to none.
+      "coding_agent_skills",
       // The auto-PR switch is standing consent for the box to push and merge
       // the agent's work, so "start over" must take it back too.
       "coding_agent_auto_pr",

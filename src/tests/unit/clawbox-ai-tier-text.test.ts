@@ -16,7 +16,7 @@ describe("ClawBox AI chat copy", () => {
   it("has the chat's switching notices in all ten locales", () => {
     const keys = [
       "chat.switchingProvider",
-      "chat.restartingChat",
+      "chat.away",
       "chat.reloadMayTake",
       "chat.reloadProgress",
     ];

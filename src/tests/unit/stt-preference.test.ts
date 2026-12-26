@@ -45,7 +45,13 @@ let originalHome: string | undefined;
 const HOME = "/home/testbox";
 // The cloud row names the ClawBox AI auth profile: the transcription credential
 // no longer rides on the openai provider entry (it shadowed the ChatGPT sign-in).
-const CLOUD = { provider: "openai", model: "gpt-4o-mini-transcribe", profile: "deepseek:default", capabilities: ["audio"] };
+const CLOUD = {
+  type: "cli",
+  command: "/usr/bin/python3",
+  args: ["/home/testbox/clawbox/scripts/stt-cloud-client.py", "{{MediaPath}}"], // public-hygiene: allow a fixture path in a test
+  timeoutSeconds: 120,
+  capabilities: ["audio"],
+};
 const LOCAL = {
   type: "cli",
   command: "/usr/bin/python3",
@@ -185,11 +191,15 @@ describe("buildAudioModels", () => {
   });
 
   /**
-   * A cloud row whose credential is gone is not a fallback: the core resolves
-   * the openai provider's own credential for it, and a ChatGPT sign-in there
-   * is refused the proxy endpoint on every voice note, ahead of the engine on
-   * the box. So it is left out, in either order.
+   * Not an `openai` provider row with a profile: the pinned core refuses the
+   * ClawBox AI profile there on every voice note (TASK-3997).
    */
+  it("names no provider, profile or credential in the cloud row", () => {
+    const [row] = lib.buildAudioModels(["cloud"], false, true);
+    expect(Object.keys(row).sort()).toEqual(["args", "capabilities", "command", "timeoutSeconds", "type"]);
+    expect(JSON.stringify(row)).not.toContain("claw_");
+  });
+
   it("leaves the cloud row out when no ClawBox AI credential backs it", () => {
     expect(lib.buildAudioModels(["cloud", "local"], true, false)).toEqual([LOCAL]);
     expect(lib.buildAudioModels(["local", "cloud"], true, false)).toEqual([LOCAL]);
@@ -208,7 +218,7 @@ describe("buildAudioModels", () => {
  * (stt-channel.ts) and the chat microphone, and mirrored by
  * gateway-pre-start.sh. A ClawBox AI sign-in records `deepseek:default` in
  * openclaw.json as a key; a release that signed in by subscription recorded
- * it as OAuth, and the core then refused our endpoint on every voice note.
+ * it as OAuth, a sign-in that is out of date.
  */
 describe("transcribeProfileProblem", () => {
   const record = (mode?: string) => ({ "deepseek:default": { provider: "deepseek", ...(mode === undefined ? {} : { mode }) } });

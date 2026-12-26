@@ -426,6 +426,8 @@ export interface DashboardTurnRequest {
   readonly text: string;
   readonly model?: string;
   readonly provider?: string;
+  /** Lend the model, which the config names too: a resumed session gets its own back after the turn. */
+  readonly modelForThisTurnOnly?: boolean;
   readonly reasoning?: string;
   /**
    * Whether `provider` is a user-defined provider (a `providers.<slug>` entry
@@ -1147,8 +1149,11 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
           : {
               ...(req.profile ? { profile: req.profile } : {}),
               ...(req.cwd ? { cwd: req.cwd, cwd_explicit: true } : {}),
-              ...(req.model ? { model: req.model } : {}),
-              ...(req.provider ? { provider: req.provider } : {}),
+              // A session keeps the model it is created with. One that is only lent
+              // its model names none and follows the config, which has it now.
+              ...(req.modelForThisTurnOnly
+                ? { follow_profile_config: true }
+                : { ...(req.model ? { model: req.model } : {}), ...(req.provider ? { provider: req.provider } : {}) }),
               ...(req.reasoning ? { reasoning_effort: req.reasoning } : {}),
               source: "clawbox-chat",
             },
@@ -1263,7 +1268,7 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
           method: "slash.exec",
           params: {
             session_id: transportSid,
-            command: `/model ${req.model}${req.provider ? ` --provider ${req.provider}` : ""} --session`,
+            command: `/model ${req.model}${req.provider ? ` --provider ${req.provider}` : ""} ${req.modelForThisTurnOnly ? "--once" : "--session"}`,
           },
         }),
       );
@@ -1882,7 +1887,7 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
                     : onSettledModel
                       ? activeProvider
                       : "";
-                if (!fallback && !refusedModel) fellBackFrom.delete(sessionId);
+                if (!fallback && !refusedModel && !req.modelForThisTurnOnly) fellBackFrom.delete(sessionId);
                 return {
                   text: truncated ? `${finalText}\n\n[Reply truncated — it was too long to hold.]` : finalText,
                   reasoning: finalReasoning,

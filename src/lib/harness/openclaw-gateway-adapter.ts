@@ -415,6 +415,16 @@ function gatewayError(err: unknown): HarnessError {
   return asHarnessError(err, "upstream");
 }
 
+/**
+ * The answer to a `chat.send` the gateway had already taken under this key:
+ * `started` and `in_flight` are followed by the run's events, these three (the
+ * core's `normalizeTerminalChatSendAckStatus`) by nothing.
+ */
+function turnAlreadyEnded(ack: unknown): boolean {
+  const status = (ack as { status?: unknown } | null | undefined)?.status;
+  return status === "ok" || status === "timeout" || status === "error";
+}
+
 /** The refusal a multi-agent gateway gives a call that names no agent. */
 const AGENT_SELECTION_REQUIRED = "AGENT_SELECTION_REQUIRED";
 
@@ -552,8 +562,9 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     // which is exactly how it would have stayed until the first caller that
     // does, and then a Stop would have looked like a hung send.
     if (req.signal?.aborted) throw new HarnessError("aborted", "Stopped.");
+    let ack: unknown;
     try {
-      await this.link.request("chat.send", {
+      ack = await this.link.request("chat.send", {
         sessionKey: req.sessionKey ?? this.link.sessionKey(),
         message: messageText || "(file attached)",
         deliver: false,
@@ -566,7 +577,7 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     // A Stop that landed while the ack was in flight still ends the run here:
     // the turn is on the gateway, and `abortTurn` is what calls it back.
     if (req.signal?.aborted) throw new HarnessError("aborted", "Stopped.");
-    return { text: "", acknowledgedOnly: true };
+    return { text: "", acknowledgedOnly: true, ...(turnAlreadyEnded(ack) ? { settled: true } : {}) };
   }
 
   /**
@@ -574,7 +585,11 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
    * the run to finish on its own, and a red banner about the Stop button would
    * tell the customer nothing they can act on.
    */
-  async abortTurn(): Promise<void> {
+  async abortTurn(turn?: { sessionKey: string; turnId: string }): Promise<void> {
+    if (turn) {
+      await this.link.request("chat.abort", { sessionKey: turn.sessionKey, runId: turn.turnId });
+      return;
+    }
     try {
       await this.link.request("chat.abort", { sessionKey: this.link.sessionKey() });
     } catch {
@@ -718,11 +733,12 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     const readSeq = ++this.historyReadSeq;
     let rows: unknown[];
     let cursor: string | null;
+    let activeRun: boolean | undefined;
     let spokenPayload: unknown;
     try {
       // Both halves at once: the transcript's rows and the durable spoken-reply
       // supplement are independent, and the supplement is a local route.
-      [{ rows, cursor }, spokenPayload] = await Promise.all([
+      [{ rows, cursor, activeRun }, spokenPayload] = await Promise.all([
         this.readHistoryRows(sessionKey, limit),
         this.fetchImpl("/setup-api/chat/spoken-history", {
           cache: "no-store",
@@ -752,7 +768,8 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
       this.historyCommittedSeq = readSeq;
       this.historyDelta = cursor ? { sessionKey, rows, cursor } : null;
     }
-    return projectGatewayHistory(rows, spokenPayload, { imageWaitFrom: options?.imageWaitFrom, failureWords: options?.failureWords });
+    const page = projectGatewayHistory(rows, spokenPayload, { imageWaitFrom: options?.imageWaitFrom, failureWords: options?.failureWords });
+    return activeRun === undefined ? page : { ...page, activeRun };
   }
 
   /**
@@ -768,7 +785,7 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
   private async readHistoryRows(
     sessionKey: string,
     limit: number,
-  ): Promise<{ rows: unknown[]; cursor: string | null }> {
+  ): Promise<{ rows: unknown[]; cursor: string | null; activeRun?: boolean }> {
     const base = this.historyDelta?.sessionKey === sessionKey ? this.historyDelta : null;
     let result = await this.requestHistory(sessionKey, limit, base?.cursor ?? null);
     // "I cannot describe what changed" — the session was cleared, the gateway
@@ -777,16 +794,20 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     if (result.kind === "reset" || (result.kind === "delta" && !base)) {
       result = await this.requestHistory(sessionKey, limit, null);
     }
+    const said = (result.sessionInfo as { hasActiveRun?: unknown } | null | undefined)?.hasActiveRun;
+    const activeRun = typeof said === "boolean" ? said : undefined;
     if (result.kind === "delta" && base) {
       const appended = deltaHistoryRows(result.messages);
       return {
         rows: [...base.rows, ...appended].slice(-limit),
         cursor: asDeltaCursor(result.deltaCursor),
+        activeRun,
       };
     }
     return {
       rows: Array.isArray(result.messages) ? result.messages : [],
       cursor: asDeltaCursor(result.deltaCursor),
+      activeRun,
     };
   }
 

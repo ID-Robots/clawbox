@@ -144,3 +144,21 @@ describe("readUnitState", () => {
     expect(await readUnit("system")).toMatchObject({ present: false, answered: true });
   });
 });
+
+describe("a speech engine that is not installed", () => {
+  it("does not name the cloud as the one that speaks while Local-only mode keeps it shut (TASK-3993)", async () => {
+    vi.stubEnv("HOME", "/nonexistent");
+    answer((args) => (args.includes("is-active") ? { stdout: "inactive\n", fail: true } : { stdout: "not-found\n", fail: true }));
+    const details = async (locked: boolean) => {
+      vi.resetModules();
+      vi.doMock("@/lib/ai-cloud-lock", () => ({ isCloudAiLocked: async () => locked }));
+      const { buildLocalModelInventory } = await import("@/lib/local-models");
+      const { models } = await buildLocalModelInventory({ embeddings: { ready: false, supported: true } } as Parameters<typeof buildLocalModelInventory>[0]);
+      return models.filter((row) => row.kind !== "llm").map((row) => row.detail);
+    };
+    expect(await details(false)).toEqual(["Not installed. The cloud voice speaks instead.", "Not installed. Speech is transcribed in the cloud."]);
+    expect(await details(true)).toEqual(["Not installed.", "Not installed."]);
+    vi.doUnmock("@/lib/ai-cloud-lock");
+    vi.unstubAllEnvs();
+  });
+});

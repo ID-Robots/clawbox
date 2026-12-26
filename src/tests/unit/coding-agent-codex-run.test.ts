@@ -175,6 +175,20 @@ describe("an OpenAI run", () => {
     await expect(lib.startRun({ task: "add hello.txt", directory: "site", source: "owner" })).rejects.toThrow(/OpenAI account is not connected/);
   });
 
+  it("gets no Coding Agent skills, whatever the owner switched on: Codex has no such tool", async () => {
+    makeGitProject("site");
+    signInWithChatGPT();
+    fs.mkdirSync(path.join(root, "config"));
+    fs.symlinkSync(path.join(process.cwd(), "config", "coding-skills"), path.join(root, "config", "coding-skills"));
+    writeConfig({ coding_agent_provider: "openai", coding_agent_providers: ["openai"], "pref:ui_coding_skills": true, coding_agent_skills: ["verification-before-completion"] });
+    const codex = path.join(binDir, "codex");
+    fs.writeFileSync(codex, fs.readFileSync(codex, "utf-8").replace("\n", `\nfind "${root}/data" -name '*.skills-*' > "${base}/skills.txt"\n`));
+    const run = await finished((await lib.startRun({ task: "add hello.txt", directory: "site", source: "owner" })).id);
+    expect(run.status).toBe("completed");
+    expect(fs.readFileSync(path.join(base, "skills.txt"), "utf-8")).toBe("");
+    expect(handed(run.id, "argv")).not.toContain("verification-before-completion");
+  });
+
   it("runs on Codex in its own folder, and lands on the record the app reads", async () => {
     const dir = makeGitProject("site");
     signInWithChatGPT();

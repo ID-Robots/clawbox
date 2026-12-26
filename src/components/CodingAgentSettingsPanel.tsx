@@ -31,6 +31,8 @@ import type { HistoryRetentionMode } from "@/lib/coding-run-history";
 import type { ClaudeRepair, ClaudeRepairReason } from "@/lib/coding-harness-repair";
 import type { PrBodyTaskMode } from "@/lib/coding-pr-body";
 import { MAX_ACCEPTANCE_MIN_FILES, MIN_ACCEPTANCE_MIN_FILES } from "@/lib/coding-acceptance";
+import { CODING_SKILL_KEYS } from "@/lib/coding-skills";
+import { useCodingSkillsFlag } from "@/lib/use-box-switcher";
 import HelpTip from "./HelpTip";
 import { PaidPlanNotice } from "./PaidFeatureGate";
 import { enableBlockedBy, type PlanGate } from "@/lib/paid-plan-gate";
@@ -195,6 +197,8 @@ export interface AgentStatus {
    *  controls are not drawn. */
   acceptanceChecks?: boolean;
   acceptanceMinFiles?: number;
+  /** Which bundled skills runs get (@/lib/coding-skills). */
+  skills?: Record<string, boolean>;
   /** The owner's switch for every project's finish steps (src/lib/coding-finish-steps.ts).
    *  Optional: an older server answers without it, and they were not there to switch. */
   finishSteps?: boolean;
@@ -401,6 +405,7 @@ export default function CodingAgentSettingsPanel() {
   const [authorEmailDraft, setAuthorEmailDraft] = useState<string | null>(null);
   /** The acceptance size while it is typed; null shows the saved number. */
   const [minFilesDraft, setMinFilesDraft] = useState<string | null>(null);
+  const skillsOn = useCodingSkillsFlag(true);
 
   // `load` must not re-run because a translation function was re-created: a
   // refetch on every render would overwrite a freshly toggled switch with the
@@ -1227,6 +1232,32 @@ export default function CodingAgentSettingsPanel() {
             onChange={(next) => void saveSetting({ autoPr: next }, "autoPr", t("codingAgent.autoPrFailed"))}
           />
         </div>
+
+        {/* The bundled skills a run may load (@/lib/coding-skills): an
+            experiment, so nothing is drawn until its switch in System update →
+            Advanced options is on. */}
+        {skillsOn === true && status?.skills && Object.keys(status.skills).length > 0 && (
+          <div className="mt-5 border-t border-white/[0.07] pt-4" data-testid="coding-agent-skills">
+            <p className={SECTION_LABEL}>{t("codingAgent.skills.title")}</p>
+            <p className="mt-1 text-[11px] text-[var(--text-muted)] leading-relaxed">{t("codingAgent.skills.intro")}</p>
+            {Object.entries(status.skills).filter(([id]) => CODING_SKILL_KEYS[id]).map(([id, on]) => (
+              <div key={id} className="flex items-start justify-between gap-4 mt-4">
+                <div className="min-w-0">
+                  <span className="text-xs font-medium text-[var(--text-secondary)]">{t(CODING_SKILL_KEYS[id].name)}</span>
+                  <p className="mt-0.5 text-[11px] text-[var(--text-muted)] leading-relaxed">{t(CODING_SKILL_KEYS[id].about)}</p>
+                </div>
+                <Switch
+                  checked={on}
+                  busy={busy === `skill:${id}`}
+                  disabled={saving}
+                  label={t(CODING_SKILL_KEYS[id].name)}
+                  testId={`coding-agent-skill-${id}`}
+                  onChange={(next) => void saveSetting({ skills: { [id]: next } }, `skill:${id}`, t("codingAgent.skills.failed"))}
+                />
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Everything else, folded. The card had nineteen controls stacked
             with no grouping, each behind a paragraph of help; the owner asked

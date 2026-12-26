@@ -408,6 +408,12 @@ export interface TurnResult {
    * not paint `text` as the reply in that case — it is empty by construction.
    */
   readonly acknowledgedOnly?: boolean;
+  /**
+   * With `acknowledgedOnly`: the turn had ALREADY ended when it was asked for
+   * again (a resend after a dropped connection, same idempotency key). Nothing
+   * more arrives for it; what it answered, if it got to, is in the transcript.
+   */
+  readonly settled?: boolean;
 }
 
 /**
@@ -466,6 +472,12 @@ export interface HistoryPage {
    * a reloaded page on their own (OpenClaw's gateway socket).
    */
   readonly liveTurn?: boolean;
+  /**
+   * Whether the gateway is running a turn in this conversation, as it said so
+   * with this page. A chat that was away uses `false` to stop waiting for a
+   * reply that ended meanwhile. Absent when the harness does not say.
+   */
+  readonly activeRun?: boolean;
 }
 
 export type HarnessStatus = "idle" | "connecting" | "connected" | "error";
@@ -523,9 +535,11 @@ export interface HarnessAdapter {
 
   /**
    * Kill the in-flight turn. Resolves (no-op) when nothing is running.
-   * Precondition: `capabilities.canAbortTurn`.
+   * Precondition: `capabilities.canAbortTurn`. With `turn`, that one alone: a
+   * Stop pressed while the connection was away, delivered after it. Rejects
+   * when that Stop was not delivered.
    */
-  abortTurn(): Promise<void>;
+  abortTurn(turn?: { sessionKey: string; turnId: string }): Promise<void>;
 
   /**
    * Make the AGENT forget — not merely blank the view; the caller clears the
