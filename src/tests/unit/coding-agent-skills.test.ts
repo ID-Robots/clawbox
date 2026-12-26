@@ -70,13 +70,13 @@ function seedUser(): void {
 }
 
 /** One run on a box with `config`; its argv, with the parts that name this one run taken out. */
-async function argvOf(config: Record<string, unknown>): Promise<string[]> {
+async function argvOf(config: Record<string, unknown>, input: Partial<Parameters<Lib["startRun"]>[0]> = {}): Promise<string[]> {
   fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({ clawai_token: "claw_test_token", clawai_tier: "flash", coding_agent_enabled: true, ...config }));
   const dir = path.join(root, "data", "code-projects", "site");
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, "project.json"), JSON.stringify({ projectId: "site", name: "site" }));
   fs.writeFileSync(path.join(dir, "index.html"), "<html></html>");
-  const run = await lib.startRun({ task: "Fix the page", projectId: "site", source: "agent" });
+  const run = await lib.startRun({ task: "Fix the page", projectId: "site", source: "agent", ...input });
   const done = await lib.waitForRun(run.id, 15_000);
   expect(done?.status, done?.error ?? "").toBe("completed");
   return fs.readFileSync(argvFile(), "utf-8").split("\0").slice(0, -1).map((arg) => arg.replaceAll(run.id, "RUN"));
@@ -157,6 +157,23 @@ describe("a run with one bundled skill switched on", () => {
     await argvOf({});
     const off = await argvOf({});
     expect(await argvOf({ "pref:ui_coding_skills": false, coding_agent_skills: [ID] })).toEqual(off);
+  });
+
+  it("goes to no run that only reads or judges", async () => {
+    for (const input of [{ readOnly: true }, { acceptanceOf: "run-abcd1234" }]) {
+      await argvOf({}, input);
+      const off = await argvOf({}, input);
+      expect(off.join("\n")).not.toMatch(/\bSkill\b/);
+      expect(await argvOf({ "pref:ui_coding_skills": true, coding_agent_skills: [ID] }, input)).toEqual(off);
+    }
+  });
+
+  it("is left out, and the run starts as before, when the user's settings cannot be read", async () => {
+    fs.writeFileSync(path.join(home, ".claude-ds", "settings.json"), "{ not json");
+    await argvOf({});
+    const off = await argvOf({});
+    expect(valueOf(off, "--setting-sources")).toBe("user");
+    expect(await argvOf({ "pref:ui_coding_skills": true, coding_agent_skills: [ID] })).toEqual(off);
   });
 
   it("is shipped with its MIT notice and source commit, and names no other Superpowers skill", () => {
