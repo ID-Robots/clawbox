@@ -544,6 +544,15 @@ describe("a reply another model wrote", () => {
     expect(describeFallbackReply(ledger.settle(finalFrame))).toBeUndefined();
   });
 
+  it("blames the picked model's provider when the backup failed once before it answered (TASK-2522)", () => {
+    const step = { runId: RUN, stream: "lifecycle", data: { phase: "fallback_step", fallbackStepFromModel: "vendor/opus", fallbackStepFromFailureReason: "rate_limit", fallbackStepToModel: "gemma4" } };
+    const failed = (provider: string, model: string, failoverReason: string) =>
+      ({ runId: RUN, stream: "lifecycle", data: { phase: "finishing", errorObservation: { provider, model, failoverReason } } });
+    const ledger = new RunFailureLedger();
+    for (const frame of [failed("openrouter", "vendor/opus", "rate_limit"), step, failed("llamacpp", "gemma4", "context_overflow"), step]) ledger.observe(frame);
+    expect(ledger.settle({ runId: RUN, state: "final" })).toMatchObject({ provider: "openrouter", model: "vendor/opus", reason: "rate_limit", servedModel: "gemma4" });
+  });
+
   it("says nothing under a reply the picked model wrote itself", () => {
     const ledger = new RunFailureLedger();
     ledger.observe(finishing);

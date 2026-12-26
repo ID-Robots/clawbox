@@ -507,8 +507,9 @@ async function backUpHermesPick(payload: ModelOptionsPayload, provider: string, 
   if (LOCAL_AI_PROVIDER_IDS.includes(provider)) return replaceAutoFallbacks([{ provider, model }]);
   try {
     const disabled = await getDisabledProviders();
-    const local = connected.filter((row) => LOCAL_AI_PROVIDER_IDS.includes(row.id));
-    const rows = (local.length > 0 ? local : connected).filter((row) => row.id === provider || !disabled.has(row.id));
+    const on = connected.filter((row) => row.id === provider || !disabled.has(row.id));
+    const local = on.filter((row) => LOCAL_AI_PROVIDER_IDS.includes(row.id));
+    const rows = local.length > 0 ? local : on;
     if (local.length > 0) {
       await replaceAutoFallbacks(await Promise.all(
         rows.map(async (row) => ({ provider: row.id, model: (await scopeFromPayload(payload, row.id)).defaultModel })),

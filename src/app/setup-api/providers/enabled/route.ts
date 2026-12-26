@@ -6,6 +6,8 @@ import { NextResponse } from "next/server";
 import { readBackupChatModels } from "@/lib/automatic-model-switch";
 import { getActiveHarness } from "@/lib/harness";
 import { runHermesCli } from "@/lib/hermes-cli";
+import { LOCAL_AI_PROVIDER_IDS } from "@/lib/ai-cloud-lock-shared";
+import { replaceAutoFallbacks } from "@/lib/hermes-auto-fallbacks";
 import { hermesConfigPath } from "@/lib/hermes-config-yaml";
 import { logSafe } from "@/lib/log-safe";
 import { readConfig, runOpenclawConfigSet, runOpenclawConfigSetBatch } from "@/lib/openclaw-config";
@@ -138,6 +140,8 @@ export async function POST(request: Request) {
   }
 
   if (!fields.enabled) await dropFromFallbacks(result.provider);
+  // Back on, the box's own model must not find the cloud list written while it was off.
+  else if (LOCAL_AI_PROVIDER_IDS.includes(result.provider)) await replaceAutoFallbacks();
 
   // DELIBERATELY no catalogue signal here, and the reason is worth writing
   // down because it looks like one is missing. This flip writes ClawBox's own
