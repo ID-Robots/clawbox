@@ -79,6 +79,8 @@ async function argvOf(config: Record<string, unknown>, input: Partial<Parameters
   const run = await lib.startRun({ task: "Fix the page", projectId: "site", source: "agent", ...input });
   const done = await lib.waitForRun(run.id, 15_000);
   expect(done?.status, done?.error ?? "").toBe("completed");
+  // Its folder is still held while the box collects the run's proof: the next run there would be refused as busy.
+  expect(await lib.waitForRunSettled(run.id, 20_000)).toBe(true);
   return fs.readFileSync(argvFile(), "utf-8").split("\0").slice(0, -1).map((arg) => arg.replaceAll(run.id, "RUN"));
 }
 
