@@ -7,7 +7,7 @@
  * The chart is drawn ONLY where there are agents to draw: a team at work, or a
  * run that sent helpers out, has it under its line, compact (the same
  * CodingAgentDiagram the Team page draws large); a run on its own is a line,
- * as one node is no chart. What waits its turn is a line with its place. With
+ * its agents small on it (`AgentsMark`). What waits its turn is a line with its place. With
  * nothing at work, the newest thing that was is one line. With nothing ever
  * run, one sentence and the way to the chat.
  *
@@ -26,55 +26,61 @@ import { runRecordStartStep, teamStartStep, type CodingStartView, type RunCardSt
 import { taskProgress } from "@/lib/coding-agent-graph";
 import { taskTitle } from "@/lib/task-title";
 import { estimateRunProgress } from "@/lib/coding-agent-progress";
-import CodingAgentDiagram, { type DiagramRun } from "./CodingAgentDiagram";
+import CodingAgentDiagram, { AgentsMark, type DiagramRun } from "./CodingAgentDiagram";
 import { describeStep } from "./CodingRunTimeline";
 import { isTeamActive, type TeamView } from "./CodingTeamPage";
 import { Button, Fold, Section, State, Status } from "./kit";
-import { Job, ModelName, RunStatus, statusKey, TeamStatus, teamModelIds } from "./coding/parts";
+import { Job, ModelName, RunStatus, shapeName, statusKey, TeamStatus, teamModelIds } from "./coding/parts";
 import { aboutLeft, spell } from "./coding/model";
 
-/** A run as home reads it: the diagram's run, the team it belongs to, its place in the queue. */
+/** A run as home reads it: the diagram's run and its place in the queue. */
 export interface LiveRun extends DiagramRun {
-  team?: { id: string; role: "planner" | "worker" | "reviewer" | "lead"; taskId: string | null } | null;
   queued?: { at?: number; position?: number } | null;
 }
 
 /** The catalogue key of a run's status word: `gave_up` is camelCased there. */
 export const runStatusKey = (status: CodingRunStatus): string => statusKey(status);
 
-/** Whether a run sent any helper out: the one case a solo run draws a chart for. */
+/** Whether a run sent any helper out: the one case a solo run draws a chart under its line for. */
 export function runHasHelpers(run: Pick<LiveRun, "subagents" | "activeSubagents">): boolean {
   return (run.subagents?.length ?? 0) > 0 || (run.activeSubagents?.length ?? 0) > 0;
 }
 
 /**
- * The run page's **Helpers** chart: the run and the helpers it sent out.
- * NOTHING for a run without helpers (2026-10-30): a one-node chart says nothing
- * the page's status, step and figures do not. Nothing for a team member either:
- * its team's chart is on the Team page, which the member's page leads to.
+ * The run page's chart: the run, the helpers it sent out and whoever looks at
+ * its work after it, the ones still to come dashed; its shape and why under it.
+ * On the page of a run the box started about another, that other run's chart,
+ * with this one marked. NOTHING for a team member without helpers: its team's
+ * chart is on the Team page, which the member's page leads to.
  */
-export function RunAgentsDiagram({ run, onOpenRun, onChanged, refreshKey }: {
+export function RunAgentsDiagram({ run, runs = [], onOpenRun, onChanged, refreshKey }: {
   run: LiveRun;
+  /** Every run on record: whoever came after this one is among them. */
+  runs?: readonly LiveRun[];
   onOpenRun: (id: string) => void;
   onChanged?: () => void;
   refreshKey?: unknown;
 }) {
   const { t } = useT();
-  if (!runHasHelpers(run)) return null;
+  const alone = !runHasHelpers(run), of = run.reviewOf ?? run.acceptanceOf ?? run.reviewLoopOf;
+  if (run.team && alone) return null;
+  const about = (alone && of && runs.find((r) => r.id === of)) || run;
   // No figures over the chart: the page's own figures hold those numbers.
   return (
     <div data-testid="coding-agent-run-helpers" data-kind="run">
-      <Section title={t("codingAgent.statHelpers")} about={t("codingAgent.app.helpersAbout")}>
+      <Section title={t("codingAgent.app.whoDoesWhat")} about={t("codingAgent.app.agentsAbout")}>
         <div className="co-chart">
-          <CodingAgentDiagram source={{ kind: "run", run }} current={run.id} onOpenRun={onOpenRun} onChanged={onChanged} refreshKey={refreshKey} figures={false} legend={false} testId="coding-agent-run-diagram" />
+          <CodingAgentDiagram source={{ kind: "run", run: about, runs }} current={run.id} onOpenRun={onOpenRun} onChanged={onChanged} refreshKey={refreshKey} figures={false} legend={false} testId="coding-agent-run-diagram" />
         </div>
       </Section>
     </div>
   );
 }
 
-export default function CodingAgentLiveAgents({ runs, teams, starts = [], now, onOpenRun, onOpenTeam, onAsk, onChanged, refreshKey, runDo, teamDo, runTitle, whereRun, whereTeam }: {
+export default function CodingAgentLiveAgents({ runs, all = runs, teams, starts = [], now, onOpenRun, onOpenTeam, onAsk, onChanged, refreshKey, runDo, teamDo, runTitle, whereRun, whereTeam }: {
   runs: LiveRun[];
+  /** Every run on record, where `runs` is only the ones to list: whoever came after a run is among them. */
+  all?: readonly LiveRun[];
   teams: TeamView[];
   /** The runs list's `starting`: starts on their way, and the ones the box refused. */
   starts?: CodingStartView[];
@@ -152,12 +158,12 @@ export default function CodingAgentLiveAgents({ runs, teams, starts = [], now, o
     const p = taskProgress(team), active = isTeamActive(team.status), step = teamStartStep(team), where = whereTeam?.(team);
     return (
       <Job
-        key={team.id} icon="groups" title={taskTitle(team.goal, 120)} testId={`coding-agent-live-team-${team.id}`} openId={`coding-agent-live-open-team-${team.id}`}
+        key={team.id} mark={<AgentsMark source={{ kind: "team", team }} runOf={runOf} />} title={taskTitle(team.goal, 120)} testId={`coding-agent-live-team-${team.id}`} openId={`coding-agent-live-open-team-${team.id}`}
         data={{ "data-kind": "team", ...(active ? { "data-shape": "team" } : { "data-plain": "true" }), "data-queued": team.status === "queued" ? "true" : undefined }}
         status={<TeamStatus team={team} testId={`coding-agent-live-status-${team.id}`} />}
         says={step ? stepLine(`coding-agent-live-team-step-${team.id}`, teamStepWord[step], team.id, team.createdAt) : (
           <>
-            {where && <>{where} · </>}{t("codingAgent.app.team")}{p.total > 0 && <> · {t("codingAgent.app.parts", { done: p.accepted, total: p.total })}</>}
+            {where && <>{where} · </>}<span data-testid={`coding-agent-live-shape-${team.id}`}>{shapeName(t, { kind: "team", team }) ?? t("codingAgent.app.team")}</span>{p.total > 0 && <> · {t("codingAgent.app.parts", { done: p.accepted, total: p.total })}</>}
             {/* Only on a line: the chart names the model on every node. */}
             {!active && teamModelIds(team, runOf).length > 0 && <> · <ModelName ids={teamModelIds(team, runOf)} testId={`coding-agent-live-model-${team.id}`} /></>}
           </>
@@ -168,23 +174,27 @@ export default function CodingAgentLiveAgents({ runs, teams, starts = [], now, o
   };
   const runLine = (run: LiveRun) => {
     const steps = run.progress ?? [], last = run.status === "running" && steps.length > 0 ? steps[steps.length - 1] : null;
-    const startStep = runRecordStartStep(run), helpers = isLive(run.status) && runHasHelpers(run), where = whereRun?.(run), model = runModelId(run);
+    const startStep = runRecordStartStep(run), helpers = isLive(run.status) && runHasHelpers(run), where = whereRun?.(run);
+    // What it will run on is read when it starts, and may have changed by then.
+    const started = run.status !== "queued", model = started ? runModelId(run) : null;
+    const source = { kind: "run", run, runs: all } as const, shape = shapeName(t, source);
     const far = isLive(run.status) && now !== undefined ? estimateRunProgress(run, now) : null;
     return (
       <Job
-        key={run.id} icon="smart_toy" title={runTitle?.(run) ?? taskTitle(run.task, 120)} testId={`coding-agent-live-run-${run.id}`} openId={`coding-agent-live-open-run-${run.id}`}
+        key={run.id} mark={<AgentsMark source={source} />} title={runTitle?.(run) ?? taskTitle(run.task, 120)} testId={`coding-agent-live-run-${run.id}`} openId={`coding-agent-live-open-run-${run.id}`}
         data={{ "data-kind": "run", ...(helpers ? { "data-shape": "run" } : { "data-plain": "true" }), "data-queued": run.status === "queued" ? "true" : undefined }}
         status={<RunStatus run={run as Parameters<typeof RunStatus>[0]["run"]} testId={`coding-agent-live-status-${run.id}`} />}
         says={startStep ? stepLine(`coding-agent-live-run-step-${run.id}`, runStepWord[startStep], run.id, run.startedAt) : (
           <>
             {last ? <span data-testid={`coding-agent-live-now-${run.id}`}>{t("codingAgent.rowNow", { step: describeStep(t, last).label })}</span> : null}
             {where && <>{last && " · "}{where}</>}
-            {!helpers && model && <>{(last || where) && " · "}<ModelName ids={[model]} testId={`coding-agent-live-model-${run.id}`} /></>}
+            {shape && <span data-testid={`coding-agent-live-shape-${run.id}`}>{(last || where) && " · "}{shape}</span>}
+            {!helpers && started && (model || run.effort) && <>{(last || where || shape) && " · "}<ModelName ids={model ? [model] : []} run={run} testId={`coding-agent-live-model-${run.id}`} /></>}
           </>
         )}
         far={far?.fraction == null ? null : far.fraction * 100} left={far?.etaMs == null ? null : t("codingAgent.app.left", { time: aboutLeft(far.etaMs, locale) })}
         action={runDo?.(run)} onOpen={() => onOpenRun(run.id)}
-      >{helpers && chart({ kind: "run", run }, run.id)}</Job>
+      >{helpers && chart(source, run.id)}</Job>
     );
   };
   /** A start before its record: "Starting…" and its step, or, refused, the reason. */

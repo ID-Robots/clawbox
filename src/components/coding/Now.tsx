@@ -80,7 +80,7 @@ export default function Now({ app }: { app: App }) {
       <CodingAgentLiveAgents
         // What the box started itself about a finished run is work while it goes on, but never "the last thing that finished".
         runs={c.runs.filter((r) => r.status === "running" || r.status === "finishing" || r.status === "queued" || !isBoxOwn(r))}
-        teams={c.teams} starts={c.starts} now={c.now} onOpenRun={p.showRun} onOpenTeam={(team) => p.showTeam(team.id)} onAsk={ask && (() => ask())} onChanged={() => { void c.load(); }} refreshKey={c.runs}
+        all={all} teams={c.teams} starts={c.starts} now={c.now} onOpenRun={p.showRun} onOpenTeam={(team) => p.showTeam(team.id)} onAsk={ask && (() => ask())} onChanged={() => { void c.load(); }} refreshKey={c.runs}
         runTitle={(run) => runTitle(t, run as Run, all)} whereRun={(run) => c.projects.find((x) => runBelongsTo(run as Run, x))?.name} whereTeam={(team) => c.projects.find((x) => teamBelongsTo(team, x))?.name}
         runDo={(run) => <RunDo run={run} a={a} busy={c.busy === run.id} />} teamDo={(team) => <TeamDo team={team} stop={(id) => void a.stopTeam(id)} busy={c.busy === `team-${team.id}`} />}
       />

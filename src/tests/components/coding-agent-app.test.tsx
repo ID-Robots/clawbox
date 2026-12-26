@@ -1319,7 +1319,7 @@ describe("CodingAgentApp", () => {
       expect(screen.queryByText(/files changed/)).not.toBeInTheDocument();
       // Nor the effort it was drafted at: settings are read when it starts.
       expect(screen.getByTestId("coding-agent-run-meta-run-draft001").textContent)
-        .toBe(translations.en["codingAgent.startedByAgent"]);
+        .toBe(`${translations.en["codingAgent.shape.one"]} · ${translations.en["codingAgent.startedByAgent"]}`);
     });
 
     it("offers the terminal only once the run has a session — one paused before Claude Code announced it has nothing to resume", async () => {
@@ -1743,13 +1743,13 @@ describe("CodingAgentApp", () => {
       const tokens = screen.getByTestId("coding-agent-stat-tokens");
       expect(tokens).toHaveAttribute("data-value", "26000");
       expect(tokens.textContent).toBe("26k");
-      // No chart for a run that sent no helper out (2026-10-30: a one-node
-      // chart in a full-width card was "the space in the run diagram is
-      // almost all empty"); the Now line is what the page opens on. And the
-      // Steps tile prints no 0 while the CLI has not reported its turns.
-      expect(screen.queryByTestId("coding-agent-run-diagram")).toBeNull();
-      expect(screen.queryByTestId("coding-agent-run-helpers")).toBeNull();
-      expect(screen.getByTestId("coding-agent-run-now")).toBeInTheDocument();
+      // Every run has its chart (TASK-4032), one that works alone too; the Now
+      // line is what the page opens on. And the Steps tile prints no 0 while
+      // the CLI has not reported its turns.
+      const now = screen.getByTestId("coding-agent-run-now"), chart = screen.getByTestId("coding-agent-run-diagram");
+      expect(within(chart).getAllByTestId("coding-agent-node")).toHaveLength(1);
+      expect(within(chart).getByTestId("coding-agent-run-diagram-shape")).toHaveTextContent(t("codingAgent.shapeWhy.one"));
+      expect(now.compareDocumentPosition(chart) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(screen.getByTestId("coding-agent-stat-steps").textContent).toContain(t("codingAgent.statNone"));
       expect(screen.getByTestId("coding-agent-stat-steps").textContent).not.toContain("0");
     });
