@@ -38,6 +38,7 @@ const UPDATE_KEYS = [
   "update.advancedOptions", "update.betaChannel", "update.betaChannelHelp",
   "update.branchOverride", "update.branchOverrideHelp", "update.save", "update.saving",
   "update.linkedBoxesExperimental", "update.linkedBoxesScreensExperimental",
+  "update.codingSkillsExperimental",
   "update.forceFullUpdate", "update.forceFullUpdateHelp", "update.betaConfirmTitle",
   "update.betaConfirmAction", "update.betaConfirmBody", "update.forceConfirmTitle",
   "update.forceConfirmAction", "update.forceConfirmBody", "update.forceConfirmReboot",
