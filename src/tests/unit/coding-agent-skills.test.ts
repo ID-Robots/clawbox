@@ -243,6 +243,20 @@ describe("a run's own skills folder", () => {
     }
   });
 
+  it("keeps a single-slash path rule on the user's folder: Claude Code anchors it at the settings file it is in", async () => {
+    const state = path.join(home, ".claude-ds");
+    fs.writeFileSync(path.join(state, "settings.json"), JSON.stringify({
+      permissions: { deny: ["Edit(/private/**)", "Read(//etc/**)", "Read(~/x)", "Read(src/**)", "Bash(/usr/bin/danger:*)", "Read"], allow: ["Read(/notes/**)"], ask: ["Write(/x)"], defaultMode: "plan" },
+    }));
+    const { skills } = await make();
+    expect(JSON.parse(fs.readFileSync(skills.settingsFile, "utf-8")).permissions).toEqual({
+      deny: [`Edit(/${state}/private/**)`, "Read(//etc/**)", "Read(~/x)", "Read(src/**)", "Bash(/usr/bin/danger:*)", "Read"],
+      allow: [`Read(/${state}/notes/**)`],
+      ask: [`Write(/${state}/x)`],
+      defaultMode: "plan",
+    });
+  });
+
   it("is refused when the user's settings or hooks cannot be read: their rules are never dropped", async () => {
     fs.writeFileSync(path.join(home, ".claude-ds", "settings.json"), "{ not json");
     await expect(make()).rejects.toThrow();

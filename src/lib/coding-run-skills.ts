@@ -43,9 +43,19 @@ export interface RunSkills {
 type Json = Record<string, unknown>;
 const objectOf = (value: unknown): Json => (typeof value === "object" && value !== null && !Array.isArray(value) ? value as Json : {});
 
-/** The user's settings for a run that does not load them itself — see the header. */
-function runSettings(user: Json, hookSettings: string | null): Json {
+/** A file rule whose path has a single leading slash: Claude Code reads it from the folder of the settings file it is in. */
+const ANCHORED_RULE = /^((?:Read|Edit|Write|MultiEdit|NotebookRead|NotebookEdit|Glob|Grep|Cd)\()(?=\/(?!\/))/;
+
+/** The user's permission rules, each still about the path it is about in `stateDir`'s settings.json. */
+function runPermissions(permissions: Json, stateDir: string): Json {
+  const anchored = (rule: unknown) => (typeof rule === "string" ? rule.replace(ANCHORED_RULE, (tool) => `${tool}/${path.resolve(stateDir)}`) : rule);
+  return Object.fromEntries(Object.entries(permissions).map(([key, value]) => [key, ["allow", "ask", "deny"].includes(key) && Array.isArray(value) ? value.map(anchored) : value]));
+}
+
+/** The user's settings, from `stateDir`, for a run that does not load them itself — see the header. */
+function runSettings(user: Json, stateDir: string, hookSettings: string | null): Json {
   const rest = { ...user };
+  if (objectOf(rest.permissions) === rest.permissions) rest.permissions = runPermissions(rest.permissions as Json, stateDir);
   delete rest.enabledPlugins;
   delete rest.extraKnownMarketplaces;
   const run = objectOf(hookSettings ? JSON.parse(hookSettings) : null);
@@ -142,6 +152,6 @@ export function writeRunSkills(dir: string, evidenceDir: string, skills: readonl
   }
   const names = skills.map((id) => `${PLUGIN}:${id}`);
   const settingsFile = path.join(dir, "settings.json");
-  fs.writeFileSync(settingsFile, JSON.stringify(runSettings(objectOf(user), hookSettings)), { mode: 0o600 });
+  fs.writeFileSync(settingsFile, JSON.stringify(runSettings(objectOf(user), stateDir, hookSettings)), { mode: 0o600 });
   return { pluginDir, memoryDir: memory ? memoryDir : null, settingsFile, names, allowedTools: names.map((name) => `Skill(${name})`) };
 }
