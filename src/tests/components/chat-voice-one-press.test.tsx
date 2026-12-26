@@ -517,6 +517,34 @@ describe("the microphone never outlives the chat", () => {
     expect(await screen.findByTestId("voice-retry")).toBeInTheDocument();
   });
 
+  it("keeps those words for Retry when the connection drops again while the microphone opens", async () => {
+    const button = await pressAndListen();
+    await speak(500);
+    await act(async () => { FakeGatewayWs.last!.drop(); });
+    await screen.findByTestId("voice-retry");
+    navigator.mediaDevices.getUserMedia = vi.fn(() => new Promise<MediaStream>(() => {}));
+    fireEvent.click(button);
+    await waitFor(() => expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalled(), { timeout: 10_000 });
+    gatewayUp = false;
+    await act(async () => { FakeGatewayWs.last!.drop(); });
+    expect(await screen.findByTestId("voice-retry")).toBeInTheDocument();
+  });
+
+  it("never lets words said before a restart land in the fresh conversation", async () => {
+    let ready = () => {};
+    transcript = new Promise((resolve) => { ready = resolve; });
+    await pressAndListen();
+    await speak(1_000);
+    await advance(SEND_AFTER_QUIET_MS + 200);
+    expect(transcribeCalls).toBe(1);
+    fireEvent.click(screen.getByTestId("chat-tab-restart"));
+    await advance(500);
+    await act(async () => { ready(); });
+    await advance(500);
+    expect(sentTexts).toEqual([]);
+    expect(screen.queryByTestId("voice-status")).toBeNull();
+  });
+
   it("retries those words in the conversation they were said in", async () => {
     await pressAndListen();
     await speak(500);

@@ -4978,6 +4978,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // A send still waiting for a starting gateway belongs to the conversation
     // being cleared: it must not land in the fresh one.
     startingWaitsRef.current.get(key)?.abort()
+    // Nor may words spoken in it, still being transcribed or kept for Retry.
+    if (lastAudioRef.current?.key === key) {
+      transcribeAbortRef.current?.abort()
+      lastAudioRef.current = null
+      setVoice(prev => (prev.state === 'recording' || prev.state === 'requesting' ? prev : IDLE_STATUS))
+    }
     await adapter.resetSession()
     // The next turn opens a fresh session on whatever the header names.
     noteConversationModel(key)
@@ -6910,7 +6916,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       recorder.stop()
     } else if (!recorder) {
       releaseMicrophone()
-      setVoice({ state: 'error', error: 'connection', message: null, canRetry: false })
+      setVoice({ state: 'error', error: 'connection', message: null, canRetry: lastAudioRef.current !== null })
     }
   }, [status, voice.state, releaseMicrophone])
   const voiceForDesktop = !caps.canTranscribe ? null : voice.state === 'recording' ? 'recording' : 'ready'
@@ -6931,7 +6937,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // would keep running with nothing left on screen to stop it. Nothing is
   // uploaded — there is no longer anything that could transcribe it.
   useEffect(() => {
-    if (caps.canTranscribe || voice.state === 'idle') return
+    if (caps.canTranscribe) return
+    setListenPending(null)
+    if (voice.state === 'idle') return
     abandonRecording()
     setVoice(IDLE_STATUS)
   }, [caps.canTranscribe, voice.state, abandonRecording])
