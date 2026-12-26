@@ -3008,6 +3008,10 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       }
       return
     }
+    // Not under a turn on its way: on a conversation that does not exist yet
+    // this patch creates it, and the gateway then fails the turn it had already
+    // taken (a trial box's opener, TASK-4012). It goes when the turn has ended.
+    if (sending) return
     // Let the model route repair a legacy Pro-only policy before asking the
     // gateway to pin this session to Flash.
     if (chatModelState?.needsFlashModelMigration) return
@@ -3103,7 +3107,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       }])
     })
   // `sessionEpoch` is bumped by switchSession so a new tab's session gets the level too.
-  }, [status, headerProvider, headerModel, headerThinkingLevels, isClawboxAiChat, chatModelState?.needsFlashModelMigration, thinkingLevel, adapter, caps, sessionEpoch, applyThinkingLevel, tr])
+  }, [status, headerProvider, headerModel, headerThinkingLevels, isClawboxAiChat, chatModelState?.needsFlashModelMigration, thinkingLevel, adapter, caps, sessionEpoch, sending, applyThinkingLevel, tr])
 
   const handleThinkingLevelChange = useCallback((next: string) => {
     const cfg = getProviderReasoningConfig(headerProvider, headerModel, headerThinkingLevels)
@@ -3731,8 +3735,10 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           // The broadcast twin of a send refused because its session's
           // preparation changed (TASK-3510): the send path is already asking
           // again under this run's key, so this frame ends nothing and says nothing.
+          // Only while it is: a turn the gateway took and failed later has nobody
+          // asking again, and this frame is its only end (TASK-4012).
           // A tab the owner has left keeps its run in the stash, not in `runIdRef`.
-          if (state === 'error' && typeof payload.runId === 'string' && (payload.runId === runIdRef.current || payload.runId === tabStashRef.current.get(sk)?.runId) && isSessionPreparationRefusal(payload.errorMessage)) return
+          if (state === 'error' && typeof payload.runId === 'string' && (payload.runId === runIdRef.current || payload.runId === tabStashRef.current.get(sk)?.runId) && startingWaitsRef.current.has(sk) && isSessionPreparationRefusal(payload.errorMessage)) return
           // Every run's frames, shown or not: the gateway sends this socket only
           // what it added since the last frame, so one skipped while another
           // tab was open would leave a gap once this one is back.
