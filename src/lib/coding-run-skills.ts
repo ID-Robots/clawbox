@@ -81,6 +81,19 @@ export const runMemoryDir = (evidenceDir: string): string => path.join(evidenceD
 /** Claude Code's own limits on a memory file: imports this deep, no file larger. */
 const MAX_IMPORT_DEPTH = 4;
 const MAX_MEMORY_FILE_BYTES = 4 * 1024 * 1024;
+/** What it leaves out of an imported file. */
+const FRONTMATTER = /^\uFEFF?---\s*\n[\s\S]*?---\s*\n?/;
+
+/**
+ * The kinds of file Claude Code imports, by the extension the @-import is
+ * written with (measured on 2.1.354; one with no extension is imported too):
+ * a key or a picture is passed over, so it is here too.
+ */
+const IMPORTED_EXTENSIONS = new Set(
+  ("adoc asciidoc astro bash bat c cc cfg cjs clj cljc cljs cmake cmd conf config cpp cs css csv cts cxx dart diff edn ejs elm env erb erl ex exs f f90 f95 fish for go gql gradle graphql "
+    + "h hbs hpp hrl hs htm html hxx ini jade java js json jsx kt kts latex less lhs lock log lua make makefile md mjs ml mli mts org patch php pl pm properties proto ps1 pug py pyi pyw r rake rb rs rst "
+    + "sass sbt scala scss sh sql svelte swift tex text toml ts tsx txt vue xml yaml yml zsh").split(" ").map((ext) => `.${ext}`),
+);
 
 /** Every file under `dir`, links followed as Claude Code follows them: one that leads nowhere, or back up to a folder it is in (`above`), is passed over. */
 function filesUnder(dir: string, above: readonly string[] = []): string[] {
@@ -105,7 +118,9 @@ function writeCopy(file: string, content: string | Buffer, mode = 0o600): void {
  * no import from an `--add-dir` memory file that lies outside the working
  * folder, whether the path is relative or absolute, so the copy must hold the
  * text itself. Found as Claude Code finds them: relative to the importing file,
- * not in code or comments, and one that is not there is skipped.
+ * not in code or comments, and one that is not there, or no kind of file it
+ * imports, is skipped. Deny rules play no part: Claude Code loads the user's
+ * memory files, their imports and links from paths they cover too.
  */
 function withImports(file: string, seen = new Set<string>(), depth = 0): string {
   const real = fs.realpathSync(file);
@@ -117,6 +132,8 @@ function withImports(file: string, seen = new Set<string>(), depth = 0): string 
   for (const [, ref] of prose.matchAll(/(?:^|\s)@((?:[^\s\\]|\\ )+)/g)) {
     const name = ref.split("#")[0].replaceAll("\\ ", " ");
     if (!/^(?:~\/|\/.|[\w.-])/.test(name)) continue;
+    const ext = path.extname(name).toLowerCase();
+    if (ext && !IMPORTED_EXTENSIONS.has(ext)) continue;
     try {
       const imported = fs.realpathSync(path.resolve(path.dirname(real), name.replace(/^~(?=\/)/, () => os.homedir())));
       const stat = fs.statSync(imported);
@@ -124,7 +141,7 @@ function withImports(file: string, seen = new Set<string>(), depth = 0): string 
       const content = withImports(imported, seen, depth + 1);
       // Not a text file.
       if (content.includes("\0")) continue;
-      text += `\n\nContents of ${imported}, imported above:\n\n${content}`;
+      text += `\n\nContents of ${imported}, imported above:\n\n${content.replace(FRONTMATTER, "")}`;
     } catch {
       // Not there or not readable: an @name that is no import, or one Claude Code skips too.
     }
@@ -142,6 +159,9 @@ function withImports(file: string, seen = new Set<string>(), depth = 0): string 
 export function writeRunSkills(dir: string, evidenceDir: string, skills: readonly string[], stateDir: string, hookSettings: string | null, bundled = path.join(CONFIG_ROOT, "config", "coding-skills")): RunSkills {
   const settingsSource = path.join(stateDir, "settings.json");
   const user = fs.existsSync(settingsSource) ? JSON.parse(fs.readFileSync(settingsSource, "utf-8")) : {};
+  // Its patterns name the originals: held against the copy, they would let through what the user keeps out.
+  const { claudeMdExcludes } = objectOf(user);
+  if (Array.isArray(claudeMdExcludes) && claudeMdExcludes.length > 0) throw new Error("the user's claudeMdExcludes cannot be kept for a copy of their memory files");
   const settings = JSON.stringify(runSettings(objectOf(user), stateDir, hookSettings));
   const pluginDir = path.join(dir, "plugin");
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });

@@ -301,6 +301,21 @@ describe("a run's own skills folder", () => {
     }
   });
 
+  it("imports the kinds of file Claude Code imports, by the name written, and no other", async () => {
+    const state = path.join(home, ".claude-ds");
+    for (const name of ["server.pem", "id.key", "shot.png", "data.unknown", "notes.txt", "UPPER.MD", "plain", ".env"]) fs.writeFileSync(path.join(state, name), `IS-${name}\n`);
+    fs.writeFileSync(path.join(state, "titled.md"), "\uFEFF---\ntitle: IS-front\n---\nIS-titled\n");
+    fs.symlinkSync("titled.md", path.join(state, "link.pem"));
+    fs.writeFileSync(path.join(state, "CLAUDE.md"), "@server.pem @id.key @shot.png @data.unknown @link.pem\n@notes.txt @UPPER.MD @plain @.env\n");
+    let { skills } = await make();
+    const copy = () => fs.readFileSync(path.join(skills.memoryDir!, "CLAUDE.md"), "utf-8").match(/IS-\S+/g);
+    expect(copy()).toEqual(["IS-notes.txt", "IS-UPPER.MD", "IS-plain", "IS-.env"]);
+    fs.rmSync(path.join(base, "made"), { recursive: true });
+    fs.writeFileSync(path.join(state, "CLAUDE.md"), "@titled.md\n");
+    ({ skills } = await make());
+    expect(copy()).toEqual(["IS-titled"]);
+  });
+
   it("passes over a rule link that leads nowhere or back up", async () => {
     const rules = path.join(home, ".claude-ds", "rules");
     fs.mkdirSync(rules);
@@ -309,6 +324,15 @@ describe("a run's own skills folder", () => {
     fs.symlinkSync(rules, path.join(rules, "loop"));
     const { skills } = await make();
     expect(fs.readdirSync(path.join(skills.memoryDir!, ".claude", "rules"))).toEqual(["plain.md"]);
+  });
+
+  it("is refused when the user keeps memory files from Claude Code: their patterns name the originals, not the copy", async () => {
+    const settings = path.join(home, ".claude-ds", "settings.json");
+    fs.writeFileSync(settings, JSON.stringify({ claudeMdExcludes: [path.join(home, ".claude-ds", "CLAUDE.md")] }));
+    await expect(make()).rejects.toThrow("claudeMdExcludes");
+    expect(fs.existsSync(path.join(base, "evidence"))).toBe(false);
+    fs.writeFileSync(settings, JSON.stringify({ claudeMdExcludes: [] }));
+    await expect(make()).resolves.toBeTruthy();
   });
 
   it("keeps a single-slash path rule on the user's folder: Claude Code anchors it at the settings file it is in", async () => {
