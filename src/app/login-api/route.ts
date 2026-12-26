@@ -11,7 +11,9 @@ import {
 import { hasOwnerPassword } from "@/lib/system-password";
 import { checkUserPassword, findUser } from "@/lib/clawbox-users";
 import { isTunnelRequest } from "@/lib/host-allowlist";
+import { cookieClaims } from "@/lib/owner-session";
 import { passwordChangeEpoch, passwordChangeInProgress } from "@/lib/password-change-lock";
+import { endPairedSession } from "@/lib/phone-pairing";
 import {
   checkLockout,
   recordFailure,
@@ -316,6 +318,9 @@ export async function POST(request: Request) {
     },
     request,
   );
+  // The paired phone's session this sign-in replaces ends with it: a renewal
+  // still being answered must not bring the earlier account back (TASK-3923).
+  await endPairedSession(await cookieClaims(request)).catch((err) => console.error("[login] ending the paired session failed:", err));
   await padResponseTime(startedAt);
   const res = NextResponse.json({ success: true, username: target.username });
   res.cookies.set("clawbox_session", cookie, {

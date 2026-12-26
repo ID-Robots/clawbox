@@ -4,6 +4,8 @@ import os from "os";
 import path from "path";
 import { describe, expect, it, vi } from "vitest";
 
+import { testEnv } from "@/tests/helpers/env";
+
 // The taskbar tests start a real bash: both ceilings (test-timeout-hygiene.test.ts).
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -186,7 +188,7 @@ describe("VNC desktop config", () => {
         fs.writeFileSync(path.join(project, "scripts", "apply-desktop-theme.sh"), script);
         const r = spawnSync("/bin/bash", [path.join(project, "scripts", "apply-desktop-theme.sh")], {
           encoding: "utf8",
-          env: { PATH: bin, HOME: project, DISPLAY: ":fake", CALLS: calls },
+          env: testEnv({ PATH: bin, HOME: project, DISPLAY: ":fake", CALLS: calls }),
           timeout: 20_000,
         });
         return { rc: r.status, calls: fs.readFileSync(calls, "utf8").replaceAll(project, "<project>").trim().split("\n") };

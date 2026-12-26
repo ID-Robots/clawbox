@@ -12,7 +12,8 @@
  * with itself about where recordings go.
  */
 
-import { isDeepStrictEqual } from "util";
+import { execFile } from "child_process";
+import { isDeepStrictEqual, promisify } from "util";
 import { tokenFingerprint } from "@/lib/anthropic-gateway-auth";
 import { hasChatgptOauthProfile } from "@/lib/chatgpt-subscription";
 import { isClawboxAiToken } from "@/lib/clawai-token";
@@ -35,7 +36,9 @@ import {
 import { promises as fsp } from "fs";
 import path from "@/lib/runtime-path";
 import { resolveConfigRoot } from "@/lib/config-store";
+import { readEdition } from "@/lib/edition-source";
 import { cloudAiLockOn } from "@/lib/feature-engine";
+import { queueHermesConfigWrite } from "@/lib/hermes-config-yaml";
 import { createSerialLock } from "@/lib/serial-lock";
 import { readSttEndpoint, STT_ENDPOINT_CLIENT_SCRIPT } from "@/lib/stt-endpoint";
 import { forgetLocalSttProbe, localSttInstalled } from "@/lib/stt-local";
@@ -387,6 +390,33 @@ export async function syncChannelAudio(
   });
 }
 
+/**
+ * The same on Hermes (TASK-3994), where one setting decides: `stt.provider`. The
+ * rule is the `stt` block of scripts/register-mcp.sh, which also runs at every
+ * web-server start; it reads the lock and the engines from the store, so call
+ * this once the change is saved. Hermes reads the setting for each voice note:
+ * nothing restarts. The script rewrites config.yaml whole, so it takes its turn
+ * among this process's own writes: neither drops the other's change. False when
+ * it could not be applied; never rejects.
+ */
+export async function reconcileHermesChannelAudio(): Promise<boolean> {
+  if (readEdition() === "openclaw") return true;
+  const root = resolveConfigRoot();
+  try {
+    await queueHermesConfigWrite(() =>
+      promisify(execFile)("/bin/bash", [path.join(root, "scripts", "register-mcp.sh"), "--config-only"], {
+        env: { ...process.env, CLAWBOX_ROOT: root, HOME: process.env.HOME || "/home/clawbox" },
+        timeout: 180_000,
+        maxBuffer: 1024 * 1024,
+      }),
+    );
+    return true;
+  } catch (err) {
+    console.error("[stt-channel] register-mcp.sh failed:", err instanceof Error ? err.message : err);
+    return false;
+  }
+}
+
 export interface ReconcileChannelAudioOptions {
   /** For the log line, so the passes are tellable apart in the journal. */
   trigger: "boot" | "provider" | "whisper-install";
@@ -418,7 +448,12 @@ export interface ReconcileChannelAudioOptions {
  * Rejects on a failed write; every caller runs detached and catches.
  */
 export async function reconcileChannelAudio(options: ReconcileChannelAudioOptions): Promise<boolean> {
-  if (openclawIsAbsent()) return false;
+  // The boot runs the script itself (production-server.js).
+  const hermes = options.trigger === "boot" || (await reconcileHermesChannelAudio());
+  if (openclawIsAbsent()) {
+    if (!hermes) throw new Error("the Hermes config could not be updated");
+    return false;
+  }
   if (options.freshProbe) forgetLocalSttProbe();
   // STRICT, like the write below: a null token from a half-written file read
   // the order as "no cloud", and wrote Whisper ahead of an owner's cloud pick.
@@ -437,5 +472,7 @@ export async function reconcileChannelAudio(options: ReconcileChannelAudioOption
       `[stt-channel] channel voice notes re-aligned with the transcription preference (${options.trigger}); the box's own engine is ${local.installed ? "installed" : "not installed"}`,
     );
   }
+  // A dual box: OpenClaw's list is done, and the caller still hears of Hermes.
+  if (!hermes) throw new Error("the Hermes config could not be updated");
   return wrote;
 }

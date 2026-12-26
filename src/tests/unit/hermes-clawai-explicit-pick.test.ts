@@ -34,6 +34,8 @@ vi.mock("@/lib/config-store", () => ({
   get: vi.fn(async () => undefined),
   set: vi.fn(),
 }));
+const voiceNotesMock = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("@/lib/stt-channel", () => ({ reconcileHermesChannelAudio: voiceNotesMock }));
 vi.mock("@/lib/hermes-model-options", () => ({ invalidateModelOptions: vi.fn() }));
 vi.mock("@/lib/hermes-env", () => ({ setHermesEnvValues: vi.fn() }));
 vi.mock("@/lib/coding-agent", () => ({ getCodingAgentStatus: vi.fn(async () => ({ ready: false })) }));
@@ -101,6 +103,14 @@ describe("recording a pick", () => {
 });
 
 describe("a Hermes re-pair and the owner's own model", () => {
+  it("re-decides who transcribes channel voice notes once the credential is stored (TASK-3994)", async () => {
+    voiceNotesMock.mockClear();
+    await applyClawaiToHermes("claw_token_abc", "flash");
+
+    expect(voiceNotesMock).toHaveBeenCalledTimes(1);
+    expect(voiceNotesMock.mock.invocationCallOrder[0]).toBeGreaterThan(setManyMock.mock.invocationCallOrder[0]);
+  });
+
   it("writes the one model when the owner has never picked one", async () => {
     await applyClawaiToHermes("claw_token_abc", "flash");
 
