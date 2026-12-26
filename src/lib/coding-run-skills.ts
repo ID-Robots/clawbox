@@ -138,15 +138,16 @@ export function writeRunSkills(dir: string, evidenceDir: string, skills: readonl
     // Copies, never links: --add-dir is a folder the run may write.
     const copy = path.join(memoryDir, to);
     fs.cpSync(source, copy, { recursive: true, dereference: true });
-    for (const name of fs.statSync(copy).isDirectory() ? fs.readdirSync(copy, { recursive: true, encoding: "utf-8" }).filter((f) => f.endsWith(".md")) : [""]) {
+    for (const name of fs.statSync(source).isDirectory() ? fs.readdirSync(copy, { recursive: true, encoding: "utf-8" }).filter((f) => f.endsWith(".md")) : [""]) {
       const file = path.join(copy, name);
-      const stat = fs.statSync(file);
+      const original = path.join(source, name);
+      const stat = fs.statSync(original);
       if (!stat.isFile() || stat.size > MAX_MEMORY_FILE_BYTES) continue;
-      const text = withImports(path.join(source, name));
+      const text = withImports(original);
       // Made anew, in a folder that allows it: the copies keep the modes of their originals, which may be read-only.
       fs.chmodSync(path.dirname(file), 0o700);
       fs.rmSync(file);
-      fs.writeFileSync(file, text);
+      fs.writeFileSync(file, text, { flag: "wx" });
     }
     memory = true;
   }
