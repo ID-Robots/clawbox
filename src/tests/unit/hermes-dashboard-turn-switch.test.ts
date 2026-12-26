@@ -96,7 +96,7 @@ vi.mock("@/lib/hermes-dashboard-auth", () => ({
   DASHBOARD_WS_ORIGIN: "ws://127.0.0.2:9119",
 }));
 
-import { openDashboardTurn, resetHermesStreamProbe } from "@/lib/hermes-dashboard-turn";
+import { forgetFallbackPick, openDashboardTurn, resetHermesStreamProbe } from "@/lib/hermes-dashboard-turn";
 
 /** The kaomoji faces upstream picks from, as they reach the wire. */
 const STATUS_FRAMES = [
@@ -240,6 +240,56 @@ describe("carrying the picked model onto a conversation already in progress", ()
     });
     expect(turn?.model).toBe("claude-fable-5");
     expect(turn?.provider).toBe("anthropic");
+  });
+
+  it("asks for the pick again after a fallback answered, when the next turn names no model (TASK-2522)", async () => {
+    const answer = async (sessionId: string) => {
+      fake.made.length = 0;
+      const { turn, socket } = await connect({ sessionId, model: undefined, provider: undefined });
+      const running = turn!.run(() => {});
+      await Promise.resolve();
+      socket.event("message.complete", { text: "ok", status: "complete" });
+      await running;
+      return socket.sent.filter((m) => m.method === "slash.exec").map((m) => (m.params as { command: string }).command);
+    };
+    const { turn, socket } = await connect({ model: "claude-opus-5.5", provider: "anthropic" }, null);
+    const running = turn!.run(() => {});
+    await Promise.resolve();
+    socket.event("status.update", {
+      kind: "fallback",
+      text: "⚠️ Model fallback: claude-opus-5.5 via anthropic could not respond (rate limit: HTTP 429: weekly limit); using deepseek-v4-flash via clawai.",
+    });
+    socket.event("message.complete", { text: "ok", status: "complete" });
+    await running;
+
+    // Hermes resumes the session on the fallback's model; the pick is asked for, and once it answers, no more.
+    expect(await answer("20260823_190319_3e9e35")).toEqual(["/model claude-opus-5.5 --provider anthropic --session"]);
+    expect(await answer("20260823_190319_3e9e35")).toEqual([]);
+  });
+
+  it("asks for it too when the turn died after the switch (TASK-2522)", async () => {
+    const { turn, socket } = await connect({ model: "claude-opus-5.5", provider: "anthropic" }, null);
+    const running = turn!.run(() => {});
+    await Promise.resolve();
+    socket.event("status.update", {
+      kind: "fallback",
+      text: "⚠️ Model fallback: claude-opus-5.5 via anthropic could not respond (rate limit: HTTP 429: weekly limit); using deepseek-v4-flash via clawai.",
+    });
+    socket.event("error", { message: "boom" });
+    await expect(running).rejects.toThrow();
+
+    fake.made.length = 0;
+    const next = await connect({ sessionId: "20260823_190319_3e9e35", model: undefined, provider: undefined });
+    expect(next.socket.sent.filter((m) => m.method === "slash.exec").map((m) => (m.params as { command: string }).command))
+      .toEqual(["/model claude-opus-5.5 --provider anthropic --session"]);
+    next.turn!.close();
+
+    // The owner's own `/model` ends it: the next turn asks for nothing.
+    forgetFallbackPick("20260823_190319_3e9e35");
+    fake.made.length = 0;
+    const after = await connect({ sessionId: "20260823_190319_3e9e35", model: undefined, provider: undefined });
+    expect(after.socket.sent.filter((m) => m.method === "slash.exec")).toEqual([]);
+    after.turn!.close();
   });
 
   it("scopes the switch to the session and never to the box default", async () => {

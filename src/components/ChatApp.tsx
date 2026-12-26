@@ -1930,7 +1930,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         ? undefined
         : err instanceof TrialClawaiNotReadyError
           ? TRIAL_CLAWAI_NOT_READY_TEXT
-          : describeChatFailure(err instanceof Error ? err.message : undefined, undefined, failureWordsRef.current)
+          : describeChatFailure(err instanceof Error ? err.message : undefined, undefined, {
+              ...failureWordsRef.current,
+              // What the Hermes route says the turn ran on.
+              ...(err instanceof HarnessError && err.cause ? { failedOn: err.cause } : {}),
+            })
       // What the box managed to write is the OWNER'S. Read, clear, THEN append,
       // all outside any updater, and before the failure line so the answer stays
       // above it. Only a harness that streams on this promise ever arrives here
@@ -1991,6 +1995,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         ...(result.model ? { model: result.model } : {}),
         ...(result.provider ? { provider: result.provider } : {}),
       })
+      // Hermes settles the turn here, so its fallback is said here too (TASK-2522).
+      const fallbackNote = describeFallbackReply(result.fallback ?? {})
+      if (fallbackNote) setMessages(prev => [...prev, { role: 'system', text: fallbackNote, timestamp: Date.now() }])
     }
     applyStreaming('')
     clearToolCalls()

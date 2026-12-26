@@ -135,6 +135,13 @@ export function extractText(msg: unknown): string {
 }
 
 
+/** The words for a stored failure: the model it names, and when it happened ("resets 3pm" counts from then). */
+const wordsAsOf = (m: Record<string, unknown>, words: ChatFailureWords | undefined): ChatFailureWords | undefined => words && {
+  ...words,
+  ...(typeof m.timestamp === "number" ? { failedAt: m.timestamp } : {}),
+  ...(typeof m.model === "string" && typeof m.provider === "string" ? { failedOn: { model: m.model, provider: m.provider } } : {}),
+};
+
 /** The gateway's `customType` for a run that ended in an error before any reply. */
 const RUN_FAILED_BEFORE_REPLY = "run-failed-before-reply";
 
@@ -151,7 +158,7 @@ const STORED_FAILURE_PREFACE_RE = /^\s*Your request couldn['\u2019]t be complete
 function storedRunFailure(m: Record<string, unknown>, words: ChatFailureWords | undefined): HistoryMessage | null {
   if (m.customType !== RUN_FAILED_BEFORE_REPLY || m.display === false) return null;
   const stored = typeof m.content === "string" ? m.content : extractText(m);
-  const note = chatFailureNote(stored.replace(STORED_FAILURE_PREFACE_RE, ""), undefined, words);
+  const note = chatFailureNote(stored.replace(STORED_FAILURE_PREFACE_RE, ""), undefined, wordsAsOf(m, words));
   const meta = m.__openclaw && typeof m.__openclaw === "object" ? m.__openclaw as Record<string, unknown> : null;
   const runId = typeof meta?.runId === "string" && meta.runId ? meta.runId : undefined;
   return {
@@ -178,7 +185,7 @@ function recordedAssistantFailure(
 ): HistoryMessage | null {
   if (role !== "assistant" || m.stopReason !== "error") return null;
   const raw = typeof m.errorMessage === "string" && m.errorMessage.trim() ? m.errorMessage : extractText(m);
-  const note = chatFailureNote(raw, undefined, words);
+  const note = chatFailureNote(raw, undefined, wordsAsOf(m, words));
   const meta = m.__openclaw && typeof m.__openclaw === "object" ? m.__openclaw as Record<string, unknown> : null;
   const runId = typeof meta?.runId === "string" && meta.runId ? meta.runId : undefined;
   return {
