@@ -88,6 +88,28 @@ describe("the dark chat of the new look", () => {
   });
 });
 
+describe("the bottom bar", () => {
+  const css = readFileSync("src/components/desk/styles/classic/style.css", "utf-8");
+  const [dark, light] = css.split('html[data-desk="classic"][data-desk-theme="light"]:root {');
+  const fills = (part: string) => [...part.matchAll(/--now-shelf: (rgba\([^)]+\))/g)].map((m) => m[1]);
+  const alpha = (fill: string) => Number(fill.split(",")[3].replace(")", ""));
+
+  it.each([["dark", dark, "rgba(17, 24, 39, 0.8)"], ["light", light, "rgba(245, 246, 248, 0.8)"]])("lets the wallpaper through on the desktop and hardly on a phone, %s", (_theme, part, fill) => {
+    expect(fills(part)[0]).toBe(fill);
+    expect(fills(part)).toHaveLength(2);
+    expect(alpha(fills(part)[1])).toBeGreaterThanOrEqual(0.93);
+  });
+
+  it.each([["dark", dark], ["light", light]])("reads at 4.5 or better over the darkest and the lightest wallpaper, %s", (_theme, part) => {
+    for (const wall of [[0, 0, 0], [255, 255, 255]] as Rgb[]) {
+      for (const ink of ["ink", "ink-2"]) {
+        const value = new RegExp(`--dk-${ink}: (#[0-9a-f]{6})`).exec(part)![1];
+        expect(contrast(paint(value, wall), paint(fills(part)[0], wall)), `${ink} on ${wall}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+});
+
 describe("the icons", () => {
   it("are the desktop's own: the new look draws none in their place", () => {
     for (const app of apps) expect(deskStyleIcon("classic", app.id), app.id).toBeNull();

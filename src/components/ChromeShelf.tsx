@@ -632,6 +632,7 @@ export default function ChromeShelf({
       <div
         data-desk-part="shelf"
         data-mascot-ground
+        data-phone={isMobile || undefined}
         className="fixed bottom-0 left-0 right-0 flex items-center justify-center px-2"
         style={{
           // On the main monitor when the desktop is spread over several.
