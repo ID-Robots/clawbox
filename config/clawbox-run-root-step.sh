@@ -44,6 +44,7 @@ gateway_setup google_chrome_install harness_swap hermes_edition llamacpp_install
 openclaw_install openclaw_install_fast openclaw_patch openclaw_setup openclaw_tts performance_mode post_update
 rebuild_reboot restart_ap set_hostname set_timezone user_add user_remove vnc_install
 vnc_refresh voice_kokoro_install voice_whisper_install
+os_updates_check os_updates_apply
 "
 
 NO_BLOCK=""

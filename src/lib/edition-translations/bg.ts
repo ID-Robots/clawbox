@@ -1792,6 +1792,10 @@ export const bg: Record<string, string> = {
   "chat.allowanceGeneric": "Съобщението не беше изпратено — достигнат е лимит за използване на ClawBox AI.",
   "chat.allowanceExtraUsage": "За да продължите преди това, добавете пакет допълнително използване: {url}",
   "chat.modelUnavailableNoQuota": "Съобщението не беше изпратено — {model} не е достъпен за този акаунт в {provider}: лимитът на заявките му е 0, т.е. все още няма API кредит или квота за него. Изберете друг модел в горната лента или добавете кредит в {console}, след което го изпратете отново.",
+  "chat.modelUnavailablePlanLimitWeekly": "Съобщението не беше изпратено — {model} достигна седмичния си лимит в {provider}.",
+  "chat.modelUnavailablePlanLimitFiveHour": "Съобщението не беше изпратено — {model} достигна 5-часовия си лимит в {provider}.",
+  "chat.modelUnavailablePlanLimitUsage": "Съобщението не беше изпратено — {model} достигна лимита си за използване в {provider}.",
+  "chat.modelUnavailablePlanLimitSwitch": "За да продължите сега, изберете друг модел в горната лента на чата или друг доставчик в Настройки, в раздел Доставчици.",
   "chat.modelUnavailableZeroQuota": "{model} не е достъпен за този акаунт в {provider} — лимитът на заявките му е 0 (все още няма API кредит или квота за него).",
   "chat.modelUnavailableNotFound": "{provider} вече не предлага {model} за този акаунт.",
   "chat.modelUnavailableResent": "Чатът е превключен на {fallback} и съобщението ви е изпратено отново.",
@@ -1925,6 +1929,8 @@ export const bg: Record<string, string> = {
   "settings.anthropicAccounts.chatNoAccount": "Нито един акаунт в Claude на тази кутия не може да отговаря. Удостоверете повторно някой в Настройки → Доставчици.",
   "settings.anthropicAccounts.chatThrottled": "Anthropic временно ограничава скоростта на този акаунт в Claude. ClawBox ще изпрати съобщението Ви отново след минута.",
   "settings.anthropicAccounts.chatSwitching": "Този акаунт в Claude не можа да отговори. ClawBox преминава към следващия акаунт и ще изпрати съобщението Ви отново.",
+  "settings.anthropicAccounts.weeklyWarningAll": "Claude акаунтът „{account}“ използва {percent}% от седмичния си лимит за всички модели. Нулира се: {time}. За да смените: изборът на модел в чата или Настройки → Доставчици.",
+  "settings.anthropicAccounts.weeklyWarningModel": "Claude акаунтът „{account}“ използва {percent}% от седмичния си лимит за {model}. Нулира се: {time}. За да смените: изборът на модел в чата или Настройки → Доставчици.",
 
   // Изпълнение, което чака, защото всеки акаунт в Anthropic е ограничен, и
   // стъпките във времевата линия при смяна на акаунта (TASK-902).

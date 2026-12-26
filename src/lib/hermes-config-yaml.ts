@@ -261,6 +261,15 @@ export async function patchHermesConfig(patch: HermesConfigPatch): Promise<Herme
     return { mode: "cli", backupPath: null, fallbackReason };
   };
 
+  return queueHermesConfigWrite(run);
+}
+
+/**
+ * Take a turn among this process's config.yaml writes. For a write that is not
+ * a patch: a script of ours that rewrites the file (TASK-3994). Never call
+ * {@link patchHermesConfig} inside `run` — it would wait for itself.
+ */
+export function queueHermesConfigWrite<T>(run: () => Promise<T>): Promise<T> {
   const result = writeChain.then(run, run);
   // Keep the chain alive whatever this call does, so one failure does not
   // wedge every later write.

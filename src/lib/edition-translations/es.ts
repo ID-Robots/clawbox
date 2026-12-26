@@ -1801,6 +1801,10 @@ export const es: Record<string, string> = {
   "chat.allowanceGeneric": "Ese mensaje no se ha enviado: se ha alcanzado un límite de uso de ClawBox AI.",
   "chat.allowanceExtraUsage": "Para seguir antes, añade un paquete de uso extra: {url}",
   "chat.modelUnavailableNoQuota": "Ese mensaje no se ha enviado: {model} no está disponible en esta cuenta de {provider}; su límite de solicitudes es 0, así que todavía no hay crédito de API ni cuota para él. Elige otro modelo en la cabecera o añade crédito en {console} y vuelve a enviarlo.",
+  "chat.modelUnavailablePlanLimitWeekly": "Ese mensaje no se ha enviado: {model} ha alcanzado su límite semanal con {provider}.",
+  "chat.modelUnavailablePlanLimitFiveHour": "Ese mensaje no se ha enviado: {model} ha alcanzado su límite de 5 horas con {provider}.",
+  "chat.modelUnavailablePlanLimitUsage": "Ese mensaje no se ha enviado: {model} ha alcanzado su límite de uso con {provider}.",
+  "chat.modelUnavailablePlanLimitSwitch": "Para continuar ahora, elige otro modelo en la cabecera del chat u otro proveedor en Ajustes, en Proveedores.",
   "chat.modelUnavailableZeroQuota": "{model} no está disponible en esta cuenta de {provider}: su límite de solicitudes es 0 (todavía no hay crédito de API ni cuota para él).",
   "chat.modelUnavailableNotFound": "{provider} ya no ofrece {model} a esta cuenta.",
   "chat.modelUnavailableResent": "He cambiado el chat a {fallback} y he vuelto a enviar tu mensaje.",
@@ -1934,6 +1938,8 @@ export const es: Record<string, string> = {
   "settings.anthropicAccounts.chatNoAccount": "Ninguna cuenta de Claude de esta caja puede responder. Vuelve a autenticar una en Ajustes → Proveedores.",
   "settings.anthropicAccounts.chatThrottled": "Anthropic está limitando brevemente esta cuenta de Claude. ClawBox volverá a enviar tu mensaje dentro de un minuto.",
   "settings.anthropicAccounts.chatSwitching": "Esa cuenta de Claude no pudo responder. ClawBox está pasando a la siguiente cuenta y volverá a enviar tu mensaje.",
+  "settings.anthropicAccounts.weeklyWarningAll": "La cuenta de Claude «{account}» ha usado el {percent} % de su límite semanal para todos los modelos. Se restablece: {time}. Para cambiar, usa el selector de modelo del chat o Ajustes → Proveedores.",
+  "settings.anthropicAccounts.weeklyWarningModel": "La cuenta de Claude «{account}» ha usado el {percent} % de su límite semanal para {model}. Se restablece: {time}. Para cambiar, usa el selector de modelo del chat o Ajustes → Proveedores.",
 
   // Una ejecución que espera porque todas las cuentas de Anthropic están
   // limitadas, y los pasos de la línea de tiempo del cambio de cuenta (TASK-902).

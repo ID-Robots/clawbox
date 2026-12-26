@@ -14,6 +14,9 @@ export const FIX_ERROR_EVENT = "clawbox:fix-error";
  * owner continues the conversation in the chat they were handed to. Same
  * shape as FIX_ERROR_EVENT — ChatPopup queues the text through the one send
  * path it has, and page.tsx opens the popup so the owner can watch.
+ *
+ * Both are the owner's own message: sent while the assistant waits on a
+ * question card, they take that question back, as a typed one does (TASK-3977).
  */
 export const CHAT_MESSAGE_EVENT = "clawbox:chat-message";
 
@@ -944,6 +947,13 @@ export function onCodingTeamChanged(listener: () => void): () => void {
  * from before it existed never names it, and must not switch it off.
  */
 export const VOICE_SETTINGS_CHANGED_EVENT = "clawbox:voice-settings-changed";
+
+/**
+ * The owner chose another call engine or call voice in Settings → Voice. The
+ * open chats re-read what a call would use (src/hooks/useCallReadiness.ts), so
+ * the Call button comes and goes without a reload. No detail.
+ */
+export const CALL_SETTINGS_CHANGED_EVENT = "clawbox:call-settings-changed";
 
 /**
  * The ClawBox AI plan this box records moved — an upgrade or downgrade on the

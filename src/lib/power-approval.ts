@@ -202,6 +202,8 @@ export async function dispatchPowerAction(action: PowerAction): Promise<void> {
     void prefetchUpdateWhatsNew();
     return;
   }
+  const { osUpdateInstalling, OS_UPDATE_INSTALLING } = await import("@/lib/os-updates");
+  if (osUpdateInstalling()) throw new PowerApprovalConflict(OS_UPDATE_INSTALLING);
   const systemctlAction = POWER_ACTIONS[action];
   await execFileAsync("/usr/bin/sudo", ["/usr/bin/systemctl", systemctlAction], { timeout: 10_000 });
 }

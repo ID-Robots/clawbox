@@ -1805,6 +1805,10 @@ export const de: Record<string, string> = {
   "chat.allowanceGeneric": "Die Nachricht wurde nicht gesendet — ein Nutzungslimit von ClawBox AI ist erreicht.",
   "chat.allowanceExtraUsage": "Um vorher weiterzumachen, fügen Sie ein Zusatzpaket hinzu: {url}",
   "chat.modelUnavailableNoQuota": "Die Nachricht wurde nicht gesendet — {model} ist für dieses {provider}-Konto nicht verfügbar: Das Anfragelimit ist 0, es gibt also noch kein API-Guthaben und kein Kontingent dafür. Wählen Sie oben ein anderes Modell oder laden Sie Guthaben unter {console} auf und senden Sie sie dann erneut.",
+  "chat.modelUnavailablePlanLimitWeekly": "Die Nachricht wurde nicht gesendet — {model} hat das Wochenlimit bei {provider} erreicht.",
+  "chat.modelUnavailablePlanLimitFiveHour": "Die Nachricht wurde nicht gesendet — {model} hat das 5-Stunden-Limit bei {provider} erreicht.",
+  "chat.modelUnavailablePlanLimitUsage": "Die Nachricht wurde nicht gesendet — {model} hat das Nutzungslimit bei {provider} erreicht.",
+  "chat.modelUnavailablePlanLimitSwitch": "Um jetzt weiterzumachen, wählen Sie oben im Chat ein anderes Modell oder unter Einstellungen → Anbieter einen anderen Anbieter.",
   "chat.modelUnavailableZeroQuota": "{model} ist für dieses {provider}-Konto nicht verfügbar — das Anfragelimit ist 0 (noch kein API-Guthaben und kein Kontingent dafür).",
   "chat.modelUnavailableNotFound": "{provider} bietet {model} für dieses Konto nicht mehr an.",
   "chat.modelUnavailableResent": "Der Chat wurde auf {fallback} umgestellt und Ihre Nachricht erneut gesendet.",
@@ -1938,6 +1942,8 @@ export const de: Record<string, string> = {
   "settings.anthropicAccounts.chatNoAccount": "Kein Claude-Konto auf dieser Box kann antworten. Melden Sie eines unter Einstellungen → Anbieter erneut an.",
   "settings.anthropicAccounts.chatThrottled": "Anthropic drosselt dieses Claude-Konto kurzzeitig. ClawBox sendet Ihre Nachricht in einer Minute erneut.",
   "settings.anthropicAccounts.chatSwitching": "Dieses Claude-Konto konnte nicht antworten. ClawBox wechselt zum nächsten Konto und sendet Ihre Nachricht erneut.",
+  "settings.anthropicAccounts.weeklyWarningAll": "Das Claude-Konto „{account}“ hat {percent} % seines Wochenlimits für alle Modelle verbraucht. Zurückgesetzt wird: {time}. Zum Wechseln: Modellauswahl im Chat oder Einstellungen → Anbieter.",
+  "settings.anthropicAccounts.weeklyWarningModel": "Das Claude-Konto „{account}“ hat {percent} % seines Wochenlimits für {model} verbraucht. Zurückgesetzt wird: {time}. Zum Wechseln: Modellauswahl im Chat oder Einstellungen → Anbieter.",
 
   // Ein Lauf, der wartet, weil jedes Anthropic-Konto limitiert ist, und die
   // Schritte der Zeitleiste für den Kontowechsel (TASK-902).

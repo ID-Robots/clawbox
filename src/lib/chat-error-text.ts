@@ -20,14 +20,18 @@
 // about it — send it again — so the fallback says that rather than apologising.
 import { redactCredentialShapes, redactQuotedCredentialValues } from "@/lib/incident-sanitize";
 import { sanitizeErrorMessage } from "@/lib/safe-error-text";
+import { isSessionPreparationRefusal } from "@/lib/chat-gateway-starting";
 import {
   formatFreesUpAt,
+  isTrialAiCapRefusal,
   parseClawaiAllowanceRefusal,
+  TRIAL_AI_CAP_TEXT,
   type ClawaiAllowanceKind,
 } from "@/lib/clawai-allowance";
 import { PORTAL_CREDITS_URL, type ClawaiUsage } from "@/lib/clawai-usage";
 import { FREE_PLAN_NOT_ACTIVATED_KEY, FREE_PLAN_NOT_ACTIVATED_TEXT, PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
 import { creditConsoleFor, statesZeroRateLimit } from "@/lib/zero-quota";
+import { parseLimitReset } from "@/lib/anthropic-limit";
 import { modelAvailabilityEn } from "@/lib/edition-translations/en-model-availability";
 import type { ChatNoticeActions } from "@/lib/chat-history-cache";
 
@@ -158,6 +162,8 @@ export interface ChatRunFailureContext {
   model?: string;
   /** The provider's refusal as the gateway logged it: `HTTP 400: {"type":"error",…}`. */
   detail?: string;
+  /** The provider's own error code, when the gateway passed it on: `trial_ai_cap_reached`. */
+  code?: string;
   /** Set when the turn ended WELL on a fallback: the provider that answered. */
   servedProvider?: string;
   /** Set when the turn ended WELL on a fallback: the model that answered. */
@@ -631,6 +637,10 @@ export interface ChatFailureWords {
    * refused, reads as `TRIAL_CLAWAI_FAILURE_TEXT`, with no sign-in button.
    */
   trial?: boolean;
+  /** The model and provider of a turn that failed with no `context` (Hermes): named when their plan limit is spent. */
+  failedOn?: Pick<ChatRunFailureContext, "model" | "provider">;
+  /** When a failure read back from the transcript happened: "resets 3pm" counts from then. Absent: now. */
+  failedAt?: number;
 }
 
 type Say = (key: string, params?: Record<string, string | number>) => string;
@@ -679,7 +689,7 @@ const RESET_AT_ANY_RE = /resetAt\\?"?\s*[:=]\s*\\?"?(\d{4}-\d{2}-\d{2}T[0-9:.]+(
  * URL the ClawBox AI proxy), which is the id every frame and every error line
  * of a ClawBox AI turn carries.
  */
-function isClawaiProviderId(provider: string | undefined): boolean {
+export function isClawaiProviderId(provider: string | undefined): boolean {
   const id = provider?.trim().toLowerCase();
   return id === "clawai" || id === "clawbox" || id === "clawbox-ai" || id === "deepseek";
 }
@@ -825,6 +835,48 @@ function zeroQuotaSentence(context: ChatRunFailureContext | undefined, words: Ch
 }
 
 /**
+ * A subscription's own window, as Claude and ChatGPT word a spent one: "You've
+ * hit your weekly limit · resets Mon 9am", "5-hour limit reached ∙ resets 3pm",
+ * "You have hit your ChatGPT usage limit (plus plan). Try again in ~95 min.",
+ * `usage_limit_reached` with `resets_at` in epoch seconds. A per-minute rate
+ * limit or a spend limit is none of these.
+ */
+const PLAN_LIMITS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bweekly (?:usage )?limit\b|\b(?:opus|sonnet|haiku|fable) limit reached\b|\byour (?:opus|sonnet|haiku|fable) limit\b/i, "chat.modelUnavailablePlanLimitWeekly"],
+  [/\b(?:5|five)[- ]hour (?:usage )?limit\b|\bsession limit reached\b|\byour session limit\b/i, "chat.modelUnavailablePlanLimitFiveHour"],
+  [/\b(?:hit|reached) your (?:chatgpt )?(?:usage )?limit\b|\busage limit (?:has been )?reached\b|\busage_limit_reached\b/i, "chat.modelUnavailablePlanLimitUsage"],
+];
+
+/** When the refusal says the window is back; null when it does not say, or that has passed. */
+function planLimitReset(raw: string, timeZone: string | null | undefined, now = Date.now()): number | null {
+  const epoch = /\bresets_at\\?"?\s*:\s*(\d{10})\b/.exec(raw);
+  const minutes = /\btry again in ~?(\d{1,5}) min/i.exec(raw);
+  const at = epoch ? Number(epoch[1]) * 1000
+    : minutes ? now + Number(minutes[1]) * 60_000
+    : parseLimitReset(raw, now, timeZone ?? undefined);
+  return at !== null && at > Date.now() ? at : null;
+}
+
+/**
+ * The weekly or 5-hour limit of the owner's own provider account is spent:
+ * which model, when it is back, and where to switch. "Wait a minute" cannot
+ * work for hours or days. ClawBox AI's allowances have their own sentences.
+ */
+export function planLimitSentence(raw: string, context: ChatRunFailureContext | undefined, words: ChatFailureWords | undefined): string | null {
+  const key = PLAN_LIMITS.find(([re]) => re.test(raw))?.[1];
+  const turn = context ?? words?.failedOn;
+  if (!key || isClawaiTurn(turn) || /\bper[- ]minute\b/i.test(raw)) return null;
+  const say = sayWith(words);
+  const at = planLimitReset(raw, words?.timeZone, words?.failedAt);
+  const time = at === null ? null : formatFreesUpAt(new Date(at).toISOString(), { locale: words?.locale ?? "en", timeZone: words?.timeZone ?? null });
+  return [
+    say(key, { model: modelLabel(turn?.model), provider: providerLabel(turn?.provider ?? providerFromRef(turn?.model)) }),
+    ...(time ? [say("chat.allowanceFreesUpAt", { time })] : []),
+    say("chat.modelUnavailablePlanLimitSwitch"),
+  ].join(" ");
+}
+
+/**
  * Is `describeChatFailure`'s sentence for this failure the zero-quota one? That
  * sentence is a fact about the owner's account — the provider gives it no API
  * quota for the model right now — not a fault, and the chat draws it as a calm
@@ -892,6 +944,11 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   // the provider's detail line when the gateway's own sentence is the generic one.
   const allowance = allowanceSentence(evidence, words);
   if (allowance) return allowance;
+  // Ahead of the ClawBox AI sign-in below, which its 403 also reads as. Of a
+  // chain, only where ClawBox AI was picked: a fallback's is not why it failed.
+  const picked = requestedAttempt(text);
+  if (words?.trial && (!picked || isClawaiProviderId(providerFromRef(picked)))
+    && isTrialAiCapRefusal(`${evidence}\n${context?.code ?? ""}`)) return TRIAL_AI_CAP_TEXT;
   // A 429 that states the account's limit as ZERO, ahead of the rate limit it
   // also is: "wait a minute and send it again" is the advice that cannot work
   // here, however long the owner waits (src/lib/zero-quota.ts). Read off the
@@ -913,6 +970,9 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   // this the customer would get that bare operator line instead of the calm,
   // actionable one — and a 429 buried in an otherwise unsafe string would be
   // dropped to the generic fallback, losing the one fact that explains it.
+  // The picked model's own attempt: a fallback's limit is not why the pick failed.
+  const planLimit = planLimitSentence(requestedAttempt(text) ?? evidence, context, words);
+  if (planLimit) return planLimit;
   if (isRateLimit(evidence)) return allowanceFromUsage(context, words) ?? RATE_LIMIT;
   // Before the sanitizer for the same reason as the rate limit: "HTTP 403:
   // Invalid token" carries no path or handle, so it would otherwise pass the
@@ -933,7 +993,7 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
     const described = describeProviderFailure(context);
     if (described) return described;
   }
-  if (!text || isGatewayShrug(text)) return GENERIC;
+  if (!text || isGatewayShrug(text) || isSessionPreparationRefusal(text)) return GENERIC;
   const safe = sanitizeErrorMessage(text);
   // A message that passes the leak rules is worth showing: "Request exceeds the
   // size limit" tells the customer what to change, and replacing it with the

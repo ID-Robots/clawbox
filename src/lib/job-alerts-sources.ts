@@ -224,7 +224,7 @@ export function hermesJob(entry: unknown, nowMs: number): WatchedJob | null {
   };
 }
 
-/** The job stores of every Hermes profile: the root one first, then each profile's. */
+/** The job stores of every Hermes profile: the root one first, then each profile's. Throws when the profiles are there and cannot be listed. */
 export async function hermesJobFiles(home = hermesHome()): Promise<string[]> {
   const files = [path.join(home, "cron", "jobs.json")];
   try {
@@ -234,8 +234,9 @@ export async function hermesJobFiles(home = hermesHome()): Promise<string[]> {
         files.push(path.join(home, "profiles", entry.name, "cron", "jobs.json"));
       }
     }
-  } catch {
+  } catch (err) {
     // No profiles directory: the root store alone.
+    if (!["ENOENT", "ENOTDIR"].includes((err as NodeJS.ErrnoException).code ?? "")) throw err;
   }
   return files;
 }
@@ -249,7 +250,9 @@ export async function hermesJobFiles(home = hermesHome()): Promise<string[]> {
  */
 export async function readHermesJobs(nowMs = Date.now(), home = hermesHome()): Promise<JobSource> {
   const jobs: WatchedJob[] = [];
-  for (const file of await hermesJobFiles(home)) {
+  const files = await hermesJobFiles(home).catch(() => null);
+  if (!files) return { runtime: "hermes", reachable: false, jobs: [] };
+  for (const file of files) {
     let raw: string;
     try {
       raw = await fs.readFile(file, "utf8");

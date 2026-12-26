@@ -1802,6 +1802,10 @@ export const sv: Record<string, string> = {
   "chat.allowanceGeneric": "Meddelandet gick inte fram — en användningsgräns i ClawBox AI är nådd.",
   "chat.allowanceExtraUsage": "För att fortsätta innan dess, lägg till ett extra användningspaket: {url}",
   "chat.modelUnavailableNoQuota": "Meddelandet gick inte fram — {model} är inte tillgänglig för det här {provider}-kontot: förfrågningsgränsen är 0, så det finns ännu ingen API-kredit eller kvot för modellen. Välj en annan modell i sidhuvudet eller lägg till kredit på {console} och skicka det sedan igen.",
+  "chat.modelUnavailablePlanLimitWeekly": "Meddelandet gick inte fram — {model} har nått sin veckogräns hos {provider}.",
+  "chat.modelUnavailablePlanLimitFiveHour": "Meddelandet gick inte fram — {model} har nått sin 5-timmarsgräns hos {provider}.",
+  "chat.modelUnavailablePlanLimitUsage": "Meddelandet gick inte fram — {model} har nått sin användningsgräns hos {provider}.",
+  "chat.modelUnavailablePlanLimitSwitch": "Välj en annan modell i chattens sidhuvud, eller en annan leverantör i Inställningar, under Leverantörer, för att fortsätta nu.",
   "chat.modelUnavailableZeroQuota": "{model} är inte tillgänglig för det här {provider}-kontot — förfrågningsgränsen är 0 (ingen API-kredit eller kvot för modellen ännu).",
   "chat.modelUnavailableNotFound": "{provider} erbjuder inte längre {model} till det här kontot.",
   "chat.modelUnavailableResent": "Chatten bytte till {fallback} och ditt meddelande skickades igen.",
@@ -1935,6 +1939,8 @@ export const sv: Record<string, string> = {
   "settings.anthropicAccounts.chatNoAccount": "Inget Claude-konto på den här boxen kan svara. Autentisera ett igen i Inställningar → Leverantörer.",
   "settings.anthropicAccounts.chatThrottled": "Anthropic begränsar det här Claude-kontot en kort stund. ClawBox skickar ditt meddelande igen om en minut.",
   "settings.anthropicAccounts.chatSwitching": "Det Claude-kontot kunde inte svara. ClawBox byter till nästa konto och skickar ditt meddelande igen.",
+  "settings.anthropicAccounts.weeklyWarningAll": "Claude-kontot \"{account}\" har använt {percent} % av sin veckogräns för alla modeller. Återställs: {time}. Byt med modellväljaren i chatten eller i Inställningar → Leverantörer.",
+  "settings.anthropicAccounts.weeklyWarningModel": "Claude-kontot \"{account}\" har använt {percent} % av sin veckogräns för {model}. Återställs: {time}. Byt med modellväljaren i chatten eller i Inställningar → Leverantörer.",
 
   // En körning som väntar för att alla Anthropic-konton är begränsade, och
   // tidslinjens steg när kontot byts (TASK-902).

@@ -64,6 +64,13 @@ function denied(rules: readonly string[], abs: string): boolean {
     const m = /^(?:Read|Edit|Write)\(\/(.+?)(\/\*\*)?\)$/.exec(rule);
     if (!m) return false;
     const root = `/${m[1]}`.replace(/\/+/g, "/");
+    if (root.includes("*")) {
+      // As the harness reads it (gitignore): `*` never crosses a slash, `[…]` is
+      // a class. A negated one is not: Claude Code drops the negation.
+      expect(root).not.toMatch(/\[[!^]/);
+      const glob = root.replace(/[.+?^$()|\\{}]/g, "\\$&").replace(/\*/g, "[^/]*");
+      return new RegExp(`^${glob}${m[2] ? "(/.*)?" : ""}$`).test(abs);
+    }
     return m[2] ? abs === root || abs.startsWith(`${root}/`) : abs === root;
   });
 }
@@ -204,18 +211,68 @@ describe("fileDenyRules with one soft rule", () => {
 
 describe("fileDenyRules with a soft rule in a huge projects folder (spawn E2BIG)", () => {
   const rule = (h: string) => `Read(/${pathMod.join(h, ".claude-ds", "projects", "app")}/**)`;
+  const runFolder = (i: number, project = "app") =>
+    `-home-clawbox-clawbox-data-code-projects-${project}--clawbox-worktrees-run-${String(i).padStart(8, "0")}`;
   /** `count` project folders named the way worktree runs leave them. */
-  function fillProjects(count: number) {
+  function fillProjects(count: number, project: (i: number) => string = () => "app") {
     for (let i = 0; i < count; i++) {
-      const name = `-home-clawbox-clawbox-data-code-projects-app--clawbox-worktrees-run-${String(i).padStart(8, "0")}`;
-      fsSync.mkdirSync(pathMod.join(home, ".claude-ds", "projects", name));
+      fsSync.mkdirSync(pathMod.join(home, ".claude-ds", "projects", runFolder(i, project(i))));
     }
   }
 
-  it("denies the whole harness folder once the listing would be too large", async () => {
+  it("opens the named project beside 5,000 worktree folders, and nothing else", async () => {
+    fillProjects(5000);
+    const { fileDenyRules } = await import("@/lib/coding-agent");
+    const rules = fileDenyRules([rule(home)]);
+    const harness = pathMod.join(home, ".claude-ds");
+    const projects = pathMod.join(harness, "projects");
+    expect(rules.reduce((sum, r) => sum + r.length + 1, 0)).toBeLessThan(256 * 1024);
+    expect(denied(rules, pathMod.join(projects, "app"))).toBe(false);
+    expect(denied(rules, pathMod.join(projects, "app", "memory", "notes.md"))).toBe(false);
+    expect(denied(rules, pathMod.join(projects, "other", "memory", "notes.md"))).toBe(true);
+    for (const i of [0, 2500, 4999]) {
+      expect(denied(rules, pathMod.join(projects, runFolder(i), "memory", "notes.md")), runFolder(i)).toBe(true);
+    }
+    expect(denied(rules, pathMod.join(harness, ".credentials.json"))).toBe(true);
+    // Every file tool gets the wildcards, not just the ones that open by name.
+    const shared = rules.filter((r) => r.includes("/projects/app[") && r.endsWith("*/**)")).map((r) => r.split("(")[0]);
+    expect(shared.sort()).toEqual(["Edit", "Glob", "Grep", "NotebookEdit", "Read", "Write"]);
+  });
+
+  it("opens it beside 3,500 folders of different projects, and shuts every kind of neighbour", async () => {
+    fillProjects(3500, (i) => `app${i}`);
+    const { fileDenyRules } = await import("@/lib/coding-agent");
+    const projects = pathMod.join(home, ".claude-ds", "projects");
+    // One open name is the beginning of the other.
+    const open = ["app", "app-web"];
+    // Beginnings of an open name, longer names, another case, an odd character.
+    const shut = ["a", "app-", "app-we", "app-web2", "app-web--clawbox-worktrees-run-1", "app-worker", "apple", "App2", "aXp", ".cache", "app.bak", "app_x"];
+    for (const name of [...open, ...shut]) fsSync.mkdirSync(pathMod.join(projects, name), { recursive: true });
+    const rules = fileDenyRules(open.map((name) => `Read(/${pathMod.join(projects, name)}/**)`));
+    expect(rules.reduce((sum, r) => sum + r.length + 1, 0)).toBeLessThan(256 * 1024);
+    for (const name of open) expect(denied(rules, pathMod.join(projects, name, "x.md")), name).toBe(false);
+    for (const name of [...shut, runFolder(7, "app7")]) expect(denied(rules, pathMod.join(projects, name, "x.md")), name).toBe(true);
+    // A project that only appears while the run works is shut as well.
+    expect(denied(rules, pathMod.join(projects, "later", "x.md"))).toBe(true);
+  });
+
+  it("opens one worktree folder and none of its siblings", async () => {
+    fillProjects(3500);
+    const { fileDenyRules } = await import("@/lib/coding-agent");
+    const projects = pathMod.join(home, ".claude-ds", "projects");
+    const rules = fileDenyRules([`Read(/${pathMod.join(projects, runFolder(1))}/**)`]);
+    expect(denied(rules, pathMod.join(projects, runFolder(1), "x.md"))).toBe(false);
+    for (const i of [0, 2, 10, 3499]) expect(denied(rules, pathMod.join(projects, runFolder(i), "x.md")), runFolder(i)).toBe(true);
+  });
+
+  it("denies the whole harness folder once even the shorter list would be too large", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      fillProjects(3500);
+      // Names no slug has: each one has to be listed by itself.
+      fillProjects(3500, () => "app");
+      for (const name of fsSync.readdirSync(pathMod.join(home, ".claude-ds", "projects"))) {
+        if (name !== "app") fsSync.renameSync(pathMod.join(home, ".claude-ds", "projects", name), pathMod.join(home, ".claude-ds", "projects", `_${name}`));
+      }
       const { fileDenyRules } = await import("@/lib/coding-agent");
       const rules = fileDenyRules([rule(home)]);
       const harness = pathMod.join(home, ".claude-ds");

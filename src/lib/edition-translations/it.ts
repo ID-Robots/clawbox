@@ -1817,6 +1817,10 @@ export const it: Record<string, string> = {
   "chat.allowanceGeneric": "Il messaggio non è andato a buon fine: è stato raggiunto un limite di utilizzo di ClawBox AI.",
   "chat.allowanceExtraUsage": "Per continuare prima, aggiungi un pacchetto di utilizzo extra: {url}",
   "chat.modelUnavailableNoQuota": "Il messaggio non è andato a buon fine: {model} non è disponibile su questo account {provider}; il suo limite di richieste è 0, quindi non c'è ancora credito API né quota per questo modello. Scegli un altro modello nell'intestazione oppure aggiungi credito su {console}, poi invialo di nuovo.",
+  "chat.modelUnavailablePlanLimitWeekly": "Il messaggio non è andato a buon fine: {model} ha raggiunto il limite settimanale con {provider}.",
+  "chat.modelUnavailablePlanLimitFiveHour": "Il messaggio non è andato a buon fine: {model} ha raggiunto il limite di 5 ore con {provider}.",
+  "chat.modelUnavailablePlanLimitUsage": "Il messaggio non è andato a buon fine: {model} ha raggiunto il limite di utilizzo con {provider}.",
+  "chat.modelUnavailablePlanLimitSwitch": "Per continuare subito, scegli un altro modello nell'intestazione della chat o un altro provider in Impostazioni, alla voce Provider.",
   "chat.modelUnavailableZeroQuota": "{model} non è disponibile su questo account {provider}: il suo limite di richieste è 0 (non c'è ancora credito API né quota per questo modello).",
   "chat.modelUnavailableNotFound": "{provider} non offre più {model} a questo account.",
   "chat.modelUnavailableResent": "Ho spostato la chat su {fallback} e ho inviato di nuovo il tuo messaggio.",
@@ -1950,6 +1954,8 @@ export const it: Record<string, string> = {
   "settings.anthropicAccounts.chatNoAccount": "Nessun account Claude di questo box può rispondere. Autenticane di nuovo uno in Impostazioni → Provider.",
   "settings.anthropicAccounts.chatThrottled": "Anthropic sta limitando per poco questo account Claude. ClawBox invierà di nuovo il tuo messaggio tra un minuto.",
   "settings.anthropicAccounts.chatSwitching": "Quell'account Claude non ha potuto rispondere. ClawBox sta passando all'account successivo e invierà di nuovo il tuo messaggio.",
+  "settings.anthropicAccounts.weeklyWarningAll": "L'account Claude «{account}» ha usato il {percent}% del suo limite settimanale per tutti i modelli. Si azzera: {time}. Per cambiare, usa il selettore del modello nella chat o Impostazioni → Provider.",
+  "settings.anthropicAccounts.weeklyWarningModel": "L'account Claude «{account}» ha usato il {percent}% del suo limite settimanale per {model}. Si azzera: {time}. Per cambiare, usa il selettore del modello nella chat o Impostazioni → Provider.",
 
   // Un'esecuzione in attesa perché tutti gli account Anthropic sono limitati, e
   // i passaggi della cronologia per il cambio di account (TASK-902).

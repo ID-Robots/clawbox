@@ -1806,6 +1806,10 @@ export const nl: Record<string, string> = {
   "chat.allowanceGeneric": "Dat bericht is niet verstuurd — een gebruikslimiet van ClawBox AI is bereikt.",
   "chat.allowanceExtraUsage": "Om eerder verder te gaan, voeg een extra gebruikspakket toe: {url}",
   "chat.modelUnavailableNoQuota": "Dat bericht is niet verstuurd — {model} is niet beschikbaar voor dit {provider}-account: de aanvraaglimiet is 0, dus er is nog geen API-tegoed of quotum voor dit model. Kies bovenaan een ander model of voeg tegoed toe op {console} en verstuur het daarna opnieuw.",
+  "chat.modelUnavailablePlanLimitWeekly": "Dat bericht is niet verstuurd — {model} heeft de weeklimiet bij {provider} bereikt.",
+  "chat.modelUnavailablePlanLimitFiveHour": "Dat bericht is niet verstuurd — {model} heeft de 5-uurslimiet bij {provider} bereikt.",
+  "chat.modelUnavailablePlanLimitUsage": "Dat bericht is niet verstuurd — {model} heeft de gebruikslimiet bij {provider} bereikt.",
+  "chat.modelUnavailablePlanLimitSwitch": "Kies bovenaan de chat een ander model, of een andere provider in Instellingen, onder Providers, om nu verder te gaan.",
   "chat.modelUnavailableZeroQuota": "{model} is niet beschikbaar voor dit {provider}-account — de aanvraaglimiet is 0 (nog geen API-tegoed of quotum voor dit model).",
   "chat.modelUnavailableNotFound": "{provider} biedt {model} niet meer aan voor dit account.",
   "chat.modelUnavailableResent": "De chat is overgezet naar {fallback} en je bericht is opnieuw verstuurd.",
@@ -1939,6 +1943,8 @@ export const nl: Record<string, string> = {
   "settings.anthropicAccounts.chatNoAccount": "Geen enkel Claude-account op deze box kan antwoorden. Verifieer er een opnieuw via Instellingen → Providers.",
   "settings.anthropicAccounts.chatThrottled": "Anthropic beperkt dit Claude-account even. ClawBox verstuurt je bericht over een minuut opnieuw.",
   "settings.anthropicAccounts.chatSwitching": "Dat Claude-account kon niet antwoorden. ClawBox gaat over op het volgende account en verstuurt je bericht opnieuw.",
+  "settings.anthropicAccounts.weeklyWarningAll": "Claude-account \"{account}\" heeft {percent}% van de weeklimiet voor alle modellen gebruikt. Reset: {time}. Wisselen kan met de modelkeuze in de chat of via Instellingen → Providers.",
+  "settings.anthropicAccounts.weeklyWarningModel": "Claude-account \"{account}\" heeft {percent}% van de weeklimiet voor {model} gebruikt. Reset: {time}. Wisselen kan met de modelkeuze in de chat of via Instellingen → Providers.",
 
   // Een run die wacht omdat elk Anthropic-account beperkt is, en de stappen op
   // de tijdlijn voor het wisselen van account (TASK-902).

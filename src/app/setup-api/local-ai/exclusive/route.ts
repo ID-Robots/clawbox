@@ -32,6 +32,7 @@ import { disarmLocalToolSearch, localToolSearchArmOps, localToolSearchDisarmNeed
 import { disarmLocalCompactionModel, isClawboxCompactionModel } from "@/lib/local-compaction-model";
 import { notifyProviderSetChanged } from "@/app/setup-api/ai-models/catalog/route";
 import { clawboxAiNonChatModelReason, isClawboxAiNonChatModelRef } from "@/lib/clawbox-ai-models";
+import { hasOwnerSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 const SAVED_PRIMARY_KEY = "local_only_saved_primary";
@@ -362,29 +363,14 @@ async function restoreSessionOverrides(
   return { complete, sessionsKept };
 }
 
-// Local-only mode is built entirely out of OpenClaw CLI calls: it flips
+// Everything above and below is OpenClaw's half: it flips
 // `agents.defaults.model.primary`, empties `fallbacks`, and repoints every
-// session (gateway `sessions.patchMany`, or the legacy sessions.json). Hermes
-// has none of those —
-// `hermes-local-ai.ts` can install and remove a local provider but has no
-// fallback chain to make exclusive, so there is nothing here to port.
-//
-// Ungated, every call reached `runOpenclawConfigSetBatch`, which throws
-// `OpenclawUnavailableError`, which the catch-all turned into a 500 whose body
-// SettingsApp painted verbatim into a red banner: "The OpenClaw CLI is not
-// available on this edition." That is the product telling a Hermes owner about
-// our internals, in an error colour, for a control we chose to show them.
-//
-// Refusing with `supported: false` lets the UI hide the card instead — and the
-// refusal is stated the same way `whatsapp/configure` states its own.
-const UNSUPPORTED = {
-  error: "Local-only mode is an OpenClaw feature; this edition does not have it.",
-  supported: false,
-} as const;
-
+// session. A box with no OpenClaw gateway has none of those; its half is
+// Hermes' managed config layer (src/lib/hermes-local-only.ts).
 export async function GET() {
   if (gatewayIsAbsent()) {
-    return NextResponse.json({ enabled: false, ...UNSUPPORTED });
+    const { hermesLocalOnlyOn } = await import("@/lib/hermes-local-only");
+    return NextResponse.json({ enabled: await hermesLocalOnlyOn() });
   }
   const enabled = !!(await get(MODE_KEY));
   return NextResponse.json({ enabled });
@@ -395,17 +381,50 @@ export async function GET() {
  * saving or removing the external engine each check the other's state, so
  * they must not overlap (src/lib/local-ai-transition-lock.ts).
  */
-export function POST(request: Request) {
+export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
+  }
+  // The proxy also admits the assistant's own token, and this switch is what keeps the assistant off the cloud.
+  if (!(await hasOwnerSession(request))) {
+    return NextResponse.json({ error: "Only the owner can switch Local-only mode.", code: "owner_only" }, { status: 403 });
   }
   return withLocalAiTransitionLock(() => postLocalOnly(request));
 }
 
-async function postLocalOnly(request: Request) {
-  if (gatewayIsAbsent()) {
-    return NextResponse.json(UNSUPPORTED, { status: 501 });
+function externalEngineRefusal() {
+  return NextResponse.json(
+    {
+      error: "Local-only mode keeps every conversation on this box, so it is not available while an external AI engine is the Local AI.",
+      code: "external_engine_selected",
+    },
+    { status: 409 },
+  );
+}
+
+async function postHermesLocalOnly(enabled: boolean) {
+  const { HermesLocalOnlyError, hermesLocalOnlyOn, turnHermesLocalOnlyOff, turnHermesLocalOnlyOn } = await import("@/lib/hermes-local-only");
+  try {
+    if (enabled && (await externalEngineSelected())) return externalEngineRefusal();
+    // ON over a mode that is on has nothing to do; OFF always runs, so a
+    // switch-on that never finished can be left too.
+    if (enabled && (await hermesLocalOnlyOn())) return NextResponse.json({ enabled });
+    // The swap asked whether the mode is on before it started; OpenClaw would take over a layer it does not know.
+    if (enabled && (await (await import("@/lib/harness-swap")).swapInProgress()).inProgress) {
+      throw new HermesLocalOnlyError(409, "The harness is being changed on this ClawBox. Try again when that has finished.", "harness_swap_running");
+    }
+    return NextResponse.json({ enabled, ...(await (enabled ? turnHermesLocalOnlyOn() : turnHermesLocalOnlyOff())) });
+  } catch (err) {
+    const refused = err instanceof HermesLocalOnlyError ? err : null;
+    if (!refused) console.error("[local-only] the Hermes switch failed:", err);
+    return NextResponse.json(
+      { error: refused?.message ?? "Failed to toggle local-only mode", ...(refused?.code ? { code: refused.code } : {}) },
+      { status: refused?.status ?? 500 },
+    );
   }
+}
+
+async function postLocalOnly(request: Request) {
   let body: { enabled?: boolean };
   try {
     body = await request.json();
@@ -416,6 +435,8 @@ async function postLocalOnly(request: Request) {
   if (typeof body.enabled !== "boolean") {
     return NextResponse.json({ error: "enabled (boolean) is required" }, { status: 400 });
   }
+
+  if (gatewayIsAbsent()) return postHermesLocalOnly(body.enabled);
 
   try {
     const currentMode = !!(await get(MODE_KEY));
@@ -431,15 +452,7 @@ async function postLocalOnly(request: Request) {
     if (body.enabled) {
       // Local-only promises that no conversation leaves this box; an external
       // engine is by definition somewhere else (TASK-2376).
-      if (await externalEngineSelected()) {
-        return NextResponse.json(
-          {
-            error: "Local-only mode keeps every conversation on this box, so it is not available while an external AI engine is the Local AI.",
-            code: "external_engine_selected",
-          },
-          { status: 409 },
-        );
-      }
+      if (await externalEngineSelected()) return externalEngineRefusal();
       const localModel = (await get("local_ai_model")) as string | undefined;
       if (!localModel) {
         return NextResponse.json({ error: "Local AI is not configured" }, { status: 400 });
@@ -676,7 +689,7 @@ async function postLocalOnly(request: Request) {
     // ConfigMutationConflictError mid-toggle reaches this catch — and the
     // catch-all below paints whatever it is given verbatim into the panel's
     // red banner, which is exactly how "The OpenClaw CLI is not available on
-    // this edition." once reached a Hermes owner (see UNSUPPORTED above). The
+    // this edition." once reached a Hermes owner. The
     // conflict's own wording is worse: it is an instruction to re-run a
     // command the owner has never typed, about a file they do not know exists.
     //

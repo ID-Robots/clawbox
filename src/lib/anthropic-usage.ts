@@ -77,6 +77,8 @@ export interface AnthropicUsageReading {
    * meter; null where the answer had no such window.
    */
   utilization: { fiveHour: number | null; sevenDay: number | null };
+  /** The account's own week, percent and reset of the SAME meter (`seven_day`, else `weekly_all`); null where the answer had neither. */
+  accountWeek?: { percent: number; resetsAt: number | null } | null;
   /** The account's own windows, as read (both shapes). Optional only for a reading made before TASK-2141. */
   windows?: AnthropicUsageWindow[];
   /** The model weeks (`weekly_scoped`), the headline or not. Optional as `windows` is. */
@@ -163,7 +165,7 @@ export function parseAnthropicUsage(body: unknown): AnthropicUsageReading {
     else add(percent, window.resets_at, "weekly");
   }
   let session: number | null = null;
-  let week: number | null = null;
+  let week: { percent: number; resetsAt: number | null } | null = null;
   for (const limit of Array.isArray(usage.limits) ? usage.limits : []) {
     // Not `is_active === false`: that is a meter the server did not pick for its headline, not one that is off.
     if (!isRecord(limit)) continue;
@@ -183,7 +185,7 @@ export function parseAnthropicUsage(body: unknown): AnthropicUsageReading {
     const isSession = SESSION_KINDS.has(kind) || (!ACCOUNT_WEEK_KINDS.has(kind) && group === "session");
     add(percent, limit.resets_at, isSession ? "session" : "weekly", refused);
     if (isSession) session = Math.max(session ?? 0, percent);
-    if (kind === "weekly_all") week = Math.max(week ?? 0, percent);
+    if (kind === "weekly_all" && (!week || percent > week.percent)) week = { percent, resetsAt: parseReset(limit.resets_at) };
   }
   for (const legacy of legacyWeeks) {
     if (!models.some((m) => m.family === legacy.family)) models.push(legacy);
@@ -192,12 +194,15 @@ export function parseAnthropicUsage(body: unknown): AnthropicUsageReading {
   const spent = full.length > 0 ? full : windows.filter((w) => w.kind === "session" && w.percent >= SESSION_REFUSES_PERCENT);
   const resets = spent.map((w) => w.resetsAt).filter((at): at is number => at !== null);
   const legacy = (window: unknown) => (isRecord(window) ? percentOf(window.utilization) : null);
+  const sevenDay = legacy(usage.seven_day);
+  const accountWeek = sevenDay !== null && isRecord(usage.seven_day) ? { percent: sevenDay, resetsAt: parseReset(usage.seven_day.resets_at) } : week;
   const extra = isRecord(usage.extra_usage) ? usage.extra_usage : null;
   return {
     exhausted: spent.length > 0,
     resetsAt: resets.length > 0 ? Math.max(...resets) : null,
     kind: spent.some((w) => w.kind === "weekly") ? "weekly" : "session",
-    utilization: { fiveHour: legacy(usage.five_hour) ?? session, sevenDay: legacy(usage.seven_day) ?? week },
+    utilization: { fiveHour: legacy(usage.five_hour) ?? session, sevenDay: accountWeek?.percent ?? null },
+    accountWeek,
     windows,
     models,
     extraUsage: extra && (typeof extra.is_enabled === "boolean" || typeof extra.spend_limit_reached === "boolean")

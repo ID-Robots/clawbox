@@ -228,7 +228,12 @@ export async function noteClawaiCredentialRefused(status: number, generation: nu
   // One store write per refusal WINDOW, not per refused request: the second
   // caller through here inside the window has nothing new to say, and this runs
   // on the picture and microphone paths.
-  if (!alreadyRemembered) await persistClawaiCredentialRefusal();
+  if (alreadyRemembered) return;
+  await persistClawaiCredentialRefusal();
+  // Channel voice notes on Hermes go back to a key of the owner's own there, if
+  // that is all this box has left (TASK-3994). Not waited for.
+  if (readEdition() === "openclaw") return;
+  void import("@/lib/stt-channel").then(({ reconcileHermesChannelAudio }) => reconcileHermesChannelAudio()).catch(() => {});
 }
 
 /**

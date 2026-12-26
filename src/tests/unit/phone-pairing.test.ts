@@ -43,7 +43,8 @@ import {
   forgetPairedDevices,
   listPairedDevices,
   ownerPushDevices,
-  PAIRED_SESSION_SECONDS,
+  PAIRED_IDLE_SECONDS,
+  PAIRED_MAX_SECONDS,
   PAIRING_RATE_LIMIT,
   PAIRING_TOKEN_TTL_MS,
   PAIRING_TOKENS_CONFIG_KEY,
@@ -74,7 +75,7 @@ function cookieIdentity(claims: Record<string, unknown>) {
 }
 
 beforeEach(() => {
-  // Listing and revoking judge a row's 24 h by the clock: the tests' clock is T0.
+  // Listing and revoking judge a row's limits by the clock: the tests' clock is T0.
   vi.useFakeTimers({ now: T0, toFake: ["Date"] });
   store.clear();
   registry.clear();
@@ -401,15 +402,24 @@ describe("a device row is kept only while a cookie could still use it", () => {
     expect(listedIds()).toEqual([]);
   });
 
-  it("drops a phone whose 24 h session is over: unlisted then, gone with the next write", async () => {
+  it("drops a phone past its idle limit: unlisted then, gone with the next write", async () => {
     const old = (await redeemPairingToken(await make(OWNER), PHONE_UA, T0))!.deviceId;
-    const end = T0 + PAIRED_SESSION_SECONDS * 1000;
+    const end = T0 + PAIRED_IDLE_SECONDS * 1000;
     expect((await listPairedDevices(OWNER, end - 60_000)).map((d) => d.id)).toEqual([old]);
     expect(await listPairedDevices(OWNER, end + 2 * 60_000)).toEqual([]);
     expect(await listPairedDevices(ALICE, end + 2 * 60_000)).toEqual([]);
 
     const fresh = (await redeemPairingToken(await make(ALICE, end + 2 * 60_000), PHONE_UA, end + 2 * 60_000))!.deviceId;
     expect(listedIds()).toEqual([fresh]);
+  });
+
+  it("lists a phone in use past its idle limit, and drops it at its maximum age", async () => {
+    const id = (await redeemPairingToken(await make(OWNER), PHONE_UA, T0))!.deviceId;
+    const end = T0 + PAIRED_MAX_SECONDS * 1000;
+    for (let at = T0; at < end; at += PAIRED_IDLE_SECONDS * 500) await touchPairedDevice(id, at);
+    await touchPairedDevice(id, end - 60_000);
+    expect((await listPairedDevices(OWNER, end - 60_000)).map((d) => d.id)).toEqual([id]);
+    expect(await listPairedDevices(OWNER, end + 2 * 60_000)).toEqual([]);
   });
 
   it("keeps every member's row when the user registry cannot be read, and shows none of them", async () => {
@@ -502,7 +512,7 @@ describe("notifications on a paired phone (TASK-3704)", () => {
   it("a phone past its session is never sent to, and goes with its subscription at the next write", async () => {
     const old = await ownerPhone();
     await setPairedDevicePush(old, PUSH);
-    const end = T0 + PAIRED_SESSION_SECONDS * 1000 + 2 * 60_000;
+    const end = T0 + PAIRED_IDLE_SECONDS * 1000 + 2 * 60_000;
     expect(await ownerPushDevices(end)).toEqual([]);
     expect(await setPairedDevicePush(old, PUSH, end)).toBe(false);
     await redeemPairingToken(await make(ALICE, end), PHONE_UA, end);
@@ -590,7 +600,7 @@ describe("a paired phone's re-minted cookie", () => {
   it("lives what the cookie it replaces has left, never more", () => {
     const nowSec = Math.floor(T0 / 1000);
     expect(pairedCookieSeconds(nowSec + 600, T0)).toBe(600);
-    expect(pairedCookieSeconds(nowSec + PAIRED_SESSION_SECONDS, T0)).toBe(PAIRED_SESSION_SECONDS);
+    expect(pairedCookieSeconds(nowSec + PAIRED_IDLE_SECONDS, T0)).toBe(PAIRED_IDLE_SECONDS);
     expect(pairedCookieSeconds(nowSec - 5, T0)).toBe(1);
     expect(pairedCookieSeconds(undefined, T0)).toBe(1);
   });

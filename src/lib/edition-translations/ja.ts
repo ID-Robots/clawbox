@@ -1807,6 +1807,10 @@ export const ja: Record<string, string> = {
   "chat.allowanceGeneric": "メッセージを送信できませんでした — ClawBox AI の利用上限に達しました。",
   "chat.allowanceExtraUsage": "それまでに続けるには、追加利用パックを追加してください: {url}",
   "chat.modelUnavailableNoQuota": "メッセージを送信できませんでした — この {provider} アカウントでは {model} を利用できません。リクエスト上限が 0 で、このモデル用の API クレジットやクォータがまだありません。ヘッダーで別のモデルを選ぶか、{console} でクレジットを追加してから、もう一度送信してください。",
+  "chat.modelUnavailablePlanLimitWeekly": "メッセージを送信できませんでした — {model} は {provider} の週間上限に達しました。",
+  "chat.modelUnavailablePlanLimitFiveHour": "メッセージを送信できませんでした — {model} は {provider} の 5 時間の上限に達しました。",
+  "chat.modelUnavailablePlanLimitUsage": "メッセージを送信できませんでした — {model} は {provider} の利用上限に達しました。",
+  "chat.modelUnavailablePlanLimitSwitch": "今すぐ続けるには、チャットのヘッダーで別のモデルを選ぶか、「設定」の「プロバイダー」で別のプロバイダーを選んでください。",
   "chat.modelUnavailableZeroQuota": "この {provider} アカウントでは {model} を利用できません — リクエスト上限が 0 です(このモデル用の API クレジットやクォータがまだありません)。",
   "chat.modelUnavailableNotFound": "{provider} はこのアカウントに {model} を提供しなくなりました。",
   "chat.modelUnavailableResent": "チャットを {fallback} に切り替え、メッセージを再送信しました。",
@@ -1939,6 +1943,8 @@ export const ja: Record<string, string> = {
   "settings.anthropicAccounts.chatNoAccount": "このボックスで応答できる Claude アカウントがありません。設定 → プロバイダーでいずれかを再認証してください。",
   "settings.anthropicAccounts.chatThrottled": "Anthropic がこの Claude アカウントを一時的にレート制限しています。ClawBox が 1 分後にメッセージを再送信します。",
   "settings.anthropicAccounts.chatSwitching": "その Claude アカウントは応答できませんでした。ClawBox が次のアカウントに切り替えて、メッセージを再送信します。",
+  "settings.anthropicAccounts.weeklyWarningAll": "Claude アカウント「{account}」は、全モデル共通の週間上限の {percent}% を使いました。リセット: {time}。切り替えるには、チャットのモデル選択か 設定 → プロバイダー を使ってください。",
+  "settings.anthropicAccounts.weeklyWarningModel": "Claude アカウント「{account}」は、{model} の週間上限の {percent}% を使いました。リセット: {time}。切り替えるには、チャットのモデル選択か 設定 → プロバイダー を使ってください。",
 
   // すべての Anthropic アカウントが上限に達して待機している実行と、アカウント
   // 切り替えのタイムライン上のステップ（TASK-902）。

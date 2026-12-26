@@ -138,6 +138,11 @@ if [ ! -x "$HERMES_BIN" ]; then
   exit 0
 fi
 
+# Everything below writes the owner's own config. Under Local-only mode's layer
+# (TASK-3993) Hermes drops what the layer holds from each file it saves, and this
+# script makes it save at every boot; a directory that is not there is no layer.
+export HERMES_MANAGED_DIR=/nonexistent
+
 if [ ! -f "$MCP_ENTRY" ]; then
   log "ERROR: MCP entry point missing: $MCP_ENTRY"
   exit 1
@@ -244,7 +249,10 @@ HERMES_PLUGINS_DIR="${HERMES_PLUGINS_DIR:-${HERMES_HOME:-$HOME_DIR/.hermes}/plug
 EMAIL_HOOK_DST="$HERMES_PLUGINS_DIR/$EMAIL_HOOK_PLUGIN"
 EMAIL_HOOK_INSTALLED=0
 
-if [ -f "$EMAIL_HOOK_SRC/__init__.py" ] && [ -f "$EMAIL_HOOK_SRC/plugin.yaml" ] \
+# --config-only (a speech setting was saved) leaves this and every plugin below as
+# the last start installed it: a copy that failed would take a working guard away.
+if [ "${1:-}" = "--config-only" ]; then :
+elif [ -f "$EMAIL_HOOK_SRC/__init__.py" ] && [ -f "$EMAIL_HOOK_SRC/plugin.yaml" ] \
   && [ -f "$EMAIL_HOOK_SRC/email_directives.py" ] && [ -f "$EMAIL_HOOK_SRC/approvals.py" ] \
   && [ -f "$EMAIL_HOOK_SRC/update_commands.py" ] && [ -f "$EMAIL_HOOK_SRC/decision_commands.py" ] \
   && [ -f "$EMAIL_HOOK_SRC/exec_approvals.py" ]; then
@@ -314,7 +322,8 @@ LEAN_PLUGIN_DST="$HERMES_PLUGINS_DIR/$LEAN_PLUGIN"
 LEAN_PLUGIN_SOURCES=("$LEAN_PLUGIN_SRC/__init__.py" "$LEAN_PLUGIN_SRC/plugin.yaml" "$LEAN_PLUGIN_SRC/local_lean.py")
 LEAN_PLUGIN_INSTALLED=0
 
-if ! cat "${LEAN_PLUGIN_SOURCES[@]}" >/dev/null 2>&1; then
+if [ "${1:-}" = "--config-only" ]; then :
+elif ! cat "${LEAN_PLUGIN_SOURCES[@]}" >/dev/null 2>&1; then
   log "WARNING: $LEAN_PLUGIN_SRC is not a complete, readable plugin — leaving whatever is already installed in place; turns on the local model keep Hermes' full prompt"
 elif mkdir -p "$LEAN_PLUGIN_DST" 2>/dev/null && cp -f "${LEAN_PLUGIN_SOURCES[@]}" "$LEAN_PLUGIN_DST/" 2>/dev/null; then
   rm -rf "$LEAN_PLUGIN_DST/__pycache__" 2>/dev/null || true
@@ -347,7 +356,8 @@ STAFF_GUARD_DST="$HERMES_PLUGINS_DIR/$STAFF_GUARD_PLUGIN"
 STAFF_GUARD_SOURCES=("$STAFF_GUARD_SRC/__init__.py" "$STAFF_GUARD_SRC/plugin.yaml" "$STAFF_GUARD_SRC/staff_guard.py" "$PROJECT_DIR/config/org-staff-policy.json")
 STAFF_GUARD_INSTALLED=0
 
-if ! cat "${STAFF_GUARD_SOURCES[@]}" >/dev/null 2>&1; then
+if [ "${1:-}" = "--config-only" ]; then :
+elif ! cat "${STAFF_GUARD_SOURCES[@]}" >/dev/null 2>&1; then
   log "WARNING: $STAFF_GUARD_SRC is not a complete, readable plugin — leaving whatever is already installed in place; a member of staff's file tools are held only by their profile's toolsets"
 elif mkdir -p "$STAFF_GUARD_DST" 2>/dev/null && cp -f "${STAFF_GUARD_SOURCES[@]}" "$STAFF_GUARD_DST/" 2>/dev/null \
   && python3 -c 'import json,sys; print(json.dumps({"attachments": sys.argv[1], "mediaOwners": sys.argv[2]}))' "$PROJECT_DIR/data/chat-media/chat-attachments" "$PROJECT_DIR/data/chat-media-owners.json" > "$STAFF_GUARD_DST/clawbox-paths.json" 2>/dev/null; then
@@ -373,7 +383,8 @@ SPEND_CAP_DST="$HERMES_PLUGINS_DIR/$SPEND_CAP_PLUGIN"
 SPEND_CAP_SOURCES=("$SPEND_CAP_SRC/__init__.py" "$SPEND_CAP_SRC/plugin.yaml" "$SPEND_CAP_SRC/spend_cap.py")
 SPEND_CAP_INSTALLED=0
 
-if ! cat "${SPEND_CAP_SOURCES[@]}" >/dev/null 2>&1; then
+if [ "${1:-}" = "--config-only" ]; then :
+elif ! cat "${SPEND_CAP_SOURCES[@]}" >/dev/null 2>&1; then
   log "WARNING: $SPEND_CAP_SRC is not a complete, readable plugin — leaving whatever is already installed in place; no agent's spending cap is enforced"
 elif mkdir -p "$SPEND_CAP_DST" 2>/dev/null && cp -f "${SPEND_CAP_SOURCES[@]}" "$SPEND_CAP_DST/" 2>/dev/null \
   && python3 -c 'import json,sys; print(json.dumps({"caps": sys.argv[1], "token": sys.argv[2], "apiBase": sys.argv[3]}))' "$PROJECT_DIR/data/agent-spend-caps.json" "$PROJECT_DIR/data/.mcp-token" "$API_BASE" > "$SPEND_CAP_DST/clawbox-paths.json" 2>/dev/null; then
@@ -456,9 +467,13 @@ export CLAWBOX_HERMES_SKILLS_DIR="$PROJECT_DIR/config/hermes-skills"
 if [ -f "$CLAWBOX_SCULTA_ENTRY" ] && [ -n "$CLAWBOX_SCULTA_NODE" ]; then
   mkdir -p "$CLAWBOX_SCULTA_MODELS_DIR" 2>/dev/null || true
 fi
+# What Hermes runs for a channel voice note, for the `stt` block below.
+CLAWBOX_STT_COMMAND=""
+[ -n "$CLAWBOX_SCULTA_NODE" ] && CLAWBOX_STT_COMMAND="$(printf '%q %q %q' "$CLAWBOX_SCULTA_NODE" "$PROJECT_DIR/scripts/hermes-stt.mjs" "$API_BASE") {input_path}"
+export CLAWBOX_STT_COMMAND
 
 python3 - <<'PY'
-import ast, json, os, sys, tempfile
+import ast, glob, json, os, re, sys, tempfile
 
 try:
     import yaml
@@ -1301,6 +1316,75 @@ if repaired_enabled and image_plugin and image_plugin in (names or []):
         print("[register-mcp] re-armed image_gen.provider — the plugin list was repaired "
               "and the ClawBox AI backend is installed; hermes loads it at its next start")
 
+# ── Voice notes on Hermes' channels (TASK-3994). ───────────────────────────
+# Hermes transcribes a Telegram, WhatsApp or Discord voice note itself, and on a
+# ClawBox it finds nothing to do it with: no whisper in its own environment and
+# no key it knows. The `clawbox` command provider (the pattern of
+# `tts.providers.clawbox-local`) asks the route the chat microphone uses, so the
+# owner's engine, its fallback and the local-only AI lock are read for each voice
+# note and nothing here has to follow them. What somebody set up stays, and so
+# does what Hermes picks by itself, a transcription key or a faster-whisper of
+# the owner's, while this box has no engine to offer instead.
+def hermes_can_transcribe_itself():
+    hermes_home = os.path.dirname(cfg_path)
+    # Its environment: beside the checkout, or a generation under installs/.
+    if any(glob.glob(os.path.join(hermes_home, env, "lib/python3*/site-packages/faster_whisper"))
+           for env in ("hermes-agent/venv", "installs/*/environments/*/venv")):
+        return True
+    for name, pattern in (
+        (".env", r"(?m)^\s*(?:export\s+)?(?:GROQ_API_KEY|VOICE_TOOLS_OPENAI_KEY|OPENAI_API_KEY|MISTRAL_API_KEY"
+                 r"|XAI_API_KEY|ELEVENLABS_API_KEY|DEEPINFRA_API_KEY|HERMES_LOCAL_STT_COMMAND)[ \t]*=[ \t]*[\"']?[^\s\"'#]"),
+        ("auth.json", r'"(?:groq|openai|openai-api|mistral|xai|xai-oauth|elevenlabs|deepinfra)"\s*:\s*\[\s*\{'),
+    ):
+        try:
+            with open(os.path.join(hermes_home, name), encoding="utf-8") as fh:
+                if re.search(pattern, fh.read()):
+                    return True
+        except (OSError, ValueError):
+            pass
+    return False
+
+
+def clawbox_can_transcribe():
+    # Both files `localSttInstalled` asks for (src/lib/stt-local.ts).
+    if all(os.path.isfile(os.path.expanduser(f)) for f in (
+            "~/.config/systemd/user/whisper-server.service", "~/.openclaw/workspace/scripts/stt-client.py")):
+        return True
+    try:
+        with open(os.environ.get("CLAWBOX_DEVICE_STORE") or "", encoding="utf-8") as fh:
+            store = json.load(fh)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        store = None
+    # Under the lock Hermes must not pick a cloud by itself either, and a store
+    # that cannot be read is a locked one (`cloudAiLockOn`).
+    return (not isinstance(store, dict) or store.get("ai_cloud_lock") in (True, "pinned")
+            or isinstance(store.get("stt_endpoint"), dict)
+            or (not _clawai_refusal and str(store.get("clawai_token") or "").startswith("claw_")))
+
+
+stt_entry = {"type": "command", "command": os.environ.get("CLAWBOX_STT_COMMAND") or ""}
+stt_cfg = cfg.get("stt") or {}
+if stt_entry["command"] and isinstance(stt_cfg, dict) and not stt_cfg.get("use_gateway"):
+    stt_provider = str(stt_cfg.get("provider") or "").strip()
+    stt_providers = stt_cfg.get("providers") or {}
+    # A key or a server address in the block itself is a choice as well.
+    stt_set_up = any(isinstance(v, dict) and (v.get("api_key") or v.get("base_url")) for v in stt_cfg.values())
+    if (stt_provider or ("own" if stt_set_up else "clawbox")) != "clawbox" or not isinstance(stt_providers, dict):
+        pass  # somebody's choice, not this script's to move
+    elif hermes_can_transcribe_itself() and not clawbox_can_transcribe():
+        if stt_provider:
+            del stt_cfg["provider"]
+            changed = True
+            print("[register-mcp] left channel voice notes to the transcription set up in Hermes")
+    elif not stt_provider or stt_providers.get("clawbox") != stt_entry:
+        stt_cfg["provider"] = "clawbox"
+        stt_cfg["providers"] = {**stt_providers, "clawbox": stt_entry}
+        cfg["stt"] = stt_cfg
+        changed = True
+        print("[register-mcp] channel voice notes are transcribed by the engine chosen in ClawBox")
+
 if not changed:
     print("[register-mcp] Hermes MCP registration already current, skipping write")
     sys.exit(0)
@@ -1326,6 +1410,10 @@ elif mcp_action == "removed":
 else:
     print("[register-mcp] wrote the Hermes config (the MCP registration is unchanged)")
 PY
+
+# All that src/lib/stt-channel.ts asks for when the local-only AI lock or a speech
+# engine changed: the steps below start the Hermes CLI, and wait for the next boot.
+[ "${1:-}" = "--config-only" ] && exit 0
 
 # ── 4. Retire the harness's own browser toolset. ────────────────────────────
 # Hermes ships a built-in `browser` toolset, and on a ClawBox it is the wrong
@@ -1833,6 +1921,10 @@ if LOCKED:
     # Ours by ADDRESS alone, as the withdrawal below decides it: a `claw_` key
     # on an owner's own endpoint does not make the slot ours to delete — the
     # lock then moves only the selection, and the slot stays as the owner set it.
+    if os.path.exists(os.path.join(os.path.dirname(os.environ["CLAWBOX_DEVICE_STORE"]), "hermes-managed", "config.yaml")):
+        # Local-only mode's own layer (src/lib/hermes-local-only.ts) already
+        # holds Hermes to this voice, and gives the owner's back by going away.
+        say("hold Local-only mode already holds Hermes to this box's own voice")
     ours_slot = not slot_is_empty and base_url.rstrip("/") in OUR_PROXIES
     if provider == LOCAL_PROVIDER:
         if ours_slot:

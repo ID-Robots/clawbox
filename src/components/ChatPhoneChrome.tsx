@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTr } from '@/lib/i18n-floor'
 import {
@@ -389,10 +389,12 @@ interface PhoneBarProps {
   title?: string
   /** Another conversation is answering, or holds a reply nobody has read. */
   activity?: 'busy' | 'unread' | null
+  /** One control across from the menu: the Call button, where a call is possible. */
+  action?: ReactNode
 }
 
 /** The portrait header: the menu button, and the conversation's title centred. */
-export function ChatPhoneBar({ menuOpen, menuId, onOpenMenu, title, activity }: PhoneBarProps) {
+export function ChatPhoneBar({ menuOpen, menuId, onOpenMenu, title, activity, action }: PhoneBarProps) {
   const tr = useTr()
   const label = tr('chat.phone.menu', 'Menu')
   return (
@@ -438,7 +440,7 @@ export function ChatPhoneBar({ menuOpen, menuId, onOpenMenu, title, activity }: 
       >
         {title}
       </div>
-      <span aria-hidden="true" />
+      {action ?? <span aria-hidden="true" />}
     </div>
   )
 }
