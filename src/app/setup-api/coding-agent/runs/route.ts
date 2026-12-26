@@ -12,7 +12,7 @@ import { isSameOriginRequest } from "@/lib/same-origin";
 export const dynamic = "force-dynamic";
 
 /**
- * GET                      → { runs: [...] } newest first (at most `limit`)
+ * GET                      → { runs: [...] } newest first: the newest `limit`, and every held run past them (TASK-4006)
  * GET ?id=run-xxxxxxxx     → { run }         404 { error } when unknown
  * GET ?id=…&wait=<seconds> → the same, but held open until the run finishes
  *                            or `wait` elapses (capped), so a caller can
