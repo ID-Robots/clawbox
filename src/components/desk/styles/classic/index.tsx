@@ -1,8 +1,5 @@
 "use client";
 
-import "../_current/style.css";
-import "./style.css";
-import "./colours.css";
 import { currentGlyph } from "../_current/tile";
 import type { StyleSet } from "../types";
 

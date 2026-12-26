@@ -1,14 +1,12 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import DeskGlyph, { useDeskMenu } from "@/components/DeskGlyph";
 import { setDesktopStylePack } from "@/lib/desktop-style";
 
 const span = <span className="material-symbols-rounded text-white/60" style={{ fontSize: 18 }} aria-hidden="true">settings</span>;
 
-afterEach(() => {
-  act(() => setDesktopStylePack(null));
-  cleanup();
-});
+beforeEach(() => act(() => setDesktopStylePack(null)));
+afterEach(cleanup);
 
 describe("DeskGlyph", () => {
   it("with no direction on, is the shipped element and nothing more", () => {

@@ -1,16 +1,11 @@
 "use client";
 
 /**
- * Desktop style directions (TASK-3837): a second look for the shell's icons and
- * menus, OFF unless something turns one on. With none on, every reader here
- * answers null and the shell draws exactly what it always drew.
- *
- * This module is the only part the desktop always loads, so it holds no
- * drawing: the icons, the stylesheet and the menu keys live in
- * src/components/desk/ and arrive by a dynamic import when a direction is
- * asked for, by NEXT_PUBLIC_CLAWBOX_DESKTOP_STYLE (a build-time flag:
- * "keycap", "cutout" or "drafting", with "-light" for the light theme) or by
- * the mockup page (src/app/desktop-mockups).
+ * The desktop's look (TASK-3837, TASK-3907): how the shell's icons and menus are
+ * drawn. "classic" is on in every build, or none in one made with
+ * NEXT_PUBLIC_CLAWBOX_DESKTOP_STYLE=shipped (src/lib/look.ts), where every reader
+ * here answers null and the shell draws exactly what it always drew. The
+ * drawings and the menu keys are in src/components/desk/.
  */
 
 import type { NewAppWizardCardProps } from "@/components/NewAppWizardCard";
@@ -53,6 +48,11 @@ const subscribe = (listener: () => void) => {
   return () => { listeners.delete(listener); };
 };
 
+/** The look the page is sent in: set as src/components/desk/pack.ts loads, on the server and in the browser alike. */
+export function setFirstDesktopStylePack(pack: DesktopStylePack): void {
+  active = pack;
+}
+
 /** Turn a direction on (or, with null, back to the shipped look). */
 export function setDesktopStylePack(pack: DesktopStylePack | null): void {
   active = pack;
@@ -72,7 +72,7 @@ export function setDesktopStylePack(pack: DesktopStylePack | null): void {
 }
 
 export function useDesktopStylePack(): DesktopStylePack | null {
-  return useSyncExternalStore(subscribe, () => active, () => null);
+  return useSyncExternalStore(subscribe, () => active, () => active);
 }
 
 /** "drafting-light" → the direction and its theme; anything else → null. */
@@ -80,11 +80,6 @@ export function parseDesktopStyle(value: string | null | undefined): DesktopStyl
   const match = /^([a-z]+)(?:-(dark|light))?$/.exec(value ?? "");
   const style = DESKTOP_STYLE_IDS.find((id) => id === match?.[1]);
   return style ? { style, theme: match?.[2] === "light" ? "light" : "dark" } : null;
-}
-
-/** The direction this build was made with, or null: the shipped look. */
-export function builtInDesktopStyle(): DesktopStyleChoice | null {
-  return parseDesktopStyle(process.env.NEXT_PUBLIC_CLAWBOX_DESKTOP_STYLE);
 }
 
 /**

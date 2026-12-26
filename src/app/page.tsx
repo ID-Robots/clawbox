@@ -60,7 +60,7 @@ import { webappRegistrationFlags, webappWindowLaunch, type InstalledMeta } from 
 import { SKILL_CHANGE_EVENT, announceSkillChange, installedAppRemovedDetail } from "@/lib/skill-change-message";
 import { APP_GLYPHS, apps, type AppDef } from "@/lib/desktop-apps";
 import { hiddenAppIdsForHarness, isInstalledAppVisible } from "@/lib/desktop-app-editions";
-import DeskGlyph, { DeskStyleLoader, useDeskMenu } from "@/components/DeskGlyph";
+import DeskGlyph, { DeskKeys, useDeskMenu } from "@/components/DeskGlyph";
 import { keepsOwnWindow, mockWindowContent, useDesktopStylePack } from "@/lib/desktop-style";
 import MascotStage from "@/components/MascotStage";
 import { pageReplySource } from "@/lib/chat-reply-suggestions";
@@ -5767,7 +5767,7 @@ export default function ChromeDesktop() {
       {/* A box already in the field never sees the wizard again, and its
           timezone was never asked for — see the component. Renders nothing. */}
       <OwnerTimezoneAdopter />
-      <DeskStyleLoader />
+      <DeskKeys />
       <ChromeDesktopInner />
     </I18nProvider>
   );

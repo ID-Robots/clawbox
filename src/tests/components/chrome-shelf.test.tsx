@@ -75,7 +75,7 @@ describe("ChromeShelf", () => {
 
     const shield = screen.getByTestId("shelf-clawkeep-shield-button");
     expect(shield).toHaveAttribute("title", EN["shelf.clawkeepNotSetUp"]);
-    const icon = shield.querySelector(".material-symbols-rounded");
+    const icon = shield.querySelector("[data-glyph]");
     // Orange and blinking, so the invitation is noticed on a shelf nobody is
     // looking at. It used to sit there static and sky-blue.
     expect(icon?.className).toContain("text-orange-300");
@@ -101,7 +101,7 @@ describe("ChromeShelf", () => {
 
     const shield = screen.getByTestId("shelf-clawkeep-shield-button");
     expect(shield).toHaveAttribute("title", EN["shelf.clawkeepStale"]);
-    const icon = shield.querySelector(".material-symbols-rounded");
+    const icon = shield.querySelector("[data-glyph]");
     expect(icon?.className).toContain("text-amber-400");
     expect(icon?.className).not.toContain("clawkeep-shelf-glow-red");
   });
@@ -121,7 +121,7 @@ describe("ChromeShelf", () => {
     );
 
     const icon = screen.getByTestId("shelf-clawkeep-shield-button")
-      .querySelector(".material-symbols-rounded");
+      .querySelector("[data-glyph]");
     expect(icon?.className).toContain("clawkeep-shelf-glow-red");
     expect(icon?.className).not.toContain("text-amber-400");
   });

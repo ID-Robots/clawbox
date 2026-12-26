@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, type CSSProperties, type ReactElement, type RefObject } from "react";
-import { builtInDesktopStyle, useDesktopStylePack } from "@/lib/desktop-style";
+import { installDeskKeys } from "@/components/desk/pack";
+import { useDesktopStylePack } from "@/lib/desktop-style";
+import { newLook } from "@/lib/look";
 
 /**
  * A shell glyph that a desktop style direction may redraw. It wraps the span
@@ -44,11 +46,10 @@ export function useDeskMenu(openKey: unknown): RefObject<HTMLDivElement | null> 
   return ref;
 }
 
-/** Loads the direction this build was made with; nothing at all without the flag. */
-export function DeskStyleLoader() {
+/** The desktop's arrow keys: among its icons and the launcher's tiles. */
+export function DeskKeys() {
   useEffect(() => {
-    const choice = builtInDesktopStyle();
-    if (choice) void import("@/components/desk/pack").then((m) => m.activateDesktopStyle(choice));
+    if (newLook) installDeskKeys();
   }, []);
   return null;
 }

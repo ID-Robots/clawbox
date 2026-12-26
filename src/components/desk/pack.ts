@@ -1,13 +1,12 @@
 "use client";
 
 /**
- * The desktop style directions, loaded only when one is on (see
- * src/lib/desktop-style.ts): the icons, the stylesheet, the menu keys and the
- * interaction sounds.
+ * The desktop's look (see src/lib/desktop-style.ts): the icons, the menu keys
+ * and the interaction sounds. Its stylesheets are the root layout's.
  */
 
-import "./desk.css";
-import { setDesktopStylePack, type DesktopStyleChoice, type DesktopStyleId } from "@/lib/desktop-style";
+import { newLook } from "@/lib/look";
+import { setDesktopStylePack, setFirstDesktopStylePack, type DesktopStyleChoice, type DesktopStyleId } from "@/lib/desktop-style";
 import { deskAppIcon, type FirstStyleId } from "./app-icons";
 import { deskGlyph } from "./glyphs";
 import { secondStyle } from "./styles";
@@ -171,7 +170,8 @@ function onGridKey(e: KeyboardEvent): void {
 }
 
 let installed = false;
-function installOnce(): void {
+/** The arrow keys, and the sound of a press. */
+export function installDeskKeys(): void {
   if (installed) return;
   installed = true;
   window.addEventListener("keydown", onGridKey, true);
@@ -196,13 +196,19 @@ export function activateDesktopStyle(choice: DesktopStyleChoice | null): void {
     setDesktopStylePack(null);
     return;
   }
-  installOnce();
-  const { style, theme } = choice;
-  setDesktopStylePack({
-    style,
-    theme,
-    appIcon: (id) => deskStyleIcon(style, id),
-    glyph: (name, size) => deskStyleGlyph(style, name, size),
-    openMenu,
-  });
+  installDeskKeys();
+  setDesktopStylePack(packOf(choice));
+}
+
+const packOf = ({ style, theme }: DesktopStyleChoice) => ({
+  style,
+  theme,
+  appIcon: (id: string) => deskStyleIcon(style, id),
+  glyph: (name: string, size: number) => deskStyleGlyph(style, name, size),
+  openMenu,
+});
+
+if (newLook) {
+  current = "classic";
+  setFirstDesktopStylePack(packOf({ style: "classic", theme: "dark" }));
 }

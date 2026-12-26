@@ -1,6 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import "./chat.css";
+import "@/components/desk/desk.css";
+import "@/components/desk/styles/_current/style.css";
+import "@/components/desk/styles/classic/style.css";
+import "@/components/desk/styles/classic/colours.css";
 import ThemeSync from "@/components/ThemeSync";
 import { newLook, THEME_SCRIPT } from "@/lib/look";
 
@@ -50,10 +54,10 @@ export default function RootLayout({
     // locale here instead would make the root layout dynamic for every route,
     // /login and the captive portal included, and risk a hydration mismatch.
     //
-    // The page is sent in dark; the head's script turns the
+    // The look is on from the first byte, in dark; the head's script turns the
     // page light before it is painted (src/lib/theme.ts), which is the change
     // React is told to leave alone.
-    <html lang="en" className="scroll-smooth" suppressHydrationWarning {...(newLook && { "data-desk-theme": "dark" })}>
+    <html lang="en" className="scroll-smooth" suppressHydrationWarning {...(newLook && { "data-desk": "classic", "data-desk-theme": "dark", "data-desk-colours": "classic" })}>
       <head>{newLook && <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />}</head>
       <body className="font-body flex flex-col bg-stars bg-nebula relative" style={{ minHeight: '100dvh', height: '100dvh', overflow: 'hidden' }}>
         <ThemeSync />
