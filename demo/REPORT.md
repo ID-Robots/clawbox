@@ -103,9 +103,11 @@ Scripts and pictures are in the run's evidence folder, `flat-evidence/`. Scripts
 | Home and Updates, 4 states, both themes, both sizes | 32 of 32 |
 | Demo bar and what it remembers | all pass |
 | Crab and docked chat, on the page | all pass |
+| Today / New pressed with Files, the terminal and the map open, `tools/live.mjs` | the open window matches a freshly opened one, both ways |
 | c4 `new-look-first.test.tsx` | 10 of 10 |
-| "Today" against 28 pictures from before the work | 5 phone pictures identical; the rest differ only where things move (crab, meters, spinners) or by 1 to 3 single points at an edge |
+| "Today" against 28 pictures from before the work | 5 phone pictures identical; the rest differ only where things move (crab, meters, spinners, cursor, countdowns) or by up to 7 single points at an edge |
 | Tests of the touched files: 116 files | 1,931 pass, 14 fail; the same 14 fail without this work (they look for "Appearance" in Settings, now "Look and language") |
+| After the review fixes: tests of the files they touched | 178 of 178 |
 | Type check | 163 errors, all in test files, as many as before the work |
 | Lint of the touched files | same findings as before the work |
 
@@ -132,3 +134,9 @@ c3 allows a ring of 1 or 2 px in one plain colour: that is how the kit draws its
 - The chat scene `markdown` logs "Maximum update depth exceeded", in Today and Jewel too.
 - 163 type errors in test files, from before.
 - `src/components/holiday-demo/today/` (4.2 MB of copies) must not go into a product branch.
+
+## Where it is
+
+- Branch `clawbox/run-ozlhfu93`, on top of 5524a2649. Served build: 59f74713f. Later commits change only this report.
+- Evidence: `~/clawbox/data/coding-agent-artifacts/run-ozlhfu93/flat-evidence/`. Writing to `~/scratch/holiday/flat-evidence` was refused.
+- Build again and serve: `flat-evidence/tools/build-serve.sh`; `serve` after it only restarts. The server runs from its own copy.
