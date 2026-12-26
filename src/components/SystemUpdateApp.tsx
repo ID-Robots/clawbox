@@ -1120,8 +1120,9 @@ function UbuntuUpdateCard() {
       if (typeof data?.supported !== "boolean") return;
       setStatus(data);
       if (data.running?.action === "apply") setFollowed(true);
-      // The start whose answer was lost did reach the box.
-      if (data.running) setRefusal((was) => (was?.code === "" ? null : was));
+      // A run is on the screen now, and its own end is the answer that counts: not the
+      // start whose answer was lost, nor the one refused because of this run.
+      if (data.running) setRefusal(null);
       if (!data.rebootRequired) {
         restartAsked.current = 0;
         setRestarting(false);

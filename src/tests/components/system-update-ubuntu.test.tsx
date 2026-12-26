@@ -131,6 +131,20 @@ describe("SystemUpdateApp — Ubuntu updates", () => {
     expect(screen.queryByTestId("ubuntu-update-error")).toBeNull();
   });
 
+  it("shows how the other run ended after a start refused because of it", async () => {
+    ubuntu = listed;
+    render(<SystemUpdateApp />);
+    fireEvent.click(await screen.findByRole("button", { name: "Update Ubuntu" }));
+    answer = () => {
+      ubuntu = { ...listed, running: { action: "apply", step: "install", detail: "", packages: [] } };
+      return new Response('{"code":"running","error":"raw"}', { status: 409 });
+    };
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Install updates" }));
+    expect(await screen.findByTestId("ubuntu-update-progress")).toBeInTheDocument();
+    ubuntu = { ...idle, apply: { ok: false, code: "install", error: "raw", at: Date.now(), packages: [] } };
+    await waitFor(() => expect(screen.getByTestId("ubuntu-update-error")).toHaveTextContent("Not every update was installed."), { timeout: 4_000 });
+  });
+
   it("draws nothing on a PC whose install has no such step", async () => {
     ubuntu = { ...idle, supported: false };
     render(<SystemUpdateApp />);
