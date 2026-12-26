@@ -677,6 +677,21 @@ describe("the review loop's watcher", () => {
     }
   });
 
+  it("tells the owner to check GitHub's auto-merge when the review loop gives up on a pull request it cannot read and the run's output was passed over unread", async () => {
+    review.readReviewSnapshot.mockResolvedValue({ error: "gh: could not resolve host" });
+    await boot();
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([{ ...record({ roundStartedAt: Date.now() - 61 * 60_000 }), outputUnread: true }]));
+
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); });
+
+    const detail = lib.getRun(RUN_ID)?.review?.detail ?? "";
+    expect(detail).toMatch(/could not be read from GitHub/);
+    expect(detail).toMatch(/the rest of its output was not read/);
+    expect(detail).toMatch(/auto-merge is on for it, it may still merge by itself: check it on GitHub/);
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+  });
+
   it("tells the owner to check GitHub's auto-merge when the checks-only watcher never read the pull request and its builder's output was passed over unread", async () => {
     vi.useFakeTimers();
     try {

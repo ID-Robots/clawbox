@@ -13428,7 +13428,10 @@ function watchReviewLoop(runId: string): void {
       // failing (a sign-in that expired, a box offline for the evening) would
       // leave the loop polling for good, and the run pending in the history.
       if (waitedMs >= REVIEW_MAX_WAIT_MS) {
-        settleReview(run, "needs_owner", `Gave up waiting: the pull request could not be read from GitHub. It may still be open. ${snapshot.error}`);
+        // No snapshot, so no reconciling: over unread output the owner is told
+        // to look at GitHub's auto-merge, as the checks-only watcher says it.
+        const unreadNote = reviewOutputUnread(run) ? ` ${REVIEW_OUTPUT_UNREAD} If GitHub's auto-merge is on for it, it may still merge by itself: check it on GitHub.` : "";
+        settleReview(run, "needs_owner", `Gave up waiting: the pull request could not be read from GitHub. It may still be open.${unreadNote} ${snapshot.error}`);
         stop();
         return;
       }
