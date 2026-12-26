@@ -3978,7 +3978,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             applyStreaming('')
             const keptShown = Boolean(kept.trim()) && !isSentinel(streamingEmailRefsText(kept))
             if (keptShown) {
-              setMessages(msgs => [...msgs, { role: 'assistant', text: kept, timestamp: Date.now() }])
+              // Kept through later reads until the box holds a reply for this turn, as in ChatApp.
+              setMessages(msgs => [...msgs, { role: 'assistant', text: kept, timestamp: Date.now(), unconfirmed: true }])
             }
             // An answer the stream already spoke stays with what was kept of it.
             endStreamedSpeechRef.current(runIdRef.current, keptShown ? kept : null)

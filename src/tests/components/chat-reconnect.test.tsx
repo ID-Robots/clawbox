@@ -360,6 +360,25 @@ describe.each([
     expect(screen.queryByText(/MEDIA:/)).toBeNull();
   });
 
+  it("keeps what was said of a reply whose run the restarted gateway reports as failed", async () => {
+    await type("write a long story");
+    const [{ key, to }] = sends();
+    await act(async () => {
+      live().emit({ type: "event", event: "chat", payload: { runId: key, sessionKey: to, state: "delta", message: { role: "assistant", content: [{ type: "text", text: "Once upon a mountain" }] } } });
+    });
+    await advance(500);
+    await gatewayGone();
+    box.up = true;
+    await advance(20_000);
+    box.activeRun = false;
+    await act(async () => { live().emit({ type: "event", event: "chat", payload: { runId: key, sessionKey: to, state: "error", errorMessage: "I did not resume this run after the Gateway restarted." } }); });
+    await advance(500);
+    expect(screen.getByText(/Once upon a mountain/)).toBeVisible();
+    await act(async () => { live().drop(); });
+    await advance(20_000);
+    expect(screen.getByText(/Once upon a mountain/)).toBeVisible();
+  });
+
   it("stops waiting for a reply it is told is already done when it sends the message again", async () => {
     box.ackSends = false;
     box.finishAtOnce = true;
