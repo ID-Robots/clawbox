@@ -2,9 +2,8 @@ import type { Locale } from "../i18n";
 
 /**
  * The apps' new sentences (TASK-3907), beside `settings-translations.ts` and
- * under the same rule: English and Bulgarian are written, the other languages
- * read English until somebody translates them. One line a sentence, both
- * languages on it, so neither can be forgotten.
+ * under the same rule: English and Bulgarian here, one line a sentence, both
+ * languages on it, so neither can be forgotten; the other eight in `new-words/`.
  */
 export type Said = readonly [en: string, bg: string];
 export type AppWords = Record<string, Said>;

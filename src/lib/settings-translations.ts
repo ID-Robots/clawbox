@@ -3,9 +3,8 @@ import type { Locale } from "./i18n";
 // ── Settings, the new one (TASK-3907) ──
 //
 // The names of its pages, the words that find them, and every sentence that is
-// new. English and Bulgarian are written; the other languages read English
-// until somebody translates them (SETTINGS_LOCALES_MISSING, held by
-// settings-translations.test.ts). `set.find.*` are the ordinary words a person
+// new, in English and Bulgarian; the other eight languages are in
+// `new-words/`. `set.find.*` are the ordinary words a person
 // would type, the page's old names among them; they are never shown.
 
 const en = {
@@ -727,8 +726,5 @@ const plainer: Record<string, readonly [en: string, bg: string]> = {
   "dbMaintenance.runNow": ["Tidy up now", "Подреди сега"],
 };
 const plain = (at: 0 | 1) => Object.fromEntries(Object.entries(plainer).map(([key, said]) => [key, said[at]]));
-
-/** Not translated yet: these read English (the generated tables carry it under every key a language lacks). */
-export const SETTINGS_LOCALES_MISSING: readonly Locale[] = ["de", "es", "fr", "it", "ja", "nl", "sv", "zh"];
 
 export const settingsTranslations: Record<Locale, Record<string, string>> = { en: { ...en, ...plain(0) }, bg: { ...bg, ...plain(1) }, de: {}, es: {}, fr: {}, it: {}, ja: {}, nl: {}, sv: {}, zh: {} };

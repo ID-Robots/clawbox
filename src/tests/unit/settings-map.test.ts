@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { FINDINGS, NAV, PAGE_ICON, PAGE_IDS, PAGE_NAME, navOf, search, toPage } from "@/components/settings/map";
+import type { Locale } from "@/lib/i18n";
+import { newWords } from "@/lib/new-words";
 import { NOTIFY_ACTION_FOCUS, NOTIFY_ACTION_TARGETS } from "@/lib/notify-action";
-import { SETTINGS_LOCALES_MISSING, settingsTranslations } from "@/lib/settings-translations";
+import { settingsTranslations } from "@/lib/settings-translations";
 import { translations } from "@/lib/translations";
 
 /** The sections of Settings before the redesign (TASK-3907): links to them are in notices, chats and saved pages. */
@@ -66,10 +68,9 @@ describe("Settings: its words", () => {
       if (!["set.ai"].includes(key)) expect(bg, key).not.toBe(settingsTranslations.en[key]);
     }
   });
-  it("leaves a language that is not written yet its own older words, and English only for what is new", () => {
-    for (const locale of SETTINGS_LOCALES_MISSING) {
-      expect(settingsTranslations[locale], locale).toEqual({});
-      expect(translations[locale]["settings.providers.title"], locale).not.toBe(translations.en["settings.providers.title"]);
+  it("says every new sentence in the other eight languages too", () => {
+    for (const locale of Object.keys(newWords).filter((l) => l !== "en" && l !== "bg") as Locale[]) {
+      for (const key of Object.keys(settingsTranslations.en)) expect(translations[locale][key], `${locale} ${key}`).toBeTruthy();
     }
   });
 });

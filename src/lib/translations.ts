@@ -10,6 +10,7 @@ import { mailDraftTranslations } from "./mail-draft-translations";
 import { linkedBoxesTranslations } from "./linked-boxes-translations";
 import { settingsTranslations } from "./settings-translations";
 import { appTranslations } from "./app-translations";
+import { newWords } from "./new-words";
 import { callTranslations } from "./call-translations";
 
 // Merge setup + desktop + clawkeep + edition translations per locale.
@@ -30,6 +31,7 @@ function mergeTranslations(
   linkedBoxes: Record<Locale, Record<string, string>>,
   settings: Record<Locale, Record<string, string>>,
   apps: Record<Locale, Record<string, string>>,
+  fresh: Record<Locale, Record<string, string>>,
   call: Record<Locale, Record<string, string>>,
 ): Record<Locale, Record<string, string>> {
   const merged = {} as Record<Locale, Record<string, string>>;
@@ -51,10 +53,12 @@ function mergeTranslations(
       ...mailDraft[locale],
       // Settings → Linked ClawBoxes and the desktop's box switcher (TASK-2519).
       ...linkedBoxes[locale],
-      // Settings' own pages and words (TASK-3907); English and Bulgarian so far.
+      // Settings' own pages and words (TASK-3907), in English and Bulgarian.
       ...settings[locale],
       // The other apps on the kit (TASK-3907): one module an app.
       ...apps[locale],
+      // What those two brought, in the other eight languages.
+      ...fresh[locale],
       // "Call your assistant": the call's views, its card and its settings.
       ...call[locale],
     };
@@ -10806,5 +10810,6 @@ export const translations = mergeTranslations(
   linkedBoxesTranslations,
   settingsTranslations,
   appTranslations,
+  newWords,
   callTranslations,
 );
