@@ -11,8 +11,8 @@ import { useDesktopStylePack } from "@/lib/desktop-style";
 export const EARTH = {
   graphite: "#45413d",
   brick: "#934434",
-  clay: "#c75f2d",
-  ochre: "#b07f2e",
+  clay: "#b55320",
+  ochre: "#936a20",
   olive: "#6d6a38",
   moss: "#4e6a43",
   teal: "#2f605f",

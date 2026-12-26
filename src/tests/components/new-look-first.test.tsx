@@ -91,6 +91,11 @@ describe("the flat icons", () => {
     }
   });
 
+  it("carry their sign, and an app's first letter, at 4.5 or better", () => {
+    const low = Object.entries(TILES).map(([name, tile]) => [name, contrast(paint(tile, [0, 0, 0]), paint(["sand", "paper"].includes(name) ? "#2b2620" : "#fbf6ea", [0, 0, 0]))] as const).filter(([, has]) => has < 4.5);
+    expect(low).toEqual([]);
+  });
+
   it("gives an installed app's own colour an earth tone, and purple, pink and blue none of theirs", () => {
     expect(earthTile("#8b5cf6")).toBe(EARTH.olive);
     expect(earthTile("#ec4899")).toBe(EARTH.brick);
