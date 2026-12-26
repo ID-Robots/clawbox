@@ -1,52 +1,45 @@
 /*
- * The kit (TASK-3907): one set of parts for every ClawBox app, in the Jewel look.
- * Everything is under .k and reads --k-* only, so an app needs no other look switched on.
+ * The kit (TASK-3907): one set of parts for every ClawBox app, in ClawBox's own colours.
+ * Everything is under .k and reads --k-* only; <html data-desk-theme="light"> turns it white.
  *
- * Colour has one meaning each: orange = THE action of the page (one), blue = chosen or on,
- * green = works, amber = needs you, red = danger. Grey-blue ink is everything else.
+ * Slate surfaces in the dark, white and light grey in the light. Colour has one meaning each:
+ * orange = THE action of the page (one), what is on, links and focus; green = works, amber = needs
+ * you, red = danger. A chosen row is a lighter slate with its sign and a thin line in orange, so it
+ * never competes with the button. Plain fills and 1 px lines; a shadow only under what floats.
  * Space: 4 8 12 16 24 32 48. Type: 27 page, 18 statement, 14 text, 12.5 small.
  */
 @font-face { font-family: "Inter Desk"; src: url("/fonts/app-styles/inter/Inter-opsz-wght.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 
 .k {
-  --k-ink: #f4f7ff; --k-ink-2: #c3cff3; --k-ink-3: #9dacda; --k-line: rgba(132, 166, 255, 0.18); --k-edge: rgba(132, 166, 255, 0.24); --k-top: rgba(206, 220, 255, 0.2);
-  --k-ground: radial-gradient(70% 420px at 74% -60px, rgba(70, 108, 255, 0.26), rgba(70, 108, 255, 0)), linear-gradient(#0d1738, #080d22 70%);
-  --k-solid: #0d1636; --k-side: linear-gradient(#0a1230, #060a1c);
-  --k-plate: linear-gradient(rgba(126, 160, 255, 0.135), rgba(104, 138, 255, 0.065)); --k-plate-shadow: inset 0 1px 0 var(--k-top), 0 10px 28px -14px rgba(0, 2, 18, 0.8);
-  --k-raise: linear-gradient(#1b2a5e, #131f49); --k-over: rgba(140, 172, 255, 0.09);
-  --k-key: linear-gradient(rgba(146, 176, 255, 0.26), rgba(100, 136, 255, 0.14)); --k-key-over: linear-gradient(rgba(146, 176, 255, 0.33), rgba(100, 136, 255, 0.2)); --k-key-edge: inset 0 0 0 1px rgba(150, 180, 255, 0.27), inset 0 1px 0 rgba(214, 226, 255, 0.28);
-  --k-well: rgba(3, 7, 28, 0.55); --k-well-edge: rgba(126, 162, 255, 0.36); --k-well-in: inset 0 1px 4px rgba(0, 0, 14, 0.65);
-  --k-main: radial-gradient(90% 130% at 50% 122%, #f2660f, rgba(234, 90, 8, 0) 72%), linear-gradient(#cc4703, #a83300); --k-main-edge: inset 0 0 0 1px rgba(255, 178, 118, 0.55), inset 0 1px 0 rgba(255, 226, 200, 0.5), 0 6px 18px -5px rgba(255, 96, 10, 0.6);
-  --k-chosen: radial-gradient(90% 130% at 50% 122%, #4c78ff, rgba(76, 120, 255, 0) 74%), linear-gradient(#2c49b4, #203689); --k-chosen-edge: inset 0 0 0 1px rgba(150, 180, 255, 0.55), inset 0 1px 0 rgba(222, 232, 255, 0.42), 0 5px 16px -6px rgba(62, 104, 255, 0.75);
-  --k-ruby: radial-gradient(90% 130% at 50% 122%, #ee4a4a, rgba(238, 74, 74, 0) 74%), linear-gradient(#b8222a, #931720); --k-ruby-edge: inset 0 0 0 1px rgba(255, 168, 164, 0.5), inset 0 1px 0 rgba(255, 220, 218, 0.4), 0 6px 18px -6px rgba(240, 50, 60, 0.55);
-  --k-blue: #9db8ff; --k-good: #58e6ab; --k-good-deep: #14a86d; --k-warn: #ffc75c; --k-warn-deep: #e08a00; --k-bad: #ffaea9; --k-bad-deep: #e5363d; --k-focus: #a9c1ff;
-  --k-good-wash: rgba(46, 214, 146, 0.12); --k-warn-wash: rgba(255, 184, 56, 0.12); --k-bad-wash: rgba(255, 84, 84, 0.12); --k-blue-wash: rgba(110, 148, 255, 0.14);
-  --k-pop: linear-gradient(#1a2857, #101a3e); --k-pop-shadow: inset 0 1px 0 var(--k-top), 0 0 0 1px rgba(132, 166, 255, 0.34), 0 28px 60px -14px rgba(0, 2, 20, 0.9); --k-scrim: rgba(2, 4, 16, 0.72);
-  /* What stands on a filled colour, what is switched on, and what is drawn rather than written. */
-  --k-main-ink: #ffffff; --k-chosen-ink: #ffffff; --k-ruby-ink: #ffffff; --k-tag: var(--k-blue-wash); --k-tag-ink: var(--k-blue);
-  --k-on: var(--k-chosen); --k-on-edge: var(--k-chosen-edge); --k-on-mark: #ffffff; --k-knob: linear-gradient(#dfe7ff, #a9b8e6); --k-knob-on: linear-gradient(#ffffff, #dbe5ff); --k-knob-shadow: 0 1px 3px rgba(0, 0, 20, 0.5);
-  --k-fill: linear-gradient(90deg, #6f93ff, #3f68f0); --k-fill-good: linear-gradient(90deg, #58e6ab, #14a86d); --k-fill-warn: linear-gradient(90deg, #ffd27a, #e08a00); --k-fill-bad: linear-gradient(90deg, #ff9f9a, #e5363d); --k-dial: #7f9fff;
-  --k-ring: #6d92ff; --k-ring-glow: 0 8px 22px -6px rgba(76, 120, 255, 0.8); --k-accent: #4a75f5; --k-thumb: linear-gradient(#ffffff, #cfdbff); --k-thumb-shadow: 0 0 0 1px rgba(20, 40, 120, 0.4), 0 2px 6px rgba(0, 0, 20, 0.5);
-  --k-drawn: linear-gradient(#24387f, #182861); --k-drawn-edge: inset 0 0 0 1px rgba(150, 180, 255, 0.35), inset 0 1px 0 rgba(222, 232, 255, 0.3); --k-drawn-ink: #ffffff; --k-lift: 0 10px 26px -14px rgba(0, 2, 18, 0.8);
-  --k-dot-shine: inset 0 1px 1px rgba(255, 255, 255, 0.45); --k-drawn-tag: rgba(255, 255, 255, 0.2); --k-on-picture: rgba(6, 10, 28, 0.82); --k-picture: linear-gradient(135deg, #1b2540, #05070f);
-  /* Corners, and the few places where Jewel's light falls: a set may take them away. */
-  --k-r-in: 9px; --k-r: 10px; --k-r-pop: 13px; --k-r-box: 14px; --k-r-plate: 16px; --k-r-dialog: 20px; --k-r-search: 999px;
-  --k-fill-at: var(--k-fill); --k-main-over: var(--k-main); --k-ruby-over: var(--k-ruby); --k-over-light: brightness(1.12); --k-dot-halo: 8px; --k-flash-halo: 0 0 34px -4px var(--k-focus); --k-title-w: 660; --k-folder: #6a86f0; --k-chosen-mark: var(--k-chosen-ink);
-  --k-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%238ea6ea' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1.5 1.5 4.5 4.5 4.5-4.5'/%3E%3C/svg%3E");
+  --k-ink: #f9fafb; --k-ink-2: #cbd3de; --k-ink-3: #a3aebd; --k-line: rgba(148, 163, 184, 0.17); --k-edge: rgba(148, 163, 184, 0.28);
+  --k-ground: none; --k-solid: #131c2b; --k-side: #0f1725; --k-plate: #1b2536; --k-plate-shadow: 0 0 #0000; --k-over: rgba(148, 163, 184, 0.1);
+  --k-key: #2a374a; --k-key-over: #344359; --k-key-edge: inset 0 0 0 1px rgba(148, 163, 184, 0.2); --k-well: #0d1420; --k-well-edge: rgba(148, 163, 184, 0.34); --k-well-in: 0 0 #0000;
+  --k-main: #f97316; --k-main-over: #fb8634; --k-main-edge: 0 0 #0000; --k-main-ink: #111827; --k-over-light: none;
+  --k-chosen: #2c3a4f; --k-chosen-edge: inset 0 0 0 1px rgba(249, 115, 22, 0.5); --k-chosen-ink: #ffffff; --k-chosen-mark: #fb923c;
+  --k-ruby: #b92828; --k-ruby-over: #c93434; --k-ruby-edge: 0 0 #0000; --k-ruby-ink: #ffffff;
+  --k-blue: #ffa25e; --k-good: #34e0cb; --k-good-deep: #00b8a3; --k-warn: #fbc34d; --k-warn-deep: #f59e0b; --k-bad: #fca5a5; --k-bad-deep: #ef4444; --k-focus: #fb923c;
+  --k-good-wash: rgba(0, 229, 204, 0.09); --k-warn-wash: rgba(251, 191, 36, 0.1); --k-bad-wash: rgba(239, 68, 68, 0.13); --k-blue-wash: rgba(148, 163, 184, 0.12); --k-tag: rgba(148, 163, 184, 0.2); --k-tag-ink: #e2e8f0;
+  --k-pop: #1f2a3c; --k-pop-shadow: 0 0 0 1px rgba(148, 163, 184, 0.24), 0 16px 40px -8px rgba(0, 0, 0, 0.55); --k-scrim: rgba(4, 7, 13, 0.66);
+  --k-on: #ea650c; --k-on-edge: 0 0 #0000; --k-on-mark: #ffffff; --k-knob: #cbd3de; --k-knob-on: #ffffff; --k-knob-shadow: 0 0 #0000;
+  --k-fill: #f97316; --k-fill-at: linear-gradient(#f97316, #f97316); --k-fill-good: #00b8a3; --k-fill-warn: #f59e0b; --k-fill-bad: #ef4444; --k-dial: #f97316;
+  --k-folder: #f97316; --k-ring: #f97316; --k-ring-glow: 0 0 #0000; --k-accent: #ea580c; --k-thumb: #f1f5f9; --k-thumb-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  --k-drawn: #2c3a4f; --k-drawn-edge: inset 0 0 0 1px rgba(148, 163, 184, 0.28); --k-drawn-ink: #ffffff; --k-drawn-tag: rgba(255, 255, 255, 0.2); --k-lift: inset 0 0 0 1px rgba(148, 163, 184, 0.17);
+  --k-picture: #0b111c; --k-on-picture: rgba(10, 15, 26, 0.86); --k-dot-shine: 0 0 #0000; --k-dot-halo: 0px; --k-flash-halo: 0 0 #0000;
+  --k-r-in: 9px; --k-r: 10px; --k-r-pop: 13px; --k-r-box: 14px; --k-r-plate: 16px; --k-r-dialog: 20px; --k-r-search: 999px; --k-title-w: 660;
+  --k-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23a3aebd' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1.5 1.5 4.5 4.5 4.5-4.5'/%3E%3C/svg%3E");
   color: var(--k-ink); font: 400 14px/1.5 "Inter Desk", system-ui, sans-serif; letter-spacing: -0.006em; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; text-align: start; color-scheme: dark;
 }
 html[data-desk-theme="light"] .k {
-  --k-ink: #101c4a; --k-ink-2: #36447a; --k-ink-3: #505e92; --k-line: rgba(44, 76, 190, 0.13); --k-edge: rgba(44, 76, 190, 0.2); --k-top: #ffffff;
-  --k-ground: radial-gradient(70% 420px at 74% -60px, rgba(120, 152, 255, 0.34), rgba(120, 152, 255, 0)), linear-gradient(#f5f7ff, #e9eefc 70%);
-  --k-solid: #f2f5ff; --k-side: linear-gradient(#e9eefc, #dfe6fa);
-  --k-plate: linear-gradient(#ffffff, #fafbff); --k-plate-shadow: inset 0 1px 0 #ffffff, 0 1px 2px rgba(20, 36, 110, 0.08), 0 14px 28px -20px rgba(20, 36, 110, 0.42);
-  --k-raise: linear-gradient(#ffffff, #f3f6ff); --k-over: rgba(58, 92, 214, 0.07);
-  --k-key: linear-gradient(#ffffff, #e9eeff); --k-key-over: linear-gradient(#ffffff, #dbe4ff); --k-key-edge: inset 0 0 0 1px rgba(44, 76, 190, 0.26), 0 1px 2px rgba(20, 36, 110, 0.14);
-  --k-well: #ffffff; --k-well-edge: rgba(44, 76, 190, 0.38); --k-well-in: inset 0 1px 3px rgba(20, 36, 110, 0.12);
-  --k-chosen: radial-gradient(90% 130% at 50% 122%, #5c86ff, rgba(76, 120, 255, 0) 74%), linear-gradient(#3557cf, #2843a8);
-  --k-blue: #2747b5; --k-good: #0a7549; --k-good-deep: #13a067; --k-warn: #8a5200; --k-warn-deep: #dd8500; --k-bad: #b2161f; --k-bad-deep: #d42a33; --k-focus: #2f55d8;
-  --k-good-wash: rgba(16, 168, 106, 0.11); --k-warn-wash: rgba(240, 156, 0, 0.14); --k-bad-wash: rgba(220, 40, 50, 0.09); --k-blue-wash: rgba(58, 92, 214, 0.1);
-  --k-pop: linear-gradient(#ffffff, #f4f7ff); --k-pop-shadow: inset 0 1px 0 #ffffff, 0 0 0 1px rgba(44, 76, 190, 0.26), 0 28px 60px -16px rgba(20, 36, 110, 0.55); --k-scrim: rgba(20, 30, 80, 0.42); --k-dial: #3f68f0;
+  --k-ink: #111827; --k-ink-2: #374151; --k-ink-3: #56606f; --k-line: rgba(31, 41, 55, 0.12); --k-edge: rgba(31, 41, 55, 0.2);
+  --k-solid: #f5f6f8; --k-side: #eceff3; --k-plate: #ffffff; --k-over: rgba(31, 41, 55, 0.055);
+  --k-key: #ffffff; --k-key-over: #eef1f5; --k-key-edge: inset 0 0 0 1px rgba(31, 41, 55, 0.22); --k-well: #ffffff; --k-well-edge: rgba(31, 41, 55, 0.36);
+  --k-chosen: #e4e9f0; --k-chosen-edge: inset 0 0 0 1px rgba(214, 82, 10, 0.5); --k-chosen-ink: #111827; --k-chosen-mark: #b93c07;
+  --k-blue: #b93c07; --k-good: #0b6f66; --k-good-deep: #0d9488; --k-warn: #855000; --k-warn-deep: #d97706; --k-bad: #b31b1b; --k-bad-deep: #dc2626; --k-focus: #d9520a;
+  --k-good-wash: rgba(13, 148, 136, 0.11); --k-warn-wash: rgba(217, 119, 6, 0.13); --k-bad-wash: rgba(220, 38, 38, 0.09); --k-blue-wash: rgba(71, 85, 105, 0.09); --k-tag: rgba(71, 85, 105, 0.13); --k-tag-ink: #334155;
+  --k-pop: #ffffff; --k-pop-shadow: 0 0 0 1px rgba(31, 41, 55, 0.15), 0 16px 40px -10px rgba(17, 24, 39, 0.3); --k-scrim: rgba(17, 24, 39, 0.42);
+  --k-knob: #7c8798; --k-dial: #ea650c; --k-ring: #ea580c; --k-thumb: #ffffff; --k-thumb-shadow: 0 0 0 1px rgba(31, 41, 55, 0.35);
+  --k-lift: inset 0 0 0 1px rgba(31, 41, 55, 0.12);
+  --k-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%2356606f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1.5 1.5 4.5 4.5 4.5-4.5'/%3E%3C/svg%3E");
   color-scheme: light;
 }
 .k *, .k *::before, .k *::after { box-sizing: border-box; }

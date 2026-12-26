@@ -2,15 +2,12 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { render } from "@/tests/helpers/test-utils";
 import { StateMark } from "@/components/kit";
-import { deskStyleIcon } from "@/components/desk/pack";
-import { apps } from "@/lib/desktop-apps";
 
 // TASK-3907: the new look, dark and white: both can be read, and both are plain.
 
 type Rgb = [number, number, number];
-const CSS = readFileSync("src/components/kit/classic.css", "utf-8").replace(/\/\*[\s\S]*?\*\//g, "");
-const [darkRules, lightRules] = CSS.split('html[data-desk-colours="classic"][data-desk-theme="light"] .k {');
-const valuesOf = (css: string, kind = "k") => Object.fromEntries([...css.matchAll(new RegExp(`(--${kind}-[\\w-]+):\\s*([^;]+);`, "g"))].map((m) => [m[1], m[2].trim()]));
+const [darkRules, lightRules] = readFileSync("src/components/kit/kit.css", "utf-8").replace(/\/\*[\s\S]*?\*\//g, "").split('html[data-desk-theme="light"] .k {');
+const valuesOf = (css: string, kind = "k"): Record<string, string> => Object.fromEntries([...css.matchAll(new RegExp(`(--${kind}-[\\w-]+):\\s*([^;]+);`, "g"))].map((m) => [m[1], m[2].trim()]));
 const DARK = valuesOf(darkRules);
 const SETS = { dark: DARK, light: { ...DARK, ...valuesOf(lightRules) } };
 function paint(value: string, under: Rgb): Rgb {
@@ -27,7 +24,7 @@ describe.each(Object.entries(SETS))("the new look's colours, %s", (_theme, set) 
 
   it("every word reads at 4.5 or better on every ground it stands on", () => {
     const low: string[] = [];
-    for (const ground of ["--k-solid", "--k-side", "--k-plate", "--k-raise", "--k-pop", "--k-well", "--k-key", "--k-key-over", "--k-chosen"]) {
+    for (const ground of ["--k-solid", "--k-side", "--k-plate", "--k-pop", "--k-well", "--k-key", "--k-key-over", "--k-chosen"]) {
       for (const ink of ["--k-ink", "--k-ink-2", "--k-ink-3", "--k-blue", "--k-good", "--k-warn", "--k-bad"]) {
         // The quietest ink is a second line's: never on a chosen row or a pressed key.
         if (ink === "--k-ink-3" && ["--k-chosen", "--k-key-over"].includes(ground)) continue;
@@ -48,23 +45,23 @@ describe.each(Object.entries(SETS))("the new look's colours, %s", (_theme, set) 
   });
 
   it("its surfaces are slate, white or grey: none is warm", () => {
-    const warm = ["--k-solid", "--k-side", "--k-plate", "--k-raise", "--k-pop", "--k-well", "--k-key", "--k-key-over", "--k-chosen", "--k-drawn", "--k-picture"].filter((name) => { const [r, , b] = at(name); return r > b; });
+    const warm = ["--k-solid", "--k-side", "--k-plate", "--k-pop", "--k-well", "--k-key", "--k-key-over", "--k-chosen", "--k-drawn", "--k-picture"].filter((name) => { const [r, , b] = at(name); return r > b; });
     expect(warm).toEqual([]);
   });
 
   it("is plain: no gradient, and no light along an edge", () => {
     // A slider's track is painted as a picture, so its one colour is written as a gradient from itself to itself.
-    const shiny = Object.entries(set).filter(([name, value]) => (/gradient/.test(value) && !/^linear-gradient\((#[0-9a-f]{6}), \1\)$/.test(value)) || /inset 0 1px/.test(value) || (name === "--k-top" && value !== "transparent"));
+    const shiny = Object.entries(set).filter(([name, value]) => (/gradient/.test(value) && !/^linear-gradient\((#[0-9a-f]{6}), \1\)$/.test(value)) || /inset 0 1px/.test(value));
     expect(shiny).toEqual([]);
   });
 });
 
 describe("the dark chat of the new look", () => {
-  const css = readFileSync("src/components/desk/styles/classic/colours.css", "utf-8");
+  const css = readFileSync("src/components/desk/colours.css", "utf-8");
   const rule = /:not\(\[data-desk-theme="light"\]\) \.chat-surface \{([^}]+)\}/.exec(css)![1];
   // Its second and third ink are mixed from the desk's (desk.css): never fainter than the desk's third.
-  const quiet = /--dk-ink-3: (#[0-9a-f]{6})/.exec(readFileSync("src/components/desk/styles/classic/style.css", "utf-8"))![1];
-  const set = { ...valuesOf(readFileSync("src/app/chat.css", "utf-8").split("}")[0], "chat"), "--chat-ink-2": quiet, "--chat-ink-3": quiet, ...valuesOf(rule, "chat") };
+  const quiet = /--dk-ink-3: (#[0-9a-f]{6})/.exec(readFileSync("src/components/desk/theme.css", "utf-8"))![1];
+  const set: Record<string, string> = { ...valuesOf(readFileSync("src/app/chat.css", "utf-8").split("}")[0], "chat"), "--chat-ink-2": quiet, "--chat-ink-3": quiet, ...valuesOf(rule, "chat") };
   const at = (name: string, under: Rgb = [0, 0, 0]) => paint(set[name], under);
 
   it("stands on near-black, not on the desk's slate", () => {
@@ -89,7 +86,7 @@ describe("the dark chat of the new look", () => {
 });
 
 describe("the bottom bar", () => {
-  const css = readFileSync("src/components/desk/styles/classic/style.css", "utf-8");
+  const css = readFileSync("src/components/desk/theme.css", "utf-8");
   const [dark, light] = css.split('html[data-desk="classic"][data-desk-theme="light"]:root {');
   const fills = (part: string) => [...part.matchAll(/--now-shelf: (rgba\([^)]+\))/g)].map((m) => m[1]);
   const alpha = (fill: string) => Number(fill.split(",")[3].replace(")", ""));
@@ -110,12 +107,6 @@ describe("the bottom bar", () => {
   });
 });
 
-describe("the icons", () => {
-  it("are the desktop's own: the new look draws none in their place", () => {
-    for (const app of apps) expect(deskStyleIcon("classic", app.id), app.id).toBeNull();
-  });
-});
-
 describe("a state beside a heading", () => {
   it("is a mark only when something needs the owner or is under way, and never a stone", () => {
     const mark = (tone?: "good" | "warn" | "bad" | "busy" | "none") => { const { container, unmount } = render(<StateMark tone={tone} />); const html = container.innerHTML; unmount(); return html; };
@@ -128,7 +119,7 @@ describe("a state beside a heading", () => {
 
 describe("a person's initial on the taskbar and in the tray", () => {
   it("reads at 4.5 or better on the owner's orange disc and on anyone else's", () => {
-    const css = readFileSync("src/components/desk/styles/classic/colours.css", "utf-8");
+    const css = readFileSync("src/components/desk/colours.css", "utf-8");
     const discs = [...css.matchAll(/--q-person: (#[0-9a-f]{6}); color: (#[0-9a-f]{6})/g)];
     expect(discs).toHaveLength(2);
     for (const [, disc, ink] of discs) expect(contrast(paint(ink, [0, 0, 0]), paint(disc, [0, 0, 0]))).toBeGreaterThanOrEqual(4.5);

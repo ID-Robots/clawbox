@@ -61,8 +61,8 @@ import { SKILL_CHANGE_EVENT, announceSkillChange, installedAppRemovedDetail } fr
 import { APP_GLYPHS, apps, type AppDef } from "@/lib/desktop-apps";
 import { hiddenAppIdsForHarness, isInstalledAppVisible } from "@/lib/desktop-app-editions";
 import DeskGlyph, { DeskKeys, useDeskMenu } from "@/components/DeskGlyph";
-import { keepsOwnWindow, mockWindowContent, useDesktopStylePack } from "@/lib/desktop-style";
 import MascotStage from "@/components/MascotStage";
+import { newLook } from "@/lib/look";
 import { pageReplySource } from "@/lib/chat-reply-suggestions";
 import { fetchSessionUser, mayUseOwnerApis, useMayUseOwnerApis, useSettledSessionUser } from "@/lib/use-session-user";
 import { useFollowSessionSwitch } from "@/lib/session-switch";
@@ -425,8 +425,6 @@ function MIcon({ name, className = "", size = 24 }: { name: string; className?: 
 }
 
 function AppIcon({ id, size = "w-6 h-6" }: { id: string; size?: string }) {
-  const styled = useDesktopStylePack()?.appIcon(id);
-  if (styled) return styled;
   const px = size.includes("w-6") ? 24 : size.includes("w-5") ? 20 : size.includes("w-4") ? 16 : 24;
 
   // The owner's own picture ("Change icon") fills the tile, as an installed
@@ -588,12 +586,6 @@ const NO_APP_IDS: string[] = [];
 /** Clawdle's mini mode: a small floating window on the same canvas. */
 const CLAWDLE_MINI_SIZE = { width: 420, height: 340 };
 
-/** The Screenshot app's layer over the desktop; the demo draws today's in its place. */
-function CaptureLayer() {
-  const pack = useDesktopStylePack();
-  return mockWindowContent({ id: "screenshot", type: "screenshot_overlay", name: "" }, undefined, { pack }) ?? <ScreenshotOverlay />;
-}
-
 interface WindowContentProps {
   app: AppDef;
   meta?: Record<string, string>;
@@ -621,9 +613,6 @@ const WindowContent = memo(function WindowContent({ app, meta, windowId, termina
     (state: SavedTerminalTabs) => actions.terminalState(windowId, state),
     [actions, windowId],
   );
-  const pack = useDesktopStylePack();
-  const mocked = mockWindowContent(app, settingsUi, { pack, meta, installedApps, actions, terminal, onTerminalState, close: () => actions.close(windowId), storeApp: app.storeApp, icon: app.storeApp && <InstalledAppIcon appId={app.storeApp.id} iconUrl={app.storeApp.iconUrl} name={app.storeApp.name} size="w-12 h-12" /> });
-  if (mocked) return mocked;
 
   switch (app.type) {
     case "settings":
@@ -2031,8 +2020,7 @@ function ChromeDesktopInner() {
   const chatLeftInset = chatDockSide === "left" ? chatPanelInset : 0;
   // The new look (TASK-3907) leaves the desktop to a docked chat: the mascot is away while the chat stands in
   // its strip, and until the saved layout says whether it does. A docked chat that is closed holds no strip.
-  const mascotGivesWay = useDesktopStylePack()?.style === "classic";
-  const mascotAway = mascotGivesWay && (!prefsRead || (chatOpen && chatPanelInset > 0));
+  const mascotAway = newLook && (!prefsRead || (chatOpen && chatPanelInset > 0));
   const [iconPositions, setIconPositions] = useState<IconLayout>({});
   const [draggingIcon, setDraggingIcon] = useState<string | null>(null);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
@@ -3227,7 +3215,7 @@ function ChromeDesktopInner() {
     const allApps = getAllApps();
     // System Update is drawn once, in Settings: its icon, the launcher and
     // every link to it open that page — where that app is this person's at all.
-    const updates = asked === UPDATES_APP_ID && !keepsOwnWindow(asked) && allApps.some((a) => a.id === asked);
+    const updates = asked === UPDATES_APP_ID && allApps.some((a) => a.id === asked);
     if (updates) handoffSettingsSection(UPDATES_SECTION);
     const appId = updates ? "settings" : asked;
     const app = allApps.find((a) => a.id === appId);
@@ -4609,7 +4597,7 @@ function ChromeDesktopInner() {
       {/* The Screenshot app's capture keys and its region overlay (TASK-1475),
           mounted with the desktop so they work with the app's window closed.
           Owner-only like the app: its saves go through an owner-only route. */}
-      {boxApis && <CaptureLayer />}
+      {boxApis && <ScreenshotOverlay />}
       {deskScreens && <MonitorIdentifyOverlay screens={deskScreens} />}
       {boxApis && <PowerApprovalPrompt />}
       <BoxSwitcherIndicator indicator={boxSwitcher.indicator} top={kioskBarInset + trialBannerInset + mainIns.top} onDone={boxSwitcher.dismiss} />
@@ -5167,7 +5155,7 @@ function ChromeDesktopInner() {
           mascotX for a frame right after opening, flashing the popup to the wrong
           corner before it settled. */}
       {!isMobile && ownerApis && (
-        <MascotStage away={mascotAway} fade={mascotGivesWay}>
+        <MascotStage away={mascotAway} fade={newLook}>
           <Mascot frozen={chatOpen} rightInset={chatRightInset} leftInset={chatLeftInset} onTap={handleMascotTap} />
         </MascotStage>
       )}

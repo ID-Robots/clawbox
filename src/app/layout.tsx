@@ -2,9 +2,9 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import "./chat.css";
 import "@/components/desk/desk.css";
-import "@/components/desk/styles/_current/style.css";
-import "@/components/desk/styles/classic/style.css";
-import "@/components/desk/styles/classic/colours.css";
+import "@/components/desk/finish.css";
+import "@/components/desk/theme.css";
+import "@/components/desk/colours.css";
 import ThemeSync from "@/components/ThemeSync";
 import { newLook, THEME_SCRIPT } from "@/lib/look";
 
@@ -57,7 +57,7 @@ export default function RootLayout({
     // The look is on from the first byte, in dark; the head's script turns the
     // page light before it is painted (src/lib/theme.ts), which is the change
     // React is told to leave alone.
-    <html lang="en" className="scroll-smooth" suppressHydrationWarning {...(newLook && { "data-desk": "classic", "data-desk-theme": "dark", "data-desk-colours": "classic" })}>
+    <html lang="en" className="scroll-smooth" suppressHydrationWarning {...(newLook && { "data-desk": "classic", "data-desk-theme": "dark" })}>
       <head>{newLook && <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />}</head>
       <body className="font-body flex flex-col bg-stars bg-nebula relative" style={{ minHeight: '100dvh', height: '100dvh', overflow: 'hidden' }}>
         <ThemeSync />

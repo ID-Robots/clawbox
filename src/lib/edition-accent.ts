@@ -37,7 +37,7 @@ export const HERMES_ACCENT: Accent = {
 
 export const OPENCLAW_ACCENT: Accent = {
   solid: "var(--coral-bright)",
-  // `--q-main` and what stands on it are the new look's (desk/styles/classic/colours.css).
+  // `--q-main` and what stands on it are the new look's (components/desk/colours.css).
   gradient: "var(--q-main, linear-gradient(135deg, var(--coral-bright) 0%, var(--coral-dark) 100%))",
   dim: "var(--coral-tint)",
   edge: "var(--coral-edge)",
