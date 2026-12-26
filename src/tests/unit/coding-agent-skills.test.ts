@@ -274,6 +274,43 @@ describe("a run's own skills folder", () => {
     }
   });
 
+  it("can be deleted whatever modes its sources have, and holds the memory files alone", async () => {
+    const state = path.join(home, ".claude-ds");
+    const deep = path.join(state, "rules", "sub", "deep");
+    const bundled = path.join(base, "bundled", "one", "refs", "more");
+    fs.mkdirSync(deep, { recursive: true });
+    fs.mkdirSync(path.join(state, "rules", "none", "inner"), { recursive: true });
+    fs.mkdirSync(bundled, { recursive: true });
+    fs.writeFileSync(path.join(deep, "x.md"), "DEEP\n", { mode: 0o444 });
+    fs.writeFileSync(path.join(state, "rules", "none", "inner", "notes.txt"), "Not a rule.\n");
+    fs.writeFileSync(path.join(bundled, "check.sh"), "#!/bin/sh\n", { mode: 0o555 });
+    const readOnly = [deep, path.dirname(deep), path.join(state, "rules", "none", "inner"), path.join(state, "rules", "none"), path.join(state, "rules"), bundled, path.dirname(bundled)];
+    for (const dir of readOnly) fs.chmodSync(dir, 0o555);
+    try {
+      const { dir, skills } = await make();
+      const modes = (top: string) => fs.readdirSync(top, { recursive: true, withFileTypes: true }).map((e) => [e.name, e.isDirectory(), fs.statSync(path.join(e.parentPath, e.name)).mode & 0o777] as const);
+      const memory = modes(skills.memoryDir!);
+      expect(memory.filter(([, isDir]) => !isDir).map(([name, , mode]) => [name, mode]).sort()).toEqual([["CLAUDE.md", 0o600], ["x.md", 0o600]]);
+      expect(memory.filter(([, isDir, mode]) => isDir && mode !== 0o700)).toEqual([]);
+      expect(modes(dir).filter(([, isDir, mode]) => isDir && !(mode & 0o200))).toEqual([]);
+      expect(fs.statSync(path.join(skills.pluginDir, "skills", "one", "refs", "more", "check.sh")).mode & 0o100).toBe(0o100);
+      fs.rmSync(skills.memoryDir!, { recursive: true });
+      fs.rmSync(dir, { recursive: true });
+    } finally {
+      for (const dir of readOnly.reverse()) fs.chmodSync(dir, 0o755);
+    }
+  });
+
+  it("passes over a rule link that leads nowhere or back up", async () => {
+    const rules = path.join(home, ".claude-ds", "rules");
+    fs.mkdirSync(rules);
+    fs.writeFileSync(path.join(rules, "plain.md"), "PLAIN\n");
+    fs.symlinkSync(path.join(home, "gone.md"), path.join(rules, "gone.md"));
+    fs.symlinkSync(rules, path.join(rules, "loop"));
+    const { skills } = await make();
+    expect(fs.readdirSync(path.join(skills.memoryDir!, ".claude", "rules"))).toEqual(["plain.md"]);
+  });
+
   it("keeps a single-slash path rule on the user's folder: Claude Code anchors it at the settings file it is in", async () => {
     const state = path.join(home, ".claude-ds");
     fs.writeFileSync(path.join(state, "settings.json"), JSON.stringify({

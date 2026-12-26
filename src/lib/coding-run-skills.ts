@@ -82,6 +82,24 @@ export const runMemoryDir = (evidenceDir: string): string => path.join(evidenceD
 const MAX_IMPORT_DEPTH = 4;
 const MAX_MEMORY_FILE_BYTES = 4 * 1024 * 1024;
 
+/** Every file under `dir`, links followed as Claude Code follows them: one that leads nowhere, or back up to a folder it is in (`above`), is passed over. */
+function filesUnder(dir: string, above: readonly string[] = []): string[] {
+  const real = fs.realpathSync(dir);
+  if (above.includes(real)) return [];
+  return fs.readdirSync(dir).flatMap((name) => {
+    const file = path.join(dir, name);
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
+    if (stat?.isDirectory()) return filesUnder(file, [...above, real]);
+    return stat?.isFile() ? [file] : [];
+  });
+}
+
+/** A new file in folders this user can delete again, whatever the modes of what it is a copy of. */
+function writeCopy(file: string, content: string | Buffer, mode = 0o600): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, content, { flag: "wx", mode });
+}
+
 /**
  * A memory file's text, followed by the files it @-imports. Claude Code loads
  * no import from an `--add-dir` memory file that lies outside the working
@@ -124,35 +142,30 @@ function withImports(file: string, seen = new Set<string>(), depth = 0): string 
 export function writeRunSkills(dir: string, evidenceDir: string, skills: readonly string[], stateDir: string, hookSettings: string | null, bundled = path.join(CONFIG_ROOT, "config", "coding-skills")): RunSkills {
   const settingsSource = path.join(stateDir, "settings.json");
   const user = fs.existsSync(settingsSource) ? JSON.parse(fs.readFileSync(settingsSource, "utf-8")) : {};
+  const settings = JSON.stringify(runSettings(objectOf(user), stateDir, hookSettings));
   const pluginDir = path.join(dir, "plugin");
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.mkdirSync(path.join(pluginDir, ".claude-plugin"), { recursive: true });
   fs.writeFileSync(path.join(pluginDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: PLUGIN, version: "1.0.0", description: "The ClawBox skills switched on for coding runs" }));
-  for (const id of skills) fs.cpSync(path.join(bundled, id), path.join(pluginDir, "skills", id), { recursive: true });
+  for (const id of skills) {
+    const source = path.join(bundled, id);
+    for (const file of filesUnder(source)) writeCopy(path.join(pluginDir, "skills", id, path.relative(source, file)), fs.readFileSync(file), fs.statSync(file).mode | 0o600);
+  }
   const memoryDir = runMemoryDir(evidenceDir);
   fs.rmSync(memoryDir, { recursive: true, force: true });
   let memory = false;
   for (const [from, to] of [["CLAUDE.md", "CLAUDE.md"], ["rules", path.join(".claude", "rules")]]) {
     const source = path.join(stateDir, from);
-    if (!fs.existsSync(source)) continue;
-    // Copies, never links: --add-dir is a folder the run may write.
-    const copy = path.join(memoryDir, to);
-    fs.cpSync(source, copy, { recursive: true, dereference: true });
-    for (const name of fs.statSync(source).isDirectory() ? fs.readdirSync(copy, { recursive: true, encoding: "utf-8" }).filter((f) => f.endsWith(".md")) : [""]) {
-      const file = path.join(copy, name);
-      const original = path.join(source, name);
-      const stat = fs.statSync(original);
-      if (!stat.isFile() || stat.size > MAX_MEMORY_FILE_BYTES) continue;
-      const text = withImports(original);
-      // Made anew, in a folder that allows it: the copies keep the modes of their originals, which may be read-only.
-      fs.chmodSync(path.dirname(file), 0o700);
-      fs.rmSync(file);
-      fs.writeFileSync(file, text, { flag: "wx" });
+    const stat = fs.statSync(source, { throwIfNoEntry: false });
+    // Copies, never links: --add-dir is a folder the run may write. And only what Claude Code reads: the run may read all of it.
+    for (const original of stat?.isDirectory() ? filesUnder(source).filter((file) => file.endsWith(".md")) : stat?.isFile() ? [source] : []) {
+      if (fs.statSync(original).size > MAX_MEMORY_FILE_BYTES) continue;
+      writeCopy(path.join(memoryDir, to, path.relative(source, original)), withImports(original));
+      memory = true;
     }
-    memory = true;
   }
   const names = skills.map((id) => `${PLUGIN}:${id}`);
   const settingsFile = path.join(dir, "settings.json");
-  fs.writeFileSync(settingsFile, JSON.stringify(runSettings(objectOf(user), stateDir, hookSettings)), { mode: 0o600 });
+  fs.writeFileSync(settingsFile, settings, { mode: 0o600 });
   return { pluginDir, memoryDir: memory ? memoryDir : null, settingsFile, names, allowedTools: names.map((name) => `Skill(${name})`) };
 }
