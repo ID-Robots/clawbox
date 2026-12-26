@@ -106,13 +106,17 @@ def _hold_connections():
         return
 
     def hold(event, args):
-        if event not in ("socket.getaddrinfo", "socket.gethostbyname"):
+        if event == "socket.connect":  # asyncio looks up no address that is a number already
+            host, port = args[1][:2] if isinstance(args[1], tuple) and len(args[1]) > 1 else (None, 0)
+        elif event in ("socket.getaddrinfo", "socket.gethostbyname"):
+            # The owner's own Bot API server may share a machine with an AI one: only a lookup that names its port passes.
+            host, port = args[0], args[1] if event == "socket.getaddrinfo" and isinstance(args[1], int) else 0
+        else:
             return
-        host = args[0].decode("utf-8", "replace") if isinstance(args[0], bytes) else args[0]
-        if host in (None, "localhost", "127.0.0.1", "::1") or local_only_model() is None:
+        if isinstance(host, bytes):
+            host = host.decode("utf-8", "replace")
+        if not isinstance(host, str) or host in ("localhost", "127.0.0.1", "::1") or local_only_model() is None:
             return
-        # The owner's own Bot API server may share a machine with an AI one: only a lookup that names its port passes.
-        port = args[1] if event == "socket.getaddrinfo" and isinstance(args[1], int) else 0
         if any(host.lower().rstrip(".") == name and port in (0, at) for name, at in _provider_endpoints()):
             raise ConnectionRefusedError("Local-only mode is on: %s was not contacted" % host)
 

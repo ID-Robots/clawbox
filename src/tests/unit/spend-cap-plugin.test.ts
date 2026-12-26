@@ -189,7 +189,7 @@ print(json.dumps(out))`);
     const out = py<Record<string, unknown>>(`
 import socket, types
 layer = {"model": {"provider": "clawlocal", "default": "gemma"}}
-config = {"web": {"backend": "xai"}, "providers": {"clawai": {"base_url": "https://clawai.invalid/api/ai"}, "clawlocal": {"base_url": "http://127.0.0.1/v1"}}, "custom_providers": [{"base_url": "http://[::1"}, {"base_url": "http://lan.invalid:11434"}],
+config = {"web": {"backend": "xai"}, "providers": {"clawai": {"base_url": "https://clawai.invalid/api/ai"}, "clawlocal": {"base_url": "http://127.0.0.1/v1"}}, "custom_providers": [{"base_url": "http://[::1"}, {"base_url": "http://lan.invalid:11434"}, {"base_url": "http://127.0.0.9:11434/v1"}],
           "telegram": {"base_url": "http://bot-a.invalid:8081/bot"},
           "platforms": {"telegram": {"extra": {"base_url": "http://lan.invalid:8081/bot"}, "channel_overrides": {"1": {"base_url": "https://route.invalid/v1"}}}}}
 sys.modules["hermes_constants"] = types.SimpleNamespace(OPENROUTER_BASE_URL="https://openrouter.invalid/api/v1")
@@ -207,9 +207,13 @@ def ask(host, port=443):
         return "asked"
     except ConnectionRefusedError: return "held"
     except socket.gaierror: return "asked"
+def dial(address, family=socket.AF_INET):
+    with socket.socket(family) as s:
+        try: s.connect(address)
+        except OSError as err: return "held" if "Local-only" in str(err) else "asked"
 search = lambda: (plugin.pre_tool_call(tool_name="web_search") or {}).get("action")
 hosts = [("clawai.invalid",), (b"clawai.invalid",), ("Known.invalid",), ("openrouter.invalid",), ("lan.invalid", 11434), ("lan.invalid", None), ("route.invalid",), ("own-main.invalid",), ("127.0.0.1",), ("news.invalid",), ("bot-a.invalid", 8081), ("lan.invalid", 8081), (b"\\xff.invalid",)]
-out = {"on": [[repr(host), ask(*host)] for host in hosts], "grok": search()}
+out = {"on": [[repr(host), ask(*host)] for host in hosts], "dialled": [dial(("127.0.0.9", 11434)), dial(("127.0.0.9", 8081)), dial("/nonexistent/socket", socket.AF_UNIX)], "grok": search()}
 config["web"] = {"backend": "tavily"}
 out["tavily"] = search()
 layer, config["web"] = {}, {"backend": "xai"}
@@ -230,7 +234,7 @@ print(json.dumps(out))`);
       "('lan.invalid', 8081)": "asked",
       "(b'\\xff.invalid',)": "asked",
     });
-    expect(out).toMatchObject({ grok: "block", tavily: null, off: ["asked", null] });
+    expect(out).toMatchObject({ dialled: ["held", "asked", "asked"], grok: "block", tavily: null, off: ["asked", null] });
   });
 
   it("ends a capped agent's turn with the reason, leaves an uncapped one alone, and lets a turn go when the box fails", () => {
