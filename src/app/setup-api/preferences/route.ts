@@ -16,6 +16,7 @@ import {
 } from "@/lib/language-persona";
 import { logSafe } from "@/lib/log-safe";
 import { requireSession, sessionIdentity } from "@/lib/route-auth";
+import { isSameOriginRequest } from "@/lib/same-origin";
 import { UI_LANGUAGE_READ } from "@/lib/ui-language-read";
 import { languageFor, setUserLanguage } from "@/lib/user-language";
 import { readOrgMode } from "@/lib/org-mode-server";
@@ -307,7 +308,7 @@ export async function POST(req: Request) {
         { status: 403 },
       );
     }
-    if (Object.prototype.hasOwnProperty.call(body, OWNER_ONLY_WRITE_KEY) && !(await (await import("@/lib/owner-session")).hasOwnerSession(req))) {
+    if (Object.prototype.hasOwnProperty.call(body, OWNER_ONLY_WRITE_KEY) && !(isSameOriginRequest(req) && await (await import("@/lib/owner-session")).hasOwnerSession(req))) {
       return NextResponse.json(
         { error: "Coding Agent skills can only be switched on or off from the owner's own session", code: "owner_only" },
         { status: 403 },

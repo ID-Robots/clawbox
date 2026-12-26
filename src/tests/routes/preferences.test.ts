@@ -293,10 +293,20 @@ describe("/setup-api/preferences", () => {
       it("lands from the owner's own session, on and off", async () => {
         const { hasOwnerSession } = await import("@/lib/owner-session");
         vi.mocked(hasOwnerSession).mockResolvedValue(true);
+        vi.mocked((await import("@/lib/same-origin")).isSameOriginRequest).mockReturnValue(true);
         for (const on of [true, false]) {
           expect((await write({ ui_coding_skills: on })).status).toBe(200);
           expect(mockSetMany).toHaveBeenLastCalledWith({ "pref:ui_coding_skills": on });
         }
+      });
+
+      it("refuses the owner's session when another site's page is asking", async () => {
+        const { hasOwnerSession } = await import("@/lib/owner-session");
+        const { isSameOriginRequest } = await import("@/lib/same-origin");
+        vi.mocked(hasOwnerSession).mockResolvedValue(true);
+        vi.mocked(isSameOriginRequest).mockReturnValueOnce(false);
+        expect((await write({ ui_coding_skills: true })).status).toBe(403);
+        expect(mockSetMany).not.toHaveBeenCalled();
       });
 
       it("leaves the other experiments' switches as they were", async () => {

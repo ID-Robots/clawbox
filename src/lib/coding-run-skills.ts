@@ -84,8 +84,11 @@ const MAX_MEMORY_FILE_BYTES = 4 * 1024 * 1024;
 /** What it leaves out of an imported file. */
 const FRONTMATTER = /^\uFEFF?---[ \t\r]*\n[\s\S]*?---\s*\n?/;
 
+/** A rule's frontmatter up to its closing line, past a `---` inside a value (where FRONTMATTER, Claude Code's own, ends). */
+const ruleHead = (text: string): string => (/^\uFEFF?---[ \t\r]*\n(?:[^\n]*\n)*?---[ \t\r]*(?:\n|$)/.exec(text) ?? FRONTMATTER.exec(text))?.[0] ?? "";
+
 /** Whether a rule is for some paths only: Claude Code never loads one from an `--add-dir`, so a copy would be nothing but a second, readable place for what it imports. */
-const isPathRule = (file: string): boolean => /^[ \t]*["']?paths["']?[ \t]*:/m.test(FRONTMATTER.exec(fs.readFileSync(file, "utf-8"))?.[0] ?? "");
+const isPathRule = (file: string): boolean => /^[ \t]*["']?paths["']?[ \t]*:/m.test(ruleHead(fs.readFileSync(file, "utf-8")));
 
 /**
  * The kinds of file Claude Code imports, by the extension the @-import is

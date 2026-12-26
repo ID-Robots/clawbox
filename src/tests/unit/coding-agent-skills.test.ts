@@ -336,6 +336,7 @@ describe("a run's own skills folder", () => {
     fs.writeFileSync(path.join(state, "denied.md"), "DENIED\n");
     fs.writeFileSync(path.join(rules, "inline.md"), "---\npaths: src/**\n---\n@../denied.md\n");
     fs.writeFileSync(path.join(rules, "list.md"), "\uFEFF---\r\ntitle: x\r\n\"paths\":\r\n  - src/**\r\n---\r\n@../denied.md\r\n");
+    fs.writeFileSync(path.join(rules, "dashes.md"), "---\ntitle: before---after\npaths: src/**\n---\n@../denied.md\n");
     fs.writeFileSync(path.join(rules, "plain.md"), "---\ntitle: x\n---\npaths: are only prose here\n");
     const { skills } = await make();
     expect(fs.readdirSync(path.join(skills.memoryDir!, ".claude", "rules"))).toEqual(["plain.md"]);
@@ -345,6 +346,8 @@ describe("a run's own skills folder", () => {
     const state = path.join(home, ".claude-ds");
     fs.writeFileSync(path.join(state, "open.md"), `---${"\n".repeat(300_000)}IS-open\n`);
     fs.writeFileSync(path.join(state, "CLAUDE.md"), "@open.md\n");
+    fs.mkdirSync(path.join(state, "rules"));
+    fs.copyFileSync(path.join(state, "open.md"), path.join(state, "rules", "open.md"));
     const start = Date.now();
     const { skills } = await make();
     expect(Date.now() - start).toBeLessThan(5_000);
