@@ -4080,6 +4080,59 @@ describe("the project's context and its gear", () => {
     fireEvent.click(screen.getByTestId("coding-agent-panel-back"));
     expect(await screen.findByTestId("coding-agent-project-page")).toHaveTextContent("My Shop");
   });
+
+  it("lists a team of this project in Activity — live first, its tasks counted, Stop on the row — and its row opens the Team page, whose Back leads to the project", async () => {
+    const team = {
+      id: "team-live000001", goal: "Ship the toggle and the settings drawer", projectId: "site", directory: SITE_PROJECT.directory, source: "agent", status: "working",
+      plannerRunId: null, branch: null, base: null, runs: [],
+      tasks: [
+        { task_id: "t1", task_description: "Settings drawer", assigned_to: null, status: "complete", result: "done", depends_on: [], review: { verdict: "accepted", notes: "", at: RUN.startedAt }, attempts: 1 },
+        { task_id: "t2", task_description: "Toggle", assigned_to: null, status: "in_progress", result: null, depends_on: [], review: null, attempts: 1 },
+      ],
+      log: [], alerts: 0, error: null, shape: null, repoMap: null, singleRun: false, dynamic: false, lastLeadAt: 0, finalReview: null, pr: null,
+      createdAt: RUN.startedAt - 1000, updatedAt: RUN.startedAt - 1000, finishedAt: null,
+    };
+    stubFetch({ enabled: true, readiness: READY }, [RUN], { projects: [SITE_PROJECT] });
+    const real = globalThis.fetch as typeof fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url.startsWith("/setup-api/coding-agent/team") && !url.includes("/stop")) return json({ teams: [team] });
+      if (url === "/setup-api/coding-agent/team/stop" && init?.method === "POST") {
+        posts.push({ url, body: JSON.parse(String(init.body)) });
+        return json({ team: { ...team, status: "stopped" } });
+      }
+      return real(input, init);
+    }));
+    render(<CodingAgentApp />);
+    await openProject("site");
+    await screen.findByTestId("coding-agent-project-page");
+    const row = await screen.findByTestId("coding-team-row-team-live000001");
+    // Before the settled run, though older: live first.
+    const rows = Array.from(screen.getByTestId("coding-agent-runs").querySelectorAll("li")).map((li) => li.getAttribute("data-testid"));
+    expect(rows).toEqual(["coding-team-row-team-live000001", `coding-agent-run-row-${RUN.id}`]);
+    expect(within(row).getByTestId("coding-team-row-status-team-live000001")).toHaveTextContent(translations.en["codingAgent.team.status.working"]);
+    expect(within(row).getByTestId("coding-team-row-tasks-team-live000001")).toHaveTextContent(t("codingAgent.app.parts", { done: 1, total: 2 }));
+    expect(row).toHaveTextContent("Ship the toggle and the settings drawer");
+    // Stop on the row posts the team's id and does not open anything.
+    fireEvent.click(within(row).getByTestId("coding-team-row-stop-team-live000001"));
+    await waitFor(() => expect(posts.some((p) => p.url === "/setup-api/coding-agent/team/stop")).toBe(true));
+    expect(posts.find((p) => p.url === "/setup-api/coding-agent/team/stop")?.body).toEqual({ id: "team-live000001" });
+    expect(screen.getByTestId("coding-agent-workspace-runs")).toHaveAttribute("aria-selected", "true");
+    // The row itself opens the team's own page: no Team tab.
+    expect(screen.queryByTestId("coding-agent-workspace-team")).toBeNull();
+    fireEvent.click(within(row).getByText("Ship the toggle and the settings drawer"));
+    const page = await screen.findByTestId("coding-agent-team-page");
+    expect(page).toHaveAttribute("data-team-id", "team-live000001");
+    expect(screen.queryByTestId("coding-agent-project-page")).toBeNull();
+    expect(within(page).getByTestId("coding-team-status")).toHaveTextContent(translations.en["codingAgent.team.status.working"]);
+    expect(within(page).getByTestId("coding-team-task-t1")).toBeInTheDocument();
+    expect(within(page).getAllByTestId("coding-team-diagram")).toHaveLength(1);
+    // The way back names the project and leads to it.
+    expect(screen.getByTestId("coding-agent-panel-back")).toHaveTextContent(SITE_PROJECT.name);
+    fireEvent.click(screen.getByTestId("coding-agent-panel-back"));
+    expect(await screen.findByTestId("coding-agent-project-page")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-agent-team-page")).toBeNull();
+  });
 });
 
 describe("the Team page in the app (redesign step 5)", () => {
