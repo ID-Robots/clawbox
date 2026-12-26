@@ -24,7 +24,7 @@ import {
   TERMINAL_FONT_SIZE,
   TERMINAL_LINE_HEIGHT,
   TERMINAL_SCROLLBACK_CHOICES,
-  TERMINAL_THEMES,
+  terminalThemeFor,
   TERMINAL_THEME_IDS,
   resetTerminalSettings,
   updateTerminalSettings,
@@ -145,7 +145,7 @@ export default function TerminalSettingsSheet({ onClose }: { onClose: () => void
           <Section title={words.theme}>
             <div className="ts-themes" role="radiogroup" aria-label={words.theme}>
               {TERMINAL_THEME_IDS.map((id) => {
-                const def = TERMINAL_THEMES[id];
+                const def = terminalThemeFor(id);
                 const c = def.colors;
                 return (
                   <button key={id} type="button" role="radio" aria-checked={settings.theme === id} data-testid={`terminal-theme-${id}`} onClick={() => set({ theme: id })} className="ts-theme">

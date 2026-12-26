@@ -2,7 +2,7 @@
 
 import { memo, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, ReactNode } from "react";
 import { useT } from "@/lib/i18n";
-import { WINDOW_CHROME, WindowChromeContext, type WindowChrome, type WindowTone } from "@/lib/window-chrome";
+import { WindowChromeContext, chromeFor, type WindowChrome, type WindowTone } from "@/lib/window-chrome";
 import { createPortal } from "react-dom";
 import * as kv from "@/lib/client-kv";
 import SnapPreviewOverlay from "@/components/SnapPreviewOverlay";
@@ -193,7 +193,7 @@ function ChromeWindow({
   const [actionsEl, setActionsEl] = useState<HTMLDivElement | null>(null);
   const [tone, setTone] = useState<WindowTone>("dark");
   const chrome = useMemo<WindowChrome>(() => ({ actions: actionsEl, active: isActive, tone, setTone }), [actionsEl, isActive, tone]);
-  const palette = WINDOW_CHROME[tone];
+  const palette = chromeFor(tone);
   const windowRef = useRef<HTMLDivElement>(null);
   // `moved`: the window has left the place the press found it — the moment it
   // takes a compositor layer of its own (see handleMove).

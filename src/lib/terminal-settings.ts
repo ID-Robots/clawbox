@@ -13,6 +13,7 @@
  */
 
 import { useSyncExternalStore } from "react";
+import { quietLook } from "@/lib/quiet-look";
 import { WINDOW_CHROME, type WindowTone } from "@/lib/window-chrome";
 
 export const TERMINAL_SETTINGS_KEY = "ui_terminal_settings";
@@ -276,8 +277,37 @@ export const TERMINAL_THEMES: Record<TerminalThemeId, TerminalThemeDef> = {
   },
 };
 
+/** ClawBox's own two themes in the new look (TASK-3907): its warm ground and muted colours. The schemes with a name of their own stay as they are. */
+const QUIET_THEMES: Partial<Record<TerminalThemeId, TerminalThemeDef>> = {
+  "clawbox-dark": {
+    ...TERMINAL_THEMES["clawbox-dark"],
+    colors: {
+      ...TERMINAL_THEMES["clawbox-dark"].colors,
+      background: "#151413", foreground: "#e9e5da", cursor: "#e8692c", cursorAccent: "#151413",
+      selectionBackground: "rgba(236, 230, 218, 0.2)", selectionInactiveBackground: "rgba(236, 230, 218, 0.12)",
+      black: "#55514a", red: "#e08a78", green: "#a5bd88", yellow: "#d9b06a",
+      blue: "#9fb4b0", magenta: "#cfa58c", cyan: "#8fb3ad", white: "#c4c0b5",
+      brightBlack: "#8f8a7e", brightRed: "#eda898", brightGreen: "#bcd1a2", brightYellow: "#e9cf98",
+      brightBlue: "#b9cbc7", brightMagenta: "#e0bfa9", brightCyan: "#aecbc6", brightWhite: "#f5f3ec",
+    },
+  },
+  "clawbox-light": {
+    ...TERMINAL_THEMES["clawbox-light"],
+    colors: {
+      ...TERMINAL_THEMES["clawbox-light"].colors,
+      background: "#ffffff", foreground: "#1b1a18", cursor: "#c2500f", cursorAccent: "#ffffff",
+      selectionBackground: "rgba(45, 40, 30, 0.16)", selectionInactiveBackground: "rgba(45, 40, 30, 0.1)",
+      black: "#1b1a18", red: "#a43424", green: "#4a6330", yellow: "#7d5410",
+      blue: "#35605c", magenta: "#8a4a28", cyan: "#2f605f", white: "#69655b",
+      brightBlack: "#4d4a43", brightRed: "#8f2b1d", brightGreen: "#5d7a3f", brightYellow: "#8a6114",
+      brightBlue: "#4a7772", brightMagenta: "#a35c36", brightCyan: "#4a7772", brightWhite: "#7d796f",
+    },
+  },
+};
+
 export function terminalThemeFor(id: TerminalThemeId): TerminalThemeDef {
-  return TERMINAL_THEMES[id] ?? TERMINAL_THEMES["clawbox-dark"];
+  const known = TERMINAL_THEMES[id] ? id : "clawbox-dark";
+  return (quietLook() ? QUIET_THEMES[known] : undefined) ?? TERMINAL_THEMES[known];
 }
 
 // ── Faces ──────────────────────────────────────────────────────────────

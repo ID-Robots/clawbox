@@ -1,6 +1,7 @@
 import type { VaultGraph } from "@/lib/prime-radiant/graph";
 import type { GraphInsights } from "@/lib/prime-radiant/graph-communities";
 import { isRelatedWeight, LINK_WEIGHT } from "@/lib/prime-radiant/graph-weights";
+import { quietLook } from "@/lib/quiet-look";
 import type { CameraState, MapKind } from "./view";
 
 /** The Map's data and what it keeps between visits; what is drawn from it is in PrimeRadiantMap.tsx. */
@@ -61,7 +62,11 @@ const PALETTE = [
   "#94a3b8", // slate grey
 ];
 /** Pages with no domain, and communities of one: a quieter grey than the palette's. */
-export const GREY: [number, number, number] = [100, 106, 118];
+const GREY: [number, number, number] = [100, 106, 118];
+/** The same in the new look: earth tones a step apart in lightness as well as hue, and warm grey for no group. */
+const EARTH_PALETTE = ["#e08a5c", "#8fb3ad", "#d9b56e", "#b5afa3", "#a3b886", "#c97f6c", "#bdb878", "#6f9791", "#e9d5ae", "#8f8a7e", "#a56a45", "#7d9565"];
+const WARM_GREY: [number, number, number] = [118, 113, 104];
+export const noGroup = (): [number, number, number] => (quietLook() ? WARM_GREY : GREY);
 export const HUB_LABELS = 20;
 /** Search matches that get a label of their own (more would be a wall of text). */
 export const MATCH_LABELS = 12;
@@ -92,10 +97,11 @@ export function remember(key: string, value: string): void {
   }
 }
 
-/** Colour k: the palette, then golden-angle hues. */
+/** Colour k: the palette, then golden-angle hues (the earth tones come round again instead). */
 export function rgb(k: number): [number, number, number] {
-  if (k < PALETTE.length) {
-    const h = PALETTE[k];
+  const quiet = quietLook();
+  if (quiet || k < PALETTE.length) {
+    const h = quiet ? EARTH_PALETTE[k % EARTH_PALETTE.length] : PALETTE[k];
     return [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
   }
   const hue = (20 + k * 137.508) % 360;

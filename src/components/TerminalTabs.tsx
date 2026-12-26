@@ -40,7 +40,7 @@ import { createPortal } from "react-dom";
 import { useT } from "@/lib/i18n";
 import { useTr } from "@/lib/i18n-floor";
 import { DESKTOP_LAYERS, shelfHeight } from "@/lib/window-snap";
-import { WINDOW_CHROME, useWindowChrome } from "@/lib/window-chrome";
+import { chromeFor, useWindowChrome } from "@/lib/window-chrome";
 import "./terminal-tabs.css";
 import { terminalThemeFor, useTerminalSettings } from "@/lib/terminal-settings";
 import { MAX_TAB_TITLE, MAX_TERMINAL_TABS, type SavedTerminalTabs } from "@/lib/desktop-state";
@@ -230,7 +230,7 @@ export default function TerminalTabs({ initialCommand, pasteCommand, runCommand,
   }, []);
   const { settings } = useTerminalSettings();
   const theme = terminalThemeFor(settings.theme);
-  const palette = WINDOW_CHROME[theme.tone];
+  const palette = chromeFor(theme.tone);
   const light = theme.tone === "light";
   const chrome = useWindowChrome();
   const [mac] = useState(() => isMacPlatform());

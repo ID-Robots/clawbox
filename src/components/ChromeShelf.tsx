@@ -379,7 +379,7 @@ export default function ChromeShelf({
           width: size,
           height: size,
           fontSize: Math.round(size * 0.5),
-          backgroundColor: sessionUser.isOwner ? "#fe6e00" : "#6366f1",
+          backgroundColor: sessionUser.isOwner ? "var(--q-person, #fe6e00)" : "var(--q-person, #6366f1)",
         }}
       >
         {sessionUser.username.charAt(0).toUpperCase()}
@@ -772,7 +772,7 @@ export default function ChromeShelf({
         <div
           data-testid="shelf-tooltip"
           aria-hidden="true"
-          className="fixed px-2 py-1 bg-[#1e2939] text-white text-xs rounded pointer-events-none whitespace-nowrap border border-white/10"
+          className="fixed px-2 py-1 bg-[var(--q-raised,#1e2939)] text-[var(--q-ink,#fff)] text-xs rounded pointer-events-none whitespace-nowrap border border-white/10"
           style={{
             zIndex: DESKTOP_LAYERS.shelf,
             left: appTip.x,

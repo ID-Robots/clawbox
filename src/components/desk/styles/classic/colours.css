@@ -80,3 +80,29 @@ html[data-desk-colours="classic"] {
   .chat-voice-large { background: var(--chat-accent); color: var(--chat-on-accent); box-shadow: none; }
   .chat-voice-large--recording { background: var(--chat-bad); }
 }
+
+/* ── Colours set from code (`var(--q-…, today's)`, src/lib/quiet-look.ts): by what the thing is, not by how loud it was ── */
+html[data-desk-colours="classic"] {
+  --q-surface: #211f1e; --q-raised: #2a2826; --q-well: #151413; --q-line: #3a3734; --q-ink: #f5f3ec; --q-ink-2: #c4c0b5; --q-ink-3: #9d998f; --q-ink-dark: #1b1a18;
+  --q-main: #e8692c; --q-main-over: #f07a40; --q-on-main: #1a0f07; --q-accent-ink: #ec8350;
+  --q-brick: #e08a78; --q-clay: #dd9468; --q-ochre: #d9b06a; --q-olive: #bdb878; --q-moss: #a5bd88; --q-teal: #8fb3ad; --q-sand: #cfc1a3; --q-stone: #aba69a;
+  --q-person: #5b554d; --q-tile-share: 100%; --q-pick-wash: rgba(236, 230, 218, 0.1); --q-pick-edge: rgba(236, 230, 218, 0.45);
+  --q-bubble: #2a2826; --q-bubble-ring: 0 0 0 1px #3a3734; --q-glow: 0 0 #0000; --q-glow-drop: none;
+}
+html[data-desk-colours="classic"][data-desk-theme="light"] {
+  --q-surface: #ffffff; --q-raised: #ffffff; --q-well: #f7f5ef; --q-line: #dcd7cb; --q-ink: #1b1a18; --q-ink-2: #4d4a43; --q-ink-3: #69655b;
+  --q-main: #c2500f; --q-main-over: #ad460b; --q-on-main: #ffffff; --q-accent-ink: #b34a0e;
+  --q-brick: #94412e; --q-clay: #a04f22; --q-ochre: #7d5a16; --q-olive: #62602f; --q-moss: #4a6330; --q-teal: #35605c; --q-sand: #756543; --q-stone: #69655b;
+  --q-person: #6b645a; --q-pick-wash: rgba(45, 40, 30, 0.1); --q-pick-edge: rgba(45, 40, 30, 0.4);
+  --q-bubble: #ffffff; --q-bubble-ring: 0 0 0 1px #dcd7cb;
+}
+
+/* ── A gradient or a coloured shadow from Tailwind: its first colour, flat. The wallpaper is a picture and keeps its own. ── */
+html[data-desk-colours="classic"] {
+  :is(.bg-gradient-to-r, .bg-gradient-to-br, .bg-gradient-to-b, .bg-gradient-to-t):not([data-testid*="wallpaper"], [data-testid*="wallpaper"] *) { background-image: none; background-color: var(--tw-gradient-from); }
+  [class*="drop-shadow-["] { filter: none; }
+  .text-white:is(.from-fuchsia-500, .from-pink-500, .from-orange-500, .bg-orange-500, .bg-green-500, .bg-pink-500) { color: #1a130c; }
+  [data-testid="whats-new-showcase-glow"] { display: none; }
+  .wns-pts { background: var(--q-well); }
+  .wns-ring { box-shadow: none; }
+}

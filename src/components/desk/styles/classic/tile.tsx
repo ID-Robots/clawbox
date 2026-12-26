@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import GoogleChromeIcon from "@/components/GoogleChromeIcon";
+import { EARTH } from "@/lib/quiet-look";
 import { circle, gear, polygon, rect } from "../../shapes";
 
 /**
@@ -13,8 +14,7 @@ import { circle, gear, polygon, rect } from "../../shapes";
 
 /** The tiles' colours: earth, all muted to one strength, so no app shouts over another. */
 export const TILES = {
-  graphite: "#45413d", ink: "#24211f", sand: "#cfc1a3", clay: "#c75f2d", brick: "#934434",
-  olive: "#6d6a38", moss: "#4e6a43", teal: "#2f605f", ochre: "#b07f2e",
+  ...EARTH, ink: "#24211f", sand: "#cfc1a3",
   /** Under other makers' marks. */
   paper: "#ece7db",
 } as const;

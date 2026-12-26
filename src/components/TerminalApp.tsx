@@ -42,7 +42,7 @@ import { createPortal } from "react-dom";
 import { useTr } from "@/lib/i18n-floor";
 import { SESSION_SWITCH_EVENT } from "@/lib/session-switch";
 import { DESKTOP_LAYERS, shelfHeight } from "@/lib/window-snap";
-import { WINDOW_CHROME, useWindowChrome } from "@/lib/window-chrome";
+import { chromeFor, useWindowChrome } from "@/lib/window-chrome";
 import { terminalWsUrl } from "@/lib/terminal-sessions";
 import {
   getTerminalSettings,
@@ -1586,7 +1586,7 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
 
   const theme = terminalThemeFor(settings.theme);
   const colors = theme.colors;
-  const chrome = WINDOW_CHROME[theme.tone];
+  const chrome = chromeFor(theme.tone);
   const light = theme.tone === "light";
 
   const statusDot = {

@@ -340,7 +340,7 @@ function SystemTray({
               <span
                 aria-hidden="true"
                 className="w-8 h-8 rounded-full flex items-center justify-center text-sm font-semibold text-white shrink-0"
-                style={{ backgroundColor: isOwner ? BRAND_ORANGE : "#6366f1" }}
+                style={{ backgroundColor: isOwner ? `var(--q-person, ${BRAND_ORANGE})` : "var(--q-person, #6366f1)" }}
               >
                 {sessionUser.username.charAt(0).toUpperCase()}
               </span>
