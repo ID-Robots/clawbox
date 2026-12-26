@@ -37,6 +37,7 @@ vi.mock("@/lib/harness/transcript-store", () => ({
   appendTranscript: appendMock,
   clearTranscript: async () => { appendMock.mockClear(); },
   noteTranscriptReset: async (turnId: string) => { appendMock({ role: "reset", turnId }); },
+  readTranscript: async () => appendMock.mock.calls.map(([record]) => record),
   transcriptHasTurn: async (turnId: string, _key: string, reset?: boolean) =>
     appendMock.mock.calls.some(([record]) => (record.role === "user" || (reset && record.role === "reset")) && record.turnId === turnId),
 }));
@@ -346,9 +347,11 @@ describe("the same message sent again after the connection dropped (TASK-3965)",
     const turn = gatedTurn();
     const since = await POST(post({ message: "From my phone", turnId: "turn-2" }));
     turn.release();
-    await since.text();
+    const ranOn = parse(await since.text()).at(-1)?.[1].sessionId;
+    expect(ranOn).toBeTruthy();
     restart();
-    expect(await (await POST(post({ message: "/new hello", turnId: "turn-1" }))).json()).toMatchObject({ freshSession: true });
+    // With the session the conversation is on by now, for the turns after it.
+    expect(await (await POST(post({ message: "/new hello", turnId: "turn-1" }))).json()).toMatchObject({ freshSession: true, sessionId: ranOn });
     expect(questions().map((r) => r.text)).toEqual(["From my phone"]);
     // Its words were never taken, and still go out.
     const words = gatedTurn();

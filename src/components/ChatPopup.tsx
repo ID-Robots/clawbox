@@ -3759,14 +3759,15 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             ...(failureNote?.variant ? { variant: failureNote.variant } : {}),
             ...(failureNote?.actions ? { actions: failureNote.actions } : {}),
           }
+          // Stopped while the connection was away: said on screen already,
+          // and a busy mark on this key belongs to a turn sent since.
+          if (typeof payload.runId === 'string' && stoppedAwayRef.current.has(payload.runId)) return
           // A repeat ends nothing: its run's busy mark went with the first
           // frame, and one on this key now belongs to a turn sent since.
           if (state === 'final' || state === 'aborted' || (state === 'error' && !settledError?.repeat)) {
             settleRun(sk, failureText)
           }
           if (sk !== sessionKeyRef.current) return
-          // Stopped while the connection was away: said on screen already.
-          if (typeof payload.runId === 'string' && stoppedAwayRef.current.has(payload.runId)) return
 
           const msg = payload.message
 
@@ -4443,7 +4444,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       // back-off: asked here, because the updater runs at the next render.
       if (opts?.change) {
         const shown = messagesRef.current
-        opts.change.moved = mergeRestoredTranscript(shown, chatMsgs, { keepFailureNotes: true }) !== shown
+        opts.change.moved = mergeRestoredTranscript(shown, chatMsgs, { keepUnconfirmedReplies: true, keepFailureNotes: true }) !== shown
       }
       // Preserve any optimistic user turns appended after this load was
       // dispatched but before chat.history responded — they haven't reached
@@ -4454,7 +4455,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       // A failed turn's line is kept across the read: the box's own record of
       // the failure restores it when the box stored one, and nothing else
       // would put it back when it did not.
-      setMessages(prev => mergeRestoredTranscript(prev, chatMsgs, { keepFailureNotes: true }))
+      setMessages(prev => mergeRestoredTranscript(prev, chatMsgs, { keepUnconfirmedReplies: true, keepFailureNotes: true }))
       // The turn the drop cut this chat off from ended meanwhile, its last
       // event with it: stop waiting for it.
       if (cutOff && cutOffRunRef.current === cutOff && cutOff.key === keyAtCall && (cutOff.ended || activeRun !== undefined)) {
@@ -7207,7 +7208,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     if (runIdRef.current !== run.runId) return
     const kept = dropUnfinishedDirective(streamingRef.current)
     if (last !== 'assistant' && kept.trim() && !isSentinel(streamingEmailRefsText(kept))) {
-      setMessages(prev => [...prev, { role: 'assistant', text: kept, timestamp: Date.now() }])
+      setMessages(prev => [...prev, { role: 'assistant', text: kept, timestamp: Date.now(), unconfirmed: true }])
     }
     // Hermes answers within the turn: a question it left without a word has lost its reply.
     if (last === 'user' && run.ended && !caps.hasLiveConnection) {

@@ -342,6 +342,24 @@ describe.each([
     expect(sends().map((s) => s.text)).toEqual(["how far is the moon", "and the sun"]);
   });
 
+  it("keeps what a cut-off reply had said, its picture as a picture, through later reads", async () => {
+    await type("draw me a boat");
+    const runId = String(sends()[0].key);
+    await act(async () => {
+      live().emit({ type: "event", event: "chat", payload: { runId, sessionKey: sends()[0].to, state: "delta", message: { role: "assistant", content: [{ type: "text", text: "Here is the hull\nMEDIA:/home/clawbox/.openclaw/media/hull.png\nand now the sails" }] } } });
+    });
+    await advance(500);
+    await gatewayGone();
+    box.activeRun = false;
+    box.up = true;
+    await advance(20_000);
+    expect(screen.getByText(/and now the sails/)).toBeVisible();
+    await act(async () => { live().drop(); });
+    await advance(20_000);
+    expect(screen.getByText(/and now the sails/)).toBeVisible();
+    expect(screen.queryByText(/MEDIA:/)).toBeNull();
+  });
+
   it("stops waiting for a reply it is told is already done when it sends the message again", async () => {
     box.ackSends = false;
     box.finishAtOnce = true;
@@ -451,6 +469,21 @@ describe("the desktop chat's other conversations when its gateway goes away (TAS
     expect(screen.queryByTitle("chat.stop")).toBeNull();
     await type("thanks");
     expect(sends().at(-1)?.text).toBe("thanks");
+  });
+
+  it("keeps a new reply running when the one stopped while away ends late", async () => {
+    await type("write a long story");
+    const [{ key, to }] = sends();
+    await gatewayGone();
+    await act(async () => { fireEvent.click(screen.getByTitle("chat.stop")); });
+    box.activeRun = false;
+    await back();
+    await type("a short one");
+    expect(sends().at(-1)?.text).toBe("a short one");
+    await newTab();
+    await act(async () => { live().emit({ type: "event", event: "chat", payload: { runId: key, sessionKey: to, state: "aborted" } }); });
+    await pickTab(0);
+    expect(screen.getByTitle("chat.stop")).toBeVisible();
   });
 
   it("does not let another conversation's read settle the one that missed its reply", async () => {

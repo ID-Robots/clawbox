@@ -41,6 +41,7 @@ vi.mock("@/lib/hermes-slash-exec", async (importOriginal) => ({
 }));
 vi.mock("child_process", () => ({ spawn: spawnMock }));
 vi.mock("@/lib/harness/transcript-store", () => ({
+  readTranscript: async () => [],
   appendTranscript: appendMock,
   clearTranscript: clearMock,
   transcriptHasTurn: async (turnId: string) => appendMock.mock.calls.some(([record]) => record.role === "user" && record.turnId === turnId),

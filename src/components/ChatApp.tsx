@@ -2093,8 +2093,17 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   const endMissedRun = useCallback((run: CutOffRun, last?: ChatMessage['role']) => {
     if (runIdRef.current !== run.runId) return
     const kept = dropUnfinishedDirective(streamingRef.current)
-    if (last !== 'assistant' && kept.trim() && !isSentinel(streamingEmailRefsText(kept))) {
-      setMessages(prev => [...prev, { role: 'assistant', text: kept, timestamp: Date.now(), unconfirmed: true }])
+    const media = splitAssistantMedia(kept)
+    if (last !== 'assistant' && (media.text.trim() || media.images.length > 0 || media.audio.length > 0 || media.files.length > 0) && !isSentinel(streamingEmailRefsText(media.text))) {
+      setMessages(prev => [...prev, {
+        role: 'assistant',
+        text: prettifyAssistantText(media.text),
+        timestamp: Date.now(),
+        images: media.images,
+        audio: boundedAudio(media.audio),
+        ...(media.files.length ? { files: boundedFiles(media.files) } : {}),
+        unconfirmed: true,
+      }])
     }
     if (last === 'user' && run.ended && !caps.hasLiveConnection) {
       setMessages(prev => [...prev, { role: 'system', text: describeChatFailure(CUT_OFF_REPLY, undefined, failureWordsRef.current), timestamp: Date.now(), failedRun: run.runId }])

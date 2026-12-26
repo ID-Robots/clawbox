@@ -481,6 +481,14 @@ describe("a box that stops answering (TASK-3965)", () => {
     expect(statuses).toEqual([]);
   });
 
+  it("goes on in the session the conversation is on when a `/new words` was done already", async () => {
+    const answers = [{ text: "New session started.", freshSession: true, sessionId: "s-now" }, { text: "", alreadyTaken: true }, { text: "Hi." }];
+    const { box, adapter } = awayBox(() => new Response(JSON.stringify({ harness: "hermes", ...answers.shift() })));
+    await adapter.sendTurn({ ...message, text: "/new hello" });
+    await adapter.sendTurn({ ...message, text: "and more", idempotencyKey: "k-2" });
+    expect(box.bodies.at(-1)).toMatchObject({ message: "and more", sessionId: "s-now" });
+  });
+
   it("sends to the conversation the message was typed in, and takes `alreadyTaken` as done", async () => {
     const { box, adapter } = awayBox(() => new Response(JSON.stringify({ text: "", harness: "hermes", alreadyTaken: true })));
     expect(await adapter.sendTurn(message)).toMatchObject({ text: "", acknowledgedOnly: true, settled: true });

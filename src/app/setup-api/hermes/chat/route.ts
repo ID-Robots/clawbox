@@ -42,7 +42,7 @@ import {
   readCurrentFromCli,
   type ModelOptionsPayload,
 } from "@/lib/hermes-model-options";
-import { appendTranscript, clearTranscript, noteTranscriptReset, transcriptClears, transcriptHasTurn } from "@/lib/harness/transcript-store";
+import { appendTranscript, clearTranscript, noteTranscriptReset, readTranscript, transcriptClears, transcriptHasTurn } from "@/lib/harness/transcript-store";
 import {
   beginLiveTurn,
   claimTurn,
@@ -1594,7 +1594,9 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
     const running = hasLiveTurn(sessionKey, turnId);
     if (running || wasTaken(sessionKey, resetOnly ? `reset:${turnId}` : turnId) || await transcriptHasTurn(turnId, sessionKey, resetOnly)) {
       if (resetOnly) {
-        return NextResponse.json({ text: FRESH_SESSION_NOTICE, harness: "hermes", freshSession: true } satisfies TurnPayload);
+        // With the session the conversation has been on since, if any: the page may still hold the one from before.
+        const { sessionId } = (await readTranscript(200, sessionKey)).findLast((record) => record.sessionId) ?? {};
+        return NextResponse.json({ text: FRESH_SESSION_NOTICE, harness: "hermes", freshSession: true, ...(sessionId ? { sessionId } : {}) } satisfies TurnPayload);
       }
       const followed = running && wantsStream(request)
         ? liveTurnResponseFor(sessionKey, await listenerSession(request), turnId)
