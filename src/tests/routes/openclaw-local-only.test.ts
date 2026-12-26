@@ -454,6 +454,32 @@ function gatewayStart(): { changed: boolean; lockApplied: boolean; vision: strin
     expect(config().tools.media.models).toEqual([LAN_ROW]);
   });
 
+  it("goes by a row's own address before its provider's name", async () => {
+    const inside = { provider: "ollama", model: "qwen3-vl", baseUrl: "http://nas.lan:11434", capabilities: ["image"] };
+    const outside = { ...inside, baseUrl: "https://ollama.example.com" };
+    const media = { audio: {}, models: [outside, inside] };
+    writeConfig({ ...LINKED, tools: { media } });
+    await toggle(true);
+    gatewayStart();
+    expect(config().tools.media.models).toEqual([inside]);
+    await toggle(false);
+    gatewayStart();
+    expect(config().tools.media).toEqual(media);
+  });
+
+  it.each([["the media section", { tools: {} }], ["the tools section", {}]])("gives the owner's rows back to a config that lost %s meanwhile", async (_what, left) => {
+    writeConfig({ ...LINKED, tools: { media: { audio: {}, models: [OWN_ROW] } } });
+    await toggle(true);
+    gatewayStart();
+    const { tools: _gone, ...rest } = config();
+    writeConfig({ ...rest, ...left });
+    // As on a box: the start runs before voice notes are aligned, which writes the section anew.
+    gateway.restart.mockImplementation(async () => { gatewayStart(); });
+    await toggle(false);
+    expect(config().tools.media.models).toEqual([OWN_ROW]);
+    expect(fs.existsSync(HELD)).toBe(false);
+  });
+
   it("gives back a picture model of the owner's own at the same provider as it was", async () => {
     const own = structuredClone(LINKED);
     own.agents.defaults.imageModel = { primary: "deepseek/their-own-vl" };
