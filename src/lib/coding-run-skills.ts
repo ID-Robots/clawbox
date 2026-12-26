@@ -82,7 +82,10 @@ export const runMemoryDir = (evidenceDir: string): string => path.join(evidenceD
 const MAX_IMPORT_DEPTH = 4;
 const MAX_MEMORY_FILE_BYTES = 4 * 1024 * 1024;
 /** What it leaves out of an imported file. */
-const FRONTMATTER = /^\uFEFF?---\s*\n[\s\S]*?---\s*\n?/;
+const FRONTMATTER = /^\uFEFF?---[ \t\r]*\n[\s\S]*?---\s*\n?/;
+
+/** Whether a rule is for some paths only: Claude Code never loads one from an `--add-dir`, so a copy would be nothing but a second, readable place for what it imports. */
+const isPathRule = (file: string): boolean => /^[ \t]*["']?paths["']?[ \t]*:/m.test(FRONTMATTER.exec(fs.readFileSync(file, "utf-8"))?.[0] ?? "");
 
 /**
  * The kinds of file Claude Code imports, by the extension the @-import is
@@ -179,7 +182,7 @@ export function writeRunSkills(dir: string, evidenceDir: string, skills: readonl
     const stat = fs.statSync(source, { throwIfNoEntry: false });
     // Copies, never links: --add-dir is a folder the run may write. And only what Claude Code reads: the run may read all of it.
     for (const original of stat?.isDirectory() ? filesUnder(source).filter((file) => file.endsWith(".md")) : stat?.isFile() ? [source] : []) {
-      if (fs.statSync(original).size > MAX_MEMORY_FILE_BYTES) continue;
+      if (fs.statSync(original).size > MAX_MEMORY_FILE_BYTES || (stat?.isDirectory() && isPathRule(original))) continue;
       writeCopy(path.join(memoryDir, to, path.relative(source, original)), withImports(original));
       memory = true;
     }

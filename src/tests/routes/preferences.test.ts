@@ -280,9 +280,10 @@ describe("/setup-api/preferences", () => {
     describe("ui_coding_skills writes", () => {
       const write = (body: unknown) => POST(new Request("http://localhost/setup-api/preferences", { method: "POST", body: JSON.stringify(body) }));
 
-      it("refuses the whole request from a caller without a person's session", async () => {
-        const { hasPersonSession } = await import("@/lib/owner-session");
-        vi.mocked(hasPersonSession).mockResolvedValue(false);
+      it("refuses the whole request from a caller without the owner's session, another signed-in person included", async () => {
+        const { hasOwnerSession, hasPersonSession } = await import("@/lib/owner-session");
+        vi.mocked(hasPersonSession).mockResolvedValue(true);
+        vi.mocked(hasOwnerSession).mockResolvedValue(false);
         const res = await write({ wp_opacity: 80, ui_coding_skills: true });
         expect(res.status).toBe(403);
         expect(await res.json()).toMatchObject({ code: "owner_only" });
@@ -290,8 +291,8 @@ describe("/setup-api/preferences", () => {
       });
 
       it("lands from the owner's own session, on and off", async () => {
-        const { hasPersonSession } = await import("@/lib/owner-session");
-        vi.mocked(hasPersonSession).mockResolvedValue(true);
+        const { hasOwnerSession } = await import("@/lib/owner-session");
+        vi.mocked(hasOwnerSession).mockResolvedValue(true);
         for (const on of [true, false]) {
           expect((await write({ ui_coding_skills: on })).status).toBe(200);
           expect(mockSetMany).toHaveBeenLastCalledWith({ "pref:ui_coding_skills": on });

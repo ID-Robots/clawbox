@@ -187,6 +187,19 @@ describe("a run with one bundled skill switched on", () => {
     expect(await argvOf({ "pref:ui_coding_skills": true, coding_agent_skills: [ID] })).toEqual(off);
   });
 
+  it("leaves nothing of a skills folder that could not be finished where the run can read it", async () => {
+    // Made last, after the user's CLAUDE.md has been copied: a rule that cannot be read.
+    const rules = path.join(home, ".claude-ds", "rules");
+    fs.mkdirSync(rules);
+    fs.writeFileSync(path.join(rules, "locked.md"), "LOCKED\n", { mode: 0o000 });
+    const seen = path.join(base, "seen.txt");
+    const harness = path.join(home, ".local", "bin", "claude-ds");
+    fs.writeFileSync(harness, fs.readFileSync(harness, "utf-8").replace("\n", `\nfind "${root}/data" -name .clawbox-memory -o -name '*.skills-*' > "${seen}"\n`));
+    const argv = await argvOf({ "pref:ui_coding_skills": true, coding_agent_skills: [ID] });
+    expect(valueOf(argv, "--setting-sources")).toBe("user");
+    expect(fs.readFileSync(seen, "utf-8")).toBe("");
+  });
+
   it("is shipped with its MIT notice and source commit, and names no other Superpowers skill", () => {
     const dir = path.join(process.cwd(), "config", "coding-skills", ID);
     const skill = fs.readFileSync(path.join(dir, "SKILL.md"), "utf-8");
@@ -243,13 +256,13 @@ describe("a run's own skills folder", () => {
     fs.writeFileSync(path.join(home, "home.md"), "HOME\n");
     for (const id of ["span", "comment", "fence"]) fs.writeFileSync(path.join(state, `${id}.md`), `NOT-${id}\n`);
     // Read-only, as a file from a dotfiles store is.
-    fs.writeFileSync(path.join(state, "rules", "sub", "style.md"), "---\npaths: src/**\n---\nSTYLE\n@../../docs/deep.md\n", { mode: 0o444 });
+    fs.writeFileSync(path.join(state, "rules", "sub", "style.md"), "STYLE\n@../../docs/deep.md\n", { mode: 0o444 });
     fs.writeFileSync(path.join(state, "rules", "plain.md"), "PLAIN\n");
     const { skills } = await make();
     const copy = (...file: string[]) => fs.readFileSync(path.join(skills.memoryDir!, ...file), "utf-8");
     expect(copy("CLAUDE.md").match(/^[A-Z][A-Za-z.]+$/gm)).toEqual(["Mine.", "CONVENTIONS", "DEEP", "HOME"]);
     expect(copy("CLAUDE.md")).not.toContain("NOT-");
-    expect(copy(".claude", "rules", "sub", "style.md")).toMatch(/^---\npaths: src\/\*\*\n---\nSTYLE\n[^]*\nDEEP\n[^]*\nCONVENTIONS\n/);
+    expect(copy(".claude", "rules", "sub", "style.md")).toMatch(/^STYLE\n[^]*\nDEEP\n[^]*\nCONVENTIONS\n/);
     expect(copy(".claude", "rules", "plain.md")).toBe("PLAIN\n");
   });
 
@@ -314,6 +327,28 @@ describe("a run's own skills folder", () => {
     fs.writeFileSync(path.join(state, "CLAUDE.md"), "@titled.md\n");
     ({ skills } = await make());
     expect(copy()).toEqual(["IS-titled"]);
+  });
+
+  it("copies no rule for some paths only, nor what it imports: Claude Code loads none from the copy, and the run could read it there", async () => {
+    const state = path.join(home, ".claude-ds");
+    const rules = path.join(state, "rules");
+    fs.mkdirSync(rules);
+    fs.writeFileSync(path.join(state, "denied.md"), "DENIED\n");
+    fs.writeFileSync(path.join(rules, "inline.md"), "---\npaths: src/**\n---\n@../denied.md\n");
+    fs.writeFileSync(path.join(rules, "list.md"), "\uFEFF---\r\ntitle: x\r\n\"paths\":\r\n  - src/**\r\n---\r\n@../denied.md\r\n");
+    fs.writeFileSync(path.join(rules, "plain.md"), "---\ntitle: x\n---\npaths: are only prose here\n");
+    const { skills } = await make();
+    expect(fs.readdirSync(path.join(skills.memoryDir!, ".claude", "rules"))).toEqual(["plain.md"]);
+  });
+
+  it("reads an import that opens a frontmatter it never closes without holding the server up", async () => {
+    const state = path.join(home, ".claude-ds");
+    fs.writeFileSync(path.join(state, "open.md"), `---${"\n".repeat(300_000)}IS-open\n`);
+    fs.writeFileSync(path.join(state, "CLAUDE.md"), "@open.md\n");
+    const start = Date.now();
+    const { skills } = await make();
+    expect(Date.now() - start).toBeLessThan(5_000);
+    expect(fs.readFileSync(path.join(skills.memoryDir!, "CLAUDE.md"), "utf-8")).toContain("IS-open");
   });
 
   it("passes over a rule link that leads nowhere or back up", async () => {

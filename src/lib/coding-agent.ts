@@ -17719,11 +17719,15 @@ function spawnSkills(run: CodingRun, hookSettings: string | null): RunSkills | n
   if (configGetKnownSync(`${PREFERENCE_KEY_PREFIX}${CODING_SKILLS_FLAG_PREF}`).value !== true) return null;
   const enabled = enabledCodingSkillsFrom(configGetKnownSync(CODING_AGENT_SKILLS_CONFIG_KEY).value);
   if (enabled.length === 0) return null;
+  const folder = `${run.id}.skills-${randomBytes(6).toString("hex")}`;
   try {
     ensureArtifactsDir(run.id);
-    return writeRunSkills(path.join(STREAM_DIR, `${run.id}.skills-${randomBytes(6).toString("hex")}`), artifactsDir(run.id), enabled, harnessStateDir(run.provider), hookSettings);
+    return writeRunSkills(path.join(STREAM_DIR, folder), artifactsDir(run.id), enabled, harnessStateDir(run.provider), hookSettings);
   } catch (err) {
     console.error(`[coding-agent] ${run.id}: starting without its skills:`, err instanceof Error ? err.message : err);
+    // What was already written: the run reads its evidence folder.
+    removeRunMcpConfigFile(folder);
+    removeRunMemory(run.id);
     return null;
   }
 }

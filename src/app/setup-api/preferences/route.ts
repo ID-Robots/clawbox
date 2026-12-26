@@ -82,10 +82,10 @@ function readableKey(key: string): string | null {
 // read it, and reading is not the door.
 const OWNER_ONLY_WRITE_PREFIX = "installed_";
 
-// And the one switch whose writes need the person: the Coding Agent skills
+// And the one switch whose writes need the owner: the Coding Agent skills
 // experiment (src/lib/coding-skills.ts). Which skills a run gets is the
 // owner's alone (coding-agent/enable refuses the bearer), so whether runs get
-// any is too — the bearer could otherwise switch it back on after the owner
+// any is too — the bearer, or another person here, could otherwise switch it back on after the owner
 // switched it off. The owner's switch is in System Update.
 const OWNER_ONLY_WRITE_KEY = CODING_SKILLS_FLAG_PREF;
 
@@ -307,9 +307,9 @@ export async function POST(req: Request) {
         { status: 403 },
       );
     }
-    if (Object.prototype.hasOwnProperty.call(body, OWNER_ONLY_WRITE_KEY) && !(await (await import("@/lib/owner-session")).hasPersonSession(req))) {
+    if (Object.prototype.hasOwnProperty.call(body, OWNER_ONLY_WRITE_KEY) && !(await (await import("@/lib/owner-session")).hasOwnerSession(req))) {
       return NextResponse.json(
-        { error: "Coding Agent skills can only be switched on or off from a signed-in person's own session", code: "owner_only" },
+        { error: "Coding Agent skills can only be switched on or off from the owner's own session", code: "owner_only" },
         { status: 403 },
       );
     }
