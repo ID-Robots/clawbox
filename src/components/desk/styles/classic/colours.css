@@ -28,7 +28,8 @@ html[data-desk-colours="classic"] {
   /* A gradient or a coloured shadow from Tailwind: its first colour, flat. The wallpaper is a picture and keeps its own. */
   :is(.bg-gradient-to-r, .bg-gradient-to-br, .bg-gradient-to-b, .bg-gradient-to-t):not([data-testid*="wallpaper"], [data-testid*="wallpaper"] *) { background-image: none; background-color: var(--tw-gradient-from); }
   [class*="drop-shadow-["] { filter: none; }
-  .text-white:is(.from-fuchsia-500, .from-pink-500, .from-orange-500, .bg-orange-500, .bg-green-500, .bg-pink-500, [class*=" bg-[var(--coral-bright)]"]) { color: #111827; }
+  .text-white:is(.from-fuchsia-500, .from-pink-500, .from-orange-500, .bg-orange-500, .bg-green-500, .bg-pink-500, [class*=" bg-[var(--coral-bright)]"]:not([class*="bg-[var(--coral-bright)]/"])) { color: #111827; }
+  .btn-gradient :is(.text-white, [class*="bg-white/"]) { color: inherit; }
   [data-testid="whats-new-showcase-glow"] { display: none; }
   .wns-pts { background: var(--q-well); }
   .wns-ring { box-shadow: none; }
@@ -44,9 +45,45 @@ html[data-desk-colours="classic"] {
   body.bg-stars { background-image: none; } body.bg-nebula::before { content: none; }
 }
 
+/*
+ * ── What is drawn without the kit ──
+ * Sign-in, the setup wizard, the update's screen and the desktop's dialogs wear the page's own tokens
+ * (globals.css) and white by name: here those are the look's slate, and in the light its ink on white.
+ */
+html[data-desk-colours="classic"] { --ground: #131c2b; --ground-fade: rgba(19, 28, 43, 0.88); --ground-0: rgba(19, 28, 43, 0); }
+html[data-desk-colours="classic"][data-desk-theme="light"] { --ground: #f5f6f8; --ground-fade: rgba(245, 246, 248, 0.88); --ground-0: rgba(245, 246, 248, 0); }
+html[data-desk-colours="classic"] :is(.look-plain, .setup-shell, .reconnect-stage, .header-dropdown-popover, .main-screen-scrim > [role="dialog"]) {
+  --bg-deep: #131c2b; --bg-surface: #1b2536; --bg-elevated: #1f2a3c; --surface-card: #1b2536; --surface-card-strong: #1b2536;
+  --text-secondary: #cbd3de; --text-muted: #a3aebd; --border-subtle: rgba(148, 163, 184, 0.24); --coral-halo: transparent;
+  color: var(--text-primary); font-family: "Inter Desk", system-ui, sans-serif;
+  .card-surface { box-shadow: none; backdrop-filter: none; }
+  [class*="shadow-lg"] { box-shadow: none; }
+  :is([class*="text-white/3"], [class*="text-white/4"], [class*="text-white/5"], [class*="text-gray-5"]) { color: var(--text-muted); }
+  ::placeholder { color: var(--text-muted); opacity: 1; }
+}
+html[data-desk-colours="classic"][data-desk-theme="light"] :is(.look-plain, .setup-shell, .reconnect-stage, .header-dropdown-popover, .main-screen-scrim > [role="dialog"]) {
+  --color-white: #111827; --color-gray-100: #111827; --color-gray-200: #111827; --color-gray-300: #374151; --color-gray-400: #56606f; --color-gray-500: #56606f; --color-gray-600: #9aa3b0; --color-gray-700: #d3d9e2;
+  --color-orange-50: #111827; --color-orange-100: #9a3412; --color-orange-200: #b93c07; --color-orange-300: #b93c07; --color-orange-400: #b93c07; --color-amber-100: #855000; --color-amber-200: #855000; --color-amber-300: #855000; --color-amber-400: #855000;
+  --color-emerald-300: #0b6f66; --color-emerald-400: #0b6f66; --color-red-300: #b31b1b; --color-red-400: #b31b1b; --color-sky-300: #0f6f9f; --color-sky-400: #0f6f9f; --color-fuchsia-50: #111827; --color-fuchsia-100: #86198f; --color-fuchsia-200: #86198f; --color-fuchsia-300: #86198f;
+  --bg-deep: #f5f6f8; --bg-surface: #ffffff; --bg-elevated: #ffffff; --surface-card: #ffffff; --surface-card-strong: #ffffff;
+  --text-primary: #111827; --text-secondary: #374151; --text-muted: #56606f; --border-subtle: rgba(31, 41, 55, 0.18); --border-strong: rgba(31, 41, 55, 0.3); --border-accent: rgba(194, 65, 12, 0.4);
+  --fill-1: rgba(31, 41, 55, 0.03); --fill-2: rgba(31, 41, 55, 0.06); --fill-3: rgba(31, 41, 55, 0.1); --fill-4: rgba(31, 41, 55, 0.15); --hair: rgba(31, 41, 55, 0.12); --hair-2: rgba(31, 41, 55, 0.2);
+  --coral-bright: #c2410c; --coral-mid: #c2410c; --cyan-bright: #0b6f66; --cyan-mid: #0b6f66; --cyan-ink: #ffffff; --amber-ink: #855000; --red-ink: #b31b1b;
+  --cyan-wash: rgba(13, 148, 136, 0.09); --cyan-edge: rgba(13, 148, 136, 0.3); --cyan-rim: rgba(13, 148, 136, 0.4); --cyan-mist: rgba(13, 148, 136, 0.07); --cyan-veil: rgba(13, 148, 136, 0.05);
+  --k-ink: #111827; --k-solid: #ffffff; /* the providers' marks (AIProviderIcon.tsx) */
+  color-scheme: light;
+  .bg-white { background-color: #ffffff; }
+  .btn-gradient, .btn-gradient:hover { background: #f97316; }
+  [class*="text-[#00e5cc]"] { color: var(--cyan-bright); }
+  :is([class*="text-[#fb923c]"], [class*="text-[#f97316]"]) { color: var(--coral-bright); }
+  [class*="text-[#5eb8e6]"] { color: #0f6f9f; }
+  .text-white:is([class*=" bg-red-6"], [class*=" bg-red-5"]:not([class*="bg-red-500/"]), [class*=" bg-emerald-7"]) { color: #ffffff; }
+}
+
 /* ── Colours set from code (`var(--q-…, today's)`) ── */
 html[data-desk-colours="classic"] {
   --q-surface: #1b2536; --q-raised: #1f2a3c; --q-well: #0d1420; --q-line: #35445a; --q-ink: #f9fafb; --q-ink-2: #cbd3de; --q-ink-3: #a3aebd;
+  --q-main: linear-gradient(#f97316, #f97316); --q-on-main: #111827;
   --q-pick-wash: rgba(249, 115, 22, 0.12); --q-pick-edge: rgba(249, 115, 22, 0.55);
   --q-bubble: #1f2a3c; --q-bubble-ring: 0 0 0 1px #35445a; --q-glow: 0 0 #0000; --q-glow-drop: none;
   /* A person's initial: the owner's disc is orange, anyone else's indigo, as the bar has them. */
@@ -55,6 +92,6 @@ html[data-desk-colours="classic"] {
 }
 html[data-desk-colours="classic"][data-desk-theme="light"] {
   --background: #f5f6f8; --foreground: #111827;
-  --q-surface: #ffffff; --q-raised: #ffffff; --q-well: #f5f6f8; --q-line: #d3d9e2; --q-ink: #111827; --q-ink-2: #374151; --q-ink-3: #56606f; --q-accent-ink: #b93c07;
+  --q-surface: #ffffff; --q-raised: #ffffff; --q-well: #f5f6f8; --q-line: #d3d9e2; --q-ink: #111827; --q-ink-2: #374151; --q-ink-3: #56606f; --q-accent-ink: #b93c07; --q-danger: #b31b1b;
   --q-bubble: #ffffff; --q-bubble-ring: 0 0 0 1px #d3d9e2;
 }

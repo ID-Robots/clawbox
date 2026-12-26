@@ -11,6 +11,7 @@ import {
   useFollowSessionSwitch,
   type SessionSwitchDestination,
 } from "@/lib/session-switch";
+import { newLook } from "@/lib/look";
 import { loadTheme } from "@/lib/theme";
 import { takeCarriedFromLocation } from "@/lib/use-box-switcher";
 
@@ -215,7 +216,7 @@ function LoginForm() {
   useMonitorLayoutSync(true, { url: "/login-api/monitors" });
   const on = updatingScreenRect(useSyncExternalStore(subscribeDeskScreens, getDeskScreens, noLayout));
   const frame = (page: React.ReactNode) => (
-    <div className={on ? "relative h-dvh w-full overflow-hidden" : "contents"} style={on ? { background: "var(--bg-deep)" } : undefined}>
+    <div className={`look-plain ${on ? "relative h-dvh w-full overflow-hidden" : "contents"}`} style={on ? { background: "var(--bg-deep)" } : undefined}>
       <div
         className={on ? "absolute overflow-y-auto" : "contents"}
         style={on ? { left: on.x, top: on.y, width: on.width, height: on.height } : undefined}
@@ -242,7 +243,7 @@ function LoginForm() {
       className="flex flex-col items-center justify-between sm:justify-center px-5 py-6 sm:py-12 relative overflow-hidden"
       style={{
         minHeight: on ? "100%" : "100dvh",
-        background: "radial-gradient(ellipse at top, rgba(249,115,22,0.15), transparent 60%), radial-gradient(ellipse at bottom, rgba(249,115,22,0.08), transparent 50%), var(--bg-deep)",
+        background: newLook ? "var(--ground)" : "radial-gradient(ellipse at top, rgba(249,115,22,0.15), transparent 60%), radial-gradient(ellipse at bottom, rgba(249,115,22,0.08), transparent 50%), var(--bg-deep)",
       }}
     >
       {/* Mobile clock — hidden on desktop where the card is centered */}
@@ -288,7 +289,7 @@ function LoginForm() {
                       <span
                         aria-hidden="true"
                         className="w-8 h-8 rounded-full flex items-center justify-center text-sm font-semibold text-white"
-                        style={{ backgroundColor: u.owner ? "#fe6e00" : "#6366f1" }}
+                        style={{ backgroundColor: u.owner ? "var(--q-person, #fe6e00)" : "var(--q-person, #6366f1)" }}
                       >
                         {u.username.charAt(0).toUpperCase()}
                       </span>

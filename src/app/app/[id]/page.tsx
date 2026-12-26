@@ -367,7 +367,7 @@ function AppNotFound({ id }: { id: string }) {
   const hit = t("app.notFound");
   const text = hit === "app.notFound" ? `App not found: ${id}` : hit.replaceAll("{id}", id);
   return (
-    <div className="h-full flex items-center justify-center text-white/50 text-sm">
+    <div className="look-plain h-full flex items-center justify-center text-white/50 text-sm">
       {text}
     </div>
   );
@@ -380,7 +380,7 @@ function WallpaperRefusedNotice() {
     <div
       role="alert"
       data-testid="standalone-wallpaper-refused"
-      className="fixed bottom-4 left-1/2 -translate-x-1/2 max-w-[90vw] rounded-lg bg-[var(--bg-elevated)] border border-white/10 px-4 py-2 text-sm text-white shadow-lg"
+      className="look-plain fixed bottom-4 left-1/2 -translate-x-1/2 max-w-[90vw] rounded-lg bg-[var(--bg-elevated)] border border-white/10 px-4 py-2 text-sm text-white shadow-lg"
     >
       {t("settings.wallpaperNotImage")}
     </div>
@@ -547,7 +547,7 @@ export default function StandaloneAppPage() {
   // ReconnectStage owns the FULL-SCREEN waits and portals to document.body,
   // which would black out everything behind this page.
   const loading = (
-    <div className="h-full flex flex-col items-center justify-center gap-4">
+    <div className="look-plain h-full flex flex-col items-center justify-center gap-4">
       <CrabWaitMark size={88} />
       <span className="text-white/40 text-sm">Loading…</span>
     </div>
@@ -699,7 +699,7 @@ export default function StandaloneAppPage() {
         {/* Minimal title bar */}
         <div
           data-testid="standalone-title-bar"
-          className={`${id === "clawbox" && chatChromeHidden ? "hidden" : "flex"} items-center gap-2 px-3 py-1.5 bg-[#111827] border-b border-white/10 shrink-0`}
+          className={`${id === "clawbox" && chatChromeHidden ? "hidden" : "flex"} look-plain items-center gap-2 px-3 py-1.5 bg-[var(--q-surface,#111827)] border-b border-white/10 shrink-0`}
         >
           {customIcon && customIcon !== failedIcon
             // eslint-disable-next-line @next/next/no-img-element
