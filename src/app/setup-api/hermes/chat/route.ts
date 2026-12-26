@@ -61,6 +61,7 @@ import { FRESH_SESSION_NOTICE, isSlashCommandMessage, typedResetCommand } from "
 import { runHermesSlashCommand, withSessionModelNote } from "@/lib/hermes-slash-exec";
 import { hermesSessionFor, noteHermesSession, transcriptKeyFor } from "@/lib/chat-scope-server";
 import { processStore } from "@/lib/process-store";
+import type { ChatRunFailureContext } from "@/lib/chat-error-text";
 import { chatKeyUser } from "@/lib/chat-scope";
 import { isMediaOwnedBy, recordMediaOwner } from "@/lib/chat-media-owners";
 import { orgMemberStrictOf, readOrgMode } from "@/lib/org-mode-server";
@@ -98,6 +99,7 @@ import { isTrialAiCapRefusal, TRIAL_AI_CAP_CODE, TRIAL_AI_CAP_TEXT } from "@/lib
 import { getVoiceAutoReply } from "@/lib/voice-reply";
 import {
   DASHBOARD_PROVIDER_KIND,
+  forgetFallbackPick,
   isQuietStreamError,
   openDashboardTurn,
   type DashboardOpenFailure,
@@ -388,6 +390,8 @@ interface TurnPayload {
    */
   model?: string;
   provider?: string;
+  /** Set when Hermes' own fallback answered instead of the pick (TASK-2522). */
+  fallback?: ChatRunFailureContext;
 }
 
 /** A page's turn id: its own uuid, and nothing that could be a path or a flag. */
@@ -476,7 +480,7 @@ async function settleTurn(
   sessionKey: string,
   consoleText: string,
   streamedReasoning: string,
-  served: { model?: string; provider?: string } = {},
+  served: { model?: string; provider?: string; fallback?: ChatRunFailureContext } = {},
   /** The turn itself: the files its reply names are a member's only if written since `startedAt`. */
   live: Pick<LiveTurn, "startedAt" | "callerSpeaks">,
   /** An agent role's profile home (TASK-3711): the pictures it draws are in that profile's image cache. */
@@ -701,6 +705,7 @@ async function settleTurn(
     ...(threaded ? { sessionId: threaded } : {}),
     ...(served.model ? { model: served.model } : {}),
     ...(served.provider ? { provider: served.provider } : {}),
+    ...(served.fallback ? { fallback: served.fallback } : {}),
   };
 }
 
@@ -1063,8 +1068,10 @@ async function runStreamedTurn(
         text: await failureRowText(detail),
         timestamp: Date.now(),
         variant: "error",
+        model: final.model,
+        provider: final.provider,
       }, sessionKey);
-      send("error", { error: detail });
+      send("error", { error: detail, model: final.model, provider: final.provider });
     } else {
       send(
         "done",
@@ -1073,7 +1080,11 @@ async function runStreamedTurn(
           sessionKey,
           final.text,
           final.reasoning,
-          await servedPair(final, turn, threaded, usageBefore),
+          {
+            ...(await servedPair(final, turn, threaded, usageBefore)),
+            // The provider's own words, held to the rule the error branch above holds them to.
+            fallback: final.fallback && { ...final.fallback, detail: withoutErrorPrefix(safeHermesFailureMessage("", final.fallback.detail ?? "")) || undefined },
+          },
           live,
           roleHome,
         ),
@@ -2057,6 +2068,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
         // would be the same false success one reload later.
         const text = withSessionModelNote(ran, rawModel);
         noteHermesSession(ran.sessionId, sessionKey);
+        if (/^\/model\s/i.test(message.trim())) forgetFallbackPick(ran.sessionId);
         if (role && ran.sessionId) noteRoleSession(ran.sessionId, roleInstall);
         await appendTranscript(
           { role: "assistant", text, timestamp: Date.now(), ...(ran.sessionId ? { sessionId: ran.sessionId } : {}) },

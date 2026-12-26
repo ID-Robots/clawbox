@@ -453,6 +453,31 @@ describe("the mascot chat, across a history re-read between the two frames", () 
     expect(failureReports()).toBeLessThanOrEqual(1);
   });
 
+  it("keeps one line about a fallback reply through the re-read after it, and the core's late summary adds no second (TASK-2522)", async () => {
+    await mount("popup");
+    const run = await sendPrompt();
+    const about = { runId: run, sessionKey: MAIN, agentId: "main", stream: "lifecycle" };
+    await push("agent", { ...about, data: {
+      phase: "fallback_step", fallbackStepFromModel: "anthropic/claude-opus-5-5", fallbackStepToModel: "deepseek/deepseek-v4-flash",
+      fallbackStepFromFailureReason: "rate_limit", fallbackStepFromFailureDetail: "Limited.",
+    } });
+    const reply = assistantMessage("pong", 700);
+    await push("chat", { runId: run, sessionKey: MAIN, state: "final", message: reply });
+    await waitFor(() => expect(bubbles(/^This reply came from deepseek-v4-flash/)).toHaveLength(1));
+
+    await push("agent", { ...about, data: {
+      phase: "fallback", selectedProvider: "anthropic", selectedModel: "claude-opus-5-5", activeProvider: "deepseek", activeModel: "deepseek-v4-flash",
+      reasonSummary: "Limited.", attempts: [{ provider: "anthropic", model: "claude-opus-5-5", error: "Limited." }],
+    } });
+    await push("chat", { runId: run, sessionKey: MAIN, state: "final", message: assistantMessage("The core's own notice.", 710) });
+    histories[MAIN] = [assistantMessage(SEED_TEXT, 500), userMessage(PROMPT, 600, `${run}:user`), reply];
+    const before = historyReads;
+    await push("session.message", { sessionKey: MAIN, message: reply });
+    await waitFor(() => expect(historyReads).toBeGreaterThan(before), { timeout: 3_000 });
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(bubbles(/^This reply came from/)).toHaveLength(1);
+  });
+
   it("keeps it under its own turn, not under the message sent since", async () => {
     await mount("popup");
     const failed = await sendPrompt();
