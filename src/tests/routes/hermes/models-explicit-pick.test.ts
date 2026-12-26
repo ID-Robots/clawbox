@@ -195,6 +195,14 @@ describe("POST /setup-api/hermes/models and Hermes' own fallback list (TASK-2522
       expect(writtenChain()).toEqual(ours);
     });
 
+    it("names no backup when Local AI was turned off while Hermes still lists it", async () => {
+      vi.mocked((await import("@/lib/config-store")).get).mockImplementation(async (key) =>
+        ({ local_ai_configured: false, hermes_auto_fallbacks: localOnly } as Record<string, unknown>)[key]);
+      writeFileSync(path.join(home, "config.yaml"), `fallback_providers: ${JSON.stringify(localOnly)}\n`);
+      expect(await save({ provider: "anthropic", model: "anthropic/claude-opus-5" })).toBe(200);
+      expect(writtenChain()).toEqual([]);
+    });
+
     it("takes ClawBox's own cloud list back when the local model is picked", async () => {
       await remember(ours);
       writeFileSync(path.join(home, "config.yaml"), `fallback_providers: ${JSON.stringify(ours.slice(0, 1))}\n`);

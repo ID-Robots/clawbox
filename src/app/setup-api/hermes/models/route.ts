@@ -29,6 +29,7 @@ import {
   type ModelOptionsPayload,
   type ScopedModelsReply,
 } from "@/lib/hermes-model-options";
+import { get } from "@/lib/config-store";
 import { readProviderVerified } from "@/lib/provider-verified";
 import { readCloudProvidersHidden } from "@/lib/cloud-providers-server";
 import { getDisabledProviders } from "@/lib/provider-enablement";
@@ -509,6 +510,9 @@ async function backUpHermesPick(payload: ModelOptionsPayload, provider: string, 
     const disabled = await getDisabledProviders();
     const on = connected.filter((row) => row.id === provider || !disabled.has(row.id));
     const local = on.filter((row) => LOCAL_AI_PROVIDER_IDS.includes(row.id));
+    // Turned off while the box ran OpenClaw, Hermes still lists it: nothing answers
+    // there, and a cloud list would still stand when it is turned on again.
+    if (local.length > 0 && (await get("local_ai_configured")) === false) return await replaceAutoFallbacks();
     const rows = local.length > 0 ? local : on;
     if (local.length > 0) {
       await replaceAutoFallbacks(await Promise.all(
