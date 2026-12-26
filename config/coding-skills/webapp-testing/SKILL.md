@@ -61,22 +61,25 @@ The tools show the picture. Chrome from the shell shows the rest:
 
 ```bash
 URL=http://127.0.0.1:PORT/   # the address printed above, or file:///absolute/path/index.html for a static page
-PROFILE=$(mktemp -d)
-CHROME="$(command -v google-chrome-stable || command -v google-chrome) --headless=new --user-data-dir=$PROFILE --virtual-time-budget=5000"
+CHROME=$(command -v google-chrome-stable || command -v google-chrome); T=$(mktemp -d)
+PICTURE="$CLAWBOX_RUN_ARTIFACTS_DIR/page.png"; rm -f "$PICTURE"
+# a profile of its own for every load, so that each one is a first visit
+load() { timeout 60 "$CHROME" --headless=new --user-data-dir=$(mktemp -d -p $T) --virtual-time-budget=5000 "$@" "$URL"; }
 
-# console messages and script errors
-$CHROME --enable-logging=stderr --v=0 --dump-dom "$URL" 2>&1 >/dev/null | grep CONSOLE
+# one load: the HTML after the scripts ran, and the console
+load --enable-logging=stderr --v=0 --dump-dom > $T/dom 2> $T/log
+# a page that did not open leaves no HTML, or Chrome's own error page
+if grep -qi '<html' $T/dom && ! grep -q 'main-frame-error' $T/dom; then
+  grep CONSOLE $T/log || echo "console: nothing"
+  grep -n 'data-testid\|<button\|<input' $T/dom
+  # a picture, when there are no browser tools
+  load --window-size=1280,900 --screenshot="$PICTURE" 2> $T/log; [ -s "$PICTURE" ] || { echo "NO PICTURE"; tail -n 5 $T/log; }
+else echo "NOT CHECKED: the page did not open"; grep -oE 'ERR_[A-Z_]+' $T/log || tail -n 5 $T/log; fi
 
-# the HTML after the scripts ran
-$CHROME --dump-dom "$URL" 2>/dev/null | grep -n 'data-testid\|<button\|<input'
-
-# a picture, when there are no browser tools
-$CHROME --window-size=1280,900 --screenshot="$CLAWBOX_RUN_ARTIFACTS_DIR/page.png" "$URL" 2>/dev/null
-
-rm -rf "$PROFILE"
+rm -rf "$T"
 ```
 
-`--virtual-time-budget` lets timers and loading finish before Chrome answers. Always give it its own `--user-data-dir`: the owner's browser and its profile are not yours.
+`--virtual-time-budget` lets timers and loading finish before Chrome answers. Always give it its own `--user-data-dir`: the owner's browser and its profile are not yours. `NOT CHECKED` is not a pass: find out why, or say it in the report.
 
 These commands load the page fresh, signed out, and do nothing on it. A clean console here says nothing about errors that come after a click or a sign-in: report those as not checked, unless a spec of the project covers them.
 

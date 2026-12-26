@@ -37,7 +37,7 @@ Value passed:     projectDir = ''  ->  an empty cwd means process.cwd()
 Original trigger: the test read context.dir before the setup had filled it
 ```
 
-Ask "what called this, and with which value?" until you reach the place that made the bad value. Fix it there. If you cannot see it by reading, log the value and `new Error().stack` just before the failing operation, and remove that logging once you know.
+Ask "what called this, and with which value?" until you reach the place that made the bad value. Fix it there. If you cannot see it by reading, log the value and `new Error().stack` just before the failing operation, and remove that logging once you know. The rule of step 4 holds here too: a made-up value may be logged, of a real one only its shape, and never keys, tokens or personal details. What was written to a log stays there after the line is gone.
 
 ## Phase 2: Pattern Analysis
 
@@ -56,7 +56,7 @@ Ask "what called this, and with which value?" until you reach the place that mad
 
 1. **Have the failing case first:** a test where the project has tests, otherwise a small script kept in the evidence folder. Watch it fail.
 2. **Make ONE fix,** at the root cause. No "while I'm here" improvements and no bundled refactoring.
-3. **Check it.** First take out every log line you added to investigate. The failing case passes now. That case, with the tests of the files you touched, is this run's one verification pass: once it passes, report and stop.
+3. **Check it.** First take out every log line you added to investigate. The failing case passes now. That case, with the tests of the files you touched, or the check the task names, is this run's one verification pass: once it passes, report and stop. Run the project's full suite only when the task asks for it.
 4. **The fix did not work?** Undo it. Fewer than 3 tried: back to Phase 1 with what you learned.
 5. **3 fixes failed?** STOP. Each one revealing a new problem somewhere else means the design is wrong, not the hypothesis. Nobody can answer you during a run, so do not start a redesign: leave the code in its last good state and report what you tried, what each attempt showed and what you would change.
 
