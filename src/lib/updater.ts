@@ -198,6 +198,7 @@ import {
 } from "./openclaw-migration-status";
 import { installedOpenclawCoreVersion } from "./openclaw-core-generation";
 import { dbMaintenanceRunning, markOpenclawDoctorDue, recordOpenclawDoctorComplete } from "./openclaw-db-maintenance";
+import { isRepairRunning } from "./gateway-repair";
 import { redactCredentialShapes } from "./incident-sanitize";
 import {
   closeUpdateLog,
@@ -7114,6 +7115,9 @@ async function resumeContinuation(): Promise<boolean> {
 const DB_MAINTENANCE_BUSY =
   "OpenClaw database maintenance is running (the gateway is stopped for it) — update when it has finished";
 
+const REPAIR_BUSY =
+  "OpenClaw is being repaired (ClawKeep, Repair now) — update when it has finished";
+
 /** The start functions' refusal while an update owns the box; callers tell it apart by this text. */
 export const UPDATE_ALREADY_IN_PROGRESS = "Update already in progress";
 
@@ -7128,6 +7132,11 @@ export function startUpdate(
   // update would lift it halfway and start the gateway beside the doctor.
   if (dbMaintenanceRunning()) {
     return { started: false, error: DB_MAINTENANCE_BUSY };
+  }
+  // A repair has the gateway down and doctor on the state the update migrates.
+  // Read in the stretch that takes the claim below (runRepair).
+  if (isRepairRunning()) {
+    return { started: false, error: REPAIR_BUSY };
   }
 
   runtime.running = true;
@@ -7207,6 +7216,9 @@ export function startOpenclawUpdate(): { started: boolean; error?: string } {
   }
   if (dbMaintenanceRunning()) {
     return { started: false, error: DB_MAINTENANCE_BUSY };
+  }
+  if (isRepairRunning()) {
+    return { started: false, error: REPAIR_BUSY };
   }
   // Every step in this list is OpenClaw's, so there is no filtered version of
   // it worth running — the whole flow is inapplicable. Refuse honestly instead

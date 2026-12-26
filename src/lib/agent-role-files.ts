@@ -133,6 +133,8 @@ async function filesToKeep(files: RoleFiles): Promise<{ own: string[]; named: st
       const rel = dir ? `${dir}/${entry.name}` : entry.name;
       if ((!entry.isDirectory() && !entry.isFile()) || (await files.skip(rel, entry.isDirectory()))) continue;
       if (entry.isDirectory()) {
+        // Swapped for a link since it was listed, it would lead out of the role's folder.
+        if (!(await fsp.lstat(path.join(files.home, rel))).isDirectory()) throw new Error(`${rel} is not a folder any more`);
         await walk(rel);
         continue;
       }

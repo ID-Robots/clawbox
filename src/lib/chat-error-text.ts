@@ -22,7 +22,9 @@ import { redactCredentialShapes, redactQuotedCredentialValues } from "@/lib/inci
 import { sanitizeErrorMessage } from "@/lib/safe-error-text";
 import {
   formatFreesUpAt,
+  isTrialAiCapRefusal,
   parseClawaiAllowanceRefusal,
+  TRIAL_AI_CAP_TEXT,
   type ClawaiAllowanceKind,
 } from "@/lib/clawai-allowance";
 import { PORTAL_CREDITS_URL, type ClawaiUsage } from "@/lib/clawai-usage";
@@ -158,6 +160,8 @@ export interface ChatRunFailureContext {
   model?: string;
   /** The provider's refusal as the gateway logged it: `HTTP 400: {"type":"error",…}`. */
   detail?: string;
+  /** The provider's own error code, when the gateway passed it on: `trial_ai_cap_reached`. */
+  code?: string;
   /** Set when the turn ended WELL on a fallback: the provider that answered. */
   servedProvider?: string;
   /** Set when the turn ended WELL on a fallback: the model that answered. */
@@ -679,7 +683,7 @@ const RESET_AT_ANY_RE = /resetAt\\?"?\s*[:=]\s*\\?"?(\d{4}-\d{2}-\d{2}T[0-9:.]+(
  * URL the ClawBox AI proxy), which is the id every frame and every error line
  * of a ClawBox AI turn carries.
  */
-function isClawaiProviderId(provider: string | undefined): boolean {
+export function isClawaiProviderId(provider: string | undefined): boolean {
   const id = provider?.trim().toLowerCase();
   return id === "clawai" || id === "clawbox" || id === "clawbox-ai" || id === "deepseek";
 }
@@ -892,6 +896,11 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   // the provider's detail line when the gateway's own sentence is the generic one.
   const allowance = allowanceSentence(evidence, words);
   if (allowance) return allowance;
+  // Ahead of the ClawBox AI sign-in below, which its 403 also reads as. Of a
+  // chain, only where ClawBox AI was picked: a fallback's is not why it failed.
+  const picked = requestedAttempt(text);
+  if (words?.trial && (!picked || isClawaiProviderId(providerFromRef(picked)))
+    && isTrialAiCapRefusal(`${evidence}\n${context?.code ?? ""}`)) return TRIAL_AI_CAP_TEXT;
   // A 429 that states the account's limit as ZERO, ahead of the rate limit it
   // also is: "wait a minute and send it again" is the advice that cannot work
   // here, however long the owner waits (src/lib/zero-quota.ts). Read off the

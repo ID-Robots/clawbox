@@ -83,7 +83,7 @@ import { beginProjectRemoval, runStartingIn } from "@/lib/coding-project-removal
 import { deleteSecretsForScope, listSecrets } from "@/lib/project-secrets";
 import { deleteProjectMcpAllowlist } from "@/lib/project-mcp-servers";
 import { deleteProjectFinishSteps } from "@/lib/coding-finish-steps-run";
-import { deleteProjectProofPack } from "@/lib/coding-proof-pack-run";
+import { deleteProjectProofPack, folderInstance, markProjectProofPackRemoved, type ProofProject } from "@/lib/coding-proof-pack-run";
 import { deleteProjectFolders } from "@/lib/project-folders";
 
 // ─── What may go wrong ───────────────────────────────────────────────────────
@@ -1133,6 +1133,14 @@ export async function deleteProject(input: {
       throw new ProjectDeleteError("trash_full", trashFullMessage(shelf.early));
     }
 
+    // Its proof pack settings are tied to THIS folder before it goes: a new
+    // project of that name must not run its proof command, also when the row
+    // cannot be deleted after the move, or the box restarts before it is.
+    const sharedWith = await otherProjectWithSameScope(target, roots);
+    const proofProject: ProofProject = { kind: target.kind, name: target.folder, shared: sharedWith !== null, instance: await folderInstance(target.real) };
+    const proofKept = (err: unknown) => console.error("[coding-project-delete] a deleted project's proof pack settings could not be removed:", err instanceof Error ? err.message : err);
+    await markProjectProofPackRemoved(proofProject).catch(proofKept);
+
     // THE LAST LOOK, immediately before the move and after every await above.
     // A run whose record landed while the git checks were running would not
     // have been seen by the first check.
@@ -1153,7 +1161,6 @@ export async function deleteProject(input: {
     // is keyed by that name alone, and clearing it here took
     // the credentials of a project that is still on disk and possibly mid-run.
     // Moving the removed folder back would not bring them back either.
-    const sharedWith = await otherProjectWithSameScope(target, roots);
     const secretsRemoved = sharedWith ? [] : await deleteSecretsForScope(target.folder).catch(() => [] as string[]);
     // The project's MCP servers go the same way, on the same condition: a
     // project that shares the scope still has its runs' tools.
@@ -1163,7 +1170,7 @@ export async function deleteProject(input: {
     // …and its proof pack settings (TASK-3450): a new project of that name must
     // not run this one's proof command. Not held back by a project of the other
     // kind: each kind has a row of its own.
-    await deleteProjectProofPack({ kind: target.kind, name: target.folder, shared: sharedWith !== null }).catch(() => undefined);
+    await deleteProjectProofPack(proofProject).catch(proofKept);
     // …and its folder list, when it was a multi-folder project (TASK-2757).
     // Not held back by a code project of the same name: only a folder project has a list.
     if (target.kind === "folder") await deleteProjectFolders(target.folder);
