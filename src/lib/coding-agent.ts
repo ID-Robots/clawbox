@@ -2578,6 +2578,8 @@ export interface QueuedStart {
   resumeRunId?: string | null;
   provider?: unknown;
   model?: unknown;
+  /** Absent: the owner's setting as it stands when the run starts. */
+  effort?: unknown;
   deliverable?: unknown;
   acceptance?: unknown;
   inputs?: unknown;
@@ -6066,6 +6068,8 @@ function parseQueueEntry(raw: unknown): RunQueueEntry {
       resumeRunId: text(start.resumeRunId),
       provider: start.provider,
       model: start.model,
+      // A record from before the field, or a level no longer offered: the owner's setting at the start.
+      ...(isOfferedEffort(start.effort) ? { effort: start.effort } : {}),
       deliverable: start.deliverable,
       ...(start.acceptance !== undefined ? { acceptance: start.acceptance } : {}),
       inputs: start.inputs,
@@ -7277,7 +7281,7 @@ function persist(immediate = false, delayMs: number = FLUSH_INTERVAL_MS): void {
   store.flushTimer = timer;
 }
 
-function cloneRun(run: CodingRun): CodingRun {
+function cloneRun(run: CodingRun, positions?: ReadonlyMap<string, number>): CodingRun {
   const clone: CodingRun = {
     ...run,
     workflowTelemetry: cachedWorkflowTelemetry(transcriptPath(run), run.startedAt, run.completedAt),
@@ -7314,7 +7318,7 @@ function cloneRun(run: CodingRun): CodingRun {
     experience: run.experience ? { ...run.experience, ruleIds: [...run.experience.ruleIds] } : null,
     // Where it stands, never what it asked for: the request (inputs, an
     // experience block) is the runner's to start it with, not a reader's.
-    queued: run.queued ? { at: run.queued.at, position: queuePosition(run.id) ?? undefined } : null,
+    queued: run.queued ? { at: run.queued.at, position: (positions ? positions.get(run.id) : queuePosition(run.id)) ?? undefined } : null,
     ci: run.ci ? { ...run.ci, checks: [...run.ci.checks], tests: [...run.ci.tests], files: [...run.ci.files], unread: [...run.ci.unread] } : null,
     ciFixOf: run.ciFixOf ? { ...run.ciFixOf } : null,
     // Nested, for `pr`'s reason: a route holding a clone must not be able to
@@ -7337,8 +7341,17 @@ export function getRun(id: string): CodingRun | null {
   return older ? cloneRun(older) : null;
 }
 
-export function listRuns(limit = MAX_RUNS_KEPT): CodingRun[] {
-  return loadRuns().slice(0, Math.max(0, limit)).map(cloneRun);
+/**
+ * The newest `limit` runs, and every held one (live, paused, drafted, queued)
+ * past them: any number may wait in the queue, and the runs at work are older
+ * than the ones waiting behind them (TASK-4006). No limit: the whole list.
+ */
+export function listRuns(limit = Infinity): CodingRun[] {
+  const newest = Math.max(0, limit);
+  // One queue order for the whole listing, not one per queued run cloned.
+  const positions = new Map(queuedRuns().map((run, index) => [run.id, index + 1]));
+  const resumed = resumedByQueue(loadRuns());
+  return loadRuns().filter((run, index) => index < newest || isHeld(run.status) || resumed.has(run.id)).map((run) => cloneRun(run, positions));
 }
 
 /** An older run's record off its own file, normalised like the runs file's, or null. */
@@ -7481,7 +7494,9 @@ export function clearFinishedRuns(): number {
   // drop a record and keep its artifacts, or the other way round.
   const keep: CodingRun[] = [];
   const dropped: CodingRun[] = [];
-  for (const r of list) (heldOn(r) || isPrPending(r.pr) ? keep : dropped).push(r);
+  // …nor the run a queued continuation will resume (TASK-4006).
+  const resumed = resumedByQueue(list);
+  for (const r of list) (heldOn(r) || isPrPending(r.pr) || resumed.has(r.id) ? keep : dropped).push(r);
   // The older runs "keep everything" kept are finished runs of this same list,
   // so the owner's Clear takes them too.
   const older = hasOlderRuns() ? olderRunIndex() : [];
@@ -19249,14 +19264,27 @@ function insertRun(list: CodingRun[], run: CodingRun, policy: HistoryPolicy = ST
   retainRuns(list, policy);
 }
 
+/** The runs a queued continuation will resume: kept, and listed, until it has started or been canceled (TASK-4006). */
+function resumedByQueue(list: CodingRun[]): Set<string> {
+  return new Set(list.flatMap((run) => (run.status === "queued" && run.queued?.start?.resumeRunId ? [run.queued.start.resumeRunId] : [])));
+}
+
 function retainRuns(list: CodingRun[], policy: HistoryPolicy): void {
   // A standard box never asks the disk anything — its trim is the one it
   // always had.
   const low = policy.mode !== "standard" && isDiskLow(diskSpace());
-  while (list.length > MAX_RUNS_KEPT) {
-    const idx = findLastFinished(list);
+  // A queued continuation starts from its original's record: it stays until the
+  // continuation has started or been canceled, however long the queue (TASK-4006).
+  const resumed = resumedByQueue(list);
+  // Queued runs, and the originals they resume, are left out of the count: any
+  // number may wait now, and they must not push the finished history out of
+  // the list (TASK-4006).
+  let kept = list.filter((run) => run.status !== "queued" && !resumed.has(run.id)).length;
+  while (kept > MAX_RUNS_KEPT) {
+    const idx = findLastFinished(list, resumed);
     if (idx < 0) break;
     const [leaving] = list.splice(idx, 1);
+    kept -= 1;
     if (!low && keepsOlderRuns(policy) && writeOlderRun(leaving as unknown as HistoryRecord)) continue;
     dropRun(leaving);
   }
@@ -19332,13 +19360,17 @@ function heldOn(r: CodingRun): boolean {
   // (pull request, gate, notice), or the fix round or the giving up, still
   // writes onto it.
   if (r.acceptance?.state === "checking" || r.acceptance?.state === "fixing" || acceptanceDeciding.has(r.id)) return true;
+  // …nor a queued one, whatever its folder says: its turn settles it, with the
+  // reason, and gives back what it claimed (TASK-4006).
+  if (r.status === "queued") return true;
   return holdsResumableSession(r.status) && (isLive(r.status) || folderPresent(r.directory));
 }
 
 /** The oldest run that is history — see heldOn for what is not, and
  *  isPrPending for the run that has settled but is still being watched. */
-function findLastFinished(list: CodingRun[]): number {
+function findLastFinished(list: CodingRun[], keep: ReadonlySet<string> = new Set()): number {
   for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (keep.has(list[i].id)) continue;
     // `heldOn`, not `isHeld`: a run that GAVE UP is settled, but its session is
     // intact and its card offers Resume, so trimming it to make room for a new
     // run would take that session and its evidence folder with it — unasked,
@@ -20095,11 +20127,6 @@ async function startDraftRunOnce(id: string): Promise<CodingRun> {
 
 // ─── The run queue ───────────────────────────────────────────────────────────
 
-/**
- * Runs that may wait for a slot at once. A queue is a promise to start each
- * of them, unattended, in order; beyond this, the caller is told to wait.
- */
-export const MAX_QUEUED_RUNS = 10;
 /** How soon the queue looks again after it stopped for something that clears by itself — the switch off, the harness not ready. */
 export const QUEUE_RETRY_MS = 60_000;
 /** Refusals that are the BOX's state, not the run's: the queue waits them out rather than failing the run. */
@@ -20183,6 +20210,7 @@ function refuseDuplicateStart(input: StartRunInput): Promise<void> | void {
  * owner allows: the run route's start (owner and MCP bearer alike), so a
  * second ask is never refused with CONFLICT for want of a slot. In order — a
  * start while runs are waiting goes behind them, even when a slot just freed.
+ * Any number may wait (TASK-4006).
  * Every other refusal (the switch, readiness, a bad folder) is still a refusal.
  */
 export async function startOrQueueRun(input: StartRunInput): Promise<{ run: CodingRun; queued: boolean }> {
@@ -20275,10 +20303,8 @@ async function queueRun(input: StartRunInput): Promise<CodingRun> {
   }
   const task = normalizeTask(input.task, isBoxWrittenTask(input));
   requireExperience(input.experience);
+  const givenEffort = requireEffort(input.effort);
   requireBaseBranch(input.baseBranch);
-  if (queuedRuns().length >= MAX_QUEUED_RUNS) {
-    throw new CodingAgentError("busy", `There are already ${MAX_QUEUED_RUNS} coding runs waiting for a slot on this ClawBox. Wait for the queue to move, or ask the owner to cancel one.`);
-  }
   const resumeRunId = typeof input.resumeRunId === "string" ? input.resumeRunId.trim() : "";
   let directory: string;
   let projectId: string | null;
@@ -20307,6 +20333,7 @@ async function queueRun(input: StartRunInput): Promise<CodingRun> {
   // queued record keeps it, and its start hands it on.
   const origin = startOrigin(input, seed);
   const settings = await applyProviderChoice(await readRunSettings(), input, inherited);
+  if (givenEffort) settings.effort = givenEffort;
   const announcedId = announcedRunId(input);
   const run = newRunRecord({ ...(announcedId ? { id: announcedId } : {}), task, directory, projectId, folderProject: await folderProjectFor({ projectId, directory }, seed), source: input.source, status: "queued", settings, deliverable: requireDeliverable(input), acceptance: runAcceptanceFor(settings, input) });
   if (origin) run.originSessionKey = origin;
@@ -20323,6 +20350,7 @@ async function queueRun(input: StartRunInput): Promise<CodingRun> {
       resumeRunId: resumeRunId || null,
       provider: input.provider,
       model: input.model,
+      ...(givenEffort ? { effort: givenEffort } : {}),
       deliverable: input.deliverable,
       ...(input.acceptance !== undefined ? { acceptance: input.acceptance } : {}),
       inputs: input.inputs,
@@ -20331,8 +20359,12 @@ async function queueRun(input: StartRunInput): Promise<CodingRun> {
       ...(input.fixCi === true ? { fixCi: true } : {}),
     },
   };
+  const policy = await getHistoryPolicy();
+  // The run it continues was read before the waits above: one the owner
+  // cleared meanwhile is refused now, not acknowledged and failed at its turn.
+  if (resumeRunId && !loadRuns().some((r) => r.id === resumeRunId)) throw new CodingAgentError("not_found", "There is no coding run with that id to resume.");
   pushProgress(run, RUNNER_STEP.queued(queuedRuns().length + 1));
-  insertRun(loadRuns(), run, await getHistoryPolicy());
+  insertRun(loadRuns(), run, policy);
   persist(true);
   console.error(`[coding-agent] ${run.id} queued by ${run.source} for ${run.directory}`);
   return cloneRun(run);
@@ -20378,6 +20410,7 @@ function startQueuedRun(id: string): Promise<CodingRun> {
       resumeRunId: start.resumeRunId ?? null,
       provider: start.provider,
       model: start.model,
+      effort: start.effort,
       deliverable: start.deliverable,
       ...(start.acceptance !== undefined ? { acceptance: start.acceptance } : {}),
       inputs: start.inputs,

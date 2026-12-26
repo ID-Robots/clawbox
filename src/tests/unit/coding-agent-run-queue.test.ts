@@ -127,6 +127,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.doUnmock("@/lib/config-store");
   fs.writeFileSync(flag, "go");
   await lib._resetCodingAgentStateForTests();
   restore();
@@ -350,7 +351,7 @@ describe("a run beyond the limit", () => {
     });
 
     it("takes a new run on another provider however many of them wait, and tells a new OpenAI one why it cannot start", async () => {
-      await queueOpenAI(lib.MAX_QUEUED_RUNS);
+      await queueOpenAI(12);
       signInIsGone();
       fs.writeFileSync(flag, "go");
       await finished(busy);
@@ -358,7 +359,7 @@ describe("a run beyond the limit", () => {
       const anthropic = await lib.startOrQueueRun({ task: "three", directory: "gamma", source: "owner", provider: "anthropic" });
       expect((await finished(anthropic.run.id)).status).toBe("completed");
       await expect(lib.startOrQueueRun({ task: "four", directory: "delta", source: "owner", provider: "openai" })).rejects.toMatchObject({ kind: "not_ready", message: expect.stringContaining("OpenAI account is not connected") });
-      expect(waiting()).toHaveLength(lib.MAX_QUEUED_RUNS);
+      expect(waiting()).toHaveLength(12);
     });
   });
 
@@ -369,12 +370,183 @@ describe("a run beyond the limit", () => {
     expect(lib.listRuns().filter((r) => r.status === "queued")).toHaveLength(0);
   });
 
-  it("holds at most MAX_QUEUED_RUNS waiting", async () => {
-    await lib.startOrQueueRun({ task: "one", directory: "alpha", source: "owner" });
-    for (let i = 0; i < lib.MAX_QUEUED_RUNS; i++) {
-      expect((await lib.startOrQueueRun({ task: `waiting ${i}`, directory: "beta", source: "owner" })).queued).toBe(true);
+  it("queues every run asked for on a full box, and the list still shows the one at work", async () => {
+    const a = await lib.startOrQueueRun({ task: "one", directory: "alpha", source: "owner" });
+    for (let i = 1; i <= 35; i++) {
+      const asked = await lib.startOrQueueRun({ task: `waiting ${i}`, directory: "beta", source: "agent" });
+      expect(asked).toMatchObject({ queued: true, run: { queued: { position: i } } });
     }
-    await expect(lib.startOrQueueRun({ task: "one too many", directory: "beta", source: "owner" })).rejects.toMatchObject({ kind: "busy" });
+    expect(lib.listRuns(30).find((r) => r.id === a.run.id)?.status).toBe("running");
+    expect(lib.listRuns(30).filter((r) => r.status === "queued")).toHaveLength(35);
+  });
+
+  it("keeps the run a queued continuation resumes, however many wait behind it, and starts it in its turn", async () => {
+    fs.writeFileSync(flag, "go");
+    const p = await lib.startOrQueueRun({ task: "build it", directory: "alpha", source: "owner" });
+    expect((await finished(p.run.id)).status).toBe("completed");
+    fs.rmSync(flag, { force: true });
+    const a = await lib.startOrQueueRun({ task: "busy", directory: "beta", source: "owner" });
+    const more = await lib.startOrQueueRun({ task: "Go on with it.", resumeRunId: p.run.id, source: "owner" });
+    expect(more.queued).toBe(true);
+    const behind: string[] = [];
+    for (let i = 1; i <= 32; i++) behind.push((await lib.startOrQueueRun({ task: `waiting ${i}`, directory: "gamma", source: "agent" })).run.id);
+    // Past the runs file's 30, every other record is held: the original is the one a trim would take.
+    expect(lib.getRun(p.run.id)?.status).toBe("completed");
+    // …and the list still shows it, past its newest 30.
+    expect(lib.listRuns(30).some((r) => r.id === p.run.id)).toBe(true);
+    for (const id of behind) await lib.cancelQueuedRun(id);
+    fs.writeFileSync(flag, "go");
+    await finished(a.run.id);
+    await vi.waitFor(() => { expect(lib.getRun(more.run.id)?.status).toBe("completed"); }, { timeout: 20_000 });
+  });
+
+  it("keeps the last finished run however many runs wait behind the one at work", async () => {
+    fs.writeFileSync(flag, "go");
+    const p = await lib.startOrQueueRun({ task: "build it", directory: "alpha", source: "owner" });
+    expect((await finished(p.run.id)).status).toBe("completed");
+    fs.rmSync(flag, { force: true });
+    await lib.startOrQueueRun({ task: "busy", directory: "beta", source: "owner" });
+    // 1 finished + 1 working + 31 waiting: past the runs file's 30, but only one record is history.
+    for (let i = 1; i <= 31; i++) await lib.startOrQueueRun({ task: `waiting ${i}`, directory: "gamma", source: "agent" });
+    expect(lib.getRun(p.run.id)?.status).toBe("completed");
+  }, 30_000);
+
+  it("keeps the run a queued continuation resumes when the owner clears the finished runs", async () => {
+    fs.writeFileSync(flag, "go");
+    const p = await lib.startOrQueueRun({ task: "build it", directory: "alpha", source: "owner" });
+    expect((await finished(p.run.id)).status).toBe("completed");
+    const done = await lib.startOrQueueRun({ task: "other", directory: "gamma", source: "owner" });
+    expect((await finished(done.run.id)).status).toBe("completed");
+    fs.rmSync(flag, { force: true });
+    const a = await lib.startOrQueueRun({ task: "busy", directory: "beta", source: "owner" });
+    const more = await lib.startOrQueueRun({ task: "Go on with it.", resumeRunId: p.run.id, source: "owner" });
+    expect(more.queued).toBe(true);
+    expect(lib.clearFinishedRuns()).toBe(1);
+    expect(lib.getRun(done.run.id)).toBeNull();
+    expect(lib.getRun(p.run.id)?.status).toBe("completed");
+    fs.writeFileSync(flag, "go");
+    await finished(a.run.id);
+    await vi.waitFor(() => { expect(lib.getRun(more.run.id)?.status).toBe("completed"); }, { timeout: 20_000 });
+  }, 30_000);
+
+  it("keeps a queued run whose folder went away through the owner's Clear, and settles it in its turn", async () => {
+    fs.writeFileSync(flag, "go");
+    const done = await lib.startOrQueueRun({ task: "other", directory: "gamma", source: "owner" });
+    expect((await finished(done.run.id)).status).toBe("completed");
+    fs.rmSync(flag, { force: true });
+    const a = await lib.startOrQueueRun({ task: "busy", directory: "alpha", source: "owner" });
+    const gone = await lib.startOrQueueRun({ task: "two", directory: "beta", source: "owner" });
+    fs.rmSync(path.join(projects, "beta"), { recursive: true, force: true });
+    expect(lib.clearFinishedRuns()).toBe(1);
+    expect(lib.getRun(gone.run.id)?.status).toBe("queued");
+    fs.writeFileSync(flag, "go");
+    await finished(a.run.id);
+    await vi.waitFor(() => { expect(lib.getRun(gone.run.id)?.status).toBe("failed"); }, { timeout: 20_000 });
+    expect(lib.getRun(gone.run.id)?.error).toMatch(/^Its turn in the queue came, and it could not start: /);
+  }, 30_000);
+
+  it("does not count the runs queued continuations resume against the runs file's limit", async () => {
+    fs.writeFileSync(flag, "go");
+    const other = await lib.startOrQueueRun({ task: "other", directory: "gamma", source: "owner" });
+    expect((await finished(other.run.id)).status).toBe("completed");
+    const originals: string[] = [];
+    for (let i = 1; i <= 28; i++) {
+      const p = await lib.startOrQueueRun({ task: `build ${i}`, directory: "alpha", source: "owner" });
+      expect((await finished(p.run.id)).status).toBe("completed");
+      originals.push(p.run.id);
+    }
+    fs.rmSync(flag, { force: true });
+    await lib.startOrQueueRun({ task: "busy", directory: "beta", source: "owner" });
+    for (const id of originals) expect((await lib.startOrQueueRun({ task: "Go on with it.", resumeRunId: id, source: "owner" })).queued).toBe(true);
+    // 1 finished + 28 held originals + 1 working + 1 draft: past 30, but only one record is history.
+    await lib.createDraftRun({ task: "later", directory: "delta", source: "owner" });
+    expect(lib.getRun(other.run.id)?.status).toBe("completed");
+  }, 60_000);
+
+  it("refuses a continuation whose run the owner cleared while it was being queued", async () => {
+    // A hook on the history setting's read, the last wait of a queued start:
+    // the owner clears the finished runs in that moment.
+    let onHistoryRead: null | (() => void) = null;
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    vi.doMock("@/lib/config-store", async (importOriginal) => {
+      const real = await importOriginal<typeof import("@/lib/config-store")>();
+      const get: typeof real.get = async (key) => {
+        const value = await real.get(key);
+        if (key === "coding_agent_history_retention" && onHistoryRead) { const fn = onHistoryRead; onHistoryRead = null; fn(); }
+        return value;
+      };
+      return { ...real, get };
+    });
+    lib = await import("@/lib/coding-agent");
+    fs.writeFileSync(flag, "go");
+    const p = await lib.startOrQueueRun({ task: "build it", directory: "alpha", source: "owner" });
+    expect((await finished(p.run.id)).status).toBe("completed");
+    fs.rmSync(flag, { force: true });
+    await lib.startOrQueueRun({ task: "busy", directory: "beta", source: "owner" });
+    // The original was read; the owner clears the finished runs before the record is written.
+    onHistoryRead = () => { expect(lib.clearFinishedRuns()).toBe(1); };
+    await expect(lib.startOrQueueRun({ task: "Go on with it.", resumeRunId: p.run.id, source: "owner" })).rejects.toMatchObject({ kind: "not_found" });
+    expect(onHistoryRead).toBeNull();
+    expect(lib.listRuns().filter((r) => r.status === "queued")).toHaveLength(0);
+  }, 30_000);
+
+  it("numbers every queued run in a listing by the order it was asked for", async () => {
+    await lib.startOrQueueRun({ task: "busy", directory: "alpha", source: "owner" });
+    const ids: string[] = [];
+    for (let i = 1; i <= 5; i++) ids.push((await lib.startOrQueueRun({ task: `waiting ${i}`, directory: "beta", source: "agent" })).run.id);
+    await lib.cancelQueuedRun(ids[1]);
+    const listed = new Map(lib.listRuns(2).map((r) => [r.id, r.queued?.position]));
+    expect([ids[0], ids[2], ids[3], ids[4]].map((id) => listed.get(id))).toEqual([1, 2, 3, 4]);
+    expect(lib.getRun(ids[3])?.queued?.position).toBe(3);
+  });
+
+  it("starts a queued run with the effort it was asked for, and with the owner's setting when none was", async () => {
+    await lib.setEffort("max");
+    const a = await lib.startOrQueueRun({ task: "one", directory: "alpha", source: "owner" });
+    const named = await lib.startOrQueueRun({ task: "two", directory: "beta", source: "agent", effort: "low" });
+    const plain = await lib.startOrQueueRun({ task: "three", directory: "gamma", source: "agent" });
+    expect(named.run.effort).toBe("low");
+    await expect(lib.startOrQueueRun({ task: "four", directory: "delta", source: "agent", effort: "huge" })).rejects.toMatchObject({ kind: "invalid" });
+    // The request is on disk, so a restart of the web server keeps it.
+    expect(onDisk().find((r) => r.id === named.run.id)?.queued?.start).toMatchObject({ effort: "low" });
+    expect(onDisk().find((r) => r.id === plain.run.id)?.queued?.start).not.toHaveProperty("effort");
+    // The owner's setting is read when the run starts, not when it was queued.
+    await lib.setEffort("high");
+    fs.writeFileSync(flag, "go");
+    await finished(a.run.id);
+    for (const [id, effort] of [[named.run.id, "low"], [plain.run.id, "high"]] as const) {
+      await vi.waitFor(() => { expect(lib.getRun(id)?.status).toBe("completed"); }, { timeout: 20_000 });
+      expect(lib.getRun(id)?.effort).toBe(effort);
+    }
+  });
+});
+
+describe("a queued run's effort across a restart (TASK-3909)", () => {
+  it("is still the one it was asked for after the web server restarted, and an old or unknown one falls back to the owner's", async () => {
+    await lib.setEffort("max");
+    const a = await lib.startOrQueueRun({ task: "one", directory: "alpha", source: "owner" });
+    const named = await lib.startOrQueueRun({ task: "two", directory: "beta", source: "agent", effort: "low" });
+    const odd = await lib.startOrQueueRun({ task: "three", directory: "gamma", source: "agent", effort: "medium" });
+    // A record written by an older build, or edited by hand: a level no longer offered.
+    const file = path.join(root, "data", "coding-agent-runs.json");
+    const list = JSON.parse(fs.readFileSync(file, "utf8")) as Array<{ id: string; queued?: { start?: Record<string, unknown> } }>;
+    list.find((r) => r.id === odd.run.id)!.queued!.start!.effort = "huge";
+    fs.writeFileSync(file, JSON.stringify(list));
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    expect(lib.getRun(named.run.id)).toMatchObject({ status: "queued", queued: { position: 1 } });
+    expect(lib.getRun(a.run.id)?.status).not.toBe("running");
+    // The fallback is the owner's setting when it starts, not when it was queued.
+    await lib.setEffort("high");
+    fs.writeFileSync(flag, "go");
+    await lib.pumpRunQueue();
+    for (const [id, effort] of [[named.run.id, "low"], [odd.run.id, "high"]] as const) {
+      await vi.waitFor(() => { expect(lib.getRun(id)?.status).toBe("completed"); }, { timeout: 20_000 });
+      expect(lib.getRun(id)?.effort).toBe(effort);
+    }
   });
 });
 
