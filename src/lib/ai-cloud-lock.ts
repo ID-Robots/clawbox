@@ -72,9 +72,19 @@ export function isCloudAiLockedSync(): boolean {
   return read.known ? cloudAiLockFrom(read.value).locked : true;
 }
 
-/** Write the lock. Unlocked removes the key. */
+/**
+ * Write the lock. Unlocked removes the key. Hermes transcribes channel voice
+ * notes by a setting of its own, which has to follow (TASK-3994); a lock stored
+ * by any other write must call `reconcileHermesChannelAudio` itself.
+ */
 export async function writeCloudAiLock(state: CloudAiLockState): Promise<void> {
   await set(AI_CLOUD_LOCK_KEY, storedCloudAiLock(state));
+  const { reconcileHermesChannelAudio } = await import("@/lib/stt-channel");
+  if (!(await reconcileHermesChannelAudio())) {
+    console.error(
+      `[cloud-ai-lock] the lock is stored (${state.locked ? "on" : "off"}), but Hermes was not told: until the next web-server start a channel voice note is transcribed where it was before, which can be the cloud of a transcription key set up in Hermes`,
+    );
+  }
 }
 
 /** Thrown by a cloud AI path the lock refused. `code` is always `cloud_ai_locked`. */
