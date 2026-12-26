@@ -58,6 +58,20 @@ describe("the theme", () => {
     expect(readTheme()).toBe("system");
   });
 
+  it("keeps a pick made in another tab over an answer this one was still waiting for", async () => {
+    const { loadTheme, readTheme, useTheme } = await fresh();
+    renderHook(() => useTheme());
+    let say: (answer: Response) => void = () => {};
+    answer.mockReturnValueOnce(new Promise<Response>((done) => { say = done; }));
+    const asked = loadTheme();
+    window.localStorage.setItem(THEME_STORAGE_KEY, "light");
+    act(() => { window.dispatchEvent(new StorageEvent("storage", { key: THEME_STORAGE_KEY, newValue: "light" })); });
+    say(new Response('{"ui_theme":"dark"}'));
+    await asked;
+    expect(readTheme()).toBe("light");
+    expect(shown()).toBe("light");
+  });
+
   it("is on the page before the first paint", () => {
     expect(firstPaint()).toBe("dark");
     window.localStorage.setItem(THEME_STORAGE_KEY, "light");

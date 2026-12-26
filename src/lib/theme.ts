@@ -93,7 +93,10 @@ export async function loadTheme(): Promise<void> {
 }
 
 function onStorage(event: StorageEvent): void {
-  if (event.key === null || event.key === THEME_STORAGE_KEY) announce();
+  if (event.key !== null && event.key !== THEME_STORAGE_KEY) return;
+  // Chosen in another tab: later than any answer this one still waits for.
+  if (event.key !== null) picked = true;
+  announce();
 }
 
 function subscribe(listener: () => void): () => void {
