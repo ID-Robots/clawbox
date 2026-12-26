@@ -101,6 +101,11 @@ async function disableLocalAi(): Promise<NextResponse> {
     );
   }
 
+  // On Hermes the mode holds every AI path to this model (TASK-3993).
+  if (openclawIsAbsent() && (await get("local_only_mode")) && (await (await import("@/lib/hermes-local-only")).hermesLocalOnlyOwed())) {
+    return NextResponse.json({ error: "Turn off Local-only mode first: it answers with this model. If it shows off already, turn it on and off once more.", code: "local_only_mode" }, { status: 409 });
+  }
+
   try {
     const config = await readOpenClawConfig();
     const inferredLocal = inferConfiguredLocalModel(config);

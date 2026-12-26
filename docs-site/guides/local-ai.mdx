@@ -133,25 +133,48 @@ want the disk back.
 
 ## Local-only mode
 
-<Note>
-Local-only mode is an **OpenClaw and dual** feature. It is built on the OpenClaw gateway's
-fallback chain, which the Hermes edition has no equivalent of, so the switch is not offered
-there.
-</Note>
-
 Once the box's own model is set as **primary** or **fallback**, a **Local-only mode** switch
 appears in this panel. It routes everything to the local model and switches every cloud AI
 provider off, fallbacks included, and switching it back restores the providers it saved.
 Until the local model has one of those two roles the switch is not drawn — there would be
 nothing for it to route to.
 
+On the **Hermes** edition the switch also covers what Hermes does on its own: background
+tasks such as titles and picture descriptions, sub-agents, memory and scheduled jobs. While
+it is on:
+
+- Speech and transcription use the engines on the box, and your own speech server if you
+  added one. Without either, there is no voice.
+- Making pictures or videos and searching X need a cloud model, so the assistant says they
+  are off.
+- A chat in this box's own window moves to the local model. A Telegram or other channel
+  chat you had put on a cloud model with `/model` is not answered until you change it; the
+  reply says how.
+- A reply still being written in a terminal when you switch it on finishes on the model it
+  started with.
+- A Hermes profile you made yourself in a terminal has to be a copy of the main one
+  (`hermes profile create NAME --clone`): the switch refuses to go on over one that would
+  not keep to it. Do not add one that is no copy while the mode is on.
+- Turn it off before you turn Local AI off or change the box to OpenClaw.
+
+Switching it off brings back the provider, the model and every setting you had, for chats
+started in this box's own window while it was on too. A chat started in a terminal, or in
+the window while Hermes was not reachable the usual way, stays on the local model until you
+pick another one in it, and a staff member's until they start a new chat.
+
+If a scheduled job cannot get its own model back, the box names it: until you switch the
+mode off once more, that job runs on the restored main model. If switching on cannot finish,
+the box goes back to the AI it had. Should that fail too, it tells you what is missing; it is
+still saved, and the next switch puts it back.
+
 On OpenClaw, installing or switching Local AI and the local-only switch take effect without
 restarting the assistant wherever the change can be applied live. Turning Local AI off
 removes only the local model from the fallback list: ClawBox AI, or another cloud model you
 chose, stays as the backup, and a local primary is moved back to a cloud model.
 
-Use it when nothing may leave the box. Note that it is about the **AI providers** — see
-[Networking](/technical/networking) for what else a ClawBox talks to.
+Use it when nothing you write may reach an **AI provider**. It does not take the box off the
+internet: web searches, web pages, messages in your channels and the renewal of a sign-in
+still go out. See [Networking](/technical/networking) for what else a ClawBox talks to.
 
 ## Local versus the cloud
 
@@ -178,7 +201,7 @@ such a server. It works on both editions, OpenClaw and Hermes.
   exact name of the model it runs, and its API key if it asks for one.
 - On **Hermes**, the model must take at least **64,000 tokens** at once (its context
   window). A smaller one is refused.
-- On **OpenClaw**, **Local-only mode** must be off.
+- **Local-only mode** must be off.
 
 ### Connect the engine
 

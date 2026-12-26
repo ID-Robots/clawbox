@@ -33,6 +33,7 @@ import {
   hermesProviderLabel,
 } from "@/lib/hermes-providers";
 import { getModelOptions, probeStillOwed } from "@/lib/hermes-model-options";
+import { HERMES_LOCAL_REASONING_PROVIDER } from "@/lib/hermes-reasoning";
 import { runHermesCli } from "@/lib/hermes-cli";
 import {
   pluginHasSettingsRow,
@@ -394,6 +395,10 @@ async function readHermesStatus(): Promise<UnstampedSummary> {
   // selected even when the chat is on a cloud provider, as the on-device row is.
   const externalEngine = await readExternalEngine();
   if (externalEngine && !ids.includes(EXTERNAL_ENGINE_PROVIDER)) ids.push(EXTERNAL_ENGINE_PROVIDER);
+  // The on-device row too, from the same key OpenClaw's is listed from below:
+  // without it the panel cannot offer Local-only mode until the chat is on it (TASK-3993).
+  const localEngine = await getConfigValue("local_ai_provider").catch(() => null);
+  if (localEngine && !externalEngine && !ids.includes(HERMES_LOCAL_REASONING_PROVIDER)) ids.push(HERMES_LOCAL_REASONING_PROVIDER);
 
   // Asked once, outside the loop: it reads config and the config store, and the
   // answer is the same for every row that consults it.

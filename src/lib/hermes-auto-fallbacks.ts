@@ -32,6 +32,8 @@ export async function replaceAutoFallbacks(next: AutoFallback[] = []): Promise<v
   try {
     const written = await get(AUTO_FALLBACKS_KEY);
     if (!Array.isArray(written) || written.length === 0) return;
+    // Local-only mode holds the list and Hermes may have dropped it from the file: the switch-off replaces it.
+    if ((await get("local_only_mode")) && (await (await import("@/lib/hermes-local-only")).hermesLocalOnlyModel())) return;
     const ours = new Set(written.map(idOf));
     const config = yaml.load(await fsp.readFile(hermesConfigPath(), "utf-8")) as { fallback_providers?: unknown } | null;
     const listed: unknown[] = Array.isArray(config?.fallback_providers) ? config.fallback_providers : [];

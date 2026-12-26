@@ -13,6 +13,7 @@ import path from "path";
 
 const state = vi.hoisted(() => ({ store: new Map<string, unknown>() }));
 
+vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: async () => true }));
 vi.mock("@/lib/config-store", () => ({
   get: vi.fn(async (key: string) => state.store.get(key)),
   set: vi.fn(async (key: string, value: unknown) => {

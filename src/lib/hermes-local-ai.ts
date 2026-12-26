@@ -229,6 +229,10 @@ async function applyLocalAi(options: {
     );
   }
 
+  // Late, because that module reads this one's names.
+  if (await get("local_only_mode")) {
+    await (await import("@/lib/hermes-local-only")).followHermesLocalOnly({ provider: options.provider, model });
+  }
   await replaceAutoFallbacks([{ provider: HERMES_LOCAL_PROVIDER, model }]);
 
   invalidateModelOptions();

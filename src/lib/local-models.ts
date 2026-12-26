@@ -17,6 +17,7 @@ import { promisify } from "util";
 import { constants as fsConstants, promises as fs } from "fs";
 import os from "os";
 import path from "./runtime-path";
+import { isCloudAiLocked } from "./ai-cloud-lock";
 import { EMBED_MODEL_ALIAS, EMBED_UNIT, isEmbeddingServerArgv } from "./embed-runtime-ids";
 
 const execFileAsync = promisify(execFile);
@@ -550,7 +551,9 @@ async function kokoroEntry(): Promise<LocalModelEntry> {
         : line("kokoroOff", "Off. Turn it on from the menu.")
       : stamped
         ? line("kokoroServiceMissing", "Its service is missing, so it cannot speak.")
-        : line("kokoroNotInstalled", "Not installed. The cloud voice speaks instead.")),
+        : await isCloudAiLocked()
+          ? line("llamacppNotInstalled", "Not installed.")
+          : line("kokoroNotInstalled", "Not installed. The cloud voice speaks instead.")),
   };
 }
 
@@ -573,7 +576,9 @@ async function whisperEntry(): Promise<LocalModelEntry> {
       ? unit.active
         ? line("whisperReady", "Ready to transcribe.")
         : line("whisperOff", "Off. Starts by itself when you speak.")
-      : line("whisperNotInstalled", "Not installed. Speech is transcribed in the cloud.")),
+      : await isCloudAiLocked()
+        ? line("llamacppNotInstalled", "Not installed.")
+        : line("whisperNotInstalled", "Not installed. Speech is transcribed in the cloud.")),
   };
 }
 
