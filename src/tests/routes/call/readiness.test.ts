@@ -213,6 +213,16 @@ describe("readiness", () => {
     expect(await res.json()).toMatchObject({ engine: "simple", pending: false });
   });
 
+  it("goes by the gateway's new answer once it is back, not by the failure", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    store.set("call_engine", "openclaw-live");
+    catalog = () => { throw new Error("connect refused"); };
+    expect(await (await ask()).json()).toMatchObject({ engine: null, reason: "chatgpt_required" });
+    catalog = () => READY;
+    vi.setSystemTime(Date.now() + 11_000);
+    expect(await (await ask()).json()).toMatchObject({ engine: "openclaw-live", reason: null });
+  });
+
   it("refuses a conversation name no gateway would take", async () => {
     expect((await ask(`sessionKey=${"x".repeat(513)}`)).status).toBe(400);
   });

@@ -132,7 +132,8 @@ async function liveFacts(sessionKey: string, waitMs: number, fresh: boolean): Pr
   const age = Date.now() - entry.at;
   if (entry.facts && age < entry.ttl) return entry.facts;
   const loading = refresh(sessionKey, entry, fresh);
-  if (entry.facts && age < STALE_MS) return entry.facts;
+  // A gateway that failed is no old answer to go by: it may have come back.
+  if (entry.facts && entry.facts.live !== "unavailable" && age < STALE_MS) return entry.facts;
   return await Promise.race([loading, sleep(waitMs).then(() => null)]);
 }
 
