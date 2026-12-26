@@ -77,11 +77,12 @@ def _without_own_server(channel):
 def _provider_endpoints():
     """Host and port of every AI provider Hermes knows or its config names, this box aside."""
     from hermes_cli.auth import PROVIDER_REGISTRY
-    from hermes_cli.config import load_config_readonly
+    from hermes_cli.config import load_config_readonly, read_raw_config_readonly
     from hermes_constants import OPENROUTER_BASE_URL
 
     urls = [OPENROUTER_BASE_URL, *(getattr(row, "inference_base_url", "") for row in PROVIDER_REGISTRY.values())]
-    parts = [load_config_readonly()]
+    # The owner's file as well: the mode's layer blanks an address given beside the model.
+    parts = [load_config_readonly(), read_raw_config_readonly()]
     while parts:
         part = parts.pop()
         if isinstance(part, dict):

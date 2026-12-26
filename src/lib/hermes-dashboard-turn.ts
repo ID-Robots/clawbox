@@ -1887,7 +1887,7 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
                     : onSettledModel
                       ? activeProvider
                       : "";
-                if (!fallback && !refusedModel) fellBackFrom.delete(sessionId);
+                if (!fallback && !refusedModel && !req.modelForThisTurnOnly) fellBackFrom.delete(sessionId);
                 return {
                   text: truncated ? `${finalText}\n\n[Reply truncated — it was too long to hold.]` : finalText,
                   reasoning: finalReasoning,

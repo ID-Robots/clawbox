@@ -68,6 +68,12 @@ vi.mock("@/lib/hermes-cli", () => ({
       if (value === undefined) return refused;
       return done(args.includes("--json") ? JSON.stringify(value) : String(value));
     }
+    if (args[0] === "config" && args[1] === "set") {
+      // Hermes refuses a key the managed layer holds.
+      if (fs.existsSync(LAYER) && args[2] in (yaml.load(fs.readFileSync(LAYER, "utf-8")) as Json)) return refused;
+      fs.writeFileSync(CONFIG, yaml.dump({ ...(yaml.load(fs.readFileSync(CONFIG, "utf-8")) as Json), [args[2]]: JSON.parse(args[3]) }));
+      return done();
+    }
     if (args[0] === "gateway" && args[1] === "status") return done(box.gateway ? "✓ Gateway is running (PID: 42)" : "✗ Gateway is not running");
     if (args.join(" ") === "gateway restart --detach --yes" && box.gateway === "running") {
       box.gateway = "restarted";
@@ -119,6 +125,7 @@ vi.mock("@/lib/owner-session", async (importOriginal) => ({
 import { GET, POST } from "@/app/setup-api/local-ai/exclusive/route";
 import { readCloudAiLock, writeCloudAiLock } from "@/lib/ai-cloud-lock";
 import { getAll, setMany } from "@/lib/config-store";
+import { replaceAutoFallbacks } from "@/lib/hermes-auto-fallbacks";
 import { queueHermesConfigWrite } from "@/lib/hermes-config-yaml";
 import { followHermesLocalOnly, hermesLocalOnlyModel } from "@/lib/hermes-local-only";
 
@@ -465,6 +472,12 @@ describe("switching Local-only on and off on Hermes", () => {
     fs.renameSync(GUARD, `${GUARD}.away`);
     await refuse(409, "guard_missing");
     fs.renameSync(`${GUARD}.away`, GUARD);
+    // Another plugin's name, or a list Hermes reads as none because it is text.
+    for (const enabled of ["\n    - clawbox_spend_cap_old", ` '["clawbox_spend_cap"]'`]) {
+      fs.writeFileSync(CONFIG, OWN.replace("\n    - clawbox_spend_cap", enabled));
+      await refuse(409, "guard_missing");
+    }
+    fs.writeFileSync(CONFIG, OWN);
     // Somebody's own /etc/hermes, or a box not updated yet.
     fs.rmSync(path.join(box.root, "etc-hermes"));
     await refuse(409, "update_required");
@@ -475,6 +488,8 @@ describe("switching Local-only on and off on Hermes", () => {
   it("never claims to be on with the lock or the layer missing, and switches on again from there", async () => {
     await post(true);
     fs.rmSync(LAYER);
+    expect(await claimed()).toBe(false);
+    fs.writeFileSync(LAYER, '{"model":{"provider":"clawlocal"}}');
     expect(await claimed()).toBe(false);
     await post(true);
     expect(await claimed()).toBe(true);
@@ -513,6 +528,21 @@ describe("switching Local-only on and off on Hermes", () => {
     expect(effective().auxiliary.vision).toMatchObject({ provider: "clawlocal", model: "qwen3" });
     await post(false);
     expect(effective().model).toMatchObject({ provider: "clawai", default: "deepseek-v4-flash" });
+  });
+
+  it.each([false, true])("leaves the backup list ClawBox wrote on the model the box has now (Hermes saves meanwhile: %s)", async (saves) => {
+    const list = (model: string) => [{ provider: "clawlocal", model }];
+    fs.writeFileSync(CONFIG, yaml.dump({ ...(yaml.load(OWN) as Json), fallback_providers: list(LOCAL) }));
+    await setMany({ hermes_auto_fallbacks: list(LOCAL) });
+    await post(true);
+    if (saves) save(CONFIG);
+    // What saving another on-box model does.
+    await setMany({ local_ai_model: "ollama/qwen3" });
+    await replaceAutoFallbacks(list("qwen3"));
+    await followHermesLocalOnly({ provider: "ollama", model: "qwen3" });
+    await post(false);
+    expect(effective().fallback_providers).toEqual(list("qwen3"));
+    expect((await getAll()).hermes_auto_fallbacks).toEqual(list("qwen3"));
   });
 
   it("gives back the engine the box has now when Hermes dropped it after the owner changed it", async () => {

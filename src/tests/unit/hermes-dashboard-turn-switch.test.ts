@@ -262,6 +262,13 @@ describe("carrying the picked model onto a conversation already in progress", ()
     socket.event("message.complete", { text: "ok", status: "complete" });
     await running;
 
+    // A turn Local-only mode lent its model to is no answer from the pick (TASK-3993).
+    fake.made.length = 0;
+    const lent = await connect({ sessionId: "20260823_190319_3e9e35", model: "gemma4-e2b-it-q4_0", provider: "clawlocal", modelForThisTurnOnly: true });
+    const lentRun = lent.turn!.run(() => {});
+    await Promise.resolve();
+    lent.socket.event("message.complete", { text: "ok", status: "complete" });
+    await lentRun;
     // Hermes resumes the session on the fallback's model; the pick is asked for, and once it answers, no more.
     expect(await answer("20260823_190319_3e9e35")).toEqual(["/model claude-opus-5.5 --provider anthropic --session"]);
     expect(await answer("20260823_190319_3e9e35")).toEqual([]);

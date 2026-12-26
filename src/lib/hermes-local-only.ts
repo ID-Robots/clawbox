@@ -28,6 +28,7 @@ import yaml from "js-yaml";
 import path from "@/lib/runtime-path";
 import { AI_CLOUD_LOCK_KEY, isCloudAiLocked, readCloudAiLock, storedCloudAiLock, type StoredCloudAiLock } from "@/lib/ai-cloud-lock";
 import { CONFIG_ROOT, DATA_DIR, get, setMany } from "@/lib/config-store";
+import { replaceAutoFallbacks } from "@/lib/hermes-auto-fallbacks";
 import { runHermesCli } from "@/lib/hermes-cli";
 import { invalidateHermesConfigCache } from "@/lib/hermes-config-cache";
 import { hermesConfigPath, patchHermesConfig, queueHermesConfigWrite, resolveHermesConfigValue } from "@/lib/hermes-config-yaml";
@@ -274,7 +275,7 @@ async function readLayer(): Promise<ReturnType<typeof layerFor> | null> {
 export async function hermesLocalOnlyModel(): Promise<string | null> {
   if (!(await get(MODE_KEY)) || !(await isCloudAiLocked())) return null;
   const layer = await readLayer();
-  return layer?.model?.provider === HERMES_LOCAL_PROVIDER ? layer.model.default : null;
+  return (layer?.model?.provider === HERMES_LOCAL_PROVIDER && layer.model.default) || null;
 }
 
 /** A switch-on has something to give back, finished or not: this harness and its model have to stay until it did. */
@@ -422,6 +423,9 @@ async function putBack(lock: StoredCloudAiLock): Promise<PinnedJob[]> {
   // A web-server start under the lock may have moved channel voice notes in
   // config.yaml itself, and this lock is not stored through writeCloudAiLock.
   await reconcileHermesChannelAudio();
+  // The list ClawBox wrote may name a local model the owner has changed since.
+  const local = localModelFrom(await get("local_ai_model"));
+  if (local) await replaceAutoFallbacks([{ provider: HERMES_LOCAL_PROVIDER, model: local.model }]);
   return lost;
 }
 
@@ -459,8 +463,8 @@ export async function turnHermesLocalOnlyOn(): Promise<{ warning?: string }> {
   const configs = await readConfigs();
   const guard = await fs.readFile(path.join(path.dirname(hermesConfigPath()), "plugins", SPEND_CAP_HERMES_PLUGIN, "__init__.py"), "utf-8").catch(() => "");
   const plugins = (yaml.load(configs[hermesConfigPath()] ?? "") as Tree | undefined)?.plugins as Tree | undefined;
-  // `hermes config set` can leave either list as a string.
-  const names = (list: unknown) => String(list).includes(SPEND_CAP_HERMES_PLUGIN);
+  // Hermes reads neither list from a string, and then loads no plugin (`_get_enabled_plugins`).
+  const names = (list: unknown) => Array.isArray(list) && list.includes(SPEND_CAP_HERMES_PLUGIN);
   if (!guard.includes("local_only_model") || !names(plugins?.enabled) || names(plugins?.disabled)) {
     throw new HermesLocalOnlyError(409, "A part of Hermes that Local-only mode needs is not loaded. Restart this ClawBox, then try again.", "guard_missing");
   }

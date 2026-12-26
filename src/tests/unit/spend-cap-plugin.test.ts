@@ -196,7 +196,7 @@ sys.modules["hermes_constants"] = types.SimpleNamespace(OPENROUTER_BASE_URL="htt
 sys.modules["hermes_cli"] = types.ModuleType("hermes_cli")
 sys.modules["hermes_cli.auth"] = types.SimpleNamespace(PROVIDER_REGISTRY={"known": types.SimpleNamespace(inference_base_url="https://known.invalid/v1")})
 sys.modules["hermes_cli.managed_scope"] = types.SimpleNamespace(load_managed_config=lambda strict=False: layer)
-sys.modules["hermes_cli.config"] = types.SimpleNamespace(load_config_readonly=lambda: config)
+sys.modules["hermes_cli.config"] = types.SimpleNamespace(load_config_readonly=lambda: config, read_raw_config_readonly=lambda: {"model": {"base_url": "https://own-main.invalid/v1"}})
 import clawbox_spend_cap as plugin
 class Ctx:
     def register_hook(self, name, fn): pass
@@ -208,14 +208,14 @@ def ask(host, port=443):
     except ConnectionRefusedError: return "held"
     except socket.gaierror: return "asked"
 search = lambda: (plugin.pre_tool_call(tool_name="web_search") or {}).get("action")
-hosts = [("clawai.invalid",), (b"clawai.invalid",), ("Known.invalid",), ("openrouter.invalid",), ("lan.invalid", 11434), ("lan.invalid", None), ("route.invalid",), ("127.0.0.1",), ("news.invalid",), ("bot-a.invalid", 8081), ("lan.invalid", 8081)]
+hosts = [("clawai.invalid",), (b"clawai.invalid",), ("Known.invalid",), ("openrouter.invalid",), ("lan.invalid", 11434), ("lan.invalid", None), ("route.invalid",), ("own-main.invalid",), ("127.0.0.1",), ("news.invalid",), ("bot-a.invalid", 8081), ("lan.invalid", 8081)]
 out = {"on": [ask(*host) for host in hosts], "grok": search()}
 config["web"] = {"backend": "tavily"}
 out["tavily"] = search()
 layer, config["web"] = {}, {"backend": "xai"}
 out["off"] = [ask("clawai.invalid"), search()]
 print(json.dumps(out))`);
-    expect(out).toEqual({ on: [...Array(7).fill("held"), ...Array(4).fill("asked")], grok: "block", tavily: null, off: ["asked", null] });
+    expect(out).toEqual({ on: [...Array(8).fill("held"), ...Array(4).fill("asked")], grok: "block", tavily: null, off: ["asked", null] });
   });
 
   it("ends a capped agent's turn with the reason, leaves an uncapped one alone, and lets a turn go when the box fails", () => {
