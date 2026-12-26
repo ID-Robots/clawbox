@@ -336,6 +336,19 @@ describe("HermesAdapter", () => {
     await expect(adapter.loadHistory()).rejects.toBeInstanceOf(HarnessError);
   });
 
+  it("names how often the conversation was cleared, and says so when that has changed", async () => {
+    const { adapter, calls } = makeAdapter(() => ({ ok: false, status: 409, payload: { error: "This conversation was cleared.", code: "conversation_cleared" } }));
+    const turn = adapter.sendTurn({ text: "said in a call", attachments: [], idempotencyKey: "k", clears: 2 });
+    await expect(turn).rejects.toMatchObject({ code: "cleared" });
+    expect(calls[0].body.clears).toBe(2);
+  });
+
+  it("sends words said in a call once and whole, also when they look like a reset", async () => {
+    const { adapter, calls } = makeAdapter(ok({ text: "done", freshSession: true }));
+    await adapter.sendTurn({ text: "/new hello", attachments: [], idempotencyKey: "k", clears: 2, callerSpeaks: true });
+    expect(calls.map((call) => call.body.message)).toEqual(["/new hello"]);
+  });
+
   it("clears the stored transcript as part of starting a new chat", async () => {
     const seen: Array<{ url: string; method?: string }> = [];
     const fetchImpl = vi.fn(async (url: unknown, init?: RequestInit) => {
@@ -461,6 +474,19 @@ describe("HermesAdapter", () => {
     expect(adapter.threadedSessionId).toBe("");
     onScreen = "desktop";
     expect(adapter.threadedSessionId).toBe("sess-9");
+  });
+
+  it("sends a turn that names its conversation there, whatever is on screen", async () => {
+    // A voice call goes on while the owner reads another tab (TASK-3941).
+    const turns: Array<Record<string, unknown>> = [];
+    const fetchImpl = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      turns.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return { ok: true, status: 200, json: async () => ({ text: "hi", harness: "hermes", sessionId: "sess-9" }) } as unknown as Response;
+    });
+    const adapter = new HermesAdapter(caps, (key = "desktop-on-screen") => ({ ...CONTEXT, sessionKey: key }), fetchImpl as unknown as typeof fetch);
+    await adapter.sendTurn({ text: "spoken", attachments: [], idempotencyKey: "a", sessionKey: "desktop" });
+    await adapter.sendTurn({ text: "typed", attachments: [], idempotencyKey: "b" });
+    expect(turns.map((t) => [t.message, t.sessionKey])).toEqual([["spoken", "desktop"], ["typed", "desktop-on-screen"]]);
   });
 
   it("clears nothing and sends nothing more when the box refuses the command", async () => {
