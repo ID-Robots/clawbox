@@ -63,7 +63,7 @@ function runShape(run: ShapeRun, runs: readonly ShapeRun[]): AgentShape {
   if (rounds.length > 0 || (run.review?.round ?? 0) > 0) return shape("prRounds");
   if (looks.length > 0 || lookComes(run)) return shape("reviewer");
   const a = run.acceptance;
-  if (checks.length > 0 || a?.checkerRunId || (a?.rounds ?? 0) > 0 || checkComes(run)) return shape("checker");
+  if (checks.length > 0 || a?.checkerRunId || (a?.rounds ?? 0) > 0 || checkComes(run, looks)) return shape("checker");
   // The box asked for a checker and none came: nobody checked, and the line says so.
   if (a?.state === "unchecked") return shape("checker", "codingAgent.shapeWhy.unchecked");
   const counted = Object.values(run.subagentsByType ?? {}).some((n) => n > 0);

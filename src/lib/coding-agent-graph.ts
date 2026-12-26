@@ -529,12 +529,17 @@ export function runsAfter<T extends GraphRun>(run: Pick<GraphRun, "id">, runs: r
   return { looks: later.filter((r) => r.reviewOf === run.id), checks: later.filter((r) => r.acceptanceOf === run.id), rounds };
 }
 
-/** Is a checker still to come? One is, while a list is open and the run can still reach it: not after a run too small to be checked. */
-export function checkComes(run: GraphRun): boolean {
+/**
+ * Is a checker still to come? One is, while a list is open and the run can still
+ * reach it. Once the run is over that is only while it is asked for its list or a
+ * second look (`looks`) goes on: a list nobody came for stays open on the record
+ * for good. A team's member never has one of its own: its task is reviewed.
+ */
+export function checkComes(run: GraphRun, looks: readonly GraphRun[]): boolean {
   const a = run.acceptance;
-  if (!a) return false;
+  if (!a || run.team || run.readOnly || run.reviewOf || run.reviewLoopOf) return false;
   if (a.state === "checking") return true;
-  return ["drafting", "ready", "fixing"].includes(a.state) && (!isSettled(run.status) || Boolean(a.draftTurn) || (a.state === "ready" && a.given === true));
+  return ["drafting", "ready", "fixing"].includes(a.state) && (!isSettled(run.status) || Boolean(a.draftTurn) || (a.state === "ready" && a.given === true && looks.some((r) => !isSettled(r.status))));
 }
 /** Is a second look still to come? The box takes one of a run of its own, once it is over. */
 export function lookComes(run: GraphRun): boolean {
@@ -564,7 +569,7 @@ function rowsAfter(run: GraphRun, runs: readonly GraphRun[]): { part: RunPart; r
   const looking = checked[checked.length - 1]?.state === "reviewing";
   return [
     { part: "look", row: [...looks.map((r, i) => real(r, i + 1, reads(r.status))), ...(looks.length === 0 && lookComes(run) ? [next("look", 1)] : [])] },
-    { part: "check", row: [...checked, ...(checkComes(run) && !looking ? [next("check", before + checked.length + 1)] : [])] },
+    { part: "check", row: [...checked, ...(checkComes(run, looks) && !looking ? [next("check", before + checked.length + 1)] : [])] },
     { part: "round", row: rounds.map((r, i) => real(r, r.reviewRound ?? i + 1, stateOfRunStatus(r.status))) },
   ];
 }

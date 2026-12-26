@@ -120,6 +120,7 @@ describe("shapeOf — a run", () => {
 
   it("is one agent again when it ended and nobody came: a promise is not a checker", () => {
     expect(shapeOf({ kind: "run", run: run({ acceptance: { state: "ready", checkerRunId: null }, reviewPass: true }) }).id).toBe("one");
+    expect(shapeOf({ kind: "run", run: run({ acceptance: { state: "ready", given: true, checkerRunId: null } }) }).id).toBe("one");
     expect(says(shapeOf({ kind: "run", run: run({ acceptance: { state: "unchecked", checkerRunId: null } }) }))).toBe("It was to be checked after, but no checker ran.");
   });
 

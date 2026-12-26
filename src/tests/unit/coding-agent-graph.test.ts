@@ -430,6 +430,12 @@ describe("planned: who is still to come, beside who is there", () => {
     const plus = (status: GraphRun["status"], acceptance: GraphRun["acceptance"], runs: GraphRun[] = []) => parts(runGraph({ ...main, status, acceptance }, { planned: true, runs }));
     expect(plus("running", { state: "ready" })).toEqual([["next:check:run-m", "check", 1, "queued", true]]);
     expect(plus("completed", { state: "ready" })).toEqual([]);
+    // A list the owner or the assistant gave is checked right after the run, or after its second look; past that nobody comes.
+    expect(plus("completed", { state: "ready", given: true })).toEqual([]);
+    expect(plus("completed", { state: "ready", given: true }, [next("run-l1", 2, { reviewOf: "run-m", status: "running" })])).toEqual([["run-l1", "look", 1, "reviewing", false], ["next:check:run-m", "check", 1, "queued", true]]);
+    expect(plus("completed", { state: "ready", given: true }, [next("run-l1", 2, { reviewOf: "run-m" })])).toEqual([["run-l1", "look", 1, "done", false]]);
+    // A team's worker: its task is reviewed, it has no checker of its own.
+    for (const status of ["running", "completed"] as const) expect(parts(runGraph({ ...main, status, team: { id: "team-x" }, acceptance: { state: "ready", given: true } }, { planned: true }))).toEqual([]);
     expect(plus("completed", { state: "checking", rounds: 1, checkerRunId: "run-c1" }, [next("run-c1", 2, { acceptanceOf: "run-m", status: "running" })])).toEqual([["run-c1", "check", 1, "reviewing", false]]);
     expect(plus("completed", { state: "failed", rounds: 3, checkerRunId: "run-c3" })).toEqual([["run-c3", "check", 3, "rejected", false]]);
   });
