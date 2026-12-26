@@ -11,7 +11,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
-import { openFolds } from "@/tests/helpers/open-folds";
+import { openAdvanced, openFolds } from "@/tests/helpers/open-folds";
 import { translations } from "@/lib/translations";
 import CodingAgentSettingsPanel from "@/components/CodingAgentSettingsPanel";
 import { CODING_AGENT_CHANGED_EVENT } from "@/lib/ui-events";
@@ -301,7 +301,7 @@ function browseListing(url: string) {
 /** The settings with every fold open, as an owner who looked behind each of them has them. */
 async function openPanel() {
   const view = render(<CodingAgentSettingsPanel />);
-  await screen.findByTestId("coding-agent-settings-how");
+  await screen.findByTestId("coding-agent-settings-advanced-open");
   await openFolds();
   return view;
 }
@@ -609,6 +609,7 @@ describe("the default project folder", () => {
   it("shows what the device has stored, as text, with no field to type in", async () => {
     stubFetch({ enabled: true, readiness: READY, defaultDirectory: "/home/clawbox/projects" });
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("folder");
     const folder = await screen.findByTestId("coding-agent-folder");
     await waitFor(() => expect(folder).toHaveTextContent("/home/clawbox/projects"));
     expect(folder).toHaveAttribute("data-value", "/home/clawbox/projects");
@@ -620,6 +621,7 @@ describe("the default project folder", () => {
   it("says when none is chosen yet", async () => {
     stubFetch({ enabled: true, readiness: READY, defaultDirectory: null });
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("folder");
     const folder = await screen.findByTestId("coding-agent-folder");
     await waitFor(() => expect(folder).toHaveTextContent(translations.en["codingAgent.folderUnset"]));
     expect(folder).toHaveAttribute("data-value", "");
@@ -628,6 +630,7 @@ describe("the default project folder", () => {
   it("opens the picker where the stored folder is, and lists the box's folders", async () => {
     stubFetch({ enabled: true, readiness: READY, defaultDirectory: "/home/clawbox/projects" });
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("folder");
     fireEvent.click(await screen.findByTestId("coding-agent-folder-browse"));
     const picker = await screen.findByTestId("coding-agent-folder-picker");
     expect(screen.getByRole("dialog")).toContainElement(screen.getByTestId("coding-agent-folder-picker-path"));
@@ -645,6 +648,7 @@ describe("the default project folder", () => {
     // picked — the row must show the device's answer.
     stubFetch({ enabled: true, readiness: READY }, { resolveTo: "/home/clawbox/real" });
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("folder");
     fireEvent.click(await screen.findByTestId("coding-agent-folder-browse"));
     fireEvent.click(await screen.findByTestId("coding-agent-folder-picker-entry"));
     await waitFor(() => expect(screen.getByTestId("coding-agent-folder-picker-path")).toHaveTextContent("/home/clawbox/link"));
@@ -660,6 +664,7 @@ describe("the default project folder", () => {
   it("closes the picker without saving anything", async () => {
     stubFetch({ enabled: true, readiness: READY, defaultDirectory: "/home/clawbox/projects" });
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("folder");
     fireEvent.click(await screen.findByTestId("coding-agent-folder-browse"));
     fireEvent.click(await screen.findByTestId("coding-agent-folder-picker-close"));
     expect(screen.queryByTestId("coding-agent-folder-picker")).toBeNull();
@@ -669,6 +674,7 @@ describe("the default project folder", () => {
   it("shows the device's own refusal when the folder is not allowed", async () => {
     stubFetch({ enabled: true, readiness: READY }, { rejectDir: "The ClawBox OS checkout itself is off limits." });
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("folder");
     fireEvent.click(await screen.findByTestId("coding-agent-folder-browse"));
     fireEvent.click(await screen.findByTestId("coding-agent-folder-picker-use"));
     expect(await screen.findByText(/off limits/)).toBeInTheDocument();
@@ -966,6 +972,7 @@ describe("the sign-out confirmation", () => {
     });
     render(<CodingAgentSettingsPanel />);
     await settle();
+    await openFolds();
     const signOut = screen.getByTestId("coding-agent-github-signout");
     expect(signOut.textContent).toBe(translations.en["codingAgent.githubOut"]);
 
@@ -1025,6 +1032,7 @@ describe("a page that could not be read, or not again", () => {
     stubFetch({ enabled: true, readiness: READY });
     breakable().broken = true;
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced();
     expect(await screen.findByTestId("coding-agent-settings-again")).toBeInTheDocument();
     expect(screen.getByTestId("coding-agent-settings-rules")).toBeInTheDocument();
     expect(screen.getByTestId("coding-agent-settings-secrets")).toBeInTheDocument();
@@ -1035,6 +1043,7 @@ describe("a page that could not be read, or not again", () => {
     stubFetch({ enabled: true, readiness: { ...READY, anthropicConnected: false, providers: [{ id: "clawbox-ai", ready: true, problems: [] }, { id: "anthropic", ready: false, problems: [MISSING] }] } }, { providers: ["clawbox-ai", "anthropic"], connectedProviders: ["clawbox-ai", "anthropic"] });
     const state = breakable();
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("accounts");
     expect(await screen.findByTestId("coding-agent-provider-anthropic-connected")).toBeInTheDocument();
     // Its own card is where a new key goes in, and it opens from its row.
     fireEvent.click(screen.getByTestId("coding-agent-provider-setup-anthropic"));
@@ -1092,6 +1101,7 @@ describe("a GitHub read that failed is asked again", () => {
     }));
     render(<CodingAgentSettingsPanel />);
     await settle();
+    await openFolds();
     expect(gitCalls).toBe(1);
     expect(screen.queryByTestId("coding-agent-github-card")).not.toBeInTheDocument();
 
@@ -1101,6 +1111,7 @@ describe("a GitHub read that failed is asked again", () => {
     gitStatus = 200;
     await settle(15_100);
     expect(gitCalls).toBe(3);
+    await openFolds();
     expect(screen.getByTestId("coding-agent-github-login").textContent).toBe("yalexx");
 
     // A trusted answer ends the polling.
@@ -1242,6 +1253,7 @@ describe("motion", () => {
     await route.toggle();
     await waitFor(() => expect(toggle).not.toHaveAttribute("aria-busy"));
 
+    await openAdvanced("accounts");
     fireEvent.click(screen.getByTestId("coding-agent-github-connect"));
     const waiting = await screen.findByTestId("coding-agent-github-device-code-waiting");
     expect(waiting).toHaveTextContent(translations.en["ai.waitingAuth"]);
@@ -1344,17 +1356,63 @@ describe("the task text in the pull request", () => {
  * filesystem. Hidden on a server that answers with no field, like the two
  * above.
  */
+/**
+ * The one gear (TASK-4034): the switch in a place of its own, what is changed
+ * often in the open, everything else shut under Advanced.
+ */
+describe("the order of the settings", () => {
+  const shown = (id: string) => screen.queryByTestId(id) !== null;
+
+  it("has the switch by itself, then model, effort, how many, review and pull request, and nothing else in the open", async () => {
+    stubFetch({ enabled: true, readiness: READY, maxParallelRuns: 2 }, { providers: ["clawbox-ai", "anthropic", "openai"], connectedProviders: ["clawbox-ai", "anthropic"] });
+    render(<CodingAgentSettingsPanel tokens={<p data-testid="tokens-here" />} more={<p data-testid="more-here" />} />);
+    const common = await screen.findByTestId("coding-agent-settings-common");
+    const advanced = screen.getByTestId("coding-agent-settings-advanced-open");
+    const after = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(within(common).queryByTestId("coding-agent-switch")).toBeNull();
+    expect(after(screen.getByTestId("coding-agent-switch"), common)).toBe(true);
+    expect(after(common, screen.getByTestId("tokens-here"))).toBe(true);
+    expect(after(screen.getByTestId("tokens-here"), advanced)).toBe(true);
+    for (const id of ["coding-agent-model", "coding-agent-effort", "coding-agent-max-parallel-runs", "coding-agent-review-pass", "coding-agent-auto-pr"]) expect(within(common).getByTestId(id), id).toBeInTheDocument();
+
+    expect(advanced).toHaveAttribute("aria-expanded", "false");
+    const rest = ["coding-agent-settings-folder", "coding-agent-settings-many", "coding-agent-settings-how", "coding-agent-settings-pr", "coding-agent-settings-rules", "coding-agent-settings-secrets", "coding-agent-settings-kept", "more-here"];
+    expect(rest.filter(shown)).toEqual([]);
+    await openAdvanced();
+    expect(rest.filter(shown)).toEqual(rest);
+  });
+
+  it("names the model of each connected account, and a choice makes that account the usual one", async () => {
+    stubFetch({ enabled: true, readiness: READY }, { providers: ["clawbox-ai", "anthropic", "openai"], connectedProviders: ["clawbox-ai", "anthropic"] });
+    render(<CodingAgentSettingsPanel />);
+    const model = await screen.findByTestId("coding-agent-model") as HTMLSelectElement;
+    expect(Array.from(model.options).map((o) => o.value)).toEqual(["clawbox-ai", "anthropic"]);
+    expect(model.options[0].textContent).toContain(translations.en["codingAgent.app.modelOfPlan"]);
+    expect(model.options[1].textContent).toContain("Sonnet 5.5");
+    fireEvent.change(model, { target: { value: "anthropic" } });
+    await waitFor(() => expect(posts).toEqual([{ url: "/setup-api/coding-agent/enable", body: { provider: "anthropic" } }]));
+    await waitFor(() => expect(model.value).toBe("anthropic"));
+  });
+
+  it("opens on the setting it was opened for", async () => {
+    stubFetch({ enabled: true, readiness: READY });
+    render(<CodingAgentSettingsPanel at="folder" />);
+    expect(await screen.findByTestId("coding-agent-folder-browse")).toBeInTheDocument();
+  });
+});
+
 describe("the runs-at-once control", () => {
   it("shows what the device answered with, offers only the range it named, and saves a new value", async () => {
     stubFetch({ enabled: true, readiness: READY, maxParallelRuns: 2 });
     await openPanel();
-    const select = await screen.findByTestId("coding-agent-max-parallel-runs") as HTMLSelectElement;
-    expect(select.value).toBe("2");
-    expect(Array.from(select.querySelectorAll("option")).map((o) => (o as HTMLOptionElement).value)).toEqual(["1", "2", "3", "4"]);
+    const pressed = () => within(screen.getByTestId("coding-agent-max-parallel-runs")).getAllByRole("button").map((b) => `${b.textContent}${b.getAttribute("aria-pressed") === "true" ? "*" : ""}`);
+    expect(pressed()).toEqual(["1", "2*", "3", "4"]);
 
-    fireEvent.change(select, { target: { value: "3" } });
-    await waitFor(() => { expect(posts).toContainEqual({ url: "/setup-api/coding-agent/enable", body: { maxParallelRuns: 3 } }); });
-    await waitFor(() => { expect((screen.getByTestId("coding-agent-max-parallel-runs") as HTMLSelectElement).value).toBe("3"); });
+    // The one in force asks for nothing.
+    fireEvent.click(screen.getByTestId("coding-agent-max-parallel-runs-2"));
+    fireEvent.click(screen.getByTestId("coding-agent-max-parallel-runs-3"));
+    await waitFor(() => { expect(posts).toEqual([{ url: "/setup-api/coding-agent/enable", body: { maxParallelRuns: 3 } }]); });
+    await waitFor(() => { expect(pressed()).toEqual(["1", "2", "3*", "4"]); });
   });
 
   it("shows no control at all on a server that predates it", async () => {
@@ -1618,6 +1676,7 @@ describe("the connected providers", () => {
     window.addEventListener("clawbox:open-app", onOpen);
     try {
       render(<CodingAgentSettingsPanel />);
+      await openAdvanced("accounts");
       const accounts = await screen.findByTestId("coding-agent-providers");
       expect(within(accounts).getByRole("heading", { name: t("codingAgent.app.whoPays") })).toBeInTheDocument();
       // The one connected account cannot be the one that goes.
@@ -1692,6 +1751,7 @@ describe("the connected providers", () => {
       connectedProviders: ["clawbox-ai", "anthropic"],
     });
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("accounts");
     expect(await screen.findByTestId("coding-agent-provider-anthropic-not-set-up")).toHaveTextContent(t("codingAgent.providers.notSetUp", { provider: "Anthropic", reason: MISSING }));
   });
 

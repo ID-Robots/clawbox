@@ -1,0 +1,232 @@
+/**
+ * A project's Context (src/components/coding/ProjectContext.tsx): the
+ * instructions, the folders, what it remembers and the files its tasks made,
+ * drawn by one component that is handed only the project, its runs and where a
+ * press leads. And what the tasks used, in the settings.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { translations } from "@/lib/translations";
+import ProjectContext, { noteBlocks } from "@/components/coding/ProjectContext";
+import TokenUse from "@/components/coding/settings/TokenUse";
+import type { Project, Run } from "@/components/coding/model";
+
+const t = (key: string, params?: Record<string, string | number>) => {
+  let str = translations.en[key] ?? key;
+  if (params) for (const [k, v] of Object.entries(params)) str = str.replaceAll(`{${k}}`, String(v));
+  return str;
+};
+vi.mock("@/lib/i18n", () => ({ useT: () => ({ locale: "en", t }) }));
+
+const DIR = "/srv/projects/shop";
+let project: Project;
+const run = (id: string, startedAt: number, more: Partial<Run> = {}) => ({
+  id, task: `Task ${id}`, directory: DIR, projectId: null, source: "owner", status: "completed", startedAt, completedAt: startedAt + 1, summary: null, error: null, numTurns: 1, filesTouched: [], permissionDenials: 0, progress: [], ...more,
+}) as Run;
+
+/** The box: what it keeps, what it was asked, and what it refuses next. */
+let box: { instructions: string; notes: string; asked: { url: string; method: string; body: Record<string, unknown> | null }[]; refuse: { status: number; body: Record<string, unknown> } | null };
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const writes = () => box.asked.filter((one) => one.method !== "GET");
+
+beforeEach(() => {
+  project = { folder: `shop-${Math.random().toString(36).slice(2, 8)}`, directory: DIR, kind: "folder", name: "My Shop", lastCommit: null, onDesktop: false, latestRun: null, iconUrl: null, app: null } as unknown as Project;
+  box = { instructions: "", notes: "", asked: [], refuse: null };
+  vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+    const url = input.toString(), method = init?.method ?? "GET", body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : null;
+    box.asked.push({ url, method, body });
+    if (url.includes("/project-folders")) return json({ folders: [] });
+    if (box.refuse) return json(box.refuse.body, box.refuse.status);
+    if (url.includes("/project-instructions")) {
+      if (method === "PUT") box.instructions = String(body!.instructions).trim();
+      return json({ project: project.folder, instructions: box.instructions, maxChars: 40 });
+    }
+    if (url.includes("/run-notes")) {
+      if (method === "PUT") box.notes = String(body!.notes).trim();
+      return json({ notes: box.notes, maxChars: 4000 });
+    }
+    return json({ error: "unexpected" }, 404);
+  }));
+});
+afterEach(() => { vi.unstubAllGlobals(); });
+
+const draw = (runs: Run[] = [], more: Partial<Parameters<typeof ProjectContext>[0]> = {}) =>
+  render(<ProjectContext project={project} runs={runs} candidates={["api"]} onOpenRun={() => {}} onFiles={() => {}} {...more} />);
+
+describe("the instructions", () => {
+  const field = () => screen.findByTestId("coding-project-instructions-text");
+  const save = () => screen.getByTestId("coding-project-instructions-save");
+
+  it("are written whole when asked and not before, and say how they stand", async () => {
+    draw();
+    fireEvent.change(await field(), { target: { value: "Use tabs. " } });
+    expect(screen.getByTestId("coding-project-instructions-says")).toHaveTextContent(t("codingAgent.app.notSaved"));
+    expect(writes()).toEqual([]);
+    fireEvent.click(save());
+    await waitFor(() => expect(screen.getByTestId("coding-project-instructions-says")).toHaveTextContent(t("codingAgent.app.instructionsSaved")));
+    expect(writes()).toEqual([{ url: "/setup-api/coding-agent/project-instructions", method: "PUT", body: { project: project.folder, instructions: "Use tabs. " } }]);
+    expect(await field()).toHaveValue("Use tabs.");
+    expect(save()).toBeDisabled();
+  });
+
+  it("keep what was typed over a look at another tab, and over a refusal", async () => {
+    const view = draw();
+    fireEvent.change(await field(), { target: { value: "Half a thought" } });
+    view.unmount();
+    draw();
+    expect(await field()).toHaveValue("Half a thought");
+    box.refuse = { status: 400, body: { error: "These look like they hold a password.", code: "secret" } };
+    fireEvent.click(save());
+    expect(await screen.findByTestId("coding-project-instructions-error")).toHaveTextContent(t("codingAgent.app.contextSecret"));
+    expect(await field()).toHaveValue("Half a thought");
+    expect(save()).toBeEnabled();
+  });
+
+  it("cannot be saved over the box's limit, and say by how much", async () => {
+    draw();
+    fireEvent.change(await field(), { target: { value: "x".repeat(43) } });
+    expect(screen.getByTestId("coding-project-instructions-says")).toHaveTextContent(t("codingAgent.app.instructionsOver", { n: 3 }));
+    expect(await field()).toHaveAttribute("aria-invalid", "true");
+    expect(save()).toBeDisabled();
+  });
+
+  it("show no empty field over a text that could not be read, and ask again", async () => {
+    box.refuse = { status: 500, body: {} };
+    draw();
+    expect(await screen.findByTestId("coding-project-instructions-error")).toHaveTextContent(t("codingAgent.app.instructionsUnread"));
+    expect(screen.queryByTestId("coding-project-instructions-text")).toBeNull();
+    box.refuse = null;
+    box.instructions = "There all along";
+    fireEvent.click(screen.getByTestId("coding-project-instructions-again"));
+    expect(await field()).toHaveValue("There all along");
+  });
+
+  it("are not offered for a folder whose name nothing can be kept under", async () => {
+    project = { ...project, folder: "my shop" };
+    draw();
+    expect(await screen.findByTestId("coding-project-instructions-unnamed")).toBeInTheDocument();
+    expect(box.asked.some((one) => one.url.includes("/project-instructions"))).toBe(false);
+  });
+});
+
+describe("what it remembers", () => {
+  const NOTES = "# Notes\n- Tests: `bun test`\n- Port 3100,\n  never 80\n\nA loose line";
+
+  it("is a line each: a heading, a bullet with what is under it, a paragraph", () => {
+    expect(noteBlocks(NOTES)).toEqual([
+      { text: "# Notes", from: 0, to: 0 }, { text: "- Tests: `bun test`", from: 1, to: 1 }, { text: "- Port 3100,\n  never 80", from: 2, to: 3 }, { text: "A loose line", from: 5, to: 5 },
+    ]);
+    expect(noteBlocks(" \n")).toEqual([]);
+  });
+
+  it("takes one more, onto what a task wrote since the page was read", async () => {
+    box.notes = "- One";
+    draw();
+    await screen.findByTestId("coding-run-notes-body");
+    box.notes = "- One\n- A task's own";
+    fireEvent.change(screen.getByTestId("coding-run-notes-text"), { target: { value: " Three " } });
+    fireEvent.click(screen.getByTestId("coding-run-notes-add"));
+    await waitFor(() => expect(screen.getAllByTestId("coding-run-note")).toHaveLength(3));
+    expect(writes().map((one) => one.body)).toEqual([{ directory: DIR, notes: "- One\n- A task's own\n- Three" }]);
+    expect(screen.getByTestId("coding-run-notes-text")).toHaveValue("");
+  });
+
+  it("forgets one after a question, and only that one", async () => {
+    box.notes = NOTES;
+    draw();
+    await screen.findByTestId("coding-run-notes-body");
+    const second = screen.getAllByTestId("coding-run-note")[2];
+    fireEvent.click(within(second).getByRole("button", { name: t("codingAgent.app.rememberedRemove", { note: "Port 3100," }) }));
+    expect(screen.getByRole("alertdialog")).toHaveAccessibleName(t("codingAgent.app.rememberedRemoveAsk"));
+    expect(writes()).toEqual([]);
+    box.notes = `- Newer\n${NOTES}`;
+    fireEvent.click(screen.getByTestId("coding-run-note-remove-yes"));
+    await waitFor(() => expect(writes().map((one) => one.body?.notes)).toEqual(["- Newer\n# Notes\n- Tests: `bun test`\n\nA loose line"]));
+  });
+
+  it("says when there is nothing, when there is no room and when it cannot be read", async () => {
+    const view = draw();
+    expect(await screen.findByTestId("coding-run-notes-none")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-run-notes-ask")).toBeNull();
+    box.refuse = { status: 400, body: { error: "Run notes are at most 4000 characters.", kind: "too_long" } };
+    fireEvent.change(screen.getByTestId("coding-run-notes-text"), { target: { value: "More" } });
+    fireEvent.click(screen.getByTestId("coding-run-notes-add"));
+    expect(await screen.findByTestId("coding-run-notes-error")).toHaveTextContent(t("codingAgent.app.rememberedFull"));
+    expect(screen.getByTestId("coding-run-notes-text")).toHaveValue("More");
+    view.unmount();
+    draw();
+    expect(await screen.findByTestId("coding-run-notes-again")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-run-notes-add")).toBeNull();
+  });
+});
+
+describe("the folders and the files", () => {
+  it("lists the folders with a way to the files, and the project's own path where there is one folder only", async () => {
+    const onFiles = vi.fn();
+    const view = draw([], { onFiles });
+    expect(await screen.findByTestId("coding-project-folders-list")).toHaveTextContent(project.folder);
+    fireEvent.click(screen.getByTestId("coding-project-context-files"));
+    expect(onFiles).toHaveBeenCalled();
+    view.unmount();
+    project = { ...project, kind: "codeProject" };
+    draw();
+    expect(screen.getByTestId("coding-project-context-folders")).toHaveTextContent(DIR);
+    await screen.findByTestId("coding-run-notes-none");
+  });
+
+  it("lists what each task made, a team member's too, newest first and five at a time, and opens the task", async () => {
+    const onOpenRun = vi.fn();
+    const many = Array.from({ length: 5 }, (_, i) => run(`run-old${i}`, 10 + i, { filesTouched: ["a.txt"] }));
+    draw([
+      ...many,
+      run("run-worker", 90, { directory: `${DIR}/.clawbox/worktrees/t1-1`, filesTouched: ["src/cart.ts"], artifacts: [{ name: "shot.png", bytes: 1, kind: "image" }] }),
+      run("run-empty", 95),
+      run("run-other", 99, { directory: "/srv/projects/shop2", filesTouched: ["b.txt"] }),
+    ], { onOpenRun });
+    const rows = () => screen.getAllByTestId(/^coding-project-made-run-/).map((row) => row.getAttribute("data-testid")!.slice("coding-project-made-".length));
+    expect(rows()).toEqual(["run-worker", "run-old4", "run-old3", "run-old2", "run-old1"]);
+    const first = screen.getByTestId("coding-project-made-run-worker");
+    expect(first).toHaveTextContent("cart.ts, shot.png");
+    expect(first).toHaveTextContent(t("codingAgent.app.nFiles", { n: 2 }));
+    fireEvent.click(first);
+    expect(onOpenRun).toHaveBeenCalledWith("run-worker");
+    fireEvent.click(screen.getByTestId("coding-project-made-more"));
+    expect(rows()).toHaveLength(6);
+    await screen.findByTestId("coding-run-notes-none");
+  });
+
+  it("says so when no task has made a file", async () => {
+    draw();
+    expect(screen.getByTestId("coding-project-made-none")).toBeInTheDocument();
+    await screen.findByTestId("coding-run-notes-none");
+  });
+});
+
+describe("what the tasks used", () => {
+  const answer = (body: unknown, status = 200) => vi.stubGlobal("fetch", vi.fn(async () => json(body, status)));
+
+  it("is a figure for each project by its name, and task by task one press away", async () => {
+    answer({
+      projects: [{ project: "shop", directory: DIR, tokens: 1_240_000, runs: 3 }, { project: null, directory: "/srv/elsewhere", tokens: 48_000, runs: 1 }],
+      runs: [{ id: "run-a", task: "Add a cart", project: "shop", directory: DIR, startedAt: Date.now(), tokens: 48_000 }],
+    });
+    const onOpenRun = vi.fn();
+    render(<TokenUse projects={[{ ...project, folder: "shop" }]} onOpenRun={onOpenRun} />);
+    const rows = within(await screen.findByTestId("coding-agent-tokens-projects")).getAllByRole("listitem");
+    expect(rows.map((row) => row.textContent)).toEqual(["My Shop1.2M", "elsewhere48k"]);
+    fireEvent.click(screen.getByTestId("coding-agent-tokens-runs"));
+    expect(screen.getByTestId("coding-agent-tokens-run-a")).toHaveTextContent("48k");
+    fireEvent.click(screen.getByTestId("coding-agent-tokens-run-a"));
+    expect(onOpenRun).toHaveBeenCalledWith("run-a");
+  });
+
+  it("says when nothing was used, and when the figures could not be read", async () => {
+    answer({ projects: [], runs: [] });
+    const view = render(<TokenUse projects={[]} onOpenRun={() => {}} />);
+    expect(await screen.findByTestId("coding-agent-tokens-none")).toBeInTheDocument();
+    view.unmount();
+    answer({}, 500);
+    render(<TokenUse projects={[]} onOpenRun={() => {}} />);
+    expect(await screen.findByTestId("coding-agent-tokens-error")).toHaveTextContent(t("codingAgent.app.tokensUnread"));
+  });
+});

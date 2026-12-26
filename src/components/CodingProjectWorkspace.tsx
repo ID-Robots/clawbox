@@ -3,7 +3,9 @@
 /**
  * The project page's workspace: what happened here (Activity), the folder as
  * a tree (Files) and what changed as a diff (Changes) — three tabs, no
- * inputs. The chat composes; this shows (the 2026-10-30 redesign).
+ * inputs. The chat composes; this shows (the 2026-10-30 redesign). A fourth,
+ * Context, is the host's own: what every task here starts with
+ * (coding/ProjectContext.tsx).
  *
  * Files reads the project through `/setup-api/coding-agent/tree`, which is
  * rooted at the PROJECT (a project can live anywhere the owner pointed the
@@ -41,8 +43,8 @@ import { Button, Loading, Note, tabPanel, Tabs } from "./kit";
 import { setVisibleInterval } from "@/lib/visible-interval";
 import { saidBy } from "@/lib/failure-words";
 
-/** Three tabs. The Team tab went with the redesign's step 5: a team is a row in Activity and a page of its own (CodingTeamPage). */
-export type WorkspaceTab = "activity" | "files" | "changes";
+/** The Team tab went with the redesign's step 5: a team is a row in Activity and a page of its own (CodingTeamPage). */
+export type WorkspaceTab = "activity" | "files" | "changes" | "context";
 
 interface Props {
   /** `projectId=<id>` for a code project, `directory=<abs>` for a folder —
@@ -63,6 +65,8 @@ interface Props {
   activity?: ReactNode;
   /** Something in it is at work: the tab carries a live dot. */
   activityLive?: boolean;
+  /** What every task here starts with, as the last tab, drawn when it is first opened. It is told how to open another tab of these. */
+  context?: (show: (tab: WorkspaceTab) => void) => ReactNode;
 }
 
 /** How often the change list is re-read while a run is writing. */
@@ -77,7 +81,7 @@ const STATUS_GLYPH: Record<ChangeStatus, { letter: string; tone: "good" | "warn"
   conflict: { letter: "!", tone: "bad" },
 };
 
-export default function CodingProjectWorkspace({ query, live, initialRef = null, initialTab, directory, filesDirectory, activity, activityLive = false }: Props) {
+export default function CodingProjectWorkspace({ query, live, initialRef = null, initialTab, directory, filesDirectory, activity, activityLive = false, context }: Props) {
   const { t } = useT();
   // The project page opens on its ACTIVITY — what happened and what is
   // happening here, teams and runs in one list — then the files and the
@@ -90,6 +94,9 @@ export default function CodingProjectWorkspace({ query, live, initialRef = null,
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (initialTab) setTab(initialTab);
   }, [initialTab]);
+  // Not read before somebody asks for it, and kept from then on, as the other panes are.
+  const [contextSeen, setContextSeen] = useState(false);
+  if (tab === "context" && !contextSeen) setContextSeen(true);
   const base = "coding-agent-workspace";
   const panel = (id: WorkspaceTab, children: ReactNode) => <div {...tabPanel(base, id)} hidden={tab !== id}>{children}</div>;
   return (
@@ -101,12 +108,14 @@ export default function CodingProjectWorkspace({ query, live, initialRef = null,
           ...(activity ? [{ id: "activity" as const, label: t(activityLive ? "codingAgent.app.activityLive" : "codingAgent.activityTab"), testId: `${base}-runs` }] : []),
           { id: "files" as const, label: t("codingAgent.filesTab"), testId: `${base}-files` },
           { id: "changes" as const, label: t("codingAgent.changesTab"), testId: `${base}-changes` },
+          ...(context ? [{ id: "context" as const, label: t("codingAgent.app.context"), testId: `${base}-context` }] : []),
         ]}
       />
       {/* The panes stay mounted: a tree that was opened three folders deep would otherwise fold every time the owner glanced at the diff. */}
       {activity && panel("activity", activity)}
       {panel("files", <FilesPane query={query} directory={directory} filesDirectory={filesDirectory} />)}
       {panel("changes", <ChangesPane query={query} live={live} initialRef={initialRef} active={tab === "changes"} />)}
+      {context && (tab === "context" || contextSeen) && panel("context", context(setTab))}
     </div>
   );
 }

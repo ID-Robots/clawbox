@@ -23,6 +23,8 @@ export function usePlaces(meta: Record<string, string> | undefined, { loading, t
   /** Kept while one of its member runs is open from it, so Back from that run leads to the team. */
   const [openTeamId, setOpenTeamId] = useState<string | null>(null);
   const [openProjectDir, setOpenProjectDir] = useState<string | null>(null);
+  /** What the settings were opened for: the project whose gear was pressed (Back leads there), and the setting that was asked for. */
+  const [settingsFor, setSettingsFor] = useState<{ project: string | null; at?: "accounts" | "folder" } | null>(null);
   /** The run or the team another window handed over. */
   const [handedId, setHandedId] = useState<string | null>(null);
   /** The tab a project page opens on when a run's "See the diff" asked for it (`ref`: that commit), read once, as the workspace mounts. */
@@ -96,9 +98,11 @@ export function usePlaces(meta: Record<string, string> | undefined, { loading, t
   }, [pendingProjectId, loading, projects]);
 
   return {
-    page, openRunId, openTeamId, openProjectDir, handedId, workspaceTab, focusDecisionId, setOpenProjectDir,
+    page, openRunId, openTeamId, openProjectDir, handedId, workspaceTab, focusDecisionId, settingsFor, setOpenProjectDir,
     /** A page of the list beside: whatever was open over it is shut. */
-    go: (next: PageId) => { setOpenRunId(null); setOpenTeamId(null); setOpenProjectDir(null); setFocusDecisionId(null); setPage(next); },
+    go: (next: PageId) => { setOpenRunId(null); setOpenTeamId(null); setOpenProjectDir(null); setFocusDecisionId(null); setSettingsFor(null); setPage(next); },
+    /** The one gear, pressed on a project's page or at the thing it settles. */
+    showSettings: (project: string | null, at?: "accounts" | "folder") => { setOpenRunId(null); setOpenTeamId(null); setOpenProjectDir(null); setSettingsFor({ project, at }); setPage("settings"); },
     showRun: (id: string) => { setHandedId(null); setOpenRunId(id); setOpenTeamId(null); setPage((p) => (p === "settings" ? "now" : p)); },
     /** From its team's page: the team is kept for Back. */
     showMember: (id: string) => setOpenRunId(id),
