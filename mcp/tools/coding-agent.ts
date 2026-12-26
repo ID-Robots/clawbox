@@ -2827,7 +2827,7 @@ const TEAM_RULES: ErrorRule[] = [
     // Never the queue's: any number of teams may wait (TASK-4006). What is
     // left is a team in the way of this one, said by the route.
     message: "This ClawBox could not start that coding team now.",
-    next: "Do not start another. Call coding_team_status to follow the queue, and tell the user.",
+    next: "Nothing was queued: tell the user the team was not started, and why. Do not start another until what is in its way has finished.",
     withRouteDetail: true,
   },
   ...RUN_RULES,

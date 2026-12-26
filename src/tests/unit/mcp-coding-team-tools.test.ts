@@ -146,7 +146,8 @@ describe("coding_team_run", () => {
     expect(off).toMatchObject({ code: "CONFLICT", message: expect.stringMatching(/switched off/) });
     apiPost.mockRejectedValueOnce(new ApiError(409, JSON.stringify({ error: "busy", kind: "busy" })));
     const busy = await refused("coding_team_run", { goal: "g" });
-    expect(busy).toMatchObject({ code: "CONFLICT", message: expect.stringMatching(/could not start that coding team now/), next: expect.stringMatching(/Do not start another/) });
+    expect(busy).toMatchObject({ code: "CONFLICT", message: expect.stringMatching(/could not start that coding team now/), next: expect.stringMatching(/Nothing was queued.*Do not start another/) });
+    expect(busy.next).not.toMatch(/follow the queue/);
   });
 
   it("passes a refused folder through as the route's own sentence", async () => {
