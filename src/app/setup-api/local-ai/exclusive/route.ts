@@ -13,6 +13,7 @@ import { NextResponse } from "next/server";
 import { localOnlyLockEntries } from "@/lib/ai-cloud-lock";
 import { get, set, setMany } from "@/lib/config-store";
 import { externalEngineSelected } from "@/lib/external-engine";
+import { getActiveHarness } from "@/lib/harness";
 import { withLocalAiTransitionLock } from "@/lib/local-ai-transition-lock";
 import {
   callGatewayRpc,
@@ -434,7 +435,7 @@ async function postHermesLocalOnly(enabled: boolean) {
   }
 }
 
-/** The last switch is stored, but the gateway did not take the restart that applies it. */
+/** The last switch is stored, but the gateway has not taken the restart that applies it. */
 const RESTART_OWED_KEY = "local_only_restart_owed";
 
 async function postLocalOnly(request: Request) {
@@ -468,6 +469,13 @@ async function postLocalOnly(request: Request) {
       if (await externalEngineSelected()) return externalEngineRefusal();
       const swap = await harnessSwapRefusal();
       if (swap) return NextResponse.json({ error: swap.error, code: swap.code }, { status: swap.status });
+      // A box with both: this moves OpenClaw's model only (harness/select has the other direction).
+      if ((await getActiveHarness()) === "hermes") {
+        return NextResponse.json(
+          { error: "Hermes is the active harness, and this mode would not move its AI. Change the harness to OpenClaw first.", code: "hermes_active" },
+          { status: 409 },
+        );
+      }
       const localModel = (await get("local_ai_model")) as string | undefined;
       if (!localModel) {
         return NextResponse.json({ error: "Local AI is not configured" }, { status: 400 });
@@ -530,7 +538,7 @@ async function postLocalOnly(request: Request) {
 
       // The lock with the mode, in one write (TASK-4000): the primary above is
       // only the chat. Speech, pictures and the rest ask the lock.
-      await setMany({ [MODE_KEY]: true, ...(await localOnlyLockEntries(true)) });
+      await setMany({ [MODE_KEY]: true, [RESTART_OWED_KEY]: true, ...(await localOnlyLockEntries(true)) });
     } else {
       const savedPrimary = (await get(SAVED_PRIMARY_KEY)) as string | undefined;
       const savedFallbacks = (await get(SAVED_FALLBACKS_KEY)) as string[] | undefined;
@@ -665,6 +673,7 @@ async function postLocalOnly(request: Request) {
         [SAVED_FALLBACKS_KEY]: undefined,
         [SAVED_SESSION_OVERRIDES_KEY]: undefined,
         [MODE_KEY]: undefined,
+        [RESTART_OWED_KEY]: true,
         ...(await localOnlyLockEntries(false)),
       });
       if (restore.sessionsKept > 0) {
@@ -689,10 +698,9 @@ async function postLocalOnly(request: Request) {
     let back: Promise<unknown> = Promise.resolve();
     try {
       ({ back } = await restartGatewayAnsweringEarly());
-      if (restartOwed) await set(RESTART_OWED_KEY, undefined);
+      await set(RESTART_OWED_KEY, undefined);
       warnings.push("Saved. The assistant is restarting to apply it and will be back in about a minute.");
     } catch (err) {
-      await set(RESTART_OWED_KEY, true);
       warnings.push("Saved, but the gateway restart failed — local-only mode applies at the next restart.");
       console.error("Failed to restart gateway after exclusive config change:", err);
     }

@@ -25,7 +25,7 @@ const box = vi.hoisted(() => {
   return { dir, saved };
 });
 
-const gateway = vi.hoisted(() => ({ batch: vi.fn(), unset: vi.fn(), restart: vi.fn(), aligned: Promise.resolve() as Promise<unknown>, aligns: 0 }));
+const gateway = vi.hoisted(() => ({ batch: vi.fn(), unset: vi.fn(), restart: vi.fn(), aligned: Promise.resolve() as Promise<unknown>, aligns: 0, harness: "openclaw" }));
 vi.mock("@/lib/gateway-hot-apply", async (importOriginal) =>
   (await import("@/tests/helpers/gateway-hot-apply")).gatewayHotApplyMock(importOriginal));
 vi.mock("@/lib/openclaw-config", async (importOriginal) => ({
@@ -53,7 +53,7 @@ vi.mock("@/lib/stt-channel", async (importOriginal) => {
 vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: async () => true }));
 vi.mock("@/lib/harness", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/harness")>()),
-  getActiveHarness: async () => "openclaw",
+  getActiveHarness: async () => gateway.harness,
 }));
 vi.mock("@/app/setup-api/ai-models/catalog/route", () => ({ notifyProviderSetChanged: vi.fn(), refreshInBackground: vi.fn() }));
 vi.mock("@/lib/openclaw-session-store", () => ({ listAgentIds: () => [], sessionStorePath: () => null, readSessionEntries: () => [] }));
@@ -141,6 +141,7 @@ beforeEach(async () => {
   await setMany({ local_ai_model: LOCAL });
   writeConfig(LINKED);
   gateway.restart.mockReset().mockResolvedValue(undefined);
+  gateway.harness = "openclaw";
   const assign = (next: Json, key: string, value?: string) => {
     const at = key.split(".");
     const last = at.pop() as string;
@@ -158,13 +159,26 @@ describe("the switch and the lock", () => {
   it("On sets the lock with the mode, before the gateway restarts; Off gives back the unlocked box", async () => {
     // Recorded, not asserted here: the route answers 200 over a restart that threw.
     const seen: unknown[] = [];
-    gateway.restart.mockImplementation(async () => { seen.push([store().local_only_mode === true, await isCloudAiLocked()]); });
+    gateway.restart.mockImplementation(async () => { seen.push([store().local_only_mode === true, await isCloudAiLocked(), store().local_only_restart_owed]); });
     expect((await toggle(true)).status).toBe(200);
     expect(store()).toMatchObject({ local_only_mode: true, ai_cloud_lock: true });
     expect((await toggle(false)).status).toBe(200);
     // Nothing of the mode's is left behind, the lock's key included.
     expect(store()).toEqual({ local_ai_model: LOCAL });
-    expect(seen).toEqual([[true, true], [false, false]]);
+    // Owed from the same write on, so a web server that dies before the restart still knows.
+    expect(seen).toEqual([[true, true, true], [false, false, true]]);
+  });
+
+  it("does not go on while a box with both harnesses runs Hermes, and can still be left there", async () => {
+    gateway.harness = "hermes";
+    expect(await toggle(true)).toMatchObject({ status: 409, body: { code: "hermes_active" } });
+    expect(store()).toEqual({ local_ai_model: LOCAL });
+    expect(config()).toEqual(LINKED);
+    gateway.harness = "openclaw";
+    await toggle(true);
+    gateway.harness = "hermes";
+    expect((await toggle(false)).status).toBe(200);
+    expect(store()).toEqual({ local_ai_model: LOCAL });
   });
 
   it("asked again after a restart that was refused, it restarts; after one that was taken, it has nothing to do", async () => {
