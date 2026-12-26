@@ -299,9 +299,9 @@ export function projectGatewayHistory(
       // wrote (TASK-436). The generic single-bracket strip below still runs
       // on what is left, so every OTHER leading prefix — `[System: …]` and
       // friends — is dropped exactly as before.
-      const { text: withoutAttachments, images, files } = splitUserAttachments(raw);
+      const { text: withoutAttachments, images, audio, files } = splitUserAttachments(raw);
       const stripped = withoutAttachments.replace(/^\[[^\]]+\]\s*/, "");
-      // Non-image attachments are re-labelled the way the live composer
+      // Attachments the bubble cannot draw or play are re-labelled the way the live composer
       // labels them, so the bubble a customer sees before and after a
       // refresh is the same bubble rather than two different ones.
       const cleaned = [files.map((name) => `📎 ${name}`).join("\n"), stripped]
@@ -311,9 +311,9 @@ export function projectGatewayHistory(
       // entirely, because nothing survived the strip and this `continue`
       // took the whole turn with it — leaving the answer replying to a
       // question that was not there.
-      if (!cleaned && images.length === 0) continue;
+      if (!cleaned && images.length === 0 && audio.length === 0) continue;
       const idempotencyKey = typeof m.idempotencyKey === "string" ? m.idempotencyKey : undefined;
-      chatMsgs.push({ role: "user", text: cleaned, timestamp, idempotencyKey, images });
+      chatMsgs.push({ role: "user", text: cleaned, timestamp, idempotencyKey, images, ...(audio.length ? { audio: boundedAudio(audio) } : {}) });
       continue;
     }
     // Replayed history carries the same MEDIA: lines the live turn did, so

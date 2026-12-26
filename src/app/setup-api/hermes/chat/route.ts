@@ -75,7 +75,7 @@ import { personSession } from "@/lib/owner-session";
 import { sessionExpiredHeaders } from "@/lib/session-expiry";
 import { chatMediaRoot, resolveInMediaRoot } from "@/lib/harness/media-root";
 import { hermesDocumentPrompt } from "@/lib/harness/hermes-document-prompt";
-import { boundedFiles, mediaUrl, splitAssistantMedia, splitMediaDirectives } from "@/lib/chat-media";
+import { boundedAudio, boundedFiles, isAudioMedia, mediaUrl, splitAssistantMedia, splitMediaDirectives } from "@/lib/chat-media";
 import { splitEmailRefs } from "@/lib/chat-email-refs";
 import { extractReasoningPanels, stripAgentStatusFrames } from "@/lib/hermes-reasoning-panel";
 import {
@@ -2000,11 +2000,13 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
     await appendTranscript({
       role: "user",
       // A document is shown as the composer labels it (`📎 name`), the way the
-      // OpenClaw history relabels its `[Attached file: …]` lines.
-      text: [...documentPaths.map((p) => `📎 ${path.basename(p)}`), shownText].join("\n"),
+      // OpenClaw history relabels its `[Attached file: …]` lines; a sound file
+      // is played (`audio`).
+      text: [...documentPaths.filter((p) => !isAudioMedia(p)).map((p) => `📎 ${path.basename(p)}`), shownText].join("\n"),
       timestamp: Date.now(),
       ...(turnId ? { turnId } : {}),
       ...(imagePaths.length ? { media: imagePaths.map((p) => mediaUrl(p)) } : {}),
+      ...(documentPaths.some(isAudioMedia) ? { audio: boundedAudio(documentPaths.filter(isAudioMedia).map((p) => mediaUrl(p))) } : {}),
     }, sessionKey);
 
     // ── A slash command ─────────────────────────────────────────────────────

@@ -419,12 +419,13 @@
 /* ── The spoken reply, inside a chat surface ────────────────────────────── */
 .chat-surface .spoken-reply-player { border-color: var(--chat-line); background: var(--chat-raised); max-width: 380px; }
 .chat-surface .spoken-reply-play { background: var(--chat-accent); color: var(--chat-on-accent); }
+/* In the owner's bubble, which is only as wide as its words. */
+.chat-user .spoken-reply-player { width: 300px; max-width: 100%; box-sizing: border-box; }
 .chat-surface .spoken-reply-play:hover:not(:disabled) { background: var(--chat-accent-hover); }
 .chat-surface .spoken-reply-stop { background: var(--chat-fill-2); color: var(--chat-ink); }
 .chat-surface .spoken-reply-stop:hover:not(:disabled) { background: var(--chat-fill-3); }
-.chat-surface .spoken-reply-bar { background: var(--chat-line-2); }
+.chat-surface .spoken-reply-bar, .chat-surface .spoken-reply-wave:hover .spoken-reply-bar:not(.on) { background: color-mix(in srgb, var(--chat-ink-3) 55%, transparent); }
 .chat-surface .spoken-reply-bar.on, .chat-surface .spoken-reply-wave:hover .spoken-reply-bar.on { background: var(--chat-accent); }
-.chat-surface .spoken-reply-track { background: var(--chat-fill-3); }
 .chat-surface .spoken-reply-gone, .chat-surface .spoken-reply-clock { color: var(--chat-ink-3); }
 .chat-surface .spoken-reply-download { color: var(--chat-ink-3); }
 

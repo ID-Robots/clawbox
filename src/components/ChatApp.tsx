@@ -68,6 +68,7 @@ import {
   splitAssistantMedia,
   boundedAudio,
   boundedFiles,
+  isAudioMedia,
   isImageMedia,
   mediaUrl,
 } from '@/lib/chat-media'
@@ -2014,8 +2015,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // shared projection produces, so the picture survives the reload that an
     // object URL would not.
     const images = staged.filter(a => isImageMedia(a.path)).map(a => mediaUrl(a.path))
+    const audio = boundedAudio(staged.filter(a => isAudioMedia(a.path)).map(a => mediaUrl(a.path)))
     const fileNames = staged
-      .filter(a => !isImageMedia(a.path))
+      .filter(a => !isImageMedia(a.path) && !isAudioMedia(a.path))
       .map(a => `📎 ${a.name}`)
       .join('\n')
     // No caption invented for a picture-only turn: the bubble draws the picture,
@@ -2029,6 +2031,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       text: displayText,
       timestamp: Date.now(),
       images,
+      ...(audio.length ? { audio } : {}),
       idempotencyKey,
     }])
     // The owner's own words: shown, and the reply to them followed, wherever

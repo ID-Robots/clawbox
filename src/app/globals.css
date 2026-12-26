@@ -685,23 +685,6 @@ h6 {
   background: rgba(255, 255, 255, 0.26);
 }
 
-/* The same control with no peaks to draw — before the decode lands, and for a
-   clip the browser will not decode at all. */
-.spoken-reply-track {
-  display: block;
-  flex: 1;
-  height: 4px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
-}
-
-.spoken-reply-track-fill {
-  display: block;
-  height: 100%;
-  background: var(--coral-bright);
-}
-
 /* A clip that could not be loaded says so where its shape would have been. */
 .spoken-reply-gone {
   flex: 1;

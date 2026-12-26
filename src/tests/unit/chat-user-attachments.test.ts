@@ -74,12 +74,18 @@ describe("splitUserAttachments", () => {
 
   it("leaves a turn that has no attachments completely alone", () => {
     expect(splitUserAttachments("just a question")).toEqual({
-      text: "just a question", images: [], files: [],
+      text: "just a question", images: [], audio: [], files: [],
     });
     // Other bracketed prefixes are somebody else's job — the caller still runs
     // its own `[System: …]` strip on what comes back, and this must not eat it.
     const sys = splitUserAttachments("[System: note]\nhello");
     expect(sys.text).toBe("[System: note]\nhello");
+  });
+
+  it("gives a sound file to the player, not to the names", () => {
+    expect(splitUserAttachments("[Attached file: /m/memo.m4a]\n[Attached file: /m/plan.pdf]\nlisten")).toEqual({
+      text: "listen", images: [], audio: ["/setup-api/chat/media?path=%2Fm%2Fmemo.m4a"], files: ["plan.pdf"],
+    });
   });
 
   it("does not treat prose that mentions the syntax as an attachment", () => {
