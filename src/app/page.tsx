@@ -56,7 +56,6 @@ import { APP_GLYPHS, apps, type AppDef } from "@/lib/desktop-apps";
 import { hiddenAppIdsForHarness, isInstalledAppVisible } from "@/lib/desktop-app-editions";
 import DeskGlyph, { DeskStyleLoader, useDeskMenu } from "@/components/DeskGlyph";
 import { keepsOwnWindow, mockWindowContent, useDesktopStylePack } from "@/lib/desktop-style";
-import { useAppTile } from "@/lib/quiet-look";
 import MascotStage from "@/components/MascotStage";
 import { pageReplySource } from "@/lib/chat-reply-suggestions";
 import { fetchSessionUser, mayUseOwnerApis, useMayUseOwnerApis, useSettledSessionUser } from "@/lib/use-session-user";
@@ -716,12 +715,11 @@ const WindowContent = memo(function WindowContent({ app, meta, windowId, termina
 
 /** A window's title-bar icon. */
 function WindowIcon({ app }: { app: AppDef }) {
-  const tile = useAppTile();
   if (app.storeApp) {
     return (
       <div
         className="w-5 h-5 rounded flex items-center justify-center"
-        style={{ backgroundColor: tile(app.color) }}
+        style={{ backgroundColor: app.color }}
       >
         <InstalledAppIcon appId={app.storeApp.id} iconUrl={app.storeApp.iconUrl} name={app.storeApp.name} size="w-3 h-3" />
       </div>
@@ -866,7 +864,6 @@ const ChatTabWindow = memo(function ChatTabWindow({ entry, chatUser, orgMember, 
 });
 
 function ChromeDesktopInner() {
-  const appTile = useAppTile();
   const { t, locale, localeResolved, tableLocale } = useT();
   // English is the floor for a key the locale packs do not carry yet (the trial
   // password prompt, TASK-3117): the caller's English, not the raw key.
@@ -4710,7 +4707,7 @@ function ChromeDesktopInner() {
             const failed = notice.status === "failed";
             const stopped = notice.status === "stopped";
             const team = notice.kind === "team";
-            const accent = failed ? "var(--q-brick, #f87171)" : stopped ? "var(--q-stone, #cbd5e1)" : "var(--q-moss, #4ade80)";
+            const accent = failed ? "#f87171" : stopped ? "#cbd5e1" : "#4ade80";
             const glyph = failed ? "error" : stopped ? "stop_circle" : team ? "groups" : "task_alt";
             const title = team
               ? (failed ? t("codingAgent.chatTeam.noticeFailed") : stopped ? t("codingAgent.chatTeam.noticeStopped") : t("codingAgent.chatTeam.noticeFinished"))
@@ -4727,7 +4724,7 @@ function ChromeDesktopInner() {
                 data-kind={notice.kind}
               >
                 <div className="flex items-start gap-3 px-4 py-3">
-                  <div className="w-9 h-9 rounded-full flex items-center justify-center shrink-0" style={{ background: `color-mix(in srgb, ${accent} 14.9%, transparent)`, border: `1px solid color-mix(in srgb, ${accent} 30.2%, transparent)` }}>
+                  <div className="w-9 h-9 rounded-full flex items-center justify-center shrink-0" style={{ background: `${accent}26`, border: `1px solid ${accent}4d` }}>
                     <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 20, color: accent }}>{glyph}</span></DeskGlyph>
                   </div>
                   <div className="flex-1 min-w-0">
@@ -4783,13 +4780,13 @@ function ChromeDesktopInner() {
             return (
               <div
                 key={code || req.id}
-                className="pointer-events-auto rounded-xl bg-[var(--bg-elevated)] border border-[var(--q-line,#229ED94d)] shadow-2xl overflow-hidden animate-in slide-in-from-top-2 fade-in duration-300"
+                className="pointer-events-auto rounded-xl bg-[var(--bg-elevated)] border border-[#229ED9]/30 shadow-2xl overflow-hidden animate-in slide-in-from-top-2 fade-in duration-300"
                 role="status"
                 aria-live="polite"
               >
                 <div className="flex items-start gap-3 px-4 py-3">
-                  <div className="w-9 h-9 rounded-full bg-[var(--q-raised,#229ED926)] border border-[var(--q-line,#229ED94d)] flex items-center justify-center shrink-0">
-                    <DeskGlyph><span className="material-symbols-rounded text-[var(--q-stone,#5eb8e6)]" style={{ fontSize: 20 }}>person_add</span></DeskGlyph>
+                  <div className="w-9 h-9 rounded-full bg-[#229ED9]/15 border border-[#229ED9]/30 flex items-center justify-center shrink-0">
+                    <DeskGlyph><span className="material-symbols-rounded text-[#5eb8e6]" style={{ fontSize: 20 }}>person_add</span></DeskGlyph>
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="text-sm font-semibold text-white">{t("desktop.telegramRequestTitle")}</div>
@@ -4810,7 +4807,7 @@ function ChromeDesktopInner() {
                     type="button"
                     onClick={() => approvePairingRequest(code)}
                     disabled={!code || approvingPairCode === code}
-                    className="flex-1 px-3 py-1.5 rounded-md bg-[var(--q-main,#229ED9)] hover:bg-[var(--q-main-over,#1b87ba)] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold transition-colors cursor-pointer border-none inline-flex items-center justify-center gap-1.5"
+                    className="flex-1 px-3 py-1.5 rounded-md bg-[#229ED9] hover:bg-[#1b87ba] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold transition-colors cursor-pointer border-none inline-flex items-center justify-center gap-1.5"
                   >
                     {approvingPairCode === code && <DeskGlyph><span className="material-symbols-rounded animate-spin" style={{ fontSize: 14 }}>progress_activity</span></DeskGlyph>}
                     Approve
@@ -4905,7 +4902,7 @@ function ChromeDesktopInner() {
                 <div
                   data-desk-part="tile-own"
                   className="w-14 h-14 rounded-2xl flex items-center justify-center shadow-lg ring-1 ring-black/20 transition-transform duration-200 group-hover:scale-105 group-active:scale-95"
-                  style={{ backgroundColor: appTile(app.color), position: "relative" }}
+                  style={{ backgroundColor: app.color, position: "relative" }}
                 >
                   <InstalledAppIcon appId={app.id} iconUrl={app.iconUrl} name={app.name} size="w-7 h-7" />
                   {publicAppLinks.links[app.id] && <PublicLinkBadge appId={app.id} />}
@@ -5240,7 +5237,7 @@ function ChromeDesktopInner() {
               id: w.id,
               title: resolveAppName(app),
               icon: (
-                <span data-desk-part={app.storeApp ? "tile-own" : "tile"} className="w-6 h-6 rounded flex items-center justify-center" style={{ backgroundColor: appTile(app.color) }}>
+                <span data-desk-part={app.storeApp ? "tile-own" : "tile"} className="w-6 h-6 rounded flex items-center justify-center" style={{ backgroundColor: app.color }}>
                   {app.storeApp
                     ? <InstalledAppIcon appId={app.storeApp.id} iconUrl={app.storeApp.iconUrl} name={app.storeApp.name} size="w-3.5 h-3.5" />
                     : <AppIcon id={app.id} size="w-3.5 h-3.5" />}
@@ -5304,7 +5301,7 @@ function ChromeDesktopInner() {
             const renderIcon = () => {
               if (app.storeApp) {
                 return (
-                  <div data-desk-part="tile-own" className="w-10 h-10 rounded-full flex items-center justify-center" style={{ backgroundColor: appTile(app.color) }}>
+                  <div data-desk-part="tile-own" className="w-10 h-10 rounded-full flex items-center justify-center" style={{ backgroundColor: app.color }}>
                     <InstalledAppIcon appId={app.storeApp.id} iconUrl={app.storeApp.iconUrl} name={app.storeApp.name} />
                   </div>
                 );
@@ -5607,7 +5604,7 @@ function ChromeDesktopInner() {
               data-testid="uninstall-dialog"
               className="bg-[var(--bg-elevated)] border border-white/10 rounded-2xl shadow-2xl p-6 max-w-sm w-full mx-4" onClick={(e) => e.stopPropagation()}>
               <div className="flex flex-col items-center text-center">
-                <div className="w-14 h-14 rounded-xl flex items-center justify-center mb-4" style={{ backgroundColor: appTile(meta?.color || "#6b7280") }}>
+                <div className="w-14 h-14 rounded-xl flex items-center justify-center mb-4" style={{ backgroundColor: meta?.color || "#6b7280" }}>
                   <InstalledAppIcon appId={uninstallConfirm} iconUrl={meta?.iconUrl} name={appName} size="w-7 h-7" />
                 </div>
                 <h3 id={uninstallTitleId} className="text-lg font-semibold text-white mb-1">{t("uninstall.title", { name: appName })}</h3>

@@ -4,12 +4,11 @@ import "../_current/style.css";
 import "./style.css";
 import "./colours.css";
 import { currentGlyph } from "../_current/tile";
-import { flatIcon } from "./tile";
 import type { StyleSet } from "../types";
 
-/** Classic (TASK-3907): the new interface as it opens: warm greys, one orange, everything flat, and its own family of flat icons. */
+/** Classic (TASK-3907): the new interface in ClawBox's own slate and orange, everything flat, with the icons the desktop has always had. */
 const classic: StyleSet = {
-  appIcon: flatIcon,
+  appIcon: () => null,
   glyph: currentGlyph,
   glyphBase: "keycap",
   sounds: {

@@ -355,7 +355,7 @@ html[data-desk][data-desk-theme="light"] .desktop-notice-stack > [role="status"]
 html[data-desk][data-desk-theme="light"] [data-testid="coding-agent-notice"] .w-9 [data-glyph] { filter: brightness(0.56) saturate(1.3); }
 html[data-desk][data-desk-theme="light"] .desktop-notice-stack [data-glyph="person_add"] { color: #0f6f9f !important; }
 html[data-desk] .desktop-notice-stack button[class*="bg-orange-500"] { background: #ff7a29; color: #1f1000; }
-html[data-desk] .desktop-notice-stack button[class*="#229ED9)]"] { background: #0f6f9f; color: #ffffff; }
+html[data-desk] .desktop-notice-stack button[class*="bg-[#229ED9]"] { background: #0f6f9f; color: #ffffff; }
 
 /* ── The Files app, and any app on the shell's tokens, in the light ─────── */
 html[data-desk] [data-desk-part="files"] { font-family: var(--dk-font); }

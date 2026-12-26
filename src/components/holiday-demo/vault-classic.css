@@ -3,39 +3,39 @@
  * are as they were, only the paint is new. DemoVault.tsx sets the attribute from the desktop around it.
  */
 html[data-vault-look="classic"] {
-  --bg: #1a1918; --bg-2: #151413; --panel: #211f1e; --panel-2: #2a2826; --line: rgba(236, 230, 218, 0.1); --line-2: rgba(236, 230, 218, 0.18);
-  --text: #f5f3ec; --muted: #9d998f; --accent: #e8692c; --accent-2: #e8692c; --ok: #a5bd88; --warn: #d9b06a; --bad: #e59a8a; --radius: 12px;
-  --v-on-accent: #1a0f07; --v-over: #33302d; --v-nav-on: #2f2c2a; --v-side: #151413; --v-soft: #ddd8cb; --v-paper: #211f1e; --v-float: 0 16px 40px rgba(0, 0, 0, 0.45); --v-danger: #a83b2c;
+  --bg: #131c2b; --bg-2: #0d1420; --panel: #1b2536; --panel-2: #2a374a; --line: rgba(148, 163, 184, 0.17); --line-2: rgba(148, 163, 184, 0.3);
+  --text: #f9fafb; --muted: #a3aebd; --accent: #f97316; --accent-2: #f97316; --ok: #34e0cb; --warn: #fbc34d; --bad: #fca5a5;
+  --v-on-accent: #1a0f07; --v-over: #2f3d52; --v-nav-on: #2c3a4f; --v-side: #0f1725; --v-soft: #ffa25e; --v-float: 0 16px 40px rgba(0, 0, 0, 0.5);
 }
 html[data-vault-look="classic"][data-vault-theme="light"] {
-  --bg: #f7f5ef; --bg-2: #f3f0e8; --panel: #ffffff; --panel-2: #ffffff; --line: rgba(45, 40, 30, 0.13); --line-2: rgba(45, 40, 30, 0.24);
-  --text: #1b1a18; --muted: #69655b; --accent: #c2500f; --accent-2: #c2500f; --ok: #4a6330; --warn: #7d5410; --bad: #a43424;
-  --v-on-accent: #ffffff; --v-over: #efece4; --v-nav-on: #e3dfd4; --v-side: #efece4; --v-soft: #3d3a34; --v-paper: #ffffff; --v-float: 0 16px 40px rgba(45, 40, 30, 0.24); --v-danger: #a43424; color-scheme: light;
+  --bg: #f5f6f8; --bg-2: #ffffff; --panel: #ffffff; --panel-2: #ffffff; --line: rgba(31, 41, 55, 0.13); --line-2: rgba(31, 41, 55, 0.24);
+  --text: #111827; --muted: #56606f; --ok: #0b6f66; --warn: #855000; --bad: #b31b1b;
+  --v-over: #eef1f5; --v-nav-on: #e4e9f0; --v-side: #eceff3; --v-soft: #b93c07; --v-float: 0 16px 40px rgba(17, 24, 39, 0.28); color-scheme: light;
 }
 html[data-vault-look="classic"] {
   --background: var(--bg);
   body { background: var(--bg) !important; }
   body.bg-nebula::before { content: none; }
   h1, h2, h3, .brand-name { font-family: inherit; font-stretch: normal; }
-  :is(.gate-logo, .brand img) { content: url("./vault-flat.svg"); border-radius: 28.6%; }
   .gate-logo { margin-inline: auto; }
   h3 { text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 600; }
   h2, .gate-card h1, .brand-name { font-weight: 600; }
   .btn, input, select, textarea, .nav-item, .entry-item, .avatar, .code { border-radius: 8px; }
+  ::placeholder { color: var(--muted); opacity: 1; }
   .btn:hover { background: var(--v-over); border-color: var(--line-2); }
   .btn.primary, .btn.primary:hover { background: var(--accent); color: var(--v-on-accent); filter: none; }
   .btn.danger, .btn.danger:hover { background: none; border-color: var(--line-2); color: var(--bad); }
   .btn.danger:hover { background: var(--v-over); }
-  .gate-card { background: var(--v-paper); border-radius: 16px; box-shadow: none; }
+  .gate-card { background: var(--panel); border-radius: 16px; box-shadow: none; }
   .gate-logo { box-shadow: none; }
   .nav { background: var(--v-side); }
   .nav-item:hover { background: var(--v-nav-on); }
-  .nav-item.active { background: var(--v-nav-on); border-color: transparent; box-shadow: none; }
+  .nav-item.active { background: var(--v-nav-on); border-color: color-mix(in srgb, var(--accent) 50%, transparent); box-shadow: none; }
   .entry-item:hover, .entry-item.selected { background: var(--v-over); border-color: transparent; }
-  .avatar { background: #934434; color: #fbf6ea; font-weight: 650; }
-  .avatar.alt1 { background: #45413d; }
-  .avatar.alt2 { background: #4e6a43; }
-  .avatar.alt3 { background: #8a611f; }
+  .avatar { background: #c2410c; color: #ffffff; font-weight: 650; }
+  .avatar.alt1 { background: #475569; }
+  .avatar.alt2 { background: #0f766e; }
+  .avatar.alt3 { background: #1d4ed8; }
   .secret.revealed { border-color: var(--line-2); color: var(--text); }
   .gen-meter span { background: var(--ok); }
   .dot.ok { box-shadow: none; }
@@ -44,7 +44,7 @@ html[data-vault-look="classic"] {
   .tag.bad, .toast.bad { color: var(--bad); border-color: var(--bad); }
   .toast.ok { border-color: var(--line-2); }
   .dialog { border-radius: 16px; box-shadow: var(--v-float); }
-  .dialog::backdrop { background: rgba(15, 14, 13, 0.6); backdrop-filter: none; }
+  .dialog::backdrop { background: rgba(4, 7, 13, 0.62); backdrop-filter: none; }
   .toast { box-shadow: var(--v-float); }
-  .card-badge, .card-badge:is(.visa, .mastercard, .amex, .discover) { background: #45413d; color: #fbf6ea; font-weight: 650; }
+  .card-badge, .card-badge:is(.visa, .mastercard, .amex, .discover) { background: #475569; color: #ffffff; font-weight: 650; }
 }

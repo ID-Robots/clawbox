@@ -2262,7 +2262,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
             animation: 'damage-float 1.2s ease-out forwards',
           }}>
             <span style={{
-              color: 'var(--q-brick, #ef4444)', fontSize: '1.4rem', fontWeight: 900,
+              color: '#ef4444', fontSize: '1.4rem', fontWeight: 900,
               textShadow: 'var(--q-glow, 0 0 8px rgba(239,68,68,0.8), 0 2px 4px rgba(0,0,0,0.5))',
               whiteSpace: 'nowrap',
             }}>-{f.dmg} HP</span>
@@ -2387,7 +2387,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
                 position: 'absolute',
                 fontSize: [14, 18, 24][i],
                 fontWeight: 900,
-                color: 'var(--q-stone, rgba(147,197,253,0.9))',
+                color: 'rgba(147,197,253,0.9)',
                 textShadow: 'var(--q-glow, 0 0 8px rgba(147,197,253,0.5))',
                 animation: `zzz-float 3s ${delay}s ease-out infinite${restPlay}`,
                 left: i * 6,
@@ -2410,7 +2410,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
             {[0, 0.2, 0.4].map((delay, i) => (
               <div key={i} style={{
                 width: 8, height: 8, borderRadius: '50%',
-                background: 'var(--q-stone, rgba(99,179,237,0.9))',
+                background: 'rgba(99,179,237,0.9)',
                 boxShadow: 'var(--q-glow, 0 0 6px rgba(99,179,237,0.5))',
                 animation: `think-dot 1.2s ${delay}s ease-in-out infinite`,
               }} />

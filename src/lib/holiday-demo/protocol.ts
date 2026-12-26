@@ -13,12 +13,10 @@ export type DemoBoxState = BoxState | "new";
 /** "classic" is the new interface, "current" today's. The other looks are reached by the address only (`?look=jewel`). */
 export type DemoLook = DesktopStyleId | "current";
 export type DemoScreen = "desktop" | "phone";
-/** The picture behind the icons: the box's own, or the quiet one drawn for the new look. */
-export type DemoWall = "current" | "calm";
 /** Told to a desktop that is already up, so its windows and its chat stay. */
-export interface DemoDress { look: DemoLook; theme: DemoTheme; wall: DemoWall }
+export interface DemoDress { look: DemoLook; theme: DemoTheme }
 /** What the page opens in with nothing in the address and nothing kept. */
-export const FIRST_DRESS: DemoDress = { look: "classic", theme: "dark", wall: "current" };
+export const FIRST_DRESS: DemoDress = { look: "classic", theme: "dark" };
 const DRESS_KEY = "clawbox.holidayDemo.dress";
 /**
  * The browser's own store, taken hold of when this file loads. On a phone the desktop runs in the page itself,
@@ -39,15 +37,14 @@ export function keptDress(): Partial<DemoDress> {
     return {
       ...(kept?.look === "current" || kept?.look === "classic" ? { look: kept.look } : {}),
       ...(kept?.theme === "light" || kept?.theme === "dark" ? { theme: kept.theme } : {}),
-      ...(kept?.wall === "calm" || kept?.wall === "current" ? { wall: kept.wall } : {}),
     };
   } catch {
     return {};
   }
 }
-export function keepDress({ look, theme, wall }: DemoDress): void {
+export function keepDress({ look, theme }: DemoDress): void {
   try {
-    ownStore?.setItem(DRESS_KEY, JSON.stringify({ look, theme, wall }));
+    ownStore?.setItem(DRESS_KEY, JSON.stringify({ look, theme }));
   } catch {
     // Storage refused (a private window): the choice lasts this visit, and stands in the address.
   }
@@ -62,11 +59,10 @@ export const isDemoWord = (value: unknown): value is DemoWord => typeof (value a
 
 /** The address first, then what this browser kept, then how the page opens. */
 export function readAsk(params: URLSearchParams, kept: Partial<DemoDress> = {}): DemoAsk {
-  const look = params.get("look"), theme = params.get("theme"), wall = params.get("wall");
+  const look = params.get("look"), theme = params.get("theme");
   return {
     look: look === "current" ? "current" : DESKTOP_STYLE_IDS.find((id) => id === look) ?? kept.look ?? FIRST_DRESS.look,
     theme: theme === "light" || theme === "dark" ? theme : kept.theme ?? FIRST_DRESS.theme,
-    wall: wall === "calm" || wall === "current" ? wall : kept.wall ?? FIRST_DRESS.wall,
     scene: params.get("scene"),
     run: params.get("run") ?? "0",
     ...boxAsk(params),
@@ -90,7 +86,7 @@ export function askedToOpen({ open, app }: DemoBoxAsk): { section?: string; app?
   return { ...(section ? { section } : {}), ...(named ? { app: named } : {}) };
 }
 export function askQuery(ask: DemoAsk): string {
-  return new URLSearchParams({ look: ask.look, theme: ask.theme, wall: ask.wall, run: ask.run, ...(ask.scene ? { scene: ask.scene } : {}), ...Object.fromEntries((["box", "who", "lang", "engine", "monitors", "open", "app"] as const).flatMap((key) => (ask[key] ? [[key, ask[key]]] : []))) }).toString();
+  return new URLSearchParams({ look: ask.look, theme: ask.theme, run: ask.run, ...(ask.scene ? { scene: ask.scene } : {}), ...Object.fromEntries((["box", "who", "lang", "engine", "monitors", "open", "app"] as const).flatMap((key) => (ask[key] ? [[key, ask[key]]] : []))) }).toString();
 }
 
 /**

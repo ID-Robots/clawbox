@@ -20,7 +20,8 @@ describe("the desktop style flag", () => {
 });
 
 describe("every direction draws the whole set", () => {
-  it.each(DESKTOP_STYLE_IDS)("%s has every built-in app", (style) => {
+  // Classic keeps the desktop's own icons (new-look-first.test.tsx).
+  it.each(DESKTOP_STYLE_IDS.filter((id) => id !== "classic"))("%s has every built-in app", (style) => {
     for (const app of apps) expect(deskAppIcon(style, app.id), app.id).not.toBeNull();
     for (const id of DESK_APP_IDS) expect(deskAppIcon(style, id), id).not.toBeNull();
     expect(deskAppIcon(style, "no-such-app")).toBeNull();

@@ -15,7 +15,7 @@ export default function FramedDesktop() {
 
 function Framed() {
   const [ask] = useState(() => readAsk(new URLSearchParams(window.location.search)));
-  const [dress, setDress] = useState({ look: ask.look, theme: ask.theme, wall: ask.wall });
+  const [dress, setDress] = useState({ look: ask.look, theme: ask.theme });
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (event.origin === window.location.origin && isDemoWord(event.data) && event.data.holiday === "dress") setDress(event.data.dress);
