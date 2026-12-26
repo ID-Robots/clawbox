@@ -18,6 +18,8 @@ const disk = vi.hoisted(() => ({
   store: {} as Record<string, unknown>,
 }));
 
+const takeHermesListBack = vi.hoisted(() => vi.fn(async () => undefined));
+
 vi.mock("@/lib/config-store", () => ({
   get: vi.fn(async (key: string) => disk.store[key]),
   setMany: vi.fn(async () => undefined),
@@ -47,6 +49,7 @@ vi.mock("@/lib/local-ai-runtime", () => ({ stopLocalAiProvider: vi.fn(async () =
 // A local PRIMARY is moved back through chat/model (TASK-2127); nothing here has one.
 vi.mock("@/app/setup-api/chat/model/route", () => ({ readChatModelStateUnfiltered: vi.fn(), POST: vi.fn() }));
 vi.mock("@/lib/harness", () => ({ getActiveHarness: vi.fn(async () => "openclaw") }));
+vi.mock("@/lib/hermes-auto-fallbacks", () => ({ replaceAutoFallbacks: takeHermesListBack }));
 vi.mock("@/lib/hermes-local-ai", () => ({
   removeLocalAiFromHermes: vi.fn(),
   HermesLocalRemovalError: class HermesLocalRemovalError extends Error {},
@@ -80,6 +83,12 @@ beforeEach(() => {
 });
 
 describe("turning Local AI off", () => {
+  it("takes back the list ClawBox gave Hermes, which would name the stopped model after a swap", async () => {
+    disk.config = openclawJson([LOCAL]);
+    await turnOffLocalAi();
+    expect(takeHermesListBack).toHaveBeenCalledExactlyOnceWith();
+  });
+
   it("keeps a fallback list that holds no local model", async () => {
     disk.config = openclawJson([CLAWBOX_AI], CLAWBOX_AI_PROVIDER_BLOCK);
     expect(await turnOffLocalAi()).toEqual([CLAWBOX_AI]);

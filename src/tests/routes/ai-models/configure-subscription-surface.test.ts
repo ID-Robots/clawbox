@@ -534,8 +534,13 @@ describe("POST /setup-api/ai-models/configure and the Claude subscription surfac
     // very first hop threw, the catch swallowed it, and the whole re-enable
     // step — not just the read — silently did not happen in any case in this
     // file. On a box it always does.
+    //
+    // The last two are the picker's rows: this save has neither Local AI nor
+    // ClawBox AI to back it up, so the other providers are asked (TASK-2522).
     expect(mockSurfaceRead.mock.calls.map(([file]) => String(file))).toEqual([
       "/home/clawbox/clawbox/data/catalog-cache/_enumerations.json",
+      "/home/clawbox/clawbox/data/catalog-cache/_enumerations.json",
+      "/home/clawbox/clawbox/data/catalog-cache/xai.json",
     ]);
   });
 });

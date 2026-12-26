@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render as renderBare, screen, waitFor } from "@/tests/helpers/test-utils";
 import { I18nProvider } from "@/lib/i18n";
 import VoiceOutputPanel from "@/components/VoiceOutputPanel";
+import { translations } from "@/lib/translations";
 
 /**
  * Settings → Voice on a box that does not run OpenClaw.
@@ -36,7 +37,7 @@ const HERMES_STATUS = {
   warning: null,
   language: "en",
   voice: { local: "af_heart", cloud: "fable" },
-  channels: { supportedOnEdition: false, error: "Spoken replies on channels are an OpenClaw feature." },
+  channels: { supportedOnEdition: true, turnOnInChat: "/voice on" },
 };
 
 const OPENCLAW_STATUS = {
@@ -93,7 +94,7 @@ describe("Settings → Voice on an edition without OpenClaw", () => {
     expect(screen.getByTestId("voice-play")).toBeEnabled();
   });
 
-  it("says the one thing that really is the gateway's, without disabling anything", async () => {
+  it("says how a channel chat turns spoken replies on, without disabling anything", async () => {
     installFetch(HERMES_STATUS);
 
     render(<VoiceOutputPanel active />);
@@ -101,7 +102,10 @@ describe("Settings → Voice on an edition without OpenClaw", () => {
     const note = await screen.findByTestId("voice-channels-unavailable");
     // The note names channels and does NOT claim the box cannot speak.
     expect(note.textContent).toMatch(/channels/i);
-    expect(note.textContent).not.toMatch(/does not run OpenClaw/i);
+    expect(note.textContent).not.toMatch(/OpenClaw/i);
+    for (const [language, texts] of Object.entries(translations)) {
+      expect(texts["settings.voice.channelsUnavailable.body"], language).toContain("/voice on");
+    }
     // Beside the controls, never instead of them.
     expect(screen.getByTestId("voice-panel")).toBeInTheDocument();
     expect(screen.getByTestId("voice-play")).toBeEnabled();

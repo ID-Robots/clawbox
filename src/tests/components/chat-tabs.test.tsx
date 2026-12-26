@@ -4,6 +4,7 @@ import ChatPopup from "@/components/ChatPopup";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { translations } from "@/lib/translations";
 import { describeChatFailure } from "@/lib/chat-error-text";
+import { FakeMic } from "@/tests/helpers/fake-call";
 import type { ReactNode } from "react";
 
 // A jsdom mount of `ChatPopup` — the fake gateway handshake, the model seed,
@@ -34,6 +35,11 @@ vi.mock("@/lib/i18n", async (importOriginal) => {
   };
 });
 
+/** A call's engine without its microphone and voice: only the tab it was placed in matters here. */
+vi.mock("@/lib/call/engine-simple", () => ({
+  createSimpleCallEngine: () => ({ id: "simple", fullDuplex: false, start: async () => {}, setMuted() {}, interrupt() {}, outputLevel: () => 0, stop: async () => {} }),
+}));
+
 /**
  * Chat tabs. The "+" in the header used to open the gateway's own chat UI in
  * a new BROWSER tab; the owner asked for tabs in the header instead, each a
@@ -62,6 +68,7 @@ function assistantMessage(text: string, timestamp: number) {
 
 /** Transcript per session key, as the gateway would hold it. */
 let histories: Record<string, unknown[]> = {};
+let resetFails = false;
 /** Per-key artificial latency on chat.history, for in-flight-read races. */
 let historyDelayMs: Record<string, number> = {};
 /** Every frame the component sent. */
@@ -70,7 +77,7 @@ const sent: Array<Record<string, unknown>> = [];
 const sockets: FakeGatewayWs[] = [];
 const socket = () => sockets[sockets.length - 1] ?? null;
 
-class FakeGatewayWs {
+class FakeGatewayWs extends EventTarget {
   static readonly OPEN = 1;
   readyState = FakeGatewayWs.OPEN;
   onmessage: ((event: MessageEvent) => void) | null = null;
@@ -78,6 +85,7 @@ class FakeGatewayWs {
   onerror: (() => void) | null = null;
 
   constructor(public url: string) {
+    super();
     sockets.push(this);
     setTimeout(() => this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "n" } }), 0);
   }
@@ -103,6 +111,10 @@ class FakeGatewayWs {
         return;
       }
       case "sessions.reset":
+        if (resetFails) {
+          setTimeout(() => this.emit({ type: "res", id, ok: false, error: { message: "gateway said no" } }), 0);
+          return;
+        }
         histories[String(params.key)] = [];
         this.respond(id, { ok: true, key: params.key });
         return;
@@ -373,6 +385,73 @@ describe("chat tabs", () => {
     expect(abortIdx).toBeGreaterThan(-1);
     expect(deleteIdx).toBeGreaterThan(abortIdx);
     expect(tabKeys()).toEqual([MAIN]);
+  });
+
+  /** An owner on a secure page, with a box that can make a simple call. */
+  function callable() {
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/setup-api/users/me")) return { ok: true, json: async () => ({ username: "owner", isOwner: true }) } as Response;
+      if (url.includes("/setup-api/call/readiness")) return { ok: true, json: async () => ({ engine: "simple", reason: null, pending: false, preference: "auto", voice: "cove", available: { "openclaw-live": false, simple: true }, liveSupported: true, assistantName: null }) } as Response;
+      return base(input, init);
+    });
+    Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia: async () => new FakeMic() }, configurable: true });
+    vi.stubGlobal("MediaRecorder", class {});
+    vi.stubGlobal("AudioContext", class {
+      state = "running";
+      createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+      createAnalyser() { return { fftSize: 0, getFloatTimeDomainData() {} }; }
+      async close() {}
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  }
+
+  it("closing a tab a call was placed in stops what the call asked for, also after it was hung up", async () => {
+    callable();
+    await mountReady();
+    const key = await openNewTab();
+    fireEvent.click(await screen.findByTestId("chat-call"));
+    fireEvent.click(await screen.findByTestId("call-end"));
+    await settle();
+    expect(frames("chat.abort")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Close tab" }));
+    await settle();
+    const abortIdx = sent.findIndex((f) => f.method === "chat.abort" && params(f).sessionKey === key);
+    expect(abortIdx).toBeGreaterThan(-1);
+    expect(sent.findIndex((f) => f.method === "sessions.delete" && params(f).key === key)).toBeGreaterThan(abortIdx);
+  });
+
+  it("restarting the conversation ends the call placed in it first, and leaves nothing of it on screen", async () => {
+    callable();
+    await mountReady();
+    fireEvent.click(await screen.findByTestId("chat-call"));
+    await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Listening"));
+    fireEvent.click(screen.getByTestId("call-end"));
+    await screen.findByTestId("call-ended-card");
+    await waitFor(() => expect((screen.getByTestId("chat-call") as HTMLButtonElement).disabled).toBe(false), { timeout: 4000 });
+    fireEvent.click(screen.getByTestId("chat-call"));
+    await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Listening"));
+    fireEvent.click(screen.getByTestId("chat-tab-restart"));
+    // At once, not when the reset has been answered: an utterance may be on its way.
+    expect(screen.getByTestId("call-status").textContent).not.toBe("Listening");
+    await waitFor(() => expect(frames("sessions.reset")).toHaveLength(1));
+    await settle();
+    expect(screen.queryByTestId("call-ended-card")).toBeNull();
+  });
+
+  it("a restart that fails keeps the cards of the conversation's calls", async () => {
+    callable();
+    await mountReady();
+    fireEvent.click(await screen.findByTestId("chat-call"));
+    await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Listening"));
+    resetFails = true;
+    try {
+      fireEvent.click(screen.getByTestId("chat-tab-restart"));
+      await screen.findByText(/Could not start a new chat: gateway said no/);
+      expect(screen.getByTestId("call-ended-card")).toBeTruthy();
+    } finally { resetFails = false; }
   });
 
   it("a closed tab's number is not minted again while a later one lives", async () => {

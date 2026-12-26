@@ -57,8 +57,9 @@
 // (both captured on a live 2026.9.4 gateway).
 //
 // Pure, so both chat surfaces share it and it is tested on the wire shapes.
-import type { ChatRunFailureContext } from "@/lib/chat-error-text";
+import { isClawaiProviderId, type ChatRunFailureContext } from "@/lib/chat-error-text";
 import { runIdOf, type ChatMessage } from "@/lib/chat-history-cache";
+import { isTrialAiCapRefusal, TRIAL_AI_CAP_CODE } from "@/lib/clawai-allowance";
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -74,6 +75,7 @@ function fromObservation(value: unknown): ChatRunFailureContext {
     ...(asText(observation.provider) ? { provider: asText(observation.provider) } : {}),
     ...(asText(observation.model) ? { model: asText(observation.model) } : {}),
     ...(asText(observation.failoverReason) ? { reason: asText(observation.failoverReason) } : {}),
+    ...(asText(observation.providerErrorCode) ? { code: asText(observation.providerErrorCode) } : {}),
   };
 }
 
@@ -129,6 +131,12 @@ export function runFailureFromChatError(payload: unknown): ChatRunFailureContext
   return frame ? fromObservation(frame.errorDetail) : {};
 }
 
+/**
+ * OpenClaw puts a provider that refused a credential on hold and answers the
+ * next turns itself, with no request sent and no word of the refusal.
+ */
+const PROVIDER_ON_HOLD_RE = /provider "?([\w-]+)"? (?:has auth(?:_permanent)? issue \(skipping all models\)|is temporarily disabled after a provider auth\/billing failure)/gi;
+
 /** How many runs to keep: only the last few can still be named by a frame. */
 const LEDGER_CAP = 8;
 
@@ -138,7 +146,11 @@ const LEDGER_CAP = 8;
  */
 interface RunNote {
   context: ChatRunFailureContext;
+  /** The first attempt that failed. A `fallback_step` names its model, never its provider. */
+  first?: { provider: string; model: string };
   ended?: { errorMessage: unknown };
+  /** A final settled this run with its "another model answered" line: the core's summary after it owes no second one. */
+  answered?: true;
 }
 
 /** What a `chat` error frame settles to. */
@@ -193,6 +205,27 @@ export function withFailureNote<T extends ChatMessage>(transcript: T[], note: T 
  */
 export class RunFailureLedger {
   private readonly notes = new Map<string, RunNote>();
+  /**
+   * A trial's AI allowance was found spent (TASK-4016), until ClawBox AI, the
+   * only one to refuse for it, fails for another reason. A reply does not end
+   * it: it may be another provider's, and a new hold begins with a refusal of
+   * its own. Never read off the context's provider, which after a chain is the
+   * last fallback's.
+   */
+  private allowanceSpent = false;
+
+  /** A turn refused by the hold that a spent allowance began failed for the same reason: say so. */
+  private withSpentAllowance(errorMessage: unknown, context: ChatRunFailureContext): ChatRunFailureContext {
+    const said = [asText(errorMessage), context.detail, context.code].join("\n");
+    if (isTrialAiCapRefusal(said)) {
+      this.allowanceSpent = true;
+      return context;
+    }
+    const held = [...said.matchAll(PROVIDER_ON_HOLD_RE)].some(([, provider]) => isClawaiProviderId(provider));
+    if (this.allowanceSpent && held) return { ...context, code: TRIAL_AI_CAP_CODE };
+    if (isClawaiProviderId(context.provider)) this.allowanceSpent = false;
+    return context;
+  }
 
   /** Write a run's note as the most recently touched; the oldest go past the cap. */
   private keep(runId: string, note: RunNote): void {
@@ -230,7 +263,14 @@ export class RunFailureLedger {
     const found = runFailureFromAgentEvent(agentPayload);
     if (!found) return;
     const previous = this.notes.get(found.runId);
-    this.keep(found.runId, { ...previous, context: { ...previous?.context, ...found.context } });
+    // The core sends its `fallback` summary, and a status notice of its own as
+    // a second final, AFTER the reply's final (TASK-2522).
+    if (previous?.answered && asText(asRecord(asRecord(agentPayload)?.data)?.phase) === "fallback") return;
+    const { provider, model, servedModel } = found.context;
+    const first = previous?.first ?? (provider && model && !servedModel ? { provider, model } : undefined);
+    // The backup can fail once and still answer: its provider is not the one the pick failed at.
+    const pickedAt = servedModel && !provider && first?.model === model ? { provider: first?.provider } : {};
+    this.keep(found.runId, { ...previous, ...(first ? { first } : {}), context: { ...previous?.context, ...found.context, ...pickedAt } });
   }
 
   /**
@@ -256,7 +296,7 @@ export class RunFailureLedger {
     const frame = asRecord(chatPayload);
     const runId = frame ? asText(frame.runId) : undefined;
     const noted = runId ? this.notes.get(runId) : undefined;
-    const context = { ...noted?.context, ...runFailureFromChatError(chatPayload) };
+    const context = this.withSpentAllowance(frame?.errorMessage, { ...noted?.context, ...runFailureFromChatError(chatPayload) });
     const ended = noted?.ended ?? { errorMessage: frame?.errorMessage };
     if (runId) this.keep(runId, { context, ended });
     return { ...(runId ? { runId } : {}), context, errorMessage: ended.errorMessage, repeat: noted?.ended !== undefined };
@@ -273,7 +313,8 @@ export class RunFailureLedger {
     if (frame?.state === "error") return this.settleError(chatPayload).context;
     const runId = frame ? asText(frame.runId) : undefined;
     const noted = runId ? this.notes.get(runId) : undefined;
-    if (runId) this.notes.delete(runId);
+    if (runId && noted?.context.servedModel) this.keep(runId, { context: {}, answered: true });
+    else if (runId) this.notes.delete(runId);
     return { ...noted?.context, ...runFailureFromChatError(chatPayload) };
   }
 }

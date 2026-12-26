@@ -48,7 +48,7 @@ vi.mock("@/lib/coding-run-worktree", async (importOriginal) => ({
   commitsAhead: vi.fn(async () => null),
 }));
 vi.mock("@/lib/coding-agent-notify", () => ({ announceCodingAgent: vi.fn(async () => undefined) }));
-vi.mock("@/lib/project-icon", () => ({ ensureProjectIcon: vi.fn(async () => ({ icon: "skipped", favicon: false })) }));
+vi.mock("@/lib/project-icon", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/project-icon")>()), ensureProjectIcon: vi.fn(async () => ({ icon: "skipped", favicon: false })) }));
 vi.mock("@/lib/mem-available", () => ({ memAvailableMb: vi.fn(async () => 8000) }));
 
 type Lib = typeof import("@/lib/coding-agent");

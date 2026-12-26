@@ -15,6 +15,10 @@
 export const modelAvailabilityEn: Record<string, string> = {
   "chat.modelUnavailableNoQuota":
     "That message did not go through — {model} is not available on this {provider} account: its rate limit is 0, so there is no API credit or quota for it yet. Pick another model in the header, or add credit at {console}, then send it again.",
+  "chat.modelUnavailablePlanLimitWeekly": "That message did not go through — {model} has reached its weekly limit with {provider}.",
+  "chat.modelUnavailablePlanLimitFiveHour": "That message did not go through — {model} has reached its 5-hour limit with {provider}.",
+  "chat.modelUnavailablePlanLimitUsage": "That message did not go through — {model} has reached its usage limit with {provider}.",
+  "chat.modelUnavailablePlanLimitSwitch": "To carry on now, pick another model in the chat header, or another provider in Settings, under Providers.",
   "chat.modelUnavailableZeroQuota":
     "{model} is not available on this {provider} account — its rate limit is 0 (no API credit or quota for it yet).",
   "chat.modelUnavailableNotFound": "{provider} no longer offers {model} to this account.",

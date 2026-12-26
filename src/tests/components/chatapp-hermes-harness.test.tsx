@@ -115,6 +115,35 @@ describe("the full-page chat on the Hermes edition", () => {
     await waitFor(() => expect(document.body.textContent).toContain("hello back"));
   });
 
+  it("says under the reply that a fallback model wrote it (TASK-2522)", async () => {
+    box.chatResponse = () => ({
+      ok: true,
+      json: async () => ({
+        text: "hello back",
+        fallback: { model: "claude-fable-5", provider: "anthropic", reason: "rate_limit", servedModel: "deepseek-v4-flash", servedProvider: "clawai" },
+      }),
+    });
+    const textarea = await mountChatApp();
+    fireEvent.change(textarea, { target: { value: "hi" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(document.body.textContent).toContain("This reply came from deepseek-v4-flash, not claude-fable-5"));
+  });
+
+  it("names the model whose weekly limit is spent, and when it is back (TASK-2523)", async () => {
+    const at = Math.floor(Date.now() / 1000) + 3 * 86_400;
+    const frame = `event: error\ndata: ${JSON.stringify({ error: `HTTP 429: You've hit your weekly limit resets_at: ${at}`, model: "claude-opus-5.5", provider: "anthropic" })}\n\n`;
+    box.chatResponse = () => ({
+      ok: true,
+      headers: new Headers({ "content-type": "text/event-stream" }),
+      body: new Response(frame).body,
+    });
+    const textarea = await mountChatApp();
+    fireEvent.change(textarea, { target: { value: "hi" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(document.body.textContent).toMatch(/claude-opus-5\.5 has reached its weekly limit with Anthropic\. It frees up at/));
+    expect(document.body.textContent).not.toContain("Wait a minute");
+  });
+
   it("replays the conversation the box stored, so a reload is not an empty screen", async () => {
     await mountChatApp();
     await waitFor(() => expect(document.body.textContent).toContain("Earlier in this chat."));

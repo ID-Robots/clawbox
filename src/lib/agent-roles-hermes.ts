@@ -34,6 +34,7 @@
  * role makes is listed with the owner's.
  */
 
+import { spawn } from "child_process";
 import fs from "fs";
 import { promises as fsp } from "fs";
 import { createHash, randomUUID } from "crypto";
@@ -108,8 +109,9 @@ const SKILL_WALK_DEPTH = 4;
 
 /**
  * The owner's skill folders by name: every folder under `<root>/skills` that
- * holds a SKILL.md (a skill folder is a leaf), dot folders skipped, the first
- * of a name kept. Links are not followed. A folder that is there and cannot be
+ * holds a SKILL.md (a skill folder is a leaf), dot folders skipped, the last
+ * of a name kept, as the listing that says a skill is present does
+ * (`enumerateInstalledSkills`). Links are not followed. A folder that is there and cannot be
  * read throws: its skills would read as gone, and their links be removed.
  */
 export async function ownerSkillDirs(root: string): Promise<Map<string, string>> {
@@ -118,14 +120,14 @@ export async function ownerSkillDirs(root: string): Promise<Map<string, string>>
     if (depth > SKILL_WALK_DEPTH) return;
     let entries: fs.Dirent[];
     try {
+      if (depth > 0 && !(await fsp.lstat(dir)).isDirectory()) throw new Error(`${dir} is not a folder any more`);
       entries = await fsp.readdir(dir, { withFileTypes: true });
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
       return;
     }
     if (depth > 0 && entries.some((e) => e.isFile() && e.name === "SKILL.md")) {
-      const name = path.basename(dir);
-      if (!found.has(name)) found.set(name, dir);
+      found.set(path.basename(dir), dir);
       return;
     }
     for (const e of entries) {
@@ -793,11 +795,84 @@ async function unlinkLinksIn(dir: string): Promise<void> {
   for (const entry of entries) if (entry.isSymbolicLink()) await fsp.unlink(path.join(dir, entry.name));
 }
 
+/** A scheduled job of the role is running: nothing was removed, and the uninstall can be asked again. */
+export class RoleJobRunningError extends Error {
+  constructor(profile: string) {
+    super(`A scheduled job of ${profile} is running.`);
+    this.name = "RoleJobRunningError";
+  }
+}
+
+/** The role's scheduled jobs could not be read or removed: nothing else was removed, and the uninstall can be asked again. */
+export class RoleJobsNotReadError extends Error {
+  constructor(profile: string, cause: unknown) {
+    super(`The scheduled jobs of ${profile} could not be read or removed: ${cause instanceof Error ? cause.message : cause}`);
+    this.name = "RoleJobsNotReadError";
+  }
+}
+
+/** Hermes' own bound for the claim of a run, which it renews every minute (cron/constants.py `FIRE_CLAIM_TTL_SECONDS`): an older one is a run that died. */
+const JOB_CLAIM_MS = 300_000;
+
+/** Is the role's `cron` folder a link? Then the jobs behind it are not the role's, and only the link goes. */
+const cronIsLink = async (home: string): Promise<boolean> =>
+  (await fsp.lstat(path.join(home, "cron")).catch(() => null))?.isSymbolicLink() ?? false;
+
+/**
+ * The role's scheduled jobs as `cron/jobs.json` has them now, "" for none.
+ * Hermes' gateway runs every profile's, with no turn of the role's chat, and
+ * marks each run there from before it starts until its output is written
+ * (cron/jobs.py `claim_job_for_fire`, `mark_job_run`): throws while one runs.
+ * Read as latin1, which keeps every byte, for {@link withdrawJobs}.
+ */
+async function idleJobs({ profile, home }: RoleHermesProfile): Promise<string> {
+  if (await cronIsLink(home)) return "";
+  const text = await fsp.readFile(path.join(home, "cron", "jobs.json"), "latin1").catch((err: unknown) => {
+    if (["ENOENT", "ENOTDIR"].includes((err as NodeJS.ErrnoException)?.code ?? "")) return "";
+    throw new RoleJobsNotReadError(profile, err);
+  });
+  let jobs: unknown;
+  try {
+    jobs = JSON.parse(text);
+  } catch {
+    return text;
+  }
+  if (isRecord(jobs)) jobs = jobs.jobs;
+  for (const job of Array.isArray(jobs) ? jobs : []) {
+    const at = isRecord(job) && isRecord(job.fire_claim) ? Date.parse(String(job.fire_claim.at)) : NaN;
+    if (Date.now() - at < JOB_CLAIM_MS) throw new RoleJobRunningError(profile);
+  }
+  return text;
+}
+
+/**
+ * Remove `cron/jobs.json` when it is still `jobs`, so that no job starts any
+ * more. Both under the lock Hermes marks a run's start and end with
+ * (cron/jobs.py `_jobs_lock`), so no job can run unseen in between. False, with
+ * nothing removed, when it changed.
+ */
+async function withdrawJobs({ profile, home }: RoleHermesProfile, jobs: string): Promise<boolean> {
+  if (await cronIsLink(home)) return true;
+  const file = path.join(home, "cron", "jobs.json");
+  if (!jobs) return !fs.existsSync(file) || (await fsp.stat(file)).size === 0;
+  const code = await new Promise<number | null>((resolve, reject) => {
+    const child = spawn("flock", ["-w", "10", "-E", "75", path.join(home, "cron", ".jobs.lock"), "sh", "-c", 'cmp -s - "$1"; c=$?; [ $c = 0 ] && exec rm -f -- "$1"; exit $((c + 10))', "sh", file], { stdio: ["pipe", "ignore", "ignore"] });
+    child.on("error", (err) => reject(new RoleJobsNotReadError(profile, err)));
+    child.on("close", resolve);
+    child.stdin.on("error", () => {}); // cmp stops reading at the first difference
+    child.stdin.end(jobs, "latin1");
+  });
+  if (code === 75) throw new RoleJobRunningError(profile);
+  if (code === 0 || code === 11 || !fs.existsSync(file)) return code === 0;
+  throw new RoleJobsNotReadError(profile, `flock ended with ${code}`);
+}
+
 /**
  * Remove a role's profile: only when its marker names that role. The files the
  * role or the owner made in it are put aside first (`keepRoleFiles`; when they
  * cannot be, or one of them that would be deleted is not `confirmed`, it throws
- * and nothing is removed). The links
+ * and nothing is removed). While a scheduled job of the role runs it throws too
+ * ({@link RoleJobRunningError}): what the job writes would be deleted. The links
  * go next, each as a link, so nothing they point at is touched. Answers
  * whether the role's profile is gone: the folder its files are kept in, or true
  * when it had none, once it is removed or when nothing
@@ -838,21 +913,28 @@ export async function uninstallRoleFromHermes(id: string, root: string = hermesH
     return true;
   }
   const held = await dashboardHoldsProfile(paths.home).catch(() => false);
-  const marker = (await readMarker(paths.home))!;
   const bundled = await bundledSkills(paths.home, process.env.HERMES_AGENT_DIR || path.join(root, "hermes-agent"));
   const packaged = pythonPackages(paths.home);
   const { keepRoleFiles } = await import("@/lib/agent-role-files");
-  const kept = await keepRoleFiles({
-    id: marker.roleId,
-    name: (await findAgentRole(marker.roleId))?.name ?? marker.roleId,
-    home: paths.home,
-    installed: marker.files ?? {},
-    skip: async (rel, folder) => (await isHermesState(paths.home, rel, folder)) || (!folder && (await packaged(rel))) || (await bundled(rel)),
-    signIns: inSignIns,
-    confirmed,
-    kept: marker.kept,
-    note: (folder) => writeMarker(paths.home, { ...marker, kept: folder }),
-  });
+  let jobs: string;
+  let kept: string | undefined;
+  // Again when a job ran meanwhile: what it wrote came after the files were read.
+  do {
+    jobs = await idleJobs(paths);
+    const marker = (await readMarker(paths.home))!;
+    kept = await keepRoleFiles({
+      id: marker.roleId,
+      name: (await findAgentRole(marker.roleId))?.name ?? marker.roleId,
+      home: paths.home,
+      installed: marker.files ?? {},
+      skip: async (rel, folder) => (await isHermesState(paths.home, rel, folder)) || (!folder && (await packaged(rel))) || (await bundled(rel)),
+      signIns: inSignIns,
+      confirmed,
+      kept: marker.kept,
+      note: (folder) => writeMarker(paths.home, { ...marker, kept: folder }),
+    });
+  } while (!(await withdrawJobs(paths, jobs)));
+  await fsp.rm(path.join(paths.home, "cron"), { recursive: true, force: true });
   await unlinkLinksIn(path.join(paths.home, "skills"));
   await unlinkLinksIn(path.join(paths.home, "plugins"));
   await unlinkLinksIn(paths.home);

@@ -92,22 +92,15 @@ export function isVoiceStatus(value: unknown): value is VoiceStatusAnswer {
 }
 
 /**
- * The box says spoken replies ON CHANNELS are not part of this edition.
- *
- * This used to read a top-level `supportedOnEdition: false` and hide the WHOLE
- * panel behind a card. That was the wrong scope: speaking is not an OpenClaw
- * feature — Hermes has its own voice, and the box's engines, voices and sample
- * are answered on every edition. What genuinely needs the gateway is a spoken
- * reply on WhatsApp, Telegram or Discord, so that is the only thing the note
- * now claims, and it sits BESIDE the working controls instead of replacing
- * them. Read as its own field for the same reason as before: "no voice is
- * installed" and "this edition cannot speak on channels" are different answers.
+ * Spoken replies ON CHANNELS are switched in each chat, not by this panel: on
+ * Hermes the owner sends `/voice on` there. The note says so BESIDE the working
+ * controls; the box's engines, voices and sample are answered on every edition.
  */
-function channelsUnavailable(value: unknown): boolean {
+function channelsSwitchedInChat(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
   const channels = (value as { channels?: unknown }).channels;
   if (!channels || typeof channels !== "object") return false;
-  return (channels as { supportedOnEdition?: unknown }).supportedOnEdition === false;
+  return typeof (channels as { turnOnInChat?: unknown }).turnOnInChat === "string";
 }
 
 /**
@@ -245,11 +238,11 @@ export default function VoiceOutputPanel({ active }: { active: boolean }) {
         const data = await res.json();
         // Both pieces of state follow the same "keep the last good reading" rule.
         // Set before the guard, an error body — `res.ok` is never checked — would
-        // read as `channelsUnavailable: false` and quietly clear a note the box
+        // read as `channelsSwitchedInChat: false` and quietly clear a note the box
         // had already given us, while `status` correctly kept its last value.
         if (!isVoiceStatus(data)) return null;
         if (switchEventsRef.current !== eventsAtStart) continue;
-        setNoChannelSpeech(channelsUnavailable(data));
+        setNoChannelSpeech(channelsSwitchedInChat(data));
         setNoVoiceNotes(channelVoiceNotesMissing(data));
         setStatus(data);
         return data;
@@ -907,7 +900,7 @@ export default function VoiceOutputPanel({ active }: { active: boolean }) {
         </div>
       )}
 
-      {/* The one half of speech that really is the gateway's. Said once, at the
+      {/* The one half of speech this panel does not switch. Said once, at the
           bottom, so the controls above are not framed as unavailable: this box
           speaks in its own chat perfectly well. */}
       {noChannelSpeech && (

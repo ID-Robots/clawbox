@@ -1,6 +1,7 @@
 import { WebSocket } from "ws";
 import { DASHBOARD_WS_ORIGIN, dashboardWsTicket } from "@/lib/hermes-dashboard-auth";
 import { isHermesCliProvider } from "@/lib/hermes-providers";
+import type { ChatRunFailureContext } from "@/lib/chat-error-text";
 
 /**
  * A Hermes turn driven through the dashboard's own JSON-RPC socket instead of a
@@ -515,6 +516,41 @@ export interface DashboardTurnFinal {
   readonly model?: string;
   /** The provider behind `model`, when the dashboard names one. */
   readonly provider?: string;
+  /** Set when Hermes' own fallback answered: the pick that could not, why, and who did (TASK-2522). */
+  readonly fallback?: ChatRunFailureContext;
+}
+
+/**
+ * Hermes' line about a fallback switch (`status.update` kind "fallback",
+ * agent/chat_completion_helpers.py): `⚠️ Model fallback: <model> via <kind>
+ * could not respond (<label>: <the provider's words>); using <model> via
+ * <provider>.` It files a spent plan limit under "billing or quota exhausted",
+ * so the HTTP status is what tells a limit from an unpaid account.
+ */
+function fallbackSwitch(text: unknown): { model: string; provider: string; reason?: string; detail?: string } | null {
+  const m = typeof text === "string"
+    ? /Model fallback: \S+ via \S* ?could not respond \(([\s\S]*)\); using (\S+) via (\S+?)\.(?:\s|$)/.exec(text)
+    : null;
+  if (!m) return null;
+  const detail = m[1].includes(": ") ? m[1].slice(m[1].indexOf(": ") + 2) : "";
+  return {
+    model: m[2],
+    provider: m[3],
+    ...(/\b429\b|^(?:upstream model )?rate limit/.test(m[1]) ? { reason: "rate_limit" } : {}),
+    ...(detail ? { detail } : {}),
+  };
+}
+
+/**
+ * Session id → the pick a fallback stood in for. Hermes saves the session on
+ * the fallback's model, so a later turn that names no model (the full-page
+ * chat) would stay there unsaid, past the limit's reset too (TASK-2522).
+ */
+const fellBackFrom = new Map<string, { model: string; provider?: string }>();
+
+/** The owner changed this session's model themselves (`/model`): their choice stands. */
+export function forgetFallbackPick(sessionId: string): void {
+  fellBackFrom.delete(sessionId);
 }
 
 export interface DashboardTurn {
@@ -932,7 +968,9 @@ function clarifyStillOpen(
  * stream right now" is an expected answer, not a fault. Why it is null goes to
  * `req.onOpenFailure`.
  */
-export async function openDashboardTurn(req: DashboardTurnRequest): Promise<DashboardTurn | null> {
+export async function openDashboardTurn(request: DashboardTurnRequest): Promise<DashboardTurn | null> {
+  const pick = request.sessionId && !request.model ? fellBackFrom.get(request.sessionId) : undefined;
+  const req = pick ? { ...request, ...pick } : request;
   const giveUp = (failure: DashboardOpenFailure): null => {
     try {
       req.onOpenFailure?.(failure);
@@ -1573,6 +1611,7 @@ export async function openDashboardTurn(req: DashboardTurnRequest): Promise<Dash
           let answer = "";
           let reasoning = "";
           let compacting = false;
+          let fallback: ChatRunFailureContext | undefined;
           let truncated = false;
           for (;;) {
             // The one place the two windows are chosen between. While a person
@@ -1843,6 +1882,7 @@ export async function openDashboardTurn(req: DashboardTurnRequest): Promise<Dash
                     : onSettledModel
                       ? activeProvider
                       : "";
+                if (!fallback && !refusedModel) fellBackFrom.delete(sessionId);
                 return {
                   text: truncated ? `${finalText}\n\n[Reply truncated — it was too long to hold.]` : finalText,
                   reasoning: finalReasoning,
@@ -1850,6 +1890,7 @@ export async function openDashboardTurn(req: DashboardTurnRequest): Promise<Dash
                   ...(error ? { error } : {}),
                   ...(servedModel ? { model: servedModel } : {}),
                   ...(servedProvider ? { provider: servedProvider } : {}),
+                  ...(fallback ? { fallback } : {}),
                 };
               }
               case EVENT.error: {
@@ -1862,6 +1903,21 @@ export async function openDashboardTurn(req: DashboardTurnRequest): Promise<Dash
                 const now = payload.kind === "compacting";
                 if (now !== compacting && onActivity) onActivity({ kind: "compaction", phase: now ? "start" : "end" });
                 compacting = now;
+                const switched = payload.kind === "fallback" ? fallbackSwitch(payload.text) : null;
+                if (switched) {
+                  // The first switch names the pick; a later one only moves who answers.
+                  fallback = {
+                    ...(fallback ?? { model: activeModel, provider: activeProvider, reason: switched.reason, detail: switched.detail }),
+                    servedModel: switched.model,
+                    servedProvider: switched.provider,
+                  };
+                  // Now, not at the reply: a turn that dies after the switch leaves the session on the fallback too.
+                  if (fallback.model) {
+                    fellBackFrom.set(sessionId, { model: fallback.model, ...(fallback.provider ? { provider: fallback.provider } : {}) });
+                  }
+                  activeModel = switched.model;
+                  activeProvider = switched.provider;
+                }
                 break;
               }
               default:

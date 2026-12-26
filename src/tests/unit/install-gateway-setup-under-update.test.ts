@@ -199,7 +199,7 @@ describe("step_gateway_setup inside an in-app update", () => {
     mkdirSync(etc, { recursive: true });
     writeFileSync(path.join(src, "config", "clawbox-gateway.service"), "[Service]\n");
     const step = shellFunction("step_gateway_setup");
-    expect(step.split("/etc/systemd/system").length - 1, "step_gateway_setup's unit paths").toBe(4);
+    expect(step.split("/etc/systemd/system").length - 1, "step_gateway_setup's unit paths").toBe(5);
     const program = [
       ...prelude(box, dispatched),
       `SRC_DIR=${JSON.stringify(src)}`,
