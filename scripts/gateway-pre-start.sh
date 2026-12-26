@@ -4447,12 +4447,14 @@ def _clawbox_media_lock_pass():
     def _stays(_row, _all):
         if not isinstance(_row, dict) or _row.get("provider") in CLAWBOX_LOCAL_AI_PROVIDERS:
             return True
-        if _row.get("type") == "cli" or _row.get("command"):
-            # Another command may well be a cloud service's own. Ours only ever reach this network.
-            return _is_clawbox_audio_model(_row) or os.path.basename(str(_row.get("command"))) in CLAWBOX_LOCAL_MEDIA_CLIS
         # Ours goes with the migration below, which takes it only out of a list that is all ours.
         if _is_clawbox_audio_models(_all) and globals().get("_clawai_openai_route_is_ours") and not _owner_base:
             return True
+        if _row.get("type") == "cli" or _row.get("command"):
+            # Another command may well be a cloud service's own, and one of ours is ClawBox AI's.
+            if _is_clawbox_audio_model(_row):
+                return not _is_clawbox_cloud_audio_model(_row)
+            return os.path.basename(str(_row.get("command"))) in CLAWBOX_LOCAL_MEDIA_CLIS
         if _row.get("baseUrl"):
             return _clawbox_url_is_local(_row["baseUrl"])
         # Without its own, each kind of media it takes goes to that kind's.

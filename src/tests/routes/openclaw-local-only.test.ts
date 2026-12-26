@@ -94,8 +94,8 @@ const LINKED = {
   agents: { defaults: { model: { primary: FLASH, fallbacks: [] }, imageModel: { primary: FLASH } } },
   tools: {
     media: {
-      audio: { baseUrl: PROXY },
-      models: [{ provider: "openai", model: "gpt-4o-mini-transcribe", profile: "deepseek:default", capabilities: ["audio"] }],
+      audio: {},
+      models: [{ type: "cli", command: "/usr/bin/python3", args: [`${box.dir}/scripts/stt-cloud-client.py`, "{{MediaPath}}"], timeoutSeconds: 120, capabilities: ["audio"] }],
     },
   },
   tts: {
