@@ -41,6 +41,7 @@ import { HERMES_LOCAL_TTS_PROVIDER } from "@/lib/hermes-tts";
 import { hermesJobFiles } from "@/lib/job-alerts-sources";
 import { getLocalAiOpenAiBaseUrl } from "@/lib/local-ai-runtime";
 import { getLocalAiToken } from "@/lib/local-ai-token";
+import { isStaffAgentId } from "@/lib/org-staff-policy";
 import { reconcileHermesChannelAudio } from "@/lib/stt-channel";
 
 /** One switch for both editions (the exclusive route). */
@@ -430,7 +431,30 @@ async function putBack(lock: StoredCloudAiLock): Promise<PinnedJob[]> {
   return lost;
 }
 
+/** Under a mode that stays on, the jobs a cut-off switch-off gave their own model back run on the box's again. */
+async function unpinAgain(): Promise<void> {
+  if (!(await hermesLocalOnlyModel())) return;
+  const saved = (await savedState())?.jobs ?? [];
+  for (const job of await scheduledJobs()) {
+    if (saved.some((own) => sameJob(own, job) && own.model === job.model && own.provider === job.provider)) await editJob(job, ["--unpin"]);
+  }
+}
+
 const named = (jobs: PinnedJob[]) => jobs.map((job) => `${job.name} (${job.model || job.provider})`).join(", ");
+
+/** Does the profile in `home` load the plugin that holds it to the mode? Hermes takes plugins from each profile's own folder. */
+async function loadsGuard(home: string, config: string | undefined): Promise<boolean> {
+  const guard = await fs.readFile(path.join(home, "plugins", SPEND_CAP_HERMES_PLUGIN, "__init__.py"), "utf-8").catch(() => "");
+  let plugins: Tree | undefined;
+  try {
+    plugins = (yaml.load(config ?? "") as Tree | undefined)?.plugins as Tree | undefined;
+  } catch {
+    // Hermes takes nothing from a file it cannot read, plugins included.
+  }
+  // Nor either list from a string (`_get_enabled_plugins`).
+  const names = (list: unknown) => Array.isArray(list) && list.includes(SPEND_CAP_HERMES_PLUGIN);
+  return guard.includes("local_only_model") && names(plugins?.enabled) && !names(plugins?.disabled);
+}
 
 /** False when a gateway that runs did not restart. */
 async function restartGateway(): Promise<boolean> {
@@ -462,12 +486,14 @@ export async function turnHermesLocalOnlyOn(): Promise<{ warning?: string }> {
   // Everything that can refuse comes first, while nothing has changed. The plugin
   // is what holds a conversation pinned to a cloud model.
   const configs = await readConfigs();
-  const guard = await fs.readFile(path.join(path.dirname(hermesConfigPath()), "plugins", SPEND_CAP_HERMES_PLUGIN, "__init__.py"), "utf-8").catch(() => "");
-  const plugins = (yaml.load(configs[hermesConfigPath()] ?? "") as Tree | undefined)?.plugins as Tree | undefined;
-  // Hermes reads neither list from a string, and then loads no plugin (`_get_enabled_plugins`).
-  const names = (list: unknown) => Array.isArray(list) && list.includes(SPEND_CAP_HERMES_PLUGIN);
-  if (!guard.includes("local_only_model") || !names(plugins?.enabled) || names(plugins?.disabled)) {
-    throw new HermesLocalOnlyError(409, "A part of Hermes that Local-only mode needs is not loaded. Restart this ClawBox, then try again.", "guard_missing");
+  const main = path.dirname(hermesConfigPath());
+  for (const jobs of await hermesJobFiles()) {
+    const home = path.dirname(path.dirname(jobs));
+    // A member of staff's gets the plugin before each turn (src/lib/hermes-staff-profile.ts).
+    if (isStaffAgentId(path.basename(home)) || (await loadsGuard(home, configs[hermesConfigPath(home)]))) continue;
+    throw new HermesLocalOnlyError(409, home === main
+      ? "A part of Hermes that Local-only mode needs is not loaded. Restart this ClawBox, then try again."
+      : `The Hermes profile "${path.basename(home)}" would not keep to Local-only mode: it does not load ClawBox's plugin. Remove it, or make it again as a copy of the main one (hermes profile create NAME --clone), then try again.`, "guard_missing");
   }
   const tasks = Object.entries(await hermesJson("auxiliary"))
     .filter(([, value]) => value !== null && typeof value === "object" && !Array.isArray(value))
@@ -514,7 +540,10 @@ export async function turnHermesLocalOnlyOn(): Promise<{ warning?: string }> {
     console.error("[local-only] the switch did not finish; putting the box back:", err);
     const lost = await putBack(before).catch(async (fault) => {
       console.error("[local-only] and could not be put back whole; the next switch tries again:", fault);
-      await setMany({ [AI_CLOUD_LOCK_KEY]: before, [MODE_KEY]: undefined });
+      await setMany({ [AI_CLOUD_LOCK_KEY]: before, [MODE_KEY]: undefined }).catch((stuck) => {
+        console.error("[local-only] nor could that be stored:", stuck);
+        throw new HermesLocalOnlyError(500, "ClawBox could not save its settings, so Local-only mode may still be on. Everything from before is still saved. Check that the disk is not full, then switch it off.");
+      });
       await moved(LAYER_FILE, ENDED_LAYER_FILE);
       return null;
     });
@@ -535,8 +564,9 @@ export async function turnHermesLocalOnlyOff(): Promise<{ warning?: string }> {
   }
   // Off already, with nothing to give back: a lock that is on is not this mode's.
   if (!(await get(MODE_KEY)) && !(await savedState())) return {};
-  const lost = await putBack(await lockWithoutMode()).catch((err) => {
+  const lost = await putBack(await lockWithoutMode()).catch(async (err) => {
     console.error("[local-only] the switch-off did not finish:", err);
+    await unpinAgain().catch((fault) => console.error("[local-only] and its scheduled jobs keep their cloud model, which the mode refuses:", fault));
     throw new HermesLocalOnlyError(500, "The settings from before could not be put back, so Local-only mode is still on and they are still saved. Try again in a moment.");
   });
   return lost.length > 0

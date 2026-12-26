@@ -208,14 +208,29 @@ def ask(host, port=443):
     except ConnectionRefusedError: return "held"
     except socket.gaierror: return "asked"
 search = lambda: (plugin.pre_tool_call(tool_name="web_search") or {}).get("action")
-hosts = [("clawai.invalid",), (b"clawai.invalid",), ("Known.invalid",), ("openrouter.invalid",), ("lan.invalid", 11434), ("lan.invalid", None), ("route.invalid",), ("own-main.invalid",), ("127.0.0.1",), ("news.invalid",), ("bot-a.invalid", 8081), ("lan.invalid", 8081)]
-out = {"on": [ask(*host) for host in hosts], "grok": search()}
+hosts = [("clawai.invalid",), (b"clawai.invalid",), ("Known.invalid",), ("openrouter.invalid",), ("lan.invalid", 11434), ("lan.invalid", None), ("route.invalid",), ("own-main.invalid",), ("127.0.0.1",), ("news.invalid",), ("bot-a.invalid", 8081), ("lan.invalid", 8081), (b"\\xff.invalid",)]
+out = {"on": [[repr(host), ask(*host)] for host in hosts], "grok": search()}
 config["web"] = {"backend": "tavily"}
 out["tavily"] = search()
 layer, config["web"] = {}, {"backend": "xai"}
 out["off"] = [ask("clawai.invalid"), search()]
 print(json.dumps(out))`);
-    expect(out).toEqual({ on: [...Array(8).fill("held"), ...Array(4).fill("asked")], grok: "block", tavily: null, off: ["asked", null] });
+    expect(Object.fromEntries(out.on as [string, string][])).toEqual({
+      "('clawai.invalid',)": "held",
+      "(b'clawai.invalid',)": "held",
+      "('Known.invalid',)": "held",
+      "('openrouter.invalid',)": "held",
+      "('lan.invalid', 11434)": "held",
+      "('lan.invalid', None)": "held",
+      "('route.invalid',)": "held",
+      "('own-main.invalid',)": "held",
+      "('127.0.0.1',)": "asked",
+      "('news.invalid',)": "asked",
+      "('bot-a.invalid', 8081)": "asked",
+      "('lan.invalid', 8081)": "asked",
+      "(b'\\xff.invalid',)": "asked",
+    });
+    expect(out).toMatchObject({ grok: "block", tavily: null, off: ["asked", null] });
   });
 
   it("ends a capped agent's turn with the reason, leaves an uncapped one alone, and lets a turn go when the box fails", () => {

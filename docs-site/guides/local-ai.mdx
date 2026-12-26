@@ -152,13 +152,20 @@ it is on:
   reply says how.
 - A reply still being written in a terminal when you switch it on finishes on the model it
   started with.
+- A Hermes profile you made yourself in a terminal has to be a copy of the main one
+  (`hermes profile create NAME --clone`): the switch refuses to go on over one that would
+  not keep to it. Do not add one that is no copy while the mode is on.
 - Turn it off before you turn Local AI off or change the box to OpenClaw.
 
 Switching it off brings back the provider, the model and every setting you had, for chats
 started in this box's own window while it was on too. A chat started in a terminal, or in
 the window while Hermes was not reachable the usual way, stays on the local model until you
-pick another one in it, and a staff member's until they start a new chat. If the switch
-cannot finish, the box keeps the AI it had and says so.
+pick another one in it, and a staff member's until they start a new chat.
+
+If a scheduled job cannot get its own model back, the box names it: until you switch the
+mode off once more, that job runs on the restored main model. If switching on cannot finish,
+the box goes back to the AI it had. Should that fail too, it tells you what is missing; it is
+still saved, and the next switch puts it back.
 
 On OpenClaw, installing or switching Local AI and the local-only switch take effect without
 restarting the assistant wherever the change can be applied live. Turning Local AI off

@@ -108,7 +108,7 @@ def _hold_connections():
     def hold(event, args):
         if event not in ("socket.getaddrinfo", "socket.gethostbyname"):
             return
-        host = args[0].decode() if isinstance(args[0], bytes) else args[0]
+        host = args[0].decode("utf-8", "replace") if isinstance(args[0], bytes) else args[0]
         if host in (None, "localhost", "127.0.0.1", "::1") or local_only_model() is None:
             return
         # The owner's own Bot API server may share a machine with an AI one: only a lookup that names its port passes.
