@@ -195,6 +195,20 @@ describe("the weekly limit warning", () => {
     expect(sent).toMatchObject([{ model: null, weekResetsAt: reset }]);
   });
 
+  it("goes by the account's own reset when another weekly meter is just as full", async () => {
+    const at = (ms: number) => new Date(ms).toISOString();
+    fetched.mockImplementation(async () => new Response(JSON.stringify({
+      limits: [
+        { kind: "weekly_other", group: "weekly", percent: 86, resets_at: at(reset + 30 * H), scope: null },
+        { kind: "weekly_all", group: "weekly", percent: 86, resets_at: at(reset), scope: null },
+      ],
+    })));
+    await connect("Work");
+    await sweepAt({});
+    const { sent } = JSON.parse(fs.readFileSync(path.join(root, "data", "anthropic-weekly-warnings.json"), "utf-8"));
+    expect(sent).toMatchObject([{ model: null, weekResetsAt: reset }]);
+  });
+
   it("is written in the box's language", async () => {
     fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({ "pref:ui_language": "de" }));
     await start();
