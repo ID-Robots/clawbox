@@ -365,6 +365,18 @@ describe("a recording started with one press", () => {
     expect(openTracks).toBe(0);
   });
 
+  it("keeps a voice too quiet to notice for Retry, and uploads it only then", async () => {
+    await pressAndListen();
+    setLevel(0.004);
+    await advance(NO_SPEECH_MS + 500);
+    expect(await screen.findByText(/Nothing was heard/)).toBeInTheDocument();
+    expect(openTracks).toBe(0);
+    expect(transcribeCalls).toBe(0);
+    fireEvent.click(screen.getByTestId("voice-retry"));
+    await waitFor(() => expect(sentTexts).toEqual(["turn on the lamp"]));
+    expect(transcribeCalls).toBe(1);
+  });
+
   it("leaves a held key to its release: silence never ends it", async () => {
     fireEvent.click(await desktop());
     await listening();

@@ -5663,9 +5663,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // taken, instead of opening a second microphone over it.
   const giveWayRef = useRef<() => void>(() => {})
   const startedGenerationRef = useRef<number | null>(null)
-  // A recording cut off by a dropped connection: the stop handler keeps the
-  // audio for Retry instead of sending half a message.
-  const interruptedRef = useRef(false)
+  // Why a recording ended without being sent, a dropped connection or no word
+  // noticed in it: the stop handler keeps the audio for Retry.
+  const interruptedRef = useRef<'connection' | 'empty' | null>(null)
   // The shelf's voice button was pressed (when), and the chat is not connected
   // yet: listening starts once it is, or not at all after LISTEN_PENDING_MS.
   const [listenPending, setListenPending] = useState<number | null>(null)
@@ -6513,7 +6513,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     recorderRef.current = recorder
     chunksRef.current = []
     cancelledRef.current = false
-    interruptedRef.current = false
+    interruptedRef.current = null
     spokenInRef.current = sessionKeyRef.current
     cancelledStatusRef.current = IDLE_STATUS
     recorder.ondataavailable = (event) => { if (event.data.size > 0) chunksRef.current.push(event.data) }
@@ -6532,7 +6532,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       const spoken = { blob, name, key: spokenInRef.current }
       lastAudioRef.current = spoken
       if (interruptedRef.current) {
-        setVoice({ state: 'error', error: 'connection', message: null, canRetry: true })
+        setVoice({ state: 'error', error: interruptedRef.current, message: null, canRetry: true })
         return
       }
       void transcribe(spoken)
@@ -6793,8 +6793,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   }, [voice.state, stopRecording])
 
   // A recording nobody holds ends itself: sent once the person has spoken and
-  // then paused, thrown away when no word came (createSpeechWatch). A held one
-  // ends on its release alone. The microphone is only listened to here for how
+  // then paused; not sent, only kept for Retry, when no word was noticed
+  // (createSpeechWatch). A held one ends on its release alone. The microphone is only listened to here for how
   // loud it is, on the stream already being recorded. Where the browser gives
   // no such reading, the recording waits for Stop, as it always did.
   useEffect(() => {
@@ -6855,14 +6855,15 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         verdict = watch(Math.sqrt(sum / perReading), now - ago * LEVEL_EVERY_MS)
       }
       if (holdRef.current || verdict === 'listening') return
-      if (verdict === 'send') { if (here) stopRecording() } else cancelRecording({ state: 'error', error: 'empty', message: null, canRetry: false })
+      if (verdict === 'noSpeech') interruptedRef.current = 'empty'
+      if (verdict === 'noSpeech' || here) stopRecording()
     }, LEVEL_EVERY_MS)
     return () => {
       clearInterval(timer)
       setSendsItself(false)
       void context.close().catch(() => { /* already closed */ })
     }
-  }, [voice.state, stopRecording, cancelRecording])
+  }, [voice.state, stopRecording])
 
   // The desktop's voice button (`listen` on OPEN_CHAT_EVENT; page.tsx opens the
   // chat on the same event). Pressed again while recording, it sends at once.
@@ -6905,7 +6906,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     const recorder = recorderRef.current
     if (cancelledRef.current && recorder) return
     if (recorder && recorder.state !== 'inactive') {
-      interruptedRef.current = true
+      interruptedRef.current = 'connection'
       recorder.stop()
     } else if (!recorder) {
       releaseMicrophone()
