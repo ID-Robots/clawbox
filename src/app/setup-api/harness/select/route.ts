@@ -8,7 +8,7 @@ import {
   getEditionSource, setActiveHarness, isHarness, harnessHealthy, isSingleHarnessEdition, type Harness,
 } from "@/lib/harness";
 import { refreshHarnessToolsIfSwitched } from "@/lib/harness-mcp-refresh";
-import { CONFIG_ROOT } from "@/lib/config-store";
+import { CONFIG_ROOT, get } from "@/lib/config-store";
 import { retireOnboardingRitual } from "@/lib/language-persona";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
@@ -57,6 +57,15 @@ export async function POST(request: Request) {
   if (!(await harnessHealthy(harness))) {
     return NextResponse.json(
       { error: `${harness} is not available on this device` },
+      { status: 409 },
+    );
+  }
+
+  // OpenClaw's Local-only mode moved OpenClaw's model, not Hermes', and its
+  // cloud AI lock would stay on there (TASK-4000): the edition swap's rule.
+  if ((await get("local_only_mode")) && harness === "hermes") {
+    return NextResponse.json(
+      { error: "Turn off Local-only mode in Settings → Local AI before changing the harness.", code: "local_only_mode" },
       { status: 409 },
     );
   }

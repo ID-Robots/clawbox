@@ -25,6 +25,7 @@ import { CLAWBOX_AI_PROVIDER } from "@/lib/clawbox-ai-models";
 interface OpenclawConfigLike {
   agents?: { defaults?: { model?: unknown; imageModel?: unknown } };
   models?: { providers?: Record<string, { models?: unknown } | undefined> };
+  tools?: { media?: { models?: unknown } };
 }
 
 function primaryOf(model: unknown): string {
@@ -42,6 +43,14 @@ function hasModel(slot: unknown): boolean {
   const { primary, fallbacks } = slot as { primary?: unknown; fallbacks?: unknown };
   if (typeof primary === "string" && primary.trim()) return true;
   return Array.isArray(fallbacks) && fallbacks.some((ref) => typeof ref === "string" && ref.trim());
+}
+
+/** Besides the picture slot's primary, does anything here look at pictures? */
+function looksElsewhere(cfg: OpenclawConfigLike): boolean {
+  const fallbacks = (cfg.agents?.defaults?.imageModel as { fallbacks?: unknown } | undefined)?.fallbacks;
+  const rows = cfg.tools?.media?.models;
+  return hasModel({ fallbacks })
+    || (Array.isArray(rows) && rows.some((row) => Array.isArray(row?.capabilities) && row.capabilities.includes("image")));
 }
 
 /**
@@ -72,7 +81,9 @@ export function openclawPictureRoute(config: unknown): OpenclawPictureRoute {
     | undefined;
   if (!row || !Array.isArray(row.input)) return "other";
   if (row.input.includes("image")) return "direct";
-  return hasModel(cfg.agents?.defaults?.imageModel) && !itself ? "tool" : "none";
+  // The box's own model in its own picture slot sees nothing; a fallback there, or a row that takes pictures, may.
+  if (itself) return looksElsewhere(cfg) ? "other" : "none";
+  return hasModel(cfg.agents?.defaults?.imageModel) ? "tool" : "none";
 }
 
 export function openclawCannotSeePictures(config: unknown): boolean {

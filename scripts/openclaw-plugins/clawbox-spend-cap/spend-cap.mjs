@@ -135,7 +135,7 @@ const PICTURE_TOOLS = new Set(["view_image", "image", "pdf"]);
 function localOnly(env) {
   try {
     const store = JSON.parse(readFileSync(join(env.CLAWBOX_ROOT || "/home/clawbox/clawbox", "data", "config.json"), "utf8"));
-    return !store || [true, "pinned"].includes(store.ai_cloud_lock) || store.local_only_mode === true;
+    return !store || typeof store !== "object" || Array.isArray(store) || [true, "pinned"].includes(store.ai_cloud_lock) || store.local_only_mode === true;
   } catch (err) {
     return err?.code !== "ENOENT";
   }

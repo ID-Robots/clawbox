@@ -204,7 +204,8 @@ describe("the switch and the lock", () => {
     const { POST: localAi } = await import("@/app/setup-api/local-ai/route");
     const off = await localAi(json("/setup-api/local-ai", { action: "disable" }));
     expect([off.status, (await off.json()).code]).toEqual([409, "local_only_mode"]);
-    const { claimSwap, preflightSwap, releaseSwap } = await import("@/lib/harness-swap");
+    const swaps = await import("@/lib/harness-swap");
+    const { claimSwap, preflightSwap, releaseSwap } = swaps;
     expect(await preflightSwap("hermes", { updateLocked: async () => false })).toMatchObject({ status: 409, code: "local_only_mode" });
     // Nor does it go on over a swap that has already asked.
     await toggle(false);
@@ -212,6 +213,10 @@ describe("the switch and the lock", () => {
     const during = await toggle(true);
     releaseSwap();
     expect([during.status, during.body.code]).toEqual([409, "harness_swap_running"]);
+    const asked = vi.spyOn(swaps, "swapInProgress").mockResolvedValue({ inProgress: false, target: null, unknown: true });
+    const unsure = await toggle(true);
+    asked.mockRestore();
+    expect([unsure.status, unsure.body.code]).toEqual([503, "unit_unknown"]);
     expect(await getAll()).not.toHaveProperty("local_only_mode");
   });
 });
@@ -428,6 +433,37 @@ function gatewayStart(): { changed: boolean; lockApplied: boolean; vision: strin
     fs.rmdirSync(`${HELD}.tmp`);
     expect(config()).toEqual(before);
     expect(config().tools.media.models).toEqual([OWN_ROW]);
+  });
+
+  it("sets a damaged copy of the owner's models aside instead of writing over it", async () => {
+    writeConfig({ ...LINKED, tools: { media: { audio: {}, models: [OWN_ROW] } } });
+    await toggle(true);
+    fs.writeFileSync(HELD, "{ torn");
+    gatewayStart();
+    const aside = fs.readdirSync(path.dirname(HELD)).filter((name) => name.startsWith(`${path.basename(HELD)}.damaged-`));
+    expect(aside.map((name) => fs.readFileSync(path.join(path.dirname(HELD), name), "utf-8"))).toEqual(["{ torn"]);
+    expect(JSON.parse(fs.readFileSync(HELD, "utf-8")).models).toEqual([OWN_ROW]);
+    for (const name of aside) fs.unlinkSync(path.join(path.dirname(HELD), name));
+  });
+
+  it("takes a public address written as one number for what it is", async () => {
+    const encoded = ["http://134744072/v1", "http://0x08080808/v1"].map((baseUrl) => ({ ...LAN_ROW, baseUrl }));
+    writeConfig({ ...LINKED, tools: { media: { audio: {}, models: [...encoded, LAN_ROW] } } });
+    await toggle(true);
+    gatewayStart();
+    expect(config().tools.media.models).toEqual([LAN_ROW]);
+  });
+
+  it("gives back a picture model of the owner's own at the same provider as it was", async () => {
+    const own = structuredClone(LINKED);
+    own.agents.defaults.imageModel = { primary: "deepseek/their-own-vl" };
+    writeConfig(own);
+    await toggle(true);
+    gatewayStart();
+    expect(config().agents.defaults.imageModel).toEqual({ primary: LOCAL });
+    await toggle(false);
+    gatewayStart();
+    expect(config().agents.defaults.imageModel).toEqual({ primary: "deepseek/their-own-vl" });
   });
 
   it("asks the cloud nothing when the settings store cannot be read", () => {

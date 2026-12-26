@@ -4,6 +4,7 @@ import { CALL_OFFER_PATH } from "@/lib/call/engine";
 import { readCallSettings } from "@/lib/call/settings";
 import { proxyGatewayRequest } from "@/lib/gateway-proxy";
 import { getActiveHarness } from "@/lib/harness";
+import { CLOUD_AI_LOCKED_CODE, CLOUD_AI_LOCKED_MESSAGE, isCloudAiLocked } from "@/lib/ai-cloud-lock";
 import { openclawIsAbsent } from "@/lib/openclaw-config";
 import { hasOwnerSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
@@ -38,6 +39,7 @@ export async function POST(request: NextRequest) {
   // The last door before a microphone reaches the provider: a page that has not
   // heard of the owner's choice yet must not take it past that choice.
   if ((await readCallSettings()).preference === "simple") return refuse("Calls are set to Simple in Settings → Voice.", "engine_off", 409);
+  if (await isCloudAiLocked()) return refuse(CLOUD_AI_LOCKED_MESSAGE, CLOUD_AI_LOCKED_CODE, 409);
 
   const type = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
   if (type !== "application/sdp") return refuse("A call offer has to be SDP.", "bad_type", 415);

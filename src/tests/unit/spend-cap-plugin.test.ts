@@ -125,7 +125,7 @@ describe("OpenClaw plugin hooks", () => {
       store(unlocked);
       expect(await blocked("image_generate")).toBe(false);
     }
-    for (const locked of ['{"ai_cloud_lock":true}', '{"ai_cloud_lock":"pinned"}', '{"local_only_mode":true}', "{ torn"]) {
+    for (const locked of ['{"ai_cloud_lock":true}', '{"ai_cloud_lock":"pinned"}', '{"local_only_mode":true}', "{ torn", "[]", "true", "1"]) {
       store(locked);
       for (const tool of ["image_generate", "video_generate", "music_generate", "x_search"]) expect([locked, tool, await blocked(tool)]).toEqual([locked, tool, true]);
       expect(await blocked("view_image", { model: "deepseek/deepseek-v4-flash" })).toBe(true);

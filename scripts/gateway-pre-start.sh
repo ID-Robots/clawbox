@@ -4439,7 +4439,8 @@ def _clawbox_url_is_local(_url):
     try:
         _ip = ipaddress.ip_address(_host)
     except ValueError:
-        return bool(_re.search(r"^[a-z0-9-]+$|\.(localhost|local|lan|internal|home\.arpa)$", _host))
+        # A bare number is an address written another way (134744072 is 8.8.8.8), not a name.
+        return not _re.search(r"^(0x[0-9a-f]*|[0-9]+)$", _host) and bool(_re.search(r"^[a-z0-9-]+$|\.(localhost|local|lan|internal|home\.arpa)$", _host))
     return any(_ip in ipaddress.ip_network(_net) for _net in (
         "10.0.0.0/8", "127.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10",
         "::1/128", "fe80::/10", "fc00::/7",
@@ -4459,7 +4460,7 @@ def _clawbox_model_is_local(_ref):
 
 
 def _clawbox_media_lock_pass():
-    import os
+    import os, time
 
     global changed, _clawbox_lock_applied, _clawbox_media_held_to_remove
     _store_path = os.environ.get("CLAWBOX_DEVICE_STORE") or ""
@@ -4469,9 +4470,19 @@ def _clawbox_media_lock_pass():
     try:
         with open(_held_path) as _fh:
             _held = json.load(_fh)
-    except Exception:
-        _held = None
-    _held = _held if isinstance(_held, dict) else {}
+        if not isinstance(_held, dict):
+            raise ValueError("not an object")
+    except FileNotFoundError:
+        _held = {}
+    except Exception as _exc:
+        # The only copy of what the lock took out: set aside, never written over.
+        _held = {}
+        _aside = "%s.damaged-%d" % (_held_path, int(time.time()))
+        try:
+            os.replace(_held_path, _aside)
+        except OSError:
+            _aside = _held_path
+        print("  WARNING: the picture and transcription models Local-only AI held aside could not be read (%s); they are kept in %s" % (_exc, _aside), file=sys.stderr)
     _defaults = cfg["agents"].get("defaults") if isinstance(cfg.get("agents"), dict) else None
     _defaults = _defaults if isinstance(_defaults, dict) else {}
     _media = cfg["tools"].get("media") if isinstance(cfg.get("tools"), dict) else None
@@ -4505,7 +4516,9 @@ def _clawbox_media_lock_pass():
             if not isinstance(_record, dict) or _defaults.get(_key) != _record.get("now"):
                 continue
             _was = _record.get("was")
-            if _key == "imageModel" and "_vision_ref" in globals() and (_clawbox_model_refs(_was) or [""])[0].startswith("deepseek/"):
+            if _key == "imageModel" and "_vision_ref" in globals() and (_clawbox_model_refs(_was) or [""])[0] in ["deepseek/" + _id for _id in (
+                (CLAWBOX_AI_FLASH_ID, CLAWBOX_AI_VISION_FALLBACK_ID) + CLAWBOX_AI_RETIRED_CHAT_IDS + CLAWBOX_AI_RETIRED_VISION_IDS
+            )]:
                 # ClawBox AI's own: back as the vision check above answered now.
                 _was = {_k: _v for _k, _v in _was.items() if _k != "primary"} if isinstance(_was, dict) else {}
                 if _vision_ref:
@@ -4535,6 +4548,9 @@ def _clawbox_media_lock_pass():
                 _own = [_ref for _ref in _clawbox_model_refs(json.load(_fh).get("local_ai_model")) if _clawbox_model_is_local(_ref)]
         except Exception:
             _own = []
+    if not _own:
+        # The chat itself is on a cloud model here, which is the switch's to move and not this pass's.
+        print("  WARNING: local-only AI is on, but this box has no model of its own set up: the picture models stay as they are", file=sys.stderr)
     for _key in ("imageModel", "pdfModel"):
         _now = _defaults.get(_key)
         _refs = _clawbox_model_refs(_now)
@@ -4568,7 +4584,7 @@ def _clawbox_media_lock_pass():
         sys.exit(1)
     changed = True
     _clawbox_lock_applied = True
-    print("  Local-only AI is on: pictures go to this box's own model only (cloud picture and transcription models held aside)")
+    print("  Local-only AI is on: cloud picture and transcription models held aside")
 
 
 _clawbox_media_lock_pass()

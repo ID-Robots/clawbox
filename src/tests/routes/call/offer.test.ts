@@ -24,6 +24,11 @@ vi.mock("@/lib/harness", async (importOriginal) => ({
 }));
 
 const settings = vi.fn();
+const locked = vi.fn();
+vi.mock("@/lib/ai-cloud-lock", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/ai-cloud-lock")>()),
+  isCloudAiLocked: async () => locked(),
+}));
 vi.mock("@/lib/call/settings", () => ({ readCallSettings: () => settings() }));
 
 import * as route from "@/app/plugins/openai/realtime/calls/route";
@@ -58,6 +63,7 @@ beforeEach(() => {
   absent.mockReturnValue(false);
   harness.mockReturnValue("openclaw");
   settings.mockResolvedValue({ preference: "auto", voice: "cove" });
+  locked.mockReturnValue(false);
   upstream = null;
   answer = () => new Response("v=0 the answer", { status: 201, headers: { "Content-Type": "application/sdp" } });
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
@@ -126,6 +132,11 @@ describe("the offer that is refused", () => {
   it("while the owner has calls set to Simple, whatever the page still believes", async () => {
     settings.mockResolvedValue({ preference: "simple", voice: "cove" });
     await refused(offer(), 409, "engine_off");
+  });
+
+  it("under the local-only AI lock: the microphone would go to a cloud model (TASK-4000)", async () => {
+    locked.mockReturnValue(true);
+    await refused(offer(), 409, "cloud_ai_locked");
   });
 
   it("of another content type", async () => {

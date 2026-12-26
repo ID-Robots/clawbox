@@ -37,6 +37,12 @@ vi.mock("@/lib/language-persona", () => ({ retireOnboardingRitual: () => retireO
 const dashboardRpc = vi.fn(async (_method: string, _params?: unknown) => ({ status: "ok" }) as unknown);
 vi.mock("@/lib/hermes-dashboard-rpc", () => ({ dashboardRpc: (m: string, p: unknown) => dashboardRpc(m, p) }));
 
+const localOnly = vi.fn(async () => false);
+vi.mock("@/lib/config-store", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/config-store")>()),
+  get: async (key: string) => (key === "local_only_mode" ? localOnly() : undefined),
+}));
+
 const execFile = vi.fn();
 /**
  * The identity sync, held open on demand.
@@ -92,6 +98,17 @@ describe("POST /setup-api/harness/select", () => {
     // the persist cannot refuse a switch the gate allowed.
     expect(setActiveHarness).toHaveBeenCalledWith("hermes", "dual");
     expect(dashboardRpc).toHaveBeenCalledWith("reload.mcp", { confirm: true });
+  });
+
+  it("does not leave OpenClaw for Hermes in Local-only mode, which would not hold there (TASK-4000)", async () => {
+    localOnly.mockResolvedValue(true);
+    const res = await post("hermes");
+    const back = await post("openclaw");
+    localOnly.mockResolvedValue(false);
+
+    expect([res.status, (await res.json()).code]).toEqual([409, "local_only_mode"]);
+    expect(setActiveHarness.mock.calls.map(([harness]) => harness)).toEqual(["openclaw"]);
+    expect(back.status).toBe(200);
   });
 
   it("asks for nothing when the owner re-selects the harness already running", async () => {

@@ -48,6 +48,10 @@ describe("the box's own chat model under the local-only AI lock (TASK-4000)", ()
     expect(openclawCannotSeePictures(local(["text"]))).toBe(false);
     expect(openclawCannotSeePictures(local(["text"], { primary: "deepseek/deepseek-v4-flash" }))).toBe(false);
     expect(openclawCannotSeePictures(local(["text"], { primary: "ollama/qwen3-vl" }))).toBe(false);
+    expect(openclawCannotSeePictures(local(["text"], { primary: "llamacpp/gemma", fallbacks: ["ollama/qwen3-vl"] }))).toBe(false);
+    const rows = (capabilities: string[]) => ({ ...local(["text"], { primary: "llamacpp/gemma" }), tools: { media: { models: [{ provider: "ollama", capabilities }] } } });
+    expect(openclawCannotSeePictures(rows(["image"]))).toBe(false);
+    expect(openclawCannotSeePictures(rows(["audio"]))).toBe(true);
   });
 
   it("keeps the microphone, which writes with the box's own engine or says what to set up", () => {

@@ -102,6 +102,16 @@ describe("readiness", () => {
     expect(await (await ask()).json()).toMatchObject({ engine: null, reason: "chatgpt_required", preference: "openclaw-live" });
   });
 
+  it("offers no live call under the local-only AI lock, and does not ask for a ChatGPT sign-in (TASK-4000)", async () => {
+    store.set("ai_cloud_lock", true);
+    store.set("call_engine", "openclaw-live");
+    token.mockReturnValue(false);
+    expect(await (await ask()).json()).toMatchObject({ engine: null, reason: "no_engine", available: { "openclaw-live": false } });
+    expect(asked("talk.catalog")).toEqual([]);
+    store.delete("ai_cloud_lock");
+    expect(await (await ask()).json()).toMatchObject({ engine: "openclaw-live" });
+  });
+
   it("asks a Hermes box's gateway nothing and offers the simple call", async () => {
     harness.mockReturnValue("hermes");
     expect(await (await ask()).json()).toMatchObject({ engine: "simple", liveSupported: false, assistantName: null });

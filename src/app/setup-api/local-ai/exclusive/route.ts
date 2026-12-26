@@ -402,6 +402,17 @@ function externalEngineRefusal() {
   );
 }
 
+/** The swap asked whether the mode is on before it started, so the mode does not go on beside one, or where systemd cannot say. */
+async function harnessSwapRefusal(): Promise<{ status: number; error: string; code: string } | null> {
+  const swap = await (await import("@/lib/harness-swap")).swapInProgress();
+  if (swap.unknown) {
+    return { status: 503, error: "Could not ask systemd whether the harness is being changed on this ClawBox. Try again in a moment.", code: "unit_unknown" };
+  }
+  return swap.inProgress
+    ? { status: 409, error: "The harness is being changed on this ClawBox. Try again when that has finished.", code: "harness_swap_running" }
+    : null;
+}
+
 async function postHermesLocalOnly(enabled: boolean) {
   const { HermesLocalOnlyError, hermesLocalOnlyOn, turnHermesLocalOnlyOff, turnHermesLocalOnlyOn } = await import("@/lib/hermes-local-only");
   try {
@@ -409,10 +420,9 @@ async function postHermesLocalOnly(enabled: boolean) {
     // ON over a mode that is on has nothing to do; OFF always runs, so a
     // switch-on that never finished can be left too.
     if (enabled && (await hermesLocalOnlyOn())) return NextResponse.json({ enabled });
-    // The swap asked whether the mode is on before it started; OpenClaw would take over a layer it does not know.
-    if (enabled && (await (await import("@/lib/harness-swap")).swapInProgress()).inProgress) {
-      throw new HermesLocalOnlyError(409, "The harness is being changed on this ClawBox. Try again when that has finished.", "harness_swap_running");
-    }
+    // OpenClaw would take over a layer it does not know.
+    const swap = enabled ? await harnessSwapRefusal() : null;
+    if (swap) throw new HermesLocalOnlyError(swap.status, swap.error, swap.code);
     return NextResponse.json({ enabled, ...(await (enabled ? turnHermesLocalOnlyOn() : turnHermesLocalOnlyOff())) });
   } catch (err) {
     const refused = err instanceof HermesLocalOnlyError ? err : null;
@@ -449,13 +459,8 @@ async function postLocalOnly(request: Request) {
       // Local-only promises that no conversation leaves this box; an external
       // engine is by definition somewhere else (TASK-2376).
       if (await externalEngineSelected()) return externalEngineRefusal();
-      // As on Hermes: the swap asked whether the mode is on before it started.
-      if ((await (await import("@/lib/harness-swap")).swapInProgress()).inProgress) {
-        return NextResponse.json(
-          { error: "The harness is being changed on this ClawBox. Try again when that has finished.", code: "harness_swap_running" },
-          { status: 409 },
-        );
-      }
+      const swap = await harnessSwapRefusal();
+      if (swap) return NextResponse.json({ error: swap.error, code: swap.code }, { status: swap.status });
       const localModel = (await get("local_ai_model")) as string | undefined;
       if (!localModel) {
         return NextResponse.json({ error: "Local AI is not configured" }, { status: 400 });

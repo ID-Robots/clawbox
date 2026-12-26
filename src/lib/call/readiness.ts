@@ -1,3 +1,4 @@
+import { isCloudAiLocked } from "@/lib/ai-cloud-lock";
 import { getActiveHarness } from "@/lib/harness";
 import { hasClawaiToken } from "@/lib/harness/credentials";
 import { transcriptClears } from "@/lib/harness/transcript-store";
@@ -154,16 +155,18 @@ export async function readCallReadiness(
 ): Promise<CallReadiness> {
   const harness = (await getActiveHarness()) === "hermes" ? "hermes" : "openclaw";
   const liveSupported = harness === "openclaw" && !openclawIsAbsent();
+  // GPT-Live is a cloud model: under the local-only lock it is neither asked for nor offered.
+  const locked = await isCloudAiLocked();
   const [settings, canTranscribe, speaks, facts] = await Promise.all([
     readCallSettings(),
     hasClawaiToken().catch(() => false),
     canSpeak(harness),
-    liveSupported
+    liveSupported && !locked
       ? liveFacts(sessionKey, waitMs, fresh)
       : Promise.resolve<LiveFacts>({ live: "unavailable", assistantName: null }),
   ]);
   const live: CallLiveState = facts?.live ?? "pending";
-  const pick = pickCallEngine({ preference: settings.preference, live, canTranscribe, canSpeak: speaks });
+  const pick = pickCallEngine({ preference: locked ? "simple" : settings.preference, live, canTranscribe, canSpeak: speaks });
   return {
     ...pick,
     pending: pick.engine === null && pick.reason === null,
