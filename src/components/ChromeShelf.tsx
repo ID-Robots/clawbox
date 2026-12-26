@@ -17,6 +17,7 @@ import { PhoneNavHandle } from "./PhoneGestureLayer";
 import { PHONE_HANDLE_PX } from "@/lib/phone-gestures";
 import { usePortrait } from "@/lib/use-portrait";
 import DeskGlyph, { useDeskMenu } from "@/components/DeskGlyph";
+import { useDesktopStylePack } from "@/lib/desktop-style";
 
 /** The reasons that put a shield in an at-risk state. `ok` is not among them. */
 type AtRiskReason = Exclude<ProtectionReason, "ok">;
@@ -557,6 +558,10 @@ export default function ChromeShelf({
     e.currentTarget.scrollLeft += e.deltaY * unit;
   };
 
+  // The new look (TASK-3907) has the chat's own flat icon here, as everywhere else.
+  const pack = useDesktopStylePack();
+  const flatCrab = pack?.style === "classic" ? pack.appIcon("clawbox") : null;
+
   // The tray's buttons, for BOTH bars from one list so the two cannot drift:
   // only the glyph sizes differ. The ones the bar can do without carry the
   // `SHED_*` class that a narrow bar hides them by; each is a direct child of
@@ -572,7 +577,7 @@ export default function ChromeShelf({
           title={t("shelf.chat")}
           aria-label={t("shelf.chat")}
         >
-          <img src="/clawbox-crab.png" alt="Chat" className="w-[21px] h-[21px] object-contain" />
+          {flatCrab ? <span className="w-[26px] h-[26px]">{flatCrab}</span> : <img src="/clawbox-crab.png" alt="Chat" className="w-[21px] h-[21px] object-contain" />}
         </button>
       )}
       {renderShieldButton(SHED_LAST)}

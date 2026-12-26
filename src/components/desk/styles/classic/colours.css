@@ -108,3 +108,7 @@ html[data-desk-colours="classic"] {
 }
 /* The desktop's shield, which the shared sheet paints a cold green on the light taskbar. */
 html[data-desk-colours="classic"][data-desk][data-desk-theme="light"] [data-desk-part="shelf"] .text-emerald-300 { color: var(--q-moss); }
+/* The page behind everything: no stars, no nebula. A wallpaper that has them is a picture and keeps them. */
+html[data-desk-colours="classic"] { --background: #1a1918; --foreground: #f5f3ec; }
+html[data-desk-colours="classic"][data-desk-theme="light"] { --background: #f7f5ef; --foreground: #1b1a18; }
+html[data-desk-colours="classic"] { body.bg-stars { background-image: none; } body.bg-nebula::before { content: none; } }

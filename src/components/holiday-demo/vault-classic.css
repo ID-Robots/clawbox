@@ -13,7 +13,12 @@ html[data-vault-look="classic"][data-vault-theme="light"] {
   --v-on-accent: #ffffff; --v-over: #efece4; --v-side: #efece4; --v-soft: #3d3a34; --v-paper: #ffffff; --v-float: 0 16px 40px rgba(45, 40, 30, 0.24); --v-danger: #a43424; color-scheme: light;
 }
 html[data-vault-look="classic"] {
-  body { background: var(--bg); }
+  --background: var(--bg);
+  body { background: var(--bg) !important; }
+  body.bg-nebula::before { content: none; }
+  h1, h2, h3, .brand-name { font-family: inherit; font-stretch: normal; }
+  :is(.gate-logo, .brand img) { content: url("./vault-flat.svg"); border-radius: 28.6%; }
+  .gate-logo { margin-inline: auto; }
   h3 { text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 600; }
   h2, .gate-card h1, .brand-name { font-weight: 600; }
   .btn, input, select, textarea, .nav-item, .entry-item, .avatar, .code { border-radius: 8px; }
