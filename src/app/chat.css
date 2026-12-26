@@ -371,6 +371,7 @@
 .chat-tool:hover:not(:disabled) { background: var(--chat-fill-2); color: var(--chat-ink); }
 .chat-tool:disabled { opacity: 0.42; cursor: default; }
 .chat-tool .material-symbols-rounded { font-size: 20px; }
+.chat-call, .chat-call:hover:not(:disabled) { color: var(--chat-accent-ink); }
 .chat-send { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; flex-shrink: 0; padding: 0; border: 0; border-radius: 11px; background: var(--chat-fill-2); color: var(--chat-ink-4); cursor: default; transition: background-color var(--d-2) var(--ease-standard), color var(--d-2) var(--ease-standard), transform var(--d-1) var(--ease-standard); }
 .chat-send[data-ready="true"] { background: var(--chat-accent); color: var(--chat-on-accent); cursor: pointer; }
 .chat-send[data-ready="true"]:hover { background: var(--chat-accent-hover); }
@@ -418,9 +419,9 @@
 
 /* ── The spoken reply, inside a chat surface ────────────────────────────── */
 .chat-surface .spoken-reply-player { border-color: var(--chat-line); background: var(--chat-raised); max-width: 380px; }
-.chat-surface .spoken-reply-play { background: var(--chat-accent); color: var(--chat-on-accent); }
 /* In the owner's bubble, which is only as wide as its words. */
 .chat-user .spoken-reply-player { width: 300px; max-width: 100%; box-sizing: border-box; }
+.chat-surface .spoken-reply-play { background: var(--chat-accent); color: var(--chat-on-accent); }
 .chat-surface .spoken-reply-play:hover:not(:disabled) { background: var(--chat-accent-hover); }
 .chat-surface .spoken-reply-stop { background: var(--chat-fill-2); color: var(--chat-ink); }
 .chat-surface .spoken-reply-stop:hover:not(:disabled) { background: var(--chat-fill-3); }

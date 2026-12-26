@@ -391,12 +391,10 @@ interface PhoneBarProps {
   title?: string
   /** Another conversation is answering, or holds a reply nobody has read. */
   activity?: 'busy' | 'unread' | null
-  /** One control across from the menu: the Call button, where a call is possible. */
-  action?: ReactNode
 }
 
 /** The portrait header: the menu button, and the conversation's title centred. */
-export function ChatPhoneBar({ menuOpen, menuId, onOpenMenu, title, activity, action }: PhoneBarProps) {
+export function ChatPhoneBar({ menuOpen, menuId, onOpenMenu, title, activity }: PhoneBarProps) {
   const tr = useTr()
   const label = tr('chat.phone.menu', 'Menu')
   return (
@@ -442,7 +440,7 @@ export function ChatPhoneBar({ menuOpen, menuId, onOpenMenu, title, activity, ac
       >
         {title}
       </div>
-      {action ?? <span aria-hidden="true" />}
+      <span aria-hidden="true" />
     </div>
   )
 }
@@ -748,11 +746,12 @@ export function ChatModelPill({ label, detail, open, controls, onOpen }: ModelPi
         fontFamily: 'inherit', fontSize: 13.5, fontWeight: 600,
       }}
     >
-      {/* On a narrow phone the effort gives way first: the model is the answer. */}
-      <span style={{ flex: '0 1 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</span>
-      {detail && (
-        <span style={{ flex: '0 100 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 500, color: 'var(--chat-ink-3)' }}>{detail}</span>
-      )}
+      {/* On a narrow phone the effort gives way first, whole: it wraps to a line
+          that is not shown. The model is the answer. */}
+      <span style={{ display: 'flex', flexWrap: 'wrap', columnGap: 5, minWidth: 0, height: 20, lineHeight: '20px', overflow: 'hidden' }}>
+        <span style={{ maxWidth: '100%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</span>
+        {detail && <span style={{ whiteSpace: 'nowrap', fontWeight: 500, color: 'var(--chat-ink-3)' }}>{detail}</span>}
+      </span>
       <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 18, flexShrink: 0, color: 'var(--chat-ink-3)' }}>expand_more</span>
     </button>
   )

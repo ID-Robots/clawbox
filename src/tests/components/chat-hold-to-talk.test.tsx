@@ -541,6 +541,13 @@ describe("hold to talk", () => {
       await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Listening"));
     };
 
+    it("the Call button stands right after the microphone", async () => {
+      render(<ChatPopup isOpen onClose={() => {}} />);
+      const button = await screen.findByTestId("chat-call");
+      expect(button.previousElementSibling).toBe(await screen.findByTestId("voice-record"));
+      expect(screen.getAllByTestId("chat-call")).toHaveLength(1);
+    });
+
     it.each(["recording", "waiting for the browser's permission"])("pressing Call throws away a composer capture that is %s, and uploads nothing", async (state) => {
       let allow = () => {};
       if (state !== "recording") holdComposerPrompt = new Promise((resolve) => { allow = resolve; });

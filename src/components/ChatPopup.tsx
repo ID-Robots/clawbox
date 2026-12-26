@@ -7328,7 +7328,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // the box must not move this turn — queued until the gateway answers — or
     // the owner into another conversation afterwards (TASK-1364).
     followPendingRef.current = false
-    // Pictures render in the bubble; everything else keeps its 📎 line, because
+    // Pictures and sound render in the bubble; everything else keeps its 📎 line, because
     // a document has nothing to show and a caption alone would refer to nothing.
     //
     // Tested on the STAGED PATH, not on the browser's MIME type, so that the
@@ -9456,7 +9456,6 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           activity={stripActivity}
           summary={!composerOptionsOpen ? pillSummary : undefined}
         >
-          <CallButton call={chatCall} size={32} />
           {renderViewControls(32)}
         </ChatHeaderStrip>
       )}
@@ -9469,7 +9468,6 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           onOpenMenu={() => setPhoneMenuOpen(true)}
           title={messages.length > 0 ? activeTabLabel : undefined}
           activity={stripActivity}
-          action={chatCall.available ? <CallButton call={chatCall} size={44} /> : undefined}
         />
       )}
       <div
@@ -9677,8 +9675,6 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             </svg>
           </button>
         )}
-        {/* On a phone's strip the button is up there already. */}
-        {!fullscreenChat && <CallButton call={chatCall} size={mobile ? 40 : undefined} onPointerDown={stopHeaderDrag} />}
         {/* New tabs open on the main chat's strip; a tab's own window holds one. */}
         {!pinned && (
         <button
@@ -10464,6 +10460,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             )}
           </div>
         )}
+        {mobile && <CallButton call={chatCall} large />}
         {portraitComposer && caps.canTranscribe && renderVoiceButton(true)}
         {mobile && (mobileVoiceAction ? renderVoiceButton(true) : renderSendButton())}
         {/* Portaled and fixed — this wrapper is `display: contents` on desktop
@@ -10505,6 +10502,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             whether this device holds a ClawBox AI credential. Offering the
             button without one would promise something that cannot work. */}
         {caps.canTranscribe && !mobile && renderVoiceButton(false)}
+        {!mobile && <CallButton call={chatCall} />}
         {/* Create: the Coding Agent's New app wizard, right here. The owner
             asked for it beside the attach and microphone buttons — the chat is
             where the handoff lands, so it is where the request should start. */}

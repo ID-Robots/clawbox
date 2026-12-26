@@ -15,7 +15,7 @@ import type { HarnessAdapter, TurnRequest } from "@/lib/harness/transport";
 import { useTr } from "@/lib/i18n-floor";
 
 /**
- * "Call your assistant", as a chat uses it: a button for its header, the view
+ * "Call your assistant", as a chat uses it: a button for its composer, the view
  * of the call that is up, and the cards of the calls that were. Both chats —
  * the desktop's popup and the full page — mount this one hook; everything a
  * call does is behind `useCall`.
@@ -185,33 +185,24 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
 }
 
 /** The header's Call button. `size` is the finger target on a phone; without one it is a desktop header icon. */
-export function CallButton({ call, size, onPointerDown }: {
+export function CallButton({ call, large = false }: {
   call: ChatCall;
-  size?: number;
-  /** The popup's header drags the window: a press on the button must not. */
-  onPointerDown?: (event: React.PointerEvent<HTMLElement>) => void;
+  /** A phone's composer: a thumb's 44px, as the microphone beside it. */
+  large?: boolean;
 }) {
   if (!call.available) return null;
-  const phone = size !== undefined;
   return (
     <button
       type="button"
-      onPointerDown={onPointerDown}
       onClick={call.start}
       disabled={call.busy}
       aria-label={call.label}
       title={call.label}
       data-testid="chat-call"
-      className={phone ? undefined : "text-white/40 hover:text-white hover:bg-white/10"}
-      style={{
-        border: "none", cursor: call.busy ? "default" : "pointer", flexShrink: 0,
-        display: "flex", alignItems: "center", justifyContent: "center",
-        ...(phone
-          ? { width: size, height: size, padding: 0, borderRadius: 12, background: "none", color: call.busy ? "rgba(255,255,255,0.3)" : "rgba(255,255,255,0.75)" }
-          : { padding: 4, borderRadius: 6, opacity: call.busy ? 0.4 : 1 }),
-      }}
+      className="chat-tool chat-call"
+      style={large ? { width: 44, height: 44, borderRadius: 12 } : undefined}
     >
-      <PhoneIcon size={phone ? (size >= 40 ? 21 : 17) : 14} />
+      <PhoneIcon size={large ? 21 : 18} />
     </button>
   );
 }

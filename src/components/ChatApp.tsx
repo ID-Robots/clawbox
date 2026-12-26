@@ -2006,7 +2006,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // A new prompt: the reply still speaking stops; its bubble keeps the clip.
     stopSpokenReply()
 
-    // Pictures render in the bubble; everything else keeps a 📎 line, because a
+    // Pictures and sound render in the bubble; everything else keeps a 📎 line, because a
     // document has nothing to show and a caption alone would refer to nothing.
     //
     // Tested on the STAGED PATH rather than on the browser's MIME type, so the
@@ -2562,7 +2562,6 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           onToggleHeader={setHeaderPeek}
           label={t("chat.title")}
         >
-          <CallButton call={chatCall} size={32} />
           <ChatTextSizeButton open={textSizeOpen} onToggle={() => setTextSizeOpen(open => !open)} controls={TEXT_SIZE_BAR_ID} size={32} />
           <ChatFullscreenButton fullscreen onToggle={() => setFullscreenPref(false)} size={32} />
         </ChatHeaderStrip>
@@ -2601,7 +2600,6 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
               style={{ minHeight: 28, padding: '2px 10px' }}
             >{t("chat.reconnect")}</button>
           )}
-          {!fullscreenChat && <CallButton call={chatCall} size={phone ? 32 : undefined} />}
           {/* A phone outside fullscreen: the text size and the way in. */}
           {phone && !fullscreenChat && (
             <>
@@ -2933,9 +2931,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             hermes={harnessId === 'hermes'}
           />
         )}
+        {phone && <CallButton call={chatCall} large />}
         {phone ? sendButton : (
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
             {attachControls}
+            <CallButton call={chatCall} />
             {chatUser === null && <NewAppToggleButton card={newApp} />}
             <span style={{ flex: 1 }} />
             {sendButton}

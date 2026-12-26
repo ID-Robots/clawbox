@@ -67,7 +67,7 @@ function insecurePage() {
   Object.defineProperty(navigator, "mediaDevices", { value: undefined, configurable: true });
 }
 
-/** A chat reduced to what it gives the call: a header, a view and a conversation. */
+/** A chat reduced to what it gives the call: a button, a view and a conversation. */
 function mountChat(overrides: Partial<ChatCallOptions> = {}, messages: ChatMessage[] = []) {
   const socket = new FakeGatewaySocket();
   const gateway = fakeTalkGateway();
