@@ -2584,11 +2584,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         onMouseEnter={(e) => e.currentTarget.style.color = 'rgba(255,255,255,0.7)'}
         onMouseLeave={(e) => e.currentTarget.style.color = 'rgba(255,255,255,0.35)'}
       >
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        {caps.canAttachImages ? <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
           <circle cx="8.5" cy="8.5" r="1.5" />
           <path d="M21 15l-5-5L5 21" />
-        </svg>
+        </svg> : <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 20 }}>attach_file</span>}
       </button>
       {caps.canAttachImages && <button
         onClick={() => cameraInputRef.current?.click()}

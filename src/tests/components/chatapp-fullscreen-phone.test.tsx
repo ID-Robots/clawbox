@@ -166,7 +166,7 @@ describe("the full-page chat on a phone", () => {
     await connected();
 
     fireEvent.click(await screen.findByTestId("chatapp-composer-options-toggle"));
-    expect(await screen.findByTitle("chat.attachFile")).toBeInTheDocument();
+    expect(await screen.findByTitle("chat.attachFile")).toHaveTextContent("attach_file");
     expect(screen.queryByTitle("chat.takePhoto")).not.toBeInTheDocument();
   });
 
