@@ -11684,7 +11684,10 @@ seed_previous_root_exec_record() {
   [ "$SRC_DIR" != "$PROJECT_DIR" ] || return 0
   local built head previous tmp
   previous="$("$ROOT_EXEC_MANIFEST_HELPER" --previous-path 2>/dev/null || true)"
-  [ -n "$previous" ] && [ ! -e "$previous" ] || return 0
+  [ -n "$previous" ] || return 0
+  # One is here already on a box that had this release, went to a build from
+  # before it and is back: it describes a tree that box has left since.
+  rm -f "$previous"
   built="$(served_build_commit)"
   case "$built" in ""|*[!0-9a-f]*) return 0 ;; esac
   head="$(as_clawbox git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || true)"

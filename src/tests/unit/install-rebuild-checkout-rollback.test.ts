@@ -446,7 +446,18 @@ d("step_rebuild_reboot: root's record follows the checkout back", () => {
       expect(seeded.split("\n").sort()).toEqual(walked.split("\n").sort());
     });
 
+    it("takes it over one left from before the box went to an older release and back", () => {
+      fs.writeFileSync(previous(), `${"0".repeat(64)}  install.sh\n`);
+      git("update-ref", "refs/remotes/origin/beta", newSha);
+      replaceOldHelper();
+      expect(runStep(3).status).toBe(3);
+      expect(git("rev-parse", "HEAD")).toBe(oldSha);
+      const r = manifest("--verify");
+      expect(r.status, r.stderr).toBe(0);
+    });
+
     it("records nothing for a commit no branch of origin holds", () => {
+      fs.writeFileSync(previous(), `${"0".repeat(64)}  install.sh\n`);
       git("update-ref", "refs/remotes/origin/beta", git("rev-parse", `${oldSha}^`));
       replaceOldHelper();
       expect(fs.existsSync(previous())).toBe(false);
