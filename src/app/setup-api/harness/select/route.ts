@@ -10,12 +10,33 @@ import {
 import { refreshHarnessToolsIfSwitched } from "@/lib/harness-mcp-refresh";
 import { CONFIG_ROOT, get } from "@/lib/config-store";
 import { retireOnboardingRitual } from "@/lib/language-persona";
+import { localAiTransitionMark } from "@/lib/local-ai-transition-lock";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 const exec = promisify(execFile);
 
 // Switch the active agent harness (openclaw | hermes) and refresh the shared
 // identity into it. Providers/OAuth are per-harness and untouched here.
+/**
+ * OpenClaw's Local-only mode moved OpenClaw's model, not Hermes', and its cloud
+ * AI lock would stay on there (TASK-4000): the edition swap's rule. The mode is
+ * stored at the end of its switch, so one still running counts.
+ */
+async function localOnlyRefusal(harness: Harness): Promise<NextResponse | null> {
+  if (harness !== "hermes") return null;
+  if (localAiTransitionMark().running) {
+    return NextResponse.json(
+      { error: "Settings → Local AI is still applying a change. Wait for it to finish before changing the harness.", code: "local_ai_changing" },
+      { status: 409 },
+    );
+  }
+  if (!(await get("local_only_mode"))) return null;
+  return NextResponse.json(
+    { error: "Turn off Local-only mode in Settings → Local AI before changing the harness.", code: "local_only_mode" },
+    { status: 409 },
+  );
+}
+
 export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
@@ -61,14 +82,8 @@ export async function POST(request: Request) {
     );
   }
 
-  // OpenClaw's Local-only mode moved OpenClaw's model, not Hermes', and its
-  // cloud AI lock would stay on there (TASK-4000): the edition swap's rule.
-  if ((await get("local_only_mode")) && harness === "hermes") {
-    return NextResponse.json(
-      { error: "Turn off Local-only mode in Settings → Local AI before changing the harness.", code: "local_only_mode" },
-      { status: 409 },
-    );
-  }
+  const refused = await localOnlyRefusal(harness);
+  if (refused) return refused;
 
   // Propagate the canonical identity to both harnesses (OpenClaw real copies +
   // gateway refresh; on Hermes the symlinks ARE the sync — there is no recall
@@ -91,6 +106,10 @@ export async function POST(request: Request) {
       { status: 502 },
     );
   }
+
+  // Asked again: the mode can have gone on during the sync.
+  const refusedNow = await localOnlyRefusal(harness);
+  if (refusedNow) return refusedNow;
 
   // Persist the selection. Identity is already synced, so on a persistence
   // failure the device is in an uncertain state (synced but maybe not flipped);

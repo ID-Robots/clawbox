@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { localAiTransitionMark, withLocalAiTransitionLock } from "@/lib/local-ai-transition-lock";
 
 /**
  * Switching the harness has to reach the agent's own tool list (TASK-715).
@@ -111,6 +112,22 @@ describe("POST /setup-api/harness/select", () => {
     expect(back.status).toBe(200);
   });
 
+  it("nor while the mode is still going on, before or during the identity sync (TASK-4000)", async () => {
+    let finish = () => {};
+    const change = withLocalAiTransitionLock(() => new Promise<void>((done) => { finish = done; }));
+    await vi.waitFor(() => expect(localAiTransitionMark().running).toBe(true));
+    const during = await post("hermes");
+    finish();
+    await change;
+    expect([during.status, (await during.json()).code]).toEqual([409, "local_ai_changing"]);
+
+    // Pressed while the sync runs: free at the first look, on at the second.
+    localOnly.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const late = await post("hermes");
+    expect([late.status, (await late.json()).code]).toEqual([409, "local_only_mode"]);
+    expect(setActiveHarness).not.toHaveBeenCalled();
+  });
+
   it("asks for nothing when the owner re-selects the harness already running", async () => {
     // The reload respawns every MCP child and invalidates the model's prompt
     // cache; a save that moved nothing must not buy that.
@@ -139,6 +156,7 @@ describe("POST /setup-api/harness/select", () => {
     // Both requests are inside their identity sync before either persists.
     holdSync = true;
     const toHermes = post("hermes");
+    await vi.waitFor(() => expect(pendingSyncs).toHaveLength(1));
     const toOpenclaw = post("openclaw");
     await vi.waitFor(() => expect(pendingSyncs).toHaveLength(2));
 
