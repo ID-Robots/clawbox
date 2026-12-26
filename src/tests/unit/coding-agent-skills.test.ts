@@ -213,6 +213,59 @@ describe("a run with one bundled skill switched on", () => {
   });
 });
 
+/** The skills added to the first one: the folder's name, the project it was adapted from, that project's licence there. */
+const BUNDLED: [id: string, source: string, licence: string][] = [
+  ["frontend-design", "anthropics/skills", "Apache License"],
+  ["webapp-testing", "anthropics/skills", "Apache License"],
+  ["mcp-builder", "anthropics/skills", "Apache License"],
+  ["web-artifacts-builder", "anthropics/skills", "Apache License"],
+  ["skill-creator", "anthropics/skills", "Apache License"],
+  ["theme-factory", "anthropics/skills", "Apache License"],
+  ["systematic-debugging", "obra/superpowers", "MIT License"],
+  ["test-driven-development", "obra/superpowers", "MIT License"],
+  ["writing-plans", "obra/superpowers", "MIT License"],
+  ["requesting-code-review", "obra/superpowers", "MIT License"],
+]; // BUNDLED
+
+describe.each(BUNDLED)("the bundled skill %s", (id, source, licence) => {
+  it("is listed, off until it is switched on, and then reaches a run alone", async () => {
+    expect((await lib.getCodingAgentStatus()).skills[id]).toBe(false);
+    const argv = await argvOf({ "pref:ui_coding_skills": true, coding_agent_skills: [id] });
+    expect(fs.readdirSync(path.join(base, "plugin", "skills"))).toEqual([id]);
+    expect(argv.filter((arg) => arg.startsWith("Skill("))).toEqual([`Skill(clawbox:${id})`]);
+    expect(valueOf(argv, "--append-system-prompt")).toContain(`part of the task: clawbox:${id}. Load`);
+  });
+
+  it("is one file a run can load, with its licence and source commit beside it", () => {
+    const dir = path.join(process.cwd(), "config", "coding-skills", id);
+    // A run is refused every read in its skills folder: what is not in SKILL.md never reaches it.
+    expect(fs.readdirSync(dir).sort()).toEqual(["NOTICE", "SKILL.md"]);
+    const skill = fs.readFileSync(path.join(dir, "SKILL.md"), "utf-8");
+    expect(skill).toMatch(new RegExp(`^---\\nname: ${id}\\ndescription: .{40,1024}\\n---\\n`));
+    expect(skill).not.toMatch(/superpowers|sub-skill|human partner|\]\(\.?\/?[\w/-]+\.md/i);
+    const notice = fs.readFileSync(path.join(dir, "NOTICE"), "utf-8");
+    expect(notice).toMatch(new RegExp(`Source: {2}https://github\\.com/${source}\\nCommit: {2}[0-9a-f]{40}\\n`));
+    expect(notice).toContain(licence);
+    expect(notice).toContain("Changed for ClawBox coding runs:");
+  });
+});
+
+describe("the bundled set", () => {
+  it("has a folder for every listed skill and no other", async () => {
+    const { CODING_SKILLS } = await import("@/lib/coding-skills");
+    expect(fs.readdirSync(path.join(process.cwd(), "config", "coding-skills")).sort()).toEqual([...CODING_SKILLS].sort());
+    expect(["verification-before-completion", ...BUNDLED.map(([id]) => id)]).toEqual(CODING_SKILLS);
+  });
+
+  it("gives a run exactly the two skills that are switched on", async () => {
+    const { CODING_SKILLS } = await import("@/lib/coding-skills");
+    const two = [CODING_SKILLS[0], CODING_SKILLS[CODING_SKILLS.length - 1]];
+    const argv = await argvOf({ "pref:ui_coding_skills": true, coding_agent_skills: two });
+    expect(fs.readdirSync(path.join(base, "plugin", "skills")).sort()).toEqual([...two].sort());
+    expect(argv.filter((arg) => arg.startsWith("Skill("))).toEqual(two.map((id) => `Skill(clawbox:${id})`));
+  });
+});
+
 describe("a run's own skills folder", () => {
   function make(hooks: string | null = null) {
     const bundled = path.join(base, "bundled");
