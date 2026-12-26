@@ -13,6 +13,7 @@ import { desktopOverlayMounted, quickCaptureRequest, requestCapture, subscribeOv
 import { captureShortcutKeys } from "@/lib/screenshot/shortcuts";
 import { useCanRequestFullscreen, useIsFullscreen } from "@/lib/use-is-fullscreen";
 import BatteryIndicator from "./BatteryIndicator";
+import LauncherIcon from "./LauncherIcon";
 import { PhoneNavHandle } from "./PhoneGestureLayer";
 import { PHONE_HANDLE_PX } from "@/lib/phone-gestures";
 import { usePortrait } from "@/lib/use-portrait";
@@ -631,8 +632,8 @@ export default function ChromeShelf({
           reads it on OpenClaw: the crab keeps the desktop floor. */}
       <div
         data-desk-part="shelf"
-        data-mascot-ground
         data-phone={isMobile || undefined}
+        data-mascot-ground
         className="fixed bottom-0 left-0 right-0 flex items-center justify-center px-2"
         style={{
           // On the main monitor when the desktop is spread over several.
@@ -682,7 +683,7 @@ export default function ChromeShelf({
                 data-testid="shelf-launcher-button"
               >
                 <div className="w-9 h-9 rounded-full flex items-center justify-center bg-gradient-to-br from-white/20 to-white/5 border border-white/10">
-                  <DeskGlyph><span className="material-symbols-rounded text-white/80" style={{ fontSize: 20 }}>apps</span></DeskGlyph>
+                  <LauncherIcon size={20} className="text-white/80" />
                 </div>
               </button>
             </div>}
@@ -725,7 +726,7 @@ export default function ChromeShelf({
           data-testid="shelf-launcher-button"
         >
           <div className="w-10 h-10 rounded-full flex items-center justify-center bg-gradient-to-br from-white/20 to-white/5 border border-white/10">
-            <DeskGlyph><span className="material-symbols-rounded text-white/80" style={{ fontSize: 22 }}>apps</span></DeskGlyph>
+            <LauncherIcon size={22} className="text-white/80" />
           </div>
         </button>
 

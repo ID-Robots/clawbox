@@ -244,6 +244,9 @@ describe("ChromeShelf", () => {
     render(<ChromeShelf {...baseProps} />);
 
     expect(screen.getAllByTestId("shelf-launcher-button")).toHaveLength(1);
+    // The claw is drawn, not nine squares out of the icon font.
+    expect(screen.getByTestId("shelf-launcher-button").querySelector("svg")).not.toBeNull();
+    expect(screen.getByTestId("shelf-launcher-button")).toHaveTextContent("");
     expect(screen.getAllByRole("button", { name: EN["shelf.appLauncher"] })).toHaveLength(1);
   });
 
