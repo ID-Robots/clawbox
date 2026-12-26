@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { EventEmitter } from "events";
 
 /**
  * The STREAMED transport's failure text, which #515 never reached.
@@ -28,6 +29,7 @@ const openTurnMock = vi.hoisted(() => vi.fn());
 const spawnMock = vi.hoisted(() => vi.fn());
 const appendMock = vi.hoisted(() => vi.fn());
 const readTurnMock = vi.hoisted(() => vi.fn());
+const trialMock = vi.hoisted(() => vi.fn());
 
 // Only the OPENING is faked, for the reason the sibling suite gives: the
 // route's recovery path turns on `isQuietStreamError`, and a hand-written
@@ -37,6 +39,10 @@ vi.mock("@/lib/hermes-dashboard-turn", async (importOriginal) => ({
   openDashboardTurn: openTurnMock,
 }));
 vi.mock("child_process", () => ({ spawn: spawnMock }));
+vi.mock("@/lib/trial", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/trial")>()),
+  isTrialBox: trialMock,
+}));
 vi.mock("@/lib/harness/transcript-store", () => ({ appendTranscript: appendMock }));
 // The billing read answers "" here: nothing in this file is about the served
 // pair, and a module mock that omits an export the route imports fails as a
@@ -55,6 +61,7 @@ vi.mock("@/lib/harness/media-root", () => ({
   chatMediaRoot: vi.fn(async () => `/tmp/clawbox-dashboard-error-media-${process.pid}`),
 }));
 vi.mock("@/lib/hermes-model-options", () => ({
+  readCurrentFromCli: async () => null,
   getModelOptions: vi.fn(async () => null),
   isAllowedProvider: vi.fn(() => true),
   isPairAllowed: vi.fn(() => true),
@@ -62,6 +69,7 @@ vi.mock("@/lib/hermes-model-options", () => ({
 }));
 
 import { POST } from "@/app/setup-api/hermes/chat/route";
+import { TRIAL_AI_CAP_TEXT } from "@/lib/clawai-allowance";
 
 /** A turn handle that settles exactly as the dashboard said it did. */
 function fakeTurn(opts: { text?: string; status?: string; error?: string; fail?: Error }) {
@@ -124,6 +132,8 @@ beforeEach(() => {
   appendMock.mockResolvedValue(true);
   readTurnMock.mockReset();
   readTurnMock.mockResolvedValue(null);
+  trialMock.mockReset();
+  trialMock.mockResolvedValue(false);
 });
 
 describe("a streamed turn that failed", () => {
@@ -200,5 +210,56 @@ describe("a streamed turn that failed", () => {
     }));
     const { shown } = await failureOf(await POST(post({ message: "Hey" })));
     expect(shown.length).toBeLessThanOrEqual(400);
+  });
+
+  // TASK-4016: what the pinned Hermes makes of the ClawBox AI proxy's 403 for a
+  // trial whose allowance is spent. No code, and two addresses, which the URL
+  // rule would drop the whole line for.
+  const CAP = "custom rejected your API key, so the model can't be reached. Update it in Settings → Providers, or run `hermes setup` in a terminal.\n\n"
+    + "Provider said: HTTP 403: ClawBox AI is paused: this trial's EUR 5 of AI usage is used up. Order your ClawBox (https://clawbox.com) or choose a plan in the portal (https://clawbox.com/portal/dashboard) to keep going.";
+
+  it.each([
+    ["a settled turn", { status: "error", error: CAP }],
+    ["an error frame", { fail: new Error(CAP) }],
+  ])("passes a trial's spent AI allowance on as its code, and records it in words — %s", async (_name, turn) => {
+    trialMock.mockResolvedValue(true);
+    openTurnMock.mockResolvedValue(fakeTurn(turn));
+    expect(await failureOf(await POST(post({ message: "Hey" })))).toEqual({
+      shown: "HTTP 403: trial_ai_cap_reached",
+      recorded: TRIAL_AI_CAP_TEXT,
+    });
+  });
+
+  // A turn with a picture, or one the dashboard cannot open, runs `hermes chat`.
+  it.each(["stdout", "stderr"] as const)("reads the same refusal off the command line's %s", async (stream) => {
+    trialMock.mockResolvedValue(true);
+    openTurnMock.mockResolvedValue(null);
+    spawnMock.mockImplementation(() => {
+      const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: () => {} });
+      setTimeout(() => {
+        child[stream].emit("data", Buffer.from(CAP));
+        child.emit("close", 1);
+      }, 0);
+      return child;
+    });
+    const res = await POST(post({ message: "Hey" }));
+    expect(spawnMock).toHaveBeenCalled();
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: "HTTP 403: trial_ai_cap_reached" });
+    expect(appendMock.mock.calls.map(([row]) => row).find((row) => row.variant === "error")?.text).toBe(TRIAL_AI_CAP_TEXT);
+  });
+
+  it("still drops that line on a box that is not a trial, and any other line with an address on a trial", async () => {
+    const dropped = { shown: "Hermes chat failed", recorded: "Error: Hermes chat failed" };
+    openTurnMock.mockResolvedValue(fakeTurn({ status: "error", error: CAP }));
+    expect(await failureOf(await POST(post({ message: "Hey" })))).toEqual(dropped);
+    appendMock.mockClear();
+    // The code alone, off a trial: the line as it came, and never the trial's words.
+    openTurnMock.mockResolvedValue(fakeTurn({ status: "error", error: "HTTP 403: trial_ai_cap_reached" }));
+    expect((await failureOf(await POST(post({ message: "Hey" })))).recorded).toBe("Error: HTTP 403: trial_ai_cap_reached");
+    appendMock.mockClear();
+    trialMock.mockResolvedValue(true);
+    openTurnMock.mockResolvedValue(fakeTurn({ status: "error", error: "HTTP 403: Invalid token, see https://clawbox.com/portal" }));
+    expect(await failureOf(await POST(post({ message: "Hey" })))).toEqual(dropped);
   });
 });

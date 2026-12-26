@@ -2657,12 +2657,13 @@ describe("POST /setup-api/ai-models/configure", () => {
     expect(commands).toContain("config set agents.defaults.model.fallbacks [] --json");
   });
 
+  // The first of the two is what stays when the core refuses the backup.
   // Without these the list was empty, or named only the primary itself, and a
   // spent limit ended the turn on `next=none` beside a provider that could answer.
   it.each([
-    ["ClawBox AI is the new primary", { provider: "clawai", apiKey: "claw_token_abc" }, ["deepseek/deepseek-v4-flash", "anthropic/claude-opus-4-8"]],
-    ["the box has neither Local AI nor ClawBox AI", { provider: "openai", apiKey: "sk-openai-key" }, ["anthropic/claude-opus-4-8"]],
-  ])("backs the primary up with another connected provider when %s", async (_when, save, list) => {
+    ["ClawBox AI is the new primary", { provider: "clawai", apiKey: "claw_token_abc" }, ["deepseek/deepseek-v4-flash"], ["deepseek/deepseek-v4-flash", "anthropic/claude-opus-4-8"]],
+    ["the box has neither Local AI nor ClawBox AI", { provider: "openai", apiKey: "sk-openai-key" }, [], ["anthropic/claude-opus-4-8"]],
+  ])("backs the primary up with another connected provider when %s", async (_when, save, first, list) => {
     mockReadOpenClawConfig.mockResolvedValue({
       auth: { profiles: { "anthropic:default": { provider: "anthropic", mode: "api_key" } } },
       models: { providers: { anthropic: { models: [{ id: "claude-opus-4-8", name: "Opus" }] } } },
@@ -2673,7 +2674,7 @@ describe("POST /setup-api/ai-models/configure", () => {
 
     const commands = configSetCommands(vi.mocked(runOpenclawConfigSet), vi.mocked(runOpenclawConfigSetBatch));
     expect(commands.filter((command) => command.includes("agents.defaults.model.fallbacks")))
-      .toEqual([`config set agents.defaults.model.fallbacks ${JSON.stringify(list)} --json`]);
+      .toEqual([first, list].map((models) => `config set agents.defaults.model.fallbacks ${JSON.stringify(models)} --json`));
     // The core refuses a reference to a provider whose plugin is off.
     expect(commands).toContain("config set plugins.entries.anthropic.enabled true --json");
   });

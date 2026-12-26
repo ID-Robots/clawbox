@@ -620,6 +620,11 @@ describe("/setup-api/chat/model", () => {
   // The core tries the fallback list minus the primary, so a list that is empty
   // or names only the model picked ends a rate-limited turn on `next=none`.
   describe("a pick that would leave the core nothing to fall back to", () => {
+    const LOCAL = { local_ai_configured: true, local_ai_provider: "llamacpp", local_ai_model: "llamacpp/gemma4-e2b-it-q4_0" };
+    beforeEach(() => {
+      vi.mocked(getAll).mockResolvedValue({ ai_model_provider: "clawai" });
+    });
+
     const boxWith = (primary: string, fallbacks: string[], extraProfiles: Record<string, unknown> = {}) => {
       const config = {
         auth: {
@@ -660,6 +665,22 @@ describe("/setup-api/chat/model", () => {
     it("names every connected provider, ClawBox AI before the others, so one dead key is not the end of the chain", async () => {
       boxWith("xai/grok-4.7", [], { "xai:default": { provider: "xai", mode: "api_key" } });
       expect(await pick("anthropic/claude-opus-4-8")).toEqual([["anthropic/claude-opus-4-8", "deepseek/deepseek-v4-flash", "xai/grok-4.7"]]);
+    });
+
+    it("names the box's own model alone when Local AI is on, and nothing once that model is picked", async () => {
+      vi.mocked(getAll).mockResolvedValue(LOCAL);
+      boxWith("deepseek/deepseek-v4-flash", []);
+      expect(await pick("anthropic/claude-opus-4-8")).toEqual([[LOCAL.local_ai_model]]);
+
+      vi.mocked(runOpenclawConfigSetBatch).mockClear();
+      boxWith("anthropic/claude-opus-4-8", [LOCAL.local_ai_model]);
+      expect(await pick(LOCAL.local_ai_model)).toEqual([]);
+    });
+
+    it("does not name a local model the owner turned off", async () => {
+      vi.mocked(getAll).mockResolvedValue({ ...LOCAL, local_ai_configured: false });
+      boxWith("deepseek/deepseek-v4-flash", []);
+      expect(await pick("anthropic/claude-opus-4-8")).toEqual([["anthropic/claude-opus-4-8", "deepseek/deepseek-v4-flash"]]);
     });
 
     it("keeps the pick when the core refuses the backup", async () => {

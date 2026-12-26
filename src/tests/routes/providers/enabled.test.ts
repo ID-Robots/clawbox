@@ -220,6 +220,23 @@ describe("the fallback list (TASK-2522)", () => {
       .toEqual(["agents.defaults.model.fallbacks", '["google/gemini-2.5-flash"]', "--json"]);
   });
 
+  it("takes ClawBox's own cloud list back when a local engine is switched on again on Hermes", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "providers-enabled-"));
+    vi.stubEnv("HERMES_HOME", home);
+    try {
+      writeFileSync(path.join(home, "config.yaml"), "fallback_providers:\n  - provider: clawai\n    model: deepseek-v4-flash\n");
+      store.set("hermes_auto_fallbacks", [{ provider: "clawai", model: "deepseek-v4-flash" }]);
+      getActiveHarness.mockResolvedValue("hermes");
+      setProviderEnabled.mockResolvedValue({ ok: true, provider: "clawext" });
+      expect((await asOwner({ provider: "clawext", enabled: true })).status).toBe(200);
+      const { runHermesCli } = await import("@/lib/hermes-cli");
+      expect(vi.mocked(runHermesCli).mock.calls).toEqual([[["config", "set", "fallback_providers", "[]"]]]);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("drops it from Hermes' own list", async () => {
     const home = mkdtempSync(path.join(tmpdir(), "providers-enabled-"));
     vi.stubEnv("HERMES_HOME", home);

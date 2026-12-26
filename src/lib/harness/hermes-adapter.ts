@@ -426,7 +426,8 @@ export class HermesAdapter implements HarnessAdapter {
 
   constructor(
     readonly capabilities: HarnessCapabilities,
-    private readonly context: () => HermesTurnContext,
+    /** `sessionKey`: the conversation asked about; the one on screen when absent. */
+    private readonly context: (sessionKey?: string) => HermesTurnContext,
     /** See the note on the gateway adapter: the narrow call, not `typeof fetch`. */
     private readonly fetchImpl: FetchLike = (input, init) => fetch(input, init),
   ) {}
@@ -491,10 +492,12 @@ export class HermesAdapter implements HarnessAdapter {
     // belong to the conversation the command was typed in — not to whichever
     // one is on screen by then. Nor is it the one on screen when the turn was
     // held before it came here (a trial box getting ClawBox AI ready): a turn
-    // that names its conversation goes to that one, and to that one's role.
-    const { devicePairing, modelsReady, ...shown } = this.context();
-    const ctx = { devicePairing, modelsReady, ...(req.sessionKey === undefined ? shown : { sessionKey: req.sessionKey, ...req.role }) };
-    const typed = req.attachments.length === 0 ? typedResetCommand(req.text) : null;
+    // that names its conversation goes to that one, and to that one's role. A
+    // voice call names no role (it goes on while the owner opens another tab):
+    // the role is then read for the conversation it names.
+    const { devicePairing, modelsReady, ...shown } = this.context(req.sessionKey);
+    const ctx = { devicePairing, modelsReady, ...(req.sessionKey === undefined || !req.role ? shown : { sessionKey: req.sessionKey, ...req.role }) };
+    const typed = req.attachments.length === 0 && !req.callerSpeaks ? typedResetCommand(req.text) : null;
     if (!typed?.tail) return (await this.postTurn(ctx, req, onEvent)).result;
     const started = await this.postTurn(ctx, req);
     // A box that did not start a fresh session answered the message some
@@ -612,6 +615,8 @@ export class HermesAdapter implements HarnessAdapter {
           // agent with no idea what "it" is.
           ...(resumed ? { sessionId: resumed } : {}),
           ...(turnId ? { turnId } : {}),
+          ...(req.callerSpeaks ? { callerSpeaks: true } : {}),
+          ...(req.clears !== undefined ? { clears: req.clears } : {}),
           // An agent role's tab: the turn runs on that role's profile. Read
           // from the context captured above, like the key, so a reply never
           // lands on the role of a tab the owner has since moved to.
@@ -647,7 +652,7 @@ export class HermesAdapter implements HarnessAdapter {
       if (res.status === 499) throw new HarnessError("aborted", "Stopped.");
       if (!res.ok) {
         throw new HarnessError(
-          res.status === 409 || res.status === 400 ? "invalid-input" : "upstream",
+          data?.code === "conversation_cleared" ? "cleared" : res.status === 409 || res.status === 400 ? "invalid-input" : "upstream",
           typeof data?.error === "string" && data.error ? data.error : "Hermes chat failed",
         );
       }

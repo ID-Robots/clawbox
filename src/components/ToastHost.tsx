@@ -3,6 +3,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { screensaverOnScreen } from "@/components/Screensaver";
 import { useT } from "@/lib/i18n";
+import { formatAge } from "@/lib/system-age";
 import { notifyActionLabel, parseNotifyAction, type NotifyAction } from "@/lib/notify-action";
 import { dispatchOpenSettingsSection } from "@/lib/ui-events";
 import { NOTICE_AUTO_HIDE_MS } from "@/lib/use-auto-hide";
@@ -42,7 +43,9 @@ import { setVisibleInterval } from "@/lib/visible-interval";
  * nobody has shown yet (`budgetNotice`, TASK-3655): the ring's entry would be
  * gone after a minute, so that notice is kept on the box instead, shown here
  * as an ordinary toast the next time a desktop is open and visible, and
- * acknowledged once shown.
+ * acknowledged once shown. The assistant's yearly birthday notice
+ * (`birthdayNotice`, TASK-3940) waits on the box the same way, but is claimed
+ * BEFORE it is shown: it comes once, however many desktops are open.
  */
 
 export const TOAST_EVENT = "clawbox:toast";
@@ -63,6 +66,9 @@ const BUDGET_NOTICE_URL = "/setup-api/coding-agent/machines/budget/notice";
 /** How often a visible desktop asks for the pending cloud budget notice, on top of asking when it opens. */
 const BUDGET_NOTICE_POLL_MS = 60_000;
 const BUDGET_NOTICE_TIMEOUT_MS = 15_000;
+const SYSTEM_AGE_URL = "/setup-api/system/age";
+/** How often a visible desktop asks whether it is the birthday: often enough to come soon after midnight or the screensaver. */
+const BIRTHDAY_POLL_MS = 5 * 60_000;
 /** When a raised notice is looked for on the screen: drawn, and its slide-in over. */
 const BUDGET_NOTICE_DRAWN_MS = 500;
 
@@ -108,8 +114,10 @@ function openNotifyAction(action: NotifyAction): void {
   }
 }
 
-function ToastHost({ onArrive, budgetNotice = false }: { onArrive?: () => void; budgetNotice?: boolean }) {
-  const { t } = useT();
+function ToastHost({ onArrive, budgetNotice = false, birthdayNotice = false }: { onArrive?: () => void; budgetNotice?: boolean; birthdayNotice?: boolean }) {
+  const { t, locale, localeResolved, tableLocale } = useT();
+  // Not before the desktop has its language: the one notice of the year would be in English.
+  const askBirthday = birthdayNotice && localeResolved && tableLocale === locale;
   const [toasts, setToasts] = useState<Toast[]>([]);
   const listRef = useRef<HTMLDivElement>(null);
   // Read at the event rather than subscribed with: the listener stays put.
@@ -117,6 +125,21 @@ function ToastHost({ onArrive, budgetNotice = false }: { onArrive?: () => void; 
   useLayoutEffect(() => {
     onArriveRef.current = onArrive;
   }, [onArrive]);
+  // Read once the box has given the notice out: the gate may have closed since (What's new).
+  const askBirthdayRef = useRef(askBirthday);
+  useLayoutEffect(() => {
+    askBirthdayRef.current = askBirthday;
+  }, [askBirthday]);
+  // Not the effect below's own cleanup: that also runs when the gate closes, and a notice already taken outlives it.
+  const unmounted = useRef(false);
+  useEffect(() => {
+    unmounted.current = false;
+    return () => { unmounted.current = true; };
+  }, []);
+  const birthdayText = useRef<(name: string, years: number) => string>(() => "");
+  useLayoutEffect(() => {
+    birthdayText.current = (name, years) => t("desktop.toast.birthday", { name, age: formatAge({ years, months: 0, days: 0 }, locale) });
+  }, [t, locale]);
   const dismiss = useCallback((id: number) => {
     setToasts((prev) => prev.filter((toast) => toast.id !== id));
   }, []);
@@ -190,6 +213,39 @@ function ToastHost({ onArrive, budgetNotice = false }: { onArrive?: () => void; 
       stop();
     };
   }, [budgetNotice]);
+
+  useEffect(() => {
+    if (!askBirthday) return;
+    let stopped = false;
+    let asking = false;
+    const ask = async () => {
+      if (asking) return;
+      asking = true;
+      try {
+        const res = await fetch(SYSTEM_AGE_URL, { cache: "no-store", signal: AbortSignal.timeout(BUDGET_NOTICE_TIMEOUT_MS) });
+        // Claimed only where it would be seen now; until then it stays due.
+        if (!res.ok || (await res.json())?.age?.birthday !== true || stopped || !toastsInSight()) return;
+        // No timeout: once the box has given the notice out, a late answer is still the one to show.
+        const claim = await fetch(SYSTEM_AGE_URL, { method: "POST" });
+        const notice = claim.ok ? (await claim.json())?.notice : null;
+        if (typeof notice?.name !== "string" || typeof notice.years !== "number") return;
+        // Hidden, covered or held back while the box answered: it is taken, so it is kept here until it can be seen.
+        while (!unmounted.current && (!askBirthdayRef.current || !toastsInSight())) await new Promise((resolve) => setTimeout(resolve, 1000));
+        if (unmounted.current) return;
+        window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message: birthdayText.current(notice.name, notice.years) } }));
+      } catch {
+        // The next tick asks again.
+      } finally {
+        asking = false;
+      }
+    };
+    if (document.visibilityState !== "hidden") void ask();
+    const stop = setVisibleInterval(() => { void ask(); }, BIRTHDAY_POLL_MS);
+    return () => {
+      stopped = true;
+      stop();
+    };
+  }, [askBirthday]);
 
   if (toasts.length === 0) return null;
 

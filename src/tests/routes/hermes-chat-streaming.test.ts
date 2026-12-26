@@ -185,6 +185,21 @@ describe("a streamed chat turn", () => {
     });
   });
 
+  it.each([
+    ["HTTP 429: You've hit your weekly limit", "HTTP 429: You've hit your weekly limit"],
+    ["HTTP 401: invalid key sk-live-abcdef0123456789", undefined],
+  ])("passes a fallback's reason on only when it is fit to show: %s", async (detail, shown) => {
+    const { handle } = fakeTurn({ deltas: ["ok"] });
+    openTurnMock.mockResolvedValue({
+      ...handle,
+      run: async (...args: Parameters<typeof handle.run>) => ({ ...(await handle.run(...args)), fallback: { model: "picked", servedModel: "backup", detail } }),
+    });
+    const events = await readEvents(await POST(post({ message: "Hey" })));
+    const { fallback } = events.at(-1)![1] as { fallback: Record<string, unknown> };
+    expect(fallback).toMatchObject({ model: "picked", servedModel: "backup" });
+    expect(fallback.detail).toBe(shown);
+  });
+
   it("never spawns the CLI when the dashboard took the turn", async () => {
     // The whole saving is the process that is NOT started: ~6 seconds of agent
     // construction before the first request to the model even goes out.

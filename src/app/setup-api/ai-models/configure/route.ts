@@ -2250,11 +2250,15 @@ async function ensureFallbackModel(
       }
 
       // Neither: the other providers the box can chat with, or none.
+      // Cleared first: a backup the core refuses must not leave the stale list.
       const backups = primaryModel ? await readBackupChatModels(primaryModel) : [];
-      await runConfigSetBatch([
-        ...enableProviderPluginOps(backups),
-        ["agents.defaults.model.fallbacks", JSON.stringify(backups), "--json"],
-      ]);
+      await setFallbackModels([]);
+      if (backups.length > 0) {
+        await runConfigSetBatch([
+          ...enableProviderPluginOps(backups),
+          ["agents.defaults.model.fallbacks", JSON.stringify(backups), "--json"],
+        ]);
+      }
       console.log(backups.length > 0
         ? `[AI Config] Configured other connected providers as fallback models: ${logSafe(backups.join(", "))}`
         : "[AI Config] Cleared stale fallback (no enabled local or ClawBox AI backup available)");
@@ -4984,24 +4988,32 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
               console.log(`[AI Config] Configured local fallback model: ${logSafe(localFallback)}`),
           }
         : {
-            ops: [
-              ...enableProviderPluginOps(backups),
-              ["agents.defaults.model.fallbacks", JSON.stringify([CLAWBOX_AI_MODEL, ...backups]), "--json"],
-            ],
-            onApplied: () => console.log(`[AI Config] Configured ClawBox AI${backups.length > 0 ? " and the other connected providers" : ""} as fallback model`),
+            ops: [["agents.defaults.model.fallbacks", JSON.stringify([CLAWBOX_AI_MODEL]), "--json"]],
+            onApplied: () => console.log("[AI Config] Configured ClawBox AI as fallback model"),
             onError: (err) =>
               console.warn(
                 "[AI Config] Failed to configure fallback model:",
                 err instanceof Error ? logSafe(err.message) : err,
               ),
           };
+      // Its own group: a backup the core refuses must not keep the stale list.
+      const backupGroup: ConfigSetGroup | null = backups.length > 0
+        ? {
+            ops: [
+              ...enableProviderPluginOps(backups),
+              ["agents.defaults.model.fallbacks", JSON.stringify([CLAWBOX_AI_MODEL, ...backups]), "--json"],
+            ],
+            onApplied: () => console.log("[AI Config] Added the other connected providers as fallback models"),
+            onError: fallbackGroup.onError,
+          }
+        : null;
       const speechKeyGroup = await clawaiSpeechKeyRefresh(previousClawaiToken, clawboxAiToken);
       const clawboxAiConfigured = await configureClawboxAi(
         false,
         clawboxAiToken,
         {
           requiredOps: [["models.mode", "merge"]],
-          groups: speechKeyGroup ? [fallbackGroup, speechKeyGroup] : [fallbackGroup],
+          groups: [fallbackGroup, backupGroup, speechKeyGroup].filter((group): group is ConfigSetGroup => group !== null),
           // Answered HERE, from the snapshot taken before this request's own
           // `setMany` — see the field's docblock. `previousClawaiToken` is the
           // same value the ClawKeep account-switch guard below reads, so a
