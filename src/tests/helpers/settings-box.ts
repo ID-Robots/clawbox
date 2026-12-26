@@ -1,11 +1,9 @@
-"use client";
-
 /**
  * The part of the pretend box that Settings asks (TASK-3907): invented data for
  * every page, kept in memory, so a switch stays where it was put and a saved
  * thing is still saved on the next look. Nothing reaches a server.
  *
- * Three situations, picked by `?box=` in the address: `calm` (all is well),
+ * Three situations: `calm` (all is well),
  * `attention` (things that wait for the owner) and `trouble` (the box does not
  * answer half of what it is asked, and is offline).
  */

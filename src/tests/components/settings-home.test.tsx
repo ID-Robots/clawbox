@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import SettingsApp, { type UISettings } from "@/components/SettingsApp";
-import { settingsBox, type BoxPerson, type BoxState } from "@/lib/holiday-demo/settings-box";
+import { settingsBox, type BoxPerson, type BoxState } from "@/tests/helpers/settings-box";
 import { _resetSessionUserForTest } from "@/lib/use-session-user";
 import { translations } from "@/lib/translations";
 
-/** Settings' first page and its search, over the demo's pretend box (TASK-3907). */
+/** Settings' first page and its search, over a pretend box (TASK-3907). */
 vi.mock("@/lib/i18n", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/i18n")>()),
   I18nProvider: ({ children }: { children: React.ReactNode }) => children,

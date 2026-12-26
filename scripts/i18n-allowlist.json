@@ -199,44 +199,9 @@
       "reason": "The name of Telegram's own bot."
     },
     {
-      "file": "src/components/holiday-demo/today/SettingsToday.tsx",
-      "text": "ClawBox-Setup",
-      "reason": "The default hotspot SSID, shown as the example value — a network name is not translated."
-    },
-    {
-      "file": "src/components/holiday-demo/today/SettingsToday.tsx",
-      "text": "Next.js + Bun",
-      "reason": "The names of the frameworks the box runs, printed in the About card."
-    },
-    {
       "file": "src/components/SetupWizard.tsx",
       "text": "ClawBox",
       "reason": "The accessible name of the logo link — the product name, read out as-is in every locale."
-    },
-    {
-      "file": "src/components/chat-demo/ChatDemo.tsx",
-      "text": "*",
-      "reason": "The internal review console at /chat-demo: 404 on a production server unless CLAWBOX_CHAT_DEMO=1, reached by no link in the device UI. The chat it frames is the real one, in the language picked there."
-    },
-    {
-      "file": "src/components/desk-mockup/Studio.tsx",
-      "text": "*",
-      "reason": "The internal bar over the desktop mockups at /desktop-mockups: 404 unless the server has CLAWBOX_DESKTOP_MOCKUPS=1, reached by no link in the device UI."
-    },
-    {
-      "file": "src/components/desk-mockup/IconSheet.tsx",
-      "text": "*",
-      "reason": "The icon sheet of the same internal mockup page."
-    },
-    {
-      "file": "src/components/desk-mockup/MockWindow.tsx",
-      "text": "*",
-      "reason": "Sample rows shown in place of an app on the internal mockup pages only."
-    },
-    {
-      "file": "src/components/holiday-demo/HolidayDemo.tsx",
-      "text": "*",
-      "reason": "The internal demo page at /holiday-demo: 404 unless the server has CLAWBOX_HOLIDAY_DEMO=1, reached by no link in the device UI."
     }
   ]
 }

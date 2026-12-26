@@ -17,14 +17,6 @@ const APP_DIR = path.resolve(__dirname, "../../app");
 const NOT_SESSION_PAGES: Record<string, string> = {
   // A public, server-rendered price page — the same for everyone, signed in or not.
   "portal/subscribe/page.tsx": "public plan page, no session",
-  // Made-up conversations against a box scripted inside the page; it reads nobody's session.
-  "chat-demo/page.tsx": "demo, no session",
-  "chat-demo/stage/page.tsx": "demo, no session",
-  // The same for the desktop's mockups and for the page that joins the two.
-  "desktop-mockups/page.tsx": "mockup, no session",
-  "desktop-mockups/shell/page.tsx": "mockup, no session",
-  "holiday-demo/page.tsx": "demo, no session",
-  "holiday-demo/desktop/page.tsx": "demo, no session",
 };
 
 function pages(dir: string): string[] {

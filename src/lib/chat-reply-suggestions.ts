@@ -29,7 +29,7 @@ export interface ReplySuggestionSource {
 }
 
 let pageSource: ReplySuggestionSource | undefined;
-/** The source the demo page (src/components/holiday-demo) puts behind every chat of the desktop. Never set on a box. */
+/** The source behind every chat of the desktop. Nothing sets one yet, so a box's chats offer none. */
 export function setPageReplySource(source: ReplySuggestionSource): void { pageSource = source; }
 export function pageReplySource(): ReplySuggestionSource | undefined { return pageSource; }
 

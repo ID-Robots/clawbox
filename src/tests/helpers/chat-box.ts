@@ -1,15 +1,14 @@
-"use client";
-
 import { applyOps, blankDoc, type ClawdleDoc, type ClawdleOp } from "@/lib/clawdle/model";
 import type { ReplySuggestion, ReplySuggestionEvent, ReplySuggestionSource } from "@/lib/chat-reply-suggestions";
 import type { ChatTabRecord } from "@/lib/chat-tabs";
-import { DEMO_MEDIA, demoPicture, demoVoiceClip } from "./media";
-import type { DemoHarness } from "./protocol";
+
+type DemoHarness = "openclaw" | "hermes";
+const DEMO_MEDIA = "/demo/media";
 
 /**
  * A ClawBox that is not there.
  *
- * The demo runs the REAL chat components, so what it needs to fake is what they
+ * For tests that run the REAL chat components: what they need faked is what those
  * talk to: the OpenClaw gateway's socket, Hermes' streamed turns, and the box's
  * own routes. This class answers all of them inside the page, in the shapes the
  * adapters read, from state a scene sets up. No request leaves the page: a route
@@ -441,7 +440,7 @@ export class DemoBox {
       case "/setup-api/tts/speak": {
         await wait(this.spoken.delay);
         if (this.spoken.refuse) return json({ code: this.spoken.refuse }, { status: 503, headers: { "content-type": "application/json" } });
-        return new Response(demoVoiceClip(), { headers: { "content-type": "audio/wav", "X-ClawBox-Voice-Engine": this.spoken.engine } });
+        return new Response(new Blob(["RIFF"]), { headers: { "content-type": "audio/wav", "X-ClawBox-Voice-Engine": this.spoken.engine } });
       }
       case "/setup-api/chat/transcribe": await wait(this.heard.delay); return json(this.heard.status === 200 ? { text: this.heard.text } : { ...(this.heard.error ? { error: this.heard.error } : {}) }, { status: this.heard.status, headers: { "content-type": "application/json" } });
       case "/setup-api/chat/attachments": return this.stage(init);
@@ -682,14 +681,6 @@ export function installDemoBox(next: DemoBox): void {
   HTMLMediaElement.prototype.play = function demoPlay(this: HTMLMediaElement) {
     return demoBrowser.autoplay ? play.call(this) : Promise.reject(new DOMException("play() needs a gesture", "NotAllowedError"));
   };
-  // Pictures are asked for by the browser itself, past `fetch`: their address is
-  // swapped for the drawing as the element is given it.
-  const setAttribute = Element.prototype.setAttribute;
-  Element.prototype.setAttribute = function demoSetAttribute(this: Element, name: string, value: string) {
-    setAttribute.call(this, name, name === "src" && this instanceof HTMLImageElement ? demoPicture(value) ?? value : value);
-  };
-  const picture = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
-  if (picture?.set) Object.defineProperty(HTMLImageElement.prototype, "src", { ...picture, set(this: HTMLImageElement, value: string) { picture.set?.call(this, demoPicture(String(value)) ?? value); } });
   Object.defineProperty(window, "isSecureContext", { configurable: true, get: () => demoBrowser.microphone !== "absent" });
   // What the desktop around the chat would do, said instead of done.
   const said: Record<string, string> = {
