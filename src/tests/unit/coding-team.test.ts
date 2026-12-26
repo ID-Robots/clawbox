@@ -1198,6 +1198,48 @@ describe("the review loop", () => {
     ]);
     expect(done.alerts).toBe(2);
   });
+
+  const unreadAnswer = { summary: JSON.stringify({ verdict: "accepted", notes: "" }), outputUnread: true };
+  it.each([
+    ["holds a verdict", [unreadAnswer], "run-00000003", []],
+    ["holds no JSON object: its session is never resumed", [{ summary: "Looks great.", outputUnread: true }], "run-00000003", []],
+    ["is missing, for it ended failed", [{ status: "failed", error: "boom", outputUnread: true }], "run-00000003", []],
+    ["is the re-ask's verdict", [{ summary: "Looks great." }, unreadAnswer], "run-00000004", ["run-00000003"]],
+    ["is missing from the re-ask, for it ended failed", [{ summary: "Looks great." }, { ...unreadAnswer, status: "failed" }], "run-00000004", ["run-00000003"]],
+  ])("never takes a verdict from a reviewer whose output was passed over unread after a restart, nor accepts by rule — its answer %s: the task is rejected with an alert saying why, and offered once more", async (_case, answers, reviewer, resumed) => {
+    outcomes = [{ summary: PLAN }, { summary: "index", filesTouched: ["index.html"] }, { summary: "index again", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+    reviews = [...answers];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    const why = `t1 was not accepted: the output of its reviewer (${reviewer}) could not be read after a restart.`;
+    expect(done.log.filter((e) => e.type === "review" && e.task_id === "t1").map((e) => e.message)).toEqual([`Task t1 rejected: ${why}`, "Task t1 accepted"]);
+    expect(done.log.filter((e) => e.type === "alert").map((e) => e.message)).toEqual([`ALERT: ${why}`]);
+    expect(starts.flatMap((s) => (s.resumeRunId ? [s.resumeRunId] : []))).toEqual(resumed);
+    expect(done.tasks[0]).toMatchObject({ attempts: 2, review: { verdict: "accepted" } });
+    expect(done.status).toBe("done");
+  });
+
+  it("does not stop the team at its alert ceiling for reviews passed over unread: each is a review missed, its task offered once more", async () => {
+    const chain = ["index.html", "style.css", "app.js"].map((file, i) => ({ task_description: `Write ${file}`, files_hint: [file], ...(i ? { depends_on: [`t${i}`] } : {}) }));
+    outcomes = [{ summary: JSON.stringify(chain) }];
+    const read = { summary: JSON.stringify({ verdict: "accepted", notes: "" }) };
+    reviews = [unreadAnswer, read, unreadAnswer, read, unreadAnswer, read];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.alerts).toBe(team.MAX_ALERTS);
+    expect(done.error).toBeNull();
+    expect(done.status).toBe("done");
+    expect(done.tasks.map((t) => [t.attempts, t.review?.verdict])).toEqual([[2, "accepted"], [2, "accepted"], [2, "accepted"]]);
+  });
+
+  it("fails the team when both of a task's reviewers were passed over unread: nothing waiting on it ever starts", async () => {
+    outcomes = [{ summary: PLAN }, { summary: "index", filesTouched: ["index.html"] }, { summary: "index again", filesTouched: ["index.html"] }];
+    reviews = [unreadAnswer, { ...unreadAnswer, status: "failed" }];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("failed");
+    expect(done.tasks.map((t) => [t.task_id, t.status, t.review?.verdict])).toEqual([["t1", "rejected", "rejected"], ["t2", "pending", undefined]]);
+  });
 });
 
 /**
@@ -2862,6 +2904,58 @@ describe("picking a team back up after a restart (claimOrphanedTeams, resumeOrph
     expect(done.status).toBe("done");
     expect(done.tasks[0]).toMatchObject({ attempts: 1, review: { verdict: "accepted", notes: "Its acceptance checks passed: 2 passed, 1 unverified. The plan asked for no reviewer run." }, acceptance: { state: "passed", checkerRunId: "run-00000004" } });
     expect(starts.filter((s) => (s.team as { role?: string } | null)?.role === "reviewer")).toHaveLength(0);
+  });
+
+  const noReviewers = { parallelism: 2, review: "none" as const, rationale: "" };
+  it.each([
+    ["reviewer that completed", "reviewer", null, "completed", false],
+    ["reviewer that ended failed", "reviewer", null, "failed", false],
+    ["reviewer's re-ask that completed", "reviewer", null, "completed", true],
+    ["checker that completed", "checker", noReviewers, "completed", false],
+    ["checker that ended failed", "checker", noReviewers, "failed", false],
+  ] as const)("takes nothing from a %s when its output was passed over unread: an alert says why, and a new review decides, its session never resumed", async (_case, who, shape, status, reasked) => {
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    const board = await interruptedWithChecks({ verdict: "accepted", notes: "index is right", checks: results("pass", "fail", "pass") }, shape);
+    const unread = reasked ? "run-00000005" : "run-00000004";
+    if (reasked) {
+      const { saveBoard, loadBoard } = await import("@/lib/coding-team-board");
+      const b = loadBoard(board.id)!;
+      b.runs.push({ id: unread, role: "reviewer", taskId: "t1" });
+      saveBoard(b);
+      seq = 5;
+      runs.set(unread, { ...runs.get("run-00000004")!, id: unread });
+      runs.get("run-00000004")!.summary = "Looks great.";
+    }
+    Object.assign(runs.get(unread)!, { status, outputUnread: true });
+    // t1's new review and t2's go on side by side: the same answer for both.
+    const fresh = { summary: JSON.stringify({ verdict: "accepted", notes: "read afresh", checks: results("pass", "pass", "pass") }) };
+    reviews = [fresh, fresh];
+    team.claimOrphanedTeams();
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(done.log.filter((e) => e.type === "alert").map((e) => e.message)).toEqual([`ALERT: t1 was not accepted: the output of its ${who} (${unread}) could not be read after a restart.`]);
+    const again = starts.filter((s) => (s.team as { role?: string; taskId?: string } | null)?.role === "reviewer" && (s.team as { taskId: string }).taskId === "t1");
+    expect(again).toHaveLength(1);
+    expect(again[0]).not.toHaveProperty("resumeRunId");
+    const t1 = done.tasks[0];
+    expect(["run-00000004", "run-00000005"].slice(0, reasked ? 2 : 1)).not.toContain(t1.reviewRunId);
+    expect(t1).toMatchObject({ attempts: 1, review: { verdict: "accepted", notes: who === "reviewer" ? "read afresh" : "Its acceptance checks passed: 3 passed. The plan asked for no reviewer run." }, acceptance: { state: "passed", rounds: 1, checkerRunId: t1.reviewRunId } });
+  });
+
+  it("offers a task once more, never accepted by rule, when its checker was passed over unread and its record names too few files for a checker", async () => {
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    const board = await interruptedWithChecks({ checks: results("pass", "pass", "pass") }, noReviewers);
+    const { saveBoard, loadBoard } = await import("@/lib/coding-team-board");
+    const b = loadBoard(board.id)!;
+    b.tasks[0].acceptance = { ...b.tasks[0].acceptance!, given: false };
+    saveBoard(b);
+    runs.get("run-00000004")!.outputUnread = true;
+    team.claimOrphanedTeams();
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    const done = await finished(board.id);
+    expect(done.log.filter((e) => e.type === "review" && e.task_id === "t1").map((e) => e.message)[0]).toBe("Task t1 rejected: t1 was not accepted: the output of its checker (run-00000004) could not be read after a restart.");
+    expect(done.tasks[0].attempts).toBe(2);
   });
 
   it("goes on from the plan when the restart came while planning, with the planner the last server started", async () => {
@@ -6194,6 +6288,23 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
       expect(c1).toMatchObject({ extraBrief: CHECKER_BRIEF, provider: "local" });
       // The team's final review is no checker: its role's provider, as before.
       expect(starts.filter((s) => roleOf(s) === "reviewer" && s.extraBrief !== CHECKER_BRIEF).every((s) => !("provider" in s))).toBe(true);
+    });
+
+    it.each([
+      ["checker", { parallelism: 1, review: "final", rationale: "" }, "completed"],
+      ["checker", { parallelism: 1, review: "final", rationale: "" }, "failed"],
+      ["reviewer", undefined, "completed"],
+    ] as const)("judges no check from a %s whose output was passed over unread after a restart (review %o, ended %s): the task is rejected and the next one's results are the record", async (who, shape, status) => {
+      outcomes = [{ summary: CHECKED_PLAN(shape) }, { summary: "index", filesTouched: ["index.html"] }, { summary: "index again", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+      const passed = answer({ verdict: "accepted", notes: "" }, [["pass", "ok"], ["pass", "ok"], ["pass", "ok"]]);
+      reviews = [{ ...passed, status, outputUnread: true }, passed];
+      const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(done.status).toBe("done");
+      const why = `t1 was not accepted: the output of its ${who} (run-00000003) could not be read after a restart.`;
+      expect(done.log.filter((e) => e.type === "review" && e.task_id === "t1").map((e) => e.message)[0]).toBe(`Task t1 rejected: ${why}`);
+      expect(done.log.filter((e) => e.type === "alert").map((e) => e.message)).toEqual([`ALERT: ${why}`]);
+      expect(done.tasks[0]).toMatchObject({ attempts: 2, review: { verdict: "accepted" }, acceptance: { state: "passed", rounds: 1, checkerRunId: "run-00000005" } });
     });
 
     it("writes no failed record for an attempt the owner stopped while the round hook was being asked", async () => {
