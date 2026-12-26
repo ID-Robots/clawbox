@@ -24,6 +24,7 @@ import {
   storedCloudAiLock,
   type CloudAiLockState,
 } from "@/lib/ai-cloud-lock-shared";
+import { withLocalAiTransitionLock } from "@/lib/local-ai-transition-lock";
 
 export * from "@/lib/ai-cloud-lock-shared";
 
@@ -127,7 +128,8 @@ export async function adoptLocalOnlyLock(): Promise<boolean> {
 /** That, asked again until it is settled: the first answer is awaited, a store that fails then must not leave the cloud open once it is back. */
 export async function settleLocalOnlyLock(retryMs = 2_000, retrying = false): Promise<void> {
   try {
-    if (await adoptLocalOnlyLock()) console.log("[ai-cloud-lock] Local-only mode is on: the cloud AI lock is on with it now");
+    // In turn with the switch, which may be turning the mode off just now.
+    if (await withLocalAiTransitionLock(adoptLocalOnlyLock)) console.log("[ai-cloud-lock] Local-only mode is on: the cloud AI lock is on with it now");
   } catch (err) {
     if (!retrying) console.error("[ai-cloud-lock] could not set the lock for Local-only mode yet, trying again:", err instanceof Error ? err.message : err);
     setTimeout(() => void settleLocalOnlyLock(retryMs, true), retryMs).unref();

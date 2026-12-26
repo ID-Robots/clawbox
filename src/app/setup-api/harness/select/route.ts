@@ -123,7 +123,8 @@ export async function POST(request: Request) {
   let previous: Harness;
   try {
     // Asked again, in turn with the mode's switch: it can have gone on during the sync.
-    const persisted = await withLocalAiTransitionLock(async () => (await localOnlyRefusal(harness, true)) ?? (await setActiveHarness(harness, edition)));
+    const persist = async () => (await localOnlyRefusal(harness, true)) ?? (await setActiveHarness(harness, edition));
+    const persisted = await (harness === "hermes" ? withLocalAiTransitionLock(persist) : persist());
     if (typeof persisted !== "string") return persisted;
     previous = persisted;
   } catch (err) {

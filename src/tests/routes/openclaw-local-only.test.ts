@@ -68,6 +68,7 @@ vi.mock("@/lib/stt-remux", async (importOriginal) => ({
 }));
 
 import { adoptLocalOnlyLock, isCloudAiLocked, settleLocalOnlyLock, readCloudAiLock, writeCloudAiLock } from "@/lib/ai-cloud-lock";
+import { withLocalAiTransitionLock } from "@/lib/local-ai-transition-lock";
 import { getAll, setMany } from "@/lib/config-store";
 import { POST } from "@/app/setup-api/local-ai/exclusive/route";
 import { localOnlyRefusal } from "../../../scripts/openclaw-plugins/clawbox-spend-cap/spend-cap.mjs";
@@ -264,6 +265,19 @@ describe("a box whose mode was on before the mode set the lock", () => {
   it("is asked at every start, on an OpenClaw box only, before the server answers", () => {
     const boot = fs.readFileSync(path.join(REPO, "src/instrumentation.ts"), "utf-8");
     expect(boot).toMatch(/if \(!gatewayIsAbsent\(\)\) await settleLocalOnlyLock\(\)/);
+  });
+
+  it("does not come back on when Off is pressed while the lock is still being set", async () => {
+    let release = () => {};
+    const off = withLocalAiTransitionLock(async () => {
+      await new Promise<void>((go) => { release = go; });
+      await setMany({ local_only_mode: undefined, local_only_saved_primary: undefined });
+    });
+    const settling = settleLocalOnlyLock(20);
+    await new Promise((settle) => setTimeout(settle, 20));
+    release();
+    await Promise.all([off, settling]);
+    expect(store()).toEqual({ local_ai_model: LOCAL });
   });
 
   it("is locked while the store cannot be read at that start, and gets the lock once it can", async () => {

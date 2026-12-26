@@ -138,6 +138,15 @@ describe("POST /setup-api/harness/select", () => {
     expect([seen.status, (await seen.json()).code]).toEqual([409, "local_only_mode"]);
     holdSync = false;
 
+    // The way to OpenClaw has nothing to ask the mode, and does not wait for a long Local AI change.
+    let done = () => {};
+    const long = withLocalAiTransitionLock(() => new Promise<void>((finished) => { done = finished; }));
+    expect((await post("openclaw")).status).toBe(200);
+    expect(setActiveHarness).toHaveBeenCalledTimes(1);
+    setActiveHarness.mockClear();
+    done();
+    await long;
+
     // Pressed while the sync runs: free at the first look, on at the second.
     localOnly.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     const late = await post("hermes");
