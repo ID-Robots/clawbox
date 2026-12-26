@@ -91,6 +91,13 @@ describe("chat limits on the relay", () => {
     expect(admit).toHaveBeenCalledTimes(1);
   });
 
+  it("counts a /new that carries a message under the key of a message counted before it, itself once", () => {
+    const admit = vi.fn(() => ({ ok: true }));
+    relay.filterClientFrame(stateWith(admit), send("same", "hello"));
+    for (let i = 0; i < 2; i++) expect(relay.filterClientFrame(stateWith(admit), send("same", "/new something else")).reset).toBeDefined();
+    expect(admit).toHaveBeenCalledTimes(2);
+  });
+
   it("counts two messages whose long keys only begin alike", () => {
     const admit = vi.fn(() => ({ ok: true }));
     const state = stateWith(admit);
