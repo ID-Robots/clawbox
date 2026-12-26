@@ -235,6 +235,22 @@ describe("os_updates_apply", () => {
     expect(held()).toEqual([]);
   });
 
+  it("installs nothing on a disk that is nearly full, and clears the downloads either way", () => {
+    stub("df", 'printf "  Avail\\n1048576\\n"');
+    expect(run("step_os_updates_apply").status).not.toBe(0);
+    expect(status("apply")).toMatchObject({ phase: "failed", step: "download", code: "failed" });
+    expect(status("apply").error).toBe("An update needs 2 GB of free disk space and this box has 1024 MB. Nothing was installed");
+    expect(text("installed")).toContain("curl 7.1");
+    expect(text("apt-calls")).toMatch(/^clean$/m);
+    expect(held()).toEqual([]);
+
+    writeFileSync(at("apt-calls"), "");
+    stub("df", 'printf "  Avail\\n4194304\\n"');
+    const r = run("step_os_updates_apply");
+    expect(r.status, r.stderr).toBe(0);
+    expect(text("apt-calls")).toMatch(/^clean$/m);
+  });
+
   it("unpacks only what is on the disk already", () => {
     expect(run("step_os_updates_apply").status).toBe(0);
     expect(text("apt-calls").split("\n").filter((call) => / upgrade$/.test(call) && !/^-s |--download-only/.test(call)))

@@ -121,8 +121,9 @@ export function osUpdateRunning(): boolean {
 export function osUpdateInstalling(): boolean {
   const action = runningAction();
   if (action !== "check") return action === "apply";
+  // Until this run's own record is past the repair, it may be about to start one.
   const record = readRecord("check");
-  return record?.step === "repair" && alive("check", record);
+  return !record || record.startedAt < Math.floor((runtime.run?.startedAt ?? 0) / 1000) || record.step === "repair";
 }
 
 function resultOf(action: OsUpdateAction): OsUpdateResult | null {

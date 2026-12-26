@@ -5019,7 +5019,8 @@ os_updates_fail_locked() {
 # Everything up to a list of what would be installed.
 os_updates_begin() {
   local units step rc=0
-  OSU_ACTION="$1" OSU_STEP=refresh OSU_STARTED="$(date +%s)" OSU_SETTLED=""
+  # "repair" until recover_dpkg is done: the web server lets no restart land inside it (osUpdateInstalling).
+  OSU_ACTION="$1" OSU_STEP=repair OSU_STARTED="$(date +%s)" OSU_SETTLED=""
   mkdir -p "$OS_UPDATES_DIR"
   chmod 0755 "$OS_UPDATES_DIR"
   exec 8>>"$OS_UPDATES_DIR/lock"
@@ -5041,9 +5042,6 @@ os_updates_begin() {
   if fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock >/dev/null 2>&1; then
     os_updates_fail_locked
   fi
-  # Its own step: the web server lets no restart land inside it (osUpdateInstalling).
-  OSU_STEP=repair
-  os_updates_write running
   recover_dpkg 8>&- || os_updates_fail dpkg "An earlier package install was interrupted and could not be repaired"
   OSU_STEP=refresh
   os_updates_write running
@@ -5159,6 +5157,12 @@ step_os_updates_apply() {
     if [ "$(cat "$list")" != "$listed" ]; then
       os_updates_fail interrupted "The package lists changed during the download. Nothing was installed"
     fi
+    # apt makes sure of the room for the downloads, not for what they unpack to.
+    left="$(df --output=avail -k / | tail -n 1)"
+    if [ "$left" -lt 2097152 ]; then
+      apt-get clean 8>&- || true
+      os_updates_fail failed "An update needs 2 GB of free disk space and this box has $((left / 1024)) MB. Nothing was installed"
+    fi
 
     OSU_STEP=install
     os_updates_write running
@@ -5177,6 +5181,7 @@ step_os_updates_apply() {
     fi
 
     os_updates_settle done
+    apt-get clean 8>&- || true
     echo "  Ubuntu packages installed: $(wc -l < "$list")"
     if [ -e "${CLAWBOX_REBOOT_REQUIRED_FLAG:-/var/run/reboot-required}" ]; then
       echo "  Some of them take effect after a restart"

@@ -156,8 +156,12 @@ describe("POST /setup-api/update/ubuntu", () => {
   it("does not count a check as an install, which a restart has to wait for", async () => {
     let finish = () => {};
     box.startRootStep.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+    record("check", { step: "finish", startedAt: now() - 60 });
     await post("check");
     expect(lib.osUpdateRunning()).toBe(true);
+    // The last run's record says nothing of this one, which may start with a repair.
+    expect(lib.osUpdateInstalling()).toBe(true);
+    record("check", { phase: "running", step: "refresh" });
     expect(lib.osUpdateInstalling()).toBe(false);
     await vi.waitFor(() => expect(box.startRootStep).toHaveBeenCalled());
     finish();
