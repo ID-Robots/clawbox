@@ -425,6 +425,7 @@ d("step_rebuild_reboot: root's record follows the checkout back", () => {
         "write_root_exec_manifest() { :; }",
         "record_provision_failure() { :; }",
         fn("served_build_commit"),
+        fn("git_with_retry"),
         shellFunctionIfPresent(INSTALL_SH, "seed_previous_root_exec_record"),
         fn("install_root_libexec"),
         // The fixture ships none of the other copies, so the verdict is not what counts.

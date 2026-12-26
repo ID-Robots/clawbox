@@ -11685,6 +11685,7 @@ write_root_exec_manifest() {
 seed_previous_root_exec_record() {
   [ "$SRC_DIR" != "$PROJECT_DIR" ] || return 0
   local built head previous work
+  local GIT_RUNNER=()  # root's own git, never the checkout owner's
   previous="$("$ROOT_EXEC_MANIFEST_HELPER" --previous-path 2>/dev/null || true)"
   [ -n "$previous" ] || return 0
   # One is here already on a box that had this release, went to a build from
@@ -11696,15 +11697,17 @@ seed_previous_root_exec_record() {
   head="$(as_clawbox git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || true)"
   [ "$head" != "$built" ] || return 0
   work="$(mktemp -d)" || return 0
-  # Only the three paths are downloaded, and briefly: the update step this runs
-  # in has a time limit of its own.
+  # The commit's folder listing, the branches' commits, then the files of the three
+  # paths: a few MB, where a whole snapshot is some 50.
+  # No negotiation for those: origin would take the commit for all its files.
+  # shellcheck disable=SC2046  # one object id per word
   if git init -q "$work" && git -C "$work" remote add origin "$REPO_URL" \
-    && git -C "$work" config core.sparseCheckout true \
-    && printf '/%s\n' install.sh scripts/ config/ > "$work/.git/info/sparse-checkout" \
-    && timeout 20 git -C "$work" fetch -q --depth=1 --filter=blob:none origin "$built" \
-    && timeout 20 git -C "$work" fetch -q --filter=tree:0 origin main beta \
+    && git_with_retry -C "$work" fetch -q --depth=1 --filter=blob:none origin "$built" \
+    && git_with_retry -C "$work" fetch -q --filter=tree:0 origin main beta \
     && [ -n "$(git -C "$work" for-each-ref --count=1 --contains "$built" refs/remotes/origin/main refs/remotes/origin/beta)" ] \
-    && timeout 40 git -C "$work" checkout -q --detach "$built" \
+    && git_with_retry -C "$work" -c fetch.negotiationAlgorithm=noop fetch -q --no-write-fetch-head --filter=blob:none origin \
+      $(git -C "$work" ls-tree -r "$built" -- install.sh scripts config | awk '{print $3}') \
+    && git -C "$work" checkout -q "$built" -- install.sh scripts config \
     && (cd "$work" && find install.sh scripts config -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > "$previous.new" \
     && chmod 0644 "$previous.new" && mv -f "$previous.new" "$previous"; then
     echo "  Kept root's record of ${built:0:7}, the served build's commit, for a rollback"
