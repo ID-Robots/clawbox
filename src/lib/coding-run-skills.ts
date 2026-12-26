@@ -164,7 +164,13 @@ function withImports(file: string, seen = new Set<string>(), depth = 0): string 
  */
 export function writeRunSkills(dir: string, evidenceDir: string, skills: readonly string[], stateDir: string, hookSettings: string | null, bundled = path.join(CONFIG_ROOT, "config", "coding-skills")): RunSkills {
   const settingsSource = path.join(stateDir, "settings.json");
-  const user = fs.existsSync(settingsSource) ? JSON.parse(fs.readFileSync(settingsSource, "utf-8")) : {};
+  let user: unknown = {};
+  try {
+    if (fs.existsSync(settingsSource)) user = JSON.parse(fs.readFileSync(settingsSource, "utf-8"));
+  } catch (err) {
+    // The caller logs the message, and Node's quotes the text around the fault: the file can hold a key.
+    throw err instanceof SyntaxError ? new Error("the user's settings.json is not valid JSON") : err;
+  }
   // Its patterns name the originals: held against the copy, they would let through what the user keeps out.
   const { claudeMdExcludes } = objectOf(user);
   if (Array.isArray(claudeMdExcludes) && claudeMdExcludes.length > 0) throw new Error("the user's claudeMdExcludes cannot be kept for a copy of their memory files");

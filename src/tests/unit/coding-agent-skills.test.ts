@@ -388,8 +388,9 @@ describe("a run's own skills folder", () => {
   });
 
   it("is refused when the user's settings or hooks cannot be read: their rules are never dropped", async () => {
-    fs.writeFileSync(path.join(home, ".claude-ds", "settings.json"), "{ not json");
-    await expect(make()).rejects.toThrow();
+    fs.writeFileSync(path.join(home, ".claude-ds", "settings.json"), '{"env":{"KEY": sk-secret}}');
+    // In fixed words: Node's own message quotes the file, and it is logged.
+    await expect(make()).rejects.toThrow(/^the user's settings\.json is not valid JSON$/);
     for (const hooks of [["mine"], { Stop: { hooks: ["mine"] } }]) {
       fs.writeFileSync(path.join(home, ".claude-ds", "settings.json"), JSON.stringify({ hooks }));
       await expect(make()).rejects.toThrow("hooks");
