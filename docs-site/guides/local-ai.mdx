@@ -157,6 +157,10 @@ it is on:
   not keep to it. Do not add one that is no copy while the mode is on.
 - Turn it off before you turn Local AI off or change the box to OpenClaw.
 
+On **OpenClaw** the first two points hold as well, for voice notes and pictures sent through
+Telegram and other channels too: where the box has no engine for one, the answer says so. A
+scheduled job you gave a cloud model of its own keeps using it there.
+
 Switching it off brings back the provider, the model and every setting you had, for chats
 started in this box's own window while it was on too. A chat started in a terminal, or in
 the window while Hermes was not reachable the usual way, stays on the local model until you
@@ -167,10 +171,11 @@ mode off once more, that job runs on the restored main model. If switching on ca
 the box goes back to the AI it had. Should that fail too, it tells you what is missing; it is
 still saved, and the next switch puts it back.
 
-On OpenClaw, installing or switching Local AI and the local-only switch take effect without
-restarting the assistant wherever the change can be applied live. Turning Local AI off
-removes only the local model from the fallback list: ClawBox AI, or another cloud model you
-chose, stays as the backup, and a local primary is moved back to a cloud model.
+On OpenClaw, installing or switching Local AI takes effect without restarting the
+assistant wherever the change can be applied live; the local-only switch restarts it,
+which takes about a minute. Turning Local AI off removes only the local model from the
+fallback list: ClawBox AI, or another cloud model you chose, stays as the backup, and a
+local primary is moved back to a cloud model.
 
 Use it when nothing you write may reach an **AI provider**. It does not take the box off the
 internet: web searches, web pages, messages in your channels and the renewal of a sign-in

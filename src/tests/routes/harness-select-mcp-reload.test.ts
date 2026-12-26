@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { localAiTransitionMark, withLocalAiTransitionLock } from "@/lib/local-ai-transition-lock";
 
 /**
  * Switching the harness has to reach the agent's own tool list (TASK-715).
@@ -36,6 +37,12 @@ vi.mock("@/lib/language-persona", () => ({ retireOnboardingRitual: () => retireO
 
 const dashboardRpc = vi.fn(async (_method: string, _params?: unknown) => ({ status: "ok" }) as unknown);
 vi.mock("@/lib/hermes-dashboard-rpc", () => ({ dashboardRpc: (m: string, p: unknown) => dashboardRpc(m, p) }));
+
+const localOnly = vi.fn(async () => false);
+vi.mock("@/lib/config-store", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/config-store")>()),
+  get: async (key: string) => (key === "local_only_mode" ? localOnly() : undefined),
+}));
 
 const execFile = vi.fn();
 /**
@@ -94,6 +101,59 @@ describe("POST /setup-api/harness/select", () => {
     expect(dashboardRpc).toHaveBeenCalledWith("reload.mcp", { confirm: true });
   });
 
+  it("does not leave OpenClaw for Hermes in Local-only mode, which would not hold there (TASK-4000)", async () => {
+    localOnly.mockResolvedValue(true);
+    const res = await post("hermes");
+    const back = await post("openclaw");
+    localOnly.mockResolvedValue(false);
+
+    expect([res.status, (await res.json()).code]).toEqual([409, "local_only_mode"]);
+    expect(setActiveHarness.mock.calls.map(([harness]) => harness)).toEqual(["openclaw"]);
+    expect(back.status).toBe(200);
+  });
+
+  it("nor while the mode is still going on, before or during the identity sync (TASK-4000)", async () => {
+    let finish = () => {};
+    const change = withLocalAiTransitionLock(() => new Promise<void>((done) => { finish = done; }));
+    await vi.waitFor(() => expect(localAiTransitionMark().running).toBe(true));
+    const during = await post("hermes");
+    finish();
+    await change;
+    expect([during.status, (await during.json()).code]).toEqual([409, "local_ai_changing"]);
+
+    // The switch and the last look take turns: one that starts during the sync is waited for, and seen.
+    holdSync = true;
+    const waiting = post("hermes");
+    await vi.waitFor(() => expect(pendingSyncs).toHaveLength(1));
+    let stored = () => {};
+    const switching = withLocalAiTransitionLock(() => new Promise<void>((done) => { stored = done; }));
+    await vi.waitFor(() => expect(localAiTransitionMark().running).toBe(true));
+    pendingSyncs[0]();
+    await new Promise((settle) => setTimeout(settle, 20));
+    expect(setActiveHarness).not.toHaveBeenCalled();
+    localOnly.mockResolvedValueOnce(true);
+    stored();
+    await switching;
+    const seen = await waiting;
+    expect([seen.status, (await seen.json()).code]).toEqual([409, "local_only_mode"]);
+    holdSync = false;
+
+    // The way to OpenClaw has nothing to ask the mode, and does not wait for a long Local AI change.
+    let done = () => {};
+    const long = withLocalAiTransitionLock(() => new Promise<void>((finished) => { done = finished; }));
+    expect((await post("openclaw")).status).toBe(200);
+    expect(setActiveHarness).toHaveBeenCalledTimes(1);
+    setActiveHarness.mockClear();
+    done();
+    await long;
+
+    // Pressed while the sync runs: free at the first look, on at the second.
+    localOnly.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const late = await post("hermes");
+    expect([late.status, (await late.json()).code]).toEqual([409, "local_only_mode"]);
+    expect(setActiveHarness).not.toHaveBeenCalled();
+  });
+
   it("asks for nothing when the owner re-selects the harness already running", async () => {
     // The reload respawns every MCP child and invalidates the model's prompt
     // cache; a save that moved nothing must not buy that.
@@ -122,6 +182,7 @@ describe("POST /setup-api/harness/select", () => {
     // Both requests are inside their identity sync before either persists.
     holdSync = true;
     const toHermes = post("hermes");
+    await vi.waitFor(() => expect(pendingSyncs).toHaveLength(1));
     const toOpenclaw = post("openclaw");
     await vi.waitFor(() => expect(pendingSyncs).toHaveLength(2));
 

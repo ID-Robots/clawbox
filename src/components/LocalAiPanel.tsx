@@ -267,10 +267,10 @@ export default function LocalAiPanel({ active }: { active: boolean; edition: str
   // Three writers, one channel — a voice pick that settled on the default (the
   // tts route's `fallback`), "Use as fallback" posting
   // /setup-api/providers/default, and the local-only switch posting
-  // /setup-api/local-ai/exclusive. The last two apply live on OpenClaw, without
-  // a gateway restart (TASK-1535), and answer `ok` with a `warning` when they
-  // could not: the gateway is restarting to apply the change, or that restart
-  // was refused (a unit masked by an update in flight). Its own channel,
+  // /setup-api/local-ai/exclusive. The last two answer `ok` with a `warning`
+  // when the gateway is restarting to apply the change — the local-only switch
+  // always does that (TASK-4000) — or that restart was refused (a unit masked
+  // by an update in flight). Its own channel,
   // because the red box below is for changes that did NOT happen: a failure
   // painted over a landed change sends the owner to repeat it. Amber, and
   // cleared by the next action.

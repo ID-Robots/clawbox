@@ -121,7 +121,7 @@ describe.skipIf(!hasPython3)("stt-cloud-client.py", () => {
   });
 
   it("sends nothing while the local-only AI lock is on, or its setting cannot be read", async () => {
-    for (const locked of [{ ai_cloud_lock: true }, { ai_cloud_lock: "pinned" }, "{ torn", "[]"]) {
+    for (const locked of [{ ai_cloud_lock: true }, { ai_cloud_lock: "pinned" }, { local_only_mode: true }, "{ torn", "[]"]) {
       store(locked);
       await expectFailure(/local-only AI is on.*nothing was sent/);
     }

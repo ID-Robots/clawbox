@@ -50,6 +50,10 @@ export interface UseHarnessAdapterResult {
    * is what would open an OpenClaw socket on a Hermes device.
    */
   resolved: boolean;
+  /** Ask the box for its facts again: a gateway that came back may have started with other models. */
+  refreshFacts: () => void;
+  /** OpenClaw under the local-only AI lock: no recording goes to ClawBox AI. */
+  cloudAiLocked: boolean;
 }
 
 /**
@@ -99,6 +103,7 @@ async function fetchFacts(signal?: AbortSignal): Promise<ProbedFacts | null> {
     return {
       facts: {
         hasClawaiToken: data.facts?.hasClawaiToken === true,
+        openclawCloudAiLocked: data.facts?.openclawCloudAiLocked === true,
         hermesSupportsImages: data.facts?.hermesSupportsImages === true,
         hermesHasVisionRoute: data.facts?.hermesHasVisionRoute === true,
         openclawCannotSeePictures: data.facts?.openclawCannotSeePictures === true,
@@ -275,7 +280,7 @@ export function useHarnessAdapter(wiring: HarnessWiring): UseHarnessAdapterResul
     [harnessId, capabilities, wiring],
   );
 
-  return { adapter, capabilities, harnessId, resolved };
+  return { adapter, capabilities, harnessId, resolved, refreshFacts: reprobe, cloudAiLocked: facts.openclawCloudAiLocked === true };
 }
 
 /**

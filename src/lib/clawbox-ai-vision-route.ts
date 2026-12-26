@@ -14,13 +14,18 @@
  *     the check clears OUR slot when neither Flash nor the fallback can see,
  *     and leaves an owner's own model, which then answers.
  *
+ * Or, under the local-only AI lock (TASK-4000): the chat runs on the box's own
+ * text-only model, and the lock left that same model to look with.
+ *
  * Any doubt answers false: the attach button OpenClaw always had stays.
  */
+import { isLocalAiModelRef } from "@/lib/ai-cloud-lock-shared";
 import { CLAWBOX_AI_PROVIDER } from "@/lib/clawbox-ai-models";
 
 interface OpenclawConfigLike {
   agents?: { defaults?: { model?: unknown; imageModel?: unknown } };
   models?: { providers?: Record<string, { models?: unknown } | undefined> };
+  tools?: { media?: { models?: unknown } };
 }
 
 function primaryOf(model: unknown): string {
@@ -38,6 +43,14 @@ function hasModel(slot: unknown): boolean {
   const { primary, fallbacks } = slot as { primary?: unknown; fallbacks?: unknown };
   if (typeof primary === "string" && primary.trim()) return true;
   return Array.isArray(fallbacks) && fallbacks.some((ref) => typeof ref === "string" && ref.trim());
+}
+
+/** Besides the picture slot's primary, does anything here look at pictures? */
+function looksElsewhere(cfg: OpenclawConfigLike): boolean {
+  const fallbacks = (cfg.agents?.defaults?.imageModel as { fallbacks?: unknown } | undefined)?.fallbacks;
+  const rows = cfg.tools?.media?.models;
+  return hasModel({ fallbacks })
+    || (Array.isArray(rows) && rows.some((row) => Array.isArray(row?.capabilities) && row.capabilities.includes("image")));
 }
 
 /**
@@ -58,15 +71,18 @@ export function openclawPictureRoute(config: unknown): OpenclawPictureRoute {
   const slash = primary.indexOf("/");
   if (slash <= 0) return "other";
   const provider = primary.slice(0, slash).toLowerCase();
-  if (provider !== CLAWBOX_AI_PROVIDER && provider !== "clawai") return "other";
+  const itself = isLocalAiModelRef(primary) && primaryOf(cfg.agents?.defaults?.imageModel) === primary;
+  if (!itself && provider !== CLAWBOX_AI_PROVIDER && provider !== "clawai") return "other";
   const id = primary.slice(slash + 1);
-  const rows = cfg.models?.providers?.[CLAWBOX_AI_PROVIDER]?.models;
+  const rows = cfg.models?.providers?.[itself ? provider : CLAWBOX_AI_PROVIDER]?.models;
   if (!Array.isArray(rows)) return "other";
   const row = rows.find((entry) => entry && typeof entry === "object" && (entry as { id?: unknown }).id === id) as
     | { input?: unknown }
     | undefined;
   if (!row || !Array.isArray(row.input)) return "other";
   if (row.input.includes("image")) return "direct";
+  // The box's own model in its own picture slot sees nothing; a fallback there, or a row that takes pictures, may.
+  if (itself) return looksElsewhere(cfg) ? "other" : "none";
   return hasModel(cfg.agents?.defaults?.imageModel) ? "tool" : "none";
 }
 

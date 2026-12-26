@@ -20,15 +20,22 @@
 // `before_model_request` is off by default for every plugin: it needs
 // `plugins.entries.clawbox-spend-cap.hooks.allowModelRequest: true` and, like
 // `before_agent_reply`, `hooks.allowConversationAccess: true`;
-// gateway-pre-start.sh writes both when it installs this plugin. Neither
-// handler reads the conversation.
+// gateway-pre-start.sh writes both when it installs this plugin. Neither cap
+// check reads the conversation.
 //
 // The decision is the box's (POST /setup-api/ai-models/spend-caps/gate, with
 // the MCP bearer): it holds the spend reading the Settings card shows. Any
 // fault here lets the call go — a timed-out or throwing handler would FAIL the
 // call, and a cap that cannot be checked must not stop an agent.
 
-import { createGate, primaryModelRef } from "./spend-cap.mjs";
+//
+// It also refuses the tools that need a cloud AI model while Local-only mode is
+// on (TASK-4000), as the Hermes plugin of the same name does: `before_tool_call`,
+// which needs no grant. And a voice note or picture the box could not read then
+// is answered in plain words from `before_agent_reply`; that one looks at the
+// turn's text for the core's own marker and at nothing else.
+
+import { createGate, localOnlyMediaReply, localOnlyRefusal, primaryModelRef } from "./spend-cap.mjs";
 
 /** The plugin id, which must match `openclaw.plugin.json` and the config key. */
 const PLUGIN_ID = "clawbox-spend-cap";
@@ -52,8 +59,10 @@ const clawboxSpendCapPlugin = {
   name: "ClawBox spend caps",
   description: "Refuses an agent's model calls once it reaches a spending cap the owner set in ClawBox.",
   register(api) {
-    api.on("before_agent_reply", async (_event, ctx) => {
+    api.on("before_agent_reply", async (event, ctx) => {
       try {
+        const unread = localOnlyMediaReply(event?.cleanedBody);
+        if (unread) return { handled: true, reply: { text: unread }, reason: "local-only" };
         const agentId = agentOf(ctx);
         const ref = ctx?.modelProviderId
           ? { provider: ctx.modelProviderId, model: ctx.modelId }
@@ -74,6 +83,10 @@ const clawboxSpendCapPlugin = {
       }
       if (!answer.allowed) throw new Error(answer.reason);
       return undefined;
+    });
+    api.on("before_tool_call", async (event) => {
+      const blockReason = localOnlyRefusal(event?.toolName, event?.params, process.env, currentConfig(api));
+      return blockReason ? { block: true, blockReason } : undefined;
     });
   },
 };

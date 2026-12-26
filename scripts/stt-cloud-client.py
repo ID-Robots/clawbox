@@ -66,7 +66,8 @@ def read_json(path):
 
 def cloud_ai_locked():
     store = read_json(STORE)
-    return store is None or store.get("ai_cloud_lock") in (True, "pinned")
+    # The mode by name as well: a box updated with it on has no lock stored until the web server is up (TASK-4000).
+    return store is None or store.get("ai_cloud_lock") in (True, "pinned") or store.get("local_only_mode") is True
 
 
 def text(value):

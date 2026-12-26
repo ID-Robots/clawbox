@@ -3248,11 +3248,19 @@ def _clawai_vision_probe_url():
         try:
             with open(_store_path) as _fh:
                 _store = json.load(_fh)
-            _override = _store.get("clawai_vision_probe_url") if isinstance(_store, dict) else None
-            if isinstance(_override, str) and re.match(r"^https?://", _override.strip(), re.I):
-                return _override.strip()
+        except FileNotFoundError:
+            _store = {}
         except Exception:
-            pass
+            _store = None
+        # Nothing is asked of the cloud under the local-only AI lock, which
+        # `_clawbox_cloud_ai_locked` further down reads by the same rule: a
+        # store that cannot be read is a locked one.
+        if not isinstance(_store, dict) or _store.get("ai_cloud_lock") in (True, "pinned") or _store.get("local_only_mode") is True:
+            _clawai_vision_why.append("not asked: local-only AI is on")
+            return None
+        _override = _store.get("clawai_vision_probe_url")
+        if isinstance(_override, str) and re.match(r"^https?://", _override.strip(), re.I):
+            return _override.strip()
     return _one_model_base if isinstance(_one_model_base, str) and _one_model_base.strip() else "https://clawbox.com/api/ai"
 
 
@@ -3297,7 +3305,7 @@ if _deepseek_is_clawai and _flash_row is not None and isinstance(_one_model_toke
         _flash_look = "blind" if _forced in ("fallback", "none") else ("sees" if _forced == "flash" else "unknown")
     else:
         _probe_base = _clawai_vision_probe_url()
-        _flash_look = _clawai_vision_look(CLAWBOX_AI_FLASH_ID, _one_model_token, _probe_base)
+        _flash_look = _clawai_vision_look(CLAWBOX_AI_FLASH_ID, _one_model_token, _probe_base) if _probe_base else "unknown"
         if _flash_look == "sees":
             _vision_verdict = "flash"
         elif _flash_look == "unknown":
@@ -4141,7 +4149,10 @@ def _clawbox_cloud_ai_locked():
     if not isinstance(_store, dict):
         return True
     _lock = _store.get("ai_cloud_lock")
-    return _lock is True or _lock == "pinned"
+    # Local-only mode holds the lock too (TASK-4000). Asked by name as well: a
+    # box updated with the mode on starts this gateway before, or after, the
+    # web server stores the lock for it (`adoptLocalOnlyLock`).
+    return _lock is True or _lock == "pinned" or _store.get("local_only_mode") is True
 # end of the local-only AI lock reader
 
 
@@ -4349,6 +4360,240 @@ def _is_clawbox_audio_models(_models):
         and len(_models) > 0
         and all(_is_clawbox_audio_model(_entry) for _entry in _models)
     )
+
+
+# ── Pictures, and the owner's own transcription, under the lock (TASK-4000) ──
+#
+# The core looks at a picture or a PDF with `imageModel` / `pdfModel`, and with
+# any provider it has a key for while the picture slot is unset; the rows of
+# `tools.media.models` are asked before either. So under the local-only AI lock
+# the slots name this box's own model, and the cloud rows that are not ClawBox's
+# (the transcription migration below takes those out) leave the list. What was
+# there waits in a file beside the gateway config and comes back when the lock
+# goes, but never over a later pick of the owner's.
+CLAWBOX_LOCAL_AI_PROVIDERS = ("llamacpp", "ollama", "clawlocal", "clawext")  # LOCAL_AI_PROVIDER_IDS, src/lib/ai-cloud-lock-shared.ts
+CLAWBOX_CLOUD_AI_TOOLS = ("image_generate", "video_generate", "music_generate", "x_search")  # CLOUD_AI_TOOLS, clawbox-spend-cap/spend-cap.mjs
+# The transcription CLIs the core knows that run on the box itself (docs/nodes/audio.md); `gemini` is a cloud one.
+CLAWBOX_LOCAL_MEDIA_CLIS = ("whisper", "whisper-cli", "sherpa-onnx-offline")
+# Removed after the gateway config write, as `_clawbox_tts_held_to_remove`.
+_clawbox_media_held_to_remove = None
+
+
+def _clawbox_url_is_local(_url):
+    """`isLocalAiBaseUrl` (src/lib/ai-cloud-lock-shared.ts); keep the two in step."""
+    import ipaddress
+    import re as _re
+    import urllib.parse
+
+    try:
+        _host = (urllib.parse.urlsplit(_url.strip()).hostname or "").lower()
+    except (AttributeError, ValueError):
+        return False
+    try:
+        _ip = ipaddress.ip_address(_host)
+    except ValueError:
+        # A bare number is an address written another way (134744072 is 8.8.8.8), not a name.
+        return not _re.search(r"^(0x[0-9a-f]*|[0-9]+)$", _host) and bool(_re.search(r"^[a-z0-9-]+$|\.(localhost|local|lan|internal|home\.arpa)$", _host))
+    return any(_ip in ipaddress.ip_network(_net) for _net in (
+        "10.0.0.0/8", "127.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10",
+        "::1/128", "fe80::/10", "fc00::/7",
+    ))
+
+
+def _clawbox_model_refs(_slot):
+    """The refs of a model slot, which is one ref or `{primary, fallbacks}`."""
+    _all = [_slot]
+    if isinstance(_slot, dict):
+        _all = [_slot.get("primary")] + (_slot["fallbacks"] if isinstance(_slot.get("fallbacks"), list) else [])
+    return [_ref.strip() for _ref in _all if isinstance(_ref, str) and _ref.strip()]
+
+
+def _clawbox_model_is_local(_ref):
+    """By the provider's name, and by the address the config gives the model, else the provider."""
+    _id, _, _model = _ref.partition("/")
+    if _id not in CLAWBOX_LOCAL_AI_PROVIDERS:
+        return False
+    _providers = cfg["models"].get("providers") if isinstance(cfg.get("models"), dict) else None
+    _entry = _providers.get(_id) if isinstance(_providers, dict) else None
+    _entry = _entry if isinstance(_entry, dict) else {}
+    _models = _entry["models"] if isinstance(_entry.get("models"), list) else []
+    _urls = [_row.get("baseUrl") for _row in _models if isinstance(_row, dict) and _row.get("id") == _model] + [_entry.get("baseUrl")]
+    _url = next((_url for _url in _urls if _url), None)
+    return not _url or _clawbox_url_is_local(_url)
+
+
+def _clawbox_sync_dir(_path):
+    """A renamed file has its name on the disk only once its folder is written through."""
+    import os
+
+    _fd = os.open(_path or ".", os.O_RDONLY)
+    try:
+        os.fsync(_fd)
+    finally:
+        os.close(_fd)
+
+
+def _clawbox_media_lock_pass():
+    import os, time
+
+    global changed, _clawbox_lock_applied, _clawbox_media_held_to_remove
+    _store_path = os.environ.get("CLAWBOX_DEVICE_STORE") or ""
+    if not _store_path:
+        return
+    _held_path = os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), ".media-local-only-held.json")
+    try:
+        with open(_held_path) as _fh:
+            _held = json.load(_fh)
+        if not isinstance(_held, dict):
+            raise ValueError("not an object")
+    except FileNotFoundError:
+        _held = {}
+    except Exception as _exc:
+        # The only copy of what the lock took out: set aside, never written over.
+        _held = {}
+        _aside = "%s.damaged-%d" % (_held_path, int(time.time()))
+        try:
+            os.replace(_held_path, _aside)
+        except OSError:
+            _aside = _held_path
+        print("  WARNING: the picture and transcription models Local-only AI held aside could not be read (%s); they are kept in %s" % (_exc, _aside), file=sys.stderr)
+    _defaults = cfg["agents"].get("defaults") if isinstance(cfg.get("agents"), dict) else None
+    _defaults = _defaults if isinstance(_defaults, dict) else {}
+    _media = cfg["tools"].get("media") if isinstance(cfg.get("tools"), dict) else None
+    _media = _media if isinstance(_media, dict) else {}
+    _rows = _media.get("models") if isinstance(_media.get("models"), list) else []
+    _audio = _media.get("audio") if isinstance(_media.get("audio"), dict) else {}
+    _base = _audio.get("baseUrl")
+    _owner_base = bool(_base) and not str(_base).rstrip("/") == str(globals().get("_clawai_proxy_base_url")).rstrip("/")
+
+    def _stays(_row, _all):
+        if not isinstance(_row, dict):
+            return True
+        if _row.get("provider") in CLAWBOX_LOCAL_AI_PROVIDERS:
+            return _clawbox_url_is_local(_row["baseUrl"]) if _row.get("baseUrl") else _clawbox_model_is_local("%s/%s" % (_row["provider"], _row.get("model")))
+        # Ours goes with the migration below, which takes it only out of a list that is all ours.
+        if _is_clawbox_audio_models(_all) and globals().get("_clawai_openai_route_is_ours") and not _owner_base:
+            return True
+        if _row.get("type") == "cli" or _row.get("command"):
+            # Another command may well be a cloud service's own, and one of ours is ClawBox AI's.
+            if _is_clawbox_audio_model(_row):
+                return not _is_clawbox_cloud_audio_model(_row)
+            return os.path.basename(str(_row.get("command"))) in CLAWBOX_LOCAL_MEDIA_CLIS
+        if _row.get("baseUrl"):
+            return _clawbox_url_is_local(_row["baseUrl"])
+        # Without its own, each kind of media it takes goes to that kind's.
+        _caps = _row.get("capabilities") if isinstance(_row.get("capabilities"), list) else []
+        _kinds = [_media.get(_cap) if isinstance(_cap, str) else None for _cap in _caps]
+        return bool(_kinds) and all(isinstance(_kind, dict) and _clawbox_url_is_local(_kind.get("baseUrl")) for _kind in _kinds)
+
+    if not globals().get("_clawbox_ai_locked"):
+        if not _held:
+            return
+        for _key in ("imageModel", "pdfModel"):
+            _record = _held.get(_key)
+            if not isinstance(_record, dict) or not _defaults.get(_key) or _defaults[_key] not in (_record.get("now"), _record.get("before")):
+                continue
+            _was = _record.get("was")
+            if _key == "imageModel" and "_vision_ref" in globals() and (_clawbox_model_refs(_was) or [""])[0] in ["deepseek/" + _id for _id in (
+                (CLAWBOX_AI_FLASH_ID, CLAWBOX_AI_VISION_FALLBACK_ID) + CLAWBOX_AI_RETIRED_CHAT_IDS + CLAWBOX_AI_RETIRED_VISION_IDS
+            )]:
+                # ClawBox AI's own: back as the vision check above answered now.
+                _was = {_k: _v for _k, _v in _was.items() if _k != "primary"} if isinstance(_was, dict) else {}
+                if _vision_ref:
+                    _was["primary"] = _vision_ref
+            if _was:
+                _defaults[_key] = _was
+            else:
+                _defaults.pop(_key, None)
+        _list = _held.get("models")
+        if isinstance(_list, list):
+            # Without what stayed and the owner took out or changed since, with what
+            # they added; ClawBox's own rows are its to write.
+            _out = _held.get("out") if isinstance(_held.get("out"), list) else []
+            _list = [_row for _row in _list if _row in _rows or _row in _out]
+            _media["models"] = _list + [_row for _row in _rows if _row not in _list and not _is_clawbox_audio_model(_row)]
+            # The section may have gone meanwhile, and these are the only copy.
+            if not isinstance(cfg.get("tools"), dict):
+                cfg["tools"] = {}
+            cfg["tools"]["media"] = _media
+        _tools = cfg.get("tools")
+        if isinstance(_tools, dict) and isinstance(_tools.get("deny"), list) and _held.get("deny"):
+            _tools["deny"] = [_tool for _tool in _tools["deny"] if _tool not in _held["deny"]]
+            if not _tools["deny"]:
+                del _tools["deny"]
+        changed = True
+        _clawbox_media_held_to_remove = _held_path
+        print("  Local-only AI is off: the picture and transcription models it held aside are back")
+        return
+
+    _next = dict(_held)
+    _moved = False
+    # This box's own model: the one the chat answers with, else the Local AI one.
+    _own = _clawbox_model_refs(_defaults.get("model"))[:1]
+    if not (_own and _clawbox_model_is_local(_own[0])):
+        try:
+            with open(_store_path) as _fh:
+                _own = [_ref for _ref in _clawbox_model_refs(json.load(_fh).get("local_ai_model")) if _clawbox_model_is_local(_ref)]
+        except Exception:
+            _own = []
+    if not _own:
+        # The chat itself is on a cloud model here, which is the switch's to move and not this pass's.
+        print("  WARNING: local-only AI is on, but this box has no model of its own set up: the picture models stay as they are", file=sys.stderr)
+    for _key in ("imageModel", "pdfModel"):
+        _now = _defaults.get(_key)
+        _refs = _clawbox_model_refs(_now)
+        # `before`: what this pass had put there last, should the config write after it have failed.
+        _set_by_lock = isinstance(_held.get(_key), dict) and _now in (_held[_key].get("now"), _held[_key].get("before"))
+        if (not _refs and _key == "pdfModel") or not _own:
+            continue
+        if _refs and all(_clawbox_model_is_local(_ref) for _ref in _refs) and not _set_by_lock:
+            continue
+        _want = {"primary": _own[0]}
+        if _now == _want:
+            continue
+        _next[_key] = {"was": _held[_key].get("was"), "now": _want, "before": _now} if _set_by_lock else {"was": _now, "now": _want}
+        cfg.setdefault("agents", {}).setdefault("defaults", {})[_key] = _want
+        _moved = True
+
+    if not all(_stays(_row, _rows) for _row in _rows):
+        _list = _held.get("models") if isinstance(_held.get("models"), list) else []
+        _next["models"] = _rows + [_row for _row in _list if _row not in _rows]
+        # What was taken out, by name: what a row's address is by then may differ.
+        _out = _held.get("out") if isinstance(_held.get("out"), list) else []
+        _next["out"] = _out + [_row for _row in _rows if _row not in _out and not _stays(_row, _rows)]
+        _media["models"] = [_row for _row in _rows if _stays(_row, _rows)]
+        _moved = True
+    # The tools whose model is always a cloud one, out in the core's own list: the
+    # clawbox-spend-cap plugin says why in words, and may fail to load.
+    _tools = cfg.setdefault("tools", {})
+    if isinstance(_tools, dict) and isinstance(_tools.get("deny", []), list):
+        _deny = _tools.get("deny", [])
+        _added = [_tool for _tool in CLAWBOX_CLOUD_AI_TOOLS if _tool not in _deny]
+        if _added:
+            _tools["deny"] = _deny + _added
+            _next["deny"] = [_tool for _tool in _held.get("deny") or [] if _tool not in _added] + _added
+            _moved = True
+    if not _moved:
+        return
+    try:
+        with os.fdopen(os.open(_held_path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as _fh:
+            json.dump(_next, _fh)
+            # On the disk before the config goes on without them: a power cut must not leave this one empty.
+            _fh.flush()
+            os.fsync(_fh.fileno())
+        os.replace(_held_path + ".tmp", _held_path)
+        _clawbox_sync_dir(os.path.dirname(_held_path))
+    except OSError as _exc:
+        # Taking them out would lose them, leaving them in would break the lock:
+        # no start, as when the gateway config itself cannot be written (below).
+        print("  ERROR: local-only AI is on and the picture and transcription models it takes out could not be kept for later (%s); the gateway is not started on them" % _exc, file=sys.stderr)
+        sys.exit(1)
+    changed = True
+    _clawbox_lock_applied = True
+    print("  Local-only AI is on: cloud picture and transcription models held aside")
+
+
+_clawbox_media_lock_pass()
 
 
 def _same_endpoint(_a, _b):
@@ -4688,10 +4933,9 @@ def _clawbox_audio_lock_switch():
         _rows = list(_list) if isinstance(_list, list) else []
     _base = _audio.get("baseUrl")
     _proxy = globals().get("_clawai_proxy_base_url") or ""
-    _owner_route = (
-        isinstance(_base, str) and bool(_base.strip())
-        and not (_proxy and _base.strip().rstrip("/") == _proxy.rstrip("/"))
-    )
+    # The owner's own server, on the box or their network: under the lock no
+    # key is tried at a public one (TASK-4000).
+    _owner_route = _clawbox_url_is_local(_base) and not (_proxy and _base.strip().rstrip("/") == _proxy.rstrip("/"))
     if globals().get("_clawbox_ai_locked") and not _rows and not _owner_route:
         if _audio.get("enabled") is not False:
             if _marker:
@@ -5773,6 +6017,9 @@ if changed:
         tmp_fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(cfg_path), prefix=".openclaw.", suffix=".tmp")
         with os.fdopen(tmp_fd, "w") as f:
             json.dump(cfg, f, indent=2)
+            if globals().get("_clawbox_media_held_to_remove"):
+                f.flush()
+                os.fsync(f.fileno())
         os.replace(tmp_path, cfg_path)
         cfg_written = True
         print("  Updated gateway config")
@@ -5785,6 +6032,13 @@ if changed:
         if globals().get("_clawbox_audio_mark_to_remove"):
             try:
                 os.unlink(globals()["_clawbox_audio_mark_to_remove"])
+            except OSError:
+                pass
+        if globals().get("_clawbox_media_held_to_remove"):
+            try:
+                # Not before the config that has them back is on the disk itself.
+                _clawbox_sync_dir(os.path.dirname(cfg_path))
+                os.unlink(globals()["_clawbox_media_held_to_remove"])
             except OSError:
                 pass
         if globals().get("_lt_written"):
@@ -10697,11 +10951,11 @@ if [ "$CLAWBOX_HOOK_PLUGIN_READY" = "1" ] && [ -n "$CLAWBOX_SPEND_CAP_NODE" ]; t
     const plugin = (await import(`${dir}/index.mjs`)).default;
     const handlers = {};
     plugin.register({ on: (name, fn) => { handlers[name] = fn; }, config: {} });
-    for (const name of ["before_agent_reply", "before_model_request"]) {
+    for (const name of ["before_agent_reply", "before_model_request", "before_tool_call"]) {
       if (typeof handlers[name] !== "function") throw new Error(`no ${name} hook`);
     }
   ' 2>&1; then
-    echo "  WARNING: the installed $CLAWBOX_SPEND_CAP_ID plugin did not load or did not register its hooks — no agent's spending cap is enforced" >&2
+    echo "  WARNING: the installed $CLAWBOX_SPEND_CAP_ID plugin did not load or did not register its hooks — no agent's spending cap is enforced, and Local-only mode does not hold back the cloud AI tools" >&2
   fi
 fi
 

@@ -24,6 +24,9 @@ vi.mock("@/lib/config-store", () => ({
   setMany: vi.fn(async () => {}),
 }));
 
+// Re-aligned after the restart, detached; its own suite covers it.
+vi.mock("@/lib/stt-channel", () => ({ reconcileChannelAudio: vi.fn(async () => false) }));
+vi.mock("@/lib/harness-swap", () => ({ swapInProgress: async () => ({ inProgress: false, target: null }) }));
 // The catalogue is told out-of-band when a restore switches a provider plugin
 // back on; the real module forks `openclaw models list`.
 vi.mock("@/app/setup-api/ai-models/catalog/route", () => ({
@@ -127,7 +130,7 @@ describe("POST /setup-api/local-ai/exclusive — restoring the saved primary and
     body: JSON.stringify({ enabled: false }),
   }));
 
-  it("restores the saved Anthropic primary in ONE batch that switches its plugin on first, and applies it live", async () => {
+  it("restores the saved Anthropic primary in ONE batch that switches its plugin on first, then restarts the gateway", async () => {
     const hot = await import("@/lib/gateway-hot-apply");
     const response = await turnOff();
     const body = await response.json();
@@ -135,32 +138,22 @@ describe("POST /setup-api/local-ai/exclusive — restoring the saved primary and
     expect(body.error).toBeUndefined();
     expect(response.status).toBe(200);
     expect(body.enabled).toBe(false);
-    expect(body.warning).toBeUndefined();
     expect(runOpenclawConfigSetBatch).toHaveBeenCalledTimes(1);
     expect(vi.mocked(runOpenclawConfigSetBatch).mock.calls[0][0]).toEqual([
       ENABLE_OP,
       ["agents.defaults.model.primary", JSON.stringify("anthropic/claude-sonnet-5"), "--json"],
     ]);
     // TASK-1535: the primary, the fallbacks and the plugin switch all
-    // hot-apply. The toggle waits for the gateway to take them, after the
-    // batch, and never restarts it — a restart here was 50 s of dead chat that
-    // ran past what the browser would wait for.
+    // hot-apply, and the toggle waits for the gateway to take them, after the
+    // batch. What follows the cloud AI lock is moved by the gateway's own start
+    // (TASK-4000), so the restart comes last, answered early.
     expect(orderOf(vi.mocked(runOpenclawConfigSetBatch))).toBeLessThan(orderOf(vi.mocked(hot.settleConfigWrite)));
     expect(vi.mocked(hot.settleConfigWrite)).toHaveBeenCalledWith(expect.objectContaining({
       baseline: { hash: "baseline-hash" },
       label: "local-only",
     }));
-    expect(restartGateway).not.toHaveBeenCalled();
-    expect(hot.restartGatewayAnsweringEarly).not.toHaveBeenCalled();
-  });
-
-  it("restarts — answered early — only when the gateway could not take the switch live", async () => {
-    const hot = await import("@/lib/gateway-hot-apply");
-    vi.mocked(hot.settleConfigWrite).mockResolvedValueOnce("restart-required");
-
-    const body = await (await turnOff()).json();
-
-    expect(body.enabled).toBe(false);
+    expect(orderOf(vi.mocked(hot.settleConfigWrite))).toBeLessThan(orderOf(vi.mocked(setMany)));
+    expect(orderOf(vi.mocked(setMany))).toBeLessThan(orderOf(vi.mocked(hot.restartGatewayAnsweringEarly)));
     expect(hot.restartGatewayAnsweringEarly).toHaveBeenCalledTimes(1);
     expect(restartGateway).toHaveBeenCalledWith({ awaitReady: false });
     // `warning` is rendered by LocalAiPanel in its amber "the change landed"
@@ -169,20 +162,18 @@ describe("POST /setup-api/local-ai/exclusive — restoring the saved primary and
     expect(body.warning).not.toMatch(/restart failed|did not come back/i);
   });
 
-  it("adds no restart of its own over a gateway already restarting by itself", async () => {
+  it("restarts over a gateway already restarting by itself, which may have read the lock too early", async () => {
     const hot = await import("@/lib/gateway-hot-apply");
     vi.mocked(hot.settleConfigWrite).mockResolvedValueOnce("gateway-restarting");
 
     const body = await (await turnOff()).json();
 
     expect(body.enabled).toBe(false);
-    expect(hot.restartGatewayAnsweringEarly).not.toHaveBeenCalled();
+    expect(hot.restartGatewayAnsweringEarly).toHaveBeenCalledTimes(1);
     expect(body.warning).toMatch(/restarting/);
   });
 
   it("still says so when the restart was refused, without leaking the CLI error", async () => {
-    const hot = await import("@/lib/gateway-hot-apply");
-    vi.mocked(hot.settleConfigWrite).mockResolvedValueOnce("restart-required");
     vi.mocked(restartGateway).mockRejectedValue(new Error("Unit clawbox-gateway.service is masked."));
 
     const body = await (await turnOff()).json();

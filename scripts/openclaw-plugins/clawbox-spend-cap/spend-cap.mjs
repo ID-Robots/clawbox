@@ -2,6 +2,7 @@
 // (src/tests/unit/spend-cap-plugin.test.ts) can drive it directly. See index.mjs.
 
 import { closeSync, fstatSync, openSync, readFileSync } from "node:fs";
+import { BlockList, isIP } from "node:net";
 import { join } from "node:path";
 
 /** How long one answer of the box stands for the same agent and model: a tool loop asks once per few seconds, not per call. */
@@ -121,6 +122,88 @@ export function createGate({ runtime = "openclaw", readCaps = createCapsReader()
       return answer;
     },
   };
+}
+
+/** Tools whose model is always a cloud one, and tools that look at a picture with the model their call names. */
+const CLOUD_AI_TOOLS = new Set(["image_generate", "video_generate", "music_generate", "x_search"]);
+const PICTURE_TOOLS = new Set(["view_image", "image", "pdf"]);
+
+/**
+ * What keeps the box to its own AI (TASK-4000): its Local-only "mode", the
+ * "lock" without it, or null. Both are read as gateway-pre-start.sh reads them:
+ * a store that is there and cannot be read is locked.
+ */
+function localOnly(env) {
+  try {
+    const store = JSON.parse(readFileSync(join(env.CLAWBOX_ROOT || "/home/clawbox/clawbox", "data", "config.json"), "utf8"));
+    if (!store || typeof store !== "object" || Array.isArray(store)) return "lock";
+    if (store.local_only_mode === true) return "mode";
+    return [true, "pinned"].includes(store.ai_cloud_lock) ? "lock" : null;
+  } catch (err) {
+    return err?.code === "ENOENT" ? null : "lock";
+  }
+}
+
+/** How a refusal starts. Only the mode has a switch to send the owner to. */
+const WHY = { mode: "Local-only mode is on", lock: "This ClawBox is locked to its own AI" };
+
+/** The answer to a voice note or picture no engine of the box's could read. */
+const UNREAD_MEDIA_REPLIES = {
+  Audio: (by) => `${WHY[by]}, and this box could not write out your voice note itself. `
+    + "Install voice input (Whisper) in Settings → Local AI, or send the message as text.",
+  Image: (by) => `${WHY[by]}, and the model on this box could not look at your picture. `
+    + `Describe it in words${by === "mode" ? ", or turn the mode off in Settings → Local AI" : ""}.`,
+};
+
+/**
+ * That answer for this turn, or null. The core marks such an attachment with a
+ * line of its own ("[Audio attachment not analyzed: …]"), which the small model
+ * on the box answers with anything at all.
+ */
+export function localOnlyMediaReply(body, env = process.env) {
+  const kind = /^\[(Audio|Image) attachment (?:not|could not be) analyzed/m.exec(typeof body === "string" ? body : "")?.[1];
+  const by = kind && localOnly(env);
+  return by ? UNREAD_MEDIA_REPLIES[kind](by) : null;
+}
+
+const LOCAL_NETS = new BlockList();
+for (const range of ["10.0.0.0/8", "127.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10", "::1/128", "fe80::/10", "fc00::/7"]) {
+  const [net, bits] = range.split("/");
+  LOCAL_NETS.addSubnet(net, Number(bits), `ipv${isIP(net)}`);
+}
+
+/** `_clawbox_url_is_local` of gateway-pre-start.sh; keep the two in step. */
+function urlIsLocal(url) {
+  try {
+    const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
+    const family = isIP(host);
+    return family ? LOCAL_NETS.check(host, `ipv${family}`) : /^[a-z0-9-]+$|\.(localhost|local|lan|internal|home\.arpa)$/.test(host);
+  } catch {
+    return false;
+  }
+}
+
+/** `_clawbox_model_is_local` there: by the provider's name, and by the address the config gives the model, else the provider. */
+function modelIsLocal(ref, cfg) {
+  const [id] = ref.split("/", 1);
+  if (!["llamacpp", "ollama", "clawlocal", "clawext"].includes(id) || id === ref) return false;
+  const entry = cfg?.models?.providers?.[id];
+  const row = Array.isArray(entry?.models) ? entry.models.find((model) => model?.id === ref.slice(id.length + 1)) : null;
+  const url = row?.baseUrl || entry?.baseUrl;
+  return !url || urlIsLocal(url);
+}
+
+/**
+ * Local-only mode's refusal of one tool call, or null (TASK-4000) — the words of the Hermes plugin's.
+ * @param {any} [cfg] the gateway config in force
+ */
+export function localOnlyRefusal(toolName, params, env = process.env, cfg = null) {
+  const model = PICTURE_TOOLS.has(toolName) && typeof params?.model === "string" ? params.model.trim() : "";
+  if (!CLOUD_AI_TOOLS.has(toolName) && (!model || modelIsLocal(model, cfg))) return null;
+  const by = localOnly(env);
+  if (!by) return null;
+  return `${WHY[by]}, and this needs a cloud AI model. `
+    + (by === "mode" ? "Tell the user it is not available until they turn the mode off in Settings → Local AI." : "Tell the user it is not available here.");
 }
 
 /** `provider/model` of the agent's primary model in openclaw.json (its own, else the defaults'). */

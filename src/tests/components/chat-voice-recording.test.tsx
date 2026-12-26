@@ -133,6 +133,8 @@ class FakeMediaRecorder {
 }
 
 const micTrackStop = vi.fn();
+/** The box is under the local-only AI lock. */
+let locked = false;
 
 /**
  * @param transcripts what the transcribe route answers with, one entry per
@@ -162,7 +164,7 @@ function installFetch(...transcripts: (string | null | Promise<string>)[]) {
           ok: true,
           json: async () => ({
             harness: "openclaw",
-            facts: { hasClawaiToken: true, hermesSupportsImages: false },
+            facts: locked ? { hasClawaiToken: false, openclawCloudAiLocked: true } : { hasClawaiToken: true, hermesSupportsImages: false },
           }),
         };
       }
@@ -283,6 +285,23 @@ describe("chat voice recording", () => {
       return params?.message === "hello";
     })).toBe(true));
     expect((textarea as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("says the recording goes to ClawBox AI, but not under the local-only AI lock, where it does not (TASK-4000)", async () => {
+    installFetch("hello");
+    const { unmount } = render(<ChatPopup isOpen onClose={() => {}} />);
+    await pressRecord(await readyToRecord());
+    expect(screen.getByTestId("voice-privacy")).toBeInTheDocument();
+    unmount();
+
+    locked = true;
+    try {
+      render(<ChatPopup isOpen onClose={() => {}} />);
+      await pressRecord(await readyToRecord());
+      expect(screen.queryByTestId("voice-privacy")).not.toBeInTheDocument();
+    } finally {
+      locked = false;
+    }
   });
 
   it("does not push the deadline back as the recording clock re-renders", async () => {

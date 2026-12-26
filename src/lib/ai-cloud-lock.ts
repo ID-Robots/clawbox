@@ -15,7 +15,7 @@
  */
 
 import { NextResponse } from "next/server";
-import { get, getKnown, getKnownSync, set } from "@/lib/config-store";
+import { get, getKnown, getKnownSync, getKnownMany, set, setMany } from "@/lib/config-store";
 import {
   AI_CLOUD_LOCK_KEY,
   CLOUD_AI_LOCKED_CODE,
@@ -24,6 +24,7 @@ import {
   storedCloudAiLock,
   type CloudAiLockState,
 } from "@/lib/ai-cloud-lock-shared";
+import { withLocalAiTransitionLock } from "@/lib/local-ai-transition-lock";
 
 export * from "@/lib/ai-cloud-lock-shared";
 
@@ -84,6 +85,54 @@ export async function writeCloudAiLock(state: CloudAiLockState): Promise<void> {
     console.error(
       `[cloud-ai-lock] the lock is stored (${state.locked ? "on" : "off"}), but Hermes was not told: until the next web-server start a channel voice note is transcribed where it was before, which can be the cloud of a transcription key set up in Hermes`,
     );
+  }
+}
+
+/**
+ * Was the lock on before the Local-only mode was? The key the Hermes half keeps
+ * too (src/lib/hermes-local-only.ts). On OpenClaw `false` is stored as well:
+ * with no answer at all, the mode went on before it held the lock.
+ */
+const KEPT_LOCK_KEY = "local_only_kept_lock";
+
+/**
+ * The lock's part of switching OpenClaw's Local-only mode (TASK-4000), for the
+ * caller to store in the SAME write as the mode, so the two can never disagree.
+ * Off takes away only the lock On set: one that was on before, or that was
+ * pinned meanwhile, stays.
+ */
+export async function localOnlyLockEntries(enabled: boolean): Promise<Record<string, unknown>> {
+  const now = cloudAiLockFrom(await get(AI_CLOUD_LOCK_KEY));
+  if (enabled) {
+    // `false` with the mode off: an earlier version's Off left our lock behind.
+    const ours = (await get(KEPT_LOCK_KEY)) === false;
+    return { [KEPT_LOCK_KEY]: now.locked && !ours, [AI_CLOUD_LOCK_KEY]: storedCloudAiLock({ locked: true, pinned: now.pinned }) };
+  }
+  const own = (await get(KEPT_LOCK_KEY)) === false && !now.pinned;
+  return { [KEPT_LOCK_KEY]: undefined, ...(own ? { [AI_CLOUD_LOCK_KEY]: undefined } : {}) };
+}
+
+/**
+ * The lock for a box whose Local-only mode was switched on before the mode took
+ * it. Asked at every web-server start, which an update is too; answers whether
+ * it wrote, and throws where the store cannot say or take it.
+ */
+export async function adoptLocalOnlyLock(): Promise<boolean> {
+  const { known, values } = await getKnownMany(["local_only_mode", KEPT_LOCK_KEY]);
+  if (!known) throw new Error("the settings could not be read");
+  if (!values.local_only_mode || values[KEPT_LOCK_KEY] !== undefined) return false;
+  await setMany(await localOnlyLockEntries(true));
+  return true;
+}
+
+/** That, asked again until it is settled: the first answer is awaited, a store that fails then must not leave the cloud open once it is back. */
+export async function settleLocalOnlyLock(retryMs = 2_000, retrying = false): Promise<void> {
+  try {
+    // In turn with the switch, which may be turning the mode off just now.
+    if (await withLocalAiTransitionLock(adoptLocalOnlyLock)) console.log("[ai-cloud-lock] Local-only mode is on: the cloud AI lock is on with it now");
+  } catch (err) {
+    if (!retrying) console.error("[ai-cloud-lock] could not set the lock for Local-only mode yet, trying again:", err instanceof Error ? err.message : err);
+    setTimeout(() => void settleLocalOnlyLock(retryMs, true), retryMs).unref();
   }
 }
 

@@ -8,14 +8,36 @@ import {
   getEditionSource, setActiveHarness, isHarness, harnessHealthy, isSingleHarnessEdition, type Harness,
 } from "@/lib/harness";
 import { refreshHarnessToolsIfSwitched } from "@/lib/harness-mcp-refresh";
-import { CONFIG_ROOT } from "@/lib/config-store";
+import { CONFIG_ROOT, get } from "@/lib/config-store";
 import { retireOnboardingRitual } from "@/lib/language-persona";
+import { localAiTransitionMark, withLocalAiTransitionLock } from "@/lib/local-ai-transition-lock";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 const exec = promisify(execFile);
 
 // Switch the active agent harness (openclaw | hermes) and refresh the shared
 // identity into it. Providers/OAuth are per-harness and untouched here.
+/**
+ * OpenClaw's Local-only mode moved OpenClaw's model, not Hermes', and its cloud
+ * AI lock would stay on there (TASK-4000): the edition swap's rule. The mode is
+ * stored at the end of its switch, so one still running counts, except to a
+ * caller that holds the transition lock itself (`switching`).
+ */
+async function localOnlyRefusal(harness: Harness, switching = false): Promise<NextResponse | null> {
+  if (harness !== "hermes") return null;
+  if (!switching && localAiTransitionMark().running) {
+    return NextResponse.json(
+      { error: "Settings → Local AI is still applying a change. Wait for it to finish before changing the harness.", code: "local_ai_changing" },
+      { status: 409 },
+    );
+  }
+  if (!(await get("local_only_mode"))) return null;
+  return NextResponse.json(
+    { error: "Turn off Local-only mode in Settings → Local AI before changing the harness.", code: "local_only_mode" },
+    { status: 409 },
+  );
+}
+
 export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
@@ -61,6 +83,9 @@ export async function POST(request: Request) {
     );
   }
 
+  const refused = await localOnlyRefusal(harness);
+  if (refused) return refused;
+
   // Propagate the canonical identity to both harnesses (OpenClaw real copies +
   // gateway refresh; on Hermes the symlinks ARE the sync — there is no recall
   // index to rebuild, whatever this comment used to say) BEFORE flipping the
@@ -97,7 +122,11 @@ export async function POST(request: Request) {
   // one harness with the agent's whole tool list built for the other.
   let previous: Harness;
   try {
-    previous = await setActiveHarness(harness, edition);
+    // Asked again, in turn with the mode's switch: it can have gone on during the sync.
+    const persist = async () => (await localOnlyRefusal(harness, true)) ?? (await setActiveHarness(harness, edition));
+    const persisted = await (harness === "hermes" ? withLocalAiTransitionLock(persist) : persist());
+    if (typeof persisted !== "string") return persisted;
+    previous = persisted;
   } catch (err) {
     console.error("[harness/select] failed to persist active harness:", err instanceof Error ? err.message : err);
     return NextResponse.json(
