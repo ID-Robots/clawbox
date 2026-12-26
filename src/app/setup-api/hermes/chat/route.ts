@@ -1592,9 +1592,10 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
   // typed /new or /reset that names no file is answered below without a turn
   // of the model's (the words after it come back as a turn of their own,
   // which is counted then), so it is the one message never counted. One that
-  // names a file — even an empty entry — is a turn, and counts.
+  // names a file — even an empty entry — is a turn, and counts; so are words
+  // said in a call, which are never read as a command.
   const namesFile = [body.imagePaths, body.documentPaths].some((v) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0));
-  const resetOnly = !namesFile && typedResetCommand(message) !== null;
+  const resetOnly = !namesFile && body.callerSpeaks !== true && typedResetCommand(message) !== null;
   // The same message again, under the id it was sent with: the page lost its
   // connection and could not know whether the message arrived (TASK-3965). One
   // that did is followed, or left to the transcript that holds it — never run,

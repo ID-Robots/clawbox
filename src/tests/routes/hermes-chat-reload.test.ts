@@ -314,6 +314,18 @@ describe("the same message sent again after the connection dropped (TASK-3965)",
     expect(questions()).toHaveLength(1);
   });
 
+  it("follows words said in a call that begin like a command: they were run as a turn", async () => {
+    const turn = gatedTurn();
+    const said = { message: "/new ideas for dinner", turnId: "turn-1", callerSpeaks: true };
+    const { reader } = await firstFrames(await POST(post(said)));
+    await reader.cancel();
+
+    const again = await POST(post(said));
+    turn.release();
+    expect(parse(await again.text()).at(-1)?.[1]).toMatchObject({ text: "The first half, and the rest." });
+    expect(openTurnMock).toHaveBeenCalledTimes(1);
+  });
+
   it("leaves one that was answered meanwhile to the history", async () => {
     const turn = gatedTurn();
     const { reader } = await firstFrames(await POST(post({ message: "Write me a long story", turnId: "turn-1" })));

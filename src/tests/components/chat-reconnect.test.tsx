@@ -357,6 +357,7 @@ describe.each([
     await act(async () => { live().drop(); });
     await advance(20_000);
     expect(screen.getByText(/and now the sails/)).toBeVisible();
+    expect(document.querySelectorAll('img[src*="hull.png"]')).toHaveLength(1);
     expect(screen.queryByText(/MEDIA:/)).toBeNull();
   });
 
@@ -574,6 +575,21 @@ describe("the desktop chat's other conversations when its gateway goes away (TAS
     await back();
     expect(sends()).toHaveLength(0);
     expect(screen.queryByTitle("chat.stop")).toBeNull();
+  });
+
+  it("sends nothing to a conversation that was closed while the chat waited out a refusal", async () => {
+    await newTab();
+    await type("write a long story");
+    await type("never mind");
+    box.closeCode = 1008;
+    box.closeReason = "rate limited";
+    await gatewayGone();
+    await act(async () => { fireEvent.click(screen.getByTitle("chat.stop")); });
+    await advance(100);
+    await act(async () => { fireEvent.click(screen.getAllByTestId("chat-tab-close").at(-1)!); });
+    box.up = true;
+    await advance(35_000);
+    expect(sends().map((s) => s.text)).toEqual(["write a long story"]);
   });
 
   it("sends nothing to a conversation another device closed while the gateway was away", async () => {

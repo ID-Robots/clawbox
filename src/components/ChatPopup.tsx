@@ -119,7 +119,7 @@ import { CHAT_TABS_ROUTE, chatOriginKey, cleanTabLabel, conversationToFollow, is
 import { isRoleAgentId, OPEN_AGENT_ROLE_CHAT_EVENT, roleAgentId, type OpenAgentRoleChatDetail } from '@/lib/agent-roles'
 import { AGENT_ROLES_CHANGED_EVENT, readAgentRoles, roleChatDetail } from '@/components/AgentRolesSection'
 import { HarnessError, type HarnessStatus, type TurnEvent, type TurnResult, type HarnessAdapter, type RoleTabIdentity } from '@/lib/harness/transport'
-import { splitMediaDirectives, mediaFileName, mediaUrl, isImageMedia, boundedAudio } from '@/lib/chat-media'
+import { splitMediaDirectives, splitAssistantMedia, mediaFileName, mediaUrl, isImageMedia, boundedAudio, boundedFiles } from '@/lib/chat-media'
 import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
 import { samePlainData } from '@/lib/same-plain-data'
 import { RecordingClock, SpeakingReplyLabel, TurnClock } from '@/components/ChatStatusClocks'
@@ -685,6 +685,13 @@ import {
 // dropped the event as slow) — not as the normal path.
 const IMAGE_GEN_BACKSTOP_MS = 20_000
 const IMAGE_GEN_MAX_WAIT_MS = 4 * 60_000
+
+/** What stays on screen of a reply cut off while it streamed, its pictures and files with it; null when it had said nothing. */
+function keptReply(streamed: string): ChatMessage | null {
+  const { text, images, audio, files } = splitAssistantMedia(dropUnfinishedDirective(streamed))
+  if ((!text.trim() && !images.length && !audio.length && !files.length) || isSentinel(streamingEmailRefsText(text))) return null
+  return { role: 'assistant', text, timestamp: Date.now(), images, audio: boundedAudio(audio), ...(files.length ? { files: boundedFiles(files) } : {}), unconfirmed: true }
+}
 
 // The newest server timestamp currently on screen — the line a later message
 // has to be after to belong to the wait that starts now.
@@ -3801,7 +3808,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             // turn holding text with its directives already gone and the
             // messages it named unopenable for good. The bubble looks the same
             // either way; only what survives an interrupt differs.
-            const text = splitMediaDirectives(extractText(live)).text
+            const raw = extractText(live)
+            const text = splitMediaDirectives(raw).text
             // Sentinels would flash before the final-state filter drops them.
             // Asked of the text as the BUBBLE will show it, not of the buffer:
             // `SENTINEL_RE` anchors the whole string, so once the directives
@@ -3811,6 +3819,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             // keeps the directives and their cards.
             if (text && !isSentinel(streamingEmailRefsText(text)) && !isInterSessionEnvelope(text, live)) {
               applyStreaming(text); setReloadingSkill(false)
+              // What an interrupt keeps still names its pictures and files (`keptReply`).
+              streamingRef.current = raw
               // Short spoken answers start from here, not from the final.
               speakFromStreamRef.current(runIdRef.current, text)
             }
@@ -3994,15 +4004,12 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             // the transcript for good. It can never become a card and the bubble
             // was already hiding it, so the stored turn is what the owner last
             // saw.
-            const kept = dropUnfinishedDirective(streamingRef.current)
+            const kept = keptReply(streamingRef.current)
             applyStreaming('')
-            const keptShown = Boolean(kept.trim()) && !isSentinel(streamingEmailRefsText(kept))
-            if (keptShown) {
-              // Kept through later reads until the box holds a reply for this turn, as in ChatApp.
-              setMessages(msgs => [...msgs, { role: 'assistant', text: kept, timestamp: Date.now(), unconfirmed: true }])
-            }
+            // Kept through later reads until the box holds a reply for this turn, as in ChatApp.
+            if (kept) setMessages(msgs => [...msgs, kept])
             // An answer the stream already spoke stays with what was kept of it.
-            endStreamedSpeechRef.current(runIdRef.current, keptShown ? kept : null)
+            endStreamedSpeechRef.current(runIdRef.current, kept ? kept.text : null)
             // A Stop used to leave the question with nothing under it — no
             // partial answer when none had arrived yet, and no sign the reply
             // was stopped rather than lost (2026-10-13 smoke test).
@@ -7236,10 +7243,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   const endMissedRun = useCallback((run: CutOffRun, last?: ChatMessage['role']) => {
     settleRun(run.key)
     if (runIdRef.current !== run.runId) return
-    const kept = dropUnfinishedDirective(streamingRef.current)
-    if (last !== 'assistant' && kept.trim() && !isSentinel(streamingEmailRefsText(kept))) {
-      setMessages(prev => [...prev, { role: 'assistant', text: kept, timestamp: Date.now(), unconfirmed: true }])
-    }
+    const kept = keptReply(streamingRef.current)
+    if (last !== 'assistant' && kept) setMessages(prev => [...prev, kept])
     // Hermes answers within the turn: a question it left without a word has lost its reply.
     if (last === 'user' && run.ended && !caps.hasLiveConnection) {
       setMessages(prev => [...prev, { role: 'system', text: describeChatFailure(CUT_OFF_REPLY, undefined, failureWordsRef.current), timestamp: Date.now(), failedRun: run.runId }])
@@ -7338,12 +7343,12 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     if ((caps.hasLiveConnection && status !== 'connected') || away) {
       pendingSendsRef.current.push({
         text, attachments: sendAttachments, idempotencyKey,
-        ...(away ? { sessionKey: sessionKeyRef.current, role: roleTabIdentity(sessionKeyRef.current) } : {}),
+        ...(everConnected ? { sessionKey: sessionKeyRef.current, role: roleTabIdentity(sessionKeyRef.current) } : {}),
       })
       return
     }
     void dispatchTurn(text, sendAttachments, idempotencyKey)
-  }, [caps, status, away, dispatchTurn, applyStreaming, roleTabIdentity])
+  }, [caps, status, away, everConnected, dispatchTurn, applyStreaming, roleTabIdentity])
 
   // Send a line the UI composed itself — a voice transcript, or the question
   // that follows a skill change. Both can arrive while the agent is already

@@ -360,7 +360,7 @@ function noteReset(sessionKey, sendKey, counted) {
   const sent = sentIn(sessionKey);
   sent.counted.clear();
   if (!sendKey) return;
-  if (counted) sent.counted.add(`reset:${sendKey}`);
+  if (counted) sent.counted.add(`reset ${sendKey}`);
   remember(sent.resets, sendKey);
 }
 
@@ -418,7 +418,7 @@ function filterClientFrame(state, frame) {
       const typed = typedResetCommand(params.message);
       const { counted } = sentIn(params.sessionKey);
       // Its reset makes the gateway forget the key, so a typed one is counted apart from a message under the same key.
-      const countKey = sendKey && typed ? `reset:${sendKey}` : sendKey;
+      const countKey = sendKey && `${typed ? "reset" : "message"} ${sendKey}`;
       if ((!typed || typed.tail) && !(countKey && counted.has(countKey))) {
         const verdict = state.admitChat();
         if (verdict && verdict.ok === false) return { toClient: chatLimitFrame(id, verdict) };

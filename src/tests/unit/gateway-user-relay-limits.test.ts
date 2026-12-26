@@ -98,6 +98,14 @@ describe("chat limits on the relay", () => {
     expect(admit).toHaveBeenCalledTimes(2);
   });
 
+  it("counts a message whose key is spelled like the entry of a /new counted before it", () => {
+    const admit = vi.fn(() => ({ ok: true }));
+    relay.filterClientFrame(stateWith(admit), send("twin", "/new something else"));
+    const frame = send("twin", "hello");
+    relay.filterClientFrame(stateWith(admit), { ...frame, params: { ...frame.params, idempotencyKey: `reset:${frame.params.idempotencyKey}` } });
+    expect(admit).toHaveBeenCalledTimes(2);
+  });
+
   it("counts two messages whose long keys only begin alike", () => {
     const admit = vi.fn(() => ({ ok: true }));
     const state = stateWith(admit);
