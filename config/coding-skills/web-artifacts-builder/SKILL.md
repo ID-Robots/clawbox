@@ -77,15 +77,22 @@ npm run build
 find dist -type f ! -name index.html
 # addresses in your own source: only links a person clicks and `xmlns` names may be left
 grep -rnE "https?://|[\"'(][[:space:]]*//" src index.html
-# the page in Chrome with everything outside the file refused: prints nothing
-T=$(mktemp -d)
+# hosts named anywhere in the built page, packages included: a link, an `xmlns` name or a text such as react.dev, never something it loads
+grep -oE "https?://[^]/\"'\`<>)[:space:]]+|[\"'\`(][[:space:]]*//[a-zA-Z0-9-]+\.[a-zA-Z0-9.-]+" dist/index.html | sort | uniq -c
+# each screen in Chrome with everything outside the file refused: prints `clean` for each
+CHROME=$(command -v google-chrome-stable || command -v google-chrome); T=$(mktemp -d)
 { echo "<meta http-equiv='Content-Security-Policy' content=\"default-src data: blob: 'unsafe-inline' 'unsafe-eval'\">"; cat dist/index.html; } > $T/page.html
-$(command -v google-chrome-stable || command -v google-chrome) --headless=new --user-data-dir=$T/profile --virtual-time-budget=5000 \
-  --enable-logging=stderr --v=0 --dump-dom "file://$T/page.html" 2>&1 >/dev/null | grep 'Content Security Policy'
+for SCREEN in "#/"; do   # add every other hash the page has: "#/" "#/settings"
+  timeout 60 "$CHROME" --headless=new --user-data-dir=$T/profile --virtual-time-budget=5000 --enable-logging=stderr --v=0 \
+    --dump-dom "file://$T/page.html$SCREEN" > $T/dom 2> $T/log
+  # the rendered page is the proof that it opened, not the exit code: Chrome can crash while it closes
+  if grep -qE 'id="root">([^<]|<[^/])' $T/dom; then grep 'Content Security Policy' $T/log || echo "clean: $SCREEN"
+  else echo "NOT CHECKED: $SCREEN did not open"; tail -n 5 $T/log; fi
+done
 rm -rf "$T"
 ```
 
-The last one also sees what a package brought in, but only for the first screen: the search in the source covers the rest.
+A host you cannot place: `grep -oE '.{80}HOST.{80}' dist/index.html` shows what uses it. A screen without its own hash is not opened here, so for that one the list of hosts is the check. `NOT CHECKED` is not a pass: find out why, or say in the report that it was not checked.
 
 ## 4. Check it, once
 
