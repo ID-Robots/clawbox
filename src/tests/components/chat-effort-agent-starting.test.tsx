@@ -200,6 +200,17 @@ describe("the effort picker while the agent is starting", () => {
     noFaultShown();
   });
 
+  // TASK-4012: the pick that waited for a new box's first turn met its session still being stored.
+  it("asks again, with no error, when the session was still being stored", async () => {
+    patchRefusals.push({ code: "UNAVAILABLE", retryable: true, message: "Session patch failed unexpectedly. Retry the request." });
+    await mountChat();
+    await act(async () => { await new Promise((r) => setTimeout(r, 100)); });
+    noFaultShown();
+    await waitFor(() => expect(patches()).toHaveLength(2), { timeout: 8_000 });
+    await picker("Medium");
+    noFaultShown();
+  });
+
   it("says so once, plainly, when the agent is still not ready at the bound — and frees the picker", async () => {
     for (let i = 0; i < 60; i++) {
       patchRefusals.push({ code: "UNAVAILABLE", message: "agent unavailable", details: { code: "agent-database-inspection-pending" } });

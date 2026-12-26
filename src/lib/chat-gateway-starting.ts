@@ -158,11 +158,14 @@ export function isAgentStartingRefusal(err: unknown): boolean {
  * raised while the send's authority is resolved, before the turn exists): a new
  * box's first chat met it when the owner sent at once, while the chat's own
  * model pick and the setup's config writes landed (TASK-3710), and the message
- * was never answered. Left out on purpose, because asking the same request again does
+ * was never answered. And `sessions.patch`'s own "Session patch failed
+ * unexpectedly. Retry the request.": the chat's model and effort pick, sent as
+ * the first turn of a new box ended and was still being stored (TASK-4012).
+ * Left out on purpose, because asking the same request again does
  * not change them: 'Session "<key>" changed / was deleted while starting
  * work' (the caller's own expectation is stale) and "Session routing changed".
  */
-const SESSION_PREPARATION_CHANGED_TEXT = /\bSession preparation changed; retry\b|\bno longer has its prepared creation source\b|\bSession access facts are unavailable; retry after session storage is ready\b|\bSession storage changed while starting work\b|\bChat session freshness was not prepared; retry\b|\bSession (?:creation publication owner|sharing acquisition) is no longer current\b|\bsession changed before chat\.send; retry the request\b/i;
+const SESSION_PREPARATION_CHANGED_TEXT = /\bSession preparation changed; retry\b|\bno longer has its prepared creation source\b|\bSession access facts are unavailable; retry after session storage is ready\b|\bSession storage changed while starting work\b|\bChat session freshness was not prepared; retry\b|\bSession (?:creation publication owner|sharing acquisition) is no longer current\b|\bsession changed before chat\.send; retry the request\b|\bSession patch failed unexpectedly\. Retry the request\b/i;
 
 /** Was this `chat.send` refused only because its session's preparation changed under it? Walks `cause`. */
 export function isSessionPreparationRefusal(err: unknown): boolean {

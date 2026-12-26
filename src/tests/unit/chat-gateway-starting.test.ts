@@ -63,6 +63,8 @@ describe("isSessionPreparationRefusal", () => {
     "Session creation publication owner is no longer current",
     // TASK-3710: a new box's first chat, sent while the chat's model pick and the setup's config writes landed.
     "SessionMutationAuthorizationChangedError: session changed before chat.send; retry the request",
+    // TASK-4012: the model and effort pick, sent while the turn before it was still being stored.
+    "Session patch failed unexpectedly. Retry the request.",
   ])("asks again on: %s", (message) => {
     expect(isSessionPreparationRefusal({ code: "UNAVAILABLE", message })).toBe(true);
     expect(isSessionPreparationRefusal(new Error("chat.send failed", { cause: { message } }))).toBe(true);
