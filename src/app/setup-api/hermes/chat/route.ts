@@ -42,7 +42,7 @@ import {
   readCurrentFromCli,
   type ModelOptionsPayload,
 } from "@/lib/hermes-model-options";
-import { appendTranscript, clearTranscript } from "@/lib/harness/transcript-store";
+import { appendTranscript, clearTranscript, transcriptClears } from "@/lib/harness/transcript-store";
 import {
   beginLiveTurn,
   hasLiveTurn,
@@ -92,6 +92,7 @@ import { capabilitiesFor, UNKNOWN_FACTS } from "@/lib/harness/capabilities";
 import { speakHermesReply } from "@/lib/harness/hermes-spoken-reply";
 import { hermesSpeaksReplies } from "@/lib/hermes-tts";
 import { isTrialBox } from "@/lib/trial";
+import { isTrialAiCapRefusal, TRIAL_AI_CAP_CODE, TRIAL_AI_CAP_TEXT } from "@/lib/clawai-allowance";
 import { getVoiceAutoReply } from "@/lib/voice-reply";
 import {
   DASHBOARD_PROVIDER_KIND,
@@ -161,7 +162,7 @@ const MAX_OUTPUT_BYTES = 2_000_000;
  * sentence made of it.
  */
 class HermesExitError extends Error {
-  constructor(message: string, readonly stderr: string) {
+  constructor(message: string, readonly stderr: string, readonly output = stderr) {
     super(message);
   }
 }
@@ -266,7 +267,7 @@ function runHermes(args: string[], signal?: AbortSignal): Promise<{ out: string;
       out += outDecoder.end();
       err += errDecoder.end();
       if (code === 0) resolve({ out: out.trim(), err });
-      else reject(new HermesExitError(hermesExitMessage(code, out, err), err));
+      else reject(new HermesExitError(hermesExitMessage(code, out, err), err, `${out}\n${err}`));
     });
   });
 }
@@ -477,8 +478,8 @@ async function settleTurn(
   consoleText: string,
   streamedReasoning: string,
   served: { model?: string; provider?: string; fallback?: ChatRunFailureContext } = {},
-  /** When this turn began (`LiveTurn.startedAt`): the files its reply names are a member's only if written since. */
-  turnStartedAt: number | null = null,
+  /** The turn itself: the files its reply names are a member's only if written since `startedAt`. */
+  live: Pick<LiveTurn, "startedAt" | "callerSpeaks">,
   /** An agent role's profile home (TASK-3711): the pictures it draws are in that profile's image cache. */
   roleHome?: string,
 ): Promise<TurnPayload> {
@@ -586,7 +587,10 @@ async function settleTurn(
   // and this route cannot tell a typed question from a spoken one. So it makes
   // no clip at all, and the chat asks `/setup-api/tts/speak` for a SPOKEN
   // question's reply itself, exactly as it does on OpenClaw.
-  const spokenClip = (await getVoiceAutoReply()) && !(await isTrialBox()) && (await hermesSpeaksReplies())
+  //
+  // Nor for a turn of a voice call: the call speaks the answer itself, sentence
+  // by sentence, and would sit in silence until this clip was finished.
+  const spokenClip = !live.callerSpeaks && (await getVoiceAutoReply()) && !(await isTrialBox()) && (await hermesSpeaksReplies())
     ? await speakHermesReply(splitEmailRefs(caption).text)
     : null;
   // What this turn wrote into the media tree for a ClawBox user other than the
@@ -612,7 +616,7 @@ async function settleTurn(
       username: chatUser,
       text: spoken,
       ownFolder,
-      since: turnStartedAt,
+      since: live.startedAt,
     });
     if (recorded.length > 0 || refused.length > 0) {
       console.log(`[hermes chat] a member's reply named files: ${recorded.length} recorded as theirs, ${refused.length} not (${[...new Set(refused.map((r) => r.reason))].join(", ") || "-"})`);
@@ -1055,10 +1059,10 @@ async function runStreamedTurn(
       // route already uses: the diagnosis is not lost, it just stops being
       // published.
       if (final.error) console.error("[hermes chat] dashboard turn failed", final.error);
-      const detail = withoutErrorPrefix(safeHermesFailureMessage("", final.error || "")) || "Hermes chat failed";
+      const detail = await turnFailureDetail(final.error || "");
       await appendTranscript({
         role: "system",
-        text: `Error: ${detail}`,
+        text: await failureRowText(detail),
         timestamp: Date.now(),
         variant: "error",
         model: final.model,
@@ -1078,7 +1082,7 @@ async function runStreamedTurn(
             // The provider's own words, held to the rule the error branch above holds them to.
             fallback: final.fallback && { ...final.fallback, detail: withoutErrorPrefix(safeHermesFailureMessage("", final.fallback.detail ?? "")) || undefined },
           },
-          live.startedAt,
+          live,
           roleHome,
         ),
       );
@@ -1094,7 +1098,7 @@ async function runStreamedTurn(
     // Not for an abort: the socket died because the customer pressed Stop,
     // and a journal line per cancelled turn is noise, not diagnosis.
     if (raw && !isAbort(err)) console.error("[hermes chat] dashboard stream failed", raw);
-    const detail = withoutErrorPrefix(safeHermesFailureMessage("", raw)) || "Hermes chat failed";
+    const detail = await turnFailureDetail(raw);
     // ── Silence is not failure: ask the agent before saying so ─────────
     //
     // A quiet stream means this socket stopped hearing. It does NOT mean
@@ -1141,7 +1145,7 @@ async function runStreamedTurn(
             recovered.text,
             "",
             await servedPair(null, turn, threaded, usageBefore),
-            live.startedAt,
+            live,
             roleHome,
           ),
         );
@@ -1154,7 +1158,7 @@ async function runStreamedTurn(
     if (!isAbort(err)) {
       await appendTranscript({
         role: "system",
-        text: `Error: ${detail}`,
+        text: await failureRowText(detail),
         timestamp: Date.now(),
         variant: "error",
       }, sessionKey);
@@ -1174,6 +1178,28 @@ async function runStreamedTurn(
     turn.close();
     live.end();
   }
+}
+
+const TRIAL_AI_CAP_DETAIL = `HTTP 403: ${TRIAL_AI_CAP_CODE}`;
+
+/**
+ * A trial ClawBox's spent AI allowance, as its code (TASK-4016). Asked of the
+ * raw text, ahead of `safeHermesFailureMessage`: Hermes keeps only the proxy's
+ * sentence, and the two addresses in it would have the whole line dropped. The
+ * code is what the chat words; no other failure is let past that rule.
+ */
+async function trialAiCapDetail(raw: string): Promise<string | null> {
+  return isTrialAiCapRefusal(raw) && (await isTrialBox()) ? TRIAL_AI_CAP_DETAIL : null;
+}
+
+/** What a failed dashboard turn may tell the chat: `raw` is Python-authored text off a socket. */
+async function turnFailureDetail(raw: string): Promise<string> {
+  return (await trialAiCapDetail(raw)) ?? (withoutErrorPrefix(safeHermesFailureMessage("", raw)) || "Hermes chat failed");
+}
+
+/** The transcript's row for a failed turn. Shown as it stands on a reload, so the trial's spent allowance is written out. */
+async function failureRowText(detail: string): Promise<string> {
+  return detail === TRIAL_AI_CAP_DETAIL && (await isTrialBox()) ? TRIAL_AI_CAP_TEXT : `Error: ${detail}`;
 }
 
 function isAbort(err: unknown): boolean {
@@ -1462,6 +1488,10 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
      * Stop reaches the box before the turn does (see `stopLiveTurns`).
      */
     turnId?: string;
+    /** `true` for a turn of a voice call, whose page speaks the answer: no clip is made of it. */
+    callerSpeaks?: unknown;
+    /** How often the conversation had been cleared when that call was placed (`transcriptClears`). */
+    clears?: unknown;
     /**
      * An installed agent role's agent, `clawbox-role-<id>` (TASK-3711,
      * src/lib/agent-roles.ts): the owner's turn runs on that role's profile.
@@ -1773,7 +1803,9 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
   // is read off one below either.
   const carriesFile = (Array.isArray(body.imagePaths) && body.imagePaths.length > 0)
     || (Array.isArray(body.documentPaths) && body.documentPaths.length > 0);
-  const fresh = carriesFile ? null : typedResetCommand(message);
+  // Nor is one read off words said in a call: nobody typed them, and a clear
+  // would end the call they were said in.
+  const fresh = carriesFile || body.callerSpeaks === true ? null : typedResetCommand(message);
   // Read before the turn opens: nothing between the hand-off and the stream
   // may be left to fail with a turn already running (see `listenerSession`).
   const listening = await listenerSession(request);
@@ -1884,24 +1916,13 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
     return NextResponse.json({ error: "Authentication required" }, { status: 401, headers: sessionExpiredHeaders() });
   }
 
-  // ── The transcript ──────────────────────────────────────────────────────
-  //
-  // The QUESTION is recorded before the child is spawned, so a turn whose
-  // process dies mid-run leaves a question with no answer — visibly incomplete
-  // — rather than vanishing or, worse, leaving an answer to nothing. It is also
-  // why this is written here and not in the browser: a customer who closes the
-  // tab on a 600-second turn still gets the exchange back on their next visit.
-  const shownText = typeof body.displayText === "string" && body.displayText.trim()
-    ? body.displayText.trim()
-    : message;
-  await appendTranscript({
-    role: "user",
-    // A document is shown as the composer labels it (`📎 name`), the way the
-    // OpenClaw history relabels its `[Attached file: …]` lines.
-    text: [...documentPaths.map((p) => `📎 ${path.basename(p)}`), shownText].join("\n"),
-    timestamp: Date.now(),
-    ...(imagePaths.length ? { media: imagePaths.map((p) => mediaUrl(p)) } : {}),
-  }, sessionKey);
+  // Said in a call placed before the conversation was cleared or deleted, here
+  // or on another device: it must neither land in the fresh one nor bring the
+  // deleted one back. Nothing may be awaited between this and `beginLiveTurn`: a
+  // clear counts first and then stops what is registered (`clearTranscript`).
+  if (typeof body.clears === "number" && body.clears !== transcriptClears(sessionKey)) {
+    return NextResponse.json({ error: "This conversation was cleared.", code: "conversation_cleared" }, { status: 409 });
+  }
 
   // ── The turn belongs to the box, not to this request ────────────────────
   //
@@ -1917,7 +1938,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
   // ends itself when it settles: a live turn that never ended would leave every
   // later page load waiting on an answer that is not coming.
   const turnId = typeof body.turnId === "string" && TURN_ID_RE.test(body.turnId) ? body.turnId : undefined;
-  const live = beginLiveTurn(sessionKey, { turnId });
+  const live = beginLiveTurn(sessionKey, { turnId, callerSpeaks: body.callerSpeaks === true });
   // An agent role's hold is the live turn's from here: given back when the turn
   // ends, which for a streamed or settled turn is after this handler returns.
   if (role) {
@@ -1928,6 +1949,25 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
   }
   let handedOff = false;
   try {
+    // ── The transcript ──────────────────────────────────────────────────────
+    //
+    // The QUESTION is recorded before the child is spawned, so a turn whose
+    // process dies mid-run leaves a question with no answer — visibly incomplete
+    // — rather than vanishing or, worse, leaving an answer to nothing. It is also
+    // why this is written here and not in the browser: a customer who closes the
+    // tab on a 600-second turn still gets the exchange back on their next visit.
+    const shownText = typeof body.displayText === "string" && body.displayText.trim()
+      ? body.displayText.trim()
+      : message;
+    await appendTranscript({
+      role: "user",
+      // A document is shown as the composer labels it (`📎 name`), the way the
+      // OpenClaw history relabels its `[Attached file: …]` lines.
+      text: [...documentPaths.map((p) => `📎 ${path.basename(p)}`), shownText].join("\n"),
+      timestamp: Date.now(),
+      ...(imagePaths.length ? { media: imagePaths.map((p) => mediaUrl(p)) } : {}),
+    }, sessionKey);
+
     // ── A slash command ─────────────────────────────────────────────────────
     //
     // `/status` is not a prompt. Down the ordinary paths — `prompt.submit`, or
@@ -2224,7 +2264,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
       // config.yaml's pairing, which is the same read the validation above makes
       // when it has a reason to: recorded too, because a blank under a reply the
       // box knows the model of is a false unknown, not modesty.
-      const answered = await withHermesStateHome(staff?.home ?? role?.home, () => settleTurn(threaded, sessionKey, text, "", cliServed, live.startedAt, role?.home));
+      const answered = await withHermesStateHome(staff?.home ?? role?.home, () => settleTurn(threaded, sessionKey, text, "", cliServed, live, role?.home));
       live.emit("done", answered);
       // The one-shot answer is held to the same rule as the stream: a session
       // that ran out while the CLI was answering is signed out rather than
@@ -2237,12 +2277,13 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
       const stopped = async () => {
         // The owner hit Stop; the child was already killed. The CLI answers
         // whole, so there is no fragment to keep — only the marker, so the
-        // question does not read as a reply that got lost.
+        // question does not read as a reply that got lost. Awaited by its
+        // callers: the turn may only end, below, once this is written.
         await recordStoppedTurn(sessionKey, "");
         live.emit("stopped", {});
         return new NextResponse(null, { status: 499 });
       };
-      if (err instanceof DOMException && err.name === "AbortError") return stopped();
+      if (err instanceof DOMException && err.name === "AbortError") return await stopped();
       // ── The CLI was refused this conversation: the retry, if it is unspent ──
       //
       // The first message after Hermes restarts (TASK-2152): the dashboard
@@ -2255,21 +2296,22 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
       if (refused && dashboardCarries && !reopened) {
         const turn = await retryOnDashboard("the CLI was refused this conversation (it belongs to the dashboard)");
         if (turn) return serve(turn);
-        if (live.signal.aborted) return stopped();
+        if (live.signal.aborted) return await stopped();
       }
       if (refused) console.log("[hermes chat] the turn fails: nothing left that may continue this conversation");
       // A TEXT turn is never told it was a picture: the picture sentence is for
       // the one turn the dashboard cannot carry, a turn with a picture on it.
       const detail = refused
         ? dashboardCarries ? SESSION_REFUSED_MESSAGE : SESSION_REFUSED_PICTURE_MESSAGE
-        : withoutErrorPrefix(err instanceof Error ? err.message : "") || "Hermes chat failed";
+        : (err instanceof HermesExitError ? await trialAiCapDetail(err.output) : null)
+          ?? (withoutErrorPrefix(err instanceof Error ? err.message : "") || "Hermes chat failed");
       // A failure is recorded too. Without this a refresh shows a question with
       // nothing under it and no hint that the box tried and failed — the same
       // screen a still-running turn produces, which is the worse of the two to
       // be wrong about.
       await appendTranscript({
         role: "system",
-        text: `Error: ${detail}`,
+        text: await failureRowText(detail),
         timestamp: Date.now(),
         variant: "error",
       }, sessionKey);

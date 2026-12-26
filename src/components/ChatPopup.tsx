@@ -2,7 +2,7 @@
 
 import { useClawaiUsageSnapshot } from "@/hooks/useClawaiUsageSnapshot"
 import type { ChatFailureWords } from "@/lib/chat-error-text"
-import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, memo, useSyncExternalStore } from 'react'
+import React, { Fragment, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, memo, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 
 // ── Gateway WebSocket chat widget ──
@@ -111,6 +111,8 @@ import { extractText, type GatewayLink } from '@/lib/harness/openclaw-gateway-ad
 import { advanceChatStream, createChatStreamCursor } from '@/lib/chat-stream-message'
 import { chatKeyUser, defaultTranscriptKeyFor } from '@/lib/chat-scope'
 import { useSessionUser } from '@/lib/use-session-user'
+import { CallButton, useChatCall } from '@/components/ChatCall'
+import { isCallLineTaken, watchCallLine } from '@/lib/call/call-state'
 import { CHAT_TABS_ROUTE, chatOriginKey, cleanTabLabel, conversationToFollow, isChatTabKey, nextTabSeq, parseActiveRecord, parseTabList, sortTabs, tabLabelFromText, tabRoleAgentId, type ChatActiveRecord, type ChatTabRecord } from '@/lib/chat-tabs'
 import { isRoleAgentId, OPEN_AGENT_ROLE_CHAT_EVENT, roleAgentId, type OpenAgentRoleChatDetail } from '@/lib/agent-roles'
 import { AGENT_ROLES_CHANGED_EVENT, readAgentRoles, roleChatDetail } from '@/components/AgentRolesSection'
@@ -2353,6 +2355,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // the moment it is made, so no answer already in flight can undo it.
   const tabsRef = useRef<ChatTab[]>(storedTabs.tabs)
   const closedTabsRef = useRef<string[]>(storedTabs.closed)
+  /** Ends a call placed in a conversation that is closed or cleared (useChatCall, below). */
+  const hangUpInRef = useRef<(key: string, keepCards?: boolean) => boolean>(() => false)
   const tabSyncSeqRef = useRef(0)
   // ── Where the owner left off (TASK-1364) ──
   // The strip was one list on every device, but which tab was OPEN stayed this
@@ -2482,6 +2486,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         tabStashRef.current.delete(key)
         tabErrorsRef.current.delete(key)
         busyKeysRef.current.delete(key)
+        hangUpInRef.current(key)
         onTabGone?.(key)
       }
       setDroppedStashes(n => n + 1)
@@ -2770,11 +2775,11 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         : {}),
     }
   }, [loadRoles])
-  const hermesContext = useCallback(() => ({
+  const hermesContext = useCallback((key: string = sessionKeyRef.current) => ({
     devicePairing: hermesDeviceRef.current,
     modelsReady: hermesScopeReadyRef.current,
-    sessionKey: sessionKeyRef.current,
-    ...roleTabIdentity(sessionKeyRef.current),
+    sessionKey: key,
+    ...roleTabIdentity(key),
   }), [roleTabIdentity])
   // Stable by construction — see HarnessWiring. Everything that moves is read
   // through a ref inside these callbacks, so the object itself never changes
@@ -4594,7 +4599,11 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // A send still waiting for a starting gateway belongs to the conversation
     // being cleared: it must not land in the fresh one.
     startingWaitsRef.current.get(key)?.abort()
+    // Nor may what is being said in a call placed in it.
+    hangUpInRef.current(key, true)
     await adapter.resetSession()
+    // Cleared now: the cards of its calls go too.
+    hangUpInRef.current(key)
     // The next turn opens a fresh session on whatever the header names.
     noteConversationModel(key)
     clearTranscript()
@@ -4964,7 +4973,11 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // common case, closing the tab you are watching while its reply streams,
     // lives in sendingRef alone. Decide BEFORE switching away, which resets
     // both.
-    const running = busyKeysRef.current.has(key) || (sessionKeyRef.current === key && sendingRef.current)
+    // A call's turns are in neither, and hanging up does not stop them. The
+    // call placed in this tab ends here: it would go on talking to it, and
+    // bring it back without the role it had.
+    const called = hangUpInRef.current(key)
+    const running = called || busyKeysRef.current.has(key) || (sessionKeyRef.current === key && sendingRef.current)
     // Likewise whose chat it is: read while the tab is still in the list.
     const role = roleTabIdentity(key)
     const remaining = tabs.filter(tb => tb.key !== key)
@@ -6045,8 +6058,10 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     }
   }, [])
 
+  // A voice call has the microphone, from whichever chat it was placed.
+  const callUp = useSyncExternalStore(watchCallLine, isCallLineTaken, () => false)
   const startRecording = useCallback(async () => {
-    if (voice.state === 'recording' || voice.state === 'requesting') return
+    if (voice.state === 'recording' || voice.state === 'requesting' || isCallLineTaken()) return
     // A new question starts here: the last answer stops talking, and does not
     // end up on the recording either.
     stopSpokenReply()
@@ -6304,8 +6319,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       if (!holdRef.current && phoneOverlayOpenRef.current) return
       e.preventDefault()
       // Offered only while the mic button would be: a chat with no
-      // connection cannot send what it hears.
-      if (!e.repeat && statusRef.current !== 'connected') return
+      // connection cannot send what it hears, and a call has the microphone.
+      if (!e.repeat && (statusRef.current !== 'connected' || isCallLineTaken())) return
       applyHold({ type: 'press', source: 'key', at: Date.now(), voice: voiceStateRef.current, repeat: e.repeat })
     }
     const onKeyUp = (e: KeyboardEvent) => {
@@ -6390,6 +6405,14 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     abandonRecording()
     setVoice(IDLE_STATUS)
   }, [caps.canTranscribe, voice.state, abandonRecording])
+
+  // Pressing Call takes the microphone: what was being recorded for the
+  // composer, or about to be, is thrown away and never uploaded.
+  useEffect(() => {
+    if (!callUp || (voice.state !== 'recording' && voice.state !== 'requesting')) return
+    abandonRecording()
+    setVoice(IDLE_STATUS)
+  }, [callUp, voice.state, abandonRecording])
 
   // Deliver one clarify answer.
   //
@@ -7665,6 +7688,27 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // it moved the owner's chat with it (the server refuses them as well —
   // src/lib/non-owner-scope.ts). An answer that could not be had is not one.
   const ownerConfirmed = useSessionUser()?.isOwner === true
+  // "Call your assistant" (ChatCall.tsx): the button, the call's own view and
+  // the cards calls leave behind. The call reads the socket by itself, before
+  // the filters above drop what belongs to another tab.
+  const chatCall = useChatCall({
+    isOwner: ownerConfirmed && chatUser === null,
+    ready: isOpen && harnessLoaded && status === 'connected',
+    activeKey: activeTabKey ?? mainSessionKey,
+    messages,
+    adapter,
+    sessionKey: () => sessionKeyRef.current,
+    socket: () => wsRef.current,
+    request: wsRequest,
+    reload: () => { void loadHistory() },
+    scrollToBottom,
+    turnOptions: () => ({
+      provider: hermesProviderRef.current,
+      model: hermesModelRef.current,
+      ...(hermesReasoningKnownRef.current ? { reasoning: hermesReasoningRef.current } : {}),
+    }),
+  })
+  useEffect(() => { hangUpInRef.current = chatCall.hangUpIn }, [chatCall.hangUpIn])
   const flashModelAttemptRef = useRef<string | null>(null)
   useEffect(() => {
     if (!isOpen) {
@@ -8411,7 +8455,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // The SAME element at the same place in both returns (the first child of a
   // fragment), so opening or closing the chat never remounts the planner and
   // never throws away what is being typed in it.
-  if (!isOpen) return <><NewAppCardSlot card={newApp} /></>
+  // The call goes on without the chat it was placed from: same place in both.
+  if (!isOpen) return <><NewAppCardSlot card={newApp} />{chatCall.view}</>
 
   // Default position: centred above the mascot when there is room, clamped to
   // an 8px viewport gutter when the mascot is near an edge. This must follow
@@ -8931,7 +8976,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         </button>
       )
     }
-    const disabled = status !== 'connected' || voice.state === 'requesting' || voice.state === 'transcribing'
+    const disabled = status !== 'connected' || callUp || voice.state === 'requesting' || voice.state === 'transcribing'
     // On an origin the browser will not open a microphone on, the button says
     // WHY on hover and to a screen reader, instead of naming an action it
     // cannot perform. It stays clickable: a click opens the tunnel popup.
@@ -8976,7 +9021,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           width: 36, height: 36, borderRadius: 10, border: 'none',
           background: 'rgba(255,255,255,0.06)',
           color: voice.state === 'transcribing' ? '#f97316' : 'rgba(255,255,255,0.4)',
-          cursor: status === 'connected' && voice.state === 'idle' ? 'pointer' : 'default',
+          cursor: status === 'connected' && !callUp && voice.state === 'idle' ? 'pointer' : 'default',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           flexShrink: 0, transition: 'all 0.15s',
         }}
@@ -8991,6 +9036,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   return (
     <>
     <NewAppCardSlot card={newApp} />
+    {chatCall.view}
     <div
       data-testid="chat-popup"
       // A window the Screenshot overlay can pick, like an app window (TASK-3648)
@@ -9153,6 +9199,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           activity={stripActivity}
           summary={!composerOptionsOpen ? pillSummary : undefined}
         >
+          <CallButton call={chatCall} size={32} />
           {renderViewControls(32)}
         </ChatHeaderStrip>
       )}
@@ -9165,6 +9212,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           onOpenMenu={() => setPhoneMenuOpen(true)}
           title={messages.length > 0 ? activeTabLabel : undefined}
           activity={stripActivity}
+          action={chatCall.available ? <CallButton call={chatCall} size={44} /> : undefined}
         />
       )}
       <div
@@ -9389,6 +9437,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             </svg>
           </button>
         )}
+        {/* On a phone's strip the button is up there already. */}
+        {!fullscreenChat && <CallButton call={chatCall} size={mobile ? 40 : undefined} onPointerDown={stopHeaderDrag} />}
         {/* New tabs open on the main chat's strip; a tab's own window holds one. */}
         {!pinned && (
         <button
@@ -9675,6 +9725,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             popup — a keystroke, a streamed chunk, a clock — no longer parses
             the Markdown of the whole conversation again. Keyed by position,
             as the bubbles always were, so their own state stays put. */}
+        {!reloadingSkill && chatCall.cardsAfter(-1)}
         {!reloadingSkill && messages.map((msg, i) => {
           const longKey = `${i}:${msg.timestamp}`;
           // Which model actually answered, as the turn recorded it. The header
@@ -9687,8 +9738,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             : null;
           const hasAudio = (msg.audio?.length ?? 0) > 0;
           return (
+            <Fragment key={i}>
             <ChatMessageRow
-              key={i}
               msg={msg}
               longKey={longKey}
               expanded={expandedLong.has(longKey)}
@@ -9705,6 +9756,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
               onSwitchTo={switchFromNotice}
               terminal={terminal}
             />
+            {chatCall.cardsAfter(i)}
+            </Fragment>
           );
         })}
 

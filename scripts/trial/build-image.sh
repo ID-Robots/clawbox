@@ -216,7 +216,8 @@ try:
 except FileNotFoundError:
     cfg = {}
 now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-cfg.update(setup_complete=True, setup_completed_at=now, password_configured=True, password_configured_at=now)
+# No setup_completed_at: the image's day is not the day of the clone somebody gets (Settings -> About shows it).
+cfg.update(setup_complete=True, password_configured=True, password_configured_at=now)
 # A trial is not asked to update (it still can, from Settings -> System Update):
 # no weekly update notice; and the What's new card is not shown over its first desktop.
 m = re.search(r'WHATS_NEW_RELEASE = "([^"]+)"', open(sys.argv[2]).read())
@@ -225,7 +226,7 @@ if not m:
 cfg.update(update_weekly_check=False, whats_new_dismissed=m.group(1))
 # The browser decided above (select_google_chrome): no clone's web server decides again.
 cfg["browser_default_choice"] = dict(json.loads(sys.argv[3]), at=now)
-for key in ("setup_progress_step", "clawai_token", "clawai_tier", "clawai_plan_tier", "subscription_link_token"):
+for key in ("setup_progress_step", "clawai_token", "clawai_tier", "clawai_plan_tier", "subscription_link_token", "setup_completed_at"):
     cfg.pop(key, None)
 os.makedirs(os.path.dirname(path), exist_ok=True)
 fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".config.json.")
