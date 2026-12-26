@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
+import "./vault-classic.css";
 
 const DAY = 86_400_000;
 const at = (days: number) => new Date(Date.now() - days * DAY).toISOString();
@@ -63,6 +64,20 @@ export default function DemoVault() {
     hint.textContent = "Demo: any six characters open it.";
     document.querySelector(".gate-card")?.append(hint);
     void import("../../../vault/src/ui/app");
+  }, []);
+  // The desktop around this page says how it is dressed, now and whenever the bar changes it. Today's Vault keeps its own colours.
+  useLayoutEffect(() => {
+    const desk = window.parent.document.documentElement;
+    const own = document.documentElement;
+    const dress = () => {
+      if (desk.dataset.deskColours === "classic") own.dataset.vaultLook = "classic";
+      else delete own.dataset.vaultLook;
+      own.dataset.vaultTheme = desk.dataset.deskTheme === "light" ? "light" : "dark";
+    };
+    dress();
+    const watch = new MutationObserver(dress);
+    watch.observe(desk, { attributes: true, attributeFilter: ["data-desk-colours", "data-desk-theme"] });
+    return () => watch.disconnect();
   }, []);
   return null;
 }

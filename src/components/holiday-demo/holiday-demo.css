@@ -1,5 +1,20 @@
 /* The demo page's own bar, menu and phone button. Not part of the desktop or the chat. */
-.hd { --hd-panel: #ffffff; --hd-ink: #1c2127; --hd-ink-2: #56616d; --hd-line: #c3c9d0; --hd-on: #eef1f4; }
+/* Warm greys, dark or light with the desktop under it; no colour of its own. */
+.hd, .hd-sheet { --hd-bar: #f7f5ef; --hd-panel: #ffffff; --hd-ink: #1b1a18; --hd-ink-2: #69655b; --hd-line: #dcd7cb; --hd-over: #efece4; --hd-on: #1b1a18; --hd-on-ink: #f7f5ef; --hd-ring: #c2500f; }
+:is(.hd, .hd-sheet)[data-theme="dark"] { --hd-bar: #1a1918; --hd-panel: #211f1e; --hd-ink: #f5f3ec; --hd-ink-2: #9d998f; --hd-line: #3a3734; --hd-over: #2a2826; --hd-on: #ddd8cb; --hd-on-ink: #1b1a18; --hd-ring: #e8692c; }
+.desk-studio.hd { background: var(--hd-bar); color: var(--hd-ink); }
+.desk-studio.hd header { background: var(--hd-bar); border-color: var(--hd-line); }
+:is(.hd, .hd-sheet) .desk-studio-group { border-color: var(--hd-line); border-radius: 8px; }
+:is(.hd, .hd-sheet) .desk-studio-group button { background: var(--hd-panel); color: var(--hd-ink); }
+:is(.hd, .hd-sheet) .desk-studio-group button + button { border-color: var(--hd-line); }
+:is(.hd, .hd-sheet) .desk-studio-group button:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--hd-over); }
+:is(.hd, .hd-sheet) .desk-studio-group button[aria-pressed="true"] { background: var(--hd-on); color: var(--hd-on-ink); }
+:is(.hd, .hd-sheet) .desk-studio-group button:focus-visible { outline-color: var(--hd-ring); }
+.hd-named { display: flex; align-items: center; gap: 8px; }
+.hd-named > span { color: var(--hd-ink-2); }
+.desk-studio.hd iframe { background: #1a1918; }
+.desk-studio.hd[data-theme="light"] iframe { background: #f7f5ef; }
+.desk-studio.hd main[data-screen="phone"] iframe { box-shadow: 0 0 0 1px var(--hd-line), 0 0 0 8px #0f0e0d; }
 .hd header { position: relative; align-items: center; gap: 6px 12px; padding: 6px 12px; }
 .hd header > p { margin: 0 0 0 auto; color: var(--hd-ink-2); font-weight: 400; line-height: 1.35; }
 .hd main[data-screen="phone"] iframe { height: min(844px, calc(100% - 36px)); }
@@ -7,36 +22,37 @@
 .hd-panel .hd-scenes { columns: 6 185px; column-gap: 18px; }
 .hd-scenes section { break-inside: avoid-column; margin-bottom: 14px; }
 .hd-panel .hd-scenes section { break-inside: auto; }
-.hd-scenes h2 { margin: 0 0 4px; padding: 0 8px; break-after: avoid; font: 600 13px/1.4 system-ui, sans-serif; color: #56616d; }
+.hd-scenes h2 { margin: 0 0 4px; padding: 0 8px; break-after: avoid; font: 600 13px/1.4 system-ui, sans-serif; color: var(--hd-ink-2); }
 .hd-scenes ul { list-style: none; margin: 0; padding: 0; }
-.hd-scenes li button { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; width: 100%; padding: 5px 8px; border: 0; border-radius: 6px; background: none; color: #1c2127; font: 400 13px/1.35 system-ui, sans-serif; text-align: left; cursor: pointer; }
-.hd-scenes li button:hover { background: #eef1f4; }
-.hd-scenes li button[aria-current="true"] { background: #1c2127; color: #fff; }
+.hd-scenes li button { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; width: 100%; padding: 5px 8px; border: 0; border-radius: 6px; background: none; color: var(--hd-ink); font: 400 13px/1.35 system-ui, sans-serif; text-align: left; cursor: pointer; }
+.hd-scenes li button:hover { background: var(--hd-over); }
+.hd-scenes li button[aria-current="true"] { background: var(--hd-on); color: var(--hd-on-ink); }
 .hd-scenes small { flex-shrink: 0; font-size: 11.5px; opacity: 0.7; }
-.hd-scenes button:focus-visible, .hd-now button:focus-visible, .hd-tab:focus-visible, .hd-sheet button:focus-visible { outline: 2px solid #c94a00; outline-offset: -2px; }
-.hd-now { flex-basis: 100%; display: flex; align-items: center; gap: 8px; font: 400 13px/1.4 system-ui, sans-serif; color: #56616d; }
+.hd-scenes button:focus-visible, .hd-now button:focus-visible, .hd-tab:focus-visible, .hd-sheet button:focus-visible { outline: 2px solid var(--hd-ring, #e8692c); outline-offset: -2px; }
+.hd-now { flex-basis: 100%; display: flex; align-items: center; gap: 8px; font: 400 13px/1.4 system-ui, sans-serif; color: var(--hd-ink-2); }
 .hd-now > span { flex: 1; min-width: 0; }
-.hd-now strong { font-weight: 600; color: #1c2127; }
-.hd-now em { font-style: normal; color: #1c2127; }
-.hd-now button { flex-shrink: 0; min-height: 28px; padding: 0 11px; border: 1px solid #b8bfc8; border-radius: 6px; background: #fff; color: #1c2127; font: inherit; font-weight: 500; cursor: pointer; }
-.hd-now button:hover { background: #eef1f4; }
+.hd-now strong { font-weight: 600; color: var(--hd-ink); }
+.hd-now em { font-style: normal; color: var(--hd-ink); }
+.hd-now button { flex-shrink: 0; min-height: 28px; padding: 0 11px; border: 1px solid var(--hd-line); border-radius: 6px; background: var(--hd-panel); color: var(--hd-ink); font: inherit; font-weight: 500; cursor: pointer; }
+.hd-now button:hover { background: var(--hd-over); }
 
 /* On a phone the desktop has the whole screen: one small button, and a sheet behind it. */
 /* In the margin at the right edge, over no title and no control of the desktop or the chat. */
-.hd-tab { position: fixed; z-index: 2147483000; right: 0; top: 22%; width: 15px; height: 76px; padding: 0; border: 0; border-radius: 7px 0 0 7px; background: #1c2127; color: #fff; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28); font: 600 11.5px/15px system-ui, sans-serif; writing-mode: vertical-rl; text-align: center; cursor: pointer; touch-action: manipulation; }
+.hd-tab { position: fixed; z-index: 2147483000; right: 0; top: 22%; width: 15px; height: 76px; padding: 0; border: 0; border-radius: 7px 0 0 7px; background: #1b1a18; color: #f5f3ec; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28); font: 600 11.5px/15px system-ui, sans-serif; writing-mode: vertical-rl; text-align: center; cursor: pointer; touch-action: manipulation; }
 .hd-tab::after { content: ""; position: absolute; inset: -8px 0 -8px -8px; }
 /* With the chat up it has a place in the chat's own header, where nothing else stands; under a menu or a picture, none. */
 body:has([data-testid="chat-popup"][data-chat-portrait="true"]:not([inert])) .hd-tab { right: 6px; top: calc(12px + env(safe-area-inset-top, 0px)); width: 48px; height: 28px; border-radius: 8px; writing-mode: horizontal-tb; line-height: 28px; }
 body:has([aria-modal="true"]) .hd-tab { display: none; }
 /* In the strip over the icons, under the chat and every window: it covers nothing. */
 .hd-caption { position: fixed; z-index: 2; top: env(safe-area-inset-top, 0px); left: 0; right: 0; margin: 0; color: #fff; text-shadow: 0 1px 3px #000; font: 500 12px/24px system-ui, sans-serif; text-align: center; pointer-events: none; }
-.hd-sheet { position: fixed; z-index: 2147483001; inset: 0; overflow: auto; overscroll-behavior: contain; padding: calc(12px + env(safe-area-inset-top, 0px)) 14px calc(24px + env(safe-area-inset-bottom, 0px)); background: #fff; color: #1c2127; font: 500 14px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; gap: 12px; }
+.hd-sheet { position: fixed; z-index: 2147483001; inset: 0; overflow: auto; overscroll-behavior: contain; padding: calc(12px + env(safe-area-inset-top, 0px)) 14px calc(24px + env(safe-area-inset-bottom, 0px)); background: var(--hd-panel); color: var(--hd-ink); font: 500 14px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; gap: 12px; }
 .hd-sheet-head { display: flex; align-items: center; gap: 12px; }
 .hd-sheet-head p { flex: 1; margin: 0; }
-.hd-sheet-head button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 8px; background: #1c2127; color: #fff; font: inherit; }
+.hd-sheet-head button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 8px; background: var(--hd-on); color: var(--hd-on-ink); font: inherit; }
+.hd-sheet .hd-named .desk-studio-group { flex: 1; }
 .hd-sheet .desk-studio-group { flex-shrink: 0; flex-wrap: wrap; }
 .hd-sheet .desk-studio-group button { flex: 1 0 25%; min-height: 44px; padding: 0 4px; font: 500 13px/1.2 system-ui, sans-serif; }
-.hd-sheet .desk-studio-group button[aria-pressed="true"] { background: #1c2127; color: #fff; }
+.hd-sheet .desk-studio-group button[aria-pressed="true"] { background: var(--hd-on); color: var(--hd-on-ink); }
 .hd-sheet .hd-scenes h2 { padding: 0; font-size: 14px; }
 .hd-sheet .hd-scenes li button { min-height: 44px; align-items: center; padding: 6px 8px; font-size: 15px; }
 .hd-sheet .hd-now { flex-wrap: wrap; }

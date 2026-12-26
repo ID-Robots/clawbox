@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { DemoTheme } from "@/lib/chat-demo/protocol";
-import { DEMO_SCENES, askQuery, demoScene, fitsScreen, isDemoWord, readAsk, type DemoAsk, type DemoDress, type DemoLook, type DemoProgress, type DemoScreen, type DemoWord } from "@/lib/holiday-demo/protocol";
+import { DEMO_SCENES, askQuery, demoScene, fitsScreen, isDemoWord, keepDress, keptDress, readAsk, type DemoAsk, type DemoDress, type DemoLook, type DemoProgress, type DemoScreen, type DemoWall, type DemoWord } from "@/lib/holiday-demo/protocol";
 import DemoDesktop from "./DemoDesktop";
 import "@/components/desk-mockup/mockup.css";
 import "./holiday-demo.css";
@@ -14,16 +14,30 @@ import "./holiday-demo.css";
  * itself, with the same choices behind one small button.
  */
 
-const LOOKS: [DemoLook, string][] = [["current", "Today"], ["classic", "New, classic colours"], ["jewel", "New, Jewel"]];
+const LOOKS: [DemoLook, string][] = [["current", "Today"], ["classic", "New"]];
 const THEMES: [DemoTheme, string][] = [["dark", "Dark"], ["light", "Light"]];
 const SCREENS: [DemoScreen, string][] = [["desktop", "Desktop"], ["phone", "Phone"]];
+const WALLS: [DemoWall, string][] = [["current", "Current"], ["calm", "Calm"]];
 const SCRIPTED = "Demo: invented data, scripted answers.";
 
-function Choice<T extends string>({ label, options, value, onPick }: { label: string; options: [T, string][]; value: T; onPick: (id: T) => void }) {
-  return (
+function Choice<T extends string>({ label, options, value, onPick, shown, off, as = "demo" }: { label: string; options: [T, string][]; value: T; onPick: (id: T) => void; /** The label stands before the choices. */ shown?: boolean; /** It says nothing here now. */ off?: boolean; as?: string }) {
+  const group = (
     <div role="group" aria-label={label} className="desk-studio-group">
-      {options.map(([id, name]) => <button key={id} type="button" aria-pressed={id === value} onClick={() => onPick(id)} data-testid={`demo-${id}`}>{name}</button>)}
+      {options.map(([id, name]) => <button key={id} type="button" disabled={off} aria-pressed={id === value} onClick={() => onPick(id)} data-testid={`${as}-${id}`}>{name}</button>)}
     </div>
+  );
+  return shown ? <div className="hd-named"><span aria-hidden="true">{label}</span>{group}</div> : group;
+}
+
+/** The bar's choices; a look that only the address knows (`?look=jewel`) is the new interface too. Today has one picture. */
+function Dress({ ask, onChange }: { ask: DemoAsk; onChange: (more: Partial<DemoDress>) => void }) {
+  const today = ask.look === "current";
+  return (
+    <>
+      <Choice label="Style" options={LOOKS} value={today ? "current" : "classic"} onPick={(look) => onChange({ look })} />
+      <Choice label="Theme" options={THEMES} value={ask.theme} onPick={(theme) => onChange({ theme })} />
+      <Choice label="Wallpaper" shown as="demo-wall" options={WALLS} value={today ? "current" : ask.wall} off={today} onPick={(wall) => onChange({ wall })} />
+    </>
   );
 }
 
@@ -75,7 +89,7 @@ export default function HolidayDemo() {
   return where === "phone" ? <OnPhone /> : <OnDesk />;
 }
 
-const askedFor = () => readAsk(new URLSearchParams(window.location.search));
+const askedFor = () => readAsk(new URLSearchParams(window.location.search), keptDress());
 /** The address keeps the choices, so a reload and a link show the same thing. */
 const keep = (ask: DemoAsk) => window.history.replaceState(window.history.state, "", `?${askQuery(ask)}`);
 const again = (ask: DemoAsk, scene: string | null): DemoAsk => ({ ...ask, scene, run: String(Number(ask.run) + 1) });
@@ -87,14 +101,14 @@ function OnDesk() {
   const [menu, setMenu] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
   const box = useRef<HTMLDivElement>(null);
-  const { look, theme, scene, run } = ask;
+  const { look, theme, wall, scene, run } = ask;
 
   // A new scene is a new box, so it is a new frame. Every other choice is told
   // to the desktop that is already up: its windows and its chat stay.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const src = useMemo(() => `/holiday-demo/desktop?${askQuery({ ...ask, look, theme, scene, run })}`, [scene, run]);
+  const src = useMemo(() => `/holiday-demo/desktop?${askQuery({ ...ask, look, theme, wall, scene, run })}`, [scene, run]);
   const dressFrame = useCallback((dress: DemoDress) => frame.current?.contentWindow?.postMessage({ holiday: "dress", dress } satisfies DemoWord, window.location.origin), []);
-  const change = (more: Partial<DemoDress>) => { const next = { ...ask, ...more }; setAsk(next); keep(next); dressFrame({ look: next.look, theme: next.theme }); };
+  const change = (more: Partial<DemoDress>) => { const next = { ...ask, ...more }; setAsk(next); keep(next); keepDress(next); dressFrame({ look: next.look, theme: next.theme, wall: next.wall }); };
   const pick = (id: string | null) => {
     const next = again(ask, id);
     const wanted = demoScene(id);
@@ -107,7 +121,7 @@ function OnDesk() {
       if (event.origin !== window.location.origin || event.source !== frame.current?.contentWindow || !isDemoWord(event.data)) return;
       const word = event.data;
       if (word.holiday === "progress" && word.run === run) setProgress(word.progress);
-      if (word.holiday === "theme") setAsk((was) => { const next = { ...was, theme: word.theme }; keep(next); dressFrame({ look: next.look, theme: next.theme }); return next; });
+      if (word.holiday === "theme") setAsk((was) => { const next = { ...was, theme: word.theme }; keep(next); keepDress(next); dressFrame({ look: next.look, theme: next.theme, wall: next.wall }); return next; });
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
@@ -128,8 +142,7 @@ function OnDesk() {
   return (
     <div className="desk-studio hd" data-theme={theme}>
       <header>
-        <Choice label="Style" options={LOOKS} value={look} onPick={(id) => change({ look: id })} />
-        <Choice label="Theme" options={THEMES} value={theme} onPick={(id) => change({ theme: id })} />
+        <Dress ask={ask} onChange={change} />
         <Choice label="Screen" options={SCREENS} value={screen} onPick={setScreen} />
         {/* The chat's scenes are another page's subject: offered only to whoever came for one (?scene=). */}
         {scene && <div className="hd-menu" ref={box}>
@@ -140,7 +153,7 @@ function OnDesk() {
         <NowPlaying ask={ask} progress={progress} onPick={pick} />
       </header>
       <main data-screen={screen}>
-        <iframe key={src} ref={frame} src={src} title="ClawBox desktop, demo" allow="autoplay; clipboard-write" data-testid="demo-frame" onLoad={() => dressFrame({ look, theme })} />
+        <iframe key={src} ref={frame} src={src} title="ClawBox desktop, demo" allow="autoplay; clipboard-write" data-testid="demo-frame" onLoad={() => dressFrame({ look, theme, wall })} />
       </main>
     </div>
   );
@@ -150,8 +163,8 @@ function OnPhone() {
   const [ask, setAsk] = useState(askedFor);
   const [progress, setProgress] = useState<DemoProgress | null>(null);
   const [menu, setMenu] = useState(false);
-  const { look, theme, scene } = ask;
-  const change = useCallback((more: Partial<DemoDress>) => setAsk((was) => { const next = { ...was, ...more }; keep(next); return next; }), []);
+  const { theme, scene } = ask;
+  const change = useCallback((more: Partial<DemoDress>) => setAsk((was) => { const next = { ...was, ...more }; keep(next); keepDress(next); return next; }), []);
   const pick = (id: string | null) => window.location.replace(`/holiday-demo?${askQuery(again(ask, id))}`);
   return (
     <>
@@ -159,10 +172,9 @@ function OnPhone() {
       <p className="hd-caption">{SCRIPTED}</p>
       <button type="button" className="hd-tab" onClick={() => setMenu(true)} aria-label="Demo menu" data-testid="demo-menu">Demo</button>
       {menu && (
-        <div className="hd-sheet" role="dialog" aria-label="Demo menu">
+        <div className="hd-sheet" role="dialog" aria-label="Demo menu" data-theme={theme}>
           <div className="hd-sheet-head"><p>{SCRIPTED}</p><button type="button" onClick={() => setMenu(false)} data-testid="demo-menu-close">Close</button></div>
-          <Choice label="Style" options={LOOKS} value={look} onPick={(id) => change({ look: id })} />
-          <Choice label="Theme" options={THEMES} value={theme} onPick={(id) => change({ theme: id })} />
+          <Dress ask={ask} onChange={change} />
           <NowPlaying ask={ask} progress={progress} onPick={pick} />
           {scene && <SceneList current={scene} onPick={pick} screen="phone" />}
         </div>

@@ -106,3 +106,5 @@ html[data-desk-colours="classic"] {
   .wns-pts { background: var(--q-well); }
   .wns-ring { box-shadow: none; }
 }
+/* The desktop's shield, which the shared sheet paints a cold green on the light taskbar. */
+html[data-desk-colours="classic"][data-desk][data-desk-theme="light"] [data-desk-part="shelf"] .text-emerald-300 { color: var(--q-moss); }

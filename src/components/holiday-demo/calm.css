@@ -1,0 +1,16 @@
+/*
+ * The bar's "Wallpaper: Calm" (TASK-3907): five long ridges in the new look's own greys, dark and light,
+ * drawn in code. It takes the place of the box's own first picture only; one chosen in Settings stays.
+ */
+html[data-demo-wall="calm"] [data-testid="desktop-root"] :is(div[style*="-wallpaper.jpeg"]):is([data-testid="desktop-root"] > div, [data-testid="desktop-wallpaper-screen"] > div) { background-image: url("./calm-dark.svg") !important; background-size: cover !important; background-position: center !important; opacity: 1 !important; }
+html[data-demo-wall="calm"][data-desk-theme="light"] [data-testid="desktop-root"] :is(div[style*="-wallpaper.jpeg"]):is([data-testid="desktop-root"] > div, [data-testid="desktop-wallpaper-screen"] > div) { background-image: url("./calm-light.svg") !important; }
+/* On the light picture the names under the icons are ink, not white. */
+html[data-demo-wall="calm"][data-desk-theme="light"]:root:has(div[style*="-wallpaper.jpeg"]) {
+  :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button > span:last-child { color: #1b1a18 !important; text-shadow: none !important; }
+  [data-testid="desktop-create-app-tile"] button > :first-child { background: rgba(45, 40, 30, 0.06) !important; color: #3d3a34 !important; box-shadow: inset 0 0 0 1px rgba(45, 40, 30, 0.2) !important; }
+  [data-testid="desktop-create-app-tile"] button > :first-child * { color: #3d3a34 !important; }
+  [data-desktop-icon-id] button:hover { background: rgba(45, 40, 30, 0.07); }
+  [data-testid="phone-page-dot"] span { background: rgba(45, 40, 30, 0.28); box-shadow: none; }
+  [data-testid="phone-page-dot"][aria-current="true"] span { background: rgba(45, 40, 30, 0.7); }
+  .hd-caption { color: #4d4a43; text-shadow: none; }
+}

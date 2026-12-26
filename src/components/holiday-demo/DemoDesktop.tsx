@@ -20,6 +20,7 @@ import { todayApp } from "./DemoApp";
 import DemoSettings from "./DemoSettings";
 import "@/components/desk-mockup/mockup.css";
 import "./demo-phone.css";
+import "./calm.css";
 
 interface DemoDesktopProps {
   ask: DemoAsk;
@@ -109,7 +110,9 @@ export default function DemoDesktop({ ask, dress, onProgress, onTheme }: DemoDes
     teller.progress = (progress) => tell.current(progress);
     void (async () => {
       const pack = await import("@/components/desk/pack");
-      const apply = ({ look, theme }: DemoDress) => {
+      const apply = ({ look, theme, wall }: DemoDress) => {
+        // Today keeps today's picture, whatever stands in the bar.
+        document.documentElement.dataset.demoWall = look === "current" ? "current" : wall;
         setMockOwnWindow(() => look === "current");
         pack.activateDesktopStyle(look === "current" ? null : { style: look, theme });
         writeChatTheme(theme);
@@ -126,8 +129,8 @@ export default function DemoDesktop({ ask, dress, onProgress, onTheme }: DemoDes
     return () => { live = false; };
   }, []);
 
-  const { look, theme } = dress;
-  useEffect(() => { dressUp?.({ look, theme }); }, [dressUp, look, theme]);
+  const { look, theme, wall } = dress;
+  useEffect(() => { dressUp?.({ look, theme, wall }); }, [dressUp, look, theme, wall]);
   const [chosen] = useChatTheme();
   const shown = Desktop ? resolveChatTheme(chosen) : null;
   const wanted = useRef(theme);
@@ -136,5 +139,5 @@ export default function DemoDesktop({ ask, dress, onProgress, onTheme }: DemoDes
   useEffect(() => { report.current = onTheme; }, [onTheme]);
   useEffect(() => { if (shown && shown !== wanted.current) report.current(shown); }, [shown]);
 
-  return Desktop ? <Desktop /> : <div style={{ height: "100dvh", background: "#111827" }} />;
+  return Desktop ? <Desktop /> : <div style={{ height: "100dvh", background: look === "current" ? "#111827" : theme === "light" ? "#f7f5ef" : "#1a1918" }} />;
 }
