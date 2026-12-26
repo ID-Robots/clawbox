@@ -12,7 +12,6 @@ import {
   type ChatTextScale,
 } from '@/lib/chat-phone-layout'
 import { useModalDialog } from '@/hooks/useModalDialog'
-import { ChatThemeButton } from '@/components/ChatStates'
 import { CHAT_MOBILE_BACK, useMobileBack } from '@/lib/mobile-back'
 import type { HeaderDropdownOption } from '@/components/HeaderDropdown'
 
@@ -629,10 +628,6 @@ export function ChatPhoneMenu({
           <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 22 }}>apps</span>
           <span>{tr('chat.desktop', 'Desktop')}</span>
         </button>
-      </div>
-      <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px' }}>
-        <span aria-hidden="true" style={{ flex: 1, fontSize: 13, color: 'var(--chat-ink-2)' }}>{tr('chat.theme.label', 'Chat appearance')}</span>
-        <ChatThemeButton size={PHONE_TARGET} />
       </div>
       <ChatTextSizeBar id={textSizeId} scale={textScale} onChange={onTextScaleChange} stepSize={PHONE_TARGET} />
     </PhoneOverlay>

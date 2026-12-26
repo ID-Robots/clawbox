@@ -11,6 +11,7 @@ import {
   useFollowSessionSwitch,
   type SessionSwitchDestination,
 } from "@/lib/session-switch";
+import { loadTheme } from "@/lib/theme";
 import { takeCarriedFromLocation } from "@/lib/use-box-switcher";
 
 /**
@@ -197,6 +198,9 @@ function LoginForm() {
       // Back must not land on it again.
       const target = loginRedirectTarget(window.location.search, window.location.origin);
       announceSessionSwitch("login");
+      // The theme of whoever just signed in, so their desktop does not open in
+      // the last person's; a box slow to answer is not waited for.
+      await Promise.race([loadTheme(), new Promise((done) => setTimeout(done, 600))]);
       window.location.replace(target);
     } catch {
       setError({ key: "login.connectionFailed" });

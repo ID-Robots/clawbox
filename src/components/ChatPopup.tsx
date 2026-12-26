@@ -125,7 +125,7 @@ import { useReplySuggestions, type ReplySuggestion, type ReplySuggestionSource }
 import { useDraftWaiting } from '@/lib/chat-email-draft'
 import { samePlainData } from '@/lib/same-plain-data'
 import { RecordingClock, SpeakingReplyLabel, TurnClock } from '@/components/ChatStatusClocks'
-import { ChatMark, ChatConnectingState, ChatEmptyState, ChatReadingState, ChatRestoreRunsChip, ChatStatusLine, ChatThemeButton } from '@/components/ChatStates'
+import { ChatMark, ChatConnectingState, ChatEmptyState, ChatReadingState, ChatRestoreRunsChip, ChatStatusLine } from '@/components/ChatStates'
 import { ChatImagePreview } from '@/components/ChatImagePreview'
 // The live final, the pushed append and the history merge, written once for
 // this chat and the full-page one (TASK-1372).
@@ -9787,7 +9787,6 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         {/* A phone outside fullscreen: the text size and the way into
             fullscreen chat. In fullscreen both live on the strip instead. */}
         {mobile && !fullscreenChat && !portraitComposer && renderViewControls(40)}
-        {!mobile && <ChatThemeButton onPointerDown={stopHeaderDrag} />}
         {mobile ? (
           // On a phone the chat is where the page LANDS (src/lib/mobile-chat-first.ts),
           // so closing it is not dismissing a popup but going to the desktop

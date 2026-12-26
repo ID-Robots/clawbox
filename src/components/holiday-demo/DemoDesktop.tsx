@@ -7,7 +7,7 @@ import { mockWindowFor } from "@/components/desk-mockup/MockWindow";
 import { settingsBox } from "@/lib/holiday-demo/settings-box";
 import { appBoxes } from "@/lib/holiday-demo/app-boxes";
 import { setPageReplySource } from "@/lib/chat-reply-suggestions";
-import { resolveChatTheme, useChatTheme, writeChatTheme } from "@/lib/chat-theme";
+import { resolveTheme, useTheme, writeTheme } from "@/lib/theme";
 import { setMockOwnWindow, setMockWindowContent } from "@/lib/desktop-style";
 import { askedToOpen, demoScene, type DemoAsk, type DemoDress, type DemoProgress } from "@/lib/holiday-demo/protocol";
 import { FREE, layOut, talker } from "@/lib/holiday-demo/talk";
@@ -45,7 +45,7 @@ function raise(ask: DemoAsk) {
   const who = { person: ask.who ?? "owner", locale, harness, monitors: ask.monitors === "2" } as const;
   installOneBox(box, locale, free ? settingsBox({ ...who, state: ask.box === "new" || !ask.box ? "calm" : ask.box }) : undefined, free ? appBoxes({ ...who, state: ask.box ?? "calm" }) : undefined);
   document.documentElement.dataset.demoLocale = locale;
-  writeChatTheme(ask.theme);
+  writeTheme(ask.theme);
   setMockWindowContent((app, settings, own = {}) => {
     if (app.type === "settings" && settings) return <DemoSettings ui={settings} />;
     if (app.type === "coding-planner") return todayApp(app.type, own);
@@ -112,7 +112,7 @@ export default function DemoDesktop({ ask, dress, onProgress, onTheme }: DemoDes
       const apply = ({ look, theme }: DemoDress) => {
         setMockOwnWindow(() => look === "current");
         pack.activateDesktopStyle(look === "current" ? null : { style: look, theme });
-        writeChatTheme(theme);
+        writeTheme(theme);
       };
       apply(first.current);
       const { default: Page } = await import("@/app/page");
@@ -128,8 +128,8 @@ export default function DemoDesktop({ ask, dress, onProgress, onTheme }: DemoDes
 
   const { look, theme } = dress;
   useEffect(() => { dressUp?.({ look, theme }); }, [dressUp, look, theme]);
-  const [chosen] = useChatTheme();
-  const shown = Desktop ? resolveChatTheme(chosen) : null;
+  const [chosen] = useTheme();
+  const shown = Desktop ? resolveTheme(chosen) : null;
   const wanted = useRef(theme);
   useEffect(() => { wanted.current = theme; }, [theme]);
   const report = useRef(onTheme);

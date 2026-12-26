@@ -5,15 +5,18 @@ import { SCREENSAVER_MAX_MINUTES, SCREENSAVER_MIN_MINUTES } from "@/components/S
 import { Icon, PageHeader, Picker, Row, Section, Segments, Select, Slider, Switch } from "@/components/kit";
 import { customWallpaperId } from "@/lib/custom-wallpapers";
 import { LANGUAGES, useT, type Locale } from "@/lib/i18n";
+import { newLook, THEMES } from "@/lib/look";
+import { useTheme } from "@/lib/theme";
 import type { PageProps } from "../SettingsPage";
 
 const FITS = ["fill", "fit", "center"] as const;
 const sentence = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
-/** Language first: it is what a new owner looks for. Then the picture, the screensaver and the crab. */
+/** Dark or white first, then the language a new owner looks for, the picture, the screensaver and the crab. */
 export default function Appearance({ titleId, ui, state, block }: PageProps) {
   const { t } = state;
   const { locale, setLocale } = useT();
+  const [theme, setTheme] = useTheme();
   const saver = ui.screensaver;
   const pictures = [
     ...ui.wallpapers.map((one) => ({ id: one.id, name: one.name, image: one.image, own: -1 })),
@@ -22,6 +25,14 @@ export default function Appearance({ titleId, ui, state, block }: PageProps) {
   return (
     <>
       <PageHeader id={titleId} title={t("set.look")} about={t("set.look.about")} />
+      {/* The shipped look has one theme. */}
+      {newLook && (
+        <Section id="set-theme">
+          <Row label={t("settings.theme.label")} icon="contrast" stack>
+            <Segments label={t("settings.theme.label")} value={theme} onPick={setTheme} options={THEMES.map((id) => ({ id, label: t(`settings.theme.${id}`), testId: `theme-${id}` }))} />
+          </Row>
+        </Section>
+      )}
       <Section id="set-language">
         <Row label={t("settings.language")} labelId="settings-language-label" icon="translate" stack>
           <Picker key={block === "set-language" ? "asked" : "shut"} startOpen={block === "set-language"} id="settings-language-button" labelId="settings-language-label" value={locale} onPick={(code) => setLocale(code as Locale)} options={LANGUAGES.map((one) => ({ id: one.code, label: one.label, mark: one.flag }))} />

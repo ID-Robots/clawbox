@@ -325,14 +325,13 @@ html[data-desk] [data-window-controls] button:last-child:hover { background: #d9
 html[data-desk] [data-window-controls] button:last-child:hover [data-glyph] { color: #ffffff; --dk-inlay: currentColor; }
 
 /* ── The chat, a window among the direction's windows ───────────────────── */
-/* Its own tokens (app/chat.css) in the direction's plate and ink, only while both are in the same theme: the chat's is a choice of its own. */
-html[data-desk][data-desk-theme="dark"]:not([data-chat-theme="light"]) .chat-surface,
-html[data-desk][data-desk-theme="light"][data-chat-theme="light"] .chat-surface {
+/* Its own tokens (app/chat.css) in the direction's plate and ink. */
+html[data-desk] .chat-surface {
   --chat-ground: var(--dk-plate); --chat-bar: var(--dk-plate); --chat-well: var(--dk-plate-2);
   --chat-raised: color-mix(in srgb, var(--dk-ink) 5%, var(--dk-plate)); --chat-raised-2: color-mix(in srgb, var(--dk-ink) 8%, var(--dk-plate));
   --chat-ink: var(--dk-ink); --chat-ink-2: color-mix(in srgb, var(--dk-ink) 45%, var(--dk-ink-2)); --chat-ink-3: color-mix(in srgb, var(--dk-ink-2) 60%, var(--dk-ink-3));
 }
-html[data-desk][data-desk-theme="dark"]:not([data-chat-theme="light"]) .chat-surface { --chat-user: color-mix(in srgb, var(--dk-accent) 17%, var(--dk-plate)); }
+html[data-desk][data-desk-theme="dark"] .chat-surface { --chat-user: color-mix(in srgb, var(--dk-accent) 17%, var(--dk-plate)); }
 html[data-desk] .chat-header { font-family: var(--dk-font); }
 html[data-desk="keycap"] .chat-surface[data-chat-window] { border-radius: 13px !important; box-shadow: 0 0 0 1px var(--dk-edge), 0 3px 0 var(--dk-under), 0 22px 44px -14px rgba(0, 0, 0, 0.6) !important; }
 html[data-desk="cutout"] .chat-surface[data-chat-window] { border-radius: 4px 18px 0 0 !important; box-shadow: 0 0 0 1px var(--dk-line), var(--dk-shadow) !important; }

@@ -3,12 +3,10 @@
    (ChatPopup) and the full page (ChatApp), and every card inside them.
    The direction and its reasons: docs/design/chat.md.
 
-   Tokens first. Dark is the default everywhere. Light applies to a chat
-   surface alone: `data-chat-theme="light"` sits on <html> because the chat's
-   sheets, menus and previews are portalled to <body>, and `.chat-surface` marks
-   each of those roots — so the desktop around the chat, and the components the
-   chat shares with it (the Coding Agent's model chip, the voice tab's player),
-   keep the look they have.
+   Tokens first. Dark is the default. Light follows the page's one theme
+   (`<html data-desk-theme="light">`, src/lib/theme.ts), under `.chat-surface`:
+   the chat's sheets, menus and previews are portalled to <body>, and that
+   class marks each of those roots.
    ───────────────────────────────────────────────────────────────────────── */
 :root {
   --chat-ground: #0c1119;
@@ -69,7 +67,7 @@
   --chat-r-control: 9px;
 }
 
-:root[data-chat-theme="light"] .chat-surface {
+:root[data-desk-theme="light"] .chat-surface {
   --chat-ground: #ffffff;
   --chat-bar: #ffffff;
   --chat-raised: #f5f7f9;
@@ -118,7 +116,7 @@
   --chat-shadow-pop: 0 12px 32px rgba(17, 27, 46, 0.18);
 }
 .chat-surface { color-scheme: dark; color: var(--chat-ink); }
-:root[data-chat-theme="light"] .chat-surface { color-scheme: light; }
+:root[data-desk-theme="light"] .chat-surface { color-scheme: light; }
 .chat-surface[data-chat-page="true"] { --chat-fs: 15.5px; --chat-gutter: 24px; }
 .chat-surface[data-chat-mobile="true"] { --chat-fs: 16px; --chat-gutter: 16px; }
 
@@ -251,7 +249,7 @@
 .chat-step-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .chat-step-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; font-family: var(--f-mono); font-size: 11.5px; color: var(--chat-ink-3); }
 .chat-surface .chat-brand-mark { filter: none; }
-:root[data-chat-theme="light"] .chat-surface .chat-brand-mark { filter: brightness(0.62) saturate(1.5); }
+:root[data-desk-theme="light"] .chat-surface .chat-brand-mark { filter: brightness(0.62) saturate(1.5); }
 .chat-fold { display: inline-flex; align-items: center; gap: 5px; margin-left: -4px; padding: 3px 6px 3px 4px; border: 0; border-radius: 7px; background: none; color: var(--chat-ink-3); font: inherit; font-size: 13px; font-weight: 500; line-height: 1.35; cursor: pointer; text-align: left; }
 .chat-fold:hover { background: var(--chat-fill-1); color: var(--chat-ink-2); }
 .chat-fold .material-symbols-rounded { font-size: 16px; transition: transform var(--d-2) var(--ease-standard); }

@@ -9,7 +9,7 @@ import { isDemoMessage, readDemoView, type DemoReport, type DemoView } from "@/l
 import { improvise, sceneById, sceneFits } from "@/lib/chat-demo/scenes";
 import type { ReplySuggestionSource } from "@/lib/chat-reply-suggestions";
 import { I18nProvider } from "@/lib/i18n";
-import { writeChatTheme } from "@/lib/chat-theme";
+import { writeTheme } from "@/lib/theme";
 
 interface Stage { view: DemoView; run: string; director: Director; box: DemoBox; fits: boolean; replies: ReplySuggestionSource | undefined; }
 let staged: Stage | null = null;
@@ -31,7 +31,7 @@ function stage(): Stage | null {
   demoBrowser.autoplay = true;
   installDemoBox(box);
   document.documentElement.dataset.demoLocale = scene.locale ?? view.locale;
-  writeChatTheme(view.theme);
+  writeTheme(view.theme);
   window.localStorage.setItem("clawbox-chat-size", JSON.stringify({ w: 560, h: 720 }));
   scene.prepare?.(box);
   const post = (message: DemoReport) => window.parent.postMessage(message, window.location.origin);

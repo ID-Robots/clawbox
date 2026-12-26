@@ -36,7 +36,7 @@ import { ChatProgressCard } from '@/components/ChatProgressCard'
 // One message row, one preview and one set of states for both chats.
 import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
 import { ChatImagePreview } from '@/components/ChatImagePreview'
-import { ChatMark, ChatConnectingState, ChatEmptyState, ChatReadingState, ChatRestoreRunsChip, ChatStatusLine, ChatThemeButton } from '@/components/ChatStates'
+import { ChatMark, ChatConnectingState, ChatEmptyState, ChatReadingState, ChatRestoreRunsChip, ChatStatusLine } from '@/components/ChatStates'
 import { OwnTurnClock } from '@/components/ChatStatusClocks'
 import { stopSpokenReply } from '@/lib/spoken-reply-playback'
 import { extractImageFilesFromClipboard } from '@/lib/clipboard'
@@ -2598,7 +2598,6 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
               style={{ minHeight: 28, padding: '2px 10px' }}
             >{t("chat.reconnect")}</button>
           )}
-          <ChatThemeButton size={phone ? 32 : 28} />
           {!fullscreenChat && <CallButton call={chatCall} size={phone ? 32 : undefined} />}
           {/* A phone outside fullscreen: the text size and the way in. */}
           {phone && !fullscreenChat && (
