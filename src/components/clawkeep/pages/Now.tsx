@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { PairChallengeCard } from "@/components/ClawKeepPairChallengeCard";
-import { Button, Facts, Field, Fold, Hero, Note, Pad, type Fact, type GemTone } from "@/components/kit";
+import { Button, Facts, Field, Fold, Hero, Note, Pad, type Fact, type HeroTone } from "@/components/kit";
 import { deriveProtection, type ProtectionState } from "@/lib/clawkeep-protection";
 import { useT } from "@/lib/i18n";
 import { formatBytes, formatNextRun, timeAgo } from "../../clawkeep-ui";
@@ -11,7 +11,7 @@ import { BackupDone, LargeArchives, RestoreDone, SkippedLinks } from "../Notices
 import Progress from "../Progress";
 import type { ClawKeepPageProps } from "../types";
 
-const SAYS: Record<ProtectionState, { tone: GemTone; title: string; about: string }> = {
+const SAYS: Record<ProtectionState, { tone: HeroTone; title: string; about: string }> = {
   protected: { tone: "good", title: "clawkeep.status.protected", about: "clawkeep.status.protectedSub" },
   // Amber, not red: a box that was protected and has drifted is a different thing from one that never was.
   lapsed: { tone: "warn", title: "clawkeep.status.lapsed", about: "clawkeep.status.lapsedSub" },
@@ -44,7 +44,7 @@ export default function Now({ ck, status, pairing, go }: ClawKeepPageProps) {
   const protection = deriveProtection(status, nowMs);
   const says = SAYS[protection.state];
   // A copy that only got old needs its own sentence: "your last backup didn't
-  // complete" is wrong when it did and nothing has run since. And a green stone
+  // complete" is wrong when it did and nothing has run since. And "all is well"
   // over a box with the automatic backup off is the truth about the copy and
   // silence about what comes next, so that is said too.
   const about = protection.reason === "stale" ? "clawkeep.status.staleSub"

@@ -8,7 +8,7 @@ import MemoryShardFolders from "../MemoryShardFolders";
 import { PaidPlanNotice } from "../PaidFeatureGate";
 import PrimeRadiantShardSource from "../PrimeRadiantShardSource";
 import { formatNextRun, timeAgo } from "../clawkeep-ui";
-import { Button, Facts, Hero, Loading, Note, PageHeader, Row, State, Working, type Fact, type GemTone } from "../kit";
+import { Button, Facts, Hero, Loading, Note, PageHeader, Row, State, Working, type Fact, type HeroTone } from "../kit";
 import Details, { FullQuestion } from "./Details";
 import Timetable from "./Timetable";
 import Try from "./Try";
@@ -96,7 +96,7 @@ export default function Home({ initial, askedAt, shard, turn, onSettings }: {
   const all = <Button kind="main" icon="restart_alt" busy={waits} disabled={waits || paused} onClick={() => setSure(true)} testId="memory-shard-full-reindex">{waits ? t("clawkeep.memory.indexing") : t("clawkeep.memory.fullReindex")}</Button>;
   const knows = status.files === 1 ? t("mem.knowsOne") : t("mem.knows", { n: n(status.files) });
 
-  let hero: { tone: GemTone; title: string; says?: ReactNode; actions?: ReactNode };
+  let hero: { tone: HeroTone; title: string; says?: ReactNode; actions?: ReactNode };
   if (running) {
     // Two faces, and which one is drawn is decided by the box and never guessed
     // at: when the pass can count — ClawBox's own indexer, and `openclaw memory
@@ -139,7 +139,7 @@ export default function Home({ initial, askedAt, shard, turn, onSettings }: {
   } else if (failed) {
     hero = { tone: "warn", title: t("mem.failed"), says: <p data-testid="memory-shard-run-error">{runFailed()}</p>, actions: advised ? all : look(t("mem.lookAgain")) };
   } else if (nothing) {
-    hero = { tone: "busy", title: t("mem.nothing"), says: <p>{t("clawkeep.memory.noFilesYet")}</p>, actions: look() };
+    hero = { tone: "none", title: t("mem.nothing"), says: <p>{t("clawkeep.memory.noFilesYet")}</p>, actions: look() };
   } else {
     hero = {
       tone: health === "healthy" ? "good" : "warn", title: knows,

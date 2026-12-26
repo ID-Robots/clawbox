@@ -39,11 +39,11 @@
 .pl .pl-preview p { margin: 6px 0; }
 .pl-preview a { text-decoration: underline; }
 .pl-preview code { font-family: ui-monospace, "SFMono-Regular", "DejaVu Sans Mono", monospace; font-size: 12.5px; }
-.pl-preview pre { margin: 8px 0; padding: 10px; overflow-x: auto; border-radius: 9px; background: var(--k-well); color: var(--k-ink); }
+.pl-preview pre { margin: 8px 0; padding: 10px; overflow-x: auto; border-radius: var(--k-r-in); background: var(--k-well); color: var(--k-ink); }
 .pl-pictures { flex: none; display: flex; flex-wrap: wrap; gap: 10px; }
 .pl .pl-pictures { padding: 10px 20px; border-top: 1px solid var(--k-line); }
 .pl-pictures > li { position: relative; }
-.pl-picture { position: relative; display: block; width: 64px; height: 64px; padding: 0; overflow: hidden; border: 0; border-radius: 10px; background: var(--k-well); box-shadow: 0 0 0 1px var(--k-edge); cursor: pointer; }
+.pl-picture { position: relative; display: block; width: 64px; height: 64px; padding: 0; overflow: hidden; border: 0; border-radius: var(--k-r); background: var(--k-well); box-shadow: 0 0 0 1px var(--k-edge); cursor: pointer; }
 .pl-picture > img { width: 100%; height: 100%; object-fit: cover; }
 .pl-picture > span { position: absolute; inset: 0; display: grid; place-items: center; }
 /* What stands on a picture keeps its own light words, whatever the theme. */

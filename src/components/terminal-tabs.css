@@ -4,10 +4,10 @@
 .tt .tt-do { display: flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 28px; margin-bottom: 3px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--k-ink-2); cursor: pointer; }
 .tt .tt-do:hover:not(:disabled) { background: var(--k-over); color: var(--k-ink); }
 .tt .tt-do:disabled { opacity: 0.4; cursor: default; }
-.tt .tt-tab { position: relative; display: flex; align-items: center; height: 30px; border-radius: 9px 9px 0 0; color: var(--k-ink-2); }
+.tt .tt-tab { position: relative; display: flex; align-items: center; height: 30px; border-radius: var(--k-r-in) var(--k-r-in) 0 0; color: var(--k-ink-2); }
 .tt .tt-tab:not([data-front]):hover { background: var(--k-over); color: var(--k-ink); }
 .tt .tt-tab[data-front] { box-shadow: inset 0 1px 0 var(--k-line), inset 1px 0 0 var(--k-line), inset -1px 0 0 var(--k-line); }
-.tt-line { position: absolute; inset: 0 8px auto; height: 2px; border-radius: 0 0 9px 9px; background: var(--k-ring); }
+.tt-line { position: absolute; inset: 0 8px auto; height: 2px; border-radius: 0 0 var(--k-r-in) var(--k-r-in); background: var(--k-ring); }
 .tt [role="tab"]:focus-visible { outline: 2px solid var(--k-ring); outline-offset: -3px; }
 .tt .tt-tab .terminal-tab-close { color: inherit; }
 .tt .tt-tab .terminal-tab-close:hover { background: color-mix(in srgb, currentColor 16%, transparent); }

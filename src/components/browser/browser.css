@@ -6,7 +6,7 @@
 .br-do { display: flex; flex-wrap: wrap; gap: 7px; margin-inline-start: auto; }
 .br-said { flex: none; padding: 12px 12px 0; }
 .br-screen { position: relative; flex: 1; min-height: 0; background: var(--k-picture); }
-.br-starting { position: absolute; z-index: 20; inset-block-start: 12px; inset-inline-start: 12px; display: flex; align-items: center; gap: 8px; padding: 7px 13px 7px 10px; border-radius: 10px; background: var(--k-pop); box-shadow: var(--k-pop-shadow); font-size: 13px; }
+.br-starting { position: absolute; z-index: 20; inset-block-start: 12px; inset-inline-start: 12px; display: flex; align-items: center; gap: 8px; padding: 7px 13px 7px 10px; border-radius: var(--k-r); background: var(--k-pop); box-shadow: var(--k-pop-shadow); font-size: 13px; }
 .br-starting > .k-i { font-size: 17px; }
 .br-card { position: absolute; inset: 0; z-index: 15; display: grid; place-items: center; overflow-y: auto; padding: 20px; background: color-mix(in srgb, var(--k-picture) 82%, transparent); }
 .br-card > .k-plate { width: min(460px, 100%); background: var(--k-pop); box-shadow: var(--k-pop-shadow); }

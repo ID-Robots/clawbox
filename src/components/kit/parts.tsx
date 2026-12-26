@@ -11,13 +11,26 @@ export function Icon({ name, spin }: { name: string; spin?: boolean }) {
 
 // ── Words ──
 
-/** The top of a page: its name, one line on what it is for, and at most one action. */
-export function PageHeader({ title, about, action, id, level = 2, children }: { title: string; about?: ReactNode; action?: ReactNode; id?: string; level?: 1 | 2; children?: ReactNode }) {
+/** How the whole thing is. `none`: there is nothing yet, which is no trouble and no work either. */
+export type HeroTone = Tone | "none";
+/**
+ * Beside a statement, only when it asks for a look: a small flat dot for "needs
+ * you" and "failed", the usual sign of work for "busy". When all is well there
+ * is nothing: the words say it. It stands after the words, so they always begin
+ * at the page's edge, and never alone on a line.
+ */
+export function StateMark({ tone }: { tone?: HeroTone }) {
+  if (tone !== "warn" && tone !== "bad" && tone !== "busy") return null;
+  return <span className="k-mark" data-tone={tone} aria-hidden="true">{"\u00a0"}{tone === "busy" ? <Icon name="" spin /> : <i />}</span>;
+}
+
+/** The top of a page: its name, one line on what it is for, and at most one action. A page whose title is a state says it with `tone`. */
+export function PageHeader({ title, tone, about, action, id, level = 2, children }: { title: string; tone?: HeroTone; about?: ReactNode; action?: ReactNode; id?: string; level?: 1 | 2; children?: ReactNode }) {
   const Title = level === 1 ? "h1" : "h2";
   return (
     <header className="k-head">
       <div>
-        <Title id={id} className="k-title">{title}</Title>
+        <Title id={id} className="k-title">{title}<StateMark tone={tone} /></Title>
         {about && <p className="k-about">{about}</p>}
         {children}
       </div>

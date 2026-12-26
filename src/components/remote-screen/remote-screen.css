@@ -7,7 +7,7 @@
 .rs-over > .k-plate { width: min(420px, 100%); background: var(--k-pop); }
 .rs-wait { display: grid; justify-items: center; gap: 12px; max-width: 380px; color: var(--k-on-mark); text-align: center; }
 .rs-wait > .k-i { font-size: 34px; }
-.rs-copied { position: absolute; z-index: 20; inset-block-end: 14px; inset-inline-end: 14px; display: flex; align-items: flex-start; gap: 10px; max-width: min(320px, calc(100% - 28px)); padding: 11px 8px 11px 14px; border-radius: 13px; background: var(--k-pop); box-shadow: var(--k-pop-shadow); font-size: 13px; }
+.rs-copied { position: absolute; z-index: 20; inset-block-end: 14px; inset-inline-end: 14px; display: flex; align-items: flex-start; gap: 10px; max-width: min(320px, calc(100% - 28px)); padding: 11px 8px 11px 14px; border-radius: var(--k-r-pop); background: var(--k-pop); box-shadow: var(--k-pop-shadow); font-size: 13px; }
 .rs-copied > div { display: grid; gap: 6px; justify-items: start; min-width: 0; }
 .rs-copied > .k-i { font-size: 18px; color: var(--k-ink-3); }
 .rs-text { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--k-ink-2); overflow-wrap: anywhere; }

@@ -27,7 +27,7 @@ import {
   readHarnessDowngradeDetail,
   type HarnessDowngradeDetail,
 } from "@/lib/harness-downgrade";
-import { Button, Buttons, Dialog, Field, Fold, Gem, Note, Pad, Row, Section, Status as Says, Switch, useInKit } from "@/components/kit";
+import { Button, Buttons, Dialog, Field, Fold, Note, Pad, Row, Section, StateMark, Status as Says, Switch, useInKit } from "@/components/kit";
 
 // The run view and its types moved to UpdateRunView.tsx, which /updating
 // draws too; these stay importable from here.
@@ -571,11 +571,10 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
       <div className="set-stack" data-testid="system-update-app">
         {handover ? <UpdateHandover ready={!starting} /> : inRun ? <div className="k-host">{runView(status)}</div> : (
           <>
-            {/* The state is the same cut stone Home shows it with. */}
+            {/* The state is said the way Home says it: words, and a mark only when they ask for a look. */}
             <div className="set-hero">
-              <Gem size={92} tone={status === "loading" ? "busy" : status === "up-to-date" ? "good" : "warn"} />
               <div>
-                <h2 className="k-title">{hero.headline}</h2>
+                <h2 className="k-title">{hero.headline}<StateMark tone={status === "loading" ? "busy" : status === "up-to-date" ? "good" : status === "fetch-error" ? "bad" : "warn"} /></h2>
                 <p className="k-about">{hero.subhead}</p>
                 {!run.busy?.waiting && status !== "loading" && (
                   <Buttons>

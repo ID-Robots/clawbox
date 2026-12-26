@@ -15,10 +15,9 @@
 .k-app :is(input, textarea):placeholder-shown { text-overflow: ellipsis; }
 .k-app[data-wide] .k-page { max-width: 1180px; }
 
-/* The state first: a stone, a sentence, and what to do. */
-.k-hero { display: flex; align-items: center; gap: 24px; padding: 4px 2px 8px; }
+/* The state first: a sentence, and what to do. */
+.k-hero { padding: 4px 0 8px; }
 .k-hero + * { margin-top: 20px !important; }
-.k-hero > div { flex: 1; min-width: 0; }
 .k-hero .k-title { font-size: 28px; }
 .k-hero .k-btns { margin-top: 14px; }
 .k-hero .k-about > * + * { margin-top: 6px; }
@@ -43,8 +42,8 @@
 .k-bar[data-tone="good"] .k-bar-piece { background: var(--k-fill-good); } .k-bar[data-tone="warn"] .k-bar-piece { background: var(--k-fill-warn); }
 
 /* The one main button keeps its colour under the pointer: the plain button's hover used to take it, white words on white in the light theme. */
-.k-btn[data-kind="main"]:hover:not(:disabled) { background: var(--k-main); }
-.k-btn[data-kind="danger"]:hover:not(:disabled) { background: var(--k-ruby); }
+.k-btn[data-kind="main"]:hover:not(:disabled) { background: var(--k-main-over); }
+.k-btn[data-kind="danger"]:hover:not(:disabled) { background: var(--k-ruby-over); }
 /* A short action stays beside the page's name on a phone too. */
 .k-app .k-head > div:first-child { flex-basis: 180px; }
 .k-app :is(.k-head, .k-sec-head) .k-btn { white-space: nowrap; }
@@ -59,12 +58,12 @@
 /* Words and small things several apps share. */
 .k-list { display: grid; gap: 6px; padding-inline-start: 18px !important; list-style: disc !important; }
 .k-list > li::marker { color: var(--k-ink-3); }
-.k-log { max-height: 220px; margin: 0; padding: 10px 12px; overflow: auto; border-radius: 10px; background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-line); color: var(--k-ink-2); font: 12px/1.55 ui-monospace, "SFMono-Regular", "DejaVu Sans Mono", monospace; letter-spacing: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.k-log { max-height: 220px; margin: 0; padding: 10px 12px; overflow: auto; border-radius: var(--k-r); background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-line); color: var(--k-ink-2); font: 12px/1.55 ui-monospace, "SFMono-Regular", "DejaVu Sans Mono", monospace; letter-spacing: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .k-code { padding: 1px 6px; border-radius: 6px; background: var(--k-over); font-family: ui-monospace, "SFMono-Regular", "DejaVu Sans Mono", monospace; font-size: 0.92em; letter-spacing: 0; overflow-wrap: anywhere; }
 .k-split { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
 .k-form > * + * { margin-top: 14px; }
 .k-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; width: 100%; }
-.k-week > button { min-width: 0; min-height: 36px; padding: 4px 2px; border: 0; border-radius: 9px; background: var(--k-key); box-shadow: var(--k-key-edge); color: var(--k-ink-2); font-size: 13px; font-weight: 550; cursor: pointer; }
+.k-week > button { min-width: 0; min-height: 36px; padding: 4px 2px; border: 0; border-radius: var(--k-r-in); background: var(--k-key); box-shadow: var(--k-key-edge); color: var(--k-ink-2); font-size: 13px; font-weight: 550; cursor: pointer; }
 .k-week > button:hover { background: var(--k-key-over); color: var(--k-ink); }
 .k-week > button[aria-pressed="true"] { background: var(--k-chosen); box-shadow: var(--k-chosen-edge); color: var(--k-chosen-ink); }
 .k-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
@@ -85,11 +84,9 @@
   .k-told.k-told { grid-template-columns: repeat(2, 1fr); }
   .k-told[data-n="3"].k-told { grid-template-columns: 1fr; }
   .k-told[data-n="3"] > li > * { min-height: 0; padding-block: 11px; }
-  .k-hero { gap: 16px; } .k-hero .k-title { font-size: 24px; } .k-hero > svg { width: 68px; height: 68px; }
+  .k-hero .k-title { font-size: 24px; }
 }
 @container k-main (max-width: 400px) {
-  .k-hero { flex-direction: column; align-items: flex-start; gap: 12px; }
-  .k-hero > div { width: 100%; flex: none; }
   .k-hero .k-btns > .k-btn { flex: 1 1 auto; }
 }
 /* A finger needs 44 px; twice `.k-app` because the phone's app window has a rule of its own for every button. */

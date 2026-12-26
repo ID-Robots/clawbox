@@ -4,8 +4,7 @@ import { useId, useRef, useState, type InputHTMLAttributes, type ReactNode, type
 import { useMobileBack } from "@/lib/mobile-back";
 import { Button } from "./controls";
 import Frame, { useNarrow, type NavGroup } from "./Frame";
-import Gem, { type GemTone } from "./Gem";
-import { Icon, Status, type Tone } from "./parts";
+import { Icon, StateMark, Status, type HeroTone, type Tone } from "./parts";
 
 /**
  * What the apps beside Settings share (TASK-3907): the frame that opens on the
@@ -86,16 +85,13 @@ export function SearchBox({ value, onChange, label, clear, busy, testId, inputRe
   );
 }
 
-/** The state of the whole thing in one sentence, a stone beside it, and what to do about it. */
-export function Hero({ tone, title, children, actions, testId, saysId, mark }: { tone: GemTone; title: ReactNode; children?: ReactNode; actions?: ReactNode; testId?: string; saysId?: string; /** In place of the stone. */ mark?: ReactNode }) {
+/** The state of the whole thing in one sentence, and what to do about it. */
+export function Hero({ tone, title, children, actions, testId, saysId }: { tone: HeroTone; title: ReactNode; children?: ReactNode; actions?: ReactNode; testId?: string; saysId?: string }) {
   return (
     <div className="k-hero" role="status" data-tone={tone} data-testid={testId}>
-      {mark ?? <Gem tone={tone} size={88} />}
-      <div>
-        <h2 className="k-title" id={saysId}>{title}</h2>
-        {children && <div className="k-about">{children}</div>}
-        {actions && <div className="k-btns">{actions}</div>}
-      </div>
+      <h2 className="k-title" id={saysId}>{title}<StateMark tone={tone} /></h2>
+      {children && <div className="k-about">{children}</div>}
+      {actions && <div className="k-btns">{actions}</div>}
     </div>
   );
 }

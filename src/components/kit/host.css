@@ -12,7 +12,7 @@
 .k-host .space-y-5 > * + *, .k-host .space-y-6 > * + * { margin-top: 24px; }
 
 /* Plates: the outer box is one, a box in it is only a line. */
-.k-host :is(section, div, form, article, details).border:is(.rounded-2xl, .rounded-xl):not([role="listbox"], [role="menu"], [role="dialog"], [class*="absolute"]) { border: 0; border-radius: 16px; background: var(--k-plate); box-shadow: inset 0 0 0 1px var(--k-line), var(--k-plate-shadow); }
+.k-host :is(section, div, form, article, details).border:is(.rounded-2xl, .rounded-xl):not([role="listbox"], [role="menu"], [role="dialog"], [class*="absolute"]) { border: 0; border-radius: var(--k-r-plate); background: var(--k-plate); box-shadow: inset 0 0 0 1px var(--k-line), var(--k-plate-shadow); }
 .k-host .border:is(.rounded-2xl, .rounded-xl) :is(section, div, ul, li, form).border:is(.rounded-2xl, .rounded-xl, .rounded-lg):not([role="listbox"], [role="menu"], [role="dialog"], [class*="absolute"]) { background: var(--k-over); box-shadow: inset 0 0 0 1px var(--k-line); border-radius: 12px; border: 0; }
 .k-host [class*="divide-y"] > * + * { border-color: var(--k-line); }
 .k-host [class*="border-white/"] { border-color: var(--k-line); }
@@ -43,22 +43,22 @@
 .k-host button[role="switch"][aria-checked="true"] { background: var(--k-on) !important; box-shadow: var(--k-on-edge); }
 .k-host button[role="switch"][aria-checked="true"]::after { translate: 18px 0; background: var(--k-knob-on); }
 .k-host button[role="switch"]:disabled { opacity: 0.55; }
-.k-host :is(button, a):is(.rounded-md, .rounded-lg, .rounded-xl, .rounded-full, .btn-gradient):is([class*="px-"]):not([role], .k-btn, .k-row, .k-select, [aria-pressed], .w-full[class*="text-left"]) { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 5px 14px; border: 0; border-radius: 10px; background: var(--k-key); box-shadow: var(--k-key-edge); color: var(--k-ink); font-size: 13.5px; font-weight: 560; line-height: 1.2; text-decoration: none; }
+.k-host :is(button, a):is(.rounded-md, .rounded-lg, .rounded-xl, .rounded-full, .btn-gradient):is([class*="px-"]):not([role], .k-btn, .k-row, .k-select, [aria-pressed], .w-full[class*="text-left"]) { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 5px 14px; border: 0; border-radius: var(--k-r); background: var(--k-key); box-shadow: var(--k-key-edge); color: var(--k-ink); font-size: 13.5px; font-weight: 560; line-height: 1.2; text-decoration: none; }
 .k-host :is(button, a):is(.rounded-md, .rounded-lg, .rounded-xl, .rounded-full, .btn-gradient):is([class*="px-"]):not([role], .k-btn, .k-row, .k-select, [aria-pressed], .w-full[class*="text-left"]):hover:not(:disabled) { background: var(--k-key-over); }
 /* Orange belongs to the page's one action: a panel marks it with data-k="main"; the rest of its orange buttons are keys. */
-.k-host :is(button, a):is(.btn-gradient, [class*="bg-[#fe6e00]"], [class*="bg-[var(--coral-bright)]"], [class*="bg-orange-5"], [class*="from-orange"], [class*="border-[var(--coral-bright)]"]):is([class*="px-"], .w-full):not([role], [aria-pressed], .k-btn, .text-left) { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; border: 0; border-radius: 10px; background: var(--k-key) !important; box-shadow: var(--k-key-edge) !important; color: var(--k-ink) !important; font-weight: 600; }
+.k-host :is(button, a):is(.btn-gradient, [class*="bg-[#fe6e00]"], [class*="bg-[var(--coral-bright)]"], [class*="bg-orange-5"], [class*="from-orange"], [class*="border-[var(--coral-bright)]"]):is([class*="px-"], .w-full):not([role], [aria-pressed], .k-btn, .text-left) { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; border: 0; border-radius: var(--k-r); background: var(--k-key) !important; box-shadow: var(--k-key-edge) !important; color: var(--k-ink) !important; font-weight: 600; }
 .k-host :is(button, a)[data-k="main"]:not(:disabled) { background: var(--k-main) !important; box-shadow: var(--k-main-edge) !important; color: var(--k-main-ink) !important; font-weight: 620; }
 .k-host :is(button, a)[class*="text-red-"]:not([role]) { color: var(--k-bad) !important; }
 .k-host :is(button, a):is(.btn-gradient, [class*="rounded-"]):disabled { opacity: 1; background: var(--k-key) !important; box-shadow: inset 0 0 0 1px var(--k-line) !important; color: var(--k-ink-3) !important; cursor: not-allowed; }
-.k-host :is(input:is([type="text"], [type="password"], [type="email"], [type="url"], [type="number"], [type="time"], [type="search"], :not([type])), textarea) { min-height: 40px; border: 0; border-radius: 10px; background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-well-edge), var(--k-well-in); color: var(--k-ink); font-size: 14px; }
+.k-host :is(input:is([type="text"], [type="password"], [type="email"], [type="url"], [type="number"], [type="time"], [type="search"], :not([type])), textarea) { min-height: 40px; border: 0; border-radius: var(--k-r); background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-well-edge), var(--k-well-in); color: var(--k-ink); font-size: 14px; }
 .k-host :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea):focus { outline: none; box-shadow: inset 0 0 0 1px var(--k-focus), 0 0 0 3px color-mix(in srgb, var(--k-focus) 24%, transparent); }
 .k-host .k-box input { box-shadow: none; background: none; min-height: 0; }
 .k-host ::placeholder { color: var(--k-ink-3); opacity: 1; }
-.k-host select:not(.k-select) { min-height: 38px; padding: 7px 34px 7px 12px; border: 0; border-radius: 10px; appearance: none; color: var(--k-ink); font-size: 14px; background: var(--k-arrow) no-repeat right 12px center, var(--k-key); box-shadow: var(--k-key-edge); }
+.k-host select:not(.k-select) { min-height: 38px; padding: 7px 34px 7px 12px; border: 0; border-radius: var(--k-r); appearance: none; color: var(--k-ink); font-size: 14px; background: var(--k-arrow) no-repeat right 12px center, var(--k-key); box-shadow: var(--k-key-edge); }
 .k-host select option { background: var(--k-solid); color: var(--k-ink); }
 .k-host input:is([type="checkbox"], [type="radio"]):not(.k-pick input) { width: 18px; height: 18px; accent-color: var(--k-accent); }
-.k-host :is([role="listbox"], [role="menu"]) { border: 0; border-radius: 13px; background: var(--k-pop) !important; box-shadow: var(--k-pop-shadow); }
-.k-host :is([role="option"], [role="menuitem"]) { border-radius: 9px; }
+.k-host :is([role="listbox"], [role="menu"]) { border: 0; border-radius: var(--k-r-pop); background: var(--k-pop) !important; box-shadow: var(--k-pop-shadow); }
+.k-host :is([role="option"], [role="menuitem"]) { border-radius: var(--k-r-in); }
 .k-host :is([role="option"], [role="menuitem"]):is(:hover, :focus-visible, [aria-selected="true"]) { background: var(--k-chosen); color: var(--k-chosen-ink); }
 .k-host :is([role="option"], [role="menuitem"]):is(:hover, :focus-visible, [aria-selected="true"]) * { color: inherit; }
 .k-host code { font-size: 0.93em; background: var(--k-over); border-radius: 6px; }

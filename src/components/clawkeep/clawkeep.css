@@ -3,7 +3,7 @@
 .ck-ack .k-pick:hover { background: none; }
 .ck-ack .k-row-label { font-weight: 400; color: var(--k-ink-2); }
 .ck-ack strong { color: var(--k-ink); }
-.ck-code { display: flex; align-items: center; justify-content: center; gap: 14px; flex-wrap: wrap; padding: 18px; border-radius: 14px; background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-line); }
+.ck-code { display: flex; align-items: center; justify-content: center; gap: 14px; flex-wrap: wrap; padding: 18px; border-radius: var(--k-r-box); background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-line); }
 .ck-code > span { font: 680 28px/1.2 ui-monospace, "SFMono-Regular", "DejaVu Sans Mono", monospace; letter-spacing: 0.14em; user-select: all; overflow-wrap: anywhere; }
 .ck-when { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .ck-when > span { flex: none; white-space: nowrap; }

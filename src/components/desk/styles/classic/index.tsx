@@ -2,12 +2,14 @@
 
 import "../_current/style.css";
 import "./style.css";
-import { currentGlyph, currentIcon } from "../_current/tile";
+import "./colours.css";
+import { currentGlyph } from "../_current/tile";
+import { flatIcon } from "./tile";
 import type { StyleSet } from "../types";
 
-/** Classic (TASK-3907): the new interface in today's ClawBox colours. Polished's icons, which are today's own, better made. */
+/** Classic (TASK-3907): the new interface as it opens: warm greys, one orange, everything flat, and its own family of flat icons. */
 const classic: StyleSet = {
-  appIcon: currentIcon("polish"),
+  appIcon: flatIcon,
   glyph: currentGlyph,
   glyphBase: "keycap",
   sounds: {

@@ -11,7 +11,7 @@
 .co-name button.co-open { cursor: pointer; }
 .co-name button.co-open::after { content: ""; position: absolute; inset: 0; }
 .co-name button.co-open:focus-visible { outline: none; }
-.co-line:has(.co-open:focus-visible) { outline: 2px solid var(--k-ring); outline-offset: -3px; border-radius: 14px; }
+.co-line:has(.co-open:focus-visible) { outline: 2px solid var(--k-ring); outline-offset: -3px; border-radius: var(--k-r-box); }
 .co-about { color: var(--k-ink-2); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
 .co-warn { color: var(--k-warn); }
 .co-bad { color: var(--k-bad); }
@@ -33,9 +33,9 @@
   .co-under { padding: 0 14px 12px; }
 }
 /* A picture of a project. */
-.co-mark { position: relative; flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; overflow: hidden; background: var(--k-well); color: var(--k-ink-2); }
+.co-mark { position: relative; flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--k-r); overflow: hidden; background: var(--k-well); color: var(--k-ink-2); }
 .co-mark .k-i { font-size: 19px; }
-.co-mark[data-big] { width: 48px; height: 48px; border-radius: 14px; }
+.co-mark[data-big] { width: 48px; height: 48px; border-radius: var(--k-r-box); }
 .co-mark[data-big] .k-i { font-size: 26px; }
 @media (prefers-reduced-motion: reduce) { .co-far i { transition: none; } }
 /* A question that waits for its answer. */
@@ -46,7 +46,7 @@
 .co-ask strong { font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
 .co-ask p { margin: -4px 0 0; }
 .co-ask .k-field, .co-ask .k-note { width: 100%; }
-.co-ask[data-focused] { outline: 2px solid var(--k-ring); outline-offset: -3px; border-radius: 16px; }
+.co-ask[data-focused] { outline: 2px solid var(--k-ring); outline-offset: -3px; border-radius: var(--k-r-plate); }
 .co-words { margin: 0; width: 100%; display: grid; gap: 4px; padding: 10px 14px; border-left: 3px solid var(--k-edge); border-radius: 4px 12px 12px 4px; background: var(--k-well); white-space: pre-wrap; overflow-wrap: anywhere; }
 .co-refs { display: flex; flex-wrap: wrap; gap: 6px; margin-left: -10px; }
 .co-answer { display: grid; justify-items: start; gap: 6px; width: 100%; }
@@ -66,7 +66,7 @@
 .co-list ul { list-style: none; margin: 0; padding: 6px; }
 .co-view { display: flex; flex-direction: column; }
 .co-to-list { display: none; }
-.co-work .co-leaf { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 32px; padding: 4px 10px; border: 0; border-radius: 9px; background: none; text-align: left; font-size: 13px; cursor: pointer; }
+.co-work .co-leaf { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 32px; padding: 4px 10px; border: 0; border-radius: var(--k-r-in); background: none; text-align: left; font-size: 13px; cursor: pointer; }
 .co-work .co-leaf:hover { background: var(--k-over); }
 .co-work .co-leaf:is([aria-selected="true"], [aria-current="true"]) { background: var(--k-chosen); color: var(--k-chosen-ink); }
 .co-leaf > .k-i { width: 16px; flex: none; font-size: 16px; color: var(--k-ink-3); }
@@ -133,7 +133,7 @@
 .co-results > li[data-tone="warn"] :is(.k-i, .co-result) { color: var(--k-warn); }
 .co-results > li[data-tone="bad"] :is(.k-i, .co-result) { color: var(--k-bad); }
 .co-result { color: var(--k-ink-2); }
-.co-ask-here { display: grid; justify-items: start; gap: 8px; margin-top: 6px; padding: 12px 14px; border-radius: 14px; background: var(--k-well); }
+.co-ask-here { display: grid; justify-items: start; gap: 8px; margin-top: 6px; padding: 12px 14px; border-radius: var(--k-r-box); background: var(--k-well); }
 .co-out { margin: 6px 0 0; max-height: 260px; overflow: auto; padding: 10px 12px; border-radius: 12px; background: var(--k-well); font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .co-names { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
 .k-note .co-fold { padding: 0; gap: 8px; }
@@ -151,7 +151,7 @@
 .co-text tr:is(:last-child, *) > :is(td, th) { padding: 5px 10px; border: 1px solid var(--k-line); text-align: left; }
 /* The steps of a run. */
 .co-steps-list { list-style: none; margin: 0; padding: 6px; max-height: 360px; overflow-y: auto; }
-.co-steps-list .co-step { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px; padding: 5px 10px; border: 0; border-radius: 10px; background: none; text-align: left; font-size: 13px; cursor: pointer; }
+.co-steps-list .co-step { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px; padding: 5px 10px; border: 0; border-radius: var(--k-r); background: none; text-align: left; font-size: 13px; cursor: pointer; }
 .co-steps-list .co-step:hover { background: var(--k-over); }
 .co-step > .k-i { flex: none; font-size: 17px; color: var(--k-ink-3); }
 .co-step-says { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -242,7 +242,7 @@
 .co-node[data-selected] .co-node-name { color: var(--k-ink); font-weight: 600; }
 .co-node-model { margin-top: -4px; font-size: 10.5px; color: var(--k-ink-3); }
 /* What one of them does right now. */
-.co-agent { flex: none; width: 336px; min-width: 0; display: grid; gap: 14px; padding: 14px 16px; border-radius: 16px; background: var(--k-well); }
+.co-agent { flex: none; width: 336px; min-width: 0; display: grid; gap: 14px; padding: 14px 16px; border-radius: var(--k-r-plate); background: var(--k-well); }
 .co-agent[data-sheet] { width: auto; }
 .co-agent > * { min-width: 0; margin: 0; }
 .co-agent-head { display: flex; align-items: flex-start; gap: 12px; }
@@ -285,7 +285,7 @@
 .co-grow { flex: 1; min-width: 0; }
 .co-sub { margin: 6px 0 0; font-size: 13.5px; font-weight: 640; }
 .co-here { overflow-wrap: anywhere; }
-.co-pick { border: 1px solid var(--k-line); border-radius: 14px; max-height: min(44vh, 340px); overflow-y: auto; }
+.co-pick { border: 1px solid var(--k-line); border-radius: var(--k-r-box); max-height: min(44vh, 340px); overflow-y: auto; }
 .co-pick ul { list-style: none; margin: 0; padding: 6px; }
 .co-code .set-stack { display: grid; gap: 12px; }
 .co-code .set-stack p { margin: 0; }

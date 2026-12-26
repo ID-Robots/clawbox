@@ -1,6 +1,6 @@
 /* Screenshot (TASK-3907): the three ways, what was kept, one picture, and what the desktop shows while it is taken. Only --k-* colours. */
 .ss-ways { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.ss-way.ss-way { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: center; justify-content: start; gap: 2px 14px; min-height: 84px; padding: 14px 18px; border-radius: 16px; text-align: start; }
+.ss-way.ss-way { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: center; justify-content: start; gap: 2px 14px; min-height: 84px; padding: 14px 18px; border-radius: var(--k-r-plate); text-align: start; }
 .ss-way > .k-i.k-i { grid-row: 1 / 3; align-self: center; margin: 0; font-size: 30px; }
 .ss-way > strong { align-self: end; font-size: 15.5px; font-weight: 620; }
 .ss-way > small { align-self: start; font-size: 12.5px; font-weight: 450; line-height: 1.35; font-variant-numeric: tabular-nums; }
@@ -13,11 +13,11 @@
 .ss-kept { color: var(--k-ink-2); font-size: 13px; line-height: 1.5; }
 
 .ss-pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
-.ss-pics > li { min-width: 0; overflow: hidden; border-radius: 14px; background: var(--k-plate); box-shadow: var(--k-plate-shadow), inset 0 0 0 1px var(--k-line); }
+.ss-pics > li { min-width: 0; overflow: hidden; border-radius: var(--k-r-box); background: var(--k-plate); box-shadow: var(--k-plate-shadow), inset 0 0 0 1px var(--k-line); }
 .ss-pic { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9; padding: 0; overflow: hidden; border: 0; background: var(--k-well); color: var(--k-ink-3); font-size: 12.5px; cursor: pointer; }
 .ss-pic > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .ss-pic:hover > img { filter: brightness(1.08); }
-.ss-pic:focus-visible { outline-offset: -3px; border-radius: 14px 14px 0 0; }
+.ss-pic:focus-visible { outline-offset: -3px; border-radius: var(--k-r-box) var(--k-r-box) 0 0; }
 .ss-pic > .ss-busy { position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--k-solid) 70%, transparent); color: var(--k-ink); }
 .ss-pics > li > div { display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 13px; }
 .ss-says { flex: 1; min-width: 0; display: grid; color: var(--k-ink); font-size: 13px; line-height: 1.35; }
@@ -46,7 +46,7 @@
 
 /* On the desktop, over everything, while a picture or a video is taken. */
 .ss-pill { position: fixed; left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 24px); min-height: 44px; padding: 5px 6px 5px 16px; border-radius: 22px; background: var(--k-pop); box-shadow: var(--k-pop-shadow); color: var(--k-ink); font-size: 14px; }
-.ss-pill > .k-btn { border-radius: 16px; }
+.ss-pill > .k-btn { border-radius: var(--k-r-plate); }
 .ss-pill[data-only] { padding-inline-end: 16px; }
 .ss-pill > .k-i { font-size: 18px; color: var(--k-ink-2); }
 .ss-red { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--k-bad-deep); }

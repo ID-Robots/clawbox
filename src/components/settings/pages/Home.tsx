@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Gem, PageHeader, Row, Section, Status, type GemTone, type Tone } from "@/components/kit";
+import { Button, PageHeader, Row, Section, Status, type Tone } from "@/components/kit";
 import { durationWords } from "@/lib/duration";
 import { useT } from "@/lib/i18n";
 import { needsInternet } from "../state/use-online";
@@ -35,7 +35,7 @@ export default function Home({ titleId, state, go, canGo, versions }: PageProps)
 
   // Nothing is called well before the box itself has said something.
   const looking = !reads || (!stats && !statsFailed) || aiProvider === null;
-  const gem: GemTone = online === false ? "bad" : needs.length ? "warn" : looking ? "busy" : statsFailed ? "warn" : "good";
+  const tone: Tone = online === false ? "bad" : needs.length ? "warn" : looking ? "busy" : statsFailed ? "warn" : "good";
   const headline = online === false ? t("set.home.offline") : needs.length === 1 ? t("set.home.one") : needs.length ? t("set.home.many", { n: needs.length }) : looking ? t("set.home.busy") : statsFailed ? t("set.noAnswer") : t("set.home.good");
   const about = online === false ? t("set.home.offlineAbout") : needs.length ? t("set.home.needsAbout") : looking ? undefined : statsFailed ? t("set.noAnswerHint") : stats ? t("set.home.uptime", { time: durationWords(stats.overview.uptime, locale) }) : t("set.home.goodAbout");
 
@@ -59,9 +59,8 @@ export default function Home({ titleId, state, go, canGo, versions }: PageProps)
 
   return (
     <>
-      <div className="set-hero" role="status" data-testid="settings-home-verdict" data-tone={gem}>
-        <Gem tone={gem} size={92} />
-        <div><PageHeader id={titleId} title={headline} about={about} /></div>
+      <div className="set-hero" role="status" data-testid="settings-home-verdict" data-tone={tone}>
+        <PageHeader id={titleId} title={headline} tone={tone} about={about} />
       </div>
       {needs.length > 0 && (
         <Section title={t("set.home.needs")} testId="settings-home-needs">

@@ -1,35 +1,85 @@
-/* Classic (TASK-3907): the new interface in today's ClawBox colours. Slate surfaces, orange for what acts and what is on; the apps follow with src/components/kit/classic.css. */
+/*
+ * Classic (TASK-3907): the new interface as it opens. Warm greys, solid fills,
+ * 1 px hairlines and one orange for the main action, what is on, and focus. The
+ * apps follow with src/components/kit/classic.css, the rest of the page with
+ * colours.css. A shadow stands only under what floats, soft and neutral.
+ */
 html[data-desk="classic"]:root {
-  --dk-plate: #1e2939; --dk-plate-2: #131c2b; --dk-edge: rgba(148, 163, 184, 0.24); --dk-key: #35435a; --dk-key-lo: #2a3648; --dk-on: #0c121d;
-  --dk-ink: #f9fafb; --dk-ink-2: #cbd3de; --dk-ink-3: #a3aebd; --dk-line: rgba(148, 163, 184, 0.16); --dk-accent: #f97316; --dk-danger: #fca5a5;
-  --dk-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 2px 6px rgba(0, 0, 0, 0.35), 0 24px 48px -12px rgba(0, 0, 0, 0.75);
-  --now-own-shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 10px 20px -6px rgba(0, 0, 0, 0.75);
-  --now-menu: linear-gradient(#212d3f, #192232); --now-head: #212d3f;
-  --now-row: linear-gradient(#4a3a36, #3d302f); --now-row-edge: inset 0 0 0 1px rgba(249, 115, 22, 0.6), inset 0 1px 0 rgba(255, 200, 160, 0.18); --now-row-ink: #ffffff; --now-row-mark: #ffa55e;
-  --now-key: linear-gradient(rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.065)); --now-key-lit: linear-gradient(rgba(255, 255, 255, 0.19), rgba(255, 255, 255, 0.11)); --now-key-edge: inset 0 0 0 1px rgba(255, 255, 255, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  --now-well: #0d1420; --now-well-edge: rgba(148, 163, 184, 0.32); --now-well-in: inset 0 1px 3px rgba(0, 0, 0, 0.5);
-  --now-shelf: linear-gradient(rgba(30, 41, 57, 0.9), rgba(14, 20, 32, 0.94)); --now-shelf-edge: rgba(0, 0, 0, 0.6);
-  --now-mark: linear-gradient(90deg, #ffa552, #f97316); --now-mark-glow: 0 0 8px rgba(249, 115, 22, 0.7);
-  --now-frame: rgba(148, 163, 184, 0.26); --now-bar: linear-gradient(#263244, #1c2635);
+  --dk-plate: #211f1e; --dk-plate-2: #1a1918; --dk-edge: rgba(236, 230, 218, 0.14); --dk-key: #2a2826; --dk-key-lo: #2a2826; --dk-on: #1a1918; --dk-top: transparent;
+  --dk-ink: #f5f3ec; --dk-ink-2: #c4c0b5; --dk-ink-3: #9d998f; --dk-line: rgba(236, 230, 218, 0.1); --dk-accent: #e8692c; --dk-danger: #e59a8a; --dk-radius: 12px;
+  --dk-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.5);
+  --now-own-shadow: none; --now-shadow: none; --now-shadow-s: none; --now-lift: none;
+  --now-menu: #2a2826; --now-head: #2a2826;
+  --now-row: rgba(236, 230, 218, 0.09); --now-row-edge: none; --now-row-ink: #f5f3ec; --now-row-mark: #f5f3ec; --now-danger: #ad3f2f;
+  --now-key: rgba(236, 230, 218, 0.08); --now-key-lit: rgba(236, 230, 218, 0.14); --now-key-edge: none;
+  --now-well: #1a1918; --now-well-edge: rgba(236, 230, 218, 0.16); --now-well-in: 0 0 #0000;
+  --now-shelf: #151413; --now-shelf-edge: rgba(236, 230, 218, 0.1);
+  --now-mark: #e8692c; --now-mark-glow: none;
+  --now-frame: rgba(236, 230, 218, 0.14); --now-bar: #1a1918; --now-float: 0 24px 56px -12px rgba(0, 0, 0, 0.55); --now-behind: 0 10px 28px -10px rgba(0, 0, 0, 0.45);
+  --tile-edge: rgba(255, 250, 240, 0.09);
 
-  /* On the tile itself: the colours in it are the tile's own. */
-  .desk-app-now {
-    --now-shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 9px 16px -5px color-mix(in srgb, var(--h4) 78%, transparent), 0 14px 26px -10px rgba(0, 0, 0, 0.6);
-    --now-shadow-s: 0 1px 2px rgba(0, 0, 0, 0.5), 0 3px 8px -2px color-mix(in srgb, var(--h4) 70%, transparent);
-    --now-lift: drop-shadow(0 1.5px 1.2px color-mix(in srgb, var(--h5) 55%, transparent));
-  }
-  [data-desk-part="tile-add"] { border: 1px solid rgba(255, 160, 92, 0.6) !important; border-radius: 16px !important; background: linear-gradient(rgba(249, 115, 22, 0.32), rgba(234, 88, 12, 0.14)) !important; box-shadow: inset 0 1px 0 rgba(255, 222, 190, 0.4), 0 10px 20px -8px rgba(0, 0, 0, 0.7) !important; }
-  [data-desk-part="tile-add"] [data-glyph] { color: #ffb27a !important; }
+  /* ── Tiles ── one shape everywhere, a hairline so a dark tile keeps its edge on a dark picture. */
+  .desk-app-flat { display: block; width: 100%; height: 100%; border-radius: 28.6%; box-shadow: inset 0 0 0 1px var(--tile-edge); }
+  .desk-app-flat::before { content: none; }
+  .rounded-full:has(> .desk-app-flat) { border-radius: 28.6%; }
+  .rounded-full > .desk-app-flat .sym, .w-10 > .desk-app-flat .sym { transform: none; }
+  /* The smaller the tile, the heavier the line and the larger the sign: at 24 px it is still one clear stroke. */
+  .w-10 > .desk-app-flat .sym path[stroke] { stroke-width: 3.4; }
+  :is(.w-6, .w-5, .w-4) > .desk-app-flat .sym { transform: scale(1.14); transform-origin: 28px 28px; }
+  :is(.w-6, .w-5, .w-4) > .desk-app-flat .sym path[stroke] { stroke-width: 3.9; }
+  /* The owner's own apps are pictures: the same shape, nothing laid over them. */
+  [data-desk-part="tile-own"], [data-desk-part="tile"]:not(:has(.desk-app)) { border-radius: 28.6% !important; --tw-ring-color: transparent; }
+  [data-desk-part="tile-own"] > img { border-radius: inherit; }
+  [data-desk-part="tile-own"]::after, [data-desk-part="tile"]:not(:has(.desk-app))::after { background: none; box-shadow: inset 0 0 0 1px var(--tile-edge); }
+  button:is(:hover, :focus-visible) > [data-desk-part^="tile"] { translate: none; scale: 1.03 !important; }
+  [data-desk-part="tile-add"] { border: 1px solid rgba(236, 230, 218, 0.3) !important; border-radius: 28.6% !important; background: rgba(26, 25, 24, 0.55) !important; box-shadow: none !important; }
+  [data-desk-part="tile-add"] [data-glyph] { color: #f5f3ec !important; }
+  :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button { border-radius: 12px; }
+  :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button > span:last-child { font-weight: 550; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7) !important; }
+
+  /* ── Menus, tray, launcher ── */
+  [data-desk-part="menu"] > button { border-radius: 7px; }
+  /* In a row of a menu another maker's mark is as large as the other signs. */
+  [data-desk-part="menu"] > button > .w-4 .desk-app-flat { background: none !important; box-shadow: none; color: inherit !important; }
+  [data-desk-part="menu"] > button.text-red-400:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { background: var(--now-danger); box-shadow: none; }
+  [data-desk-part="menu"] > button:not(:disabled):active { filter: none; }
+  [data-desk-part="tray"] { border-radius: 12px; }
+  [data-desk-part="tray"] button:not([class*="bg-yellow-500"], [class*="bg-red-500"]) { border-radius: 8px; }
+  [data-desk-part="tray"] button[class*="bg-yellow-500"] { background: #c9983f; } [data-desk-part="tray"] button[class*="bg-red-500"] { background: var(--now-danger); }
+  [data-desk-part="launcher"] { border-radius: 16px 16px 0 0; }
+  [data-desk-part="launcher"] > .sticky { border-radius: 15px 15px 0 0; }
+  [data-desk-part="launcher"] input { border-radius: 8px; }
+  [data-desk-part="launcher"] button { border-radius: 12px; }
+
+  /* ── Shelf ── */
+  [data-desk-part="shelf"] button, [data-desk-part="shelf"] [data-testid="shelf-tray"] button, [data-testid="shelf-launcher-button"], [data-testid="shelf-launcher-button"] > div { border-radius: 8px; }
+  [data-testid="shelf-launcher-button"] > div { background: none; box-shadow: none; }
+  [data-desk-part="shelf"] [data-testid^="shelf-app-"] > [class*="w-10"] { transform: scale(0.86) translateY(-3px); }
+  [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute > .bg-white { width: 16px; }
+  [data-testid="shelf-tooltip"] { border-radius: 8px; box-shadow: 0 8px 20px -8px rgba(0, 0, 0, 0.5); }
+
+  /* ── Windows, the chat, the rest ── */
+  [data-desk-part="window"]:not([data-maximized]):not([data-snapped]), .chat-surface[data-chat-window] { border-radius: 12px !important; }
+  [data-desk-part="window"], .chat-surface[data-chat-window] { box-shadow: 0 0 0 1px var(--now-frame), var(--now-behind) !important; }
+  :is([data-desk-part="window"][data-active="true"], .chat-surface[data-chat-window]) { box-shadow: 0 0 0 1px var(--now-frame), var(--now-float) !important; }
+  [data-desk-part="titlebar"] { box-shadow: none; border-bottom: 1px solid var(--dk-line) !important; }
+  [data-window-controls] button { border-radius: 7px; }
+  [data-window-controls] button:last-child:hover { background: var(--now-danger); }
+  [data-desk-part="files"] [role="option"] [data-glyph] .material-symbols-rounded { background: none; -webkit-text-fill-color: currentColor; }
+  .desktop-notice-stack [role="status"] { border-radius: 12px; }
 }
 html[data-desk="classic"][data-desk-theme="light"]:root {
-  --dk-plate: #ffffff; --dk-plate-2: #f1f3f6; --dk-edge: rgba(31, 41, 55, 0.18); --dk-top: #ffffff; --dk-key: #ffffff; --dk-key-lo: #eef1f5; --dk-on: #ffffff;
-  --dk-ink: #111827; --dk-ink-2: #374151; --dk-ink-3: #56606f; --dk-line: rgba(31, 41, 55, 0.12); --dk-accent: #c2410c; --dk-danger: #b31b1b;
-  --dk-shadow: inset 0 1px 0 #ffffff, 0 2px 6px rgba(17, 24, 39, 0.12), 0 24px 48px -14px rgba(17, 24, 39, 0.5);
-  --now-menu: linear-gradient(#ffffff, #f7f8fa); --now-head: #ffffff;
-  --now-row: linear-gradient(#fff1e6, #ffe4d0); --now-row-edge: inset 0 0 0 1px rgba(214, 82, 10, 0.45), inset 0 1px 0 #ffffff; --now-row-ink: #111827; --now-row-mark: #c2410c;
-  --now-key: linear-gradient(#ffffff, #eef1f5); --now-key-lit: #ffffff; --now-key-edge: inset 0 0 0 1px rgba(31, 41, 55, 0.18), 0 1px 2px rgba(17, 24, 39, 0.12);
-  --now-well: #f1f3f6; --now-well-edge: rgba(31, 41, 55, 0.24); --now-well-in: inset 0 1px 2px rgba(17, 24, 39, 0.12);
-  --now-shelf: linear-gradient(rgba(255, 255, 255, 0.95), rgba(236, 239, 243, 0.95)); --now-shelf-edge: rgba(31, 41, 55, 0.2);
-  --now-frame: rgba(31, 41, 55, 0.22); --now-bar: linear-gradient(#ffffff, #f1f3f6);
-  :is([data-desk-part="launcher"], [data-desk-part="shelf"]) .desk-app-now { --now-shadow: 0 1px 2px rgba(17, 24, 39, 0.25), 0 8px 14px -5px color-mix(in srgb, var(--h4) 60%, transparent); }
+  --dk-plate: #ffffff; --dk-plate-2: #f7f5ef; --dk-edge: rgba(45, 40, 30, 0.16); --dk-key: #ffffff; --dk-key-lo: #ffffff; --dk-on: #ffffff; --dk-top: transparent;
+  --dk-ink: #1b1a18; --dk-ink-2: #4d4a43; --dk-ink-3: #69655b; --dk-line: rgba(45, 40, 30, 0.12); --dk-accent: #c2500f; --dk-danger: #a43424;
+  --dk-shadow: 0 16px 40px -10px rgba(45, 40, 30, 0.28);
+  --now-menu: #ffffff; --now-head: #ffffff;
+  --now-row: rgba(45, 40, 30, 0.07); --now-row-ink: #1b1a18; --now-row-mark: #1b1a18; --now-danger: #a43424;
+  --now-key: rgba(45, 40, 30, 0.06); --now-key-lit: rgba(45, 40, 30, 0.11); --now-key-edge: none;
+  --now-well: #f7f5ef; --now-well-edge: rgba(45, 40, 30, 0.22); --now-well-in: 0 0 #0000;
+  --now-shelf: #efece4; --now-shelf-edge: rgba(45, 40, 30, 0.14); --now-mark: #c2500f;
+  --now-frame: rgba(45, 40, 30, 0.18); --now-bar: #f7f5ef; --now-float: 0 24px 56px -14px rgba(45, 40, 30, 0.38); --now-behind: 0 10px 28px -12px rgba(45, 40, 30, 0.28);
+  --tile-edge: rgba(45, 40, 30, 0.1);
+  :is([data-desk-part="window"][data-active="true"], .chat-surface[data-chat-window]) { box-shadow: 0 0 0 1px var(--now-frame), var(--now-float) !important; }
+  [data-desk-part="files"] [role="option"] [data-glyph] { filter: none; }
+  [data-testid="shelf-tooltip"] { box-shadow: 0 8px 20px -10px rgba(45, 40, 30, 0.35); }
 }
