@@ -242,6 +242,24 @@ describe("the decision inbox", () => {
     expect(screen.getByTestId("coding-decision-choice-mergeNow")).not.toBeDisabled();
   });
 
+  it("opens the answered ones for each new answer, and stays shut when they were shut in between", async () => {
+    const both = [entry(), entry({ id: "dec-aaaa0002", key: "review:run-b", createdAt: NOW - 90_000 })];
+    for (const [at, one] of [[NOW, both[0]], [NOW + 1_000, both[1]]] as const) {
+      answers.push(() => json({ decision: { ...one, status: "closed", closedAt: at, closedReason: "answered", answer: { choiceId: "leave", text: null, by: "owner", via: "app", name: null, at } }, already: false }));
+    }
+    const { rerender } = render(<CodingDecisionInbox decisions={both} />);
+    const answer = async () => { fireEvent.click(screen.getAllByTestId("coding-decision-choice-leave")[0]); };
+    const fold = () => within(screen.getByTestId("coding-decision-closed")).getAllByRole("button")[0];
+    await answer();
+    await waitFor(() => expect(fold()).toHaveAttribute("aria-expanded", "true"));
+    fireEvent.click(fold());
+    rerender(<CodingDecisionInbox decisions={[...both]} />);
+    expect(fold()).toHaveAttribute("aria-expanded", "false");
+    await answer();
+    await waitFor(() => expect(posts).toHaveLength(2));
+    await waitFor(() => expect(fold()).toHaveAttribute("aria-expanded", "true"));
+  });
+
   it("marks and brings on screen a handed-off entry that is already closed, as an open one", () => {
     const scrolled = vi.fn();
     const original = HTMLElement.prototype.scrollIntoView;
@@ -418,6 +436,15 @@ describe("the inbox's approval rows", () => {
     // Coding entries are drawn as they always were, below.
     expect(entries()).toHaveLength(1);
     expect(screen.queryByTestId("coding-decision-none")).toBeNull();
+  });
+
+  it("shows an approval, and a source that could not be read, in the quiet inbox too when no decision is open", () => {
+    const { rerender } = render(<CodingDecisionInbox quiet decisions={[]} approvals={[approval()]} />);
+    expect(screen.getByTestId("approval-row")).toBeInTheDocument();
+    rerender(<CodingDecisionInbox quiet decisions={[]} approvals={[]} approvalsFailed={["email-send"]} />);
+    expect(screen.getByTestId("approvals-read-failed")).toBeInTheDocument();
+    rerender(<CodingDecisionInbox quiet decisions={[]} approvals={[]} />);
+    expect(screen.queryByTestId("coding-decision-inbox")).toBeNull();
   });
 
   it("draws a detail unfolded when an approve covers what it says", () => {

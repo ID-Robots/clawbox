@@ -171,7 +171,7 @@ interface PriceRow {
   price: string;
 }
 
-export default function CodingAgentMachinesCard({ onMachines, enabled = true, toggle, refused }: { onMachines?: (names: string[]) => void; enabled?: boolean; toggle?: ReactNode; /** What the box said to the switch, where it refused. */ refused?: ReactNode }) {
+export default function CodingAgentMachinesCard({ onMachines, enabled = true, toggle, refused, fold }: { /** Whether it is open, where the page around it decides. */ fold?: { open: boolean; onToggle: (open: boolean) => void }; onMachines?: (names: string[]) => void; enabled?: boolean; toggle?: ReactNode; /** What the box said to the switch, where it refused. */ refused?: ReactNode }) {
   const { t, locale } = useT();
   const [machines, setMachines] = useState<MachineView[]>([]);
   const [budget, setBudget] = useState<CloudBudgetStatus | null>(null);
@@ -592,7 +592,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
 
   // Kept mounted while shut: the placement selects need the machines' names (`onMachines`).
   return (
-    <Fold keep icon="dns" title={t("codingAgent.machines.title")} testId="coding-agent-machines-card" buttonTestId="coding-agent-settings-machines"
+    <Fold {...fold} keep icon="dns" title={t("codingAgent.machines.title")} testId="coding-agent-machines-card" buttonTestId="coding-agent-settings-machines"
       about={enabled ? <span data-testid="coding-agent-machines-count">{t("codingAgent.machines.count", { n: machines.length, max: MAX_MACHINES })}</span> : t("set.off")}>
       <div className="co-block">
         <Row label={t("codingAgent.machines.title")} help={enabled ? t("codingAgent.machines.hint") : <span data-testid="coding-agent-machines-off">{t("codingAgent.machines.off")}</span>}>{toggle}</Row>

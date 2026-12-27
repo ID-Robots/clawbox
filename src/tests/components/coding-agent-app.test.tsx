@@ -4412,3 +4412,123 @@ describe("the decision inbox face", () => {
     expect((window as Window & { __clawboxPendingCodingDecision?: unknown }).__clawboxPendingCodingDecision).toBeUndefined();
   });
 });
+
+describe("what a read that failed says, and what stays in reach", () => {
+  /** One route answers this instead of the stub, while `on`. */
+  function instead(path: string, answer: () => Response | Promise<Response>) {
+    const box = globalThis.fetch;
+    const held = { on: true, asked: 0 };
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+      if (held.on && !init?.method && input.toString().startsWith(path)) { held.asked += 1; return answer(); }
+      return box(input, init);
+    }));
+    return held;
+  }
+  const handOff = (runId: string) => act(() => { window.dispatchEvent(new CustomEvent(OPEN_CODING_RUN_EVENT, { detail: { runId } })); });
+
+  it("keeps the settings in reach while the app's own read of the box fails or is still out", async () => {
+    stubFetch({ enabled: true, readiness: READY });
+    instead("/setup-api/coding-agent/status", () => json({ error: "no" }, 500));
+    render(<CodingAgentApp />);
+    await screen.findByTestId("coding-agent-unread");
+    await toPage("settings");
+    expect(await screen.findByTestId("coding-agent-settings-panel")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-agent-unread")).toBeNull();
+  });
+
+  it("says that what stands there may be old when a later read fails, until one works again", async () => {
+    stubFetch({ enabled: true, readiness: READY });
+    render(<CodingAgentApp />);
+    await screen.findByRole("heading", { name: translations.en["codingAgent.app.now"] });
+    expect(screen.queryByTestId("coding-agent-stale")).toBeNull();
+    const down = instead("/setup-api/coding-agent/status", () => json({ error: "no" }, 500));
+    act(() => { window.dispatchEvent(new Event(CODING_AGENT_CHANGED_EVENT)); });
+    const stale = await screen.findByTestId("coding-agent-stale");
+    expect(stale).toHaveTextContent(t("codingAgent.app.noAnswer"));
+    down.on = false;
+    fireEvent.click(within(stale).getByRole("button", { name: t("codingAgent.app.again") }));
+    await waitFor(() => expect(screen.queryByTestId("coding-agent-stale")).toBeNull());
+  });
+
+  it("calls an older task gone only when the box says so; a read that failed can be asked again", async () => {
+    stubFetch({ enabled: true, readiness: READY }, [], { projects: [SITE_PROJECT] });
+    let answer: () => Response | Promise<Response> = () => json({ error: "no" }, 500);
+    instead("/setup-api/coding-agent/runs?id=", () => answer());
+    render(<CodingAgentApp />);
+    await screen.findByRole("heading", { name: translations.en["codingAgent.app.now"] });
+    handOff("run-old00001");
+    const unread = await screen.findByTestId("coding-agent-run-unread");
+    expect(screen.queryByTestId("coding-agent-run-gone")).toBeNull();
+    // No answer at all is no word about the task either.
+    answer = () => Promise.reject(new TypeError("offline"));
+    fireEvent.click(within(unread).getByRole("button", { name: t("codingAgent.app.again") }));
+    await waitFor(() => expect(screen.getByTestId("coding-agent-run-unread")).toBeInTheDocument());
+    answer = () => json({ run: { ...RUN, id: "run-old00001", task: "An older task" } });
+    fireEvent.click(within(await screen.findByTestId("coding-agent-run-unread")).getByRole("button", { name: t("codingAgent.app.again") }));
+    expect((await screen.findAllByText("An older task")).length).toBeGreaterThan(0);
+
+    answer = () => json({ error: "There is no coding run with that id.", kind: "not_found" }, 404);
+    handOff("run-old00002");
+    expect(await screen.findByTestId("coding-agent-run-gone")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-agent-run-unread")).toBeNull();
+  });
+
+  it("lets a project's older tasks be shown again after another project's pushed them out", async () => {
+    const run = (id: string, folder: string) => ({ ...RUN, id: `run-${id}`, task: `task ${id}`, projectId: folder, directory: `/home/clawbox/clawbox/data/code-projects/${folder}`, startedAt: RUN.startedAt - 3_600_000 });
+    const SHOP = { ...SITE_PROJECT, folder: "shop", name: "My Shop", directory: "/home/clawbox/Projects/shop" };
+    stubFetch({ enabled: true, readiness: READY }, [RUN], { projects: [SITE_PROJECT, SHOP] });
+    const older: Record<string, unknown[]> = {
+      [SITE_PROJECT.directory]: Array.from({ length: 3 }, (_, i) => run(`site${i}`, "site")),
+      [SHOP.directory]: Array.from({ length: 100 }, (_, i) => run(`shop${i}`, "shop")),
+    };
+    const box = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const q = new URL(input.toString(), "http://box").searchParams;
+      if (!q.has("history")) return box(input, init);
+      const all = older[q.get("project") ?? ""] ?? [], offset = Number(q.get("offset"));
+      return json({ runs: all.slice(offset, offset + Number(q.get("limit"))), total: all.length, offset });
+    }));
+    render(<CodingAgentApp />);
+    const activity = async (folder: string) => { await openProject(folder); fireEvent.click(await screen.findByTestId("coding-agent-workspace-runs")); await screen.findByTestId("coding-agent-project-runs"); };
+    await activity("site");
+    fireEvent.click(screen.getByTestId("coding-agent-show-older"));
+    await screen.findByText("task site2");
+    expect(screen.queryByTestId("coding-agent-show-older")).toBeNull();
+    // A hundred of the shop's: as many as the window holds.
+    await activity("shop");
+    for (let page = 1; page <= 5; page += 1) {
+      fireEvent.click(screen.getByTestId("coding-agent-show-older"));
+      await screen.findByText(`task shop${page * 20 - 1}`);
+    }
+    await activity("site");
+    expect(screen.queryByText("task site2")).toBeNull();
+    fireEvent.click(screen.getByTestId("coding-agent-show-older"));
+    expect(await screen.findByText("task site2")).toBeInTheDocument();
+  });
+
+  it("keeps the search over a list that got shorter than a search is offered for: it still narrows the list", async () => {
+    const many = Array.from({ length: 7 }, (_, i) => ({ ...SITE_PROJECT, folder: `p${i}`, name: `Project ${i}`, directory: `/home/clawbox/Projects/p${i}` }));
+    const all = [...many, ...many.map((p) => ({ ...p, folder: `${p.folder}b`, name: `${p.name} b`, directory: `${p.directory}b` }))];
+    const projects = { directory: "/home/clawbox/Projects", projects: all };
+    stubFetch({ enabled: true, readiness: READY }, [], { projects: all });
+    instead("/setup-api/coding-agent/projects", () => json(projects));
+    render(<CodingAgentApp />);
+    await toPage("projects");
+    const find = await screen.findByTestId("coding-agent-find-project");
+    fireEvent.change(find.matches("input") ? find : find.querySelector("input")!, { target: { value: "Project 3" } });
+    await waitFor(() => expect(screen.getByTestId("coding-agent-projects").children).toHaveLength(2));
+    projects.projects = many;
+    act(() => { window.dispatchEvent(new Event(CODING_AGENT_CHANGED_EVENT)); });
+    await waitFor(() => expect(screen.getByTestId("coding-agent-projects").children).toHaveLength(1));
+    expect(screen.getByTestId("coding-agent-find-project")).toBeInTheDocument();
+  });
+
+  it("gives the live tabs of two windows ids of their own", async () => {
+    stubFetch({ enabled: true, readiness: READY }, [{ ...RUN, status: "running", completedAt: null, summary: null }], { projects: [SITE_PROJECT] });
+    render(<><CodingAgentApp /><CodingAgentApp /></>);
+    await waitFor(() => expect(screen.getAllByRole("heading", { name: translations.en["codingAgent.app.now"] })).toHaveLength(2));
+    handOff(RUN.id);
+    const tabs = await waitFor(() => { const both = screen.getAllByTestId("coding-agent-live-tab-browser"); expect(both).toHaveLength(2); return both; });
+    expect(tabs[0].id).not.toBe(tabs[1].id);
+  });
+});

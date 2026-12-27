@@ -327,6 +327,53 @@ describe("the Team page", () => {
   });
 });
 
+describe("a team that ends, or cannot be read", () => {
+  it("takes the question back when the team ends while it is up: there is nothing left to stop", () => {
+    const page = (team: TeamView) => <CodingTeamPage teamId={team.id} team={team} runs={RUNS} onOpenRun={vi.fn()} onChanged={vi.fn()} />;
+    const { rerender } = render(page(WORKING));
+    fireEvent.click(screen.getByTestId("coding-team-stop"));
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    rerender(page({ ...WORKING, status: "done" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    rerender(page(WORKING));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(posts).toEqual([]);
+  });
+
+  it("calls a team gone only when the box says so; a read that failed can be asked again", async () => {
+    const box = globalThis.fetch;
+    let answer: () => Response | Promise<Response> = () => json({ error: "no" }, 500);
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => (input.toString().includes("/team?id=") ? answer() : box(input, init))));
+    render(<Page team={null} teamId="team-older0001" />);
+    const again = async () => fireEvent.click(within(await screen.findByTestId("coding-team-unread")).getByRole("button", { name: t("codingAgent.app.again") }));
+    await screen.findByTestId("coding-team-unread");
+    expect(screen.queryByTestId("coding-team-gone")).toBeNull();
+    answer = () => Promise.reject(new TypeError("offline"));
+    await again();
+    await screen.findByTestId("coding-team-unread");
+    answer = () => json({ team: { ...WORKING, id: "team-older0001", status: "done" } });
+    await again();
+    expect(await screen.findByTestId("coding-team-status")).toHaveTextContent(t("codingAgent.team.status.done"));
+  });
+
+  it("says a team is gone on the box's own word", async () => {
+    render(<Page team={null} teamId="team-older0001" />);
+    expect(await screen.findByTestId("coding-team-gone")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-team-unread")).toBeNull();
+  });
+
+  it("opens the shut details for a match of the browser's own search", async () => {
+    render(<Page team={WORKING} />);
+    const shut = document.getElementById(screen.getByTestId("coding-team-details-toggle").getAttribute("aria-controls")!)!;
+    expect(shut).toHaveAttribute("hidden", "until-found");
+    fireEvent(shut, new Event("beforematch", { bubbles: true }));
+    expect(screen.getByTestId("coding-team-details-toggle")).toHaveAttribute("aria-expanded", "true");
+    expect(shut).not.toHaveAttribute("hidden");
+    fireEvent.click(screen.getByTestId("coding-team-details-toggle"));
+    expect(shut).toHaveAttribute("hidden", "until-found");
+  });
+});
+
 describe("the models the team runs on (the owner, 2026-11-01)", () => {
   it("names the team's models in its status block and each task's worker model on its row", () => {
     const team: TeamView = { ...WORKING, runs: [
