@@ -7568,24 +7568,30 @@ export async function runHistorySummary(): Promise<RunHistorySummary> {
 
 /** What the coding runs used: per project, and run by run for the live list. */
 export interface TokenUse {
-  /** The most used first. `project` is the listing's own name for it, null for a folder that is none of the owner's projects. */
-  projects: { project: string | null; directory: string; tokens: number; runs: number }[];
+  /** The most used first. `kind` and `project` are the listing's own for it (two kinds may share a name), null for a folder that is none of the owner's projects. */
+  projects: { kind: CodingProjectKind | null; project: string | null; directory: string; tokens: number; runs: number }[];
   /** The live list, newest first. */
-  runs: { id: string; task: string; project: string | null; directory: string; startedAt: number; tokens: number }[];
+  runs: { id: string; task: string; kind: CodingProjectKind | null; project: string | null; directory: string; startedAt: number; tokens: number }[];
 }
 
 /**
  * The tokens of every run this box still holds a record of — the live list and
  * the older runs — added up per project. A team's members count with their
- * project, whatever copy of it they worked in.
+ * project, whatever copy of it they worked in. Throws when the settings file
+ * cannot be read: whose a run is is not known then, and no project's total is.
  */
 export function runTokenUse(): TokenUse {
-  const nameOf = projectNamer();
+  const namer = projectNamer();
+  const nameOf = (run: Parameters<typeof namer>[0]): Pick<TokenUse["runs"][number], "kind" | "project"> => {
+    const named = namer(run);
+    if (named === undefined) throw new Error("This ClawBox could not read its settings file.");
+    return { kind: named?.kind ?? null, project: named?.name ?? null };
+  };
   const live = loadRuns();
   const projects = new Map<string, TokenUse["projects"][number]>();
-  const count = (project: string | null, directory: string, tokens: number) => {
-    const key = project ?? `/${directory}`;
-    const row = projects.get(key) ?? { project, directory, tokens: 0, runs: 0 };
+  const count = (named: ReturnType<typeof nameOf>, directory: string, tokens: number) => {
+    const key = named.project ? `${named.kind}:${named.project}` : `/${directory}`;
+    const row = projects.get(key) ?? { ...named, directory, tokens: 0, runs: 0 };
     projects.set(key, { ...row, tokens: row.tokens + tokens, runs: row.runs + 1 });
   };
   for (const run of live) count(nameOf(run), projectDirectoryOf(run), run.tokensUsed);
@@ -7596,7 +7602,7 @@ export function runTokenUse(): TokenUse {
   return {
     projects: [...projects.values()].filter((row) => row.tokens > 0).sort((a, b) => b.tokens - a.tokens),
     runs: live.filter((run) => run.tokensUsed > 0).sort((a, b) => b.startedAt - a.startedAt)
-      .map((run) => ({ id: run.id, task: firstLineOf(run.task), project: nameOf(run), directory: projectDirectoryOf(run), startedAt: run.startedAt, tokens: run.tokensUsed })),
+      .map((run) => ({ id: run.id, task: firstLineOf(run.task), ...nameOf(run), directory: projectDirectoryOf(run), startedAt: run.startedAt, tokens: run.tokensUsed })),
   };
 }
 

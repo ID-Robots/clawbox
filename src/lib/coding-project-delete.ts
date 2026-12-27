@@ -1166,14 +1166,14 @@ export async function deleteProject(input: {
     // The project's MCP servers go the same way, on the same condition: a
     // project that shares the scope still has its runs' tools.
     if (!sharedWith) await deleteProjectMcpAllowlist(target.folder);
-    // …and its instructions, on the same condition.
-    if (!sharedWith) await deleteProjectInstructions(target.folder);
     // …and its finish-step changes (TASK-3447), on the same condition.
     if (!sharedWith) await deleteProjectFinishSteps(target.folder).catch(() => undefined);
     // …and its proof pack settings (TASK-3450): a new project of that name must
     // not run this one's proof command. Not held back by a project of the other
     // kind: each kind has a row of its own.
     await deleteProjectProofPack(proofProject).catch(proofKept);
+    // …and its instructions, which are kept by kind too.
+    await deleteProjectInstructions({ kind: target.kind, name: target.folder });
     // …and its folder list, when it was a multi-folder project (TASK-2757).
     // Not held back by a code project of the same name: only a folder project has a list.
     if (target.kind === "folder") await deleteProjectFolders(target.folder);

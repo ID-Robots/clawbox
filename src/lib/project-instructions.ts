@@ -3,8 +3,9 @@
  * written once on the project's Context and handed to every run in it — a solo
  * run, a team's planner, each of its workers, its reviewers, a checker.
  *
- * Stored in data/config.json under ONE key, the way a project's MCP servers and
- * folders are: `{ [project]: text }`. NOT a file in the project, unlike the run
+ * Stored in data/config.json under ONE key, `{ "folder:shop": text }`: a folder
+ * project and a code project may have the same name, and each has its own, the
+ * way their proof pack settings do. NOT a file in the project, unlike the run
  * notes: a run writes in its project's folder, and one that could rewrite its
  * own orders could write the next run's too. No tool of the assistant's
  * reaches this store either; the route takes a person's session only.
@@ -36,43 +37,52 @@ export class ProjectInstructionsError extends Error {
   }
 }
 
-function isProject(name: unknown): name is string {
-  return typeof name === "string" && SECRET_SCOPE_RE.test(name);
+/** WHICH project: a folder project and a code project may share a name. */
+export interface NamedProject { kind: "folder" | "codeProject"; name: string }
+
+function isProject(project: { kind?: unknown; name?: unknown } | null): project is NamedProject {
+  return (project?.kind === "folder" || project?.kind === "codeProject") && typeof project.name === "string" && SECRET_SCOPE_RE.test(project.name);
 }
+
+/** Its key in the stored map, as its proof pack settings' row is named. */
+const keyOf = ({ kind, name }: NamedProject) => `${kind === "codeProject" ? "code" : "folder"}:${name}`;
+
+const NAMES_ONE = "A project is named by its kind, folder or codeProject, and its id or its folder's name.";
 
 const tidy = (text: string) => text.replace(/\r\n?/g, "\n").trim();
 
-/** The stored map, as far as it is one. With no prototype: a project may be called `__proto__`. */
+/** The stored map, as far as it is one. */
 function storedMap(value: unknown): Record<string, string> {
-  const out: Record<string, string> = Object.create(null);
+  const out: Record<string, string> = {};
   if (!value || typeof value !== "object" || Array.isArray(value)) return out;
-  for (const [project, text] of Object.entries(value as Record<string, unknown>)) {
+  for (const [key, text] of Object.entries(value as Record<string, unknown>)) {
     // Cut as well as refused at the save: a hand-edited file must not fill a prompt.
-    const kept = isProject(project) && typeof text === "string" ? tidy(text).slice(0, MAX_PROJECT_INSTRUCTIONS_CHARS) : "";
-    if (kept) out[project] = kept;
+    const kept = SECRET_SCOPE_RE.test(/^(?:code|folder):(.+)$/.exec(key)?.[1] ?? "") && typeof text === "string" ? tidy(text).slice(0, MAX_PROJECT_INSTRUCTIONS_CHARS) : "";
+    if (kept) out[key] = kept;
   }
   return out;
 }
 
 /** A project's instructions, "" when it has none. Throws when the store cannot be read: the page must not show an empty box over a text that is there. */
-export async function readProjectInstructions(project: unknown): Promise<string> {
-  if (!isProject(project)) throw new ProjectInstructionsError("invalid_project", "A project is named by its id or its folder's name.");
+export async function readProjectInstructions(project: { kind: unknown; name: unknown }): Promise<string> {
+  if (!isProject(project)) throw new ProjectInstructionsError("invalid_project", NAMES_ONE);
   const { value, known } = await getKnown(PROJECT_INSTRUCTIONS_KEY);
   if (!known) throw new ProjectInstructionsError("store_unreadable", "This ClawBox could not read its settings file.");
-  return storedMap(value)[project] ?? "";
+  return storedMap(value)[keyOf(project)] ?? "";
 }
 
 /** Every change after the previous one: a read-modify-write of one key, from two tabs or two people. */
 let chain: Promise<unknown> = Promise.resolve();
 
-function change(project: string, text: string): Promise<void> {
+function change(project: NamedProject, text: string): Promise<void> {
+  const key = keyOf(project);
   const next = chain.then(async () => {
     const { value, known } = await getKnown(PROJECT_INSTRUCTIONS_KEY);
     if (!known) throw new ProjectInstructionsError("store_unreadable", "This ClawBox could not read its settings file, so nothing was changed.");
     const map = storedMap(value);
-    if ((map[project] ?? "") === text) return;
-    if (text) map[project] = text;
-    else delete map[project];
+    if ((map[key] ?? "") === text) return;
+    if (text) map[key] = text;
+    else delete map[key];
     await set(PROJECT_INSTRUCTIONS_KEY, Object.keys(map).length > 0 ? map : undefined);
   });
   chain = next.catch(() => undefined);
@@ -80,8 +90,8 @@ function change(project: string, text: string): Promise<void> {
 }
 
 /** Replace a project's instructions; an empty text removes them. Answers what is stored now. */
-export async function setProjectInstructions(project: unknown, raw: string): Promise<string> {
-  if (!isProject(project)) throw new ProjectInstructionsError("invalid_project", "A project is named by its id or its folder's name.");
+export async function setProjectInstructions(project: { kind: unknown; name: unknown }, raw: string): Promise<string> {
+  if (!isProject(project)) throw new ProjectInstructionsError("invalid_project", NAMES_ONE);
   const text = tidy(raw);
   if (text.length > MAX_PROJECT_INSTRUCTIONS_CHARS) {
     throw new ProjectInstructionsError("too_long", `Instructions are at most ${MAX_PROJECT_INSTRUCTIONS_CHARS} characters (${text.length} given).`);
@@ -94,7 +104,7 @@ export async function setProjectInstructions(project: unknown, raw: string): Pro
 }
 
 /** A deleted project's instructions go with it, the way its secrets do. Never throws. */
-export async function deleteProjectInstructions(project: string): Promise<void> {
+export async function deleteProjectInstructions(project: NamedProject): Promise<void> {
   if (!isProject(project)) return;
   await change(project, "").catch((err) => {
     console.error("[project-instructions] a deleted project's instructions could not be removed:", err instanceof Error ? err.message : err);
@@ -111,40 +121,48 @@ type RunPlace = { projectId?: string | null; directory: string };
  * or under the box's own code projects — that the run's directory sits in. A
  * worktree lies inside its project (`<project>/.clawbox/worktrees/…`), so a
  * team worker's copy, and a copy inside a copy, name the same project. Null for
- * a run in no project of the owner's.
+ * a run in no project of the owner's; undefined when the settings file cannot be
+ * read, so where the owner's project folder is, and whose run this is, is not known.
  *
  * Synchronous, because the spawn is: a retry respawns from a `close` handler.
  */
-export function projectNamer(): (run: RunPlace) => string | null {
+export function projectNamer(): (run: RunPlace) => NamedProject | null | undefined {
   const chosen = getKnownSync(PROJECT_FOLDER_CONFIG_KEY);
-  const roots = new Set<string>();
-  for (const base of [...(chosen.known ? [projectFolderFrom(chosen.value)] : []), CODE_PROJECTS_DIR]) {
-    roots.add(path.resolve(base));
+  const roots = new Map<string, NamedProject["kind"]>();
+  const add = (base: string, kind: NamedProject["kind"]) => {
+    const spelled = [path.resolve(base)];
     // A run records its folder symlink-resolved; the owner's setting may not be.
-    try { roots.add(fs.realpathSync(base)); } catch { /* not there: only the spelling as it is */ }
-  }
+    try { spelled.push(fs.realpathSync(base)); } catch { /* not there: only the spelling as it is */ }
+    // The owner's folder first, as in the listing: pointed at the code projects by hand, it is the kind their rows have.
+    for (const root of spelled) if (!roots.has(root)) roots.set(root, kind);
+  };
+  if (chosen.known) add(projectFolderFrom(chosen.value), "folder");
+  add(CODE_PROJECTS_DIR, "codeProject");
+  // The innermost first: code projects under the owner's project folder are not the project their path begins with.
+  const inward = [...roots].sort(([a], [b]) => b.length - a.length);
   return ({ projectId, directory }) => {
-    if (projectId) return projectId;
-    for (const root of roots) {
+    if (projectId) return { kind: roots.get(path.resolve(CODE_PROJECTS_DIR)) ?? "codeProject", name: projectId };
+    for (const [root, kind] of inward) {
       if (!directory.startsWith(root + path.sep)) continue;
       const first = path.relative(root, directory).split(path.sep)[0];
       // A dot-folder is state, not a project — the cut the projects listing makes.
-      if (first && !first.startsWith(".")) return first;
+      if (first && !first.startsWith(".")) return { kind, name: first };
     }
-    return null;
+    return chosen.known ? null : undefined;
   };
 }
 
 /** The instructions this spawn carries, "" for none, null when the store cannot be read: the run still starts, and is told so. Never throws. */
 export function instructionsForRun(run: RunPlace): string | null {
   const project = projectNamer()(run);
-  if (!isProject(project)) return "";
+  // Certainly in no project, or in one nothing can be kept for.
+  if (project !== undefined && !isProject(project)) return "";
   const { value, known } = getKnownSync(PROJECT_INSTRUCTIONS_KEY);
-  if (!known) {
+  if (!project || !known) {
     console.error("[project-instructions] the settings file could not be read: this run starts without its project's instructions");
     return null;
   }
-  return storedMap(value)[project] ?? "";
+  return storedMap(value)[keyOf(project)] ?? "";
 }
 
 /**

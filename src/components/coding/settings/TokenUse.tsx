@@ -35,8 +35,8 @@ export default function TokenUse({ projects, onOpenRun }: { projects: readonly P
   // eslint-disable-next-line react-hooks/set-state-in-effect -- the read this section opens with
   useEffect(() => { void load(); }, [load]);
 
-  const nameOf = (row: { project: string | null; directory: string }) =>
-    projects.find((p) => p.directory === row.directory)?.name ?? projects.find((p) => p.folder === row.project)?.name ?? row.project ?? row.directory.split("/").filter(Boolean).pop() ?? row.directory;
+  const nameOf = (row: Pick<Use["runs"][number], "kind" | "project" | "directory">) =>
+    projects.find((p) => p.directory === row.directory)?.name ?? projects.find((p) => p.folder === row.project && p.kind === row.kind)?.name ?? row.project ?? row.directory.split("/").filter(Boolean).pop() ?? row.directory;
   const most = Math.max(1, ...(use?.projects ?? []).map((row) => row.tokens));
   return (
     <Section title={t("codingAgent.app.tokens")} about={t("codingAgent.app.tokensAbout")} testId="coding-agent-tokens">
@@ -46,7 +46,7 @@ export default function TokenUse({ projects, onOpenRun }: { projects: readonly P
             <>
               <ul className="co-spent" data-testid="coding-agent-tokens-projects">
                 {(all ? use.projects : use.projects.slice(0, FIRST)).map((row) => (
-                  <li key={row.project ?? row.directory}><span>{nameOf(row)}</span><b>{tokens(row.tokens)}</b><Bar percent={(row.tokens / most) * 100} /></li>
+                  <li key={`${row.kind}:${row.project ?? row.directory}`}><span>{nameOf(row)}</span><b>{tokens(row.tokens)}</b><Bar percent={(row.tokens / most) * 100} /></li>
                 ))}
               </ul>
               {!all && use.projects.length > FIRST && <Pad><Button small onClick={() => setAll(true)} testId="coding-agent-tokens-more">{t("codingAgent.more")} ({use.projects.length - FIRST})</Button></Pad>}

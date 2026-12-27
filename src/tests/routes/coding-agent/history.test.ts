@@ -115,6 +115,19 @@ describe("GET history", () => {
     ]);
   });
 
+  it("adds up a code project's tokens and a folder project's of the same name apart, and guesses at none when the settings cannot be read", async () => {
+    const projects = path.join(home, "Projects");
+    fs.writeFileSync(path.join(data, "coding-agent-runs.json"), JSON.stringify([
+      { id: "run-ccccccc1", task: "The folder", directory: path.join(projects, "shop"), status: "completed", startedAt: 5_000, tokensUsed: 300 },
+      { id: "run-ccccccc2", task: "The app", projectId: "shop", directory: path.join(data, "code-projects", "shop"), status: "completed", startedAt: 6_000, tokensUsed: 7_000 },
+    ]));
+    const use = await (await historyRoute.GET(asOwner("history?tokens=1"))).json();
+    expect(use.projects.map((p: Record<string, unknown>) => [p.kind, p.project, p.tokens])).toEqual([["codeProject", "shop", 7_000], ["folder", "shop", 300]]);
+    expect(use.runs.map((r: Record<string, unknown>) => [r.id, r.kind])).toEqual([["run-ccccccc2", "codeProject"], ["run-ccccccc1", "folder"]]);
+    fs.writeFileSync(path.join(data, "config.json"), "{ not json");
+    expect((await historyRoute.GET(asOwner("history?tokens=1"))).status).toBe(500);
+  });
+
   it("has no archive to page or clear any more", () => {
     expect((historyRoute as Record<string, unknown>).DELETE).toBeUndefined();
   });

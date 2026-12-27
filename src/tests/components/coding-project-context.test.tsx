@@ -64,7 +64,7 @@ describe("the instructions", () => {
     expect(writes()).toEqual([]);
     fireEvent.click(save());
     await waitFor(() => expect(screen.getByTestId("coding-project-instructions-says")).toHaveTextContent(t("codingAgent.app.instructionsSaved")));
-    expect(writes()).toEqual([{ url: "/setup-api/coding-agent/project-instructions", method: "PUT", body: { project: project.folder, instructions: "Use tabs. " } }]);
+    expect(writes()).toEqual([{ url: "/setup-api/coding-agent/project-instructions", method: "PUT", body: { kind: "folder", project: project.folder, instructions: "Use tabs. " } }]);
     expect(await field()).toHaveValue("Use tabs.");
     expect(save()).toBeDisabled();
   });
@@ -80,6 +80,24 @@ describe("the instructions", () => {
     expect(await screen.findByTestId("coding-project-instructions-error")).toHaveTextContent(t("codingAgent.app.contextSecret"));
     expect(await field()).toHaveValue("Half a thought");
     expect(save()).toBeEnabled();
+  });
+
+  it("are another project's where a code project has the same name: read, half written and saved apart", async () => {
+    const view = draw();
+    fireEvent.change(await field(), { target: { value: "Only for the folder" } });
+    view.unmount();
+    const shop = project;
+    project = { ...shop, kind: "codeProject", directory: "/srv/code/shop" };
+    const other = draw();
+    expect(await field()).toHaveValue("");
+    fireEvent.change(await field(), { target: { value: "Only for the app" } });
+    fireEvent.click(save());
+    await waitFor(() => expect(writes().map((one) => one.body)).toEqual([{ kind: "codeProject", project: shop.folder, instructions: "Only for the app" }]));
+    expect(box.asked.filter((one) => one.url.includes("/project-instructions?")).map((one) => new URL(one.url, "http://box").searchParams.get("kind"))).toEqual(["folder", "codeProject"]);
+    other.unmount();
+    project = shop;
+    draw();
+    expect(await field()).toHaveValue("Only for the folder");
   });
 
   it("cannot be saved over the box's limit, and say by how much", async () => {
@@ -230,6 +248,19 @@ describe("what the tasks used", () => {
     expect(screen.getByTestId("coding-agent-tokens-run-a")).toHaveTextContent("48k");
     fireEvent.click(screen.getByTestId("coding-agent-tokens-run-a"));
     expect(onOpenRun).toHaveBeenCalledWith("run-a");
+  });
+
+  it("has a row for a code project and one for a folder project of the same name, each by its own name", async () => {
+    answer({
+      projects: [{ kind: "codeProject", project: "shop", directory: "/srv/code/shop/api", tokens: 7_000, runs: 1 }, { kind: "folder", project: "shop", directory: `${DIR}/api`, tokens: 3_000, runs: 1 }],
+      runs: [],
+    });
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    render(<TokenUse projects={[{ ...project, folder: "shop" }, { ...project, folder: "shop", kind: "codeProject", name: "Shop App", directory: "/srv/code/shop" }]} onOpenRun={() => {}} />);
+    const rows = within(await screen.findByTestId("coding-agent-tokens-projects")).getAllByRole("listitem");
+    expect(rows.map((row) => row.textContent)).toEqual(["Shop App7k", "My Shop3k"]);
+    expect(quiet).not.toHaveBeenCalled();
+    quiet.mockRestore();
   });
 
   it("lists ten tasks at first, and the rest when asked", async () => {

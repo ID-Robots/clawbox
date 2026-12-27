@@ -12,8 +12,11 @@ import { isSameOriginRequest } from "@/lib/same-origin";
  * /setup-api/coding-agent/project-instructions — what the owner wants from
  * every run in a project (src/lib/project-instructions.ts).
  *
- * GET ?project=<id>              → { project, instructions, maxChars }
- * PUT { project, instructions }  → the same, saved whole; "" removes them
+ * GET ?kind=<kind>&project=<id>        → { project, instructions, maxChars }
+ * PUT { kind, project, instructions }  → the same, saved whole; "" removes them
+ *
+ * `kind` is the projects listing's, "folder" or "codeProject": the two may
+ * share a name, and never their instructions.
  *
  * The gates are the run notes' (../run-notes): reading takes a session, writing
  * a PERSON's — never the MCP bearer. The text is in every future run's system
@@ -40,9 +43,9 @@ function refusal(err: unknown): NextResponse {
 export async function GET(request: Request) {
   const unauthorized = await requireSession(request);
   if (unauthorized) return unauthorized;
-  const project = new URL(request.url).searchParams.get("project") ?? "";
+  const query = new URL(request.url).searchParams, project = query.get("project") ?? "";
   try {
-    return answer(project, await readProjectInstructions(project));
+    return answer(project, await readProjectInstructions({ kind: query.get("kind"), name: project }));
   } catch (err) {
     return refusal(err);
   }
@@ -52,11 +55,11 @@ export async function PUT(request: Request) {
   if (!isSameOriginRequest(request)) return refuse(403, "cross_origin", "This can only be done from this ClawBox's own pages.");
   if (!(await hasPersonSession(request))) return refuse(403, "owner_only", "Changing a project's instructions needs a signed-in browser session.");
   const read = await readJsonObject(request, MAX_BODY_BYTES);
-  if (!read.ok) return read.reason === "too_long" ? refuse(413, "too_long", "The instructions are too long to save.") : refuse(400, "invalid", "Send { project, instructions }.");
-  const { project, instructions } = read.body;
-  if (typeof instructions !== "string") return refuse(400, "invalid", "Send the instructions as text: { project, instructions }.");
+  if (!read.ok) return read.reason === "too_long" ? refuse(413, "too_long", "The instructions are too long to save.") : refuse(400, "invalid", "Send { kind, project, instructions }.");
+  const { kind, project, instructions } = read.body;
+  if (typeof instructions !== "string") return refuse(400, "invalid", "Send the instructions as text: { kind, project, instructions }.");
   try {
-    return answer(project as string, await setProjectInstructions(project, instructions));
+    return answer(project as string, await setProjectInstructions({ kind, name: project }, instructions));
   } catch (err) {
     return refusal(err);
   }

@@ -41,7 +41,7 @@ export default function ProjectContext({ project, runs, candidates, onOpenRun, o
   const named = SECRET_SCOPE_RE.test(project.folder);
   return (
     <div className="co-page" data-testid="coding-project-context">
-      <Instructions key={`instructions-${project.folder}`} project={project.folder} named={named} />
+      <Instructions key={`instructions-${project.kind}-${project.folder}`} project={project} named={named} />
       <Section title={t("codingAgent.app.foldersAndFiles")} testId="coding-project-context-folders">
         {project.kind === "folder" && named
           ? <Pad><CodingProjectFoldersCard key={`folders-${project.folder}`} project={project.folder} candidates={candidates} /></Pad>
@@ -57,26 +57,27 @@ export default function ProjectContext({ project, runs, candidates, onOpenRun, o
 // ── Instructions ──
 
 interface Kept { text: string; max: number }
-/** Typed and not saved yet, per project: a look at another tab must not cost the words. */
+/** Typed and not saved yet, per project, of its kind and name: a look at another tab must not cost the words. */
 const drafts = new Map<string, string>();
 
 /** What every run and every member of a team is told, saved whole and only when asked: half a sentence must not reach the next task. */
-function Instructions({ project, named }: { project: string; named: boolean }) {
+function Instructions({ project: { kind, folder: project }, named }: { project: Project; named: boolean }) {
   const { t } = useT();
+  const own = `${kind}:${project}`;
   const help = useId();
   const [kept, setKept] = useState<Kept | null>(null);
-  const [draft, setDraft] = useState<string | null>(() => drafts.get(project) ?? null);
+  const [draft, setDraft] = useState<string | null>(() => drafts.get(own) ?? null);
   const [trouble, setTrouble] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
-  const type = (text: string | null) => { setDraft(text); if (text === null) drafts.delete(project); else drafts.set(project, text); };
+  const type = (text: string | null) => { setDraft(text); if (text === null) drafts.delete(own); else drafts.set(own, text); };
 
   const ask = useCallback(async (says: string, init?: RequestInit): Promise<Kept> => {
-    const res = await fetch(`/setup-api/coding-agent/project-instructions${init ? "" : `?project=${encodeURIComponent(project)}`}`, { cache: "no-store", ...init });
+    const res = await fetch(`/setup-api/coding-agent/project-instructions${init ? "" : `?kind=${kind}&project=${encodeURIComponent(project)}`}`, { cache: "no-store", ...init });
     const data = await res.json().catch(() => null) as { instructions?: unknown; maxChars?: unknown; error?: string; code?: string } | null;
     if (!res.ok || typeof data?.instructions !== "string") throw new Error(data?.code === "secret" ? t("codingAgent.app.contextSecret") : data?.error || says);
     return { text: data.instructions, max: typeof data.maxChars === "number" ? data.maxChars : 8_000 };
-  }, [project, t]);
+  }, [kind, project, t]);
 
   // One read at a time that counts: a slow one must not put an old text over a saved one.
   const reads = useRef(0);
@@ -108,9 +109,9 @@ function Instructions({ project, named }: { project: string; named: boolean }) {
     setTrouble(null);
     reads.current++;
     try {
-      setKept(await ask(says, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project, instructions: sent }) }));
+      setKept(await ask(says, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, project, instructions: sent }) }));
       // Typed on while it was being saved: that stays, not saved yet.
-      if ((drafts.get(project) ?? sent) === sent) type(null);
+      if ((drafts.get(own) ?? sent) === sent) type(null);
       setSaved(true);
     } catch (err) {
       setTrouble(saidBy(err, says));

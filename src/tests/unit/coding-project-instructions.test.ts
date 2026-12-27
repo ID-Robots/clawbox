@@ -33,6 +33,10 @@ type Store = typeof import("@/lib/project-instructions");
 
 const RULE = "Keep every page readable at 390 px.\nWrite prices with two decimals.";
 
+/** The two kinds a project comes in, which may have the same name. */
+const folder = (name: string) => ({ kind: "folder" as const, name });
+const code = (name: string) => ({ kind: "codeProject" as const, name });
+
 let agent: Agent;
 let team: Team;
 let store: Store;
@@ -122,8 +126,8 @@ afterEach(async () => {
   fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
-async function solo(directory: string, task = "Add a page"): Promise<string> {
-  const run = await agent.startRun({ task, directory, source: "owner" });
+async function solo(directory: string | null, task = "Add a page", projectId: string | null = null): Promise<string> {
+  const run = await agent.startRun({ task, directory, projectId, source: "owner" });
   expect((await agent.waitForRun(run.id, 30_000))?.status).toBe("completed");
   return promptOf(run.id);
 }
@@ -134,13 +138,13 @@ describe("instructions set once", () => {
     const without = await solo(shop);
     expect(without).not.toContain("project-instructions");
 
-    await store.setProjectInstructions("shop", RULE);
+    await store.setProjectInstructions(folder("shop"), RULE);
     const first = await solo(shop);
     expect(first).toContain(`<project-instructions>\n${RULE}\n</project-instructions>`);
     // Only the block is new: the device's own words are untouched.
     expect(first.replace(/\n\nProject instructions — [\s\S]*<\/project-instructions>/, "")).toBe(without);
 
-    await store.setProjectInstructions("shop", "Use tabs.");
+    await store.setProjectInstructions(folder("shop"), "Use tabs.");
     const next = await solo(shop);
     expect(next).toContain("<project-instructions>\nUse tabs.\n</project-instructions>");
     expect(next).not.toContain("two decimals");
@@ -149,8 +153,8 @@ describe("instructions set once", () => {
   it("are in the text of every member of a team — its planner, each worker in its own worktree, every reviewer", async () => {
     const shop = makeProject("shop");
     makeProject("other");
-    await store.setProjectInstructions("shop", RULE);
-    await store.setProjectInstructions("other", "Never for the shop.");
+    await store.setProjectInstructions(folder("shop"), RULE);
+    await store.setProjectInstructions(folder("other"), "Never for the shop.");
     const started = await team.startTeam({ goal: "Two files", directory: shop, source: "owner" });
     await vi.waitFor(() => expect(team.getTeam(started.id)?.status).toMatch(/^(done|failed|cancelled)$/), { timeout: 50_000, interval: 100 });
 
@@ -173,6 +177,31 @@ describe("instructions set once", () => {
     expect(fs.readdirSync(calls).sort()).toEqual(board.runs.map((r) => r.id).sort());
   });
 
+  it("stay with their own project where a code project and a folder project share a name: a solo run and every member of a team", async () => {
+    const shop = makeProject("shop"), app = path.join(root, "data", "code-projects", "shop");
+    fs.mkdirSync(app, { recursive: true });
+    fs.writeFileSync(path.join(app, "project.json"), JSON.stringify({ projectId: "shop", name: "Shop" }));
+    await store.setProjectInstructions(folder("shop"), "For the folder.");
+    await store.setProjectInstructions(code("shop"), "For the app.");
+    const each = [
+      { at: { directory: shop, projectId: null }, own: "For the folder.", other: "For the app." },
+      { at: { directory: null, projectId: "shop" }, own: "For the app.", other: "For the folder." },
+    ];
+    for (const { at, own, other } of each) {
+      const told = await solo(at.directory, "Add a page", at.projectId);
+      expect(told).toContain(`<project-instructions>\n${own}\n</project-instructions>`);
+      expect(told).not.toContain(other);
+      const started = await team.startTeam({ goal: "Two files", ...at, source: "owner" });
+      await vi.waitFor(() => expect(team.getTeam(started.id)?.status).toMatch(/^(done|failed|stopped)$/), { timeout: 50_000, interval: 100 });
+      const { runs } = team.getTeam(started.id)!;
+      expect(new Set(runs.map((r) => r.role))).toContain("worker");
+      for (const run of runs) {
+        expect(promptOf(run.id), `${run.role} ${run.id}`).toContain(`<project-instructions>\n${own}\n</project-instructions>`);
+        expect(promptOf(run.id), `${run.role} ${run.id}`).not.toContain(other);
+      }
+    }
+  });
+
   it("reach a Codex run as its developer instructions, beside the run notes", async () => {
     const { projectInstructionsBlock } = store;
     const args = agent.buildCodexRunArgs({ model: "gpt-6-astra", projectInstructions: projectInstructionsBlock(RULE), runNotes: "NOTES", run: { id: "run-abc12345", directory: projects } });
@@ -184,8 +213,8 @@ describe("instructions set once", () => {
 
 describe("whose instructions a run gets", () => {
   it("names the project by its first folder, through a worktree, a sub-folder and a link to the project folder", async () => {
-    await store.setProjectInstructions("shop", RULE);
-    await store.setProjectInstructions("calc", "A code project's.");
+    await store.setProjectInstructions(folder("shop"), RULE);
+    await store.setProjectInstructions(code("calc"), "A code project's.");
     const of = (directory: string, projectId: string | null = null) => store.instructionsForRun({ projectId, directory });
     expect(of(path.join(projects, "shop"))).toBe(RULE);
     expect(of(path.join(projects, "shop", "api"))).toBe(RULE);
@@ -205,46 +234,86 @@ describe("whose instructions a run gets", () => {
     await set("coding_agent_default_directory", link);
     expect(of(path.join(projects, "shop"))).toBe(RULE);
   });
+
+  it("takes a code project's folder for the code project it is, wherever the owner's project folder is", async () => {
+    const { set } = await import("@/lib/config-store");
+    const codeProjects = path.join(root, "data", "code-projects"), checkout = path.join(codeProjects, "calc", ".clawbox", "worktrees", "x");
+    fs.mkdirSync(codeProjects, { recursive: true });
+    await store.setProjectInstructions(code("calc"), "A code project's.");
+    await store.setProjectInstructions(folder("clawbox"), "For the checkout.");
+    // The code projects are somewhere under it: the first folder on the way there is another project.
+    await set("coding_agent_default_directory", path.join(base, "home"));
+    expect(store.instructionsForRun({ directory: checkout })).toBe("A code project's.");
+    expect(store.instructionsForRun({ directory: root })).toBe("For the checkout.");
+    // Pointed at the code projects themselves, by hand: their rows are folders then, and so is a run named by its id.
+    await set("coding_agent_default_directory", codeProjects);
+    await store.setProjectInstructions(folder("calc"), "What its page keeps.");
+    expect(store.instructionsForRun({ directory: checkout })).toBe("What its page keeps.");
+    expect(store.instructionsForRun({ projectId: "calc", directory: path.join(codeProjects, "calc") })).toBe("What its page keeps.");
+  });
 });
 
 describe("the store", () => {
   const config = () => JSON.parse(fs.readFileSync(path.join(root, "data", "config.json"), "utf8")) as Record<string, unknown>;
 
   it("keeps each project's text, tidied, and an empty one takes the entry — then the key — away", async () => {
-    expect(await store.setProjectInstructions("shop", "  One\r\nTwo \n")).toBe("One\nTwo");
-    await store.setProjectInstructions("other", "Three");
-    expect(config().coding_agent_project_instructions).toEqual({ shop: "One\nTwo", other: "Three" });
-    expect(await store.setProjectInstructions("shop", "  ")).toBe("");
-    expect(await store.readProjectInstructions("shop")).toBe("");
-    await store.deleteProjectInstructions("other");
+    expect(await store.setProjectInstructions(folder("shop"), "  One\r\nTwo \n")).toBe("One\nTwo");
+    await store.setProjectInstructions(folder("other"), "Three");
+    expect(config().coding_agent_project_instructions).toEqual({ "folder:shop": "One\nTwo", "folder:other": "Three" });
+    expect(await store.setProjectInstructions(folder("shop"), "  ")).toBe("");
+    expect(await store.readProjectInstructions(folder("shop"))).toBe("");
+    await store.deleteProjectInstructions(folder("other"));
     expect("coding_agent_project_instructions" in config()).toBe(false);
   });
 
+  it("keeps a code project's and a folder project's of one name apart, and a deleted project takes only its own", async () => {
+    const { deleteProject } = await import("@/lib/coding-project-delete");
+    const kept = async () => [await store.readProjectInstructions(folder("shop")), await store.readProjectInstructions(code("shop"))];
+    const make = async () => {
+      if (!fs.existsSync(path.join(projects, "shop"))) makeProject("shop");
+      const app = path.join(root, "data", "code-projects", "shop");
+      fs.mkdirSync(app, { recursive: true });
+      fs.writeFileSync(path.join(app, "project.json"), JSON.stringify({ projectId: "shop", name: "Shop" }));
+      await store.setProjectInstructions(folder("shop"), "For the folder.");
+      await store.setProjectInstructions(code("shop"), "For the app.");
+    };
+    await make();
+    expect(await kept()).toEqual(["For the folder.", "For the app."]);
+    await deleteProject({ folder: "shop", kind: "codeProject", confirm: "shop", force: true });
+    expect(await kept()).toEqual(["For the folder.", ""]);
+    await make();
+    await deleteProject({ folder: "shop", kind: "folder", confirm: "shop", force: true });
+    expect(await kept()).toEqual(["", "For the app."]);
+  });
+
   it("keeps both of two changes made at the same moment", async () => {
-    await Promise.all([store.setProjectInstructions("one", "1"), store.setProjectInstructions("two", "2")]);
-    expect(config().coding_agent_project_instructions).toEqual({ one: "1", two: "2" });
+    await Promise.all([store.setProjectInstructions(folder("one"), "1"), store.setProjectInstructions(folder("two"), "2")]);
+    expect(config().coding_agent_project_instructions).toEqual({ "folder:one": "1", "folder:two": "2" });
   });
 
   it("refuses a text over the cap, one that holds a credential, and a name that is no project", async () => {
-    await expect(store.setProjectInstructions("shop", "x".repeat(store.MAX_PROJECT_INSTRUCTIONS_CHARS + 1))).rejects.toMatchObject({ code: "too_long" });
-    await expect(store.setProjectInstructions("shop", "token=ghp_abcdefghijklmnopqrstuvwxyz0123")).rejects.toMatchObject({ code: "secret" });
-    await expect(store.setProjectInstructions("../etc", "x")).rejects.toMatchObject({ code: "invalid_project" });
-    await expect(store.readProjectInstructions("a/b")).rejects.toMatchObject({ code: "invalid_project" });
+    await expect(store.setProjectInstructions(folder("shop"), "x".repeat(store.MAX_PROJECT_INSTRUCTIONS_CHARS + 1))).rejects.toMatchObject({ code: "too_long" });
+    await expect(store.setProjectInstructions(folder("shop"), "token=ghp_abcdefghijklmnopqrstuvwxyz0123")).rejects.toMatchObject({ code: "secret" });
+    await expect(store.setProjectInstructions(folder("../etc"), "x")).rejects.toMatchObject({ code: "invalid_project" });
+    await expect(store.readProjectInstructions(folder("a/b"))).rejects.toMatchObject({ code: "invalid_project" });
+    await expect(store.readProjectInstructions({ kind: null, name: "shop" })).rejects.toMatchObject({ code: "invalid_project" });
     expect("coding_agent_project_instructions" in config()).toBe(false);
   });
 
   it("cuts and skips what a hand-edited file holds, and has a run told rather than fail when it cannot be read", async () => {
     const file = path.join(root, "data", "config.json");
     const { set } = await import("@/lib/config-store");
-    await set("coding_agent_project_instructions", { shop: "y".repeat(20_000), "a/b": "no", calc: 7 });
-    expect(await store.readProjectInstructions("shop")).toHaveLength(store.MAX_PROJECT_INSTRUCTIONS_CHARS);
-    expect(await store.readProjectInstructions("calc")).toBe("");
+    await set("coding_agent_project_instructions", { "folder:shop": "y".repeat(20_000), "folder:a/b": "no", "folder:calc": 7 });
+    expect(await store.readProjectInstructions(folder("shop"))).toHaveLength(store.MAX_PROJECT_INSTRUCTIONS_CHARS);
+    expect(await store.readProjectInstructions(folder("calc"))).toBe("");
     fs.writeFileSync(file, "{ not json");
     const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
     expect(store.instructionsForRun({ projectId: "shop", directory: "" })).toBeNull();
+    // Where the owner's project folder is stands in the same file: a folder project's run is told too, not taken for one in no project.
+    expect(store.instructionsForRun({ directory: path.join(projects, "shop") })).toBeNull();
     expect(store.projectInstructionsBlock(null)).toContain("could not read them");
-    await expect(store.readProjectInstructions("shop")).rejects.toMatchObject({ code: "store_unreadable" });
-    await expect(store.setProjectInstructions("shop", "z")).rejects.toMatchObject({ code: "store_unreadable" });
+    await expect(store.readProjectInstructions(folder("shop"))).rejects.toMatchObject({ code: "store_unreadable" });
+    await expect(store.setProjectInstructions(folder("shop"), "z")).rejects.toMatchObject({ code: "store_unreadable" });
     quiet.mockRestore();
     expect(fs.readFileSync(file, "utf8")).toBe("{ not json");
   });
