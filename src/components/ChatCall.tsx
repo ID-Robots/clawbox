@@ -8,8 +8,9 @@ import CallScreen from "@/components/CallScreen";
 import IncomingCall from "@/components/IncomingCall";
 import { useCall, type CallHost } from "@/hooks/useCall";
 import { askCallReadiness, useCallReadiness } from "@/hooks/useCallReadiness";
-import { useIncomingCall } from "@/hooks/useIncomingCall";
+import { ringNotOpened, useIncomingCall } from "@/hooks/useIncomingCall";
 import { callLinesFromHistory, type CallLine, type EndedCall } from "@/lib/call/ended-call";
+import { isCallLive } from "@/lib/call/call-state";
 import { DEFAULT_CALL_VOICE } from "@/lib/call/engine";
 import { holdCallLine } from "@/lib/call/hold-line";
 import { readCaptureAvailability } from "@/lib/chat-voice-input";
@@ -180,12 +181,14 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
   const startCall = useCallback(() => place(), [place]);
 
   /** The owner pressed Answer: the call is placed as soon as this chat is open and can place one. */
-  const [answered, setAnswered] = useState<{ about: string; name: string; failed: boolean } | null>(null);
+  const [answered, setAnswered] = useState<{ id: string; about: string; name: string; failed: boolean } | null>(null);
+  /** The ring whose call was just placed, until it is up or has failed. */
+  const openingRing = useRef<string | null>(null);
   const incomingName = useRef("ClawBox");
   const incoming = useIncomingCall({
     enabled: isOwner && options.openToAnswer !== undefined,
-    onAnswered: (about) => {
-      setAnswered({ about, name: incomingName.current, failed: false });
+    onAnswered: ({ id, about }) => {
+      setAnswered({ id, about, name: incomingName.current, failed: false });
       optionsRef.current.openToAnswer?.();
     },
     onOver: () => { setTimeout(() => { if (optionsRef.current.ready) optionsRef.current.reload(); }, RING_IN_CHAT_MS); },
@@ -197,12 +200,22 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     if (canPlace) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setAnswered(null);
+      openingRing.current = answered.id;
       place(answered.about);
       return;
     }
-    const timer = setTimeout(() => setAnswered({ ...answered, failed: true }), RING_OPEN_MS);
+    const timer = setTimeout(() => {
+      ringNotOpened(answered.id);
+      setAnswered({ ...answered, failed: true });
+    }, RING_OPEN_MS);
     return () => clearTimeout(timer);
   }, [answered, canPlace, place]);
+  const { phase } = call.state;
+  useEffect(() => {
+    if (!openingRing.current || phase === "idle" || phase === "connecting") return;
+    if (!isCallLive(phase)) ringNotOpened(openingRing.current);
+    openingRing.current = null;
+  }, [phase]);
   const endIn = useCallback((key: string, keepCards = false) => {
     hangUpIn(key);
     if (!keepCards) setEnded((prev) => prev.filter((one) => one.sessionKey !== key));
@@ -232,7 +245,10 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
             canAnswer={canCall}
             busy={incoming.busy}
             onReply={incoming.reply}
-            onClose={() => setAnswered(null)}
+            onClose={() => {
+              if (answered && !answered.failed) ringNotOpened(answered.id);
+              setAnswered(null);
+            }}
           />
         )}
       </>

@@ -50,14 +50,14 @@ interface Ring {
   at: number;
   outcome: RingOutcome | null;
   overAt: number | null;
-  /** `null`: not there yet; `false`: it could not be put there. */
+  /** `null`: due; `false`: on its way, or not known to have arrived, and never sent again. */
   inChat: boolean | null;
 }
 
 const key: unique symbol = Symbol.for("clawbox.call-ring");
-const runtime = globalThis as typeof globalThis & { [key]?: { lock: SerialLock; telling: Set<string>; toldAt: Map<string, number> } };
+const runtime = globalThis as typeof globalThis & { [key]?: { lock: SerialLock; toldAt: Map<string, number> } };
 // One for every route's bundle of this module.
-const mine = runtime[key] ??= { lock: createSerialLock(), telling: new Set(), toldAt: new Map() };
+const mine = runtime[key] ??= { lock: createSerialLock(), toldAt: new Map() };
 
 export async function readRingSettings(): Promise<RingSettings> {
   return ringSettingsFrom(await get(CALL_RING_KEY));
@@ -98,15 +98,14 @@ async function putInChat(text: string): Promise<boolean | null> {
 }
 
 async function tellInChat(ring: Ring): Promise<void> {
-  if (ring.inChat !== null || mine.telling.has(ring.id) || Date.now() - (mine.toldAt.get(ring.id) ?? 0) < CHAT_RETRY_MS) return;
-  mine.telling.add(ring.id);
+  if (ring.inChat !== null || Date.now() - (mine.toldAt.get(ring.id) ?? 0) < CHAT_RETRY_MS) return;
   mine.toldAt.set(ring.id, Date.now());
   try {
+    // Marked before it is written: a box that stops, or cannot store, in between must not write it a second time.
+    if (!(await update(ring.id, (held) => (held.inChat === null ? { ...held, inChat: false } : null)))) return;
     const inChat = await putInChat(ring.about);
-    if (inChat !== null) await update(ring.id, (held) => ({ ...held, inChat }));
-  } catch { /* the config store said no: asked again later */ } finally {
-    mine.telling.delete(ring.id);
-  }
+    if (inChat !== false) await update(ring.id, (held) => ({ ...held, inChat }));
+  } catch { /* the config store said no */ }
 }
 
 /**
@@ -127,23 +126,37 @@ async function settledLog(): Promise<Ring[]> {
 
 const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
 
-/** The assistant asks to ring the owner. Every rule is checked here, now, and the first that says no is the answer. */
-export async function ringOwner({ about, topic, kind }: { about: string; topic: string; kind: RingKind }): Promise<RingAnswer> {
-  const no = (reason: RingRefusal): RingAnswer => ({ ringing: false, reason });
+interface Asked { about: string; topic: string; kind: RingKind }
+
+/** Every rule, now; the first that says no is the answer. */
+async function check({ about, topic, kind }: Asked): Promise<{ log: Ring[]; reason: RingRefusal | null }> {
+  const [settings, held] = await Promise.all([readRingSettings(), readLog()]);
+  const now = Date.now();
+  const log = held.filter((ring) => now - ring.at < RING_REPEAT_MS);
+  const no = (reason: RingRefusal) => ({ log, reason });
+  if (!settings.enabled) return no("off");
+  if (!settings.kinds[kind]) return no("kind_off");
+  if (inQuietHours(new Date(now), settings)) return no("quiet");
+  if (log.some((ring) => !isOver(ring))) return no("ringing");
+  if (log.some((ring) => sameThing(ring.topic, topic) || sameThing(ring.about, about))) return no("repeat");
+  if (log.filter((ring) => sameDay(ring.at, now)).length >= settings.perDay) return no("limit");
+  if (callIsUp()) return no("in_call");
+  return { log, reason: null };
+}
+
+/** The assistant asks to ring the owner. */
+export async function ringOwner(asked: Asked): Promise<RingAnswer> {
+  const { about, topic, kind } = asked;
   await settledLog();
+  const early = await check(asked);
+  if (early.reason) return { ringing: false, reason: early.reason };
+  // Before the lock: it may wait seconds for the gateway, and an answer to a ring must not wait for that.
+  const ready = await readCallReadiness("");
+  // Also while the box is still finding out: a ring that cannot be answered is none.
+  if (!ready.engine) return { ringing: false, reason: "no_engine" };
   return mine.lock(async () => {
-    const [settings, held] = await Promise.all([readRingSettings(), readLog()]);
-    const now = Date.now();
-    const log = held.filter((ring) => now - ring.at < RING_REPEAT_MS);
-    if (!settings.enabled) return no("off");
-    if (!settings.kinds[kind]) return no("kind_off");
-    if (inQuietHours(new Date(now), settings)) return no("quiet");
-    if (log.some((ring) => !isOver(ring))) return no("ringing");
-    if (log.some((ring) => sameThing(ring.topic, topic) || sameThing(ring.about, about))) return no("repeat");
-    if (log.filter((ring) => sameDay(ring.at, now)).length >= settings.perDay) return no("limit");
-    if (callIsUp()) return no("in_call");
-    const ready = await readCallReadiness("");
-    if (!ready.engine && ready.reason) return no("no_engine");
+    const { log, reason } = await check(asked);
+    if (reason) return { ringing: false, reason };
     const ring: Ring = { id: randomUUID(), about, topic, kind, name: ready.assistantName, at: Date.now(), outcome: null, overAt: null, inChat: null };
     await set(CALL_RING_LOG_KEY, [...log, ring]);
     setTimeout(() => void settledLog().catch(() => { /* the next reader does it */ }), RING_MS + 250).unref?.();
@@ -157,11 +170,14 @@ export async function currentRing(): Promise<IncomingRing | null> {
   return ring ? { id: ring.id, about: ring.about, name: ring.name } : null;
 }
 
-const OUTCOME: Record<RingReply, RingOutcome> = { answer: "answered", later: "later", decline: "declined" };
+const OUTCOME: Record<RingReply, RingOutcome> = { answer: "answered", later: "later", decline: "declined", failed: "not_opened" };
 
 /** What the owner pressed. The first screen counts; null when it had stopped ringing by then. */
 export async function settleRing(id: string, reply: RingReply): Promise<{ about: string } | null> {
-  const ring = await update(id, (held) => (isOver(held) ? null : { ...held, outcome: OUTCOME[reply], overAt: Date.now() }));
+  const ring = await update(id, (held) => {
+    const allowed = reply === "failed" ? held.outcome === "answered" : !isOver(held);
+    return allowed ? { ...held, outcome: OUTCOME[reply], overAt: Date.now() } : null;
+  });
   if (!ring) return null;
   void tellInChat(ring);
   return { about: ring.about };

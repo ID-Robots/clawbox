@@ -107,9 +107,11 @@ describe("whether the assistant may ring", () => {
     expect(await ring({ topic: "three", about: "three" })).toMatchObject({ ringing: true });
   });
 
-  it("does not ring into an open call, or where no call could be made", async () => {
+  it("does not ring into an open call, or where no call could be made, also while the box is still finding out", async () => {
     allow();
     readiness.mockResolvedValue({ engine: null, reason: "no_engine", assistantName: null });
+    expect(await ring()).toMatchObject({ reason: "no_engine" });
+    readiness.mockResolvedValue({ engine: null, reason: null, pending: true, assistantName: null });
     expect(await ring()).toMatchObject({ reason: "no_engine" });
     void holdCall("call-laptop-1", "main", new AbortController().signal);
     expect(await ring()).toMatchObject({ reason: "in_call" });
@@ -135,6 +137,18 @@ describe("what comes of it", () => {
     expect(await state()).toMatchObject({ state: "none", last: { about: BACKUP.about, outcome, inChat: true } });
     // The other screen, a moment later: there is no call left to open.
     expect(await reply(id, "answer")).toMatchObject({ status: 409, code: "ring_over" });
+  });
+
+  it("an Answer whose call could not be opened is not told as answered, and only an Answer can be taken back", async () => {
+    const id = await ringId();
+    expect(await reply(id, "failed")).toMatchObject({ status: 409 });
+    await reply(id, "answer");
+    await pass();
+    expect(await reply(id, "failed")).toMatchObject({ status: 200 });
+    await pass();
+    expect(await state()).toMatchObject({ state: "none", last: { outcome: "not_opened", inChat: true } });
+    expect(inject).toHaveBeenCalledTimes(1);
+    expect(await reply(id, "failed")).toMatchObject({ status: 409 });
   });
 
   it("missed: nobody has to ask for the text to reach the chat, and it cannot be answered after", async () => {
@@ -169,8 +183,11 @@ describe("what comes of it", () => {
     expect(await state()).toMatchObject({ last: { inChat: true } });
   });
 
-  it("never writes it twice when the gateway may have taken it", async () => {
-    inject.mockRejectedValue(new Error("timeout"));
+  it.each([
+    ["the gateway may have taken it", () => inject.mockRejectedValue(new Error("timeout"))],
+    ["the box was stopped before it heard", () => inject.mockReturnValue(new Promise(() => {}))],
+  ])("never writes it twice when %s", async (_why, arrange) => {
+    arrange();
     await reply(await ringId(), "later");
     await pass(120_000);
     await ringing();

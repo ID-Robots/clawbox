@@ -82,7 +82,7 @@ describe("call_ring and call_state", () => {
 
   it.each([
     ["off", /has not allowed/], ["kind_off", /this kind/], ["quiet", /quiet hours/], ["ringing", /ringing now/],
-    ["repeat", /already rung/], ["limit", /limit/], ["in_call", /already open/], ["no_engine", /nothing set up/],
+    ["repeat", /already rung/], ["limit", /limit/], ["in_call", /already open/], ["no_engine", /cannot make a call now/],
   ])("a refusal (%s) is an error with its reason", async (reason, words) => {
     apiPost.mockResolvedValue({ ringing: false, reason });
     expect(await harness().call("call_ring", ask)).toMatchObject({ isError: true, error: { code: "CONFLICT", message: expect.stringMatching(words) } });

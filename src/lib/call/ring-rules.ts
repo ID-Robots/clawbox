@@ -72,10 +72,10 @@ export const sameThing = (a: string, b: string): boolean => {
 export type RingRefusal = "off" | "kind_off" | "quiet" | "ringing" | "repeat" | "limit" | "in_call" | "no_engine";
 export type RingAnswer = { ringing: true; seconds: number } | { ringing: false; reason: RingRefusal };
 
-/** `later` and `decline` put the text in the chat and nothing more. */
-export const RING_REPLIES = ["answer", "later", "decline"] as const;
+/** `later` and `decline` put the text in the chat and nothing more. `failed` is the page's, after an `answer`: the call could not be opened. */
+export const RING_REPLIES = ["answer", "later", "decline", "failed"] as const;
 export type RingReply = (typeof RING_REPLIES)[number];
-export type RingOutcome = "answered" | "later" | "declined" | "missed";
+export type RingOutcome = "answered" | "not_opened" | "later" | "declined" | "missed";
 
 /** What the assistant may say about calls: only what the box saw happen. */
 export type CallState =
@@ -85,7 +85,7 @@ export type CallState =
   | { state: "none"; last?: LastRing };
 export interface LastRing {
   about: string;
-  /** `answered`: the owner pressed Answer. */
+  /** `answered`: the owner pressed Answer. `not_opened`: they did, and the call could not be opened. */
   outcome: RingOutcome;
   at: string;
   /** The text is in the owner's chat; false when it could not be put there. */

@@ -16,6 +16,14 @@ const RING_PATH = "/setup-api/call/ring";
 /** While the owner lets the assistant ring, and while they do not. */
 export const RING_POLL_MS = 3_000;
 export const RING_IDLE_POLL_MS = 60_000;
+/** A request the box never answers must not stop the asking, or the buttons. */
+const PATIENCE_MS = 8_000;
+
+const post = (id: string, reply: RingReply) => fetch(`${RING_PATH}/reply`, {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, reply }), signal: AbortSignal.timeout(PATIENCE_MS), keepalive: true,
+});
+/** The owner had pressed Answer, and there was no call after all: the assistant must not hear that there was. */
+export const ringNotOpened = (id: string): void => { void post(id, "failed").catch(() => { /* the box says "answered", which was pressed */ }); };
 
 export interface IncomingCallState {
   ring: IncomingRing | null;
@@ -27,21 +35,20 @@ export interface IncomingCallState {
 export function useIncomingCall({ enabled, onAnswered, onOver }: {
   enabled: boolean;
   /** The owner pressed Answer here and the box agrees that it was still ringing. Nothing else opens a call. */
-  onAnswered: (about: string) => void;
+  onAnswered: (ring: { id: string; about: string }) => void;
   /** It stopped ringing any other way: the text is on its way into the chat. */
   onOver: () => void;
 }): IncomingCallState {
   const [ring, setRing] = useState<IncomingRing | null>(null);
   const [busy, setBusy] = useState(false);
-  /** Settled here: an answer from a moment before must not bring it back. */
-  const doneRef = useRef<string | null>(null);
+  /** How many were settled here: what the box said before that is old. */
+  const settled = useRef(0);
   const handlers = useRef({ onAnswered, onOver });
   useEffect(() => { handlers.current = { onAnswered, onOver }; });
 
   const shown = useRef<string | null>(null);
   const show = useCallback((next: IncomingRing | null) => {
-    if (next?.id === doneRef.current) next = null;
-    const ended = shown.current !== null && shown.current !== next?.id && shown.current !== doneRef.current;
+    const ended = shown.current !== null && shown.current !== next?.id;
     shown.current = next?.id ?? null;
     setRing((prev) => (prev?.id === next?.id ? prev : next));
     if (ended) handlers.current.onOver();
@@ -54,12 +61,13 @@ export function useIncomingCall({ enabled, onAnswered, onOver }: {
     const ask = async () => {
       clearTimeout(timer);
       let every = RING_IDLE_POLL_MS;
+      const before = settled.current;
       try {
-        const res = await fetch(RING_PATH, { cache: "no-store" });
+        const res = await fetch(RING_PATH, { cache: "no-store", signal: AbortSignal.timeout(PATIENCE_MS) });
         const said = res.ok ? ((await res.json()) as { enabled?: unknown; ring?: IncomingRing | null }) : null;
         if (gone) return;
         if (said?.enabled === true) every = RING_POLL_MS;
-        if (said) show(said.ring ?? null);
+        if (said && before === settled.current) show(said.ring ?? null);
       } catch { /* the box is busy: asked again */ }
       clearTimeout(timer);
       if (!gone) timer = setTimeout(() => void ask(), every);
@@ -86,17 +94,18 @@ export function useIncomingCall({ enabled, onAnswered, onOver }: {
     let status = 0;
     let about = "";
     try {
-      const res = await fetch(`${RING_PATH}/reply`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, reply: said }) });
+      const res = await post(id, said);
       status = res.status;
       if (res.ok) about = ((await res.json()) as { about: string }).about;
     } catch { /* not taken: it goes on ringing, and can be pressed again */ }
     setBusy(false);
     if (status !== 200 && status !== 409) return;
-    doneRef.current = id;
-    show(null);
-    if (status === 200 && said === "answer") handlers.current.onAnswered(about);
+    settled.current++;
+    shown.current = null;
+    setRing(null);
+    if (status === 200 && said === "answer") handlers.current.onAnswered({ id, about });
     else handlers.current.onOver();
-  }, [id, busy, show]);
+  }, [id, busy]);
 
   return { ring, busy, reply: (said) => void reply(said) };
 }

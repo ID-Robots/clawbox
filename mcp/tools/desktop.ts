@@ -29,7 +29,7 @@ const NOT_RUNG: Record<RingRefusal, string> = {
   repeat: "the owner was already rung about this",
   limit: "the owner's limit of calls for today is reached",
   in_call: "a call is already open: say it there",
-  no_engine: "this ClawBox has nothing set up to make a call with",
+  no_engine: "this ClawBox cannot make a call now",
 };
 
 /** The `style` argument of the app-making tools (src/lib/app-styles.ts). */
@@ -467,7 +467,7 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
 
   reg.tool(
     "call_state",
-    "How the owner's voice calls stand: running, ringing, missed, or none, and what came of your last call_ring. Ask this before you say that you called, or that the owner answered.",
+    "How the owner's voice calls stand: running, ringing, missed, or none, and what came of your last call_ring (answered: they pressed Answer; not_opened: they did, but the call could not be opened). Ask this before you say that you called, or that the owner answered.",
     {},
     { editions: ["openclaw", "hermes"], readOnly: true },
     async () => json(await apiGet<CallState>("/setup-api/call/state")),

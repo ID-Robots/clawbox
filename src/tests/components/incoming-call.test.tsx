@@ -81,8 +81,14 @@ describe.each([["phone", true], ["desktop", false]])("an incoming call on a %s",
     expect(card.textContent).toContain("Nova");
     expect(screen.getByTestId("ring-about").textContent).toBe(RING.about);
     for (const id of ["ring-answer", "ring-later", "ring-decline"]) expect(screen.getByTestId(id)).toBeTruthy();
-    expect(card.contains(document.activeElement), "a key press must not answer it").toBe(false);
+    // Somebody typing when it rings: no key of theirs answers it.
+    expect(card.contains(document.activeElement)).toBe(false);
+    for (const key of ["Enter", " ", "Escape"]) {
+      fireEvent.keyDown(document.activeElement ?? document.body, { key });
+      fireEvent.keyUp(document.activeElement ?? document.body, { key });
+    }
     await pass(30_000);
+    expect(replies).toEqual([]);
     expect(getUserMedia).not.toHaveBeenCalled();
   });
 
@@ -155,6 +161,45 @@ describe("when it is not to be answered any more", () => {
     expect(screen.getByRole("alertdialog").textContent).toContain("could not be opened");
     fireEvent.click(screen.getByTestId("ring-close"));
     expect(screen.queryByRole("alertdialog")).toBeNull();
+    // The assistant asks the box what came of it: not "answered".
+    expect(replies.slice(1)).toEqual([{ id: RING.id, reply: "failed" }]);
+  });
+
+  it.each([
+    ["the browser refuses the microphone", () => { getUserMedia.mockRejectedValue(new DOMException("no", "NotAllowedError")); return {}; }],
+    ["the owner closes it while the chat is still opening", () => ({ ready: false })],
+  ])("the box hears that there was no call when %s", async (_why, arrange) => {
+    const options = arrange();
+    await mountChat({ ready: true, ...options });
+    fireEvent.click(screen.getByTestId("ring-answer"));
+    await pass();
+    const close = screen.queryByTestId("ring-close");
+    if (close) fireEvent.click(close);
+    await pass();
+    expect(replies).toEqual([{ id: RING.id, reply: "answer" }, { id: RING.id, reply: "failed" }]);
+  });
+
+  it("does not come back with an answer the box gave before the owner pressed, and hides no newer ring", async () => {
+    await mountChat({ ready: true });
+    let late!: (answer: Response) => void;
+    doFetch.mockImplementationOnce(() => new Promise((resolve) => { late = resolve; }));
+    await pass(RING_POLL_MS);
+    fireEvent.click(screen.getByTestId("ring-decline"));
+    await pass();
+    await act(async () => { late(Response.json({ enabled: true, ring: RING })); });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    box.ring = { ...RING, id: "ring-2", about: "The disk is full." };
+    await pass(RING_POLL_MS);
+    expect(screen.getByTestId("ring-about").textContent).toBe("The disk is full.");
+  });
+
+  it("waits for no answer of the box's for ever", async () => {
+    await mountChat();
+    fireEvent.click(screen.getByTestId("ring-later"));
+    await pass();
+    const own = doFetch.mock.calls.filter(([url]) => String(url).includes("/call/ring"));
+    expect(own.length).toBeGreaterThan(1);
+    for (const [, init] of own) expect((init as RequestInit).signal).toBeInstanceOf(AbortSignal);
   });
 });
 

@@ -12,7 +12,8 @@ const refuse = (error: string, code: string, status: number) => NextResponse.jso
 /**
  * POST /setup-api/call/ring/reply {id, reply} → what the owner pressed on an
  * incoming call. 409 when it had stopped ringing, or another screen was first:
- * then there is no call to open. The page opens one only after a 200.
+ * then there is no call to open. The page opens one only after a 200, and says
+ * `failed` when it could not after all.
  */
 export async function POST(request: Request) {
   if (!(await hasOwnerSession(request))) return refuse("Only the owner can answer the assistant's call.", "owner_only", 403);
