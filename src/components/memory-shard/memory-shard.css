@@ -1,0 +1,24 @@
+/* What only Memory Shard needs beside the kit. */
+.ms-from { display: block; color: var(--k-ink-3); font-size: 12.5px; overflow-wrap: anywhere; }
+.ms-passage { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ms-found { margin-top: 12px; }
+.ms-num { font-variant-numeric: tabular-nums; }
+.ms-work { max-width: 460px; }
+.ms-work > .k-split { margin-top: 8px; font-size: 13.5px; flex-wrap: nowrap; }
+.ms-work > .k-split > .ms-num { flex: none; }
+.ms-time { width: 150px; }
+.ms-notes > * + * { margin-top: 10px; }
+.ms-pick { display: grid; gap: 12px; margin-top: 12px; }
+.ms-pick-at { display: flex; align-items: center; gap: 10px; }
+.ms-pick-at > span:last-child { min-width: 0; }
+.ms-pick-list { max-height: min(300px, 40vh); overflow-y: auto; }
+.ms-pick-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 8px 14px; border: 0; background: none; color: var(--k-ink); font-size: 14px; text-align: start; cursor: pointer; }
+.ms-pick-row > span:nth-child(2):not(:last-child) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ms-pick-row:hover:not(:disabled) { background: var(--k-over); }
+.ms-pick-row:disabled { opacity: 0.5; cursor: default; }
+.ms-pick-row:focus-visible { outline-offset: -3px; }
+.ms-pick-list > li + li { border-top: 1px solid var(--k-line); }
+.ms-pick-none { padding: 14px; }
+.ms-why { display: block; margin-top: 4px; }
+.ms-under { margin-top: 8px; }
+.ms-optional { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }

@@ -28,7 +28,7 @@ const HERMES_STATUS = {
   choice: "auto",
   engines: [
     { id: "local", label: "On this box", detail: "Kokoro", providerId: "tts-local-cli", configured: true },
-    { id: "cloud", label: "ClawBox cloud", detail: "", providerId: "openai", configured: true },
+    { id: "cloud", label: "Online voice", detail: "", providerId: "openai", configured: true },
   ],
   activeProviderId: "openai",
   activeEngine: "cloud",
@@ -122,7 +122,7 @@ describe("Settings → Voice on the OpenClaw edition", () => {
     expect(screen.getByTestId("voice-panel")).toBeInTheDocument();
     expect(screen.getByTestId("voice-source")).toHaveValue("local");
     expect(screen.getByTestId("voice-voice")).toHaveValue("af_heart");
-    const cloud = await screen.findByRole("option", { name: /ClawBox cloud/ }) as HTMLOptionElement;
+    const cloud = await screen.findByRole("option", { name: /Online voice/ }) as HTMLOptionElement;
     expect(cloud.disabled).toBe(true);
   });
 

@@ -946,8 +946,9 @@ describe("the plan and the signs of life", () => {
     expect(dots).toHaveClass("coding-agent-working");
     expect(dots.querySelectorAll("span")).toHaveLength(3);
     expect(dots).toHaveAttribute("aria-label", LABELS.busy);
-    // The 🤖 and the "now" marker, collapsed…
-    expect(el.querySelectorAll(".coding-agent-pulse").length).toBeGreaterThanOrEqual(2);
+    // The chat's mark and the "now" marker, collapsed…
+    expect(el.querySelector(".chat-mark[data-working]")).not.toBeNull();
+    expect(el.querySelectorAll(".coding-agent-pulse").length).toBeGreaterThanOrEqual(1);
     // …and the in-progress item's dot, expanded.
     fireEvent.click(header());
     const active = screen.getByTestId("coding-agent-activity-todos").querySelector('li[data-status="in_progress"]');
@@ -961,6 +962,7 @@ describe("the plan and the signs of life", () => {
       const el = card({ status, completedAt: NOW });
       expect(screen.queryByTestId("coding-agent-activity-working")).not.toBeInTheDocument();
       expect(el.querySelector(".coding-agent-pulse")).toBeNull();
+      expect(el.querySelector(".chat-mark[data-working]")).toBeNull();
       fireEvent.click(header());
       expect(el.querySelector(".coding-agent-pulse")).toBeNull();
       expect(el.querySelector(".coding-agent-working")).toBeNull();

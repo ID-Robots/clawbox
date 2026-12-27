@@ -763,7 +763,7 @@ describe("where a team's workers and reviewers run (TASK-3655)", () => {
     vi.mocked(configGet).mockImplementation(async (key: string) => (key === "clawai_plan_tier" ? "flash" : undefined));
     const off = await POST(request({ cookie: ownerCookie(), body: { effort: "low", rolePlacement: { worker: "build-pc" } } }));
     expect(off.status).toBe(409);
-    expect(await off.json()).toEqual({ kind: "machines_off", error: expect.stringMatching(/Settings -> Coding Agent/) });
+    expect(await off.json()).toEqual({ kind: "machines_off", error: expect.stringMatching(/Coding Agent app -> Settings/) });
     expect(setEffort).not.toHaveBeenCalled();
     expect(configSet).not.toHaveBeenCalled();
     expect(configSetMany).not.toHaveBeenCalled();
@@ -801,7 +801,7 @@ describe("where a team's workers and reviewers run (TASK-3655)", () => {
       key === "coding_agent_machines_enabled" ? ++reads === 1 : key === "clawai_plan_tier" ? "flash" : undefined);
     const res = await POST(request({ cookie: ownerCookie(), body: { rolePlacement: { worker: "build-pc" } } }));
     expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({ kind: "machines_off", error: expect.stringMatching(/Settings -> Coding Agent/) });
+    expect(await res.json()).toEqual({ kind: "machines_off", error: expect.stringMatching(/Coding Agent app -> Settings/) });
     expect(configSetMany).not.toHaveBeenCalled();
   });
 

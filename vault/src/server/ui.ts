@@ -1,4 +1,4 @@
-// Desktop app assets: index.html and app.css from src/ui, app.ts bundled once
+// Desktop app assets: index.html, app.css and theme.js from src/ui, app.ts bundled once
 // in memory at startup, and the vault icon. Nothing is written to disk.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -24,6 +24,7 @@ export class UiAssets {
       throw new Error(`UI build failed: ${result.logs.map((l) => l.message).join("; ")}`);
     }
     ui.assets.set("/app.js", { body: await result.outputs[0]!.text(), type: "text/javascript; charset=utf-8" });
+    ui.assets.set("/theme.js", { body: readFileSync(join(dir, "theme.js"), "utf8"), type: "text/javascript; charset=utf-8" });
     ui.assets.set("/app.css", { body: readFileSync(join(dir, "app.css"), "utf8"), type: "text/css; charset=utf-8" });
     const html = readFileSync(join(dir, "index.html"), "utf8");
     ui.assets.set("/", { body: html, type: "text/html; charset=utf-8" });

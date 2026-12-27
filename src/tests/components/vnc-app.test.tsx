@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, waitFor, act } from "@/tests/helpers/test-utils";
 import VNCApp, { type VNCHandle } from "@/components/VNCApp";
-import { createRef } from "react";
+import { createRef, StrictMode } from "react";
 import { getTrackedVncKey } from "@/lib/vnc-keys";
 import { SETUP_AUTH_EXPIRED_MESSAGE } from "@/lib/fetch-setup-json";
 
@@ -12,7 +12,8 @@ class MockRFB {
   target: HTMLElement;
   canvas: HTMLCanvasElement;
   listeners = new Map<string, RfbListener[]>();
-  disconnect = vi.fn();
+  // The real viewer takes its picture out of the window at once (rfb.js, _disconnect).
+  disconnect = vi.fn(() => { this.canvas.parentElement?.remove(); });
   sendKey = vi.fn();
   focus = vi.fn(() => {
     this.canvas.focus();
@@ -68,9 +69,16 @@ vi.mock("@novnc/novnc", () => ({
   default: MockRFB,
 }));
 
+/** Held back by a test that needs the viewer to load slowly. */
+let viewerLoaded: Promise<void> = Promise.resolve();
+vi.mock("@/components/remote-screen/viewer", () => ({
+  loadViewer: async () => { await viewerLoaded; return MockRFB; },
+}));
+
 describe("VNCApp", () => {
   beforeEach(() => {
     mockRfbInstances.length = 0;
+    viewerLoaded = Promise.resolve();
     vi.stubGlobal("fetch", vi.fn(async () => ({
       ok: true,
       json: async () => ({ available: true, wsPort: 6080 }),
@@ -96,7 +104,9 @@ describe("VNCApp", () => {
     await waitFor(() => {
       expect(getByRole("button", { name: "vnc.refreshSignIn" })).toBeInTheDocument();
     });
-    expect(queryByText(SETUP_AUTH_EXPIRED_MESSAGE)).toBeInTheDocument();
+    // Said in the owner's language, not as the English sentence of the fetch helper.
+    expect(queryByText("vnc.why.signedOut")).toBeInTheDocument();
+    expect(queryByText(SETUP_AUTH_EXPIRED_MESSAGE)).not.toBeInTheDocument();
     expect(queryByText("vnc.repairButton")).not.toBeInTheDocument();
     expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("Accept")).toBe("application/json");
   });
@@ -119,8 +129,11 @@ describe("VNCApp", () => {
       });
     vi.stubGlobal("fetch", fetchMock);
 
-    const { findByRole, getByRole } = render(<VNCApp />);
+    const { findByRole, getByRole, getByTestId } = render(<VNCApp />);
     fireEvent.click(await findByRole("button", { name: /vnc\.repairButton/ }));
+    // It restarts the whole box, so it is asked first.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(getByTestId("vnc-repair-confirm"));
 
     await waitFor(() => {
       expect(getByRole("button", { name: "vnc.refreshSignIn" })).toBeInTheDocument();
@@ -454,5 +467,48 @@ describe("VNCApp", () => {
     rfb.canvas.dispatchEvent(event);
 
     expect(event.defaultPrevented).toBe(true);
+  });
+
+  it("draws one picture when the box answers again while the viewer is still loading", async () => {
+    // Two pictures in one window took the focus from each other for ever.
+    let load = () => {};
+    viewerLoaded = new Promise<void>((done) => { load = done; });
+    const answers: Array<() => void> = [];
+    vi.stubGlobal("fetch", vi.fn(() => new Promise((done) => {
+      answers.push(() => done({ ok: true, json: async () => ({ available: true, wsPort: 6080 }) }));
+    })));
+
+    render(<StrictMode><VNCApp /></StrictMode>);
+    expect(answers).toHaveLength(2);
+    await act(async () => { answers[0](); });
+    await act(async () => { answers[1](); });
+    await act(async () => { load(); await viewerLoaded; });
+    await waitFor(() => { expect(mockRfbInstances.length).toBeGreaterThan(0); });
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+
+    expect(mockRfbInstances).toHaveLength(1);
+    act(() => { mockRfbInstances[0].emit("connect"); });
+    expect(document.querySelectorAll("canvas")).toHaveLength(1);
+  });
+
+  it("the end of a replaced connection does not mark the new one as lost", async () => {
+    const { findByRole } = render(<VNCApp />);
+    await waitFor(() => { expect(mockRfbInstances).toHaveLength(1); });
+    const first = mockRfbInstances[0];
+    act(() => { first.emit("disconnect", { clean: false }); });
+    fireEvent.click(await findByRole("button", { name: "vnc.reconnect" }));
+    await waitFor(() => { expect(mockRfbInstances).toHaveLength(2); });
+    expect(document.querySelectorAll("canvas")).toHaveLength(1);
+    act(() => { mockRfbInstances[1].emit("connect"); });
+    act(() => { first.emit("disconnect", { clean: false }); });
+
+    expect(document.body.textContent).not.toContain("vnc.why.lost");
+  });
+
+  it("lets a refused person ask again, without the button that restarts the box", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 403, redirected: false, url: "https://example.test/setup-api/vnc", json: async () => ({ error: "no" }) })));
+    const { findByRole, queryByRole } = render(<VNCApp />);
+    expect(await findByRole("button", { name: "vnc.retryConnection" })).toBeEnabled();
+    expect(queryByRole("button", { name: "vnc.repairButton" })).toBeNull();
   });
 });

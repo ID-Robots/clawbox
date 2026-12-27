@@ -43,7 +43,7 @@ test("browser app walks its setup once, then shows the device's screen", async (
   // Running shows the Close control and a green dot; the header no longer
   // prints "Running · PID n" (x64 laptop test, 2026-11-10).
   await expect(browserWindow.getByTestId("browser-close")).toBeVisible();
-  await expect(browserWindow.getByTestId("browser-state").locator(".bg-green-400")).toBeVisible();
+  await expect(browserWindow.getByTestId("browser-state")).toHaveAttribute("data-tone", "good");
   await expect(browserWindow.getByTestId("browser-state")).not.toContainText("4242");
   await expect(browserWindow.getByTestId("browser-wizard")).toBeHidden();
 
@@ -55,10 +55,8 @@ test("browser app walks its setup once, then shows the device's screen", async (
     await expect(header.getByTestId(id)).toBeVisible();
   }
   await expect(browserWindow.getByRole("heading", { name: "Browser Integration" })).toHaveCount(0);
-  await browserWindow.getByTestId("browser-paste").click();
-  await expect(browserWindow.getByRole("dialog")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(browserWindow.getByRole("dialog")).toHaveCount(0);
+  // No box behind this test, so no screen: there is nothing to paste into yet.
+  await expect(browserWindow.getByTestId("browser-paste")).toBeDisabled();
   await browserWindow.getByTestId("browser-open-vnc").click();
   await expect(page.getByTestId("chrome-window-vnc")).toBeVisible();
 });

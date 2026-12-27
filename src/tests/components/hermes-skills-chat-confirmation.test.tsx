@@ -178,7 +178,7 @@ describe("installing a Hermes skill tells the agent about it", () => {
 
     render(<HermesSkillsStore />);
     await act(async () => {
-      fireEvent.click(await screen.findByTestId("skill-tab-browse"));
+      fireEvent.click(await screen.findByTestId("hermes-skills-store-nav-browse"));
     });
     await screen.findByText("PDF Tools");
     const card = await screen.findByTestId("skill-install-btn");

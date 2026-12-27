@@ -405,7 +405,7 @@ describe("the chat on the pool's Claude accounts (TASK-1260)", () => {
     expect(res.status).toBe(409);
     const body = await res.json();
     expect(body.code).toBe("model_not_set");
-    expect(body.error).toBe("Anthropic is switched off in Settings → Providers. Switch it on first.");
+    expect(body.error).toBe("Anthropic is switched off in Settings → AI. Switch it on first.");
     gateway.putChatOnPool.mockResolvedValue({ ok: false, code: "no_claude_account", error: "No Claude account on this box can answer.", status: 409 });
     expect((await (await post({ action: "use_for_chat" })).json()).code).toBe("no_claude_account");
   });

@@ -15,7 +15,7 @@
  * rather than on screen.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import { translations } from "@/lib/translations";
 import CodingAgentSetupWizard from "@/components/CodingAgentSetupWizard";
 import type { AgentStatus } from "@/components/CodingAgentSettingsPanel";
@@ -297,7 +297,7 @@ describe("the project step", () => {
     await reachProjectStep();
     fireEvent.click(screen.getByTestId("coding-agent-wizard-browse"));
     const picker = await screen.findByTestId("coding-agent-wizard-picker");
-    expect(within(picker).getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toContainElement(screen.getByTestId("coding-agent-wizard-picker-path"));
     expect(picker.querySelectorAll("input, textarea, select")).toHaveLength(0);
     // It opens where the proposed folder is; Up is the root.
     await waitFor(() => expect(screen.getByTestId("coding-agent-wizard-picker-path")).toHaveTextContent("/home/clawbox/Projects"));

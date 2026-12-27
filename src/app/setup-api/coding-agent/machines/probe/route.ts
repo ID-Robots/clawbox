@@ -17,7 +17,7 @@ export async function POST(request: Request) {
   const refused = await admitMachines(request);
   if (refused) return refused;
   if (!(await personSession(request))?.isOwner) {
-    return machineRefusal("Only the box owner can add a machine, in Settings -> Coding Agent -> Machines.", "owner_only", 403);
+    return machineRefusal("Only the box owner can add a machine, in the Coding Agent app -> Settings -> Remote machines.", "owner_only", 403);
   }
   const body = await machineBody(request);
   if (body instanceof Response) return body;

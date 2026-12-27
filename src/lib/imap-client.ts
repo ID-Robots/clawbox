@@ -737,7 +737,7 @@ function classifyConnectError(err: NodeJS.ErrnoException, cfg: ImapConfig): Imap
     case "EAI_AGAIN":
       return new ImapError(
         "network",
-        `Could not look up the incoming-mail server "${cfg.host}". Check the spelling in Settings → Email, and that the device is online.`,
+        `Could not look up the incoming-mail server "${cfg.host}". Check the spelling in Settings → Chat apps and email → Email, and that the device is online.`,
       );
     case "ECONNREFUSED":
       return new ImapError("network", `${where} refused the connection. Check the incoming server address.`);

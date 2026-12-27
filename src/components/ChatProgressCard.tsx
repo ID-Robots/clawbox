@@ -59,15 +59,13 @@ import {
 // (`claimProgressCardAutoRefresh`); a step or note line "Waiting for you: …"
 // is shown at the top and counted as blocked, not in progress.
 
-const CARD_BORDER = "1px solid rgba(249,115,22,0.24)";
-const CARD_BG = "rgba(249,115,22,0.06)";
-const TITLE_FG = "#fed7aa";
-const BODY_FG = "rgba(255,255,255,0.82)";
-const MUTED_FG = "rgba(255,255,255,0.5)";
-const HAIRLINE = "rgba(255,255,255,0.1)";
-const CORAL = "#f97316";
-const DONE_GREEN = "#22c55e";
-const WAITING_AMBER = "#fbbf24";
+const TITLE_FG = "var(--chat-ink)";
+const BODY_FG = "var(--chat-ink)";
+const MUTED_FG = "var(--chat-ink-3)";
+const HAIRLINE = "var(--chat-line)";
+const CORAL = "var(--chat-accent)";
+const DONE_GREEN = "var(--chat-ok-ink)";
+const WAITING_AMBER = "var(--chat-wait-ink)";
 const MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 
 /** How often "Updated N ago" is re-read while the card is on screen. */
@@ -98,8 +96,8 @@ const CARD_CSS = `
 .chat-progress-toggle { container: chat-progress / inline-size; }
 .chat-progress-actions { display: flex; align-items: center; gap: 2px; padding-right: 6px; flex-shrink: 0; }
 .chat-progress-action { width: 28px; height: 28px; padding: 0; border: none; border-radius: 8px; background: none; color: ${MUTED_FG}; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; transition: background 0.15s, color 0.15s; }
-.chat-progress-action:hover:not([aria-disabled="true"]) { background: rgba(249,115,22,0.15); color: ${CORAL}; }
-.chat-progress-action.chat-progress-danger:hover:not([aria-disabled="true"]) { background: rgba(239,68,68,0.15); color: #f87171; }
+.chat-progress-action:hover:not([aria-disabled="true"]) { background: var(--chat-accent-tint); color: ${CORAL}; }
+.chat-progress-action.chat-progress-danger:hover:not([aria-disabled="true"]) { background: var(--chat-bad-tint); color: var(--chat-bad-ink); }
 .chat-progress-action[aria-disabled="true"] { cursor: default; }
 @media (pointer: coarse) { .chat-progress-action { width: 34px; height: 34px; } }
 .chat-progress-head { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; overflow: hidden; white-space: nowrap; }
@@ -270,10 +268,10 @@ export function ChatProgressCard({
       data-stale={stale ? "true" : undefined}
       data-waiting={waitingFor !== null ? "true" : undefined}
       aria-label={t("chat.progressCard.title")}
-      style={{ padding: "8px 12px 0", background: "rgba(0,0,0,0.2)", borderTop: "1px solid rgba(255,255,255,0.06)", flexShrink: 0 }}
+      style={{ padding: "6px 12px 4px", background: "var(--chat-bar)", flexShrink: 0 }}
     >
       <style>{CARD_CSS}</style>
-      <div style={{ border: CARD_BORDER, background: CARD_BG, borderRadius: 10, overflow: "hidden" }}>
+      <div style={{ border: `1px solid ${waitingFor !== null ? "var(--chat-wait-edge)" : HAIRLINE}`, background: "var(--chat-raised)", borderRadius: 13, overflow: "hidden" }}>
         <div style={{ display: "flex", alignItems: "center" }}>
           <button
             type="button"
@@ -284,9 +282,9 @@ export function ChatProgressCard({
             title={collapsed ? t("chat.progressCard.expand") : t("chat.progressCard.collapse")}
             onClick={toggle}
             style={{
-              flex: 1, minWidth: 0, minHeight: 36, display: "flex", alignItems: "center", gap: 8,
+              flex: 1, minWidth: 0, minHeight: 40, display: "flex", alignItems: "center", gap: 8,
               padding: "6px 6px 6px 10px", border: "none", background: "none", cursor: "pointer",
-              color: BODY_FG, fontFamily: "inherit", fontSize: 12.5, textAlign: "left",
+              color: BODY_FG, fontFamily: "inherit", fontSize: 13.5, textAlign: "left",
             }}
           >
             <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 17, color: CORAL, flexShrink: 0 }}>
@@ -310,7 +308,7 @@ export function ChatProgressCard({
                         className="chat-progress-time"
                         dateTime={updatedIso}
                         title={updatedFull}
-                        style={{ color: WAITING_AMBER, fontSize: 11.5 }}
+                        style={{ color: WAITING_AMBER, fontSize: 12.5 }}
                       >
                         {sinceText}
                       </time>
@@ -323,7 +321,7 @@ export function ChatProgressCard({
                         className="chat-progress-time"
                         dateTime={updatedIso}
                         title={updatedFull}
-                        style={{ color: MUTED_FG, fontSize: 11.5 }}
+                        style={{ color: MUTED_FG, fontSize: 12.5 }}
                       >
                         {t("chat.progressCard.updated", { ago: agoText })}
                       </time>
@@ -335,7 +333,7 @@ export function ChatProgressCard({
                       <span
                         data-testid="chat-progress-card-summary"
                         className="chat-progress-summary"
-                        style={{ color: "rgba(255,255,255,0.72)" }}
+                        style={{ color: "var(--chat-ink-2)" }}
                       >
                         {summary}
                       </span>
@@ -351,7 +349,7 @@ export function ChatProgressCard({
                   flexShrink: 0, fontSize: 11, fontWeight: 600, fontVariantNumeric: "tabular-nums",
                   padding: "1px 7px", borderRadius: 999,
                   color: done === total ? DONE_GREEN : TITLE_FG,
-                  background: done === total ? "rgba(34,197,94,0.12)" : "rgba(249,115,22,0.14)",
+                  background: done === total ? "var(--chat-ok-wash)" : "var(--chat-accent-tint)",
                 }}
               >
                 {/* The words are for assistive tech, the figures for the eye: an
@@ -370,7 +368,7 @@ export function ChatProgressCard({
                 style={{
                   flexShrink: 0, display: "flex", alignItems: "center", gap: 2, fontSize: 11, fontWeight: 600,
                   fontVariantNumeric: "tabular-nums", padding: "1px 6px 1px 4px", borderRadius: 999,
-                  color: WAITING_AMBER, background: "rgba(251,191,36,0.14)",
+                  color: WAITING_AMBER, background: "var(--chat-wait-tint)",
                 }}
               >
                 <span className="material-symbols-rounded" style={{ fontSize: 13 }}>hourglass_top</span>
@@ -438,6 +436,22 @@ export function ChatProgressCard({
             </button>
           </div>
         </div>
+        {/* One segment per step: how far along it is, read without opening it. */}
+        {total > 1 && total <= 16 && (
+          <div aria-hidden="true" data-testid="chat-progress-card-track" style={{ display: "flex", gap: 3, padding: "0 12px 9px" }}>
+            {card.steps.map((step, index) => (
+              <span
+                key={index}
+                style={{
+                  flex: 1, height: 3, borderRadius: 2,
+                  background: step.status === "completed" ? "var(--chat-ok)"
+                    : step.status !== "in_progress" ? "var(--chat-fill-3)"
+                      : blocked > 0 ? "var(--chat-wait)" : stale ? "var(--chat-ink-4)" : CORAL,
+                }}
+              />
+            ))}
+          </div>
+        )}
         {/* What the agent waits for the owner to do, at the top and shown folded too. */}
         {waitingFor !== null && (
           <div
@@ -455,7 +469,7 @@ export function ChatProgressCard({
         <div
           role="status"
           data-testid="chat-progress-card-notice"
-          style={notice ? { padding: "0 12px 6px 35px", color: "#fca5a5", fontSize: 11.5, lineHeight: 1.4 } : undefined}
+          style={notice ? { padding: "0 12px 6px 35px", color: "var(--chat-bad-ink)", fontSize: 12.5, lineHeight: 1.4 } : undefined}
         >
           {notice}
         </div>
@@ -466,8 +480,8 @@ export function ChatProgressCard({
             data-testid="chat-progress-card-body"
             style={{
               overflowY: "auto", overscrollBehavior: "contain", padding: "2px 12px 10px",
-              borderTop: "1px solid rgba(249,115,22,0.14)", color: BODY_FG, fontSize: 12.5, lineHeight: 1.5,
-              wordBreak: "break-word", scrollbarWidth: "thin", scrollbarColor: "rgba(255,255,255,0.15) transparent",
+              borderTop: `1px solid ${HAIRLINE}`, color: BODY_FG, fontSize: 13.5, lineHeight: 1.5,
+              wordBreak: "break-word", scrollbarWidth: "thin", scrollbarColor: "var(--chat-line-2) transparent",
             }}
           >
             {blocks.length > 0 && (
@@ -498,7 +512,7 @@ export function ChatProgressCard({
                         data-testid="chat-progress-step-text"
                         style={{
                           flex: 1, minWidth: 0,
-                          color: waiting ? WAITING_AMBER : step.status === "completed" ? MUTED_FG : active ? "#fff" : BODY_FG,
+                          color: waiting ? WAITING_AMBER : step.status === "completed" ? MUTED_FG : BODY_FG,
                           fontWeight: active || waiting ? 600 : 400,
                         }}
                       >
@@ -551,7 +565,7 @@ function StepIcon({ status, waiting = false, stale = false }: { status: Progress
         className="material-symbols-rounded"
         aria-hidden="true"
         data-testid={waiting ? "chat-progress-step-waiting" : "chat-progress-step-stale"}
-        style={{ ...box, fontSize: 16, color: waiting ? WAITING_AMBER : "rgba(255,255,255,0.45)" }}
+        style={{ ...box, fontSize: 16, color: waiting ? WAITING_AMBER : "var(--chat-ink-3)" }}
       >
         {waiting ? "hourglass_top" : "pause_circle"}
       </span>
@@ -562,7 +576,7 @@ function StepIcon({ status, waiting = false, stale = false }: { status: Progress
       <span aria-hidden="true" style={box}>
         <span
           className="chat-progress-spinner"
-          style={{ width: 12, height: 12, borderRadius: "50%", border: "2px solid rgba(249,115,22,0.25)", borderTopColor: CORAL, boxSizing: "border-box" }}
+          style={{ width: 12, height: 12, borderRadius: "50%", border: "2px solid var(--chat-accent-edge)", borderTopColor: CORAL, boxSizing: "border-box" }}
         />
       </span>
     );
@@ -573,7 +587,7 @@ function StepIcon({ status, waiting = false, stale = false }: { status: Progress
       aria-hidden="true"
       style={{
         ...box, fontSize: 16,
-        color: status === "completed" ? DONE_GREEN : "rgba(255,255,255,0.35)",
+        color: status === "completed" ? DONE_GREEN : "var(--chat-ink-4)",
         fontVariationSettings: status === "completed" ? "'FILL' 1" : undefined,
       }}
     >
@@ -616,7 +630,7 @@ function Block({ block, ...props }: { block: ProgressBlock } & BlockProps) {
         <div
           role="heading"
           aria-level={Math.min(6, block.level + 2)}
-          style={{ margin: "8px 0 4px", fontWeight: 600, color: "#fff", fontSize: block.level <= 2 ? 13.5 : 12.5 }}
+          style={{ margin: "8px 0 4px", fontWeight: 600, color: "var(--chat-ink)", fontSize: block.level <= 2 ? 13.5 : 12.5 }}
         >
           <Inlines nodes={block.children} {...props} />
         </div>
@@ -625,13 +639,13 @@ function Block({ block, ...props }: { block: ProgressBlock } & BlockProps) {
       return <hr style={{ border: "none", borderTop: `1px solid ${HAIRLINE}`, margin: "8px 0" }} />;
     case "code":
       return (
-        <pre style={{ margin: "6px 0", padding: "6px 8px", borderRadius: 6, background: "rgba(0,0,0,0.3)", overflowX: "auto", fontFamily: MONO, fontSize: 11.5, lineHeight: 1.45, whiteSpace: "pre" }}>
+        <pre style={{ margin: "6px 0", padding: "6px 8px", borderRadius: 6, background: "var(--chat-well)", overflowX: "auto", fontFamily: MONO, fontSize: 12.5, lineHeight: 1.45, whiteSpace: "pre" }}>
           {block.text}
         </pre>
       );
     case "quote":
       return (
-        <blockquote style={{ margin: "6px 0", paddingLeft: 8, borderLeft: "2px solid rgba(255,255,255,0.18)", color: "rgba(255,255,255,0.65)" }}>
+        <blockquote style={{ margin: "6px 0", paddingLeft: 8, borderLeft: "2px solid var(--chat-line-2)", color: "var(--chat-ink-2)" }}>
           <ProgressBlocks blocks={block.children} {...props} />
         </blockquote>
       );
@@ -649,7 +663,7 @@ function Block({ block, ...props }: { block: ProgressBlock } & BlockProps) {
             <li key={index} style={{ margin: `2px 0 2px ${item.depth * 14}px`, listStyle: item.checked !== null ? "none" : undefined }}>
               {item.checked !== null && (
                 <span style={{ display: "inline-flex", verticalAlign: "-3px", marginRight: 4 }}>
-                  <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 15, color: item.checked ? DONE_GREEN : "rgba(255,255,255,0.4)" }}>
+                  <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 15, color: item.checked ? DONE_GREEN : "var(--chat-ink-3)" }}>
                     {item.checked ? "check_box" : "check_box_outline_blank"}
                   </span>
                   <span className="sr-only">{props.statusLabel(item.checked ? "completed" : "pending")}: </span>
@@ -672,8 +686,8 @@ function Block({ block, ...props }: { block: ProgressBlock } & BlockProps) {
                     key={c}
                     scope="col"
                     style={{
-                      textAlign: block.align[c] ?? "left", padding: "4px 8px", borderBottom: "1px solid rgba(255,255,255,0.16)",
-                      color: "rgba(255,255,255,0.6)", fontWeight: 600, fontSize: 11, letterSpacing: "0.03em", whiteSpace: "nowrap",
+                      textAlign: block.align[c] ?? "left", padding: "4px 8px", borderBottom: "1px solid var(--chat-line-2)",
+                      color: "var(--chat-ink-2)", fontWeight: 600, fontSize: 11, letterSpacing: "0.03em", whiteSpace: "nowrap",
                     }}
                   >
                     <Inlines nodes={cell} {...props} />
@@ -709,21 +723,21 @@ function Inline({ node, ...props }: { node: ProgressInline } & BlockProps): Reac
     case "break":
       return <br />;
     case "strong":
-      return <strong style={{ fontWeight: 600, color: "#fff" }}><Inlines nodes={node.children} {...props} /></strong>;
+      return <strong style={{ fontWeight: 600, color: "var(--chat-ink)" }}><Inlines nodes={node.children} {...props} /></strong>;
     case "em":
       return <em><Inlines nodes={node.children} {...props} /></em>;
     case "del":
       return <del style={{ color: MUTED_FG }}><Inlines nodes={node.children} {...props} /></del>;
     case "code":
       return (
-        <code style={{ fontFamily: MONO, fontSize: "0.92em", padding: "1px 4px", borderRadius: 4, background: "rgba(255,255,255,0.08)" }}>
+        <code style={{ fontFamily: MONO, fontSize: "0.92em", padding: "1px 4px", borderRadius: 4, background: "var(--chat-fill-2)" }}>
           {node.text}
         </code>
       );
     case "link":
       // `href` is the sanitiser's own output: http(s) or mailto, nothing else reaches here.
       return (
-        <a href={node.href} target="_blank" rel="noopener noreferrer nofollow" style={{ color: "#fdba74", textDecoration: "underline", textUnderlineOffset: 2 }}>
+        <a href={node.href} target="_blank" rel="noopener noreferrer nofollow" style={{ color: "var(--chat-accent-ink)", textDecoration: "underline", textUnderlineOffset: 2 }}>
           <Inlines nodes={node.children} {...props} />
         </a>
       );
@@ -759,7 +773,7 @@ function ProgressBarView({ bar, fallbackLabel, locale, inline = false }: { bar: 
       data-testid="chat-progress-bar"
       style={{
         position: "relative", display: "block", overflow: "hidden", borderRadius: 999,
-        height: inline ? 6 : 7, background: "rgba(255,255,255,0.1)",
+        height: inline ? 6 : 7, background: "var(--chat-fill-3)",
         width: inline ? 88 : "100%", flexShrink: 0,
       }}
     >
@@ -768,7 +782,7 @@ function ProgressBarView({ bar, fallbackLabel, locale, inline = false }: { bar: 
         style={{
           position: "absolute", top: 0, bottom: 0, left: 0, borderRadius: 999,
           width: fraction === null ? "40%" : `${Math.max(0, Math.min(1, fraction)) * 100}%`,
-          background: fraction !== null && fraction >= 1 ? DONE_GREEN : `linear-gradient(90deg, ${CORAL}, #fb923c)`,
+          background: fraction !== null && fraction >= 1 ? DONE_GREEN : CORAL,
           transition: "width 240ms ease",
         }}
       />
@@ -785,7 +799,7 @@ function ProgressBarView({ bar, fallbackLabel, locale, inline = false }: { bar: 
   return (
     <div style={{ margin: "8px 0" }}>
       {(bar.label || percent) && (
-        <div aria-hidden="true" style={{ display: "flex", justifyContent: "space-between", gap: 8, marginBottom: 4, fontSize: 11.5 }}>
+        <div aria-hidden="true" style={{ display: "flex", justifyContent: "space-between", gap: 8, marginBottom: 4, fontSize: 12.5 }}>
           <span style={{ color: BODY_FG, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{bar.label}</span>
           {percent && <span style={{ color: MUTED_FG, fontVariantNumeric: "tabular-nums", flexShrink: 0 }}>{percent}</span>}
         </div>

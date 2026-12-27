@@ -11,6 +11,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { openFolds } from "@/tests/helpers/open-folds";
 import { translations } from "@/lib/translations";
 import CodingAgentSettingsPanel from "@/components/CodingAgentSettingsPanel";
 
@@ -95,7 +96,7 @@ describe("the connected providers", () => {
   it("is not drawn at all by a server that predates the picker", async () => {
     stubDevice({ providers: null, connected: null });
     render(<CodingAgentSettingsPanel />);
-    await screen.findByTestId("coding-agent-effort");
+    await screen.findByTestId("coding-agent-settings-how");
     expect(screen.queryByTestId("coding-agent-providers")).toBeNull();
   });
 
@@ -128,10 +129,11 @@ describe("the connected providers", () => {
     // Now either may go, but not both.
     fireEvent.click(screen.getByTestId("coding-agent-provider-disconnect-clawbox-ai"));
     await waitFor(() => expect(posts[1]).toEqual({ url: "/setup-api/coding-agent/enable", body: { providers: ["anthropic"] } }));
-    await waitFor(() => expect(screen.getByTestId("coding-agent-provider-disconnect-anthropic")).toBeDisabled());
+    await waitFor(() => expect(screen.queryByTestId("coding-agent-provider-disconnect-anthropic")).toBeNull());
+    expect(screen.getByTestId("coding-agent-provider-anthropic")).toHaveTextContent(t("codingAgent.providers.lastOne"));
   });
 
-  it("greys Connect for an account that is not set up, and says what is missing", async () => {
+  it("offers Set up for an account that is not set up, and opens its own card under it", async () => {
     const MISSING = "No Anthropic account is connected: add an API key or sign in.";
     stubDevice({
       provider: "clawbox-ai",
@@ -141,8 +143,10 @@ describe("the connected providers", () => {
     });
     render(<CodingAgentSettingsPanel />);
     await screen.findByTestId("coding-agent-providers");
-    expect(screen.getByTestId("coding-agent-provider-connect-anthropic")).toBeDisabled();
-    expect(screen.getByTestId("coding-agent-provider-anthropic-not-set-up")).toHaveTextContent(MISSING);
+    expect(screen.queryByTestId("coding-agent-provider-connect-anthropic")).toBeNull();
+    expect(screen.getByTestId("coding-agent-provider-anthropic-not-set-up")).toHaveTextContent(t("codingAgent.app.accountNotSetUp"));
+    fireEvent.click(screen.getByTestId("coding-agent-provider-setup-anthropic"));
+    expect(await screen.findByTestId("coding-agent-anthropic-key")).toBeInTheDocument();
   });
 
   it("does not read the status back while a provider write is still in flight", async () => {
@@ -194,10 +198,9 @@ describe("the connected providers", () => {
 
     // The card reports a change while that write is still open, and everything
     // it triggers is given room to run before the write is allowed to finish.
-    // Arm, then confirm — the card asks twice before it disconnects.
-    const removeBtn = await screen.findByTestId("coding-agent-anthropic-remove");
-    fireEvent.click(removeBtn);
-    fireEvent.click(removeBtn);
+    await openFolds(screen.getByTestId("coding-agent-providers"));
+    fireEvent.click(await screen.findByTestId("coding-agent-anthropic-remove"));
+    fireEvent.click(screen.getByTestId("coding-agent-anthropic-remove-yes"));
     await waitFor(() => expect(events).toContain("delete"));
     for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
 

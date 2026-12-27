@@ -1,0 +1,87 @@
+/*
+ * Older panels standing in the kit (.k-host). Their markup is still the utility
+ * classes of before; this puts them on the kit's plates, type, switches, fields
+ * and colours, so a page is one piece while its panels move to the parts one by
+ * one. A new panel never needs this file: it is built from the parts.
+ */
+.k-host {
+  --text-primary: var(--k-ink); --text-secondary: var(--k-ink-2); --text-muted: var(--k-ink-3); --border-subtle: var(--k-line); --surface-card: transparent; --bg-deep: var(--k-well); --bg-surface: var(--k-solid); --bg-elevated: var(--k-solid); --coral-bright: var(--k-blue); --coral-ring: var(--k-focus); --cyan-bright: var(--k-good); --amber-ink: var(--k-warn);
+  color: var(--k-ink);
+}
+.k-host :is(.max-w-xl, .max-w-2xl, .max-w-3xl) { max-width: none; }
+.k-host .space-y-5 > * + *, .k-host .space-y-6 > * + * { margin-top: 24px; }
+
+/* Plates: the outer box is one, a box in it is only a line. */
+.k-host :is(section, div, form, article, details).border:is(.rounded-2xl, .rounded-xl):not([role="listbox"], [role="menu"], [role="dialog"], [class*="absolute"]) { border: 0; border-radius: var(--k-r-plate); background: var(--k-plate); box-shadow: inset 0 0 0 1px var(--k-line), var(--k-plate-shadow); }
+.k-host .border:is(.rounded-2xl, .rounded-xl) :is(section, div, ul, li, form).border:is(.rounded-2xl, .rounded-xl, .rounded-lg):not([role="listbox"], [role="menu"], [role="dialog"], [class*="absolute"]) { background: var(--k-over); box-shadow: inset 0 0 0 1px var(--k-line); border-radius: 12px; border: 0; }
+.k-host [class*="divide-y"] > * + * { border-color: var(--k-line); }
+.k-host [class*="border-white/"] { border-color: var(--k-line); }
+
+/* Words */
+.k-host :is([class*="text-[10px]"], [class*="text-[11px]"], [class*="text-[12px]"], .text-xs) { font-size: 12.5px; line-height: 1.45; }
+.k-host :is(.uppercase, [class*="tracking-wid"]):not(input, code) { text-transform: none; letter-spacing: -0.006em; }
+.k-host :is(h2, h3, h4)[class*="uppercase"], .k-host h3.text-base, .k-host h3.text-lg { font-size: 14px; font-weight: 620; color: var(--k-ink); }
+.k-host h2 { font-size: 18px; font-weight: 640; letter-spacing: -0.016em; }
+.k-host :is(.opacity-40, .opacity-50, .opacity-60, .opacity-70):not(button, input, img) { opacity: 1; }
+.k-host :is([class*="text-white/2"], [class*="text-white/3"], [class*="text-white/4"], [class*="text-white/5"]) { color: var(--k-ink-3); }
+.k-host :is([class*="text-white/6"], [class*="text-white/7"], [class*="text-white/8"], [class*="text-gray-"]) { color: var(--k-ink-2); }
+.k-host .text-white:not(button, button *, a, a *) { color: var(--k-ink); }
+.k-host :is([class*="text-green-"], [class*="text-emerald-"], [class*="text-cyan-"], [class*="text-[#00e5cc]"], [class*="text-teal-"]) { color: var(--k-good); }
+.k-host :is([class*="text-amber-"], [class*="text-yellow-"]) { color: var(--k-warn); }
+.k-host [class*="text-red-"] { color: var(--k-bad); }
+.k-host :is([class*="text-orange-"], [class*="text-[#fe6e00]"], [class*="text-[#f97316]"]) { color: var(--k-blue); }
+.k-host :is([class*="bg-green-500/"], [class*="bg-emerald-500/"], [class*="bg-[#00e5cc]/"]):not(button) { background: var(--k-good-wash); border-color: color-mix(in srgb, var(--k-good) 28%, transparent); }
+.k-host :is([class*="bg-amber-"][class*="/"], [class*="bg-yellow-"][class*="/"]):not(button) { background: var(--k-warn-wash); border-color: color-mix(in srgb, var(--k-warn) 30%, transparent); }
+.k-host [class*="bg-red-500/"]:not(button) { background: var(--k-bad-wash); border-color: color-mix(in srgb, var(--k-bad) 30%, transparent); }
+.k-host :is(:has(+ h2), :has(+ h3), :has(+ h4)).material-symbols-rounded { display: none; }
+.k-host .rounded-full:is([class*="px-2"], [class*="px-1.5"]):not(button), .k-host span:is(.rounded, .rounded-md)[class*="px-"] { border: 0; border-radius: 999px; padding: 2px 8px; font-size: 12px; font-weight: 580; background: var(--k-tag); }
+
+/* Controls */
+.k-host button[role="switch"] { position: relative; flex: none; width: 44px !important; height: 26px !important; padding: 0; border: 0; border-radius: 999px; background: var(--k-well) !important; box-shadow: inset 0 0 0 1px var(--k-well-edge), var(--k-well-in); cursor: pointer; }
+.k-host button[role="switch"] > * { display: none; }
+.k-host button[role="switch"]::after { content: ""; position: absolute; top: 4px; left: 4px; width: 18px; height: 18px; border-radius: 50%; background: var(--k-knob); box-shadow: var(--k-knob-shadow); transition: translate 160ms; }
+.k-host button[role="switch"][aria-checked="true"] { background: var(--k-on) !important; box-shadow: var(--k-on-edge); }
+.k-host button[role="switch"][aria-checked="true"]::after { translate: 18px 0; background: var(--k-knob-on); }
+.k-host button[role="switch"]:disabled { opacity: 0.55; }
+.k-host :is(button, a):is(.rounded-md, .rounded-lg, .rounded-xl, .rounded-full, .btn-gradient):is([class*="px-"]):not([role], .k-btn, .k-row, .k-select, [aria-pressed], .w-full[class*="text-left"]) { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 5px 14px; border: 0; border-radius: var(--k-r); background: var(--k-key); box-shadow: var(--k-key-edge); color: var(--k-ink); font-size: 13.5px; font-weight: 560; line-height: 1.2; text-decoration: none; }
+.k-host :is(button, a):is(.rounded-md, .rounded-lg, .rounded-xl, .rounded-full, .btn-gradient):is([class*="px-"]):not([role], .k-btn, .k-row, .k-select, [aria-pressed], .w-full[class*="text-left"]):hover:not(:disabled) { background: var(--k-key-over); }
+/* Orange belongs to the page's one action: a panel marks it with data-k="main"; the rest of its orange buttons are keys. */
+.k-host :is(button, a):is(.btn-gradient, [class*="bg-[#fe6e00]"], [class*="bg-[var(--coral-bright)]"], [class*="bg-orange-5"], [class*="from-orange"], [class*="border-[var(--coral-bright)]"]):is([class*="px-"], .w-full):not([role], [aria-pressed], .k-btn, .text-left) { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; border: 0; border-radius: var(--k-r); background: var(--k-key) !important; box-shadow: var(--k-key-edge) !important; color: var(--k-ink) !important; font-weight: 600; }
+.k-host :is(button, a)[data-k="main"]:not(:disabled) { background: var(--k-main) !important; box-shadow: var(--k-main-edge) !important; color: var(--k-main-ink) !important; font-weight: 620; }
+.k-host :is(button, a)[class*="text-red-"]:not([role]) { color: var(--k-bad) !important; }
+.k-host :is(button, a):is(.btn-gradient, [class*="rounded-"]):disabled { opacity: 1; background: var(--k-key) !important; box-shadow: inset 0 0 0 1px var(--k-line) !important; color: var(--k-ink-3) !important; cursor: not-allowed; }
+.k-host :is(input:is([type="text"], [type="password"], [type="email"], [type="url"], [type="number"], [type="time"], [type="search"], :not([type])), textarea) { min-height: 40px; border: 0; border-radius: var(--k-r); background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-well-edge), var(--k-well-in); color: var(--k-ink); font-size: 14px; }
+.k-host :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea):focus { outline: none; box-shadow: inset 0 0 0 1px var(--k-focus), 0 0 0 3px color-mix(in srgb, var(--k-focus) 24%, transparent); }
+.k-host .k-box input { box-shadow: none; background: none; min-height: 0; }
+.k-host ::placeholder { color: var(--k-ink-3); opacity: 1; }
+.k-host select:not(.k-select) { min-height: 38px; padding: 7px 34px 7px 12px; border: 0; border-radius: var(--k-r); appearance: none; color: var(--k-ink); font-size: 14px; background: var(--k-arrow) no-repeat right 12px center, var(--k-key); box-shadow: var(--k-key-edge); }
+.k-host select option { background: var(--k-solid); color: var(--k-ink); }
+.k-host input:is([type="checkbox"], [type="radio"]):not(.k-pick input) { width: 18px; height: 18px; accent-color: var(--k-accent); }
+.k-host :is([role="listbox"], [role="menu"]) { border: 0; border-radius: var(--k-r-pop); background: var(--k-pop) !important; box-shadow: var(--k-pop-shadow); }
+.k-host :is([role="option"], [role="menuitem"]) { border-radius: var(--k-r-in); }
+.k-host :is([role="option"], [role="menuitem"]):is(:hover, :focus-visible, [aria-selected="true"]) { background: var(--k-chosen); color: var(--k-chosen-ink); }
+.k-host :is([role="option"], [role="menuitem"]):is(:hover, :focus-visible, [aria-selected="true"]) * { color: inherit; }
+.k-host code { font-size: 0.93em; background: var(--k-over); border-radius: 6px; }
+.k-host [class*="ring-orange"] { --tw-ring-color: var(--k-ring); --tw-ring-offset-color: var(--k-solid); }
+.k-host [class*="border-orange"], .k-host [class*="border-[#fe6e00]"] { border-color: color-mix(in srgb, var(--k-blue) 60%, transparent); }
+.k-host :is([class*="bg-orange-5"][class*="/"], [class*="bg-[#fe6e00]/"], [class*="bg-[var(--coral-bright)]/"]):not(button, a) { background-color: var(--k-blue-wash); }
+.k-host .accent-orange-500 { accent-color: var(--k-accent); }
+
+/* What stands in a fold is already on a plate: the panel's own outer box goes. */
+.k-host .k-fold-body > :is(div, section).border:is(.rounded-2xl, .rounded-xl), .k-host .k-fold-body > :is(div, section) > :is(div, section).border.rounded-2xl { background: none; box-shadow: none; border-radius: 0; }
+.k-host .k-title { color: var(--k-ink); }
+.k-host :is(span, div):is([class*="bg-[var(--coral-bright)]"], [class*="bg-[#fe6e00]"], .bg-orange-500):not([class*="/"], [style*="width"]) { background: var(--k-chosen); color: var(--k-chosen-ink); }
+.k-host .leading-none.inline-flex { flex-wrap: wrap; line-height: 1.4; }
+.k-host .leading-none.inline-flex .opacity-80 { opacity: 1; font-weight: 450; color: var(--k-ink-3); }
+.k-host .font-normal[class*="opacity"] { opacity: 1; color: var(--k-ink-3); }
+/* What is written on a picture or on a drawn screen keeps its own light words, whatever the theme. */
+.k-host :is([class*="bg-black/"], .absolute.touch-none), .k-host .absolute.touch-none > span { color: var(--k-drawn-ink) !important; }
+.k-host .absolute.touch-none { background-image: var(--k-drawn) !important; }
+.k-host .absolute.touch-none > .rounded-full { background: var(--k-drawn-tag); }
+@container k-main (max-width: 520px) {
+  .k-host .k-panel-row, .k-host label:has(> input[type="radio"]) { flex-wrap: wrap; }
+  .k-host label:has(> input[type="radio"]) > .inline-flex { flex-basis: 100%; }
+  .k-host :is(button, a) { max-width: 100%; white-space: normal; }
+  .k-host .k-panel-row > .shrink-0:not(button, .rounded-full) { flex-shrink: 1; flex-wrap: wrap; }
+  .k-host .k-panel-row > .k-panel-side { flex: 1 1 100%; flex-shrink: 1; justify-content: flex-start; }
+}

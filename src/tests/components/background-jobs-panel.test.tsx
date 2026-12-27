@@ -43,13 +43,13 @@ afterEach(() => {
 });
 
 describe("BackgroundJobsPanel", () => {
-  it("draws a switch per job and names the harness key under each", async () => {
+  it("draws a switch per job and keeps the harness key as its tooltip", async () => {
     render(<BackgroundJobsPanel />);
     await waitFor(() => expect(screen.getByTestId("settings-background-jobs")).toBeTruthy());
     for (const id of ["checkIns", "memoryReview", "skillLearning"]) {
       expect(screen.getByTestId(`bg-job-switch-${id}`)).toBeTruthy();
     }
-    expect(screen.getByText("agents.defaults.heartbeat.every")).toBeTruthy();
+    expect(screen.getByTestId("bg-job-checkIns").title).toBe("agents.defaults.heartbeat.every");
   });
 
   it("says Hermes has no check-ins rather than drawing a dead switch", async () => {

@@ -136,7 +136,7 @@ function refusal(status: number, kind: string, error: string, extra: Record<stri
 }
 
 const DISABLED = () =>
-  refusal(409, "disabled", "Sending approved e-mail drafts is switched off on this ClawBox (Settings → Email).");
+  refusal(409, "disabled", "Sending approved e-mail drafts is switched off on this ClawBox (Settings → Chat apps and email → Email).");
 const UNAVAILABLE = () =>
   refusal(503, "unavailable", "ClawBox could not check this approval right now. Nothing was sent.");
 const FORGED = () => refusal(403, "forged", "This approval is not one ClawBox issued. Nothing was sent.");
@@ -429,7 +429,7 @@ async function activeConfig(): Promise<{ config: DraftApprovalConfig } | { answe
 
 function backendRefusal(reason: "unreachable" | "auth" | "bad_response"): ApprovalAnswer {
   if (reason === "auth") {
-    return refusal(502, "backend_auth", "The mail service refused ClawBox's credentials. Check Settings → Email → Send approved drafts.");
+    return refusal(502, "backend_auth", "The mail service refused ClawBox's credentials. Check Settings → Chat apps and email → Email → Send service for drafts.");
   }
   if (reason === "bad_response") {
     return refusal(502, "backend_bad", "The mail service gave an answer ClawBox could not read.");

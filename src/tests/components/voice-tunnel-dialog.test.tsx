@@ -79,7 +79,7 @@ describe("VoiceTunnelDialog", () => {
 
     const dialog = await screen.findByTestId("voice-tunnel-dialog");
     await waitFor(() => {
-      expect(dialog.textContent).toContain(translations.en["remoteControl.title"]);
+      expect(dialog.textContent).toContain(translations.en["set.remote"]);
     });
     // Offering a link that goes nowhere is worse than the message this popup
     // replaces, so the action button must not exist in this state.
@@ -93,7 +93,7 @@ describe("VoiceTunnelDialog", () => {
     const dialog = await screen.findByTestId("voice-tunnel-dialog");
     await waitFor(() => {
       expect(dialog.textContent).toContain(
-        translations.en["chat.voice.tunnel.failed"].replace("{settings}", translations.en["remoteControl.title"]),
+        translations.en["chat.voice.tunnel.failed"].replace("{settings}", translations.en["set.remote"]),
       );
     });
     expect(screen.queryByTestId("voice-tunnel-go")).toBeNull();

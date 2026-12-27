@@ -47,11 +47,11 @@ const FRAME2 =
 
 const SENTENCE =
   "That message did not go through — this box has no working sign-in for Anthropic, the provider this chat is set to."
-  + " Connect Anthropic again in Settings, under Providers, or pick another model in the header, then send it again.";
+  + " Connect Anthropic again in Settings, under AI, or pick another model in the header, then send it again.";
 const GENERIC = "That message did not go through. Send it again — the details stayed in this box's log.";
 const REFUSED =
   "That message did not go through — the AI provider is not accepting this box's sign-in any more."
-  + " Reconnect it in Settings, under Providers, and send it again.";
+  + " Reconnect it in Settings, under AI, and send it again.";
 
 function userMessage(text: string, timestamp: number, idempotencyKey?: string) {
   return { role: "user", content: [{ type: "text", text }], timestamp, ...(idempotencyKey ? { idempotencyKey } : {}) };
@@ -339,7 +339,7 @@ describe.each([
   const SWAP = "clawbox-swap-0123456789abcdef";
   const ANTHROPIC = { provider: "anthropic", model: "claude-opus-5-5" };
   /** The blinking cursor both surfaces draw only on the LIVE streaming bubble. */
-  const liveCursor = () => document.querySelector('span[style*="blink 1s step-end"]');
+  const liveCursor = () => document.querySelector('.chat-live');
   const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 150)); });
 
   /** A run that hits the account's limit — and the gateway's own repeat of that error, seconds later. */

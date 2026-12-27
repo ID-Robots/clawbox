@@ -118,10 +118,10 @@ function renderPanel(props: Record<string, unknown> = {}) {
   );
 }
 
-/** Open the collapsed catalogue so every row is in the DOM. */
-async function expandCatalogue() {
-  const more = await screen.findByRole("button", { name: /show more/i });
-  fireEvent.click(more);
+/** From the page of the selected AI to the list of them all. */
+async function expandCatalogue(): Promise<HTMLElement> {
+  fireEvent.click(await screen.findByRole("button", { name: "Choose another" }));
+  return screen.findByRole("list", { name: "AI Provider" });
 }
 
 describe("OpenClaw AI provider panel — Hermes treatment", () => {
@@ -130,65 +130,38 @@ describe("OpenClaw AI provider panel — Hermes treatment", () => {
     stubFetch();
   });
 
-  it("renders the default hero above the list, naming provider, model and connection", async () => {
+  it("opens on the page of the AI in use, with its connection, and no second account of what is the default", async () => {
     renderPanel();
-
-    const hero = await screen.findByTestId("provider-default-hero");
-    expect(hero).toHaveTextContent("ClawBox AI");
-    expect(hero).toHaveTextContent("deepseek-v4-flash");
-    // The star badge and the connection word, in the edition-neutral copy.
-    expect(within(hero).getByText("Default")).toBeInTheDocument();
-    expect(within(hero).getByText("Connected")).toBeInTheDocument();
+    const page = await screen.findByTestId("ai-connect-clawai");
+    expect(within(page).getByRole("heading", { name: "ClawBox AI" })).toBeInTheDocument();
+    expect(await within(page).findByText("Connected")).toBeInTheDocument();
+    // Settings says it once, at the top of the AI page.
+    expect(screen.queryByTestId("provider-default-hero")).not.toBeInTheDocument();
   });
 
-  it("labels the radio group through the catalogue, not a hardcoded string", async () => {
+  it("gives every row a connection word, never a bare dot", async () => {
     renderPanel();
-    // Same accessible name as before, but sourced from a translation key: the
-    // raw key would surface here if the key were missing.
-    const group = await screen.findByRole("radiogroup", { name: "AI Provider" });
-    expect(group).toBeInTheDocument();
+    const list = await expandCatalogue();
+    expect(within(list).getAllByRole("button")).toHaveLength(SETTINGS_PROVIDER_IDS.length);
+    await waitFor(() => expect(within(list).getAllByText("Connected")).toHaveLength(2));
+    expect(within(list).getAllByText("Not connected")).toHaveLength(3);
   });
 
-  it("gives every row a real radio input and a connection word", async () => {
+  it("keeps the provider catalogue as it is: ids, order and names", async () => {
     renderPanel();
-    await screen.findByTestId("provider-default-hero");
-    await expandCatalogue();
-
-    const group = screen.getByRole("radiogroup", { name: "AI Provider" });
-    const radios = within(group).getAllByRole("radio");
-    expect(radios).toHaveLength(SETTINGS_PROVIDER_IDS.length);
-    // One word per state, never a bare dot.
-    expect(within(group).getAllByText("Connected")).toHaveLength(2);
-    expect(within(group).getAllByText("Not connected")).toHaveLength(3);
-  });
-
-  it("keeps the provider catalogue byte-identical to the pre-port list", async () => {
-    renderPanel();
-    await expandCatalogue();
-
-    const group = screen.getByRole("radiogroup", { name: "AI Provider" });
-    const radios = within(group).getAllByRole("radio") as HTMLInputElement[];
-    // Ids AND order — the port restyles rows, it does not curate them.
-    expect(radios.map((r) => r.value)).toEqual(SETTINGS_PROVIDER_IDS);
-    expect(radios.map((r) => r.name)).toEqual(SETTINGS_PROVIDER_IDS.map(() => "ai-provider"));
-    // The names customers read, unchanged.
+    const list = await expandCatalogue();
+    expect(within(list).getAllByRole("button").map((r) => r.dataset.testid)).toEqual(SETTINGS_PROVIDER_IDS.map((id) => `provider-pick-${id}`));
     for (const label of ["ClawBox AI", "OpenAI GPT", "Anthropic Claude", "Google Gemini", "OpenRouter"]) {
-      expect(within(group).getByText(label)).toBeInTheDocument();
+      expect(within(list).getByText(label)).toBeInTheDocument();
     }
   });
 
   it("never writes a default from a row click — OpenClaw selection stays inert", async () => {
     renderPanel();
-    await expandCatalogue();
+    fireEvent.click(within(await expandCatalogue()).getByTestId("provider-pick-anthropic"));
 
-    const group = screen.getByRole("radiogroup", { name: "AI Provider" });
-    const anthropic = within(group).getAllByRole("radio").find((r) => (r as HTMLInputElement).value === "anthropic");
-    fireEvent.click(anthropic!);
-
-    await waitFor(() => expect(anthropic).toBeChecked());
-    const calls = vi.mocked(fetch).mock.calls.map(([input]) =>
-      typeof input === "string" ? input : String(input),
-    );
+    expect(await screen.findByTestId("ai-connect-anthropic")).toBeInTheDocument();
+    const calls = vi.mocked(fetch).mock.calls.map(([input]) => String(input));
     expect(calls.some((u) => u.includes("/setup-api/providers/default"))).toBe(false);
   });
 
@@ -197,57 +170,6 @@ describe("OpenClaw AI provider panel — Hermes treatment", () => {
     stubFetch({ nonsense: true });
     renderPanel();
 
-    const group = await screen.findByRole("radiogroup", { name: "AI Provider" });
-    expect(group).toBeInTheDocument();
-    expect(screen.queryByTestId("provider-default-hero")).not.toBeInTheDocument();
-  });
-
-  it("scrolls to the model picker once per Change-model press, not on every later row click", async () => {
-    // The counter behind "Change model" never returns to zero, and the effect
-    // that acts on it has to watch the row/catalog/picker state because the
-    // picker is not in the DOM until all three settle. Without a
-    // handled-marker that combination re-fires on every subsequent row click:
-    // the page scrolls and focus jumps into a model field the customer never
-    // asked for, long after the one press that did ask.
-    const scrollSpy = vi.fn();
-    const original = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = scrollSpy;
-    try {
-      vi.unstubAllGlobals();
-      stubFetch({
-        ...summary,
-        defaultProvider: "anthropic",
-        providers: summary.providers.map((row) => ({ ...row, isDefault: row.id === "anthropic" })),
-      });
-      renderPanel({ currentProviderId: "anthropic", currentModel: "anthropic/claude-opus-4-8" });
-
-      const hero = await screen.findByTestId("provider-default-hero");
-      fireEvent.click(within(hero).getByRole("button", { name: "Change model" }));
-      await waitFor(() => expect(scrollSpy).toHaveBeenCalledTimes(1));
-
-      // Now browse to another provider. That is not a request to move.
-      scrollSpy.mockClear();
-      await expandCatalogue();
-      const group = screen.getByRole("radiogroup", { name: "AI Provider" });
-      const google = within(group).getAllByRole("radio").find((r) => (r as HTMLInputElement).value === "google");
-      fireEvent.click(google!);
-      await waitFor(() => expect(google).toBeChecked());
-      expect(scrollSpy).not.toHaveBeenCalled();
-    } finally {
-      Element.prototype.scrollIntoView = original;
-    }
-  });
-
-  it("shows no hero on the Local AI surface, whose default is a different section", async () => {
-    renderPanel({
-      providerIds: ["llamacpp"],
-      defaultProviderId: "llamacpp",
-      currentProviderId: "llamacpp",
-      configureScope: "local",
-      testId: "settings-local-ai-step",
-    });
-
-    await screen.findByRole("radiogroup", { name: "AI Provider" });
-    expect(screen.queryByTestId("provider-default-hero")).not.toBeInTheDocument();
+    expect(within(await expandCatalogue()).getAllByRole("button")).toHaveLength(SETTINGS_PROVIDER_IDS.length);
   });
 });

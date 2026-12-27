@@ -273,13 +273,13 @@ else
 fi
 call_as owner "/app/settings?section=system"
 if [ "$CALL_STATUS" = 200 ]; then
-  ok "the Settings page (System) still loads"
+  ok "the Settings page (Health) still loads"
 else
   not_ok "the Settings page answered $CALL_STATUS"
 fi
 call_as owner "/setup-api/system/stats"
 if [ "$CALL_STATUS" = 200 ] && [ -n "$(body_json '.overview.hostname // empty')" ]; then
-  ok "System's own figures still load"
+  ok "Health's own figures still load"
 else
   not_ok "system/stats answered $CALL_STATUS"
 fi

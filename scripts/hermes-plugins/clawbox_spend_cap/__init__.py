@@ -144,7 +144,7 @@ def _current_home():
 def pre_tool_call(tool_name=None, **kwargs):
     if (tool_name in CLOUD_AI_TOOLS or tool_name == "web_search" and _asks_grok()) and local_only_model() is not None:
         return {"action": "block", "message": "Local-only mode is on, and this needs a cloud AI model. "
-                "Tell the user it is not available until they turn the mode off in Settings → Local AI."}
+                "Tell the user it is not available until they turn the mode off in Settings → AI → AI on this box."}
     return None
 
 

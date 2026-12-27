@@ -400,6 +400,33 @@ describe("a role chat on OpenClaw", () => {
     await waitFor(() => expect(screen.queryByTestId("chat-role-gone")).toBeNull());
   });
 
+  it("a role tab whose role is gone offers no suggested replies until it is back", async () => {
+    let suggest: (event: { sessionKey: string; suggestions: unknown }) => void = () => {};
+    const source = { subscribe: (listener: typeof suggest) => { suggest = listener; return () => {}; } };
+    installGateway();
+    render(<ChatPopup isOpen onClose={() => {}} replySuggestions={source} />);
+    await waitFor(() => expect(sent.some((f) => f.method === "chat.history")).toBe(true));
+    await settle();
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    await waitFor(() => expect(textarea.value).toBe(ROLE.firstTask));
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await screen.findByText("Here are three.");
+    await settle(80);
+    const { sessionKey } = sent.find((f) => f.method === "chat.send")?.params as Record<string, string>;
+    act(() => suggest({ sessionKey, suggestions: [{ label: "More", send: "Find three more." }] }));
+    expect(screen.getAllByTestId("chat-reply-send")).toHaveLength(1);
+
+    roleInstalled = false;
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    await screen.findByTestId("chat-role-gone");
+    expect(screen.queryByTestId("chat-reply-send")).toBeNull();
+    roleInstalled = true;
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    expect(await screen.findByTestId("chat-reply-send")).toBeInTheDocument();
+  });
+
   // TASK-3977: a waiting message takes an open question back, but only where it can then be sent.
   it("a question in a tab whose role is gone is not taken back for a message that cannot go", async () => {
     turnsHang = true;

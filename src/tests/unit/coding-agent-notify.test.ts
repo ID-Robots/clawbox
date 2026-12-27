@@ -632,7 +632,7 @@ describe("the Anthropic account-limit notices", () => {
 
   it("names a refused credential as one the owner has to sign in again, with no reset time", () => {
     expect(buildAnthropicLimitNotice({ kind: "switched", reason: "auth", fromLabel: "Work Max", toLabel: "Personal Max", resetAt: null, runId: null }, SOFIA))
-      .toBe('Anthropic account "Work Max" was refused by Anthropic and needs to be signed in again (Settings → Providers). ClawBox switched everything that uses Claude to "Personal Max".');
+      .toBe('Anthropic account "Work Max" was refused by Anthropic and needs to be signed in again (Settings → AI). ClawBox switched everything that uses Claude to "Personal Max".');
   });
 
   it("says that runs WAIT when every account is limited, and until when", () => {

@@ -1,0 +1,61 @@
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import DeskGlyph, { useDeskMenu } from "@/components/DeskGlyph";
+
+let on = true;
+vi.mock("@/lib/look", async (original) => ({ ...(await original<typeof import("@/lib/look")>()), get newLook() { return on; } }));
+
+const span = <span className="material-symbols-rounded text-white/60" style={{ fontSize: 18 }} aria-hidden="true">settings</span>;
+
+afterEach(() => { cleanup(); on = true; });
+
+describe("DeskGlyph", () => {
+  it("in a build with the shipped look, is the very element it wraps", () => {
+    const plain = render(span).container.innerHTML;
+    cleanup();
+    on = false;
+    expect(render(<DeskGlyph>{span}</DeskGlyph>).container.innerHTML).toBe(plain);
+  });
+
+  it("names the sign it draws, and draws one for a menu's emoji", () => {
+    const { container } = render(<><DeskGlyph>{span}</DeskGlyph><DeskGlyph name="keep"><span className="text-base">📌</span></DeskGlyph></>);
+    const [sign, pin] = container.querySelectorAll("[data-glyph]");
+    expect(sign).toHaveAttribute("data-glyph", "settings");
+    expect(sign).toHaveAttribute("aria-hidden", "true");
+    expect(sign).toHaveClass("text-white/60");
+    expect(pin.querySelector(".material-symbols-rounded")).toHaveTextContent(/^keep$/);
+    expect(container).not.toHaveTextContent("📌");
+  });
+});
+
+function Menu({ open }: { open: boolean }) {
+  const ref = useDeskMenu(open);
+  return open ? <div ref={ref} data-testid="menu"><button>Open</button><button disabled>Move</button><button>Settings</button></div> : null;
+}
+
+describe("useDeskMenu", () => {
+  it("leaves the shell's menu alone in a build with the shipped look", () => {
+    on = false;
+    render(<Menu open />);
+    expect(screen.getByTestId("menu").hasAttribute("role")).toBe(false);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("gives it the keyboard, and the focus back after", () => {
+    const { rerender } = render(<><button>Icon</button><Menu open={false} /></>);
+    const icon = screen.getByText("Icon");
+    icon.focus();
+    rerender(<><button>Icon</button><Menu open /></>);
+    const menu = screen.getByRole("menu");
+    expect(document.activeElement).toBe(menu);
+    const press = (key: string) => act(() => { document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
+    press("ArrowDown");
+    expect(document.activeElement?.textContent).toBe("Open");
+    press("ArrowDown"); // past the disabled one
+    expect(document.activeElement?.textContent).toBe("Settings");
+    press("Home");
+    expect(document.activeElement?.textContent).toBe("Open");
+    rerender(<><button>Icon</button><Menu open={false} /></>);
+    expect(document.activeElement).toBe(icon);
+  });
+});

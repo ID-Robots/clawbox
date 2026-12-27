@@ -126,7 +126,7 @@ describe("GoogleConnectPanel", () => {
     await screen.findByTestId("google-connect-waiting");
     await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
     expect((await screen.findByTestId("google-connect-state")).textContent).toContain("owner@example.com");
-    expect(screen.getByTestId("google-connect-scopes").children).toHaveLength(3);
+    expect(screen.getByTestId("google-connect-scopes").textContent?.split(" · ")).toHaveLength(3);
     expect(screen.getByTestId("google-connect-disconnect")).toBeTruthy();
     expect(screen.queryByTestId("google-connect-connect")).toBeNull();
   });
@@ -143,7 +143,7 @@ describe("GoogleConnectPanel", () => {
     // The warning is the dialog's accessible description, announced with the focused Disconnect.
     expect(screen.getByRole("dialog", { description: "settings.googleConnect.disconnectWarning" })).toBeTruthy();
     expect(posted()).toBe(false);
-    fireEvent.click(within(screen.getByRole("dialog")).getByText("clawkeep.cancel"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByText("cancel"));
     expect(screen.queryByTestId("google-connect-disconnect-warning")).toBeNull();
     expect(posted()).toBe(false);
     fireEvent.click(screen.getByTestId("google-connect-disconnect"));

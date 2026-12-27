@@ -1,3 +1,4 @@
+import { openFolds } from "../helpers/open-folds";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen } from "@/tests/helpers/test-utils";
 import ClawKeepApp from "@/components/ClawKeepApp";
@@ -97,7 +98,8 @@ describe("ClawKeep's window and the shelf's shield", () => {
       render(<I18nProvider><Shelf /><ClawKeepApp /></I18nProvider>);
     });
     await advance(0);
-    // The failure card, with the box's own sentence under it.
+    // The failure card, with the box's own sentence folded under it.
+    await openFolds();
     expect(screen.getByText("ClawKeep is busy")).toBeTruthy();
     expect(screen.queryByTestId("clawkeep-state")).toBeNull();
 

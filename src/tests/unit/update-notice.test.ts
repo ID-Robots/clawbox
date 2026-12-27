@@ -216,7 +216,7 @@ describe("the weekly run", () => {
     sendOwnerTelegramButtons.mockResolvedValue(false);
     const result = await notice.runWeeklyUpdateCheck(monday(10, 30));
     expect(result.via).toBe("telegram");
-    expect(sendOwnerTelegramText.mock.calls[0][1]).toContain("To install it, open Settings → System Update");
+    expect(sendOwnerTelegramText.mock.calls[0][1]).toContain("To install it, open Settings → Updates");
     expect(notifyOwner).not.toHaveBeenCalled();
   });
 

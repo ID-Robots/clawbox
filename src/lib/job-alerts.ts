@@ -428,7 +428,7 @@ export async function boxTranslator(): Promise<Translate> {
   }
   try {
     // The whole table, English's too: the notice names a Settings section by
-    // the sidebar's own label (`settings.harness`), which is not this feature's.
+    // the sidebar's own label (`set.jobs`), which is not this feature's.
     const { loadLocaleTable } = await import("@/lib/translation-chunks");
     return translatorFor(await loadLocaleTable(isPreferenceLanguage(lang) ? lang : "en"));
   } catch {
@@ -474,7 +474,7 @@ export function buildRecoveryText(items: NoticeItem[], t: Translate): string {
  * failure would be the same leak.
  */
 async function deliver(text: string, t: Translate): Promise<void> {
-  const telegramText = `${text} ${t("jobAlerts.notice.where", { section: t("settings.harness") })}`;
+  const telegramText = `${text} ${t("jobAlerts.notice.where", { section: `${t("set.advanced")} → ${t("set.jobs")}` })}`;
   // The words themselves, once, in the journal: "the alert said X" is the
   // first thing support asks, and neither leg records what it was handed.
   console.log(`[job-alerts] notice: ${telegramText}`);

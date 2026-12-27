@@ -2,12 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import StatusMessage from "./StatusMessage";
+import { Button, Buttons, CopyButton, Field, Note, Pad, Section, SecretField, Status as Says, Verdict } from "./kit";
 import { useT } from "@/lib/i18n";
-import { copyToClipboard } from "@/lib/clipboard";
 
 /**
- * Settings → System: two-factor sign-in for the OWNER's login (TASK-3114,
+ * Settings → Password: two-factor sign-in for the OWNER's login (TASK-3114,
  * src/app/setup-api/system/two-factor/route.ts). Turning it on asks the
  * current password, shows the key as a QR code and as text, and turns on only
  * after one right 6-digit code; the recovery codes are shown that once.
@@ -20,11 +19,6 @@ const URL_ = "/setup-api/system/two-factor";
 type Status = { enabled: boolean; unreadable: boolean; recoveryLeft?: number; command?: string };
 type Step = "idle" | "password" | "scan" | "codes" | "off";
 type Message = { type: "success" | "error"; key: string; params?: Record<string, string> } | null;
-
-const INPUT_BOX = "flex items-center bg-white/[0.04] border border-white/[0.08] rounded-lg overflow-hidden focus-within:border-orange-400/60";
-const INPUT = "flex-1 min-w-0 px-3 py-2 bg-transparent text-sm text-[var(--text-primary)] outline-none placeholder-white/20";
-const PRIMARY = "px-4 py-2 bg-[#fe6e00] hover:bg-[#ff8b1a] disabled:opacity-30 text-white rounded-lg text-sm font-semibold cursor-pointer border-none transition-all";
-const SECONDARY = "px-3 py-2 bg-white/[0.06] hover:bg-white/[0.12] text-xs text-[var(--text-primary)] rounded-lg cursor-pointer border-none transition-colors";
 
 /** A refused change's line, from the route's `code` (never its English text). */
 function errorKey(status: number, data: { code?: unknown; command?: unknown }): Message {
@@ -48,7 +42,6 @@ export default function TwoFactorCard() {
   const [code, setCode] = useState("");
   const [setup, setSetup] = useState<{ secret: string; uri: string } | null>(null);
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
-  const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<Message>(null);
 
@@ -83,7 +76,6 @@ export default function TwoFactorCard() {
     setPassword("");
     setCode("");
     setSetup(null);
-    setCopied(false);
   };
 
   const post = async (body: Record<string, string>): Promise<{ ok: boolean; data: Record<string, unknown> }> => {
@@ -160,9 +152,6 @@ export default function TwoFactorCard() {
   };
 
   const codesText = recoveryCodes.join("\n");
-  const copyCodes = async () => {
-    if (await copyToClipboard(codesText)) setCopied(true);
-  };
   const downloadCodes = () => {
     const url = URL.createObjectURL(new Blob([`${t("settings.twoFactor.recoveryTitle")} - ClawBox\n\n${codesText}\n`], { type: "text/plain" }));
     const a = document.createElement("a");
@@ -173,157 +162,97 @@ export default function TwoFactorCard() {
   };
 
   if (hidden) return null;
+  const title = t("settings.twoFactor.title");
   if (loadFailed) {
     return (
-      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 space-y-2" data-testid="two-factor-card">
-        <h3 className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">{t("settings.twoFactor.title")}</h3>
-        <StatusMessage type="error" message={t("remoteControl.loadFailed")} />
-        <button type="button" onClick={() => setReads((n) => n + 1)} className={SECONDARY} data-testid="two-factor-retry">{t("chat.retry")}</button>
-      </div>
+      <Section id="set-two-factor" title={title} testId="two-factor-card">
+        <Pad><Note tone="bad" action={<Button small icon="refresh" onClick={() => setReads((n) => n + 1)} testId="two-factor-retry">{t("chat.retry")}</Button>}>{t("remoteControl.loadFailed")}</Note></Pad>
+      </Section>
     );
   }
   if (!status) return null;
 
   const passwordField = (onEnter: () => void) => (
-    <div className={INPUT_BOX}>
-      <label htmlFor="two-factor-password" className="sr-only">{t("settings.security.currentPassword")}</label>
-      <input
-        id="two-factor-password"
-        type="password"
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onEnter(); } }}
-        placeholder={t("settings.security.currentPassword")}
-        maxLength={128}
-        autoComplete="current-password"
-        className={INPUT}
-      />
-    </div>
+    <SecretField
+      id="two-factor-password" label={t("settings.security.currentPassword")} show={t("settings.security.showCurrentPassword")} hide={t("settings.security.hideCurrentPassword")}
+      value={password} maxLength={128} autoComplete="current-password" onChange={(e) => setPassword(e.target.value)}
+      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onEnter(); } }}
+    />
   );
-  const codeField = (placeholderKey: string, onEnter: () => void) => (
-    <div className={INPUT_BOX}>
-      <label htmlFor="two-factor-code" className="sr-only">{t(placeholderKey)}</label>
-      <input
-        id="two-factor-code"
-        type="text"
-        value={code}
-        onChange={(e) => setCode(e.target.value)}
-        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onEnter(); } }}
-        placeholder={t(placeholderKey)}
-        maxLength={32}
-        autoComplete="one-time-code"
-        autoCapitalize="none"
-        spellCheck={false}
-        className={`${INPUT} tracking-widest placeholder:tracking-normal`}
-      />
-    </div>
+  const codeField = (labelKey: string, onEnter: () => void) => (
+    <Field
+      id="two-factor-code" label={t(labelKey)} type="text" value={code} maxLength={32} autoComplete="one-time-code" autoCapitalize="none" spellCheck={false}
+      onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onEnter(); } }}
+    />
   );
+  const cancel = <Button onClick={reset} disabled={busy}>{t("cancel")}</Button>;
 
   return (
-    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5" data-testid="two-factor-card">
-      <div className="flex items-center gap-2 mb-2">
-        <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }}>phonelink_lock</span>
-        <h3 className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">{t("settings.twoFactor.title")}</h3>
-        <span
-          className={`ml-auto text-[10px] font-semibold uppercase tracking-widest ${status.enabled ? "text-emerald-400" : "text-[var(--text-muted)]"}`}
-          data-testid="two-factor-state"
-        >
-          {t(status.enabled ? "settings.twoFactor.on" : "settings.twoFactor.off")}
-        </span>
-      </div>
-      <p className="text-[11px] text-[var(--text-muted)] opacity-60 mb-3 leading-relaxed">{t("settings.twoFactor.hint")}</p>
+    <Section id="set-two-factor" title={title} about={t("settings.twoFactor.hint")} testId="two-factor-card"
+      action={<Says tone={status.enabled ? "good" : undefined} testId="two-factor-state">{t(status.enabled ? "settings.twoFactor.on" : "settings.twoFactor.off")}</Says>}>
+      <Pad>
+        {status.unreadable && <Note tone="bad">{t("settings.twoFactor.unreadable", { command: status.command ?? "" })}</Note>}
 
-      {status.unreadable && (
-        <p className="text-[12px] text-amber-200/90 mb-3 leading-relaxed break-words" role="alert">
-          {t("settings.twoFactor.unreadable", { command: status.command ?? "" })}
-        </p>
-      )}
+        {!status.enabled && step === "idle" && (
+          <>
+            <p className="k-small">{t("settings.twoFactor.offNote")}</p>
+            <Buttons><Button icon="phonelink_lock" onClick={() => { reset(); setMessage(null); setStep("password"); }} testId="two-factor-turn-on">{t("settings.twoFactor.turnOn")}</Button></Buttons>
+          </>
+        )}
 
-      {!status.enabled && step === "idle" && (
-        <>
-          <p className="text-[11px] text-[var(--text-muted)] opacity-60 mb-3 leading-relaxed">{t("settings.twoFactor.offNote")}</p>
-          <button type="button" onClick={() => { reset(); setMessage(null); setStep("password"); }} className={PRIMARY} data-testid="two-factor-turn-on">
-            {t("settings.twoFactor.turnOn")}
-          </button>
-        </>
-      )}
-
-      {!status.enabled && step === "password" && (
-        <div className="space-y-2">
-          {passwordField(() => { if (password && !busy) void begin(); })}
-          <div className="flex gap-2">
-            <button type="button" onClick={begin} disabled={busy || !password} className={PRIMARY}>{t("settings.twoFactor.continue")}</button>
-            <button type="button" onClick={reset} disabled={busy} className={SECONDARY}>{t("cancel")}</button>
+        {!status.enabled && step === "password" && (
+          <div className="k-form">
+            {passwordField(() => { if (password && !busy) void begin(); })}
+            <Buttons><Button kind="main" busy={busy} disabled={!password} onClick={() => void begin()}>{t("settings.twoFactor.continue")}</Button>{cancel}</Buttons>
           </div>
-        </div>
-      )}
+        )}
 
-      {!status.enabled && step === "scan" && setup && (
-        <div className="space-y-3">
-          <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{t("settings.twoFactor.scan")}</p>
-          <div className="flex justify-center">
-            <div className="rounded-xl bg-white p-3" data-testid="two-factor-qr">
-              <QRCodeSVG value={setup.uri} size={180} level="M" bgColor="#ffffff" fgColor="#000000" />
+        {!status.enabled && step === "scan" && setup && (
+          <div className="k-form">
+            <div className="set-scan">
+              <span className="set-qr" data-testid="two-factor-qr"><QRCodeSVG value={setup.uri} size={180} level="M" bgColor="#ffffff" fgColor="#000000" /></span>
+              <div>
+                <p>{t("settings.twoFactor.scan")}</p>
+                <p className="k-field-label">{t("settings.twoFactor.keyLabel")}</p>
+                <code className="k-code" data-testid="two-factor-key">{setup.secret.replace(/(.{4})/g, "$1 ").trim()}</code>
+              </div>
             </div>
+            {codeField("settings.twoFactor.codePlaceholder", () => { if (code.trim() && !busy) void enable(); })}
+            <p className="k-small">{t("settings.twoFactor.sessionsNote")}</p>
+            <Buttons><Button kind="main" busy={busy} disabled={!code.trim()} onClick={() => void enable()} testId="two-factor-confirm">{t("settings.twoFactor.confirm")}</Button>{cancel}</Buttons>
           </div>
-          <div className="text-center">
-            <div className="text-[10px] uppercase tracking-widest text-[var(--text-muted)]">{t("settings.twoFactor.keyLabel")}</div>
-            <code className="text-sm font-mono text-[var(--text-primary)] break-all select-all" data-testid="two-factor-key">
-              {setup.secret.replace(/(.{4})/g, "$1 ").trim()}
-            </code>
-          </div>
-          {codeField("settings.twoFactor.codePlaceholder", () => { if (code.trim() && !busy) void enable(); })}
-          <p className="text-[11px] text-[var(--text-muted)] opacity-60 leading-relaxed">{t("settings.twoFactor.sessionsNote")}</p>
-          <div className="flex gap-2">
-            <button type="button" onClick={enable} disabled={busy || !code.trim()} className={PRIMARY} data-testid="two-factor-confirm">{t("settings.twoFactor.confirm")}</button>
-            <button type="button" onClick={reset} disabled={busy} className={SECONDARY}>{t("cancel")}</button>
-          </div>
-        </div>
-      )}
+        )}
 
-      {step === "codes" && (
-        <div className="space-y-3" data-testid="two-factor-recovery">
-          <h4 className="text-sm font-semibold text-[var(--text-primary)]">{t("settings.twoFactor.recoveryTitle")}</h4>
-          <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{t("settings.twoFactor.recoveryHint")}</p>
-          <ul className="grid grid-cols-2 gap-1.5 font-mono text-sm text-[var(--text-primary)] bg-white/[0.04] rounded-lg p-3 m-0 list-none">
-            {recoveryCodes.map((c) => <li key={c}>{c}</li>)}
-          </ul>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={copyCodes} className={SECONDARY}>{t(copied ? "settings.twoFactor.copied" : "settings.twoFactor.copy")}</button>
-            <button type="button" onClick={downloadCodes} className={SECONDARY}>{t("settings.twoFactor.download")}</button>
-            <button type="button" onClick={finish} className={`${PRIMARY} ml-auto`} data-testid="two-factor-done">{t("settings.twoFactor.done")}</button>
+        {step === "codes" && (
+          <div className="k-form" data-testid="two-factor-recovery">
+            <Note tone="warn" live={false} title={t("settings.twoFactor.recoveryTitle")}>{t("settings.twoFactor.recoveryHint")}</Note>
+            <ul className="k-log set-codes">{recoveryCodes.map((c) => <li key={c}>{c}</li>)}</ul>
+            <Buttons>
+              <CopyButton small={false} text={codesText} label={t("settings.twoFactor.copy")} done={t("settings.twoFactor.copied")} />
+              <Button icon="download" onClick={downloadCodes}>{t("settings.twoFactor.download")}</Button>
+              <Button kind="main" onClick={finish} testId="two-factor-done">{t("settings.twoFactor.done")}</Button>
+            </Buttons>
           </div>
-        </div>
-      )}
+        )}
 
-      {status.enabled && step === "idle" && (
-        <div className="space-y-2">
-          {typeof status.recoveryLeft === "number" && (
-            <p className="text-xs text-[var(--text-secondary)]" data-testid="two-factor-recovery-left">
-              {t("settings.twoFactor.recoveryLeft", { count: String(status.recoveryLeft) })}
-            </p>
-          )}
-          <button type="button" onClick={() => { reset(); setMessage(null); setStep("off"); }} className={SECONDARY} data-testid="two-factor-turn-off">
-            {t("settings.twoFactor.turnOff")}
-          </button>
-        </div>
-      )}
+        {status.enabled && step === "idle" && (
+          <>
+            {typeof status.recoveryLeft === "number" && <p data-testid="two-factor-recovery-left">{t("settings.twoFactor.recoveryLeft", { count: String(status.recoveryLeft) })}</p>}
+            <Buttons><Button onClick={() => { reset(); setMessage(null); setStep("off"); }} testId="two-factor-turn-off">{t("settings.twoFactor.turnOff")}</Button></Buttons>
+          </>
+        )}
 
-      {status.enabled && step === "off" && (
-        <div className="space-y-2">
-          <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{t("settings.twoFactor.offHint")}</p>
-          {passwordField(() => undefined)}
-          {codeField("settings.twoFactor.offCodePlaceholder", () => { if (password && code.trim() && !busy) void disable(); })}
-          <div className="flex gap-2">
-            <button type="button" onClick={disable} disabled={busy || !password || !code.trim()} className={PRIMARY} data-testid="two-factor-confirm-off">
-              {t("settings.twoFactor.turnOff")}
-            </button>
-            <button type="button" onClick={reset} disabled={busy} className={SECONDARY}>{t("cancel")}</button>
+        {status.enabled && step === "off" && (
+          <div className="k-form">
+            <p>{t("settings.twoFactor.offHint")}</p>
+            {passwordField(() => undefined)}
+            {codeField("settings.twoFactor.offCodePlaceholder", () => { if (password && code.trim() && !busy) void disable(); })}
+            <Buttons><Button kind="danger" busy={busy} disabled={!password || !code.trim()} onClick={() => void disable()} testId="two-factor-confirm-off">{t("settings.twoFactor.turnOff")}</Button>{cancel}</Buttons>
           </div>
-        </div>
-      )}
+        )}
 
-      {message && <StatusMessage type={message.type} message={t(message.key, message.params)} />}
-    </div>
+        <Verdict said={message && { type: message.type, message: t(message.key, message.params) }} />
+      </Pad>
+    </Section>
   );
 }

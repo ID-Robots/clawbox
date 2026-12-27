@@ -76,7 +76,8 @@ describe("LiveActivityApp at 390 px", () => {
     expect(rows.map((row) => row.getAttribute("data-kind"))).toEqual(["chat", "automation", "job"]);
     expect(screen.getByText("Weather")).toBeInTheDocument();
     expect(screen.getByText("Searching the web")).toBeInTheDocument();
-    expect(screen.getByText("main")).toBeInTheDocument();
+    // "main" is the box's own word for its assistant: it tells a person nothing.
+    expect(screen.queryByText("main")).toBeNull();
     expect(screen.getByText("desktop.liveActivity.state.queued")).toBeInTheDocument();
     expect(screen.getAllByText("desktop.liveActivity.startedMinutes")).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "desktop.liveActivity.stopLabel" })).toHaveLength(2);
@@ -108,6 +109,14 @@ describe("LiveActivityApp at 390 px", () => {
     release(new Response(JSON.stringify({ ok: true }), { status: 200 }));
     await waitFor(() => expect(screen.getAllByTestId("live-activity-row")).toHaveLength(1));
     expect(reads()).toBeGreaterThan(before);
+  });
+
+  it("names who does it as a person would: a model's name, not its id", async () => {
+    answer = { runtime: "openclaw", rows: [job, { ...job, id: "run:r1", kind: "coding", agent: "claude-sonnet-5-6", stop: { kind: "run", runId: "r1" } }], sources: { coding: "ok", tasks: "ok" } };
+    render(<LiveActivityApp />);
+    expect(await screen.findByText("ClawBox")).toBeInTheDocument();
+    expect(screen.queryByText(/claude-sonnet/)).toBeNull();
+    expect(screen.getByText(/Sonnet 5\.6/)).toBeInTheDocument();
   });
 
   it("shows the empty state when nothing runs", async () => {

@@ -19,7 +19,6 @@ vi.mock("@/components/TelegramConfiguringOverlay", () => ({ default: () => null 
 const GiB = 1024 ** 3;
 
 /** The caption class on beta, byte for byte: promoting the tag must not touch it. */
-const CAPTION_CLASS = "text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest";
 
 const ui: UISettings = {
   wallpaperId: "hermes",
@@ -121,10 +120,10 @@ describe("Settings exposes a heading structure and a landmark", () => {
   // as a heading. `ai` is the one that already had an h1 — AIModelsStep's, drawn
   // embedded — and still owed its reader the panel's own name.
   const PANELS = [
-    { section: "appearance", titleKey: "settings.appearance", captionKey: "settings.wallpaper" },
-    { section: "ai", titleKey: "settings.providers", captionKey: "settings.providers.title" },
-    { section: "system", titleKey: "settings.system", captionKey: "settings.device" },
-    { section: "telegram", titleKey: "settings.telegram", captionKey: "settings.status" },
+    { section: "appearance", titleKey: "set.look", captionKey: "set.look.picture" },
+    { section: "ai", titleKey: "set.ai", captionKey: "settings.providers.title" },
+    { section: "system", titleKey: "set.health", captionKey: "settings.resources" },
+    { section: "telegram", titleKey: "settings.telegram", captionKey: "set.telegram.makeTitle" },
   ] as const;
 
   for (const panel of PANELS) {
@@ -144,20 +143,22 @@ describe("Settings exposes a heading structure and a landmark", () => {
 
   it("gives the standalone page one h1 — its own title — and a main landmark", async () => {
     openSection("appearance", { asPage: true });
-    const main = await findPanel(true, "settings.title");
+    // The page's own title first: the start page's `main` is on its way out.
+    await screen.findByRole("heading", { level: 2, name: "set.look" });
+    const main = await findPanel(true, "set.title");
     const h1s = screen.getAllByRole("heading", { level: 1 });
     expect(h1s).toHaveLength(1);
-    expect(h1s[0]).toHaveTextContent("settings.title");
-    expect(within(main).getByRole("heading", { level: 2, name: "settings.appearance" })).toBeInTheDocument();
+    expect(h1s[0]).toHaveTextContent("set.title");
+    expect(within(main).getByRole("heading", { level: 2, name: "set.look" })).toBeInTheDocument();
   });
 
   // Named rather than counted, so the case cannot pass on a panel that only
   // rendered a skeleton: this title is AIModelsStep's, drawn embedded, and it is
   // the `h1` the Providers panel carried on beta.
-  it("demotes the embedded Providers title under the panel's own name", async () => {
+  it("has one title on the AI page: what stands in it brings none of its own", async () => {
     openSection("ai");
-    const region = await findPanel(false, "settings.providers");
-    expect(await within(region).findByRole("heading", { level: 2, name: "Connect AI Provider" })).toBeInTheDocument();
+    const region = await findPanel(false, "set.ai");
+    expect(within(region).getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["set.ai"]);
   });
 
   // A phone lands on the section LIST, and that screen is the whole content
@@ -169,8 +170,8 @@ describe("Settings exposes a heading structure and a landmark", () => {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
       render(<SettingsApp ui={ui} asPage />);
       const main = await screen.findByRole("main");
-      expect(within(main).getByRole("heading", { level: 1, name: "settings.title" })).toBeInTheDocument();
-      expect(within(main).getByRole("navigation", { name: "settings.title" })).toBeInTheDocument();
+      expect(within(main).getByRole("heading", { level: 1, name: "set.title" })).toBeInTheDocument();
+      expect(within(main).getByRole("navigation", { name: "set.title" })).toBeInTheDocument();
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
     }
@@ -180,7 +181,7 @@ describe("Settings exposes a heading structure and a landmark", () => {
   // pane opens on an <h1> of its own wherever it is the window itself.
   it("keeps the embedded System Update hero out of the document's h1", async () => {
     openSection("update");
-    await findPanel(false, "settings.systemUpdate");
+    await findPanel(false, "set.update");
     expect(screen.queryAllByRole("heading", { level: 1 })).toHaveLength(0);
   });
 
@@ -189,30 +190,25 @@ describe("Settings exposes a heading structure and a landmark", () => {
   it("keeps the Providers title out of the document's h1 on a Hermes box", async () => {
     serve("hermes");
     openSection("ai");
-    const region = await findPanel(false, "settings.providers");
-    expect(within(region).getByRole("heading", { level: 2, name: "settings.providers" })).toBeInTheDocument();
-    // Named, so this cannot pass on a box that quietly rendered the OpenClaw
-    // pane instead: the title below belongs to HermesProviderConfig alone.
-    expect(await within(region).findByRole("heading", { level: 2, name: "hermesProvider.title" })).toBeInTheDocument();
+    const region = await findPanel(false, "set.ai");
+    expect(within(region).getByRole("heading", { level: 2, name: "set.ai" })).toBeInTheDocument();
+    expect(within(region).queryByRole("heading", { name: "hermesProvider.title" })).not.toBeInTheDocument();
     expect(screen.queryAllByRole("heading", { level: 1 })).toHaveLength(0);
   });
 
   it("marks the open section in the sidebar as the current one", async () => {
     openSection("system");
-    await findPanel(false, "settings.system");
-    const sidebar = screen.getByRole("navigation", { name: "settings.title" });
+    await findPanel(false, "set.health");
+    const sidebar = screen.getByRole("navigation", { name: "set.title" });
     const current = within(sidebar).getAllByRole("button").filter(b => b.getAttribute("aria-current") === "page");
     expect(current).toHaveLength(1);
-    expect(current[0]).toHaveTextContent("settings.system");
+    expect(current[0]).toHaveTextContent("set.health");
   });
 
-  // The whole point of promoting a caption rather than restyling one: the class
-  // string is what paints it, so it has to survive the tag change byte for byte.
-  // A deliberate restyle updates this line and says so in its own diff.
-  it("promotes the caption without changing a single class", async () => {
+  // Every block's heading comes from one part of the kit, so none is styled by hand.
+  it("draws every block's heading with the kit's own class", async () => {
     openSection("appearance");
-    const region = await findPanel(false, "settings.appearance");
-    const caption = within(region).getAllByRole("heading", { level: 3 }).find(h => h.textContent === "settings.wallpaper");
-    expect(caption?.className).toBe(CAPTION_CLASS);
+    const region = await findPanel(false, "set.look");
+    for (const h of region.querySelectorAll("section > .k-sec-head h3")) expect(h).toHaveClass("k-sec-title");
   });
 });

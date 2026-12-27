@@ -50,7 +50,6 @@ function renderDetail(phase: "meta" | "docs" | "done", body?: string) {
       error={null}
       ambiguous={null}
       action={null}
-      breadcrumb="Installed"
       installedNames={new Set([SKILL.id])}
       onBack={() => {}}
       onOpenSkill={() => {}}
@@ -60,7 +59,7 @@ function renderDetail(phase: "meta" | "docs" | "done", body?: string) {
 
 /** The one region that speaks: persistently mounted, `sr-only`. */
 function liveRegion(): HTMLElement {
-  return document.querySelector('p.sr-only[role="status"]') as HTMLElement;
+  return document.querySelector('p.k-sr[role="status"]') as HTMLElement;
 }
 
 beforeEach(() => {
@@ -110,7 +109,7 @@ describe("links in a skill's documentation", () => {
 describe("Documentation section while the phase-2 fetch runs", () => {
   it("shows the label to a sighted owner, not only to a screen reader", () => {
     renderDetail("docs");
-    const label = screen.getAllByText(/Loading documentation/).find((el) => !el.className.includes("sr-only"));
+    const label = screen.getAllByText(/Loading documentation/).find((el) => !el.className.includes("k-sr"));
     expect(label).toBeTruthy();
   });
 
@@ -151,8 +150,7 @@ describe("Documentation section while the phase-2 fetch runs", () => {
         error={null}
         ambiguous={null}
         action={null}
-        breadcrumb="Installed"
-        installedNames={new Set([SKILL.id])}
+          installedNames={new Set([SKILL.id])}
         onBack={() => {}}
         onOpenSkill={() => {}}
       />,

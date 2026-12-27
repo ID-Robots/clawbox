@@ -12,7 +12,7 @@ import {
   uuid,
   type ChatMessage as BaseChatMessage,
 } from '@/lib/chat-history-cache'
-import { useChatToolCalls, ToolCallPills, isImageGenerationTool } from '@/lib/chat-tool-events'
+import { useChatToolCalls, ToolCallPills, isImageGenerationTool, toolCallRecord } from '@/lib/chat-tool-events'
 import { isCodingAgentTool, isCodingStartTool } from '@/lib/use-coding-agent-activity'
 import { isClawdleTool } from '@/lib/clawdle/use-clawdle-chat-cards'
 import { cardsForChat, CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
@@ -95,7 +95,6 @@ import { speechTextFor } from '@/lib/speech-text'
 import { sameSpokenWords, shortSpeechTextFor, shortSpeechTextFromStream } from '@/lib/short-speech-text'
 import { SKILL_CHANGE_EVENT, buildSkillChangeMessage, type SkillChangeEvent } from '@/lib/skill-change-message'
 import { isSentinel, isInterSessionEnvelope } from '@/lib/chat-sentinels'
-import { useModalDialog } from '@/hooks/useModalDialog'
 // ── The harness transport ──
 // One adapter, both editions. This surface asks `caps` what the box can do and
 // `adapter` to do it; the only thing left that knows WHICH harness is running
@@ -119,10 +118,15 @@ import { CHAT_TABS_ROUTE, chatOriginKey, cleanTabLabel, conversationToFollow, is
 import { isRoleAgentId, OPEN_AGENT_ROLE_CHAT_EVENT, roleAgentId, type OpenAgentRoleChatDetail } from '@/lib/agent-roles'
 import { AGENT_ROLES_CHANGED_EVENT, readAgentRoles, roleChatDetail } from '@/components/AgentRolesSection'
 import { HarnessError, type HarnessStatus, type TurnEvent, type TurnResult, type HarnessAdapter, type RoleTabIdentity } from '@/lib/harness/transport'
-import { splitMediaDirectives, splitAssistantMedia, mediaFileName, mediaUrl, isImageMedia, boundedAudio, boundedFiles } from '@/lib/chat-media'
+import { splitMediaDirectives, splitAssistantMedia, mediaFileName, mediaUrl, isAudioMedia, isImageMedia, boundedAudio, boundedFiles, ownAudio } from '@/lib/chat-media'
 import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
+import { ChatNextReplies } from '@/components/ChatReplySuggestions'
+import { useReplySuggestions, type ReplySuggestion, type ReplySuggestionSource } from '@/lib/chat-reply-suggestions'
+import { useDraftWaiting } from '@/lib/chat-email-draft'
 import { samePlainData } from '@/lib/same-plain-data'
 import { RecordingClock, SpeakingReplyLabel, TurnClock } from '@/components/ChatStatusClocks'
+import { ChatMark, ChatConnectingState, ChatEmptyState, ChatReadingState, ChatRestoreRunsChip, ChatStatusLine } from '@/components/ChatStates'
+import { ChatImagePreview } from '@/components/ChatImagePreview'
 // The live final, the pushed append and the history merge, written once for
 // this chat and the full-page one (TASK-1372).
 import {
@@ -319,14 +323,12 @@ const RELOAD_OVERLAY_MAX_RETRIES = 32
 const MODEL_STATE_POLL_MS = 60_000
 const RETRY_DELAY = 3000
 
-const SPINNER_STYLE: React.CSSProperties = { width: 24, height: 24, border: '2px solid rgba(249,115,22,0.2)', borderTopColor: '#f97316', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }
-// The status line's small sibling of SPINNER_STYLE.
 /**
  * The mic button is held to talk: no page scroll, text selection or iOS
  * callout may start under the finger holding it (src/lib/chat-hold-to-talk.ts).
  */
 const HOLD_SURFACE_STYLE: React.CSSProperties = { touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }
-const TURN_SPINNER_STYLE: React.CSSProperties = { width: 12, height: 12, border: '2px solid rgba(249,115,22,0.25)', borderTopColor: '#f97316', borderRadius: '50%', animation: 'spin 0.8s linear infinite', flexShrink: 0 }
+
 
 // The chat used to clip up to two sentences out of every assistant reply into
 // `clawbox-mascot-convo-lines` so the crab could quote them back. It has been
@@ -362,6 +364,8 @@ interface ChatPopupProps {
   orgMember?: boolean
   /** Whether this person's desktop has a Terminal: without one, command cards offer Copy alone. */
   terminal?: boolean
+  /** Where suggested replies come from (chat-reply-suggestions.ts). None: the chat offers none. */
+  replySuggestions?: ReplySuggestionSource
   onOpenFull?: () => void
   onOpenSettingsSection?: (section: 'ai' | 'localAi') => void
   onThinkingChange?: (thinking: boolean) => void
@@ -707,14 +711,6 @@ function countImages(msgs: ChatMessage[]): number {
   return total
 }
 
-// The two controls floating over the full-size preview (download, close).
-const PREVIEW_BUTTON_STYLE: React.CSSProperties = {
-  width: 38, height: 38, borderRadius: 10, border: 'none',
-  background: 'rgba(255,255,255,0.12)', color: '#fff',
-  display: 'flex', alignItems: 'center', justifyContent: 'center',
-  textDecoration: 'none', backdropFilter: 'blur(6px)',
-}
-
 // 420, not the old 400, because of the header. The three selector pills spend
 // ~120px on their own padding, chevrons and gaps, so a 400px panel left ~154px
 // for the three LABELS — and the widest shipped default pairing, "Claude" +
@@ -830,21 +826,7 @@ const tabDomId = (key: string | null) =>
  * tab beside it is itself an activation target. So the BOX is the target and
  * the 10px glyph inside it is only the ink.
  */
-const TAB_CONTROL_STYLE: React.CSSProperties = {
-  background: 'none', border: 'none', padding: 0,
-  marginLeft: 2, marginRight: -2, width: 24, height: 24, borderRadius: 5,
-  display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-  color: 'rgba(255,255,255,0.45)', cursor: 'pointer',
-  transition: 'background 0.15s, color 0.15s',
-}
-const onTabControlEnter = (e: React.MouseEvent<HTMLButtonElement>) => {
-  e.currentTarget.style.color = 'rgba(255,255,255,0.9)'
-  e.currentTarget.style.background = 'rgba(255,255,255,0.12)'
-}
-const onTabControlLeave = (e: React.MouseEvent<HTMLButtonElement>) => {
-  e.currentTarget.style.color = 'rgba(255,255,255,0.45)'
-  e.currentTarget.style.background = 'transparent'
-}
+const TAB_CONTROL_STYLE: React.CSSProperties = { marginLeft: 2, marginRight: -4, width: 24, height: 24, minWidth: 24, minHeight: 24, borderRadius: 6 }
 const TabControlGlyph = () => (
   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
     <path d="M18 6L6 18M6 6l12 12" />
@@ -944,6 +926,10 @@ const VIEWPORT_MARGIN = 8
 const PLACED_MAX_HEIGHT = 'calc(100vh - 60px)'
 /** Less of the screen covered than this is a browser's own bar, not a keyboard. */
 const KEYBOARD_MIN_PX = 100
+
+/** How long the full-screen phone chat takes to come, and to go. */
+export const PHONE_SLIDE_MS = 260
+const phoneSlides = () => !window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
 
 /**
  * Put the floating popup where a drag or a resize has got to, straight onto
@@ -1092,7 +1078,7 @@ function shownCodingCardIds(transcript: HTMLElement | null): string[] {
   return Array.from(transcript.querySelectorAll(CODING_CARD_SELECTOR), el => el.getAttribute('data-run-id') ?? '')
 }
 
-function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, windowInstall, onOpenInWindow, onTabGone }: ChatPopupProps) {
+function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMember = false, terminal = true, replySuggestions, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, windowInstall, onOpenInWindow, onTabGone }: ChatPopupProps) {
   const { t, locale } = useT()
   // A tab opened in a window of its own (see `windowSession`). Fixed for the
   // popup's life: the desktop mounts one popup per window.
@@ -1218,6 +1204,19 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     setFullscreenPref(!fullscreenPref)
   }, [fullscreenPref, setFullscreenPref])
   const [visible, setVisible] = useState(false)
+  // A phone's chat slides away as it came, so it is drawn for that long after
+  // `isOpen` ends: inert, and closed to everything else in here.
+  const [leaving, setLeaving] = useState(false)
+  const [wasOpen, setWasOpen] = useState(isOpen)
+  if (wasOpen !== isOpen) {
+    setWasOpen(isOpen)
+    setLeaving(!isOpen && mobile && visible && phoneSlides())
+  }
+  useEffect(() => {
+    if (!leaving) return
+    const gone = setTimeout(() => setLeaving(false), PHONE_SLIDE_MS)
+    return () => clearTimeout(gone)
+  }, [leaving])
   const [status, setStatus] = useState<'connecting' | 'connected' | 'error'>('connecting')
   // Gateway is canonical; render an empty list until chat.history arrives.
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -1386,6 +1385,9 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     })
   }, [])
   const { toolCalls, applyToolEvent, clearToolCalls } = useChatToolCalls()
+  // What the socket's handlers read: the steps of the turn on screen.
+  const toolCallsRef = useRef(toolCalls)
+  useEffect(() => { toolCallsRef.current = toolCalls }, [toolCalls])
   useEffect(() => {
     if (sending && (streaming || toolCalls.length > 0)) setTurnHeardFrom(true)
   }, [sending, streaming, toolCalls])
@@ -1593,6 +1595,17 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // ever answers.
   const emailSendSeenRef = useRef(false)
   const [isBootstrappingHistory, setIsBootstrappingHistory] = useState(false)
+
+  // Where the answered cards stand. At the end of the transcript while anything
+  // waits, and there still when it is answered (the outcome is announced where
+  // the person is); above the reply once that reply has landed after them.
+  const asksOpen = clarifies.length > 0
+    || questions.some(card => card.status === 'pending')
+    || approvals.some(card => card.status === 'pending')
+  const [asksSettledAt, setAsksSettledAt] = useState<number | null>(null)
+  if (asksOpen ? asksSettledAt !== null : asksSettledAt === null && questions.length + approvals.length > 0) setAsksSettledAt(asksOpen ? null : messages.length)
+  const asksBeforeLast = asksSettledAt !== null && !sending && messages.length > asksSettledAt
+    && messages[messages.length - 1]?.role === 'assistant'
   const [errorMsg, setErrorMsg] = useState('')
   // Was connected, is not now, and is coming back by itself (TASK-3965).
   const [everConnected, setEverConnected] = useState(false)
@@ -1642,10 +1655,6 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // The desktop's one modal-dialog behaviour: focus in, Tab trapped, focus
   // restored, the page behind inerted, and Escape closing THIS and stopping
   // there — which is why the chat's own Escape handler needs no special case.
-  const previewPanelRef = useModalDialog<HTMLDivElement>({
-    open: preview !== null,
-    onClose: closePreview,
-  })
   // The message the full-message panel is showing, or null when it is closed.
   // Only the id lives here: the panel fetches the mail itself when it opens, so
   // no message content is held in this component's state or in the transcript.
@@ -2302,7 +2311,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // The composer a tab was left with: its draft and the turns queued behind
   // its running one. Restored when the tab is shown again, so text typed for
   // one conversation is never sent into another.
-  const tabStashRef = useRef<Map<string, { input: string; queuedSends: QueuedSend[]; attachments: ChatAttachment[]; runId: string | null; voiceTurnKey: string | null; askedTurnKey: string | null; turn?: TurnLine | null }>>(new Map())
+  const tabStashRef = useRef<Map<string, { input: string; queuedSends: QueuedSend[]; attachments: ChatAttachment[]; runId: string | null; voiceTurnKey: string | null; askedTurnKey: string | null; turn?: TurnLine | null; messages?: ChatMessage[] }>>(new Map())
   // Bumped when a closed tab's stash is dropped: the queued-thumbnail sweep
   // runs again on it, since the queue on screen need not change at all.
   const [droppedStashes, setDroppedStashes] = useState(0)
@@ -2724,7 +2733,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // leaves it true over a transcript that is not rendered — and the hook,
   // attached to nothing, would never attach to the one the next open draws.
   const transcriptShown = isOpen && visible
-  const scrollToBottom = useStickToBottom(transcriptRef, transcriptShown)
+  const scrollToBottom = useStickToBottom(transcriptRef, transcriptShown, undefined, mobile)
   useEffect(() => { if (transcriptShown) scrollToBottom() }, [transcriptShown, scrollToBottom])
 
 
@@ -2873,7 +2882,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       if (sessionKeyRef.current === key) setInput(prev => (prev.trim() ? prev : text))
     },
     noteSystem: (key, text) => {
-      if (sessionKeyRef.current === key) setMessages(prev => [...prev, { role: 'system', text, timestamp: Date.now() }])
+      if (sessionKeyRef.current === key) setMessages(prev => [...prev, { role: 'system', text, timestamp: Date.now(), variant: 'success' }])
     },
     shortenedText: tr('localModels.longChat.shortened', localModelsEn['localModels.longChat.shortened']),
     abortTurn: () => adapter.abortTurn(),
@@ -3620,7 +3629,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           const owesStop = fallbackWatchRef.current.settle(signal.runId, answer)
           if (sessionKeyRef.current !== forKey) return
           const notice = modelFallbackNotice(answer, failureWordsRef.current)
-          if (notice) setMessages(prev => [...prev, { role: 'system', timestamp: Date.now(), ...notice }])
+          // Tagged with its run: the read that brings the resent turn's answer keeps it.
+          if (notice) setMessages(prev => [...prev, { role: 'system', timestamp: Date.now(), failedRun: signal.runId, ...notice }])
           else if (owesStop) setMessages(prev => [...prev, stoppedMarker()])
         })
     }
@@ -3886,6 +3896,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
                 audio,
                 ...(files.length ? { files } : {}),
                 ...(finalRun ? { idempotencyKey: finalRun } : {}),
+                ...toolCallRecord(finalRun, toolCallsRef.current),
               }
               setMessages(prev => withAssistantReply(prev, reply, { ownClips: new Set(spokenUrlsRef.current) }))
               // The picture reached us over the socket after all — nothing
@@ -3909,7 +3920,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             // header that says otherwise (a box, 2026-09-17).
             const fallbackNote = describeFallbackReply(runFailureRef.current.settle(payload))
             // Tagged with its run, or the re-read a moment later drops it (`keepFailureNotes`).
-            if (fallbackNote) setMessages(prev => [...prev, { role: 'system', text: fallbackNote, timestamp: Date.now(), ...(typeof payload.runId === 'string' ? { failedRun: payload.runId } : {}) }])
+            if (fallbackNote) setMessages(prev => [...prev, { role: 'system', text: fallbackNote, timestamp: Date.now(), variant: 'notice', ...(typeof payload.runId === 'string' ? { failedRun: payload.runId } : {}) }])
             clearToolCalls()
             runIdRef.current = null
             sendingRef.current = false; setSending(false)
@@ -4045,7 +4056,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
                 message: turnsRef.current.resendable(payload.runId),
               }).then((answer) => {
                 const line = describeChatSwap(answer, failureWordsRef.current)
-                if (line && sessionKeyRef.current === forKey) setMessages(prev => [...prev, { role: 'system', text: line, timestamp: Date.now() }])
+                if (line && sessionKeyRef.current === forKey) setMessages(prev => [...prev, { role: 'system', text: line, timestamp: Date.now(), variant: 'notice', ...(typeof payload.runId === 'string' ? { failedRun: payload.runId } : {}) }])
               })
               // A model the provider no longer offers to this account — see ChatApp.
               const notOffered = fallbackWatchRef.current.fromChatError(settledError?.runId ?? payload.runId, failureContext, payload.errorMessage)
@@ -4397,6 +4408,9 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     | { key: string; phase: 'failed'; kind: RestoreFailureKind }
     | null
   >(null)
+  // Has the conversation on screen been read yet? Until it has, an empty list
+  // is not an empty conversation, and the greeting must not say it is.
+  const [transcriptRead, setTranscriptRead] = useState(false)
   const loadHistory = useCallback(async (opts?: { restore?: boolean; change?: { moved: boolean } }) => {
     // A harness with no durable transcript has nothing to replay. Returning
     // before the bootstrap bookkeeping rather than calling and catching keeps
@@ -4471,6 +4485,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         if (mightAutoGreet) setIsBootstrappingHistory(false)
         return
       }
+      setTranscriptRead(true)
       // Any read of this conversation that answers ends a restore's wait or
       // failure — including a later ordinary one, once the gateway is free.
       setRestoreState(prev => (prev && prev.key === keyAtCall ? null : prev))
@@ -4702,7 +4717,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
    * cancelled here: the two history-refetch timers, the picture wait, the
    * queued turns (stashed with the tab, not dropped).
    */
-  const switchSession = useCallback(async (key: string, opts?: { auto?: boolean }) => {
+  const switchSession = useCallback(async (key: string, opts?: { auto?: boolean; fresh?: boolean }) => {
     if (!key || key === sessionKeyRef.current) return
     // A tab picked here is the owner's own answer to "where am I": an arrival
     // still waiting on the box is settled by it, and the box's record as of
@@ -4724,7 +4739,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // The status line of a run left going rides with it too: its clock counts
     // from when the turn started, not from when the owner came back (TASK-2494).
     const turn = sendingRef.current && turnLineRef.current.startedAt > 0 ? { ...turnLineRef.current, verb: turnVerbRef.current } : null
-    if (oldKey) tabStashRef.current.set(oldKey, { input, queuedSends, attachments, runId: runIdRef.current, voiceTurnKey: voiceTurnKeyRef.current, askedTurnKey: askedTurnKeyRef.current, turn })
+    if (oldKey) tabStashRef.current.set(oldKey, { input, queuedSends, attachments, runId: runIdRef.current, voiceTurnKey: voiceTurnKeyRef.current, askedTurnKey: askedTurnKeyRef.current, turn, messages: messagesRef.current })
     voiceTurnKeyRef.current = null
     // Rides with the tab for the same reason: a question typed in THIS tab and
     // still running is owed its clip when the owner comes back, and a single
@@ -4769,6 +4784,17 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // Blanks the view and marks the greet done, so an empty new tab does not
     // greet itself with an unasked-for "hi".
     clearTranscript()
+    // A tab the + has just made is empty by construction; any other one is
+    // empty only once its read says so.
+    setTranscriptRead(opts?.fresh === true)
+    // A tab the owner comes back to shows what it held when they left, at
+    // once; the read below then adds what the box has gained since. Without
+    // the clips this chat made: clearTranscript has just released them.
+    const held = tabStashRef.current.get(key)?.messages
+    if (held?.length) {
+      messagesRef.current = held.map(m => m.audio?.some(src => src.startsWith('blob:')) ? { ...m, audio: m.audio.filter(src => !src.startsWith('blob:')) } : m)
+      setMessages(messagesRef.current)
+    }
     const connectionSignal = connectionAbortRef.current?.signal
     void subscribeSessionApprovals(wsRequest, key, (replay, forKey) => {
       if (forKey !== sessionKeyRef.current) return
@@ -4876,7 +4902,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         seq: nextSeq,
       }]
     })
-    await switchSession(key)
+    await switchSession(key, { fresh: true })
     return sessionKeyRef.current === key ? key : null
   }, [adapter, switchSession, t, markTabsDirty, pinned])
   useEffect(() => { newTabRef.current = newTab }, [newTab])
@@ -7302,7 +7328,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // the box must not move this turn — queued until the gateway answers — or
     // the owner into another conversation afterwards (TASK-1364).
     followPendingRef.current = false
-    // Pictures render in the bubble; everything else keeps its 📎 line, because
+    // Pictures and sound render in the bubble; everything else keeps its 📎 line, because
     // a document has nothing to show and a caption alone would refer to nothing.
     //
     // Tested on the STAGED PATH, not on the browser's MIME type, so that the
@@ -7310,8 +7336,9 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // the same decision. Two different tests here would mean an image that is a
     // thumbnail until you reload and a filename afterwards.
     const images = sendAttachments.filter(a => isImageMedia(a.path)).map(a => mediaUrl(a.path))
+    const audio = ownAudio(sendAttachments.map(a => a.path))
     const fileNames = sendAttachments
-      .filter(a => !isImageMedia(a.path))
+      .filter(a => !isImageMedia(a.path) && !isAudioMedia(a.path))
       .map(a => `📎 ${a.name}`)
       .join('\n')
     const displayText = [fileNames, text].filter(Boolean).join('\n')
@@ -7320,7 +7347,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // reconcile recognises the server's copy of this exact turn. Text cannot
     // do that job here — `displayText` carries the 📎 filenames while the
     // gateway stores and returns the prompt alone.
-    setMessages(prev => [...prev, { role: 'user', text: displayText, timestamp: Date.now(), idempotencyKey, images }])
+    setMessages(prev => [...prev, { role: 'user', text: displayText, timestamp: Date.now(), idempotencyKey, images, ...(audio.length ? { audio } : {}) }])
     sendingRef.current = true
     setSending(true)
     applyStreaming('')
@@ -8414,7 +8441,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     const el = inputRef.current
     if (!el) return
     el.style.height = 'auto'
-    if (input && el.scrollHeight > 0) el.style.height = Math.min(el.scrollHeight, 100) + 'px'
+    if (input && el.scrollHeight > 0) el.style.height = Math.min(el.scrollHeight, 160) + 'px'
   }, [input])
 
   // Listen for skill installs — flag for /new after reconnect
@@ -8611,6 +8638,35 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     e.stopPropagation()
   }, [])
 
+  // Suggested replies under the newest answer. A decision that waits, a
+  // failure, a picture on its way or words in the composer put them aside.
+  const draftWaiting = useDraftWaiting(replySuggestions && messages.findLast(m => m.role === 'assistant')?.text)
+  const replies = useReplySuggestions({
+    source: replySuggestions,
+    chat: activeTabKey ?? mainSessionKey,
+    sessionKey: sessionKeyRef,
+    messages,
+    busy: sending || !!streaming || queuedSends.length > 0,
+    aside: isBootstrappingHistory || status === 'error' || goneRole !== null || reloadingSkill || restoreState !== null
+      || clarifies.length > 0 || questions.some(card => card.status === 'pending' && card.expiresAtMs > questionNow) || actionableApprovals.length > 0
+      || emailBatches.some(card => card.status !== 'settled') || draftWaiting
+      || longChat.offer !== null || longChat.shorteningSince > 0 || generatingImage || drawing
+      || input.trim() !== '' || attachments.length > 0 || voice.state !== 'idle',
+  })
+  const sendReply = (reply: ReplySuggestion, keyboard: boolean) => {
+    if (!replies.take()) return
+    stopSpokenReply()
+    enqueueRun(reply.send, { asked: true })
+    if (keyboard) inputRef.current?.focus()
+  }
+  const editReply = (reply: ReplySuggestion) => {
+    setInput(reply.send)
+    const el = inputRef.current
+    // In the press itself: a phone opens its keyboard for nothing else.
+    el?.focus()
+    requestAnimationFrame(() => el?.setSelectionRange(reply.send.length, reply.send.length))
+  }
+
   // The Create planner is a window of its own (PopoutWindow, portalled to the
   // body), so it stays up with the conversation closed: the desktop's `+`
   // tile and the Coding Agent's Create open the planner, not the chat. The
@@ -8619,7 +8675,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // fragment), so opening or closing the chat never remounts the planner and
   // never throws away what is being typed in it.
   // The call goes on without the chat it was placed from: same place in both.
-  if (!isOpen) return <><NewAppCardSlot card={newApp} />{chatCall.view}</>
+  if (!isOpen && !leaving) return <><NewAppCardSlot card={newApp} />{chatCall.view}</>
 
   // Default position: centred above the mascot when there is room, clamped to
   // an 8px viewport gutter when the mascot is near an edge. This must follow
@@ -8672,61 +8728,43 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         title={tr('chat.attachFile', 'Attach file')}
         aria-label={tr('chat.attachFile', 'Attach file')}
         data-testid="chat-attach"
-        style={{
-          width: 36, height: 36, borderRadius: 10, border: 'none',
-          background: 'rgba(255,255,255,0.06)', color: 'rgba(255,255,255,0.4)',
-          cursor: canWrite ? 'pointer' : 'default',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          flexShrink: 0, transition: 'all 0.15s',
-        }}
-        onMouseEnter={(e) => { if (canWrite) { e.currentTarget.style.background = 'rgba(249,115,22,0.15)'; e.currentTarget.style.color = '#f97316' } }}
-        onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; e.currentTarget.style.color = 'rgba(255,255,255,0.4)' }}
+        className="chat-tool"
       >
         <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 20 }}>attach_file</span>
       </button>
     )
   )
+  // A press that takes the focus off the composer closes a phone's keyboard, and
+  // the whole chat moved by its height in the moment the message went out.
+  const keepKeyboard = mobile ? (e: React.MouseEvent) => e.preventDefault() : undefined
+  // While a turn runs: Stop, and Send beside it once there is something to put
+  // in line — a phone has no other way to queue a message it has typed.
+  const hasDraft = input.trim().length > 0 || attachments.length > 0
   const renderSendButton = () => (
-    sending && !(openQuestion && (input.trim() || attachments.length > 0)) ? (
-      <button
-        onClick={abort}
-        title={t("chat.stop")}
-        aria-label={t("chat.stop")}
-        data-testid="chat-stop"
-        style={{
-          width: 36, height: 36, borderRadius: 10, border: 'none',
-          background: 'rgba(239,68,68,0.2)', color: '#ef4444',
-          cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-          flexShrink: 0, transition: 'background 0.15s',
-        }}
-        onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(239,68,68,0.35)'}
-        onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(239,68,68,0.2)'}
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-          <rect x="6" y="6" width="12" height="12" rx="2" />
-        </svg>
-      </button>
-    ) : (
-      <button
-        onClick={sendMessage}
-        disabled={(!input.trim() && attachments.length === 0) || status === 'error' || goneRole !== null}
-        title={t("chat.send")}
-        aria-label={t("chat.send")}
-        data-testid="chat-send"
-        style={{
-          width: 36, height: 36, borderRadius: 10, border: 'none',
-          background: (input.trim() || attachments.length > 0) && !goneRole ? 'linear-gradient(135deg, #f97316, #ea580c)' : 'rgba(255,255,255,0.06)',
-          color: (input.trim() || attachments.length > 0) && !goneRole ? '#fff' : 'rgba(255,255,255,0.2)',
-          cursor: (input.trim() || attachments.length > 0) && !goneRole ? 'pointer' : 'default',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          flexShrink: 0, transition: 'all 0.15s',
-        }}
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M22 2L11 13M22 2l-7 20-4-9-9-4z" />
-        </svg>
-      </button>
-    )
+    <>
+      {/* With a question open, words written over it take it back and go out at once (TASK-3977): Send stands alone. */}
+      {sending && !(openQuestion && hasDraft) && (
+        <button onClick={abort} title={t("chat.stop")} aria-label={t("chat.stop")} data-testid="chat-stop" className="chat-send" data-stop="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <rect x="6" y="6" width="12" height="12" rx="2" />
+          </svg>
+        </button>
+      )}
+      {(!sending || hasDraft) && (
+        <button
+          onMouseDown={keepKeyboard}
+          onClick={sendMessage}
+          disabled={!hasDraft || status === 'error' || goneRole !== null}
+          title={t("chat.send")}
+          aria-label={t("chat.send")}
+          data-testid="chat-send"
+          className="chat-send"
+          data-ready={(hasDraft && status !== 'error' && !goneRole) || undefined}
+        >
+          <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 21 }}>arrow_upward</span>
+        </button>
+      )}
+    </>
   )
   // Keep recording/transcription controls reachable even if a draft changes.
   // Landscape only: portrait now carries the microphone in the primary row
@@ -8788,10 +8826,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         aria-controls={open ? 'chat-composer-options' : undefined}
         data-testid="composer-options-toggle"
         className="chat-composer-options-toggle"
-        style={{
-          background: open ? 'rgba(249,115,22,0.2)' : 'rgba(255,255,255,0.06)',
-          color: open ? '#f97316' : portraitComposer ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.4)',
-        }}
+        style={open ? { background: 'var(--chat-accent-tint)', color: 'var(--chat-accent-ink)' } : { background: 'transparent' }}
       >
         {portraitComposer ? (
           <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 24 }}>add</span>
@@ -9129,8 +9164,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           style={large ? HOLD_SURFACE_STYLE : {
             ...HOLD_SURFACE_STYLE,
             width: 36, height: 36, borderRadius: 10, border: 'none',
-            background: heldToSend ? 'rgba(239,68,68,0.4)' : 'rgba(239,68,68,0.25)', color: '#ef4444',
-            boxShadow: heldToSend ? '0 0 0 3px rgba(239,68,68,0.35)' : undefined,
+            background: 'var(--chat-bad)', color: '#fff',
+            boxShadow: heldToSend ? '0 0 0 3px var(--chat-bad-edge)' : undefined,
             cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
             flexShrink: 0,
           }}
@@ -9179,22 +9214,84 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         aria-keyshortcuts={HOLD_TO_TALK_KEY}
         data-testid="voice-record"
         data-size="compact"
-        style={{
-          ...HOLD_SURFACE_STYLE,
-          width: 36, height: 36, borderRadius: 10, border: 'none',
-          background: 'rgba(255,255,255,0.06)',
-          color: voice.state === 'transcribing' ? '#f97316' : 'rgba(255,255,255,0.4)',
-          cursor: canWrite && !callUp && voice.state === 'idle' ? 'pointer' : 'default',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          flexShrink: 0, transition: 'all 0.15s',
-        }}
-        onMouseEnter={(e) => { if (canWrite && voice.state === 'idle') { e.currentTarget.style.background = 'rgba(249,115,22,0.15)'; e.currentTarget.style.color = '#f97316' } }}
-        onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; if (voice.state !== 'transcribing') e.currentTarget.style.color = 'rgba(255,255,255,0.4)' }}
+        className="chat-tool"
+        style={{ ...HOLD_SURFACE_STYLE, ...(voice.state === 'transcribing' ? { color: 'var(--chat-accent-ink)', opacity: 1 } : {}) }}
       >
         <span className="material-symbols-rounded" style={{ fontSize: 20 }}>{icon}</span>
       </button>
     )
   }
+
+  // One row of the transcript. Keyed by position, as the bubbles always were.
+  const renderRow = (msg: ChatMessage, i: number) => {
+          const longKey = `${i}:${msg.timestamp}`;
+          // Which model actually answered, as the turn recorded it. The header
+          // pills are a request; this is the record — the one thing on screen
+          // that settles "which model are you" after a mid-conversation
+          // switch. Provider by its full display name, model by its full id —
+          // a record, so nothing is trimmed off it; nothing when not recorded.
+          const served = msg.role === 'assistant' && msg.model
+            ? `${msg.provider ? `${hermesProviderName(msg.provider)} · ` : ''}${msg.model}`
+            : null;
+          const hasAudio = (msg.audio?.length ?? 0) > 0;
+          return (
+            <Fragment key={i}>
+            <ChatMessageRow
+              msg={msg}
+              longKey={longKey}
+              expanded={expandedLong.has(longKey)}
+              onToggleExpand={toggleLongMessage}
+              served={served}
+              t={t}
+              onPreview={setPreview}
+              onOpenEmail={setOpenEmailUid}
+              // Only a bubble with a player reads the notes: the rest get one
+              // constant, so a note landing on today's reply leaves them alone.
+              cloudSpoken={hasAudio ? cloudSpoken : NO_AUDIO_NOTES}
+              autoplayBlocked={hasAudio ? autoplayBlocked : NO_AUDIO_NOTES}
+              onOpenProviders={openProvidersFromNotice}
+              onSwitchTo={switchFromNotice}
+              terminal={terminal}
+            />
+            {chatCall.cardsAfter(i)}
+            </Fragment>
+          );
+  }
+  // What the assistant asked, beside the turn that asked it (`asksBeforeLast`).
+  const asks = <>
+        {/* Attached to the IN-FLIGHT turn, next to the pills, and never to a
+            message: see the note on `clarifies` above for why this is the one
+            thing a turn produces that is deliberately not persisted. */}
+        {!reloadingSkill && clarifies.map(card => (
+          <ClarifyPrompt key={card.requestId} card={card} onAnswer={answerClarify} />
+        ))}
+
+        {/* The agent's own `ask_user` question, one card per request.
+            OpenClaw only, and not by a harness check here but by construction:
+            they arrive on the gateway socket, and a Hermes box raises none —
+            its equivalent is the clarify card above. Beside the clarifies for
+            the same reason they sit there: this is the turn STOPPING to ask,
+            not something it has already done. */}
+        {!reloadingSkill && questions.map(card => (
+          <AskUserPrompt key={card.id} card={card} nowMs={questionNow} onAnswer={answerQuestion} />
+        ))}
+
+        {/* Operator approvals, one card each, beside the mail they resemble.
+            OpenClaw only, and not by a harness check here but by construction:
+            they arrive on the gateway socket, and a Hermes box has none — its
+            own approvals are answered by `hermes-dashboard-turn.ts` the moment
+            they are raised, so there is never one of these waiting there. */}
+        {!reloadingSkill && approvals.map(card => (
+          <ApprovalPrompt
+            key={card.id}
+            card={card}
+            nowMs={approvalNow}
+            onDecide={decideApproval}
+            pendingCount={actionableApprovals.length}
+            onAllowAll={allowAllApprovals}
+          />
+        ))}
+  </>
 
   return (
     <>
@@ -9202,12 +9299,14 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     {chatCall.view}
     <div
       data-testid="chat-popup"
+      className="chat-surface"
       // A window the Screenshot overlay can pick, like an app window (TASK-3648)
       // — on the desktop: a phone's full-screen chat is the screen, not a window.
       data-chat-window={mobile ? undefined : ''}
       // Hook for the phone-sized touch targets in globals.css (.chat-mobile).
       data-chat-mobile={mobile || undefined}
       data-chat-portrait={portraitComposer || undefined}
+      inert={leaving}
       ref={popupRef}
       // On the CAPTURE phase: the header, the pills and the composer all stop
       // their own pointer events, and a click that raises no surface is a click
@@ -9220,7 +9319,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         position: 'fixed',
         ...posStyle,
         ...(panelMode
-          ? { width: tablet ? tabletPanelWidth : drawnPanelWidth ?? panelWidth ?? undefined, minWidth: MIN_CHAT_WIDTH, height: 'auto', maxHeight: 'none', borderRadius: 16 }
+          ? { width: tablet ? tabletPanelWidth : drawnPanelWidth ?? panelWidth ?? undefined, minWidth: MIN_CHAT_WIDTH, height: 'auto', maxHeight: 'none', borderRadius: 18 }
           : mobile
             ? {
                 width: 'auto', height: 'auto', maxHeight: 'none', borderRadius: 0,
@@ -9258,7 +9357,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
                     : trayMode
                     ? `calc(100vh - ${77 + barInset}px)`
                     : `calc(100vh - ${182 + barInset}px)`,
-                borderRadius: 16,
+                borderRadius: 18,
               }),
         // The docked panel owns its strip and stays above the windows beside
         // it; the floating popup takes the place in the focus order the desktop
@@ -9274,22 +9373,24 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           ? DESKTOP_LAYERS.phoneChat
           : panelMode || mobile ? DESKTOP_LAYERS.chat : floatingZIndex ?? DESKTOP_LAYERS.chat,
         overflow: 'hidden',
-        boxShadow: mobile ? 'none' : '0 8px 40px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.08)',
-        background: '#0d1117',
+        boxShadow: mobile ? 'none' : 'var(--chat-shadow)',
+        background: 'var(--chat-ground)',
         display: 'flex',
         flexDirection: 'column',
         transformOrigin,
-        opacity: visible ? 1 : 0,
+        // A phone's comes over the screen whole: faded in as well, it showed the
+        // desktop through itself all the way up.
+        opacity: visible || mobile ? 1 : 0,
         // Resting transform. On desktop the entrance is driven by the
         // `clawChatBurstIn` keyframes below (a spring burst OUT of the mascot
         // with an overshoot, a tilt-wobble and an orange energy-glow flash),
         // which override this while playing and settle back onto scale(1).
-        // Mobile keeps its clean slide-up; a drag pins it to the resting state
+        // Mobile slides up, and down again; a drag pins it to the resting state
         // — and keeps it there until the chat is next opened, so the render
         // after a drop does not put the burst back and play it again.
         transform: visible ? 'scale(1) translateY(0)' : (mobile ? 'translateY(100%)' : 'scale(0.72) translateY(14px)'),
         animation: (visible && !mobile && !dragRef.current && !burstTakenByDragRef.current)
-          ? 'clawChatBurstIn 0.62s cubic-bezier(0.34, 1.56, 0.64, 1) both'
+          ? 'clawChatBurstIn 0.3s var(--ease-emphasis) both'
           : undefined,
         // Mobile / drag still use a transition; the desktop entrance is the
         // keyframe animation, so we only transition opacity there to avoid
@@ -9297,29 +9398,22 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         transition: dragRef.current
           ? 'none'
           : mobile
-            ? 'opacity 0.2s ease, transform 0.42s cubic-bezier(0.22, 1.28, 0.36, 1)'
+            // No overshoot: springing past the edge showed a strip of the desktop.
+            ? (phoneSlides() ? `transform ${PHONE_SLIDE_MS}ms cubic-bezier(0.32, 0.72, 0, 1)` : 'none')
             : 'opacity 0.18s ease',
         pointerEvents: visible ? 'auto' : 'none',
         willChange: 'transform, opacity',
       }}
     >
       <ChatDropOverlay active={drop.dragActive} t={t} />
-      {/* Spring burst out of the mascot: overshoot + tilt-wobble, transform +
-          opacity only. transform-origin (set on the container) pins it to where
-          the crab is. The previous version also tweened filter:blur/brightness/
-          drop-shadow every frame — a full-layer repaint per frame that dropped
-          frames on the Jetson iGPU (esp. while chat is connecting). The
-          transform spring already carries the "erupt and settle" feel. */}
+      {/* The popup grows out of the mascot (transform-origin on the container)
+          and is there: no overshoot, no tilt. It opens many times a day, and the
+          entrance only has to say where it came from. Transform and opacity
+          alone — a filter tween repaints the whole layer every frame, which
+          dropped frames on the Jetson iGPU. */}
       <style>{`@keyframes clawChatBurstIn {
-        0%   { opacity: 0; transform: scale(0.12) translateY(38px) rotate(-8deg); }
-        45%  { opacity: 1; transform: scale(1.08) translateY(-6px) rotate(2.4deg); }
-        65%  { transform: scale(0.965) translateY(3px) rotate(-1.4deg); }
-        82%  { transform: scale(1.015) translateY(-1px) rotate(0.5deg); }
-        100% { opacity: 1; transform: scale(1) translateY(0) rotate(0deg); }
-      }
-      @keyframes clawImageGenPulse {
-        0%, 100% { opacity: 0.45; transform: scale(0.92); }
-        50%      { opacity: 1;    transform: scale(1.08); }
+        from { opacity: 0; transform: scale(0.94) translateY(14px); }
+        to   { opacity: 1; transform: scale(1) translateY(0); }
       }
       @keyframes clawHeaderPulse {
         0%, 100% { opacity: 1; }
@@ -9362,7 +9456,6 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           activity={stripActivity}
           summary={!composerOptionsOpen ? pillSummary : undefined}
         >
-          <CallButton call={chatCall} size={32} />
           {renderViewControls(32)}
         </ChatHeaderStrip>
       )}
@@ -9375,11 +9468,11 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           onOpenMenu={() => setPhoneMenuOpen(true)}
           title={messages.length > 0 ? activeTabLabel : undefined}
           activity={stripActivity}
-          action={chatCall.available ? <CallButton call={chatCall} size={44} /> : undefined}
         />
       )}
       <div
         data-testid="chat-header"
+        className="chat-header"
         id={HEADER_REGION_ID + idSuffix}
         // Out of the layout AND the accessibility tree while folded, never just
         // transparent; the strip's toggle is how both get it back.
@@ -9387,15 +9480,13 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         onPointerDown={mobile || panelMode ? undefined : onDragStart}
         style={{
           flexShrink: 0,
-          minHeight: 40,
+          minHeight: 46,
           display: headerHidden ? 'none' : 'flex',
           alignItems: 'center',
           // The phone header carries two more controls outside fullscreen; a
           // tighter gap keeps the tab its room on a 360px screen.
-          gap: mobile && !fullscreenChat ? 4 : 8,
-          padding: '0 8px 0 14px',
-          background: 'rgba(0,0,0,0.2)',
-          borderBottom: '1px solid rgba(255,255,255,0.06)',
+          gap: 2,
+          padding: '0 9px 0 10px',
           userSelect: 'none',
           cursor: mobile || panelMode ? 'default' : 'grab',
           touchAction: 'none',
@@ -9440,14 +9531,13 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
                     // plate as a long one: without it every tab was exactly as
                     // wide as its text, and the whole strip re-flowed the moment
                     // a tab was renamed from the owner's first message.
-                    padding: '4px 8px', borderRadius: 8, minWidth: 92, maxWidth: 150, minHeight: 24,
-                    background: active && tabs.length > 0 ? 'rgba(255,255,255,0.08)' : 'transparent',
-                    color: active ? 'rgba(255,255,255,0.9)' : 'rgba(255,255,255,0.5)',
-                    fontSize: 12, fontWeight: 600, letterSpacing: 0.2,
+                    padding: '3px 10px', borderRadius: 9, minWidth: 92, maxWidth: 170, minHeight: 26,
+                    // Alone, main wears no plate: it is the title.
+                    ...(active && tabs.length === 0 && !windowSession ? { background: 'transparent' } : {}),
+                    color: active ? 'var(--chat-ink)' : 'var(--chat-ink-3)',
+                    fontSize: 13, fontWeight: 600,
                     userSelect: 'none', transition: 'background 0.15s, color 0.15s',
                   }}
-                  onMouseEnter={(e) => { if (switchable) { e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; e.currentTarget.style.color = 'rgba(255,255,255,0.8)' } }}
-                  onMouseLeave={(e) => { if (!active) { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'rgba(255,255,255,0.5)' } }}
                 >
                   <div
                     role="tab"
@@ -9499,10 +9589,10 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
                     }}
                   >
                     {busy && (
-                      <span data-testid="chat-tab-busy" aria-hidden="true" style={{ width: 6, height: 6, borderRadius: '50%', background: '#f97316', flexShrink: 0, animation: 'clawHeaderPulse 1.2s ease-in-out infinite' }} />
+                      <span data-testid="chat-tab-busy" aria-hidden="true" style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--chat-accent)', flexShrink: 0, animation: 'clawHeaderPulse 1.2s ease-in-out infinite' }} />
                     )}
                     {!busy && unread && (
-                      <span data-testid="chat-tab-unread" aria-hidden="true" style={{ width: 6, height: 6, borderRadius: '50%', background: '#22c55e', flexShrink: 0 }} />
+                      <span data-testid="chat-tab-unread" aria-hidden="true" style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--chat-ok)', flexShrink: 0 }} />
                     )}
                     <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flex: 1 }}>{tab.label}</span>
                   </div>
@@ -9519,9 +9609,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
                       aria-label={t('chat.tabClose')}
                       title={t('chat.tabClose')}
                       data-testid="chat-tab-close"
+                      className="chat-icon-button"
                       style={TAB_CONTROL_STYLE}
-                      onMouseEnter={onTabControlEnter}
-                      onMouseLeave={onTabControlLeave}
                     >
                       <TabControlGlyph />
                     </button>
@@ -9546,12 +9635,10 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
                       aria-label={t('chat.tabRestart')}
                       title={t('chat.tabRestart')}
                       data-testid="chat-tab-restart"
-                      className="claw-tab-hover-close"
+                      className="claw-tab-hover-close chat-icon-button"
                       style={TAB_CONTROL_STYLE}
-                      onMouseEnter={onTabControlEnter}
-                      onMouseLeave={onTabControlLeave}
                     >
-                      <TabControlGlyph />
+                      <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 15 }}>restart_alt</span>
                     </button>
                   )}
                 </div>
@@ -9564,13 +9651,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             onPointerDown={stopHeaderDrag}
             onClick={() => { onOpenFull(); onClose() }}
             title={tr('chat.openFullUi', 'Open full UI')}
-            style={{
-              background: 'none', border: 'none', color: 'rgba(255,255,255,0.4)',
-              cursor: 'pointer', padding: 4, borderRadius: 6,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}
-            onMouseEnter={(e) => { e.currentTarget.style.color = '#fff'; e.currentTarget.style.background = 'rgba(255,255,255,0.1)' }}
-            onMouseLeave={(e) => { e.currentTarget.style.color = 'rgba(255,255,255,0.4)'; e.currentTarget.style.background = 'none' }}
+            className="chat-icon-button"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M8 3H5a2 2 0 00-2 2v3m18 0V5a2 2 0 00-2-2h-3m0 18h3a2 2 0 002-2v-3M3 16v3a2 2 0 002 2h3" />
@@ -9587,21 +9668,13 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             title={t('chat.openInWindow')}
             aria-label={t('chat.openInWindow')}
             data-testid="chat-open-in-window"
-            style={{
-              background: 'none', border: 'none', color: 'rgba(255,255,255,0.4)',
-              cursor: 'pointer', padding: 4, borderRadius: 6,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}
-            onMouseEnter={(e) => { e.currentTarget.style.color = '#fff'; e.currentTarget.style.background = 'rgba(255,255,255,0.1)' }}
-            onMouseLeave={(e) => { e.currentTarget.style.color = 'rgba(255,255,255,0.4)'; e.currentTarget.style.background = 'none' }}
+            className="chat-icon-button"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6M15 3h6v6M10 14L21 3" />
             </svg>
           </button>
         )}
-        {/* On a phone's strip the button is up there already. */}
-        {!fullscreenChat && <CallButton call={chatCall} size={mobile ? 40 : undefined} onPointerDown={stopHeaderDrag} />}
         {/* New tabs open on the main chat's strip; a tab's own window holds one. */}
         {!pinned && (
         <button
@@ -9613,13 +9686,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           title={t('chat.tabNew')}
           aria-label={t('chat.tabNew')}
           data-testid="chat-new-tab"
-          style={{
-            background: 'none', border: 'none', color: 'rgba(255,255,255,0.4)',
-            cursor: 'pointer', padding: 4, borderRadius: 6,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-          }}
-          onMouseEnter={(e) => { e.currentTarget.style.color = '#fff'; e.currentTarget.style.background = 'rgba(255,255,255,0.1)' }}
-          onMouseLeave={(e) => { e.currentTarget.style.color = 'rgba(255,255,255,0.4)'; e.currentTarget.style.background = 'none' }}
+          className="chat-icon-button"
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
             <path d="M12 5v14M5 12h14" />
@@ -9637,13 +9704,9 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
               title={t('agentRoles.chatMenu')}
               aria-label={t('agentRoles.chatMenu')}
               data-testid="chat-new-tab-roles"
-              style={{
-                background: roleMenuOpen ? 'rgba(255,255,255,0.1)' : 'none', border: 'none', color: roleMenuOpen ? '#fff' : 'rgba(255,255,255,0.4)',
-                cursor: 'pointer', padding: '4px 2px', borderRadius: 6,
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-              }}
-              onMouseEnter={(e) => { e.currentTarget.style.color = '#fff'; e.currentTarget.style.background = 'rgba(255,255,255,0.1)' }}
-              onMouseLeave={(e) => { if (roleMenuOpen) return; e.currentTarget.style.color = 'rgba(255,255,255,0.4)'; e.currentTarget.style.background = 'none' }}
+              className="chat-icon-button"
+              data-on={roleMenuOpen}
+              style={{ minWidth: 18 }}
             >
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M6 9l6 6 6-6" />
@@ -9664,8 +9727,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
                 style={{
                   position: 'absolute', top: 'calc(100% + 6px)', right: 0, zIndex: 30,
                   minWidth: 210, maxWidth: 280, maxHeight: 320, overflowY: 'auto', padding: 4,
-                  background: '#161b22', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 10,
-                  boxShadow: '0 8px 24px rgba(0,0,0,0.45)', cursor: 'default',
+                  background: 'var(--chat-raised-2)', border: '1px solid var(--chat-line-2)', borderRadius: 10,
+                  boxShadow: 'var(--chat-shadow-pop)', cursor: 'default',
                 }}
               >
                 {chatRoles.map(role => (
@@ -9674,15 +9737,13 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
                     type="button"
                     data-testid={`chat-role-${role.id}`}
                     onClick={() => { setRoleMenuOpen(false); void openRoleChat(roleChatDetail(role)) }}
+                    className="chat-icon-button"
                     style={{
-                      width: '100%', display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px',
-                      border: 'none', borderRadius: 7, background: 'none', color: 'rgba(255,255,255,0.85)',
-                      fontFamily: 'inherit', fontSize: 13, textAlign: 'left', cursor: 'pointer',
+                      width: '100%', justifyContent: 'flex-start', gap: 8, padding: '7px 10px',
+                      color: 'var(--chat-ink)', fontSize: 13, textAlign: 'left',
                     }}
-                    onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.08)' }}
-                    onMouseLeave={(e) => { e.currentTarget.style.background = 'none' }}
                   >
-                    <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 18, color: '#f97316', flexShrink: 0 }}>{role.icon}</span>
+                    <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 18, color: 'var(--chat-accent-ink)', flexShrink: 0 }}>{role.icon}</span>
                     <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{t('agentRoles.chatWith', { name: role.name })}</span>
                   </button>
                 ))}
@@ -9698,13 +9759,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             onPointerDown={stopHeaderDrag}
             onClick={() => togglePanelMode('left')}
             title={tr('chat.dockToLeft', 'Dock to left')}
-            style={{
-              background: 'none', border: 'none', color: 'rgba(255,255,255,0.4)',
-              cursor: 'pointer', padding: 4, borderRadius: 6,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}
-            onMouseEnter={(e) => { e.currentTarget.style.color = '#fff'; e.currentTarget.style.background = 'rgba(255,255,255,0.1)' }}
-            onMouseLeave={(e) => { e.currentTarget.style.color = 'rgba(255,255,255,0.4)'; e.currentTarget.style.background = 'none' }}
+            className="chat-icon-button"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <rect x="3" y="3" width="18" height="18" rx="2" />
@@ -9717,15 +9772,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             onPointerDown={stopHeaderDrag}
             onClick={() => togglePanelMode('right')}
             title={panelMode ? tr('chat.undockPanel', 'Undock panel') : tr('chat.dockToRight', 'Dock to right')}
-            style={{
-              background: panelMode ? 'rgba(249,115,22,0.2)' : 'none',
-              border: 'none',
-              color: panelMode ? '#f97316' : 'rgba(255,255,255,0.4)',
-              cursor: 'pointer', padding: 4, borderRadius: 6,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}
-            onMouseEnter={(e) => { e.currentTarget.style.color = panelMode ? '#f97316' : '#fff'; e.currentTarget.style.background = panelMode ? 'rgba(249,115,22,0.3)' : 'rgba(255,255,255,0.1)' }}
-            onMouseLeave={(e) => { e.currentTarget.style.color = panelMode ? '#f97316' : 'rgba(255,255,255,0.4)'; e.currentTarget.style.background = panelMode ? 'rgba(249,115,22,0.2)' : 'none' }}
+            className="chat-icon-button"
+            data-on={panelMode || undefined}
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <rect x="3" y="3" width="18" height="18" rx="2" />
@@ -9747,7 +9795,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             aria-label={t("chat.showDesktop")}
             title={t("chat.showDesktop")}
             style={{
-              background: 'rgba(255,255,255,0.06)', border: 'none', color: 'rgba(255,255,255,0.75)',
+              background: 'var(--chat-fill-2)', border: 'none', color: 'var(--chat-ink-2)',
               cursor: 'pointer', minHeight: 36, padding: '0 10px', borderRadius: 10,
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
               fontSize: 12.5, fontFamily: 'inherit', flexShrink: 0,
@@ -9762,13 +9810,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           onPointerDown={stopHeaderDrag}
           onClick={onClose}
           aria-label={t("window.close")}
-          style={{
-            background: 'none', border: 'none', color: 'rgba(255,255,255,0.4)',
-            cursor: 'pointer', padding: 4, borderRadius: 6,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-          }}
-          onMouseEnter={(e) => { e.currentTarget.style.color = '#fff'; e.currentTarget.style.background = 'rgba(255,255,255,0.1)' }}
-          onMouseLeave={(e) => { e.currentTarget.style.color = 'rgba(255,255,255,0.4)'; e.currentTarget.style.background = 'none' }}
+          className="chat-icon-button"
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
             <path d="M18 6L6 18M6 6l12 12" />
@@ -9805,107 +9847,58 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         // The phone's text size, applied to each entry of the conversation
         // (globals.css, `[data-chat-text-scale]`) and to nothing around it.
         data-chat-text-scale={textScale !== 1 ? textScale : undefined}
-        style={{
-          // 22px at the bottom: the 12px all round plus the gap the end
-          // sentinel used to add after the last bubble.
-          flex: 1, overflowY: 'auto', padding: '12px 14px 22px',
-          display: 'flex', flexDirection: 'column', gap: 10,
-          userSelect: 'text',
-          scrollbarWidth: 'thin',
-          scrollbarColor: 'rgba(255,255,255,0.1) transparent',
-          ...(textScale !== 1 ? { '--chat-text-scale': String(textScale) } as React.CSSProperties : {}),
-        }}
+        className="chat-transcript"
+        style={textScale !== 1 ? { '--chat-text-scale': String(textScale) } as React.CSSProperties : undefined}
       >
         {((status === 'connecting' && !away) || reloadingSkill) && (reloadingSkill || messages.length === 0) && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 14, color: 'rgba(255,255,255,0.5)', fontSize: 13 }}>
-            <style>{`@keyframes spin { to { transform: rotate(360deg) } } @keyframes dots { 0%,20% { content: '' } 40% { content: '.' } 60% { content: '..' } 80%,100% { content: '...' } } @keyframes clawReloadFill { from { transform: scaleX(0.04) } to { transform: scaleX(0.9) } }`}</style>
-            {reloadingSkill ? (
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, width: '85%' }}>
-                <div style={SPINNER_STYLE} />
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, width: '100%' }}>
-                  {/* Two states only: a skill change no longer restarts the
-                      gateway, so it never raises this overlay (TASK-508).
-                      Worded through `tr` with the English as the floor, not
-                      bare `t`: with no I18nProvider above this component the
-                      key comes back as itself, and the three regression tests
-                      that pin a terminal socket failure TEARING THIS OVERLAY
-                      DOWN (TASK-712) assert on the English words — a raw
-                      'chat.switchingProvider' would make their "not on
-                      screen" pass whether the overlay was stuck or not. */}
-                  <span>{tr('chat.switchingProvider', 'Switching AI provider...')}</span>
-                  <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={reloadProgress >= 100 ? 100 : undefined} aria-busy={reloadProgress < 100} aria-label={tr('chat.reloadProgress', 'Reload progress')} style={{ width: '100%', height: 4, borderRadius: 2, background: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
-                    {/* Compositor-only fill: a transform:scaleX keyframe eases
-                        0→90% and holds; when the gateway answers (reloadProgress
-                        hits 100) we drop the animation and transition to full.
-                        No JS ticks, no width/layout thrash — stays smooth even
-                        while the box is pinned restarting the gateway. */}
-                    <div style={{
-                      height: '100%', width: '100%', borderRadius: 2, background: '#f97316',
-                      transformOrigin: 'left',
-                      transform: reloadProgress >= 100 ? 'scaleX(1)' : 'scaleX(0.04)',
-                      transition: reloadProgress >= 100 ? 'transform 0.3s ease-out' : undefined,
-                      animation: reloadProgress >= 100 ? undefined : 'clawReloadFill 14s cubic-bezier(0.16, 1, 0.3, 1) forwards',
-                      willChange: 'transform',
-                    }} />
-                  </div>
-                  <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.25)' }}>{tr('chat.reloadMayTake', 'This may take up to 30 seconds')}</span>
-                </div>
+          reloadingSkill ? (
+            <div className="chat-state">
+              <style>{`@keyframes clawReloadFill { from { transform: scaleX(0.04) } to { transform: scaleX(0.9) } }`}</style>
+              <ChatMark working size={30} />
+              {/* Two states only: a skill change no longer restarts the gateway,
+                  so it never raises this overlay (TASK-508). Worded through `tr`
+                  with the English as the floor, not bare `t`: the regression
+                  tests that pin a terminal socket failure TEARING THIS OVERLAY
+                  DOWN (TASK-712) assert on the English words. */}
+              <span className="chat-state-title" role="status">{tr('chat.switchingProvider', 'Switching AI provider...')}</span>
+              <div className="chat-meter" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={reloadProgress >= 100 ? 100 : undefined} aria-busy={reloadProgress < 100} aria-label={tr('chat.reloadProgress', 'Reload progress')}>
+                {/* Compositor-only fill: a scaleX keyframe eases 0→90% and holds;
+                    when the gateway answers (reloadProgress hits 100) it gives way
+                    to a transition to full. No JS ticks, no layout — smooth even
+                    while the box is pinned restarting the gateway. */}
+                <span style={{
+                  transform: reloadProgress >= 100 ? 'scaleX(1)' : 'scaleX(0.04)',
+                  transition: reloadProgress >= 100 ? 'transform 0.3s ease-out' : undefined,
+                  animation: reloadProgress >= 100 ? undefined : 'clawReloadFill 14s cubic-bezier(0.16, 1, 0.3, 1) forwards',
+                }} />
               </div>
-            ) : (
-              <>
-                <div style={SPINNER_STYLE} />
-                {t("chat.connectingGateway")}
-              </>
-            )}
-          </div>
+              <span style={{ fontSize: 13, color: 'var(--chat-ink-3)' }}>{tr('chat.reloadMayTake', 'This may take up to 30 seconds')}</span>
+            </div>
+          ) : (
+            <ChatConnectingState>{t("chat.connectingGateway")}</ChatConnectingState>
+          )
         )}
 
-        {(status === 'connected' || away) && !reloadingSkill && messages.length === 0 && !streaming && !sending && !isBootstrappingHistory && !restoreState && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 8, color: 'rgba(255,255,255,0.3)', fontSize: 13 }}>
-            <img src={harnessId === 'hermes' ? '/hermes-agent.png' : '/clawbox-crab.png'} alt="" style={{ width: 25, height: 25, objectFit: 'contain', opacity: 0.4 }} />
-            <span>{t("chat.saySomething")}</span>
-          </div>
-        )}
+        {(status === 'connected' || away) && !reloadingSkill && messages.length === 0 && !streaming && !sending && !isBootstrappingHistory && !restoreState && (!transcriptRead && caps.canListHistory ? (
+          // Still being read. Held back for a moment, so a read that answers at
+          // once goes straight from nothing to the conversation.
+          <ChatReadingState testId="chat-transcript-loading" label={t("chat.connectingPlaceholder")} />
+        ) : (
+          <ChatEmptyState
+            hermes={harnessId === 'hermes'}
+            owner={chatUser === null && !orgMember}
+            onSuggest={(text) => { setInput(text); inputRef.current?.focus() }}
+          />
+        ))}
 
         {/* One memoised row per message (ChatMessageRow.tsx): a render of the
             popup — a keystroke, a streamed chunk, a clock — no longer parses
             the Markdown of the whole conversation again. Keyed by position,
             as the bubbles always were, so their own state stays put. */}
         {!reloadingSkill && chatCall.cardsAfter(-1)}
-        {!reloadingSkill && messages.map((msg, i) => {
-          const longKey = `${i}:${msg.timestamp}`;
-          // Which model actually answered, as the turn recorded it. The header
-          // pills are a request; this is the record — the one thing on screen
-          // that settles "which model are you" after a mid-conversation
-          // switch. Provider by its full display name, model by its full id —
-          // a record, so nothing is trimmed off it; nothing when not recorded.
-          const served = msg.role === 'assistant' && msg.model
-            ? `${msg.provider ? `${hermesProviderName(msg.provider)} · ` : ''}${msg.model}`
-            : null;
-          const hasAudio = (msg.audio?.length ?? 0) > 0;
-          return (
-            <Fragment key={i}>
-            <ChatMessageRow
-              msg={msg}
-              longKey={longKey}
-              expanded={expandedLong.has(longKey)}
-              onToggleExpand={toggleLongMessage}
-              served={served}
-              t={t}
-              onPreview={setPreview}
-              onOpenEmail={setOpenEmailUid}
-              // Only a bubble with a player reads the notes: the rest get one
-              // constant, so a note landing on today's reply leaves them alone.
-              cloudSpoken={hasAudio ? cloudSpoken : NO_AUDIO_NOTES}
-              autoplayBlocked={hasAudio ? autoplayBlocked : NO_AUDIO_NOTES}
-              onOpenProviders={openProvidersFromNotice}
-              onSwitchTo={switchFromNotice}
-              terminal={terminal}
-            />
-            {chatCall.cardsAfter(i)}
-            </Fragment>
-          );
-        })}
+        {!reloadingSkill && messages.slice(0, asksBeforeLast ? -1 : undefined).map(renderRow)}
+        {asksBeforeLast && asks}
+        {!reloadingSkill && asksBeforeLast && messages.slice(-1).map((msg) => renderRow(msg, messages.length - 1))}
 
         {!reloadingSkill && <ToolCallPills toolCalls={toolCalls} runningLabel={t("chat.running")} />}
 
@@ -9937,23 +9930,6 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           canControl={chatUser === null}
         />
 
-        {/* Attached to the IN-FLIGHT turn, next to the pills, and never to a
-            message: see the note on `clarifies` above for why this is the one
-            thing a turn produces that is deliberately not persisted. */}
-        {!reloadingSkill && clarifies.map(card => (
-          <ClarifyPrompt key={card.requestId} card={card} onAnswer={answerClarify} />
-        ))}
-
-        {/* The agent's own `ask_user` question, one card per request.
-            OpenClaw only, and not by a harness check here but by construction:
-            they arrive on the gateway socket, and a Hermes box raises none —
-            its equivalent is the clarify card above. Beside the clarifies for
-            the same reason they sit there: this is the turn STOPPING to ask,
-            not something it has already done. */}
-        {!reloadingSkill && questions.map(card => (
-          <AskUserPrompt key={card.id} card={card} nowMs={questionNow} onAnswer={answerQuestion} />
-        ))}
-
         {/* Outgoing mail, one card per batch. Below the clarifies and above the
             image banner, i.e. at the bottom of the transcript where the turn
             that produced it just ended — this is a decision about what the
@@ -9963,27 +9939,12 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           <EmailBatchCard
             key={card.batchId}
             card={card}
-            hermes={harnessId === 'hermes'}
             onApprove={approveEmailBatch}
             onCancel={cancelEmailBatch}
           />
         ))}
 
-        {/* Operator approvals, one card each, beside the mail they resemble.
-            OpenClaw only, and not by a harness check here but by construction:
-            they arrive on the gateway socket, and a Hermes box has none — its
-            own approvals are answered by `hermes-dashboard-turn.ts` the moment
-            they are raised, so there is never one of these waiting there. */}
-        {!reloadingSkill && approvals.map(card => (
-          <ApprovalPrompt
-            key={card.id}
-            card={card}
-            nowMs={approvalNow}
-            onDecide={decideApproval}
-            pendingCount={actionableApprovals.length}
-            onAllowAll={allowAllApprovals}
-          />
-        ))}
+        {!asksBeforeLast && asks}
 
         {/* The picture outlives the turn that asked for it, so this banner is
             the only thing on screen during the 20-40s wait — the tool pill has
@@ -9992,27 +9953,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             fetching on the composer's behalf look identical to the person
             waiting, and should. */}
         {!reloadingSkill && (generatingImage || drawing) && (
-          <div
-            role="status"
-            aria-live="polite"
-            style={{
-              display: 'inline-flex', alignItems: 'center', gap: 8,
-              alignSelf: 'flex-start',
-              padding: '5px 11px', borderRadius: 999,
-              background: 'rgba(249,115,22,0.12)',
-              border: '1px solid rgba(249,115,22,0.25)',
-              color: '#fdba74', fontSize: 12, fontWeight: 500,
-            }}
-          >
-            <span
-              className="material-symbols-rounded"
-              aria-hidden="true"
-              style={{ fontSize: 15, animation: 'clawImageGenPulse 1.4s ease-in-out infinite' }}
-            >
-              imagesmode
-            </span>
-            <span>{t("chat.generatingImage")}</span>
-          </div>
+          <ChatStatusLine testId="chat-generating-image">{t("chat.generatingImage")}</ChatStatusLine>
         )}
 
         {/* Streaming message — the same plain treatment the finished answer
@@ -10030,14 +9971,15 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             "Shorten this conversation first" the owner chose, which has no
             turn and keeps its own clock — and loading only while llama-server
             is not ready (src/lib/use-local-ai-long-chat.ts). */}
+        <ChatNextReplies enabled={!!replySuggestions && !reloadingSkill && messages.length > 0} suggestions={replies.suggestions} onSend={sendReply} onEdit={editReply} onPress={keepKeyboard}>
         {!reloadingSkill && (sending || isBootstrappingHistory || longChat.shorteningSince > 0) && (
-          <div
-            data-testid="chat-turn-status"
-            role="status"
-            style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 2px', fontSize: 12, color: 'rgba(255,255,255,0.5)' }}
+          <ChatStatusLine
+            testId="chat-turn-status"
+            clock={sending && turnStartedAt > 0
+              ? <TurnClock startedAt={turnStartedAt} />
+              : longChat.shorteningSince > 0 && <TurnClock startedAt={longChat.shorteningSince} />}
           >
-            <span aria-hidden="true" style={TURN_SPINNER_STYLE} />
-            <span>{(!sending && longChat.shorteningSince > 0) || longChat.phase === 'shortening'
+            {(!sending && longChat.shorteningSince > 0) || longChat.phase === 'shortening'
               ? tr('localModels.chatCompacting', localModelsEn['localModels.chatCompacting'])
               // Ahead of the harness's own words: Hermes says "Thinking…" from
               // the moment it is asked, over a llama-server still loading.
@@ -10045,12 +9987,10 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
               : turnStatus ?? (
                 sending && turnVerbRef.current ? `${turnVerbRef.current}…`
                 : t("chat.working")
-              )}</span>
-            {sending && turnStartedAt > 0
-              ? <TurnClock startedAt={turnStartedAt} />
-              : longChat.shorteningSince > 0 && <TurnClock startedAt={longChat.shorteningSince} />}
-          </div>
+              )}
+          </ChatStatusLine>
         )}
+        </ChatNextReplies>
 
         {/* A conversation too long for the local model, or one whose summary
             ran out of time: a new chat (one click, the waiting message goes
@@ -10078,19 +10018,12 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             holding the owner's last message in it. */}
         {restoreState && !reloadingSkill && status === 'connected' && (
           restoreState.phase === 'retrying' ? (
-            <div
-              data-testid="chat-restore-status"
-              role="status"
-              style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 2px', fontSize: 12, color: 'rgba(255,255,255,0.5)' }}
-            >
-              <span aria-hidden="true" style={TURN_SPINNER_STYLE} />
-              <span>{tr('chat.restore.restoring', 'Restoring this conversation…')}</span>
-            </div>
+            <ChatStatusLine testId="chat-restore-status">{tr('chat.restore.restoring', 'Restoring this conversation…')}</ChatStatusLine>
           ) : (
             <div
               data-testid="chat-restore-failed"
               role="alert"
-              style={{ margin: '8px 0', padding: '12px 14px', borderRadius: 10, background: 'rgba(249,115,22,0.08)', border: '1px solid rgba(249,115,22,0.25)', display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13, color: 'rgba(255,255,255,0.85)' }}
+              className="chat-ask"
             >
               <span>
                 {restoreState.kind === 'busy'
@@ -10099,23 +10032,24 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
                     ? tr('chat.restore.timeout', 'The box did not answer while this conversation was being restored.')
                     : tr('chat.restore.failed', 'This conversation could not be restored.')}
               </span>
-              <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.5)' }}>
+              <span className="chat-ask-note">
                 {tr('chat.restore.hint', 'Try again, or start a new chat to carry on. Nothing in this conversation is deleted.')}
               </span>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <div className="chat-ask-actions">
                 <button
                   type="button"
                   onClick={() => {
                     setRestoreState({ key: sessionKeyRef.current, phase: 'retrying' })
                     void loadHistory({ restore: true })
                   }}
-                  style={{ background: 'rgba(249,115,22,0.2)', border: '1px solid rgba(249,115,22,0.3)', color: '#f97316', borderRadius: 8, padding: '6px 14px', cursor: 'pointer', fontSize: 13, fontWeight: 500 }}
+                  className="chat-button"
+                  data-kind="primary"
                 >{tr('chat.restore.retry', 'Try again')}</button>
                 {/* New chats are the main chat's: a tab's own window holds its one session. */}
                 {!pinned && <button
                   type="button"
                   onClick={newTab}
-                  style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.15)', color: 'rgba(255,255,255,0.85)', borderRadius: 8, padding: '6px 14px', cursor: 'pointer', fontSize: 13, fontWeight: 500 }}
+                  className="chat-button"
                 >{tr('chat.restore.newChat', 'Start a new chat')}</button>}
               </div>
             </div>
@@ -10129,45 +10063,24 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             The seconds are what tells a wait from a hang — the same counter
             Settings → Voice runs while it auditions a voice. */}
         {speakingSince !== null && (
-          <div
-            data-testid="chat-speaking-reply"
-            role="status"
-            style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 2px', fontSize: 12, color: 'rgba(255,255,255,0.5)' }}
-          >
-            <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 15 }}>graphic_eq</span>
-            <SpeakingReplyLabel since={speakingSince} t={t} />
-          </div>
+          <ChatStatusLine testId="chat-speaking-reply" icon="graphic_eq"><SpeakingReplyLabel since={speakingSince} t={t} /></ChatStatusLine>
         )}
 
         {/* The line above, when the voice could not speak the reply after all:
             it ends in a word rather than in silence. Where the speaking line
             was, so it reads as that wait's outcome. */}
         {speakingSince === null && speakFailure && speakFailureShown && (
-          <div
-            data-testid="chat-speak-failed"
-            role="status"
-            style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 2px', fontSize: 12, color: 'rgba(251,146,60,0.9)' }}
-          >
-            <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 15 }}>volume_off</span>
-            <span>
+          <ChatStatusLine testId="chat-speak-failed" icon="volume_off" tone="wait">
               {speakFailure.noAnswer
                 ? tr('chat.speakFailed.noAnswer', 'Voice is not answering right now — try again in a moment.')
                 : tr('chat.speakFailed.refused', 'The voice could not speak this reply.')}
-            </span>
-          </div>
+          </ChatStatusLine>
         )}
 
         {queuedSends.map((q) => (
-          <div key={q.id} style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <div data-testid="chat-queued-send" style={{
-              maxWidth: '85%', padding: '7px 12px',
-              borderRadius: 14,
-              background: 'rgba(255,255,255,0.04)',
-              color: 'rgba(255,255,255,0.6)',
-              fontSize: 13, lineHeight: 1.4, wordBreak: 'break-word',
-              display: 'flex', alignItems: 'center', gap: 8,
-              border: '1px dashed rgba(255,255,255,0.25)',
-            }}>
+          <div key={q.id} className="chat-row" data-role="user">
+            <div data-testid="chat-queued-send" className="chat-queued">
+              <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 16, color: 'var(--chat-accent-ink)', flexShrink: 0 }}>schedule</span>
               {/* The pictures this turn will send, from the same object URLs
                   the composer strip drew them with; an image with no preview
                   (no object URLs here) still shows that one is attached. */}
@@ -10176,7 +10089,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
                   key={`${a.path}-${i}`}
                   src={a.previewUrl}
                   alt={t('chat.attachment.previewAlt', { name: a.name })}
-                  style={{ width: 28, height: 28, borderRadius: 6, objectFit: 'cover', display: 'block', flexShrink: 0, background: 'rgba(0,0,0,0.35)' }}
+                  style={{ width: 28, height: 28, borderRadius: 6, objectFit: 'cover', display: 'block', flexShrink: 0, background: 'var(--chat-well)' }}
                 />
               ) : (
                 <span key={`${a.path}-${i}`} className="material-symbols-rounded" role="img" aria-label={t('chat.attachment.previewAlt', { name: a.name })} style={{ fontSize: 18 }}>image</span>
@@ -10186,12 +10099,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
                 onClick={() => cancelQueuedSend(q.id)}
                 title={t("cancel")}
                 aria-label={t("cancel")}
-                style={{
-                  background: 'transparent', border: 'none', cursor: 'pointer',
-                  color: 'rgba(255,255,255,0.5)', padding: 0, lineHeight: 1,
-                  fontSize: 14, fontWeight: 700,
-                }}
-              >×</button>
+                className="chat-icon-button"
+              ><span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 17 }}>close</span></button>
             </div>
           </div>
         ))}
@@ -10207,31 +10116,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             newest message rather than covering it. 42px: a thumb target on a
             phone. This tab's own count, like the cards it stands in for. */}
         {chatCodingCards.autoHiddenCount > 0 && (
-          <div
-            data-testid="coding-agent-restore-row"
-            style={{ position: 'sticky', bottom: 0, alignSelf: 'flex-end', display: 'flex', justifyContent: 'flex-end', zIndex: 1, pointerEvents: 'none' }}
-          >
-            <button
-              ref={restoreChipRef}
-              type="button"
-              data-testid="coding-agent-restore"
-              onClick={restoreCodingRuns}
-              title={t("codingAgent.chatRestore")}
-              aria-label={t("codingAgent.chatRestore")}
-              style={{
-                pointerEvents: 'auto',
-                width: 42, height: 42, borderRadius: '50%',
-                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                padding: 0, fontSize: 20, lineHeight: 1, cursor: 'pointer',
-                background: 'rgba(13,17,23,0.92)',
-                border: '1px solid rgba(252,211,77,0.45)',
-                boxShadow: '0 2px 10px rgba(0,0,0,0.45)',
-                color: '#fcd34d',
-              }}
-            >
-              <span aria-hidden="true">🤖</span>
-            </button>
-          </div>
+          <ChatRestoreRunsChip ref={restoreChipRef} label={t("codingAgent.chatRestore")} onClick={restoreCodingRuns} />
         )}
 
       </div>
@@ -10257,9 +10142,9 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           file-picker case and for non-images, which have no thumbnail. */}
       <ChatUploadChips uploads={uploadTracker.uploads} onCancel={uploadTracker.cancel} t={t} />
       {attachments.length > 0 && (
-        <div data-testid="chat-attachments" style={{ padding: '6px 14px 0', display: 'flex', gap: 6, flexWrap: 'wrap', background: 'rgba(0,0,0,0.2)', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+        <div data-testid="chat-attachments" className="chat-strip" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
           {attachments.map((a, i) => (
-            <div key={`${a.path}-${i}`} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: a.previewUrl ? '3px 6px 3px 3px' : '3px 8px', borderRadius: 8, background: 'rgba(249,115,22,0.15)', fontSize: 11, color: '#f97316' }}>
+            <div key={`${a.path}-${i}`} className="chat-chip" style={a.previewUrl ? { paddingLeft: 4 } : undefined}>
               {a.previewUrl ? (
                 // Raw <img>, like the other three in this file: the source is
                 // a `blob:` object URL for bytes the browser already holds, so
@@ -10268,23 +10153,24 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
                 <img
                   src={a.previewUrl}
                   alt={t('chat.attachment.previewAlt', { name: a.name })}
-                  style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'cover', display: 'block', background: 'rgba(0,0,0,0.35)' }}
+                  style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'cover', display: 'block', background: 'var(--chat-well)' }}
                 />
               ) : (
-                <span className="material-symbols-rounded" style={{ fontSize: 14 }}>{a.kind === 'folder' ? 'folder' : isPreviewableImage(a.type) ? 'image' : 'attach_file'}</span>
+                <span className="material-symbols-rounded" aria-hidden="true">{a.kind === 'folder' ? 'folder' : isPreviewableImage(a.type) ? 'image' : 'attach_file'}</span>
               )}
-              <span style={{ maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</span>
+              <span className="chat-chip-name">{a.name}</span>
               {a.kind === 'folder' && typeof a.fileCount === 'number' && (
-                <span data-testid="chat-attachment-folder-count" style={{ color: 'rgba(255,255,255,0.5)', whiteSpace: 'nowrap' }}>
+                <span data-testid="chat-attachment-folder-count" style={{ color: 'var(--chat-ink-3)', whiteSpace: 'nowrap' }}>
                   {t('chat.attachment.folderFiles', { count: a.fileCount })}
                 </span>
               )}
               <button
                 onClick={() => removeAttachment(i)}
                 aria-label={t('chat.attachment.remove', { name: a.name })}
-                style={{ background: 'none', border: 'none', color: '#f97316', cursor: 'pointer', padding: 0, display: 'flex' }}
+                className="chat-icon-button"
+                style={{ minWidth: 24, minHeight: 24 }}
               >
-                <span className="material-symbols-rounded" style={{ fontSize: 14 }}>close</span>
+                <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 16 }}>close</span>
               </button>
             </div>
           ))}
@@ -10303,16 +10189,17 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           data-testid="chat-attachment-error"
           role="status"
           aria-live="polite"
-          style={{ padding: '6px 14px 0', display: 'flex', alignItems: 'flex-start', gap: 6, background: 'rgba(0,0,0,0.2)', fontSize: 11.5, color: '#f87171' }}
+          className="chat-strip"
+          data-tone="bad"
         >
-          <span className="material-symbols-rounded" aria-hidden style={{ fontSize: 15, flexShrink: 0 }}>error</span>
+          <span className="material-symbols-rounded" aria-hidden="true">error</span>
           <span style={{ flex: 1 }}>
             {t(`chat.attachment.error.${attachmentError.reason}`, { ...attachmentError.params, name: attachmentError.file })}
             {attachmentError.detail ? ` ${attachmentError.detail}` : ''}
           </span>
           <button
             onClick={() => setAttachmentError(null)}
-            style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0, textDecoration: 'underline', fontSize: 11.5 }}
+            className="chat-link-button"
           >
             {t('chat.voice.dismiss')}
           </button>
@@ -10351,17 +10238,12 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           data-held={voice.state === 'recording' && heldToSend ? heldToSend : undefined}
           role="status"
           aria-live="polite"
-          style={{
-            padding: '6px 14px', display: 'flex', alignItems: 'center', gap: 8,
-            background: 'rgba(0,0,0,0.2)', fontSize: 11.5,
-            color: voice.state === 'error' ? '#f87171' : '#f97316',
-          }}
+          className="chat-strip"
+          data-tone={voice.state === 'error' ? 'bad' : undefined}
+          style={{ alignItems: 'center', paddingBottom: 4, color: voice.state === 'error' ? undefined : 'var(--chat-ink)' }}
         >
           {voice.state === 'recording' && (
-            <span
-              aria-hidden
-              style={{ width: 8, height: 8, borderRadius: '50%', background: '#ef4444', flexShrink: 0, animation: 'claw-pulse 1s ease-in-out infinite' }}
-            />
+            <span aria-hidden="true" className="chat-rec" />
           )}
           {/* One line while a capture is live — the row sits over the composer
               and a wrapping status would push the input around every second.
@@ -10405,14 +10287,14 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             <button
               onClick={cancelVoice}
               data-testid="voice-cancel"
-              style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0, textDecoration: 'underline', fontSize: 11.5 }}
+              className="chat-link-button"
             >{t("chat.voice.cancel")}</button>
           )}
           {voice.state === 'error' && voice.canRetry && (
             <button
               onClick={retryTranscribe}
               data-testid="voice-retry"
-              style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0, textDecoration: 'underline', fontSize: 11.5 }}
+              className="chat-link-button"
             >{t("chat.retry")}</button>
           )}
           {voice.state === 'error' && (
@@ -10434,7 +10316,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       {/* Same reason as the status row above: whoever can start a capture must
           always be able to end one. */}
       {(voice.state === 'recording' || voice.state === 'transcribing') && (
-        <div data-testid="voice-privacy" style={{ padding: '0 14px 6px', background: 'rgba(0,0,0,0.2)', fontSize: 10.5, color: 'rgba(255,255,255,0.45)' }}>
+        <div data-testid="voice-privacy" className="chat-strip" style={{ paddingTop: 0, paddingBottom: 4, fontSize: 12, color: 'var(--chat-ink-3)' }}>
           {t("chat.voice.privacy")}
         </div>
       )}
@@ -10448,9 +10330,9 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           data-testid="chat-model-kept"
           role="status"
           aria-live="polite"
-          style={{ padding: '6px 14px 0', display: 'flex', alignItems: 'flex-start', gap: 6, background: 'rgba(0,0,0,0.2)', fontSize: 11.5, color: 'rgba(255,255,255,0.6)' }}
+          className="chat-strip"
         >
-          <span className="material-symbols-rounded" aria-hidden style={{ fontSize: 15, flexShrink: 0 }}>info</span>
+          <span className="material-symbols-rounded" aria-hidden="true">info</span>
           <span style={{ flex: 1 }}>{t('chat.keepsItsModel')}</span>
         </div>
       )}
@@ -10461,9 +10343,10 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         <div
           data-testid="chat-role-gone"
           role="status"
-          style={{ padding: '6px 14px 0', display: 'flex', alignItems: 'flex-start', gap: 6, background: 'rgba(0,0,0,0.2)', fontSize: 11.5, color: '#fcd34d' }}
+          className="chat-strip"
+          style={{ color: 'var(--chat-wait-ink)' }}
         >
-          <span className="material-symbols-rounded" aria-hidden style={{ fontSize: 15, flexShrink: 0 }}>person_off</span>
+          <span className="material-symbols-rounded" aria-hidden="true">person_off</span>
           <span style={{ flex: 1 }}>{t('agentRoles.roleGone', { name: goneRole.label })}</span>
         </div>
       )}
@@ -10474,18 +10357,18 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       <div
         data-testid="chat-composer"
         className="chat-composer"
-        style={{
-        padding: mobile ? '10px 12px 10px' : '10px 14px 10px',
-        borderTop: attachments.length > 0 ? 'none' : '1px solid rgba(255,255,255,0.06)',
-        background: 'rgba(0,0,0,0.2)',
-        display: 'flex', flexDirection: 'column', gap: 8,
-      }}>
+        data-framed={!mobile || undefined}
+        style={{ padding: '8px 12px 10px', display: 'flex', flexDirection: 'column', gap: 8 }}
+      >
         <ChatConnectionLine
           away={away && !reloadingSkill}
           error={status === 'error' && !reloadingSkill ? errorMsg || t("chat.connectionFailed") : null}
           onRetry={signedOut ? undefined : () => { retryCountRef.current = 0; void connect() }}
           t={t}
         />
+        {/* On a big screen the text and its controls share one frame; a phone
+            draws its own box around the primary row (below). */}
+        <div className={mobile ? undefined : 'chat-composer-frame'} style={mobile ? { display: 'contents' } : undefined}>
         {/* Primary phone row: the fold control, text, then microphone and
             send/stop (portrait) or microphone-or-send/stop (landscape). Folded,
             this row IS the composer — the text box and its send action. */}
@@ -10497,7 +10380,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           style={portraitComposer
             ? {
                 display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '2px 8px 8px',
-                borderRadius: 22, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)',
+                borderRadius: 22,
               }
             : mobile ? { display: 'flex', alignItems: 'flex-end', gap: 8 } : { display: 'contents' }}
         >
@@ -10521,6 +10404,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           // the attributes below carry the same three facts a combobox would:
           // a list exists, here it is, this row is current.
           aria-haspopup="listbox"
+          aria-label={t("chat.messagePlaceholder")}
           aria-controls={slash.open ? slash.listboxId : undefined}
           aria-activedescendant={slash.activeOptionId}
           aria-autocomplete="list"
@@ -10541,17 +10425,17 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           style={{
             width: '100%',
             // Upright the rounded box around the row is the field's frame.
-            background: portraitComposer ? 'transparent' : 'rgba(255,255,255,0.06)',
-            border: portraitComposer ? 'none' : '1px solid rgba(255,255,255,0.08)',
-            borderRadius: 12, padding: '8px 12px', color: '#fff', fontSize: 13.5,
-            resize: 'none', outline: 'none', maxHeight: 100, lineHeight: 1.4,
+            background: portraitComposer || !mobile ? 'transparent' : 'var(--chat-raised)',
+            border: portraitComposer || !mobile ? 'none' : '1px solid var(--chat-line-2)',
+            borderRadius: 12, padding: '9px 10px 7px', fontSize: 'var(--chat-fs)',
+            resize: 'none', outline: 'none', maxHeight: 160, lineHeight: 1.45,
             fontFamily: 'inherit',
             ...(portraitComposer ? { flex: '1 0 100%', minWidth: 0 } : mobile ? { flex: 1, minWidth: 0 } : {}),
           }}
           onInput={(e) => {
             const el = e.currentTarget
             el.style.height = 'auto'
-            el.style.height = Math.min(el.scrollHeight, 100) + 'px'
+            el.style.height = Math.min(el.scrollHeight, 160) + 'px'
           }}
         />
         {/* Portrait phone: the record control sits IN this row, between the
@@ -10576,6 +10460,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             )}
           </div>
         )}
+        {mobile && <CallButton call={chatCall} large />}
         {portraitComposer && caps.canTranscribe && renderVoiceButton(true)}
         {mobile && (mobileVoiceAction ? renderVoiceButton(true) : renderSendButton())}
         {/* Portaled and fixed — this wrapper is `display: contents` on desktop
@@ -10617,6 +10502,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             whether this device holds a ClawBox AI credential. Offering the
             button without one would promise something that cannot work. */}
         {caps.canTranscribe && !mobile && renderVoiceButton(false)}
+        {!mobile && <CallButton call={chatCall} />}
         {/* Create: the Coding Agent's New app wizard, right here. The owner
             asked for it beside the attach and microphone buttons — the chat is
             where the handoff lands, so it is where the request should start. */}
@@ -10639,16 +10525,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             title={input.trim().length === 0 ? t("chat.generatePictureEmpty") : t("chat.generatePicture")}
             aria-label={t("chat.generatePicture")}
             data-testid="generate-image"
-            style={{
-              width: 36, height: 36, borderRadius: 10, border: 'none',
-              background: 'rgba(255,255,255,0.06)',
-              color: drawing ? '#f97316' : 'rgba(255,255,255,0.4)',
-              cursor: status === 'connected' && !drawing && input.trim().length > 0 ? 'pointer' : 'default',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              flexShrink: 0, transition: 'all 0.15s',
-            }}
-            onMouseEnter={(e) => { if (status === 'connected' && !drawing && input.trim().length > 0) { e.currentTarget.style.background = 'rgba(249,115,22,0.15)'; e.currentTarget.style.color = '#f97316' } }}
-            onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; if (!drawing) e.currentTarget.style.color = 'rgba(255,255,255,0.4)' }}
+            className="chat-tool"
+            style={drawing ? { color: 'var(--chat-accent-ink)', opacity: 1 } : undefined}
           >
             <span className="material-symbols-rounded" style={{ fontSize: 20 }}>
               {drawing ? 'hourglass_top' : 'imagesmode'}
@@ -10679,6 +10557,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             hermesProviders.length > 0 ? (
               <>
                 <HeaderDropdown
+                  chat
                   ariaLabel={tr('chat.pillChatProvider', 'Chat provider')}
                   value={hermesProvider}
                   triggerLabel={hermesProviderPill}
@@ -10699,6 +10578,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
                     on which spelling of the provider counts. */}
                 {!isClawboxAiProvider(hermesProvider) && showModelPill && (
                   <HeaderDropdown
+                  chat
                     ariaLabel={tr('chat.pillHermesModel', 'Hermes model')}
                     /* While the new provider's list loads there is no model to
                        name yet — an ellipsis holds the pill's place rather than
@@ -10736,6 +10616,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
                     than borrowing the effort scale's vocabulary. */}
                 {hermesReasoningOptions.length > 0 && (
                   <HeaderDropdown
+                  chat
                     ariaLabel={hermesBinaryReasoning ? tr('chat.pillThinking', 'Thinking') : tr('chat.pillReasoningEffort', 'Reasoning effort')}
                     value={hermesEffectiveReasoning}
                     /* Brain glyph instead of a "Thinking: " word prefix — see
@@ -10757,6 +10638,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           ) : (<>
           {providerPicker && (
             <HeaderDropdown
+                  chat
               ariaLabel={tr('chat.pillChatProvider', 'Chat provider')}
               value={providerPicker.activeId}
               triggerLabel={providerPicker.triggerLabel}
@@ -10771,6 +10653,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           )}
           {providerModelPicker && (
             <HeaderDropdown
+                  chat
               ariaLabel={tr('chat.pillProviderModel', '{provider} model', { provider: providerModelPicker.activeOption.label })}
               value={providerModelPicker.activeModelId}
               triggerLabel={shortModelPillLabel(
@@ -10795,6 +10678,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
               the gateway ("thinkingLevel … not supported for llamacpp/gemma…"). */}
           {visibleThinkingLevels.length > 1 && (
             <HeaderDropdown
+                  chat
               ariaLabel={tr('chat.pillReasoningEffort', 'Reasoning effort')}
               value={effectiveThinkingLevel}
               options={thinkingLevelOptions}
@@ -10817,6 +10701,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         </div>
         </div>
         )}
+        </div>
       </div>
 
       {/* The portrait phone's menu and its two sheets (TASK-2778). Drawn inside
@@ -10941,72 +10826,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           `transform`, which makes it the containing block for fixed-position
           descendants — an overlay rendered inside it would be clipped to the
           popup instead of covering the screen. */}
-      {preview && createPortal(
-        // Backdrop: dismissal only. The dialog role belongs on the panel — on
-        // the backdrop the accessible dialog would be the whole viewport and
-        // its name would swallow every bit of text behind the scrim.
-        //
-        // No backdrop blur. A blur under a full-viewport scrim is a re-blur of
-        // the WHOLE screen — 7.4 MP on the spread desktop — on every frame
-        // anything behind it moves, and the crab behind it always moves. At
-        // 0.85 black the blurred desktop was 15% of what was seen; one step
-        // darker (0.9, from 0.85 + blur(2px)) keeps it just as far back.
-        <div
-          data-testid="chat-image-preview-scrim"
-          className="main-screen-scrim"
-          onClick={closePreview}
-          style={{
-            position: 'fixed', inset: 0, zIndex: 10020,
-            background: 'rgba(0,0,0,0.9)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            padding: 24,
-          }}
-        >
-          {/* Clicking the picture or its controls must not dismiss, or the
-              image is impossible to inspect without losing it. */}
-          <div
-            ref={previewPanelRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label={t("chat.imagePreview")}
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              position: 'relative', display: 'flex',
-              maxWidth: '100%', maxHeight: '100%',
-            }}
-          >
-            <img
-              src={preview.src}
-              alt={preview.alt}
-              style={{
-                maxWidth: '100%', maxHeight: '100%', objectFit: 'contain',
-                borderRadius: 12, boxShadow: '0 8px 40px rgba(0,0,0,0.6)',
-              }}
-            />
-            <div style={{ position: 'absolute', top: 16, right: 16, display: 'flex', gap: 8 }}>
-              <a
-                href={preview.src}
-                download={mediaFileName(preview.src)}
-                title={t("chat.downloadImage")}
-                aria-label={t("chat.downloadImage")}
-                style={PREVIEW_BUTTON_STYLE}
-              >
-                <span className="material-symbols-rounded" style={{ fontSize: 20 }}>download</span>
-              </a>
-              <button
-                type="button"
-                onClick={closePreview}
-                title={t("chat.closePreview")}
-                aria-label={t("chat.closePreview")}
-                style={{ ...PREVIEW_BUTTON_STYLE, cursor: 'pointer' }}
-              >
-                <span className="material-symbols-rounded" style={{ fontSize: 20 }}>close</span>
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body,
-      )}
+      <ChatImagePreview preview={preview} onClose={closePreview} t={t} />
     </div>
     </>
   )

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { settingsTranslations } from "@/lib/settings-translations";
 import { translations } from "@/lib/translations";
 import { desktopTranslations } from "@/lib/desktop-translations";
 import { clawkeepTranslations } from "@/lib/clawkeep-translations";
@@ -90,7 +91,8 @@ describe("the cloud-provider list is translated everywhere", () => {
   it("English defines every key the component renders, in the Settings module", () => {
     for (const key of RENDERED) {
       expect(settingsSecurityEn[key], `en["${key}"] should exist`).toBeTruthy();
-      expect(translations.en[key], `en["${key}"] missing from the merged table`).toBe(settingsSecurityEn[key]);
+      // Settings says some of them in plainer words (settings-translations.ts); none may go missing.
+      expect(translations.en[key], `en["${key}"] missing from the merged table`).toBe(settingsTranslations.en[key] ?? settingsSecurityEn[key]);
     }
     expect(KEYS.sort()).toEqual([...RENDERED].sort());
   });
@@ -144,7 +146,7 @@ describe("the cloud-provider list is translated everywhere", () => {
     expect(editionEn[key]).toBeUndefined();
     for (const locale of Object.keys(translations) as Locale[]) {
       expect(desktopTranslations[locale][key], `desktop.${locale}["${key}"]`).toBeTruthy();
-      expect(translations[locale][key]).toBe(desktopTranslations[locale][key]);
+      expect(translations[locale][key]).toBe(settingsTranslations[locale][key] ?? desktopTranslations[locale][key]);
     }
   });
 });

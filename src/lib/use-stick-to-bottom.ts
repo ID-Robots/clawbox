@@ -38,6 +38,13 @@ import { useCallback, useEffect, useRef, type RefObject } from "react";
  *  - it follows again once the reader is back at the very bottom (or moves
  *    down to within `threshold` of it), or when the caller says so — a send,
  *    a conversation opened or switched to — through the callback it returns.
+ *
+ * On a phone it GLIDES there (`glide`): a new line used to lift the whole text
+ * by its height in one frame, seven times in a short answer, which reads as a
+ * stutter however good the frame rate is. The position closes most of what is
+ * left every frame, so it trails a streaming reply by a few pixels, and it ends
+ * exactly at the bottom. A finger stops it, reduced motion turns it off, and a
+ * conversation that opens or is switched to is simply there.
  */
 
 /** How close to the bottom a reader moving DOWN is caught and followed again, in CSS pixels. */
@@ -53,6 +60,10 @@ export const HANDS_ON_MS = 300;
  * neither the transcript nor the window.
  */
 export const TOUCH_IDLE_MS = 1500;
+/** The glide's pace: after this long, a third of the way is left. */
+export const GLIDE_MS = 70;
+/** A transcript just shown fills in without gliding (its history, its cards). */
+export const GLIDE_AFTER_MS = 400;
 
 export function isNearBottom(
   el: { scrollTop: number; scrollHeight: number; clientHeight: number },
@@ -75,6 +86,8 @@ export function useStickToBottom(
   /** Whether the container is on screen; the observers are attached when it is. */
   enabled: boolean,
   threshold: number = STICK_THRESHOLD_PX,
+  /** Move to the newest line instead of jumping there: the phone's chat. */
+  glide: boolean = false,
 ): () => void {
   // Starts pinned: a transcript that opens is read from its newest line.
   const pinned = useRef(true);
@@ -101,8 +114,24 @@ export function useStickToBottom(
     let lastTouch = 0;
     let holding = false;
     let lastTop = el.scrollTop;
+    const glides = glide && typeof requestAnimationFrame === "function"
+      && !(typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)")?.matches);
+    // Where the glide is, unrounded, and the time of its last frame.
+    let at = 0;
+    let glidedAt: number | null = null;
+    let lastHeight = el.clientHeight;
+    // Another conversation (or this one's history) took the place of what was
+    // there: its first line changed. That is shown, not travelled to.
+    let firstLine = el.firstElementChild;
+    let swapped = false;
 
     const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+    // The browser keeps what is on screen still when something above it grows
+    // (scroll anchoring), and takes the line UNDER the growing answer for that
+    // as readily as the answer: the text was then a whole line up before the
+    // glide began. Off while the glide has the position; a reader who has
+    // scrolled up keeps it.
+    const anchoring = () => { if (glides) el.style.setProperty("overflow-anchor", pinned.current ? "none" : "auto"); };
     const handsOn = () => {
       if (touching && now() - lastTouch > TOUCH_IDLE_MS) touching = false;
       return touching || holding || now() < handsOnUntil;
@@ -121,13 +150,16 @@ export function useStickToBottom(
       else if (movedUp) pinned.current = false;
       // Down, by the reader's own hand, to within the threshold: caught.
       else if (handsOn() && isNearBottom(el, threshold)) pinned.current = true;
+      anchoring();
     };
 
     const write = () => {
       // One layout read per write, and the write itself: nothing to thrash.
       el.scrollTop = el.scrollHeight;
       lastTop = el.scrollTop;
+      glidedAt = null;
     };
+    const shownAt = now();
 
     const run = () => {
       scheduled = false;
@@ -136,8 +168,10 @@ export function useStickToBottom(
       // A transcript that fits has no position to keep: a short new
       // conversation (or one just cleared) is followed from its first line.
       if (!pinned.current && el.scrollHeight - el.clientHeight <= AT_BOTTOM_PX) pinned.current = true;
-      if (!pinned.current) return;
+      anchoring();
+      if (!pinned.current) { glidedAt = null; return; }
       if (handsOn()) {
+        glidedAt = null;
         // Mid-gesture: writing now would cancel the reader's own scroll. A
         // held scrollbar follows on release; a touch on release too, or once
         // it has rested long enough to be taken as over; a wheel or a key once
@@ -148,7 +182,37 @@ export function useStickToBottom(
         }
         return;
       }
-      write();
+      if (glides && glideOn()) follow();
+      else write();
+    };
+
+    /** One frame of the glide; false when there is nothing left to glide over. */
+    const glideOn = (): boolean => {
+      const end = el.scrollHeight - el.clientHeight;
+      if (swapped || now() - shownAt < GLIDE_AFTER_MS) { swapped = false; return false; }
+      // Moved by something else meanwhile (the browser's own anchoring): from there.
+      if (glidedAt === null || Math.abs(el.scrollTop - at) > 1.5) at = el.scrollTop;
+      const left = end - at;
+      if (left <= 1 || left > el.clientHeight) return false;
+      const step = glidedAt === null ? 16 : Math.min(50, Math.max(1, now() - glidedAt));
+      glidedAt = now();
+      at = end - left * Math.exp(-step / GLIDE_MS);
+      el.scrollTop = at;
+      lastTop = el.scrollTop;
+      return true;
+    };
+
+    // The room itself changed (the keyboard, a taller composer): the line at
+    // its bottom stays there, before this frame is painted. What grew inside is
+    // glided to after.
+    const onResize = () => {
+      const by = lastHeight - el.clientHeight;
+      lastHeight = el.clientHeight;
+      if (glides && by !== 0 && pinned.current && !handsOn()) {
+        el.scrollTop = lastTop + by;
+        lastTop = at = el.scrollTop;
+      }
+      follow();
     };
 
     // At most one scroll per frame however many observers fired in it — a
@@ -213,7 +277,7 @@ export function useStickToBottom(
 
     // The container itself (the panel resized) and every direct child (a card
     // that grew in place, a picture that finished loading).
-    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(follow) : null;
+    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(onResize) : null;
     // What is observed right now, so a child that LEAVES is let go of. A
     // transcript is replaced wholesale on a session switch and on Clear, and an
     // observer that only ever added would keep every removed bubble and its
@@ -243,16 +307,19 @@ export function useStickToBottom(
     const mutations = typeof MutationObserver === "function"
       ? new MutationObserver((records) => {
           if (records.some((r) => r.target === el && r.type === "childList")) observeChildren();
+          if (el.firstElementChild !== firstLine) { firstLine = el.firstElementChild; swapped = true; }
           follow();
         })
       : null;
     mutations?.observe(el, { childList: true, subtree: true, characterData: true });
 
+    anchoring();
     // Back on screen (or first shown) pinned: land on the newest line.
     if (pinned.current) follow();
 
     return () => {
       disposed = true;
+      if (glides) el.style.removeProperty("overflow-anchor");
       followRef.current = null;
       if (frame !== null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frame);
       if (retry !== null) clearTimeout(retry);
@@ -271,7 +338,7 @@ export function useStickToBottom(
       observed.clear();
       mutations?.disconnect();
     };
-  }, [containerRef, enabled, threshold]);
+  }, [containerRef, enabled, threshold, glide]);
 
   return scrollToBottom;
 }

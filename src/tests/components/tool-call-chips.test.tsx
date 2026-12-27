@@ -102,7 +102,9 @@ describe("ToolCallSummaryChips", () => {
     expect(toggle?.getAttribute("aria-expanded")).toBe("true");
     // … and the failed call stands alone: ok, failed, ok — no counts anywhere.
     expect(container.textContent).not.toContain("(");
-    expect(container.textContent).toContain("!");
+    expect(container.querySelectorAll(".chat-step[data-tone=failed]")).toHaveLength(1);
+    // …and says so in words, not by its glyph alone.
+    expect(container.querySelector(".chat-step[data-tone=failed]")?.textContent).toContain("failed");
   });
 });
 

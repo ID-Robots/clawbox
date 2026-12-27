@@ -419,7 +419,7 @@ function AlertFrame({ tr }: DemoProps) {
   return (
     <div className="wns-o wns-toast">
       <b>{ICONS.bell} {tr("jobAlerts.notice.failing", "Scheduled job “{name}” failed {count} times in a row.", { name: "Weekly report", count: "2" })}</b>
-      <small>{tr("desktop.toast.openSettings", "Open Settings → {section}", { section: tr("settings.harness", "Harness") })}</small>
+      <small>{tr("desktop.toast.openSettings", "Open Settings → {section}", { section: tr("set.jobs", "What it does by itself") })}</small>
     </div>
   );
 }
@@ -491,12 +491,12 @@ const SHOWCASE_CSS = `
 .wns-caret{display:inline-block;width:3px;height:28px;background:#f97316;vertical-align:-4px;margin-left:3px;animation:wns-blink 1s steps(1) infinite}
 .wns-float{animation:wns-float 6s ease-in-out infinite}
 .wns-scene{container-type:inline-size}
-.wns-scr{position:relative;overflow:hidden;width:100%;aspect-ratio:16/10;border-radius:10px;background:#000;box-shadow:0 24px 60px #0008;font-size:1.15cqw;line-height:1.5;color:#e8edf5}
+.wns-scr{position:relative;overflow:hidden;width:100%;aspect-ratio:16/10;border-radius:10px;background:#000;box-shadow:0 24px 60px #0008;font-size:1.15cqw;line-height:1.5;color:var(--q-ink,#e8edf5)}
 .wns-cam{position:absolute;inset:0;transform-origin:50% 50%}
 .wns-cam>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
 .wns-clip{position:absolute;inset:0}
 .wns-clip>:is(video,img){position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
-.wns-pts{position:absolute;inset:0;margin:0;padding:6% 8%;list-style:none;display:flex;flex-direction:column;justify-content:center;gap:.9em;background:radial-gradient(120% 90% at 0 0,#f9731626,#0000 60%),#0d1420;font-size:clamp(13px,2.4cqw,17px);line-height:1.45;color:#e8edf5}
+.wns-pts{position:absolute;inset:0;margin:0;padding:6% 8%;list-style:none;display:flex;flex-direction:column;justify-content:center;gap:.9em;background:radial-gradient(120% 90% at 0 0,#f9731626,#0000 60%),var(--q-well,#0d1420);font-size:clamp(13px,2.4cqw,17px);line-height:1.45;color:var(--q-ink,#e8edf5)}
 .wns-pts li{position:relative;padding-left:1.3em}
 .wns-pts li::before{content:"";position:absolute;left:0;top:.5em;width:.45em;height:.45em;border-radius:50%;background:#f97316}
 .wns-o{position:absolute;pointer-events:none}
@@ -506,12 +506,12 @@ const SHOWCASE_CSS = `
 .wns-tag-w{background:#fff}
 .wns-rip{width:4%;aspect-ratio:1;border-radius:50%;border:2px solid #f97316;margin:-2% 0 0 -2%;opacity:0}
 .wns-ring{border:2px solid #f97316;border-radius:8px;box-shadow:0 0 0 4px #f9731630,0 0 24px #f9731666;opacity:0}
-.wns-toast{z-index:10;background:#151d2b;border:1px solid #33435f;border-radius:10px;box-shadow:0 20px 50px #000c;color:#e8edf5;font-size:.95em;padding:1.4% 1.8%;opacity:0}
+.wns-toast{z-index:10;background:var(--q-raised,#151d2b);border:1px solid var(--q-line,#33435f);border-radius:10px;box-shadow:0 20px 50px #000c;color:var(--q-ink,#e8edf5);font-size:.95em;padding:1.4% 1.8%;opacity:0}
 .wns-toast b{display:flex;align-items:center;gap:.35em;margin-bottom:3px}
-.wns-toast small{display:block;color:#8d99ae;font-size:.85em}
-.wns-urlp{display:flex;gap:8px;align-items:center;margin-top:8px;background:#0c1320;border:1px solid #2dd4bf;border-radius:999px;padding:5px 10px;font:.85em ui-monospace,monospace;color:#2dd4bf;white-space:nowrap;overflow:hidden}
-.wns-kbd{display:inline-block;border:1px solid #475673;border-bottom-width:3px;border-radius:6px;padding:1px 8px;font:700 .95em ui-monospace,monospace;background:#1b2537;color:#e8edf5}
-.wns-hint{color:#cbd3e0}
+.wns-toast small{display:block;color:var(--q-ink-3,#8d99ae);font-size:.85em}
+.wns-urlp{display:flex;gap:8px;align-items:center;margin-top:8px;background:var(--q-well,#0c1320);border:1px solid #2dd4bf;border-radius:999px;padding:5px 10px;font:.85em ui-monospace,monospace;color:#2dd4bf;white-space:nowrap;overflow:hidden}
+.wns-kbd{display:inline-block;border:1px solid var(--q-line,#475673);border-bottom-width:3px;border-radius:6px;padding:1px 8px;font:700 .95em ui-monospace,monospace;background:var(--q-raised,#1b2537);color:var(--q-ink,#e8edf5)}
+.wns-hint{color:var(--q-ink-2,#cbd3e0)}
 @keyframes wns-rip{0%,21%{opacity:0;transform:scale(.3)}23%{opacity:1}30%{opacity:0;transform:scale(2.4)}100%{opacity:0}}
 @keyframes wns-live{70%{box-shadow:0 0 0 12px #22c55e00}}
 @keyframes wns-ringon{0%,78%{opacity:0}82%,100%{opacity:1}}
@@ -557,8 +557,8 @@ const SHOWCASE_CSS = `
 @keyframes wns-rip2{0%,37%{opacity:0;transform:scale(.3)}39%{opacity:1}46%{opacity:0;transform:scale(2.4)}100%{opacity:0}}
 .wns-link .wns-toast{left:46%;top:24%;width:44%;padding:2.2% 2.4%;animation:wns-lkt 7s both}
 @keyframes wns-lkt{0%,48%{opacity:0;transform:scale(.94)}54%,100%{opacity:1;transform:none}}
-.wns-link .wns-row{display:flex;justify-content:space-between;color:#8d99ae;margin-top:8px;font-size:.92em}
-.wns-link .wns-row b{display:inline;color:#e8edf5;margin:0}
+.wns-link .wns-row{display:flex;justify-content:space-between;color:var(--q-ink-3,#8d99ae);margin-top:8px;font-size:.92em}
+.wns-link .wns-row b{display:inline;color:var(--q-ink,#e8edf5);margin:0}
 .wns-link .wns-copy{margin-left:auto;color:#fff;flex:none}
 .wns-url{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .wns-link .wns-cur-2{left:92%;top:80%;opacity:0;animation:wns-lkcur2 7s ease-in-out both}
@@ -1050,7 +1050,7 @@ export default function UpdateWhatsNewShowcase({
       {/* Its own container: the two columns follow the hero's width, not the window's. */}
       <div
         ref={setRoot}
-        className="wns @container/wns relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[#26334a] bg-[#0a0f19]"
+        className="wns @container/wns relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--q-line,#26334a)] bg-[var(--q-surface,#0a0f19)]"
         data-testid="whats-new-showcase"
         data-index={current}
         data-feature={feature.id}
@@ -1078,7 +1078,7 @@ export default function UpdateWhatsNewShowcase({
         <div className={`wns-logo relative flex items-center gap-2 ${narrow ? "px-4 pt-4" : "px-[30px] pt-6"}`} aria-hidden="true" data-testid="whats-new-showcase-logo">
           {/* eslint-disable-next-line @next/next/no-img-element -- the box's own crab from public/, loaded with the panel */}
           <img src="/clawbox-icon.png" alt="" width={28} height={28} loading="eager" draggable={false} className="h-7 w-7 object-contain" onError={(event) => { event.currentTarget.style.display = "none"; }} />
-          <span className="font-display text-lg font-bold tracking-[-0.01em] text-[#f97316]">ClawBox</span>
+          <span className="font-display text-lg font-bold tracking-[-0.01em] text-[var(--q-accent-ink,#f97316)]">ClawBox</span>
         </div>
 
         <div
@@ -1092,24 +1092,24 @@ export default function UpdateWhatsNewShowcase({
           data-testid="whats-new-showcase-panel"
         >
           <div className="min-w-0">
-            <p className="wns-count m-0 font-mono text-xs font-extrabold uppercase tracking-[0.2em] text-[#8d99ae]" data-testid="whats-new-showcase-count">
-              <b className="text-[#e8edf5]">{pad(current + 1)}</b> / {pad(count)} · {tr("update.showcase.newIn", "New in {release}", { release })}
+            <p className="wns-count m-0 font-mono text-xs font-extrabold uppercase tracking-[0.2em] text-[var(--q-ink-3,#8d99ae)]" data-testid="whats-new-showcase-count">
+              <b className="text-[var(--q-ink,#e8edf5)]">{pad(current + 1)}</b> / {pad(count)} · {tr("update.showcase.newIn", "New in {release}", { release })}
             </p>
-            <Heading lang={item.lang} className={`wns-title font-display font-bold leading-[1.12] tracking-[-0.01em] text-[#e8edf5] ${narrow ? "mb-2 mt-2.5 text-[24px]" : "mb-2.5 mt-3.5 min-h-[68px] text-[30px]"}`}>
+            <Heading lang={item.lang} className={`wns-title font-display font-bold leading-[1.12] tracking-[-0.01em] text-[var(--q-ink,#e8edf5)] ${narrow ? "mb-2 mt-2.5 text-[24px]" : "mb-2.5 mt-3.5 min-h-[68px] text-[30px]"}`}>
               <span className="sr-only">{item.title}</span>
               {/* Narrow, the screenshot sits under the text: it is sized by the
                   longest title and body, so it stays put as the features turn. */}
               <TypedTitle key={`${current}:${item.title}`} title={item.title} reduced={reduced} reserve={narrow ? items.map((entry) => entry.title) : undefined} />
             </Heading>
             {narrow ? (
-              <div className="grid text-[13.5px] leading-normal text-[#b9c3d5]">
+              <div className="grid text-[13.5px] leading-normal text-[var(--q-ink-2,#b9c3d5)]">
                 {items.map((entry, at) => (
                   <p key={at} aria-hidden="true" className="invisible col-start-1 row-start-1 m-0" data-showcase-reserve="">{entry.body}</p>
                 ))}
                 <p key={current} lang={item.lang} className={`wns-up col-start-1 row-start-1 m-0${pointed ? " sr-only" : ""}`}>{item.body}</p>
               </div>
             ) : (
-              <p key={current} lang={item.lang} className={`wns-body wns-up m-0 text-[13.5px] leading-normal text-[#b9c3d5]${pointed ? " sr-only" : ""}`}>{item.body}</p>
+              <p key={current} lang={item.lang} className={`wns-body wns-up m-0 text-[13.5px] leading-normal text-[var(--q-ink-2,#b9c3d5)]${pointed ? " sr-only" : ""}`}>{item.body}</p>
             )}
           </div>
           <div className="wns-scene relative min-w-0">
@@ -1174,7 +1174,7 @@ export default function UpdateWhatsNewShowcase({
                 className={`wns-chip inline-flex cursor-pointer items-center gap-[5px] rounded-full border leading-snug focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-300 ${
                   narrow ? "shrink-0 whitespace-nowrap px-3 py-1.5 text-[12px] pointer-coarse:snap-start pointer-coarse:focus-visible:-outline-offset-2" : "px-[9px] py-1 text-[10.5px]"
                 } ${
-                  on ? "border-[#f97316] bg-[#f97316] font-bold text-[#111]" : "border-[#26334a] bg-[#0d1420cc] text-[#8d99ae] hover:text-[#e8edf5]"
+                  on ? "border-[#f97316] bg-[#f97316] font-bold text-[#111]" : "border-[var(--q-line,#26334a)] bg-[var(--q-raised,#0d1420cc)] text-[var(--q-ink-3,#8d99ae)] hover:text-[var(--q-ink,#e8edf5)]"
                 }`}
                 data-testid="whats-new-showcase-chip"
               >

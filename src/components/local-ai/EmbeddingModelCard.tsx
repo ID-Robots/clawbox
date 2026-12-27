@@ -6,7 +6,8 @@ import { useT } from "@/lib/i18n";
 import { findRunningBackgroundTask } from "@/lib/background-task-client";
 import { EMBED_MODEL_DOWNLOAD_KIND } from "@/lib/background-task-kinds";
 import { BackgroundTaskInline } from "@/components/BackgroundTaskProgress";
-import { BUTTON, CARD, CardHeading, InstallOutcomeView, InstallProgressView, PRIMARY_BUTTON } from "@/components/local-ai/ui";
+import { Button, Note, Pad, Row } from "@/components/kit";
+import { Card, InstallOutcomeView, InstallProgressView } from "@/components/local-ai/ui";
 import { useStreamedInstall } from "@/components/local-ai/use-streamed-install";
 import { parseLocalEmbeddingModelOptions, type LocalEmbeddingModelOption } from "@/lib/local-embedding-gating";
 import { switchLocalEmbeddingModel, unavailableReasonKey } from "@/lib/local-embedding-client";
@@ -204,114 +205,58 @@ export default function EmbeddingModelCard({ onChanged }: { onChanged?: () => vo
   // is nothing to download, use or remove — one line says why. Only an answer
   // of `false`: a server that predates the field offered it everywhere.
   if (status.localOffered === false) {
-    return (
-      <div className={CARD} data-testid="local-ai-embed-card">
-        {/* Not the usual hint: "fetched in the background" is not true here. */}
-        <CardHeading title={t("localModels.embed.title")} />
-        <p className="px-4 pb-4 text-xs text-[var(--text-secondary)]" data-testid="local-ai-embed-not-offered">
-          {t("localModels.embed.unavailable.cloudVm")}
-        </p>
-      </div>
-    );
+    // Not the usual hint: "fetched in the background" is not true here.
+    return <Card testId="local-ai-embed-card" title={t("localModels.embed.title")}><Pad testId="local-ai-embed-not-offered"><p>{t("localModels.embed.unavailable.cloudVm")}</p></Pad></Card>;
   }
   const size = formatBytes(status.modelBytes, locale);
   const busy = install.busy !== null || rowBusy !== null;
 
   return (
-    <div className={CARD} data-testid="local-ai-embed-card">
-      <CardHeading title={t("localModels.embed.title")} hint={t("localModels.embed.hint")} />
-      <div className="px-4 pb-4 flex items-center gap-3">
-        <p className="flex-1 min-w-0 text-xs text-[var(--text-secondary)]" data-testid="local-ai-embed-state">
-          {status.modelAvailable
-            ? t("localModels.embed.present", { model: status.model, size: size ?? "" })
-            : t("localModels.embed.missing", { model: status.model })}
-        </p>
-        <button
-          type="button"
-          className={PRIMARY_BUTTON}
-          disabled={busy}
-          onClick={() => void download(status.modelAvailable)}
-          data-testid="local-ai-embed-download"
-        >
-          {install.busy
-            ? t("localModels.install.downloading")
-            : status.modelAvailable ? t("localModels.embed.again") : t("localModels.install.download")}
-        </button>
-      </div>
+    <Card testId="local-ai-embed-card" title={t("localModels.embed.title")} hint={t("localModels.embed.hint")} busy={busy}>
+      <Row wrap label={<span data-testid="local-ai-embed-state">{status.modelAvailable ? t("localModels.embed.present", { model: status.model, size: size ?? "" }) : t("localModels.embed.missing", { model: status.model })}</span>}>
+        <Button small kind={status.modelAvailable ? "quiet" : "key"} disabled={busy} onClick={() => void download(status.modelAvailable)} testId="local-ai-embed-download">
+          {install.busy ? t("localModels.install.downloading") : status.modelAvailable ? t("localModels.embed.again") : t("localModels.install.download")}
+        </Button>
+      </Row>
       {status.models.length > 1 && (
-        <ul className="px-4 pb-4 -mt-1 flex flex-col gap-2" data-testid="local-ai-embed-models">
-          {status.models.map((model) => (
-            <li
-              key={model.id}
-              className="rounded-xl border border-[var(--border-subtle)] px-3 py-2"
-              data-testid={`local-ai-embed-model-${model.id}`}
-            >
-              <div className="flex items-center gap-2">
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs text-[var(--text-primary)] truncate">
-                    {model.label}
-                    <span className="ml-1.5 text-[10px] text-[var(--text-muted)]">{model.dimensions}d</span>
-                  </p>
-                  <p className="text-[11px] text-[var(--text-muted)]" data-testid={`local-ai-embed-model-${model.id}-state`}>
-                    {/* Not "In use" while memory search runs in the cloud: the
-                        model the box is set to is then only the one "On this
-                        box" would use, and may not even be here yet. */}
-                    {model.active && indexSource !== "cloud"
-                      ? t("localModels.embed.inUse")
-                      : model.installed
-                        ? t("localModels.embed.downloaded", { size: formatBytes(model.bytes, locale) ?? "" })
-                        : t("localModels.embed.notDownloaded")}
-                  </p>
-                </div>
-                {model.available && !model.active && !model.installed && (
-                  <button type="button" className={BUTTON} disabled={busy} onClick={() => void fetchModel(model)}
-                    data-testid={`local-ai-embed-model-${model.id}-download`}>
-                    {t("localModels.install.download")}
-                    {model.bytes ? ` · ${formatBytes(model.bytes, locale)}` : ""}
-                  </button>
-                )}
-                {model.available && !model.active && model.installed && (
-                  <button type="button" className={PRIMARY_BUTTON} disabled={busy || indexSource !== "local"} onClick={() => void pickModel(model)}
-                    data-testid={`local-ai-embed-model-${model.id}-use`}>
-                    {t("localModels.embed.use")}
-                  </button>
-                )}
-                {!model.active && model.installed && (
-                  <button type="button" className={BUTTON} disabled={busy} onClick={() => void removeModel(model)}
-                    data-testid={`local-ai-embed-model-${model.id}-remove`}>
-                    {t("localModels.embed.remove")}
-                  </button>
-                )}
-              </div>
-              {!model.available && (
-                <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid={`local-ai-embed-model-${model.id}-unavailable`}>
-                  {t(unavailableReasonKey(model.reason))}
-                </p>
-              )}
-            </li>
-          ))}
-          <li className="text-[11px] leading-relaxed text-[var(--text-muted)]">{t("localModels.embed.switchHint")}</li>
-          {indexSource === "cloud" && (
-            <li className="text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid="local-ai-embed-models-cloud">
-              {t("localModels.embed.cloudInUse")}
-            </li>
-          )}
-          {indexSource === null && sourceFailed && status.models.some((m) => m.available && m.installed && !m.active) && (
-            <li className="text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid="local-ai-embed-models-source-unknown">
-              {t("localModels.embed.sourceUnknown")}
-            </li>
-          )}
-          {rowError && (
-            <li className="text-[11px] text-red-400" role="alert" data-testid="local-ai-embed-models-error">{rowError}</li>
-          )}
-        </ul>
+        <div data-testid="local-ai-embed-models">
+          <ul className="set-rows">
+            {status.models.map((model) => {
+              const id = `local-ai-embed-model-${model.id}`;
+              // Not "In use" while memory search runs in the cloud: the model the box is set to is then only
+              // the one "On this box" would use, and may not even be here yet.
+              const used = model.active && indexSource !== "cloud";
+              return (
+                <li key={model.id}>
+                  <Row wrap testId={id} label={<>{model.label} <span className="k-small">{model.dimensions}d</span></>}
+                    help={(
+                      <>
+                        <span data-testid={`${id}-state`}>{used ? t("localModels.embed.inUse") : model.installed ? t("localModels.embed.downloaded", { size: formatBytes(model.bytes, locale) ?? "" }) : t("localModels.embed.notDownloaded")}</span>
+                        {!model.available && <span style={{ display: "block" }} data-testid={`${id}-unavailable`}>{t(unavailableReasonKey(model.reason))}</span>}
+                      </>
+                    )}>
+                    {model.available && !model.active && !model.installed && <Button small disabled={busy} onClick={() => void fetchModel(model)} testId={`${id}-download`}>{t("localModels.install.download")}{model.bytes ? ` · ${formatBytes(model.bytes, locale)}` : ""}</Button>}
+                    {model.available && !model.active && model.installed && <Button small disabled={busy || indexSource !== "local"} onClick={() => void pickModel(model)} testId={`${id}-use`}>{t("localModels.embed.use")}</Button>}
+                    {!model.active && model.installed && <Button small kind="quiet" tone="bad" disabled={busy} onClick={() => void removeModel(model)} testId={`${id}-remove`}>{t("localModels.embed.remove")}</Button>}
+                  </Row>
+                </li>
+              );
+            })}
+          </ul>
+          <Pad>
+            <p className="k-small">{t("localModels.embed.switchHint")}</p>
+            {indexSource === "cloud" && <p className="k-small" data-testid="local-ai-embed-models-cloud">{t("localModels.embed.cloudInUse")}</p>}
+            {indexSource === null && sourceFailed && status.models.some((m) => m.available && m.installed && !m.active) && <p className="k-small" data-testid="local-ai-embed-models-source-unknown">{t("localModels.embed.sourceUnknown")}</p>}
+            {rowError && <Note tone="bad" testId="local-ai-embed-models-error">{rowError}</Note>}
+          </Pad>
+        </div>
       )}
-      <div className="px-4 pb-4 -mt-2">
-        {install.taskId
-          ? <BackgroundTaskInline taskId={install.taskId} testId="local-ai-embed-task" />
-          : <InstallProgressView progress={install.progress} testId="local-ai-embed-progress" />}
-        <InstallOutcomeView outcome={install.outcome} testId="local-ai-embed-outcome" />
-      </div>
-    </div>
+      {(install.taskId || install.progress || install.outcome) && (
+        <Pad>
+          {install.taskId ? <BackgroundTaskInline taskId={install.taskId} testId="local-ai-embed-task" /> : <InstallProgressView progress={install.progress} testId="local-ai-embed-progress" />}
+          <InstallOutcomeView outcome={install.outcome} testId="local-ai-embed-outcome" />
+        </Pad>
+      )}
+    </Card>
   );
 }

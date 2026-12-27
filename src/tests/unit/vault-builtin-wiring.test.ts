@@ -441,6 +441,7 @@ describe("the desktop app is the owner's alone", () => {
       ["/apps/clawbox-vault/index.html", "/index.html"],
       ["/apps/clawbox-vault/app.js", "/app.js"],
       ["/apps/clawbox-vault/app.css", "/app.css"],
+      ["/apps/clawbox-vault/theme.js", "/theme.js"],
       ["/apps/clawbox-vault/favicon.png", "/favicon.png"],
       ["/apps/clawbox-vault/api/health", "/api/health"],
       ["/apps/clawbox-vault/api/ui/status", "/api/ui/status"],

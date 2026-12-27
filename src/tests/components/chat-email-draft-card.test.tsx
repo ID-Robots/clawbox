@@ -59,6 +59,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("the card's title", () => {
+  it.each([["send", "sent", "titleSent"], ["keep", "kept", "titleAnswered"]])("asks for an approval only while one can be given: %s", async (action, state, title) => {
+    decideAnswers = [{ status: 200, body: { state } }];
+    render(<EmailDraftCard draftId={DRAFT.id} t={t} />);
+    fireEvent.click(await screen.findByTestId(`chat-email-draft-${action}`));
+    expect(screen.getByRole("heading")).toHaveTextContent(/chat\.emailDraft\.title$/);
+    await waitFor(() => expect(screen.getByRole("heading")).toHaveTextContent(`chat.emailDraft.${title}`));
+  });
+});
+
 describe("EmailDraftCard", () => {
   it("shows the draft the server read: recipients, subject, body, attachments", async () => {
     render(<EmailDraftCard draftId="AAMk-1=" t={t} />);

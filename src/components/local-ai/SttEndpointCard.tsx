@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
-import { BUTTON, CARD, CardHeading, FOCUS_RING, PRIMARY_BUTTON } from "@/components/local-ai/ui";
+import { Button, Buttons, Check, Field, Note, Pad, SecretField, type ButtonProps } from "@/components/kit";
+import { Card } from "@/components/local-ai/ui";
 import { sendsKeyInClear } from "@/components/local-ai/ExternalEngineCard";
 import { externalEngineOrigin } from "@/lib/external-engine-shared";
 
@@ -41,8 +42,6 @@ interface Form {
 type Message = { key: string; params?: Record<string, string | number> } | { raw: string };
 type Outcome = { kind: "ok" | "warn" | "error"; message: Message };
 
-const INPUT = `w-full rounded-lg border border-white/10 bg-black/20 px-2.5 py-1.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] ${FOCUS_RING}`;
-const LABEL = "block text-xs font-medium text-[var(--text-secondary)] mb-1";
 const P = "localModels.sttEndpoint.";
 
 /** The catalogue key for a route `code`, so the owner reads it in their language. */
@@ -208,129 +207,49 @@ export default function SttEndpointCard({ onChanged, refreshSignal }: {
     }
   };
 
-  const tone = outcome?.kind === "ok" ? "text-emerald-300" : outcome?.kind === "warn" ? "text-amber-200" : "text-red-300";
-
+  const button = (key: string, onClick: () => void, more: Partial<ButtonProps> = {}) => <Button small disabled={busy !== null} onClick={onClick} {...more}>{t(`${P}${key}`)}</Button>;
   return (
-    <section className={CARD} data-testid="local-ai-stt-endpoint-card" aria-busy={busy !== null}>
-      <CardHeading title={t(`${P}title`)} hint={t(`${P}hint`)} />
+    <Card testId="local-ai-stt-endpoint-card" title={t(`${P}title`)} hint={t(`${P}hint`)} busy={busy !== null}>
+      <Pad>
+        {localOnly && <Note tone="warn" live={false} testId="local-ai-stt-endpoint-local-only">{t(`${P}localOnly`)}</Note>}
+        {stt === null && readFailed && <Note tone="warn" action={button("retry", () => void reload())}>{t(`${P}readFailed`)}</Note>}
 
-      {localOnly && (
-        <p role="note" data-testid="local-ai-stt-endpoint-local-only"
-          className="mx-4 mb-3 rounded-lg border border-amber-500/20 bg-amber-500/[0.06] px-3 py-2 text-xs text-amber-200">
-          {t(`${P}localOnly`)}
-        </p>
-      )}
-
-      {stt === null && readFailed && (
-        <div className="px-4 pb-4 flex items-center justify-between gap-3">
-          <p role="status" className="text-xs text-red-300">{t(`${P}readFailed`)}</p>
-          <button type="button" className={BUTTON} onClick={() => void reload()}>{t(`${P}retry`)}</button>
-        </div>
-      )}
-
-      {configured && !editing && (
-        <div className="px-4 pb-3 space-y-1 text-xs text-[var(--text-secondary)]" data-testid="local-ai-stt-endpoint-summary">
-          <p className="text-sm text-[var(--text-primary)] break-all">
-            {t(inUse ? `${P}inUse` : `${P}standby`, { url: endpoint?.baseUrl ?? "", model: endpoint?.model ?? "" })}
-          </p>
-          <div className="flex flex-wrap gap-2 pt-2">
-            {!inUse && (
-              <button type="button" className={PRIMARY_BUTTON} data-testid="local-ai-stt-endpoint-use" disabled={busy !== null}
-                onClick={() => void use()}>
-                {t(`${P}use`)}
-              </button>
-            )}
-            <button type="button" className={BUTTON} data-testid="local-ai-stt-endpoint-edit" disabled={busy !== null}
-              onClick={() => { setForm(formFrom(endpoint)); setEditing(true); setOutcome(null); setConfirmRemove(false); }}>
-              {t(`${P}edit`)}
-            </button>
-            {!confirmRemove ? (
-              <button type="button" className={BUTTON} data-testid="local-ai-stt-endpoint-remove" disabled={busy !== null}
-                onClick={() => setConfirmRemove(true)}>
-                {t(`${P}remove`)}
-              </button>
-            ) : (
-              <>
-                <button type="button" className={`${BUTTON} border-red-500/40 text-red-300`} data-testid="local-ai-stt-endpoint-remove-confirm"
-                  disabled={busy !== null} onClick={() => void remove()}>
-                  {busy === "remove" ? t(`${P}removing`) : t(`${P}removeConfirm`)}
-                </button>
-                <button type="button" className={BUTTON} disabled={busy !== null} onClick={() => setConfirmRemove(false)}>
-                  {t(`${P}cancel`)}
-                </button>
-              </>
-            )}
+        {configured && !editing && (
+          <div data-testid="local-ai-stt-endpoint-summary" className="set-stack">
+            <p>{t(inUse ? `${P}inUse` : `${P}standby`, { url: endpoint?.baseUrl ?? "", model: endpoint?.model ?? "" })}</p>
+            <Buttons>
+              {!confirmRemove && !inUse && button("use", () => void use(), { testId: "local-ai-stt-endpoint-use" })}
+              {!confirmRemove && button("edit", () => { setForm(formFrom(endpoint)); setEditing(true); setOutcome(null); }, { testId: "local-ai-stt-endpoint-edit", kind: inUse ? "key" : "quiet" })}
+              {!confirmRemove && button("remove", () => setConfirmRemove(true), { testId: "local-ai-stt-endpoint-remove", kind: "quiet", tone: "bad" })}
+              {confirmRemove && button(busy === "remove" ? "removing" : "removeConfirm", () => void remove(), { testId: "local-ai-stt-endpoint-remove-confirm", kind: "danger" })}
+              {confirmRemove && button("cancel", () => setConfirmRemove(false), { kind: "quiet" })}
+            </Buttons>
           </div>
-        </div>
-      )}
+        )}
 
-      {stt !== null && !configured && !editing && (
-        <div className="px-4 pb-4 flex items-center justify-between gap-3">
-          <p className="text-xs text-[var(--text-secondary)]">{t(`${P}notConfigured`)}</p>
-          <button type="button" className={PRIMARY_BUTTON} data-testid="local-ai-stt-endpoint-setup"
-            onClick={() => { setForm(formFrom(null)); setEditing(true); setOutcome(null); }}>
-            {t(`${P}setUp`)}
-          </button>
-        </div>
-      )}
+        {stt !== null && !configured && !editing && (
+          <><p>{t(`${P}notConfigured`)}</p><Buttons>{button("setUp", () => { setForm(formFrom(null)); setEditing(true); setOutcome(null); }, { testId: "local-ai-stt-endpoint-setup" })}</Buttons></>
+        )}
 
-      {editing && (
-        <form className="px-4 pb-4 space-y-3" data-testid="local-ai-stt-endpoint-form"
-          onSubmit={(e) => { e.preventDefault(); if (busy === null) void send("save"); }}>
-          <div>
-            <label className={LABEL} htmlFor="stt-endpoint-base-url">{t(`${P}baseUrl`)}</label>
-            <input id="stt-endpoint-base-url" className={INPUT} data-testid="local-ai-stt-endpoint-base-url" type="url" inputMode="url"
-              autoComplete="off" spellCheck={false} placeholder="http://192.168.1.20:8000/v1" // public-hygiene: allow an example LAN address shown to the user, not a real host
+        {editing && (
+          <form className="set-stack" data-testid="local-ai-stt-endpoint-form" onSubmit={(e) => { e.preventDefault(); if (busy === null) void send("save"); }}>
+            <Field id="stt-endpoint-base-url" label={t(`${P}baseUrl`)} help={t(`${P}baseUrlHint`)} testId="local-ai-stt-endpoint-base-url" type="url" inputMode="url" autoComplete="off" spellCheck={false}
+              placeholder="http://192.168.1.20:8000/v1" // public-hygiene: allow an example LAN address shown to the user, not a real host
               value={form.baseUrl} onChange={(e) => set("baseUrl", e.target.value)} />
-            <p className="text-[11px] text-[var(--text-muted)] mt-1">{t(`${P}baseUrlHint`)}</p>
-          </div>
-          <div>
-            <label className={LABEL} htmlFor="stt-endpoint-model">{t(`${P}model`)}</label>
-            <input id="stt-endpoint-model" className={INPUT} data-testid="local-ai-stt-endpoint-model" type="text" autoComplete="off"
-              spellCheck={false} placeholder="whisper-1" value={form.model} onChange={(e) => set("model", e.target.value)} />
-            <p className="text-[11px] text-[var(--text-muted)] mt-1">{t(`${P}modelHint`)}</p>
-          </div>
-          <div>
-            <label className={LABEL} htmlFor="stt-endpoint-api-key">{t(`${P}apiKey`)}</label>
-            <input id="stt-endpoint-api-key" className={INPUT} data-testid="local-ai-stt-endpoint-api-key" type="password"
-              autoComplete="new-password" spellCheck={false}
-              placeholder={endpoint?.apiKeySet && !form.clearApiKey ? t(`${P}apiKeyKeep`) : ""}
-              value={form.apiKey} onChange={(e) => set("apiKey", e.target.value)} />
-            {endpoint?.apiKeySet && (
-              <label className="mt-1 flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
-                <input type="checkbox" data-testid="local-ai-stt-endpoint-clear-key" checked={form.clearApiKey}
-                  onChange={(e) => set("clearApiKey", e.target.checked)} />
-                {t(`${P}clearKey`)}
-              </label>
-            )}
-            {inClear && (
-              <p role="note" data-testid="local-ai-stt-endpoint-http-warning"
-                className="mt-1.5 rounded-lg border border-amber-500/20 bg-amber-500/[0.06] px-3 py-2 text-[11px] text-amber-200">
-                {t(`${P}httpKeyWarning`)}
-              </p>
-            )}
-          </div>
-          <div className="flex flex-wrap gap-2 pt-1">
-            <button type="button" className={BUTTON} data-testid="local-ai-stt-endpoint-test" disabled={busy !== null || !form.baseUrl.trim()}
-              onClick={() => void send("test")}>
-              {busy === "test" ? t(`${P}testing`) : t(`${P}test`)}
-            </button>
-            <button type="submit" className={PRIMARY_BUTTON} data-testid="local-ai-stt-endpoint-save" disabled={busy !== null || !form.baseUrl.trim()}>
-              {busy === "save" ? t(`${P}saving`) : t(`${P}save`)}
-            </button>
-            <button type="button" className={BUTTON} disabled={busy !== null} onClick={() => { setEditing(false); setOutcome(null); }}>
-              {t(`${P}cancel`)}
-            </button>
-          </div>
-        </form>
-      )}
+            <Field id="stt-endpoint-model" label={t(`${P}model`)} help={t(`${P}modelHint`)} testId="local-ai-stt-endpoint-model" type="text" autoComplete="off" spellCheck={false} placeholder="whisper-1" value={form.model} onChange={(e) => set("model", e.target.value)} />
+            <SecretField id="stt-endpoint-api-key" label={t(`${P}apiKey`)} show={t("login.showKey")} hide={t("login.hideKey")} testId="local-ai-stt-endpoint-api-key" autoComplete="new-password" placeholder={endpoint?.apiKeySet && !form.clearApiKey ? t(`${P}apiKeyKeep`) : ""} value={form.apiKey} onChange={(e) => set("apiKey", e.target.value)} />
+            {endpoint?.apiKeySet && <div className="set-flush"><Check on={form.clearApiKey} onChange={(on) => set("clearApiKey", on)} label={t(`${P}clearKey`)} testId="local-ai-stt-endpoint-clear-key" /></div>}
+            {inClear && <Note tone="warn" live={false} testId="local-ai-stt-endpoint-http-warning">{t(`${P}httpKeyWarning`)}</Note>}
+            <Buttons>
+              <Button type="submit" busy={busy === "save"} disabled={busy !== null || !form.baseUrl.trim()} testId="local-ai-stt-endpoint-save">{t(busy === "save" ? `${P}saving` : `${P}save`)}</Button>
+              <Button kind="quiet" disabled={busy !== null || !form.baseUrl.trim()} onClick={() => void send("test")} testId="local-ai-stt-endpoint-test">{t(busy === "test" ? `${P}testing` : `${P}test`)}</Button>
+              <Button kind="quiet" disabled={busy !== null} onClick={() => { setEditing(false); setOutcome(null); }}>{t(`${P}cancel`)}</Button>
+            </Buttons>
+          </form>
+        )}
 
-      {outcome && (
-        <p role={outcome.kind === "error" ? "alert" : "status"} data-testid="local-ai-stt-endpoint-outcome"
-          className={`px-4 pb-4 text-xs ${tone}`}>
-          {say(outcome.message)}
-        </p>
-      )}
-    </section>
+        {outcome && <Note tone={outcome.kind === "ok" ? "good" : outcome.kind === "warn" ? "warn" : "bad"} testId="local-ai-stt-endpoint-outcome">{say(outcome.message)}</Note>}
+      </Pad>
+    </Card>
   );
 }

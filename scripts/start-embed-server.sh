@@ -61,7 +61,7 @@ fi
 # hand-edited config must not be what takes ~5 GB of the box's one memory
 # pool. The reason is the log's last line, which Settings → Local AI shows.
 if [ "$EMBED_MODEL_ID" != "qwen3-embedding-0.6b" ] && [ -f /etc/nv_tegra_release ]; then
-  echo "[embed] ${MODEL_ALIAS} does not fit on a Jetson: pick Qwen3-Embedding-0.6B in Settings → Local AI."
+  echo "[embed] ${MODEL_ALIAS} does not fit on a Jetson: pick Qwen3-Embedding-0.6B in Settings → AI → AI on this box."
   exit 1
 fi
 
@@ -70,7 +70,7 @@ if [ ! -f "$MODEL_PATH" ]; then
   # picked model is fetched by the owner's own download (resumable, verified,
   # 2.5-4.3 GB) and never inside a proxied request that gives a batch 120 s.
   if [ "$EMBED_MODEL_ID" != "qwen3-embedding-0.6b" ]; then
-    echo "[embed] ${HF_FILE} is not on this box: download it from Settings → Local AI, or pick Qwen3-Embedding-0.6B."
+    echo "[embed] ${HF_FILE} is not on this box: download it from Settings → AI → AI on this box, or pick Qwen3-Embedding-0.6B."
     exit 1
   fi
   if [ ! -x "$HF_BIN" ]; then

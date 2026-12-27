@@ -106,7 +106,7 @@ describe("ClusterPanel: the Spark cards", () => {
     render(<ClusterPanel />);
     const memory = await screen.findByTestId("cluster-spark-local-memory");
     expect(memory.textContent).toContain("Memory (unified)");
-    expect(memory.getAttribute("title")).toMatch(/share this Spark's memory/);
+    expect(memory.textContent).toMatch(/share this Spark's memory/);
     expect(screen.queryByTestId("cluster-spark-local-gpu-memory")).toBeNull();
   });
 

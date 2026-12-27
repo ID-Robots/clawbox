@@ -120,16 +120,19 @@ function mockServer({ degraded = false }: { degraded?: boolean } = {}) {
 
 async function openStore(tab: "browse" | "installed") {
   render(<HermesSkillsStore />);
-  const button = await screen.findByTestId(`skill-tab-${tab}`);
+  const button = await screen.findByTestId(`hermes-skills-store-nav-${tab}`);
   await act(async () => {
     fireEvent.click(button);
+  });
+  // The filters open with one button, under the search, at every width.
+  await act(async () => {
+    fireEvent.click(await screen.findByTestId("hs-filters-button"));
   });
   await waitFor(() => expect(screen.getAllByRole("group").length).toBeGreaterThan(0));
 }
 
-/** The rail is rendered twice — the column and the drawer's copy. Take the first. */
 function facetBox(group: string, id: string): HTMLInputElement {
-  return screen.getAllByTestId(`hs-facet-${group}-${id}`)[0] as HTMLInputElement;
+  return screen.getByTestId(`hs-facet-${group}-${id}`) as HTMLInputElement;
 }
 
 async function tick(group: string, id: string) {
@@ -321,46 +324,35 @@ describe("Installed: the same rail, over the list on disk", () => {
   });
 });
 
-describe("the rail on a narrow store", () => {
-  it("collapses into a button that opens a drawer, rather than squeezing the grid", async () => {
-    await openStore("browse");
-    const button = screen.getByTestId("hs-filters-button");
-    expect(button.getAttribute("aria-haspopup")).toBe("dialog");
-    expect(screen.queryByTestId("hs-filters-drawer")).toBeNull();
-
-    await act(async () => {
-      fireEvent.click(button);
-    });
-
-    const drawer = screen.getByTestId("hs-filters-drawer");
-    expect(drawer.getAttribute("aria-modal")).toBe("true");
-    expect(within(drawer).getByTestId("hs-facet-trust-official")).toBeTruthy();
-    // The drawer titles itself, so the rail inside it must not title itself too.
-    expect(within(drawer).getAllByText("Filters")).toHaveLength(1);
+describe("the filters open and shut with one button", () => {
+  it("is shut until it is asked for, so the skills come first", async () => {
+    render(<HermesSkillsStore />);
+    fireEvent.click(await screen.findByTestId("hermes-skills-store-nav-browse"));
+    const button = await screen.findByTestId("hs-filters-button");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("hs-filters")).toBeNull();
   });
 
-  it("hides the column and the button at opposite widths, so only one is ever shown", async () => {
-    await openStore("browse");
-    // The container query is the whole mechanism, and jsdom does not evaluate
-    // one — so the classes that carry it are what there is to pin.
-    const column = document.querySelector(".w-56");
-    expect(column?.className).toContain("hidden");
-    expect(column?.className).toContain("@2xl:block");
-    expect(screen.getByTestId("hs-filters-button").parentElement?.className).toContain("@2xl:hidden");
-  });
-
-  it("closes on Escape and gives focus back", async () => {
+  it("says that it is open, names what it opened, and shuts again with what is ticked still applied", async () => {
     await openStore("browse");
     const button = screen.getByTestId("hs-filters-button");
-    button.focus();
-    await act(async () => {
-      fireEvent.click(button);
-    });
-    await act(async () => {
-      fireEvent.keyDown(screen.getByTestId("hs-filters-drawer"), { key: "Escape" });
-    });
-    await waitFor(() => expect(screen.queryByTestId("hs-filters-drawer")).toBeNull());
-    expect(document.activeElement).toBe(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(button.getAttribute("aria-controls")).toBe(screen.getByTestId("hs-filters").id);
+    await tick("trust", "official");
+    fireEvent.click(button);
+    expect(screen.queryByTestId("hs-filters")).toBeNull();
+    expect(screen.getByTestId("hs-chip-trust-official")).toBeTruthy();
+    expect(button.textContent).toContain("Filters (1)");
+  });
+
+  it("is as it was left on the way back from a skill", async () => {
+    await openStore("browse");
+    fireEvent.click(await screen.findByText("Official Alpha"));
+    await screen.findByTestId("skill-detail");
+    fireEvent.click(screen.getByTestId("hermes-skills-store-back"));
+    expect(screen.getByTestId("hs-filters")).toBeTruthy();
+    // And the card that was opened has the focus again.
+    expect((document.activeElement as HTMLElement).dataset.skillOpen).toBe("official/alpha");
   });
 });
 
@@ -409,7 +401,7 @@ describe("the rail from the keyboard", () => {
     await waitFor(() => expect(screen.getByText("1 skill matches")).toBeTruthy());
 
     await act(async () => {
-      fireEvent.click(screen.getByTestId("skill-tab-installed"));
+      fireEvent.click(screen.getByTestId("hermes-skills-store-nav-installed"));
     });
     await waitFor(() => expect(screen.getByText("PDF")).toBeTruthy());
     // The other tab's count does not get read out, and the browse one does not

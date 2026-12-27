@@ -223,7 +223,7 @@ if provider == "local":
         except Exception:
             token = ""
     if len(token) < 16:
-        answer("ERR", "This ClawBox has no Local AI token yet, so a local coding run cannot reach its engine. Open Settings -> Local AI once, then try again.", "", "", "")
+        answer("ERR", "This ClawBox has no Local AI token yet, so a local coding run cannot reach its engine. Open Settings -> AI -> AI on this box once, then try again.", "", "", "")
     route_token = "clawbox-local-" + hmac.new(token.encode(), b"clawbox local coding route v1", hashlib.sha256).hexdigest()
     # Which model the engine serves, its window and its longest answer: asked
     # of the route, so the wrapper and the server read the same engine record.
@@ -290,14 +290,14 @@ if provider == "anthropic":
     if not key and not login:
         answer("ERR",
                "Anthropic is not connected on this ClawBox. Open Settings -> AI "
-               "providers and connect an Anthropic account, or run `claude` in "
+               "and connect an Anthropic account, or run `claude` in "
                "the Terminal app and sign in.", "", "", "")
     answer("OK", ("key:" + key) if key else "", "", effort, login)
 
 token = str(cfg.get("clawai_token") or "").strip()
 if not token:
     answer("ERR",
-           "ClawBox AI is not connected yet. Open Settings -> AI Models on this "
+           "ClawBox AI is not connected yet. Open Settings -> AI on this "
            "ClawBox and sign in to ClawBox AI first.", "", "", "")
 
 answer("OK", token, str(cfg.get("clawai_tier") or "").strip(), effort, "")

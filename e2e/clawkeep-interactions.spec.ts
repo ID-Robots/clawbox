@@ -103,7 +103,7 @@ test("pair-start renders the challenge card and Cancel returns to pair card", as
   });
 
   const clawkeep = await openClawkeep(page);
-  await clawkeep.getByRole("button", { name: "Pair with portal" }).click();
+  await clawkeep.getByRole("button", { name: "Link my account" }).click();
 
   // Challenge card is mounted — verifies the user_code-copy useEffect
   // and the polling-loop useEffect setup both ran.
@@ -114,10 +114,10 @@ test("pair-start renders the challenge card and Cancel returns to pair card", as
   await clawkeep.getByRole("button", { name: "Cancel" }).click();
 
   // Back on the pair card.
-  await expect(clawkeep.getByRole("button", { name: "Pair with portal" })).toBeVisible();
+  await expect(clawkeep.getByRole("button", { name: "Link my account" })).toBeVisible();
 });
 
-test("restore modal opens, fetches snapshots, and Esc dismisses it", async ({ page }) => {
+test("the copies page lists the snapshots, and Esc closes the restore question", async ({ page }) => {
   await setupDesktop(page);
 
   await page.route("**/setup-api/clawkeep", (route) =>
@@ -149,20 +149,16 @@ test("restore modal opens, fetches snapshots, and Esc dismisses it", async ({ pa
   );
 
   const clawkeep = await openClawkeep(page);
-  await clawkeep.getByRole("button", { name: "Restore from snapshot" }).click();
+  await clawkeep.getByRole("button", { name: "Go back to a copy" }).click();
 
-  // RestoreModal mounted with snapshot list — covers the snapshots
-  // useEffect fetch path, the parseSnapshotName helper, and the list
-  // render branch.
-  const modal = page.getByRole("dialog");
-  await expect(modal).toBeVisible();
-  // Three buttons inside the modal (one per snapshot, plus close). Polled,
-  // not read once: the snapshot list arrives from a fetch the modal starts
-  // on mount, and a count taken before it lands is the close button alone.
-  await expect.poll(() => modal.getByRole("button").count()).toBeGreaterThan(2);
+  // The copies are a page of the app: covers the snapshots fetch, the
+  // parseSnapshotName helper and the list. Polled by the count: the list
+  // arrives from a fetch the page starts on mount.
+  const copies = clawkeep.getByTestId("clawkeep-copy");
+  await expect(copies).toHaveCount(3);
 
-  // The picker traps keyboard navigation, not just the pointer. A global
-  // listener models the open chat's Escape handler behind the modal.
+  // The question traps keyboard navigation, not just the pointer. A global
+  // listener models the open chat's Escape handler behind the dialog.
   await page.evaluate(() => {
     (window as Window & { restoreEscapeLeaks?: number }).restoreEscapeLeaks = 0;
     window.addEventListener("keydown", (event) => {
@@ -170,16 +166,20 @@ test("restore modal opens, fetches snapshots, and Esc dismisses it", async ({ pa
       if (event.key === "Escape") state.restoreEscapeLeaks = (state.restoreEscapeLeaks ?? 0) + 1;
     });
   });
-  const close = modal.getByRole("button", { name: "Close", exact: true });
-  await expect(close).toBeFocused();
+  const restore = copies.first().getByRole("button", { name: "Restore", exact: true });
+  await restore.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  const buttons = dialog.getByRole("button");
+  await expect(buttons.first()).toBeFocused();
   await page.keyboard.press("Shift+Tab");
-  await expect(modal.getByRole("button").last()).toBeFocused();
+  await expect(buttons.last()).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(close).toBeFocused();
+  await expect(buttons.first()).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(modal).not.toBeVisible();
+  await expect(dialog).not.toBeVisible();
   expect(await page.evaluate(() => (window as Window & { restoreEscapeLeaks?: number }).restoreEscapeLeaks)).toBe(0);
-  await expect(clawkeep.getByRole("button", { name: "Restore from snapshot" })).toBeFocused();
+  await expect(restore).toBeFocused();
 });
 
 test("unpair flow opens the confirm dialog and Esc dismisses it without unpairing", async ({ page }) => {
@@ -203,18 +203,18 @@ test("unpair flow opens the confirm dialog and Esc dismisses it without unpairin
   });
 
   const clawkeep = await openClawkeep(page);
-  // Unpair lives in the window's header row now (it used to sit at the very
-  // bottom of the dashboard, under the taskbar). The click is still dispatched
+  // Unlinking lives on the Account page. The click is still dispatched
   // straight to the element rather than by position, so a toast or the shelf
   // overlapping the window cannot swallow it.
-  const unpairButton = clawkeep.getByRole("button", { name: "Unpair" });
+  await clawkeep.getByRole("navigation").getByRole("button", { name: "Account" }).click();
+  const unpairButton = clawkeep.getByRole("button", { name: "Unlink" });
   await expect(unpairButton).toBeVisible();
   await unpairButton.dispatchEvent("click");
 
   // ConfirmDialog mounts with the unpair copy — exercises the dialog
   // render branch, the global Esc keydown listener registration, and
   // the danger-palette path.
-  const dialog = page.getByRole("dialog", { name: "Unpair this device?" });
+  const dialog = page.getByRole("dialog", { name: "Stop backing up this box?" });
   await expect(dialog).toBeVisible();
 
   await page.keyboard.press("Escape");
@@ -239,12 +239,10 @@ test("paired dashboard renders the schedule card with an off-state subtitle", as
   );
 
   const clawkeep = await openClawkeep(page);
-  // ScheduleCard mounts unconditionally on the paired dashboard. Its
-  // "Auto-backup" heading + the off-state subtitle exercise the
-  // disabled-branch render path (the toggle's sr-only input was tried
-  // earlier with .check() but Playwright treats sr-only as not visible
-  // and times out — the visible label paths are what we want to cover).
-  await expect(clawkeep.getByRole("heading", { name: "Auto-backup" })).toBeVisible();
+  // The schedule is a page of its own, and off is said in words.
+  await clawkeep.getByRole("navigation").getByRole("button", { name: "When it runs" }).click();
+  await expect(clawkeep.getByRole("switch", { name: "Back up by itself" })).toHaveAttribute("aria-checked", "false");
+  await expect(clawkeep.getByText("Off. A copy is made only when you press “Back up now”.")).toBeVisible();
 });
 
 test("backup click renders the result card on success", async ({ page }) => {
@@ -280,14 +278,13 @@ test("backup click renders the result card on success", async ({ page }) => {
   const clawkeep = await openClawkeep(page);
   await clawkeep.getByRole("button", { name: "Back up now" }).click();
 
-  // BackupResultCard renders below the dashboard once `backupResult`
-  // is set on the parent. Asserting any of its visible text confirms
-  // the success-render branch ran.
-  await expect(clawkeep.getByText(/snapshot saved/i)).toBeVisible({ timeout: 10_000 });
+  // The result stands on the page once `backupResult` is set. Asserting any
+  // of its visible text confirms the success-render branch ran.
+  await expect(clawkeep.getByText("The backup is done")).toBeVisible({ timeout: 10_000 });
   expect(backupCalled).toBe(1);
 });
 
-test("restore modal: clicking a snapshot opens the confirm dialog", async ({ page }) => {
+test("restoring a copy asks first, and Esc keeps the page", async ({ page }) => {
   await setupDesktop(page);
 
   await page.route("**/setup-api/clawkeep", (route) =>
@@ -312,31 +309,15 @@ test("restore modal: clicking a snapshot opens the confirm dialog", async ({ pag
   );
 
   const clawkeep = await openClawkeep(page);
-  await clawkeep.getByRole("button", { name: "Restore from snapshot" }).click();
+  await clawkeep.getByRole("button", { name: "Go back to a copy" }).click();
+  await clawkeep.getByTestId("clawkeep-copy").first().getByRole("button", { name: "Restore", exact: true }).click();
 
-  const modal = page.getByRole("dialog").first();
-  await expect(modal).toBeVisible();
-  // Click the first snapshot row (the dialog's buttons start with the
-  // close X, then one button per snapshot).
-  const snapshotRows = modal.getByRole("button");
-  await expect(snapshotRows.nth(1)).toBeVisible();
-  await snapshotRows.nth(1).click();
-
-  // Confirm dialog stacks on top of the restore modal — covers the
-  // ConfirmDialog render branch with the "restore" copy variant
-  // (different from the unpair variant exercised earlier). The confirm
-  // dialog makes everything behind it inert and aria-hidden while it is
-  // open (useModalDialog), so the restore modal underneath is still on
-  // screen but no longer in the accessibility tree: count dialogs with
-  // hidden ones included, and check the one on top is the live one.
-  const confirmDialogs = page.getByRole("dialog", { includeHidden: true });
-  await expect(confirmDialogs).toHaveCount(2);
-  const confirm = page.getByRole("dialog");
-  await expect(confirm).toHaveCount(1);
+  const confirm = page.getByTestId("clawkeep-confirm");
   await expect(confirm.getByText(/restore/i).first()).toBeVisible();
   await page.keyboard.press("Escape");
-  // Escape closes only the confirm dialog; the restore modal is live again.
-  await expect(page.getByRole("dialog")).toHaveCount(1);
+  // Escape closes only the question; the copies are still there.
+  await expect(confirm).toHaveCount(0);
+  await expect(clawkeep.getByTestId("clawkeep-copy")).toHaveCount(2);
 });
 
 test("paired-without-encryption opens the passphrase setup modal on backup", async ({ page }) => {
@@ -359,13 +340,13 @@ test("paired-without-encryption opens the passphrase setup modal on backup", asy
   await clawkeep.getByRole("button", { name: "Protect my OpenClaw" }).click();
 
   // The dialog is portalled above the desktop, not trapped in its app window.
-  const dialog = page.getByRole("dialog", { name: "Set your backup passphrase" });
+  const dialog = page.getByRole("dialog", { name: "Choose a backup password" });
   const passwordInputs = dialog.locator('input[type="password"]');
   await expect(passwordInputs.first()).toBeVisible();
   await passwordInputs.nth(0).fill("strong-passphrase-1234");
   await passwordInputs.nth(1).fill("strong-passphrase-1234");
   await dialog.getByRole("checkbox").check();
-  await expect(dialog.getByRole("button", { name: "Save passphrase" })).toBeEnabled();
+  await expect(dialog.getByRole("button", { name: "Save the password" })).toBeEnabled();
   // A real pointer click must reach the controls above the desktop taskbar.
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(dialog).toHaveCount(0);

@@ -11,6 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import { clawkeepTranslations } from "@/lib/clawkeep-translations";
+import { translations } from "@/lib/translations";
 import MemoryShardEmbedderCard from "@/components/MemoryShardEmbedderCard";
 import { I18nProvider } from "@/lib/i18n";
 import { formatBytes } from "@/lib/format-bytes";
@@ -62,8 +63,8 @@ const urls = () => calls.map((c) => c.url);
 describe("MemoryShardEmbedderCard", () => {
   it("draws the choice the box reports", async () => {
     render(<MemoryShardEmbedderCard />);
-    expect(await screen.findByTestId("memory-shard-embedder-local")).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByTestId("memory-shard-embedder-cloud")).toHaveAttribute("aria-checked", "false");
+    expect(await screen.findByTestId("memory-shard-embedder-local")).toBeChecked();
+    expect(screen.getByTestId("memory-shard-embedder-cloud")).not.toBeChecked();
     expect(screen.getByTestId("memory-shard-embedder-cloud")).not.toBeDisabled();
   });
 
@@ -74,7 +75,7 @@ describe("MemoryShardEmbedderCard", () => {
     expect(urls()).not.toContain("/setup-api/embed/install");
     expect(calls.find((c) => c.url === "/setup-api/clawkeep/memory/provider")?.body).toEqual({ source: "cloud" });
     expect(calls.find((c) => c.url === "/setup-api/clawkeep/memory/index")?.body).toEqual({ mode: "full" });
-    await waitFor(() => expect(screen.getByTestId("memory-shard-embedder-cloud")).toHaveAttribute("aria-checked", "true"));
+    await waitFor(() => expect(screen.getByTestId("memory-shard-embedder-cloud")).toBeChecked());
     expect(screen.getByTestId("memory-shard-embedder-switched")).toBeInTheDocument();
   });
 
@@ -133,7 +134,7 @@ describe("MemoryShardEmbedderCard", () => {
     fireEvent.click(await screen.findByTestId("memory-shard-embedder-cloud"));
     expect(await screen.findByText(providerRefusal)).toBeInTheDocument();
     expect(urls()).not.toContain("/setup-api/clawkeep/memory/index");
-    expect(screen.getByTestId("memory-shard-embedder-local")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("memory-shard-embedder-local")).toBeChecked();
   });
 
   it("draws nothing for a server that predates the switch", async () => {
@@ -210,7 +211,7 @@ describe("MemoryShardEmbedderCard — which model, chosen before the switch (TAS
     expect(select.value).toBe("qwen3-embedding-0.6b");
     // Says what the pick is for, in words — not the switch hint of a box already on it.
     await waitFor(() => expect(screen.getByTestId("memory-shard-embedder-model-hint").textContent)
-      .toBe(clawkeepTranslations.en["clawkeep.memory.embedder.pickBeforeSwitch"]));
+      .toBe(translations.en["clawkeep.memory.embedder.pickBeforeSwitch"]));
     for (const table of Object.values(clawkeepTranslations)) expect(table["clawkeep.memory.embedder.pickBeforeSwitch"]).toBeTruthy();
     // What picking costs is on the option itself.
     expect((select.querySelector('option[value="qwen3-embedding-4b"]') as HTMLOptionElement).textContent)
@@ -221,7 +222,7 @@ describe("MemoryShardEmbedderCard — which model, chosen before the switch (TAS
     // Nothing downloaded, nothing switched: the index stays in the cloud until "On this box".
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(calls).toEqual([]);
-    expect(screen.getByTestId("memory-shard-embedder-cloud")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("memory-shard-embedder-cloud")).toBeChecked();
   });
 
   it("\"On this box\" then downloads the picked model, switches onto it by name and asks for a full pass", async () => {

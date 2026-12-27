@@ -409,7 +409,7 @@ describe.skipIf(!hasBash)("step_openclaw_tts installs the engine it advertises",
     const res = runStep(0, "", "KOKORO=absent\n");
     expect(res.status, res.stderr).toBe(0);
     expect(res.provisionFailures, `an engineless box was recorded as a failure:\n${res.stderr}`).toEqual([]);
-    expect(res.stdout).toContain("On-device voice is not installed — install it from Settings → Local AI");
+    expect(res.stdout).toContain("On-device voice is not installed — install it from Settings → AI → AI on this box");
     // No engine, no provider: tts-local-cli is neither defined nor selected,
     // and the Voice tab writes it the moment Kokoro is installed.
     expect(res.openclaw.some((c) => c.includes("tts-local-cli"))).toBe(false);
@@ -674,7 +674,7 @@ describe.skipIf(!hasBash)("install-voice.sh --scripts-only, the mode every insta
     expect(res.ttsStatus).toMatch(/^KOKORO=absent$/m);
     expect(res.su.filter((c) => c.includes("pip3 install")), "an update installed an engine").toEqual([]);
     expect(res.curl).toEqual([]);
-    expect(res.stdout).toContain("install it from Settings → Local AI");
+    expect(res.stdout).toContain("install it from Settings → AI → AI on this box");
     // The scripts still landed — the entrypoint is what turns "no Kokoro" into
     // a report the gateway can act on.
     expect(existsSync(path.join(res.home, ".openclaw/workspace/scripts/openclaw/clawbox-tts.sh"))).toBe(true);

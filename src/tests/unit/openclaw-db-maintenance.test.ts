@@ -350,7 +350,7 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — compaction
 });
 
 describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — the owner's switch", () => {
-  const OFF_LINE = /compaction is off: the owner has not turned on nightly maintenance \(Settings → System → Agent databases\); nothing compacted at this start/;
+  const OFF_LINE = /compaction is off: the owner has not turned on nightly maintenance \(Settings → Advanced → Power and storage → The assistant's records\); nothing compacted at this start/;
 
   function bloated(): number {
     makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 400, deleted: 300 });

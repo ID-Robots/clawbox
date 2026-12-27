@@ -277,7 +277,7 @@ describe("MonitorsPanel — loading and a box without monitors", () => {
     box.get = () => new Promise((resolve) => { answer = resolve; });
     render(<MonitorsPanel />);
 
-    expect(screen.getByTestId("monitors-loading")).toHaveTextContent(tx("settings.monitors.loading"));
+    expect(within(screen.getByTestId("monitors-loading")).getByRole("status")).toHaveAccessibleName(tx("settings.monitors.loading"));
     expect(screen.queryByTestId("monitors-panel")).toBeNull();
 
     await act(async () => answer({ status: 200, body: UNAVAILABLE }));
@@ -302,7 +302,8 @@ describe("MonitorsPanel — loading and a box without monitors", () => {
     render(<MonitorsPanel />);
 
     const failed = await screen.findByTestId("monitors-load-error");
-    expect(within(failed).getByRole("alert")).toHaveTextContent(tx("settings.monitors.error.unavailable"));
+    expect(failed).toHaveAttribute("role", "alert");
+    expect(failed).toHaveTextContent(tx("settings.monitors.error.unavailable"));
     expect(screen.queryByTestId("monitors-unavailable")).toBeNull();
 
     down = false;
@@ -353,8 +354,8 @@ describe("MonitorsPanel — the row", () => {
     expect(within(one).getByText("1")).toBeInTheDocument();
     expect(within(two).getByText("2")).toBeInTheDocument();
     expect(one).toHaveTextContent("AOC Q27B3MA");
-    expect(one).toHaveTextContent("HDMI-A-1 · 2560×1440");
-    expect(two).toHaveTextContent("DP-2 · 2560×1440");
+    expect(one).toHaveTextContent("2560×1440");
+    expect(two).toHaveTextContent("2560×1440");
 
     const main = tx("settings.monitors.main");
     expect(within(one).getByText(main)).toBeInTheDocument();

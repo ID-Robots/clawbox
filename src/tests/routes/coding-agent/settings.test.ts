@@ -586,7 +586,7 @@ describe("each settable field round-trips through the enable route's own setter"
     for (const body of [{ rolePlacement: { worker: "auto" } }, { machinesEnabled: false, rolePlacement: { worker: "auto" } }, { effort: "low", rolePlacement: { reviewer: "local" } }]) {
       const res = await POST(post(body, agent()));
       expect(res.status, JSON.stringify(body)).toBe(409);
-      expect(await res.json()).toEqual({ kind: "machines_off", error: expect.stringMatching(/Settings -> Coding Agent/) });
+      expect(await res.json()).toEqual({ kind: "machines_off", error: expect.stringMatching(/Coding Agent app -> Settings/) });
     }
     for (const s of everySetter()) expect(s).not.toHaveBeenCalled();
     const res = await POST(post({ machinesEnabled: true, rolePlacement: { worker: "auto" } }, owner()));

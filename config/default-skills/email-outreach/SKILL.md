@@ -12,4 +12,4 @@ description: "Write / send an email to…", "ask X for a quote", follow-ups — 
 4. Report the result the tool returned (sent / queued for approval / error). If `email_send` says the owner must
    approve with a code, tell the owner that — do not ask for or guess the code.
 5. If the owner wants a follow-up ("remind me if no answer in 3 days"), create it with the `reminders` skill.
-6. No email account linked → say it is linked once in Settings → Email, then you can send.
+6. No email account linked → say it is linked once in Settings → Chat apps and email → Email, then you can send.
