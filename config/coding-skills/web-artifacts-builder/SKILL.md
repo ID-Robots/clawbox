@@ -92,7 +92,7 @@ done
 rm -rf "$T"
 ```
 
-A host you cannot place: `grep -oE '.{80}HOST.{80}' dist/index.html` shows what uses it. A screen without its own hash is not opened here, so for that one the list of hosts is the check. `NOT CHECKED` is not a pass: find out why, or say in the report that it was not checked. Never install another browser for it and never launch Playwright's Chromium.
+A host you cannot place: `grep -oE '.{0,80}HOST.{0,80}' dist/index.html` shows what uses it. A screen without its own hash is not opened here, so for that one the list of hosts is the check. `NOT CHECKED` is not a pass: find out why, or say in the report that it was not checked. Never install another browser for it and never launch Playwright's Chromium.
 
 ## 4. Check it, once
 

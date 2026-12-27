@@ -23,9 +23,10 @@ Never install a browser and never download or launch Playwright's Chromium. A pr
 ```
 Is it one static HTML file?
   yes -> browser_view_local, or Chrome on file://<absolute path>
-  no  -> is its server running?
+  no  -> did this run start its server?
            no  -> start it (below)
            yes -> look, then act (below)
+The task gives the address of a server that is already up? Use it, and say in the report that you did not start it.
 ```
 
 ## The server
@@ -37,9 +38,15 @@ NAME=web   # a second server: NAME=api, so that each has its own log and its own
 RUN="$CLAWBOX_RUN_ARTIFACTS_DIR/$NAME"; rm -f "$RUN.pid"
 PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 setsid sh -c 'echo $$ > "$0"; exec "$@"' "$RUN.pid" npm run dev -- --port $PORT --host 127.0.0.1 > "$RUN.log" 2>&1 &
-# true when the program listening on the port belongs to the server started above
-mine() { ss -ltnHp "sport = :$PORT" | grep -oE 'pid=[0-9]+' | cut -d= -f2 | xargs -r ps -o pgid= -p | grep -qw "$(cat "$RUN.pid")"; }
-up() { [ -s "$RUN.pid" ] && mine && curl -s -m 2 -o /dev/null http://127.0.0.1:$PORT; }
+# `mine.sh NAME PORT`: true when everything that listens on the port belongs to the server of that name
+cat > "$CLAWBOX_RUN_ARTIFACTS_DIR/mine.sh" <<'END'
+GROUP=$(cat "${0%/*}/$1.pid") && LIST=$(ss -ltnHp "sport = :$2") && [ -n "$GROUP" ] && [ -n "$LIST" ] || exit 1
+while read -r LINE; do
+  PID=$(grep -oE 'pid=[0-9]+' <<< "$LINE" | head -n 1 | cut -d= -f2)
+  [ -n "$PID" ] && [ "$(ps -o pgid= -p "$PID" | tr -d ' ')" = "$GROUP" ] || exit 1
+done <<< "$LIST"
+END
+up() { [ -s "$RUN.pid" ] && bash "$CLAWBOX_RUN_ARTIFACTS_DIR/mine.sh" $NAME $PORT && curl -s -m 2 -o /dev/null http://127.0.0.1:$PORT; }
 for i in $(seq 60); do up && break; sleep 0.5; done
 up && echo "up: http://127.0.0.1:$PORT" || { tail -n 40 "$RUN.log"; kill -- -$(cat "$RUN.pid"); }
 ```
@@ -60,20 +67,25 @@ Spend the browser on ONE pass, one screenshot per state that matters: the normal
 The tools show the picture. Chrome from the shell shows the rest:
 
 ```bash
-URL=http://127.0.0.1:PORT/   # the address printed above, or file:///absolute/path/index.html for a static page
+NAME=web; PORT=12345   # the server started above; NAME= for a static page or an address the task gave
+URL=http://127.0.0.1:$PORT/   # or file:///absolute/path/index.html
 CHROME=$(command -v google-chrome-stable || command -v google-chrome); T=$(mktemp -d)
 PICTURE="$CLAWBOX_RUN_ARTIFACTS_DIR/page.png"; rm -f "$PICTURE"
 # a profile of its own for every load, so that each one is a first visit
 load() { timeout 60 "$CHROME" --headless=new --user-data-dir=$(mktemp -d -p $T) --virtual-time-budget=5000 "$@" "$URL"; }
+# asked before and after a load: what answered is your server, not another program that took its port
+ours() { [ -z "$NAME" ] || bash "$CLAWBOX_RUN_ARTIFACTS_DIR/mine.sh" $NAME $PORT; }
 
 # one load: the HTML after the scripts ran, and the console
-load --enable-logging=stderr --v=0 --dump-dom > $T/dom 2> $T/log
+{ ours && load --enable-logging=stderr --v=0 --dump-dom; } > $T/dom 2> $T/log
 # a page that did not open leaves no HTML, or Chrome's own error page
-if grep -qi '<html' $T/dom && ! grep -q 'main-frame-error' $T/dom; then
+if ! ours; then echo "NOT CHECKED: your server is not the one on port $PORT"
+elif grep -qi '<html' $T/dom && ! grep -q 'main-frame-error' $T/dom; then
   grep CONSOLE $T/log || echo "console: nothing"
   grep -n 'data-testid\|<button\|<input' $T/dom
   # a picture, when there are no browser tools
-  load --window-size=1280,900 --screenshot="$PICTURE" 2> $T/log; [ -s "$PICTURE" ] || { echo "NO PICTURE"; tail -n 5 $T/log; }
+  load --window-size=1280,900 --screenshot="$PICTURE" 2> $T/log; ours || rm -f "$PICTURE"
+  [ -s "$PICTURE" ] || { echo "NO PICTURE"; tail -n 5 $T/log; }
 else echo "NOT CHECKED: the page did not open"; grep -oE 'ERR_[A-Z_]+' $T/log || tail -n 5 $T/log; fi
 
 rm -rf "$T"

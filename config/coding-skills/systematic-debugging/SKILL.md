@@ -22,7 +22,7 @@ Before any fix:
 1. **Read the error.** All of it: the message, the stack trace, line numbers, file paths, error codes. It often holds the answer.
 2. **Reproduce it.** Find the one command that triggers it, and run that one: a single test file, not the suite. If it does not reproduce, gather more data; do not guess.
 3. **Check recent changes.** Git diff, recent commits, new dependencies, config, differences between environments.
-4. **With several components, find where it breaks.** For each boundary (request to service, service to database, script to script) log what goes in and what comes out, run once, and read which layer fails. Then investigate that layer. Use made-up data; where only real data shows the bug, log its shape (type, length, which fields are there), never keys, tokens or personal details.
+4. **With several components, find where it breaks.** For each boundary (request to service, service to database, script to script) log what goes in and what comes out, run once, and read which layer fails. Then investigate that layer. Use made-up data; where only real data shows the bug, log nothing taken from it, only the answer to your question: its type, whether it is empty, whether the field you expect is there.
 5. **Trace the bad value back to its source.** See below.
 
 ### Tracing backward
@@ -37,7 +37,7 @@ Value passed:     projectDir = ''  ->  an empty cwd means process.cwd()
 Original trigger: the test read context.dir before the setup had filled it
 ```
 
-Ask "what called this, and with which value?" until you reach the place that made the bad value. Fix it there. If you cannot see it by reading, log the value and `new Error().stack` just before the failing operation, and remove that logging once you know. The rule of step 4 holds here too: a made-up value may be logged, of a real one only its shape, and never keys, tokens or personal details. What was written to a log stays there after the line is gone.
+Ask "what called this, and with which value?" until you reach the place that made the bad value. Fix it there. If you cannot see it by reading, log the value and `new Error().stack` just before the failing operation, and remove that logging once you know. The rule of step 4 holds here too: a made-up value may be logged, of a real one only its type and whether it is empty. What was written to a log stays there after the line is gone.
 
 ## Phase 2: Pattern Analysis
 
