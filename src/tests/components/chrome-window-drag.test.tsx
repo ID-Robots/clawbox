@@ -437,14 +437,15 @@ describe("a snap drop", () => {
     fireEvent.mouseUp(window, { clientX: 2, clientY: 400 });
 
     expect(el()).toHaveAttribute("data-snapped", "left");
-    expect(el().style.left).toBe("0px");
-    expect(el().style.top).toBe("0px");
-    expect(el().style.width).toBe(`${W / 2}px`);
-    expect(el().style.height).toBe(`${H - SHELF}px`);
+    // The half, less the hair at the work area's edges (`edgeGap`).
+    expect(el().style.left).toBe("1px");
+    expect(el().style.top).toBe("1px");
+    expect(el().style.width).toBe(`${W / 2 - 1}px`);
+    expect(el().style.height).toBe(`${H - SHELF - 2}px`);
     // The glide's start is the drop point, computed before the zone's top is
     // written — and that write comes with the glide already on.
     expect(seen).toContain("390px");
-    const landing = writes.filter((w) => w.top === "0px").at(-1);
+    const landing = writes.filter((w) => w.top === "1px").at(-1);
     expect(landing?.transition).toContain("top 0.2s");
     delete (style as unknown as Record<string, unknown>).top;
   });
@@ -477,7 +478,7 @@ describe("a snap drop", () => {
       maximized: false,
       snapped: "right",
       restore: { x: W - 600, y: 390, width: 600, height: 400 },
-      geometry: { x: W / 2, y: 0, width: W / 2, height: H - SHELF },
+      geometry: { x: W / 2, y: 1, width: W / 2 - 1, height: H - SHELF - 2 },
     });
 
     // Grabbed out of the zone again and dropped: a change of mode, then the

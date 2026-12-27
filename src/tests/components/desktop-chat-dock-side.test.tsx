@@ -9,7 +9,7 @@ import { _resetSessionUserForTest } from "@/lib/use-session-user";
 // mascot are stubbed: what is pinned is what the desktop hands them and saves.
 
 const PANEL = 420;
-const GAP = 12;
+const GAP = 1; // edgeGap()
 
 vi.mock("@/components/Mascot", () => ({
   default: (props: { rightInset?: number; leftInset?: number }) => (
@@ -17,7 +17,6 @@ vi.mock("@/components/Mascot", () => ({
   ),
 }));
 vi.mock("@/components/ChatPopup", () => ({
-  CHAT_PANEL_GAP: 12,
   default: (props: {
     windowSession?: string;
     dockSide?: "left" | "right";

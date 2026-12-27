@@ -22,7 +22,7 @@ import { noteBoxClock } from "@/lib/box-clock";
 import { useAutoHide } from "@/lib/use-auto-hide";
 import { useDesktopFileDrag } from "@/lib/use-desktop-file-drag";
 import { useWhatsNew } from "@/lib/use-whats-new";
-import { DESKTOP_LAYERS, dockedChatWidth, shelfHeight, type SnapZone } from "@/lib/window-snap";
+import { DESKTOP_LAYERS, dockedChatWidth, shelfHeight, type SnapZone, edgeGap } from "@/lib/window-snap";
 import { desktopLayoutKey, restoreDesktopWindows, snapshotDesktop, type SavedRect, type SavedTerminalTabs } from "@/lib/desktop-state";
 import { commandRunnable } from "@/lib/chat-markdown";
 import { createDesktopStateSaver, loadDesktopState, type DesktopStateSaver } from "@/lib/desktop-state-client";
@@ -38,7 +38,7 @@ import { useClawboxLogin } from "@/lib/use-clawbox-login";
 import TimezoneAdopter from "@/components/TimezoneAdopter";
 import type { StoreApp } from "@/components/AppStore";
 import WebappFrame from "@/components/WebappFrame";
-import ChatPopup, { CHAT_PANEL_GAP, type RoleTabInstall } from "@/components/ChatPopup";
+import ChatPopup, { type RoleTabInstall } from "@/components/ChatPopup";
 import { onPopoutPress } from "@/components/PopoutWindow";
 import { noticeLayerZIndex, PHONE_WINDOW_LAYER } from "@/lib/notice-layer";
 
@@ -2008,8 +2008,8 @@ function ChromeDesktopInner() {
   // A TABLET's strip is its layout's: the chat's width while it is open,
   // whatever the owner's own dock says (ChatPopup's `tabletPanelWidth`).
   const chatPanelInset = isTablet
-    ? (chatOpen ? tabletChatWidth + CHAT_PANEL_GAP : 0)
-    : !isMobile && chatPanelWidth > 0 ? dockedChatWidth(chatPanelWidth, deskScreens !== null) + CHAT_PANEL_GAP : 0;
+    ? (chatOpen ? tabletChatWidth + edgeGap() : 0)
+    : !isMobile && chatPanelWidth > 0 ? dockedChatWidth(chatPanelWidth, deskScreens !== null) + edgeGap() : 0;
   // Reserved on the side the chat is docked to (TASK-3648).
   const chatRightInset = chatDockSide === "left" ? 0 : chatPanelInset;
   const chatLeftInset = chatDockSide === "left" ? chatPanelInset : 0;

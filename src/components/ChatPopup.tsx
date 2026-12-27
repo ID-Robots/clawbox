@@ -592,7 +592,7 @@ function getProviderPillText(option: ChatModelState['options'][number], trial = 
 import { claimSpokenReply, releaseSpokenReply, spokenReplyInterruptions, stopSpokenReply } from '@/lib/spoken-reply-playback'
 import { typedReplyAutoPlays } from '@/lib/spoken-reply-autoplay'
 import SnapPreviewOverlay from '@/components/SnapPreviewOverlay'
-import { DESKTOP_GAP, DESKTOP_LAYERS, clampFloatingRect, desktopTop, dockedChatMaxWidth, dockedChatWidth, getSnapRect, MIN_DOCKED_CHAT_WIDTH, getSnapZone, snapTargetAt, type SnapTarget } from '@/lib/window-snap'
+import { DESKTOP_GAP, DESKTOP_LAYERS, clampFloatingRect, desktopTop, edgeGap, dockedChatMaxWidth, dockedChatWidth, getSnapRect, MIN_DOCKED_CHAT_WIDTH, getSnapZone, snapTargetAt, type SnapTarget } from '@/lib/window-snap'
 import { PHONE_HANDLE_PX } from '@/lib/phone-gestures'
 import { useKioskBarInset } from '@/lib/kiosk-bar-inset'
 import { useTrialBannerInset } from '@/lib/trial-banner'
@@ -729,26 +729,6 @@ const MIN_CHAT_HEIGHT = 250
 // The docked panel keeps the old default width: it sits beside the desktop,
 // where every extra pixel comes out of the windows next to it.
 const DEFAULT_PANEL_WIDTH = 420
-
-/**
- * The breathing room the DOCKED (expanded) chat keeps from the screen edges.
- *
- * Docked used to mean flush: `right/top: 0`, `bottom: 56`, square corners and a
- * one-pixel seam for a left border — a full-height slab that read as a
- * different component from the chat the owner had just been using. It is the
- * same chat, only wider, so it keeps the popup's radius and shadow and floats
- * clear of the edges instead.
- *
- * It is the DESKTOP's gap, not the chat's own — the margin the desktop keeps
- * between the panel and the windows beside it (a maximized window fills the
- * strip up to it edge to edge) — which is why the number comes from
- * `window-snap`. Still
- * exported under this name because the desktop reserves this strip: `page.tsx`
- * passes the reserved width to windows and to the mascot as `rightInset`, and
- * that reservation has to include the gap or a maximized window slides under
- * it and shows through.
- */
-export const CHAT_PANEL_GAP = DESKTOP_GAP
 
 /** ChromeShelf's height — what the docked chat sits above. */
 const SHELF_HEIGHT_PX = 56
@@ -7625,6 +7605,26 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   }, [queuedSends, droppedStashes])
   useEffect(() => () => {
     revokePreviews([...queuedPreviewUrlsRef.current].map(previewUrl => ({ previewUrl })))
+  }, [])
+
+  // Fix-My-Error: queue an investigation prompt for the agent. Mark the
+  // auto-greet as already done so loadHistory doesn't race the user's
+  // fix-error prompt with a stray "hi".
+  useEffect(() => {
+    // Every hand-off below is the main chat's: a tab's own window would act on it a second time.
+    if (pinned) return
+    const handler = (e: Event) => {
+      const ctx = (e as CustomEvent<FixErrorContext>).detail
+      if (!ctx?.message) return
+      greetedRef.current = true
+      setQueuedSends(prev => [...prev, { id: uuid(), text: buildFixErrorPrompt(ctx), attachments: [] }])
+      // Asked for from elsewhere on the desktop: the owner is not reading here.
+      scrollToBottom()
+    }
+    window.addEventListener(FIX_ERROR_EVENT, handler)
+    return () => window.removeEventListener(FIX_ERROR_EVENT, handler)
+  }, [scrollToBottom, pinned])
+
   // Asked for from elsewhere on the desktop: shown at the bottom, where its reply comes.
   const keepMessage = useKeptMessage({
     ready: harnessLoaded && status === 'connected' && goneRole === null,
@@ -7637,27 +7637,6 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     }, [scrollToBottom]),
   })
 
-  }, [])
-
-  // Fix-My-Error: queue an investigation prompt for the agent. Mark the
-  // auto-greet as already done so loadHistory doesn't race the user's
-  // fix-error prompt with a stray "hi".
-  useEffect(() => {
-    // Every hand-off below is the main chat's: a tab's own window would act on it a second time.
-    if (pinned) return
-    const handler = (e: Event) => {
-      const ctx = (e as CustomEvent<FixErrorContext>).detail
-      if (!ctx?.message) return
-      if (keep) return keepMessage(text.trim())
-      greetedRef.current = true
-      setQueuedSends(prev => [...prev, { id: uuid(), text: buildFixErrorPrompt(ctx), attachments: [] }])
-      // Asked for from elsewhere on the desktop: the owner is not reading here.
-      scrollToBottom()
-    }
-    window.addEventListener(FIX_ERROR_EVENT, handler)
-    return () => window.removeEventListener(FIX_ERROR_EVENT, handler)
-  }, [scrollToBottom, pinned, keepMessage])
-
   // A message handed over by another app — the Coding Agent's New wizard —
   // goes through the SAME queue as a fix-error prompt, and for the same
   // reasons: the drain effect is the one send path, so the text is sent as
@@ -7669,12 +7648,13 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       const { text, keep } = (e as CustomEvent<ChatMessageDetail>).detail ?? {}
       if (typeof text !== 'string' || !text.trim()) return
       greetedRef.current = true
+      if (keep) return keepMessage(text.trim())
       setQueuedSends(prev => [...prev, { id: uuid(), text: text.trim(), attachments: [] }])
       scrollToBottom()
     }
     window.addEventListener(CHAT_MESSAGE_EVENT, handler)
     return () => window.removeEventListener(CHAT_MESSAGE_EVENT, handler)
-  }, [scrollToBottom, pinned])
+  }, [scrollToBottom, pinned, keepMessage])
 
   // A DRAFT handed over by another app — the Coding Agent run page's "Message
   // in chat" — lands in the composer and nowhere else: nothing is queued, nothing
@@ -8725,15 +8705,15 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   const defaultLeft = Math.max(main.x + 8, Math.min(mascotCenterPx - size.w / 2, main.x + main.width - size.w - 8))
   const posStyle: React.CSSProperties = panelMode
     ? {
-        // Against the edge it was docked to (`dockSide`).
-        ...(dockSide === 'left' ? { left: DESKTOP_GAP + ins.left } : { right: DESKTOP_GAP + ins.right }),
-        // Under the kiosk bar on the laptop while it is up; the bar's height
-        // is 0 everywhere else, so this is the old DESKTOP_GAP there.
-        top: barInset + DESKTOP_GAP + ins.top,
+        // Against the edge it was docked to (`dockSide`), a hair inside it like a
+        // maximized window (`edgeGap`): `page.tsx` reserves the same for the windows.
+        ...(dockSide === 'left' ? { left: edgeGap() + ins.left } : { right: edgeGap() + ins.right }),
+        // Under the kiosk bar on the laptop while it is up; the bar's height is 0 everywhere else.
+        top: barInset + edgeGap() + ins.top,
         // The safe-area inset rides along because a maximized window subtracts
         // it from its height too; a flat 62 left the panel hanging below the
         // window's bottom edge on a device that has an inset.
-        bottom: `calc(${SHELF_HEIGHT_PX + DESKTOP_GAP + ins.bottom}px + env(safe-area-inset-bottom, 0px))`,
+        bottom: `calc(${SHELF_HEIGHT_PX + edgeGap() + ins.bottom}px + env(safe-area-inset-bottom, 0px))`,
       }
     : mobile
       // Full screen on a phone, under a trial box's banner (0 everywhere else).
@@ -9352,7 +9332,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         position: 'fixed',
         ...posStyle,
         ...(panelMode
-          ? { width: tablet ? tabletPanelWidth : drawnPanelWidth ?? panelWidth ?? undefined, minWidth: MIN_CHAT_WIDTH, height: 'auto', maxHeight: 'none', borderRadius: 18 }
+          ? { width: tablet ? tabletPanelWidth : drawnPanelWidth ?? panelWidth ?? undefined, minWidth: MIN_CHAT_WIDTH, height: 'auto', maxHeight: 'none', /* square, as the window it stands against */ borderRadius: 0 }
           : mobile
             ? {
                 width: 'auto', height: 'auto', maxHeight: 'none', borderRadius: 0,
