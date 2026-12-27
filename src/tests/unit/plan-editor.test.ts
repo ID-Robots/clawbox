@@ -1,19 +1,16 @@
 /**
  * The Create planner's pure editing (src/lib/plan-editor.ts): lists that
- * continue and end, indenting, the toolbar's wraps and line styles, sections,
- * the plan check, and the `[image N]` tokens that follow the picture strip.
+ * continue and end, indenting, the wraps and the toolbar's bullets, and the
+ * `[image N]` tokens that follow the picture strip.
  */
 import { describe, expect, it } from "vitest";
 import {
   continueList,
   imageToken,
   indentLines,
-  insertBlock,
   insertText,
-  planChecks,
-  planScore,
   renumberImageTokens,
-  toggleLineStyle,
+  toggleBullets,
   wrapSelection,
 } from "@/lib/plan-editor";
 
@@ -52,36 +49,18 @@ describe("indentLines", () => {
 describe("toolbar", () => {
   it("wraps a selection, or inserts and selects a placeholder", () => {
     expect(wrapSelection("a b", 2, 3, "**", "**", "x")).toEqual({ value: "a **b**", selectionStart: 4, selectionEnd: 5 });
-    expect(wrapSelection("", 0, 0, "`", "`", "code")).toEqual({ value: "`code`", selectionStart: 1, selectionEnd: 5 });
+    expect(wrapSelection("", 0, 0, "_", "_", "text")).toEqual({ value: "_text_", selectionStart: 1, selectionEnd: 5 });
   });
 
-  it("turns lines into a style, converts another style, and toggles it back off", () => {
-    expect(toggleLineStyle("a\nb", 0, 3, "number").value).toBe("1. a\n2. b");
-    expect(toggleLineStyle("- a\n- b", 0, 7, "check").value).toBe("- [ ] a\n- [ ] b");
-    expect(toggleLineStyle("- a\n- b", 0, 7, "bullet").value).toBe("a\nb");
-    expect(toggleLineStyle("Title", 0, 0, "heading").value).toBe("## Title");
-    expect(toggleLineStyle("## Title", 0, 0, "heading").value).toBe("Title");
-    expect(toggleLineStyle("", 0, 0, "bullet")).toEqual({ value: "- ", selectionStart: 2, selectionEnd: 2 });
+  it("turns lines into bullets, converts another style, and toggles them back off", () => {
+    expect(toggleBullets("a\nb", 0, 3).value).toBe("- a\n- b");
+    expect(toggleBullets("1. a\n- [ ] b\n## c", 0, 17).value).toBe("- a\n- b\n- c");
+    expect(toggleBullets("- a\n- b", 0, 7).value).toBe("a\nb");
+    expect(toggleBullets("", 0, 0)).toEqual({ value: "- ", selectionStart: 2, selectionEnd: 2 });
   });
 
-  it("inserts a section on lines of its own", () => {
-    expect(insertBlock("Intro", 5, 5, "## Features\n- ").value).toBe("Intro\n\n## Features\n- ");
-    expect(insertBlock("", 0, 0, "## Goal\n").value).toBe("## Goal\n");
+  it("puts inline text at the caret", () => {
     expect(insertText("ab", 1, 1, "X")).toEqual({ value: "aXb", selectionStart: 2, selectionEnd: 2 });
-  });
-});
-
-describe("planChecks", () => {
-  const DONE = ["Done when"];
-  it("reads the goal, the features and when it is done; pictures are optional", () => {
-    const empty = planChecks("", 0, DONE);
-    expect(empty).toEqual({ goal: false, features: false, done: false, references: false });
-    expect(planScore(empty)).toBe(0);
-    const full = planChecks("An invoice generator for a small shop with customers.\n\n- Customers\n- Invoices\n\n## Done when\n- it prints", 1, DONE);
-    expect(full).toEqual({ goal: true, features: true, done: true, references: true });
-    expect(planScore(full)).toBe(3);
-    // A checklist says when it is done, whatever the headings.
-    expect(planChecks("- [ ] exports a PDF", 0, DONE).done).toBe(true);
   });
 });
 

@@ -636,8 +636,8 @@ export function NewAppCardSlot({ card }: { card: NewAppCardState }) {
     <PopoutWindow
       title={t("codingAgent.planner.windowTitle")}
       appId="coding-planner"
-      defaultWidth={1040}
-      defaultHeight={720}
+      defaultWidth={760}
+      defaultHeight={640}
       onClose={card.close}
     >
       <div data-testid="chat-new-app" className="h-full">

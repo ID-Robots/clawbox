@@ -75,7 +75,6 @@ test("the + tile opens the Create planner as a window, and Create hands the plan
   await page.keyboard.press("Enter");
   await page.keyboard.type("Invoices with PDF export");
   await expect(brief).toHaveValue("An invoice generator for a small shop that keeps its customers.\n\n- Customers\n- Invoices with PDF export");
-  await expect(win.getByTestId("coding-agent-planner-check-features")).toHaveAttribute("data-ok", "true");
 
   // Paste a picture into the brief.
   await brief.evaluate((el) => {

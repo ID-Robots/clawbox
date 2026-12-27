@@ -7,7 +7,7 @@
  * anywhere already is — and these helpers give it the keys of a text editor:
  * a list that continues itself on Enter and ends on an empty item, Tab and
  * Shift+Tab to indent a list, a toolbar that wraps a selection or turns the
- * selected lines into a list, a checklist, a heading or a quote.
+ * selected lines into a list.
  *
  * Every helper takes the text and the selection and returns the new text and
  * the new selection; the component applies both. Nothing here touches the
@@ -98,7 +98,7 @@ export function indentLines(value: string, selectionStart: number, selectionEnd:
 }
 
 /**
- * Wrap the selection in `before`/`after` (bold, italic, inline code). With
+ * Wrap the selection in `before`/`after` (bold, italic). With
  * nothing selected the placeholder is inserted and selected, so typing
  * replaces it.
  */
@@ -109,49 +109,27 @@ export function wrapSelection(value: string, selectionStart: number, selectionEn
   return { value: next, selectionStart: s, selectionEnd: s + selected.length };
 }
 
-export type LineStyle = "bullet" | "number" | "check" | "heading" | "quote";
-
-const STYLE_PREFIX: Record<Exclude<LineStyle, "number">, string> = {
-  bullet: "- ",
-  check: "- [ ] ",
-  heading: "## ",
-  quote: "> ",
-};
-
-/** What a line already starts with, in any of the line styles. */
+/** What a line already starts with: a heading, a quote, a list item of any kind. */
 const ANY_PREFIX = /^(\s*)(?:#{1,6}\s+|>\s?|(?:[-*+]|\d{1,4}[.)])\s+(?:\[[ xX]\]\s+)?)/;
 
 /**
- * Turn every line the selection touches into one line style — or, when every
- * one of them already has it, take it off again (a toolbar button toggles).
- * A line in another style is converted rather than given a second marker.
+ * Turn every line the selection touches into a bulleted item — or, when every
+ * one of them already is one, take the bullets off again (a toolbar button
+ * toggles). A line in another style is converted rather than given a second
+ * marker.
  */
-export function toggleLineStyle(value: string, selectionStart: number, selectionEnd: number, style: LineStyle): EditResult {
+export function toggleBullets(value: string, selectionStart: number, selectionEnd: number): EditResult {
   const start = lineStartOf(value, selectionStart);
   const end = lineEndOf(value, selectionEnd);
   const lines = value.slice(start, end).split("\n");
-  const has = (l: string) => {
-    switch (style) {
-      case "bullet": return /^\s*[-*+]\s+(?!\[[ xX]\])/.test(l);
-      case "check": return /^\s*[-*+]\s+\[[ xX]\]\s+/.test(l);
-      case "number": return /^\s*\d{1,4}[.)]\s+/.test(l);
-      case "heading": return /^\s*#{1,6}\s+/.test(l);
-      case "quote": return /^\s*>\s?/.test(l);
-    }
-  };
   const content = lines.filter((l) => l.trim() !== "");
-  const remove = content.length > 0 && content.every(has);
-  let n = 0;
+  const remove = content.length > 0 && content.every((l) => /^\s*[-*+]\s+(?!\[[ xX]\])/.test(l));
   const changed = lines.map((l) => {
     if (l.trim() === "" && lines.length > 1) return l;
     const m = ANY_PREFIX.exec(l);
     const indent = m ? m[1] : (/^\s*/.exec(l)?.[0] ?? "");
     const body = m ? l.slice(m[0].length) : l.slice(indent.length);
-    if (remove) return indent + body;
-    n += 1;
-    const prefix = style === "number" ? `${n}. ` : STYLE_PREFIX[style];
-    // Headings and quotes are not nested: they start at the margin.
-    return (style === "heading" || style === "quote" ? "" : indent) + prefix + body;
+    return indent + (remove ? "" : "- ") + body;
   });
   const joined = changed.join("\n");
   const next = value.slice(0, start) + joined + value.slice(end);
@@ -163,77 +141,11 @@ export function toggleLineStyle(value: string, selectionStart: number, selection
   return { value: next, selectionStart: start, selectionEnd: start + joined.length };
 }
 
-/**
- * Insert a block (a section heading and its first item) at the caret, on
- * lines of its own: a blank line before it unless the text before already
- * ends in one, and the caret at the end of the block.
- */
-export function insertBlock(value: string, selectionStart: number, selectionEnd: number, block: string): EditResult {
-  const before = value.slice(0, selectionStart);
-  const after = value.slice(selectionEnd);
-  const lead = before === "" ? "" : before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
-  const trail = after === "" || after.startsWith("\n") ? "" : "\n";
-  const next = before + lead + block + trail + after;
-  const caret = before.length + lead.length + block.length;
-  return { value: next, selectionStart: caret, selectionEnd: caret };
-}
-
 /** Insert inline text at the caret, replacing any selection. */
 export function insertText(value: string, selectionStart: number, selectionEnd: number, text: string): EditResult {
   const next = value.slice(0, selectionStart) + text + value.slice(selectionEnd);
   const caret = selectionStart + text.length;
   return { value: next, selectionStart: caret, selectionEnd: caret };
-}
-
-// ── The plan's health ────────────────────────────────────────────────────────
-
-/** The planning sections the toolbar inserts, by id. */
-export type PlanSection = "goal" | "features" | "screens" | "data" | "done" | "constraints";
-export const PLAN_SECTIONS: readonly PlanSection[] = ["goal", "features", "screens", "data", "done", "constraints"];
-
-/** The section a check stands for — what clicking an unmet check inserts. */
-export interface PlanChecks {
-  /** Enough words to say what the app is for. */
-  goal: boolean;
-  /** At least two list items: features, steps, requirements. */
-  features: boolean;
-  /** Says when it is done: a "done when"/acceptance section, or a checklist. */
-  done: boolean;
-  /** Pictures to build from — optional, never required. */
-  references: boolean;
-}
-
-const LIST_ITEM = /^\s*(?:[-*+]|\d{1,4}[.)])\s+\S/;
-const CHECK_ITEM = /^\s*[-*+]\s+\[[ xX]\]\s+\S/;
-
-/**
- * How complete a brief is, as four checks the planner shows beside it. A
- * nudge, never a gate: Create works with all four unmet. `doneHeadings` are
- * the localized words a "Done when" heading may start with (the section the
- * toolbar inserts, in the owner's language, plus the English ones).
- */
-export function planChecks(brief: string, imageCount: number, doneHeadings: readonly string[]): PlanChecks {
-  const lines = brief.split("\n");
-  const prose = lines.filter((l) => !/^\s*#/.test(l)).join(" ").replace(/\s+/g, " ").trim();
-  const items = lines.filter((l) => LIST_ITEM.test(l)).length;
-  const words = doneHeadings.map((h) => h.trim().toLowerCase()).filter(Boolean);
-  const hasDoneHeading = lines.some((l) => {
-    const m = /^\s*#{1,6}\s+(.*)$/.exec(l);
-    if (!m) return false;
-    const h = m[1].trim().toLowerCase();
-    return words.some((w) => h.startsWith(w));
-  });
-  return {
-    goal: prose.length >= 40,
-    features: items >= 2,
-    done: hasDoneHeading || lines.some((l) => CHECK_ITEM.test(l)),
-    references: imageCount > 0,
-  };
-}
-
-/** How many of the three that matter are met (references are optional). */
-export function planScore(checks: PlanChecks): number {
-  return (checks.goal ? 1 : 0) + (checks.features ? 1 : 0) + (checks.done ? 1 : 0);
 }
 
 // ── Reference pictures ───────────────────────────────────────────────────────

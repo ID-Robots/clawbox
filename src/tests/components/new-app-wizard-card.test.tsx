@@ -5,7 +5,7 @@
  * and focus — src/tests/components/popout-window.test.tsx), so it is no longer
  * a popover: a press outside it never closes it. Pinned here: the two modes
  * and the messages they hand the chat, the switches, and the planner's own
- * editing — lists, sections, the plan check, pictures and the draft.
+ * editing — lists, pictures and the draft.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
@@ -56,50 +56,41 @@ describe("NewAppWizardCard", () => {
       fireEvent.keyDown(brief, { key: "Enter", ctrlKey: true, isComposing: true });
       expect(heard).toEqual([]);
       fireEvent.keyDown(brief, { key: "Enter", ctrlKey: true });
-      expect(heard).toEqual([buildNewAppPrompt({ name: "Shop", description: "An invoice generator", template: "nextjs" })]);
+      expect(heard).toEqual([buildNewAppPrompt({ name: "Shop", description: "An invoice generator" })]);
     } finally {
       stop();
     }
   });
 
-  // TASK-2626: an optional free-text stack. Typed, it reaches the message the
-  // assistant gets; left empty, the message is the starter's, word for word.
-  it("puts the typed stack in the message, and sends the plain message when the field is empty", () => {
-    const { heard, stop } = listenToChat();
-    try {
-      const fill = (stack: string) => {
-        const view = render(<NewAppWizardCard onClose={() => {}} />);
-        fireEvent.change(screen.getByTestId("coding-agent-new-name"), { target: { value: "Shop" } });
-        fireEvent.change(screen.getByTestId("coding-agent-new-what"), { target: { value: "An invoice generator" } });
-        expect(screen.getByTestId("coding-agent-new-stack")).toHaveValue("");
-        if (stack) fireEvent.change(screen.getByTestId("coding-agent-new-stack"), { target: { value: stack } });
-        fireEvent.click(screen.getByTestId("coding-agent-new-create"));
-        view.unmount();
-      };
-      fill("Svelte with plain JS");
-      expect(heard[0]).toContain("\nBuild it with this stack: Svelte with plain JS. Where the step above names a different framework or language, use this stack instead;");
-      fill("");
-      expect(heard[1]).toBe(buildNewAppPrompt({ name: "Shop", description: "An invoice generator", template: "nextjs" }));
-      expect(heard[1]).not.toContain("Build it with this stack");
-    } finally {
-      stop();
+  // TASK-4056: the owner asked for a short window — what it no longer shows.
+  it("is one column: no starter, stack, plan check, section menu, or hint lines", () => {
+    render(<NewAppWizardCard onClose={() => {}} />);
+    for (const id of ["coding-agent-new-template", "coding-agent-new-stack", "coding-agent-planner-checks", "coding-agent-planner-score", "coding-agent-planner-sections"]) {
+      expect(screen.queryByTestId(id)).toBeNull();
     }
+    for (const key of ["kicker", "imagesHint", "shortcutHint"]) expect(screen.queryByText(`codingAgent.planner.${key}`)).toBeNull();
+    expect(document.querySelector("aside")).toBeNull();
+    const tools = within(screen.getByRole("toolbar")).getAllByRole("button").map((b) => b.getAttribute("data-testid")).filter((id) => id?.startsWith("coding-agent-planner-tool-"));
+    expect(tools).toEqual(["coding-agent-planner-tool-bullet", "coding-agent-planner-tool-image", "coding-agent-planner-tool-clawdle"]);
   });
 
-  it("keeps the stack in the draft — even with nothing else typed — and offers it only for a new app", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("[]", { status: 200, headers: { "content-type": "application/json" } })));
-    try {
-      const first = render(<NewAppWizardCard onClose={() => {}} />);
-      fireEvent.change(screen.getByTestId("coding-agent-new-stack"), { target: { value: "Vue" } });
-      first.unmount();
-      render(<NewAppWizardCard onClose={() => {}} />);
-      expect(screen.getByTestId("coding-agent-new-stack")).toHaveValue("Vue");
-      fireEvent.click(screen.getByTestId("coding-agent-new-mode-existing"));
-      await screen.findByTestId("coding-agent-new-project");
-      expect(screen.queryByTestId("coding-agent-new-stack")).toBeNull();
-    } finally {
-      vi.unstubAllGlobals();
-    }
+  it("has one filled button; Clear and Cancel are quiet", () => {
+    render(<NewAppWizardCard onClose={() => {}} />);
+    expect([...document.querySelectorAll('.k-btn[data-kind="main"]')].map((b) => b.getAttribute("data-testid"))).toEqual(["coding-agent-new-create"]);
+    expect(screen.getByTestId("coding-agent-planner-clear")).toHaveAttribute("data-kind", "quiet");
+    expect(screen.getByTestId("coding-agent-new-cancel")).toHaveAttribute("data-kind", "quiet");
+  });
+
+  it("says the length only near the ceiling, and marks it past the ceiling", () => {
+    render(<NewAppWizardCard onClose={() => {}} maxTaskChars={100} />);
+    const brief = screen.getByTestId("coding-agent-new-what");
+    fireEvent.change(brief, { target: { value: "a".repeat(89) } });
+    expect(screen.queryByTestId("coding-agent-planner-count")).toBeNull();
+    fireEvent.change(brief, { target: { value: "a".repeat(90) } });
+    expect(screen.getByTestId("coding-agent-planner-count")).toHaveTextContent("90 / 100");
+    expect(screen.getByTestId("coding-agent-planner-count")).not.toHaveAttribute("data-over");
+    fireEvent.change(brief, { target: { value: "a".repeat(101) } });
+    expect(screen.getByTestId("coding-agent-planner-count")).toHaveAttribute("data-over");
   });
 });
 
@@ -227,7 +218,6 @@ describe("NewAppWizardCard — an existing project", () => {
   it("lets a clipped select label end in an ellipsis", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(PROJECTS), { status: 200, headers: { "content-type": "application/json" } })));
     render(<NewAppWizardCard onClose={() => {}} />);
-    expect(screen.getByTestId("coding-agent-new-template").className).toContain("text-ellipsis");
     fireEvent.click(screen.getByTestId("coding-agent-new-mode-existing"));
     expect((await screen.findByTestId("coding-agent-new-project")).className).toContain("text-ellipsis");
   });
@@ -235,7 +225,7 @@ describe("NewAppWizardCard — an existing project", () => {
 
 /**
  * The two toggles (2026-10-30): "Run as a coding team" and "Ultracode", as
- * switch rows above the buttons in BOTH modes, off by default, each
+ * switches above the buttons in BOTH modes, off by default, each
  * remembered in localStorage, and what each does to the message.
  */
 describe("NewAppWizardCard — the switches", () => {
@@ -261,7 +251,10 @@ describe("NewAppWizardCard — the switches", () => {
       expect(sw).toHaveAttribute("role", "switch");
       expect(sw).not.toBeChecked();
     }
-    // In the side panel after the brief, before the Cancel/Create row.
+    // Explained by the name a screen reader says and by the tooltip.
+    expect(team).toHaveAccessibleName("codingAgent.newTeamSwitch. codingAgent.newTeamHint");
+    expect(planFirst.closest("[title]")).toHaveAttribute("title", "codingAgent.planner.planFirstHint");
+    // In one row under the brief, before the Cancel/Create row.
     const toggles = screen.getByTestId("coding-agent-new-toggles");
     expect(toggles.compareDocumentPosition(screen.getByTestId("coding-agent-new-create")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(toggles.compareDocumentPosition(screen.getByTestId("coding-agent-new-what")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
@@ -291,7 +284,7 @@ describe("NewAppWizardCard — the switches", () => {
       expect(screen.getByTestId("coding-agent-new-team")).toBeChecked();
       expect(submit.textContent).toContain("newStartTeam");
       fireEvent.click(submit);
-      expect(heard).toEqual([buildNewAppPrompt({ name: "Shop", description: "An invoice generator", template: "nextjs" }, { team: true })]);
+      expect(heard).toEqual([buildNewAppPrompt({ name: "Shop", description: "An invoice generator" }, { team: true })]);
       expect(heard[0]).toContain("coding_team_run");
       expect(heard[0]).not.toContain("ultracode");
     } finally {
@@ -309,7 +302,7 @@ describe("NewAppWizardCard — the switches", () => {
       fireEvent.click(screen.getByTestId("coding-agent-new-ultracode"));
       expect(screen.getByTestId("coding-agent-new-ultracode")).toBeChecked();
       fireEvent.click(screen.getByTestId("coding-agent-new-create"));
-      expect(heard[0]).toBe(buildNewAppPrompt({ name: "Shop", description: "An invoice generator", template: "nextjs" }, { ultracode: true }));
+      expect(heard[0]).toBe(buildNewAppPrompt({ name: "Shop", description: "An invoice generator" }, { ultracode: true }));
       expect(heard[0].endsWith(ultracodeSentence("coding_agent_run"))).toBe(true);
       first.unmount();
 
@@ -356,8 +349,8 @@ describe("NewAppWizardCard — the switches", () => {
 });
 
 /**
- * The planner proper: the editor's keys and toolbar, the sections and the
- * plan check, pictures, the "plan first" switch, and the draft.
+ * The planner proper: the editor's keys and toolbar, pictures, the "plan
+ * first" switch, and the draft.
  */
 describe("NewAppWizardCard — the planner", () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -393,83 +386,19 @@ describe("NewAppWizardCard — the planner", () => {
     expect(brief().value).toBe("- one");
   });
 
-  it("turns the line into a checklist from the toolbar, and wraps a selection in bold", () => {
+  it("turns the line into a bullet from the toolbar, and wraps a selection in bold or italics from the keys", () => {
     render(<NewAppWizardCard onClose={() => {}} />);
     type("Export a PDF");
-    fireEvent.click(screen.getByTestId("coding-agent-planner-tool-check"));
-    expect(brief().value).toBe("- [ ] Export a PDF");
+    fireEvent.click(screen.getByTestId("coding-agent-planner-tool-bullet"));
+    expect(brief().value).toBe("- Export a PDF");
     type("make it fast");
     brief().setSelectionRange(8, 12);
-    fireEvent.click(screen.getByTestId("coding-agent-planner-tool-bold"));
+    fireEvent.keyDown(brief(), { key: "b", ctrlKey: true });
     expect(brief().value).toBe("make it **fast**");
-  });
-
-  it("inserts a section from the menu, and the plan check follows the brief", () => {
-    render(<NewAppWizardCard onClose={() => {}} />);
-    const check = (id: string) => screen.getByTestId(`coding-agent-planner-check-${id}`);
-    expect(check("goal")).toHaveAttribute("data-ok", "false");
-    expect(screen.getByTestId("coding-agent-planner-score").textContent).toBe("0/3");
-    type("An invoice generator for a small shop that keeps its customers.");
-    fireEvent.click(screen.getByTestId("coding-agent-planner-sections"));
-    fireEvent.click(screen.getByTestId("coding-agent-planner-section-features"));
-    expect(brief().value).toBe("An invoice generator for a small shop that keeps its customers.\n\n## codingAgent.planner.sectionFeatures\n- ");
-    expect(screen.queryByTestId("coding-agent-planner-sections-menu")).toBeNull();
-    type(`${brief().value}Customers\n- Invoices`);
-    // An open check is a shortcut to its section.
-    fireEvent.click(check("done"));
-    type(`${brief().value}It exports a PDF`);
-    expect(check("goal")).toHaveAttribute("data-ok", "true");
-    expect(check("features")).toHaveAttribute("data-ok", "true");
-    expect(check("done")).toHaveAttribute("data-ok", "true");
-    expect(screen.getByTestId("coding-agent-planner-score").textContent).toBe("3/3");
-  });
-
-  // The plan check is for a new app's brief only: on an existing project it
-  // goes away whole, and the switches move up to the top of the side panel.
-  const PROJECTS = [
-    { folder: "shop", directory: "/home/clawbox/Projects/shop", kind: "folder", name: "shop", lastCommit: null, onDesktop: false, latestRun: null },
-  ];
-  const stubProjects = () => vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(PROJECTS), { status: 200, headers: { "content-type": "application/json" } })));
-  const CHECK_IDS = ["goal", "features", "done", "references"];
-  const expectNoPlanCheck = () => {
-    expect(screen.queryByTestId("coding-agent-planner-checks")).toBeNull();
-    expect(screen.queryByTestId("coding-agent-planner-score")).toBeNull();
-    for (const id of CHECK_IDS) expect(screen.queryByTestId(`coding-agent-planner-check-${id}`)).toBeNull();
-    expect(screen.queryByText("codingAgent.planner.checksTitle")).toBeNull();
-    expect(screen.queryByText("codingAgent.planner.checksHint")).toBeNull();
-    const toggles = screen.getByTestId("coding-agent-new-toggles");
-    expect(toggles.parentElement?.firstElementChild).toBe(toggles);
-  };
-
-  it("shows the plan check for a new app, hides it on an existing project, and brings it back on a new app", async () => {
-    stubProjects();
-    render(<NewAppWizardCard onClose={() => {}} />);
-    const panel = screen.getByTestId("coding-agent-planner-checks");
-    expect(panel.parentElement?.firstElementChild).toBe(panel);
-    for (const id of CHECK_IDS) expect(within(panel).getByTestId(`coding-agent-planner-check-${id}`)).toBeInTheDocument();
-    type("An invoice generator for a small shop that keeps its customers.");
-    expect(screen.getByTestId("coding-agent-planner-score").textContent).toBe("1/3");
-
-    fireEvent.click(screen.getByTestId("coding-agent-new-mode-existing"));
-    await screen.findByTestId("coding-agent-new-project");
-    expectNoPlanCheck();
-    expect(screen.getByTestId("coding-agent-new-team")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId("coding-agent-new-mode-new"));
-    expect(screen.getByTestId("coding-agent-planner-checks")).toBeInTheDocument();
-    expect(screen.getByTestId("coding-agent-planner-score").textContent).toBe("1/3");
-    expect(screen.getByTestId("coding-agent-planner-check-goal")).toHaveAttribute("data-ok", "true");
-    expect(screen.getByTestId("coding-agent-new-template")).toBeInTheDocument();
-  });
-
-  it("never shows the plan check on a card opened on a project", async () => {
-    stubProjects();
-    render(<NewAppWizardCard onClose={() => {}} initialProject="/home/clawbox/Projects/shop" />);
-    const select = await screen.findByTestId("coding-agent-new-project");
-    await waitFor(() => expect(select).not.toBeDisabled());
-    expectNoPlanCheck();
-    fireEvent.change(screen.getByTestId("coding-agent-new-next"), { target: { value: "An invoice generator.\n\n## Features\n- PDF\n- CSV" } });
-    expect(screen.queryByTestId("coding-agent-planner-checks")).toBeNull();
+    type("make it fast");
+    brief().setSelectionRange(8, 12);
+    fireEvent.keyDown(brief(), { key: "i", ctrlKey: true });
+    expect(brief().value).toBe("make it _fast_");
   });
 
   it("previews the brief as Markdown", () => {
@@ -495,7 +424,6 @@ describe("NewAppWizardCard — the planner", () => {
       await waitFor(() => expect(within(screen.getByTestId("coding-agent-planner-images")).getAllByTestId("coding-agent-planner-image")).toHaveLength(1));
       expect(fetchMock).toHaveBeenCalledWith("/setup-api/chat/attachments", expect.objectContaining({ method: "POST" }));
       await waitFor(() => expect(screen.getByTestId("coding-agent-new-create")).not.toBeDisabled());
-      expect(screen.getByTestId("coding-agent-planner-check-references")).toHaveAttribute("data-ok", "true");
       fireEvent.click(screen.getByTestId("coding-agent-new-create"));
       expect(heard).toHaveLength(1);
       expect(heard[0]).toContain("Like this: [image 1]");
@@ -610,7 +538,6 @@ describe("NewAppWizardCard — the planner", () => {
   it("clears everything only on a second press", () => {
     render(<NewAppWizardCard onClose={() => {}} />);
     fireEvent.change(screen.getByTestId("coding-agent-new-name"), { target: { value: "Shop" } });
-    fireEvent.change(screen.getByTestId("coding-agent-new-stack"), { target: { value: "Vue" } });
     type("Something");
     const clear = screen.getByTestId("coding-agent-planner-clear");
     fireEvent.click(clear);
@@ -619,21 +546,37 @@ describe("NewAppWizardCard — the planner", () => {
     fireEvent.click(clear);
     expect(brief().value).toBe("");
     expect((screen.getByTestId("coding-agent-new-name") as HTMLInputElement).value).toBe("");
-    expect(screen.getByTestId("coding-agent-new-stack")).toHaveValue("");
   });
 
-  it("saves a stack pasted again inside the debounce after Clear", async () => {
+  // A draft written before TASK-4056 names a starter and a stack too.
+  it("opens a draft the previous version saved, with its text and its pictures", () => {
+    window.localStorage.setItem(PLANNER_DRAFT_KEY, JSON.stringify({
+      mode: "new", name: "Shop", brief: "## Goal\nLike [image 1]", template: "react", stack: "Vue", projectDir: "", images: [{ name: "a.png", path: "/m/a.png" }],
+    }));
+    const { heard, stop } = listenToChat();
+    try {
+      render(<NewAppWizardCard onClose={() => {}} />);
+      expect(brief().value).toBe("## Goal\nLike [image 1]");
+      expect(screen.getAllByTestId("coding-agent-planner-image")).toHaveLength(1);
+      fireEvent.click(screen.getByTestId("coding-agent-new-create"));
+      expect(heard).toEqual([buildNewAppPrompt({ name: "Shop", description: "## Goal\nLike [image 1]" }, { references: ["/m/a.png"] })]);
+    } finally {
+      stop();
+    }
+  });
+
+  it("saves a text pasted again inside the debounce after Clear", async () => {
     const first = render(<NewAppWizardCard onClose={() => {}} />);
-    fireEvent.change(screen.getByTestId("coding-agent-new-stack"), { target: { value: "Vue" } });
-    await waitFor(() => expect(window.localStorage.getItem(PLANNER_DRAFT_KEY)).toContain("Vue"));
+    type("A shop");
+    await waitFor(() => expect(window.localStorage.getItem(PLANNER_DRAFT_KEY)).toContain("A shop"));
     const clear = screen.getByTestId("coding-agent-planner-clear");
     fireEvent.click(clear);
     fireEvent.click(clear);
     expect(window.localStorage.getItem(PLANNER_DRAFT_KEY)).toBeNull();
-    fireEvent.change(screen.getByTestId("coding-agent-new-stack"), { target: { value: "Vue" } });
+    type("A shop");
     first.unmount();
     render(<NewAppWizardCard onClose={() => {}} />);
-    expect(screen.getByTestId("coding-agent-new-stack")).toHaveValue("Vue");
+    expect(brief().value).toBe("A shop");
   });
 
   it("refuses a brief over the run's ceiling and says so", () => {
