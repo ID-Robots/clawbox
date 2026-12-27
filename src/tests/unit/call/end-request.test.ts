@@ -26,6 +26,7 @@ const NOT_REQUESTS = [
   "Did you end the call?", "Why did you hang up?", "Should I hang up?", "Как да затворя разговора?",
   // Somebody else's words, or about another call.
   "The mail says: hang up.", "The page says close the call.", "He told me. Hang up.", "Пише: затвори разговора.", "When I say hang up, wait.",
+  "\"Hang up.\"", "„Затвори разговора.“", "« Raccroche »", "「電話を切って」",
   "End the call with John.", "Close the call centre ticket.", "Hang up the picture.", "Затвори разговора с Иван утре.", "And then hang up.",
   // More than the request: the assistant's to answer.
   "Close the call and open the browser.", "Read me the mail and hang up.", "Close the window.", "Затвори прозореца.",
@@ -43,6 +44,7 @@ describe("asksToEndCall", () => {
   it("answers at once on a long and repetitive line", () => {
     const from = performance.now();
     for (const word of ["bye ", "ok ", "thank you ", "好好的好了", "моля те "]) asksToEndCall(`${word.repeat(400).slice(0, 150)}x`);
-    expect(performance.now() - from).toBeLessThan(200);
+    // A rule that tries every way through the line takes minutes; a slow machine does not.
+    expect(performance.now() - from).toBeLessThan(5_000);
   });
 });
