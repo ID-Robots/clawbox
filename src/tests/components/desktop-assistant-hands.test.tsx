@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ChromeDesktop from "@/app/page";
 import { resetHarnessCache } from "@/lib/client-harness";
-import type { DesktopCommand, DesktopLook } from "@/lib/desktop-command";
+import { ARRANGE_ACTIONS, type DesktopAction, type DesktopCommand, type DesktopLook } from "@/lib/desktop-command";
 import { askDesktop, holdLine, resetDesktopLines, type LineHello } from "@/lib/desktop-line";
 import { setDeskScreens } from "@/lib/desktop-screens";
 import { snapshotDesktop, type DesktopState } from "@/lib/desktop-state";
@@ -371,6 +371,47 @@ describe("windows, from the assistant", () => {
 
     fireEvent.input(screen.getByTestId("files-text"), { target: { value: "" } });
     expect(await did({ action: "window_close", target: "files" })).toMatch(/ is closed\.$/);
+  });
+});
+
+describe("a refusal", () => {
+  // Every action, each with a place, a size and a monitor no desktop has.
+  it("leaves the desktop as it was: every argument is read before anything moves", async () => {
+    await desktop();
+    await did({ action: "icon_remove", target: "terminal" });
+    await did({ action: "chat_new_tab" });
+    fireEvent.click(screen.getByTestId("chat-open-in-window"));
+    await did({ action: "window_new", target: "files" });
+    await did({ action: "chat_close" });
+
+    const windows = ["files", "chat", "chat-window-1"];
+    const targets: Partial<Record<DesktopAction, string[]>> = {
+      open: ["settings", "chat"], chat_tab: ["1"], window_front: windows, window_place: windows, window_minimize: windows, window_maximize: windows,
+      window_restore: windows, window_close: windows, window_new: ["files"], side_by_side: ["files, settings", "chat, files"], grid: ["files, settings"],
+      icon_move: ["files"], icon_add: ["terminal"], icon_remove: ["files"], bar_pin: ["terminal"], bar_unpin: ["files"], page: ["1"],
+    };
+    const wrong: string[] = [];
+    let was = JSON.stringify(await look());
+    for (const action of ["open", ...ARRANGE_ACTIONS] as const) {
+      for (const target of targets[action] ?? [undefined]) {
+        for (const bad of [{ place: "next door" }, { size: "wide" }, { place: "left", size: "wide" }, { monitor: 7 }]) {
+          const result = await ask({ action, ...(target ? { target } : {}), ...bad });
+          const now = JSON.stringify(await look());
+          const said = result.ok ? "done" : result.code;
+          if (said !== ("monitor" in bad ? "not_found" : "bad_request") || now !== was) {
+            wrong.push(`${action} ${target ?? ""} ${JSON.stringify(bad)}: ${said}, ${now === was ? "nothing moved" : "the desktop CHANGED"}`);
+          }
+          was = now;
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it("closes the chat again when the tab asked for is not there", async () => {
+    await desktop();
+    expect(await refused({ action: "chat_tab", target: "7" })).toMatchObject({ code: "not_found" });
+    expect((await look()).chat).toMatchObject({ open: false });
   });
 });
 

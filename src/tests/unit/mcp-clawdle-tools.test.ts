@@ -160,6 +160,12 @@ describe("clawdle_open", () => {
     expect(text).toContain('Clawdle is open and in front. It shows canvas "Sketch" (c1)');
   });
 
+  it("makes and shows nothing when the side is not one", async () => {
+    routes({});
+    expect(failed(await run("clawdle_open", { new: true, mode: "window", side: "next door" }))).toMatchObject({ code: "BAD_ARGUMENT" });
+    expect(posted("/setup-api/clawdle")).toEqual([]);
+  });
+
   it("does not say a window opened when no desktop is there to open it", async () => {
     routes({
       "GET /setup-api/clawdle/current": VIEW, "POST /setup-api/clawdle/c1/present": { ok: true },

@@ -124,6 +124,7 @@ export async function runDesktopCommand(command: DesktopCommand, read: () => Des
   try {
     if (command.action === "look") return { ok: true, did: "", look: await look(read()) };
     if (read().layout === "phone" && !PHONE_ACTIONS.has(command.action)) throw new Refusal("phone", PHONE_CANNOT);
+    readWords(command);
     return { ok: true, did: await act(command, read) };
   } catch (err) {
     if (err instanceof Refusal) return { ok: false, code: err.code, message: err.message };
@@ -145,8 +146,8 @@ function act(command: DesktopCommand, read: () => DeskControls): Promise<string>
     case "chat_open": return openChat(command, read);
     case "chat_close": return closeChat(read);
     case "chat_place": return placeChat(command, read);
-    case "chat_new_tab": return newChatTab(read);
-    case "chat_tab": return showChatTab(command, read);
+    case "chat_new_tab": return inChat(read, () => newChatTab(read));
+    case "chat_tab": return inChat(read, () => showChatTab(command, read));
     case "window_front":
       return isChat ? openChat({ action: "chat_open" }, read) : frontWindow(findWindow(desk, target), read);
     case "window_place":
@@ -316,6 +317,13 @@ function sizeSaid(raw: string | undefined, now: Box, room: Box): Box | null {
   return size;
 }
 
+/** Every action's arguments, before the first thing moves: a refusal leaves the desktop as it was. */
+function readWords({ place, size, monitor }: DesktopCommand): void {
+  placeSaid(place);
+  sizeSaid(size, { width: 1, height: 1 }, { width: 1, height: 1 });
+  monitorNamed(monitor);
+}
+
 /** The monitor meant: the one named, the one a point is on, else the one it stands on. */
 const screenMeant = (monitor: DeskScreen | null, place: Place | null, stands: DeskRect) =>
   monitor ?? (place && "x" in place ? screenAt(place.x, place.y) : screenForRect(stands));
@@ -353,6 +361,18 @@ async function showChat(read: () => DeskControls): Promise<void> {
   if (!await until(() => read().chat.control !== null)) control(read());
   read().chat.show();
   if (!await until(() => read().chat.open && control(read()).look().rect !== null)) throw new Refusal("not_possible", "The chat did not open.");
+}
+
+/** For what the chat can only be asked once it is open: refused, a closed chat is closed again. */
+async function inChat(read: () => DeskControls, job: () => Promise<string>): Promise<string> {
+  const was = read().chat.open;
+  await showChat(read);
+  try {
+    return await job();
+  } catch (err) {
+    if (!was) await closeChat(read);
+    throw err;
+  }
 }
 
 async function openChat(command: DesktopCommand, read: () => DeskControls): Promise<string> {
@@ -410,7 +430,6 @@ async function standChat(chat: () => ChatControl | null, place: Place | null, mo
 }
 
 async function newChatTab(read: () => DeskControls): Promise<string> {
-  await showChat(read);
   const end = Date.now() + CHAT_READY_MS;
   while (!await control(read()).newTab()) {
     if (Date.now() >= end) throw new Refusal("not_possible", "The chat is not connected, so it has no new tab to give.");
@@ -421,7 +440,6 @@ async function newChatTab(read: () => DeskControls): Promise<string> {
 
 async function showChatTab(command: DesktopCommand, read: () => DeskControls): Promise<string> {
   if (command.target === undefined) throw new Refusal("bad_request", "Say which chat tab, by its number or title.");
-  await showChat(read);
   const { tabs } = control(read()).look();
   const wanted = command.target.replace(/^(chat )?tab /i, "");
   const n = /^\d{1,3}$/.test(wanted) ? Number(wanted) - 1 : -1;
@@ -606,8 +624,6 @@ async function open(command: DesktopCommand, read: () => DeskControls): Promise<
     if (command.state === "minimized") return closeChat(read);
     return openChat({ ...command, action: "chat_open" }, read);
   }
-  // Refused before anything opens, not after.
-  placeSaid(command.place);
   const monitor = monitorNamed(command.monitor);
   const win = await launch(app, read, command.inside);
   if (!win) return `${app.name} was asked to open outside the desktop, in a browser tab or window of its own. Whether it did cannot be seen from here.`;
@@ -624,10 +640,6 @@ async function open(command: DesktopCommand, read: () => DeskControls): Promise<
 async function another(command: DesktopCommand, read: () => DeskControls): Promise<string> {
   const app = findApp(read(), command.target);
   if (app.kind !== "window") throw new Refusal("not_possible", `${app.name} has no windows of its own to open another of.`);
-  // Refused before anything opens, not after.
-  placeSaid(command.place);
-  monitorNamed(command.monitor);
-  sizeSaid(command.size, { width: 1, height: 1 }, { width: 1, height: 1 });
   const win = await launch(app, read, undefined, true);
   if (win && (command.place || command.monitor || command.size)) return `Another ${app.name} window is open. ${await placeWindow(win, command, read)}`;
   return `Another ${app.name} window is open and in front.`;

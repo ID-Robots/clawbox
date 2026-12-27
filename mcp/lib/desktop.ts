@@ -8,7 +8,7 @@
 import { apiPost } from "./api";
 import { ToolError, type ToolErrorCode } from "./errors";
 import { zEnumOf, zOptText, zReqInt } from "./schema";
-import { OPEN_STATES, type ActAnswer, type DesktopCommand, type DesktopLook } from "../../src/lib/desktop-command";
+import { OPEN_STATES, parsePlace, type ActAnswer, type DesktopCommand, type DesktopLook } from "../../src/lib/desktop-command";
 
 /** Above the route's own patience with the page, so its answer is the one that counts. */
 const ACT_TIMEOUT_MS = 15_000;
@@ -54,8 +54,8 @@ export const zOpenPlace = {
 
 export interface OpenPlace { state?: (typeof OPEN_STATES)[number]; side?: string; monitor?: number }
 
-export const openPlace = ({ state, side, monitor }: OpenPlace): Pick<DesktopCommand, "state" | "place" | "monitor"> => ({
-  ...(state ? { state } : {}),
-  ...(side ? { place: side } : {}),
-  ...(monitor ? { monitor } : {}),
-});
+/** Read before the tool makes or shows anything: a side that is none is refused with nothing done. */
+export function openPlace({ state, side, monitor }: OpenPlace): Pick<DesktopCommand, "state" | "place" | "monitor"> {
+  if (side && !parsePlace(side)) throw new ToolError("BAD_ARGUMENT", `"${side}" is not a side.`, "Say left, right, middle or a corner such as \"top right\".");
+  return { ...(state ? { state } : {}), ...(side ? { place: side } : {}), ...(monitor ? { monitor } : {}) };
+}

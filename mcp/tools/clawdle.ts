@@ -882,6 +882,7 @@ export function registerClawdleTools(reg: Registrar): void {
     },
     {},
     async (args: { canvas?: string; mode: "window" | "mini" | "chat"; new: boolean; title?: string; width: number; height: number } & OpenPlace) => {
+      const where = openPlace(args);
       let view: CanvasView;
       if (args.new) {
         if (args.canvas) throw bad("canvas names an existing canvas, and new makes another.", "Leave canvas out with new: true.");
@@ -905,7 +906,7 @@ export function registerClawdleTools(reg: Registrar): void {
           rules: RULES,
         });
         if (args.mode !== "chat") {
-          ({ said } = await askDesktop({ action: "open", target: "clawdle", inside: { canvasId: view.doc.id, mode: args.mode }, ...openPlace(args) }));
+          ({ said } = await askDesktop({ action: "open", target: "clawdle", inside: { canvasId: view.doc.id, mode: args.mode }, ...where }));
         }
       } catch (err) {
         if (!args.new) throw err;
