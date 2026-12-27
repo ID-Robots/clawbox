@@ -41,7 +41,8 @@ export function useKeptMessage({ ready, opening, input, setInput, send }: {
     const waiting = kept?.shown === input ? kept : null;
     if (waiting?.texts.includes(text)) return;
     const texts = [...(waiting?.texts ?? []), text];
-    const before = waiting?.before ?? input;
+    // Asked for before and still in the box, unsent: the same one, not another.
+    const before = waiting?.before ?? input.replace(text, "").trim();
     const shown = inBox(before, texts);
     setInput(shown);
     setKept({ texts, before, shown, going: waiting?.going });

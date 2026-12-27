@@ -38,6 +38,7 @@ let gateway: "up" | "down" | "held" = "up";
 let letGo: Array<() => void> = [];
 const sockets: FakeGatewayWs[] = [];
 let runs: string[] = [];
+const methods: string[] = [];
 class FakeGatewayWs {
   static readonly OPEN = 1;
   readyState = 1;
@@ -50,13 +51,18 @@ class FakeGatewayWs {
     const hello = () => this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "n" } });
     if (gateway === "held") letGo.push(hello); else setTimeout(hello, 0);
   }
+  /** What `question.list` answers, and a hold on it. */
+  static open: unknown[] = [];
+  static heldLists: Array<() => void> | null = null;
   send(raw: string) {
     const frame = JSON.parse(raw) as { type: string; id: string; method: string; params: { message?: string; idempotencyKey?: string } };
     if (frame.type !== "req") return;
+    methods.push(frame.method);
     if (frame.method === "chat.send") { sends.push(frame.params.message ?? ""); runs.push(frame.params.idempotencyKey ?? ""); }
     const payload = frame.method === "connect" ? { snapshot: { sessionDefaults: { mainSessionKey: "agent:main:main" } } }
       : frame.method === "chat.send" ? { runId: "r1", status: "started" } : { messages: [], questions: [] };
-    setTimeout(() => this.emit({ type: "res", id: frame.id, ok: true, payload }), 0);
+    const answer = () => this.emit({ type: "res", id: frame.id, ok: true, payload: frame.method === "question.list" ? { questions: FakeGatewayWs.open } : payload });
+    if (frame.method === "question.list" && FakeGatewayWs.heldLists) FakeGatewayWs.heldLists.push(answer); else setTimeout(answer, 0);
   }
   close() { this.readyState = 3; }
   addEventListener() {}
@@ -90,11 +96,17 @@ const twice = () => { const fix = screen.getByTestId("settings-fix-disk"); fireE
 const WARNING = /^The disk is nearly full \(94%\)[\s\S]*441[\s\S]*469[\s\S]*28[\s\S]*Ask me first, before you delete/;
 
 beforeEach(() => {
-  locale = "en"; gateway = "up"; letGo = []; sockets.length = 0; runs = []; sends.length = 0;
+  locale = "en"; gateway = "up"; letGo = []; sockets.length = 0; FakeGatewayWs.open = []; FakeGatewayWs.heldLists = null; runs = []; methods.length = 0; sends.length = 0;
   resetHarnessCache(); _resetSessionUserForTest(); window.localStorage.clear(); window.sessionStorage.clear();
   Element.prototype.scrollIntoView = vi.fn();
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); resetHarnessCache(); });
+
+const question = () => ({
+  id: "q1", questions: [{ questionId: "where", header: "Where", question: "Where should it go?", options: [{ label: "Here", description: "" }, { label: "There", description: "" }], isOther: true }],
+  agentId: "main", sessionKey: "agent:main:main", runId: "r0", createdAtMs: Date.now(), expiresAtMs: Date.now() + 900_000, status: "pending",
+});
+const kept = () => screen.getAllByRole("textbox").filter((one) => WARNING.test((one as HTMLTextAreaElement).value));
 
 const CHATS = [["the popup", () => <ChatPopup isOpen onClose={() => {}} />], ["the full page", () => <ChatApp />]] as const;
 
@@ -188,10 +200,7 @@ describe.each(CHATS)("Fix, into %s", (_name, chat) => {
     openclawBox();
     show();
     await waitFor(() => expect(box()).not.toBeDisabled());
-    act(() => sockets.at(-1)!.emit({ type: "event", event: "question.requested", payload: {
-      id: "q1", questions: [{ questionId: "where", header: "Where", question: "Where should it go?", options: [{ label: "Here", description: "" }, { label: "There", description: "" }], isOther: true }],
-      agentId: "main", sessionKey: "agent:main:main", runId: "r0", createdAtMs: Date.now(), expiresAtMs: Date.now() + 900_000, status: "pending",
-    } }));
+    act(() => sockets.at(-1)!.emit({ type: "event", event: "question.requested", payload: question() }));
     await screen.findByTestId("chat-ask-user");
     twice();
     await settle(300);
@@ -199,6 +208,56 @@ describe.each(CHATS)("Fix, into %s", (_name, chat) => {
     expect(screen.getByTestId("chat-ask-user")).toBeInTheDocument();
     expect(screen.getAllByRole("textbox").some((one) => WARNING.test((one as HTMLTextAreaElement).value))).toBe(true);
   });
+});
+
+describe("a question the chat does not know of yet", () => {
+  it.each(CHATS)("in %s: what was asked for while it connects waits until the open questions are read, and is no answer to one", async (_name, chat) => {
+    gateway = "held"; FakeGatewayWs.open = [question()]; FakeGatewayWs.heldLists = [];
+    openclawBox();
+    render(<><FixButton warning="disk" state={state} />{chat()}</>);
+    await waitFor(() => expect(letGo.length).toBeGreaterThan(0));
+    twice();
+    await act(async () => { letGo.forEach((go) => go()); });
+    await waitFor(() => expect(FakeGatewayWs.heldLists!.length).toBeGreaterThan(0));
+    await settle(200);
+    expect(sends).toHaveLength(0);
+    await act(async () => { FakeGatewayWs.heldLists!.forEach((go) => go()); });
+    await screen.findByTestId("chat-ask-user");
+    await settle(200);
+    expect(sends).toHaveLength(0);
+    expect(kept()).toHaveLength(1);
+  });
+
+  it("asked by a running turn after Fix was queued in the popup, it is not taken back", async () => {
+    openclawBox();
+    render(<><FixButton warning="disk" state={state} /><ChatPopup isOpen onClose={() => {}} /></>);
+    await waitFor(() => expect(box()).not.toBeDisabled());
+    fireEvent.change(box(), { target: { value: "hello" } });
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await waitFor(() => expect(sends).toEqual(["hello"]));
+    twice();
+    await settle();
+    act(() => sockets.at(-1)!.emit({ type: "event", event: "question.requested", payload: { ...question(), runId: runs[0] } }));
+    await screen.findByTestId("chat-ask-user");
+    await settle(300);
+    expect(screen.getByTestId("chat-ask-user")).toBeInTheDocument();
+    expect(methods).not.toContain("question.resolve");
+    expect(sends).toEqual(["hello"]);
+  });
+});
+
+it.each(CHATS)("Fix pressed again later, with the warning still unsent in %s, does not write it twice", async (_name, chat) => {
+  gateway = "down";
+  openclawBox();
+  render(<><FixButton warning="disk" state={state} />{chat()}</>);
+  await settle();
+  fireEvent.click(screen.getByTestId("settings-fix-disk"));
+  await settle(300);
+  const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10_000);
+  fireEvent.click(screen.getByTestId("settings-fix-disk"));
+  later.mockRestore();
+  await settle(200);
+  expect(box().value.split("The disk is nearly full")).toHaveLength(2);
 });
 
 describe("what Settings' own page left for the chat's own page", () => {

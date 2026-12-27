@@ -345,6 +345,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // and `question.list` replays what is still open), Hermes' clarify from the
   // turn it parks (it dies with that turn). See ChatPopup for the long form.
   const [questions, setQuestions] = useState<QuestionCard[]>([])
+  // Whether this connection has said what is still open in the conversation on screen, or failed to:
+  // until then a message nobody pressed Send on could go out as the answer to a question not drawn yet.
+  const [questionsRead, setQuestionsRead] = useState(false)
   const [clarifies, setClarifies] = useState<ClarifyCardState[]>([])
   // One timeout at the earliest expiry still ahead, never a ticker — as ChatPopup.
   const [questionNow, setQuestionNow] = useState(() => Date.now())
@@ -1075,6 +1078,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         resolve: (hello: unknown) => {
           clearHandshakeTimer()
           setStatus('connected')
+          setQuestionsRead(false)
           // The first one too: a gateway start can change the picture models after this page asked.
           refreshFacts()
           connectedOnceRef.current = true
@@ -1101,7 +1105,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           void loadPendingQuestions(wsRequest, mainSessionKey, (pending, forKey) => {
             if (forKey !== sessionKeyRef.current) return
             setQuestions(prev => questionsAfterReplay(prev, pending))
-          })
+          }).finally(() => { if (wsRef.current === ws) setQuestionsRead(true) })
         },
         reject: (err: Error) => {
           clearHandshakeTimer()
@@ -2107,8 +2111,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   }, [input, sending, openQuestion, wsRequest, pendingAttachments, sendTurn])
 
   const keepMessage = useKeptMessage({
-    ready: status === 'connected' && !sending && !openQuestion && !withdrawing,
-    opening: !everConnected && status === 'connecting',
+    ready: status === 'connected' && !sending && !openQuestion && !withdrawing && (questionsRead || !caps.hasLiveConnection),
+    opening: (!everConnected && status === 'connecting') || (status === 'connected' && !questionsRead && caps.hasLiveConnection),
     input,
     setInput,
     send: useCallback((text: string) => { void sendTurn(text, []) }, [sendTurn]),

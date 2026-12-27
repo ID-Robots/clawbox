@@ -303,7 +303,7 @@ export function speakFailureIsNewest(
  *   waiting to hear a project plan they never asked out loud for, and on a
  *   cold Kokoro that is the most expensive text on this surface to speak.
  * `background` — nobody pressed anything in the chat for it (the question after
- *   a skill change), so it never takes back a question the owner has open.
+ *   a skill change, Settings' Fix), so it never takes back a question the owner has open.
  */
 type QueuedSend = { id: string; text: string; attachments: ChatAttachment[]; voice?: boolean; asked?: boolean; background?: boolean }
 /** Where a turn came from — see QueuedSend. */
@@ -1528,6 +1528,9 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // still open — which is why, unlike a Hermes clarify, one of these survives
   // a reload.
   const [questions, setQuestions] = useState<QuestionCard[]>([])
+  // Whether this connection has said what is still open in the conversation on screen, or failed to:
+  // until then a message nobody pressed Send on could go out as the answer to a question not drawn yet.
+  const [questionsRead, setQuestionsRead] = useState(false)
   // The clock those cards judge their own window against. One timeout at the
   // earliest expiry still ahead of it, never a ticker — an idle chat with a
   // card on screen must not re-render once a second on a Jetson. The same
@@ -3403,6 +3406,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           clearHandshakeTimer()
           connectionDeadlineRef.current = null
           setStatus('connected')
+          setQuestionsRead(false)
           // A reconnect follows every restart, and a restart follows some model
           // switches made elsewhere: what the box runs may have changed. The
           // first handshake is not a reconnect; the open effect already read it.
@@ -3534,7 +3538,9 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           void loadPendingQuestions(wsRequest, boundKey, (pending, forKey) => {
             if (forKey !== sessionKeyRef.current) return
             setQuestions(prev => questionsAfterReplay(prev, pending))
-          }, { signal: controller.signal })
+          }, { signal: controller.signal }).finally(() => {
+            if (!controller.signal.aborted && boundKey === sessionKeyRef.current) setQuestionsRead(true)
+          })
         },
         reject: (err: Error) => {
           if (!isCurrent()) return
@@ -4798,10 +4804,13 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       if (forKey !== sessionKeyRef.current) return
       setApprovals(prev => approvalsAfterReplay(prev, replay))
     }, { signal: connectionSignal })
+    setQuestionsRead(false)
     void loadPendingQuestions(wsRequest, key, (pending, forKey) => {
       if (forKey !== sessionKeyRef.current) return
       setQuestions(prev => questionsAfterReplay(prev, pending))
-    }, { signal: connectionSignal })
+    }, { signal: connectionSignal }).finally(() => {
+      if (!connectionSignal?.aborted && key === sessionKeyRef.current) setQuestionsRead(true)
+    })
     lastSentThinkingRef.current = undefined
     setSessionEpoch(e => e + 1)
     const stash = tabStashRef.current.get(key)
@@ -7628,12 +7637,12 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // Asked for from elsewhere on the desktop: shown at the bottom, where its reply comes.
   const keepMessage = useKeptMessage({
     // An open question stands: only the person's own Send takes it back.
-    ready: harnessLoaded && status === 'connected' && goneRole === null && !openQuestion,
-    opening: goneRole === null && (!harnessLoaded || (!everConnected && status === 'connecting')),
+    ready: harnessLoaded && status === 'connected' && goneRole === null && !openQuestion && (questionsRead || !caps.hasLiveConnection),
+    opening: goneRole === null && (!harnessLoaded || (!everConnected && status === 'connecting') || (status === 'connected' && !questionsRead && caps.hasLiveConnection)),
     input,
     setInput,
     send: useCallback((text: string) => {
-      setQueuedSends(prev => [...prev, { id: uuid(), text, attachments: [] }])
+      setQueuedSends(prev => [...prev, { id: uuid(), text, attachments: [], background: true }])
       scrollToBottom()
     }, [scrollToBottom]),
   })
