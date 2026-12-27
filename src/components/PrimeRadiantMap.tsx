@@ -101,7 +101,7 @@ export default function PrimeRadiantMap({ revision, onOpenPage, onIngest, focusM
     >
       {title}
       <div className="k-tools pr-map-tools" hidden={focusMode} data-testid="prime-radiant-map-toolbar">
-        <div className="pr-map-find" onFocus={() => map.setResultsOpen(true)} onBlur={() => map.setResultsOpen(false)}>
+        <div className="pr-map-find" onFocus={() => map.setResultsOpen(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) map.setResultsOpen(false); }}>
           <SearchBox value={map.query} label={t("primeRadiant.map.search")} clear={t("primeRadiant.home.clear")} onChange={(next) => { map.setQuery(next); map.setResultsOpen(true); }} onKeyDown={map.onSearchKey} testId="prime-radiant-map-search" />
           {matches && map.resultsOpen && (
             <div

@@ -1358,6 +1358,17 @@ describe("PrimeRadiantApp", () => {
     expect(screen.queryByTestId("prime-radiant-browse-more")).toBeNull();
   });
 
+  it("asks for no more pages of the old list once a filter is set", async () => {
+    listed = Array.from({ length: 503 }, (_, i) => ({ ...LIST_ENTRY, path: `notes/page-${i}.md`, title: `Page ${i}` }));
+    await mount();
+    await openTab("browse");
+    const more = await screen.findByTestId("prime-radiant-browse-more", undefined, { timeout: 5000 });
+    fireEvent.change(screen.getByTestId("prime-radiant-browse-q"), { target: { value: "page" } });
+    fireEvent.click(more);
+    await waitFor(() => expect(calls.some((c) => c.url.includes("/pages?") && c.url.includes("q=page"))).toBe(true));
+    expect(calls.filter((c) => c.url.includes("q=page") && c.url.includes("offset=")).map((c) => c.url)).toEqual([]);
+  });
+
   it("keeps settings that are not saved yet while another page is looked at", async () => {
     await mount();
     await openTab("settings");

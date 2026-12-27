@@ -8647,7 +8647,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     sessionKey: sessionKeyRef,
     messages,
     busy: sending || !!streaming || queuedSends.length > 0,
-    aside: isBootstrappingHistory || status === 'error' || reloadingSkill || restoreState !== null
+    aside: isBootstrappingHistory || status === 'error' || goneRole !== null || reloadingSkill || restoreState !== null
       || clarifies.length > 0 || questions.some(card => card.status === 'pending' && card.expiresAtMs > questionNow) || actionableApprovals.length > 0
       || emailBatches.some(card => card.status !== 'settled') || draftWaiting
       || longChat.offer !== null || longChat.shorteningSince > 0 || generatingImage || drawing

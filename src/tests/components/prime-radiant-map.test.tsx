@@ -176,6 +176,17 @@ describe("PrimeRadiantMap", () => {
     expect(glCalls.some(([k]) => k === "bufferSubData")).toBe(true);
   });
 
+  it("keeps the list of matches open while the keyboard moves into it", async () => {
+    await mount();
+    const box = screen.getByTestId("prime-radiant-map-search");
+    fireEvent.change(box, { target: { value: "acme" } });
+    const [first] = await screen.findAllByTestId("prime-radiant-map-result");
+    fireEvent.blur(box, { relatedTarget: first });
+    expect(first).toBeInTheDocument();
+    fireEvent.blur(first, { relatedTarget: document.body });
+    expect(screen.queryByTestId("prime-radiant-map-results")).toBeNull();
+  });
+
   it("lights up the pages a search matches, lists them and opens the one picked", async () => {
     const setStates = vi.spyOn(MapView.prototype, "setStates");
     const flyTo = vi.spyOn(MapView.prototype, "flyTo");

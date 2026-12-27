@@ -86,7 +86,11 @@ export function usePages(revision: number, on: boolean) {
 
   return {
     filters,
-    set: (patch: Partial<Filters>) => setFilters((f) => ({ ...f, ...patch })),
+    set: (patch: Partial<Filters>) => {
+      // The list on screen is the old filters': `more` waits for the first page of the new ones.
+      current.current = null;
+      setFilters((f) => ({ ...f, ...patch }));
+    },
     filtered: !!(filters.q || filters.type || filters.domain || filters.verified),
     list, error, more, adding, searched, setSearched,
   };
