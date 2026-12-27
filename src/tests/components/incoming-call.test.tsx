@@ -7,6 +7,7 @@ import type { CallEngine, CallStartOptions } from "@/lib/call/engine";
 import type { SimpleCallOptions } from "@/lib/call/engine-simple";
 import { DEFAULT_RING_SETTINGS } from "@/lib/call/ring-rules";
 import type { HarnessAdapter } from "@/lib/harness/transport";
+import { DESKTOP_LAYERS } from "@/lib/window-snap";
 import { FakeMic } from "@/tests/helpers/fake-call";
 
 /** The assistant rings the owner (TASK-4064): what a chat shows, and that only the owner's tap opens a microphone. */
@@ -79,6 +80,7 @@ describe.each([["phone", true], ["desktop", false]])("an incoming call on a %s",
     await mountChat();
     const card = screen.getByRole("alertdialog");
     expect(card.textContent).toContain("Nova");
+    expect(Number(card.style.zIndex), "no notice card covers it").toBeGreaterThan(DESKTOP_LAYERS.notice);
     expect(screen.getByTestId("ring-about").textContent).toBe(RING.about);
     for (const id of ["ring-answer", "ring-later", "ring-decline"]) expect(screen.getByTestId(id)).toBeTruthy();
     // Somebody typing when it rings: no key of theirs answers it.

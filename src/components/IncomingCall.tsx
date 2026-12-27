@@ -10,7 +10,8 @@ import { DESKTOP_LAYERS } from "@/lib/window-snap";
 /**
  * The assistant is ringing the owner: a card at the top of the desktop, the
  * whole screen on a phone. It never takes the focus and no key answers it, so
- * somebody typing cannot open their microphone by accident.
+ * somebody typing cannot open their microphone by accident. It stands over the
+ * notice cards: on a phone they would cover who is calling.
  *
  * `ringing` is the call that comes in; `opening` the moment between Answer and
  * the call; `failed` when it could not be opened after all.
@@ -54,7 +55,7 @@ export default function IncomingCall({ stage, name, about, phone, canAnswer, bus
   if (phone) {
     return createPortal(
       <div {...shared} style={{
-        position: "fixed", inset: 0, zIndex: DESKTOP_LAYERS.overlay, color: "#fff", overflow: "hidden", display: "flex", flexDirection: "column", alignItems: "center",
+        position: "fixed", inset: 0, zIndex: DESKTOP_LAYERS.menu, color: "#fff", overflow: "hidden", display: "flex", flexDirection: "column", alignItems: "center",
         background: "radial-gradient(90% 60% at 20% 10%, rgba(234,88,12,0.5), rgba(234,88,12,0) 100%), radial-gradient(100% 60% at 90% 95%, rgba(20,184,166,0.36), rgba(20,184,166,0) 100%), var(--q-call-ground, #0f1a2b)",
         padding: "calc(env(safe-area-inset-top, 0px) + 72px) 0 calc(env(safe-area-inset-bottom, 0px) + 44px)",
       }}>
@@ -73,7 +74,7 @@ export default function IncomingCall({ stage, name, about, phone, canAnswer, bus
   }
   return createPortal(
     <div {...shared} style={{
-      position: "fixed", zIndex: DESKTOP_LAYERS.overlay, top: 16, left: "50%", transform: "translateX(-50%)", width: 380, maxWidth: "calc(100vw - 32px)", boxSizing: "border-box",
+      position: "fixed", zIndex: DESKTOP_LAYERS.menu, top: 16, left: "50%", transform: "translateX(-50%)", width: 380, maxWidth: "calc(100vw - 32px)", boxSizing: "border-box",
       padding: 18, borderRadius: 20, color: "#fff", border: "1px solid rgba(255,255,255,0.14)", boxShadow: "0 18px 50px rgba(0,0,0,0.5)",
       background: "radial-gradient(120% 130% at 0% 0%, rgba(234,88,12,0.38), rgba(234,88,12,0) 60%), radial-gradient(120% 130% at 100% 100%, rgba(20,184,166,0.28), rgba(20,184,166,0) 60%), var(--q-call, #172030)",
       display: "flex", flexDirection: "column", gap: 14,
