@@ -324,7 +324,7 @@ describe("live calls through ClawBox AI", () => {
     store.set("call_engine", "clawbox-ai-live");
     service.before = () => { throw new Error("down"); };
     expect(await settled()).toMatchObject({ engine: null, reason: "try_later" });
-    service.before = () => {};
+    service.before = () => new Promise((resolve) => { setTimeout(resolve, 100); });
     expect(await (await ask("sessionKey=agent%3Amain%3Amain&fresh=1")).json()).toMatchObject({ engine: "clawbox-ai-live" });
   });
 
