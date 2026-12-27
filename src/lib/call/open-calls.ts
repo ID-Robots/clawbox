@@ -18,7 +18,12 @@ export const CALL_HOLD_MS = 20_000;
 export const CALL_GRACE_MS = 5_000;
 /** The page says a goodbye of at most `CALL_GOODBYE_MS` first, and its word has to arrive. */
 export const CALL_END_WAIT_MS = 8_000;
-/** "Close the call" said to a page that has just closed it by itself is answered with what is true. */
+/**
+ * How long the last of a call is remembered. "Close the call" said to a page
+ * that has just closed it by itself is answered with what is true; and a page
+ * that went silent leaves a call whose end nobody confirmed, which another
+ * call's confirmed end must not cover.
+ */
 export const CALL_JUST_ENDED_MS = 60_000;
 /** One owner with a few screens; more is a page gone wrong. */
 const MAX_OPEN = 8;
@@ -45,12 +50,16 @@ export function resetOpenCalls(): void {
   book.overAt = null;
 }
 
+/** The calls that are up. What is in the book besides them has gone silent. */
 function openCalls(): OpenCall[] {
+  const up: OpenCall[] = [];
   for (const [id, call] of book.open) {
     // A page that was asked to end its call has nothing to ask meanwhile: it says goodbye, and its word is waited for.
-    if (!call.answer && !call.endAsked && Date.now() - call.seenAt > CALL_GRACE_MS) book.open.delete(id);
+    const silentMs = call.answer || call.endAsked ? 0 : Date.now() - call.seenAt;
+    if (silentMs <= CALL_GRACE_MS) up.push(call);
+    else if (silentMs > CALL_JUST_ENDED_MS) book.open.delete(id);
   }
-  return [...book.open.values()];
+  return up;
 }
 
 /** The page's word that its call is up. Resolves when the call should end, or after `waitMs` for the page to ask again. */
@@ -105,6 +114,7 @@ export type EndCallAnswer =
 export async function endCall(waitMs = CALL_END_WAIT_MS): Promise<EndCallAnswer> {
   const [call, another] = openCalls();
   if (!call) {
+    if (book.open.size > 0) return { ended: false, reason: "not_confirmed" };
     const justNow = book.overAt !== null && Date.now() - book.overAt < CALL_JUST_ENDED_MS;
     return justNow ? { ended: true, already: true } : { ended: false, reason: "no_call" };
   }
