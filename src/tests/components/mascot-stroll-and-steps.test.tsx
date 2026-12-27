@@ -369,7 +369,7 @@ const CRAB_PET = {
 };
 
 /** A shelf to stand on, `width` px wide, and the crab drawn from its sheet. */
-async function mountPet(props: Parameters<typeof Mascot>[0] = {}) {
+async function mountPet(props: Parameters<typeof Mascot>[0] = {}, pet: typeof CRAB_PET = CRAB_PET) {
   const bar = document.createElement("div");
   bar.setAttribute("data-mascot-ground", "");
   const shelf = { width: 1000 };
@@ -378,7 +378,7 @@ async function mountPet(props: Parameters<typeof Mascot>[0] = {}) {
   }) as DOMRect;
   document.body.appendChild(bar);
   vi.stubGlobal("fetch", (url: string) => String(url).startsWith("/setup-api/pets")
-    ? Promise.resolve({ ok: true, json: () => Promise.resolve({ supported: true, edition: "openclaw", placeholder: "crab", enabled: false, active: CRAB_PET }) } as Response)
+    ? Promise.resolve({ ok: true, json: () => Promise.resolve({ supported: true, edition: "openclaw", placeholder: "crab", enabled: false, active: pet }) } as Response)
     : Promise.reject(new TypeError("offline")));
   const { invalidatePetStatus } = await import("@/lib/pet-client");
   invalidatePetStatus();
@@ -398,6 +398,11 @@ function walkingPicture(container: HTMLElement): boolean {
   return row === "1" || row === "2" || root(container)!.outerHTML.includes("mascot-waddle");
 }
 
+/** The picture without its shut eyes: the one part a standing mascot may change. */
+function withoutEyes(picture: string): string {
+  return picture.replace(/<div data-pet-blink[^>]*><\/div>|<img data-crab-blink[^>]*>/, "");
+}
+
 /** Everything the mascot shows over `ms`, looked at every 50 ms: when each look differed from the one before. */
 function changesOver(container: HTMLElement, ms: number) {
   const pictures: string[] = [root(container)!.outerHTML];
@@ -410,7 +415,7 @@ function changesOver(container: HTMLElement, ms: number) {
   return { pictures, changedAt };
 }
 
-/** The changes fall into blinks: bursts shorter than 1.2 s, about ten seconds apart, each ending on the still picture. */
+/** The changes are blinks: the eyes shut for a moment about every ten seconds, and not one other thing differs. */
 function expectOnlyBlinks({ pictures, changedAt }: ReturnType<typeof changesOver>, ms: number) {
   const starts = changedAt.filter((t, i) => i === 0 || t - changedAt[i - 1] > 2000);
   expect(starts.length).toBeGreaterThanOrEqual(Math.floor(ms / 11_500));
@@ -421,9 +426,12 @@ function expectOnlyBlinks({ pictures, changedAt }: ReturnType<typeof changesOver
   }
   for (const start of starts) {
     const end = changedAt.filter((t) => t >= start && t < start + 5000).at(-1)!;
-    expect(end - start).toBeLessThanOrEqual(1200);
+    expect(end - start).toBeLessThanOrEqual(300);
     expect(pictures[changedAt.indexOf(end) + 1]).toBe(pictures[0]);
   }
+  // Claws, feet and body stand still through the blink: only the eyes' patch comes and goes.
+  expect(new Set(pictures).size).toBe(2);
+  expect(new Set(pictures.map(withoutEyes))).toEqual(new Set([pictures[0]]));
 }
 
 describe("a standing mascot is a still picture", () => {
@@ -447,6 +455,12 @@ describe("a standing mascot is a still picture", () => {
       });
     }
   }
+
+  it("someone else's pet stands without a blink: where its eyes are is not known", async () => {
+    const { container } = await mountPet({}, { ...CRAB_PET, slug: "shiba", brand: false });
+    advance(3000);
+    expect(changesOver(container, 35_000).changedAt).toEqual([]);
+  });
 
   it("does not even blink when the owner asked for less motion", async () => {
     window.matchMedia = ((q: string) => ({ matches: q.includes("reduce"), media: q, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;

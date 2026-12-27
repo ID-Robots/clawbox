@@ -34,7 +34,7 @@ import { fetchPetStatus, PET_CHANGED_EVENT, type PetStatus } from '@/lib/pet-cli
 import { PET_NEUTRAL_PACK, petSafePhrasesSync } from '@/lib/mascot-pet-voice'
 import PetSprite from '@/components/PetSprite'
 import EggMascot from '@/components/EggMascot'
-import { BLINK_EVERY_MS, petLayout, widestFreeSpan, PET_BODY_PX, MASCOT_SHELF_Z_INDEX, type PetLayout, type Span } from '@/lib/pet-layout'
+import { BLINK_EVERY_MS, eyesClip, petLayout, widestFreeSpan, PET_BODY_PX, MASCOT_SHELF_Z_INDEX, type PetLayout, type Span } from '@/lib/pet-layout'
 import { pickSpinnerVerb } from '@/lib/spinner-verbs'
 import { MASCOT_MOVE_EVENT, type MascotMove, type MascotMoveDetail } from '@/lib/mascot-move'
 import DeskGlyph, { useDeskMenu } from '@/components/DeskGlyph'
@@ -61,7 +61,7 @@ const MASCOT_ACTIONS: { state: 'waddle' | 'idle'; dur: [number, number]; weight:
   { state: 'idle',   dur: [30000, 60000], weight: 4 },
 ]
 
-/** How long the fail-open crab's eyes stay shut in a blink. */
+/** How long the eyes stay shut in a blink. */
 const BLINK_MS = 180
 
 // ── The ground the mascot stands on ──
@@ -107,6 +107,12 @@ const CRAB_ART_BOTTOM_PX = 42
  * nothing but the eyes.
  */
 const CRAB_SLEEP_SRC = '/clawbox-crab-sleep.png'
+
+/** The eyes of that still, in its own 192 px. Its face sits 4 px lower than the
+ *  open-eyed one, so a blink lifts it by that. */
+const CRAB_ART_SCALE = CRAB_ART_PX / 192
+const CRAB_EYES_CLIP = eyesClip([[56, 90, 34, 32], [102, 90, 34, 32]], CRAB_ART_SCALE)
+const CRAB_EYES_LIFT_PX = 4 * CRAB_ART_SCALE
 
 /**
  * Clearance between the top of the pet's VISIBLE ART and its bubble.
@@ -1854,10 +1860,9 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     return () => mq.removeEventListener?.('change', update)
   }, [])
 
-  // The fail-open crab is one still image, so its blink is the still with the
-  // eyes shut. A pet blinks from its own idle row (PetSprite).
+  // The one thing that moves on a standing mascot: its eyes.
   const [blink, setBlink] = useState(false)
-  const blinks = !pet && !thinking && !reducedMotion && state === 'idle'
+  const blinks = !thinking && !reducedMotion && state === 'idle'
   useEffect(() => {
     if (!blinks) return
     let shut: ReturnType<typeof setTimeout> | null = null
@@ -2113,7 +2118,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
         <div data-frenzy={frenzy ? '1' : undefined} style={{ animation: bodyAnimation, width: bodyPx, height: bodyPx, position: 'relative', willChange: 'transform' }}>
           {pet && layout ? (
             <>
-              <PetSprite pet={pet} state={state} thinking={thinking} facing={facing} />
+              <PetSprite pet={pet} state={state} thinking={thinking} facing={facing} blink={blink} />
               {/* Grab handle: the drawn art, not the cell. Symmetric on
                   purpose — the sprite cancels the shell's flip on directional
                   rows, so a left/right-specific box would land on the wrong
@@ -2134,11 +2139,17 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
             </>
           ) : (
             // Thinking outranks sleep, as it does for `bodyAnim` and the pet.
-            <img src={(state === 'sleep' || blink) && !thinking ? CRAB_SLEEP_SRC : '/clawbox-crab.png'} alt="" draggable={false} style={{
-              position: 'absolute', bottom: CRAB_ART_BOTTOM_PX, left: (CRAB_BODY_PX - CRAB_ART_PX) / 2,
-              width: CRAB_ART_PX, height: CRAB_ART_PX, objectFit: 'contain',
-              pointerEvents: 'auto', touchAction: 'none',
-            }} />
+            <>
+              <img src={state === 'sleep' && !thinking ? CRAB_SLEEP_SRC : '/clawbox-crab.png'} alt="" draggable={false} style={{
+                position: 'absolute', bottom: CRAB_ART_BOTTOM_PX, left: (CRAB_BODY_PX - CRAB_ART_PX) / 2,
+                width: CRAB_ART_PX, height: CRAB_ART_PX, objectFit: 'contain',
+                pointerEvents: 'auto', touchAction: 'none',
+              }} />
+              {blink && <img data-crab-blink="" src={CRAB_SLEEP_SRC} alt="" draggable={false} style={{
+                position: 'absolute', bottom: CRAB_ART_BOTTOM_PX + CRAB_EYES_LIFT_PX, left: (CRAB_BODY_PX - CRAB_ART_PX) / 2,
+                width: CRAB_ART_PX, height: CRAB_ART_PX, clipPath: CRAB_EYES_CLIP, pointerEvents: 'none',
+              }} />}
+            </>
           )}
           {/* FRENZY MODE — money rain + shockwaves */}
           {frenzy && (

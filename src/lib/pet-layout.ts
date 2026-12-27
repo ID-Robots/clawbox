@@ -52,6 +52,19 @@ export const MASCOT_SHELF_Z_INDEX = 50;
 /** How long a standing mascot holds still before it blinks. */
 export const BLINK_EVERY_MS = 10_000;
 
+/** One eye, in source px of its picture: x, y, width, height. */
+type Eye = readonly [number, number, number, number];
+
+/** ClawBox's own crab with its eyes shut: the frame of the idle row, and where
+ *  the eyes are. The face stands in the same place in that frame and in the
+ *  first one, the claws and the legs do not, so only the eyes are taken. */
+const CRAB_BLINK = { frame: 3, eyes: [[60, 100, 30, 28], [102, 100, 30, 28]] as readonly Eye[] };
+
+/** A `clip-path` that leaves only the eyes of a picture drawn at `scale`. */
+export function eyesClip(eyes: readonly Eye[], scale: number): string {
+  return `path("${eyes.map((e) => e.map((n) => n * scale)).map(([x, y, w, h]) => `M${x} ${y}h${w}v${h}h${-w}z`).join("")}")`;
+}
+
 /** Everything the mascot needs to draw the pet in its current pose. */
 export interface PetLayout {
   /** Sheet row for the current mood. */
@@ -60,15 +73,14 @@ export interface PetLayout {
   mirror: boolean;
   /** Real frames in this row — NOT a sheet-wide constant. */
   frames: number;
-  /** The frames to step, in order: the whole row, except while the pet SLEEPS.
-   *  Then it is one frame, held: the first of the pack's `sleepFrames`, or the
-   *  row's first — the crab's sleep row opens its eyes in frame 3, and a
-   *  sleeping pet must not blink. */
+  /** The frames to step, in order: the whole row, except while the pet STANDS
+   *  (its first frame, held) or SLEEPS. Asleep it holds the first of the
+   *  pack's `sleepFrames`, or the row's first — the crab's sleep row opens its
+   *  eyes in frame 3, and a sleeping pet must not blink. */
   sequence: number[];
-  /** How long the first frame is held before the row plays once, when that is
-   *  not one frame's time: a STANDING pet is a still picture, and its idle row
-   *  is the blink. */
-  holdMs?: number;
+  /** How a STANDING pet shuts its eyes. Only our own crab: where the eyes of
+   *  someone else's sheet are is not known, so that pet just stands still. */
+  blink?: typeof CRAB_BLINK;
   /** Source px -> CSS px. */
   scale: number;
   /** One cell, in CSS px. */
@@ -132,18 +144,21 @@ export function petLayout(pet: PetDescriptor, pose: PetPose, bodyPx = PET_BODY_P
   // Thinking wins over sleep (petFrameFor), and its row has no reason to hold.
   // Checked against the frames this row really draws, so a list written for a
   // longer row holds the first frame instead of stepping onto a blank cell.
+  const standing = pose.state === "idle" && !pose.thinking;
   const sequence =
     pose.state === "sleep" && !pose.thinking
       ? [normaliseSleepFrames(pet.sleepFrames, frames)?.[0] ?? 0]
-      : Array.from({ length: frames }, (_, i) => i);
-  const holdMs = pose.state === "idle" && !pose.thinking ? BLINK_EVERY_MS : undefined;
+      : standing
+        ? [0]
+        : Array.from({ length: frames }, (_, i) => i);
+  const blink = standing && pet.brand && CRAB_BLINK.frame < frames ? CRAB_BLINK : undefined;
   const headPx = Math.round(metrics.head * scale);
   const artInsetPx = Math.round(Math.min(metrics.left, metrics.right) * scale);
 
   const perRow = framesPerRow(grid);
   const loopMs = Math.max(1, Math.round((pet.loopMs * frames) / perRow));
 
-  return { rowIndex, mirror, frames, sequence, holdMs, scale, dispW, dispH, offsets, headPx, artInsetPx, loopMs };
+  return { rowIndex, mirror, frames, sequence, blink, scale, dispW, dispH, offsets, headPx, artInsetPx, loopMs };
 }
 
 /**

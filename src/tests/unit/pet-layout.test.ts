@@ -3,7 +3,7 @@
 // the pet is allowed to walk on.
 
 import { describe, expect, it } from "vitest";
-import { BLINK_EVERY_MS,
+import { eyesClip,
   PET_BODY_PX,
   petFrameMs,
   petFrameTransforms,
@@ -136,10 +136,15 @@ describe("a sleeping pet", () => {
     expect(petFrameTransforms(petLayout({ ...CRAB, sleepFrames: [2, 1] }, { state: "sleep", facing: "right" }))).toEqual([`translate(${-2 * w}px, 15px)`]);
   });
 
-  it("holds a standing pet still between blinks, and only a standing one", () => {
-    expect(petLayout(CRAB, { state: "idle", facing: "right" }).holdMs).toBe(BLINK_EVERY_MS);
-    expect(petLayout(CRAB, { state: "waddle", facing: "right" }).holdMs).toBeUndefined();
-    expect(petLayout(CRAB, { state: "idle", thinking: true, facing: "right" }).holdMs).toBeUndefined();
+  it("holds a standing pet on one frame, and shuts only our own crab's eyes", () => {
+    const brand = { ...CRAB, brand: true };
+    const standing = petLayout(brand, { state: "idle", facing: "right" });
+    expect(standing.sequence).toEqual([0]);
+    expect(standing.blink?.frame).toBe(3);
+    expect(eyesClip(standing.blink!.eyes, 0.5)).toBe('path("M30 50h15v14h-15zM51 50h15v14h-15z")');
+    expect(petLayout(PET, { state: "idle", facing: "right" })).toMatchObject({ sequence: [0], blink: undefined });
+    expect(petLayout(brand, { state: "waddle", facing: "right" }).blink).toBeUndefined();
+    expect(petLayout(brand, { state: "idle", thinking: true, facing: "right" }).blink).toBeUndefined();
   });
 
   it("holds the row's first frame when the pack declares none", () => {
@@ -158,7 +163,7 @@ describe("a sleeping pet", () => {
   });
 
   it("wakes onto the whole row of whatever comes next", () => {
-    expect(petLayout(CRAB, { state: "idle", facing: "right" }).sequence).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(petLayout(CRAB, { state: "waddle", facing: "right" }).sequence).toEqual([0, 1, 2, 3, 4, 5]);
     // `sass` shares the sleep row, awake: it keeps every frame, blink included.
     const sass = petLayout(CRAB, { state: "sass", facing: "right" });
     expect(sass.rowIndex).toBe(WAITING);

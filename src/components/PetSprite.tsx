@@ -2,7 +2,7 @@
 
 import React, { memo, useEffect, useRef } from 'react'
 import { type MascotStateName } from '@/lib/pet-state-map'
-import { petFrameMs, petFrameTransforms, petLayout } from '@/lib/pet-layout'
+import { eyesClip, petFrameMs, petFrameTransforms, petLayout } from '@/lib/pet-layout'
 import type { PetDescriptor } from '@/lib/pet-client'
 
 // ── The pet body ──
@@ -25,10 +25,9 @@ import type { PetDescriptor } from '@/lib/pet-client'
 // changes), holds the first frame under reduced motion, and sleeps while the
 // desktop is hidden.
 //
-// A STANDING pet holds its idle row's first frame and plays the row once about
-// every ten seconds (petLayout's `holdMs`): the row is the blink. A SLEEPING
-// pet holds one frame (`sequence`: the first of the pack's `sleepFrames`, or
-// the row's first). The crab sleeps on `waiting`, whose frame 3 opens its eyes.
+// A STANDING or SLEEPING pet holds one frame (petLayout's `sequence`). Playing
+// the idle row as a blink moved the claws and the feet too, so the blink is the
+// eyes alone: a second copy of the frame with the eyes shut, clipped to them.
 //
 // Two things the naive version of this got wrong, both fixed by the per-row
 // measurements in the descriptor (see src/lib/pet-sheet-metrics.ts):
@@ -51,9 +50,11 @@ export interface PetSpriteProps {
   state: MascotStateName
   thinking?: boolean
   facing: 'left' | 'right'
+  /** The eyes are shut right now. */
+  blink?: boolean
 }
 
-function PetSpriteImpl({ pet, state, thinking, facing }: PetSpriteProps) {
+function PetSpriteImpl({ pet, state, thinking, facing, blink }: PetSpriteProps) {
   const layout = petLayout(pet, { state, thinking, facing })
   const { rowIndex, mirror, dispW, dispH, offsets } = layout
 
@@ -69,7 +70,16 @@ function PetSpriteImpl({ pet, state, thinking, facing }: PetSpriteProps) {
   // How far below the ground line any frame of this row reaches.
   const maxOffset = Math.max(0, ...offsets)
   const stripRef = useRef<HTMLDivElement>(null)
-  useFrameSteps(stripRef, transforms, frameMs, layout.holdMs ?? frameMs)
+  const sheet: React.CSSProperties = {
+    backgroundImage: `url(/setup-api/pets/sprite?slug=${encodeURIComponent(pet.slug)}&rev=${encodeURIComponent(pet.revision)})`,
+    backgroundRepeat: 'no-repeat',
+    backgroundSize: `${pet.cols * dispW}px ${pet.rows * dispH}px`,
+    backgroundPositionX: 0,
+    backgroundPositionY: -rowIndex * dispH,
+    // Pixel art. Smoothing it turns a 192px sprite scaled to 96px into mush.
+    imageRendering: 'pixelated',
+  }
+  useFrameSteps(stripRef, transforms, frameMs)
 
   return (
     <>
@@ -105,30 +115,38 @@ function PetSpriteImpl({ pet, state, thinking, facing }: PetSpriteProps) {
             // The row's frames side by side; the keyframes slide it under the clip.
             width: layout.frames * dispW,
             height: dispH,
-            backgroundImage: `url(/setup-api/pets/sprite?slug=${encodeURIComponent(pet.slug)}&rev=${encodeURIComponent(pet.revision)})`,
-            backgroundRepeat: 'no-repeat',
-            backgroundSize: `${pet.cols * dispW}px ${pet.rows * dispH}px`,
-            backgroundPositionX: 0,
-            backgroundPositionY: -rowIndex * dispH,
-            // Pixel art. Smoothing it turns a 192px sprite scaled to 96px into mush.
-            imageRendering: 'pixelated',
+            ...sheet,
             // The first frame; useFrameSteps takes it from here.
             transform: transforms[0],
             willChange: 'transform',
           }}
         />
+        {blink && layout.blink && (
+          <div
+            data-pet-blink=""
+            style={{
+              position: 'absolute',
+              left: 0,
+              top: offsets[0],
+              width: dispW,
+              height: dispH,
+              ...sheet,
+              backgroundPositionX: -layout.blink.frame * dispW,
+              clipPath: eyesClip(layout.blink.eyes, layout.scale),
+            }}
+          />
+        )}
       </div>
     </>
   )
 }
 
 /**
- * Step `el`'s transform through `transforms`, one every `frameMs`, the first
- * one held for `holdMs`. The frame
+ * Step `el`'s transform through `transforms`, one every `frameMs`. The frame
  * shown when the row changes is the row's first; under reduced motion it stays
  * there, and while the document is hidden nothing runs at all.
  */
-function useFrameSteps(ref: React.RefObject<HTMLDivElement | null>, transforms: string[], frameMs: number, holdMs: number) {
+function useFrameSteps(ref: React.RefObject<HTMLDivElement | null>, transforms: string[], frameMs: number) {
   const key = transforms.join('|')
   useEffect(() => {
     const el = ref.current
@@ -145,14 +163,14 @@ function useFrameSteps(ref: React.RefObject<HTMLDivElement | null>, transforms: 
       if (still()) return
       i = (i + 1) % frames.length
       el.style.transform = frames[i]
-      timer = setTimeout(tick, i === 0 ? holdMs : frameMs)
+      timer = setTimeout(tick, frameMs)
     }
     const resume = () => {
       if (reduce?.matches) {
         i = 0
         el.style.transform = frames[0]
       }
-      if (timer === null && !still()) timer = setTimeout(tick, i === 0 ? holdMs : frameMs)
+      if (timer === null && !still()) timer = setTimeout(tick, frameMs)
     }
     resume()
     document.addEventListener('visibilitychange', resume)
@@ -162,7 +180,7 @@ function useFrameSteps(ref: React.RefObject<HTMLDivElement | null>, transforms: 
       document.removeEventListener('visibilitychange', resume)
       reduce?.removeEventListener?.('change', resume)
     }
-  }, [ref, key, frameMs, holdMs])
+  }, [ref, key, frameMs])
 }
 
 export default memo(PetSpriteImpl)

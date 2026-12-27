@@ -771,8 +771,8 @@ describe("PetSprite", () => {
     // own grid; 8 cols x 9 rows of that size here.
     expect(style).toContain(`height: ${PET_BODY_PX}px`);
     expect(style).toContain(`background-size: ${8 * (PET_BODY_PX * 192 / 208)}px ${9 * PET_BODY_PX}px`);
-    // Six frames over the sheet's 1100 ms loop.
-    expect(sprite().dataset.petFrameMs).toBe(String(Math.round(1100 / 6)));
+    // Six frames over the sheet's 1100 ms loop, while it moves: standing is one frame.
+    expect(sprite({ state: "waddle" }).dataset.petFrameMs).toBe(String(Math.round(1100 / 6)));
     expect(style).toContain("pixelated");
   });
 
@@ -951,11 +951,18 @@ describe("PetSprite", () => {
         // Each foot offset still rides with its frame.
         expect(strip.style.transform).toMatch(/, 15px\)$/);
 
-        // Woken: it stands with its eyes open, and its whole row is the blink.
+        // Woken: it stands with its eyes open, on one frame; a blink is a patch over the eyes alone.
         rerender(<PetSprite pet={CRAB} state="idle" facing="right" />);
         expect(el.dataset.petRow).toBe(String(CODEX_STATE_ROWS.indexOf("idle")));
-        expect(new Set(watch(strip, BLINK_EVERY_MS - 100))).toEqual(new Set([0]));
-        expect([...new Set(watch(strip, 1200))].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5]);
+        expect(new Set(watch(strip, 2 * BLINK_EVERY_MS))).toEqual(new Set([0]));
+        expect(container.querySelector("[data-pet-blink]")).toBeNull();
+        const standing = strip.style.transform;
+        rerender(<PetSprite pet={CRAB} state="idle" facing="right" blink />);
+        const eyes = container.querySelector("[data-pet-blink]") as HTMLElement;
+        expect(eyes.style.backgroundPosition || eyes.style.backgroundPositionX).toContain(`${-3 * 96}px`);
+        expect(strip.style.transform).toBe(standing);
+        rerender(<PetSprite pet={CRAB} state="waddle" facing="right" blink />);
+        expect(container.querySelector("[data-pet-blink]")).toBeNull();
 
         // `sass` shares the sleep row awake, and keeps every frame of it.
         rerender(<PetSprite pet={CRAB} state="sass" facing="right" />);
