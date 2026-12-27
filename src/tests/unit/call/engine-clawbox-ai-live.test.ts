@@ -263,19 +263,45 @@ describe("a delegation", () => {
     expect(turns).toHaveLength(2);
   });
 
-  it("for the provider's own tools is none of the box's, and nothing is sent once the call is over", async () => {
-    const { connect, engine } = setup();
+  it("for the provider's own tools is none of the box's", async () => {
+    const { connect } = setup();
     await connect();
     heard("What is the weather in the mountains going to be like this weekend?");
     delegation("item_1", "responses");
     await pass(4_000);
     expect(turns).toEqual([]);
+    expect(sentOnLine).toEqual([]);
+  });
+
+  it("the owner hangs up on still reaches the assistant, and so does the one behind it", async () => {
+    const { connect, engine, controller, settled } = setup();
+    await connect();
+    assistant = () => new Promise(() => {});
+    heard("Put the dentist into my calendar for Thursday at ten in the morning.");
+    delegation("item_1");
+    await pass(4_000);
+    heard("And remind me on Wednesday evening to look for the papers they wanted.", 9_000);
     delegation("item_2");
     await pass(100);
     void engine.stop("hangup");
-    await pass(10_000);
-    expect(turns).toEqual([]);
+    controller.abort();
+    await pass(1_000);
+    expect(turns.map(({ text, sessionKey }) => [text, sessionKey])).toEqual([
+      ["Put the dentist into my calendar for Thursday at ten in the morning.", KEY],
+      ["And remind me on Wednesday evening to look for the papers they wanted.", KEY],
+    ]);
+    expect(settled).not.toHaveBeenCalled(); // both turns are still running
     expect(sentOnLine).toEqual([{ type: "session.close" }]);
+  });
+
+  it("on Hermes is not waited for once its turn is over without an answer to hand on", async () => {
+    const { connect } = setup();
+    await connect();
+    assistant = async () => ({ acknowledged: true });
+    heard("How many letters came in this morning from the insurance company?");
+    delegation("item_1");
+    await pass(4_000);
+    expect(sentOnLine).toMatchObject([{ delegation_id: "item_1", content: expect.stringContaining("in the chat") }]);
   });
 
   it("keeps an answer within one append, at the end of a sentence, whatever the script", () => {

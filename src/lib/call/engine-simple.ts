@@ -204,6 +204,8 @@ function answerOverGateway(gateway: CallGateway | null, sessionKey: string, runI
         resolve(isInterSessionEnvelope(reply.raw, message) ? "" : reply.text);
       } else if (payload.state === "error" || payload.state === "aborted") resolve("");
     });
+    // On a harness that answers directly nothing arrives here later: a turn it only acknowledges is over.
+    if (!gateway || signal.aborted) resolve("");
     signal.addEventListener("abort", () => resolve(""), { once: true });
   });
   return { answer, off: () => off?.() };
@@ -230,7 +232,10 @@ export async function askAssistant(
       .then((answer) => (answer.acknowledged ? pending.answer : undefined))
       .catch(() => {})
       .then(() => options.onTurnSettled?.(sessionKey));
-    const gaveUp = new Promise<null>((resolve) => { patience.addEventListener("abort", () => resolve(null), { once: true }); });
+    const gaveUp = new Promise<null>((resolve) => {
+      if (patience.aborted) resolve(null);
+      patience.addEventListener("abort", () => resolve(null), { once: true });
+    });
     const answer = await Promise.race([sent, gaveUp]);
     if (!answer) return "";
     return answer.acknowledged ? await pending.answer : answer.text;

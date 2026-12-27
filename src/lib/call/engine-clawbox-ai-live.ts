@@ -188,7 +188,9 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
 
   const answer = async (delegationId: string) => {
     const asked = await request();
-    if (stopped || !call) return;
+    if (!call) return;
+    // Also for an owner who has hung up since: the voice has already said that it
+    // is being done. Nobody waits then, and the answer is in the chat.
     if (!asked) { say(delegationId, NOT_HEARD); return; }
     try {
       const reply = await askAssistant(options, call.sessionKey, asked, call.signal, DELEGATION_ANSWER_MAX_MS);
