@@ -165,6 +165,22 @@ describe("AgentSpendCard", () => {
     expect(within(caps).getByTestId("agent-spend-cap-monthlyUsd")).not.toBeDisabled();
   });
 
+  it("opens the caps again to say that they were not saved, when they were put away meanwhile", async () => {
+    let finish!: (r: Response) => void;
+    const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+      init?.method === "PUT" ? new Promise<Response>((resolve) => { finish = resolve; }) : base(url, init));
+    render(<AgentSpendCard />);
+    const caps = await screen.findByTestId("agent-spend-caps-main");
+    fireEvent.change(within(caps).getByTestId("agent-spend-cap-dailyUsd"), { target: { value: "2" } });
+    fireEvent.click(within(caps).getByTestId(/^agent-spend-caps-save-/));
+    fireEvent.click(within(caps).getAllByRole("button")[0]);
+    await waitFor(() => expect(finish).toBeDefined());
+    finish(new Response(JSON.stringify({ error: "The box is full." }), { status: 500 }));
+    const said = await within(caps).findByText(/The box is full\./);
+    expect(said).toBeVisible();
+  });
+
   it("does not let a caps read started before a save undo it", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {

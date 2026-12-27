@@ -233,4 +233,15 @@ describe("the wizard's AI step with no external engine (unchanged)", () => {
     expect(queryByTestId("setup-external-engine-choice")).toBeNull();
     expect(calls.some((c) => c.url === "/setup-api/local-ai/external")).toBe(false);
   });
+
+  it("Settings (embedded) has nothing to skip, on the Hermes edition's local models neither", async () => {
+    edition.value = "hermes";
+    stub();
+    const { findByTestId, queryByRole } = render(
+      <AIModelsStep embedded configureScope="local" providerIds={["llamacpp"]} defaultProviderId="llamacpp" testId="settings-local-ai" />,
+    );
+    await findByTestId("settings-local-ai");
+    await waitFor(() => expect(calls.some((c) => c.url.includes("/ai-models/oauth/providers"))).toBe(true));
+    expect(queryByRole("button", { name: /^skip$/i })).toBeNull();
+  });
 });
