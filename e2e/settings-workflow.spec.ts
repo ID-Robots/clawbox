@@ -237,6 +237,9 @@ test("settings covers home, AI and its box tab, chat apps, voice, internet, look
   const agentSwitch = codingAgent.getByRole("switch", { name: "Let the assistant build things" });
   await expect(agentSwitch).toHaveAttribute("aria-checked", "false");
   // The folder is text plus Browse since 2026-10-30 — no field to read a value from.
+  // It and how a task is done are folds under Advanced; effort is in the common part, in sight.
+  await codingAgent.getByTestId("coding-agent-settings-advanced-open").click();
+  await codingAgent.getByTestId("coding-agent-settings-folder").click();
   await expect(codingAgent.getByTestId("coding-agent-folder")).toHaveText("/home/clawbox/projects");
   await codingAgent.getByTestId("coding-agent-settings-how").click();
   await expect(codingAgent.getByTestId("coding-agent-effort")).toContainText("Max");
