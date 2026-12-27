@@ -1,0 +1,158 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/** GET and POST /setup-api/call/live, the page's side of an open call, and POST /setup-api/call/end, the assistant's. */
+
+const owner = vi.fn();
+vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: (...a: unknown[]) => owner(...a) }));
+vi.mock("@/lib/mcp-token", () => ({ verifyAssistantMcpBearer: (header: string | null) => header === "Bearer assistant" }));
+
+import { POST as END } from "@/app/setup-api/call/end/route";
+import { GET, POST } from "@/app/setup-api/call/live/route";
+import { CALL_END_WAIT_MS, CALL_GRACE_MS, CALL_HOLD_MS, CALL_JUST_ENDED_MS, resetOpenCalls } from "@/lib/call/open-calls";
+
+const LAPTOP = "call-laptop-1";
+const PHONE = "call-phone-1";
+const SITE = { host: "box.example", origin: "https://box.example" };
+
+/** One request of a page that is in a call; `answer` once the box has answered it. */
+function hold(callId: string, headers: Record<string, string> = {}) {
+  const page = new AbortController();
+  const asked = { answer: undefined as { end?: boolean; code?: string } | undefined, leave: () => page.abort() };
+  void GET(new Request(`https://box.example/setup-api/call/live?callId=${callId}&sessionKey=agent%3Amain%3Amain`, { headers: { ...SITE, ...headers }, signal: page.signal }))
+    .then(async (res) => { asked.answer = await res.json(); });
+  return asked;
+}
+const over = (callId: string) => POST(new Request("https://box.example/setup-api/call/live", { method: "POST", headers: SITE, body: JSON.stringify({ callId }) }));
+function end(authorization = "Bearer assistant") {
+  const asked = { status: 0, answer: undefined as Record<string, unknown> | undefined };
+  void END(new Request("https://box.example/setup-api/call/end", { method: "POST", headers: { host: "box.example", authorization }, body: "{}" }))
+    .then(async (res) => { asked.status = res.status; asked.answer = await res.json(); });
+  return asked;
+}
+const pass = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  resetOpenCalls();
+  owner.mockReset().mockResolvedValue(true);
+});
+afterEach(() => { vi.useRealTimers(); });
+
+describe("ending the call that is up", () => {
+  it("asks its page at once and says so only after the page's own word", async () => {
+    const page = hold(LAPTOP);
+    await pass();
+    const asked = end();
+    await pass();
+    expect(page.answer).toEqual({ end: true });
+    expect(asked.answer, "nothing is confirmed yet").toBeUndefined();
+    await pass(2_000);
+    expect(asked.answer).toBeUndefined();
+    await over(LAPTOP);
+    await pass();
+    expect(asked.answer).toEqual({ ended: true, already: false });
+  });
+
+  it("reaches a page that is between two requests with its next one", async () => {
+    const first = hold(LAPTOP);
+    await pass(CALL_HOLD_MS);
+    expect(first.answer).toEqual({ end: false });
+    const asked = end();
+    await pass(1_000);
+    const next = hold(LAPTOP);
+    await pass();
+    expect(next.answer).toEqual({ end: true });
+    await over(LAPTOP);
+    await pass();
+    expect(asked.answer).toEqual({ ended: true, already: false });
+  });
+
+  it("does not claim an end the page never confirmed, and does not end the call behind the owner's back later", async () => {
+    hold(LAPTOP);
+    await pass();
+    const asked = end();
+    await pass(CALL_END_WAIT_MS);
+    expect(asked.answer).toEqual({ ended: false, reason: "not_confirmed" });
+    const later = hold(LAPTOP);
+    await pass(100);
+    expect(later.answer).toBeUndefined();
+  });
+
+  it("ends neither of two calls on two screens", async () => {
+    const laptop = hold(LAPTOP);
+    const phone = hold(PHONE);
+    await pass();
+    const asked = end();
+    await pass();
+    expect(asked.answer).toEqual({ ended: false, reason: "several_calls" });
+    expect([laptop.answer, phone.answer]).toEqual([undefined, undefined]);
+    // The phone's call over, the laptop's is the one there is.
+    await over(PHONE);
+    end();
+    await pass();
+    expect(laptop.answer).toEqual({ end: true });
+  });
+});
+
+describe("no call", () => {
+  it("is said when there never was one", async () => {
+    const asked = end();
+    await pass();
+    expect(asked).toMatchObject({ status: 200, answer: { ended: false, reason: "no_call" } });
+  });
+
+  it("is told apart from one that ended a moment ago, for a minute", async () => {
+    hold(LAPTOP);
+    await pass();
+    await over(LAPTOP);
+    const soon = end();
+    await pass(CALL_JUST_ENDED_MS);
+    expect(soon.answer).toEqual({ ended: true, already: true });
+    const later = end();
+    await pass();
+    expect(later.answer).toEqual({ ended: false, reason: "no_call" });
+  });
+
+  it("is what a page that went away without a word leaves, and that is no confirmed end", async () => {
+    const page = hold(LAPTOP);
+    await pass();
+    page.leave();
+    await pass(CALL_GRACE_MS + 1);
+    const asked = end();
+    await pass();
+    expect(asked.answer).toEqual({ ended: false, reason: "no_call" });
+  });
+});
+
+describe("who may ask", () => {
+  it("only the assistant ends a call from here", async () => {
+    const page = hold(LAPTOP);
+    await pass();
+    const asked = end("Bearer coding-run");
+    await pass();
+    expect(asked).toMatchObject({ status: 403, answer: { code: "assistant_only" } });
+    expect(page.answer).toBeUndefined();
+  });
+
+  it("only the owner's signed-in page, from this box, has a call", async () => {
+    owner.mockResolvedValue(false);
+    const stranger = hold(LAPTOP);
+    await pass();
+    expect(stranger.answer).toMatchObject({ code: "owner_only" });
+    expect((await over(LAPTOP)).status).toBe(403);
+    owner.mockResolvedValue(true);
+    const elsewhere = hold(LAPTOP, { origin: "https://evil.example" });
+    await pass();
+    expect(elsewhere.answer).toMatchObject({ code: "cross_origin" });
+    const asked = end();
+    await pass();
+    expect(asked.answer).toEqual({ ended: false, reason: "no_call" });
+  });
+
+  it("refuses a call without an id", async () => {
+    const page = hold("x");
+    await pass();
+    expect(page.answer).toMatchObject({ code: "bad_request" });
+    expect((await over("../../x")).status).toBe(400);
+  });
+});

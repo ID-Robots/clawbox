@@ -340,6 +340,8 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
       if (signal.aborted) return;
       if (said) {
         emit({ t: "transcript", role: "user", text: said, final: true });
+        // Those words ended the call (`goodbye`, below): they are no question for the assistant.
+        if (signal.aborted) return;
         emit({ t: "state", s: "working" });
         const answer = await askAssistant(said, signal);
         if (signal.aborted) return;
@@ -424,6 +426,19 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
       cutShort();
     },
     outputLevel: () => loudness,
+    async goodbye(words) {
+      if (stopped || !call) return;
+      // As an interruption: what was asked for goes on in the chat, only the wait for it is over.
+      exchange?.abort();
+      const mine = new AbortController();
+      exchange = mine;
+      ears = "busy";
+      const clip = await fetchSpeech(words, mine.signal);
+      if (!clip || mine.signal.aborted) return;
+      emit({ t: "transcript", role: "assistant", text: words, final: true });
+      emit({ t: "state", s: "speaking" });
+      await media.play(call.output, clip, mine.signal, (level) => { loudness = level; });
+    },
     async stop() {
       if (stopped) return;
       stopped = true;

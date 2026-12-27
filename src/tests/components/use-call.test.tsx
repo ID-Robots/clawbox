@@ -2,7 +2,8 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useCall, type CallHost, type UseCallOptions } from "@/hooks/useCall";
 import { HarnessError } from "@/lib/harness/transport";
-import { CALL_CONNECT_TIMEOUT_MS, CALL_MAX_MS, CALL_SETTLE_MS } from "@/lib/call/call-state";
+import { LIVE_GOODBYE_LEAD_MS } from "@/lib/call/engine-openclaw-live";
+import { CALL_CONNECT_TIMEOUT_MS, CALL_GOODBYE_MS, CALL_MAX_MS, CALL_SETTLE_MS } from "@/lib/call/call-state";
 import { CALL_TONES } from "@/lib/call/tones";
 import type { EndedCall } from "@/lib/call/ended-call";
 import { FakeGatewaySocket, FakeMic, FakePeer, fakeTalkGateway } from "@/tests/helpers/fake-call";
@@ -440,5 +441,82 @@ describe("the call's sounds", () => {
     expect(rig.result.current.state.phase).toBe("listening");
     act(() => rig.result.current.hangUp());
     expect(rig.result.current.state.phase).toBe("ended");
+  });
+});
+
+describe("asked to end the call", () => {
+  /** A page whose box can ask it for the end, and that hears back when it is over. */
+  function lined() {
+    const box = { asked: null as { callId: string; sessionKey: string } | null, end: () => {}, over: vi.fn() };
+    const rig = setup();
+    rig.host.holdLine = (call, onEndAsked) => { box.asked = call; box.end = onEndAsked; return () => { box.over(liveTracks().length); }; };
+    return { ...rig, box };
+  }
+
+  it("by the owner's own words: not heard any more at once, gone after the voice's goodbye, with no tool in between", async () => {
+    const rig = lined();
+    await rig.press();
+    const [track] = mics[0].tracks;
+    act(() => peers[0].event({ type: "turn.done", turn: { role: "user", transcript: "Close the call, please." } }));
+    expect(track.enabled).toBe(false);
+    // "Closing it now", in the voice's own words.
+    peers[0].level = 0.2;
+    await pass(900);
+    expect(rig.result.current.state.phase).toBe("speaking");
+    // Nothing opens the microphone again on the way out.
+    act(() => rig.result.current.toggleMute());
+    expect(track.enabled).toBe(false);
+    peers[0].level = 0;
+    await pass(600);
+    expect(liveTracks()).toHaveLength(0);
+    expect(rig.result.current.state).toMatchObject({ phase: "ended", endReason: "hangup" });
+    expect(rig.ended).toHaveLength(1);
+    expect(rig.box.over).toHaveBeenCalledExactlyOnceWith(0);
+  });
+
+  it("by the assistant's tool, which hears of it when the microphone is off", async () => {
+    const rig = lined();
+    await rig.press();
+    expect(rig.box.asked).toEqual({ callId: expect.stringMatching(/^[\w-]{8,64}$/), sessionKey: "agent:main:main" });
+    act(() => rig.box.end());
+    expect(rig.box.over).not.toHaveBeenCalled();
+    await pass(LIVE_GOODBYE_LEAD_MS + 100);
+    expect(rig.result.current.state.phase).toBe("ended");
+    expect(rig.box.over).toHaveBeenCalledExactlyOnceWith(0);
+    // What the call had asked for is not stopped: the gateway hears of the call's end and of nothing else.
+    expect(rig.gateway.calls.map((call) => call.method)).toEqual(["talk.client.create", "talk.client.close"]);
+  });
+
+  it("waits four seconds for a goodbye that does not end, and no longer", async () => {
+    const rig = lined();
+    await rig.press();
+    peers[0].level = 0.2;
+    await pass(200);
+    act(() => rig.box.end());
+    await pass(CALL_GOODBYE_MS - 100);
+    expect(liveTracks()).toHaveLength(1);
+    await pass(200);
+    expect(liveTracks()).toHaveLength(0);
+  });
+
+  it("goes on after a goodbye to somebody else, and after the assistant's own words", async () => {
+    const rig = lined();
+    await rig.press();
+    act(() => {
+      peers[0].event({ type: "turn.done", turn: { role: "user", transcript: "Bye, mum!" } });
+      peers[0].event({ type: "turn.done", turn: { role: "assistant", transcript: "Hang up." } });
+    });
+    await pass(CALL_GOODBYE_MS);
+    expect(rig.result.current.state.phase).toBe("listening");
+    expect(mics[0].tracks[0].enabled).toBe(true);
+  });
+
+  it("while still connecting: at once", async () => {
+    autoConnect = false;
+    const rig = lined();
+    await rig.press();
+    act(() => rig.box.end());
+    expect(liveTracks()).toHaveLength(0);
+    expect(rig.box.over).toHaveBeenCalledTimes(1);
   });
 });

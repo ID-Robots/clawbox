@@ -59,6 +59,12 @@ export interface CallEngine {
   /** How loud the assistant is right now, 0 to 1: the crab moves with it. */
   outputLevel(): number;
   /**
+   * The owner has asked for the end: let a short goodbye be heard. `words` is
+   * for an engine that speaks what it is given. Resolves when it has been
+   * said, or when there will be none; the shell does not wait for long.
+   */
+  goodbye?(words: string): Promise<void>;
+  /**
    * Idempotent. Everything the ENGINE opened is closed before this returns;
    * the promise only covers the goodbye to the other side. Never touches the
    * microphone or the audio element: those are the shell's.

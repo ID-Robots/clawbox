@@ -1,0 +1,61 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { holdCallLine } from "@/lib/call/hold-line";
+
+/** The page's request at the box while a call is up: answered, lost, asked again, and let go of. */
+
+const CALL = { callId: "call-laptop-1", sessionKey: "agent:main:main" };
+let answers: ((answer: Response | Error) => void)[];
+const doFetch = vi.fn();
+const pass = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  answers = [];
+  doFetch.mockReset().mockImplementation((_url: string, init?: RequestInit) => new Promise((resolve, reject) => {
+    if (init?.method === "POST") { resolve(Response.json({ ok: true })); return; }
+    init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    answers.push((answer) => (answer instanceof Error ? reject(answer) : resolve(answer)));
+  }));
+  vi.stubGlobal("fetch", doFetch);
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+describe("holdCallLine", () => {
+  it("asks again after 'still up', and passes the end on once", async () => {
+    const end = vi.fn();
+    holdCallLine(CALL, end);
+    expect(doFetch.mock.calls[0][0]).toBe("/setup-api/call/live?callId=call-laptop-1&sessionKey=agent%3Amain%3Amain");
+    await pass(20_000);
+    answers[0](Response.json({ end: false }));
+    await pass();
+    expect(answers).toHaveLength(2);
+    expect(end).not.toHaveBeenCalled();
+    answers[1](Response.json({ end: true }));
+    await pass(30_000);
+    expect(end).toHaveBeenCalledTimes(1);
+    expect(answers).toHaveLength(2);
+  });
+
+  it("holds through a box that fails or answers at once, without hammering it", async () => {
+    const end = vi.fn();
+    holdCallLine(CALL, end);
+    answers[0](new Error("offline"));
+    await pass(100);
+    expect(answers).toHaveLength(1);
+    await pass(1_500);
+    answers[1](new Response("", { status: 502 }));
+    await pass(1_500);
+    answers[2](Response.json({ end: false }));
+    await pass(100);
+    expect(answers).toHaveLength(3);
+    expect(end).not.toHaveBeenCalled();
+  });
+
+  it("lets go: the request is dropped and the box is told, even from a page that is closing", async () => {
+    const letGo = holdCallLine(CALL, vi.fn());
+    letGo();
+    await pass(30_000);
+    expect(doFetch.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(doFetch.mock.calls.slice(1)).toEqual([["/setup-api/call/live", expect.objectContaining({ method: "POST", keepalive: true, body: JSON.stringify({ callId: CALL.callId }) })]]);
+  });
+});

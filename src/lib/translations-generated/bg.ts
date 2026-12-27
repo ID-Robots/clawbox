@@ -467,6 +467,7 @@ const table: Record<string, string> = {
   "call.error.micLost": "Микрофонът беше изключен и разговорът приключи.",
   "call.error.network": "Връзката с разговора прекъсна.",
   "call.error.noEngine": "За разговори е нужен вход с ChatGPT, ClawBox AI или гласово въвеждане и гласови отговори. Настройте едно от тях в Настройки → Глас.",
+  "call.goodbye": "Довиждане!",
   "call.interrupt": "Прекъсни {name}",
   "call.minimise": "Смали",
   "call.mute": "Без звук",
