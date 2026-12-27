@@ -1079,4 +1079,9 @@ export const ja: Record<string, string> = {
   "codingAgent.app.toldLater": "再開したときに読みます。",
   "codingAgent.app.toldWaits": "まだ読んでいません",
   "codingAgent.app.toldHasIt": "既読",
+  "inApp.accountNotActive": "この ClawBox AI アカウントはまだ有効になっていないため、この box では使えません。",
+  "inApp.planEnded": "ClawKeep クラウドバックアップと Remote Desktop はロックされていますが、ClawBox はローカルモデルで引き続き動作します。",
+  "inApp.backupNoSpace": "ClawKeep の空き容量がありません。コピーをいくつか削除して空きを作ってください。",
+  "inApp.backupNoRoomFor": "このバックアップには {needed} 必要ですが、{quota} のうち空きは {free} しかないため、何も送信されていません。保持する数を超えるコピーは、空きを作るために削除された可能性があります。最新のコピーと保護されたコピーは残ります。不要なコピーを削除してから、もう一度お試しください。",
+  "inApp.backupTooLarge": "このバックアップは {needed} あり、プラン全体の容量（{quota}）を超えています。何も送信されておらず、これまでのコピーはそのままです。コピーを削除しても解決しません。",
 };

@@ -462,6 +462,15 @@ describe("CodingAgentApp", () => {
         .toBe(translations.en["codingAgent.wizardEffortCost"]);
     });
 
+    it("inside our Android app that line does not recommend a plan (TASK-4053)", async () => {
+      vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 15; wv) ClawBoxApp/1.0.0");
+      stubFetch({ enabled: false, readiness: READY, setupComplete: false });
+      render(<CodingAgentApp />);
+      await leaveWizardIntro();
+      await passGithubStep();
+      expect(screen.getByTestId("coding-agent-wizard-cost").textContent).toBe(translations.en["codingAgent.app.effortAbout"]);
+    });
+
     it("saves the folder, the review pass and the switch in ONE post, and marks setup done", async () => {
       stubFetch({ enabled: false, readiness: READY, setupComplete: false });
       render(<CodingAgentApp />);

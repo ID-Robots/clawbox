@@ -1079,4 +1079,9 @@ export const de: Record<string, string> = {
   "codingAgent.app.toldLater": "Es liest das, wenn es wieder startet.",
   "codingAgent.app.toldWaits": "noch nicht gelesen",
   "codingAgent.app.toldHasIt": "gelesen",
+  "inApp.accountNotActive": "Dieses ClawBox-AI-Konto ist noch nicht aktiv und kann auf dieser Box nicht genutzt werden.",
+  "inApp.planEnded": "ClawKeep-Cloud-Backups und Remote Desktop sind gesperrt, aber Ihre ClawBox läuft weiter mit dem lokalen Modell.",
+  "inApp.backupNoSpace": "Ihr ClawKeep-Speicher ist voll. Löschen Sie einige Kopien, um Platz zu schaffen.",
+  "inApp.backupNoRoomFor": "Dieses Backup benötigt {needed}, aber von Ihren {quota} sind nur {free} frei. Es wurde nichts gesendet. Kopien über die Anzahl hinaus, die Sie behalten, wurden möglicherweise entfernt; die neuesten und geschützte Kopien bleiben. Löschen Sie Kopien, die Sie nicht mehr brauchen, und versuchen Sie es dann erneut.",
+  "inApp.backupTooLarge": "Dieses Backup ist {needed} groß, mehr als Ihr gesamter Tarif fasst ({quota}). Es wurde nichts gesendet, und Ihre bisherigen Kopien sind unverändert. Kopien zu löschen hilft hier nicht.",
 };

@@ -10,6 +10,7 @@ import {
   WHATS_NEW_PLANS_URL,
   type WhatsNewState,
 } from "@/lib/whats-new";
+import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
 import { isEditable, keysAreOurs, trapTab } from "@/lib/modal-keys";
 import WhatsNewLightbox from "@/components/WhatsNewLightbox";
@@ -48,7 +49,8 @@ const SWIPE_PX = 40;
 export default function WhatsNewCard({ state, onDismiss, onEngage }: WhatsNewCardProps) {
   const { t } = useT();
   const version = displayVersion(state.version);
-  const showPlan = hasPlanCta(state.cta);
+  const inApp = useInClawBoxApp();
+  const showPlan = hasPlanCta(state.cta) && !inApp;
   const total = HIGHLIGHTS.length;
   const [index, setIndex] = useState(0);
   // Which way the last turn went, so the new slide comes in from that side.

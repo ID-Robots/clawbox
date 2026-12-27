@@ -21,7 +21,8 @@ import type { OllamaCallbacks } from "@/hooks/useOllamaModels";
 import { useLlamaCppModels } from "@/hooks/useLlamaCppModels";
 import type { LlamaCppCallbacks } from "@/hooks/useLlamaCppModels";
 import { useT } from "@/lib/i18n";
-import { FREE_PLAN_NOT_ACTIVATED_KEY, FREE_PLAN_NOT_ACTIVATED_TEXT, PORTAL_DASHBOARD_URL, PORTAL_LOGIN_URL } from "@/lib/max-subscription";
+import { ACCOUNT_NOT_ACTIVE_KEY, FREE_PLAN_NOT_ACTIVATED_KEY, FREE_PLAN_NOT_ACTIVATED_TEXT, PORTAL_DASHBOARD_URL, PORTAL_LOGIN_URL } from "@/lib/max-subscription";
+import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
 import {
   extractProviderModelId,
   isCatalogProvider,
@@ -346,6 +347,7 @@ export default function AIModelsStep({
   testId = "setup-step-ai-models",
 }: AIModelsStepProps) {
   const { t } = useT();
+  const inApp = useInClawBoxApp();
   const normalizedCurrentProvider = useMemo(
     () => normalizeSelectableProvider(currentProviderId),
     [currentProviderId],
@@ -2392,7 +2394,7 @@ export default function AIModelsStep({
 
   if (embedded && edition === null) return <div data-testid={testId}><Loading label={t("ai.loadingPanel")} rows={4} /></div>;
   if (embedded && edition !== "hermes") {
-    const said = status && (status.message === FREE_PLAN_NOT_ACTIVATED_TEXT ? { ...status, message: <>{t(FREE_PLAN_NOT_ACTIVATED_KEY)} <a className="k-link" href={PORTAL_DASHBOARD_URL} target="_blank" rel="noopener noreferrer">{PORTAL_DASHBOARD_URL}</a></> } : status);
+    const said = status && (status.message === FREE_PLAN_NOT_ACTIVATED_TEXT ? { ...status, message: inApp ? t(ACCOUNT_NOT_ACTIVE_KEY) : <>{t(FREE_PLAN_NOT_ACTIVATED_KEY)} <a className="k-link" href={PORTAL_DASHBOARD_URL} target="_blank" rel="noopener noreferrer">{PORTAL_DASHBOARD_URL}</a></> } : status);
     const nameOf = (id: string) => (id === "clawai" ? "ClawBox AI" : PROVIDERS.find((p) => p.id === id)?.name ?? "AI");
     return (
       <InKit value={true}>
@@ -2912,7 +2914,7 @@ export default function AIModelsStep({
 
         {status && (
           <div ref={statusRef}>
-            <StatusMessage type={status.type} message={status.message === FREE_PLAN_NOT_ACTIVATED_TEXT ? <>{t(FREE_PLAN_NOT_ACTIVATED_KEY)} <a href={PORTAL_DASHBOARD_URL} target="_blank" rel="noopener noreferrer" className="underline">{PORTAL_DASHBOARD_URL}</a></> : status.message} />
+            <StatusMessage type={status.type} message={status.message === FREE_PLAN_NOT_ACTIVATED_TEXT ? inApp ? t(ACCOUNT_NOT_ACTIVE_KEY) : <>{t(FREE_PLAN_NOT_ACTIVATED_KEY)} <a href={PORTAL_DASHBOARD_URL} target="_blank" rel="noopener noreferrer" className="underline">{PORTAL_DASHBOARD_URL}</a></> : status.message} />
           </div>
         )}
 

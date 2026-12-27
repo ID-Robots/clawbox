@@ -1079,4 +1079,9 @@ export const nl: Record<string, string> = {
   "codingAgent.app.toldLater": "Het leest dit als het weer start.",
   "codingAgent.app.toldWaits": "nog niet gelezen",
   "codingAgent.app.toldHasIt": "gelezen",
+  "inApp.accountNotActive": "Dit ClawBox AI-account is nog niet actief en kan op deze box niet worden gebruikt.",
+  "inApp.planEnded": "ClawKeep cloudback-ups en Remote Desktop zijn vergrendeld, maar je ClawBox blijft werken met het lokale model.",
+  "inApp.backupNoSpace": "Je ClawKeep-ruimte is vol. Verwijder een paar kopieën om ruimte te maken.",
+  "inApp.backupNoRoomFor": "Deze back-up heeft {needed} nodig, maar van je {quota} is nog maar {free} vrij, dus er is niets verstuurd. Kopieën boven het aantal dat je bewaart, zijn mogelijk verwijderd om ruimte te maken; de nieuwste en beveiligde kopieën blijven. Verwijder kopieën die je niet meer nodig hebt en probeer het opnieuw.",
+  "inApp.backupTooLarge": "Deze back-up is {needed}, meer dan er in je hele abonnement past ({quota}). Er is niets verstuurd en je eerdere kopieën zijn ongewijzigd. Kopieën verwijderen helpt hier niet.",
 };

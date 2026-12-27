@@ -6,7 +6,8 @@ import DeviceCodeCard from "./DeviceCodeCard";
 import { Button, ButtonLink, InKit, Note, Pad, Section, Status } from "./kit";
 import { useClawaiDeviceLogin } from "@/hooks/useClawaiDeviceLogin";
 import { useT } from "@/lib/i18n";
-import { FREE_PLAN_NOT_ACTIVATED_KEY, FREE_PLAN_NOT_ACTIVATED_TEXT, PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
+import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
+import { ACCOUNT_NOT_ACTIVE_KEY, FREE_PLAN_NOT_ACTIVATED_KEY, FREE_PLAN_NOT_ACTIVATED_TEXT, PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
 import { isPaidPlan, type PaidFeature, type PlanGate } from "@/lib/paid-plan-gate";
 import type { ClawboxLoginState } from "@/lib/use-clawbox-login";
 
@@ -85,6 +86,7 @@ export default function PaidFeatureGate({
   login: ClawboxLoginState;
 }) {
   const { t } = useT();
+  const inApp = useInClawBoxApp();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /**
@@ -140,8 +142,8 @@ export default function PaidFeatureGate({
             <div className="k-form">
               <p className="k-say">{t("upgradeCard.needsPaidPlan", { feature: name })}</p>
               <p>{t(FEATURE_KEYS[feature].description)}</p>
-              <ButtonLink kind="main" icon="open_in_new" href={PORTAL_DASHBOARD_URL}>{t("upgradeCard.subscribeButton")}</ButtonLink>
-              <p className="k-small">{t("upgradeCard.trialBannerHeadline")}. {t("upgradeCard.trialBannerSubtitle")}. <a href={PORTAL_DASHBOARD_URL} target="_blank" rel="noreferrer">{t("upgradeCard.startFreeTrial")}</a></p>
+              {!inApp && <ButtonLink kind="main" icon="open_in_new" href={PORTAL_DASHBOARD_URL}>{t("upgradeCard.subscribeButton")}</ButtonLink>}
+              {!inApp && <p className="k-small">{t("upgradeCard.trialBannerHeadline")}. {t("upgradeCard.trialBannerSubtitle")}. <a href={PORTAL_DASHBOARD_URL} target="_blank" rel="noreferrer">{t("upgradeCard.startFreeTrial")}</a></p>}
             </div>
           </Pad>
         </Section>
@@ -183,7 +185,7 @@ export default function PaidFeatureGate({
             )}
 
             {error && (
-              <Note tone="bad" testId="paid-gate-connect-error"><p>{error === FREE_PLAN_NOT_ACTIVATED_TEXT ? <>{t(FREE_PLAN_NOT_ACTIVATED_KEY)} <a href={PORTAL_DASHBOARD_URL} target="_blank" rel="noopener noreferrer">{PORTAL_DASHBOARD_URL}</a></> : error}</p></Note>
+              <Note tone="bad" testId="paid-gate-connect-error"><p>{error === FREE_PLAN_NOT_ACTIVATED_TEXT ? inApp ? t(ACCOUNT_NOT_ACTIVE_KEY) : <>{t(FREE_PLAN_NOT_ACTIVATED_KEY)} <a href={PORTAL_DASHBOARD_URL} target="_blank" rel="noopener noreferrer">{PORTAL_DASHBOARD_URL}</a></> : error}</p></Note>
             )}
           </div>
         </Pad>
@@ -203,10 +205,11 @@ export default function PaidFeatureGate({
  */
 export function PaidPlanNotice({ gate, pad }: { gate?: PlanGate | null; /** It stands on a plate, between rows. */ pad?: boolean }) {
   const { t } = useT();
+  const inApp = useInClawBoxApp();
   if (!gate || !gate.required || gate.satisfied) return null;
   return (
     <div data-testid="paid-plan-notice" className={pad ? "k-pad k-small" : "k-small"}>
-      {t("paidGate.requiresPlan")}. <a href={PORTAL_DASHBOARD_URL} target="_blank" rel="noreferrer">{t("paidGate.upgradeLink")}</a>
+      {t("paidGate.requiresPlan")}.{!inApp && <> <a href={PORTAL_DASHBOARD_URL} target="_blank" rel="noreferrer">{t("paidGate.upgradeLink")}</a></>}
     </div>
   );
 }

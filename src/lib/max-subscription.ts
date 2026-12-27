@@ -12,6 +12,8 @@ export const CLAWBOX_BUY_URL = "https://clawbox.com/buy/clawbox";
 export const FREE_PLAN_NOT_ACTIVATED_TEXT = "Free ClawBox AI needs a verified payment card in your ClawBox portal. Nothing is charged.";
 // The same line in the owner's language (src/lib/edition-translations/en-paid-gate.ts).
 export const FREE_PLAN_NOT_ACTIVATED_KEY = "paidGate.freePlanNeedsCard";
+// The same refusal inside the Android app: no payment card, no portal (src/lib/clawbox-app.ts).
+export const ACCOUNT_NOT_ACTIVE_KEY = "inApp.accountNotActive";
 
 export const FREE_PLAN_FEATURES = [
   "Standard daily usage",
