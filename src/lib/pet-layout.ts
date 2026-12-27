@@ -49,6 +49,9 @@ export const PET_BODY_PX = 104;
  * drift onto different layers. */
 export const MASCOT_SHELF_Z_INDEX = 50;
 
+/** How long a standing mascot holds still before it blinks. */
+export const BLINK_EVERY_MS = 10_000;
+
 /** Everything the mascot needs to draw the pet in its current pose. */
 export interface PetLayout {
   /** Sheet row for the current mood. */
@@ -58,10 +61,14 @@ export interface PetLayout {
   /** Real frames in this row — NOT a sheet-wide constant. */
   frames: number;
   /** The frames to step, in order: the whole row, except while the pet SLEEPS.
-   *  Then it is the pack's `sleepFrames`, or the row's first frame alone — the
-   *  crab's sleep row opens its eyes in frame 3, and a sleeping pet must not
-   *  blink. */
+   *  Then it is one frame, held: the first of the pack's `sleepFrames`, or the
+   *  row's first — the crab's sleep row opens its eyes in frame 3, and a
+   *  sleeping pet must not blink. */
   sequence: number[];
+  /** How long the first frame is held before the row plays once, when that is
+   *  not one frame's time: a STANDING pet is a still picture, and its idle row
+   *  is the blink. */
+  holdMs?: number;
   /** Source px -> CSS px. */
   scale: number;
   /** One cell, in CSS px. */
@@ -127,15 +134,16 @@ export function petLayout(pet: PetDescriptor, pose: PetPose, bodyPx = PET_BODY_P
   // longer row holds the first frame instead of stepping onto a blank cell.
   const sequence =
     pose.state === "sleep" && !pose.thinking
-      ? (normaliseSleepFrames(pet.sleepFrames, frames) ?? [0])
+      ? [normaliseSleepFrames(pet.sleepFrames, frames)?.[0] ?? 0]
       : Array.from({ length: frames }, (_, i) => i);
+  const holdMs = pose.state === "idle" && !pose.thinking ? BLINK_EVERY_MS : undefined;
   const headPx = Math.round(metrics.head * scale);
   const artInsetPx = Math.round(Math.min(metrics.left, metrics.right) * scale);
 
   const perRow = framesPerRow(grid);
   const loopMs = Math.max(1, Math.round((pet.loopMs * frames) / perRow));
 
-  return { rowIndex, mirror, frames, sequence, scale, dispW, dispH, offsets, headPx, artInsetPx, loopMs };
+  return { rowIndex, mirror, frames, sequence, holdMs, scale, dispW, dispH, offsets, headPx, artInsetPx, loopMs };
 }
 
 /**
@@ -158,8 +166,7 @@ export function petFrameTransforms(layout: PetLayout): string[] {
 }
 
 /** How long each frame is shown: the row's loop split evenly over the frames
- *  it steps. A sleep loop of three frames from a six-frame row therefore
- *  breathes at half the row's pace; no loop steps faster than its row. */
+ *  it steps. */
 export function petFrameMs(layout: PetLayout): number {
   const steps = Math.min(layout.sequence.length, layout.frames);
   return Math.max(16, Math.round(layout.loopMs / Math.max(1, steps)));

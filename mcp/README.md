@@ -439,7 +439,7 @@ the same way the shelf shield publishes no verdict for one.
 with no `DISPLAY`, and the desktop is the VNC Xvfb, not `:0`.
 
 ### Desktop, apps and building
-`ui_open_app` · `ui_list_apps` · `ui_notify` · `app_search`* · `app_install`* ·
+`ui_open_app` · `ui_list_apps` · `ui_notify` · `ui_mascot_move` · `app_search`* · `app_install`* ·
 `app_uninstall` · `webapp_create` · `webapp_update` · `code_project_init` ·
 `code_project_list` · `code_project_build` · `code_project_delete` (needs
 `confirm: true`)  &nbsp;&nbsp;*(\* OpenClaw only)*
@@ -454,6 +454,14 @@ opens the chat's "A new app for your desktop" card for the user to fill in —
 to a coding team — and the request arrives as their next message; use it when
 the user wants a new app or a change and has not said the details, instead of
 asking several questions.
+
+`ui_mascot_move({ to: "left" | "right" | "middle" | "stop" })` sends the desktop
+mascot for a walk of its own. It is a ring action (`mascot_move`) every open
+desktop hands to its mascot, and the desktop answers over `/setup-api/kv` under
+the two keys in `src/lib/mascot-move.ts`, so the tool says it moved only once a
+desktop did. A hidden mascot, no mascot on the page (docked chat, phone, egg) and
+no desktop open within ten seconds are plain failures. Hiding and showing stays
+`preferences_set` with `ui_mascot_hidden`.
 
 An app `webapp_create` or `code_project_build` puts on the desktop without an
 icon gets one drawn by ClawBox AI's image model when the box is linked — after

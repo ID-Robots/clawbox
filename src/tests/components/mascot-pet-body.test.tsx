@@ -13,10 +13,10 @@ import path from "path";
 import { type ComponentProps } from "react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { render, waitFor, cleanup, fireEvent, act } from "@/tests/helpers/test-utils";
-import Mascot, { AMBIENT_FPS } from "@/components/Mascot";
+import Mascot from "@/components/Mascot";
 import { EGG_IDLE_STEPS } from "@/components/EggMascot";
 import PetSprite from "@/components/PetSprite";
-import { PET_BODY_PX } from "@/lib/pet-layout";
+import { BLINK_EVERY_MS, PET_BODY_PX } from "@/lib/pet-layout";
 import { fetchPetStatus, invalidatePetStatus } from "@/lib/pet-client";
 import { CODEX_STATE_ROWS, LEGACY_STATE_ROWS } from "@/lib/pet-state-map";
 import type { PetRowMetrics } from "@/lib/pet-sheet-metrics";
@@ -196,28 +196,11 @@ describe("edition gating", () => {
     expect(container.querySelector('[data-mascot="egg"]')).toBeNull();
   });
 
-  it("keeps the crab's own CSS body animation on OpenClaw", async () => {
+  it("runs no animation on a standing crab — it is a still picture", async () => {
     stubPetsRoute({ supported: false, edition: "openclaw", enabled: false, active: null });
     const { container } = render(<Mascot />);
     await waitFor(() => expect(container.querySelector('img[src="/clawbox-crab.png"]')).toBeTruthy());
-    const styled = Array.from(container.querySelectorAll("[style]"))
-      .map((el) => el.getAttribute("style") ?? "")
-      .join(" ");
-    expect(styled).toContain("mascot-");
-  });
-
-  it("pauses the resting crab's bob and steps it on a timer, never a free-running animation", async () => {
-    // A running CSS animation makes the browser produce a frame 60 times a
-    // second, all day; the resting moods are paused and stepped at AMBIENT_FPS.
-    stubPetsRoute({ supported: false, edition: "openclaw", enabled: false, active: null });
-    const { container } = render(<Mascot />);
-    await waitFor(() => expect(container.querySelector('img[src="/clawbox-crab.png"]')).toBeTruthy());
-    const styled = Array.from(container.querySelectorAll("[style]"))
-      .map((el) => el.getAttribute("style") ?? "")
-      .join(" ");
-    expect(styled).toContain("mascot-idle 3s ease-in-out infinite paused");
-    expect(AMBIENT_FPS).toBeGreaterThanOrEqual(10);
-    expect(AMBIENT_FPS).toBeLessThanOrEqual(30);
+    expect(container.querySelector("[data-mascot]")!.outerHTML).not.toMatch(/animation/);
   });
 
   it("runs no wrapper keyframe on a pet — it animates by stepping frames", async () => {
@@ -797,7 +780,7 @@ describe("PetSprite", () => {
     // work (one transform on the strip's own layer).
     vi.useFakeTimers();
     try {
-      const el = sprite();
+      const el = sprite({ state: "waddle" });
       const strip = el.querySelector("[data-pet-strip]") as HTMLElement;
       const step = Number(el.dataset.petFrameMs);
       expect(css(el)).not.toMatch(/animation/);
@@ -961,14 +944,16 @@ describe("PetSprite", () => {
         expect(el.dataset.petRow).toBe(String(CODEX_STATE_ROWS.indexOf("waiting")));
         const asleep = watch(strip, 5 * 1100);
         expect(asleep).not.toContain(3);
-        expect([...new Set(asleep)].sort((a, b) => a - b)).toEqual([...new Set(pack.sleepFrames)].sort((a, b) => a - b));
+        // Calm: one frame, held.
+        expect(new Set(asleep)).toEqual(new Set([pack.sleepFrames[0]]));
         // Each foot offset still rides with its frame.
         expect(strip.style.transform).toMatch(/, 15px\)$/);
 
-        // Woken: whatever comes next plays its whole row, eyes open.
+        // Woken: it stands with its eyes open, and its whole row is the blink.
         rerender(<PetSprite pet={CRAB} state="idle" facing="right" />);
         expect(el.dataset.petRow).toBe(String(CODEX_STATE_ROWS.indexOf("idle")));
-        expect([...new Set(watch(strip, 1100))].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5]);
+        expect(new Set(watch(strip, BLINK_EVERY_MS - 100))).toEqual(new Set([0]));
+        expect([...new Set(watch(strip, 1200))].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5]);
 
         // `sass` shares the sleep row awake, and keeps every frame of it.
         rerender(<PetSprite pet={CRAB} state="sass" facing="right" />);

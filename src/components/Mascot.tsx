@@ -34,8 +34,9 @@ import { fetchPetStatus, PET_CHANGED_EVENT, type PetStatus } from '@/lib/pet-cli
 import { PET_NEUTRAL_PACK, petSafePhrasesSync } from '@/lib/mascot-pet-voice'
 import PetSprite from '@/components/PetSprite'
 import EggMascot from '@/components/EggMascot'
-import { petLayout, widestFreeSpan, PET_BODY_PX, MASCOT_SHELF_Z_INDEX, type PetLayout, type Span } from '@/lib/pet-layout'
+import { BLINK_EVERY_MS, petLayout, widestFreeSpan, PET_BODY_PX, MASCOT_SHELF_Z_INDEX, type PetLayout, type Span } from '@/lib/pet-layout'
 import { pickSpinnerVerb } from '@/lib/spinner-verbs'
+import { MASCOT_MOVE_EVENT, type MascotMove, type MascotMoveDetail } from '@/lib/mascot-move'
 import DeskGlyph, { useDeskMenu } from '@/components/DeskGlyph'
 
 // ── ClawBox Mascot — lazy, sarcastic, scandalous ──
@@ -49,97 +50,19 @@ import DeskGlyph, { useDeskMenu } from '@/components/DeskGlyph'
 // Every bubble passes through the language gate in `say()`: a string that is
 // not script-compatible with the current locale is not rendered at all.
 
-type MascotState = 'waddle' | 'idle' | 'jump' | 'celebrate' | 'sleep' | 'sass' | 'look' | 'dance' | 'facepalm' | 'frenzy'
-const MASCOT_ACTIONS: { state: MascotState; dur: [number, number]; weight: number }[] = [
-  { state: 'waddle',    dur: [6000, 12000], weight: 45 },
-  { state: 'idle',      dur: [3000, 5000],  weight: 15 },
-  { state: 'jump',      dur: [1500, 1500],  weight: 5 },
-  { state: 'celebrate', dur: [3000, 3000],  weight: 3 },
-  { state: 'sleep',     dur: [6000, 12000], weight: 12 },
-  { state: 'sass',      dur: [3500, 5000],  weight: 15 },
-  { state: 'look',      dur: [3000, 5000],  weight: 5 },
-  { state: 'dance',     dur: [3000, 4000],  weight: 3 },
-  { state: 'facepalm',  dur: [3000, 4000],  weight: 2 },
+type MascotState = 'waddle' | 'idle' | 'sleep' | 'frenzy'
+
+/**
+ * What the mascot does by itself: it stands, a still picture that blinks, and
+ * now and then — one action in five, every few minutes — it goes for a stroll.
+ */
+const MASCOT_ACTIONS: { state: 'waddle' | 'idle'; dur: [number, number]; weight: number }[] = [
+  { state: 'waddle', dur: [6000, 12000],  weight: 1 },
+  { state: 'idle',   dur: [30000, 60000], weight: 4 },
 ]
 
-/**
- * How often the mascot's RESTING animations move: the idle bob, sleep's
- * breathing and floating z's, the power stance's rings and sparks. They run
- * paused and a timer steps them (useAmbientSteps), because a CSS animation
- * left to run makes the browser produce a frame 60 times a second — measured
- * on the desktop at ~+45% CPU across Chrome's processes and 3x the GPU time for
- * a 2 px bob, all day, on every box. At 15 steps a second the same moves read
- * the same. Walking, reacting and thinking are not resting and stay smooth.
- */
-export const AMBIENT_FPS = 15
-
-/**
- * The animations the resting mascot runs PAUSED — every one that takes the
- * `restPlay` suffix in the render below — and so the ones useAmbientSteps
- * moves. While the mascot rests, an animation by one of these names is always
- * paused; nothing else under the mascot is ever stepped (the bubble's pop, a
- * damage number's float), because seeking a RUNNING animation would jump it.
- */
-export const AMBIENT_ANIMATIONS: ReadonlySet<string> = new Set([
-  'mascot-idle', 'mascot-sleep', 'mascot-powerup', 'power-ring', 'power-particles', 'zzz-float',
-])
-
-/**
- * Step the resting animations under `root` (AMBIENT_ANIMATIONS) to the time
- * since `active` turned on, `fps` times a second — nothing while the desktop
- * is hidden. A paused animation costs nothing between steps.
- *
- * A step only WRITES. It used to ask each animation whether it was paused,
- * and reading a CSS animation's state flushes style: with a write between two
- * reads, every step recalculated style once per animation — the sleeping crab
- * (its body and three Zs) at 67 recalcs a second and the power stance (body,
- * two rings, three sparks) at 102, measured in Chromium, where writes alone
- * are one recalc per step (15 a second). So the animations are looked up once
- * per commit — a render is what adds or drops one, or swaps the body's — and
- * picked by `animationName`, which reads without a flush. (The same trap the
- * agent chart's stepped connectors hit, src/lib/coding-agent-flow.ts.)
- *
- * `activeRef` is the commit's own answer. A commit that ends the rest runs its
- * layout effects at once but this effect's cleanup only later, and a step in
- * between would have found the Zs and the power rings by name while they were
- * RUNNING again — the very animations a step must never seek.
- */
-function useAmbientSteps(rootRef: React.RefObject<HTMLDivElement | null>, active: boolean, fps: number) {
-  const stale = useRef(true)
-  const activeRef = useRef(active)
-  useLayoutEffect(() => {
-    stale.current = true
-    activeRef.current = active
-  })
-  useEffect(() => {
-    const root = rootRef.current
-    if (!active || !root || typeof root.getAnimations !== 'function') return
-    const started = performance.now()
-    let resting: Animation[] = []
-    stale.current = true
-    let timer: ReturnType<typeof setTimeout> | null = null
-    const tick = () => {
-      if (activeRef.current && document.visibilityState !== 'hidden') {
-        if (stale.current) {
-          stale.current = false
-          resting = root.getAnimations({ subtree: true })
-            .filter((a) => AMBIENT_ANIMATIONS.has((a as CSSAnimation).animationName))
-        }
-        const now = performance.now() - started
-        for (const a of resting) a.currentTime = now
-      }
-      timer = setTimeout(tick, 1000 / fps)
-    }
-    tick()
-    return () => { if (timer !== null) clearTimeout(timer) }
-  }, [rootRef, active, fps])
-}
-
-const POWER_PARTICLES = [
-  { bottom: 24, left: 38, duration: 1.2, delay: 0.15 },
-  { bottom: 42, left: 76, duration: 1.5, delay: 0.55 },
-  { bottom: 30, left: 108, duration: 1.35, delay: 0.95 },
-]
+/** How long the fail-open crab's eyes stay shut in a blink. */
+const BLINK_MS = 180
 
 // ── The ground the mascot stands on ──
 //
@@ -319,6 +242,9 @@ export function walkKeyframes(lane: Range, plan: WalkPlan, transformAt: (x: numb
     transform: transformAt(walkXAt(lane, plan, offset * plan.ms)),
   }))
 }
+
+/** No lane at all: where a walk would be if nothing stopped it. */
+const ANYWHERE: Range = { min: -Infinity, max: Infinity }
 
 /** An animation's clock as a plain number of ms (0 while it has none yet). */
 function animationMs(a: Animation): number {
@@ -762,7 +688,6 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
   const positionBubbleRef = useRef<(() => void) | null>(null)
 
   // ─── Render state (only for things that need React re-render) ───
-  const [powerStance, setPowerStance] = useState(false)
   const [facing, setFacing] = useState<'left' | 'right'>('right')
   const [state, setState] = useState<MascotState>('idle')
   const [frenzy, setFrenzy] = useState(false)
@@ -772,16 +697,18 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
   const [moneyParticles, setMoneyParticles] = useState<{id: number; x: number; delay: number; duration: number; emoji: string}[]>([])
   const [damageFloaters, setDamageFloaters] = useState<{id: number; dmg: number; x: number}[]>([])
   const stateTimeout = useRef<ReturnType<typeof setTimeout>>(null)
-  const sleepZzzRef = useRef<ReturnType<typeof setInterval>>(null)
   const walkInterval = useRef<ReturnType<typeof setInterval>>(null)
   /** A stroll the compositor is drawing, and its plan — see `walkAnimated`. */
   const walkAnimRef = useRef<{ anim: Animation; plan: WalkPlan } | null>(null)
   /** Hand an animated stroll to the frame loop. Set where it is defined. */
   const handOffWalkRef = useRef<(() => void) | null>(null)
-  const powerStanceRef = useRef(false)
   const frenzyTimeout = useRef<ReturnType<typeof setTimeout>>(null)
   const frenzyIntervalsRef = useRef<ReturnType<typeof setInterval>[]>([])
   const doActionRef = useRef<() => void>(() => {})
+  /** Where the assistant asked the mascot to go, until it sets off (`doAction`). */
+  const orderRef = useRef<Exclude<MascotMove, 'stop'> | null>(null)
+  /** The page's first action (or the nap it resumes): an order comes before it. */
+  const firstActionRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const draggingRef = useRef(false)
   const dragOffsetRef = useRef({ x: 0, y: 0 })
   // ImpactJS-style physics engine state
@@ -1005,6 +932,17 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
   // carry it on as they always did. A browser without Web Animations, and the
   // test runner, walk in frames from the start.
 
+  /**
+   * The walk is over: the picture is the standing one again. EVERY end of a
+   * walk comes through here — both arrivals and `stopWalk`. The walking picture
+   * used to be taken off only by the next action, 2-6 s after the body had
+   * arrived (and as long after a grab, a throw or a cancelled press), so the
+   * mascot walked on the spot in between.
+   */
+  const standStill = useCallback(() => {
+    setState((s) => (s === 'waddle' || s === 'frenzy' ? 'idle' : s))
+  }, [])
+
   /** The stroll as frames: the loop every stroll used to be, from `startTime`. */
   const walkOnFrames = useCallback((plan: WalkPlan, startTime: number) => {
     // A frame is DRAWN only once the body has moved far enough to show it.
@@ -1015,9 +953,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     // body drawn is never further than that from where it really is, and a
     // frame that moves it more is drawn exactly as before, so no cadence is
     // imposed. (A 30 fps cap would halve the frames, but at the walk's peak,
-    // ~84 px/s, its 2.8 px steps judder on a 60 Hz screen — and walking is
-    // deliberately not one of the stepped resting animations, see
-    // AMBIENT_FPS.)
+    // ~84 px/s, its 2.8 px steps judder on a 60 Hz screen.)
     const minStep = (0.5 / (window.devicePixelRatio || 1) / stage().w) * 100
     let drawnX = xRef.current
     const animate = (now: number) => {
@@ -1027,19 +963,22 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
       const cx = walkXAt(walkRangeRef.current, plan, now - startTime)
       xRef.current = cx
 
-      if (t < 1) {
+      // An edge of the lane that cut the way short is the end of it: the body
+      // cannot go on, so its legs must not either.
+      if (t < 1 && walkXAt(ANYWHERE, plan, now - startTime) === cx) {
         if (Math.abs(cx - drawnX) >= minStep) {
           drawnX = cx
           setX(cx)
         }
         walkInterval.current = requestAnimationFrame(animate) as unknown as ReturnType<typeof setInterval>
       } else {
-        xRef.current = clampTo(walkRangeRef.current, plan.target)
+        xRef.current = t < 1 ? cx : clampTo(walkRangeRef.current, plan.target)
         setX(xRef.current)
+        standStill()
       }
     }
     walkInterval.current = requestAnimationFrame(animate) as unknown as ReturnType<typeof setInterval>
-  }, [setX])
+  }, [setX, standStill])
 
   /** A window resize moves the stage under an animated stroll's fixed path. */
   const onWalkResize = useCallback(() => { handOffWalkRef.current?.() }, [])
@@ -1079,9 +1018,10 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
       xRef.current = clampTo(walkRangeRef.current, plan.target)
       setX(xRef.current)
       anim.cancel()
+      standStill()
     }
     return true
-  }, [crabTransformAt, onWalkResize, releaseWalkAnimation, setX])
+  }, [crabTransformAt, onWalkResize, releaseWalkAnimation, setX, standStill])
 
   /**
    * Carry an animated stroll on as frames, from the time the animation had
@@ -1112,6 +1052,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
    */
   const stopWalk = useCallback(() => {
     if (walkInterval.current) { cancelAnimationFrame(walkInterval.current as unknown as number); clearInterval(walkInterval.current) }
+    standStill()
     const w = walkAnimRef.current
     if (!w) return
     const elapsed = animationMs(w.anim)
@@ -1119,7 +1060,34 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     xRef.current = walkXAt(walkRangeRef.current, w.plan, elapsed)
     updateCrabPos()
     w.anim.cancel()
-  }, [releaseWalkAnimation, updateCrabPos])
+  }, [releaseWalkAnimation, updateCrabPos, standStill])
+
+  /**
+   * Walk to `target` (vw), or as far as the lane goes — the stroll's and the
+   * assistant's one way to move the body. Answers how long it takes; 0 when
+   * the body is already there, and then it stands: a walk that goes nowhere is
+   * no walk. Under reduced motion it is there at once.
+   */
+  const walkTo = useCallback((target: number): number => {
+    const lane = walkRangeRef.current // live object — mutated in place by measure()
+    const vw = stage().w
+    // A body thrown past the lane's end is drawn at that end from the first step.
+    const startX = clampTo(lane, xRef.current)
+    const end = clampTo(lane, target)
+    if (Math.abs(end - startX) < 0.2) return 0
+    // Facing follows the actual travel, not the intent.
+    setFacingDirect(end > startX ? 'right' : 'left')
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) { setX(end); return 0 }
+    const travelPx = (Math.abs(end - startX) / 100) * vw
+    const ms = Math.min(PET_WALK_MS.max, Math.max(PET_WALK_MS.min, (travelPx / PET_WALK_SPEED_PX_S) * 1000))
+    setState('waddle')
+    // Drawn by the compositor where it can be, as frames where it cannot —
+    // the same stroll either way (see `walkAnimated`).
+    const plan: WalkPlan = { startX, target: end, ms }
+    const startTime = performance.now()
+    if (!walkAnimated(plan)) walkOnFrames(plan, startTime)
+    return ms
+  }, [setFacingDirect, setX, walkAnimated, walkOnFrames])
 
   /** The root element. A stroll the compositor draws lives ON it: when the
    *  root goes (hidden, the egg) the stroll carries on as frames, which go on
@@ -1271,7 +1239,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
           p.active = false
           liftRef.current = Math.max(0, p.posY - groundRef.current)
           updateCrabPos()
-          setTimeout(() => doActionRef.current(), 2000)
+          stateTimeout.current = setTimeout(() => doActionRef.current(), 2000)
           return
         }
       }
@@ -1294,7 +1262,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
           p.dropThrough = false
           liftRef.current = 0
           updateCrabPos()
-          setTimeout(() => doActionRef.current(), 2000)
+          stateTimeout.current = setTimeout(() => doActionRef.current(), 2000)
           return
         }
       }
@@ -1374,7 +1342,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     if (physicsRAF.current) cancelAnimationFrame(physicsRAF.current)
     if (stateTimeout.current) clearTimeout(stateTimeout.current)
     stopWalk()
-    powerStanceRef.current = false; setPowerStance(false)
+    orderRef.current = null
     const rect = crabElRef.current?.getBoundingClientRect()
     if (rect) dragOffsetRef.current = { x: e.clientX - rect.left - rect.width / 2, y: e.clientY - rect.top - rect.height / 2 }
     p.lastPointerX = e.clientX; p.lastPointerY = e.clientY; p.lastPointerTime = performance.now()
@@ -1459,30 +1427,16 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
 
   const randRange = (min: number, max: number) => min + Math.random() * (max - min)
 
-  const getSpeech = (st: MascotState): string | MascotLine | null => {
+  /**
+   * What it says as it sets off on a stroll, half of the time. Nothing is said
+   * while it stands: a bubble that pops up is a thing that moves.
+   */
+  const getSpeech = (): string | MascotLine | null => {
+    if (Math.random() < 0.5) return null
     const phrases = phrasesRef.current
-    const lines: Record<string, string[]> = {
-      sass: sassLinesRef.current,
-      idle: phrases.idle,
-      sleep: phrases.sleep,
-      jump: phrases.jump,
-      dance: phrases.dance,
-      facepalm: phrases.facepalm,
-      // celebrate / look are inline: short, action-specific, and not part of
-      // the phrase-set contract. Kept emoji-only so they render in every
-      // locale instead of being dropped by the language gate.
-      celebrate: ['🎉', '💰💰💰', '🤑🎉'],
-      look: ['👀', '🔍', '👀❓'],
-    }
-    const opts = lines[st]
-    if (!opts || opts.length === 0) return null
-    if (st !== 'sass' && Math.random() > 0.5) return null
-    // Sometimes greet the user by name during sass / idle. Roll *after* the
-    // skip-chance above so name greetings stay on the same overall cadence
-    // as the regular lines (just rerouted to a personalised variant).
-    if ((st === 'sass' || st === 'idle') && Math.random() < 0.25) {
-      return pickNameGreeting(resolveName(), phrases)
-    }
+    // Sometimes greet the user by name.
+    if (Math.random() < 0.25) return pickNameGreeting(resolveName(), phrases)
+    const opts = [...sassLinesRef.current, ...phrases.idle]
     return opts[Math.floor(Math.random() * opts.length)]
   }
 
@@ -1512,12 +1466,11 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
    *  `stateTimeout` holds — the action loop does not run during a nap. */
   const endSleepIn = useCallback((remainingMs: number) => {
     stateTimeout.current = setTimeout(() => {
-      if (sleepZzzRef.current) { clearInterval(sleepZzzRef.current); sleepZzzRef.current = null }
       setSpeech('')
       setState('idle')
       setIsSleeping(false)
       kv.remove(SLEEP_KEY)
-      setTimeout(() => doActionRef.current(), 1000)
+      stateTimeout.current = setTimeout(() => doActionRef.current(), 1000)
     }, remainingMs) as ReturnType<typeof setTimeout>
   }, [])
 
@@ -1525,22 +1478,14 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
   const startSleep = useCallback((remainingMs: number) => {
     if (stateTimeout.current) clearTimeout(stateTimeout.current)
     stopWalk()
-    if (sleepZzzRef.current) clearInterval(sleepZzzRef.current)
     setState('sleep')
-    // From the locale's own pack — these used to be hardcoded English.
-    const zzzLines = phrasesRef.current.sleep
-    let zIdx = 0
-    say(zzzLines[0], 4000)
-    sleepZzzRef.current = setInterval(() => {
-      zIdx = (zIdx + 1) % zzzLines.length
-      say(zzzLines[zIdx], 4000)
-    }, 30000)
+    // One line from the locale's own pack as it nods off; then it is quiet.
+    say(phrasesRef.current.sleep[0], 4000)
     endSleepIn(remainingMs)
   }, [say, stopWalk, endSleepIn])
 
   // Wake from sleep — clears all sleep state
   const wakeSleep = useCallback(() => {
-    if (sleepZzzRef.current) { clearInterval(sleepZzzRef.current); sleepZzzRef.current = null }
     if (stateTimeout.current) clearTimeout(stateTimeout.current)
     setSpeech('')
     setState('idle')
@@ -1599,7 +1544,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     stateTimeout.current = setTimeout(() => doActionRef.current(), 2000)
   }, [dropMascot, endSleepIn])
 
-  // mascotSleep — stops movement, sleeps for 10-15 min (or until dragged), shows zzz bubbles
+  // mascotSleep — stops movement, sleeps for 10-15 min (or until dragged)
   const mascotSleep = useCallback(() => {
     setIsSleeping(true)
     const sleepDuration = (10 + Math.random() * 5) * 60 * 1000
@@ -1608,8 +1553,28 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     startSleep(sleepDuration)
   }, [startSleep])
 
+  // The docked chat stands at the main monitor's right (or left) edge.
+  const insetsRef = useRef({ left: 0, right: 0 })
+  insetsRef.current = { left: leftInset ?? 0, right: rightInset ?? 0 }
+  /** The stretch of the lane a docked chat leaves clear, and the middle of it. */
+  const clearLane = useCallback((): Range & { middle: number } => {
+    const { left, right } = insetsRef.current
+    const vw = stage().w
+    // Half the body — a pet's is narrower than the crab's — and breathing room
+    // between mascot and panel edge.
+    const clear = bodyPxRef.current / 2 + 24
+    // Clamped into the lane rather than to a bare 5vw floor, so a wide chat
+    // panel cannot push the mascot past the end of the bar it stands on.
+    const inLane = (centerPx: number) => clampTo(walkRangeRef.current, (centerPx / vw) * 100)
+    const min = left > 0 ? inLane(left + clear) : walkRangeRef.current.min
+    const max = right > 0 ? inLane(vw - right - clear) : walkRangeRef.current.max
+    return { min, max, middle: inLane((left + vw - right) / 2) }
+  }, [])
+
   const doAction = useCallback(() => {
-    if (frozenRef.current) return // Don't start new actions while frozen
+    // Don't start new actions while frozen — but what the assistant was asked
+    // for it does with the chat open too.
+    if (frozenRef.current && !orderRef.current) return
     if (isSleepingRef.current) return // No random actions while sleeping
     // A frenzy owns the crab for its whole 60 s — its own rAF run, its quote
     // cycle, its jumps. `handleNewOrder` cancels the pending `stateTimeout`,
@@ -1620,6 +1585,9 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     // is safe: the 60 s end-timer calls `doAction` again, and so does an
     // unfreeze.
     if (frenzyRef.current) return
+    // One loop, whoever called: a fresh page arms two timers, and the second
+    // loop cut the first one's walks short.
+    if (stateTimeout.current) clearTimeout(stateTimeout.current)
     stopWalk()
 
     // Nothing is drawn: the owner hid the mascot, /setup-api/pets has not
@@ -1629,9 +1597,6 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     // after the loop's own pause, so the first action once the body is on
     // screen comes on the cadence it always had — and it does not appear
     // waddling on the spot, mid-way through an action nobody saw start.
-    // Rescheduled exactly the way an action reschedules (below), without
-    // cancelling anything: whatever other timer would have called this keeps
-    // running, so the mascot comes back acting as often as it went.
     if (!crabElRef.current) {
       setState('idle')
       stateTimeout.current = setTimeout(() => doActionRef.current(), randRange(2000, 6000))
@@ -1661,41 +1626,20 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
       return
     }
 
+    // Where the assistant sent it: an end of the lane, or the middle of the
+    // screen — of what a docked chat leaves of it.
+    const order = orderRef.current
+    if (order) {
+      orderRef.current = null
+      const { min, max, middle } = clearLane()
+      const ms = walkTo(order === 'left' ? min : order === 'right' ? max : middle)
+      stateTimeout.current = setTimeout(() => doActionRef.current(), ms + randRange(...MASCOT_ACTIONS[1].dur))
+      return
+    }
+
     const action = pickAction()
-    const duration = randRange(action.dur[0], action.dur[1])
     /** What the next action is scheduled off — a walk sets its own. */
-    let actionMs = duration
-
-    // ─── Leave the power stance: only if we WERE in it ───
-    if (powerStanceRef.current && action.state !== 'idle') {
-      powerStanceRef.current = false
-      setPowerStance(false)
-    }
-
-    setState(action.state)
-
-    // Speech (not for power stance — that has its own)
-    if (!(action.state === 'idle' && !powerStanceRef.current)) {
-      const line = getSpeech(action.state)
-      if (line) say(line, Math.min(duration - 500, 4000))
-    }
-
-    // ─── POWER STANCE: idle + 15% chance ───
-    if (action.state === 'idle' && !powerStanceRef.current && Math.random() < 0.15) {
-      powerStanceRef.current = true
-      setPowerStance(true)
-      // Struck where the body already stands.
-      setFacingDirect(Math.random() > 0.5 ? 'left' : 'right')
-      // `phrasesRef` is already crab-free while a pet is worn, so this reads
-      // the same for both bodies — see `applyVoice`.
-      const powerLines = phrasesRef.current.power.length > 0
-        ? phrasesRef.current.power
-        : neutralRef.current.power
-      say(powerLines[Math.floor(Math.random() * powerLines.length)], 3500)
-    } else if (action.state === 'idle') {
-      const line = getSpeech('idle')
-      if (line) say(line, Math.min(duration - 500, 3000))
-    }
+    let actionMs = 0
 
     if (action.state === 'waddle') {
       const startX = xRef.current
@@ -1716,38 +1660,15 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
       if (Math.abs(newTarget - startX) < 0.2) {
         newTarget = clampTo(walk, startX - ((dir * distPx) / vw) * 100)
       }
-      const travelPx = (Math.abs(newTarget - startX) / 100) * vw
-      actionMs = Math.min(
-        PET_WALK_MS.max,
-        Math.max(PET_WALK_MS.min, (travelPx / PET_WALK_SPEED_PX_S) * 1000),
-      )
-      // Facing follows the actual travel, not the intent. A target that clamped
-      // onto the pet's own position used to send it LEFT (`88 > 88` is false)
-      // and play the running-left row for the whole walk without moving — a
-      // moonwalk in place at the end of the lane.
-      if (Math.abs(newTarget - startX) >= 0.05) {
-        setFacingDirect(newTarget > startX ? 'right' : 'left')
-      }
-
-      // Drawn by the compositor where it can be, as frames where it cannot —
-      // the same stroll either way (see `walkAnimated`).
-      const plan: WalkPlan = { startX, target: newTarget, ms: actionMs }
-      const startTime = performance.now()
-      if (!walkAnimated(plan)) walkOnFrames(plan, startTime)
-    } else if (action.state === 'jump') {
-      const jumpStart = performance.now()
-      const jumpDuration = 750 // 25 frames * 30ms
-      const jumpLoop = (now: number) => {
-        const t = Math.min((now - jumpStart) / jumpDuration, 1)
-        setJumpY(-Math.sin(t * Math.PI) * 50)
-        if (t < 1) requestAnimationFrame(jumpLoop)
-        else setJumpY(0)
-      }
-      requestAnimationFrame(jumpLoop)
+      actionMs = walkTo(newTarget)
+      const line = actionMs > 0 ? getSpeech() : null
+      if (line) say(line, Math.min(actionMs - 500, 4000))
     }
 
+    // It stood, or had nowhere to walk to.
+    if (actionMs === 0) actionMs = randRange(...MASCOT_ACTIONS[1].dur)
     stateTimeout.current = setTimeout(() => doActionRef.current(), actionMs + randRange(2000, 6000))
-  }, [pickAction, physicsLoop, stopWalk, walkAnimated, walkOnFrames])
+  }, [pickAction, physicsLoop, stopWalk, walkTo, clearLane])
   useEffect(() => {
     doActionRef.current = doAction
   }, [doAction])
@@ -1782,8 +1703,6 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
       setFrenzy(true)
       frenzyRef.current = true
       setState('frenzy')
-      setPowerStance(false)
-      powerStanceRef.current = false
 
       // Excited fast walk — bounce across screen
       let frenzyDir: 'left' | 'right' = Math.random() > 0.5 ? 'right' : 'left'
@@ -1884,13 +1803,13 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     const startDelay = remaining > 1000
       ? setTimeout(() => { setIsSleeping(true); startSleep(remaining) }, 500)
       : setTimeout(doAction, 2000)
+    firstActionRef.current = startDelay
     // Clean up expired sleep key
     if (savedSleep && remaining <= 1000) kv.remove('clawbox-mascot-sleep')
     return () => {
       clearTimeout(startDelay)
       if (stateTimeout.current) clearTimeout(stateTimeout.current)
       stopWalk()
-      if (sleepZzzRef.current) clearInterval(sleepZzzRef.current)
       if (frenzyTimeout.current) clearTimeout(frenzyTimeout.current)
       frenzyIntervalsRef.current.forEach(clearInterval)
       if (physicsRAF.current) cancelAnimationFrame(physicsRAF.current)
@@ -1898,23 +1817,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Resting: what the mascot does most of the day (see AMBIENT_FPS).
-  const ambient = !thinking && !frenzy && (state === 'idle' || state === 'sleep')
-  const restPlay = ambient ? ' paused' : ''
-  // Whether this render draws the root at all (the early returns below). The
-  // steps run on the root, and it is not there on the first render, while
-  // /setup-api/pets has not answered, while hidden or while the egg stands in
-  // — and the stepper, armed on a missing root, used to stay unarmed until the
-  // mood changed: after every page load the bob stood still until the first
-  // action that was not a rest, and a nap resumed by a reload kept its
-  // breathing and Zs frozen for the rest of the nap (idle and sleep are both
-  // resting, so nothing re-armed it). Re-armed, too, on the root a show makes
-  // anew.
-  const drawn = mounted && !hidden && petStatus !== null
-    && !(petStatus.supported && !pet && petStatus.placeholder === 'egg')
-  useAmbientSteps(crabElRef, ambient && drawn, AMBIENT_FPS)
-
-  const bodyAnim = (() => {
+  const bodyAnimation = (() => {
     // A pet animates by STEPPING THROUGH SPRITESHEET FRAMES, so none of these
     // keyframes apply to it: every one of them transforms a whole image
     // (rotate/translate/skew), which would wobble the sheet rather than select
@@ -1924,18 +1827,11 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     if (thinking) return 'mascot-thinking 1.5s ease-in-out infinite'
     switch (state) {
       case 'waddle': return 'mascot-waddle 1.2s ease-in-out infinite'
-      case 'jump': return 'mascot-squish 0.4s ease'
-      case 'celebrate': return 'mascot-celebrate 0.5s ease-in-out infinite'
-      case 'sleep': return 'mascot-sleep 3s ease-in-out infinite'
-      case 'sass': return 'mascot-sass 0.8s ease-in-out infinite'
-      case 'look': return 'mascot-look 1.5s ease-in-out infinite'
-      case 'dance': return 'mascot-dance 0.4s ease-in-out infinite'
-      case 'facepalm': return 'mascot-facepalm 1s ease'
       case 'frenzy': return 'mascot-frenzy 0.5s ease-in-out infinite'
-      default: return powerStance ? 'mascot-powerup 1.5s ease-in-out infinite' : 'mascot-idle 3s ease-in-out infinite'
+      // Standing and sleeping are still pictures.
+      default: return undefined
     }
   })()
-  const bodyAnimation = bodyAnim && bodyAnim.endsWith('infinite') ? bodyAnim + restPlay : bodyAnim
 
   // Honor the OS "reduce motion" setting. The global CSS guard neutralizes the
   // crab's keyframe animations, but its autonomous walking/dancing is driven by
@@ -1950,6 +1846,21 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     mq.addEventListener?.('change', update)
     return () => mq.removeEventListener?.('change', update)
   }, [])
+
+  // The fail-open crab is one still image, so its blink is the still with the
+  // eyes shut. A pet blinks from its own idle row (PetSprite).
+  const [blink, setBlink] = useState(false)
+  const blinks = !pet && !thinking && !reducedMotion && state === 'idle'
+  useEffect(() => {
+    if (!blinks) return
+    let shut: ReturnType<typeof setTimeout> | null = null
+    const every = setInterval(() => {
+      if (document.visibilityState === 'hidden') return
+      setBlink(true)
+      shut = setTimeout(() => setBlink(false), BLINK_MS)
+    }, BLINK_EVERY_MS)
+    return () => { clearInterval(every); if (shut) clearTimeout(shut); setBlink(false) }
+  }, [blinks])
 
   // Tear down an in-flight frenzy: the rAF walk loop, the quote/money/jump
   // intervals, the 60s end-timer, and the visual state they drove. Safe to call
@@ -1970,27 +1881,52 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     setJumpY(0)
   }, [stopWalk])
 
-  // Freeze/unfreeze mascot (chat popup open, or reduced-motion) — enter power stance
+  // Freeze/unfreeze mascot (chat popup open, or reduced-motion)
   useEffect(() => {
     const effFrozen = frozen || reducedMotion
     frozenRef.current = effFrozen
     if (effFrozen) {
       // Stop all movement — stay in place
       if (stateTimeout.current) clearTimeout(stateTimeout.current)
+      orderRef.current = null
       stopFrenzy() // cancel an active frenzy, not just block new ones
       setState('idle')
       setSpeech('')
     } else {
-      // Remove power-up and resume action loop. The ref goes with the state —
-      // doAction only enters a power stance from `idle` when the ref is false,
-      // so leaving it set here would skip the transition until some non-idle
-      // action happened to clear it.
-      powerStanceRef.current = false
-      setPowerStance(false)
+      // Resume the action loop.
       if (stateTimeout.current) clearTimeout(stateTimeout.current)
       stateTimeout.current = setTimeout(() => doActionRef.current(), 1000)
     }
   }, [frozen, reducedMotion, stopFrenzy])
+
+  // The assistant's `ui_mascot_move` (page.tsx hands it over): answered here
+  // and now, done by the action loop — the walk is the stroll's own.
+  useEffect(() => {
+    const onMove = (e: Event) => {
+      const detail = (e as CustomEvent<MascotMoveDetail>).detail
+      // Hidden, the egg, or pets still loading: the page says which.
+      if (!crabElRef.current) return
+      if (draggingRef.current) { detail.answer = 'held'; return }
+      detail.answer = 'done'
+      if (firstActionRef.current) clearTimeout(firstActionRef.current)
+      if (detail.to === 'stop') {
+        orderRef.current = null
+        // Asleep it stands already, and `stateTimeout` is the end of its nap.
+        if (isSleepingRef.current) return
+        stopFrenzy()
+        if (stateTimeout.current) clearTimeout(stateTimeout.current)
+        stateTimeout.current = setTimeout(() => doActionRef.current(), randRange(...MASCOT_ACTIONS[1].dur))
+        return
+      }
+      if (isSleepingRef.current) { wakeSleepRef.current?.(); isSleepingRef.current = false }
+      stopFrenzy()
+      if (stateTimeout.current) clearTimeout(stateTimeout.current)
+      orderRef.current = detail.to
+      doActionRef.current()
+    }
+    window.addEventListener(MASCOT_MOVE_EVENT, onMove)
+    return () => window.removeEventListener(MASCOT_MOVE_EVENT, onMove)
+  }, [stopFrenzy])
 
   // ─── Keep the crab clear of a docked chat panel ───
   // When the chat opens as a vertical side panel (rightInset = its width in px),
@@ -2004,21 +1940,15 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     const inset = rightInset ?? 0
     const insetLeft = leftInset ?? 0
     if (inset <= 0 && insetLeft <= 0) return
-    // The docked chat sits at the main monitor's right (or left) edge.
-    const vw = stage().w
-    // Half the body — a pet's is narrower than the crab's.
-    const HALF = (pet ? PET_BODY_PX : CRAB_BODY_PX) / 2
-    const GAP = 24       // breathing room between mascot and panel edge
-    // Clamped into the lane rather than to a bare 5vw floor, so a wide chat
-    // panel cannot push the mascot past the end of the bar it stands on.
-    const lane = walkRangeRef.current
-    const inLane = (centerPx: number) => Math.max(lane.min, Math.min(lane.max, (centerPx / vw) * 100))
+    const lane = clearLane()
 
     const startCrab = xRef.current
     const targetCrab = inset > 0
-      ? Math.min(startCrab, inLane(vw - inset - GAP - HALF))
-      : Math.max(startCrab, inLane(insetLeft + GAP + HALF))
+      ? Math.min(startCrab, lane.max)
+      : Math.max(startCrab, lane.min)
     if (targetCrab === startCrab) return
+    // A walk under way would pull against the retreat, and take it back.
+    stopWalk()
 
     // Face away from the panel as it retreats so the walk reads naturally.
     setFacingDirect(inset > 0 ? 'left' : 'right')
@@ -2034,7 +1964,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     }
     raf = requestAnimationFrame(step)
     return () => { if (raf) cancelAnimationFrame(raf) }
-  }, [rightInset, leftInset, pet, updateCrabPos, setFacingDirect])
+  }, [rightInset, leftInset, pet, updateCrabPos, setFacingDirect, clearLane, stopWalk])
 
   // Listen for show/hide mascot events from desktop context menu
   useEffect(() => {
@@ -2164,9 +2094,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
             ? 'var(--q-glow-drop, drop-shadow(0 0 20px rgba(251,191,36,0.8)))'
             : thinking
               ? 'var(--q-glow-drop, drop-shadow(0 0 12px rgba(99,179,237,0.6)))'
-              : powerStance
-                ? 'var(--q-glow-drop, drop-shadow(0 0 15px rgba(249,115,22,0.6)))'
-                : 'none',
+              : 'none',
       }}>
         {/* Body. A pet's box is smaller than the crab's, and everything
             anchored to it — bubble, damage numbers, power effects — is
@@ -2196,7 +2124,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
             </>
           ) : (
             // Thinking outranks sleep, as it does for `bodyAnim` and the pet.
-            <img src={state === 'sleep' && !thinking ? CRAB_SLEEP_SRC : '/clawbox-crab.png'} alt="" draggable={false} style={{
+            <img src={(state === 'sleep' || blink) && !thinking ? CRAB_SLEEP_SRC : '/clawbox-crab.png'} alt="" draggable={false} style={{
               position: 'absolute', bottom: CRAB_ART_BOTTOM_PX, left: (CRAB_BODY_PX - CRAB_ART_PX) / 2,
               width: CRAB_ART_PX, height: CRAB_ART_PX, objectFit: 'contain',
               pointerEvents: 'auto', touchAction: 'none',
@@ -2219,34 +2147,6 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
                   width: 80, height: 80, borderRadius: '50%',
                   border: '3px solid rgba(251,191,36,0.7)',
                   animation: `frenzy-ring 1s ease-out ${delay}s infinite`,
-                  pointerEvents: 'none',
-                }} />
-              ))}
-            </>
-          )}
-          {/* Power-stance effects */}
-          {powerStance && (
-            <>
-              {/* Energy rings */}
-              {[0, 0.7].map(delay => (
-                <div key={delay} style={{
-                  position: 'absolute', top: '50%', left: '50%',
-                  width: 60, height: 60, borderRadius: '50%',
-                  border: '2px solid rgba(249,115,22,0.6)',
-                  animation: `power-ring 1.5s ease-out ${delay}s infinite${restPlay}`,
-                  pointerEvents: 'none',
-                }} />
-              ))}
-              {/* Floating particles. Placed for the crab's 150px box, so they
-                  are scaled into a pet's smaller one rather than escaping it. */}
-              {POWER_PARTICLES.map((particle, i) => (
-                <div key={i} style={{
-                  position: 'absolute',
-                  bottom: Math.round(particle.bottom * bodyPx / CRAB_BODY_PX),
-                  left: Math.round(particle.left * bodyPx / CRAB_BODY_PX),
-                  width: 4, height: 4, borderRadius: '50%',
-                  background: i % 2 === 0 ? '#f97316' : '#fbbf24',
-                  animation: `power-particles ${particle.duration}s ease-out ${particle.delay}s infinite${restPlay}`,
                   pointerEvents: 'none',
                 }} />
               ))}
@@ -2285,8 +2185,6 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
             and comes back when the menu goes, if its timer has not run out. */}
         {speech && !ctxMenu && (() => {
           const accent = frenzy ? 'var(--q-bubble, rgba(251,191,36,0.95))'
-            : state === 'sass' ? 'var(--q-bubble, rgba(220,38,38,0.9))'
-            : state === 'facepalm' ? 'var(--q-bubble, rgba(100,100,100,0.9))'
             : 'var(--q-bubble, rgba(249,115,22,0.92))'
           const flip = `translateX(-50%) scaleX(${facing === 'left' ? -1 : 1})`
 
@@ -2371,7 +2269,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
             </div>
           )
         })()}
-        {/* ZZZ floating animation when sleeping */}
+        {/* The Zs of a sleeping mascot: they stand, one above the other. */}
         {isSleeping && (
           <div style={{
             // 30/15 were measured against the crab's 150px illustration. A pet
@@ -2382,16 +2280,15 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
             right: pet ? Math.round(bodyPx * 0.12) : 15,
             pointerEvents: 'none', zIndex: 11,
           }}>
-            {[0, 1.2, 2.4].map((delay, i) => (
+            {[0, 1, 2].map((i) => (
               <div key={i} style={{
                 position: 'absolute',
                 fontSize: [14, 18, 24][i],
                 fontWeight: 900,
                 color: 'rgba(147,197,253,0.9)',
                 textShadow: 'var(--q-glow, 0 0 8px rgba(147,197,253,0.5))',
-                animation: `zzz-float 3s ${delay}s ease-out infinite${restPlay}`,
-                left: i * 6,
-                top: -i * 4,
+                left: i * 10,
+                top: -i * 16,
               }}>Z</div>
             ))}
           </div>

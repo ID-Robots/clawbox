@@ -1,14 +1,9 @@
 // What the mascot costs on the main thread — the desktop performance pass,
 // round 2.
 //
-//   - Resting (the idle bob, sleep's breathing and Zs, the power stance's
-//     rings and sparks) is stepped by a timer. A step used to ask every
-//     animation whether it was paused before writing its time, and reading a
-//     CSS animation's state flushes style: with a write between two reads that
-//     was one style recalc per animation per step. A step now only WRITES, to
-//     the resting animations looked up once per commit — and steps from the
-//     moment the mascot is drawn, which on a fresh page and after a reload in
-//     the middle of a nap it did not.
+//   - Standing and sleeping are still pictures: nothing runs but a blink about
+//     every ten seconds, with the chat open too (TASK-4068).
+//   - A walk's end is the walking picture's end, however it ends (TASK-4068).
 //   - A stroll is a Web Animation the compositor runs, not a 60 Hz frame loop.
 //     It is built from the stroll's own formula, every interrupt leaves the
 //     body where the animation's clock has it, and anything that needs the
@@ -18,7 +13,7 @@
 //   - The context menu draws no backdrop blur under its opaque fill.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render } from "@/tests/helpers/test-utils";
-import Mascot, { AMBIENT_ANIMATIONS, AMBIENT_FPS, WALK_KEYFRAMES, walkKeyframes, walkXAt, type WalkPlan } from "@/components/Mascot";
+import Mascot, { WALK_KEYFRAMES, walkKeyframes, walkXAt, type WalkPlan } from "@/components/Mascot";
 
 vi.mock("@/lib/i18n", () => ({ useT: () => ({ t: (k: string) => k, locale: "en", localeResolved: true }) }));
 vi.mock("@/lib/mascot-client", async () => {
@@ -84,8 +79,8 @@ function installMatchMedia() {
 
 let clock = 0;
 
-/** Pick the n-th action of MASCOT_ACTIONS: waddle 45, idle 15, jump 5, celebrate 3, sleep 12, … of 105. */
-const ACTION_SHARE = { waddle: 0, idle: 50 / 105 } as const;
+/** Pick the n-th action of MASCOT_ACTIONS: waddle 1, idle 4 of 5. */
+const ACTION_SHARE = { waddle: 0, idle: 0.5 } as const;
 
 beforeEach(() => {
   kvState.store.clear();
@@ -114,7 +109,6 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  delete (HTMLElement.prototype as { getAnimations?: unknown }).getAnimations;
   delete (HTMLElement.prototype as { animate?: unknown }).animate;
 });
 
@@ -143,128 +137,6 @@ function drawnX(container: HTMLElement): number {
   if (!m) throw new Error(`no x in ${root(container)?.style.transform}`);
   return Number(m[1]);
 }
-
-// ── A stand-in for CSS animations, as `getAnimations()` hands them out ──
-
-interface FakeCssAnimation {
-  animationName: string;
-  readonly playState: string;
-  currentTime: number | null;
-}
-
-const steps = {
-  reads: 0,
-  lookups: 0,
-  writes: new Map<string, number[]>(),
-  /** What the mascot's root carries right now, by animation name. */
-  names: [] as string[],
-};
-
-function fakeCssAnimation(name: string): FakeCssAnimation {
-  return {
-    animationName: name,
-    // Reading a CSS animation's state flushes style in a browser.
-    get playState() { steps.reads++; return "paused"; },
-    get currentTime() { return null; },
-    set currentTime(v: number | null) {
-      const list = steps.writes.get(name) ?? [];
-      list.push(v as number);
-      steps.writes.set(name, list);
-    },
-  };
-}
-
-function installGetAnimations() {
-  steps.reads = 0;
-  steps.lookups = 0;
-  steps.writes.clear();
-  (HTMLElement.prototype as unknown as { getAnimations: (o?: unknown) => unknown[] }).getAnimations = function (this: HTMLElement) {
-    if (!this.hasAttribute("data-mascot")) return [];
-    steps.lookups++;
-    return steps.names.map(fakeCssAnimation);
-  };
-}
-
-const writesTo = (name: string) => steps.writes.get(name)?.length ?? 0;
-
-describe("the resting mascot's steps", () => {
-  beforeEach(() => {
-    // Nothing but resting: the first action is idle, and the next one is far off.
-    vi.spyOn(Math, "random").mockReturnValue(ACTION_SHARE.idle);
-    installGetAnimations();
-  });
-
-  it("only writes, to the resting animations, looked up once per commit and never per step", async () => {
-    // The body's bob, and two animations that run and must never be seeked:
-    // the bubble's pop and a damage number's float.
-    steps.names = ["mascot-idle", "speech-pop", "damage-float"];
-    const { container } = await mount();
-    expect(root(container)).not.toBeNull();
-
-    const lookupsBefore = steps.lookups;
-    advanceStepwise(1000);
-    // Steps from the moment it is drawn: ~15 of them in a second.
-    expect(writesTo("mascot-idle")).toBeGreaterThanOrEqual(AMBIENT_FPS - 1);
-    expect(writesTo("speech-pop")).toBe(0);
-    expect(writesTo("damage-float")).toBe(0);
-    // No state was read, and a second of steps took no new lookup.
-    expect(steps.reads).toBe(0);
-    expect(steps.lookups).toBe(lookupsBefore);
-    // Each step is the time since the rest began, rising.
-    const times = steps.writes.get("mascot-idle")!;
-    for (let i = 1; i < times.length; i++) expect(times[i]).toBeGreaterThan(times[i - 1]);
-  });
-
-  it("finds the new animations after a commit — the nap's breathing and its Zs, on a page reloaded mid-nap", async () => {
-    // Asleep for another ten minutes when the page loads: the nap resumes
-    // half a second in, and its animations replace the bob.
-    kvState.store.set("clawbox-mascot-sleep", JSON.stringify(Date.now() + 10 * 60_000));
-    steps.names = ["mascot-idle"];
-    await mount();
-    advance(300);
-    expect(writesTo("mascot-idle")).toBeGreaterThan(0);
-
-    steps.names = ["mascot-sleep", "zzz-float", "zzz-float", "zzz-float"];
-    advance(400); // the nap resumes at 500 ms
-    const sleepAt = writesTo("mascot-sleep");
-    const zAt = writesTo("zzz-float");
-    advance(1000);
-    expect(writesTo("mascot-sleep") - sleepAt).toBeGreaterThanOrEqual(AMBIENT_FPS - 1);
-    expect(writesTo("zzz-float") - zAt).toBeGreaterThanOrEqual(3 * (AMBIENT_FPS - 1));
-    expect(steps.reads).toBe(0);
-  });
-
-  it("seeks nothing once the rest is over", async () => {
-    steps.names = ["mascot-idle", "power-ring", "zzz-float"];
-    const view = await mount();
-    advance(500);
-    expect(writesTo("mascot-idle")).toBeGreaterThan(0);
-
-    // Thinking is not resting: the rings and Zs run again, and a step that
-    // seeked them would jump them.
-    view.rerender(<Mascot thinking />);
-    const before = new Map([...steps.writes].map(([k, v]) => [k, v.length]));
-    advance(1000);
-    for (const [name, n] of before) expect(steps.writes.get(name)!.length, name).toBe(n);
-  });
-
-  it("names every animation the render pauses for the rest", async () => {
-    // A resting animation missing from the set would sit frozen at its first
-    // frame: every `${restPlay}` site's animation, and the resting bodies.
-    const fs = await import("node:fs");
-    const path = await import("node:path");
-    const src = fs.readFileSync(path.resolve(__dirname, "../../components/Mascot.tsx"), "utf8");
-    const paused = [...src.matchAll(/animation: `([a-z-]+) [^`]*\$\{restPlay\}`/g)].map((m) => m[1]);
-    expect(paused.length).toBeGreaterThanOrEqual(3);
-    for (const name of [...paused, "mascot-idle", "mascot-sleep", "mascot-powerup"]) {
-      expect(AMBIENT_ANIMATIONS.has(name), name).toBe(true);
-    }
-    // And nothing the mascot runs while it is NOT resting.
-    for (const name of ["mascot-waddle", "mascot-thinking", "speech-pop", "think-dot", "damage-float", "money-rain", "frenzy-ring"]) {
-      expect(AMBIENT_ANIMATIONS.has(name), name).toBe(false);
-    }
-  });
-});
 
 // ── A stand-in for Web Animations: what the stroll asks the compositor for ──
 
@@ -485,6 +357,379 @@ describe("a pet's stroll", () => {
     } finally {
       bar.remove();
     }
+  });
+});
+
+// ── TASK-4068: standing is still, and a walk's end is the walking picture's end ──
+
+/** The bundled crab as the device describes it: six frames in every row. */
+const CRAB_PET = {
+  slug: "vibrant-clawd", displayName: "ClawBox crab", submittedBy: "ID-Robots", revision: "1:1", brand: true,
+  frameW: 192, frameH: 208, cols: 8, rows: 9, framesPerState: 6, loopMs: 1100, sleepFrames: [0, 1, 2],
+};
+
+/** A shelf to stand on, `width` px wide, and the crab drawn from its sheet. */
+async function mountPet(props: Parameters<typeof Mascot>[0] = {}) {
+  const bar = document.createElement("div");
+  bar.setAttribute("data-mascot-ground", "");
+  const shelf = { width: 1000 };
+  bar.getBoundingClientRect = () => ({
+    top: 700, bottom: 756, left: 0, right: shelf.width, width: shelf.width, height: 56, x: 0, y: 700, toJSON: () => ({}),
+  }) as DOMRect;
+  document.body.appendChild(bar);
+  vi.stubGlobal("fetch", (url: string) => String(url).startsWith("/setup-api/pets")
+    ? Promise.resolve({ ok: true, json: () => Promise.resolve({ supported: true, edition: "openclaw", placeholder: "crab", enabled: false, active: CRAB_PET }) } as Response)
+    : Promise.reject(new TypeError("offline")));
+  const { invalidatePetStatus } = await import("@/lib/pet-client");
+  invalidatePetStatus();
+  const view = await mount(props);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(view.container.querySelector("[data-pet]")).not.toBeNull();
+  return { ...view, shelf };
+}
+afterEach(async () => {
+  document.querySelectorAll("[data-mascot-ground]").forEach((el) => el.remove());
+  (await import("@/lib/pet-client")).invalidatePetStatus();
+});
+
+/** Is the walking picture on: the crab's waddle, or one of the sheet's running rows (1, 2). */
+function walkingPicture(container: HTMLElement): boolean {
+  const row = container.querySelector("[data-pet]")?.getAttribute("data-pet-row");
+  return row === "1" || row === "2" || root(container)!.outerHTML.includes("mascot-waddle");
+}
+
+/** Everything the mascot shows over `ms`, looked at every 50 ms: when each look differed from the one before. */
+function changesOver(container: HTMLElement, ms: number) {
+  const pictures: string[] = [root(container)!.outerHTML];
+  const changedAt: number[] = [];
+  for (let t = 50; t <= ms; t += 50) {
+    advance(50);
+    const now = root(container)!.outerHTML;
+    if (now !== pictures.at(-1)) { pictures.push(now); changedAt.push(t); }
+  }
+  return { pictures, changedAt };
+}
+
+/** The changes fall into blinks: bursts shorter than 1.2 s, about ten seconds apart, each ending on the still picture. */
+function expectOnlyBlinks({ pictures, changedAt }: ReturnType<typeof changesOver>, ms: number) {
+  const starts = changedAt.filter((t, i) => i === 0 || t - changedAt[i - 1] > 2000);
+  expect(starts.length).toBeGreaterThanOrEqual(Math.floor(ms / 11_500));
+  expect(starts.length).toBeLessThanOrEqual(Math.ceil(ms / 10_000));
+  for (let i = 1; i < starts.length; i++) {
+    expect(starts[i] - starts[i - 1]).toBeGreaterThanOrEqual(9_500);
+    expect(starts[i] - starts[i - 1]).toBeLessThanOrEqual(11_500);
+  }
+  for (const start of starts) {
+    const end = changedAt.filter((t) => t >= start && t < start + 5000).at(-1)!;
+    expect(end - start).toBeLessThanOrEqual(1200);
+    expect(pictures[changedAt.indexOf(end) + 1]).toBe(pictures[0]);
+  }
+}
+
+describe("a standing mascot is a still picture", () => {
+  beforeEach(() => {
+    installAnimate();
+    // Every action it picks is to stand.
+    vi.spyOn(Math, "random").mockReturnValue(ACTION_SHARE.idle);
+  });
+
+  for (const [body, up] of [["the crab from its sheet", mountPet], ["the fail-open crab", mount]] as const) {
+    for (const chat of ["closed", "open"] as const) {
+      it(`${body}, chat ${chat}: nothing but a blink about every ten seconds`, async () => {
+        const { container } = await up({ frozen: chat === "open" });
+        advance(3000);
+        const seen = changesOver(container, 65_000);
+        expectOnlyBlinks(seen, 65_000);
+        // Nothing drives it: no frame loop, no Web Animation, no CSS animation, no words.
+        expect(frames.size).toBe(0);
+        expect(animations).toHaveLength(0);
+        for (const picture of seen.pictures) expect(picture).not.toMatch(/animation|data-speech/);
+      });
+    }
+  }
+
+  it("does not even blink when the owner asked for less motion", async () => {
+    window.matchMedia = ((q: string) => ({ matches: q.includes("reduce"), media: q, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;
+    for (const up of [mountPet, mount]) {
+      const { container, unmount } = await up();
+      advance(3000);
+      expect(changesOver(container, 25_000).changedAt).toEqual([]);
+      unmount();
+      document.querySelectorAll("[data-mascot-ground]").forEach((el) => el.remove());
+      (await import("@/lib/pet-client")).invalidatePetStatus();
+      vi.stubGlobal("fetch", () => Promise.reject(new TypeError("offline")));
+    }
+  });
+
+  it("sleeps without a move", async () => {
+    kvState.store.set("clawbox-mascot-sleep", JSON.stringify(Date.now() + 10 * 60_000));
+    const { container } = await mountPet();
+    // The nap resumes at half a second and says its one line.
+    advance(500);
+    advance(5000);
+    const seen = changesOver(container, 65_000);
+    expect(seen.changedAt).toEqual([]);
+    expect(seen.pictures[0]).not.toMatch(/animation/);
+    expect(seen.pictures[0]).toMatch(/>Z</);
+  });
+
+  it("strolls about one action in five", async () => {
+    let strolls = 0;
+    for (let i = 0; i < 100; i++) {
+      // The pick, and nothing else, reads this share.
+      vi.spyOn(Math, "random").mockReturnValue(i / 100);
+      const { container, unmount } = await mount();
+      advance(1000);
+      if (walkingPicture(container)) strolls++;
+      unmount();
+    }
+    expect(strolls).toBeGreaterThanOrEqual(15);
+    expect(strolls).toBeLessThanOrEqual(25);
+  });
+});
+
+/** The assistant's order, as page.tsx hands it over; what the mascot answered. */
+function order(to: string): string | undefined {
+  const detail: { to: string; answer?: string } = { to };
+  act(() => { window.dispatchEvent(new CustomEvent("clawbox-mascot-move", { detail })); });
+  return detail.answer;
+}
+
+describe("the walking picture ends with the walk", () => {
+  /** Nothing moves the body and it does not look as if it walked — now, and until the next action. */
+  function expectStanding(container: HTMLElement) {
+    expect(walkingPicture(container)).toBe(false);
+    expect(animations.filter((a) => !a.cancelled)).toHaveLength(0);
+    expect(frames.size).toBe(0);
+  }
+  /** Run the frame loop `ms` further, as a 60 Hz screen would. */
+  function framesFor(ms: number) {
+    for (let t = 0; t < ms && frames.size > 0; t += 16) { clock += 16; runFrame(clock); }
+  }
+
+  for (const [drawn, setUp] of [["the compositor", installAnimate], ["frames", () => { animations = []; }]] as const) {
+    describe(`a walk drawn by ${drawn}`, () => {
+      beforeEach(() => { setUp(); });
+      const arrive = () => { if (animations.length) liveStroll().finish(); else framesFor(3000); };
+
+      it("arrival", async () => {
+        const { container } = await mountPet();
+        advance(2000);
+        expect(walkingPicture(container)).toBe(true);
+        arrive();
+        expectStanding(container);
+        advance(1500);
+        expectStanding(container);
+      });
+
+      it("the fail-open crab's arrival", async () => {
+        const { container } = await mount();
+        advance(2000);
+        expect(walkingPicture(container)).toBe(true);
+        arrive();
+        expectStanding(container);
+      });
+
+      it("the chat opened", async () => {
+        const { container, rerender } = await mountPet();
+        advance(2000);
+        rerender(<Mascot frozen />);
+        expectStanding(container);
+        advance(30_000);
+        expectStanding(container);
+      });
+
+      it("the chat docked over it, and undocked", async () => {
+        const { container, rerender } = await mountPet();
+        advance(2000);
+        rerender(<Mascot rightInset={600} />);
+        framesFor(700);
+        expectStanding(container);
+        const at = drawnX(container);
+        rerender(<Mascot rightInset={0} />);
+        framesFor(700);
+        expectStanding(container);
+        expect(drawnX(container)).toBe(at);
+      });
+
+      it("the window resized: it walks on, and stands where it arrives", async () => {
+        const { container } = await mountPet();
+        advance(2000);
+        act(() => { window.dispatchEvent(new Event("resize")); });
+        expect(walkingPicture(container)).toBe(true);
+        framesFor(3000);
+        expectStanding(container);
+      });
+
+      it("the lane cut short by a resize: it stands at the edge, not walks against it", async () => {
+        kvState.store.set(POS_KEY, JSON.stringify({ x: 40 }));
+        vi.spyOn(Math, "random").mockReturnValue(ACTION_SHARE.waddle);
+        const { container, shelf } = await mountPet();
+        advance(3000);
+        order("right");
+        expect(walkingPicture(container)).toBe(true);
+        // The way is long; half a second in, the shelf ends just ahead of it.
+        shelf.width = 560;
+        act(() => { window.dispatchEvent(new Event("resize")); });
+        const edge = ((560 - 52) / window.innerWidth) * 100;
+        let waited = 0;
+        while (drawnX(container) < edge - 0.01 && waited < 12_000) { framesFor(16); waited += 16; }
+        framesFor(32);
+        expect(drawnX(container)).toBeCloseTo(edge, 6);
+        expectStanding(container);
+      });
+
+      it("grabbed, dragged and dropped", async () => {
+        const { container } = await mountPet();
+        advance(2000);
+        const el = root(container)!;
+        fireEvent.pointerDown(el, { button: 0, pointerId: 1, clientX: 500, clientY: 740 });
+        expectStanding(container);
+        advance(50);
+        fireEvent.pointerMove(el, { pointerId: 1, clientX: 600, clientY: 300 });
+        advance(100);
+        fireEvent.pointerMove(el, { pointerId: 1, clientX: 600, clientY: 300 });
+        expect(walkingPicture(container)).toBe(false);
+        fireEvent.pointerUp(el, { pointerId: 1, clientX: 600, clientY: 300 });
+        expect(walkingPicture(container)).toBe(false);
+        framesFor(10_000);
+        expectStanding(container);
+      });
+
+      it("pressed, and the press taken away", async () => {
+        const { container } = await mountPet();
+        advance(2000);
+        fireEvent.pointerDown(root(container)!, { button: 0, pointerId: 1, clientX: 500, clientY: 740 });
+        fireEvent.pointerCancel(root(container)!, { pointerId: 1 });
+        expectStanding(container);
+      });
+
+      it("the tab hidden in the middle of it, and shown again", async () => {
+        const { container } = await mountPet();
+        advance(2000);
+        const seen = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+        act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+        // No frame is drawn while hidden; the walk's time runs out.
+        act(() => { clock += 2600; });
+        seen.mockReturnValue("visible");
+        act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+        arrive();
+        expectStanding(container);
+        seen.mockRestore();
+      });
+
+      it("a new order runs over it: the frenzy ends standing too, also when it is grabbed", async () => {
+        const { container } = await mountPet();
+        advance(2000);
+        act(() => { window.dispatchEvent(new Event("clawbox-new-order")); });
+        expect(walkingPicture(container)).toBe(true);
+        fireEvent.pointerDown(root(container)!, { button: 0, pointerId: 1, clientX: 500, clientY: 740 });
+        expect(walkingPicture(container)).toBe(false);
+      });
+    });
+  }
+});
+
+describe("sent by the assistant", () => {
+  beforeEach(() => {
+    installAnimate();
+    vi.spyOn(Math, "random").mockReturnValue(ACTION_SHARE.idle);
+    kvState.store.set(POS_KEY, JSON.stringify({ x: 40 }));
+  });
+  const targetOf = (a: FakeAnimation) => keyframeX(a.keyframes.at(-1)!);
+
+  it("walks to either end and to the middle with the stroll's own walk, chat closed or open", async () => {
+    for (const frozen of [false, true]) {
+      const { container, unmount } = await mount({ frozen });
+      advance(3000);
+      for (const [to, x] of [["left", 5], ["right", 88], ["middle", 50]] as const) {
+        expect(order(to)).toBe("done");
+        const walk = liveStroll();
+        expect(targetOf(walk)).toBeCloseTo(x, 6);
+        expect(Number(walk.options.duration)).toBeLessThanOrEqual(12_000);
+        expect(walkingPicture(container)).toBe(true);
+        walk.finish();
+        expect(walkingPicture(container)).toBe(false);
+        expect(drawnX(container)).toBeCloseTo(x, 6);
+      }
+      unmount();
+      kvState.store.set(POS_KEY, JSON.stringify({ x: 40 }));
+    }
+  });
+
+  it("is not cut short by the page's own first actions", async () => {
+    await mount();
+    advance(1100);
+    order("right");
+    const walk = liveStroll();
+    advance(5000);
+    expect(walk.cancelled).toBe(false);
+  });
+
+  it("stands when it is already there", async () => {
+    const { container } = await mount();
+    advance(3000);
+    order("left");
+    liveStroll().finish();
+    const walks = animations.length;
+    expect(order("left")).toBe("done");
+    expect(animations).toHaveLength(walks);
+    expect(walkingPicture(container)).toBe(false);
+  });
+
+  it("stops where it is, and does not set off again at once", async () => {
+    const { container } = await mount();
+    advance(3000);
+    order("right");
+    const walk = liveStroll();
+    walk.currentTime = Number(walk.options.duration) / 2;
+    expect(order("stop")).toBe("done");
+    expect(walk.cancelled).toBe(true);
+    expect(walkingPicture(container)).toBe(false);
+    expect(drawnX(container)).toBeCloseTo((40 + 88) / 2, 6);
+    vi.spyOn(Math, "random").mockReturnValue(ACTION_SHARE.waddle);
+    advance(25_000);
+    expect(walkingPicture(container)).toBe(false);
+  });
+
+  it("stays clear of a docked chat", async () => {
+    await mount({ rightInset: 300 });
+    advance(3000);
+    order("right");
+    const vw = window.innerWidth;
+    expect(targetOf(liveStroll())).toBeCloseTo(((vw - 300 - 24 - 75) / vw) * 100, 6);
+  });
+
+  it("wakes to go, and sleeps through a stop", async () => {
+    kvState.store.set("clawbox-mascot-sleep", JSON.stringify(Date.now() + 10 * 60_000));
+    const { container } = await mount();
+    advance(1000);
+    expect(order("stop")).toBe("done");
+    expect(root(container)!.outerHTML).toMatch(/>Z</);
+    expect(order("left")).toBe("done");
+    expect(root(container)!.outerHTML).not.toMatch(/>Z</);
+    expect(liveStroll()).toBeTruthy();
+  });
+
+  it("is there at once under reduced motion", async () => {
+    window.matchMedia = ((q: string) => ({ matches: q.includes("reduce"), media: q, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;
+    const { container } = await mount();
+    advance(3000);
+    expect(order("left")).toBe("done");
+    expect(animations).toHaveLength(0);
+    expect(walkingPicture(container)).toBe(false);
+    expect(drawnX(container)).toBeCloseTo(5, 6);
+  });
+
+  it("does not answer while hidden, and says so while it is held", async () => {
+    const { container } = await mount();
+    advance(3000);
+    fireEvent.pointerDown(root(container)!, { button: 0, pointerId: 1, clientX: 500, clientY: 740 });
+    expect(order("left")).toBe("held");
+    fireEvent.pointerCancel(root(container)!, { pointerId: 1 });
+    act(() => { window.dispatchEvent(new Event("clawbox-hide-mascot")); });
+    expect(order("left")).toBeUndefined();
+    expect(animations).toHaveLength(0);
   });
 });
 

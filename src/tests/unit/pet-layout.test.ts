@@ -3,7 +3,7 @@
 // the pet is allowed to walk on.
 
 import { describe, expect, it } from "vitest";
-import {
+import { BLINK_EVERY_MS,
   PET_BODY_PX,
   petFrameMs,
   petFrameTransforms,
@@ -128,21 +128,18 @@ describe("a sleeping pet", () => {
   const WAITING = CODEX_STATE_ROWS.indexOf("waiting");
   const w = 96;
 
-  it("steps only the pack's sleep frames, on the sleep row", () => {
+  it("holds the first of the pack's sleep frames, on the sleep row", () => {
     const layout = petLayout(CRAB, { state: "sleep", facing: "right" });
     expect(layout.rowIndex).toBe(WAITING);
     expect(layout.frames).toBe(6);
-    expect(layout.sequence).toEqual([0, 1, 2]);
-    const frames = petFrameTransforms(layout);
-    expect(frames).toEqual(["translate(0px, 15px)", `translate(${-w}px, 15px)`, `translate(${-2 * w}px, 15px)`]);
-    expect(frames.join()).not.toContain(`translate(${-3 * w}px`);
+    expect(petFrameTransforms(layout)).toEqual(["translate(0px, 15px)"]);
+    expect(petFrameTransforms(petLayout({ ...CRAB, sleepFrames: [2, 1] }, { state: "sleep", facing: "right" }))).toEqual([`translate(${-2 * w}px, 15px)`]);
   });
 
-  it("spreads the row's loop over the frames it sleeps on", () => {
-    const layout = petLayout(CRAB, { state: "sleep", facing: "right" });
-    // Three of six frames at the row's own rate would fidget twice as fast as
-    // the pet breathes awake; a sleep loop keeps the loop's length instead.
-    expect(petFrameMs(layout)).toBe(Math.round(1100 / 3));
+  it("holds a standing pet still between blinks, and only a standing one", () => {
+    expect(petLayout(CRAB, { state: "idle", facing: "right" }).holdMs).toBe(BLINK_EVERY_MS);
+    expect(petLayout(CRAB, { state: "waddle", facing: "right" }).holdMs).toBeUndefined();
+    expect(petLayout(CRAB, { state: "idle", thinking: true, facing: "right" }).holdMs).toBeUndefined();
   });
 
   it("holds the row's first frame when the pack declares none", () => {

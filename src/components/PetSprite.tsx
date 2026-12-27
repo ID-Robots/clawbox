@@ -25,10 +25,10 @@ import type { PetDescriptor } from '@/lib/pet-client'
 // changes), holds the first frame under reduced motion, and sleeps while the
 // desktop is hidden.
 //
-// A SLEEPING pet steps only its sleep frames (petLayout's `sequence`: the
-// pack's `sleepFrames`, or the row's first frame held). The crab sleeps on
-// `waiting`, whose frame 3 opens its eyes — stepped whole, it blinked awake
-// once a loop.
+// A STANDING pet holds its idle row's first frame and plays the row once about
+// every ten seconds (petLayout's `holdMs`): the row is the blink. A SLEEPING
+// pet holds one frame (`sequence`: the first of the pack's `sleepFrames`, or
+// the row's first). The crab sleeps on `waiting`, whose frame 3 opens its eyes.
 //
 // Two things the naive version of this got wrong, both fixed by the per-row
 // measurements in the descriptor (see src/lib/pet-sheet-metrics.ts):
@@ -69,7 +69,7 @@ function PetSpriteImpl({ pet, state, thinking, facing }: PetSpriteProps) {
   // How far below the ground line any frame of this row reaches.
   const maxOffset = Math.max(0, ...offsets)
   const stripRef = useRef<HTMLDivElement>(null)
-  useFrameSteps(stripRef, transforms, frameMs)
+  useFrameSteps(stripRef, transforms, frameMs, layout.holdMs ?? frameMs)
 
   return (
     <>
@@ -123,11 +123,12 @@ function PetSpriteImpl({ pet, state, thinking, facing }: PetSpriteProps) {
 }
 
 /**
- * Step `el`'s transform through `transforms`, one every `frameMs`. The frame
+ * Step `el`'s transform through `transforms`, one every `frameMs`, the first
+ * one held for `holdMs`. The frame
  * shown when the row changes is the row's first; under reduced motion it stays
  * there, and while the document is hidden nothing runs at all.
  */
-function useFrameSteps(ref: React.RefObject<HTMLDivElement | null>, transforms: string[], frameMs: number) {
+function useFrameSteps(ref: React.RefObject<HTMLDivElement | null>, transforms: string[], frameMs: number, holdMs: number) {
   const key = transforms.join('|')
   useEffect(() => {
     const el = ref.current
@@ -144,14 +145,14 @@ function useFrameSteps(ref: React.RefObject<HTMLDivElement | null>, transforms: 
       if (still()) return
       i = (i + 1) % frames.length
       el.style.transform = frames[i]
-      timer = setTimeout(tick, frameMs)
+      timer = setTimeout(tick, i === 0 ? holdMs : frameMs)
     }
     const resume = () => {
       if (reduce?.matches) {
         i = 0
         el.style.transform = frames[0]
       }
-      if (timer === null && !still()) timer = setTimeout(tick, frameMs)
+      if (timer === null && !still()) timer = setTimeout(tick, i === 0 ? holdMs : frameMs)
     }
     resume()
     document.addEventListener('visibilitychange', resume)
@@ -161,7 +162,7 @@ function useFrameSteps(ref: React.RefObject<HTMLDivElement | null>, transforms: 
       document.removeEventListener('visibilitychange', resume)
       reduce?.removeEventListener?.('change', resume)
     }
-  }, [ref, key, frameMs])
+  }, [ref, key, frameMs, holdMs])
 }
 
 export default memo(PetSpriteImpl)
