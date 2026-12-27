@@ -990,6 +990,15 @@ export const VOICE_SETTINGS_CHANGED_EVENT = "clawbox:voice-settings-changed";
 export const CALL_SETTINGS_CHANGED_EVENT = "clawbox:call-settings-changed";
 
 /**
+ * Somebody said the wake phrase (src/components/WakeWord.tsx). `page.tsx` opens
+ * the chat, and that chat starts the call as its own Call button would, as
+ * soon as it can (`useChatCall`). No detail.
+ */
+export const CALL_REQUEST_EVENT = "clawbox:call-request";
+/** How long that chat may take to connect before the call says why it cannot start. */
+export const CALL_REQUEST_MS = 15_000;
+
+/**
  * The ClawBox AI plan this box records moved — an upgrade or downgrade on the
  * portal while the box was running, seen by the status poll
  * (`use-clawbox-login`). What follows the plan re-reads on it: Settings → Voice

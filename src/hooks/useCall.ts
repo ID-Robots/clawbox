@@ -66,6 +66,8 @@ export interface UseCallOptions {
   /** The owner's session, and nothing else: false ends a call that is up. */
   allowed: boolean;
   engine: CallEngineId | null;
+  /** Why there is no `engine`. The Call button is not there then, but the wake phrase still is. */
+  reason?: CallErrorCode | null;
   voice: CallVoice;
   host: CallHost;
   /** Test seam. */
@@ -212,11 +214,11 @@ export function useCall(options: UseCallOptions): CallControls {
 
   const start = useCallback(() => {
     if (callRef.current || phaseRef.current !== "idle") return;
-    const { allowed, engine: engineId, host, voice, createEngine } = optionsRef.current;
+    const { allowed, engine: engineId, reason, host, voice, createEngine } = optionsRef.current;
     if (!allowed) return;
     setFailure(null);
     if (readCaptureAvailability() === "insecure") { refuse("insecure"); return; }
-    if (!engineId) { refuse("no_engine"); return; }
+    if (!engineId) { refuse(reason ?? "no_engine"); return; }
     if (typeof navigator.mediaDevices?.getUserMedia !== "function") { refuse("mic_denied"); return; }
     const line = claimCallLine();
     if (!line) { refuse("busy"); return; }

@@ -130,10 +130,24 @@ export function watchCallLine(watcher: () => void): () => void {
   return () => { lineWatchers.delete(watcher); };
 }
 
+/**
+ * Whoever holds this lock may listen for the wake phrase: one tab of a browser,
+ * however many are open. A call takes it away from that tab and keeps it, so
+ * nothing said in a call can start another one (`wake-listen.ts`).
+ */
+export const WAKE_LOCK = "clawbox-wake-word";
+function silenceWakeWord(): () => void {
+  let release = () => {};
+  const over = new Promise<void>((done) => { release = done; });
+  void globalThis.navigator?.locks?.request(WAKE_LOCK, { steal: true }, () => over).catch(() => {});
+  return release;
+}
+
 /** Take the page's one line, or null when another chat's call has it. */
 export function claimCallLine(): { release: () => void } | null {
   if (lineHolder) return null;
   const me = Symbol("call");
+  const listenAgain = silenceWakeWord();
   holdLine(me);
-  return { release: () => { if (lineHolder === me) holdLine(null); } };
+  return { release: () => { if (lineHolder === me) { holdLine(null); listenAgain(); } } };
 }

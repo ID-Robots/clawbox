@@ -1,0 +1,138 @@
+import { useSyncExternalStore } from "react";
+import { readCaptureAvailability } from "@/lib/chat-voice-input";
+import { WAKE_LOCK } from "./call-state";
+import { openWakeMic, type WakeMic } from "./wake-mic";
+import type { WakeStatus } from "./wake-store";
+import type { WakeWorkerAnswer, WakeWorkerRequest } from "./wake-worker";
+
+/**
+ * Waiting for the wake phrase, as this page does it. Until it is said there is
+ * no request that carries sound: the models are fetched, the microphone goes
+ * to the worker, and the worker answers yes.
+ */
+
+/**
+ * `off`: this page holds no microphone. `press`: the browser wants a press on
+ * the page first. The rest is why it cannot listen.
+ */
+export type WakeListening = "off" | "starting" | "listening" | "press" | "insecure" | "denied" | "no_mic" | "failed";
+
+export interface WakePage {
+  /** The owner's choice, kept in THIS browser: another one of theirs, or the box's own screen, has its own. */
+  on: boolean;
+  listening: WakeListening;
+  phrase: string;
+  /** The last sound that opened a call, until the page closes: the owner may say it was a mistake. */
+  heard: ArrayBuffer | null;
+}
+
+const ON_KEY = "clawbox-wake-word";
+const readOn = () => { try { return window.localStorage.getItem(ON_KEY) === "on"; } catch { return false; } };
+
+const OFF: WakePage = Object.freeze({ on: false, listening: "off", phrase: "", heard: null });
+let page: WakePage | null = null;
+const watchers = new Set<() => void>();
+
+const readPage = () => (page ??= { ...OFF, on: readOn() });
+export function setWakePage(change: Partial<WakePage>): void {
+  page = { ...readPage(), ...change };
+  for (const watcher of [...watchers]) watcher();
+}
+function watchPage(watcher: () => void): () => void {
+  // Turned off in another tab: off in this one too.
+  const onStorage = (event: StorageEvent) => { if (event.key === ON_KEY || event.key === null) setWakePage({ on: readOn() }); };
+  watchers.add(watcher);
+  window.addEventListener("storage", onStorage);
+  return () => { watchers.delete(watcher); window.removeEventListener("storage", onStorage); };
+}
+export const useWakePage = () => useSyncExternalStore(watchPage, readPage, () => OFF);
+
+export function switchWakeWord(on: boolean): void {
+  try { if (on) window.localStorage.setItem(ON_KEY, "on"); else window.localStorage.removeItem(ON_KEY); } catch { /* for this page only, then */ }
+  setWakePage({ on });
+}
+
+export async function readWakeWord(): Promise<WakeStatus> {
+  const res = await fetch("/setup-api/call/wake-word", { cache: "no-store" });
+  if (!res.ok) throw new Error(String(res.status));
+  return (await res.json()) as WakeStatus;
+}
+
+export const startWakeWorker = () => new Worker(new URL("./wake-worker.ts", import.meta.url), { type: "module" });
+
+export function micTrouble(err: unknown): Extract<WakeListening, "denied" | "no_mic" | "failed"> {
+  const name = err instanceof Error || err instanceof DOMException ? err.name : "";
+  if (name === "NotFoundError" || name === "OverconstrainedError") return "no_mic";
+  return name === "NotAllowedError" || name === "NotReadableError" || name === "SecurityError" ? "denied" : "failed";
+}
+
+/** From the models to the phrase, or to `signal`. The microphone is the last thing opened and the first closed. */
+async function listenOnce(signal: AbortSignal, heard: (pcm: ArrayBuffer) => void): Promise<void> {
+  setWakePage({ listening: "starting" });
+  const status = await readWakeWord();
+  if (signal.aborted) return;
+  if (!status.phrase) { setWakePage({ listening: "off" }); return; }
+  setWakePage({ phrase: status.phrase });
+  const worker = startWakeWorker();
+  const send = (request: WakeWorkerRequest, transfer: Transferable[] = []) => worker.postMessage(request, transfer);
+  let mic: WakeMic | null = null;
+  await new Promise<void>((done) => {
+    let over = false;
+    const end = (listening: WakeListening) => {
+      if (over) return;
+      over = true;
+      mic?.stop();
+      worker.terminate();
+      window.removeEventListener("pointerdown", onPress);
+      window.removeEventListener("keydown", onPress);
+      setWakePage({ listening });
+      done();
+    };
+    const onPress = () => { void mic?.resume().then(() => { if (!over) setWakePage({ listening: "listening" }); }); };
+    signal.addEventListener("abort", () => end("off"), { once: true });
+    worker.onerror = () => end("failed");
+    worker.onmessage = async ({ data }: MessageEvent<WakeWorkerAnswer>) => {
+      if (over) return;
+      if (data.t === "failed") end("failed");
+      if (data.t === "heard") { end("off"); heard(data.pcm); }
+      if (data.t !== "loaded") return;
+      try {
+        const opened = await openWakeMic(() => end("no_mic"));
+        if (over) { opened.stop(); return; }
+        mic = opened;
+        send({ t: "listen", chunks: opened.chunks, check: status.check }, [opened.chunks]);
+        setWakePage({ listening: opened.waiting ? "press" : "listening" });
+        if (!opened.waiting) return;
+        window.addEventListener("pointerdown", onPress);
+        window.addEventListener("keydown", onPress);
+      } catch (err) {
+        end(micTrouble(err));
+      }
+    };
+    send({ t: "load", version: status.version });
+  });
+}
+
+/**
+ * Listen until the phrase is said (`heard`) or `signal` ends it. Of all the
+ * tabs of a browser one listens; the others wait for it to stop, and so does
+ * this one while there is a call in another tab.
+ */
+export async function listenForPhrase(signal: AbortSignal, heard: (pcm: ArrayBuffer) => void): Promise<void> {
+  if (readCaptureAvailability() === "insecure") { setWakePage({ listening: "insecure" }); return; }
+  while (!signal.aborted) {
+    const mine = new AbortController();
+    const stop = () => mine.abort();
+    signal.addEventListener("abort", stop, { once: true });
+    try {
+      await navigator.locks.request(WAKE_LOCK, { signal }, () => listenOnce(mine.signal, heard));
+      return;
+    } catch (err) {
+      // The lock was taken for a call in another tab: stand in line for it again.
+      if (!(err instanceof DOMException && err.name === "AbortError")) { if (!signal.aborted) setWakePage({ listening: "failed" }); return; }
+    } finally {
+      mine.abort();
+      signal.removeEventListener("abort", stop);
+    }
+  }
+}

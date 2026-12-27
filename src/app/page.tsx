@@ -11,7 +11,7 @@ import { attachWebappAiBridge } from "@/lib/webapp-ai-bridge";
 import TierUpgradeCelebration from "@/components/TierUpgradeCelebration";
 import WhatsNewCard from "@/components/WhatsNewCard";
 import { UPDATES_APP_ID, UPDATES_SECTION, updatesIntoSettings } from "@/lib/updates-in-settings";
-import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, type ChatMessageDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp, handoffSettingsSection, handoffCodingDecision, notifyCodingDecisionChanged } from "@/lib/ui-events";
+import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT, CALL_REQUEST_EVENT, notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, type ChatMessageDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp, handoffSettingsSection, handoffCodingDecision, notifyCodingDecisionChanged } from "@/lib/ui-events";
 import { OPEN_AGENT_ROLE_CHAT_EVENT } from "@/lib/agent-roles";
 import { CodingDecisionNotice, DECISIONS_ROUTE, readDecisionNotice, type DecisionNoticeView } from "@/components/CodingDecisionInbox";
 // Not split off: the desktop reads its count for the icon's badge from the
@@ -150,6 +150,7 @@ import {
 } from "@/lib/phone-home-pages";
 
 
+const WakeWord = dynamic(() => import("@/components/WakeWord"), { ssr: false });
 const Mascot = dynamic(() => import("@/components/Mascot"), { ssr: false });
 
 /**
@@ -1843,7 +1844,12 @@ function ChromeDesktopInner() {
   useEffect(() => {
     const handler = () => { setChatOpen(true); setRecentsOpen(false); raiseChat(); };
     window.addEventListener(CHAT_ATTACH_EVENT, handler);
-    return () => window.removeEventListener(CHAT_ATTACH_EVENT, handler);
+    // The wake phrase: the call belongs to a chat, so that one opens and starts it.
+    window.addEventListener(CALL_REQUEST_EVENT, handler);
+    return () => {
+      window.removeEventListener(CHAT_ATTACH_EVENT, handler);
+      window.removeEventListener(CALL_REQUEST_EVENT, handler);
+    };
   }, [raiseChat]);
   // An agent role's "Chat with" in the store (TASK-3711): the chat opens on top
   // of the store, and ChatPopup opens the role's tab with its first task in
@@ -5165,6 +5171,8 @@ function ChromeDesktopInner() {
         />
         </div>
       )}
+      {/* The wake phrase, once there is a chat to call from: the owner's alone, like the Call button. */}
+      {ownerApis && settledSessionUser?.isOwner === true && <WakeWord />}
       {/* Chat tabs in windows of their own — a desktop's: a phone shows one screen at a time. */}
       {ownerApis && settledSessionUser !== undefined && !isMobile && chatWindows.map((entry) => (
         <ChatTabWindow

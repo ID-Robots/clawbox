@@ -7907,6 +7907,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     activeKey: activeTabKey ?? mainSessionKey,
     messages,
     adapter,
+    answersRequests: !pinned,
     sessionKey: () => sessionKeyRef.current,
     socket: () => wsRef.current,
     request: wsRequest,

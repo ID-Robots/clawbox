@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import CallCard from "@/components/CallCard";
 import CallEndedCard from "@/components/CallEndedCard";
 import { PhoneIcon } from "@/components/CallParts";
@@ -13,6 +13,7 @@ import { readCaptureAvailability } from "@/lib/chat-voice-input";
 import type { ChatMessage } from "@/lib/chat-history-cache";
 import type { HarnessAdapter, TurnRequest } from "@/lib/harness/transport";
 import { useTr } from "@/lib/i18n-floor";
+import { CALL_REQUEST_EVENT, CALL_REQUEST_MS } from "@/lib/ui-events";
 
 /**
  * "Call your assistant", as a chat uses it: a button for its composer, the view
@@ -55,6 +56,8 @@ export interface ChatCallOptions {
   reload: () => void;
   /** Back to the newest line, as after a typed send: what the owner says and their hanging up are theirs too. */
   scrollToBottom: () => void;
+  /** This chat answers the wake phrase (CALL_REQUEST_EVENT): one per page, or one phrase would be several calls. */
+  answersRequests?: boolean;
   /** What the chat's own turns go out with (provider, model, reasoning), read when a turn of the call is sent. */
   turnOptions?: () => Pick<TurnRequest, "provider" | "model" | "reasoning">;
 }
@@ -94,7 +97,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
   const tr = useTr();
   const optionsRef = useRef(options);
   useLayoutEffect(() => { optionsRef.current = options; });
-  const { isOwner, ready, activeKey, messages } = options;
+  const { isOwner, ready, activeKey, messages, answersRequests = false } = options;
 
   const canCall = useSyncExternalStore(noSubscription, readCanCall, () => false);
   const phone = useSyncExternalStore(subscribePhone, readPhone, () => false);
@@ -141,6 +144,8 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
   const call = useCall({
     allowed: isOwner,
     engine: readiness?.engine ?? null,
+    // No answer yet: the box or its gateway cannot be reached.
+    reason: readiness ? readiness.reason : "network",
     voice: readiness?.voice ?? DEFAULT_CALL_VOICE,
     host,
   });
@@ -160,6 +165,22 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     setCalled(name);
     start();
   }, [name, start]);
+
+  // The wake phrase is a press on Call, made once this chat is there to take it.
+  const [requestedAt, setRequestedAt] = useState<number | null>(null);
+  useEffect(() => {
+    if (!answersRequests) return;
+    const onRequest = () => setRequestedAt((at) => at ?? Date.now());
+    window.addEventListener(CALL_REQUEST_EVENT, onRequest);
+    return () => window.removeEventListener(CALL_REQUEST_EVENT, onRequest);
+  }, [answersRequests]);
+  const decided = ready && Boolean(readiness && (readiness.engine || !readiness.pending));
+  useEffect(() => {
+    if (requestedAt === null) return;
+    const timer = setTimeout(() => { setRequestedAt(null); startCall(); }, decided ? 0 : Math.max(0, requestedAt + CALL_REQUEST_MS - Date.now()));
+    return () => clearTimeout(timer);
+  }, [requestedAt, decided, startCall]);
+
   const endIn = useCallback((key: string, keepCards = false) => {
     hangUpIn(key);
     if (!keepCards) setEnded((prev) => prev.filter((one) => one.sessionKey !== key));
