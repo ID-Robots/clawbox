@@ -32,7 +32,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
-import { openFolds } from "@/tests/helpers/open-folds";
+import { openAdvanced, openFolds } from "@/tests/helpers/open-folds";
 import { translations } from "@/lib/translations";
 import CodingAgentApp from "@/components/CodingAgentApp";
 
@@ -292,16 +292,18 @@ describe("the Coding Agent app draws no inputs (the 2026-10-30 rule)", () => {
   it("the named exception: a project's Proof pack fold takes fields only after the owner taps Change", async () => {
     stubBox();
     render(<CodingAgentApp />);
-    const page = await openProject();
-    const fold = within(page).getByTestId("coding-project-proof-pack");
+    fireEvent.click(await screen.findByTestId("coding-agent-panel-nav-settings"));
+    await openAdvanced();
+    const fold = await screen.findByTestId("coding-project-proof-pack");
+    const inFold = () => fold.querySelectorAll("input, textarea, select").length;
     fireEvent.click(within(fold).getByTestId("coding-project-proof-pack-open"));
     // Unfolded and read: what is published and the screenshots are buttons.
     await within(fold).findByTestId("coding-project-proof-publish-summary");
-    expect(fields()).toEqual([]);
+    expect(inFold()).toBe(0);
     fireEvent.click(within(fold).getByTestId("coding-project-proof-command-change"));
-    expect(fields().length).toBeGreaterThan(0);
+    expect(inFold()).toBeGreaterThan(0);
     fireEvent.click(within(fold).getByTestId("coding-project-proof-command-cancel"));
-    expect(fields()).toEqual([]);
+    expect(inFold()).toBe(0);
   });
 
   it("a team's page: the chart, the tasks, the PR card and Details", async () => {

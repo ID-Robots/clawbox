@@ -758,7 +758,9 @@ describe("the machine a team member was placed on (TASK-3655)", () => {
 
   it("names the machine on its own line under the model, and in the node's name; a node with no machine is drawn as before", () => {
     const { unmount } = renderTeam({ runOf });
-    const plain = node("run-work0001").innerHTML;
+    // The id its relations are read by is new at every drawing.
+    const drawn = () => node("run-work0001").innerHTML.replace(/coding-agent-node-rel-[^"]*/g, "rel");
+    const plain = drawn();
     const plainName = node("run-work0001").getAttribute("aria-label");
     expect(document.querySelector('[data-testid="coding-agent-node-machine"]')).toBeNull();
     unmount();
@@ -773,7 +775,7 @@ describe("the machine a team member was placed on (TASK-3655)", () => {
     expect(model("run-revw0001")).toBeNull();
     expect(machine("run-revw0001")).toHaveTextContent("build-2");
     // No machine: byte for byte what it was.
-    expect(node("run-work0001").innerHTML).toBe(plain);
+    expect(drawn()).toBe(plain);
     expect(node("run-work0001").getAttribute("aria-label")).toBe(plainName);
     expect(machine("run-plan0001")).toBeNull();
     expect(machine("task:t3")).toBeNull();

@@ -1210,17 +1210,19 @@ describe("one setting write at a time", () => {
 
   it("opens a fold again for a refusal that came after it was shut", async () => {
     let release: ((r: Response) => void) | null = null;
-    stubDeferredWrites(STATUS);
+    stubDeferredWrites({ ...STATUS, autoMerge: false });
     const box = globalThis.fetch;
     vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => (init?.method === "POST" ? new Promise<Response>((done) => { release = done; }) : box(input, init))));
     await openPanel();
-    fireEvent.click(screen.getByTestId("coding-agent-auto-pr"));
-    const fold = screen.getByTestId("coding-agent-settings-pr");
-    fireEvent.click(fold);
-    expect(fold).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(screen.getByTestId("coding-agent-auto-merge"));
+    // Advanced shut over it as well: both open again.
+    fireEvent.click(screen.getByTestId("coding-agent-settings-pr"));
+    fireEvent.click(screen.getByTestId("coding-agent-settings-advanced-open"));
+    expect(screen.queryByTestId("coding-agent-settings-pr")).toBeNull();
     await waitFor(() => expect(release).not.toBeNull());
     await act(async () => { release!(json({ error: "The box said no." }, 500)); await new Promise((r) => setTimeout(r, 0)); });
     expect(await screen.findByTestId("coding-agent-refused-pr")).toHaveTextContent("The box said no.");
+    const fold = screen.getByTestId("coding-agent-settings-pr");
     expect(fold).toHaveAttribute("aria-expanded", "true");
     // It can be shut again.
     fireEvent.click(fold);
