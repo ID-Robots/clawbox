@@ -716,6 +716,8 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
   /** The page's first action (or the nap it resumes): an order comes before it. */
   const firstActionRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const draggingRef = useRef(false)
+  /** A walk is under way (`walkTo` until `standStill`). */
+  const walkingRef = useRef(false)
   const dragOffsetRef = useRef({ x: 0, y: 0 })
   // ImpactJS-style physics engine state
   const physicsRef = useRef({
@@ -946,6 +948,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
    * mascot walked on the spot in between.
    */
   const standStill = useCallback(() => {
+    walkingRef.current = false
     setState((s) => (s === 'waddle' || s === 'frenzy' ? 'idle' : s))
   }, [])
 
@@ -1087,6 +1090,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     const travelPx = (Math.abs(end - startX) / 100) * vw
     const ms = Math.min(PET_WALK_MS.max, Math.max(PET_WALK_MS.min, (travelPx / PET_WALK_SPEED_PX_S) * 1000))
     setState('waddle')
+    walkingRef.current = true
     // Drawn by the compositor where it can be, as frames where it cannot —
     // the same stroll either way (see `walkAnimated`).
     const plan: WalkPlan = { startX, target: end, ms }
@@ -1906,8 +1910,9 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
       if (isSleepingRef.current) return
       if (stateTimeout.current) clearTimeout(stateTimeout.current)
       setState('idle')
-    } else if (!isSleepingRef.current) {
-      // Resume the action loop.
+    } else if (!isSleepingRef.current && !walkingRef.current) {
+      // Resume the action loop. (Mid-walk — the assistant's, the only one the
+      // chat lets run — it goes on by itself: the walk set its next action.)
       if (stateTimeout.current) clearTimeout(stateTimeout.current)
       stateTimeout.current = setTimeout(() => doActionRef.current(), 1000)
     }

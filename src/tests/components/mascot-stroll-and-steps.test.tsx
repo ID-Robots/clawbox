@@ -741,6 +741,24 @@ describe("sent by the assistant", () => {
     expect(frames.size).toBe(0);
   });
 
+  it("reaches its end when the chat closes on the way, and the loop goes on after it", async () => {
+    const { container, rerender } = await mount({ frozen: true });
+    advance(3000);
+    order("left");
+    const walk = liveStroll();
+    rerender(<Mascot frozen={false} />);
+    advance(3000);
+    expect(walk.cancelled).toBe(false);
+    expect(walkingPicture(container)).toBe(true);
+    walk.finish();
+    expect(drawnX(container)).toBeCloseTo(5, 6);
+    // Its own next action comes, a stroll this time.
+    vi.spyOn(Math, "random").mockReturnValue(ACTION_SHARE.waddle);
+    const walks = animations.length;
+    advanceStepwise(75_000, 500);
+    expect(animations.length).toBeGreaterThan(walks);
+  });
+
   it("does not leave the owner's hand for the page's own first action", async () => {
     vi.spyOn(Math, "random").mockReturnValue(ACTION_SHARE.waddle);
     const { container } = await mount();
