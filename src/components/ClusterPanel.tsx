@@ -79,9 +79,12 @@ const AVAILABILITY_RETRIES = 8;
  * The second value is for the panel: the snapshot route itself answered that
  * there is no cluster (`{ enabled: false }`), which is as definite as the
  * availability answer, so the tab goes until System is opened again.
+ *
+ * The third is whether any definite answer has come: until then `false` only
+ * means that nobody has said yet.
  */
-export function useClusterAvailable(active: boolean): [boolean, () => void] {
-  const [available, setAvailable] = useState(false);
+export function useClusterAvailable(active: boolean): [boolean, () => void, boolean] {
+  const [available, setAvailable] = useState<boolean | null>(null);
   // Which round of asking is current: an answer, or a retry, from an older one
   // (System closed since, or the panel's own answer came first) changes nothing.
   const round = useRef(0);
@@ -132,7 +135,7 @@ export function useClusterAvailable(active: boolean): [boolean, () => void] {
     clearTimeout(retry.current);
     setAvailable(false);
   }, []);
-  return [active && available, gone];
+  return [active && available === true, gone, available !== null];
 }
 
 function fixed(n: number, digits: number, locale: string): string {

@@ -139,6 +139,21 @@ describe("Settings → Sparks (the cluster)", () => {
     expect(screen.queryByRole("heading", { name: "Resources" })).toBeNull();
   });
 
+  it("opens from a link to it, once the box has said it has a cluster", async () => {
+    handoffSettingsSection("cluster");
+    render(<SettingsApp ui={ui} />);
+    expect(await screen.findByTestId("cluster-panel")).toBeTruthy();
+  });
+
+  it("sends a link to it Home on a box without one", async () => {
+    clusterEnabled = false;
+    handoffSettingsSection("cluster");
+    render(<SettingsApp ui={ui} />);
+    await waitFor(() => expect(clusterCalls().length).toBe(1));
+    await waitFor(() => expect(screen.getByTestId("settings-nav-home").getAttribute("aria-current")).toBe("page"));
+    expect(screen.queryByTestId("cluster-panel")).toBeNull();
+  });
+
   it("takes the page away and opens Health when the cluster read says there is none after all", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

@@ -114,3 +114,22 @@ describe("Settings → Your password: a trial's password state that could not be
     expect(within(panel).queryByLabelText("Current password")).toBeNull();
   });
 });
+
+describe("Settings → Your password: the confirm window", () => {
+  it("hides the new password again each time it opens", async () => {
+    trialReads = 1;
+    handoffSettingsSection("password");
+    render(<SettingsApp ui={ui} />);
+    fireEvent.change(await screen.findByLabelText("New password"), { target: { value: "correct-horse-9" } });
+    fireEvent.change(screen.getByLabelText("Confirm new password"), { target: { value: "correct-horse-9" } });
+    const ask = () => fireEvent.click(screen.getByRole("button", { name: translations.en["settings.security.updatePassword"] }));
+    ask();
+    fireEvent.click(await screen.findByRole("button", { name: translations.en["settings.security.revealPassword"] }));
+    expect(screen.getByText("correct-horse-9")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: translations.en["cancel"] }));
+    await waitFor(() => expect(screen.queryByText("correct-horse-9")).toBeNull());
+    ask();
+    await screen.findByRole("button", { name: translations.en["settings.security.revealPassword"] });
+    expect(screen.queryByText("correct-horse-9")).toBeNull();
+  });
+});

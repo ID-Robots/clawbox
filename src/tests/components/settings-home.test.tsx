@@ -120,6 +120,16 @@ describe("Settings: the search", () => {
     expect(box).toHaveValue("");
   });
 
+  it("leaves the keys to the input method while a word is being composed", async () => {
+    serve("calm");
+    render(<SettingsApp ui={ui} />);
+    const box = screen.getByTestId("settings-search");
+    fireEvent.change(box, { target: { value: "why is it slow" } });
+    fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+    expect(box).toHaveValue("why is it slow");
+    expect(screen.queryByRole("region", { name: "Health" })).toBeNull();
+  });
+
   it("opens the page to connect an AI for whoever looked for that", async () => {
     serve("calm");
     render(<SettingsApp ui={ui} />);

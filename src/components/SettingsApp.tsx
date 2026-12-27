@@ -116,7 +116,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   // owner asks the cluster route. The route refuses the others whatever is drawn.
   const [rest, setRest] = useState(false);
   const later = rest || !(asked === "home" || (narrow && atList));
-  const [clusterAvailable, clusterGone] = useClusterAvailable(reads && owner && later);
+  const [clusterAvailable, clusterGone, clusterKnown] = useClusterAvailable(reads && owner && later);
 
   // Does this box have a monitor session to arrange (monitor mode)? Asked once;
   // every box without one answers `available: false` and has no such page. A
@@ -151,9 +151,9 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   // to the Sparks for theirs: only an answered "no" sends it to the start page.
   const page: PageId = shown(asked) ? asked : start;
   useEffect(() => {
-    if (sessionUser === undefined || shown(asked) || (asked === "linkedBoxes" && linkedBoxesOn === null)) return;
+    if (sessionUser === undefined || shown(asked) || (asked === "linkedBoxes" && linkedBoxesOn === null) || (asked === "cluster" && owner && !clusterKnown)) return;
     setPage(start);
-  }, [sessionUser, asked, shown, linkedBoxesOn, start, setPage]);
+  }, [sessionUser, asked, shown, linkedBoxesOn, owner, clusterKnown, start, setPage]);
 
   // The phone's list says what Home says, so while it is up Home is what is asked for.
   const onScreen: PageId = narrow && atList ? "home" : page;
@@ -230,6 +230,8 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
           data-testid="settings-search"
           onChange={(e) => { setQuery(e.target.value); setPicked(0); }}
           onKeyDown={(e) => {
+            // The keys of a word still being composed (Japanese, Chinese) are the input method's.
+            if (e.nativeEvent.isComposing) return;
             if (e.key === "Escape" && query) { e.preventDefault(); e.stopPropagation(); setQuery(""); }
             if (!found?.length) return;
             if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setPicked((at) => (at + (e.key === "ArrowDown" ? 1 : found.length - 1)) % found.length); }

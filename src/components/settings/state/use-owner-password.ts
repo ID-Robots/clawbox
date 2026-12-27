@@ -36,7 +36,7 @@ export function useOwnerPassword({ t, page }: SettingsContext) {
   const [sysPasswordSaving, setSysPasswordSaving] = useState(false);
   const [sysPasswordStatus, setSysPasswordStatus] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [sysPasswordConfirmOpen, setSysPasswordConfirmOpen] = useState(false);
-  const [, setSysPasswordConfirmReveal] = useState(false);
+  const [sysPasswordConfirmReveal, setSysPasswordConfirmReveal] = useState(false);
   const closeSystemPasswordConfirm = useCallback(() => {
     if (!sysPasswordSaving) setSysPasswordConfirmOpen(false);
   }, [sysPasswordSaving]);
@@ -126,6 +126,8 @@ export function useOwnerPassword({ t, page }: SettingsContext) {
     setSysPasswordStatus,
     sysPasswordConfirmOpen,
     setSysPasswordConfirmOpen,
+    sysPasswordConfirmReveal,
+    setSysPasswordConfirmReveal,
     closeSystemPasswordConfirm,
     verifyCurrentPassword,
     resetSysPasswordForm,
