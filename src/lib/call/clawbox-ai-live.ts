@@ -29,8 +29,8 @@ const FAILURE_TTL_MS = 2 * 60_000;
 /** A call nobody asked the time of yet: its page never got the answer. */
 const UNCLAIMED_MS = 30_000;
 const WATCH_MS = 5_000;
-/** No call lasts longer than this at the service: asking further ends nothing. */
-const END_GIVE_UP_MS = 30 * 60_000;
+/** The service waits this long at most for an end to be confirmed: asking further ends nothing. */
+const END_GIVE_UP_MS = 2 * 60 * 60_000;
 /** A start that got no answer may show at the service a moment later; a service that does not say is asked on. */
 const LOST_START_CHECKS_MS = [0, 4_000, 15_000, 60_000];
 /** How long a new start waits for that to be cleared up. */
@@ -160,7 +160,8 @@ function load(service: Service): Promise<void> {
       // the token, a service in trouble — leaves the box's calls as they are.
       service.live = status === 200 && typeof body.available === "boolean" ? readState(body) : undefined;
       service.ttl = service.live ? STATE_TTL_MS : status === 404 ? ABSENT_TTL_MS : FAILURE_TTL_MS;
-      if (service.live?.call) adopt(service.live.call.id, service.token);
+      // An answer from before a call ended would take that call up again.
+      if (service.live?.call && memory().service === service) adopt(service.live.call.id, service.token);
     }, () => {
       service.live = undefined;
       service.ttl = FAILURE_TTL_MS;
@@ -296,8 +297,9 @@ async function endLostStart(token: string): Promise<void> {
     if (pause) await sleep(pause);
     const said = await ask(token, "live/sessions", STATE_TIMEOUT_MS).catch(() => null);
     if (said?.status !== 200) continue;
-    const { call } = readState(said.body);
-    if (!call && pause) return;
+    const { call, reason } = readState(said.body);
+    // A call can be open there before the service can name it.
+    if (!call && pause && reason !== "call_active") return;
     if (!call) continue;
     hold(call.id, token, true);
     await endClawboxAiCall(call.id);

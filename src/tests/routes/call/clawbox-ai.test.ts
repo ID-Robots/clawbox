@@ -176,6 +176,22 @@ describe("a start", () => {
     expect(service.starts).toHaveLength(1);
   });
 
+  it("goes on being looked for while the service has a call it cannot name yet", async () => {
+    service.before = (method) => (method === "POST" ? new Promise(() => {}) : undefined);
+    const state = service.state.bind(service);
+    let named = false;
+    service.state = () => ({ ...state(), ...(named ? {} : { call: null }) });
+    const waiting = start();
+    await pass(20_000);
+    expect((await (await waiting).json()).code).toBe("try_later");
+    await pass(5_000);
+    expect(service.call).not.toBeNull();
+    named = true;
+    await pass(15_000);
+    expect(service.call).toBeNull();
+    expect(service.starts).toHaveLength(1);
+  });
+
   it("answered to a page that has gone is ended at once", async () => {
     const page = new AbortController();
     service.before = (method, path) => { if (method === "POST" && !path.endsWith("/end")) page.abort(); };
@@ -208,6 +224,13 @@ describe("an end", () => {
     expect(service.call).toBeNull();
     await pass(600_000);
     expect(service.ends).toHaveLength(4);
+  });
+
+  it("is asked for as long as the service may need to confirm it", async () => {
+    service.endsAfter = 200;
+    await end(await open());
+    await pass(110 * 60_000);
+    expect(service.call).toBeNull();
   });
 
   it("is asked for again when the service was not reached", async () => {
