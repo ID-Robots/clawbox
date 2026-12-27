@@ -21,7 +21,7 @@ interface Phrases {
 const PHRASES: readonly Phrases[] = [
   { // English
     polite: "ok|okay|alright|all right|right|so|well|yes|yeah|now|please|hey|hi|thanks|thank you|thanks a lot|thank you very much|great|good|perfect|bye|goodbye|good night|see you|see you later|that's all|that is all|that's it|we're done|i'm done|for me|immediately",
-    request: "(?:(?:can|could|will|would) you (?:please |now |just )*|you can (?:please |now |just )*|i want (?:you )?to |i(?:'d| would) like (?:you )?to |let's |go ahead and )?(?:(?:end|close|finish|stop|terminate|disconnect|drop|cut|hang up) (?:(?:the|this|our|my) )?(?:(?:phone|voice) )?call|(?:close|hang up) the phone|hang up)",
+    request: "(?:(?:can|could|will|would) you (?:please |now |just )*|you can (?:please |now |just )*|i want (?:you )?to |i(?:'d| would) like (?:you )?to |let's |go ahead and )?(?:(?:end|close|finish|stop|terminate|disconnect|drop|cut|hang up) (?:(?:the|this|our|my) )?(?:(?:(?:phone|voice) )?call|conversation)|(?:close|hang up) the phone|hang up)",
   },
   { // Bulgarian
     polite: "добре|окей|ок|ясно|да|хайде|айде|е|ами|така|моля|моля те|моля ви|благодаря|благодаря ти|благодаря ви|мерси|супер|чудесно|чао|довиждане|лека нощ|сега|веднага|вече|това е|това беше|това е всичко|това беше всичко|готово|готови сме",
@@ -29,23 +29,23 @@ const PHRASES: readonly Phrases[] = [
   },
   { // German
     polite: "ok|okay|gut|also|ja|jetzt|sofort|bitte|danke|danke schön|vielen dank|super|prima|perfekt|tschüss|tschüs|auf wiederhören|auf wiedersehen|gute nacht|das war's|das war alles|das ist alles|mal",
-    request: "leg(?:e|en sie)? (?:bitte |jetzt |mal )*auf|auflegen|(?:kannst du|könntest du|können sie|könnten sie|du kannst|sie können|ich möchte|ich will|lass uns) (?:bitte |jetzt )*(?:auflegen|(?:den anruf|das gespräch|das telefonat) (?:bitte |jetzt )*(?:beenden|schließen))|(?:beende|beenden sie|schließe|schließ|schließen sie|stoppe|stopp) (?:bitte |jetzt )*(?:den|diesen|das|dieses) (?:anruf|gespräch|telefonat)|(?:den |das )?(?:anruf|gespräch|telefonat) (?:bitte |jetzt )*beenden",
+    request: "leg(?:e|en sie)? (?:bitte |jetzt |mal )*auf|auflegen|(?:kannst du|könntest du|können sie|könnten sie|du kannst|sie können|ich möchte|ich will|lass uns) (?:bitte |jetzt )*(?:auflegen|(?:den anruf|das gespräch|das telefonat|die unterhaltung) (?:bitte |jetzt )*(?:beenden|schließen))|(?:beende|beenden sie|schließe|schließ|schließen sie|stoppe|stopp) (?:bitte |jetzt )*(?:den|diesen|das|dieses|die|diese) (?:anruf|gespräch|telefonat|unterhaltung)|(?:den |das |die )?(?:anruf|gespräch|telefonat|unterhaltung) (?:bitte |jetzt )*beenden",
   },
   { // Spanish
     polite: "ok|okay|vale|bien|bueno|muy bien|sí|ya|ahora|ahora mismo|por favor|gracias|muchas gracias|perfecto|adiós|chao|chau|hasta luego|buenas noches|eso es todo|es todo",
-    request: "(?:puedes |podrías |puede |podría |quiero |quisiera |vamos a )?(?:cuelga|cuelgue|colgar|(?:cuelga|cuelgue|colgar|termina|termine|terminar|finaliza|finalice|finalizar|acaba|acabe|acabar|corta|corte|cortar|cierra|cierre|cerrar) (?:la|esta) llamada|(?:cuelga|cuelgue|colgar) el teléfono)",
+    request: "(?:puedes |podrías |puede |podría |quiero |quisiera |vamos a )?(?:cuelga|cuelgue|colgar|(?:cuelga|cuelgue|colgar|termina|termine|terminar|finaliza|finalice|finalizar|acaba|acabe|acabar|corta|corte|cortar|cierra|cierre|cerrar) (?:la|esta) (?:llamada|conversación)|(?:cuelga|cuelgue|colgar) el teléfono)",
   },
   { // French
     polite: "ok|okay|bon|bien|très bien|d'accord|oui|alors|maintenant|tout de suite|s'il te plaît|s'il vous plaît|stp|merci|merci beaucoup|parfait|super|au revoir|salut|bonne nuit|à bientôt|c'est tout|c'est bon",
-    request: "(?:(?:peux tu|tu peux|pouvez vous|vous pouvez|pourrais tu|pourriez vous|je veux|je voudrais|j'aimerais|on peut) )?(?:raccroche|raccrochez|raccrocher|(?:raccroche|raccrochez|raccrocher) le téléphone|(?:termine|terminez|terminer|finis|finissez|finir|arrête|arrêtez|arrêter|coupe|coupez|couper|ferme|fermez|fermer|mets fin à|mettez fin à|mettre fin à) (?:l'appel|cet appel))",
+    request: "(?:(?:peux tu|tu peux|pouvez vous|vous pouvez|pourrais tu|pourriez vous|je veux|je voudrais|j'aimerais|on peut) )?(?:raccroche|raccrochez|raccrocher|(?:raccroche|raccrochez|raccrocher) le téléphone|(?:termine|terminez|terminer|finis|finissez|finir|arrête|arrêtez|arrêter|coupe|coupez|couper|ferme|fermez|fermer|mets fin à|mettez fin à|mettre fin à) (?:l'appel|cet appel|la conversation|cette conversation))",
   },
   { // Italian
     polite: "ok|okay|va bene|bene|sì|allora|adesso|ora|subito|per favore|per piacere|grazie|grazie mille|perfetto|ciao|arrivederci|buonanotte|buona notte|è tutto|questo è tutto|basta così",
-    request: "(?:(?:puoi|potresti|può|potrebbe|voglio|vorrei) )?(?:riattacca|riattacchi|riattaccare|riaggancia|riagganci|riagganciare|(?:chiudi|chiuda|chiudere|termina|termini|terminare|finisci|finire|interrompi|interrompa|interrompere) (?:la|questa) (?:chiamata|telefonata))",
+    request: "(?:(?:puoi|potresti|può|potrebbe|voglio|vorrei) )?(?:riattacca|riattacchi|riattaccare|riaggancia|riagganci|riagganciare|(?:chiudi|chiuda|chiudere|termina|termini|terminare|finisci|finire|interrompi|interrompa|interrompere) (?:la|questa) (?:chiamata|telefonata|conversazione))",
   },
   { // Japanese, without its spaces
     polite: "ok|はい|うん|じゃあ|じゃ|では|それでは|それじゃ|もう|今すぐ|お願いします|お願い|ありがとう|ありがとうございます|ありがとうございました|さようなら|バイバイ|またね|おやすみ|おやすみなさい|以上です",
-    request: "(?:電話|通話|この電話|この通話)を?(?:切って|切る|終了して|終了|終えて|終わらせて|終わりにして)(?:ください|下さい|くれる|くれ|もらえますか|くれますか|いいよ)?",
+    request: "(?:この)?(?:電話|通話|会話)を?(?:切って|切る|終了して|終了|終えて|終わらせて|終わりにして)(?:ください|下さい|くれる|くれ|もらえますか|くれますか|いいよ)?",
   },
   { // Dutch
     polite: "ok|oké|okay|goed|prima|ja|nu|meteen|alsjeblieft|alstublieft|graag|dank je|dank je wel|bedankt|dank u|perfect|dag|doei|tot ziens|tot straks|welterusten|dat was het|dat was alles|dat is alles",
@@ -57,7 +57,7 @@ const PHRASES: readonly Phrases[] = [
   },
   { // Chinese, simplified and traditional
     polite: "ok|好|好的|好了|行|可以了|嗯|那|现在|現在|马上|馬上|请|請|谢谢|謝謝|谢谢你|謝謝你|再见|再見|拜拜|晚安|就这样|就這樣|没事了|沒事了",
-    request: "(?:请|請|你可以|可以|帮我|幫我|我想|我要)?(?:(?:挂断|掛斷|结束|結束|关闭|關閉)(?:这个|這個|这次|這次)?(?:电话|電話|通话|通話)|挂断|掛斷|挂电话|掛電話|把(?:电话|電話)(?:挂了|掛了|挂断|掛斷|挂掉|掛掉))(?:吧|了吧)?",
+    request: "(?:请|請|你可以|可以|帮我|幫我|我想|我要)?(?:(?:挂断|掛斷|结束|結束|关闭|關閉)(?:这个|這個|这次|這次)?(?:电话|電話|通话|通話|对话|對話)|挂断|掛斷|挂电话|掛電話|把(?:电话|電話)(?:挂了|掛了|挂断|掛斷|挂掉|掛掉))(?:吧|了吧)?",
   },
 ];
 
