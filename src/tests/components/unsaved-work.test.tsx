@@ -34,6 +34,24 @@ describe("words typed into a window", () => {
   });
 });
 
+describe("a frame that says nothing", () => {
+  it("counts once the person was in it, by a click straight from another frame too", async () => {
+    render(<div><div data-testid="one"><iframe title="one" /></div><div data-testid="two"><iframe title="two" /></div><div data-testid="three"><iframe title="three" /></div></div>);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    screen.getByTitle("one").focus();
+    fireEvent.blur(window);
+    // From frame to frame this page is told nothing.
+    screen.getByTitle("two").focus();
+    vi.advanceTimersByTime(600);
+    screen.getByTitle("two").blur();
+    fireEvent.focus(window);
+    vi.useRealTimers();
+    await expect(unsavedIn(screen.getByTestId("one"))).resolves.toBe("unseen");
+    await expect(unsavedIn(screen.getByTestId("two"))).resolves.toBe("unseen");
+    await expect(unsavedIn(screen.getByTestId("three"))).resolves.toBeNull();
+  });
+});
+
 describe("the Files editor", () => {
   it("says so itself: a change not saved counts, a saved one does not", async () => {
     window.localStorage.setItem("clawbox.files.viewMode", "grid");

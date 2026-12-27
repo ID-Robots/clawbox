@@ -7,6 +7,7 @@ import { askDesktop, holdLine, resetDesktopLines, type LineHello } from "@/lib/d
 import { setDeskScreens } from "@/lib/desktop-screens";
 import { snapshotDesktop, type DesktopState } from "@/lib/desktop-state";
 import { resetMobileBackForTests } from "@/lib/mobile-back";
+import { FRAME_WORDS_REQUEST, FRAME_WORDS_RESULT } from "@/lib/screenshot/frame-capture";
 import { _resetSessionUserForTest } from "@/lib/use-session-user";
 
 // TASK-4062: what the assistant asks of a desktop, end to end on the page. The
@@ -57,6 +58,7 @@ class FakeGatewayWs {
 }
 
 let saved: DesktopState | null = null;
+let prefs: Record<string, unknown> = {};
 let lines: LineHello[] = [];
 
 function screenSize(width: number, height: number) {
@@ -72,6 +74,7 @@ beforeEach(() => {
   setDeskScreens(null);
   window.localStorage.clear();
   saved = null;
+  prefs = { desktop_apps: ["settings", "files", "terminal", "calculator"] };
   lines = [];
   screenSize(W, H);
   Element.prototype.scrollIntoView = vi.fn();
@@ -85,7 +88,7 @@ beforeEach(() => {
       return answer(await holdLine(null, hello, init?.signal ?? new AbortController().signal) ?? {});
     }
     if (url.includes("/setup-api/desktop/state")) return answer(read ? { user: "clawbox", state: saved } : { ok: true });
-    if (url.includes("/setup-api/preferences")) return answer(read ? { desktop_apps: ["settings", "files", "terminal", "calculator"] } : { ok: true });
+    if (url.includes("/setup-api/preferences")) return answer(read ? prefs : { ok: true });
     if (url.includes("/setup-api/users/me")) return answer({ username: "clawbox", isOwner: true, multiUser: false });
     if (url.includes("/setup-api/setup/status")) return answer({ setup_complete: true });
     if (url.includes("/setup-api/harness/active")) return answer({ active: "openclaw", edition: "openclaw", activeKnown: true });
@@ -361,7 +364,7 @@ describe("windows, from the assistant", () => {
     expect(await refused({ action: "window_close", target: "files" })).toMatchObject({ code: "unsaved", message: expect.stringContaining("not closed") });
     // Minimizing takes the app off the page, and its words with it.
     expect(await refused({ action: "window_minimize", target: "files" })).toMatchObject({ code: "unsaved" });
-    expect(await did({ action: "minimize_all" })).toContain("text that may not be saved");
+    expect(await did({ action: "minimize_all" })).toContain("text that is not saved");
     expect(screen.getByTestId("files-text")).toHaveValue("half a letter");
     expect((await look()).windows[0]).toMatchObject({ holds: "unsaved text" });
 
@@ -371,6 +374,52 @@ describe("windows, from the assistant", () => {
 
     fireEvent.input(screen.getByTestId("files-text"), { target: { value: "" } });
     expect(await did({ action: "window_close", target: "files" })).toMatch(/ is closed\.$/);
+  });
+});
+
+describe("a web app's window, from the assistant", () => {
+  /** What the app in the frame says when it is asked, or silence. */
+  let held: boolean | null;
+  const frame = () => document.querySelector<HTMLIFrameElement>('iframe[title="Notes"]')!;
+
+  beforeEach(async () => {
+    prefs = { installed_apps: ["notes"], installed_meta: { notes: { name: "Notes", color: "#f97316", iconUrl: "", webappUrl: "/setup-api/webapps?app=notes" } } };
+    await desktop();
+    await did({ action: "open", target: "installed-notes" });
+    const guest = frame().contentWindow!;
+    vi.spyOn(guest, "postMessage").mockImplementation(((message: Record<string, { id: string }>) => {
+      const asked = message[FRAME_WORDS_REQUEST];
+      if (asked && held !== null) setTimeout(() => window.dispatchEvent(new MessageEvent("message", { source: guest, data: { [FRAME_WORDS_RESULT]: { id: asked.id, held } } })), 0);
+    }) as never);
+  });
+
+  it("stays while the app says a field in it holds words, and closes once it does not", async () => {
+    held = true;
+    expect(await refused({ action: "window_close", target: "Notes" })).toMatchObject({ code: "unsaved", message: expect.stringContaining("text that may not be saved") });
+    expect(await refused({ action: "window_minimize", target: "Notes" })).toMatchObject({ code: "unsaved" });
+    expect(await did({ action: "minimize_all" })).toContain("Notes stays");
+    expect((await look()).windows[0]).toMatchObject({ holds: "unsaved text" });
+    expect(frame()).toBeInTheDocument();
+    // Clicked in, and nothing typed: the app's own no is enough.
+    held = false;
+    frame().focus();
+    expect(await did({ action: "window_close", target: "Notes" })).toMatch(/ is closed\.$/);
+  });
+
+  it("closes when the app says nothing and nobody was in it, and not once somebody was", async () => {
+    held = null;
+    expect(await did({ action: "window_close", target: "Notes" })).toMatch(/ is closed\.$/);
+
+    await did({ action: "open", target: "installed-notes" });
+    // What Chrome does when the person clicks into a frame, and then beside it.
+    act(() => frame().focus());
+    fireEvent.blur(window);
+    act(() => frame().blur());
+    fireEvent.focus(window);
+    expect(await refused({ action: "window_close", target: "Notes" })).toMatchObject({ code: "unsaved", message: expect.stringContaining("cannot be seen from the desktop") });
+    expect(await refused({ action: "window_minimize", target: "Notes" })).toMatchObject({ code: "unsaved" });
+    expect(await did({ action: "minimize_all" })).toContain("Notes stays");
+    expect((await look()).windows[0]).toMatchObject({ holds: "maybe unsaved text" });
   });
 });
 

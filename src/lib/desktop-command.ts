@@ -76,7 +76,7 @@ export interface DesktopLook {
     monitor?: number;
     x?: number; y?: number; width?: number; height?: number;
     /** What closing it would lose. */
-    holds?: "unsaved text" | "a running program";
+    holds?: "unsaved text" | "maybe unsaved text" | "a running program";
   }[];
   icons: { app: string; name: string; column: number; row: number }[];
   bar: string[];

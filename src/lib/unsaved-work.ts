@@ -11,19 +11,30 @@
  * a box that still holds them count: whether they were also kept somewhere
  * cannot be told from outside, and an answer that errs costs one click.
  *
- * A web app in a frame is a page of its own: what is typed in there cannot be
- * seen from here.
+ * A web app in a frame is a page of its own that cannot be read from here, and
+ * its sandbox stays as it is. So it is asked: the box's own script in it
+ * (screenshot/frame-capture-guest.ts) says yes or no. A frame that says nothing
+ * holds its window once the person has been in it, and not before.
  */
 
 import { useEffect, useRef, type RefObject } from "react";
+import { FRAME_WORDS_REQUEST, FRAME_WORDS_RESULT } from "@/lib/screenshot/frame-capture";
 
-/** `program`: something still runs in a Terminal, which ends with its window. */
-export type UnsavedKind = "text" | "program";
+/**
+ * `program`: something still runs in a Terminal, which ends with its window.
+ * `unseen`: the person was in a frame that does not say what it holds.
+ */
+export type UnsavedKind = "text" | "unseen" | "program";
 
 type Check = () => UnsavedKind | null | Promise<UnsavedKind | null>;
 
 const guards = new Set<{ element: () => Element | null; check: Check }>();
 const typed = new WeakSet<Element>();
+/** The frames the person has been in. */
+const entered = new WeakSet<Element>();
+
+/** How long a frame has to answer: it is a page beside this one, not the network. */
+const FRAME_MS = 300;
 
 /** An app's own word on what its element holds, asked when something wants to close it. */
 export function useUnsavedGuard(ref: RefObject<Element | null>, check: Check): void {
@@ -43,14 +54,55 @@ function wordsIn(box: Element): string {
   return box instanceof HTMLTextAreaElement || box instanceof HTMLInputElement ? box.value : box.textContent ?? "";
 }
 
-/** Remembers which boxes a person typed in, for the page's life. Returns the stop. */
+/** A frame's own yes or no, or null when it says nothing. Its window alone is believed, under the id it was asked with. */
+function wordsInFrame(frame: HTMLIFrameElement): Promise<boolean | null> {
+  const id = crypto.getRandomValues(new Uint32Array(4)).join("-");
+  return new Promise((resolve) => {
+    const done = (held: boolean | null) => {
+      clearTimeout(timer);
+      window.removeEventListener("message", hear);
+      resolve(held);
+    };
+    const hear = (event: MessageEvent) => {
+      if (!event.source || event.source !== frame.contentWindow) return;
+      const said = (event.data as Record<string, { id?: unknown; held?: unknown } | undefined> | null)?.[FRAME_WORDS_RESULT];
+      if (said?.id === id && typeof said.held === "boolean") done(said.held);
+    };
+    const timer = setTimeout(() => done(null), FRAME_MS);
+    window.addEventListener("message", hear);
+    // "*": a sandboxed frame's origin cannot be named, and the question tells nothing.
+    frame.contentWindow?.postMessage({ [FRAME_WORDS_REQUEST]: { id } }, "*");
+  });
+}
+
+function noteFrame(): void {
+  if (document.activeElement instanceof HTMLIFrameElement) entered.add(document.activeElement);
+}
+
+/** Remembers which boxes a person typed in and which frames they were in, for the page's life. Returns the stop. */
 export function watchTyping(): () => void {
   const note = (event: Event) => {
     const box = event.target instanceof Element ? event.target.closest(WORDS) : null;
     if (box) typed.add(box);
   };
+  // A step into a frame takes the focus from this page. One from there into the
+  // next frame is told to nobody, so it is looked for until the focus is back.
+  let away: ReturnType<typeof setInterval> | undefined;
+  const back = () => clearInterval(away);
+  const gone = () => {
+    back();
+    noteFrame();
+    if (document.activeElement instanceof HTMLIFrameElement) away = setInterval(noteFrame, 500);
+  };
   document.addEventListener("input", note, true);
-  return () => document.removeEventListener("input", note, true);
+  window.addEventListener("blur", gone);
+  window.addEventListener("focus", back);
+  return () => {
+    back();
+    document.removeEventListener("input", note, true);
+    window.removeEventListener("blur", gone);
+    window.removeEventListener("focus", back);
+  };
 }
 
 /** What closing the window `root` would lose, or null. */
@@ -60,8 +112,16 @@ export async function unsavedIn(root: Element | null): Promise<UnsavedKind | nul
     const at = element();
     return at && root.contains(at) ? [{ at, check }] : [];
   });
-  const said = await Promise.all(inside.map(({ check }) => check()));
+  noteFrame();
+  const frames = [...root.querySelectorAll("iframe")].filter((frame) => !inside.some(({ at }) => at.contains(frame)));
+  const said = await Promise.all([
+    ...inside.map(({ check }) => check()),
+    ...frames.map(async (frame) => {
+      const held = await wordsInFrame(frame);
+      return held ? "text" : held === null && entered.has(frame) ? "unseen" : null;
+    }),
+  ]);
   if (said.includes("text")) return "text";
   const left = [...root.querySelectorAll(WORDS)].some((box) => typed.has(box) && wordsIn(box).trim() !== "" && !inside.some(({ at }) => at.contains(box)));
-  return left ? "text" : said.includes("program") ? "program" : null;
+  return left ? "text" : said.includes("unseen") ? "unseen" : said.includes("program") ? "program" : null;
 }

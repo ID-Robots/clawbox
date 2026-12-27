@@ -118,6 +118,8 @@ function windowElement(id: string): HTMLElement | null {
   return all.find((el) => el.dataset.phoneWindow === id) ?? all.find((el) => el.dataset.windowId === id) ?? null;
 }
 
+const HOLDS = { text: "unsaved text", unseen: "maybe unsaved text", program: "a running program" } as const;
+
 const CHAT_WORDS = /^(the )?(main )?(chat|assistant|clawbox)( window)?$/i;
 
 export async function runDesktopCommand(command: DesktopCommand, read: () => DeskControls): Promise<DesktopResult> {
@@ -234,7 +236,7 @@ async function look(desk: DeskControls): Promise<DesktopLook> {
           ...(win.snapped && !win.minimized ? { side: win.snapped === "top" ? "whole monitor" : win.snapped.replace("-", " ") } : {}),
           ...(!win.minimized && win.zIndex === top ? { front: true as const } : {}),
           ...(rect ? { monitor: monitorOf(rect), ...whole(rect) } : {}),
-          ...(holds ? { holds: holds === "text" ? "unsaved text" as const : "a running program" as const } : {}),
+          ...(holds ? { holds: HOLDS[holds] } : {}),
         };
       })),
       ...desk.chatWindows.map((win, i) => {
@@ -479,6 +481,9 @@ async function mayPutAway(win: DeskWindow, closing: boolean): Promise<void> {
   if (holds === "text") {
     throw new Refusal("unsaved", `${win.title} holds text that may not be saved, so it was not ${closing ? "closed" : "minimized"}. The user saves it, or puts the window away themselves.`);
   }
+  if (holds === "unseen") {
+    throw new Refusal("unsaved", `The user has been in ${win.title}, and whether something in there is unsaved cannot be seen from the desktop, so it was not ${closing ? "closed" : "minimized"}. The user puts the window away themselves.`);
+  }
   if (holds === "program" && closing) {
     throw new Refusal("unsaved", `Something may still be running in ${win.title}, and it would end with the window, so it was not closed. The user closes it themselves.`);
   }
@@ -563,12 +568,13 @@ async function minimizeAll(read: () => DeskControls): Promise<string> {
   if (open.length === 0) return "No window was open on the desktop.";
   const kept: string[] = [];
   for (const win of open) {
-    if (await unsavedIn(windowElement(win.id)) === "text") kept.push(win.title);
+    const holds = await unsavedIn(windowElement(win.id));
+    if (holds === "text" || holds === "unseen") kept.push(win.title);
     else read().minimizeWindow(win.id);
   }
   if (!await until(() => front(read()).length <= kept.length)) throw new Refusal("not_possible", `Not every window was minimized: ${listed(front(read()).map((win) => win.title))} still on the desktop.`);
   const done = open.length - kept.length;
-  const stays = kept.length ? ` ${listed(kept)} ${kept.length === 1 ? "stays: it holds" : "stay: they hold"} text that may not be saved.` : "";
+  const stays = kept.length ? ` ${listed(kept)} ${kept.length === 1 ? "stays: it" : "stay: they"} may hold text that is not saved.` : "";
   return `${done === 0 ? "No window was" : done === 1 ? "One window is" : `${done} windows are`} minimized.${stays}`;
 }
 
