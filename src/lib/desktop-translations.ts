@@ -1003,9 +1003,6 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "settings.about": "About",
     "settings.title": "Settings",
     "settings.theme.label": "Theme",
-    "settings.theme.dark": "Dark",
-    "settings.theme.light": "White",
-    "settings.theme.system": "Match this device",
     "settings.wallpaper": "Wallpaper",
     "settings.upload": "Upload",
     // The desktop's toast (src/app/page.tsx) and the standalone Settings page

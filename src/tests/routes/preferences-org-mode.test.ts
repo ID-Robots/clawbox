@@ -155,14 +155,27 @@ describe("the theme", () => {
     writeStore({ "pref:ui_theme": "light", "pref:wp_id": "aurora" });
     expect(await read("keys=ui_theme")).toEqual({});
     expect(await read("all=1")).toEqual({ wp_id: "aurora" });
-    expect((await write({ ui_theme: "system" })).status).toBe(200);
+    expect((await write({ ui_theme: "light" })).status).toBe(200);
     expect(store()["pref:ui_theme"]).toBe("light");
-    expect(await read("keys=ui_theme")).toEqual({ ui_theme: "system" });
+    expect(await read("keys=ui_theme")).toEqual({ ui_theme: "light" });
     as(OWNER);
     expect(await read("keys=ui_theme")).toEqual({ ui_theme: "light" });
     expect((await write({ ui_theme: "dark" })).status).toBe(200);
     expect(store()["pref:ui_theme"]).toBe("dark");
     expect((await write({ ui_theme: "sepia" })).status).toBe(400);
+  });
+
+  it("reads a stored \"Match this device\" as dark and keeps the rest of the same save, for the owner and anyone else", async () => {
+    writeStore({ "pref:ui_theme": "system", "pref:wp_id": "aurora", "pref:wp_opacity": 40 });
+    as(OWNER);
+    expect(await read("all=1")).toEqual({ ui_theme: "dark", wp_id: "aurora", wp_opacity: 40 });
+    // A tab opened before the update still sends the old word, in one save with others.
+    expect((await write({ ui_theme: "system", wp_id: "dunes" })).status).toBe(200);
+    expect(await read("all=1")).toEqual({ ui_theme: "dark", wp_id: "dunes", wp_opacity: 40 });
+    expect(store()["pref:ui_theme"]).toBe("dark");
+    as({ username: "alice", isOwner: false });
+    expect((await write({ ui_theme: "system" })).status).toBe(200);
+    expect(await read("keys=ui_theme")).toEqual({ ui_theme: "dark" });
   });
 
   it("is refused, not said to be saved, when the person's own store is full", async () => {

@@ -1,18 +1,17 @@
 "use client";
 
 import { useCallback, useSyncExternalStore } from "react";
-import { LIGHT_QUERY, newLook, THEMES, THEME_STORAGE_KEY, type Theme } from "@/lib/look";
+import { newLook, THEMES, THEME_STORAGE_KEY, type Theme } from "@/lib/look";
 
 /**
- * How ClawBox reads: dark (the default), light, or whatever the device is set
- * to. One value for all of it — the desktop, every app, the chat, the Vault,
+ * How ClawBox reads: dark (the default) or light. One value for all of it — the desktop, every app, the chat, the Vault,
  * the sign-in page — chosen in Settings > Look & language.
  *
  * It is each person's own and the box remembers it (`ui_theme`, the preferences
  * route keeps one per user). This browser holds a copy, for two reasons: the
  * script in the page's head puts it on <html> before the first paint, so no
  * other theme flashes by, and other tabs and the Vault's frame hear of a change
- * through `storage`. The resolved theme is `<html data-desk-theme>`.
+ * through `storage`. What is shown is `<html data-desk-theme>`.
  */
 export const DEFAULT_THEME: Theme = "dark";
 const THEME_PREFERENCE = "ui_theme";
@@ -27,17 +26,11 @@ let owed: Theme | null = null;
 let saving = false;
 /** The box did not take the last pick: it lasts until this page is loaded again. */
 let unsaved = false;
-/** The device's own setting, held: the listener is on this object and comes off no other. */
-let device: MediaQueryList | null = null;
 /** So long a save may take before the next pick is sent after all. */
 const SAVE_TIMEOUT_MS = 15_000;
 
 export function parseTheme(raw: unknown): Theme {
   return THEMES.find((theme) => theme === raw) ?? DEFAULT_THEME;
-}
-
-function lightQuery(): MediaQueryList | null {
-  return typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(LIGHT_QUERY) ?? null : null;
 }
 
 export function readTheme(): Theme {
@@ -49,15 +42,10 @@ export function readTheme(): Theme {
   }
 }
 
-export function resolveTheme(theme: Theme): "dark" | "light" {
-  if (theme !== "system") return theme;
-  return lightQuery()?.matches ? "light" : "dark";
-}
-
 /** The shipped look has one theme. */
 function apply(): void {
   if (typeof document === "undefined" || !newLook) return;
-  const shown = resolveTheme(readTheme());
+  const shown = readTheme();
   document.documentElement.dataset.deskTheme = shown;
   // A phone's own bar around the page.
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", shown === "light" ? "#f5f6f8" : "#0a0f1a");
@@ -135,15 +123,12 @@ function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   if (listeners.size === 1) {
     window.addEventListener("storage", onStorage);
-    device = lightQuery();
-    device?.addEventListener?.("change", announce);
     apply();
   }
   return () => {
     listeners.delete(listener);
     if (listeners.size > 0) return;
     window.removeEventListener("storage", onStorage);
-    device?.removeEventListener?.("change", announce);
   };
 }
 

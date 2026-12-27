@@ -25,7 +25,7 @@ One column, 720px at most, centred on the full page. The gutter is 18px, 24px an
 
 ## Colour
 
-Dark is the default, as the desktop is: near-black, darker than the desktop's slate, so the words come first. Light, or "match this device", is the choice made for all of ClawBox in Settings > Look and language (`src/lib/theme.ts`).
+Dark is the default, as the desktop is: near-black, so the words come first. Light is the choice made for all of ClawBox in Settings > Look and language (`src/lib/theme.ts`).
 
 Coral is the one accent, on both assistants: the send button, the primary answer on a card, the working mark, the caret, focus. It never colours running text except links. The other hues have one meaning each: teal is done, amber is waiting for you, red is failed or cannot be undone, blue is a fact about an account. Colour is never the only sign; there is a word or an icon beside it. Every text pair is at least 4.5:1 in both themes and the focus ring at least 3:1.
 

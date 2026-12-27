@@ -8,7 +8,6 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
-import Screensaver from "@/components/Screensaver";
 import ToastHost, { TOAST_EVENT } from "@/components/ToastHost";
 import { OPEN_APP_EVENT, OPEN_SETTINGS_SECTION_EVENT } from "@/lib/ui-events";
 import { NOTICE_AUTO_HIDE_MS } from "@/lib/use-auto-hide";
@@ -355,25 +354,6 @@ describe("ToastHost's cloud budget notice", () => {
     } finally {
       visibility.mockRestore();
     }
-  });
-
-  it("waits, unacknowledged, while the screensaver covers the desktop, and is shown once that is closed", async () => {
-    vi.useFakeTimers();
-    answer = { status: 200, notice: null };
-    render(<><ToastHost budgetNotice /><Screensaver appId="solar-system" url="/apps/solar-system/" name="Solar System" minutes={1} /></>);
-    await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
-    expect(screen.getByTestId("screensaver")).toBeInTheDocument();
-    answer = { status: 200, notice: NOTICE };
-    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
-    expect(screen.queryByText(NOTICE.message)).toBeNull();
-    expect(posts()).toHaveLength(0);
-    // The owner is back: the next ask shows it and acknowledges it.
-    act(() => { fireEvent.keyDown(document.body, { key: "a" }); });
-    expect(screen.queryByTestId("screensaver")).toBeNull();
-    await act(async () => { await vi.advanceTimersByTimeAsync(59_200); });
-    expect(screen.getByText(NOTICE.message)).toBeInTheDocument();
-    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
-    expect(posts()).toHaveLength(1);
   });
 
   it.each([

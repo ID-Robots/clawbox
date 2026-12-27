@@ -1,7 +1,6 @@
 "use client";
 
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { screensaverOnScreen } from "@/components/Screensaver";
 import { useT } from "@/lib/i18n";
 import { formatAge } from "@/lib/system-age";
 import { notifyActionLabel, parseNotifyAction, type NotifyAction } from "@/lib/notify-action";
@@ -68,7 +67,7 @@ const BUDGET_NOTICE_URL = "/setup-api/coding-agent/machines/budget/notice";
 const BUDGET_NOTICE_POLL_MS = 60_000;
 const BUDGET_NOTICE_TIMEOUT_MS = 15_000;
 const SYSTEM_AGE_URL = "/setup-api/system/age";
-/** How often a visible desktop asks whether it is the birthday: often enough to come soon after midnight or the screensaver. */
+/** How often a visible desktop asks whether it is the birthday: often enough to come soon after midnight. */
 const BIRTHDAY_POLL_MS = 5 * 60_000;
 /** When a raised notice is looked for on the screen: drawn, and its slide-in over. */
 const BUDGET_NOTICE_DRAWN_MS = 500;
@@ -82,10 +81,10 @@ interface Toast {
   budget: boolean;
 }
 
-/** Whether a toast raised now would be seen: not in a hidden tab, under the screensaver, or under an app or video in fullscreen. */
+/** Whether a toast raised now would be seen: not in a hidden tab, or under an app or video in fullscreen. */
 function toastsInSight(): boolean {
   const full = document.fullscreenElement;
-  return document.visibilityState !== "hidden" && !screensaverOnScreen() && (!full || full === document.documentElement);
+  return document.visibilityState !== "hidden" && (!full || full === document.documentElement);
 }
 
 /** Whether all of `el` is on the screen: not past its edge, and with nothing over it (looked for at nine points, inside its rounded corners). */

@@ -38,7 +38,6 @@ import { useClawboxLogin } from "@/lib/use-clawbox-login";
 import TimezoneAdopter from "@/components/TimezoneAdopter";
 import type { StoreApp } from "@/components/AppStore";
 import WebappFrame from "@/components/WebappFrame";
-import Screensaver, { SCREENSAVER_DEFAULT_MINUTES, screensaverMinutes } from "@/components/Screensaver";
 import ChatPopup, { CHAT_PANEL_GAP, type RoleTabInstall } from "@/components/ChatPopup";
 import { onPopoutPress } from "@/components/PopoutWindow";
 import { noticeLayerZIndex, PHONE_WINDOW_LAYER } from "@/lib/notice-layer";
@@ -1378,9 +1377,6 @@ function ChromeDesktopInner() {
         // route brings a box's old `desktop_open_windows` back once.
         // Mascot
         if (data.ui_mascot_hidden) setMascotHidden(true);
-        // Screensaver: Off unless the box names an app.
-        if (typeof data.ui_screensaver_app === "string" && data.ui_screensaver_app) setScreensaverAppId(data.ui_screensaver_app);
-        setScreensaverIdleMinutes(screensaverMinutes(data.ui_screensaver_minutes));
         // Chat panel dock state — a docked side panel is a deliberate layout so
         // we still restore it. The FLOATING chat popup, however, must never
         // auto-open on load: it should appear only when the user taps the crab.
@@ -1889,12 +1885,6 @@ function ChromeDesktopInner() {
     window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message } }));
   }, [t, setupChecked, setupRequired]);
 
-  // ─── Screensaver (TASK-3677) ───
-  // The installed app it shows — null is Off, which is also every box that
-  // never chose one — and after how many idle minutes.
-  const [screensaverAppId, setScreensaverAppId] = useState<string | null>(null);
-  const [screensaverIdleMinutes, setScreensaverIdleMinutes] = useState(SCREENSAVER_DEFAULT_MINUTES);
-
   // ─── Mascot visibility ───
   const [mascotHidden, setMascotHidden] = useState(false);
   useEffect(() => {
@@ -2100,10 +2090,6 @@ function ChromeDesktopInner() {
   useEffect(() => { savePreferences({ pinned_apps: pinnedOverrides }); }, [pinnedOverrides, savePreferences]);
   useEffect(() => { savePreferences({ icon_grid: iconPositions }); }, [iconPositions, savePreferences]);
   useEffect(() => { savePreferences({ ui_mascot_hidden: mascotHidden ? 1 : 0 }); }, [mascotHidden, savePreferences]);
-  // "" is Off. A box that never chose keeps the defaults, so nothing is written for it.
-  // One key per write: a delay change must not carry this tab's app over another tab's Off.
-  useEffect(() => { savePreferences({ ui_screensaver_app: screensaverAppId ?? "" }); }, [screensaverAppId, savePreferences]);
-  useEffect(() => { savePreferences({ ui_screensaver_minutes: screensaverIdleMinutes }); }, [screensaverIdleMinutes, savePreferences]);
   // The dock width the desktop restores is the last one the chat had while it
   // was OPEN. ChatPopup leaves panel mode whenever it closes — the X, Escape, a
   // tap on the crab — and reports a width of 0 on the way out; persisting that
@@ -4227,16 +4213,6 @@ function ChromeDesktopInner() {
     [allApps],
   );
   const liveWallpaperApp = (liveWallpaper && liveWallpaperApps.find((a) => a.id === liveWallpaper)) || null;
-  // What the screensaver can show: the installed apps that have a page.
-  const screensaverApps = useMemo(
-    () => installedApps
-      .filter((id) => !!installedMeta[id]?.webappUrl)
-      .map((id) => ({ id, name: installedMeta[id].name || id })),
-    [installedApps, installedMeta],
-  );
-  // The chosen app while it is still one of them; uninstalled is Off.
-  const screensaverApp = screensaverApps.find((a) => a.id === screensaverAppId) ?? null;
-
   // The desktop's appearance as Settings shows and changes it, as ONE value per
   // change of it. Handed to Settings windows only (see DesktopWindow): built
   // inline on every desktop render, it was a new object each time, and the
@@ -4259,13 +4235,6 @@ function ChromeDesktopInner() {
     liveWallpaperId: liveWallpaperApp?.id ?? "",
     liveWallpaperApps,
     onLiveWallpaperChange: setLiveWallpaper,
-    screensaver: {
-      appId: screensaverApp?.id ?? null,
-      minutes: screensaverIdleMinutes,
-      apps: screensaverApps,
-      onAppChange: setScreensaverAppId,
-      onMinutesChange: setScreensaverIdleMinutes,
-    },
     onWallpaperUpload: () => wallpaperInputRef.current?.click(),
     onCustomWallpaperDelete: (idx: number) => {
       // Same as the upload above: outside the updater, and off the
@@ -4295,7 +4264,7 @@ function ChromeDesktopInner() {
       if (wallpaperId === null) return;
       setWallpaperId(wallpaperIdAfterDelete(wallpaperId, idx, before, persistableFallbackWallpaperId));
     },
-  }), [renderedWallpaperId, wpFit, wpBgColor, paintedWpOpacity, mascotHidden, screensaverApp, screensaverIdleMinutes, screensaverApps, wallpapers, customWallpapers, storeCustomWallpapers, wallpaperId, persistableFallbackWallpaperId, liveWallpaperApp, liveWallpaperApps, setLiveWallpaper]);
+  }), [renderedWallpaperId, wpFit, wpBgColor, paintedWpOpacity, mascotHidden, wallpapers, customWallpapers, storeCustomWallpapers, wallpaperId, persistableFallbackWallpaperId, liveWallpaperApp, liveWallpaperApps, setLiveWallpaper]);
 
   // The desktop's side of every window, one value for the page's life — every
   // member is a callback with one identity — so a window's memo (DesktopWindow,
@@ -5725,12 +5694,6 @@ function ChromeDesktopInner() {
         );
       })()}
 
-      <Screensaver
-        appId={screensaverApp?.id ?? null}
-        url={screensaverApp ? installedMeta[screensaverApp.id]?.webappUrl ?? null : null}
-        name={screensaverApp?.name ?? ""}
-        minutes={screensaverIdleMinutes}
-      />
     </div>
   );
 }
