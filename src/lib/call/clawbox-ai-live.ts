@@ -311,6 +311,8 @@ async function endLostStart(token: string): Promise<void> {
     // A call can be open there before the service can name it.
     if (!call && pause && reason !== "call_active") return;
     if (!call) continue;
+    // Another page's, from before that start: it goes on.
+    if (memory().held.has(call.id)) return;
     hold(call.id, token, true);
     await endClawboxAiCall(call.id);
     return;

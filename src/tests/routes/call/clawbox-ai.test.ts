@@ -192,6 +192,17 @@ describe("a start", () => {
     expect(service.starts).toHaveLength(1);
   });
 
+  it("that is lost does not end the call another page is in", async () => {
+    const { id } = await (await start()).json();
+    await state(id);
+    const back = loseAnswers();
+    expect((await start()).status).toBe(503);
+    back();
+    await pass(30_000);
+    expect(service.call?.id).toBe(id);
+    expect(service.ends).toEqual([]);
+  });
+
   it("goes on being looked for while the service has a call it cannot name yet", async () => {
     service.before = (method) => (method === "POST" ? new Promise(() => {}) : undefined);
     const state = service.state.bind(service);
