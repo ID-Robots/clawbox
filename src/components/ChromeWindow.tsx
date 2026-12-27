@@ -53,6 +53,8 @@ interface ChromeWindowProps {
   rightInset?: number;
   /** The strip a chat docked to the LEFT takes, as `rightInset` is the right-hand one's. */
   leftInset?: number;
+  /** Keeps the window centred in the free desktop, at the size it opened with, until the owner moves or resizes it (PopoutWindow). */
+  centred?: boolean;
   /** Bumped by the desktop when something asks for this window maximized; each new value maximizes. */
   maximizeSignal?: number;
   /**
@@ -143,6 +145,7 @@ function ChromeWindow({
   minimized = false,
   rightInset = 0,
   leftInset = 0,
+  centred = false,
   maximizeSignal,
   initialMaximized = false,
   initialSnapped = null,
@@ -232,6 +235,10 @@ function ChromeWindow({
   const prevMinimizedRef = useRef(minimized);
   const rightInsetRef = useRef(rightInset);
   const leftInsetRef = useRef(leftInset);
+  // The size a `centred` window opened with, fitted again each time the free
+  // desktop changes; null from the owner's first move or resize of it on.
+  const [openedWith] = useState(() => (centred ? initialSize || getSavedSize(appId, defaultWidth, defaultHeight) : null));
+  const centredSizeRef = useRef(openedWith);
   // Read through refs by the pointer listeners, so a desktop that hands a
   // fresh callback on every render does not tear down and re-add the four
   // window listeners each time (they are installed once per window).
@@ -426,6 +433,7 @@ function ChromeWindow({
       const el = windowRef.current;
 
       if (resizeRef.current.isResizing) {
+        centredSizeRef.current = null;
         const r = resizeRef.current;
         // A step of whole device pixels (`devicePx`), and minimums on them
         // too: every edge it moves stays on them, and the opposite edge stays
@@ -509,6 +517,7 @@ function ChromeWindow({
       if (el && (drag.moved || offsetX !== 0 || offsetY !== 0)) {
         if (!drag.moved) {
           drag.moved = true;
+          centredSizeRef.current = null;
           el.style.willChange = "transform";
         }
         el.style.translate = `${offsetX}px ${offsetY}px`;
@@ -754,6 +763,13 @@ function ChromeWindow({
         // The desktop's shape is external state this window synchronises to.
         setPosition((p) => (p.x === rect.x && p.y === rect.y ? p : { x: rect.x, y: rect.y }));
         setSize((s) => (s.width === rect.width && s.height === rect.height ? s : { width: rect.width, height: rect.height }));
+        return;
+      }
+      if (centredSizeRef.current) {
+        const fitted = fitWindowSize(centredSizeRef.current, rightInset, undefined, leftInset);
+        const at = getInitialPosition(fitted.width, fitted.height, rightInset, leftInset);
+        setSize((s) => (s.width === fitted.width && s.height === fitted.height ? s : fitted));
+        setPosition((p) => (p.x === at.x && p.y === at.y ? p : at));
         return;
       }
       // FIT, then place. `clampWindowPosition` keeps whatever dimensions it is

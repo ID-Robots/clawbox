@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./helpers/coverage";
-import { installClawboxMocks } from "./helpers/clawbox";
+import { installClawboxMocks, openChatPopup } from "./helpers/clawbox";
+import { installFakeGatewaySocket } from "./helpers/fake-gateway";
 
 /**
  * The desktop's "+" tile and the Create planner window (2026-11-01).
@@ -181,4 +182,46 @@ test("the brief is one live field: styled while typed, undone, composed and past
   await win.getByTestId("coding-agent-new-create").click();
   // The chat draws the Markdown it was sent.
   await expect(page.getByTestId("chat-popup")).toContainText("Чиста дума");
+});
+
+// TASK-4058: it used to be centred on the whole screen, half of it under the chat.
+test("the planner opens centred in the space a docked chat leaves, follows it, and stays where it was dragged", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await installFakeGatewaySocket(page);
+  await installClawboxMocks(page, { initialSetup: COMPLETE_SETUP, timeoutCapMs: 300_000, kvEntries: { "clawbox-mascot-hidden": "1" }, preferences: { ui_mascot_hidden: 1 } });
+  await page.route("**/setup-api/coding-agent/status", (route) =>
+    route.fulfill({ json: { enabled: true, setupComplete: true, maxTaskChars: 4000 } }),
+  );
+  await page.goto("/");
+  await openChatPopup(page);
+  await page.getByTitle("Dock to right").click();
+  await expect(page.getByTitle("Undock panel")).toBeVisible();
+  const chat = page.getByTestId("chat-popup");
+  await page.getByTestId("desktop-create-app-tile").getByRole("button").click();
+  const win = page.getByTestId("chrome-window-coding-planner");
+  await expect(win).toBeVisible();
+
+  /** How far the window's middle is from the middle of the desktop beside the chat. */
+  const offCentre = async () => {
+    const w = (await win.boundingBox())!, c = (await chat.boundingBox())!;
+    const free = c.x > 100 ? [0, c.x] : [c.x + c.width, 1600];
+    return Math.abs(Math.round(w.x + w.width / 2 - (free[0] + free[1]) / 2));
+  };
+  await expect.poll(offCentre).toBeLessThanOrEqual(2);
+  await page.getByTitle("Undock panel").click();
+  await page.getByTitle("Dock to left").click();
+  await expect.poll(async () => (await chat.boundingBox())!.x).toBeLessThan(100);
+  await expect.poll(offCentre).toBeLessThanOrEqual(2);
+
+  const bar = (await win.boundingBox())!;
+  await page.mouse.move(bar.x + 120, bar.y + 18);
+  await page.mouse.down();
+  await page.mouse.move(bar.x + 160, bar.y + 58, { steps: 6 });
+  await page.mouse.up();
+  const moved = (await win.boundingBox())!;
+  expect(Math.round(moved.x)).toBe(Math.round(bar.x + 40));
+  await page.getByTitle("Undock panel").click();
+  await page.getByTitle("Dock to right").click();
+  await expect.poll(async () => (await chat.boundingBox())!.x).toBeGreaterThan(100);
+  expect((await win.boundingBox())!.x).toBe(moved.x);
 });
