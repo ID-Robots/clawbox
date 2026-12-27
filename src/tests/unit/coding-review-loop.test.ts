@@ -794,6 +794,36 @@ describe("the review loop's watcher", () => {
     }
   });
 
+  it("tells the owner to check GitHub's auto-merge when the review loop gives up on a pull request it cannot read, its output read too (TASK-3912)", async () => {
+    review.readReviewSnapshot.mockResolvedValue({ error: "gh: could not resolve host" });
+    await boot();
+    writeRecord({ roundStartedAt: Date.now() - 61 * 60_000 });
+
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); });
+
+    expect(lib.getRun(RUN_ID)?.review?.detail).toBe("Gave up waiting: the pull request could not be read from GitHub. It may still be open. If GitHub's auto-merge is on for it, it may still merge by itself: check it on GitHub. gh: could not resolve host");
+  });
+
+  it("tells the owner to check GitHub's auto-merge when the checks-only watcher never read the pull request, its output read too (TASK-3912)", async () => {
+    vi.useFakeTimers();
+    try {
+      github.readPullRequest.mockResolvedValue({ error: "gh: could not resolve host" });
+      await boot({ coding_agent_review_rounds: 0 });
+      const rec = record();
+      const pr = { ...rec.pr, phase: "waiting", startedAt: Date.now() - 24 * 60 * 60_000 };
+      fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([{ ...rec, review: null, pr }]));
+
+      lib.resumePullRequestWatches();
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+
+      expect(lib.getRun(RUN_ID)?.pr?.phase).toBe("blocked");
+      expect(lib.getRun(RUN_ID)?.pr?.detail).toBe("Gave up waiting: the pull request could not be read from GitHub. It may still be open. If GitHub's auto-merge is on for it, it may still merge by itself: check it on GitHub. gh: could not resolve host");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("tells the owner to check GitHub's auto-merge when the review loop gives up on a pull request it cannot read and the run's output was passed over unread", async () => {
     review.readReviewSnapshot.mockResolvedValue({ error: "gh: could not resolve host" });
     await boot();

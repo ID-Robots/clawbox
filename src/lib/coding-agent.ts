@@ -12968,6 +12968,9 @@ const AUTO_MERGE_LOOK_MS = 60_000;
 /** Said after a watcher's last word when GitHub's auto-merge is still on. */
 const AUTO_MERGE_ON_NOTE = "GitHub's auto-merge is on for it, so it merges by itself the moment its required checks pass.";
 
+/** Said when a watcher gives up on a pull request it never read: whether auto-merge is on is not known then. */
+const AUTO_MERGE_UNKNOWN_NOTE = "If GitHub's auto-merge is on for it, it may still merge by itself: check it on GitHub.";
+
 /** Where reconcileAutoMerge left GitHub's auto-merge. */
 interface AutoMergeReconciled {
   /** On once it was done, or null when that is not known. */
@@ -13137,10 +13140,10 @@ function watchPullRequest(runId: string): void {
       // the evening) left the pull request "waiting" for good: pending in the
       // history, and polled again after every restart by the boot sweep.
       if (Date.now() - run.pr.startedAt >= PR_MAX_WAIT_MS) {
-        // No snapshot, so no reconciling either: over unread output the owner is
-        // told to look at GitHub's auto-merge, which may have been left on.
-        const unreadNote = reviewOutputUnread(run) ? ` ${REVIEW_OUTPUT_UNREAD} If GitHub's auto-merge is on for it, it may still merge by itself: check it on GitHub.` : "";
-        settlePr(run, "blocked", `Gave up waiting: the pull request could not be read from GitHub. It may still be open.${unreadNote} ${snapshot.error}`);
+        // No snapshot, so no reconciling either: the owner is told to look at
+        // GitHub's auto-merge, which may have been left on.
+        const unreadNote = reviewOutputUnread(run) ? ` ${REVIEW_OUTPUT_UNREAD}` : "";
+        settlePr(run, "blocked", `Gave up waiting: the pull request could not be read from GitHub. It may still be open.${unreadNote} ${AUTO_MERGE_UNKNOWN_NOTE} ${snapshot.error}`);
         prWatchers.delete(runId);
         return;
       }
@@ -13551,10 +13554,10 @@ function watchReviewLoop(runId: string): void {
       // failing (a sign-in that expired, a box offline for the evening) would
       // leave the loop polling for good, and the run pending in the history.
       if (waitedMs >= REVIEW_MAX_WAIT_MS) {
-        // No snapshot, so no reconciling: over unread output the owner is told
-        // to look at GitHub's auto-merge, as the checks-only watcher says it.
-        const unreadNote = reviewOutputUnread(run) ? ` ${REVIEW_OUTPUT_UNREAD} If GitHub's auto-merge is on for it, it may still merge by itself: check it on GitHub.` : "";
-        settleReview(run, "needs_owner", `Gave up waiting: the pull request could not be read from GitHub. It may still be open.${unreadNote} ${snapshot.error}`);
+        // No snapshot, so no reconciling: the owner is told to look at GitHub's
+        // auto-merge, as the checks-only watcher says it.
+        const unreadNote = reviewOutputUnread(run) ? ` ${REVIEW_OUTPUT_UNREAD}` : "";
+        settleReview(run, "needs_owner", `Gave up waiting: the pull request could not be read from GitHub. It may still be open.${unreadNote} ${AUTO_MERGE_UNKNOWN_NOTE} ${snapshot.error}`);
         stop();
         return;
       }
