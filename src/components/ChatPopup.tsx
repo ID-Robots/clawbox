@@ -2831,7 +2831,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     () => ({ gateway: gatewayLink, hermesContext }),
     [gatewayLink, hermesContext],
   )
-  const { adapter, capabilities: caps, harnessId, resolved: harnessLoaded } =
+  const { adapter, capabilities: caps, harnessId, resolved: harnessLoaded, refreshFacts, cloudAiLocked } =
     useHarnessAdapter(harnessWiring)
   useEffect(() => { adapterRef.current = adapter }, [adapter])
   // Is this chat on Local AI — a model on this box itself (llama.cpp or
@@ -3418,6 +3418,9 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           // switches made elsewhere: what the box runs may have changed. The
           // first handshake is not a reconnect; the open effect already read it.
           if (hasEverConnectedRef.current) refreshChatModelState()
+          // What it can do is asked every time: a gateway start can change the
+          // picture models after this chat asked.
+          refreshFacts()
           hasEverConnectedRef.current = true
 
           retryCountRef.current = 0
@@ -10319,10 +10322,11 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
 
       {/* The cloud-privacy line. Voice leaves the box: the recording goes to
           ClawBox AI to be turned into text. That has to be said on the surface
-          where it happens, not only in a settings page nobody opens. */}
+          where it happens, not only in a settings page nobody opens. Under the
+          local-only AI lock it does not happen, so nothing is said. */}
       {/* Same reason as the status row above: whoever can start a capture must
           always be able to end one. */}
-      {(voice.state === 'recording' || voice.state === 'transcribing') && (
+      {(voice.state === 'recording' || voice.state === 'transcribing') && !cloudAiLocked && (
         <div data-testid="voice-privacy" className="chat-strip" style={{ paddingTop: 0, paddingBottom: 4, fontSize: 12, color: 'var(--chat-ink-3)' }}>
           {t("chat.voice.privacy")}
         </div>

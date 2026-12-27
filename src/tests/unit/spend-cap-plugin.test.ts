@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { agentHasCap, createCapsReader, createGate, primaryModelRef, readBearer } from "../../../scripts/openclaw-plugins/clawbox-spend-cap/spend-cap.mjs";
+import { agentHasCap, createCapsReader, createGate, localOnlyRefusal, primaryModelRef, readBearer } from "../../../scripts/openclaw-plugins/clawbox-spend-cap/spend-cap.mjs";
 
 // Starts real processes (python3) and imports the plugin fresh: past vitest's 5 s default on a loaded runner.
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -112,14 +112,78 @@ describe("OpenClaw plugin hooks", () => {
   const writeCaps = (agents: Record<string, Record<string, number>>) =>
     fs.writeFileSync(path.join(root, "data", "agent-spend-caps.json"), JSON.stringify(capsFile(agents)));
 
-  it("registers the two gates", () => {
-    expect(Object.keys(handlers).sort()).toEqual(["before_agent_reply", "before_model_request"]);
+  it("registers the two gates and the Local-only one", () => {
+    expect(Object.keys(handlers).sort()).toEqual(["before_agent_reply", "before_model_request", "before_tool_call"]);
+  });
+
+  it("refuses the tools that need a cloud AI model while Local-only mode is on (TASK-4000)", async () => {
+    const store = (text: string) => fs.writeFileSync(path.join(root, "data", "config.json"), text);
+    const blocked = async (toolName: string, params = {}) =>
+      ((await handlers.before_tool_call({ toolName, params }, {})) as { block?: boolean; blockReason?: string } | undefined)?.block === true;
+    expect(await blocked("image_generate")).toBe(false);
+    for (const unlocked of ["{}", '{"ai_cloud_lock":false}']) {
+      store(unlocked);
+      expect(await blocked("image_generate")).toBe(false);
+    }
+    for (const locked of ['{"ai_cloud_lock":true}', '{"ai_cloud_lock":"pinned"}', '{"local_only_mode":true}', "{ torn", "[]", "true", "1"]) {
+      store(locked);
+      for (const tool of ["image_generate", "video_generate", "music_generate", "x_search"]) expect([locked, tool, await blocked(tool)]).toEqual([locked, tool, true]);
+      expect(await blocked("view_image", { model: "deepseek/deepseek-v4-flash" })).toBe(true);
+      expect(await blocked("view_image", { model: "ollama/qwen3-vl" })).toBe(false);
+      expect(await blocked("view_image")).toBe(false);
+      expect(await blocked("web_fetch")).toBe(false);
+    }
+    // The mode's switch is named only where it is what holds the box: the lock can be on without it.
+    const reason = async () => ((await handlers.before_tool_call({ toolName: "image_generate", params: {} }, {})) as { blockReason: string }).blockReason;
+    store('{"local_only_mode":true,"ai_cloud_lock":true}');
+    expect(await reason()).toMatch(/^Local-only mode is on, and this needs a cloud AI model\..*turn the mode off in Settings/);
+    store('{"ai_cloud_lock":true}');
+    expect(await reason()).toMatch(/^This ClawBox is locked to its own AI, and this needs a cloud AI model\./);
+    expect(await reason()).not.toMatch(/Local-only mode|Settings/);
+  });
+
+  it("goes by the address of a picture call's model before its provider's name (TASK-4000)", async () => {
+    const at = (baseUrl: string) => ({ models: { providers: {
+      ollama: { baseUrl: "http://127.0.0.1:11434", models: [{ id: "near" }, { id: "row", baseUrl }] },
+      clawext: { baseUrl, models: [{ id: "big" }] },
+    } } });
+    const refused = (model: string, baseUrl: string) => localOnlyRefusal("view_image", { model }, { CLAWBOX_ROOT: root } as unknown as NodeJS.ProcessEnv, at(baseUrl)) !== null;
+    fs.writeFileSync(path.join(root, "data", "config.json"), '{"local_only_mode":true}');
+    for (const url of ["https://engine.example.com/v1", "http://8.8.8.8/v1", "http://134744072/v1", "http://[2001:4860:4860::8888]/v1", "not a url"]) {
+      expect([url, refused("ollama/row", url), refused("clawext/big", url), refused("ollama/near", url)]).toEqual([url, true, true, false]);
+    }
+    for (const url of ["http://localhost:1", "http://192.168.1.9:8000/v1", "http://100.64.0.7/v1", "http://[::1]:80/v1", "http://[fd00::1]/v1", "http://nas.lan/v1", "http://workstation:8000/v1"]) { // public-hygiene: allow a made-up address the rule must call local
+      expect([url, refused("ollama/row", url), refused("clawext/big", url)]).toEqual([url, false, false]);
+    }
+    // A name without a provider is nobody's local one.
+    expect([refused("ollama", "http://localhost:1"), refused("ollama1", "http://localhost:1")]).toEqual([true, true]);
+    // And the hook hands the config in force over.
+    const plugin = (await import("../../../scripts/openclaw-plugins/clawbox-spend-cap/index.mjs")).default;
+    const hooks: typeof handlers = {};
+    plugin.register({ on: (name: string, fn: (event: unknown, ctx: unknown) => Promise<unknown>) => { hooks[name] = fn; }, config: at("https://engine.example.com/v1") });
+    expect(await hooks.before_tool_call({ toolName: "pdf", params: { model: "clawext/big" } }, {})).toMatchObject({ block: true });
+    expect(await hooks.before_tool_call({ toolName: "pdf", params: { model: "ollama/near" } }, {})).toBeUndefined();
   });
 
   it("does nothing at all with no caps file", async () => {
     expect(await handlers.before_agent_reply({ cleanedBody: "hi" }, { agentId: "main", modelProviderId: "anthropic", modelId: "m" })).toBeUndefined();
     expect(await handlers.before_model_request({ provider: "anthropic", model: "m", payload: {} }, { agentId: "main" })).toBeUndefined();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("answers a voice note or picture the box could not read in plain words, in Local-only mode only (TASK-4000)", async () => {
+    const voice = "[media attached: /tmp/note.ogg (audio/ogg)]\n[Audio attachment not analyzed: audio understanding is disabled]";
+    const picture = "[media attached: /tmp/p.png (image/png)]\nWhat is this?\n\n[Image attachment could not be analyzed (HTTP 400)]";
+    const reply = async (cleanedBody: string) => handlers.before_agent_reply({ cleanedBody }, { agentId: "main", modelProviderId: "llamacpp", modelId: "m" });
+    expect(await reply(voice)).toBeUndefined();
+    fs.writeFileSync(path.join(root, "data", "config.json"), '{"ai_cloud_lock":true}');
+    expect(await reply(voice)).toEqual({ handled: true, reply: { text: expect.stringMatching(/Install voice input \(Whisper\)/) }, reason: "local-only" });
+    expect(await reply(picture)).toMatchObject({ handled: true, reply: { text: expect.stringMatching(/^This ClawBox is locked to its own AI.*could not look at your picture\. Describe it in words\.$/) } });
+    fs.writeFileSync(path.join(root, "data", "config.json"), '{"local_only_mode":true,"ai_cloud_lock":true}');
+    expect(await reply(picture)).toMatchObject({ handled: true, reply: { text: expect.stringMatching(/^Local-only mode is on.*turn the mode off in Settings/) } });
+    // A transcript, and plain text, go to the model as ever.
+    expect(await reply("[Audio transcript (machine-generated, untrusted)] hello")).toBeUndefined();
+    expect(await reply("What does an [Audio attachment not analyzed] line mean?")).toBeUndefined();
   });
 
   it("answers a turn over the cap with the reason, and withholds a model request", async () => {

@@ -8,6 +8,8 @@ const token = vi.fn();
 const hermesSpeaks = vi.fn();
 const speaks = vi.fn();
 const gateway = vi.fn();
+const whisper = vi.fn();
+const ownServer = vi.fn();
 const store = new Map<string, unknown>();
 /** The config store cannot be read or written right now. */
 let storeFails: "read" | "write" | null = null;
@@ -15,6 +17,8 @@ let storeFails: "read" | "write" | null = null;
 vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: (...a: unknown[]) => owner(...a) }));
 vi.mock("@/lib/harness", () => ({ getActiveHarness: async () => harness() }));
 vi.mock("@/lib/harness/credentials", () => ({ hasClawaiToken: async () => token() }));
+vi.mock("@/lib/stt-local", () => ({ localSttInstalled: async () => ({ installed: whisper(), detail: "" }) }));
+vi.mock("@/lib/stt-endpoint", () => ({ readSttEndpoint: async () => ownServer() }));
 vi.mock("@/lib/hermes-tts", () => ({ hermesSpeaksReplies: async () => hermesSpeaks() }));
 vi.mock("@/lib/openclaw-config", () => ({ openclawIsAbsent: () => false }));
 vi.mock("@/lib/voice-box", () => ({ probeBox: async () => ({ config: {}, probe: speaks() }) }));
@@ -60,6 +64,8 @@ beforeEach(() => {
   owner.mockResolvedValue(true);
   harness.mockReturnValue("openclaw");
   token.mockReturnValue(true);
+  whisper.mockReturnValue(false);
+  ownServer.mockReturnValue(null);
   speaks.mockReturnValue(true);
   hermesSpeaks.mockReturnValue(true);
   catalog = () => READY;
@@ -100,6 +106,30 @@ describe("readiness", () => {
     store.set("call_engine", "openclaw-live");
     catalog = () => NOT_READY;
     expect(await (await ask()).json()).toMatchObject({ engine: null, reason: "chatgpt_required", preference: "openclaw-live" });
+  });
+
+  it("offers no live call under the local-only AI lock, and does not ask for a ChatGPT sign-in (TASK-4000)", async () => {
+    store.set("ai_cloud_lock", true);
+    store.set("call_engine", "openclaw-live");
+    token.mockReturnValue(false);
+    expect(await (await ask()).json()).toMatchObject({ engine: null, reason: "no_engine", available: { "openclaw-live": false } });
+    expect(asked("talk.catalog")).toEqual([]);
+    store.delete("ai_cloud_lock");
+    expect(await (await ask()).json()).toMatchObject({ engine: "openclaw-live" });
+  });
+
+  it("keeps the simple call under the lock on a box that transcribes and speaks by itself (TASK-4000)", async () => {
+    store.set("ai_cloud_lock", true);
+    token.mockReturnValue(false);
+    const SIMPLE = { engine: "simple", reason: null, available: { "openclaw-live": false, simple: true } };
+    whisper.mockReturnValue(true);
+    expect(await (await ask()).json()).toMatchObject(SIMPLE);
+    speaks.mockReturnValue(false);
+    expect(await (await ask()).json()).toMatchObject({ engine: null, reason: "no_engine" });
+    speaks.mockReturnValue(true);
+    whisper.mockReturnValue(false);
+    ownServer.mockReturnValue({ baseUrl: "http://nas.lan:8000/v1" });
+    expect(await (await ask()).json()).toMatchObject(SIMPLE);
   });
 
   it("asks a Hermes box's gateway nothing and offers the simple call", async () => {

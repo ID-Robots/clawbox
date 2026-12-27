@@ -1,9 +1,12 @@
+import { isCloudAiLocked } from "@/lib/ai-cloud-lock";
 import { getActiveHarness } from "@/lib/harness";
 import { hasClawaiToken } from "@/lib/harness/credentials";
 import { transcriptClears } from "@/lib/harness/transcript-store";
 import { hermesSpeaksReplies } from "@/lib/hermes-tts";
 import { openclawIsAbsent } from "@/lib/openclaw-config";
 import { GatewayRpcError, gatewayWsCall } from "@/lib/openclaw-gateway-ws";
+import { readSttEndpoint } from "@/lib/stt-endpoint";
+import { localSttInstalled } from "@/lib/stt-local";
 import { probeBox } from "@/lib/voice-box";
 import { buildVoiceOutputStatus, DEFAULT_VOICE_STATE } from "@/lib/voice-output";
 import { CALL_LIVE_MODEL, CALL_LIVE_PROVIDER } from "./engine";
@@ -148,22 +151,29 @@ async function canSpeak(harness: "openclaw" | "hermes"): Promise<boolean> {
   }
 }
 
+/** Under the lock the ClawBox AI credential reads as absent; the owner's own server or the box's Whisper still writes. */
+async function transcribesItself(): Promise<boolean> {
+  return (await readSttEndpoint()) !== null || (await localSttInstalled()).installed;
+}
+
 export async function readCallReadiness(
   sessionKey: string,
   { fresh = false, waitMs = CALL_READINESS_WAIT_MS }: { fresh?: boolean; waitMs?: number } = {},
 ): Promise<CallReadiness> {
   const harness = (await getActiveHarness()) === "hermes" ? "hermes" : "openclaw";
   const liveSupported = harness === "openclaw" && !openclawIsAbsent();
+  // GPT-Live is a cloud model: under the local-only lock it is neither asked for nor offered.
+  const locked = await isCloudAiLocked();
   const [settings, canTranscribe, speaks, facts] = await Promise.all([
     readCallSettings(),
-    hasClawaiToken().catch(() => false),
+    (locked && harness === "openclaw" ? transcribesItself() : hasClawaiToken()).catch(() => false),
     canSpeak(harness),
-    liveSupported
+    liveSupported && !locked
       ? liveFacts(sessionKey, waitMs, fresh)
       : Promise.resolve<LiveFacts>({ live: "unavailable", assistantName: null }),
   ]);
   const live: CallLiveState = facts?.live ?? "pending";
-  const pick = pickCallEngine({ preference: settings.preference, live, canTranscribe, canSpeak: speaks });
+  const pick = pickCallEngine({ preference: locked ? "simple" : settings.preference, live, canTranscribe, canSpeak: speaks });
   return {
     ...pick,
     pending: pick.engine === null && pick.reason === null,
