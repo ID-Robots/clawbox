@@ -3,7 +3,7 @@
 import { useRef } from "react";
 import { Button } from "@/components/kit";
 import { useT } from "@/lib/i18n";
-import { askInChat } from "@/lib/ui-events";
+import { askInChat, CHAT_MESSAGE_EVENT } from "@/lib/ui-events";
 import type { SettingsState } from "./state";
 import { diskFigure, formatBytes, localeFixed } from "./figures";
 
@@ -26,7 +26,8 @@ export default function FixButton({ warning, state, kind = "key", small }: { war
   };
   return (
     <Button kind={kind} small={small} icon="build" testId={`settings-fix-${warning}`} onClick={() => {
-      if (Date.now() - asked.current < SAME_CLICK_MS) return;
+      // No second message; the second press only lifted this window back over the chat, so the chat comes forward again.
+      if (Date.now() - asked.current < SAME_CLICK_MS) return void window.dispatchEvent(new CustomEvent(CHAT_MESSAGE_EVENT, { detail: { text: "", keep: true } }));
       asked.current = Date.now();
       askInChat(`${words()}\n\n${t("set.fix.ask")}`);
     }}>{t("set.fix")}</Button>

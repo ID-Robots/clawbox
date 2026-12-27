@@ -95,6 +95,16 @@ afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); resetHarnessCache()
 
 const CHATS = [["the popup", () => <ChatPopup isOpen onClose={() => {}} />], ["the full page", () => <ChatApp />]] as const;
 
+it("a double click asks once, and its second press brings the chat forward again with nothing to send", () => {
+  const heard: { text: string; keep?: true }[] = [];
+  const hear = (event: Event) => heard.push((event as CustomEvent).detail);
+  window.addEventListener("clawbox:chat-message", hear);
+  render(<FixButton warning="disk" state={state} />);
+  twice();
+  window.removeEventListener("clawbox:chat-message", hear);
+  expect(heard).toEqual([{ text: expect.stringMatching(WARNING), keep: true }, { text: "", keep: true }]);
+});
+
 describe.each(CHATS)("Fix, into %s", (_name, chat) => {
   const show = () => render(<><FixButton warning="disk" state={state} />{chat()}</>);
 
