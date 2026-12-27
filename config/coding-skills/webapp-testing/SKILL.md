@@ -38,12 +38,12 @@ NAME=web   # a second server: NAME=api, so that each has its own log and its own
 RUN="$CLAWBOX_RUN_ARTIFACTS_DIR/$NAME"; rm -f "$RUN.pid"
 PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 setsid sh -c 'echo $$ > "$0"; exec "$@"' "$RUN.pid" npm run dev -- --port $PORT --host 127.0.0.1 > "$RUN.log" 2>&1 &
-# `mine.sh NAME PORT`: true when everything that listens on the port belongs to the server of that name
+# `mine.sh NAME PORT`: true when every process that holds the port belongs to the server of that name
 cat > "$CLAWBOX_RUN_ARTIFACTS_DIR/mine.sh" <<'END'
 GROUP=$(cat "${0%/*}/$1.pid") && LIST=$(ss -ltnHp "sport = :$2") && [ -n "$GROUP" ] && [ -n "$LIST" ] || exit 1
 while read -r LINE; do
-  PID=$(grep -oE 'pid=[0-9]+' <<< "$LINE" | head -n 1 | cut -d= -f2)
-  [ -n "$PID" ] && [ "$(ps -o pgid= -p "$PID" | tr -d ' ')" = "$GROUP" ] || exit 1
+  PIDS=$(grep -oE 'pid=[0-9]+' <<< "$LINE" | cut -d= -f2); [ -n "$PIDS" ] || exit 1
+  for PID in $PIDS; do [ "$(ps -o pgid= -p "$PID" | tr -d ' ')" = "$GROUP" ] || exit 1; done
 done <<< "$LIST"
 END
 up() { [ -s "$RUN.pid" ] && bash "$CLAWBOX_RUN_ARTIFACTS_DIR/mine.sh" $NAME $PORT && curl -s -m 2 -o /dev/null http://127.0.0.1:$PORT; }
@@ -59,6 +59,8 @@ A backend and a frontend: the same twice with two names, backend first, and both
 2. **Find the selectors** in what rendered, not in what you expect from the source: visible text, roles, labels, ids.
 3. **Act:** fill fields and click with the browser tools, or with the project's own Playwright specs. Never drive a page key by key. A run that has neither only looks: the rendered HTML and a picture from Chrome, and the report says that the interaction was not checked.
 4. **Look again:** the result on screen is the evidence, not the click.
+
+On a server this run started, run `bash "$CLAWBOX_RUN_ARTIFACTS_DIR/mine.sh" web PORT` (its name and its port) before the first of these steps and after the last screenshot, with the browser tools too. When it fails, the page may have been another program's: report what you saw since the last time it passed as not checked.
 
 Spend the browser on ONE pass, one screenshot per state that matters: the normal case, the empty or error state, a phone width when the layout changed. Logic (parsing, sums, validation) is quicker and surer in a small script.
 
