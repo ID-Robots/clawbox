@@ -1,12 +1,14 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import CallCard from "@/components/CallCard";
 import CallEndedCard from "@/components/CallEndedCard";
 import { PhoneIcon } from "@/components/CallParts";
 import CallScreen from "@/components/CallScreen";
+import IncomingCall from "@/components/IncomingCall";
 import { useCall, type CallHost } from "@/hooks/useCall";
 import { askCallReadiness, useCallReadiness } from "@/hooks/useCallReadiness";
+import { useIncomingCall } from "@/hooks/useIncomingCall";
 import { callLinesFromHistory, type CallLine, type EndedCall } from "@/lib/call/ended-call";
 import { DEFAULT_CALL_VOICE } from "@/lib/call/engine";
 import { holdCallLine } from "@/lib/call/hold-line";
@@ -31,6 +33,12 @@ function subscribePhone(onChange: () => void): () => void {
   return () => query?.removeEventListener?.("change", onChange);
 }
 const readPhone = () => window.matchMedia?.(PHONE_QUERY)?.matches ?? false;
+
+/** From Answer to a chat that can place the call: the popup opens and its gateway answers. */
+export const RING_OPEN_MS = 20_000;
+
+/** The box puts the text of a call that was not taken into the chat a moment after it stops ringing. */
+const RING_IN_CHAT_MS = 1_500;
 
 /** The box answers from what it holds; one that does not is not waited for with a call on the line. */
 const ENGINE_NOW_MS = 5_000;
@@ -58,6 +66,11 @@ export interface ChatCallOptions {
   scrollToBottom: () => void;
   /** What the chat's own turns go out with (provider, model, reasoning), read when a turn of the call is sent. */
   turnOptions?: () => Pick<TurnRequest, "provider" | "model" | "reasoning">;
+  /**
+   * The assistant's own calls to the owner ring in this chat, and Answer opens
+   * it. One chat of a page has it: the windows of single conversations do not.
+   */
+  openToAnswer?: () => void;
 }
 
 export interface ChatCall {
@@ -110,13 +123,13 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     sessionKey: () => optionsRef.current.sessionKey(),
     socket: () => optionsRef.current.socket(),
     request: (method, params) => optionsRef.current.request(method, params),
-    sendTurn: async ({ text, idempotencyKey, sessionKey, clears }) => {
+    sendTurn: async ({ text, idempotencyKey, sessionKey, clears, rangAbout }) => {
       // The header's picks are the conversation's on screen: once the owner has
       // moved on, the call's own goes by what its session already holds.
       const onScreen = optionsRef.current.sessionKey() === sessionKey;
       const picks = onScreen ? optionsRef.current.turnOptions?.() : undefined;
       if (onScreen) optionsRef.current.scrollToBottom();
-      const result = await optionsRef.current.adapter.sendTurn({ text, attachments: [], idempotencyKey, sessionKey, ownRun: true, callerSpeaks: true, clears, ...picks });
+      const result = await optionsRef.current.adapter.sendTurn({ text, attachments: [], idempotencyKey, sessionKey, ownRun: true, callerSpeaks: true, rangAbout, clears, ...picks });
       return result.acknowledgedOnly ? { acknowledged: true } : { acknowledged: false, text: result.text };
     },
     engineNow: async (sessionKey) => {
@@ -157,12 +170,39 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
 
   const name = readiness?.assistantName ?? "ClawBox";
   const { start, hangUpIn } = call;
-  const startCall = useCallback(() => {
+  const place = useCallback((about?: string) => {
     calledIn.current.add(optionsRef.current.sessionKey());
     calledRef.current = name;
     setCalled(name);
-    start();
+    start(about);
   }, [name, start]);
+  // A press on the Call button hands its event over: nothing of it is a call's.
+  const startCall = useCallback(() => place(), [place]);
+
+  /** The owner pressed Answer: the call is placed as soon as this chat is open and can place one. */
+  const [answered, setAnswered] = useState<{ about: string; name: string; failed: boolean } | null>(null);
+  const incomingName = useRef("ClawBox");
+  const incoming = useIncomingCall({
+    enabled: isOwner && options.openToAnswer !== undefined,
+    onAnswered: (about) => {
+      setAnswered({ about, name: incomingName.current, failed: false });
+      optionsRef.current.openToAnswer?.();
+    },
+    onOver: () => { setTimeout(() => { if (optionsRef.current.ready) optionsRef.current.reload(); }, RING_IN_CHAT_MS); },
+  });
+  useEffect(() => { if (incoming.ring) incomingName.current = incoming.ring.name ?? "ClawBox"; }, [incoming.ring]);
+  const canPlace = isOwner && ready && canCall && Boolean(readiness?.engine) && call.state.phase === "idle";
+  useEffect(() => {
+    if (!answered || answered.failed) return;
+    if (canPlace) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setAnswered(null);
+      place(answered.about);
+      return;
+    }
+    const timer = setTimeout(() => setAnswered({ ...answered, failed: true }), RING_OPEN_MS);
+    return () => clearTimeout(timer);
+  }, [answered, canPlace, place]);
   const endIn = useCallback((key: string, keepCards = false) => {
     hangUpIn(key);
     if (!keepCards) setEnded((prev) => prev.filter((one) => one.sessionKey !== key));
@@ -180,7 +220,23 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     label,
     start: startCall,
     hangUpIn: endIn,
-    view: phone ? <CallScreen call={call} name={called} /> : <CallCard call={call} name={called} />,
+    view: (
+      <>
+        {phone ? <CallScreen call={call} name={called} /> : <CallCard call={call} name={called} />}
+        {(answered || incoming.ring) && (
+          <IncomingCall
+            stage={!answered ? "ringing" : answered.failed ? "failed" : "opening"}
+            name={answered?.name ?? incoming.ring?.name ?? "ClawBox"}
+            about={answered?.about ?? incoming.ring?.about ?? ""}
+            phone={phone}
+            canAnswer={canCall}
+            busy={incoming.busy}
+            onReply={incoming.reply}
+            onClose={() => setAnswered(null)}
+          />
+        )}
+      </>
+    ),
     cardsAfter: (index) => places.get(index)?.map((one) => (
       <CallEndedCard key={one.startedAt} call={one} name={one.name} loadTranscript={loadTranscript} />
     )) ?? null,

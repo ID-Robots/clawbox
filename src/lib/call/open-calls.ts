@@ -51,6 +51,9 @@ function openCalls(): OpenCall[] {
   return [...book.open.values()];
 }
 
+export const callIsUp = (): boolean => openCalls().length > 0;
+export const lastCallOverAt = (): number | null => book.overAt;
+
 /** The page's word that its call is up. Resolves when the call should end, or after `waitMs` for the page to ask again. */
 export function holdCall(callId: string, sessionKey: string, signal: AbortSignal, waitMs = CALL_HOLD_MS): Promise<{ end: boolean }> {
   const up = openCalls().length;

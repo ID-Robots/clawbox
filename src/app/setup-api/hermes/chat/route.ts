@@ -5,7 +5,8 @@ import { spawn } from "child_process";
 import fsp from "fs/promises";
 import path from "@/lib/runtime-path";
 import { StringDecoder } from "string_decoder";
-import { SPOKEN_TURN_NOTE } from "@/lib/call/engine";
+import { spokenTurnNote } from "@/lib/call/engine";
+import { RING_REASON_MAX } from "@/lib/call/ring-rules";
 import { HERMES_BIN } from "@/lib/harness";
 import {
   HERMES_AUTO_PROVIDER,
@@ -1497,6 +1498,8 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
     turnId?: string;
     /** `true` for a turn of a voice call, whose page speaks the answer: no clip is made of it. */
     callerSpeaks?: unknown;
+    /** With it: the assistant rang for this call, and this is what about. */
+    rangAbout?: unknown;
     /** How often the conversation had been cleared when that call was placed (`transcriptClears`). */
     clears?: unknown;
     /**
@@ -1941,7 +1944,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
   const documentLines = await hermesDocumentPrompt(documentPaths);
 
   const promptWithImages = [
-    body.callerSpeaks === true ? SPOKEN_TURN_NOTE : "",
+    body.callerSpeaks === true ? spokenTurnNote(typeof body.rangAbout === "string" ? body.rangAbout.slice(0, RING_REASON_MAX) : undefined) : "",
     documentLines,
     extraImages.length ? `${safeMessage}\n\n${extraImages.join("\n")}` : safeMessage,
   ].filter(Boolean).join("\n\n");

@@ -1,0 +1,213 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/** The assistant rings the owner (TASK-4064): /setup-api/call/ring, its reply and settings, and /setup-api/call/state. */
+
+const { store, owner, harness, inject, append, readiness, Unavailable } = vi.hoisted(() => ({
+  store: new Map<string, unknown>(), owner: vi.fn(), harness: vi.fn(), inject: vi.fn(), append: vi.fn(), readiness: vi.fn(),
+  Unavailable: class extends Error {},
+}));
+vi.mock("@/lib/config-store", () => ({
+  get: async (key: string) => structuredClone(store.get(key)),
+  set: async (key: string, value: unknown) => { store.set(key, structuredClone(value)); },
+}));
+vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: owner }));
+vi.mock("@/lib/mcp-token", () => ({ verifyAssistantMcpBearer: (header: string | null) => header === "Bearer assistant" }));
+vi.mock("@/lib/harness", () => ({ getActiveHarness: harness }));
+vi.mock("@/lib/harness/transcript-store", () => ({ appendTranscript: append }));
+vi.mock("@/lib/openclaw-gateway-ws", () => ({ gatewayWsSessionCall: inject, GatewayWsUnavailableError: Unavailable }));
+vi.mock("@/lib/call/readiness", () => ({ readCallReadiness: readiness }));
+
+import { POST as REPLY } from "@/app/setup-api/call/ring/reply/route";
+import { GET as RINGING, POST as RING } from "@/app/setup-api/call/ring/route";
+import { GET as SETTINGS, POST as SAVE } from "@/app/setup-api/call/ring/settings/route";
+import { GET as STATE } from "@/app/setup-api/call/state/route";
+import { callOver, holdCall, resetOpenCalls } from "@/lib/call/open-calls";
+import { RING_MS } from "@/lib/call/ring";
+import { DEFAULT_RING_SETTINGS, inQuietHours, type RingSettings } from "@/lib/call/ring-rules";
+
+const SITE = { host: "box.example", origin: "https://box.example" };
+const url = (path: string) => `https://box.example/setup-api/call/${path}`;
+const page = (path: string, body?: unknown, headers: Record<string, string> = SITE) => new Request(url(path), body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) });
+const BACKUP = { about: "The backup has failed twice.", topic: "nightly backup", kind: "urgent" };
+const ring = async (over: Partial<typeof BACKUP> = {}, authorization = "Bearer assistant") => {
+  const res = await RING(page("ring", { ...BACKUP, ...over }, { host: "box.example", authorization }));
+  return { status: res.status, ...(await res.json()) };
+};
+const ringing = async () => (await (await RINGING(page("ring"))).json()).ring as { id: string; about: string; name: string } | null;
+const reply = async (id: string, said: string) => {
+  const res = await REPLY(page("ring/reply", { id, reply: said }));
+  return { status: res.status, ...(await res.json()) };
+};
+const state = async () => (await STATE(new Request(url("state"), { headers: { authorization: "Bearer assistant" } }))).json();
+const allow = (over: Partial<RingSettings> = {}) => store.set("call_ring", { ...DEFAULT_RING_SETTINGS, enabled: true, ...over });
+const pass = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 28, 12, 0) });
+  store.clear();
+  resetOpenCalls();
+  owner.mockReset().mockResolvedValue(true);
+  harness.mockReset().mockResolvedValue("openclaw");
+  inject.mockReset().mockResolvedValue({ ok: true });
+  append.mockReset().mockResolvedValue(true);
+  readiness.mockReset().mockResolvedValue({ engine: "simple", reason: null, assistantName: "Crabby" });
+});
+afterEach(() => { vi.useRealTimers(); });
+
+describe("whether the assistant may ring", () => {
+  it("does not while the owner has not turned it on, and nothing reaches a page", async () => {
+    expect(await (await SETTINGS(page("ring/settings"))).json()).toEqual({ enabled: false, kinds: { urgent: true, job_done: true, good_news: true }, perDay: 2, quietFrom: "23:00", quietTo: "08:00" });
+    expect(await ring()).toEqual({ status: 200, ringing: false, reason: "off" });
+    expect(await ringing()).toBeNull();
+    expect(await state()).toEqual({ state: "none" });
+  });
+
+  it("rings the owner's pages when it may", async () => {
+    allow();
+    expect(await ring()).toEqual({ status: 200, ringing: true, seconds: RING_MS / 1000 });
+    expect(await ringing()).toMatchObject({ about: BACKUP.about, name: "Crabby" });
+    expect(await state()).toEqual({ state: "ringing", about: BACKUP.about });
+    expect(await ring({ topic: "disk", about: "The disk is full." })).toMatchObject({ ringing: false, reason: "ringing" });
+  });
+
+  it.each([
+    ["for a kind the owner does not want", { kinds: { urgent: false, job_done: true, good_news: true } }, "kind_off"],
+    ["in quiet hours", { quietFrom: "11:30", quietTo: "12:30" }, "quiet"],
+    ["in quiet hours over midnight", { quietFrom: "20:00", quietTo: "12:01" }, "quiet"],
+  ])("does not %s", async (_when, settings, reason) => {
+    allow(settings);
+    expect(await ring()).toMatchObject({ ringing: false, reason });
+    expect(await ringing()).toBeNull();
+  });
+
+  it("keeps the hours to the minute, and has none when both are the same", () => {
+    const at = (hour: number, minute: number) => new Date(2026, 11, 28, hour, minute);
+    const night = { quietFrom: "23:00", quietTo: "08:00" };
+    expect([at(22, 59), at(23, 0), at(3, 0), at(7, 59), at(8, 0)].map((now) => inQuietHours(now, night))).toEqual([false, true, true, true, false]);
+    expect(inQuietHours(at(8, 0), { quietFrom: "08:00", quietTo: "08:00" })).toBe(false);
+  });
+
+  it("rings once for one thing, under another name or in other words too", async () => {
+    allow({ perDay: 10 });
+    await ring();
+    await pass(RING_MS);
+    expect(await ring({ about: "It failed a third time." })).toMatchObject({ reason: "repeat" });
+    expect(await ring({ topic: "something else", about: "the backup has FAILED twice" })).toMatchObject({ reason: "repeat" });
+    expect(await ring({ topic: "disk", about: "The disk is full." })).toMatchObject({ ringing: true });
+  });
+
+  it("stops at the day's limit, missed calls counted, and starts again the next day", async () => {
+    allow();
+    for (const topic of ["one", "two"]) {
+      expect(await ring({ topic, about: topic })).toMatchObject({ ringing: true });
+      await pass(RING_MS);
+    }
+    expect(await ring({ topic: "three", about: "three" })).toMatchObject({ ringing: false, reason: "limit" });
+    await pass(24 * 60 * 60_000);
+    expect(await ring({ topic: "three", about: "three" })).toMatchObject({ ringing: true });
+  });
+
+  it("does not ring into an open call, or where no call could be made", async () => {
+    allow();
+    readiness.mockResolvedValue({ engine: null, reason: "no_engine", assistantName: null });
+    expect(await ring()).toMatchObject({ reason: "no_engine" });
+    void holdCall("call-laptop-1", "main", new AbortController().signal);
+    expect(await ring()).toMatchObject({ reason: "in_call" });
+    expect(await state()).toEqual({ state: "running" });
+  });
+
+  it("two asked for at once ring once", async () => {
+    allow();
+    const both = await Promise.all([ring(), ring({ topic: "disk", about: "The disk is full." })]);
+    expect(both.map((one) => one.ringing)).toEqual([true, false]);
+  });
+});
+
+describe("what comes of it", () => {
+  const ringId = async () => { allow(); await ring(); return (await ringing())!.id; };
+
+  it.each([["later", "later"], ["decline", "declined"], ["answer", "answered"]])("%s: it stops ringing and the text is in the chat once", async (said, outcome) => {
+    const id = await ringId();
+    expect(await reply(id, said)).toEqual({ status: 200, about: BACKUP.about });
+    await pass();
+    expect(await ringing()).toBeNull();
+    expect(inject.mock.calls).toEqual([["chat.inject", null, { message: BACKUP.about }]]);
+    expect(await state()).toMatchObject({ state: "none", last: { about: BACKUP.about, outcome, inChat: true } });
+    // The other screen, a moment later: there is no call left to open.
+    expect(await reply(id, "answer")).toMatchObject({ status: 409, code: "ring_over" });
+  });
+
+  it("missed: nobody has to ask for the text to reach the chat, and it cannot be answered after", async () => {
+    const id = await ringId();
+    await pass(RING_MS + 1_000);
+    expect(inject).toHaveBeenCalledTimes(1);
+    expect(await reply(id, "answer")).toMatchObject({ status: 409 });
+    expect(await state()).toMatchObject({ state: "missed", last: { outcome: "missed", inChat: true } });
+    // They have talked since: it is no news any more.
+    void holdCall("call-laptop-1", "main", new AbortController().signal);
+    callOver("call-laptop-1");
+    expect(await state()).toMatchObject({ state: "none", last: { outcome: "missed" } });
+  });
+
+  it("on Hermes the text goes into the box's own transcript", async () => {
+    harness.mockResolvedValue("hermes");
+    await reply(await ringId(), "decline");
+    await pass();
+    expect(append).toHaveBeenCalledWith(expect.objectContaining({ role: "assistant", text: BACKUP.about }));
+    expect(inject).not.toHaveBeenCalled();
+  });
+
+  it("does not say the text is in the chat when it is not, and puts it there once the gateway is back", async () => {
+    inject.mockRejectedValueOnce(new Unavailable("starting"));
+    await reply(await ringId(), "later");
+    await pass();
+    expect(await state()).toMatchObject({ last: { inChat: false } });
+    await pass(61_000);
+    await ringing();
+    await pass();
+    expect(inject).toHaveBeenCalledTimes(2);
+    expect(await state()).toMatchObject({ last: { inChat: true } });
+  });
+
+  it("never writes it twice when the gateway may have taken it", async () => {
+    inject.mockRejectedValue(new Error("timeout"));
+    await reply(await ringId(), "later");
+    await pass(120_000);
+    await ringing();
+    await pass();
+    expect(inject).toHaveBeenCalledTimes(1);
+    expect(await state()).toMatchObject({ last: { inChat: false } });
+  });
+});
+
+describe("whose it is", () => {
+  it("only the assistant rings and asks, only the owner sees, answers and allows", async () => {
+    allow();
+    expect(await ring({}, "Bearer coding-run")).toMatchObject({ status: 403, code: "assistant_only" });
+    expect((await STATE(new Request(url("state")))).status).toBe(403);
+    owner.mockResolvedValue(false);
+    for (const res of [await RINGING(page("ring")), await REPLY(page("ring/reply", { id: "x", reply: "answer" })), await SETTINGS(page("ring/settings")), await SAVE(page("ring/settings", DEFAULT_RING_SETTINGS))]) expect(res.status).toBe(403);
+    owner.mockResolvedValue(true);
+    const elsewhere = { host: "box.example", origin: "https://evil.example" };
+    expect((await REPLY(page("ring/reply", { id: "x", reply: "answer" }, elsewhere))).status).toBe(403);
+    expect((await SAVE(page("ring/settings", { ...DEFAULT_RING_SETTINGS, enabled: true }, elsewhere))).status).toBe(403);
+  });
+
+  it("takes one short line, a kind and a topic, and no address", async () => {
+    allow();
+    expect(await ring({ about: " " })).toMatchObject({ status: 400 });
+    expect(await ring({ about: "x".repeat(121) })).toMatchObject({ status: 400 });
+    expect(await ring({ kind: "advert" })).toMatchObject({ status: 400 });
+    await ring({ about: "The backup\nhas failed." });
+    expect(await ringing()).toMatchObject({ about: "The backup has failed." });
+  });
+
+  it("stores settings as they were sent, or not at all", async () => {
+    const wanted = { ...DEFAULT_RING_SETTINGS, enabled: true, perDay: 3, quietFrom: "22:00" };
+    expect(await (await SAVE(page("ring/settings", wanted))).json()).toEqual(wanted);
+    for (const wrong of [null, {}, { ...wanted, perDay: 0 }, { ...wanted, quietTo: "8:00" }, { ...wanted, kinds: { urgent: true } }]) {
+      expect((await SAVE(page("ring/settings", wrong))).status).toBe(400);
+    }
+    expect(store.get("call_ring")).toEqual(wanted);
+  });
+});

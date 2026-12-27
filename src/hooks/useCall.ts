@@ -95,8 +95,11 @@ export interface CallControls {
   sayHello: boolean;
   /** The last failure, until the owner closes it or calls again: 1.5 s is no time to read a sentence. */
   failure: { code: CallErrorCode; detail?: string } | null;
+  /** What the assistant rang about, while the call it was answered with is up. */
+  about: string | null;
   dismissFailure(): void;
-  start(): void;
+  /** `about`: the owner has answered a call of the assistant's, which was about this. */
+  start(about?: string): void;
   hangUp(): void;
   /** That conversation is being deleted: a call placed in it ends, any other goes on. */
   hangUpIn(sessionKey: string): void;
@@ -168,6 +171,7 @@ export function useCall(options: UseCallOptions): CallControls {
   const [fullDuplex, setFullDuplex] = useState(true);
   const [sayHello, setSayHello] = useState(false);
   const [failure, setFailure] = useState<CallControls["failure"]>(null);
+  const [about, setAbout] = useState<string | null>(null);
   const callRef = useRef<LiveCall | null>(null);
   const phaseRef = useRef(state.phase);
   const optionsRef = useRef(options);
@@ -239,11 +243,12 @@ export function useCall(options: UseCallOptions): CallControls {
     dispatch({ type: "fail", at, code });
   }, []);
 
-  const start = useCallback(() => {
+  const start = useCallback((rangAbout?: string) => {
     if (callRef.current || phaseRef.current !== "idle") return;
     const { allowed, engine: engineId, host, voice, createEngine } = optionsRef.current;
     if (!allowed) return;
     setFailure(null);
+    setAbout(rangAbout ?? null);
     if (readCaptureAvailability() === "insecure") { refuse("insecure"); return; }
     if (!engineId) { refuse("no_engine"); return; }
     if (typeof navigator.mediaDevices?.getUserMedia !== "function") { refuse("mic_denied"); return; }
@@ -352,16 +357,21 @@ export function useCall(options: UseCallOptions): CallControls {
           call.cleanups.push(() => socket.removeEventListener("close", onLost));
         }
         const gateway = socket ? gatewayFromSocket(socket, (method, params) => host.request(method, params)) : null;
+        let untold = rangAbout;
         const built = (createEngine ?? defaultEngine)(call.engineId, {
           gateway,
           voice: now?.voice ?? voice,
           host: {
             ...host,
-            sendTurn: (turn) => host.sendTurn({ ...turn, clears: now?.clears }).catch((err: unknown) => {
-              // Another window or device cleared the conversation: THIS call is over, not one placed since.
-              if (err instanceof HarnessError && err.code === "cleared") stopIf({ reason: "hangup" });
-              throw err;
-            }),
+            sendTurn: (turn) => {
+              const first = untold ? { rangAbout: untold } : {};
+              untold = undefined;
+              return host.sendTurn({ ...turn, clears: now?.clears, ...first }).catch((err: unknown) => {
+                // Another window or device cleared the conversation: THIS call is over, not one placed since.
+                if (err instanceof HarnessError && err.code === "cleared") stopIf({ reason: "hangup" });
+                throw err;
+              });
+            },
           },
         });
         call.engine = built;
@@ -373,6 +383,7 @@ export function useCall(options: UseCallOptions): CallControls {
           mic,
           output,
           signal: call.abort.signal,
+          opening: rangAbout,
           on: (event) => {
             // The engine says "listening" a moment before `start` resolves;
             // the phases leave `connecting` through `ready` alone.
@@ -454,9 +465,9 @@ export function useCall(options: UseCallOptions): CallControls {
 
   return useMemo(
     () => ({
-      state, engine, fullDuplex, sayHello, failure,
+      state, engine, fullDuplex, sayHello, failure, about,
       dismissFailure, start, hangUp, hangUpIn, toggleMute, setMinimised, interrupt, outputLevel, output,
     }),
-    [state, engine, fullDuplex, sayHello, failure, dismissFailure, start, hangUp, hangUpIn, toggleMute, setMinimised, interrupt, outputLevel, output],
+    [state, engine, fullDuplex, sayHello, failure, about, dismissFailure, start, hangUp, hangUpIn, toggleMute, setMinimised, interrupt, outputLevel, output],
   );
 }

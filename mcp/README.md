@@ -439,7 +439,8 @@ the same way the shelf shield publishes no verdict for one.
 with no `DISPLAY`, and the desktop is the VNC Xvfb, not `:0`.
 
 ### Desktop, apps and building
-`ui_open_app` · `ui_list_apps` · `ui_notify` · `call_end` · `app_search`* · `app_install`* ·
+`ui_open_app` · `ui_list_apps` · `ui_notify` · `call_end` · `call_ring` ·
+`call_state` · `app_search`* · `app_install`* ·
 `app_uninstall` · `webapp_create` · `webapp_update` · `code_project_init` ·
 `code_project_list` · `code_project_build` · `code_project_delete` (needs
 `confirm: true`)  &nbsp;&nbsp;*(\* OpenClaw only)*
@@ -460,6 +461,15 @@ asking several questions.
 8 s for that page's word that its microphone is off: only then does the tool say
 the call has ended. No call, calls on two screens, or no word from the page is an
 error that names the call's End button.
+
+`call_ring({ about, kind, topic })` rings the owner (TASK-4064): their open
+ClawBox pages show an incoming call with that one line, and Answer, Later and
+Decline. The box decides whether it rings: off by default, the kinds the owner
+allows, a daily limit, quiet hours, one ring at a time and one per matter. It
+answers at once that it is ringing, never that somebody answered; a refusal is
+an error with its reason. The line reaches the chat without the assistant,
+whatever the owner pressed. `call_state` says how things stand: `running`,
+`ringing`, `missed` or `none`, with what came of the last ring.
 
 An app `webapp_create` or `code_project_build` puts on the desktop without an
 icon gets one drawn by ClawBox AI's image model when the box is linked — after

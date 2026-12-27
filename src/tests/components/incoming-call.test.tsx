@@ -1,0 +1,216 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import CallRingSettings from "@/components/CallRingSettings";
+import { RING_OPEN_MS, useChatCall, type ChatCallOptions } from "@/components/ChatCall";
+import { RING_IDLE_POLL_MS, RING_POLL_MS } from "@/hooks/useIncomingCall";
+import type { CallEngine, CallStartOptions } from "@/lib/call/engine";
+import type { SimpleCallOptions } from "@/lib/call/engine-simple";
+import { DEFAULT_RING_SETTINGS } from "@/lib/call/ring-rules";
+import type { HarnessAdapter } from "@/lib/harness/transport";
+import { FakeMic } from "@/tests/helpers/fake-call";
+
+/** The assistant rings the owner (TASK-4064): what a chat shows, and that only the owner's tap opens a microphone. */
+
+let started: CallStartOptions | null;
+let say: SimpleCallOptions["sendTurn"];
+vi.mock("@/lib/call/engine-simple", () => ({
+  createSimpleCallEngine: (options: SimpleCallOptions): CallEngine => {
+    say = options.sendTurn;
+    return { id: "simple", fullDuplex: false, start: async (with_) => { started = with_; }, setMuted() {}, interrupt() {}, outputLevel: () => 0, stop: async () => {} };
+  },
+}));
+
+const RING = { id: "ring-1", about: "The backup has failed twice.", name: "Nova" };
+let phone = false;
+let box: { enabled: boolean; ring: typeof RING | null; replyStatus: number };
+const replies: unknown[] = [];
+const doFetch = vi.fn();
+const getUserMedia = vi.fn();
+const asked = () => doFetch.mock.calls.filter(([url]) => String(url) === "/setup-api/call/ring").length;
+const pass = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  phone = false;
+  started = null;
+  replies.length = 0;
+  box = { enabled: true, ring: RING, replyStatus: 200 };
+  Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+  Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia }, configurable: true });
+  getUserMedia.mockReset().mockImplementation(async () => new FakeMic());
+  vi.stubGlobal("MediaRecorder", class {});
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: phone && query.includes("max-width"), media: query, addEventListener() {}, removeEventListener() {} }));
+  doFetch.mockReset().mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url.includes("/call/readiness")) return Response.json({ engine: "simple", reason: null, pending: false, preference: "auto", voice: "cove", available: { "openclaw-live": false, simple: true }, liveSupported: true, assistantName: "Nova" });
+    if (url.endsWith("/ring/reply")) {
+      replies.push(JSON.parse(String(init?.body)));
+      box.ring = null;
+      return Response.json(box.replyStatus === 200 ? { about: RING.about } : { code: "ring_over" }, { status: box.replyStatus });
+    }
+    if (url.endsWith("/call/ring")) return Response.json({ enabled: box.enabled, ring: box.ring });
+    return Response.json({});
+  });
+  vi.stubGlobal("fetch", doFetch);
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+/** A chat that is shut until Answer opens it, unless told otherwise. */
+async function mountChat(overrides: Partial<ChatCallOptions> = {}) {
+  const spies = { opened: vi.fn(), reload: vi.fn(), sendTurn: vi.fn().mockResolvedValue({ text: "On it.", acknowledgedOnly: false }) };
+  let ready = false;
+  function Chat() {
+    const call = useChatCall({
+      isOwner: true, ready, activeKey: "main", messages: [], adapter: { sendTurn: spies.sendTurn } as unknown as HarnessAdapter,
+      sessionKey: () => "main", socket: () => null, request: async () => ({}), reload: spies.reload, scrollToBottom() {}, openToAnswer: spies.opened, ...overrides,
+    });
+    return <>{call.view}</>;
+  }
+  const view = render(<Chat />);
+  await pass();
+  return { ...spies, open: async () => { ready = true; view.rerender(<Chat />); await pass(); } };
+}
+
+describe.each([["phone", true], ["desktop", false]])("an incoming call on a %s", (_where, small) => {
+  beforeEach(() => { phone = small; });
+
+  it("shows who calls, one line about what, and the three answers; nothing is opened yet", async () => {
+    await mountChat();
+    const card = screen.getByRole("alertdialog");
+    expect(card.textContent).toContain("Nova");
+    expect(screen.getByTestId("ring-about").textContent).toBe(RING.about);
+    for (const id of ["ring-answer", "ring-later", "ring-decline"]) expect(screen.getByTestId(id)).toBeTruthy();
+    expect(card.contains(document.activeElement), "a key press must not answer it").toBe(false);
+    await pass(30_000);
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it("Answer opens the chat and then the call, which begins with what it was about", async () => {
+    const chat = await mountChat();
+    fireEvent.click(screen.getByTestId("ring-answer"));
+    await pass();
+    expect(replies).toEqual([{ id: RING.id, reply: "answer" }]);
+    expect(chat.opened).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alertdialog").dataset.stage).toBe("opening");
+    expect(getUserMedia, "the chat is not there yet").not.toHaveBeenCalled();
+    await chat.open();
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(started?.opening).toBe(RING.about);
+    expect(screen.getByTestId("call-about").textContent).toBe(RING.about);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    // The conversation it was answered in learns what it is about, once.
+    for (const [text, id] of [["What happened?", "k1"], ["Thanks", "k2"]]) await say({ text, idempotencyKey: id, sessionKey: "main" });
+    expect(chat.sendTurn.mock.calls.map(([turn]) => turn.rangAbout)).toEqual([RING.about, undefined]);
+  });
+
+  it.each([["ring-later", "later"], ["ring-decline", "decline"]])("%s opens no microphone, and the chat is read again for the text", async (button, said) => {
+    const chat = await mountChat({ ready: true });
+    fireEvent.click(screen.getByTestId(button));
+    await pass();
+    expect(replies).toEqual([{ id: RING.id, reply: said }]);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await pass(2_000);
+    expect(chat.reload).toHaveBeenCalled();
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+});
+
+describe("when it is not to be answered any more", () => {
+  it("goes when it stopped ringing or another screen was first, and Answer pressed too late opens nothing", async () => {
+    const chat = await mountChat({ ready: true });
+    box.replyStatus = 409;
+    fireEvent.click(screen.getByTestId("ring-answer"));
+    await pass();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(chat.opened).not.toHaveBeenCalled();
+    expect(getUserMedia).not.toHaveBeenCalled();
+    // The next one, which nobody takes.
+    box.ring = { ...RING, id: "ring-2" };
+    await pass(RING_POLL_MS);
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    chat.reload.mockClear();
+    box.ring = null;
+    await pass(RING_POLL_MS);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await pass(2_000);
+    expect(chat.reload).toHaveBeenCalledTimes(1);
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it("goes on ringing when the box did not take the answer", async () => {
+    await mountChat();
+    doFetch.mockRejectedValueOnce(new TypeError("offline"));
+    fireEvent.click(screen.getByTestId("ring-answer"));
+    await pass();
+    expect(screen.getByRole("alertdialog").dataset.stage).toBe("ringing");
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it("says so when the chat never came up after Answer", async () => {
+    await mountChat();
+    fireEvent.click(screen.getByTestId("ring-answer"));
+    await pass();
+    await pass(RING_OPEN_MS);
+    expect(screen.getByRole("alertdialog").textContent).toContain("could not be opened");
+    fireEvent.click(screen.getByTestId("ring-close"));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+});
+
+describe("where it rings", () => {
+  it.each([["for anyone but the owner", { isOwner: false }], ["in the window of a single conversation", { openToAnswer: undefined }]])("not %s: the box is not even asked", async (_who, options) => {
+    await mountChat(options);
+    expect(asked()).toBe(0);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("on a page without a microphone there is no Answer, and it says why", async () => {
+    Object.defineProperty(window, "isSecureContext", { value: false, configurable: true });
+    Object.defineProperty(navigator, "mediaDevices", { value: undefined, configurable: true });
+    await mountChat();
+    expect(screen.queryByTestId("ring-answer")).toBeNull();
+    expect(screen.getByTestId("ring-insecure").textContent).toContain("secure page");
+    expect(screen.getByTestId("ring-later")).toBeTruthy();
+  });
+
+  it("the box is hardly asked while the owner has it switched off", async () => {
+    box = { enabled: false, ring: null, replyStatus: 200 };
+    await mountChat();
+    await pass(RING_IDLE_POLL_MS - 1_000);
+    expect(asked()).toBe(1);
+  });
+});
+
+describe("Settings → Voice → Calls: the assistant calls", () => {
+  it("is off, shows what it may do once it is on, and saves every choice", async () => {
+    const saved: unknown[] = [];
+    let fail = false;
+    doFetch.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (!init?.method) return Response.json(DEFAULT_RING_SETTINGS);
+      if (fail) return new Response("", { status: 500 });
+      saved.push(JSON.parse(String(init.body)));
+      return Response.json(saved.at(-1));
+    });
+    vi.useRealTimers();
+    render(<CallRingSettings />);
+    const enabled = await screen.findByTestId("ring-enabled");
+    expect(enabled.getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByTestId("ring-kinds")).toBeNull();
+    fireEvent.click(enabled);
+    const perDay = (await screen.findByTestId("ring-per-day")) as HTMLSelectElement;
+    expect(perDay.value).toBe("2");
+    expect((screen.getByTestId("ring-quietFrom") as HTMLSelectElement).value).toBe("23:00");
+    await waitFor(() => expect(perDay.disabled).toBe(false));
+    fireEvent.click(screen.getByTestId("ring-kind-good_news"));
+    await waitFor(() => expect(perDay.disabled).toBe(false));
+    fireEvent.change(screen.getByTestId("ring-quietTo"), { target: { value: "09:00" } });
+    await waitFor(() => expect(saved).toHaveLength(3));
+    expect(saved.at(-1)).toEqual({ ...DEFAULT_RING_SETTINGS, enabled: true, kinds: { urgent: true, job_done: true, good_news: false }, quietTo: "09:00" });
+    await waitFor(() => expect(perDay.disabled).toBe(false));
+    fail = true;
+    fireEvent.change(perDay, { target: { value: "5" } });
+    expect(await screen.findByText("That could not be saved. Try again.")).toBeTruthy();
+    expect(perDay.value).toBe("2");
+  });
+});

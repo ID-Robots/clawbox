@@ -301,6 +301,8 @@ describe("a Hermes reply in a voice call", () => {
     await post({ message: "you may disconnect us", callerSpeaks: true });
     expect(prompt()).toMatch(/^\[Said aloud .*call_end.*\]\n\nyou may disconnect us$/);
     expect(transcript().filter((m) => m.role === "user").pop().text).toBe("you may disconnect us");
+    await post({ message: "and now?", callerSpeaks: true, rangAbout: "The backup has failed." });
+    expect(prompt()).toMatch(/^\[Said aloud .*\]\n\n\[You rang the owner.*"The backup has failed\."\]\n\nand now\?$/);
     await post({ message: "you may disconnect us" });
     expect(prompt()).toBe("you may disconnect us");
   });
