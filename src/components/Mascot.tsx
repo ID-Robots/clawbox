@@ -2145,10 +2145,13 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
                 width: CRAB_ART_PX, height: CRAB_ART_PX, objectFit: 'contain',
                 pointerEvents: 'auto', touchAction: 'none',
               }} />
-              {blink && <img data-crab-blink="" src={CRAB_SLEEP_SRC} alt="" draggable={false} style={{
+              {/* Its own layer, always there: put in for the blink alone it had
+                  Chrome draw the whole crab again, smoothed a little differently. */}
+              <img data-crab-blink="" src={CRAB_SLEEP_SRC} alt="" draggable={false} style={{
                 position: 'absolute', bottom: CRAB_ART_BOTTOM_PX + CRAB_EYES_LIFT_PX, left: (CRAB_BODY_PX - CRAB_ART_PX) / 2,
                 width: CRAB_ART_PX, height: CRAB_ART_PX, clipPath: CRAB_EYES_CLIP, pointerEvents: 'none',
-              }} />}
+                opacity: blink ? 1 : 0, willChange: 'opacity',
+              }} />
             </>
           )}
           {/* FRENZY MODE — money rain + shockwaves */}

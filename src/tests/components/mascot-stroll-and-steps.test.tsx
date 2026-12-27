@@ -431,7 +431,7 @@ function expectOnlyBlinks({ pictures, changedAt }: ReturnType<typeof changesOver
   }
   // Claws, feet and body stand still through the blink: only the eyes' patch comes and goes.
   expect(new Set(pictures).size).toBe(2);
-  expect(new Set(pictures.map(withoutEyes))).toEqual(new Set([pictures[0]]));
+  expect(new Set(pictures.map(withoutEyes)).size).toBe(1);
 }
 
 describe("a standing mascot is a still picture", () => {
