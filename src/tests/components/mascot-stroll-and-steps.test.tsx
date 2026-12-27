@@ -741,6 +741,84 @@ describe("sent by the assistant", () => {
     expect(frames.size).toBe(0);
   });
 
+  /** Let go of it at (`x`, `y`), after a sweep to the right that throws it. */
+  function throwIt(el: HTMLElement, y: number, frames = 2) {
+    const sweep = [420, 520, 620];
+    fireEvent.pointerDown(el, { button: 0, pointerId: 1, clientX: 400, clientY: 760 });
+    for (const x of sweep) { advance(20); fireEvent.pointerMove(el, { pointerId: 1, clientX: x, clientY: y }); }
+    fireEvent.pointerUp(el, { pointerId: 1, clientX: sweep.at(-1)!, clientY: y });
+    for (let i = 0; i < frames; i++) { clock += 16; runFrame(clock); }
+  }
+  /** Its height over the floor, as drawn (px). */
+  const height = (container: HTMLElement) => -Number(/translateY\((-?[\d.]+)px\)/.exec(root(container)!.style.transform)![1]);
+  /** No action of its own for the long rest, then one loop goes on. */
+  function expectLongRest(container: HTMLElement) {
+    vi.spyOn(Math, "random").mockReturnValue(ACTION_SHARE.waddle);
+    const walks = animations.length;
+    const at = drawnX(container);
+    advanceStepwise(29_000, 100);
+    expect(animations).toHaveLength(walks);
+    expect(drawnX(container)).toBe(at);
+    advanceStepwise(2_500, 100);
+    // One timer was left, so one walk: a second loop would have cut it short.
+    expect(animations).toHaveLength(walks + 1);
+    expect(liveStroll().cancelled).toBe(false);
+  }
+
+  it("stop ends a slide along the ground at once, and the long rest holds", async () => {
+    const { container } = await mount();
+    advance(3000);
+    throwIt(root(container)!, window.innerHeight - 28);
+    const at = drawnX(container);
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    expect(order("stop")).toBe("done");
+    expect(frames.size).toBe(0);
+    expect(height(container)).toBeCloseTo(0, 6);
+    expect(drawnX(container)).toBeCloseTo(at, 6);
+    expectLongRest(container);
+  });
+
+  it("stop as it is let go below the floor line puts it on the floor", async () => {
+    const { container } = await mount();
+    advance(3000);
+    throwIt(root(container)!, window.innerHeight, 0);
+    expect(height(container)).toBeLessThan(-1);
+    order("stop");
+    expect(frames.size).toBe(0);
+    expect(height(container)).toBeCloseTo(0, 6);
+  });
+
+  it("stop in the air: it falls straight down, stays there, and the long rest holds", async () => {
+    const { container } = await mount();
+    advance(3000);
+    throwIt(root(container)!, 300);
+    const at = drawnX(container);
+    expect(height(container)).toBeGreaterThan(100);
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    expect(order("stop")).toBe("done");
+    let before = height(container);
+    for (let i = 0; i < 1000 && frames.size > 0; i++) {
+      clock += 16; runFrame(clock);
+      expect(drawnX(container)).toBeCloseTo(at, 6);
+      expect(height(container)).toBeLessThanOrEqual(before);
+      before = height(container);
+    }
+    expect(frames.size).toBe(0);
+    expect(height(container)).toBeCloseTo(0, 6);
+    expectLongRest(container);
+  });
+
+  it("goes where it is sent next after a stop in the air", async () => {
+    const { container } = await mount();
+    advance(3000);
+    throwIt(root(container)!, 300);
+    order("stop");
+    expect(order("left")).toBe("done");
+    for (let i = 0; i < 1000 && frames.size > 0; i++) { clock += 16; runFrame(clock); }
+    advance(2100);
+    expect(targetOf(liveStroll())).toBeCloseTo(5, 6);
+  });
+
   it("reaches its end when the chat closes on the way, and the loop goes on after it", async () => {
     const { container, rerender } = await mount({ frozen: true });
     advance(3000);

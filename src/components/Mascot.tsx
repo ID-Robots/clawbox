@@ -728,6 +728,8 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     /** Ignore platforms until the next real landing — how the mascot steps
      *  OFF a desktop icon it settled on instead of re-landing on it forever. */
     dropThrough: false,
+    /** Told to stop in the air: no bounce, and the long rest once it is down. */
+    settle: false,
     gravity: 800,   // px/s² — lighter, more floaty
     friction: 200,  // px/s decel — less friction, slides more
     bounciness: 0.6,
@@ -1173,6 +1175,10 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     const p = physicsRef.current
     if (!p.active || draggingRef.current) return
 
+    const rest = () => {
+      if (stateTimeout.current) clearTimeout(stateTimeout.current)
+      stateTimeout.current = setTimeout(() => doActionRef.current(), p.settle ? randRange(...MASCOT_ACTIONS[1].dur) : 2000)
+    }
     const now = performance.now()
     const dt = Math.min((now - p.lastTime) / 1000, 0.05) // cap delta to avoid spiral
     p.lastTime = now
@@ -1235,7 +1241,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
 
     if (landedOnPlatform) {
       applyImpactDamage(p.velY)
-      if (p.bounciness > 0 && Math.abs(p.velY) > p.minBounceVel) {
+      if (!p.settle && p.bounciness > 0 && Math.abs(p.velY) > p.minBounceVel) {
         p.velY *= -p.bounciness
         squashBody()
       } else {
@@ -1249,7 +1255,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
           p.active = false
           liftRef.current = Math.max(0, p.posY - groundRef.current)
           updateCrabPos()
-          stateTimeout.current = setTimeout(() => doActionRef.current(), 2000)
+          rest()
           return
         }
       }
@@ -1261,7 +1267,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     if (p.posY <= crabFloor) {
       p.posY = crabFloor
       applyImpactDamage(p.velY)
-      if (p.bounciness > 0 && Math.abs(p.velY) > p.minBounceVel) {
+      if (!p.settle && p.bounciness > 0 && Math.abs(p.velY) > p.minBounceVel) {
         p.velY *= -p.bounciness
         squashBody()
       } else {
@@ -1272,7 +1278,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
           p.dropThrough = false
           liftRef.current = 0
           updateCrabPos()
-          stateTimeout.current = setTimeout(() => doActionRef.current(), 2000)
+          rest()
           return
         }
       }
@@ -1421,6 +1427,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     p.velX = Math.max(-p.maxVel, Math.min(p.maxVel, p.velX))
     p.velY = Math.max(-p.maxVel, Math.min(p.maxVel, p.velY))
     p.lastTime = performance.now()
+    p.settle = false
     p.active = true
     physicsRAF.current = requestAnimationFrame(physicsLoop)
   }, [physicsLoop])
@@ -1634,6 +1641,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
       // Fall THROUGH the icon that is currently underfoot, or the collision
       // test would land the mascot straight back on it, every two seconds.
       pp.dropThrough = true
+      pp.settle = false
       pp.lastTime = performance.now()
       pp.active = true
       if (physicsRAF.current) cancelAnimationFrame(physicsRAF.current)
@@ -1935,6 +1943,23 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
         if (isSleepingRef.current) return
         stopFrenzy()
         if (stateTimeout.current) clearTimeout(stateTimeout.current)
+        const p = physicsRef.current
+        if (p.active && liftRef.current > 0.5) {
+          // Thrown and still in the air: straight down from here, and the
+          // landing takes the long rest.
+          p.velX = 0
+          p.velY = Math.max(0, p.velY)
+          p.settle = true
+          return
+        }
+        if (p.active) {
+          // Sliding along the ground: that is over now.
+          p.active = false
+          p.dropThrough = false
+          cancelAnimationFrame(physicsRAF.current)
+          liftRef.current = 0
+          updateCrabPos()
+        }
         stateTimeout.current = setTimeout(() => doActionRef.current(), randRange(...MASCOT_ACTIONS[1].dur))
         return
       }
@@ -1946,7 +1971,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     }
     window.addEventListener(MASCOT_MOVE_EVENT, onMove)
     return () => window.removeEventListener(MASCOT_MOVE_EVENT, onMove)
-  }, [stopFrenzy])
+  }, [stopFrenzy, updateCrabPos])
 
   // ─── Keep the crab clear of a docked chat panel ───
   // When the chat opens as a vertical side panel (rightInset = its width in px),
