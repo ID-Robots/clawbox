@@ -87,6 +87,19 @@ describe("the owner's edit and clear", () => {
     expect(fs.readFileSync(notesFile(), "utf8")).toBe("- Port 3100\n- Tests: bun run test\n");
   });
 
+  it("saves an edit only on the notes it was made on: a lesson left since is answered with 409, and stays", async () => {
+    fs.mkdirSync(path.dirname(notesFile()), { recursive: true });
+    fs.writeFileSync(notesFile(), "- One\n- A task's own\n");
+    const late = await route.PUT(req("PUT", { body: { directory: "site", notes: "- One\n- Mine", was: "- One" } }));
+    expect(late.status).toBe(409);
+    expect((await late.json()).kind).toBe("changed");
+    expect(fs.readFileSync(notesFile(), "utf8")).toBe("- One\n- A task's own\n");
+    const again = await route.PUT(req("PUT", { body: { directory: "site", notes: "- One\n- A task's own\n- Mine", was: "- One\n- A task's own" } }));
+    expect(again.status).toBe(200);
+    expect(fs.readFileSync(notesFile(), "utf8")).toBe("- One\n- A task's own\n- Mine\n");
+    expect((await route.PUT(req("PUT", { body: { directory: "site", notes: "- x", was: 7 } }))).status).toBe(400);
+  });
+
   it("refuses notes over the cap, and notes holding a credential, with the reason", async () => {
     const long = await route.PUT(req("PUT", { body: { directory: "site", notes: "x".repeat(4001) } }));
     expect(long.status).toBe(400);

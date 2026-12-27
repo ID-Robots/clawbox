@@ -25,13 +25,13 @@ const run = (id: string, startedAt: number, more: Partial<Run> = {}) => ({
 }) as Run;
 
 /** The box: what it keeps, what it was asked, and what it refuses next. */
-let box: { instructions: string; notes: string; asked: { url: string; method: string; body: Record<string, unknown> | null }[]; refuse: { status: number; body: Record<string, unknown> } | null };
+let box: { instructions: string; notes: string; asked: { url: string; method: string; body: Record<string, unknown> | null }[]; refuse: { status: number; body: Record<string, unknown> } | null; /** What a task leaves in the notes right before each of the next saves reaches the box. */ meanwhile: string[]; /** Holds the next save on its way. */ held: Promise<void> | null };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const writes = () => box.asked.filter((one) => one.method !== "GET");
 
 beforeEach(() => {
   project = { folder: `shop-${Math.random().toString(36).slice(2, 8)}`, directory: DIR, kind: "folder", name: "My Shop", lastCommit: null, onDesktop: false, latestRun: null, iconUrl: null, app: null } as unknown as Project;
-  box = { instructions: "", notes: "", asked: [], refuse: null };
+  box = { instructions: "", notes: "", asked: [], refuse: null, meanwhile: [], held: null };
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = input.toString(), method = init?.method ?? "GET", body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : null;
     box.asked.push({ url, method, body });
@@ -42,7 +42,13 @@ beforeEach(() => {
       return json({ project: project.folder, instructions: box.instructions, maxChars: 40 });
     }
     if (url.includes("/run-notes")) {
-      if (method === "PUT") box.notes = String(body!.notes).trim();
+      if (method === "PUT") {
+        if (box.held) await box.held;
+        const lesson = box.meanwhile.shift();
+        if (lesson) box.notes = `${box.notes}\n- ${lesson}`.trim();
+        if (body!.was !== undefined && body!.was !== box.notes) return json({ error: "The run notes were changed.", kind: "changed" }, 409);
+        box.notes = String(body!.notes).trim();
+      }
       return json({ notes: box.notes, maxChars: 4000 });
     }
     return json({ error: "unexpected" }, 404);
@@ -140,6 +146,71 @@ describe("what it remembers", () => {
     expect(noteBlocks(fenced).map((b) => [b.from, b.to])).toEqual([[0, 5], [6, 6]]);
   });
 
+  it("is a block of code opened on the bullet's own line too, and never holds the notes after it", () => {
+    const at = (notes: string) => noteBlocks(notes).map((b) => [b.from, b.to]);
+    expect(at("- ```sh\n  bun test\n\n  - not a note\n  ```\n- Next\n- Last")).toEqual([[0, 4], [5, 5], [6, 6]]);
+    expect(at("1. ~~~\n   ```\n   ~~~\n2. Next")).toEqual([[0, 2], [3, 3]]);
+    // One that is never closed is no block, and code on one line opens none.
+    expect(at("- ```sh\n  bun test\n- Next\n- Last")).toEqual([[0, 1], [2, 2], [3, 3]]);
+    expect(at("- ```bun test```\n- Next")).toEqual([[0, 0], [1, 1]]);
+    expect(at("- Run:\n  ```sh\n  bun test\n- Next\n- Then:\n  ```sh\n  bun run build\n  ```")).toEqual([[0, 2], [3, 3], [4, 7]]);
+    // Four marks are closed by four.
+    expect(at("- ````md\n  ```\n  - code\n  ````\n- Next")).toEqual([[0, 3], [4, 4]]);
+  });
+
+  it("leaves the notes after one whose code opens on the bullet's line when that one is removed", async () => {
+    box.notes = "- First\n- ```sh\n  bun test\n  ```\n- Port 3100\n- Last";
+    draw();
+    await screen.findByTestId("coding-run-notes-body");
+    expect(screen.getAllByTestId("coding-run-note")).toHaveLength(4);
+    fireEvent.click(screen.getAllByTestId("coding-run-note-remove")[1]);
+    fireEvent.click(screen.getByTestId("coding-run-note-remove-yes"));
+    await waitFor(() => expect(box.notes).toBe("- First\n- Port 3100\n- Last"));
+  });
+
+  it("keeps a lesson a task saves between the page's read and its save, when one is added and when one is removed", async () => {
+    box.notes = "- One\n- Two";
+    draw();
+    await screen.findByTestId("coding-run-notes-body");
+    box.meanwhile = ["Learned just now", "And this"];
+    fireEvent.change(screen.getByTestId("coding-run-notes-text"), { target: { value: "Mine" } });
+    fireEvent.click(screen.getByTestId("coding-run-notes-add"));
+    await waitFor(() => expect(box.notes).toBe("- One\n- Two\n- Learned just now\n- And this\n- Mine"));
+    await waitFor(() => expect(screen.getAllByTestId("coding-run-note")).toHaveLength(5));
+    expect(screen.queryByTestId("coding-run-notes-error")).toBeNull();
+    box.meanwhile = ["Later still"];
+    fireEvent.click(screen.getAllByTestId("coding-run-note-remove")[0]);
+    fireEvent.click(screen.getByTestId("coding-run-note-remove-yes"));
+    await waitFor(() => expect(box.notes).toBe("- Two\n- Learned just now\n- And this\n- Mine\n- Later still"));
+  });
+
+  it("says it was not saved when the notes never stand still, and keeps the words", async () => {
+    box.notes = "- One";
+    draw();
+    await screen.findByTestId("coding-run-notes-body");
+    box.meanwhile = Array.from({ length: 9 }, (_, i) => `Lesson ${i}`);
+    fireEvent.change(screen.getByTestId("coding-run-notes-text"), { target: { value: "Mine" } });
+    fireEvent.click(screen.getByTestId("coding-run-notes-add"));
+    expect(await screen.findByTestId("coding-run-notes-error")).toHaveTextContent(t("codingAgent.app.rememberedUnsaved"));
+    expect(screen.getByTestId("coding-run-notes-text")).toHaveValue("Mine");
+    expect(box.notes).toBe("- One\n- Lesson 0\n- Lesson 1\n- Lesson 2\n- Lesson 3\n- Lesson 4");
+  });
+
+  it("keeps what is typed while the one before is on its way", async () => {
+    draw();
+    await screen.findByTestId("coding-run-notes-none");
+    let arrive = () => {};
+    box.held = new Promise((resolve) => { arrive = resolve; });
+    const words = screen.getByTestId("coding-run-notes-text");
+    fireEvent.change(words, { target: { value: "One" } });
+    fireEvent.click(screen.getByTestId("coding-run-notes-add"));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    fireEvent.change(words, { target: { value: "One, and the next" } });
+    arrive();
+    await waitFor(() => expect(screen.getAllByTestId("coding-run-note")).toHaveLength(1));
+    expect(words).toHaveValue("One, and the next");
+  });
+
   it("takes one more, onto what a task wrote since the page was read", async () => {
     box.notes = "- One";
     draw();
@@ -148,7 +219,7 @@ describe("what it remembers", () => {
     fireEvent.change(screen.getByTestId("coding-run-notes-text"), { target: { value: " Three " } });
     fireEvent.click(screen.getByTestId("coding-run-notes-add"));
     await waitFor(() => expect(screen.getAllByTestId("coding-run-note")).toHaveLength(3));
-    expect(writes().map((one) => one.body)).toEqual([{ directory: DIR, notes: "- One\n- A task's own\n- Three" }]);
+    expect(writes().map((one) => one.body)).toEqual([{ directory: DIR, notes: "- One\n- A task's own\n- Three", was: "- One\n- A task's own" }]);
     expect(screen.getByTestId("coding-run-notes-text")).toHaveValue("");
   });
 
@@ -225,8 +296,8 @@ describe("the folders and the files", () => {
     await screen.findByTestId("coding-run-notes-none");
   });
 
-  it("says so when no task has made a file", async () => {
-    draw();
+  it("says so when no task has made a file, an old record without a list of them among them", async () => {
+    draw([run("run-old", 5, { filesTouched: undefined })]);
     expect(screen.getByTestId("coding-project-made-none")).toBeInTheDocument();
     await screen.findByTestId("coding-run-notes-none");
   });

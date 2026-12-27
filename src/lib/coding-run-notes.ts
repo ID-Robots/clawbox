@@ -148,7 +148,7 @@ function clipNotes(text: string): string {
 }
 
 export class RunNotesError extends Error {
-  constructor(readonly code: "too_long" | "secret" | "write_failed", message: string) {
+  constructor(readonly code: "too_long" | "secret" | "changed" | "write_failed", message: string) {
     super(message);
     this.name = "RunNotesError";
   }
@@ -158,8 +158,12 @@ export class RunNotesError extends Error {
  * The OWNER's edit, saved whole. Refused over the cap, and refused when it
  * holds a credential: the notes reach every run's prompt and every run's
  * record of it, which is what the project's secret store exists to avoid.
+ *
+ * `was`: the notes the edit was made on. Not what is there any more — a run
+ * settled and left a lesson, or another tab saved — and nothing is written: the
+ * caller makes its change again, on the notes as they are now.
  */
-export async function writeRunNotes(directory: string, text: string): Promise<string> {
+export async function writeRunNotes(directory: string, text: string, was?: string): Promise<string> {
   const notes = text.replace(/\r\n/g, "\n").trim();
   if (notes.length > MAX_RUN_NOTES_CHARS) {
     throw new RunNotesError("too_long", `Run notes are at most ${MAX_RUN_NOTES_CHARS} characters (${notes.length} given).`);
@@ -167,7 +171,10 @@ export async function writeRunNotes(directory: string, text: string): Promise<st
   if (redactCredentialShapes(notes) !== notes) {
     throw new RunNotesError("secret", "These notes look like they hold a password or a token. Every run reads them; keep secrets in the project's secret store.");
   }
-  await saveNotes(notesProjectDir(directory), notes);
+  await saveNotes(notesProjectDir(directory), (now) => {
+    if (was !== undefined && was !== now) throw new RunNotesError("changed", "The run notes were changed since they were read. Read them again, and make this change on them.");
+    return notes;
+  });
   return notes;
 }
 
@@ -183,7 +190,13 @@ export function clearRunNotes(directory: string): void {
   }
 }
 
-async function saveNotes(project: string, notes: string): Promise<void> {
+/**
+ * The one way the notes are changed, a run's lessons and the owner's edit alike:
+ * read, changed by `make` and written back in ONE synchronous step, with nothing
+ * awaited in between. One server process writes them, so no other write of it
+ * can fall between the read and the rename, whichever route or run it is for.
+ */
+async function saveNotes(project: string, make: (now: string) => string): Promise<void> {
   const dir = path.join(project, RUN_NOTES_DIR);
   try {
     if (!ownNotesDir(project, { create: true })) {
@@ -192,8 +205,10 @@ async function saveNotes(project: string, notes: string): Promise<void> {
     // `.clawbox/` out of `git status` BEFORE the file exists in it: a run that
     // ran `git add -A` in between would otherwise commit the notes.
     await excludeWorktrees(project);
+    const notes = make(readRunNotes(project));
     writeNotesFile(dir, notes ? `${notes}\n` : null);
   } catch (err) {
+    if (err instanceof RunNotesError) throw err;
     throw new RunNotesError("write_failed", `Could not save the run notes: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
@@ -405,10 +420,11 @@ export async function settleRunNotes(run: { id: string; directory: string }, evi
   } catch {
     return { added: [], refused: [] };
   }
-  const merged = mergeLessons(readRunNotes(project), proposed, run.id);
+  let merged = mergeLessons(readRunNotes(project), proposed, run.id);
   if (merged.added.length) {
     try {
-      await saveNotes(project, merged.notes);
+      // Merged again onto the notes as they are at the write: another run may have settled, or the owner saved, meanwhile.
+      await saveNotes(project, (now) => (merged = mergeLessons(now, proposed, run.id)).notes);
     } catch (err) {
       console.error(`[coding-agent] ${run.id}: could not save run notes:`, err instanceof Error ? err.message : err);
       return { added: [], refused: merged.refused };

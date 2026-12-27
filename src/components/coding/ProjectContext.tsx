@@ -154,18 +154,31 @@ function Instructions({ project: { kind, folder: project }, named }: { project: 
 /** One note, and the lines of the file it stands on. */
 export interface NoteBlock { text: string; from: number; to: number }
 
+const BULLET = /^([-*+]|\d+[.)])\s/;
+/**
+ * The line the code block opened on this one closes on; this one, where none is.
+ * It may open on the bullet's own line, and one that never closes is no block:
+ * taken for one it would hold every note after it, and Remove would take them
+ * along. One in a bullet ends with the bullet, so the next bullet is not its code.
+ */
+function fenceEnd(lines: string[], at: number): number {
+  const [, before, mark] = /^(\s*(?:(?:[-*+]|\d+[.)])\s+)*)(`{3,}(?=[^`]*$)|~{3,})/.exec(lines[at]) ?? [];
+  if (!mark) return at;
+  const closes = new RegExp(`^\\s*${mark}${mark[0]}*\\s*$`);
+  for (let to = at + 1; to < lines.length && !(before && BULLET.test(lines[to])); to += 1) if (closes.test(lines[to])) return to;
+  return at;
+}
 /** The notes as a person reads them: a bullet with what is indented under it, a heading, a paragraph. A fenced block stays whole, its blank lines too. */
 export function noteBlocks(notes: string): NoteBlock[] {
   const out: NoteBlock[] = [];
-  let open: NoteBlock | null = null, fenced = false;
-  notes.split("\n").forEach((line, at) => {
-    const fence = /^\s*(```|~~~)/.test(line);
-    if (fenced && open) { open.text += `\n${line}`; open.to = at; if (fence) fenced = false; return; }
+  let open: NoteBlock | null = null, fenced = -1;
+  notes.split("\n").forEach((line, at, lines) => {
+    if (at <= fenced && open) { open.text += `\n${line}`; open.to = at; return; }
     if (!line.trim()) { open = null; return; }
-    if (!open || /^([-*+]|\d+[.)])\s/.test(line) || /^#{1,6}\s/.test(line)) { open = { text: line, from: at, to: at }; out.push(open); }
+    if (!open || BULLET.test(line) || /^#{1,6}\s/.test(line)) { open = { text: line, from: at, to: at }; out.push(open); }
     else { open.text += `\n${line}`; open.to = at; }
-    if (fence) fenced = true;
-    else if (/^#{1,6}\s/.test(line)) open = null;
+    fenced = fenceEnd(lines, at);
+    if (/^#{1,6}\s/.test(line)) open = null;
   });
   return out;
 }
@@ -187,9 +200,11 @@ function Remembered({ project, onAsk }: { project: Project; onAsk?: () => void }
   const [adding, setAdding] = useState("");
   const [removing, setRemoving] = useState<NoteBlock | null>(null);
 
-  const ask = useCallback(async (says: string, init?: RequestInit): Promise<string> => {
+  /** The notes, or null: somebody else changed them since the ones sent along were read, and nothing was saved. */
+  const ask = useCallback(async (says: string, init?: RequestInit): Promise<string | null> => {
     const res = await fetch(`/setup-api/coding-agent/run-notes${init ? "" : `?${query}`}`, { cache: "no-store", ...init });
     const data = await res.json().catch(() => null) as { notes?: unknown; error?: string; kind?: string } | null;
+    if (data?.kind === "changed") return null;
     if (!res.ok || typeof data?.notes !== "string") {
       throw new Error(data?.kind === "secret" ? t("codingAgent.app.contextSecret") : data?.kind === "too_long" ? t("codingAgent.app.rememberedFull") : data?.error || says);
     }
@@ -214,17 +229,20 @@ function Remembered({ project, onAsk }: { project: Project; onAsk?: () => void }
     return () => { reads.current++; };
   }, [load]);
 
-  /** The file is saved whole, and a task may have written to it since it was read: it is read again right before. */
+  /** The file is saved whole, and a task may write to it at any moment: the box takes the change only on the notes it was made on, else it is made again on the new ones. */
   const change = async (make: (now: string) => string): Promise<boolean> => {
     const says = t("codingAgent.app.rememberedUnsaved");
     setBusy(true);
     setTrouble(null);
     reads.current++;
     try {
-      const now = await ask(says), next = make(now);
       const where = project.kind === "codeProject" ? { projectId: project.folder } : { directory: project.directory };
-      setNotes(next === now ? now : await ask(says, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...where, notes: next }) }));
-      return true;
+      for (let tries = 0; tries < 5; tries += 1) {
+        const now = await ask(says) ?? "", next = make(now);
+        const kept = next === now ? now : await ask(says, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...where, notes: next, was: now }) });
+        if (kept !== null) { setNotes(kept); return true; }
+      }
+      throw new Error(says);
     } catch (err) {
       setTrouble(saidBy(err, says));
       return false;
@@ -234,7 +252,8 @@ function Remembered({ project, onAsk }: { project: Project; onAsk?: () => void }
   };
   const add = async () => {
     const text = adding.trim();
-    if (text && await change((now) => `${now.trimEnd()}\n- ${text}`.trimStart())) setAdding("");
+    // Typed on while it was on its way: that stays.
+    if (text && await change((now) => `${now.trimEnd()}\n- ${text}`.trimStart())) setAdding((typed) => (typed.trim() === text ? "" : typed));
   };
   const remove = (block: NoteBlock) => void change((now) => {
     const same = again(block, noteBlocks(notes ?? ""), noteBlocks(now));
@@ -285,7 +304,7 @@ const isHere = (run: Run, project: Project) => runBelongsTo(run, project) || run
 function Made({ project, runs, onOpenRun }: { project: Project; runs: readonly Run[]; onOpenRun: (id: string) => void }) {
   const { t } = useT();
   const [shown, setShown] = useState(MADE_PAGE);
-  const made = runs.filter((run) => isHere(run, project)).map((run) => ({ run, names: [...run.filesTouched, ...(run.artifacts ?? []).map((file) => file.name)] }))
+  const made = runs.filter((run) => isHere(run, project)).map((run) => ({ run, names: [...(run.filesTouched ?? []), ...(run.artifacts ?? []).map((file) => file.name)] }))
     .filter(({ names }) => names.length > 0).sort((a, b) => b.run.startedAt - a.run.startedAt);
   return (
     <Section title={t("codingAgent.app.made")} about={t("codingAgent.app.madeAbout")} testId="coding-project-made">
