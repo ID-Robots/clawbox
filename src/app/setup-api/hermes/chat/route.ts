@@ -5,6 +5,7 @@ import { spawn } from "child_process";
 import fsp from "fs/promises";
 import path from "@/lib/runtime-path";
 import { StringDecoder } from "string_decoder";
+import { SPOKEN_TURN_NOTE } from "@/lib/call/engine";
 import { HERMES_BIN } from "@/lib/harness";
 import {
   HERMES_AUTO_PROVIDER,
@@ -1940,6 +1941,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
   const documentLines = await hermesDocumentPrompt(documentPaths);
 
   const promptWithImages = [
+    body.callerSpeaks === true ? SPOKEN_TURN_NOTE : "",
     documentLines,
     extraImages.length ? `${safeMessage}\n\n${extraImages.join("\n")}` : safeMessage,
   ].filter(Boolean).join("\n\n");

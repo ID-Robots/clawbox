@@ -95,6 +95,19 @@ export interface CallTurn {
   clears?: number;
 }
 
+/**
+ * What the assistant has to know about a turn that was spoken in a call. Without
+ * it "you may disconnect us" is a chat message like any other, and the answer
+ * was "Disconnecting now" with nothing done (both runtimes, on a board).
+ * OpenClaw takes facts beside the message (`workContext`, at most 128 characters
+ * each, never shown in the chat); Hermes has one prompt and gets them ahead of it.
+ */
+export const SPOKEN_TURN_FACTS = {
+  spoken: "The owner said this aloud in a voice call that is open now. The answer is read out to them.",
+  ending: "Words do not close the call. Only the tool call_end does (tool_search finds it): call it before answering.",
+} as const;
+export const SPOKEN_TURN_NOTE = "[Said aloud by the owner in a voice call that is open now; the answer is read out. Words do not close the call: when the owner asks for its end, call the call_end tool before answering.]";
+
 /** `acknowledged`: the turn was only accepted; its answer comes over the gateway socket. */
 export type CallTurnAnswer = { acknowledged: true } | { acknowledged: false; text: string };
 
