@@ -1,23 +1,21 @@
 "use client";
 
 import PetPicker from "@/components/PetPicker";
-import { SCREENSAVER_MAX_MINUTES, SCREENSAVER_MIN_MINUTES } from "@/components/Screensaver";
 import { Button, Icon, Note, Pad, PageHeader, Picker, Row, Section, Segments, Select, Slider, Switch } from "@/components/kit";
 import { customWallpaperId } from "@/lib/custom-wallpapers";
 import { LANGUAGES, useT, type Locale } from "@/lib/i18n";
-import { newLook, THEMES } from "@/lib/look";
+import { newLook, THEME_NAMES, THEMES } from "@/lib/look";
 import { useTheme } from "@/lib/theme";
 import type { PageProps } from "../SettingsPage";
 
 const FITS = ["fill", "fit", "center"] as const;
 const sentence = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
-/** Dark or white first, then the language a new owner looks for, the picture, the screensaver and the crab. */
+/** Dark or white first, then the language a new owner looks for, the picture and the crab. */
 export default function Appearance({ titleId, ui, state, block }: PageProps) {
   const { t } = state;
   const { locale, setLocale } = useT();
   const [theme, setTheme, themeUnsaved] = useTheme();
-  const saver = ui.screensaver;
   const pictures = [
     ...ui.wallpapers.map((one) => ({ id: one.id, name: one.name, image: one.image, own: -1 })),
     ...ui.customWallpapers.map((image, i) => ({ id: customWallpaperId(i), name: t("settings.customWallpaper", { n: i + 1 }), image, own: i })),
@@ -29,7 +27,7 @@ export default function Appearance({ titleId, ui, state, block }: PageProps) {
       {newLook && (
         <Section id="set-theme">
           <Row label={t("settings.theme.label")} icon="contrast" stack>
-            <Segments label={t("settings.theme.label")} value={theme} onPick={setTheme} options={THEMES.map((id) => ({ id, label: t(`settings.theme.${id}`), testId: `theme-${id}` }))} />
+            <Segments label={t("settings.theme.label")} value={theme} onPick={setTheme} options={THEMES.map((id) => ({ id, label: THEME_NAMES[id], testId: `theme-${id}` }))} />
           </Row>
           {themeUnsaved && <Pad><Note tone="bad" title={t("browser.settings.saveFailed")} testId="theme-unsaved" action={<Button small icon="refresh" onClick={() => setTheme(theme)}>{t("set.tryAgain")}</Button>} /></Pad>}
         </Section>
@@ -72,24 +70,6 @@ export default function Appearance({ titleId, ui, state, block }: PageProps) {
           </Row>
         )}
       </Section>
-
-      {/* The desktop's own (TASK-3677); see UISettings. */}
-      {saver && (
-        <Section id="set-screensaver" title={t("settings.screensaver")}>
-          <Row label={t("settings.screensaverApp")} help={t(saver.apps.length === 0 ? "settings.screensaverNoApps" : "settings.screensaverHint")} stack>
-            <Select id="screensaver-app" testId="screensaver-app" aria-label={t("settings.screensaverApp")} value={saver.appId ?? ""} onChange={(e) => saver.onAppChange(e.target.value || null)}>
-              <option value="">{t("settings.screensaverOff")}</option>
-              {saver.apps.map((app) => <option key={app.id} value={app.id}>{app.name}</option>)}
-            </Select>
-          </Row>
-          {(saver.appId !== null || saver.apps.length > 0) && (
-            <Row label={t("settings.screensaverIdle")} stack>
-              <Slider id="screensaver-minutes" testId="screensaver-minutes" aria-label={t("settings.screensaverIdle")} min={SCREENSAVER_MIN_MINUTES} max={SCREENSAVER_MAX_MINUTES} step={1} value={saver.minutes} disabled={saver.appId === null} onChange={(e) => saver.onMinutesChange(parseInt(e.target.value, 10))} />
-              <span className="k-row-value" style={{ flex: "none" }}>{t("settings.screensaverMinutes", { n: saver.minutes })}</span>
-            </Row>
-          )}
-        </Section>
-      )}
 
       <Section id="set-mascot" title={t("set.look.companion")}>
         <Row label={t("set.look.mascot")} help={t("set.look.mascotHelp")}>

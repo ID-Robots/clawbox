@@ -25,6 +25,7 @@ import {
 } from "@/lib/call/engine";
 import { createOpenclawLiveEngine } from "@/lib/call/engine-openclaw-live";
 import { createSimpleCallEngine } from "@/lib/call/engine-simple";
+import { createCallTones, type CallTones } from "@/lib/call/tones";
 import type { EndedCall } from "@/lib/call/ended-call";
 import { uuid } from "@/lib/chat-history-cache";
 import { readCaptureAvailability } from "@/lib/chat-voice-input";
@@ -139,6 +140,7 @@ interface LiveCall {
   engine: CallEngine | null;
   mic: MediaStream | null;
   output: HTMLAudioElement;
+  tones: CallTones;
   abort: AbortController;
   line: { release: () => void };
   muted: boolean;
@@ -196,6 +198,8 @@ export function useCall(options: UseCallOptions): CallControls {
         lines: call.lines,
       });
     }
+    // Last: the microphone is closed, and nothing waits for it.
+    call.tones.end();
   }, []);
 
   /** A press on Call that cannot even begin: the reason, and no line held. */
@@ -226,6 +230,7 @@ export function useCall(options: UseCallOptions): CallControls {
       engine: null,
       mic: null,
       output,
+      tones: createCallTones(),
       abort: new AbortController(),
       line,
       muted: false,
@@ -328,6 +333,7 @@ export function useCall(options: UseCallOptions): CallControls {
         call.engine = built;
         setFullDuplex(built.fullDuplex);
         built.setMuted(call.muted);
+        call.tones.hush();
         await built.start({
           sessionKey: call.sessionKey,
           mic,
@@ -354,6 +360,8 @@ export function useCall(options: UseCallOptions): CallControls {
         finish(err instanceof CallError ? { code: err.code, detail: err.detail } : { code: "network" });
       }
     })();
+    // The microphone is already asked for: the sound holds nothing up.
+    if (mine()) call.tones.dial();
   }, [finish, refuse]);
 
   const hangUp = useCallback(() => finish({ reason: "hangup" }), [finish]);

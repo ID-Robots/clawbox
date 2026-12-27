@@ -4,10 +4,11 @@ import { Button, PageHeader, Row, Section, Status, type Tone } from "@/component
 import { durationWords } from "@/lib/duration";
 import { useT } from "@/lib/i18n";
 import { needsInternet } from "../state/use-online";
+import FixButton, { type Warning } from "../FixButton";
 import type { PageProps } from "../SettingsPage";
 import { CHANNEL_IDS, PAGE_NAME, type PageId } from "../map";
 
-interface Need { id: string; tone: "warn" | "bad"; title: string; help: string; does: string; page: PageId; at?: string }
+type Need = { id: string; tone: "warn" | "bad"; title: string; help: string } & ({ does: string; page: PageId; at?: string; fix?: undefined } | { fix: Warning });
 
 /** How the box is, what waits for the owner, and the way to what people look for most. */
 export default function Home({ titleId, state, go, canGo, versions }: PageProps) {
@@ -28,9 +29,9 @@ export default function Home({ titleId, state, go, canGo, versions }: PageProps)
   if (aiProvider && !aiProvider.connected) needs.push({ id: "noAi", tone: "bad", title: t("set.home.need.noAi"), help: t("set.home.need.noAiHelp"), does: t("set.home.need.noAiDo"), page: "ai", at: "set-ai-connect" });
   if (emailStatus?.configured && emailStatus.pendingCount > 0) needs.push({ id: "mails", tone: "warn", title: t("set.home.need.mails", { n: emailStatus.pendingCount }), help: t("set.home.need.mailsHelp"), does: t("set.home.need.mailsDo"), page: "email" });
   for (const id of silent) needs.push({ id, tone: "warn", title: t("set.home.need.silent", { app: t(PAGE_NAME[id]) }), help: t("set.home.need.silentHelp"), does: t("set.home.need.silentDo"), page: id });
-  if (disk >= 90) needs.push({ id: "disk", tone: "bad", title: t("set.home.need.disk", { n: disk }), help: t("set.home.need.diskHelp"), does: t("set.home.need.look"), page: "system" });
-  if (memory >= 90) needs.push({ id: "memory", tone: "warn", title: t("set.home.need.memory", { n: memory }), help: t("set.home.need.memoryHelp"), does: t("set.home.need.look"), page: "system" });
-  if (heat > 80) needs.push({ id: "heat", tone: "bad", title: t("set.home.need.heat", { n: Math.round(heat) }), help: t("set.home.need.heatHelp"), does: t("set.home.need.look"), page: "system" });
+  if (disk >= 90) needs.push({ id: "disk", tone: "bad", title: t("set.home.need.disk", { n: disk }), help: t("set.home.need.diskHelp"), fix: "disk" });
+  if (memory >= 90) needs.push({ id: "memory", tone: "warn", title: t("set.home.need.memory", { n: memory }), help: t("set.home.need.memoryHelp"), fix: "memory" });
+  if (heat > 80) needs.push({ id: "heat", tone: "bad", title: t("set.home.need.heat", { n: Math.round(heat) }), help: t("set.home.need.heatHelp"), fix: "heat" });
   if (versions.ready) needs.push({ id: "update", tone: "warn", title: t("set.home.need.update", { v: versions.ready }), help: t("set.home.need.updateHelp"), does: t("set.home.need.updateDo"), page: "update" });
 
   // Nothing is called well before the box itself has said something.
@@ -68,7 +69,7 @@ export default function Home({ titleId, state, go, canGo, versions }: PageProps)
         <Section title={t("set.home.needs")} testId="settings-home-needs">
           {needs.map((need, i) => (
             <Row key={need.id} label={<Status tone={need.tone}><span style={{ color: "var(--k-ink)", fontSize: 14 }}>{need.title}</span></Status>} help={<span style={{ paddingInlineStart: 16, display: "block" }}>{need.help}</span>} wrap testId={`settings-need-${need.id}`}>
-              <Button kind={i === 0 ? "main" : "key"} onClick={() => go(need.page, need.at)}>{need.does}</Button>
+              {need.fix ? <FixButton warning={need.fix} state={state} kind={i === 0 ? "main" : "key"} /> : <Button kind={i === 0 ? "main" : "key"} onClick={() => go(need.page, need.at)}>{need.does}</Button>}
             </Row>
           ))}
         </Section>

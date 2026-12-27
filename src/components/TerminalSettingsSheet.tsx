@@ -125,7 +125,7 @@ export default function TerminalSettingsSheet({ onClose }: { onClose: () => void
     // has the focus (TASK-1491), so the shell gets every key typed into it.
   ];
 
-  const isDefault = JSON.stringify(settings) === JSON.stringify(DEFAULT_TERMINAL_SETTINGS);
+  const isDefault = JSON.stringify({ ...settings, ...(settings.themePicked ? {} : { theme: DEFAULT_TERMINAL_SETTINGS.theme }) }) === JSON.stringify(DEFAULT_TERMINAL_SETTINGS);
 
   const words = {
     theme: tr("terminal.settings.theme", "Theme"), font: tr("terminal.settings.font", "Font"), size: tr("terminal.settings.fontSize", "Font size"), line: tr("terminal.settings.lineHeight", "Line height"),

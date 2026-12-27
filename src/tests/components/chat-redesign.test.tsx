@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ChatEmptyState, ChatErrorStrip } from "@/components/ChatStates";
+import { ChatConnectingState, ChatReadingState, ChatStatusLine, ChatEmptyState, ChatErrorStrip } from "@/components/ChatStates";
 import { ChatMessageRow, NO_AUDIO_NOTES } from "@/components/ChatMessageRow";
 import { ApprovalPrompt } from "@/lib/chat-approvals";
 import { renderText } from "@/lib/chat-markdown";
@@ -25,6 +25,31 @@ describe("an empty chat", () => {
     expect(onSuggest).toHaveBeenCalledWith("What can you do on this box?");
     rerender(<ChatEmptyState hermes={false} owner={false} onSuggest={onSuggest} />);
     expect(screen.getAllByTestId("chat-suggestion")).toHaveLength(1);
+  });
+});
+
+describe("the status line", () => {
+  const line = (props: Partial<Parameters<typeof ChatStatusLine>[0]> = {}) => render(<ChatStatusLine testId="line" {...props}>Ebbing…</ChatStatusLine>);
+
+  it("says work is going on with the ring and a shimmer on the words, not on the clock", () => {
+    line({ clock: <span data-testid="clock">12s</span> });
+    expect(screen.getByTestId("line").querySelector(".chat-spinner")).toHaveStyle({ width: "12px", height: "12px" });
+    expect(screen.getByText("Ebbing…")).toHaveClass("chat-shimmer");
+    expect(screen.getByTestId("line").querySelectorAll(".chat-shimmer")).toHaveLength(1);
+    expect(screen.getByTestId("clock").closest(".chat-shimmer")).toBeNull();
+    // A live region: the words are there once, and nothing but the clock beside them.
+    expect(screen.getByRole("status")).toHaveTextContent(/^Ebbing…12s$/);
+  });
+
+  it.each([{ icon: "volume_off", tone: "wait" as const }, { icon: "graphic_eq" }])("is still for a line that reports or waits", (props) => {
+    line(props);
+    expect(screen.getByTestId("line").querySelector(".chat-shimmer, .chat-spinner")).toBeNull();
+  });
+
+  it("draws the ring at 24 px where a conversation is connected or read", () => {
+    render(<><ChatConnectingState>Connecting…</ChatConnectingState><ChatReadingState testId="reading" label="Reading" /></>);
+    const rings = document.querySelectorAll<HTMLElement>(".chat-spinner");
+    expect(Array.from(rings, (ring) => ring.style.width)).toEqual(["24px", "24px"]);
   });
 });
 

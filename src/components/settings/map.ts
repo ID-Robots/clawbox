@@ -71,7 +71,6 @@ export const FINDINGS: readonly Finding[] = [
   { id: "theme", page: "appearance", label: "settings.theme.label", find: "set.find.theme", at: "set-theme" },
   { id: "language", page: "appearance", label: "settings.language", find: "set.find.language", at: "set-language" },
   { id: "wallpaper", page: "appearance", label: "settings.wallpaper", find: "set.find.wallpaper", at: "set-picture" },
-  { id: "screensaver", page: "appearance", label: "settings.screensaver", find: "set.find.screensaver", at: "set-screensaver" },
   { id: "mascot", page: "appearance", label: "set.look.companion", find: "set.find.mascot", at: "set-mascot" },
   { id: "monitors", page: "monitors", label: "set.monitors", find: "set.find.monitors" },
   { id: "wifi", page: "wifi", label: "set.wifi.choose", find: "set.find.wifi", at: "set-wifi-join" },

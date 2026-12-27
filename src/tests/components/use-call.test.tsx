@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useCall, type CallHost, type UseCallOptions } from "@/hooks/useCall";
 import { HarnessError } from "@/lib/harness/transport";
 import { CALL_CONNECT_TIMEOUT_MS, CALL_MAX_MS, CALL_SETTLE_MS } from "@/lib/call/call-state";
+import { CALL_TONES } from "@/lib/call/tones";
 import type { EndedCall } from "@/lib/call/ended-call";
 import { FakeGatewaySocket, FakeMic, FakePeer, fakeTalkGateway } from "@/tests/helpers/fake-call";
 
@@ -382,5 +383,62 @@ describe("two calls in one conversation, one after the other", () => {
     sendTurn.mockResolvedValue({ acknowledged: false, text: "" });
     await say[0](turn);
     expect(sendTurn).toHaveBeenCalledWith(expect.objectContaining({ clears: 1 }));
+  });
+});
+
+// TASK-4052, point 11.
+describe("the call's sounds", () => {
+  const heard: string[] = [];
+  class FakeAudioContext {
+    state = "running"; currentTime = 0; destination = {};
+    createGain() {
+      const param = { setValueAtTime() {}, linearRampToValueAtTime() {}, cancelScheduledValues() {}, setTargetAtTime() { heard.push("hush"); } };
+      return { gain: param, connect() {} };
+    }
+    createOscillator() { const frequency = { value: 0 }; return { frequency, connect() {}, start() { heard.push(String(frequency.value)); }, stop() {} }; }
+    close() { heard.push("closed"); return Promise.resolve(); }
+  }
+  const DIAL = CALL_TONES.dial.map(String), END = CALL_TONES.end.map(String);
+  const notes = () => heard.filter((one) => one !== "hush" && one !== "closed");
+  beforeEach(() => { heard.length = 0; vi.stubGlobal("AudioContext", FakeAudioContext); });
+
+  const quietEngine = (id: "openclaw-live" | "simple") => () => ({
+    id, fullDuplex: true, setMuted() {}, interrupt() {}, outputLevel: () => 0, stop: async () => {},
+    start: async ({ on }: { on: (event: { t: "state"; s: "listening" }) => void }) => { heard.push("listens"); on({ t: "state", s: "listening" }); },
+  });
+  it.each(["openclaw-live", "simple"] as const)("rings once at the press and once, differently, at the end of a %s call", async (id) => {
+    const rig = setup({ engine: id, createEngine: quietEngine(id) });
+    act(() => rig.result.current.start());
+    // In the press itself, and the microphone was asked for before it.
+    expect(notes()).toEqual(DIAL);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    await settle();
+    expect(rig.result.current.state.phase).toBe("listening");
+    // The dialling sound is silenced before the engine listens.
+    expect(heard).toEqual([...DIAL, "hush", "listens"]);
+    act(() => { rig.result.current.hangUp(); rig.result.current.hangUp(); });
+    expect(liveTracks()).toHaveLength(0);
+    expect(notes()).toEqual([...DIAL, "listens", ...END]);
+    await pass(2_000);
+    expect(heard.at(-1)).toBe("closed");
+    expect(notes()).toHaveLength(5);
+    expect(DIAL).not.toEqual(END);
+  });
+
+  it.each([["dropped", (rig: ReturnType<typeof setup>) => rig.socket.lose()], ["failed", () => peers.at(-1)!.become("failed")]] as const)("a call that is %s ends with the same sound, once", async (_how, leave) => {
+    const rig = setup();
+    await rig.press();
+    act(() => leave(rig));
+    await pass(2_000);
+    expect(notes()).toEqual([...DIAL, ...END]);
+  });
+
+  it("a page that cannot play them places and ends the call all the same", async () => {
+    vi.stubGlobal("AudioContext", class { constructor() { throw new Error("no output device"); } });
+    const rig = setup();
+    await rig.press();
+    expect(rig.result.current.state.phase).toBe("listening");
+    act(() => rig.result.current.hangUp());
+    expect(rig.result.current.state.phase).toBe("ended");
   });
 });
