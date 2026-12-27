@@ -201,7 +201,7 @@ elif [ "$MEMORY_SOURCE" = cloud ]; then
     say "not ok - moving memory search onto the box (Memory Shard's \"On this box\") answered $(status_of "$r"): $(body_of "$r" | head -c 200)"
     exit 0
   fi
-  printf 'NOTE memory search embedded in the ClawBox AI cloud (%s), where Local AI offers no memory model; it is moved onto the box for the test\n' \
+  printf 'NOTE memory search embedded in the ClawBox AI cloud (%s), where Settings -> AI -> AI on this box offers no memory model; it is moved onto the box for the test\n' \
     "$([ "$MEMORY_OWNER_PICK" = True ] && echo "the owner's pick" || echo "the plan's default")"
 fi
 

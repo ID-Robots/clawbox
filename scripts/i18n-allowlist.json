@@ -51,7 +51,7 @@
     { "key": "clawkeep.result.backupOk", "locales": ["it"], "reason": "Italian uses \"Backup\" and \"ok\" as they stand." },
     { "key": "clawkeep.stat.snapshots", "locales": ["de", "nl"], "reason": "\"Snapshots\" is the loanword in German and Dutch." },
     { "key": "cluster.disk", "locales": ["sv"], "reason": "\"Disk\" is the Swedish word." },
-    { "key": "cluster.engine", "locales": ["de", "nl"], "reason": "\"Engine\" is the loanword German and Dutch use for an AI engine, as in Settings → AI → AI on this box → External engine." },
+    { "key": "cluster.engine", "locales": ["de", "nl"], "reason": "\"Engine\" is the loanword German and Dutch use for an AI engine, as in Settings → AI → AI on this box → AI on another computer of yours." },
     { "key": "cluster.engineModel", "locales": ["nl"], "reason": "\"Model\" is the Dutch word." },
     { "key": "cluster.engineTokensValue", "locales": "*", "reason": "\"tok/s\" is the unit an inference engine prints its speed in, the same in every language." },
     { "key": "cluster.offline", "locales": ["de", "it", "nl", "sv"], "reason": "\"Offline\" is the everyday loanword in these languages." },

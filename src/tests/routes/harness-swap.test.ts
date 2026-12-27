@@ -129,6 +129,12 @@ vi.mock("@/lib/config-store", async (importOriginal) => ({
 }));
 vi.mock("@/lib/clawai-plan-tier", () => ({ readClawaiEntitlementTier: h.entitlementTier }));
 vi.mock("@/lib/mem-available", () => ({ memAvailableMb: h.memAvailableMb }));
+// The wait before a gateway stop reads this machine's own gateway: one that runs
+// here would be asked over the network. Its own tests are gateway-start-guard's.
+vi.mock("@/lib/gateway-start-guard", async (orig) => ({
+  ...(await orig<typeof import("@/lib/gateway-start-guard")>()),
+  waitForGatewayStartBeforeStop: vi.fn(async () => "not-starting" as const),
+}));
 vi.mock("@/lib/project-import", () => ({ freeBytes: h.freeBytes }));
 vi.mock("child_process", async (orig) => {
   const actual = await orig<typeof import("child_process")>();
