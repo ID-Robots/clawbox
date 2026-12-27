@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useId, useLayoutEffect, useState } from 'react'
 import { useT } from '@/lib/i18n'
 import { ButtonLink, Buttons, Icon, Note } from './kit'
 import { VIBRANT_CLAWD_SLUG } from '@/lib/pet-builtin'
@@ -109,8 +109,31 @@ function PetTile({
   )
 }
 
+/** How many tiles stand in the grid's first row; null where the page has not been laid out. */
+function useFirstRow(grid: HTMLElement | null): number | null {
+  const [count, setCount] = useState<number | null>(null)
+  useLayoutEffect(() => {
+    if (!grid) return
+    const measure = () => {
+      const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean)
+      // A grid that is not drawn answers its rule, not its columns.
+      setCount(columns.length > 0 && columns.every(column => /^[\d.]+px$/.test(column)) ? columns.length : null)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const watch = new ResizeObserver(measure)
+    watch.observe(grid)
+    return () => watch.disconnect()
+  }, [grid])
+  return count
+}
+
 export default function PetPicker() {
   const { t } = useT()
+  const [grid, setGrid] = useState<HTMLElement | null>(null)
+  const row = useFirstRow(grid)
+  const [all, setAll] = useState(false)
+  const gridId = useId()
   const [gallery, setGallery] = useState<Gallery | null>(null)
   const [busySlug, setBusySlug] = useState<string | null>(null)
   const [error, setError] = useState(false)
@@ -185,13 +208,18 @@ export default function PetPicker() {
 
   const more = gallery.galleryUrl || 'https://petdex.dev'
   const noneSelected = brandSlug ? brandSelected : activeSlug === ''
+  // The first tile and as many pets as fit beside it; the rest behind the triangle.
+  const folds = row !== null && pets.length + 1 > row
+  const shown = folds && !all ? pets.slice(0, row - 1) : pets
+  // One chosen further down is named beside the triangle while it is folded away.
+  const chosenBelow = pets.find(p => p.slug === activeSlug && !shown.includes(p))
   return (
     <div className="k-pad">
       <div>
         <h4 className="k-row-label">{t('settings.mascot.pets')}</h4>
         <p className="k-small">{t('settings.mascot.petHint')}</p>
       </div>
-      <div className="set-pets">
+      <div className="set-pets" id={gridId} ref={setGrid}>
         {/* The first tile draws what the box wears with nothing picked, and posts `brandChoice` (see above):
             `{ slug: null }` on Hermes — the desktop stays bare with the egg — and on an openclaw-only box, where
             "no pet" already IS the crab; the bundled slug on a `dual` box, whose Hermes-owned surfaces read the
@@ -217,7 +245,7 @@ export default function PetPicker() {
             <span className="set-pet-name">{t(brandSlug ? 'settings.mascot.petCrab' : 'settings.mascot.petNone')}</span>
           </button>
         )}
-        {pets.map(p => (
+        {shown.map(p => (
           <PetTile
             key={p.slug}
             slug={p.slug}
@@ -232,6 +260,12 @@ export default function PetPicker() {
           />
         ))}
       </div>
+      {folds && (
+        <button type="button" className="set-pets-more" data-testid="pet-more" aria-expanded={all} aria-controls={gridId} aria-label={t(all ? 'settings.mascot.petFewer' : 'settings.mascot.petAll')} title={t(all ? 'settings.mascot.petFewer' : 'settings.mascot.petAll')} onClick={() => setAll(!all)}>
+          <Icon name="arrow_drop_down" />
+        </button>
+      )}
+      {chosenBelow && <p className="k-small set-pets-chosen" data-testid="pet-chosen-below"><Icon name="check" /> {chosenBelow.displayName}</p>}
       {error && <Note tone="bad">{t('settings.mascot.petInstallFailed')}</Note>}
       {/* It OPENS Petdex and does not install from it: `pet-curated.ts` is the standing decision. Most of that gallery
           is fan art of other people's characters with no blanket licence, so ClawBox offers the `/curated/` ones and
