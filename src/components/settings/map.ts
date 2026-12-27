@@ -52,7 +52,7 @@ export const NAV: readonly { id: string; label?: SettingsKey; pages: readonly Pa
   { id: "advanced", label: "set.advanced", pages: ["harness", "jobs", "performance", "cluster", "linkedBoxes"], folded: true },
 ];
 
-export interface Finding { id: string; page: PageId; label: string; find: SettingsKey; /** `id` of the block on the page to bring into view. */ at?: string; owner?: boolean }
+export interface Finding { id: string; page: PageId; label: string; find: SettingsKey; /** `id` of the block on the page to bring into view. */ at?: string; owner?: boolean; /** The edition whose page has no such block. */ notOn?: string }
 /** Everything the search knows. `label` is what is shown, `find` the ordinary words (and the old names) that lead there. */
 export const FINDINGS: readonly Finding[] = [
   { id: "home", page: "home", label: "set.home", find: "set.find.home" },
@@ -92,7 +92,7 @@ export const FINDINGS: readonly Finding[] = [
   { id: "tools", page: "harness", label: "set.harness.may", find: "set.find.tools", at: "set-may" },
   { id: "jobs", page: "jobs", label: "set.jobs", find: "set.find.jobs" },
   { id: "performance", page: "performance", label: "set.performance", find: "set.find.performance" },
-  { id: "databases", page: "performance", label: "dbMaintenance.title", find: "set.find.databases", at: "set-databases" },
+  { id: "databases", page: "performance", label: "dbMaintenance.title", find: "set.find.databases", at: "set-databases", notOn: "hermes" },
   { id: "cluster", page: "cluster", label: "set.cluster", find: "set.find.cluster" },
   { id: "linkedBoxes", page: "linkedBoxes", label: "set.linkedBoxes", find: "set.find.linkedBoxes" },
 ];

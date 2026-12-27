@@ -286,11 +286,19 @@ export function useNetwork({ t, reads, page, gate }: SettingsContext) {
       const newUrl = `${proto}//${name}.local${port}/`;
       setHostnameRebootTo(newUrl);
       try {
-        await fetch("/setup-api/system/power", {
+        const power = await fetch("/setup-api/system/power", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "restart" }),
         });
+        // Refused: the box stays up under its old name, so nobody is sent to the
+        // new one. A 502 to 504 is a tunnel that lost the box as it went down.
+        if (!power.ok && ![502, 503, 504].includes(power.status)) {
+          const refused = await power.json().catch(() => ({} as { error?: string }));
+          setHostnameRebootTo(null);
+          setHostnameStatus({ type: "error", message: refused.error || t("tray.powerFailed") });
+          setHostnameSaving(false);
+        }
       } catch { /* device reboots, connection drops */ }
     } catch (err) {
       setHostnameStatus({ type: "error", message: err instanceof Error ? err.message : t("settings.hostnameSaveFailed") });

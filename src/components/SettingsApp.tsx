@@ -13,7 +13,7 @@ import { useVersions } from "./settings/state/use-versions";
 import "./settings/settings.css";
 import { useT } from "@/lib/i18n";
 import { useTr } from "@/lib/i18n-floor";
-import { useMobileBack } from "@/lib/mobile-back";
+import { useMobileBack, usePhoneLayout } from "@/lib/mobile-back";
 import { isOrgMember, ORG_USER_SETTINGS_SECTIONS } from "@/lib/org-mode";
 import { useLinkedBoxesFlag } from "@/lib/use-box-switcher";
 import { useSettledSessionUser } from "@/lib/use-session-user";
@@ -83,7 +83,7 @@ interface SettingsAppProps {
  * everything is in settings/map.ts.
  */
 export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
-  const { t, locale } = useT();
+  const { t } = useT();
   const tr = useTr();
   const frame = useRef<HTMLDivElement>(null);
   const narrow = useNarrow(frame);
@@ -195,12 +195,13 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   }, [forget, setPage, setAtList]);
   // On a phone a page is a level below the list: Back returns to the list
   // rather than closing Settings (lib/mobile-back).
-  useMobileBack(narrow && !atList, () => setAtList(true));
+  // On a desktop Back is the window in front's, however small this one is.
+  useMobileBack(usePhoneLayout() && narrow && !atList, () => setAtList(true));
 
   // ── The search ──
   const entries = useMemo(() => FINDINGS
-    .filter((one) => shown(one.page) && (!one.owner || !nonOwner))
-    .map((finding) => ({ finding, label: t(finding.label), text: `${t(finding.find)} ${t(PAGE_NAME[finding.page])}` })), [t, shown, nonOwner]);
+    .filter((one) => shown(one.page) && (!one.owner || !nonOwner) && !(one.notOn && one.notOn === links.edition))
+    .map((finding) => ({ finding, label: t(finding.label), text: `${t(finding.find)} ${t(PAGE_NAME[finding.page])}` })), [t, shown, nonOwner, links.edition]);
   const found = query.trim() ? search(query, entries) : null;
   const open = (one: Finding) => go(one.page, one.at);
   // What was looked for is brought into view and shines once.
@@ -220,13 +221,16 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   }, [block]);
 
   const listId = useId();
+  // The keyboard stays in the field, so the browser does not bring the lit result into view.
+  const lit = found?.[picked] ? `${listId}-${found[picked].id}` : undefined;
+  useEffect(() => { if (lit) document.getElementById(lit)?.scrollIntoView?.({ block: "nearest" }); }, [lit]);
   const searchBox = (
     <div className="k-search">
       <div className="k-box">
         <Icon name="search" />
         <input
           type="search" value={query} placeholder={t("set.search")} aria-label={t("set.search")} autoComplete="off" spellCheck={false}
-          role="combobox" aria-expanded={!!found} aria-controls={listId} aria-activedescendant={found?.[picked] ? `${listId}-${found[picked].id}` : undefined}
+          role="combobox" aria-expanded={!!found} aria-controls={listId} aria-activedescendant={lit}
           data-testid="settings-search"
           onChange={(e) => { setQuery(e.target.value); setPicked(0); }}
           onKeyDown={(e) => {
@@ -293,13 +297,13 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
     // What Settings shares with the desktop and the first set-up is drawn in the kit here.
     <InKit value={true}>
       <Frame
-        frameRef={frame} label={t("set.title")} groups={groups} current={navOf(page)} asPage={asPage} titleId={titleId} pageKey={page} testId="settings"
+        frameRef={frame} label={t("set.title")} groups={groups} current={navOf(page)} asPage={asPage} titleId={titleId} pageKey={page} tabsKey={navOf(page) === "ai" ? "ai" : undefined} testId="settings"
         onPick={(id) => { const next = PAGE_IDS.find((one) => one === id); if (next) go(next); }}
         search={searchBox} found={foundList || undefined} narrow={narrow} showList={atList} onBack={() => (isChannel(page) ? go("channels") : setAtList(true))} backLabel={isChannel(page) ? t("set.channels") : t("set.back")}
       >
         {asPage && <h1 className="k-sr">{t("set.title")}</h1>}
         <SettingsPage
-          key={locale} page={page} titleId={titleId} ui={ui} state={state} go={go} versions={versions} links={links} sessionUser={sessionUser} block={block?.at ?? null}
+          page={page} titleId={titleId} ui={ui} state={state} go={go} versions={versions} links={links} sessionUser={sessionUser} block={block?.at ?? null} turn={block?.turn ?? 0}
           onClusterGone={leaveCluster} onSignIn={() => setLogin({ open: true, feature: "remote" })} canGo={shown} narrow={narrow}
         />
       </Frame>

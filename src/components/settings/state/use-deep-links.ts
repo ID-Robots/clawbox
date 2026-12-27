@@ -39,6 +39,8 @@ export function useDeepLinks() {
   const [offerRequest, setOfferRequest] = useState(0);
   const [requestedProvider, setRequestedProvider] = useState<string | null>(null);
   const [providerRequest, setProviderRequest] = useState(0);
+  /** Which of the two was asked for last: only that one is still to be done. */
+  const [lastRequest, setLastRequest] = useState<"offer" | "provider" | null>(null);
   // The last of the two requests above the cloud-provider fold acted on, so a
   // later visit does not open it again (CloudProvidersSettings).
   const [requestSeen, setRequestSeen] = useState(0);
@@ -66,6 +68,7 @@ export function useDeepLinks() {
   const selectProvider = useCallback((id: string) => {
     setRequestedProvider(id);
     setProviderRequest((n) => n + 1);
+    setLastRequest("provider");
   }, []);
   /** Start the ClawBox AI sign-in, where this edition has it. */
   const offerClawai = useCallback(() => {
@@ -73,8 +76,9 @@ export function useDeepLinks() {
     // counter. A Hermes box draws its own ClawBox AI sign-in once the provider
     // is SELECTED; the counter there is read by an AIModelsStep that renders
     // nothing — it would start a device login with no card on screen to show the code.
-    if (editionRef.current === "hermes") selectProvider("clawai");
-    else setOfferRequest((n) => n + 1);
+    if (editionRef.current === "hermes") { selectProvider("clawai"); return; }
+    setOfferRequest((n) => n + 1);
+    setLastRequest("offer");
   }, [selectProvider]);
 
   useEffect(() => {
@@ -145,7 +149,7 @@ export function useDeepLinks() {
   }, []);
   return {
     page, setPage, atList, setAtList, monitorsAsked, setMonitorsAsked, forget, edition,
-    offerRequest, requestedProvider, providerRequest, requestSeen, setRequestSeen, offerClawai, selectProvider, showAccounts, accountsShown, showJobAlerts, jobAlertsShown,
+    offerRequest, requestedProvider, providerRequest, lastRequest, requestSeen, setRequestSeen, offerClawai, selectProvider, showAccounts, accountsShown, showJobAlerts, jobAlertsShown,
   };
 }
 export type DeepLinks = ReturnType<typeof useDeepLinks>;

@@ -71,16 +71,24 @@ export function useBoxFigures({ reads, page, list }: SettingsContext) {
       perCore: figures && perCoreOpen ? "1" : "0",
     });
     const url = `/setup-api/system/stats?${query}`;
+    // An older question, this page's or the last one's, says nothing over a newer one's answer.
+    let asked = 0;
+    let answered = 0;
     // An error's body is not a reading: the page says there is no answer and keeps the last one.
-    const poll = () => fetch(url, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { if (d?.overview) { setStats(d); setStatsFailed(false); } else setStatsFailed(true); })
-      .catch(() => setStatsFailed(true));
+    const poll = () => {
+      const mine = ++asked;
+      const say = (d: SystemStats | null) => {
+        if (mine < answered) return;
+        answered = mine;
+        if (d?.overview) setStats(d);
+        setStatsFailed(!d?.overview);
+      };
+      fetch(url, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then(say).catch(() => say(null));
+    };
     poll();
-    if (page === "about") return;
     // Home shows three of the figures and is often left open: it looks less often.
-    const iv = setInterval(poll, figures ? 3000 : 15_000);
-    return () => clearInterval(iv);
+    const iv = page === "about" ? undefined : setInterval(poll, figures ? 3000 : 15_000);
+    return () => { answered = Infinity; clearInterval(iv); };
   }, [reads, page, list, figures, processesOpen, perCoreOpen]);
 
   return {

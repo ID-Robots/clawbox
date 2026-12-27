@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useBuildIdentity } from "@/components/BuildIdentityPanel";
 import { componentNeedsUpdate, type VersionInfo } from "@/components/SystemUpdateApp";
 import { cleanVersion } from "@/lib/version-utils";
 
@@ -16,6 +17,8 @@ export function useVersions(owner: boolean | null) {
       .then((data) => { if (data?.clawbox || data?.openclaw) setInfo(data); })
       .catch(() => {});
   }, [owner]);
+  // A box that serves another build than the one it holds has no newer version to show, and is not up to date.
+  const drifted = useBuildIdentity(owner === true)?.drift?.detected === true;
   const clawbox = info?.clawbox;
   // The same predicate the Updates page decides with, so nothing here offers an
   // update that page then denies (a `v` prefix, a target older than current).
@@ -30,7 +33,7 @@ export function useVersions(owner: boolean | null) {
      * the STALE refs the last successful fetch left, so "no delta" is not
      * evidence of anything: nothing says "up to date" then (TASK-655).
      */
-    upToDate: !!clawbox && !needs && !(info?.remote && !info.remote.reachable),
+    upToDate: !!clawbox && !needs && !drifted && !(info?.remote && !info.remote.reachable),
   };
 }
 export type Versions = ReturnType<typeof useVersions>;
