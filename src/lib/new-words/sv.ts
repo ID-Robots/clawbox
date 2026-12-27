@@ -923,4 +923,9 @@ export const sv: Record<string, string> = {
   "codingAgent.stepEndedLeftovers": "Avslutade det den hade lämnat igång",
   "codingAgent.stepOwnerEndedLeftovers": "Du avslutade det den hade lämnat igång",
   "codingAgent.stepDropped": "{count} tidigare steg sparas inte",
+  "inApp.accountNotActive": "Det här ClawBox AI-kontot är inte aktivt än och kan inte användas på den här boxen.",
+  "inApp.planEnded": "ClawKeep molnsäkerhetskopior och Remote Desktop är låsta, men din ClawBox fortsätter att fungera med den lokala modellen.",
+  "inApp.backupNoSpace": "Ditt ClawKeep-utrymme är fullt. Ta bort några kopior för att göra plats.",
+  "inApp.backupNoRoomFor": "Den här säkerhetskopian behöver {needed}, men bara {free} av dina {quota} är ledigt, så inget skickades. Kopior utöver antalet du behåller kan ha tagits bort för att göra plats; de senaste och skyddade kopiorna finns kvar. Ta bort kopior du inte längre behöver och försök sedan igen.",
+  "inApp.backupTooLarge": "Den här säkerhetskopian är {needed}, mer än vad hela ditt abonnemang rymmer ({quota}). Inget skickades och dina tidigare kopior är orörda. Att ta bort kopior hjälper inte här.",
 };

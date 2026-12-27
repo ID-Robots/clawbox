@@ -6,6 +6,7 @@ import { verifyMcpBearer } from "@/lib/mcp-token";
 import { isPublicGatewayAsset } from "@/lib/gateway-static";
 import { readEdition } from "@/lib/edition-source";
 import { isBootstrapAllowedPath } from "@/lib/setup-api-gate";
+import { isClawBoxAppAgent } from "@/lib/clawbox-app";
 import { isSetupApiPath } from "@/lib/clawbox-namespaces";
 import { UPDATE_LOCK_HEADER, UPDATE_LOCK_KEY, UPDATING_PAGE } from "@/lib/update-lock";
 import { UI_LANGUAGE_READ } from "@/lib/ui-language-read";
@@ -732,6 +733,10 @@ export async function proxy(request: NextRequest) {
   // bearing SPA shell. Same for `/Manifest.json` and `/SW.JS`. Any gate must
   // decide on the string the router will actually use.
   if (isPublicPath(request.nextUrl.pathname, request.method)) {
+    // The plans page is one big offer: the Android app gets the desktop instead (src/lib/clawbox-app.ts).
+    if (request.nextUrl.pathname === "/portal/subscribe" && isClawBoxAppAgent(request.headers.get("user-agent"))) {
+      return NextResponse.redirect(new URL("/", request.url), { headers: { "cache-control": "no-store" } });
+    }
     return NextResponse.next();
   }
 
