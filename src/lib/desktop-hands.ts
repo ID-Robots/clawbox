@@ -210,7 +210,6 @@ function topLayer(desk: DeskControls): number {
 
 async function look(desk: DeskControls): Promise<DesktopLook> {
   const chat = desk.chat.control?.look() ?? null;
-  const floating = desk.chat.open && chat?.docked === null && desk.layout !== "phone";
   const top = topLayer(desk);
   return {
     layout: desk.layout,
