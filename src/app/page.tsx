@@ -4399,7 +4399,9 @@ function ChromeDesktopInner() {
     };
   };
   const deskControlsRef = useRef(deskControls);
-  useLayoutEffect(() => { deskControlsRef.current = deskControls; });
+  // After the effects above, not before them: the one that settles the icons' order
+  // would undo a command that acted on a state it had not seen yet.
+  useEffect(() => { deskControlsRef.current = deskControls; });
   useDesktopLine({
     // Once it stands as it was left, and never a member of staff's: their assistant has no tools for it.
     on: ownerApis && viewerKnown && !orgMember && setupChecked && !setupRequired && prefsRead && desktopRestored,
