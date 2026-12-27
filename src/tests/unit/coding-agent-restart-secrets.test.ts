@@ -1178,6 +1178,87 @@ describe("a web server restart over a run already paused", () => {
     expect(fs.readFileSync(runsFile(), "utf-8")).not.toContain(STORED);
   });
 
+  const CHECK_OLD = "check-token-the-checker-held-0123456789";
+  const CHECK_NEW = "check-token-saved-in-the-pause-9876543210";
+  const saveCheckToken = async (value: string) => (await import("@/lib/project-secrets")).setSecret({ name: "CHECK_TOKEN", value, scope: "site", inject: true });
+
+  /** A checker handed CHECK_TOKEN, which its builder never held (saved once the builder worked), paused after its session opened. */
+  async function checkerWithItsOwnSecretPaused(): Promise<{ builderId: string; checkerId: string }> {
+    await withSecrets(false);
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([init("sess-builder"), result("Done.")]));
+    hold("builder", 1);
+    hold("checker", 1);
+    const wait = fs.readFileSync(path.join(base, "checker-1.sh"), "utf-8");
+    fs.writeFileSync(path.join(base, "checker-1.sh"), `printf '%s\\n' '${JSON.stringify(init("sess-checker-1"))}'\n${wait}`);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    await saveCheckToken(CHECK_OLD);
+    fs.writeFileSync(path.join(base, "release-builder-1"), "");
+    let checkerId = "";
+    await leftOnDisk(started.id, (r) => {
+      const a = r.acceptance as { state?: string; checkerRunId?: string | null } | null;
+      if (a?.state !== "checking" || !a.checkerRunId || turns("checker") !== 1) return false;
+      checkerId = a.checkerRunId;
+      return onDisk().some((c) => c.id === checkerId && c.status === "running" && c.sessionId === "sess-checker-1");
+    });
+    expect(lib.getRun(checkerId)?.secretNames).toContain("CHECK_TOKEN");
+    expect(lib.getRun(started.id)?.secretNames).not.toContain("CHECK_TOKEN");
+    lib.pauseRun(checkerId);
+    await vi.waitFor(() => expect(lib.getRun(checkerId)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    expect(await lib.waitForRunSettled(checkerId, 20_000)).toBe(true);
+    return { builderId: started.id, checkerId };
+  }
+  /** What the resumed checker prints: the value its session held before the pause. The harness counts its turn as the builder's second. */
+  const quotesTheOld = () => [init("sess-checker-1"), said(`the environment held ${CHECK_OLD}`), result(verdict(`it held ${CHECK_OLD}`))];
+
+  it("never shows a value only a paused checker held, replaced in the pause, once the web server restarted, nor after a second restart: its resume is refused and it stays paused (TASK-3912)", async () => {
+    const { builderId, checkerId } = await checkerWithItsOwnSecretPaused();
+    await saveCheckToken(CHECK_NEW);
+    await restartPaused(await leftOnDisk(checkerId, (r) => r.status === "paused"), checkerId);
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream(quotesTheOld()));
+
+    for (const again of [false, true]) {
+      if (again) await restartPaused(await leftOnDisk(checkerId, (r) => r.status === "paused"), checkerId);
+      const refused = await lib.resumeRun(checkerId).then(() => null, (err: unknown) => err);
+      // Taken, it is played to its end: what it printed must be masked all the same.
+      if (refused === null) await settled(builderId);
+      expect(await kept(checkerId)).not.toContain(CHECK_OLD);
+      expect(await kept(builderId)).not.toContain(CHECK_OLD);
+      expect(String(refused)).toMatch(/Not resumed: .*\(CHECK_TOKEN\).*Stop ends the check/);
+      expect(lib.getRun(checkerId)?.status).toBe("paused");
+    }
+  });
+
+  it("never shows a value only a paused checker held, replaced in the pause and the checker resumed, once the web server restarts under it: what it prints is not read (TASK-3912)", async () => {
+    const { builderId, checkerId } = await checkerWithItsOwnSecretPaused();
+    await saveCheckToken(CHECK_NEW);
+    hold("builder", 2);
+    await lib.resumeRun(checkerId);
+    const left = await leftOnDisk(checkerId, (r) => r.status === "running" && turns("builder") === 2);
+
+    await restart(left, checkerId);
+    await printsThenEnds(checkerId, quotesTheOld());
+    const done = await settled(builderId);
+
+    expect(await kept(checkerId)).not.toContain(CHECK_OLD);
+    expect(await kept(builderId)).not.toContain(CHECK_OLD);
+    expect(lib.getRun(checkerId)?.outputUnread).toBe(true);
+    expect(done.acceptance?.state).toBe("unchecked");
+  });
+
+  it("resumes a paused checker after a restart when every value of its own is handed again unchanged: its answer is read, masked (TASK-3912)", async () => {
+    const { builderId, checkerId } = await checkerWithItsOwnSecretPaused();
+    await restartPaused(await leftOnDisk(checkerId, (r) => r.status === "paused"), checkerId);
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream(quotesTheOld()));
+    await lib.resumeRun(checkerId);
+    const done = await settled(builderId);
+
+    expect(done.acceptance?.state).toBe("passed");
+    expect(done.acceptance?.results.find((r) => r.id === "c1")?.evidence).toContain("<secret:CHECK_TOKEN>");
+    expect(await kept(checkerId)).not.toContain(CHECK_OLD);
+    expect(await kept(builderId)).not.toContain(CHECK_OLD);
+  });
+
   it("resumes a paused builder after a restart when this resume hands it all its values again, a one-run copy it still holds included", async () => {
     await withSecrets(true);
     holdAfterInit();

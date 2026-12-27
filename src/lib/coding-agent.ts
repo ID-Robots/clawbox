@@ -9342,7 +9342,8 @@ function auditUnstartedSpawn(runId: string): void {
  * memory (acceptanceScrub), and a resume armed from nothing prints them in
  * plain text. Put back here, from the store (readSecretsBackOf), when this
  * server holds none of them:
- *  - an acceptance checker: every name its builder's record holds;
+ *  - an acceptance checker: every name its builder's record holds, and its own
+ *    as the builder's below;
  *  - a builder held to acceptance checks (its draft round too): the names of
  *    its earlier turns this resume does not hand it again (`handed`). A name
  *    handed again is in its table with the value it is handed NOW, so it is
@@ -9360,17 +9361,23 @@ async function keepSecretsAfterRestart(run: CodingRun, handed: Pick<ResolvedRunS
   if (run.status !== "paused") return [];
   const of = typeof run.acceptanceOf === "string" ? run.acceptanceOf : null;
   const builder = of ? loadRuns().find((r) => r.id === of) : run.acceptance && run.acceptanceOf === null ? run : undefined;
-  if (!builder) return of && !acceptanceScrub.has(of) ? [`(its builder ${of})`] : [];
-  const held = acceptanceScrub.get(builder.id) ?? [];
-  const lacking = heldNamesOf(builder).filter((n) => !held.some((s) => s.name === n));
-  if (lacking.length === 0) return [];
-  const back = await readSecretsBackOf(builder);
-  const again = (n: string) => of === null && n in handed.env;
-  const same = (n: string) => back.env[n] === handed.env[n] || (back.unchanged?.includes(n) === true && builder.secretScopes?.[n] === handed.scopes[n]);
-  const missing = lacking.filter((n) => (again(n) ? !same(n) : back.missing.includes(n)));
-  if (missing.length > 0) return missing;
-  const kept = lacking.filter((n) => !again(n) && n in back.env);
-  if (kept.length > 0) acceptanceScrub.set(builder.id, [...held, ...kept.map((name) => ({ name, value: back.env[name] }))]);
+  if (!builder && of && !acceptanceScrub.has(of)) return [`(its builder ${of})`];
+  const missing: string[] = [];
+  const putBack = new Map<string, RunSecret[]>();
+  for (const holder of [builder, of ? run : undefined]) {
+    if (!holder) continue;
+    const held = acceptanceScrub.get(holder.id) ?? [];
+    const lacking = heldNamesOf(holder).filter((n) => !held.some((s) => s.name === n));
+    if (lacking.length === 0) continue;
+    const back = await readSecretsBackOf(holder);
+    const again = (n: string) => holder === run && n in handed.env;
+    const same = (n: string) => back.env[n] === handed.env[n] || (back.unchanged?.includes(n) === true && holder.secretScopes?.[n] === handed.scopes[n]);
+    missing.push(...lacking.filter((n) => (again(n) ? !same(n) : back.missing.includes(n))));
+    const kept = lacking.filter((n) => !again(n) && n in back.env);
+    if (kept.length > 0) putBack.set(holder.id, [...held, ...kept.map((name) => ({ name, value: back.env[name] }))]);
+  }
+  if (missing.length > 0) return [...new Set(missing)];
+  for (const [id, values] of putBack) acceptanceScrub.set(id, values);
   return [];
 }
 
@@ -15260,6 +15267,8 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
   // A paused checker's chain waits for its Resume, or for its Stop (stopRun).
   // A Pause that landed after its answer left it `completed`: that answer stands.
   if (checker.status === "paused") return;
+  // What it held before a pause: its record is written, masked with it.
+  acceptanceScrub.delete(checker.id);
   const origin = loadRuns().find((r) => r.id === checker.acceptanceOf);
   const a = origin?.acceptance;
   // Not the checker the record waits for — an older one the owner resumed: history.
@@ -17233,8 +17242,9 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       // anyone is told the run finished, the deliverable is judged or a pull
       // request is opened — the project's own checks, run by the box.
       // A builder held to acceptance checks: its values outlive its redaction
-      // table, until its checker's answer is scrubbed (acceptanceScrub).
-      if (run.acceptance && run.acceptanceOf === null && carriedSecrets) {
+      // table, until its checker's answer is scrubbed (acceptanceScrub). A
+      // paused checker's own too: its Resume may be handed others.
+      if ((run.acceptanceOf === null ? run.acceptance : settled === "paused") && carriedSecrets) {
         acceptanceScrub.set(run.id, [...(acceptanceScrub.get(run.id) ?? []), ...Object.entries(carriedSecrets).map(([name, value]) => ({ name, value }))]);
       }
       if (finishStepsApply(run, state.endRequested)) {
