@@ -81,6 +81,17 @@ describe("cold gateway desktop recovery", () => {
     expect(screen.queryByText("Could not connect to gateway")).toBeNull();
   });
 
+  it("reads the conversation also when the provider changed before the first connection", async () => {
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await advance(5_000);
+    await act(async () => { window.dispatchEvent(new CustomEvent("clawbox:primary-ai-configured", { detail: {} })); });
+    ready = true;
+    await advance(20_000);
+    expect(connected).toBeGreaterThan(0);
+    expect(screen.getByText("Ready")).toBeInTheDocument();
+    expect(screen.queryByTestId("chat-transcript-loading")).toBeNull();
+  });
+
   it("still ends the ladder for a gateway that never starts", async () => {
     render(<ChatPopup isOpen onClose={() => {}} />);
     await advance(330_000);

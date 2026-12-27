@@ -141,6 +141,7 @@ import {
   scheduleTranscriptReconcile,
   sessionMessagePush,
   withAssistantReply,
+  withReplySteps,
   withEmptyRunNote,
   withPushedSpokenReply,
   type ReconcileTimer,
@@ -1598,14 +1599,15 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
 
   // Where the answered cards stand. At the end of the transcript while anything
   // waits, and there still when it is answered (the outcome is announced where
-  // the person is); above the reply once that reply has landed after them.
+  // the person is); from the reply that lands after them on, where they were
+  // answered, whatever is said later.
   const asksOpen = clarifies.length > 0
     || questions.some(card => card.status === 'pending')
     || approvals.some(card => card.status === 'pending')
   const [asksSettledAt, setAsksSettledAt] = useState<number | null>(null)
   if (asksOpen ? asksSettledAt !== null : asksSettledAt === null && questions.length + approvals.length > 0) setAsksSettledAt(asksOpen ? null : messages.length)
-  const asksBeforeLast = asksSettledAt !== null && !sending && messages.length > asksSettledAt
-    && messages[messages.length - 1]?.role === 'assistant'
+  const asksAt = asksSettledAt !== null
+    && messages.slice(asksSettledAt).some(msg => msg.role === 'user' || (!sending && msg.role === 'assistant')) ? asksSettledAt : null
   const [errorMsg, setErrorMsg] = useState('')
   // Was connected, is not now, and is coming back by itself (TASK-3965).
   const [everConnected, setEverConnected] = useState(false)
@@ -2733,7 +2735,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // leaves it true over a transcript that is not rendered — and the hook,
   // attached to nothing, would never attach to the one the next open draws.
   const transcriptShown = isOpen && visible
-  const scrollToBottom = useStickToBottom(transcriptRef, transcriptShown, undefined, mobile)
+  const scrollToBottom = useStickToBottom(transcriptRef, transcriptShown, undefined, mobile, sessionEpoch)
   useEffect(() => { if (transcriptShown) scrollToBottom() }, [transcriptShown, scrollToBottom])
 
 
@@ -3174,12 +3176,12 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // it: the popup stays mounted, socket and all, behind the desktop, and no
   // hello comes to run the read again when it is reopened.
   const restoreAbortRef = useRef<AbortController | null>(null)
-  // A restore that was started and has neither answered nor given up — one a
+  // A restore that has neither answered nor given up: the first one, or one a
   // dropped socket called off. The hello after a provider switch keeps the
   // painted transcript and reads nothing, so without this an interrupted
   // restore never ran again: an empty conversation under "Restoring this
   // conversation…" with nothing behind the line.
-  const restoreOwedRef = useRef(false)
+  const restoreOwedRef = useRef(true)
   // The turns the gateway has taken, and the one on screen when the connection
   // dropped. Its last event may have come and gone meanwhile: the next read of
   // its conversation settles it (`ended`: the box said already that it is over).
@@ -3875,6 +3877,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             // cached as a mascot snippet. Checked on the ORIGINAL text: a routing
             // envelope carrying a MEDIA: line must be dropped whole, not split
             // into a picture plus its own machinery.
+            const finalRun = typeof payload.runId === 'string' && payload.runId ? payload.runId : undefined
+            const steps = toolCallRecord(finalRun, toolCallsRef.current)
             if (!isAckOnly && !alreadyShownWithMedia && !isInterSessionEnvelope(raw, msg)) {
               // The spoken half arrives as a SECOND message repeating the text
               // of the one already rendered; `withAssistantReply` folds its
@@ -3887,7 +3891,6 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
               // Its run rides along: a read that painted this reply first — the
               // one a tab switch makes on return (TASK-2494) — has it under the
               // same run, and the append below then changes nothing.
-              const finalRun = typeof payload.runId === 'string' && payload.runId ? payload.runId : undefined
               const reply: ChatMessage = {
                 role: 'assistant',
                 text,
@@ -3896,7 +3899,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
                 audio,
                 ...(files.length ? { files } : {}),
                 ...(finalRun ? { idempotencyKey: finalRun } : {}),
-                ...toolCallRecord(finalRun, toolCallsRef.current),
+                ...steps,
               }
               setMessages(prev => withAssistantReply(prev, reply, { ownClips: new Set(spokenUrlsRef.current) }))
               // The picture reached us over the socket after all — nothing
@@ -3904,6 +3907,9 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
               if (images.length > 0) endImageWait()
               // Spoken back when a spoken question started this run.
               void maybeSpeakReplyRef.current(runIdRef.current, text, audio)
+            } else if (alreadyShownWithMedia && steps.toolCalls) {
+              // Painted by a read, which knows no steps: it gets this run's.
+              setMessages(prev => withReplySteps(prev, { role: 'assistant', text, timestamp: 0, idempotencyKey: finalRun, ...steps }))
             }
             // The run this final closes, for the ack-only branch below (the
             // ref is cleared two lines down).
@@ -8547,6 +8553,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // the bare retry loop reconnects.
     const providerReloadHandler = makeHandler('provider')
     const providerHandler = (e: Event) => {
+      // No socket, no restart to sit out: nothing would ever take the overlay down.
+      if (!hasLiveConnectionRef.current) return
       providerReloadHandler(e)
       // The configure route restarts the gateway before returning its
       // response, and the Settings event fires *after* the response —
@@ -9257,7 +9265,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             </Fragment>
           );
   }
-  // What the assistant asked, beside the turn that asked it (`asksBeforeLast`).
+  // What the assistant asked, beside the turn that asked it (`asksAt`).
   const asks = <>
         {/* Attached to the IN-FLIGHT turn, next to the pills, and never to a
             message: see the note on `clarifies` above for why this is the one
@@ -9896,9 +9904,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
             the Markdown of the whole conversation again. Keyed by position,
             as the bubbles always were, so their own state stays put. */}
         {!reloadingSkill && chatCall.cardsAfter(-1)}
-        {!reloadingSkill && messages.slice(0, asksBeforeLast ? -1 : undefined).map(renderRow)}
-        {asksBeforeLast && asks}
-        {!reloadingSkill && asksBeforeLast && messages.slice(-1).map((msg) => renderRow(msg, messages.length - 1))}
+        {/* One list, the answered cards in it: a row that moved to another one would start again. */}
+        {!reloadingSkill && messages.flatMap((msg, i) => (i === asksAt ? [<Fragment key="asks">{asks}</Fragment>, renderRow(msg, i)] : [renderRow(msg, i)]))}
 
         {!reloadingSkill && <ToolCallPills toolCalls={toolCalls} runningLabel={t("chat.running")} />}
 
@@ -9944,7 +9951,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           />
         ))}
 
-        {!asksBeforeLast && asks}
+        {asksAt === null && asks}
 
         {/* The picture outlives the turn that asked for it, so this banner is
             the only thing on screen during the 20-40s wait — the tool pill has
