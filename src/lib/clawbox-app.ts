@@ -16,5 +16,6 @@ export function isClawBoxAppAgent(userAgent: string | null | undefined): boolean
 
 /** The browser's own answer. False on the server. */
 export function inClawBoxApp(): boolean {
-  return typeof window !== "undefined" && isClawBoxAppAgent(window.navigator?.userAgent);
+  // Not `window`: the MCP server type-checks this file too, without the DOM.
+  return isClawBoxAppAgent((globalThis as { navigator?: { userAgent?: string } }).navigator?.userAgent);
 }
