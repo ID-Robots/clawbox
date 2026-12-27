@@ -1,10 +1,9 @@
-import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatEmptyState, ChatErrorStrip } from "@/components/ChatStates";
 import { ChatMessageRow, NO_AUDIO_NOTES } from "@/components/ChatMessageRow";
 import { ApprovalPrompt } from "@/lib/chat-approvals";
 import { renderText } from "@/lib/chat-markdown";
-import { CHAT_THEME_STORAGE_KEY, parseChatTheme, useChatTheme } from "@/lib/chat-theme";
 import { toolCallRecord } from "@/lib/chat-tool-events";
 import { mergeRestoredTranscript } from "@/lib/chat-transcript-reconcile";
 import type { ApprovalCard } from "@/lib/gateway-approvals";
@@ -15,22 +14,7 @@ const row = (msg: Parameters<typeof ChatMessageRow>[0]["msg"]) => render(
 );
 
 beforeEach(() => { window.localStorage.clear(); });
-afterEach(() => { cleanup(); delete document.documentElement.dataset.chatTheme; });
-
-describe("the chat's appearance", () => {
-  it("is dark until chosen otherwise, kept by this browser, and set on the page only for light", () => {
-    const { result } = renderHook(() => useChatTheme());
-    expect(result.current[0]).toBe("dark");
-    expect(document.documentElement.dataset.chatTheme).toBeUndefined();
-    act(() => result.current[1]("light"));
-    expect(result.current[0]).toBe("light");
-    expect(document.documentElement.dataset.chatTheme).toBe("light");
-    expect(window.localStorage.getItem(CHAT_THEME_STORAGE_KEY)).toBe("light");
-    act(() => result.current[1]("dark"));
-    expect(document.documentElement.dataset.chatTheme).toBeUndefined();
-    expect(parseChatTheme("sepia")).toBe("dark");
-  });
-});
+afterEach(cleanup);
 
 describe("an empty chat", () => {
   it("hands an idea over unsent, and offers a user who is not the owner only what they can do", () => {

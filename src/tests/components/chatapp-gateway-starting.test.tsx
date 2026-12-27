@@ -12,13 +12,14 @@
  * (`rejectGatewayStartupConnect`, v2026.9.3).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, waitFor } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ChatApp from "@/components/ChatApp";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 const SESSION = "agent:main:main";
 const instances: FakeGatewayWs[] = [];
+const sentRuns: string[] = [];
 let refusals = 0;
 let wsConfigFetches = 0;
 
@@ -41,6 +42,7 @@ class FakeGatewayWs {
     try { frame = JSON.parse(raw) as Record<string, unknown>; } catch { return; }
     if (frame.type !== "req") return;
     const id = frame.id as string;
+    if (frame.method === "chat.send") sentRuns.push((frame.params as { idempotencyKey: string }).idempotencyKey);
     if (frame.method === "connect") {
       if (refusals > 0) {
         refusals -= 1;
@@ -86,6 +88,7 @@ function installFetch() {
 
 beforeEach(() => {
   instances.length = 0;
+  sentRuns.length = 0;
   refusals = 0;
   wsConfigFetches = 0;
   window.localStorage.clear();
@@ -151,4 +154,25 @@ describe("the full page's starting-retry ladder", () => {
     await waitFor(() => expect(instances[instances.length - 1].closed).toBe(false));
     expect(document.body.textContent).not.toContain("Could not connect to gateway");
   });
+});
+
+// TASK-4012: the words of a refusal that is asked again, for a turn the gateway
+// had already taken. Nobody asks again, so the frame is the turn's end.
+it("ends a turn that was taken and then failed on its session preparation", async () => {
+  render(<ChatApp />);
+  const box = await waitFor(() => {
+    const el = screen.getByRole("textbox") as HTMLTextAreaElement;
+    expect(el.disabled).toBe(false);
+    return el;
+  });
+  fireEvent.change(box, { target: { value: "hello there" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await waitFor(() => expect(sentRuns).toHaveLength(1));
+  await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+  expect(screen.queryByTitle(/stop/i)).not.toBeNull();
+  await act(async () => {
+    instances[instances.length - 1].emit({ type: "event", event: "chat", payload: { state: "error", runId: sentRuns[0], sessionKey: SESSION, errorMessage: "Error: The original absent session no longer has its prepared creation source" } });
+  });
+  await waitFor(() => expect(screen.queryByTitle(/stop/i)).toBeNull());
+  expect(screen.queryByText(/creation source/i)).toBeNull();
 });

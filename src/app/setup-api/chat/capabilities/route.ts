@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isCloudAiLocked } from "@/lib/ai-cloud-lock";
 import { getActiveHarness } from "@/lib/harness";
 import { hasClawaiToken } from "@/lib/harness/credentials";
 import type { HarnessFacts } from "@/lib/harness/capabilities";
@@ -104,12 +105,14 @@ export async function GET() {
   // OpenClaw: is there positively nothing to look at an attached picture with?
   // Read off openclaw.json, which the vision check wrote (TASK-2261); a config
   // that cannot be read keeps the attach button, as it always had.
-  const pictureRoute: OpenclawPictureRoute = harness === "openclaw" && linked
+  const openclawLocked = harness === "openclaw" && (await isCloudAiLocked());
+  const pictureRoute: OpenclawPictureRoute = harness === "openclaw" && (linked || openclawLocked)
     ? await readOpenclawConfig().then(openclawPictureRoute, () => "other" as const)
     : "other";
   const facts: HarnessFacts = {
     // A boolean precisely so the device credential never travels to a browser.
     hasClawaiToken: linked,
+    openclawCloudAiLocked: openclawLocked,
     onboardingArmed,
     hermesSupportsImages: supportsImages,
     hermesHasVisionRoute: hasVisionRoute,

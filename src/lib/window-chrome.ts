@@ -13,7 +13,7 @@
  */
 
 import { createContext, useContext } from "react";
-import { quietLook } from "@/lib/quiet-look";
+import { newLook } from "@/lib/look";
 
 export type WindowTone = "dark" | "light";
 
@@ -79,7 +79,7 @@ const QUIET_CHROME: Record<WindowTone, WindowChromePalette> = {
   },
 };
 
-export const chromeFor = (tone: WindowTone, quiet = quietLook()): WindowChromePalette => (quiet ? QUIET_CHROME : WINDOW_CHROME)[tone];
+export const chromeFor = (tone: WindowTone, quiet = newLook): WindowChromePalette => (quiet ? QUIET_CHROME : WINDOW_CHROME)[tone];
 
 /**
  * What a desktop window offers the app inside it. `actions` is the element in

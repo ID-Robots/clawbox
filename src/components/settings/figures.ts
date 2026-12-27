@@ -37,3 +37,13 @@ export function formatLoad(load: string | number, locale: string): string {
   const n = Number(load);
   return Number.isFinite(n) ? localeFixed(n, 2, locale) : String(load);
 }
+
+/** A share of something, on its bar: red from 90, orange from 70, yellow from 50, cyan below. */
+export function barColor(percent: number): string {
+  return percent >= 90 ? "#ef4444" : percent >= 70 ? "#f97316" : percent >= 50 ? "#eab308" : "#06b6d4";
+}
+
+/** The temperature's bar: red over 80 °C, orange over 60 °C, cyan below. */
+export function temperatureColor(celsius: number): string {
+  return celsius > 80 ? "#ef4444" : celsius > 60 ? "#f97316" : "#22d3ee";
+}

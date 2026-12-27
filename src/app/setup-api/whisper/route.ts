@@ -336,7 +336,7 @@ async function releaseLocalTranscription(): Promise<string | null> {
     }
   } catch (err) {
     console.warn("[setup-api/whisper] could not release the removed engine from the transcription settings:", err);
-    return "Removed, but the transcription settings could not be updated — channel voice notes still name the box's own engine until the engine is changed in Settings → Local AI.";
+    return "Removed, but the transcription settings could not be updated — channel voice notes still name the box's own engine until the engine is changed in Settings → AI → AI on this box.";
   }
   if (!wrote) return null;
   try {

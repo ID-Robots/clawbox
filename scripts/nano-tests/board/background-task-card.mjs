@@ -156,7 +156,7 @@ async function run() {
     // focused that window, still on Appearance: no Local AI page, so no
     // memory-search row to find (TASK-2379).
     const restoredSettings = await page.evaluate(`!!document.querySelector('[data-testid="chrome-window-settings"]')`).catch(() => false);
-    if (restoredSettings) note("the owner's saved desktop brought a Settings window back on load; it is moved to Local AI the way the box's own links move it");
+    if (restoredSettings) note("the owner's saved desktop brought a Settings window back on load; it is moved to AI on this box the way the box's own links move it");
     await page.evaluate(`window.__clawboxPendingSettingsSection = "localAi";
       delete window.__clawboxPendingSettingsFocus;
       window.dispatchEvent(new CustomEvent("clawbox:open-settings-section", { detail: { section: "localAi" } }));
@@ -164,35 +164,35 @@ async function run() {
     // Local AI's page first (its skeleton while the inventory loads), so a
     // Settings that opened somewhere else says where rather than "no row".
     const localAiPage = `!!document.querySelector('[data-testid="chrome-window-settings"] :is([data-testid="local-ai-panel"], [data-testid="local-ai-loading"])')`;
-    if (!(await waitFor("Settings -> Local AI", () => page.evaluate(localAiPage), 30_000, 500).catch(() => false))) {
+    if (!(await waitFor("Settings -> AI -> AI on this box", () => page.evaluate(localAiPage), 30_000, 500).catch(() => false))) {
       const where = await page.evaluate(`(() => {
         const win = document.querySelector('[data-testid="chrome-window-settings"]');
         if (!win) return "Settings did not open";
         const heading = win.querySelector("h1, h2")?.textContent?.trim();
         return "Settings shows " + (heading ? JSON.stringify(heading) : "another page");
       })()`).catch(() => "the page could not be read");
-      say(`not ok - Settings -> Local AI did not open within 30 s (${where}${restoredSettings ? ", in the Settings window the saved desktop brought back" : ""})`);
+      say(`not ok - Settings -> AI -> AI on this box did not open within 30 s (${where}${restoredSettings ? ", in the Settings window the saved desktop brought back" : ""})`);
       return;
     }
     const controls = force ? ["local-ai-embed-download", "local-model-action-embeddings-install"] : ["local-model-action-embeddings-install", "local-ai-embed-download"];
     let button;
     try {
-      button = await waitFor("Settings -> Local AI's memory-model download", () => page.evaluate(`${JSON.stringify(controls)}.find((id) => document.querySelector('[data-testid="' + id + '"]:not([disabled]):not([aria-disabled="true"])')) ?? null`), 90_000, 1000);
+      button = await waitFor("Settings -> AI -> AI on this box's memory-model download", () => page.evaluate(`${JSON.stringify(controls)}.find((id) => document.querySelector('[data-testid="' + id + '"]:not([disabled]):not([aria-disabled="true"])')) ?? null`), 90_000, 1000);
     } catch {
       // What the row said instead, so a board that offered nothing says why:
       // the row's words, or which rows the page drew without it.
       const seen = await page.evaluate(`(() => {
         const row = document.querySelector('[data-testid="local-model-embeddings"]');
         if (row) return "the row said: " + row.textContent.replace(/\\s+/g, " ").trim().slice(0, 200);
-        if (!document.querySelector('[data-testid="local-ai-panel"]')) return "no memory-search row was drawn: the Local AI page never loaded its inventory";
+        if (!document.querySelector('[data-testid="local-ai-panel"]')) return "no memory-search row was drawn: the AI on this box page never loaded its inventory";
         const rows = [...document.querySelectorAll('[data-testid="local-ai-panel"] li[data-testid^="local-model-"]')].map((li) => li.getAttribute("data-testid").slice("local-model-".length));
         return "no memory-search row was drawn; the page drew " + (rows.length ? rows.join(", ") : "no rows");
       })()`).catch(() => "no memory-search row was drawn");
-      say(`not ok - Settings -> Local AI never offered the memory model: no Install on its row, no Download again on its card (${seen})`);
+      say(`not ok - Settings -> AI -> AI on this box never offered the memory model: no Install on its row, no Download again on its card (${seen})`);
       return;
     }
     await page.evaluate(`document.querySelector('[data-testid="${button}"]').click(); true`);
-    say(`ok - the download was started from Settings -> Local AI (${button === "local-ai-embed-download" ? "the card's Download again: the model was already here" : "the memory-search row's Install"})`);
+    say(`ok - the download was started from Settings -> AI -> AI on this box (${button === "local-ai-embed-download" ? "the card's Download again: the model was already here" : "the memory-search row's Install"})`);
 
     const inline = await waitFor("Settings' inline progress", () => page.evaluate(`(() => {
       const view = document.querySelector('[data-testid="local-model-task-embeddings"], [data-testid="local-ai-embed-task"]');

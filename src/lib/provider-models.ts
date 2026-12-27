@@ -135,8 +135,11 @@ export interface ProviderCatalog {
 // one thing they still contribute to a live row is a `hint`, which no
 // enumeration returns.
 export const ANTHROPIC_MODELS: readonly ProviderModelOption[] = [
-  { id: "claude-opus-5-5", label: "Claude Opus 5.5", hint: "Default. Most capable." },
-  // Offered, not the default: a box with no pick still lands on Opus 5.5.
+  { id: "claude-opus-5-6", label: "Claude Opus 5.6", hint: "Default. Most capable." },
+  // Still selectable, and still what a box that explicitly picked it keeps
+  // running: the 2026-12-22 move changed only which id a box with NO pick lands on.
+  { id: "claude-opus-5-5", label: "Claude Opus 5.5", hint: "Previous Opus." },
+  // Offered, not the default: a box with no pick still lands on Opus 5.6.
   { id: "claude-fable-5-2", label: "Claude Fable 5.2", hint: "Newest generation." },
   { id: "claude-fable-5-1", label: "Claude Fable 5.1", hint: "Previous Fable." },
   { id: "claude-haiku-4-5", label: "Claude Haiku 4.5", hint: "Fastest, near-frontier." },
@@ -180,10 +183,12 @@ export const ANTHROPIC_MODELS: readonly ProviderModelOption[] = [
  * stored pick. Opus 5 stays in ANTHROPIC_MODELS above as an ordinary
  * selectable row for the same reason.
  *
+ * Moved to `claude-opus-5-6` on 2026-12-22 by the owner, same rule: no stored pick is rewritten.
+ *
  * Hermes never reads it: there the recommendation comes from the harness's own
  * `/api/model/recommended-default` (src/lib/hermes-model-options.ts).
  */
-export const ANTHROPIC_DEFAULT_MODEL_ID = "claude-opus-5-5";
+export const ANTHROPIC_DEFAULT_MODEL_ID = "claude-opus-5-6";
 
 // OpenAI API key models — cold-start display only, like every list here.
 // There is no longer a generation allowlist at the catalog route for openai:

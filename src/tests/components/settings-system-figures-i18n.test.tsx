@@ -113,7 +113,7 @@ describe("Settings → System figures under a German desktop", () => {
   it("says free, used and load in the locale's words", async () => {
     await openSystem();
 
-    expect(screen.getByText("1,6 GB frei")).toBeInTheDocument();
+    expect(screen.getByText(/% · 1,6 GB frei/)).toBeInTheDocument();
     expect(screen.getByText(/8 % belegt/)).toBeInTheDocument();
     expect(screen.getByText(/12% · 391 GB frei/)).toBeInTheDocument();
     expect(screen.getByText(/6 Kerne · Auslastung 2,69/)).toBeInTheDocument();
@@ -137,7 +137,7 @@ describe("Settings → System figures under a German desktop", () => {
     // A figure df could not give stays what df wrote.
     expect(screen.getByText("- / -")).toBeInTheDocument();
     expect(screen.getByText(/0% · - frei/)).toBeInTheDocument();
-    expect(screen.getByTestId("settings-resource-temperature")).toHaveTextContent("56°C");
+    expect(screen.getByTestId("settings-resource-temperature")).toHaveTextContent("56,1°C");
     expect(screen.queryByText(/\d\.\d GB/)).toBeNull();
   });
 });

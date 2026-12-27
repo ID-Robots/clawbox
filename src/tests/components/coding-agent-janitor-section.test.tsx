@@ -109,7 +109,8 @@ describe("CodingAgentJanitorSection", () => {
     const clean = await screen.findByTestId("coding-agent-janitor-clean");
     await waitFor(() => expect((clean as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(clean);
-    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    // What will happen is read out with the question.
+    expect(screen.getByRole("alertdialog")).toHaveAccessibleDescription(t("codingAgent.app.cleanAbout"));
     expect(posts).not.toContainEqual({ action: "clean" });
     fireEvent.click(screen.getByTestId("coding-agent-janitor-clean-yes"));
     const result = await screen.findByTestId("coding-agent-janitor-result");

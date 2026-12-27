@@ -261,7 +261,7 @@ describe("the words", () => {
     const { default: de } = await import("@/lib/translations-generated/de");
     const t = translatorFor(de);
     expect(buildAlertText([item({ count: 2 })], t)).toBe("Geplante Aufgabe „Backup“ ist 2-mal in Folge fehlgeschlagen.");
-    expect(t("jobAlerts.notice.where", { section: t("settings.harness") })).toBe("Details: Einstellungen → Harness.");
+    expect(t("jobAlerts.notice.where", { section: t("set.jobs") })).toBe("Details: Einstellungen → Was er von selbst tut.");
   });
 });
 
@@ -295,7 +295,7 @@ describe("checkScheduledJobs", () => {
     );
     // No pick saved: the default fan-out, as before there was one.
     expect(notifyOwnerTelegram).toHaveBeenCalledWith(
-      "⚠️ Scheduled job “Daily report” failed 2 times in a row. Details: Settings → Harness.",
+      "⚠️ Scheduled job “Daily report” failed 2 times in a row. Details: Settings → Advanced → What it does by itself.",
       "job-alerts",
       { recipients: null },
     );
@@ -310,7 +310,7 @@ describe("checkScheduledJobs", () => {
     expect(healed.problems).toEqual([]);
     expect(notifyOwner).toHaveBeenCalledTimes(2);
     expect(vi.mocked(notifyOwnerTelegram).mock.calls[1][0]).toBe(
-      "✅ Scheduled job “Daily report” is running normally again. Details: Settings → Harness.",
+      "✅ Scheduled job “Daily report” is running normally again. Details: Settings → Advanced → What it does by itself.",
     );
     await checkScheduledJobs(NOW + 6 * MIN);
     expect(notifyOwner).toHaveBeenCalledTimes(2);

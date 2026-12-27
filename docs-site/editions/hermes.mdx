@@ -170,13 +170,12 @@ being failures it discovers at call time.
 | AI configuration | in Settings | `ai_list_models`, `ai_set_provider`, `ai_set_model` |
 | Loading a Hermes plugin added after boot | — | `hermes_plugins_reload` |
 | Coding family (`bash`, file tools, web fetch/search) | `list_directory`, `glob`, `grep`; the rest only with `CLAWBOX_MCP_CODING_TOOLS=1` | none by default — Hermes ships its own; the whole family with `CLAWBOX_MCP_CODING_TOOLS=1` |
-| Coordinate browser control (`browser_click`/`type`/`keypress`/`scroll`) | yes | **no** — Hermes ships a richer browser toolset |
 | Everything else | yes | yes |
 
 "Everything else" is the bulk of it: device status and stats, power, disk,
 logs, screen capture, Wi-Fi, backups, Telegram status, preferences, opening and
-listing desktop apps, notifications, webapps, code projects, and
-`browser_open`/`navigate`/`screenshot`/`close`.
+listing desktop apps, notifications, webapps, code projects, and the whole
+desktop browser: opening a page, clicking, filling in a form and scrolling.
 
 The full catalogue is on the [Agent Interface](/technical/agent-interface) page.
 

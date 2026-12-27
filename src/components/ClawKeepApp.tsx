@@ -2,9 +2,8 @@
 
 import { useState, type ReactNode } from "react";
 import { useT } from "@/lib/i18n";
-import { useSecurityScanFlag } from "@/lib/use-box-switcher";
+import { RepairView, useRepair } from "./ClawKeepRepair";
 import ClawKeepWizard from "./ClawKeepWizard";
-import { SecurityScanView, useSecurityScan } from "./ClawKeepSecurityScan";
 import { formatNextRun } from "./clawkeep-ui";
 import Dialogs from "./clawkeep/dialogs";
 import { archiverReady, copyTitle, type ClawKeepSchedule, type ClawKeepStatus } from "./clawkeep/model";
@@ -64,12 +63,11 @@ function Pages({ ck, status }: { ck: ClawKeep; status: ClawKeepStatus }) {
   const [asked, setPage] = useState<ClawKeepPage>("now");
   const pairing = usePairing(ck.refresh);
   const plan = useSchedule(planOf(status), ck.onScheduleSaved, ck.setError);
-  // The security scan is an experiment (TASK-3477): its page only once switched
-  // on. Repairing a stuck assistant is not, and shares the page and its look.
-  const scanOn = useSecurityScanFlag(true);
-  const scan = useSecurityScan();
-  const care = scanOn === true || (scanOn === false && scan.status?.repairAvailable === true);
-  const page: ClawKeepPage = asked === "care" && scanOn !== null && !care ? "now" : !status.paired && ["copies", "when", "account"].includes(asked) ? "now" : asked;
+  // OpenClaw's "Repair now" (TASK-3301): its own page and its own route, paired
+  // or not. A box that cannot repair (Hermes) has no such page.
+  const repair = useRepair();
+  const care = repair.status?.repairAvailable === true;
+  const page: ClawKeepPage = asked === "care" && !care ? "now" : !status.paired && ["copies", "when", "account"].includes(asked) ? "now" : asked;
   const forget = () => { ck.setError(null); pairing.forget(); };
   const go = (next: ClawKeepPage) => { forget(); setPage(next); };
 
@@ -81,12 +79,12 @@ function Pages({ ck, status }: { ck: ClawKeep; status: ClawKeepStatus }) {
     ] : []),
     { id: "what", label: t("ck.nav.what"), icon: "inventory_2", tone: status.encryptionConfigured ? undefined : "warn" as const },
     ...(status.paired ? [{ id: "account", label: t("ck.nav.account"), icon: "account_circle" }] : []),
-    ...(care ? [{ id: "care", label: scanOn ? t("ck.nav.care") : t("ck.nav.repair"), icon: scanOn ? "security" : "build" }] : []),
+    ...(care ? [{ id: "care", label: t("ck.nav.repair"), icon: "build" }] : []),
   ];
   const props: ClawKeepPageProps = { ck, status, pairing, plan, go };
   const pages: Record<ClawKeepPage, () => ReactNode> = {
     now: () => <Now {...props} />, copies: () => <Copies {...props} />, when: () => <When {...props} />, what: () => <What {...props} />, account: () => <Account {...props} />,
-    care: () => <><PageHeader title={scanOn ? t("ck.nav.care") : t("ck.nav.repair")} about={scanOn ? t("ck.care.about") : undefined} />{scanOn !== null && <SecurityScanView scan={scan} scanOn={scanOn} />}</>,
+    care: () => <><PageHeader title={t("ck.nav.repair")} /><RepairView repair={repair} /></>,
   };
   const said = ck.error ?? pairing.error;
 

@@ -337,7 +337,8 @@ for (const locale of ["bg", "de"]) {
             const pills = [...el.querySelectorAll(".header-dropdown-trigger")].map(node => node.getBoundingClientRect().y);
             const micEl = el.querySelector('[data-testid="voice-record"], [data-testid="voice-stop"]');
             const mic = micEl ? (r => ({ width: r.width, height: r.height }))(micEl.getBoundingClientRect()) : null;
-            const rows = el.children.length;
+            // The input row, and the picker row under it once it is unfolded.
+            const rows = el.querySelectorAll(".chat-composer-primary, .chat-composer-row").length;
             return {
               buttons, pills, primaryBottom: primary.bottom, scrollWidth: el.scrollWidth, width: el.clientWidth,
               voiceRow, primaryOrder, mic, rows, composerCentre: composerBox.left + composerBox.width / 2,
@@ -687,7 +688,7 @@ for (const { locale, viewport } of [
   test.describe(`portrait composer with a reply in flight, ${locale} ${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport, hasTouch: true, isMobile: true });
 
-    test("puts the red Stop in Send's slot, with the microphone right before it", async ({ page }, testInfo) => {
+    test("puts Stop in Send's slot, with the microphone right before it", async ({ page }, testInfo) => {
       await page.addInitScript(() => { (window as unknown as { __holdReplies?: boolean }).__holdReplies = true; });
       await installFakeGatewaySocket(page);
       await installClawboxMocks(page, { ...SETUP, preferences: { ...SETUP.preferences, ui_language: locale } });
@@ -713,7 +714,8 @@ for (const { locale, viewport } of [
       expect(Math.abs(stopBox.width - sendBox.width)).toBeLessThan(1);
       const fieldBox = (await field.boundingBox())!;
       expect(stopBox.y).toBeGreaterThanOrEqual(fieldBox.y + fieldBox.height - 0.5);
-      await expect(stop).toHaveCSS("color", "rgb(239, 68, 68)");
+      // A light disc with a dark square, the one filled button in the row.
+      await expect(stop).toHaveCSS("background-color", "rgb(249, 250, 251)");
 
       // The microphone rides the same row (TASK-1003), right before Stop — so
       // the row reads … → microphone → Stop, and there is no row of its own

@@ -70,6 +70,11 @@ export class SmtpError extends Error {
     message: string,
     /** Server's own reply line, scrubbed. Safe to show; never contains the password. */
     readonly detail?: string,
+    /**
+     * The whole message was already on the wire and no 4xx/5xx reply refused
+     * it: the server may have accepted it, so this is not proof it was not sent.
+     */
+    readonly mayHaveBeenSent = false,
   ) {
     super(message);
     this.name = "SmtpError";
@@ -600,8 +605,16 @@ export async function sendMail(
       .split("\r\n")
       .map((line) => (line.startsWith(".") ? `.${line}` : line))
       .join("\r\n");
-    const accepted = await session.command(`${stuffed}\r\n.`);
-    session.expect(accepted, [250], "blocked", "The mail server accepted the sign-in but refused the message. It may consider the sender or the content suspicious.");
+    // From here the message is on the wire. Only a reject code (4xx/5xx) proves
+    // the server did not take it; an unreadable reply or any other code does not.
+    let accepted: Reply | undefined;
+    try {
+      accepted = await session.command(`${stuffed}\r\n.`);
+      session.expect(accepted, [250], "blocked", "The mail server accepted the sign-in but refused the message. It may consider the sender or the content suspicious.");
+    } catch (err) {
+      const refused = accepted !== undefined && accepted.code >= 400 && accepted.code < 600;
+      throw err instanceof SmtpError && !refused ? new SmtpError(err.kind, err.message, err.detail, true) : err;
+    }
 
     await session.command("QUIT").catch(() => undefined);
     return { messageId: id };

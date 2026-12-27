@@ -144,6 +144,8 @@ describe("mcp path guard — credential names in a shell string", () => {
     "cat ~/.clawkeep/token",
     "tar czf /tmp/x.tgz $HOME/.clawkeep",
     "cat ~/.ssh/id_rsa",
+    // The Hermes plugin's reporter secret: the mirror's write key, not the assistant's.
+    "cat ~/clawbox/data/.hermes-approvals-token",
     "cat ~/clawbox/data/.mcp-run-token",
   ])("recognises %s", (cmd) => {
     expect(SECRET_NAME_RE.test(cmd)).toBe(true);

@@ -371,7 +371,8 @@ export default function PhoneRecents({ open, windows, onSwitch, onClose, onDismi
     const before = document.activeElement;
     dialog?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") dismissRef.current();
+      // Stopped here: the chat, which may be open under the overview, closes on Escape too.
+      if (e.key === "Escape") { e.stopPropagation(); dismissRef.current(); }
       if (e.key !== "Tab" || !dialog) return;
       e.preventDefault();
       const stops = [dialog, ...document.querySelectorAll<HTMLElement>("[data-phone-nav]")]
@@ -382,9 +383,9 @@ export default function PhoneRecents({ open, windows, onSwitch, onClose, onDismi
       const next = at === -1 ? (e.shiftKey ? stops.length - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + stops.length) % stops.length;
       stops[next].focus();
     };
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     return () => {
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       const now = document.activeElement;
       if (before instanceof HTMLElement && before !== document.body && before.isConnected && (!now || now === document.body || dialog?.contains(now))) {
         before.focus({ preventScroll: true });

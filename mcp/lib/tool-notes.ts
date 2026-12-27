@@ -8,7 +8,7 @@
 // of the field guide, which the agent reads once per session.
 //
 // KEYED BY TOOL, and served only for the tools this server registered: a
-// Hermes box is not told about `browser_click`, a box without
+// Hermes box is not told about `grep`, a box without
 // CLAWBOX_MCP_CODING_TOOLS=1 is not told about `bash`, and the mailbox notes
 // follow Settings → Email like the tools do. The same holds for every tool a
 // note names in backticks — it must be registered wherever the note's own tool
@@ -52,19 +52,19 @@ export const TOOL_NOTES: readonly ToolNote[] = [
   },
   {
     tool: "backup_status",
-    note: "`reason`: stale = no recent backup; error = a run failed; blocked = no backup can run until the box has an encryption passphrase (Settings → Backup); never = it has never backed up.",
+    note: "`reason`: stale = no recent backup; error = a run failed; blocked = no backup can run until the box has an encryption passphrase (the ClawKeep app); never = it has never backed up.",
   },
   {
     tool: "anthropic_accounts",
-    note: "A run whose account hits its limit moves to the next account by itself; when every account is limited, runs wait and resume by themselves at the first reset. The owner adds and orders accounts in Settings → Providers.",
+    note: "A run whose account hits its limit moves to the next account by itself; when every account is limited, runs wait and resume by themselves at the first reset. The owner adds and orders accounts in Settings → AI.",
   },
   {
     tool: "clawbox_ai_usage",
-    note: "The plan and credits are the owner's, in Settings → Providers or on clawbox.com.",
+    note: "The plan and credits are the owner's, in Settings → AI or on clawbox.com.",
   },
   {
     tool: "local_ai_status",
-    note: "Installing or removing an engine is the owner's, in Settings → Local AI.",
+    note: "Installing or removing an engine is the owner's, in Settings → AI → AI on this box.",
   },
   {
     tool: "memory_shard_status",

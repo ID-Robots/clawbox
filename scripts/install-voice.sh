@@ -691,7 +691,7 @@ kokoro_report() {
 tts_verdict_explain() {
   case "${1:-}" in
     ready)      printf 'ready' ;;
-    absent)     printf 'not installed - the owner installs it from Settings -> Local AI' ;;
+    absent)     printf 'not installed - the owner installs it from Settings -> AI -> AI on this box' ;;
     skipped:?*) printf 'SKIPPED (%s) - this board does not run it' "${1#skipped:}" ;;
     failed:?*)  printf 'FAILED (%s) - it was asked for and did not install' "${1#failed:}" ;;
     "")         printf 'no verdict published - the install left no record of it' ;;
@@ -842,7 +842,7 @@ kokoro_report_present() {
   local stamp
   stamp="$(as_clawbox cat -- "$KOKORO_STAMP" 2>/dev/null || true)"
   if [ -z "$stamp" ]; then
-    echo "  Kokoro is not installed on this box (install it from Settings → Local AI)"
+    echo "  Kokoro is not installed on this box (install it from Settings → AI → AI on this box)"
     kokoro_report "absent"
     return 0
   fi
@@ -853,12 +853,12 @@ kokoro_report_present() {
   # that cannot speak with no Install offered and nothing recorded.
   if ! clawbox_python "import kokoro, torch" >/dev/null 2>&1; then
     echo "  ERROR: Kokoro is installed but its Python stack no longer imports" >&2
-    printf "  Fix:   Uninstall, then Install on the Kokoro row in Settings → Local AI, or: sudo bash %q/install.sh --step voice_kokoro_install\n" "${PROJECT_DIR:-/home/clawbox/clawbox}" >&2
+    printf "  Fix:   Uninstall, then Install on the Kokoro row in Settings → AI → AI on this box, or: sudo bash %q/install.sh --step voice_kokoro_install\n" "${PROJECT_DIR:-/home/clawbox/clawbox}" >&2
     kokoro_report "failed:import"
     return 12
   fi
   if [ "$stamp" != "$KOKORO_STAMP_VERSION" ]; then
-    echo "  Kokoro was installed by an older release (stamp $stamp, current $KOKORO_STAMP_VERSION) — Uninstall, then Install in Settings → Local AI picks up its fixes (or: sudo bash install.sh --step voice_kokoro_install)"
+    echo "  Kokoro was installed by an older release (stamp $stamp, current $KOKORO_STAMP_VERSION) — Uninstall, then Install in Settings → AI → AI on this box picks up its fixes (or: sudo bash install.sh --step voice_kokoro_install)"
   fi
   if ! kokoro_check_phonemiser; then
     echo "  ERROR: Kokoro cannot phonemise out-of-vocabulary words — names and brands would be dropped from speech" >&2
@@ -1064,7 +1064,7 @@ whisper_mark_installed() {
   dir=$(dirname "$WHISPER_STAMP")
   if ! { as_clawbox mkdir -p -- "$dir" \
       && printf '%s\n' "$WHISPER_STAMP_VERSION" | as_clawbox sh -c 'umask 022 && cat > "$1"' sh "$WHISPER_STAMP"; }; then
-    echo "  Warning: could not write $WHISPER_STAMP - the next Install from Settings → Local AI (install-voice.sh --whisper) will redo faster-whisper" >&2
+    echo "  Warning: could not write $WHISPER_STAMP - the next Install from Settings → AI → AI on this box (install-voice.sh --whisper) will redo faster-whisper" >&2
     return 0
   fi
 }
@@ -1347,7 +1347,7 @@ retire_legacy_whisper_unit() {
 whisper_adopt_legacy_engine() {
   [ "$LEGACY_WHISPER_RETIRED" = "1" ] || return 0
   if ! clawbox_python "import faster_whisper" >/dev/null 2>&1; then
-    echo "  faster-whisper does not import for $CLAWBOX_USER, so no whisper-server.service was written. Install speech from Settings → Local AI"
+    echo "  faster-whisper does not import for $CLAWBOX_USER, so no whisper-server.service was written. Install speech from Settings → AI → AI on this box"
     return 0
   fi
   if ! write_whisper_unit; then
@@ -1487,7 +1487,7 @@ esac
 
 if [ "$VOICE_MODE" != "full" ]; then
   case "$VOICE_MODE" in
-    scripts-only) echo "=== Voice scripts (engines are installed from Settings → Local AI) ===" ;;
+    scripts-only) echo "=== Voice scripts (engines are installed from Settings → AI → AI on this box) ===" ;;
     whisper)      echo "=== On-device speech-to-text (faster-whisper) ===" ;;
     *)            echo "=== On-device TTS (Kokoro GPU) ===" ;;
   esac
@@ -1614,7 +1614,7 @@ if [ "$VOICE_MODE" != "full" ]; then
   # Only `ready` and `absent` reach this line, and both are published in the
   # same breath as a 0 return.
   if [ "$TTS_KOKORO_VERDICT" = "absent" ]; then
-    echo "=== On-device voice not installed — install it from Settings → Local AI ==="
+    echo "=== On-device voice not installed — install it from Settings → AI → AI on this box ==="
   else
     echo "=== On-device TTS ready (Kokoro GPU) ==="
   fi

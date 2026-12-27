@@ -35,17 +35,20 @@ export function Browse({ catalog, groups, changes, onOpen, filters, setFilters }
   const chips = useMemo(() => chipsFromGroups(groups), [groups]);
 
   const sentinel = useRef<HTMLDivElement>(null);
-  const { hasMore, loadMore } = catalog;
+  const { hasMore, loadMore, results } = catalog;
+  const more = useRef(loadMore);
+  useEffect(() => { more.current = loadMore; }, [loadMore]);
+  // Armed again by every page that came, and by nothing else: a page that failed is asked for by scrolling back to the end, or with the button there.
   useEffect(() => {
     const node = sentinel.current;
     if (!node || !hasMore) return;
     const observer = new IntersectionObserver(
-      (entries) => { if (entries.some((e) => e.isIntersecting)) loadMore(); },
+      (entries) => { if (entries.some((e) => e.isIntersecting)) more.current(); },
       { root: node.closest('.k-main'), rootMargin: '400px' },
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [hasMore, loadMore]);
+  }, [hasMore, results]);
 
   const q = catalog.query.trim();
   /** The one browse refusal the owner caused, and the only one Retry cannot fix. */
@@ -73,7 +76,7 @@ export function Browse({ catalog, groups, changes, onOpen, filters, setFilters }
   return (
     <>
       <PageHeader title={COPY.tabBrowse} about={catalog.catalog?.skillCount ? COPY.subtitleWithCount(catalog.catalog.skillCount) : COPY.subtitleFallback} />
-      <div className="k-tools" role="search">
+      <div className="k-tools st-tools" role="search">
         <SearchBox value={catalog.query} onChange={catalog.setQuery} label={COPY.searchLabel} clear={COPY.clearSearch} busy={catalog.loading && catalog.results.length > 0 ? COPY.searchBusy : null} testId="hs-browse-search" />
         <FilterButton open={filters} onToggle={() => setFilters(!filters)} count={catalog.activeCount} />
       </div>
@@ -156,7 +159,7 @@ export function Installed({ installed, filter, changes, onOpen, onBrowse, filter
     <>
       <PageHeader title={COPY.tabInstalled} about={t('sk.mine.about')} action={<Button icon="add" onClick={onBrowse}>{COPY.browseSkills}</Button>} />
       {skills.length > 0 && (
-        <div className="k-tools" role="search">
+        <div className="k-tools st-tools" role="search">
           <SearchBox value={filter.query} onChange={filter.setQuery} label={COPY.searchLabel} clear={COPY.clearSearch} testId="hs-installed-search" />
           <FilterButton open={filters} onToggle={() => setFilters(!filters)} count={filter.activeCount} />
         </div>

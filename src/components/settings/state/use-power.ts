@@ -8,12 +8,16 @@ export type PowerPhase = "stopping" | "off" | "waiting" | "reconnecting" | "back
 
 const GONE_MS = 4_000;
 const GIVE_UP_MS = 5 * 60_000;
+/** Answering all this time, it is up: this page slept through the moment it was gone. */
+const SLEPT_MS = 90_000;
 
 /** Restart or switch off, by the same route the power menu in the desktop's tray uses. */
 export function usePower(t: (key: string) => string) {
   const [phase, setPhase] = useState<PowerPhase | null>(null);
   const [error, setError] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The restart that was asked for: when, and whether the box has stopped answering since. */
+  const restart = useRef({ at: 0, gone: false });
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
   const start = useCallback(async (action: "restart" | "shutdown") => {
@@ -30,7 +34,7 @@ export function usePower(t: (key: string) => string) {
       setError(err instanceof Error && err.message ? err.message : t("tray.powerFailed"));
       return;
     }
-    // Until it has really gone down, its answers are the old ones.
+    restart.current = { at: Date.now(), gone: false };
     timer.current = setTimeout(() => setPhase(action === "restart" ? "reconnecting" : "off"), GONE_MS);
   }, [t]);
 
@@ -43,8 +47,11 @@ export function usePower(t: (key: string) => string) {
     enabled: phase === "reconnecting",
     graceMs: 1_000,
     intervalMs: 3_000,
+    // Until it has really gone down, its answers are the old ones: the job is taken long before the box stops.
     probe: async () => {
-      try { return (await fetch("/setup-api/setup/status", { cache: "no-store", signal: AbortSignal.timeout(3_000) })).ok; } catch { return false; }
+      const answers = await fetch("/setup-api/setup/status", { cache: "no-store", signal: AbortSignal.timeout(3_000) }).then((r) => r.ok, () => false);
+      if (!answers) restart.current.gone = true;
+      return answers && (restart.current.gone || Date.now() - restart.current.at > SLEPT_MS);
     },
     onReady: () => { setPhase("back"); timer.current = setTimeout(() => window.location.reload(), 1_500); },
   });

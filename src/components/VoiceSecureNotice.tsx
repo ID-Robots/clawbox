@@ -45,7 +45,7 @@ export default function VoiceSecureNotice({
     return () => { alive = false; };
   }, [staff]);
 
-  const settings = t("remoteControl.title");
+  const settings = t("set.remote");
   const text =
     staff ? t("chat.voice.secureNotice.staff")
     : destination === null ? t("chat.voice.secureNotice.checking")

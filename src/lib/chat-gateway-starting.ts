@@ -158,126 +158,18 @@ export function isAgentStartingRefusal(err: unknown): boolean {
  * raised while the send's authority is resolved, before the turn exists): a new
  * box's first chat met it when the owner sent at once, while the chat's own
  * model pick and the setup's config writes landed (TASK-3710), and the message
- * was never answered. Left out on purpose, because asking the same request again does
+ * was never answered. And `sessions.patch`'s own "Session patch failed
+ * unexpectedly. Retry the request.": the chat's model and effort pick, sent as
+ * the first turn of a new box ended and was still being stored (TASK-4012).
+ * Left out on purpose, because asking the same request again does
  * not change them: 'Session "<key>" changed / was deleted while starting
  * work' (the caller's own expectation is stale) and "Session routing changed".
  */
-const SESSION_PREPARATION_CHANGED_TEXT = /\bSession preparation changed; retry\b|\bno longer has its prepared creation source\b|\bSession access facts are unavailable; retry after session storage is ready\b|\bSession storage changed while starting work\b|\bChat session freshness was not prepared; retry\b|\bSession (?:creation publication owner|sharing acquisition) is no longer current\b|\bsession changed before chat\.send; retry the request\b/i;
+const SESSION_PREPARATION_CHANGED_TEXT = /\bSession preparation changed; retry\b|\bno longer has its prepared creation source\b|\bSession access facts are unavailable; retry after session storage is ready\b|\bSession storage changed while starting work\b|\bChat session freshness was not prepared; retry\b|\bSession (?:creation publication owner|sharing acquisition) is no longer current\b|\bsession changed before chat\.send; retry the request\b|\bSession patch failed unexpectedly\. Retry the request\b/i;
 
 /** Was this `chat.send` refused only because its session's preparation changed under it? Walks `cause`. */
 export function isSessionPreparationRefusal(err: unknown): boolean {
   return refusalLinks(err).some((link) => typeof link.message === "string" && SESSION_PREPARATION_CHANGED_TEXT.test(link.message));
-}
-
-/**
- * The core's refusal of a `chat.send` that reached a gateway already on its way
- * down (pinned core 2026.12.6: `workAdmissionUnavailableError` in
- * `server-methods`, `respondChatSendAdmissionError` in `chat-send-handler`).
- * Said before the turn is taken, and the same for every try on this socket: the
- * next hello is what changes it. Code first, then the reason or the wording.
- * A send cut while it was being prepared carries the core's own error instead:
- * its `GatewayDrainingError`, or its restart abort.
- */
-const GATEWAY_RESTARTING_REASON = "gateway-restarting";
-const GATEWAY_RESTARTING_TEXT = /\bunavailable during gateway restart\b|\bGateway is restarting; retry after reconnecting\b|\bGateway is restarting\. Please try again shortly\b|\bGateway is shutting down\. Please try again once it is back online\b|\bagent run aborted for restart\b/i;
-
-export function isGatewayRestartingRefusal(err: unknown): boolean {
-  return refusalLinks(err).some((link) => link.code === "UNAVAILABLE"
-    && ((link.details as { reason?: unknown } | null | undefined)?.reason === GATEWAY_RESTARTING_REASON
-      || GATEWAY_RESTARTING_TEXT.test(link.message ?? "")));
-}
-
-/**
- * The same moment one step later: the send was let in and its admission closed
- * under it. It does not name the restart, so it is asked again on the ordinary
- * waits, and the next answer (the refusal above, or the closed socket) says.
- * All are checks the core makes before it dispatches the turn; one that had
- * already stored the message answers the same key with how that stands. The
- * core's code for them is the step's (INVALID_REQUEST while it reads the
- * attachments, UNAVAILABLE after), so either counts.
- */
-const ADMISSION_ENDED_TEXT = /\bChat input actor admission ended\b|\bChat admission ended or was cancelled; submit a new turn\b|\bChat source preparation custody ended\b|\bPending input ownership ended; submit a new turn to continue\b|\bgateway root work continuation is no longer active\b|\bChat input is being admitted; retry the same request\b/i;
-
-function isAdmissionEndedRefusal(err: unknown): boolean {
-  return refusalLinks(err).some((link) => (link.code === "UNAVAILABLE" || link.code === "INVALID_REQUEST") && ADMISSION_ENDED_TEXT.test(link.message ?? ""));
-}
-
-/**
- * The `chat` event the core broadcasts beside either refusal (its text, no
- * code) or beside a send the restart cancelled. While the send itself is still
- * unanswered, that answer decides, and this frame ends nothing.
- */
-export function isRestartTwin(payload: Record<string, unknown>): boolean {
-  if (payload.state === "aborted") return payload.stopReason === "restart";
-  const text = typeof payload.errorMessage === "string" ? payload.errorMessage : "";
-  return payload.state === "error" && (GATEWAY_RESTARTING_TEXT.test(text) || ADMISSION_ENDED_TEXT.test(text));
-}
-
-/** The close code of a socket the gateway ends because it restarts ("service restart"). */
-export const SERVICE_RESTART_CLOSE_CODE = 1012;
-
-/** Did the socket go before this call was answered (or before it was sent)? Both chats' own words for it. */
-export function isConnectionLost(err: unknown): boolean {
-  return refusalLinks(err).some((link) => /^(?:not connected|connection restarted)$/i.test(link.message ?? ""));
-}
-
-/** A resend the core refuses because it had taken the message and the restart cancelled it. */
-export function isInputCancelledRefusal(err: unknown): boolean {
-  return refusalLinks(err).some((link) => (link.details as { reason?: unknown } | null | undefined)?.reason === "chat-input-cancelled");
-}
-
-/**
- * May a send whose socket closed before the ack go out again under its key?
- *
- * Only a message for the agent. The core stores it as `<key>:user` before any
- * agent work and looks that row up when the key comes back, after a restart too
- * (`readChatSendRetryComparison`), so the second ask never starts a second run.
- * A text command (the core's own test: it starts with "/") is run without that
- * row, and the core's memory of the key dies with the process.
- */
-export function canResendUnacknowledged(text: string): boolean {
-  return !text.trim().startsWith("/");
-}
-
-/** The gateway never came back for a send that waited for it. The sentence is the chats' own for a queued one. */
-export class UndeliveredSendError extends Error {
-  constructor() {
-    super("Could not deliver 1 queued message — gateway is unreachable.");
-    this.name = "UndeliveredSendError";
-  }
-}
-
-/** Longer than any reconnect ladder: the end of a wait for a gateway that refuses as restarting and never does. */
-const RECONNECT_WAIT_MS = 10 * 60_000;
-
-/** The sends waiting for the next hello, in either chat. */
-export class ReconnectWaits {
-  private readonly waiting = new Set<(err?: Error) => void>();
-  /** Given up since the last hello: a send that only now learns its socket went must not wait for nothing. */
-  private lost: Error | undefined;
-
-  /** Resolves on the next hello; rejects when `signal` fires or the chat gives the gateway up. */
-  next(signal?: AbortSignal): Promise<void> {
-    return new Promise((resolve, reject) => {
-      if (signal?.aborted) { reject(abortError()); return; }
-      if (this.lost) { reject(this.lost); return; }
-      const settle = (err?: Error) => {
-        clearTimeout(timer);
-        this.waiting.delete(settle);
-        signal?.removeEventListener("abort", onAbort);
-        if (err) reject(err); else resolve();
-      };
-      const onAbort = () => settle(abortError());
-      const timer = setTimeout(() => settle(new UndeliveredSendError()), RECONNECT_WAIT_MS);
-      signal?.addEventListener("abort", onAbort, { once: true });
-      this.waiting.add(settle);
-    });
-  }
-
-  settle(err?: Error): void {
-    this.lost = err;
-    for (const settle of [...this.waiting]) settle(err);
-  }
 }
 
 /**
@@ -328,13 +220,6 @@ export interface AgentStartingRetryOptions {
   deadlineMs?: number;
   /** Called before each wait; `attempt` is the one just refused (1-based). */
   onWaiting?: (info: { attempt: number; delayMs: number }) => void;
-  /**
-   * For a `chat.send`: resolves on the next hello. Given, a call refused because
-   * the gateway is going down waits for that and is asked once more, and so is
-   * one whose socket closed before the answer when `resendLost` allows it.
-   */
-  reconnected?: (signal?: AbortSignal) => Promise<void>;
-  resendLost?: boolean;
   /** Injected for tests; `Date.now` otherwise. */
   now?: () => number;
   /** Injected for tests; a real timer otherwise. */
@@ -349,8 +234,7 @@ export interface AgentStartingRetryOptions {
  * it and the caller already knows what to say about it. A refusal still
  * "starting" when the next wait would cross `deadlineMs` ends as an
  * `AgentStartingTimeoutError` carrying it; `signal` ends the wait as an
- * `AbortError`, which is nobody's failure to show. A restart (`reconnected`)
- * starts the deadline again: the wait for the hello is not the agent's.
+ * `AbortError`, which is nobody's failure to show.
  */
 export async function retryWhileAgentStarting<T>(
   attempt: () => Promise<T>,
@@ -360,21 +244,14 @@ export async function retryWhileAgentStarting<T>(
   const sleep = opts.sleep ?? abortableSleep;
   const delays = opts.delaysMs && opts.delaysMs.length > 0 ? opts.delaysMs : AGENT_STARTING_RETRY_DELAYS_MS;
   const deadlineMs = opts.deadlineMs ?? AGENT_STARTING_DEADLINE_MS;
-  let started = now();
+  const started = now();
   for (let attempts = 1; ; attempts++) {
     if (opts.signal?.aborted) throw abortError();
     try {
       return await attempt();
     } catch (err) {
       if (opts.signal?.aborted) throw abortError();
-      if (opts.reconnected && (isGatewayRestartingRefusal(err) || (opts.resendLost && isConnectionLost(err)))) {
-        opts.onWaiting?.({ attempt: attempts, delayMs: 0 });
-        await opts.reconnected(opts.signal);
-        started = now();
-        continue;
-      }
-      if (!isAgentStartingRefusal(err) && !isSessionPreparationRefusal(err)
-        && !(opts.reconnected && isAdmissionEndedRefusal(err))) throw err;
+      if (!isAgentStartingRefusal(err) && !isSessionPreparationRefusal(err)) throw err;
       const delayMs = delays[Math.min(attempts - 1, delays.length - 1)];
       if (now() - started + delayMs > deadlineMs) throw new AgentStartingTimeoutError(attempts, err);
       opts.onWaiting?.({ attempt: attempts, delayMs });

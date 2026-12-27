@@ -153,7 +153,7 @@ describe("the wizard's AI step with an external engine connected", () => {
   });
 
   it("says what the route said when it refuses, so the owner knows what to change", async () => {
-    const said = "Hermes needs a model with a context window of at least 64,000 tokens; edit the engine in Settings → Local AI.";
+    const said = "Hermes needs a model with a context window of at least 64,000 tokens; edit the engine in Settings → AI → AI on this box.";
     stub({ selectStatus: 409, selectBody: { error: said, code: "context_too_small_for_hermes" } });
     const { findByTestId, findByRole, onNext } = wizard();
     fireEvent.click(await findByTestId("setup-external-engine-continue"));
@@ -232,5 +232,16 @@ describe("the wizard's AI step with no external engine (unchanged)", () => {
     await findByRole("button", { name: /^(Choose another|set\.connect\.other)$/ });
     expect(queryByTestId("setup-external-engine-choice")).toBeNull();
     expect(calls.some((c) => c.url === "/setup-api/local-ai/external")).toBe(false);
+  });
+
+  it("Settings (embedded) has nothing to skip, on the Hermes edition's local models neither", async () => {
+    edition.value = "hermes";
+    stub();
+    const { findByTestId, queryByRole } = render(
+      <AIModelsStep embedded configureScope="local" providerIds={["llamacpp"]} defaultProviderId="llamacpp" testId="settings-local-ai" />,
+    );
+    await findByTestId("settings-local-ai");
+    await waitFor(() => expect(calls.some((c) => c.url.includes("/ai-models/oauth/providers"))).toBe(true));
+    expect(queryByRole("button", { name: /^skip$/i })).toBeNull();
   });
 });

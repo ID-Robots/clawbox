@@ -260,6 +260,70 @@ describe("gateway wire contract", () => {
     expect(screen.queryByText(/preparation|creation source|access facts|went wrong|try again/i)).toBeNull();
   });
 
+  // TASK-4012, a fresh trial box: the model becomes known a second after the
+  // opener left, and the patch for it created the conversation under that turn.
+  it("pushes the model and effort only after the opener's turn has ended", async () => {
+    history = [];
+    const answer = globalThis.fetch;
+    let modelKnown = () => {};
+    const known = new Promise<void>((resolve) => { modelKnown = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/setup-api/chat/model")) await known;
+      return answer(input, init);
+    }));
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await waitFor(() => expect(framesFor("chat.send")).toHaveLength(1));
+    await act(async () => { modelKnown(); await new Promise((r) => setTimeout(r, 200)); });
+    expect(framesFor("sessions.patch")).toHaveLength(0);
+    const { idempotencyKey } = framesFor("chat.send")[0].params as Record<string, unknown>;
+    await act(async () => {
+      socket()!.emit({ type: "event", event: "chat", payload: { state: "final", runId: idempotencyKey, sessionKey: "agent:main:main", message: assistantMessage("Hello!", 900) } });
+    });
+    await waitFor(() => expect(framesFor("sessions.patch")).toHaveLength(1));
+  });
+
+  // The owner typed before the box had said that an introduction is waiting.
+  it("sends no opener beside a first message the owner already sent", async () => {
+    history = [];
+    const answer = globalThis.fetch;
+    let armed = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/setup-api/chat/capabilities") && !armed) {
+        return { ok: true, json: async () => ({ harness: "openclaw", facts: { hasClawaiToken: true } }) } as Response;
+      }
+      return answer(input, init);
+    }));
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await waitFor(() => expect((screen.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(false));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "hello there" } });
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    await waitFor(() => expect(framesFor("chat.send")).toHaveLength(1));
+    armed = true;
+    await act(async () => {
+      window.dispatchEvent(new Event("clawbox:providers-changed"));
+      await new Promise((r) => setTimeout(r, 1_500));
+    });
+    expect(framesFor("chat.send").map((f) => (f.params as Record<string, unknown>).message)).toEqual(["hello there"]);
+    expect(screen.getByText("hello there")).toBeTruthy();
+  });
+
+  // The same words for a turn the gateway had already taken: nobody asks again,
+  // so the frame ends it. Ignored, the first chat span for good, its box locked.
+  it("ends a turn that was taken and then failed on its session preparation", async () => {
+    history = [];
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await waitFor(() => expect(framesFor("chat.send")).toHaveLength(1));
+    const { idempotencyKey } = framesFor("chat.send")[0].params as Record<string, unknown>;
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(true);
+    await act(async () => {
+      socket()!.emit({ type: "event", event: "chat", payload: { state: "error", runId: idempotencyKey, sessionKey: "agent:main:main", errorMessage: "Error: The original absent session no longer has its prepared creation source" } });
+    });
+    await waitFor(() => expect((screen.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(false));
+    expect(screen.queryByTitle(/stop/i)).toBeNull();
+    expect(screen.queryByText(/creation source/i)).toBeNull();
+  });
+
   // The owner left the tab while the send was being asked again: the refusal's
   // broadcast twin for that run must not end it there either.
   it("keeps a left tab's turn running when the refusal's broadcast twin arrives after the switch", async () => {

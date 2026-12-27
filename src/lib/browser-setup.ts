@@ -117,7 +117,7 @@ const START_URL_LINE_RE = /^\s*(?:export\s+)?CLAWBOX_BROWSER_START_URL=/;
 
 /** What ClawBox writes at the top of the file, and recognises as its own on the next write. */
 const HEADER_LINES = [
-  "# Written by ClawBox — Settings → Browser. Read by scripts/launch-browser.sh.",
+  "# Written by ClawBox — the Agent Browser app's Settings. Read by scripts/launch-browser.sh.",
   "# To use a browser of your own instead of ClawBox's, set any of these (they are kept",
   "# whenever ClawBox rewrites this file; an environment variable of the same name wins):",
   `#   ${PROFILE_DIR_KEY}=~/.config/my-browser-profile`,

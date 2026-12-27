@@ -1,7 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import AgentRolesSection from '@/components/AgentRolesSection';
 import { AppFrame } from '@/components/kit';
+import { useT } from '@/lib/i18n';
 import { type HermesSkill, isRemovableOrigin } from '@/lib/hermes-skills';
 import { useCopy } from './hermes-skills/copy';
 import { Browse, Installed } from './hermes-skills/Lists';
@@ -14,7 +16,8 @@ import { useSkillCatalog } from './hermes-skills/useSkillCatalog';
 import { useSkillDetail } from './hermes-skills/useSkillDetail';
 import { useBrowseGroups, useInstalledFilter } from './hermes-skills/useSkillFilters';
 
-type Page = 'installed' | 'browse';
+/** 'roles': the Agent roles (TASK-3711). The Hermes edition has no App Store window, so its roles live here. */
+type Page = 'installed' | 'browse' | 'roles';
 
 /**
  * Hermes-flavoured skills store: the Hermes edition's equivalent of the App
@@ -29,6 +32,7 @@ type Page = 'installed' | 'browse';
  */
 export default function HermesSkillsStore({ testId = 'hermes-skills-store' }: { testId?: string }) {
   const COPY = useCopy();
+  const { t } = useT();
   const [page, setPage] = useState<Page>('installed');
   const [selected, setSelected] = useState<AnySkill | null>(null);
   // A SECOND polite region, kept apart from the one of the changes: an install
@@ -123,6 +127,7 @@ export default function HermesSkillsStore({ testId = 'hermes-skills-store' }: { 
       groups={[{ id: 'main', items: [
         { id: 'installed', label: COPY.tabInstalled, icon: 'check_circle', note: installed.counts.total ? String(installed.counts.total) : null },
         { id: 'browse', label: COPY.tabBrowse, icon: 'storefront' },
+        { id: 'roles', label: t('agentRoles.tab'), icon: 'groups' },
       ] }]}
       back={selected ? { id: selected.id, label: 'origin' in selected ? COPY.tabInstalled : COPY.tabBrowse, onBack: leave } : null}
     >
@@ -132,6 +137,8 @@ export default function HermesSkillsStore({ testId = 'hermes-skills-store' }: { 
           skill={selected} detail={detail.detail} phase={detail.phase} error={detail.error && COPY.detailError(detail.error.part, detail.error.code)}
           ambiguous={detail.ambiguous} action={action} installedNames={changes.installedNames} onBack={leave} onOpenSkill={openSkill}
         />
+      ) : page === 'roles' ? (
+        <AgentRolesSection />
       ) : browsing ? (
         <Browse catalog={catalog} groups={browseGroups} changes={changes} onOpen={openSkill} filters={filters} setFilters={setFilters} />
       ) : (

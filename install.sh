@@ -352,7 +352,7 @@ if found:
     print(
         "%s. An older version cannot open data a newer one has written, so the update stopped before it changed anything. "
         "Stay on an update branch that installs these versions or newer, or choose \"Back up and update anyway\" "
-        "in Settings > System Update, which backs the data up first." % "; ".join(found)
+        "in Settings > Updates, which backs the data up first." % "; ".join(found)
     )
     sys.exit(3)
 PY
@@ -1075,7 +1075,7 @@ ERROR: this device is already the '$CLAWBOX_RECORDED_EDITION' edition; it cannot
 
        'unselected' is the factory state of the unified image, before the
        owner picks an agent in the setup wizard. A box that has been locked
-       to an agent keeps it; changing it is Settings -> Harness, or a reflash.
+       to an agent keeps it; changing it is Settings -> Advanced -> Engine and permissions, or a reflash.
 
        Nothing has been changed. The edition lock still reads '$CLAWBOX_RECORDED_EDITION'.
 
@@ -1503,9 +1503,6 @@ EXPECTED_ACTIVE_SERVICES=(
   clawbox-heartbeat.timer
   clawbox-ap-watchdog.timer
   clawbox-codex-auth-sync.timer
-  # ClawKeep's daily security scan (TASK-3301): a curl kick of the web server,
-  # its own timer, apart from the backup schedule.
-  clawbox-security-scan.timer
   # ClawBox Vault, the built-in password manager (vault/). Every edition: it is
   # ClawBox's own service, the same under OpenClaw and Hermes. Loopback only.
   clawbox-vault.service
@@ -1519,7 +1516,6 @@ EXPECTED_INSTALLED_SERVICES=(
   "clawbox-root-update@.service"
   clawbox-ap-watchdog.service
   clawbox-codex-auth-sync.service
-  clawbox-security-scan.service
   # A oneshot at boot that exits when there is nothing to heal — which is every
   # boot of a healthy box — so it is never "active". TASK-1316.
   clawbox-build-heal.service
@@ -4800,6 +4796,7 @@ step_apt_update() {
   # (rebuild_reboot included) keeps all its lines.
   refresh_root_update_log_limit
   wait_for_apt
+  os_updates_recover_holds
   DEBIAN_FRONTEND=noninteractive apt-get update -qq
   # poppler-utils is `pdftotext`, and it is the ONLY reason Memory Shard can
   # index a PDF: OpenClaw's memory indexer reads `.md` and nothing else, so
@@ -4890,6 +4887,313 @@ step_apt_update() {
     fi
     echo "  Node.js $(node --version) installed"
   fi
+}
+
+# ── Ubuntu's own updates: Settings → System Update → Update Ubuntu (TASK-2756) ──
+#
+# Two steps the web server starts with no argument. os_updates_check refreshes
+# the package lists and writes down what an upgrade would install;
+# os_updates_apply refreshes, downloads and installs it. Updates of the
+# release the box runs only: this never calls do-release-upgrade, and a package
+# from another release's archive is not taken.
+#
+# Never installed here: the board's own packages below, which the ClawBox
+# update's nvidia_jetpack step owns, and anything whose new version does not
+# come from Ubuntu (NVIDIA's, NodeSource's and Google's archives). They are put
+# on hold for the run, and exactly the holds this run added are taken off
+# after it. Those are written down BEFORE they are set, so a run that was
+# killed is put right by the next one, or by the next ClawBox update.
+OS_UPDATES_DIR="${CLAWBOX_OS_UPDATES_DIR:-/var/lib/clawbox/os-updates}"
+OS_UPDATES_HELD=(
+  'nvidia-l4t-*' 'nvidia-jetpack*'
+  'linux-*'
+  'grub*' 'shim*' 'u-boot*' 'flash-kernel*'
+  'initramfs-tools*' 'busybox-initramfs'
+)
+# The root steps that own apt, the build or a reboot while they run.
+OS_UPDATES_CONFLICTS="bootstrap_updater apt_update nvidia_jetpack git_pull build rebuild rebuild_reboot post_update openclaw_install hermes_edition harness_swap edition_select"
+
+os_updates_is_held_name() {
+  local glob
+  for glob in "${OS_UPDATES_HELD[@]}"; do
+    # shellcheck disable=SC2254  # a glob on purpose
+    case "$1" in $glob) return 0 ;; esac
+  done
+  return 1
+}
+
+# $OS_UPDATES_DIR/<check|apply>.json, what the web server reads. The packages
+# are the lines of <check|apply>.list: name, from, to, 1 for a security update.
+os_updates_write() {
+  local phase="$1" code="${2:-}" error="${3:-}" file="$OS_UPDATES_DIR/$OSU_ACTION.json"
+  error="$(printf '%s' "$error" | LC_ALL=C tr -cd '\040-\176' | tr -d '\\"' | cut -c1-400)"
+  {
+    printf '{"phase":"%s","step":"%s","code":"%s","error":"%s","pid":%d,"startedAt":%d,"updatedAt":%d,"packages":[' \
+      "$phase" "$OSU_STEP" "$code" "$error" "$$" "$OSU_STARTED" "$(date +%s)"
+    awk -F'\t' '{ printf "%s{\"name\":\"%s\",\"from\":\"%s\",\"to\":\"%s\",\"security\":%s}", (NR > 1 ? "," : ""), $1, $2, $3, ($4 == 1 ? "true" : "false") }' \
+      "$OS_UPDATES_DIR/$OSU_ACTION.list"
+    printf ']}\n'
+  } > "$file.tmp"
+  chmod 0644 "$file.tmp"
+  mv -f "$file.tmp" "$file"
+}
+
+# The run is over: its holds come off first, then it says how it ended.
+os_updates_settle() {
+  os_updates_restore_holds || true
+  os_updates_write "$@"
+  OSU_SETTLED=1
+}
+
+os_updates_fail() {
+  os_updates_settle failed "$1" "$2"
+  echo "Error: $2" >&2
+  exit 1
+}
+
+# EXIT of a run, however it ended (systemd's SIGTERM included).
+os_updates_end() {
+  [ -n "${OSU_SETTLED:-}" ] || os_updates_settle failed interrupted "The run was cut short" || true
+  os_updates_restore_holds || true
+  rm -f "$OS_UPDATES_DIR/apt.out" "$OS_UPDATES_DIR/sim.out" "$OS_UPDATES_DIR/sim.out.list" || true
+}
+
+# Holds are compared by the name `apt-mark showhold` prints: no architecture
+# on the box's own.
+os_updates_hold() {
+  local held name
+  local -a add=()
+  held="$(apt-mark showhold)" || return 1
+  for name in "$@"; do
+    grep -Fxq -- "$name" <<< "$held" || add+=("$name")
+  done
+  [ "${#add[@]}" -gt 0 ] || return 0
+  printf '%s\n' "${add[@]}" >> "$OS_UPDATES_DIR/holds.added" || return 1
+  sync "$OS_UPDATES_DIR/holds.added" 2>/dev/null || true
+  apt-mark hold "${add[@]}" > /dev/null
+}
+
+os_updates_restore_holds() {
+  local file="$OS_UPDATES_DIR/holds.added" try
+  local -a added=()
+  [ -s "$file" ] || return 0
+  mapfile -t added < "$file"
+  for try in 1 2 3 4 5 6; do
+    if apt-mark unhold "${added[@]}" > /dev/null; then
+      rm -f "$file"
+      return 0
+    fi
+    [ "$try" -eq 6 ] || sleep "${CLAWBOX_OS_UPDATES_RETRY_S:-5}"
+  done
+  echo "  Warning: could not take this run's package holds off; the next run or ClawBox update does (listed in $file)" >&2
+  return 1
+}
+
+# A run that was killed left its holds: the ClawBox update takes them off, or
+# its JetPack step would skip the very packages it is there for. Never under a
+# run still going.
+os_updates_recover_holds() {
+  [ -s "$OS_UPDATES_DIR/holds.added" ] || return 0
+  (
+    exec 8>>"$OS_UPDATES_DIR/lock"
+    flock -n 8 || exit 0
+    os_updates_restore_holds || true
+  )
+}
+
+# apt-get with its output live in the step's log and a copy to read the reason from.
+os_updates_apt() {
+  LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l UCF_FORCE_CONFFOLD=1 \
+    ${OSU_LIMIT:+timeout "$OSU_LIMIT"} apt-get -o DPkg::Lock::Timeout=120 -o Dpkg::Use-Pty=0 "$@" 8>&- 2>&1 | tee "$OS_UPDATES_DIR/apt.out"
+  return "${PIPESTATUS[0]}"
+}
+
+os_updates_apt_said() {
+  grep -m1 -E '^E: ' "$OS_UPDATES_DIR/${1:-apt.out}" 2>/dev/null | cut -c4- || true
+}
+
+os_updates_fail_locked() {
+  os_updates_fail apt_locked "The apt lock is held: another update is running (often unattended-upgrades). Try again in a few minutes"
+}
+
+# Everything up to a list of what would be installed.
+os_updates_begin() {
+  local units step rc=0
+  # "repair" until recover_dpkg is done: the web server lets no restart land inside it (osUpdateInstalling).
+  OSU_ACTION="$1" OSU_STEP=repair OSU_STARTED="$(date +%s)" OSU_SETTLED=""
+  mkdir -p "$OS_UPDATES_DIR"
+  chmod 0755 "$OS_UPDATES_DIR"
+  exec 8>>"$OS_UPDATES_DIR/lock"
+  if ! flock -n 8; then
+    # Said, never written down: the status file is the run's that holds the lock.
+    echo "Error: an Ubuntu update is already running" >&2
+    exit 1
+  fi
+  : > "$OS_UPDATES_DIR/$OSU_ACTION.list"
+  trap os_updates_end EXIT
+  os_updates_write running
+
+  units="$(systemctl list-units --plain --no-legend --state=active,activating,deactivating 'clawbox-root-update@*' 2>/dev/null || true)"
+  for step in $OS_UPDATES_CONFLICTS; do
+    if grep -Fq "clawbox-root-update@$step.service" <<< "$units"; then
+      os_updates_fail clawbox_update "A ClawBox update is running. Update Ubuntu when it has finished"
+    fi
+  done
+  if fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock >/dev/null 2>&1; then
+    os_updates_fail_locked
+  fi
+  recover_dpkg 8>&- || os_updates_fail dpkg "An earlier package install was interrupted and could not be repaired"
+  OSU_STEP=refresh
+  os_updates_write running
+  os_updates_restore_holds || os_updates_fail failed "The package holds of an earlier run could not be taken off"
+
+  os_updates_apt update --error-on=any || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    if grep -q '^E: Could not get lock' "$OS_UPDATES_DIR/apt.out"; then os_updates_fail_locked; fi
+    # Another vendor's archive being down, or its key expired, must not cost the
+    # box Ubuntu's security updates. Ubuntu's own failing must not read as "up
+    # to date", nor a failure that names no source.
+    # Ubuntu's own are ubuntu.com and what the lists already here say is
+    # Ubuntu's (a mirror); /ubuntu in an address is Docker's and the PPAs' too.
+    local said ours
+    said="$(grep -E '^[WE]: .*https?://' "$OS_UPDATES_DIR/apt.out" | grep -v 'legacy trusted.gpg' || true)"
+    ours="$(apt-get indextargets --format '$(REPO_URI)' 'Origin: Ubuntu' 2>/dev/null | sed 's,/*$,,' | sort -u || true)"
+    if [ -z "$said" ] || [ -z "$ours" ] || grep -Fq -- "$ours" <<< "$said" \
+      || grep -Eq 'https?://([^/ ]*\.)?ubuntu\.com[:/ ]' <<< "$said"; then
+      os_updates_fail offline "The package list could not be refreshed from Ubuntu's servers"
+    fi
+    echo "  Warning: a package source that is not Ubuntu's did not answer; going on with Ubuntu's" >&2
+  fi
+  os_updates_select
+}
+
+# Hold what must not move, then write down what is left: <action>.list. Held
+# and asked again until nothing foreign is in the answer, and refused if
+# something still is.
+os_updates_select() {
+  local sim="$OS_UPDATES_DIR/sim.out" name ours arch release pass
+  local -a hold=()
+  arch="$(dpkg --print-architecture)"
+  release="$(. "${CLAWBOX_OS_RELEASE:-/etc/os-release}" && printf '%s' "${VERSION_ID:-}")"
+  [ -n "$release" ] || os_updates_fail failed "The Ubuntu release of this box could not be read"
+  while IFS= read -r name; do
+    if os_updates_is_held_name "$name"; then hold+=("$name"); fi
+  done < <(dpkg-query -W -f '${db:Status-Status} ${binary:Package}\n' | awk -v arch=":$arch" '$1 == "installed" { sub(arch "$", "", $2); print $2 }')
+  for pass in 1 2 3 4 5 6; do
+    if [ "${#hold[@]}" -gt 0 ]; then
+      os_updates_hold "${hold[@]}" || os_updates_fail failed "The NVIDIA, kernel and boot packages could not be put on hold"
+    fi
+    LC_ALL=C.UTF-8 apt-get -s --with-new-pkgs upgrade > "$sim" 2>&1 8>&- \
+      || os_updates_fail failed "apt could not work out the updates: $(os_updates_apt_said sim.out)"
+    # Inst NAME [OLD] (NEW Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [arm64]) []
+    # First column: 1 when the new version is this Ubuntu release's own.
+    awk -v release="$release" '$1 == "Inst" {
+      from = ($3 ~ /^\[/) ? substr($3, 2, length($3) - 2) : ""
+      rest = substr($0, index($0, "(") + 1)
+      to = rest; sub(/ .*/, "", to)
+      ours = index(rest, " Ubuntu:" release "/") || index(rest, " UbuntuESM:" release "/") || index(rest, " UbuntuESMApps:" release "/")
+      printf "%d\t%s\t%s\t%s\t%d\n", ours, $2, from, to, (rest ~ /-security/)
+    }' "$sim" > "$sim.list" || os_updates_fail failed "The list of updates could not be written"
+    hold=()
+    while read -r ours name _; do
+      if [ "$ours" != 1 ] || os_updates_is_held_name "$name"; then hold+=("$name"); fi
+    done < "$sim.list"
+    [ "${#hold[@]}" -gt 0 ] || break
+  done
+  if [ "${#hold[@]}" -gt 0 ] || grep -q '^Remv ' "$sim"; then
+    os_updates_fail failed "apt would change packages this update must not touch${hold[0]:+ (${hold[0]})}. Nothing was installed"
+  fi
+  cut -f2-5 "$sim.list" > "$OS_UPDATES_DIR/$OSU_ACTION.list" \
+    || os_updates_fail failed "The list of updates could not be written"
+}
+
+step_os_updates_check() {
+  (
+    os_updates_begin check
+    echo "  Ubuntu updates waiting: $(wc -l < "$OS_UPDATES_DIR/check.list")"
+    os_updates_settle done
+  )
+}
+
+step_os_updates_apply() {
+  (
+    local list="$OS_UPDATES_DIR/apply.list" name to missing="" rc=0 left said listed
+    local -a upgrade=(-y --with-new-pkgs -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+    os_updates_begin apply
+    if [ ! -s "$list" ]; then
+      echo "  No Ubuntu updates are waiting"
+      cp "$list" "$OS_UPDATES_DIR/check.list"
+      os_updates_settle done
+      OSU_ACTION=check
+      os_updates_write done
+      exit 0
+    fi
+    echo "  Ubuntu packages to install: $(wc -l < "$list")"
+    awk -F'\t' '{ printf "    %s %s -> %s%s\n", $1, ($2 == "" ? "(new)" : $2), $3, ($4 == 1 ? " (security)" : "") }' "$list"
+
+    # Everything is on the disk before anything is unpacked, so a network that
+    # drops leaves the box as it was.
+    OSU_STEP=download
+    os_updates_write running
+    # Done within an hour of the start, or not today: systemd stops this unit
+    # after two (TimeoutStartSec), and that must not land inside an install.
+    left=$((OSU_STARTED + 3600 - $(date +%s)))
+    if [ "$left" -gt 0 ]; then
+      OSU_LIMIT="$left" os_updates_apt "${upgrade[@]}" --download-only upgrade || rc=$?
+    else
+      rc=124
+    fi
+    if [ "$rc" -ne 0 ]; then
+      if grep -q '^E: Could not get lock' "$OS_UPDATES_DIR/apt.out"; then os_updates_fail_locked; fi
+      said="$(os_updates_apt_said)"
+      [ "$rc" -ne 124 ] || said="it took longer than an hour. The next run goes on with what is already here"
+      os_updates_fail download "The updates could not be downloaded: $said. Nothing was installed"
+    fi
+
+    # The lists may have been refreshed under a long download: what is installed
+    # is what was looked at above, or nothing.
+    listed="$(cat "$list")"
+    os_updates_select
+    if [ "$(cat "$list")" != "$listed" ]; then
+      os_updates_fail interrupted "The package lists changed during the download. Nothing was installed"
+    fi
+    # apt makes sure of the room for the downloads, not for what they unpack to.
+    left="$(df --output=avail -k / | tail -n 1)"
+    if [ "$left" -lt 2097152 ]; then
+      apt-get clean 8>&- || true
+      os_updates_fail failed "An update needs 2 GB of free disk space and this box has $((left / 1024)) MB. Nothing was installed"
+    fi
+
+    OSU_STEP=install
+    os_updates_write running
+    os_updates_apt "${upgrade[@]}" --no-download upgrade || rc=$?
+    if [ "$rc" -ne 0 ] && grep -q '^E: Could not get lock' "$OS_UPDATES_DIR/apt.out"; then os_updates_fail_locked; fi
+
+    # Read back from dpkg, never from apt-get's exit code alone.
+    OSU_STEP=finish
+    os_updates_write running
+    while IFS=$'\t' read -r name _ to _; do
+      # One line per architecture the package is installed for.
+      grep -Fxq -- "installed $to" <<< "$(dpkg-query -W -f '${db:Status-Status} ${Version}\n' "$name" 2>/dev/null || true)" || missing="$missing $name"
+    done < <(awk -F'\t' -v OFS='\t' '$2 == "" { $2 = "-" } { print }' "$list")
+    if [ "$rc" -ne 0 ] || [ -n "$missing" ]; then
+      os_updates_fail install "Not every update was installed: $(os_updates_apt_said)${missing:+ (not installed:$missing)}"
+    fi
+
+    os_updates_settle done
+    apt-get clean 8>&- || true
+    echo "  Ubuntu packages installed: $(wc -l < "$list")"
+    if [ -e "${CLAWBOX_REBOOT_REQUIRED_FLAG:-/var/run/reboot-required}" ]; then
+      echo "  Some of them take effect after a restart"
+    fi
+    # What is left waiting now: normally nothing. Its own answer, never this run's.
+    (
+      OSU_ACTION=check
+      : > "$OS_UPDATES_DIR/check.list"
+      os_updates_select
+      os_updates_settle done
+    ) || echo "  Warning: could not look again for waiting updates" >&2
+  )
 }
 
 step_network_setup() {
@@ -5194,211 +5498,6 @@ step_set_timezone() {
       return 1
       ;;
   esac
-}
-
-# ── Security updates: the ClawKeep security scan's auto fix (TASK-3301) ──────
-# Started by the web server only when the owner ticked "Enable auto fixes" in
-# ClawKeep → Security scan (src/lib/security-scan.ts). It reads NOTHING the
-# clawbox account can write: which packages, which pocket and which exclusions
-# are decided here, so the worst a stray start can do is install the pending
-# distro security updates. Pending updates from a `-security` suite only;
-# never a held package, never the Jetson's own stack (NVIDIA, L4T, CUDA,
-# TensorRT), the kernel, firmware or a boot loader; never more than those
-# packages (a removal, a new package or another upgrade in the simulation
-# leaves everything for a full update); never while apt or dpkg is busy (no
-# wait, no broken lock); existing config files kept; no service restarted
-# (policy-rc.d, needrestart suspended); no reboot. No `timeout` on apt (install-no-time-limits.test.ts: a
-# dpkg killed mid-unpack is worse than a slow one): the web server stops
-# waiting for this step after 45 minutes and the scan goes on without it, and
-# the unit's own TimeoutStartSec is the outer bound. The outcome goes to a plain data file in root's
-# /run/clawbox, written through a fresh mktemp file renamed into place,
-# readable by all, which the web server reads back.
-SECURITY_FIXES_RECORD="${CLAWBOX_SECURITY_FIXES_RECORD:-/run/clawbox/security-fixes.json}"
-SECURITY_FIX_POLICY_RC_D="${CLAWBOX_POLICY_RC_D:-/usr/sbin/policy-rc.d}"
-SECURITY_FIX_DPKG_STATUS="${CLAWBOX_DPKG_STATUS:-/var/lib/dpkg/status}"
-# Held by the running step for as long as it may install: the policy below
-# answers 101 only while someone holds it.
-SECURITY_FIX_LOCK="${CLAWBOX_SECURITY_FIX_LOCK:-/run/clawbox/security-updates.lock}"
-# The policy this step writes, byte for byte: a later run removes exactly this
-# one when a hard stop (power loss, SIGKILL) left it behind, and never anyone
-# else's. Left behind it holds nothing back: with the step gone nobody holds
-# the lock (a /run file is gone after a power cut anyway), so every service
-# start is allowed again without waiting for another run of this step.
-SECURITY_FIX_POLICY_BODY="#!/bin/sh
-# ClawBox security_updates step: holds service starts back only while the step runs
-[ -e '$SECURITY_FIX_LOCK' ] || exit 0
-flock -n -E 101 '$SECURITY_FIX_LOCK' true 2>/dev/null
-[ \$? -ne 101 ] || exit 101
-exit 0"
-SECURITY_FIX_EXCLUDE_RE='(nvidia|l4t|jetson|cuda|cudnn|tensorrt|nvinfer|^linux-|kernel|firmware|grub|u-boot|uboot|shim|efibootmgr|flash-kernel|initramfs|bootloader|^dkms$)'
-
-# security_fix_record STATUS FIXES SKIPPED FAILURES — the three lists as JSON
-# arrays. Every value in them passed a character check before it was put in.
-security_fix_record() {
-  local tmp="" invocation="${INVOCATION_ID:-}"
-  # systemd's id for this run of the unit: the web server takes a record as
-  # its start's answer only when it names the invocation it saw running.
-  [ "${#invocation}" -eq 32 ] && [[ "$invocation" =~ ^[0-9a-f]+$ ]] || invocation=""
-  if mkdir -p "$(dirname "$SECURITY_FIXES_RECORD")" 2>/dev/null \
-    && tmp="$(mktemp "$(dirname "$SECURITY_FIXES_RECORD")/.security-fixes.XXXXXX" 2>/dev/null)" \
-    && printf '{"status":"%s","fixes":%s,"skipped":%s,"failures":%s,"atMs":%s,"invocation":"%s"}\n' "$1" "$2" "$3" "$4" "$(date +%s%3N)" "$invocation" > "$tmp" \
-    && chmod 0644 "$tmp" && mv -fT "$tmp" "$SECURITY_FIXES_RECORD" 2>/dev/null; then
-    return 0
-  fi
-  [ -z "$tmp" ] || rm -f "$tmp" 2>/dev/null || true
-  echo "  Warning: could not write $SECURITY_FIXES_RECORD" >&2
-}
-
-security_fix_json_list() {
-  local IFS=,
-  printf '[%s]' "$*"
-}
-
-step_security_updates() {
-  local -a candidates=() skipped=() fixes=() failures=()
-  local -A was=()
-  local -a pins=()
-  local line name suites newv oldv held sim extra pkg now status dpkg_state mask rc=0
-  if fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock >/dev/null 2>&1; then
-    echo "  apt or dpkg is busy; no security updates installed this time"
-    security_fix_record busy "[]" "[]" "[]"
-    return 0
-  fi
-  # The lock before anything else, held on fd 9 until the transaction and its
-  # policy cleanup are over (closed on every return below): a run started
-  # beside a live one must not take the policy that one has just put in place
-  # for a leftover. Root's alone (0600), or any account could hold it and keep
-  # a leftover policy answering 101. A run that held it and was stopped hard
-  # let go of it with its process.
-  mask="$(umask)"
-  if ! { mkdir -p "$(dirname "$SECURITY_FIX_LOCK")" && { [ ! -e "$SECURITY_FIX_LOCK" ] || chmod 0600 "$SECURITY_FIX_LOCK"; } \
-    && umask 077 && exec 9>"$SECURITY_FIX_LOCK"; } 2>/dev/null; then
-    umask "$mask"
-    failures+=('"the policy-rc.d that holds service restarts back could not be written; nothing was installed"')
-    security_fix_record failed "[]" "[]" "$(security_fix_json_list "${failures[@]}")"
-    return 0
-  fi
-  umask "$mask"
-  if ! flock -n 9; then
-    exec 9>&-
-    echo "  Another security update run is under way; no security updates installed this time"
-    security_fix_record busy "[]" "[]" "[]"
-    return 0
-  fi
-  if [ -f "$SECURITY_FIX_POLICY_RC_D" ] && [ ! -L "$SECURITY_FIX_POLICY_RC_D" ] \
-    && [ "$(cat -- "$SECURITY_FIX_POLICY_RC_D" 2>/dev/null)" = "$SECURITY_FIX_POLICY_BODY" ]; then
-    echo "  Removing a policy-rc.d an interrupted earlier run left behind"
-    rm -f "$SECURITY_FIX_POLICY_RC_D"
-  fi
-  if ! DEBIAN_FRONTEND=noninteractive apt-get -qq -o DPkg::Lock::Timeout=0 update >/dev/null 2>&1 9>&-; then
-    failures+=('"the package lists could not be refreshed; the ones on the box were used"')
-  fi
-  held=" $(apt-mark showhold 2>/dev/null | tr '\n' ' ') "
-  while IFS= read -r line || [ -n "$line" ]; do
-    [[ "$line" =~ ^([a-z0-9][a-z0-9+.-]*)/([^\ ]+)\ ([^\ ]+)\ [^\ ]+\ \[upgradable\ from:\ ([^]]+)\]$ ]] || continue
-    name="${BASH_REMATCH[1]}" suites="${BASH_REMATCH[2]}" newv="${BASH_REMATCH[3]}" oldv="${BASH_REMATCH[4]}"
-    [[ ",$suites," == *-security,* ]] || continue
-    if [[ "$held" == *" $name "* ]]; then
-      skipped+=("{\"package\":\"$name\",\"reason\":\"held\"}")
-      continue
-    fi
-    if [[ "$name" =~ $SECURITY_FIX_EXCLUDE_RE ]]; then
-      skipped+=("{\"package\":\"$name\",\"reason\":\"excluded\"}")
-      continue
-    fi
-    [[ "$newv$oldv" =~ ^[A-Za-z0-9.+~:-]+$ ]] || continue
-    candidates+=("$name")
-    pins+=("$name=$newv")
-  done < <(LANG=C apt list --upgradable 2>/dev/null 9>&- || true)
-  if [ "${#candidates[@]}" -eq 0 ]; then
-    exec 9>&-
-    echo "  No security updates to install"
-    security_fix_record nothing "[]" "$(security_fix_json_list "${skipped[@]}")" "$(security_fix_json_list "${failures[@]}")"
-    return 0
-  fi
-  # What dpkg had installed when the plan was made; the live install refuses
-  # to run over anything else (exit 96), so another package manager that ran
-  # and let go of the lock in between cannot change the set apt resolves.
-  dpkg_state="$(sha256sum 2>/dev/null < "$SECURITY_FIX_DPKG_STATUS" || true)"
-  if ! sim="$(LANG=C apt-get -s -o Debug::NoLocking=1 install --only-upgrade --no-install-recommends "${pins[@]}" 2>/dev/null 9>&-)"; then
-    exec 9>&-
-    failures+=('"apt could not plan the security updates; nothing was installed"')
-    security_fix_record failed "[]" "$(security_fix_json_list "${skipped[@]}")" "$(security_fix_json_list "${failures[@]}")"
-    return 0
-  fi
-  extra="$(printf '%s\n' "$sim" | awk -v keep=" ${candidates[*]} " '/^Remv /{print $2; next} /^Inst /{n=$2; sub(/:.*/, "", n); if (index(keep, " " n " ") == 0) print $2}' | head -n 5 | tr '\n' ' ' | tr -cd 'a-z0-9+.:\- ')"
-  if [ -n "$extra" ]; then
-    exec 9>&-
-    echo "  The security updates would change other packages too (${extra% }); left for a full update"
-    failures+=("\"the security updates would also change other packages (${extra% }); nothing was installed\"")
-    security_fix_record failed "[]" "$(security_fix_json_list "${skipped[@]}")" "$(security_fix_json_list "${failures[@]}")"
-    return 0
-  fi
-  for pkg in "${candidates[@]}"; do
-    was[$pkg]="$(dpkg-query -W -f='${Version}' "$pkg" 2>/dev/null || true)"
-  done
-  echo "  Installing ${#candidates[@]} security update(s): ${candidates[*]}"
-  # Services stay as they are: no maintainer script may restart the AP, the
-  # network or SSH under the owner. policy-rc.d answering 101 ("not now") is
-  # what invoke-rc.d and deb-systemd-invoke honour; one this step put there is
-  # taken away when the subshell ends, stopped or not. One that is already
-  # there is someone else's: what it allows for which service cannot be told
-  # from outside, so nothing is installed and it is left alone (exit 98). apt
-  # does not run without our policy holding restarts back (exit 97), nor over
-  # a dpkg state other than the one simulated (exit 96): checked here, and
-  # again by apt's own DPkg::Pre-Invoke hook, under apt's lock, right before
-  # dpkg runs, which no other package manager can slip in front of. The exact
-  # versions simulated, and no removal, so a package list refreshed in between
-  # cannot make apt do more than the plan. The policy is written only where
-  # nothing is (noclobber): a file that appears meanwhile is someone else's.
-  (
-    if [ -e "$SECURITY_FIX_POLICY_RC_D" ] || [ -L "$SECURITY_FIX_POLICY_RC_D" ]; then
-      exit 98
-    fi
-    trap 'exit 143' TERM INT HUP
-    # The lock this function holds on fd 9 is this subshell's too.
-    changed="$SECURITY_FIX_LOCK.changed"
-    if ! ( set -C; printf '%s\n' "$SECURITY_FIX_POLICY_BODY" > "$SECURITY_FIX_POLICY_RC_D" ) 2>/dev/null; then
-      if [ -e "$SECURITY_FIX_POLICY_RC_D" ] || [ -L "$SECURITY_FIX_POLICY_RC_D" ]; then exit 98; fi
-      exit 97
-    fi
-    trap 'rm -f "$SECURITY_FIX_POLICY_RC_D" "$changed"' EXIT
-    chmod 0755 "$SECURITY_FIX_POLICY_RC_D" || exit 97
-    [ -n "$dpkg_state" ] && [ "$(sha256sum 2>/dev/null < "$SECURITY_FIX_DPKG_STATUS" || true)" = "$dpkg_state" ] || exit 96
-    rm -f "$changed"
-    DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 \
-      apt-get -y -q -o DPkg::Lock::Timeout=0 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
-      -o "DPkg::Pre-Invoke::=[ \"\$(sha256sum < '$SECURITY_FIX_DPKG_STATUS' 2>/dev/null)\" = '$dpkg_state' ] || { : > '$changed'; exit 1; }" \
-      install --only-upgrade --no-install-recommends --no-remove "${pins[@]}" 9>&- || {
-      rc=$?
-      [ ! -e "$changed" ] || exit 96
-      exit "$rc"
-    }
-  ) || rc=$?
-  exec 9>&-
-  if [ "$rc" -eq 98 ]; then
-    failures+=('"a policy-rc.d ClawBox did not write is in place; it was left alone and nothing was installed"')
-  elif [ "$rc" -eq 97 ]; then
-    failures+=('"the policy-rc.d that holds service restarts back could not be written; nothing was installed"')
-  elif [ "$rc" -eq 96 ]; then
-    failures+=('"the installed packages changed (or could not be read) after the security updates were planned; nothing was installed"')
-  elif [ "$rc" -ne 0 ]; then
-    failures+=('"apt-get did not install every security update"')
-  fi
-  # Refused before apt ran (96-98): nothing this step did changed a package,
-  # so a version another package manager moved meanwhile is not credited.
-  if [ "$rc" -ge 96 ] && [ "$rc" -le 98 ]; then candidates=(); fi
-  for pkg in "${candidates[@]}"; do
-    now="$(dpkg-query -W -f='${Version}' "$pkg" 2>/dev/null || true)"
-    if [ -n "$now" ] && [ "$now" != "${was[$pkg]}" ] && [[ "${was[$pkg]}$now" =~ ^[A-Za-z0-9.+~:-]+$ ]]; then
-      fixes+=("{\"package\":\"$pkg\",\"from\":\"${was[$pkg]}\",\"to\":\"$now\"}")
-    fi
-  done
-  status=applied
-  if [ "${#failures[@]}" -gt 0 ] && [ "${#fixes[@]}" -eq 0 ]; then status=failed; fi
-  echo "  Security updates installed: ${#fixes[@]}"
-  security_fix_record "$status" "$(security_fix_json_list "${fixes[@]}")" "$(security_fix_json_list "${skipped[@]}")" "$(security_fix_json_list "${failures[@]}")"
-  return 0
 }
 
 is_safe_git_ref() {
@@ -7563,12 +7662,12 @@ harness_swap_to_hermes() {
   echo "[harness-swap] phase=install"
   if ! harness_swap_substep hermes_install hermes; then
     harness_swap_say_failed install "the Hermes install step did not finish. This box is still the $was edition and nothing was changed." \
-      "nothing to undo; the install step's own lines are above — swap again from Settings → Harness"
+      "nothing to undo; the install step's own lines are above — swap again from Settings → Advanced → Engine and permissions"
     return 1
   fi
   if ! harness_swap_hermes_runnable; then
     harness_swap_say_failed install "Hermes does not run on this box after its install step ($HARNESS_SWAP_PROBE_SAID). This box is still the $was edition and nothing was changed." \
-      "nothing to undo; swap again from Settings → Harness once that is answered"
+      "nothing to undo; swap again from Settings → Advanced → Engine and permissions once that is answered"
     return 1
   fi
   echo "  Hermes runs"
@@ -7624,12 +7723,12 @@ harness_swap_to_openclaw() {
   echo "[harness-swap] phase=install"
   if ! harness_swap_substep openclaw_install openclaw; then
     harness_swap_say_failed install "the OpenClaw install step did not finish. This box is still the $was edition and nothing was changed." \
-      "nothing to undo; the install step's own lines are above — swap again from Settings → Harness"
+      "nothing to undo; the install step's own lines are above — swap again from Settings → Advanced → Engine and permissions"
     return 1
   fi
   if ! harness_swap_openclaw_runnable; then
     harness_swap_say_failed install "OpenClaw does not run on this box after its install step ($HARNESS_SWAP_PROBE_SAID). This box is still the $was edition and nothing was changed." \
-      "nothing to undo; swap again from Settings → Harness once that is answered"
+      "nothing to undo; swap again from Settings → Advanced → Engine and permissions once that is answered"
     return 1
   fi
   echo "  OpenClaw runs"
@@ -7981,7 +8080,7 @@ step_edition_select() {
       if [ "$recorded" != "$target" ]; then
         # THE rule: a box whose agent is chosen keeps it. Changing it is the
         # swap, on its own plan gate.
-        echo "Error: this box already runs $(harness_swap_label "$recorded"), so its assistant cannot be chosen again here — changing it is Settings → Harness." >&2
+        echo "Error: this box already runs $(harness_swap_label "$recorded"), so its assistant cannot be chosen again here — changing it is Settings → Advanced → Engine and permissions." >&2
         return 1
       fi
       if [ "$pending" != "$target" ]; then
@@ -10659,7 +10758,7 @@ step_openclaw_tts() {
            # and a deploy failure (VOICE_RC=1) that keeps its own reason.
            KOKORO_HAVE=false
            KOKORO_ABSENT=true
-           [ -n "$KOKORO_REASON" ] || KOKORO_REASON="it is not installed; Settings → Local AI installs it"
+           [ -n "$KOKORO_REASON" ] || KOKORO_REASON="it is not installed; Settings → AI → AI on this box installs it"
            ;;
     ?*)    KOKORO_HAVE=false
            # Reached by every non-zero exit that published a verdict, and by a
@@ -10674,7 +10773,7 @@ step_openclaw_tts() {
     # ONE line, informational, and the step's whole verdict on an engineless
     # box: no banner, no record_provision_failure, no 12/13. Nothing is wrong
     # with a box whose owner has not pressed Install.
-    echo "  On-device voice is not installed — install it from Settings → Local AI"
+    echo "  On-device voice is not installed — install it from Settings → AI → AI on this box"
   elif [ "$KOKORO_HAVE" != true ]; then
     # No engine claim here: on VOICE_RC=1 with no verdict on file Kokoro's
     # state is unknown, so naming an engine would be a guess. The summary at
@@ -10721,7 +10820,9 @@ step_openclaw_tts() {
     # CLI would read and write /root/.hermes/config.yaml while the dashboard
     # serves /home/clawbox/.hermes/config.yaml: every write "succeeds", and the
     # box never speaks. `runHermesCli` pins HOME for the same reason.
-    hermes_tts_cli() { as_clawbox env HOME="$CLAWBOX_HOME" "$HERMES_TTS_BIN" "$@"; }
+    # HERMES_MANAGED_DIR: past Local-only mode's layer (TASK-3993), under which
+    # Hermes refuses these writes. This step sets up the owner's own config.
+    hermes_tts_cli() { as_clawbox env HOME="$CLAWBOX_HOME" HERMES_MANAGED_DIR=/nonexistent "$HERMES_TTS_BIN" "$@"; }
     local HERMES_TTS_PROVIDER="clawbox-local"
     # The command Hermes will run. The placeholders are Hermes' own; the
     # example in its tool ships them unquoted, so they are unquoted here too.
@@ -10915,7 +11016,7 @@ step_openclaw_tts() {
                 # nothing failed. The selection is kept for the same reason
                 # they keep it — an unset key is Microsoft's cloud, not
                 # silence — and the install is one click away.
-                echo "  Note: this box has no on-device engine yet (install it from Settings → Local AI); until then, or until ClawBox AI is linked on a plan that includes cloud speech, its Hermes voice stays SILENT. The $HERMES_TTS_PROVIDER selection is kept deliberately: clearing it would hand the box to Hermes' factory Edge cloud."
+                echo "  Note: this box has no on-device engine yet (install it from Settings → AI → AI on this box); until then, or until ClawBox AI is linked on a plan that includes cloud speech, its Hermes voice stays SILENT. The $HERMES_TTS_PROVIDER selection is kept deliberately: clearing it would hand the box to Hermes' factory Edge cloud."
               elif [ "$KOKORO_HAVE" != true ]; then
                 # Qualified by SKU. `applyClawaiToHermes` — the only writer of
                 # the Hermes cloud voice — runs where `getActiveHarness()`
@@ -11045,7 +11146,7 @@ step_openclaw_tts() {
     CLOUD_ONLY=$(tts_managed_cloud_provider "$TTS_HOME")
     if [ -n "$CLOUD_ONLY" ]; then
       if oc_config_set "$TTS_HOME.provider" "$CLOUD_ONLY"; then
-        echo "  ClawBox AI cloud voice selected ($CLOUD_ONLY); the box's own voice can be installed from Settings → Local AI"
+        echo "  ClawBox AI cloud voice selected ($CLOUD_ONLY); the box's own voice can be installed from Settings → AI → AI on this box"
       else
         echo "  Warning: could not select the $CLOUD_ONLY cloud voice — Settings → Voice can" >&2
       fi
@@ -11818,6 +11919,12 @@ root_exec_helper_knows_mirror() {
   "$ROOT_EXEC_MANIFEST_HELPER" --mirror-path >/dev/null 2>&1
 }
 
+# Forget the record the last update replaced: every step that lands a new build
+# on a box asks. An older helper keeps none, and does not know the verb.
+drop_previous_root_exec_record() {
+  "$ROOT_EXEC_MANIFEST_HELPER" --drop-previous 2>/dev/null
+}
+
 # Record the tree root is allowed to execute, and restage the root-owned copy it
 # executes. Strict: a non-zero return means the record is NOT current, and the
 # caller must treat that as a failure.
@@ -11863,9 +11970,61 @@ write_root_exec_manifest() {
   else
     echo "  The installed root-exec helper predates the mirror — nothing to stage yet"
   fi
+  # An operator's run out of the tree says what root may execute from here on,
+  # so the build before it is not something a rollback may go back to.
+  if [ "$SRC_DIR" = "$PROJECT_DIR" ]; then
+    drop_previous_root_exec_record || true
+  fi
   # This is exactly the repair for what the bootstrap could not do, so the run's
   # verdict must stop reporting it. TASK-584.
   clear_provision_failure root_exec_manifest
+}
+
+# The previous record for the one update whose bootstrap could not keep it
+# (TASK-1423). `--write` keeps the record it replaces, but on the first update to
+# this release the INSTALLED helper is the old one, and it has overwritten the
+# record before any of this code runs. So as that helper is replaced (once per
+# box; install_root_libexec asks) the record is taken from the commit the served
+# build names, the one both rollbacks go back to.
+#
+# The build stamp and every ref in the checkout are clawbox's to write, so they
+# only NAME the commit. Root fetches it from $REPO_URL into a directory of its
+# own, takes it only from a release branch, and hashes that copy.
+# Never fatal: without it a failed update leaves the root steps refused until
+# the next update, as before.
+seed_previous_root_exec_record() {
+  [ "$SRC_DIR" != "$PROJECT_DIR" ] || return 0
+  local built head previous work
+  local GIT_RUNNER=()  # root's own git, never the checkout owner's
+  previous="$("$ROOT_EXEC_MANIFEST_HELPER" --previous-path 2>/dev/null || true)"
+  [ -n "$previous" ] || return 0
+  # One is here already on a box that had this release, went to a build from
+  # before it and is back: it describes a tree that box has left since.
+  rm -f "$previous"
+  built="$(served_build_commit)"
+  case "$built" in ""|*[!0-9a-f]*) return 0 ;; esac
+  [ "${#built}" -eq 40 ] || return 0
+  head="$(as_clawbox git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || true)"
+  [ "$head" != "$built" ] || return 0
+  work="$(mktemp -d)" || return 0
+  # The commit's folder listing, the branches' commits, then the files of the three
+  # paths: a few MB, where a whole snapshot is some 50.
+  # No negotiation for those: origin would take the commit for all its files.
+  # shellcheck disable=SC2046  # one object id per word
+  if git init -q "$work" && git -C "$work" remote add origin "$REPO_URL" \
+    && git_with_retry -C "$work" fetch -q --depth=1 --filter=blob:none origin "$built" \
+    && git_with_retry -C "$work" fetch -q --filter=tree:0 origin main beta \
+    && [ -n "$(git -C "$work" for-each-ref --count=1 --contains "$built" refs/remotes/origin/main refs/remotes/origin/beta)" ] \
+    && git_with_retry -C "$work" -c fetch.negotiationAlgorithm=noop fetch -q --no-write-fetch-head --filter=blob:none origin \
+      $(git -C "$work" ls-tree -r "$built" -- install.sh scripts config | awk '{print $3}') \
+    && git -C "$work" checkout -q "$built" -- install.sh scripts config \
+    && (cd "$work" && find install.sh scripts config -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > "$previous.new" \
+    && chmod 0644 "$previous.new" && mv -f "$previous.new" "$previous"; then
+    echo "  Kept root's record of ${built:0:7}, the served build's commit, for a rollback"
+  else
+    echo "  Warning: could not record ${built:0:7}, the served build's commit, for a rollback" >&2
+  fi
+  rm -rf "$work" "$previous.new"
 }
 
 # Best-effort variant for the update paths that legitimately change the tree. A
@@ -11959,6 +12118,11 @@ install_root_libexec() {
   # (TASK-1256), granted NOPASSWD in config/clawbox-sudoers.
   # clawbox-build-heal.sh is what clawbox-build-heal.service runs as root at
   # boot (TASK-1316); it is granted to nobody.
+  local keeps_previous=1
+  if [ -x "$ROOT_LIBEXEC_DIR/clawbox-root-manifest.sh" ] \
+    && [ -z "$("$ROOT_LIBEXEC_DIR/clawbox-root-manifest.sh" --previous-path 2>/dev/null || true)" ]; then
+    keeps_previous=0
+  fi
   for src in clawbox-root-manifest.sh clawbox-run-root-step.sh clawbox-gateway-maintenance.sh \
              clawbox-user-helper.sh clawbox-build-heal.sh; do
     if [ -f "$SRC_DIR/config/$src" ]; then
@@ -11968,6 +12132,7 @@ install_root_libexec() {
       }
     fi
   done
+  if [ "$keeps_previous" = 0 ]; then seed_previous_root_exec_record || true; fi
   # Everything the web server may invoke as root via a NOPASSWD grant. Same
   # rule as above: the copy that runs must not be the one clawbox can rewrite.
   # gateway-restart-when-online.sh is launched BY ROOT from the NetworkManager
@@ -12330,6 +12495,63 @@ quarantine_overbroad_sudoers() {
   return 0
 }
 
+# ── The retired ClawKeep security scan (TASK-3879) ───────────────────────────
+# ClawKeep's daily security scan (TASK-3301, an experiment since TASK-3477) is
+# gone from the product, but a box that updated while it shipped has its timer
+# enabled, and that timer's curl would now hit a route that no longer exists.
+# step_systemd_services (a fresh install and every in-app update, through
+# post_update) takes both units down: the timer disabled and stopped, the
+# service stopped, both files removed, systemd told. Idempotent, and it says
+# nothing on a box that never had them. data/security-scan.json and the stored
+# config keys stay where they are: nothing reads them any more, and ClawBox
+# never deletes a box's data.
+#
+# The root step the scan's auto fix used to start left no file but one: the
+# policy-rc.d it wrote while apt ran. A hard stop (power loss, SIGKILL) can
+# leave it behind; it is removed only when it is byte for byte the one that
+# step wrote and nothing holds the step's lock, and anyone else's is left alone.
+CLAWKEEP_SCAN_UNITS=(clawbox-security-scan.timer clawbox-security-scan.service)
+
+remove_clawkeep_scan_units() {
+  local unit present=0
+  local policy="/usr/sbin/policy-rc.d" lock="/run/clawbox/security-updates.lock"
+  local body="#!/bin/sh
+# ClawBox security_updates step: holds service starts back only while the step runs
+[ -e '/run/clawbox/security-updates.lock' ] || exit 0
+flock -n -E 101 '/run/clawbox/security-updates.lock' true 2>/dev/null
+[ \$? -ne 101 ] || exit 101
+exit 0"
+  for unit in "${CLAWKEEP_SCAN_UNITS[@]}"; do
+    if [ -e "/etc/systemd/system/$unit" ] || [ -L "/etc/systemd/system/$unit" ]; then
+      present=1
+    fi
+  done
+  if [ "$present" -eq 1 ]; then
+    systemctl disable --now clawbox-security-scan.timer >/dev/null 2>&1 || true
+    systemctl stop clawbox-security-scan.service >/dev/null 2>&1 || true
+    for unit in "${CLAWKEEP_SCAN_UNITS[@]}"; do
+      rm -f "/etc/systemd/system/$unit"
+    done
+    # `disable` took the timer's link out of timers.target.wants; where systemd
+    # was not running to do it, the link is taken out here.
+    rm -f /etc/systemd/system/timers.target.wants/clawbox-security-scan.timer
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl reset-failed "${CLAWKEEP_SCAN_UNITS[@]}" "clawbox-root-update@security_updates.service" >/dev/null 2>&1 || true
+    echo "  ClawKeep security scan removed (the experiment was retired)"
+  fi
+  if [ -f "$policy" ] && [ ! -L "$policy" ]; then
+    # The step's own lock, taken the way it took it and held until the file is
+    # gone: a step still running under the old installer keeps its policy.
+    (
+      { mkdir -p "$(dirname "$lock")" && umask 077 && exec 9>"$lock" && flock -n 9; } 2>/dev/null || exit 0
+      printf '%s\n' "$body" | cmp -s - "$policy" || exit 0
+      echo "  Removing a policy-rc.d the retired security-update step left behind"
+      rm -f "$policy"
+    ) || true
+  fi
+  return 0
+}
+
 step_systemd_services() {
   local ALL_SERVICES=("${EXPECTED_ACTIVE_SERVICES[@]}" "${EXPECTED_INSTALLED_SERVICES[@]}")
   # The registry the drift guard checks against: this edition's install lists
@@ -12365,6 +12587,10 @@ step_systemd_services() {
       exit 1
     fi
   done
+
+  # The retired ClawKeep scan comes down on a box that still has it, ahead of
+  # anything below that can stop this step.
+  remove_clawkeep_scan_units
 
   # Root-owned copies of everything root executes on clawbox's behalf — and of
   # everything the units copied BELOW ExecStart as root. This has to come first:
@@ -12425,7 +12651,6 @@ step_systemd_services() {
     # Timer-driven one-shot (no [Install]); enabled via its .timer below.
     [[ "$svc" == "clawbox-ap-watchdog.service" ]] && continue
     [[ "$svc" == "clawbox-codex-auth-sync.service" ]] && continue
-    [[ "$svc" == "clawbox-security-scan.service" ]] && continue
     [[ "$svc" == "clawbox-gateway-watchdog.service" ]] && continue
     # --no-reload: `systemctl enable` reloads systemd after EVERY unit unless
     # told not to, and each reload costs ~0.5 s on a Jetson — measured, 15 of
@@ -12485,9 +12710,6 @@ step_systemd_services() {
   # this release strips any refresh_token 3.1.11 planted in its mirrors without
   # waiting for a reboot — that token is what burns the OAuth family.
   systemctl enable --now clawbox-codex-auth-sync.timer
-  # ClawKeep's daily security scan. Starting the timer runs no scan: it has no
-  # Requires= on its service, so the first one comes at its daily time.
-  systemctl enable --now clawbox-security-scan.timer
   # Clean up older installs that enabled on-demand units at boot.
   systemctl disable --now clawbox-browser.service >/dev/null 2>&1 || true
   # Migration: prior installs enabled clawbox-tunnel by default, which loops
@@ -13803,7 +14025,7 @@ ensure_local_embeddings() {
   local MODEL_PATH
   MODEL_PATH="$(embed_model_path)"
   if [ ! -f "$MODEL_PATH" ]; then
-    echo "  The memory-search embedder is not installed on this box — install it from Settings → Local AI (Memory search); semantic memory keeps its current provider"
+    echo "  The memory-search embedder is not installed on this box — install it from Settings → AI → AI on this box (Memory search); semantic memory keeps its current provider"
     return 0
   fi
   # No `timeout` on the helper. It runs `memory index --force`, and 600 s was
@@ -14884,6 +15106,7 @@ step_user_remove() {
 
 step_rebuild() {
   do_rebuild
+  drop_previous_root_exec_record || true
   # `restart`, not `start`, for the reason spelled out in
   # restore_previous_build: the unit can already be active, latched by its own
   # `Restart=always` onto the tree that existed the moment `next build` wrote
@@ -14945,6 +15168,7 @@ step_heal_build() {
       # build and restarts it on failure, and returns non-zero — errexit then
       # ends this step with the old grant, if the box still has one, intact.
       do_rebuild
+      drop_previous_root_exec_record || true
       # The root side of the contract the new build speaks — launcher,
       # dispatcher, mirror, sudoers, units — out of the mirror this step runs
       # from, BEFORE that build is started: the first thing an owner does on it
@@ -15067,6 +15291,43 @@ record_gateway_left_running() {
   return 1
 }
 
+# OpenClaw's own updater can convert an npm install into a releases tree and
+# leave `.openclaw-launcher` beside the npm package, naming the release
+# launcher. The npm CLI tree then forwards into that release in-process
+# (release-launcher-forward.mjs): a unit whose ExecStart still names the npm
+# path starts the release's worker module while its service layout reports the
+# npm package's version. The gateway reads that as a drifted installation and
+# refuses every shared-state open from startup on ("Shared-state worker policy
+# changed while its actor is in use", openclaw#211777; 2026-12-20, on a box
+# whose core had moved to 2026.12.16 under a 2026.12.6 pin: Discord ingress
+# for pika and fennec stopped and neither answered). Start the launcher the
+# marker names instead. Reinstalling the package replaces the tree and drops
+# the marker, so the next update's copy of the template runs the npm path.
+gateway_unit_release_launcher() {
+  local marker="${NPM_PREFIX:-$CLAWBOX_HOME/.npm-global}/lib/node_modules/openclaw/.openclaw-launcher" launcher=""
+  [ -f "$marker" ] || return 0
+  launcher="$(head -1 "$marker" 2>/dev/null | tr -d '\r' || true)"
+  case "$launcher" in
+    /*) ;;
+    *) return 0 ;;
+  esac
+  case "$launcher" in
+    *[!A-Za-z0-9._/-]*) return 0 ;;
+  esac
+  [ -f "$launcher" ] || return 0
+  printf '%s\n' "$launcher"
+}
+
+# Point a just-copied unit's ExecStart at that launcher, keeping the template's
+# arguments. Leaves the unit as copied when no launcher marker is there.
+gateway_unit_point_at_release_launcher() {
+  local unit="$1" launcher=""
+  launcher="$(gateway_unit_release_launcher)" || return 0
+  [ -n "$launcher" ] || return 0
+  grep -q '^ExecStart=/home/clawbox/\.npm-global/bin/openclaw ' "$unit" || return 0
+  sed -i "s|^ExecStart=/home/clawbox/\.npm-global/bin/openclaw |ExecStart=/usr/bin/node $launcher |" "$unit"
+}
+
 step_gateway_setup() {
   # DO NOT DELETE THIS GUARD AS "REDUNDANT" NOW THAT THE UPDATER FILTERS STEPS.
   #
@@ -15086,6 +15347,9 @@ step_gateway_setup() {
   # re-runs it AS openclaw once OpenClaw is the choice.
   is_unselected_edition && { echo "  [no agent chosen yet] skipping OpenClaw gateway setup"; return 0; }
   cp "$SRC_DIR/config/clawbox-gateway.service" /etc/systemd/system/
+  if ! gateway_unit_point_at_release_launcher /etc/systemd/system/clawbox-gateway.service; then
+    echo "  Warning: could not point the gateway unit's ExecStart at OpenClaw's release launcher" >&2
+  fi
 
   # Mask any leftover user-level openclaw-gateway.service. Standalone
   # OpenClaw (and some older `openclaw gateway install` paths) dropped a
@@ -16026,6 +16290,12 @@ step_vnc_install() {
   # WM, and xclip (the VNC clipboard bridge — setup-api/vnc/clipboard shells out
   # to it; without it the paste modal 503s).
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq x11vnc xvfb websockify dbus-x11 openbox xterm x11-xserver-utils autocutsel xclip
+  # The virtual desktop's taskbar and its wallpaper viewer, each on its own line
+  # and non-fatal: the desktop starts without them.
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tint2 \
+    || echo "  Warning: tint2 install failed (non-fatal)"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq feh \
+    || echo "  Warning: feh install failed (non-fatal)"
 
   # The scripts are the clawbox user's files, so it sets their mode, after
   # anything an earlier root run left root-owned in scripts/ is handed back;
@@ -16161,6 +16431,17 @@ step_vnc_refresh() {
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq autocutsel || true
   if ! dpkg_installed autocutsel; then
     echo "  Warning: autocutsel not installed (non-fatal; continuing with unit refresh)"
+  fi
+  # The taskbar scripts/start-vnc.sh starts, on its own line so that neither
+  # package can keep the other from installing.
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tint2 || true
+  if ! dpkg_installed tint2; then
+    echo "  Warning: tint2 not installed (non-fatal; the virtual desktop starts without its taskbar)"
+  fi
+  # Shows the virtual desktop's wallpaper (scripts/apply-desktop-theme.sh).
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq feh || true
+  if ! dpkg_installed feh; then
+    echo "  Warning: feh not installed (non-fatal; the virtual desktop keeps its solid background)"
   fi
 
   # A box installed before security scan #21 has a clawbox-firstboot-vnc.service
@@ -16642,6 +16923,13 @@ restore_checkout_to_served_build() {
   echo "  Moving the checkout back from ${head:0:7} to ${built:0:7}, the commit the restored build was made from"
   if ! as_clawbox git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" reset -q --hard "$built"; then
     echo "  Warning: could not move the checkout back to ${built:0:7}" >&2
+    return 0
+  fi
+  # The bootstrap recorded the tree just left behind. Root's record goes back
+  # with the checkout, or every pinned root step is refused until an update
+  # succeeds (TASK-1423).
+  if ! "$ROOT_EXEC_MANIFEST_HELPER" --verify >/dev/null 2>&1 && ! "$ROOT_EXEC_MANIFEST_HELPER" --restore-previous; then
+    echo "  Warning: root has no record of ${built:0:7}; root steps other than the update's are refused until an update succeeds" >&2
   fi
   return 0
 }
@@ -17209,6 +17497,9 @@ step_rebuild_reboot() {
     fi
     disarm_rebuild_checkout_guard
   fi
+  # The box runs this checkout's build now: no rollback goes back to the one
+  # before it, so root stops accepting that tree.
+  drop_previous_root_exec_record || true
   # Reached only with a build of this checkout verified on disk — a new one, or
   # the one build_is_current_for_checkout just proved current: do_rebuild
   # returns non-zero on every other outcome and errexit ends this step there. The server that
@@ -17446,7 +17737,7 @@ step_validate_services() {
           # Not a failed probe, and not silent either: an operator reading the
           # report should learn where the engine comes from, in the words the
           # install step used.
-          echo "  On-device TTS: not installed on this box (a plain state — Settings → Local AI installs it), not a failed probe"
+          echo "  On-device TTS: not installed on this box (a plain state — Settings → AI → AI on this box installs it), not a failed probe"
           ;;
         skipped:?*)
           # The mute box: the same recorded, named, non-fatal fact as
@@ -17654,9 +17945,6 @@ DISPATCH_STEPS=(
   # list's comments: root-steps.test.ts reads it up to the first one.
   harness_swap edition_select
   network_setup set_hostname set_timezone setup_config system_config
-  # ClawKeep's security scan auto fix, TASK-3301: distro security updates only,
-  # decided root-side. On WEB_ROOT_STEPS, never on the UI list.
-  security_updates
   git_pull build rebuild rebuild_reboot restart restart_ap recover
   # The boot-time heal of TASK-1316: config/clawbox-build-heal.service. Pinned,
   # and on no web or UI list — the web server it heals cannot start it.
@@ -17664,6 +17952,8 @@ DISPATCH_STEPS=(
   chpasswd gateway_setup ffmpeg_install polkit_rules systemd_services
   # Settings → Users, multi-user ClawBox OS: TASK-1256. On WEB_ROOT_STEPS, never on the UI list.
   user_add user_remove
+  # Settings → System Update → Update Ubuntu: TASK-2756. On WEB_ROOT_STEPS, never on the UI list.
+  os_updates_check os_updates_apply
   directories_permissions captive_portal_dns desktop_theme
   fix_git_perms browser_launch cloudflared_install
   nm_dispatcher sysctl_linkdown persistent_journal resource_limits desktop_mode
@@ -17869,7 +18159,7 @@ step_ollama_install
 log "Installing llama.cpp runtime..."
 step_llamacpp_install
 
-log "Memory-search model (the owner's click in Settings → Local AI)..."
+log "Memory-search model (the owner's click in Settings → AI → AI on this box)..."
 # NOT DOWNLOADED HERE, on any edition. The one model a flash fetches is Gemma 4,
 # through step_llamacpp_install above (owner's ruling, 2026-09-15: "we are not
 # force installing any models in install.sh except gemma4"); this 639 MB GGUF
@@ -17877,7 +18167,7 @@ log "Memory-search model (the owner's click in Settings → Local AI)..."
 # owner presses Install in Settings → Local AI or runs the Memory Shard wizard.
 # The step is still announced, because the progress counter counts one line
 # per step and every edition runs this one.
-echo "  Deferred: Settings → Local AI (Memory search) fetches it on the owner's click (639 MB)."
+echo "  Deferred: Settings → AI → AI on this box (Memory search) fetches it on the owner's click (639 MB)."
 
 log "Installing Chromium..."
 step_chromium_install
@@ -17892,7 +18182,7 @@ log "Installing Google Chrome..."
 # it did not install, that same job tries the step again and, failing, leaves
 # the box on ClawBox's Chromium with the reason in Settings → Agent browser.
 step_google_chrome_install \
-  || echo "  Warning: Google Chrome did not install; the box uses ClawBox's Chromium until it does (Settings → Agent browser says why)"
+  || echo "  Warning: Google Chrome did not install; the box uses ClawBox's Chromium until it does (the Agent Browser app's Settings say why)"
 
 log "Installing Cloudflare Tunnel (cloudflared)..."
 step_cloudflared_install

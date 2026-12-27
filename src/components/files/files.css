@@ -11,6 +11,8 @@
 
 /* The places. */
 .fl-places.fl-places { width: 208px; }
+/* The places are folders too. */
+.fl-places .k-nav-item > .k-i, .fl-places .k-nav-item[aria-current] > .k-i { color: var(--fl-folder); }
 .fl-places-top { display: flex; align-items: center; justify-content: space-between; }
 .fl-places[data-over].fl-places { width: 100%; background: var(--k-ground), var(--k-solid); }
 .fl-places [data-drop-target], .fl-crumbs [data-drop-target] { background: var(--k-blue-wash); box-shadow: inset 0 0 0 2px var(--k-ring); color: var(--k-ink); }

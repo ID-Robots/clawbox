@@ -423,8 +423,8 @@ describe("POST /setup-api/ai-models/configure and the Claude subscription surfac
     // The precondition, asserted rather than assumed: the shipped default is
     // absent from this cached surface, and that absence is the whole window
     // the union covers. A later refresh of SURFACE_IDS from a real box would
-    // add claude-opus-5-5 and silently retire this regression otherwise.
-    expect(SURFACE_IDS).not.toContain("claude-opus-5-5");
+    // add claude-opus-5-6 and silently retire this regression otherwise.
+    expect(SURFACE_IDS).not.toContain("claude-opus-5-6");
     mockSurfaceRead.mockResolvedValue(surfaceCache(SURFACE_IDS) as never);
 
     const res = await configurePost(subscribe());
@@ -436,7 +436,7 @@ describe("POST /setup-api/ai-models/configure and the Claude subscription surfac
         vi.mocked(runOpenclawConfigSetBatch),
         "agents.defaults.model.primary",
       )?.value,
-    ).toBe("anthropic/claude-opus-5-5");
+    ).toBe("anthropic/claude-opus-5-6");
   });
 
   it("still judges the settled default, not only a typed id", async () => {
@@ -449,13 +449,13 @@ describe("POST /setup-api/ai-models/configure and the Claude subscription surfac
     // Once-only: `vi.clearAllMocks()` clears calls, not implementations, so a
     // sticky override would follow this test into the next one.
     vi.mocked(getProviderCatalog).mockReturnValueOnce(null);
-    expect(SURFACE_IDS).not.toContain("claude-opus-5-5");
+    expect(SURFACE_IDS).not.toContain("claude-opus-5-6");
     mockSurfaceRead.mockResolvedValue(surfaceCache(SURFACE_IDS) as never);
 
     const res = await configurePost(subscribe());
 
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toContain("claude-opus-5-5");
+    expect((await res.json()).error).toContain("claude-opus-5-6");
     expectNoSideEffects();
   });
 
@@ -534,8 +534,13 @@ describe("POST /setup-api/ai-models/configure and the Claude subscription surfac
     // very first hop threw, the catch swallowed it, and the whole re-enable
     // step — not just the read — silently did not happen in any case in this
     // file. On a box it always does.
+    //
+    // The last two are the picker's rows: this save has neither Local AI nor
+    // ClawBox AI to back it up, so the other providers are asked (TASK-2522).
     expect(mockSurfaceRead.mock.calls.map(([file]) => String(file))).toEqual([
       "/home/clawbox/clawbox/data/catalog-cache/_enumerations.json",
+      "/home/clawbox/clawbox/data/catalog-cache/_enumerations.json",
+      "/home/clawbox/clawbox/data/catalog-cache/xai.json",
     ]);
   });
 });

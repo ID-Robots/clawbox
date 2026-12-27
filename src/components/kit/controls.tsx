@@ -95,7 +95,8 @@ export function Choices<T extends string>({ label, name, options, value, onPick,
     <div role="radiogroup" aria-label={label}>
       {options.map((one) => (
         <label key={one.id} className="k-pick" data-off={disabled || one.disabled ? "" : undefined}>
-          <input type="radio" name={name} value={one.id} checked={one.id === value} disabled={disabled || one.disabled} onChange={() => onPick(one.id)} data-testid={one.testId} aria-labelledby={`${base}-${one.id}`} aria-describedby={one.help ? `${base}-${one.id}-help` : undefined} />
+          {/* Two windows can show the same question: each is a group of its own. */}
+          <input type="radio" name={`${name}-${base}`} value={one.id} checked={one.id === value} disabled={disabled || one.disabled} onChange={() => onPick(one.id)} data-testid={one.testId} aria-labelledby={`${base}-${one.id}`} aria-describedby={one.help ? `${base}-${one.id}-help` : undefined} />
           <span className="k-row-text"><span id={`${base}-${one.id}`} className="k-row-label">{one.label}</span>{one.help && <span id={`${base}-${one.id}-help`} className="k-row-help">{one.help}</span>}</span>
         </label>
       ))}

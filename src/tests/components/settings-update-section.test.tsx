@@ -185,6 +185,19 @@ describe("Settings → System Update", () => {
 
     // The second experiment (TASK-2771): a linked box shown in this kiosk is laid
     // out by this kiosk's monitors. Its own switch, built like the first.
+    it("has the Coding Agent skills switch, off by default and saved as its own preference (TASK-3465)", async () => {
+      render(<SettingsApp ui={defaultUi} />);
+      await screen.findByRole("navigation");
+      fireEvent.click(screen.getByTestId("settings-nav-more"));
+      fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.en["set.update"]) }));
+      fireEvent.click(await screen.findByRole("button", { name: translations.en["update.advancedOptions"] }));
+      const toggle = await screen.findByRole("switch", { name: "Coding Agent skills (experimental)" });
+      expect(toggle).toHaveAttribute("aria-checked", "false");
+      fireEvent.click(toggle);
+      await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+      expect(prefs).toEqual({ ui_coding_skills: true });
+    });
+
     describe("the monitors switch", () => {
       const heard: unknown[] = [];
       const onHeard = (e: Event) => { heard.push((e as CustomEvent<unknown>).detail); };
@@ -228,19 +241,15 @@ describe("Settings → System Update", () => {
     });
   });
 
-  // ClawKeep's daily security scan is an experiment too (TASK-3477).
-  it("has a ClawKeep security scan switch in Advanced options, off by default, saved as its own preference", async () => {
+  // ClawKeep's daily security scan was an experiment with a switch here; it is retired (TASK-3879).
+  it("has no ClawKeep security scan switch in Advanced options any more", async () => {
     render(<SettingsApp ui={defaultUi} />);
     await screen.findByRole("navigation");
     fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.en["set.update"]) }));
     fireEvent.click(await screen.findByRole("button", { name: translations.en["update.advancedOptions"] }));
-    const toggle = await screen.findByRole("switch", { name: translations.en["update.securityScanExperimental"] });
-    expect(toggle).toHaveAttribute("aria-checked", "false");
-    fireEvent.click(toggle);
-    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
-    expect(prefs).toEqual({ ui_clawkeep_security_scan: true });
-    fireEvent.click(toggle);
-    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
-    expect(prefs).toEqual({ ui_clawkeep_security_scan: false });
+    // The two experiments that remain are still there.
+    await screen.findByRole("switch", { name: translations.en["update.linkedBoxesExperimental"] });
+    expect(screen.queryByRole("switch", { name: /security scan/i })).toBeNull();
+    expect(screen.queryByText(/security scan/i)).toBeNull();
   });
 });

@@ -323,11 +323,9 @@ describe("the Hermes guide describes a Hermes box", () => {
   });
 
   it("sends the agent to a Settings tab that exists", () => {
-    // SettingsApp's `ai` section is labelled settings.providers -> "Providers".
-    // There is no tab called "AI"; the sibling workspace guide already has a
-    // test forbidding that exact wrong turn.
+    // The page's name is "set.ai" (PAGE_NAME in src/components/settings/map.ts).
     for (const [edition, install] of BOXES) {
-      expect(served(edition, install)).not.toMatch(/Settings\s*(->|→)\s*AI\b/);
+      expect(served(edition, install)).not.toMatch(/Settings\s*(->|→)\s*(Providers|Channels)\b/);
     }
   });
 });

@@ -79,9 +79,12 @@ const AVAILABILITY_RETRIES = 8;
  * The second value is for the panel: the snapshot route itself answered that
  * there is no cluster (`{ enabled: false }`), which is as definite as the
  * availability answer, so the tab goes until System is opened again.
+ *
+ * The third is whether any definite answer has come: until then `false` only
+ * means that nobody has said yet.
  */
-export function useClusterAvailable(active: boolean): [boolean, () => void] {
-  const [available, setAvailable] = useState(false);
+export function useClusterAvailable(active: boolean): [boolean, () => void, boolean] {
+  const [available, setAvailable] = useState<boolean | null>(null);
   // Which round of asking is current: an answer, or a retry, from an older one
   // (System closed since, or the panel's own answer came first) changes nothing.
   const round = useRef(0);
@@ -132,7 +135,7 @@ export function useClusterAvailable(active: boolean): [boolean, () => void] {
     clearTimeout(retry.current);
     setAvailable(false);
   }, []);
-  return [active && available, gone];
+  return [active && available === true, gone, available !== null];
 }
 
 function fixed(n: number, digits: number, locale: string): string {
@@ -274,11 +277,11 @@ function EngineCardView({ engine, locale }: { engine: EngineView; locale: string
         </p></Pad>
       ) : engine.unread === "unbound" ? (
         <Pad><p className="k-small" data-testid="cluster-engine-unbound">
-          {tr("cluster.engineUnbound", "The saved API key does not belong to the saved engine, so it was not sent. Save the engine again under Settings → Local AI → External engine.")}
+          {tr("cluster.engineUnbound", "The saved API key does not belong to the saved engine, so it was not sent. Save the engine again under Settings → AI → AI on this box → AI on another computer of yours.")}
         </p></Pad>
       ) : !engine.configured ? (
         <Pad><p className="k-small" data-testid="cluster-engine-none">
-          {tr("cluster.engineNone", "No AI engine is set up. Add one under Settings → Local AI → External engine.")}
+          {tr("cluster.engineNone", "No AI engine is set up. Add one under Settings → AI → AI on this box → AI on another computer of yours.")}
         </p></Pad>
       ) : (
         <>

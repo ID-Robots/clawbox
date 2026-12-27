@@ -60,6 +60,8 @@ export const DESKTOP_GAP = 6;
 export const DESKTOP_LAYERS = {
   /** App windows; the desktop counts up from here as they are focused. */
   window: 100,
+  /** The phone's full-screen chat: over the app windows, under Recents (`shelf - 1`) and the bar's handle strip. */
+  phoneChat: 9_998,
   shelf: 10_000,
   /** The crab/pet, which stands ON the shelf. */
   mascot: 10_001,

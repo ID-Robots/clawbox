@@ -387,11 +387,11 @@ describe("an ingest job", () => {
     expect(job).toMatchObject({ status: "done", done: 4, failed: 0, requeued: 4 });
 
     for (let i = 0; i < 2; i++) write(`g${i}.md`, `Another document ${i}.`);
-    const refused = fakeClient(() => new FlashCallError("auth", "The External engine refused this box's key. Check it in Settings → Local AI.", 401));
+    const refused = fakeClient(() => new FlashCallError("auth", "The External engine refused this box's key. Check it in Settings → AI → AI on this box.", 401));
     const external: FlashClient = { ...refused.client, engine: "local", budget, complete: (r) => refused.client.complete(r) };
     const failed = await run({ kind: "folders", folders: [docs] }, deps({ client: external }));
     expect(failed.status).toBe("failed");
-    expect(failed.error).toBe("The External engine refused this box's key. Check it in Settings → Local AI.");
+    expect(failed.error).toBe("The External engine refused this box's key. Check it in Settings → AI → AI on this box.");
   });
 
   it("writes pages end to end through the box's own engine over HTTP: its ref on every cost row, every request inside its window", async () => {

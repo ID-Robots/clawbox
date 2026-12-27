@@ -194,4 +194,20 @@ describe("LocalAiPanel re-attaching to a background install", () => {
       window.removeEventListener(BACKGROUND_TASK_EVENT, told);
     }
   });
+
+  it("starts nothing more on a row from a menu that was open when the row got busy", async () => {
+    let release!: (tasks: unknown[]) => void;
+    const tasks = new Promise<unknown[]>((done) => { release = done; });
+    const { response } = controlledStream();
+    const calls = stubFetch({ follow: () => response, models: [MODELS[0], MODELS[1], model({ id: "whisper", name: "Whisper", kind: "stt", runtime: "systemd user service", installed: true, enabled: true, running: "running", control: "user-unit", detail: "Running." })] });
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => (/tasks$/.test(String(input).split("?")[0]) ? json({ tasks: await tasks }) : real(input, init))));
+    renderPanel();
+    fireEvent.click(await screen.findByTestId("local-model-menu-whisper"));
+    const items = screen.getAllByRole("menuitem");
+    release([runningTask("whisper-engine-install")]);
+    await waitFor(() => expect(screen.getByTestId("local-model-whisper")).toHaveAttribute("aria-busy", "true"));
+    for (const item of items) { expect(item).toBeDisabled(); fireEvent.click(item); }
+    expect(calls.filter((call) => call.method !== "GET")).toHaveLength(0);
+  });
 });

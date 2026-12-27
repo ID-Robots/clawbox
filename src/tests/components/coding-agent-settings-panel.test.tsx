@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { openAdvanced, openFolds } from "@/tests/helpers/open-folds";
 import { translations } from "@/lib/translations";
+import CodingAgentFolderPicker from "@/components/CodingAgentFolderPicker";
 import CodingAgentSettingsPanel from "@/components/CodingAgentSettingsPanel";
 import { CODING_AGENT_CHANGED_EVENT } from "@/lib/ui-events";
 import { RETIRED_CLAWBOX_AI_CHAT_MODEL_IDS } from "@/lib/clawbox-ai-retired-models";
@@ -62,6 +63,7 @@ function stubFetch(
     /** Acceptance checks: absent unless a test says, as an older server answers. */
     acceptanceChecks?: boolean;
     acceptanceMinFiles?: number;
+    skills?: Record<string, boolean>;
     teamDynamic?: boolean;
     generateMedia?: boolean;
     realBrowser?: boolean;
@@ -114,14 +116,23 @@ function stubFetch(
     provider?: string;
     /** The accounts the owner connected (status.connectedProviders). Absent: a server that predates the list. */
     connectedProviders?: string[];
+    /** Where workers and reviewers run (status.rolePlacement, TASK-3655). Absent: a server that predates it. */
+    rolePlacement?: { worker: string; reviewer: string };
+    /** The coding machines GET /machines answers. Absent: the route answers 404 and the Machines card draws nothing. */
+    machines?: Record<string, unknown>[];
+    /** The owner's Remote machines switch (status.machinesEnabled). Absent: off, as on an older server. */
+    machinesEnabled?: boolean;
   } = {},
 ) {
+  let placement = opts.rolePlacement ? { ...opts.rolePlacement } : null;
+  let machinesEnabled = opts.machinesEnabled;
   posts = [];
   let stored: string | null = status.defaultDirectory ?? null;
   let effort = status.effort ?? "max";
   let reviewPass = status.reviewPass ?? false;
   let acceptanceChecks = status.acceptanceChecks;
   let acceptanceMinFiles = status.acceptanceMinFiles;
+  let skills = status.skills;
   let teamDynamic = status.teamDynamic;
   // The two that are ON when the device has never stored them.
   let generateMedia = status.generateMedia ?? true;
@@ -158,6 +169,7 @@ function stubFetch(
     reviewPass,
     ...(acceptanceChecks === undefined ? {} : { acceptanceChecks }),
     ...(acceptanceMinFiles === undefined ? {} : { acceptanceMinFiles }),
+    ...(skills === undefined ? {} : { skills }),
     // Absent unless the test says: an older server does not answer with it.
     ...(teamDynamic === undefined ? {} : { teamDynamic }),
     ...(opts.noGenerateMedia ? {} : { generateMedia }),
@@ -170,6 +182,8 @@ function stubFetch(
     ...(opts.roleModelMap ? { roleModelMap: opts.roleModelMap } : {}),
     ...(opts.providers ? { provider, providers: opts.providers } : {}),
     ...(connected ? { connectedProviders: [...connected] } : {}),
+    ...(placement ? { rolePlacement: { ...placement } } : {}),
+    ...(machinesEnabled === undefined ? {} : { machinesEnabled }),
   });
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = input.toString();
@@ -193,6 +207,9 @@ function stubFetch(
       return json({ directory: null, projects: [] });
     }
     if (url.startsWith("/setup-api/coding-agent/browse")) return json(browseListing(url));
+    if (opts.machines && url === "/setup-api/coding-agent/machines") {
+      return json({ machines: opts.machines, budget: { month: "2026-12", capEur: 200, spentEur: 0, leftEur: 200, forecastEur: 0, level: "ok" } });
+    }
     if (url.startsWith("/setup-api/coding-agent/git")) {
       if (opts.gitThrows) throw new TypeError("Failed to fetch");
       if (opts.gitStatus && opts.gitStatus !== 200) return json({ error: "gh fell over" }, opts.gitStatus);
@@ -216,6 +233,7 @@ function stubFetch(
       if (typeof body.effort === "string") effort = body.effort;
       if (typeof body.reviewPass === "boolean") reviewPass = body.reviewPass;
       if (typeof body.acceptanceChecks === "boolean") acceptanceChecks = body.acceptanceChecks;
+      if (body.skills) skills = { ...skills, ...(body.skills as Record<string, boolean>) };
       if ("acceptanceMinFiles" in body) {
         const n = body.acceptanceMinFiles;
         if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > 100) {
@@ -224,6 +242,7 @@ function stubFetch(
         acceptanceMinFiles = n;
       }
       if (typeof body.teamDynamic === "boolean") teamDynamic = body.teamDynamic;
+      if (typeof body.machinesEnabled === "boolean") machinesEnabled = body.machinesEnabled;
       if (typeof body.generateMedia === "boolean") generateMedia = body.generateMedia;
       if (typeof body.realBrowser === "boolean") realBrowser = body.realBrowser;
       if ("gitAuthorName" in body || "gitAuthorEmail" in body) {
@@ -240,6 +259,7 @@ function stubFetch(
           roleModels[role] = { ...roleModels[role], ...half };
         }
       }
+      if (placement && body.rolePlacement && typeof body.rolePlacement === "object") placement = { ...placement, ...body.rolePlacement };
       // The route's own rules for the connected set: never empty, the default
       // follows it, and a role pinned to an account that left goes back to Default.
       if (typeof body.provider === "string") provider = body.provider;
@@ -871,6 +891,40 @@ describe("the automatic review pass", () => {
   });
 });
 
+describe("bundled skills (TASK-3465)", () => {
+  const ID = "verification-before-completion";
+  const NAME = translations.en["codingAgent.skills.verificationBeforeCompletion.name"];
+  /** The panel's own stub, plus the box preference that switches the experiment on. */
+  function stubWithFlag(on: boolean) {
+    stubFetch({ enabled: true, readiness: READY, skills: { [ID]: false } });
+    const panel = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => (
+      String(input) === "/setup-api/preferences?keys=ui_coding_skills" ? Response.json({ ui_coding_skills: on }) : panel(input, init)
+    )));
+  }
+
+  it("are not drawn while the experiment is off, and appear when it is switched on", async () => {
+    stubWithFlag(false);
+    await openPanel();
+    await screen.findByRole("switch", { name: translations.en["codingAgent.reviewPassLabel"] });
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith("/setup-api/preferences?keys=ui_coding_skills", expect.anything()));
+    expect(screen.queryByTestId("coding-agent-skills")).toBeNull();
+    act(() => { window.dispatchEvent(new CustomEvent("clawbox:coding-skills-flag", { detail: true })); });
+    expect(screen.getByTestId("coding-agent-skills")).toBeInTheDocument();
+  });
+
+  it("each have a switch with a name and one line, off until the owner switches it on", async () => {
+    stubWithFlag(true);
+    await openPanel();
+    const toggle = await screen.findByRole("switch", { name: NAME });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByText(translations.en["codingAgent.skills.verificationBeforeCompletion.about"])).toBeInTheDocument();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(posts).toEqual([{ url: "/setup-api/coding-agent/enable", body: { skills: { [ID]: true } } }]));
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+  });
+});
+
 describe("acceptance checks", () => {
   const LABEL = translations.en["codingAgent.acceptanceChecksLabel"];
 
@@ -1153,6 +1207,46 @@ describe("one setting write at a time", () => {
     enabled: true, ready: true, readiness: READY, running: 0, defaultDirectory: "/home/clawbox/projects",
     effort: "max", effortLevels: ["low", "xhigh", "max"], subagents: true,
   };
+
+  it("opens a fold again for a refusal that came after it was shut", async () => {
+    let release: ((r: Response) => void) | null = null;
+    stubDeferredWrites({ ...STATUS, autoMerge: false });
+    const box = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => (init?.method === "POST" ? new Promise<Response>((done) => { release = done; }) : box(input, init))));
+    await openPanel();
+    fireEvent.click(screen.getByTestId("coding-agent-auto-merge"));
+    // Advanced shut over it as well: both open again.
+    fireEvent.click(screen.getByTestId("coding-agent-settings-pr"));
+    fireEvent.click(screen.getByTestId("coding-agent-settings-advanced-open"));
+    expect(screen.queryByTestId("coding-agent-settings-pr")).toBeNull();
+    await waitFor(() => expect(release).not.toBeNull());
+    await act(async () => { release!(json({ error: "The box said no." }, 500)); await new Promise((r) => setTimeout(r, 0)); });
+    expect(await screen.findByTestId("coding-agent-refused-pr")).toHaveTextContent("The box said no.");
+    const fold = screen.getByTestId("coding-agent-settings-pr");
+    expect(fold).toHaveAttribute("aria-expanded", "true");
+    // It can be shut again.
+    fireEvent.click(fold);
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("tries the folder again that could not be read, not the one on screen", async () => {
+    stubDeferredWrites(STATUS);
+    const box = globalThis.fetch;
+    let down = true;
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url.includes("/browse")) asked.push(new URL(url, "http://box").searchParams.get("dir") ?? "");
+      return down && url.includes("link") ? json({ error: "no" }, 500) : box(input, init);
+    }));
+    render(<CodingAgentFolderPicker initialDir={BROWSE_ROOT} onPick={() => {}} onClose={() => {}} testId="pick" />);
+    fireEvent.click(await screen.findByTestId("pick-entry"));
+    const again = await screen.findByTestId("pick-again");
+    down = false;
+    fireEvent.click(again);
+    await waitFor(() => expect(screen.getByTestId("pick-path")).toHaveTextContent(`${BROWSE_ROOT}/link`));
+    expect(asked.at(-1)).toBe(`${BROWSE_ROOT}/link`);
+  });
 
   it("disables every setting control while a write is in flight, and queues rather than races a second", async () => {
     // Two writes in flight at once can land in either order, and the older
@@ -1488,7 +1582,7 @@ describe("a team's model and effort per role", () => {
     await waitFor(() => expect(posts).toContainEqual({ url: ENABLE, body: { roleModels: { planner: { provider: "anthropic" } } } }));
     await waitFor(() => expect(provider("planner").value).toBe("anthropic"));
     // Pinned, the model select offers that account's models and no tier.
-    expect(texts(model("planner"))).toEqual([t("codingAgent.roleModel.autoForProvider"), "Opus 5.5", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5", "Fable 5.1", "Opus 5", "Sonnet 5"]);
+    expect(texts(model("planner"))).toEqual([t("codingAgent.roleModel.autoForProvider"), "Opus 5.6", "Opus 5.5", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5", "Fable 5.1", "Opus 5", "Sonnet 5"]);
     expect(values(model("planner"))).not.toContain(RETIRED_CHAT_ID);
 
     fireEvent.change(model("planner"), { target: { value: "claude-fable-5-1" } });
@@ -1794,5 +1888,87 @@ describe("the connected providers", () => {
     await openPanel();
     await screen.findByTestId("coding-agent-effort");
     expect(screen.queryByTestId("coding-agent-providers")).toBeNull();
+  });
+});
+
+describe("where a team's workers and reviewers run (TASK-3655)", () => {
+  const ENABLE = "/setup-api/coding-agent/enable";
+  // As GET /machines answers them (MachineView): never a key, only `hasKey`.
+  const MACHINES = [
+    {
+      id: "m-build001", name: "build-1", kind: "ssh", user: "dev", host: "203.0.113.20", port: 22,
+      hostKey: "203.0.113.20 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExample0",
+      fingerprint: "SHA256:Q2xhd0JveEV4YW1wbGVIb3N0S2V5RmluZ2VycHJpbnQx", createdAt: 1, hasKey: true, busy: false, healthy: null,
+    },
+    {
+      id: "m-cloud001", name: "cloud-1", kind: "ec2", user: "ubuntu", region: "eu-central-1", instanceTypes: ["t3.large"],
+      ami: "ami-0123456789abcdef0", volumeGb: 30, idleMinutes: 20, ttlHours: 8, createdAt: 1, hasKey: true, busy: false, healthy: null,
+    },
+  ];
+  const options = (el: HTMLSelectElement) => Array.from(el.options).map((o) => [o.value, o.textContent]);
+
+  it("draws no placement on a box without machines: the role rows read as before", async () => {
+    stubFetch({ enabled: true, readiness: READY }, { rolePlacement: { worker: "local", reviewer: "local" } });
+    await openPanel();
+    await screen.findByTestId("coding-agent-role-worker-model");
+    expect(screen.queryByTestId("coding-agent-role-worker-placement")).toBeNull();
+    expect(screen.queryByTestId("coding-agent-role-reviewer-placement")).toBeNull();
+    expect(screen.queryByTestId("coding-agent-role-planner-placement")).toBeNull();
+  });
+
+  it("draws only the Remote machines switch while it is off — no Runs on, no list — and saves it on through the enable route", async () => {
+    stubFetch({ enabled: true, readiness: READY }, { rolePlacement: { worker: "auto", reviewer: "build-1" }, machines: MACHINES, machinesEnabled: false });
+    await openPanel();
+    await screen.findByTestId("coding-agent-role-worker-model");
+    const toggle = await screen.findByTestId("coding-agent-machines-enabled");
+    expect(screen.getByTestId("coding-agent-machines-off")).toHaveTextContent(t("codingAgent.machines.off"));
+    expect(screen.queryByTestId("coding-agent-role-worker-placement")).toBeNull();
+    expect(screen.queryByTestId("coding-agent-role-reviewer-placement")).toBeNull();
+    expect(screen.queryByTestId("coding-agent-machines-count")).toBeNull();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(posts.some((p) => p.url === ENABLE && JSON.stringify(p.body) === JSON.stringify({ machinesEnabled: true }))).toBe(true));
+    expect(await screen.findByTestId("coding-agent-role-worker-placement")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-agent-machines-off")).toBeNull();
+  });
+
+  it("offers this box, auto and each machine for workers and reviewers, saves rolePlacement, and says the planner stays", async () => {
+    stubFetch({ enabled: true, readiness: READY }, { rolePlacement: { worker: "local", reviewer: "auto" }, machines: MACHINES, machinesEnabled: true });
+    await openPanel();
+    const worker = await screen.findByTestId("coding-agent-role-worker-placement") as HTMLSelectElement;
+    // The names come from the Machines card's own read, which may land after the status.
+    await waitFor(() => expect(options(worker)).toEqual([
+      ["local", t("codingAgent.placement.local")],
+      ["auto", t("codingAgent.placement.auto")],
+      ["build-1", "build-1"],
+      ["cloud-1", "cloud-1"],
+    ]));
+    expect(worker.value).toBe("local");
+    expect((screen.getByTestId("coding-agent-role-reviewer-placement") as HTMLSelectElement).value).toBe("auto");
+    expect(screen.getByLabelText(t("codingAgent.placement.for", { role: t("codingAgent.roleModels.worker") }))).toBe(worker);
+    // The planner has no select: one line says where it runs.
+    expect(screen.queryByTestId("coding-agent-role-planner-placement")).toHaveTextContent(t("codingAgent.placement.plannerStays"));
+    expect(within(screen.getByTestId("coding-agent-role-planner")).queryByRole("combobox", { name: /Where/ })).toBeNull();
+
+    fireEvent.change(worker, { target: { value: "build-1" } });
+    await waitFor(() => expect(posts).toContainEqual({ url: ENABLE, body: { rolePlacement: { worker: "build-1" } } }));
+    await waitFor(() => expect(worker.value).toBe("build-1"));
+  });
+
+  it("reads a placement that names a machine no longer on the list back as such", async () => {
+    stubFetch({ enabled: true, readiness: READY }, { rolePlacement: { worker: "gone-1", reviewer: "local" }, machines: [], machinesEnabled: true });
+    await openPanel();
+    const worker = await screen.findByTestId("coding-agent-role-worker-placement") as HTMLSelectElement;
+    expect(worker.value).toBe("gone-1");
+    // Said once the Machines card's read shows the list does not name it.
+    await waitFor(() => expect(options(worker).at(-1)).toEqual(["gone-1", t("codingAgent.placement.removed", { name: "gone-1" })]));
+    expect(worker.value).toBe("gone-1");
+  });
+
+  it("names a placed machine plainly while the list is unknown (the Machines route never answered)", async () => {
+    stubFetch({ enabled: true, readiness: READY }, { rolePlacement: { worker: "build-1", reviewer: "local" }, machinesEnabled: true });
+    await openPanel();
+    const worker = await screen.findByTestId("coding-agent-role-worker-placement") as HTMLSelectElement;
+    expect(worker.value).toBe("build-1");
+    expect(options(worker).at(-1)).toEqual(["build-1", "build-1"]);
   });
 });

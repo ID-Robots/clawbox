@@ -130,47 +130,35 @@ async function withUiLanguage(state: VoiceOutputState): Promise<VoiceOutputState
 }
 
 /**
- * The half of speech that really is OpenClaw's.
- *
- * A spoken reply in WhatsApp, Telegram or Discord is the GATEWAY speaking on
- * a channel, and a Hermes box has no gateway and no channels. That is a fact
- * about one half of the feature, not a reason to refuse the whole route — the
- * Voice tab itself (which engine speaks, in which voice, and the sample) is
- * answered on every edition. Exactly the shape /setup-api/stt already uses for
- * the other direction of speech, whose comment has claimed "Same shape
- * /setup-api/tts answers with" since before it was true.
+ * A spoken reply in WhatsApp, Telegram or Discord on Hermes, which serves the
+ * channels itself: it answers a voice note with voice, in the engine this route
+ * selects, in each chat that sent it this command, and with text everywhere
+ * else. ClawBox does not switch it, so the Voice tab names the command.
  */
-const CHANNELS_UNSUPPORTED = {
-  supportedOnEdition: false,
-  error: "Spoken replies on channels are an OpenClaw feature and are not part of this edition.",
-} as const;
+const HERMES_CHANNELS = { supportedOnEdition: true, turnOnInChat: "/voice on" } as const;
 
 /**
  * Whether the box's CHANNEL replies can be spoken.
  *
  * Keyed on the ACTIVE harness, like every write on this route, and not on the
  * edition. `openclawIsAbsent()` is only ever true for the `hermes` SKU, so on
- * a licensed DUAL box switched to Hermes it said channels work — while every
- * setting on this page was being written into Hermes' config, which serves no
- * channel at all. The panel would have confirmed a voice change that the
- * WhatsApp and Telegram replies never took.
+ * a licensed DUAL box switched to Hermes it described the OpenClaw gateway —
+ * while every setting on this page was being written into Hermes' config.
  *
  * `voiceNoteReady` is a second fact, and it is about THIS box rather than the
  * edition: a voice note is Opus, the encoder is ffmpeg, and without it every
  * spoken channel reply comes from the cloud voice however clearly the rest of
  * this page says the box speaks for itself (see `ffmpegPresent`). Reported
- * beside `supportedOnEdition` rather than folded into it, because "this
- * edition has no channels" and "this box cannot encode a voice note" are
- * different answers with different fixes.
+ * for OpenClaw only: the cloud fallback it describes is that gateway's.
  */
 async function channelsSpeak(harness: ActiveHarness) {
   return harness === "openclaw" && !openclawIsAbsent()
     ? { supportedOnEdition: true as const, voiceNoteReady: await ffmpegPresent() }
-    : CHANNELS_UNSUPPORTED;
+    : HERMES_CHANNELS;
 }
 
 type VoiceStatusBody = VoiceOutputStatus & {
-  channels: typeof CHANNELS_UNSUPPORTED | { supportedOnEdition: true; voiceNoteReady: boolean };
+  channels: typeof HERMES_CHANNELS | { supportedOnEdition: true; voiceNoteReady: boolean };
   /** The owner's switch for spoken replies (src/lib/voice-reply.ts). */
   autoReply: boolean;
   /**
@@ -219,7 +207,7 @@ async function status(): Promise<VoiceStatusBody> {
  * a failed CLI write must leave the stored switch describing what the box
  * still does. The boot repair (ensureVoiceAutoReplyMode) never overwrites
  * a mode that is present, so the two are brought into step here and
- * nowhere else. Only the gateway has channels to answer with a voice, so
+ * nowhere else. On Hermes each channel chat keeps its own switch, so
  * only a box running OpenClaw gets the mode written; the desktop chat's
  * half of the switch works on every harness.
  */

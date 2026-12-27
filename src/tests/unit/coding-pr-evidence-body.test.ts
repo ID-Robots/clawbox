@@ -44,6 +44,18 @@ it("reads the body, rewrites it and edits the pull request", async () => {
   expect(args[args.length - 1]).toContain("What the review pass saw.");
 });
 
+it("reads and edits the pull request in the repository it is named with, whatever repository its folder selects (CodeRabbit review 6453025852)", async () => {
+  runChild
+    .mockResolvedValueOnce(result(0, JSON.stringify({ body: "before" })))
+    .mockResolvedValueOnce(result(0));
+  const answer = await lib.updatePullRequestBody({ directory: "/tmp/another-repo", number: 7, repo: "github.com/acme/site", rewrite: () => "after" });
+  expect(answer).toEqual({ ok: true, changed: true });
+  const [view, edit] = runChild.mock.calls.map((c) => c[1]);
+  expect(view.slice(0, 5)).toEqual(["pr", "view", "7", "-R", "github.com/acme/site"]);
+  expect(edit.slice(0, 5)).toEqual(["pr", "edit", "7", "-R", "github.com/acme/site"]);
+  expect(edit[edit.length - 1]).toBe("after");
+});
+
 it("edits nothing when the rewrite changes nothing", async () => {
   runChild.mockResolvedValueOnce(result(0, JSON.stringify({ body: "unchanged" })));
   expect(await lib.updatePullRequestBody({ directory: "/tmp/p", number: 3, rewrite: (b) => b }))

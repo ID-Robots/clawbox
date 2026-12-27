@@ -42,7 +42,7 @@ export default function Browse({ store, install, installedAppIds, onUninstall, o
     <>
       <InstallQuestion install={install} />
       <PageHeader title={mine ? t("store.installed") : category === "All" ? t("st.browse") : store.categoryLabel(category)} about={about} />
-      <div className="k-tools" role="search">
+      <div className="k-tools st-tools" role="search">
         <SearchBox value={search} onChange={store.setSearch} label={t("store.searchApps")} clear={t("st.clear")} />
         <Button icon="tune" aria-expanded={filters} aria-controls="st-filter" onClick={() => setFilters(!filters)}>{chosen.length ? chosen.join(", ") : t("st.filter")}</Button>
       </div>
@@ -66,7 +66,7 @@ export default function Browse({ store, install, installedAppIds, onUninstall, o
       )}
       <Section title={front ? t("st.popular") : mine ? undefined : search ? t("st.found", { what: search }) : undefined} bare>
         {loading && store.apps.length === 0 ? <Loading label={t("st.loading")} rows={5} /> : (
-          <ul className="st-grid" data-list={mine ? "" : undefined} ref={grid} aria-busy={loading || undefined}>
+          <ul className="st-grid" ref={grid} aria-busy={loading || undefined}>
             {shown.map((app) => <AppCard key={app.id} app={app} installed={installedAppIds.includes(app.id)} install={install} onUninstall={onUninstall} onOpen={onOpen} category={store.categoryLabel(app.category)} />)}
           </ul>
         )}

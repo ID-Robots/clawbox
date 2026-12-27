@@ -46,7 +46,7 @@ export default function VoiceTunnelDialog({
 
   if (!open || typeof document === "undefined") return null;
 
-  const settingsName = t("remoteControl.title");
+  const settingsName = t("set.remote");
   const body =
     destination === null ? t("chat.voice.tunnel.checking")
     : destination.kind === "ready" ? t("chat.voice.tunnel.ready")

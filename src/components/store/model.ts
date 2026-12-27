@@ -63,6 +63,10 @@ export interface ApiApp {
   ref?: string;
 }
 
+// The "Agent roles" page (TASK-3711): like "Installed", a view of the box's own
+// rather than a ClawHub category, so it never fetches the catalogue.
+export const AGENT_ROLES_PAGE = "AgentRoles";
+
 // ClawHub has no ratings, so there is no rating sort: "popular" is the
 // portal's own order (sort=downloads), "name" is A–Z.
 export type SortBy = "popular" | "name";

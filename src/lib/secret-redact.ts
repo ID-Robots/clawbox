@@ -41,10 +41,12 @@
  *  - NOTHING on account of its length. A value shorter than `MIN_REDACT_CHARS`
  *    is not scrubbed here, and cannot be stored either — the store refuses it
  *    at the save, so the two cannot disagree. See that constant.
- *  - A RESTART. The table is in memory, so a run whose record survives a web
- *    server restart is settled as lost (`coding-agent.ts`) and nothing more is
- *    written to it; there is no path where output is recorded with the table
- *    gone.
+ *  - A RESTART. The table is in memory, so a run the next web server takes
+ *    over has it rebuilt from the store, by the names on its record, before a
+ *    line of its log is read (`restoreSecretsAfterRestart` in coding-agent.ts);
+ *    a run whose values cannot all be had back — a one-run secret is never
+ *    read back — has nothing more of its output read at all. There is no path
+ *    where output is recorded with the table gone.
  */
 
 /**
@@ -116,6 +118,11 @@ const byRun = new Map<string, RunSecret[]>();
 export function registerRunSecrets(runId: string, secrets: readonly RunSecret[]): void {
   if (secrets.length === 0) byRun.delete(runId);
   else byRun.set(runId, secrets.map((s) => ({ name: s.name, value: s.value })));
+}
+
+/** A copy of what this run's table holds now, for a scrub that outlives its cleanup (its proof pack). */
+export function runSecretsOf(runId: string): RunSecret[] {
+  return (byRun.get(runId) ?? []).map((s) => ({ name: s.name, value: s.value }));
 }
 
 /** Drop a settled run's values. Called from the one cleanup path. */

@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ChromeDesktop from "@/app/page";
 import { resetHarnessCache } from "@/lib/client-harness";
-import { setDesktopStylePack, type DesktopStylePack } from "@/lib/desktop-style";
 import { _resetSessionUserForTest } from "@/lib/use-session-user";
 
 // TASK-3907: in the new look the mascot leaves the desktop while the chat is
@@ -15,6 +14,8 @@ const PANEL = 420;
 let mounts = 0;
 let kvStore: Record<string, string> = {};
 
+let newLook = true;
+vi.mock("@/lib/look", async (original) => ({ ...(await original<typeof import("@/lib/look")>()), get newLook() { return newLook; } }));
 vi.mock("@/lib/client-kv", async (original) => ({
   ...(await original<typeof import("@/lib/client-kv")>()),
   get: (key: string) => kvStore[key] ?? null,
@@ -70,7 +71,6 @@ let prefs: Record<string, unknown> = {};
 const prefWrites: Array<Record<string, unknown>> = [];
 /** Held shut, the saved layout is not known yet. */
 let letPrefsThrough: Promise<void> = Promise.resolve();
-const look = (style: "classic" | null) => setDesktopStylePack(style && ({ style, theme: "dark", appIcon: () => null, glyph: () => null, openMenu: () => () => undefined } satisfies DesktopStylePack));
 
 beforeEach(() => {
   prefs = { desktop_apps: ["settings", "files"] };
@@ -100,11 +100,10 @@ beforeEach(() => {
     matches: false, media: query, onchange: null,
     addListener: () => {}, removeListener: () => {}, addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false,
   }));
-  act(() => look("classic"));
 });
 
 afterEach(() => {
-  act(() => look(null));
+  newLook = true;
   vi.unstubAllGlobals();
 });
 
@@ -199,7 +198,7 @@ describe("the mascot and a docked chat, in the new look", () => {
   });
 
   it("stands where it stood in every other look", async () => {
-    act(() => look(null));
+    newLook = false;
     await chatting();
     fireEvent.click(screen.getByText("dock right"));
     await act(async () => { await new Promise((go) => setTimeout(go, 300)); });

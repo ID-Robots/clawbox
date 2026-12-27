@@ -34,8 +34,8 @@ import {
   type SwitchPlan,
   type Workspace,
 } from "./box-switcher";
+import { CODING_SKILLS_FLAG_EVENT, CODING_SKILLS_FLAG_PREF } from "./coding-skills";
 import { parseLinkedBoxesRead, normalizeBoxName, type LinkedBox } from "./linked-boxes-shape";
-import { SECURITY_SCAN_FLAG_EVENT, SECURITY_SCAN_FLAG_PREF } from "./security-scan-flag";
 
 export interface BoxSwitcherIndicator {
   /** A new number per showing, so the same slot twice restarts the timer. */
@@ -169,13 +169,10 @@ export function useViewerScreensFlag(ask: boolean): boolean | null {
   return useLinkedBoxesFlag(ask, VIEWER_SCREENS_FLAG);
 }
 
-/**
- * ClawKeep's security scan switch (TASK-3477), read and saved exactly like the
- * Linked ClawBoxes one: the scan card is drawn only for `true`.
- */
-const SECURITY_SCAN_FLAG = { pref: SECURITY_SCAN_FLAG_PREF, event: SECURITY_SCAN_FLAG_EVENT };
-export function useSecurityScanFlag(ask: boolean): boolean | null {
-  return useLinkedBoxesFlag(ask, SECURITY_SCAN_FLAG);
+/** The Coding Agent skills experiment's switch (TASK-3465, coding-skills.ts), read and saved the same way. */
+const CODING_SKILLS_FLAG = { pref: CODING_SKILLS_FLAG_PREF, event: CODING_SKILLS_FLAG_EVENT };
+export function useCodingSkillsFlag(ask: boolean): boolean | null {
+  return useLinkedBoxesFlag(ask, CODING_SKILLS_FLAG);
 }
 
 /**

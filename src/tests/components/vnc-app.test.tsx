@@ -401,6 +401,18 @@ describe("VNCApp", () => {
     expect(queryByRole("dialog")).toBeNull();
   });
 
+  it("view-only from now on: the paste shortcut opens no dialog on a screen that had the keyboard", async () => {
+    const { rerender, queryByRole } = render(<VNCApp />);
+    await waitFor(() => expect(mockRfbInstances).toHaveLength(1));
+    const rfb = mockRfbInstances[0];
+    act(() => { rfb.emit("connect"); });
+    fireEvent.pointerDown(rfb.target);
+    rerender(<VNCApp viewOnly />);
+    fireEvent.keyDown(rfb.target, { key: "v", code: "KeyV", ctrlKey: true });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(queryByRole("dialog")).toBeNull();
+  });
+
   it("lets a host hide the paste button and open the dialog through the handle", async () => {
     const ref = createRef<VNCHandle>();
     const { queryByTitle, findByRole } = render(<VNCApp ref={ref} pasteButton="hidden" />);
@@ -409,6 +421,20 @@ describe("VNCApp", () => {
     await waitFor(() => expect(queryByTitle("vnc.pasteToRemote")).toBeNull());
     act(() => { ref.current?.openPaste(); });
     expect(await findByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("gives the keyboard back to what had it when the paste dialog closes", async () => {
+    const { getByTitle, findByRole, getByRole, queryByRole } = render(<VNCApp />);
+    await waitFor(() => expect(mockRfbInstances).toHaveLength(1));
+    mockRfbInstances[0].emit("connect");
+    const button = await waitFor(() => getByTitle("vnc.pasteToRemote"));
+    button.focus();
+    fireEvent.click(button);
+    await findByRole("dialog");
+    expect(getByRole("textbox")).toHaveFocus();
+    fireEvent.click(getByRole("button", { name: "cancel" }));
+    await waitFor(() => expect(queryByRole("dialog")).toBeNull());
+    expect(button).toHaveFocus();
   });
 
   it("copies what the remote desktop copied without a toast, and offers the toast only when the browser refuses", async () => {
@@ -510,5 +536,26 @@ describe("VNCApp", () => {
     const { findByRole, queryByRole } = render(<VNCApp />);
     expect(await findByRole("button", { name: "vnc.retryConnection" })).toBeEnabled();
     expect(queryByRole("button", { name: "vnc.repairButton" })).toBeNull();
+  });
+
+  it.each([
+    ["that it failed", { ok: false, status: 500, url: "https://example.test/setup-api/vnc", json: async () => ({ error: "late" }) }],
+    ["that the sign-in is over", { ok: false, status: 401, url: "https://example.test/setup-api/vnc", json: async () => ({ error: "Authentication required" }) }],
+  ])("a check that was given up for another one says nothing over the picture, not even %s", async (_what, late) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const answers: Array<(answer: unknown) => void> = [];
+      vi.stubGlobal("fetch", vi.fn(() => new Promise((done) => { answers.push(done); })));
+      const { findByRole } = render(<VNCApp />);
+      expect(answers).toHaveLength(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      fireEvent.click(await findByRole("button", { name: /vnc\.(retryConnection|reconnect)/ }));
+      await act(async () => { answers[1]({ ok: true, json: async () => ({ available: true, wsPort: 6080 }) }); });
+      await waitFor(() => { expect(mockRfbInstances).toHaveLength(1); });
+      act(() => { mockRfbInstances[0].emit("connect"); });
+      await act(async () => { answers[0]({ redirected: false, ...late }); });
+      expect(document.body.textContent).toContain("vnc.connected");
+      expect(document.body.textContent).not.toContain("vnc.why.");
+    } finally { vi.useRealTimers(); }
   });
 });

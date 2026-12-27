@@ -200,6 +200,7 @@ export const RELATIVE_MODEL_COST: Readonly<Record<string, number>> = {
   "claude-sonnet-5-5": 10,
   "claude-opus-5": 20,
   "claude-opus-5-5": 20,
+  "claude-opus-5-6": 20,
   "claude-fable-5-2": 40,
   "claude-fable-5-1": 50,
   // OpenAI's: TIER ESTIMATES, not list prices — read off the Codex CLI's own

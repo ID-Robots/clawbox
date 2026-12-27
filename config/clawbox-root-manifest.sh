@@ -57,6 +57,10 @@
 #   clawbox-root-manifest.sh --verify       exit 0 if it still matches, 65 if not
 #   clawbox-root-manifest.sh --mirror       restage the root-owned copy root runs
 #   clawbox-root-manifest.sh --mirror-path  print where that copy lives
+#   clawbox-root-manifest.sh --restore-previous  back to the record an unfinished
+#                                           update replaced, if the tree matches it
+#   clawbox-root-manifest.sh --drop-previous     forget that record
+#   clawbox-root-manifest.sh --previous-path     print where it lives
 #   clawbox-root-manifest.sh --selftest     print SELFTEST_TOKEN — proof that this
 #                                           file is complete, which no exit status
 #                                           of the verbs above can give
@@ -73,6 +77,10 @@ set -euo pipefail
 PROJECT_DIR="/home/clawbox/clawbox"
 MANIFEST_DIR="/etc/clawbox"
 MANIFEST_FILE="/etc/clawbox/root-exec.manifest"
+# The record an update replaced, kept until that update has its new build: a
+# failed update moves the checkout back to the tree this one describes, and the
+# record has to follow it. See restore_previous_manifest. TASK-1423.
+PREVIOUS_MANIFEST_FILE="$MANIFEST_FILE.previous"
 # The copy root actually executes. Root-owned, under root-owned directories,
 # holding the same paths the manifest covers — see mirror_tree().
 #
@@ -150,6 +158,16 @@ covered_files() {
   find "${args[@]}" "${prune[@]}" -type f -print0 | LC_ALL=C sort -z
 }
 
+# One writer of the record at a time: a restore that checked the tree just
+# before an update moved it must not land over the record that update writes.
+lock_record() {
+  # Root's alone: whoever can open it, even for reading, can hold it.
+  ( umask 077; : >>"$MANIFEST_FILE.lock" ) && chmod 0600 "$MANIFEST_FILE.lock" \
+    || die "cannot create the record's lock" 66
+  exec 9>>"$MANIFEST_FILE.lock" || die "cannot open the record's lock" 66
+  flock -w 120 9 || die "another root step is writing $MANIFEST_FILE" 66
+}
+
 write_manifest() {
   cd "$PROJECT_DIR" || die "$PROJECT_DIR is missing" 66
 
@@ -176,6 +194,8 @@ write_manifest() {
 
   install -d -o root -g root -m 0755 "$MANIFEST_DIR" || die "cannot create $MANIFEST_DIR" 66
 
+  lock_record
+
   # Staged inside the root-owned /etc/clawbox, never /tmp: a world-writable
   # staging directory is one more place to race the file root ends up trusting.
   local tmp
@@ -187,6 +207,14 @@ write_manifest() {
   if ! chmod 0644 "$tmp"; then
     rm -f "$tmp"
     die "cannot set the manifest mode" 66
+  fi
+  # Keep the record this one replaces. A hard link, so it is whole or absent
+  # (part of a record would vouch for the files it no longer names), and never
+  # over one already kept: a retry after an update that did not finish still
+  # rolls back to the tree from before the first attempt.
+  if [ -f "$MANIFEST_FILE" ] && [ ! -e "$PREVIOUS_MANIFEST_FILE" ] && ! cmp -s "$tmp" "$MANIFEST_FILE"; then
+    ln "$MANIFEST_FILE" "$PREVIOUS_MANIFEST_FILE" \
+      || echo "clawbox-root-manifest: WARNING: could not keep the previous record; a failed update leaves root steps refused" >&2
   fi
   if ! mv -f "$tmp" "$MANIFEST_FILE"; then
     rm -f "$tmp"
@@ -212,6 +240,23 @@ verify_manifest() {
   # restart, on an appliance with no console. That trade is the wrong way round.
   sha256sum --status --strict -c "$MANIFEST_FILE" \
     || die "$PROJECT_DIR does not match $MANIFEST_FILE (a covered file changed or is gone)"
+}
+
+# Put back the record an unfinished update replaced, once the checkout is back
+# on the tree it describes.
+#
+# Not a way to record a tree: the kept record holds hashes ROOT took, in a
+# root-owned file, and nothing is written from the tree here. A tree the clawbox
+# user changed matches neither record and stays refused. The one other tree this
+# accepts is the build the box ran before the update that has not finished, and
+# --drop-previous ends that once the update has its new build.
+restore_previous_manifest() {
+  [ -f "$PREVIOUS_MANIFEST_FILE" ] || die "no previous record at $PREVIOUS_MANIFEST_FILE"
+  cd "$PROJECT_DIR" || die "$PROJECT_DIR is missing" 66
+  lock_record
+  sha256sum --status --strict -c "$PREVIOUS_MANIFEST_FILE" \
+    || die "$PROJECT_DIR does not match $PREVIOUS_MANIFEST_FILE either"
+  mv -f "$PREVIOUS_MANIFEST_FILE" "$MANIFEST_FILE" || die "cannot install $MANIFEST_FILE" 66
 }
 
 # Check ONE already-opened copy against what the manifest recorded for a path.
@@ -403,9 +448,12 @@ case "${1:-}" in
   --verify-file) verify_file "${2:-}" "${3:-}" ;;
   --mirror) mirror_tree ;;
   --mirror-path) printf '%s\n' "$MIRROR_DIR" ;;
+  --restore-previous) restore_previous_manifest ;;
+  --drop-previous) rm -f "$PREVIOUS_MANIFEST_FILE" ;;
+  --previous-path) printf '%s\n' "$PREVIOUS_MANIFEST_FILE" ;;
   --selftest) printf '%s\n' "$SELFTEST_TOKEN" ;;
   *)
-    echo "usage: $0 --write | --verify | --verify-file <recorded path> <file> | --mirror | --mirror-path | --selftest" >&2
+    echo "usage: $0 --write | --verify | --verify-file <recorded path> <file> | --mirror | --mirror-path | --restore-previous | --drop-previous | --previous-path | --selftest" >&2
     exit 64
     ;;
 esac

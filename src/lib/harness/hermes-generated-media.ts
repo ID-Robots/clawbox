@@ -182,7 +182,7 @@ interface AdoptionRoot {
  * path the model simply invented — is refused, and a refused picture costs a
  * card, never the reply.
  */
-async function adoptionRoots(mediaRoot: string | null, cacheOnly = false): Promise<AdoptionRoot[]> {
+async function adoptionRoots(mediaRoot: string | null, cacheOnly = false, profileHome?: string): Promise<AdoptionRoot[]> {
   const roots: AdoptionRoot[] = [];
   const add = async (dir: string, guarded: boolean) => {
     if (!dir) return;
@@ -200,6 +200,10 @@ async function adoptionRoots(mediaRoot: string | null, cacheOnly = false): Promi
   // root, so a later, guarded root would otherwise claim it and the guard would
   // refuse it for being under `~/.hermes`.
   await add(hermesImageCacheDir(), false);
+  // An agent role's turn (TASK-3711) runs on its own profile, whose image tool
+  // draws into THAT profile's cache: the same kind of root, ahead of the browse
+  // root for the same reason.
+  if (profileHome) await add(path.join(profileHome, "cache", "images"), false);
   // A member of staff's turn on an organisation box (src/lib/org-mode.ts)
   // adopts from the agent's image cache only. Every argument below rests on
   // "the only reader is the device owner", which is not true for them: the
@@ -282,8 +286,8 @@ async function resolveInAdoptionRoot(
 export async function adoptHermesGeneratedImages(
   sources: readonly string[],
   mediaRoot?: string | null,
-  /** A member of staff's turn on an organisation box: adopt from the agent's image cache only. */
-  options: { cacheOnly?: boolean } = {},
+  /** A member of staff's turn on an organisation box: adopt from the agent's image cache only. An agent role's turn: its profile's home as well. */
+  options: { cacheOnly?: boolean; profileHome?: string } = {},
 ): Promise<string[]> {
   if (!sources.length) return [];
   // Resolved ONCE per turn, by the caller, and threaded through. Resolving it
@@ -293,7 +297,7 @@ export async function adoptHermesGeneratedImages(
   // the only thing able to adopt it — the path gone from the sentence and no
   // card in its place. A caller with no root of its own says so, and gets one.
   const resolved = mediaRoot === undefined ? await servableMediaRoot() : mediaRoot;
-  const roots = await adoptionRoots(resolved, options.cacheOnly === true);
+  const roots = await adoptionRoots(resolved, options.cacheOnly === true, options.profileHome);
   // No root resolves on this box, so there is nowhere a picture could be.
   if (!roots.length) return [];
 

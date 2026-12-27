@@ -60,7 +60,9 @@ const POLICY = hasPython3
   ? slice("# Migration: ClawBox AI cloud voice (text to speech).", "if isinstance(ds_models, list):")
   : "";
 /** The local-only AI lock's reader (TASK-2501), which the speech-to-text block defines first. */
-const LOCK_READER = hasPython3 ? slice("def _clawbox_cloud_ai_locked():", "# end of the local-only AI lock reader") : "";
+const LOCK_READER = hasPython3
+  ? slice("def _clawbox_cloud_ai_locked():", "# end of the local-only AI lock reader") + slice("def _clawbox_sync_dir(_path):", "def _clawbox_media_lock_pass():")
+  : "";
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(path.join(tmpdir(), "clawai-speech-")); });
@@ -1111,6 +1113,47 @@ describe.skipIf(!hasPython3)("the cloud voice under the local-only AI lock", () 
     expect(script.slice(write, unlink)).not.toMatch(/except/);
     // The pass itself no longer removes it.
     expect(POLICY).not.toMatch(/os\.unlink\(_held_path\)/);
+  });
+
+  it("writes the copy that is kept through to the disk before the other one goes, both ways", () => {
+    const cfgPath = path.join(dir, "openclaw.json");
+    const store = path.join(dir, "device-store.json");
+    const own = { messages: { tts: { provider: "elevenlabs", providers: { "tts-local-cli": { command: "/x" }, elevenlabs: { apiKey: "el-own" } } } } };
+    writeFileSync(cfgPath, JSON.stringify(own));
+    const start = (lock: boolean): string[] => {
+      writeFileSync(store, JSON.stringify({ clawai_tier: MAX_DEVICE_TIER, ai_cloud_lock: lock }));
+      const run = spawnSync("python3", ["-c", [
+        "import json, os, sys, tempfile",
+        `cfg_path = ${JSON.stringify(cfgPath)}`,
+        "cfg = json.load(open(cfg_path))",
+        "changed = False",
+        "_clawai_openai_route_is_ours = False",
+        `_clawai_proxy_base_url = ${JSON.stringify(PROXY)}`,
+        `_clawai_token = ${JSON.stringify(TOKEN)}`,
+        `deepseek_provider = {"baseUrl": ${JSON.stringify(PROXY)}}`,
+        "_steps = []",
+        "def _name(_p): return 'folder' if os.path.isdir(_p) else 'held' if '.tts-local-only-held' in _p else 'config'",
+        "def _logged(_how, _call, _path): return lambda *_a: (_steps.append(_how + ' ' + _name(_path(*_a))), _call(*_a))[1]",
+        "os.fsync = _logged('sync', os.fsync, lambda _fd: os.readlink('/proc/self/fd/%d' % _fd))",
+        "os.replace = _logged('rename', os.replace, lambda _from, _to: _to)",
+        "os.unlink = _logged('remove', os.unlink, lambda _p: _p)",
+        PROXY_HOSTS,
+        SAME_ENDPOINT,
+        LOCK_READER,
+        POLICY,
+        "def _record_memory_rebuild(_x): pass",
+        "def _record_keyword_only_rebuild(): pass",
+        "_memory_index_changes = None",
+        slice("if changed:\n    # Atomic write", "    # It changes nothing in the config, so it needs no write to land first."),
+        "print(json.dumps(_steps))",
+      ].join("\n")], { encoding: "utf-8", env: { ...process.env, CLAWBOX_DEVICE_STORE: store } });
+      expect(run.stderr).toBe("");
+      return JSON.parse(run.stdout.trim().split("\n").pop()!);
+    };
+    expect(start(true)).toEqual(["sync held", "rename held", "sync folder", "rename config"]);
+    expect(readFileSync(cfgPath, "utf-8")).not.toContain("el-own");
+    expect(start(false)).toEqual(["sync config", "rename config", "sync folder", "remove held"]);
+    expect(JSON.parse(readFileSync(cfgPath, "utf-8"))).toEqual(own);
   });
 
   it("does not start the gateway on the old config when the locked rewrite cannot be written either", () => {

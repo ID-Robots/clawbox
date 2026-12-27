@@ -16,7 +16,7 @@ const JSON_BODY = { "Content-Type": "application/json" };
 export function useActions(folder: Folder, say: Say) {
   const { t, locale } = useT();
   const formatSize = useSizes();
-  const { path, relPath, refreshView, refreshLatest, announce, clearSelection, load } = folder;
+  const { path, relPath, refreshView, refreshLatest, announce, clearSelection, reload } = folder;
   /** A move waiting on the owner's answer about names the destination already holds. */
   const [conflict, setConflict] = useState<MoveConflict | null>(null);
 
@@ -210,7 +210,7 @@ export function useActions(folder: Folder, say: Say) {
     });
     if (!ok) { bad(why(data)); return; }
     good(t("files.folderCreated"), 2000);
-    void load(path);
+    reload();
     announce();
   };
 

@@ -29,17 +29,27 @@ import { FIX_CAP_REASON_KEYS, type FixCapStop } from "@/lib/coding-fix-rounds";
 import { taskProgress, teamGraph } from "@/lib/coding-agent-graph";
 import type { CodingProvider } from "@/lib/coding-provider";
 import type { ModelRole } from "@/lib/coding-role-models";
-import { Bar, Button, ButtonLink, Buttons, Dialog, Fold, Icon, Loading, Note, Row, Section, State, Status, Tag, type Tone } from "./kit";
+import { Bar, Button, ButtonLink, Buttons, Dialog, Fold, Icon, Loading, Note, Pad, Row, Section, State, Status, Tag, type Tone } from "./kit";
 import { ModelName, TeamStatus, teamModelIds } from "./coding/parts";
 import { taskTitle } from "@/lib/task-title";
 import "./coding/coding.css";
 import CodingAgentDiagram, { DiagramDetails, type DiagramRun } from "./CodingAgentDiagram";
 import CodingTaskDialog from "./CodingTaskDialog";
 import { memberModelFields, runModelId } from "@/lib/coding-model-names";
+import { isPlacementNote, type PlacementNote } from "@/lib/coding-machines-placement";
 import { timeAgo } from "./clawkeep-ui";
 import type { RunAcceptance } from "@/lib/coding-acceptance";
 import { saidBy } from "@/lib/failure-words";
 import { TeamTaskAcceptance } from "./CodingRunAcceptance";
+
+/** A sum of euros in the owner's locale. */
+function eur(locale: string, n: number): string {
+  try {
+    return new Intl.NumberFormat(locale, { style: "currency", currency: "EUR" }).format(n);
+  } catch {
+    return `€${n.toFixed(2)}`;
+  }
+}
 
 export interface TeamTaskView {
   task_id: string;
@@ -76,6 +86,74 @@ export interface TeamRunView {
   provider?: CodingProvider | null;
   model?: string | null;
   modelRole?: ModelRole | null;
+  /** Where it was placed (TASK-3655, coding-machines-placement.ts): the coding
+   *  machine's name, or — on this box although something else was asked
+   *  for — why. Both absent for a run on this box by choice, and from an
+   *  older server. */
+  machine?: string | null;
+  placementNote?: string | null;
+}
+
+/** The translation key for each placement note: the run is on this box although a machine was asked for. */
+const PLACEMENT_NOTE_KEY: Record<PlacementNote, string> = {
+  no_free_machine: "codingAgent.team.placement.note.noFreeMachine",
+  machine_busy: "codingAgent.team.placement.note.machineBusy",
+  machine_unhealthy: "codingAgent.team.placement.note.machineUnhealthy",
+  machine_missing: "codingAgent.team.placement.note.machineMissing",
+  budget_capped: "codingAgent.team.placement.note.budgetCapped",
+  not_remote_capable: "codingAgent.team.placement.note.notRemoteCapable",
+  machine_lost: "codingAgent.team.placement.note.machineLost",
+};
+
+/** The team's runs that went to a coding machine, or stayed on this box although one was asked for. */
+export function placedRuns(team: Pick<TeamView, "runs">): TeamRunView[] {
+  return (team.runs ?? []).filter((r) => (typeof r.machine === "string" && r.machine) || isPlacementNote(r.placementNote));
+}
+
+/**
+ * This month's cloud budget, for the team's "where it ran" card — read only
+ * when the team has a placed run (a team that never asked for a machine reads
+ * nothing it would not have read before), and drawn only when the box has an
+ * EC2 machine: SSH hosts cost nothing. Read again when a run is placed, and
+ * on the page's refresh at most once a minute (EC2 spending grows while the
+ * placed runs stay the same). Null for anything else, a non-owner's 403 included.
+ */
+const CLOUD_BUDGET_REFRESH_MS = 60_000;
+
+function useCloudBudget(placedCount: number, refreshKey: unknown): CloudBudgetView | null {
+  const [budget, setBudget] = useState<CloudBudgetView | null>(null);
+  const mounted = useRef(false);
+  const lastRead = useRef({ at: 0, placed: 0 });
+  const latest = useRef(0);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  useEffect(() => {
+    if (placedCount === 0) return;
+    if (lastRead.current.placed === placedCount && Date.now() - lastRead.current.at < CLOUD_BUDGET_REFRESH_MS) return;
+    lastRead.current = { at: Date.now(), placed: placedCount };
+    const seq = ++latest.current;
+    void (async () => {
+      try {
+        const res = await fetch("/setup-api/coding-agent/machines", { cache: "no-store" });
+        const data = await res.json().catch(() => null) as { machines?: { kind?: string }[]; budget?: CloudBudgetView } | null;
+        if (!mounted.current || seq !== latest.current) return;
+        const ec2 = res.ok && Array.isArray(data?.machines) && data.machines.some((m) => m?.kind === "ec2");
+        setBudget(ec2 && data?.budget && typeof data.budget.spentEur === "number" ? data.budget : null);
+      } catch {
+        if (mounted.current && seq === latest.current) setBudget(null);
+      }
+    })();
+  }, [placedCount, refreshKey]);
+  return budget;
+}
+
+interface CloudBudgetView {
+  spentEur: number;
+  leftEur: number;
+  forecastEur: number;
+  level: "ok" | "warn" | "capped";
 }
 
 /**
@@ -289,9 +367,10 @@ export function useTeamBoard(teamId: string | null, known: TeamView | null, refr
   return useTeamRead(teamId, known, refreshKey).team;
 }
 
-/** The same, and whether the box answered that it has no such team (`gone`), which is no reason to say "loading" for ever. */
-export function useTeamRead(teamId: string | null, known: TeamView | null, refreshKey: unknown): { team: TeamView | null; gone: boolean } {
-  const [gone, setGone] = useState<string | null>(null);
+/** The same, and why there is none to draw: the box answered that it has no such team (`gone`), or the read failed (`unread`) and can be asked `again`. */
+export function useTeamRead(teamId: string | null, known: TeamView | null, refreshKey: unknown): { team: TeamView | null; gone: boolean; unread: boolean; again: () => void } {
+  const [none, setNone] = useState<{ id: string; why: "gone" | "unread" } | null>(null);
+  const [tries, setTries] = useState(0);
   const [fetched, setFetched] = useState<{ id: string; team: TeamView } | null>(null);
   // `asked` holds a slim id for as long as its read is in flight or answered;
   // a read that fails lets it go, so the next render asks again.
@@ -308,25 +387,28 @@ export function useTeamRead(teamId: string | null, known: TeamView | null, refre
         const data = await res.json().catch(() => null) as { team?: TeamView } | null;
         if (!res.ok || !data?.team) {
           if (slimId) asked.current.delete(slimId);
-          else setGone(teamId);
+          else setNone({ id: teamId, why: res.status === 404 ? "gone" : "unread" });
           return;
         }
-        setGone(null);
+        setNone(null);
         // Keyed by id, no cleanup flag: a late answer can only fill in its
         // own board, and a flag that dropped it left Strict Mode's first
         // read, and the board, slim.
         setFetched({ id: teamId, team: data.team });
       } catch {
         if (slimId) asked.current.delete(slimId);
-        else setGone(teamId);
+        else setNone({ id: teamId, why: "unread" });
       }
     })();
-  }, [teamId, missing, slimId, refreshKey]);
-  if (!teamId) return { team: null, gone: false };
-  if (known && !known.slim) return { team: known, gone: false };
-  if (known && fetched?.id === teamId) return { team: { ...known, log: fetched.team.log, tasks: fetched.team.tasks, slim: false }, gone: false };
+  }, [teamId, missing, slimId, refreshKey, tries]);
+  const again = () => { setNone(null); setTries((n) => n + 1); };
+  const found = { gone: false, unread: false, again };
+  if (!teamId) return { team: null, ...found };
+  if (known && !known.slim) return { team: known, ...found };
+  if (known && fetched?.id === teamId) return { team: { ...known, log: fetched.team.log, tasks: fetched.team.tasks, slim: false }, ...found };
   const team = known ?? (fetched?.id === teamId ? fetched.team : null);
-  return { team, gone: !team && gone === teamId };
+  const why = !team && none?.id === teamId ? none.why : null;
+  return { team, gone: why === "gone", unread: why === "unread", again };
 }
 
 /** The run a task's row opens: the worker while it works, the reviewer while it is judged, the worker's run once done. */
@@ -356,7 +438,9 @@ interface Props {
 
 export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, onChanged, refreshKey, runName, tell }: Props) {
   const { t, locale } = useT();
-  const { team, gone } = useTeamRead(teamId, known, refreshKey);
+  const { team, gone, unread, again } = useTeamRead(teamId, known, refreshKey);
+  const placed = useMemo(() => (team ? placedRuns(team) : []), [team]);
+  const cloudBudget = useCloudBudget(placed.length, refreshKey ?? team?.updatedAt);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [goalOpen, setGoalOpen] = useState(false);
@@ -403,9 +487,10 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
 
   if (!team) {
     return (
-      <div className="co-page" data-testid="coding-agent-team-page" data-team-id={teamId} data-loading={gone ? undefined : "true"}>
+      <div className="co-page" data-testid="coding-agent-team-page" data-team-id={teamId} data-loading={gone || unread ? undefined : "true"}>
         {gone
           ? <State icon="history" title={t("codingAgent.app.goneTeam")} testId="coding-team-gone">{t("codingAgent.app.goneAbout")}</State>
+          : unread ? <State alert icon="cloud_off" title={t("codingAgent.app.noAnswer")} testId="coding-team-unread" action={<Button kind="main" icon="refresh" onClick={again}>{t("codingAgent.app.again")}</Button>}>{t("codingAgent.app.noAnswerAbout")}</State>
           : <div data-testid="coding-team-loading"><Loading label={t("codingAgent.team.loading")} rows={4} /></div>}
       </div>
     );
@@ -413,6 +498,8 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
 
   const active = isTeamActive(team.status);
   const queued = team.status === "queued";
+  // It can end while the question is up: nothing is left to stop then, and going on later asks nothing by itself.
+  if (asking && !active && !queued) setAsking(false);
   const progress = taskProgress(team);
   const done = team.tasks.filter((x) => x.status !== "retired" && x.status === "complete" && (!x.review || x.review.verdict === "accepted")).length;
   const pct = progress.total > 0 ? Math.round((done / progress.total) * 100) : 0;
@@ -561,6 +648,32 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
               );
             })}
           </ol>
+        </Section>
+      )}
+
+      {/* Where it ran: a line per run placed on a coding machine or kept on this box although one was asked for, and the cloud's budget with an EC2 machine. Nothing for a team that never asked. */}
+      {placed.length > 0 && (
+        <Section title={t("codingAgent.team.placement.title")} testId="coding-team-placement">
+          <ul className="co-results">
+            {placed.map((r) => {
+              const note = isPlacementNote(r.placementNote) && !r.machine ? r.placementNote : null;
+              return (
+                <li key={r.id} data-tone={note ? "warn" : undefined} data-testid="coding-team-placement-run" data-run={r.id} data-machine={note ? undefined : r.machine ?? undefined} data-note={note ?? undefined}>
+                  <Icon name={note ? "home" : "dns"} />
+                  <div>
+                    <span>{t(r.role === "reviewer" ? "codingAgent.team.roleReviewer" : "codingAgent.team.roleWorker", { task: r.taskId ?? "" })}<span aria-hidden="true"> · </span>{note ? t(PLACEMENT_NOTE_KEY[note]) : t("codingAgent.team.placement.onMachine", { machine: r.machine ?? "" })}</span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {cloudBudget && (
+            <Pad>
+              <p className={`k-small${cloudBudget.level === "capped" ? " co-bad" : cloudBudget.level === "warn" ? " co-warn" : ""}`} data-testid="coding-team-cloud-budget" data-level={cloudBudget.level}>
+                {t("codingAgent.team.placement.cloudBudget", { spent: eur(locale, cloudBudget.spentEur), left: eur(locale, cloudBudget.leftEur), forecast: eur(locale, cloudBudget.forecastEur) })}
+              </p>
+            </Pad>
+          )}
         </Section>
       )}
 

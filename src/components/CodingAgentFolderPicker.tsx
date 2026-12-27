@@ -45,7 +45,8 @@ export default function CodingAgentFolderPicker({ initialDir, onPick, onClose, t
 }) {
   const { t } = useT();
   const [browse, setBrowse] = useState<BrowseAnswer | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  /** What could not be read, and which folder it was. */
+  const [error, setError] = useState<{ says: string; dir: string | null } | null>(null);
   /** The folder being read: the list keeps what it shows, and says which one is on its way. */
   const [going, setGoing] = useState(false);
   const abort = useRef<AbortController | null>(null);
@@ -64,7 +65,7 @@ export default function CodingAgentFolderPicker({ initialDir, onPick, onClose, t
       setBrowse((await res.json()) as BrowseAnswer);
     } catch (err) {
       if ((err as Error)?.name === "AbortError") return;
-      setError(saidBy(err, t("codingAgent.wizardBrowseFailed")));
+      setError({ says: saidBy(err, t("codingAgent.wizardBrowseFailed")), dir });
     } finally {
       if (abort.current === ctl) setGoing(false);
     }
@@ -103,7 +104,7 @@ export default function CodingAgentFolderPicker({ initialDir, onPick, onClose, t
           {!browse && !error && <li className="k-small co-in">{t("codingAgent.app.reading")}</li>}
         </ul>
       </div>
-      {error && <Note tone="bad" action={<Button small onClick={() => void open(browse?.path ?? initial.current)} testId={`${testId}-again`}>{t("codingAgent.app.again")}</Button>}>{error}</Note>}
+      {error && <Note tone="bad" action={<Button small onClick={() => void open(error.dir)} testId={`${testId}-again`}>{t("codingAgent.app.again")}</Button>}>{error.says}</Note>}
     </Dialog>
   );
 }

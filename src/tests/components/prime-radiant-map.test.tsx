@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import PrimeRadiantMap from "@/components/PrimeRadiantMap";
 import { I18nProvider } from "@/lib/i18n";
 import { MapView } from "@/components/prime-radiant-map/view";
@@ -174,6 +174,31 @@ describe("PrimeRadiantMap", () => {
     // The layout settles (on the page here, in a worker in a browser) and stops saying so.
     await waitFor(() => expect(screen.getByTestId("prime-radiant-map-status")).not.toHaveTextContent("Arranging"));
     expect(glCalls.some(([k]) => k === "bufferSubData")).toBe(true);
+  });
+
+  it("keeps the list of matches open while the keyboard moves into it", async () => {
+    await mount();
+    const box = screen.getByTestId("prime-radiant-map-search");
+    fireEvent.change(box, { target: { value: "acme" } });
+    const [first] = await screen.findAllByTestId("prime-radiant-map-result");
+    fireEvent.blur(box, { relatedTarget: first });
+    expect(first).toBeInTheDocument();
+    fireEvent.blur(first, { relatedTarget: document.body });
+    expect(screen.queryByTestId("prime-radiant-map-results")).toBeNull();
+  });
+
+  it("gives the keyboard back to the search field when a match picked with it closes the list", async () => {
+    await mount();
+    const box = screen.getByTestId("prime-radiant-map-search");
+    fireEvent.change(box, { target: { value: "acme" } });
+    const [first] = await screen.findAllByTestId("prime-radiant-map-result");
+    act(() => first.focus());
+    fireEvent.click(first);
+    expect(screen.queryByTestId("prime-radiant-map-results")).toBeNull();
+    expect(box).toHaveFocus();
+    // The map keeps the picked page for its next opening: the tests after this one start with none.
+    fireEvent.keyDown(screen.getByTestId("prime-radiant-map-canvas"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("prime-radiant-map-selected")).toBeNull());
   });
 
   it("lights up the pages a search matches, lists them and opens the one picked", async () => {

@@ -18,7 +18,6 @@ vi.mock("@/lib/chat-session-restore", async (importOriginal) => {
     ...actual,
     GATEWAY_REQUEST_TIMEOUT_MS: 400,
     RESTORE_HANDSHAKE_TIMEOUT_MS: 200,
-    RECONNECT_DEADLINE_MS: 5_000,
     HISTORY_ATTEMPT_TIMEOUT_MS: 150,
     HISTORY_RESTORE_DEADLINE_MS: 600,
     HISTORY_RETRY_DELAYS_MS: [50, 50],
@@ -270,32 +269,26 @@ describe("restoring a conversation (TASK-1158)", () => {
     expect(screen.queryByTestId("chat-turn-status")).toBeNull();
   });
 
-  it("reconnect: a gateway that accepts the socket and never answers ends in an error with Retry, not an endless 'Restarting chat…'", async () => {
+  it("reconnect: a gateway that accepts the socket and never answers is tried again until it does", async () => {
     await mount();
     await screen.findByText("Welcome back — here is where we left off.");
 
     // The gateway restarts under a connected chat, and comes back wedged.
     wedged = true;
     act(() => { sockets[0].drop(); });
-    await screen.findByText(/Restarting chat/i);
+    await screen.findByTestId("chat-away");
 
-    // Every wedged attempt is cut off by its handshake clock and retried, until
-    // the reconnect's own deadline ends the ladder — then the error panel.
-    await screen.findByText("Could not connect to gateway", {}, { timeout: 12_000 });
-    expect(screen.queryByText(/Restarting chat/i)).toBeNull();
-    const attempts = sockets.length - 1;
-    expect(attempts).toBeGreaterThanOrEqual(2);
-    expect(sockets.slice(1).every((s) => s.closed)).toBe(true);
-    // Nothing left running behind the error panel.
-    await act(async () => { await new Promise((r) => setTimeout(r, 3_500)); });
-    expect(sockets.length - 1).toBe(attempts);
+    // Every wedged attempt is cut off by its handshake clock and retried, with
+    // the conversation on screen all the while and no error over it (TASK-3965).
+    await waitFor(() => expect(sockets.length).toBeGreaterThanOrEqual(3), { timeout: 12_000 });
+    expect(sockets.slice(1, -1).every((s) => s.closed)).toBe(true);
+    expect(screen.getByText("Welcome back — here is where we left off.")).toBeTruthy();
+    expect(screen.queryByText("Could not connect to gateway")).toBeNull();
 
-    // Retry, against a gateway that answers again, restores the conversation.
+    // A gateway that answers again restores the conversation, without a click.
     wedged = false;
-    fireEvent.click(screen.getByText("chat.retry"));
-    await waitFor(() => expect(sockets.length).toBe(attempts + 2));
-    await waitFor(() => expect(screen.queryByText("Could not connect to gateway")).toBeNull());
-    await waitFor(() => expect(historyKeys().length).toBe(2));
+    await waitFor(() => expect(historyKeys().length).toBe(2), { timeout: 12_000 });
+    await waitFor(() => expect(screen.queryByTestId("chat-away")).toBeNull());
     await screen.findByText("Welcome back — here is where we left off.");
   });
 });

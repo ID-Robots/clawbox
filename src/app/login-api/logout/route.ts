@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { auditActorOf, recordAudit } from "@/lib/audit-log";
+import { cookieClaims } from "@/lib/owner-session";
+import { endPairedSession } from "@/lib/phone-pairing";
 
 export const dynamic = "force-dynamic";
 
@@ -9,6 +11,9 @@ export async function POST(request?: Request) {
   if (request) {
     const actor = await auditActorOf(request);
     if (actor) await recordAudit({ event: "logout", actor }, request);
+    // A paired phone's session ends here, not with its cookie alone: a renewal
+    // still being answered sets that cookie again (TASK-3923).
+    await endPairedSession(await cookieClaims(request)).catch((err) => console.error("[logout] ending the paired session failed:", err));
   }
   const res = NextResponse.json({ success: true });
   // Match the Secure attribute to how the request arrived so the clear reliably

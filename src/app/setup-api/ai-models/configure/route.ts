@@ -66,6 +66,7 @@ import {
 } from "@/lib/openclaw-auth-store";
 import { logoutOpenclawAuthProfiles, providerOfProfileId, saveOpenclawApiKey, setOpenclawAuthOrder } from "@/lib/openclaw-auth-ops";
 import { enableProviderPluginOps } from "@/lib/provider-plugin-ops";
+import { readBackupChatModels } from "@/lib/automatic-model-switch";
 import { getActiveHarness } from "@/lib/harness";
 import { refreshCodingAgentToolsIfReadinessChanged } from "@/lib/coding-agent-mcp-refresh";
 import { applyLocalAiToHermes, HermesLocalApplyError } from "@/lib/hermes-local-ai";
@@ -222,7 +223,7 @@ const CLAWBOX_AI_TOKEN_CONFIG_KEY = "clawai_token";
 
 /** Why a cloud provider save is refused under the local-only AI lock (TASK-2501). */
 const CONFIGURE_LOCKED_MESSAGE =
-  "Local-only AI is on: cloud AI providers cannot be connected. Turn the lock off in Settings → Local AI first.";
+  "Local-only AI is on: cloud AI providers cannot be connected. Turn the lock off in Settings → AI → AI on this box first.";
 const CLAWBOX_AI_TIER_CONFIG_KEY = "clawai_tier";
 const CLAWBOX_AI_PROFILE_KEY = "deepseek:default";
 /**
@@ -2248,8 +2249,19 @@ async function ensureFallbackModel(
         return;
       }
 
+      // Neither: the other providers the box can chat with, or none.
+      // Cleared first: a backup the core refuses must not leave the stale list.
+      const backups = primaryModel ? await readBackupChatModels(primaryModel) : [];
       await setFallbackModels([]);
-      console.log("[AI Config] Cleared stale fallback (no enabled local or ClawBox AI backup available)");
+      if (backups.length > 0) {
+        await runConfigSetBatch([
+          ...enableProviderPluginOps(backups),
+          ["agents.defaults.model.fallbacks", JSON.stringify(backups), "--json"],
+        ]);
+      }
+      console.log(backups.length > 0
+        ? `[AI Config] Configured other connected providers as fallback models: ${logSafe(backups.join(", "))}`
+        : "[AI Config] Cleared stale fallback (no enabled local or ClawBox AI backup available)");
     },
   );
 }
@@ -2833,7 +2845,7 @@ async function signChatInThroughAccountListLocked(model: string, signedIn: strin
       return { ok: true as const };
     }
     const error = data.kind === "provider_disabled"
-      ? "Anthropic is switched off in Settings → Providers. Switch it on first."
+      ? "Anthropic is switched off in Settings → AI. Switch it on first."
       : typeof data.error === "string" && data.error.trim() && data.error !== "provider_unconfigured"
         ? data.error
         : "The chat's model could not be set. See the box's log.";
@@ -3067,7 +3079,7 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
     if ((isOllama || isLlamaCpp) && await externalEngineSelected()) {
       return NextResponse.json(
         {
-          error: "An external AI engine is selected as Local AI. Remove it in Settings → Local AI → External engine before turning on the on-device model.",
+          error: "An external AI engine is selected as Local AI. Remove it in Settings → AI → AI on this box → AI on another computer of yours before turning on the on-device model.",
           code: "external_engine_selected",
         },
         { status: 409 },
@@ -4905,7 +4917,7 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
             err instanceof ClawaiApplyError ? err.message : err,
           );
           hermesWarning =
-            "Saved, but the on-device agent has not taken the credential yet — open Settings → AI Models and save again.";
+            "Saved, but the on-device agent has not taken the credential yet — open Settings → AI and save again.";
         }
       }
     }
@@ -4957,6 +4969,9 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
       // that decision and `models.mode` to the single pass, so the whole
       // ClawBox AI provisioning is one `config set --batch-json` (TASK-483).
       const localFallback = await pickLocalFallbackModel(config.defaultModel, undefined);
+      // ClawBox AI is the primary here and the core skips the primary, so alone
+      // it is no fallback: the other connected providers' models join it.
+      const backups = localFallback ? [] : await readBackupChatModels(config.defaultModel);
       // The two fallback outcomes keep the fatality they had when they lived in
       // ensureFallbackModel: a local fallback was written before its try block
       // and so was fatal, while the ClawBox AI one was written inside it and so
@@ -4973,11 +4988,7 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
               console.log(`[AI Config] Configured local fallback model: ${logSafe(localFallback)}`),
           }
         : {
-            ops: [[
-              "agents.defaults.model.fallbacks",
-              JSON.stringify([CLAWBOX_AI_MODEL]),
-              "--json",
-            ]],
+            ops: [["agents.defaults.model.fallbacks", JSON.stringify([CLAWBOX_AI_MODEL]), "--json"]],
             onApplied: () => console.log("[AI Config] Configured ClawBox AI as fallback model"),
             onError: (err) =>
               console.warn(
@@ -4985,13 +4996,24 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
                 err instanceof Error ? logSafe(err.message) : err,
               ),
           };
+      // Its own group: a backup the core refuses must not keep the stale list.
+      const backupGroup: ConfigSetGroup | null = backups.length > 0
+        ? {
+            ops: [
+              ...enableProviderPluginOps(backups),
+              ["agents.defaults.model.fallbacks", JSON.stringify([CLAWBOX_AI_MODEL, ...backups]), "--json"],
+            ],
+            onApplied: () => console.log("[AI Config] Added the other connected providers as fallback models"),
+            onError: fallbackGroup.onError,
+          }
+        : null;
       const speechKeyGroup = await clawaiSpeechKeyRefresh(previousClawaiToken, clawboxAiToken);
       const clawboxAiConfigured = await configureClawboxAi(
         false,
         clawboxAiToken,
         {
           requiredOps: [["models.mode", "merge"]],
-          groups: speechKeyGroup ? [fallbackGroup, speechKeyGroup] : [fallbackGroup],
+          groups: [fallbackGroup, backupGroup, speechKeyGroup].filter((group): group is ConfigSetGroup => group !== null),
           // Answered HERE, from the snapshot taken before this request's own
           // `setMany` — see the field's docblock. `previousClawaiToken` is the
           // same value the ClawKeep account-switch guard below reads, so a
@@ -5355,6 +5377,12 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
           }),
         ),
       );
+      // The same sign-in serves coding runs (TASK-3850): an access-token-only
+      // copy the mirror keeps — the gateway stays the one refresher — and
+      // OpenAI connected for coding. Default provider and role pins stay.
+      // Never throws.
+      const { connectOpenAIForCoding } = await import("@/lib/coding-agent");
+      await connectOpenAIForCoding();
     }
 
     // (The OAuth doctor migration runs right after the store write in step 1

@@ -25,7 +25,7 @@ export function Questions({ app, decisions, inItem, children }: { app: App; deci
   const open = decisions.filter((d) => d.status === "open").length;
   return (
     <CodingDecisionInbox
-      quiet title={<Counted name={t("codingAgent.app.waiting")} n={inItem ? 0 : open} />} decisions={decisions} readState={inItem ? "ok" : c.decisionsRead} onRetry={() => { void c.readDecisions(); }} focusId={p.focusDecisionId}
+      quiet title={<Counted name={t("codingAgent.app.waiting")} n={inItem ? 0 : open} />} decisions={decisions} readState={inItem ? "ok" : c.decisionsRead} canAnswer={c.canAnswer} onRefused={c.answerRefused} onRetry={() => { void c.readDecisions(); }} focusId={p.focusDecisionId}
       onAnswered={(entry) => c.setDecisions((prev) => prev.map((d) => (d.id === entry.id ? entry : d)))}
       onOpenRun={inItem ? undefined : p.showRun} onOpenTeam={inItem ? undefined : p.showTeam}
       names={{ run: (id) => { const run = all.find((r) => r.id === id); return run ? runTitle(t, run, all, 80) : null; }, team: (id) => { const team = c.teams.find((x) => x.id === id); return team ? taskTitle(team.goal, 80) : null; }, project: (id) => c.projects.find((x) => x.folder === id)?.name }}

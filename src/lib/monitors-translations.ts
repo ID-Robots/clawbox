@@ -507,7 +507,7 @@ const nl: Table = {
   "settings.monitors.intro": "ClawBox spreidt één bureaublad over elke monitor die aan staat. Zet ze neer zoals ze op je bureau staan.",
   "settings.monitors.loading": "Monitoren lezen…",
   "settings.monitors.unavailable": "Er zijn nu geen monitoren om te schikken.",
-  "settings.monitors.viewedElsewhere": "Dit zijn de monitoren van de ClawBox waarop dit scherm draait. Schik ze in Instellingen → Monitoren op die ClawBox, niet hier.",
+  "settings.monitors.viewedElsewhere": "Dit zijn de monitoren van de ClawBox waarop dit scherm draait. Schik ze in Instellingen → Beeldschermen op die ClawBox, niet hier.",
   "settings.monitors.arrangement": "Opstelling",
   "settings.monitors.arrangementHint": "Sleep een monitor naar links of rechts, of selecteer hem en gebruik de pijlen.",
   "settings.monitors.moveLeft": "Naar links",

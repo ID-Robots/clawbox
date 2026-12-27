@@ -11,7 +11,9 @@ import {
 import { hasOwnerPassword } from "@/lib/system-password";
 import { checkUserPassword, findUser } from "@/lib/clawbox-users";
 import { isTunnelRequest } from "@/lib/host-allowlist";
+import { cookieClaims } from "@/lib/owner-session";
 import { passwordChangeEpoch, passwordChangeInProgress } from "@/lib/password-change-lock";
+import { endPairedSession } from "@/lib/phone-pairing";
 import {
   checkLockout,
   recordFailure,
@@ -19,6 +21,7 @@ import {
   padResponseTime,
   SHARED_BUCKET_MAX_LOCK_MS,
 } from "@/lib/login-rate-limit";
+import { attemptSecondFactor, readTwoFactor, twoFactorOffCommand } from "@/lib/two-factor";
 
 export const dynamic = "force-dynamic";
 
@@ -149,7 +152,7 @@ export async function POST(request: Request) {
     }
   }
 
-  let body: { username?: unknown; password?: string; duration?: number };
+  let body: { username?: unknown; password?: string; duration?: number; code?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -202,7 +205,7 @@ export async function POST(request: Request) {
   if (verdict === "unavailable" && !isTunnelRequest(request.headers)) {
     await padResponseTime(startedAt);
     return NextResponse.json(
-      { error: "This box cannot check other users' passwords yet. Ask the owner to open Settings → System → Users, which shows the one-time repair.", code: "signin_unavailable" },
+      { error: "This box cannot check other users' passwords yet. Ask the owner to open Settings → People, which shows the one-time repair.", code: "signin_unavailable" },
       { status: 503 },
     );
   }
@@ -236,7 +239,58 @@ export async function POST(request: Request) {
       : NextResponse.json({ error: "Incorrect password", code: "bad_credentials" }, { status: 401 });
   }
 
-  // A correct password clears every bucket it was charged against, so the owner
+  // Two-factor sign-in (TASK-3114, src/lib/two-factor.ts), the owner's login
+  // only. With it on, the right password is not a sign-in yet: no code, a
+  // wrong one or a state the box cannot read mints no cookie and clears no
+  // bucket, and a wrong code is charged like a wrong password. Never the
+  // password alone as a fallback: an unreadable state refuses and names the
+  // on-box command that turns it off.
+  // Read before the second factor is: a cookie signed after turning it on
+  // ended the other sessions must not carry the generation that ended them.
+  const gen = await getSessionGeneration();
+  let viaRecoveryCode = false;
+  if (target.kind === "owner") {
+    const code = typeof body.code === "string" ? body.code.trim() : "";
+    const { second, retryAfterSeconds } = code
+      ? await attemptSecondFactor(code, buckets)
+      : { second: (await readTwoFactor()).state, retryAfterSeconds: 0 };
+    if (second === "locked") {
+      await padResponseTime(startedAt);
+      return lockoutResponse(retryAfterSeconds);
+    }
+    if (second === "unreadable") {
+      await padResponseTime(startedAt);
+      return NextResponse.json(
+        {
+          error: `Two-factor sign-in is on, but its settings cannot be read, so this box does not sign in with the password alone. On the box itself, run: ${twoFactorOffCommand()}`,
+          code: "two_factor_unreadable",
+          command: twoFactorOffCommand(),
+        },
+        { status: 503 },
+      );
+    }
+    if (second === "write_failed") {
+      await padResponseTime(startedAt);
+      return NextResponse.json({ error: "The box could not record the code. Try again in a moment.", code: "two_factor_write_failed" }, { status: 503 });
+    }
+    if (second === "on") {
+      await padResponseTime(startedAt);
+      return NextResponse.json({ error: "Enter the code from your authenticator app.", code: "code_required" }, { status: 401 });
+    }
+    if (second === "bad") {
+      await recordAudit(
+        { event: "login_failed", actor: target.username, detail: { code: true, locked: retryAfterSeconds > 0, remote: isTunnelRequest(request.headers) } },
+        request,
+      );
+      await padResponseTime(startedAt);
+      if (retryAfterSeconds > 0) return lockoutResponse(retryAfterSeconds);
+      return NextResponse.json({ error: "Incorrect or already used code", code: "bad_code" }, { status: 401 });
+    }
+    viaRecoveryCode = second === "recovery";
+  }
+
+  // A correct password (and, with two-factor sign-in on, a correct code)
+  // clears every bucket it was charged against, so the owner
   // who fat-fingers it a few times and then gets it right is not left sitting
   // behind the shared cap.
   for (const bucket of buckets) await recordSuccess(bucket.key);
@@ -249,7 +303,6 @@ export async function POST(request: Request) {
   }
 
   const secret = await getSessionSigningSecret();
-  const gen = await getSessionGeneration();
   // The cookie names who signed in (src/lib/session-identity.ts): `u` always,
   // and for a user other than the owner the registry's session version, which
   // removing or re-creating that user changes.
@@ -258,9 +311,16 @@ export async function POST(request: Request) {
     : createSessionCookie(duration, secret, gen, { u: target.username });
 
   await recordAudit(
-    { event: "login", actor: target.username, detail: { remote: isTunnelRequest(request.headers), hours: Math.round(duration / 360) / 10 } },
+    {
+      event: "login",
+      actor: target.username,
+      detail: { remote: isTunnelRequest(request.headers), hours: Math.round(duration / 360) / 10, ...(viaRecoveryCode ? { recovery: true } : {}) },
+    },
     request,
   );
+  // The paired phone's session this sign-in replaces ends with it: a renewal
+  // still being answered must not bring the earlier account back (TASK-3923).
+  await endPairedSession(await cookieClaims(request)).catch((err) => console.error("[login] ending the paired session failed:", err));
   await padResponseTime(startedAt);
   const res = NextResponse.json({ success: true, username: target.username });
   res.cookies.set("clawbox_session", cookie, {

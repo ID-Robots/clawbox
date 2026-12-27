@@ -283,7 +283,7 @@ export default function TelegramConfiguringOverlay({
   if (inKit) {
     return (
       <div ref={overlayRef} tabIndex={-1} className="set-running" style={{ outline: "none" }}>
-        <p className="k-say" role="status">{phase === 0 ? t("telegram.botTokenVerified") : phase === 4 ? t("telegram.botReady") : t("telegram.settingUpTelegram")}</p>
+        <p className="k-say" role="status">{phase === 0 ? t("telegram.botTokenVerified") : phase === 4 ? t("telegram.botReady") : <>{t("telegram.settingUpTelegram")}<span className="k-sr"> — {CONFIGURING_STEPS[phase]?.label ?? ""}</span></>}</p>
         <ul className="set-went">
           {CONFIGURING_STEPS.map((step, i) => {
             const state = i < phase || phase === 4 ? "done" : i === phase ? "active" : "pending";

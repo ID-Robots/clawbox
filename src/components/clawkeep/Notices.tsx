@@ -82,16 +82,22 @@ export function MissingPart({ status }: { status: ClawKeepStatus }) {
   );
 }
 
+/** The results that were brought into view: one drawn again after later work must not take the page back to it. */
+const seen = new WeakSet<object>();
 /** Work that took minutes ends with a sentence: it is brought into view, wherever the page was scrolled to. */
-function useSeen() {
+function useSeen(result: object) {
   const here = useRef<HTMLDivElement>(null);
-  useEffect(() => { here.current?.scrollIntoView?.({ block: "center" }); }, []);
+  useEffect(() => {
+    if (seen.has(result)) return;
+    seen.add(result);
+    here.current?.scrollIntoView?.({ block: "center" });
+  }, [result]);
   return here;
 }
 
 export function BackupDone({ result }: { result: BackupResponse }) {
   const { t } = useT();
-  const here = useSeen();
+  const here = useSeen(result);
   return (
     <div className="k-stack" ref={here}>
       <Note tone="good" title={t("clawkeep.result.backupOk")} testId="clawkeep-backup-done">{t("ck.done.about")}</Note>
@@ -105,7 +111,7 @@ export function RestoreDone({ result }: { result: RestoreResponse }) {
   const pending = result.restartPending ?? [];
   const skipped = result.skippedMembers?.length ?? 0;
   const links = result.skippedLinkCount ?? 0;
-  const here = useSeen();
+  const here = useSeen(result);
   return (
     <div className="k-form" data-testid="clawkeep-restore-done" ref={here}>
       <Note tone="good" title={t("clawkeep.result.restoreOk")}>

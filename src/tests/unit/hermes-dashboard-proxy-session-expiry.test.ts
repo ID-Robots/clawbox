@@ -31,6 +31,8 @@ let upstream: http.Server;
 let upstreamWss: WebSocketServer;
 /** Upstream sockets the stand-in dashboard accepted, to see the proxy cut them too. */
 const upstreams: WebSocket[] = [];
+/** How the stand-in dashboard's side of each HTTP request ended: its answer sent in full, or cut. */
+const answers: Array<{ url: string; ended?: "in full" | "cut" }> = [];
 let proxy: http.Server;
 let port = 0;
 const ENV_KEYS = [
@@ -42,14 +44,18 @@ const envBefore = new Map<string, string | undefined>();
 const nowS = () => Math.floor(Date.now() / 1000);
 
 /** A `clawbox_session` value the way src/lib/auth.ts mints one. */
-function mint(exp: number, gen = 0): string {
-  const payload = Buffer.from(JSON.stringify({ exp, gen })).toString("base64url");
+function mint(exp: number, gen = 0, pd?: string): string {
+  const payload = Buffer.from(JSON.stringify({ exp, gen, pd })).toString("base64url");
   const sig = crypto.createHmac("sha256", SECRET).update(payload).digest("hex");
   return `${payload}.${sig}`;
 }
 
-function writeConfig(gen: number) {
-  fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({ session_generation: gen }));
+function writeConfig(gen: number, paired: string[] = []) {
+  const at = new Date().toISOString();
+  fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({
+    session_generation: gen,
+    paired_devices: paired.map((id) => ({ id, pairedAt: at, lastSeen: at })),
+  }));
 }
 
 /**
@@ -155,8 +161,13 @@ beforeAll(async () => {
   fs.mkdirSync(path.join(root, "data"));
   writeConfig(0);
 
-  upstream = http.createServer((_req, res) => {
+  upstream = http.createServer((req, res) => {
+    const answer: (typeof answers)[number] = { url: req.url ?? "" };
+    answers.push(answer);
+    res.once("close", () => { answer.ended = res.writableFinished ? "in full" : "cut"; });
     res.writeHead(200, { "Content-Type": "application/json" });
+    // An answer that never ends by itself.
+    if (req.url === "/api/stream") return void res.write("started");
     res.end(JSON.stringify({ ok: true }));
   });
   upstreamWss = new WebSocketServer({ server: upstream });
@@ -238,6 +249,85 @@ describe("hermes-dashboard-proxy — a dashboard socket and a lapsed session", (
     } finally {
       writeConfig(0);
     }
+  });
+});
+
+describe("hermes-dashboard-proxy — a paired phone's answer still being sent (TASK-3923)", () => {
+  const PHONE = "0123456789abcdef0123456789abcdef";
+
+  async function stream(session: string) {
+    const res = await new Promise<http.IncomingMessage>((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port, path: "/api/stream", headers: { Host: `localhost:${port}`, Referer: `http://localhost:${port}/`, Cookie: cookies(session) } }, resolve).once("error", reject);
+    });
+    expect(res.statusCode).toBe(200);
+    await new Promise((r) => res.once("data", r));
+    const state = { cut: false, close: () => res.destroy() };
+    res.on("error", () => {});
+    res.once("close", () => { state.cut = true; });
+    return state;
+  }
+
+  it("is cut by Revoke, and a browser's is left as it was", async () => {
+    writeConfig(0, [PHONE]);
+    try {
+      const phone = await stream(mint(nowS() + 600, 0, PHONE));
+      const browser = await stream(mint(nowS() + 600));
+      await new Promise((r) => setTimeout(r, RECHECK_MS * 3));
+      expect([phone.cut, browser.cut]).toEqual([false, false]);
+      writeConfig(0);
+      await vi.waitFor(() => expect(phone.cut).toBe(true), { timeout: RECHECK_MS * 20 });
+      expect(browser.cut).toBe(false);
+      browser.close();
+    } finally {
+      writeConfig(0);
+    }
+  });
+
+  it("leaves no connection to the dashboard behind, whether Revoke cut it or the browser went away", async () => {
+    writeConfig(0, [PHONE]);
+    try {
+      const from = answers.length;
+      await stream(mint(nowS() + 600, 0, PHONE));
+      const browser = await stream(mint(nowS() + 600));
+      expect(answers.slice(from).map((a) => a.ended)).toEqual([undefined, undefined]);
+      writeConfig(0);
+      await vi.waitFor(() => expect(answers[from].ended).toBe("cut"), { timeout: RECHECK_MS * 20 });
+      expect(answers[from + 1].ended).toBeUndefined();
+      browser.close();
+      await vi.waitFor(() => expect(answers[from + 1].ended).toBe("cut"), { timeout: 3_000 });
+    } finally {
+      writeConfig(0);
+    }
+  });
+
+  it("still hands over a write whose sender leaves before the dashboard has it", async () => {
+    const from = answers.length;
+    const request = http.request.bind(http);
+    // The dashboard takes a moment to connect to; the sender is gone by then.
+    const slow = vi.spyOn(http, "request").mockImplementation(((options: http.RequestOptions, answer: (res: http.IncomingMessage) => void) => request({
+      ...options,
+      agent: undefined,
+      createConnection: (to, connected) => {
+        setTimeout(() => connected(null, net.connect(to as net.NetConnectOpts)), 300);
+        return undefined;
+      },
+    }, answer)) as typeof http.request);
+    try {
+      const sender = net.connect(port, "127.0.0.1");
+      sender.write(`POST /api/write HTTP/1.1\r\nHost: localhost:${port}\r\nReferer: http://localhost:${port}/\r\nCookie: ${cookies(mint(nowS() + 600))}\r\nContent-Length: 2\r\n\r\n{}`);
+      await vi.waitFor(() => expect(slow).toHaveBeenCalled(), { timeout: 3_000 });
+      await new Promise((r) => setTimeout(r, 50));
+      sender.destroy();
+      await vi.waitFor(() => expect(answers.slice(from).map((a) => a.url)).toEqual(["/api/write"]), { timeout: 3_000 });
+    } finally {
+      slow.mockRestore();
+    }
+  });
+
+  it("does not touch an answer that finished", async () => {
+    const from = answers.length;
+    expect(await get("/api/status", mint(nowS() + 600))).toMatchObject({ status: 200, body: JSON.stringify({ ok: true }) });
+    await vi.waitFor(() => expect(answers[from].ended).toBe("in full"), { timeout: 3_000 });
   });
 });
 

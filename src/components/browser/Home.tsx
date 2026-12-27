@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { dispatchFixError } from "@/lib/ui-events";
+import BrowserScreenBar, { MAIN_SCREEN } from "../BrowserScreenBar";
 import VNCApp, { type ScreenState, type VNCHandle } from "../VNCApp";
 import { Button, Icon, Note, State, Status, type Tone } from "../kit";
 import type { BrowserLink } from "./use-browser";
@@ -14,12 +15,21 @@ import type { BrowserLink } from "./use-browser";
  * back for a screen that is missing. What a picture cannot say (closed, out of
  * sight, nothing to open) is said on a card over it, with the way out.
  */
-export default function Home({ link, onSettings, onOpenVnc }: { link: BrowserLink; onSettings: () => void; onOpenVnc: () => void }) {
+export default function Home({ link, watched, onWatch, onSettings, onOpenVnc }: {
+  link: BrowserLink;
+  /** The screen being watched: the box's own, or an extra one the box lists (BrowserScreenBar). The app's, so that a look at the settings does not change it. */
+  watched: string;
+  onWatch: (screen: string) => void;
+  onSettings: () => void;
+  onOpenVnc: () => void;
+}) {
   const { t } = useT();
   const { status, statusReadable, harnessLabel, actionLoading, error, doAction, browserRunning, noRemoteDebugging, closable, starting, agentBrowsing, chromiumInstalled, canRunBrowser } = link;
   // The screen, for the header's own Paste button.
   const vncRef = useRef<VNCHandle>(null);
   const [screen, setScreen] = useState<ScreenState>("connecting");
+  // Open, Close and Paste belong to the box's own browser.
+  const onMain = watched === MAIN_SCREEN;
   /** The owner put the card aside to look at the screen under it, for the state the card was about. */
   const [aside, setAside] = useState<string | null>(null);
 
@@ -42,7 +52,7 @@ export default function Home({ link, onSettings, onOpenVnc }: { link: BrowserLin
     setSeen(over);
     if (over !== null || browserRunning || starting) setAside(null);
   }
-  const card = over && over !== aside ? over : null;
+  const card = onMain && over && over !== aside ? over : null;
   const lookAside = <Button kind="quiet" onClick={() => setAside(card)}>{t("browser.lookAtScreen")}</Button>;
 
   return (
@@ -51,26 +61,27 @@ export default function Home({ link, onSettings, onOpenVnc }: { link: BrowserLin
           so Settings (which lives in this app exactly so that a phone can reach it) would be cut off. */}
       <div className="br-top" data-testid="browser-header">
         <div className="br-how">
-          <Status tone={tone} testId="browser-state" live>{says}</Status>
+          {onMain && <Status tone={tone} testId="browser-state" live>{says}</Status>}
           <p>{t(shared ? "browser.sharedShort" : "browser.apartShort", { harness })}</p>
         </div>
         <div className="br-do">
-          {closable ? (
+          {onMain && (closable ? (
             <Button small onClick={() => void doAction("close-browser")} disabled={busy} busy={actionLoading === "close-browser"} testId="browser-close">{t("browser.closeBrowser")}</Button>
           ) : card === null && (
             <Button small kind={browserRunning || screen === "error" ? "key" : "main"} onClick={() => void doAction("open-browser")} disabled={busy || !canRunBrowser} busy={actionLoading === "open-browser"} testId="browser-open">
               {t(browserRunning ? "browser.bringForward" : "browser.openBrowser")}
             </Button>
-          )}
-          {/* The screen's own paste dialog, opened from here beside every other control. */}
-          <Button small icon="content_paste" onClick={() => vncRef.current?.openPaste()} disabled={screen !== "connected"} testId="browser-paste" aria-label={t("vnc.pasteToRemote")} title={t("vnc.pasteToRemote")}><span className="br-word">{t("vnc.pasteToRemote")}</span></Button>
+          ))}
+          {/* The screen's own paste dialog, opened from here beside every other control. The paste bridge writes the box's own display, so an extra screen has none. */}
+          {onMain && <Button small icon="content_paste" onClick={() => vncRef.current?.openPaste()} disabled={screen !== "connected"} testId="browser-paste" aria-label={t("vnc.pasteToRemote")} title={t("vnc.pasteToRemote")}><span className="br-word">{t("vnc.pasteToRemote")}</span></Button>}
           <Button small icon="desktop_windows" onClick={onOpenVnc} testId="browser-open-vnc" aria-label={t("browser.openInVNC")} title={t("browser.openInVNC")}><span className="br-word">{t("browser.openInVNC")}</span></Button>
           {/* The settings live IN this app, on the desktop and on /app/browser alike, so a phone reaches them too. */}
           <Button small icon="settings" onClick={onSettings} testId="browser-open-settings" aria-label={t("browser.openSettings")} title={t("browser.openSettings")}><span className="br-word">{t("browser.openSettings")}</span></Button>
         </div>
       </div>
 
-      {(error || !statusReadable) && (
+      <BrowserScreenBar screen={watched} onScreen={onWatch} />
+      {onMain && (error || !statusReadable) && (
         <div className="br-said">
           {error ? (
             <Note tone="bad" title={error} action={<><Button small icon="chat" onClick={() => dispatchFixError({ source: "browser", message: error })}>{t("chat.fixMyError")}</Button><Button small kind="quiet" onClick={onSettings}>{t("browser.openSettings")}</Button></>} testId="browser-error" />
@@ -81,8 +92,8 @@ export default function Home({ link, onSettings, onOpenVnc }: { link: BrowserLin
       )}
 
       <div className="br-screen">
-        <VNCApp ref={vncRef} pasteButton="hidden" onState={setScreen} />
-        {starting && <div className="br-starting" data-testid="browser-starting-pill"><Icon name="" spin />{t("browser.startingChromium")}</div>}
+        <VNCApp key={watched} ref={vncRef} pasteButton="hidden" screen={onMain ? undefined : watched} onState={setScreen} />
+        {starting && onMain && <div className="br-starting" data-testid="browser-starting-pill"><Icon name="" spin />{t("browser.startingChromium")}</div>}
         {card && (
           <div className="br-card">
             {card === "closed" && (

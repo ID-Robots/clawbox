@@ -84,7 +84,7 @@ async function openAppearanceSettings() {
     .find((b) => /settings/i.test(b.textContent || ""));
   expect(settings).toBeTruthy();
   fireEvent.click(settings!);
-  fireEvent.click(await screen.findByRole("button", { name: /appearance/i }, PAINTS_SOON));
+  fireEvent.click(await screen.findByRole("button", { name: /look and language/i }, PAINTS_SOON));
 }
 
 beforeAll(async () => {

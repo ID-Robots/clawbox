@@ -1,54 +1,40 @@
 "use client";
 
 import { useEffect, useRef, type CSSProperties, type ReactElement, type RefObject } from "react";
-import { builtInDesktopStyle, useDesktopStylePack } from "@/lib/desktop-style";
+import { listenForDeskKeys, openDeskMenu } from "@/components/desk/keys";
+import { newLook } from "@/lib/look";
 
 /**
- * A shell glyph that a desktop style direction may redraw. It wraps the span
- * the shell already draws and, with no direction on, returns that very element,
- * so the shipped markup is unchanged. `name` is for a glyph that is not a
- * Material Symbols name in the child's text (the menus' emoji).
+ * A sign of the shell's in the new look (TASK-3907). It wraps the span the shell
+ * draws; in a build with the shipped look it is that very element. `name` says
+ * which sign stands for a menu's emoji.
  */
 export default function DeskGlyph({ name, children }: { name?: string; children: ReactElement }) {
-  const pack = useDesktopStylePack();
-  if (!pack) return children;
+  if (!newLook) return children;
   const { children: text, className = "", style, ...rest } = children.props as { children?: unknown; className?: string; style?: CSSProperties };
   const id = name ?? (typeof text === "string" ? text.trim() : "");
+  if (!id) return children;
   const size = typeof style?.fontSize === "number" ? style.fontSize : 18;
-  const drawn = pack.glyph(id, size);
-  if (!drawn) return children;
   return (
-    <span
-      {...rest}
-      className={className.replace("material-symbols-rounded", "desk-glyph")}
-      style={{ ...style, width: size, height: size }}
-      data-glyph={id}
-    >
-      {drawn}
+    <span {...rest} className={className.replace("material-symbols-rounded", "desk-glyph")} style={{ ...style, width: size, height: size }} data-glyph={id}>
+      <span className="material-symbols-rounded" style={{ fontSize: size }}>{id}</span>
     </span>
   );
 }
 
-/**
- * The menu keys of a direction (arrows, Home/End, type-ahead, focus back where
- * it was) on a menu of the shell's that has none today. Put the ref on the
- * menu's box; with no direction on it does nothing.
- */
+/** The keyboard in a menu of the shell's (src/components/desk/keys.ts): put the ref on the menu's box. */
 export function useDeskMenu(openKey: unknown): RefObject<HTMLDivElement | null> {
   const ref = useRef<HTMLDivElement>(null);
-  const pack = useDesktopStylePack();
   useEffect(() => {
-    if (!pack || !openKey || !ref.current) return;
-    return pack.openMenu(ref.current);
-  }, [pack, openKey]);
+    if (newLook && openKey && ref.current) return openDeskMenu(ref.current);
+  }, [openKey]);
   return ref;
 }
 
-/** Loads the direction this build was made with; nothing at all without the flag. */
-export function DeskStyleLoader() {
+/** The desktop's arrow keys: among its icons and the launcher's tiles. */
+export function DeskKeys() {
   useEffect(() => {
-    const choice = builtInDesktopStyle();
-    if (choice) void import("@/components/desk/pack").then((m) => m.activateDesktopStyle(choice));
+    if (newLook) return listenForDeskKeys();
   }, []);
   return null;
 }

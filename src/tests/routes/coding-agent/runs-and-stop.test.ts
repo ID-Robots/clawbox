@@ -96,7 +96,8 @@ describe("GET runs", () => {
 
   it("returns one run by id without waiting when wait is absent", async () => {
     const res = await GET(new Request("http://localhost/setup-api/coding-agent/runs?id=run-k3x9q2ab"));
-    expect(await res.json()).toEqual({ run: { ...RUN, transcriptPath: null, summaryLine: runSummaryLine(RUN), chainOpen: false } });
+    // A read by id carries the settled run's proof pack: here none on disk, and why.
+    expect(await res.json()).toEqual({ run: { ...RUN, transcriptPath: null, summaryLine: runSummaryLine(RUN), chainOpen: false, proofPack: { complete: false, reason: expect.stringContaining("no proof pack") } } });
     expect(waitForRun).not.toHaveBeenCalled();
   });
 

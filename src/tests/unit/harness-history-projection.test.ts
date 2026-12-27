@@ -79,6 +79,12 @@ describe("projectGatewayHistory", () => {
     expect(messages[0].images?.length).toBe(1);
   });
 
+  it("plays a sound file the user sent, with no caption too", () => {
+    const { messages } = projectGatewayHistory([user("[Attached file: /var/media/memo.m4a]", 100), assistant("Got it.", 200)], null);
+    expect(messages).toHaveLength(2);
+    expect(messages[0]).toMatchObject({ role: "user", text: "", audio: ["/setup-api/chat/media?path=%2Fvar%2Fmedia%2Fmemo.m4a"] });
+  });
+
   it("drops an inter-session envelope WHOLE, media line and all", () => {
     // Checked before the media split on purpose. Splitting first would let an
     // envelope survive as a bare picture — machinery addressed to the agent,
@@ -212,6 +218,15 @@ describe("a provider's refusal stored as the assistant's row (TASK-2261)", () =>
     expect(failure).toMatchObject({ role: "system", failedRun: "run-7" });
     expect(failure?.text).toMatch(/cannot look at pictures right now/);
     expect(JSON.stringify(page.messages)).not.toContain("image_url");
+  });
+
+  it("names the model of a spent limit, as the live line did (TASK-2523)", async () => {
+    const { projectGatewayHistory: project } = await import("@/lib/harness/openclaw-gateway-adapter");
+    const page = project([{
+      role: "assistant", content: [], stopReason: "error", timestamp: 4, provider: "anthropic", model: "claude-opus-4-8",
+      errorMessage: "429 You've hit your weekly limit · resets Mon 9am",
+    }], null, { failureWords: { t: (key) => key, locale: "en" } });
+    expect(page.messages[0].text).toMatch(/claude-opus-4-8 has reached its weekly limit with Anthropic/);
   });
 
   it("reads the gateway's escaped copy the same way when the row carries no errorMessage", async () => {

@@ -1385,7 +1385,7 @@ def cmd_prestart(args):
 
     store = args.device_store or os.path.join(data_dir, "config.json")
     if not compaction_turned_on(store):
-        log("compaction is off: the owner has not turned on nightly maintenance (Settings → System → Agent databases); nothing compacted at this start")
+        log("compaction is off: the owner has not turned on nightly maintenance (Settings → Advanced → Power and storage → The assistant's records); nothing compacted at this start")
     elif args.budget_seconds <= 0:
         log("no time left in this gateway start for compaction")
     else:
@@ -2000,7 +2000,7 @@ def newer_schema_sentence(newer, core):
         "This box's OpenClaw data is newer than OpenClaw %s: %s is on %s schema %d, and OpenClaw %s supports schema %d. "
         "An older OpenClaw cannot open data a newer one has written, so it was not installed and nothing was changed. "
         "Stay on an update branch whose OpenClaw supports %s schema %d or newer, or choose \"Back up and update anyway\" "
-        "in Settings > System Update, which backs the data up first."
+        "in Settings > Updates, which backs the data up first."
         % (version, db["path"], db["kind"], db["userVersion"], version, declared(db, core), db["kind"], db["userVersion"])
     )
 

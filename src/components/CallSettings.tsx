@@ -1,0 +1,104 @@
+"use client";
+
+import { useState, useSyncExternalStore } from "react";
+import { CALL_ENGINE_NAMES } from "@/components/CallEndedCard";
+import { CALL_ERROR_TEXTS } from "@/components/CallParts";
+import { Note, Pad, Row, Section, Select, Status } from "@/components/kit";
+import { useCallReadiness } from "@/hooks/useCallReadiness";
+import { CALL_VOICES } from "@/lib/call/engine";
+import { CALL_ENGINE_PREFERENCES, type CallEnginePreference } from "@/lib/call/pick";
+import { readCaptureAvailability } from "@/lib/chat-voice-input";
+import { useTr } from "@/lib/i18n-floor";
+import { CALL_SETTINGS_CHANGED_EVENT } from "@/lib/ui-events";
+
+const noSubscription = () => () => {};
+const readInsecure = () => readCaptureAvailability() === "insecure";
+
+/**
+ * Settings → Voice → Calls: which engine a call uses and which voice a live
+ * one has, with what would happen right now underneath — or why there is no
+ * Call button in the chat. The owner's alone, like the button.
+ */
+export default function CallSettings() {
+  const tr = useTr();
+  const readiness = useCallReadiness({ enabled: true, sessionKey: "" });
+  const insecure = useSyncExternalStore(noSubscription, readInsecure, () => false);
+  const [picked, setPicked] = useState<{ engine?: string; voice?: string }>({});
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState<{ engine?: string; voice?: string } | null>(null);
+  // A pick stands until the box has answered after it was saved; from then on
+  // the box's word does, also for a choice made in another tab.
+  const [seen, setSeen] = useState(readiness);
+  if (readiness !== seen) {
+    setSeen(readiness);
+    if (!saving) setPicked({});
+  }
+
+  const save = async (change: { engine: string } | { voice: string }) => {
+    setPicked((prev) => ({ ...prev, ...change }));
+    setSaving(true);
+    setFailed(null);
+    try {
+      const res = await fetch("/setup-api/call/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(change),
+      });
+      if (!res.ok) throw new Error(String(res.status));
+    } catch {
+      // The select goes back to what the box still holds.
+      setPicked({});
+      setFailed(change);
+    } finally {
+      setSaving(false);
+      // Asked again after a failure too: the answer may be all that was lost.
+      window.dispatchEvent(new Event(CALL_SETTINGS_CHANGED_EVENT));
+    }
+  };
+
+  const engineName = (id: CallEnginePreference) =>
+    id === "auto" ? tr("call.engine.auto", "Automatic") : tr(...CALL_ENGINE_NAMES[id]);
+  // GPT-Live is OpenClaw's: on Hermes the choice would be one that can never work.
+  const choices = CALL_ENGINE_PREFERENCES.filter((id) => id !== "openclaw-live" || readiness?.liveSupported !== false);
+  const engine = picked.engine ?? readiness?.preference ?? "auto";
+  const voice = picked.voice ?? readiness?.voice ?? "cove";
+  const unsaved = failed && (failed.engine ? failed.engine !== readiness?.preference : failed.voice !== readiness?.voice);
+  const using = readiness?.engine && readiness.engine !== "clawbox-ai-live" ? tr(...CALL_ENGINE_NAMES[readiness.engine]) : null;
+
+  const checking = !readiness || readiness.pending;
+  return (
+    <Section id="set-calls" title={tr("call.settings.title", "Calls")} about={tr("call.settings.intro", "Talk to your assistant from the chat, like a phone call.")} testId="call-settings">
+      <Row stack label={<label htmlFor="call-engine">{tr("call.settings.engine", "Call engine")}</label>} help={readiness && (
+        <span data-testid="call-engine-hint">
+          {readiness.liveSupported
+            ? tr("call.settings.engineHint", "Automatic uses the live call when you are signed in with ChatGPT, and the simple call otherwise.")
+            : tr("call.settings.engineHintSimple", "Automatic uses the simple call on this ClawBox.")}
+        </span>
+      )}>
+        <Select id="call-engine" testId="call-engine" value={engine} disabled={!readiness || saving} onChange={(e) => void save({ engine: e.target.value })}>
+          {choices.map((id) => <option key={id} value={id}>{engineName(id)}</option>)}
+        </Select>
+      </Row>
+      {readiness?.liveSupported !== false && (
+        <Row stack label={<label htmlFor="call-voice">{tr("call.settings.voice", "Call voice")}</label>} help={tr("call.settings.voiceHint", "For live calls, from the next call on. Simple calls use the voice chosen above.")}>
+          <Select id="call-voice" testId="call-voice" value={voice} disabled={!readiness || saving} onChange={(e) => void save({ voice: e.target.value })}>
+            {CALL_VOICES.map((id) => <option key={id} value={id}>{id[0].toUpperCase() + id.slice(1)}</option>)}
+          </Select>
+        </Row>
+      )}
+      <Pad>
+        <p role="status" data-testid="call-readiness">
+          <Status tone={checking ? "busy" : using ? "good" : "warn"}>
+            {checking
+              ? tr("call.settings.checking", "Checking what calls can use…")
+              : using
+                ? tr("call.settings.ready", "Ready. A call would use: {engine}.", { engine: using })
+                : tr(...CALL_ERROR_TEXTS[readiness.reason ?? "no_engine"])}
+          </Status>
+        </p>
+        {insecure && <p data-testid="call-insecure" className="k-small">{tr(...CALL_ERROR_TEXTS.insecure)}</p>}
+        {unsaved && <Note tone="bad">{tr("call.settings.saveFailed", "That could not be saved. Try again.")}</Note>}
+      </Pad>
+    </Section>
+  );
+}

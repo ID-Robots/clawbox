@@ -122,10 +122,10 @@ describe("Settings → System → Device: Resources", () => {
     const resources = within(panel).getByTestId("settings-resources");
     expect(within(resources).getByRole("heading", { name: "Resources" })).toBeInTheDocument();
 
-    // Temperature: the dial's name, the reading, and a caption.
+    // Temperature: the bar's name, the reading, and a caption.
     const temperature = within(resources).getByTestId("settings-resource-temperature");
     expect(temperature).toHaveTextContent("Heat");
-    expect(temperature).toHaveTextContent("50°C");
+    expect(temperature).toHaveTextContent("50.0°C");
     expect(temperature).toHaveTextContent("Normal");
 
     // Storage: one row per mount, /boot/efi left out as before.
@@ -137,9 +137,8 @@ describe("Settings → System → Device: Resources", () => {
     expect(storage[0]).toHaveTextContent("free");
     expect(storage[0]).not.toHaveTextContent("/boot/efi");
 
-    // The dials first, then the figures behind them.
     const text = resources.textContent ?? "";
-    const order = ["Processor", "Heat", "Spare memory", "Graphics"].map((label) => text.indexOf(label));
+    const order = ["Processor", "Memory", "Spare memory", "Graphics", "Heat", "Disk"].map((label) => text.indexOf(label));
     expect(order.every((at) => at >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
@@ -148,9 +147,19 @@ describe("Settings → System → Device: Resources", () => {
     stats = { ...BASE_STATS, temperature: { value: 84.6 } };
     const panel = await openDevice();
     const temperature = within(panel).getByTestId("settings-resource-temperature");
-    expect(temperature).toHaveTextContent("85°C");
+    expect(temperature).toHaveTextContent("84.6°C");
     expect(temperature).toHaveTextContent("Critical");
-    expect(temperature).toHaveAttribute("data-tone", "bad");
+    expect(temperature.querySelector(".k-bar > i")).toHaveStyle({ width: "84.6%", background: "#ef4444" });
+  });
+
+  it("draws bars, not dials: cyan while there is room, yellow, orange and red as it runs out, purple for swap", async () => {
+    stats = { ...BASE_STATS, cpu: { ...BASE_STATS.cpu, usage: 49 }, memory: { ...BASE_STATS.memory, usedPercent: 70, swap: { ...BASE_STATS.memory.swap, percent: 95 } }, gpu: { usage: 50 } as typeof BASE_STATS.gpu, temperature: { value: 60 } };
+    const resources = within(await openDevice()).getByTestId("settings-resources");
+    expect(resources.querySelector("svg")).toBeNull();
+    const bars = [...resources.querySelectorAll(".k-bar > i")];
+    expect(bars.map((bar) => (bar as HTMLElement).style.background)).toEqual([
+      "rgb(6, 182, 212)", "rgb(249, 115, 22)", "rgb(168, 85, 247)", "rgb(234, 179, 8)", "rgb(34, 211, 238)", "rgb(6, 182, 212)",
+    ]);
   });
 
   it("has no temperature row on a box that reads no temperature", async () => {

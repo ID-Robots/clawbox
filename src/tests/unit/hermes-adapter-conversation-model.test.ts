@@ -92,6 +92,14 @@ describe("HermesAdapter.conversationModel", () => {
     expect(adapter.conversationModel("desktop")).toEqual({ model: "claude-sonnet-5" });
   });
 
+  it("stays on the pick when a fallback answered the turn, and passes the fallback on (TASK-2522)", async () => {
+    const fallback = { model: "claude-fable-5", provider: "anthropic", reason: "rate_limit", servedModel: "deepseek-v4-flash", servedProvider: "clawai" };
+    const { adapter } = makeAdapter(() => answer({ sessionId: SESSION_A, model: "deepseek-v4-flash", provider: "clawai", fallback }));
+    const result = await adapter.sendTurn(turn("claude-fable-5"));
+    expect(result).toMatchObject({ model: "deepseek-v4-flash", fallback });
+    expect(adapter.conversationModel("desktop")).toEqual({ model: "claude-fable-5", provider: "anthropic" });
+  });
+
   it("claims nothing for a session that opened without recording a model", async () => {
     const { adapter } = makeAdapter(() => answer({ sessionId: SESSION_A }));
     await adapter.sendTurn(turn("claude-fable-5"));

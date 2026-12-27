@@ -4,8 +4,13 @@
 .st-goals > button:hover { background: linear-gradient(var(--k-over), var(--k-over)), var(--k-plate); }
 .st-goals .k-i { color: var(--k-blue); font-size: 22px; }
 
-.st-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
-.st-grid[data-list] { grid-template-columns: 1fr; }
+/* The pages that hold a grid use the window: one column on a phone, then two, three and four. The words and the search stay at a page's own width. */
+.k-app .k-page:has(.st-tools) { max-width: 2200px; }
+.st-tools, .st-tools + #st-filter { max-width: 736px; }
+.st-grid { display: grid; grid-template-columns: 1fr; gap: 12px; margin: 0; padding: 0; list-style: none; }
+@container k-main (min-width: 580px) { .st-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container k-main (min-width: 1040px) { .st-goals { grid-template-columns: repeat(6, minmax(0, 1fr)); } .st-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container k-main (min-width: 1520px) { .st-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .st-card { position: relative; display: flex; gap: 13px; min-width: 0; padding: 14px; border-radius: var(--k-r-box); background: var(--k-plate); box-shadow: var(--k-lift); content-visibility: auto; contain-intrinsic-size: auto 134px; }
 .st-card:hover { background: linear-gradient(var(--k-over), var(--k-over)), var(--k-plate); }
 .st-card[data-bad] { box-shadow: var(--k-lift), inset 0 0 0 1px color-mix(in srgb, var(--k-bad) 45%, transparent); }
@@ -14,7 +19,8 @@
 .st-name > button { min-width: 0; padding: 0; overflow: hidden; border: 0; background: none; color: inherit; font: inherit; text-align: start; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .st-name > button::after { content: ""; position: absolute; inset: 0; border-radius: var(--k-r-box); }
 .st-name > button:focus-visible { outline: none; }
-.st-name > button:focus-visible::after { outline: 2px solid var(--k-ring); outline-offset: 2px; }
+/* Inside the card: what a card draws outside itself is cut off (content-visibility). */
+.st-name > button:focus-visible::after { outline: 2px solid var(--k-ring); outline-offset: -2px; }
 .st-name .k-i { flex: none; color: var(--k-blue); font-size: 16px; }
 .st-about { display: -webkit-box; margin: 4px 0 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--k-ink-2); font-size: 13px; line-height: 1.45; }
 .st-meta { color: var(--k-ink-3); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -30,6 +36,11 @@
 .st-icon[data-big] { width: 76px; height: 76px; border-radius: 19px; font-size: 30px; }
 .st-icon > * { max-width: 100%; } .st-icon > .k-i { color: inherit; font-size: 24px; } .st-icon[data-big] > .k-i { font-size: 36px; }
 .st-icon { position: relative; } .st-icon > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.st-role { background: var(--k-blue-wash); color: var(--k-blue); }
+.st-needs { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.st-needs > li { display: flex; gap: 10px; }
+.st-needs .k-i { color: var(--k-good); font-size: 20px; }
+.st-needs [data-tone="warn"] .k-i { color: var(--k-warn); }
 .st-head { display: flex; align-items: flex-start; gap: 20px; }
 .st-head > div:last-child { flex: 1; min-width: 0; }
 .st-head h2 { outline: none; }

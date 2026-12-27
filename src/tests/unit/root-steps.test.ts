@@ -186,6 +186,22 @@ describe("root-executed paths are outside clawbox's write access", () => {
     expect([...shell].sort()).toEqual([...WEB_ROOT_STEPS].sort());
   });
 
+  it("carries the two Ubuntu update steps in every root list, and on no UI or x86 list", () => {
+    // TASK-2756. install.sh's own array is the third place: without it the
+    // dispatcher would start a step install.sh calls unknown.
+    const dispatch = /^DISPATCH_STEPS=\(([^)]*)\)/m.exec(read(INSTALL_SH))![1].split(/\s+/);
+    for (const step of ["os_updates_check", "os_updates_apply"]) {
+      expect(WEB_ROOT_STEPS).toContain(step);
+      expect(shellList(read(LAUNCHER), "WEB_ROOT_STEPS")).toContain(step);
+      expect(shellList(read(DISPATCHER), "ALLOWED_STEPS")).toContain(step);
+      expect(dispatch).toContain(step);
+      expect(isUiRootStep(step), `${step} must not be reachable by the agent's bearer`).toBe(false);
+      expect(maySelfUpdate(step)).toBe(false);
+      expect([...X64_INSTALL_ROOT_STEPS, ...X64_DESKTOP_ROOT_STEPS]).not.toContain(step);
+    }
+    expect(WEB_ROOT_STEPS.filter((step) => step.startsWith("os_"))).toHaveLength(2);
+  });
+
   it("keeps the web-startable list inside the dispatcher's own allow-list", () => {
     const allowed = new Set(shellList(read(DISPATCHER), "ALLOWED_STEPS"));
     for (const step of WEB_ROOT_STEPS) {

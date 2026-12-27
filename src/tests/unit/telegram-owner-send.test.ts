@@ -160,6 +160,13 @@ describe("a message with buttons (TASK-2260, the weekly update notice)", () => {
     });
   });
 
+  it("carries an https link button beside them, and drops any other link (TASK-3817)", async () => {
+    const calls = stubTelegram();
+    const open = { text: "Open ClawBox", url: "https://box-1a2b.clawbox.tech" };
+    expect(await send.sendOwnerTelegramButtons("6001", "hi", [...BUTTON, open, { text: "Local", url: "http://clawbox.local" }], { harness: "openclaw" })).toBe(true);
+    expect(JSON.parse(String(calls[0].init.body)).reply_markup).toEqual({ inline_keyboard: [[...BUTTON, open]] });
+  });
+
   it("takes the Bot API on Hermes too — with HERMES' token — because `hermes send` carries no buttons", async () => {
     const calls = stubTelegram();
     expect(await send.sendOwnerTelegramButtons("6001", "hi", BUTTON, { harness: "hermes" })).toBe(true);

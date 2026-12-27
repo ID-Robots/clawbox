@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import { NextResponse } from "next/server";
+import { cloudAiLockedResponse, isCloudAiLocked } from "@/lib/ai-cloud-lock";
 import { dashboardFetch } from "@/lib/hermes-dashboard-auth";
 import { cliLoginAvailable, cliLoginDriverFor, startCliLogin } from "@/lib/hermes-cli-login";
 import { isSameOriginRequest } from "@/lib/same-origin";
@@ -51,6 +52,7 @@ export async function POST(request: Request) {
   }
   const gate = await ownerGate(request);
   if (gate) return gate;
+  if (await isCloudAiLocked()) return cloudAiLockedResponse();
 
   const body = await readJsonBody(request);
   if (!body) {

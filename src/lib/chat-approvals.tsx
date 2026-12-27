@@ -80,7 +80,8 @@ export function ApprovalPrompt({ card, nowMs, onDecide, pendingCount = 1, onAllo
           <span data-testid="chat-approval-result" role="status" aria-live="polite">{ending}</span>{" "}
           {card.headline ? <span data-testid="chat-approval-headline">{card.headline}</span> : null}{" "}
           {card.detail ? (
-            <span data-testid="chat-approval-detail" className={card.kind === "exec" ? "chat-decided-code" : undefined}>{card.detail}</span>
+            // As it was approved: spaces and line breaks can be the difference between two commands.
+            <span data-testid="chat-approval-detail" className={card.kind === "exec" ? "chat-decided-code" : undefined} style={{ whiteSpace: "pre-wrap" }}>{card.detail}</span>
           ) : null}
         </div>
       </div>

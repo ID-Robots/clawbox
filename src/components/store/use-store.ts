@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { categoryLabelFromKey } from "@/lib/hermes-skill-facets";
 import { useTr } from "@/lib/i18n-floor";
 import { isClawboxListing, mergeStoreCategories } from "@/lib/store-categories";
-import { STORE_API, STORE_PAGE_LIMIT, apiToStoreApp, ofKind, sortApps, type ApiApp, type ApiCategory, type ApiResponse, type KindFilter, type SortBy, type StoreApp } from "./model";
+import { AGENT_ROLES_PAGE, STORE_API, STORE_PAGE_LIMIT, apiToStoreApp, ofKind, sortApps, type ApiApp, type ApiCategory, type ApiResponse, type KindFilter, type SortBy, type StoreApp } from "./model";
 
 /** The catalogue: what is asked of the Store for the chosen page, its next pages, and the installed apps' own rows. */
 export function useStore(installedAppIds: string[], /** The grid is off the screen while one app is open: its sentinel comes back with it. */ away: boolean, /** Just under the grid: seen, it asks for the next page. */ sentinelRef: RefObject<HTMLDivElement | null>) {
@@ -52,7 +52,7 @@ export function useStore(installedAppIds: string[], /** The grid is off the scre
   const sortByRef = useRef(sortBy);
   const loadMoreControllerRef = useRef<AbortController | null>(null);
   useEffect(() => {
-    if (category === "Installed") return;
+    if (category === "Installed" || category === AGENT_ROLES_PAGE) return;
     const controller = new AbortController();
     const doFetch = async () => {
       // A page of the previous query still on its way must not land in this one.

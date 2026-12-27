@@ -40,7 +40,13 @@ vi.mock("@/lib/hermes-slash-exec", async (importOriginal) => ({
   runHermesSlashCommand: slashMock,
 }));
 vi.mock("child_process", () => ({ spawn: spawnMock }));
-vi.mock("@/lib/harness/transcript-store", () => ({ appendTranscript: appendMock, clearTranscript: clearMock }));
+vi.mock("@/lib/harness/transcript-store", () => ({
+  readTranscript: async () => [],
+  appendTranscript: appendMock,
+  clearTranscript: clearMock,
+  noteTranscriptReset: async () => {},
+  transcriptHasTurn: async (turnId: string) => appendMock.mock.calls.some(([record]) => record.role === "user" && record.turnId === turnId),
+}));
 vi.mock("@/lib/harness/hermes-turn-record", () => ({
   withHermesStateHome: (home: string | null | undefined, fn: () => unknown) => {
     stateHomes.push(home);
@@ -161,6 +167,18 @@ describe("chat limits on the Hermes route", () => {
     who.key = "desktop-user-maria";
     who.principal = { username: "maria", isOwner: false };
     expect((await POST(post({ message: "maria's" }))).status).toBe(200);
+  });
+
+  it("counts a message sent again after a dropped connection once, and does not run it again (TASK-3965)", async () => {
+    for (let i = 0; i < 3; i++) expect((await POST(post({ message: "one", turnId: "turn-1" }))).status).toBe(200);
+    expect(openTurnMock).toHaveBeenCalledTimes(1);
+    expect((await POST(post({ message: "two", turnId: "turn-2" }))).status).toBe(200);
+    expect((await POST(post({ message: "three", turnId: "turn-3" }))).status).toBe(429);
+  });
+
+  it("does not clear the conversation again for a typed /new sent again", async () => {
+    for (let i = 0; i < 2; i++) expect(await (await POST(post({ message: "/new", turnId: "turn-1" }))).json()).toMatchObject({ freshSession: true });
+    expect(clearMock).toHaveBeenCalledTimes(1);
   });
 
   it("never counts the owner", async () => {
