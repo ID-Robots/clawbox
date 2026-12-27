@@ -1,5 +1,7 @@
 "use client";
 
+import { ChatMark } from "./ChatStates";
+
 /**
  * What the chat says about its connection, right above the message box and
  * never over the conversation (TASK-3965): one calm line while it reconnects
@@ -14,29 +16,13 @@ export function ChatConnectionLine({ away, error, onRetry, t }: {
 }) {
   if (error) {
     return (
-      <div
-        role="alert"
-        data-testid="chat-connection-error"
-        style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, fontSize: 12.5, lineHeight: 1.4, color: "rgba(255,255,255,0.75)" }}
-      >
+      <div role="alert" data-testid="chat-connection-error" className="chat-strip" data-tone="bad">
+        <span className="material-symbols-rounded" aria-hidden="true">cloud_off</span>
         <span style={{ flex: "1 1 180px", minWidth: 0, overflowWrap: "anywhere" }}>{error}</span>
-        {onRetry && (
-          <button
-            type="button"
-            onClick={onRetry}
-            style={{
-              background: "rgba(249,115,22,0.2)", border: "1px solid rgba(249,115,22,0.3)", color: "#f97316",
-              borderRadius: 8, padding: "6px 14px", cursor: "pointer", fontSize: 13, fontWeight: 500,
-            }}
-          >{t("chat.retry")}</button>
-        )}
+        {onRetry && <button type="button" className="chat-link-button" onClick={onRetry}>{t("chat.retry")}</button>}
       </div>
     );
   }
   if (!away) return null;
-  return (
-    <div role="status" data-testid="chat-away" style={{ fontSize: 12, lineHeight: 1.4, color: "rgba(255,255,255,0.55)" }}>
-      {t("chat.away")}
-    </div>
-  );
+  return <div data-testid="chat-away" role="status" className="chat-strip"><ChatMark working /><span>{t("chat.away")}</span></div>;
 }

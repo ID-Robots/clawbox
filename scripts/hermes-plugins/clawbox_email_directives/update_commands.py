@@ -222,7 +222,7 @@ def register_telegram_handlers(ctx) -> bool:
     """
     register = getattr(ctx, "register_telegram_handler", None)
     if not callable(register):
-        logger.warning("clawbox_email_directives: this Hermes cannot register Telegram handlers; the update notice's Update button will not answer (use /update or Settings → System Update)")
+        logger.warning("clawbox_email_directives: this Hermes cannot register Telegram handlers; the update notice's Update button will not answer (use /update or Settings → Updates)")
         return False
     try:
         register(telegram_handler_factory)

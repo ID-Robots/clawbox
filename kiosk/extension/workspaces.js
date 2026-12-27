@@ -132,7 +132,7 @@
   function indicatorText(ind) {
     if (ind.kind === "empty") {
       if (typeof ind.text === "string" && ind.text) return ind.text;
-      return `Nothing on Ctrl+Shift+${ind.slot} yet. Add a ClawBox in Settings → Linked ClawBoxes.`;
+      return `Nothing on Ctrl+Shift+${ind.slot} yet. Add a ClawBox in Settings → Advanced → Other ClawBoxes.`;
     }
     return `${ind.slot} · ${ind.name || ""}`;
   }

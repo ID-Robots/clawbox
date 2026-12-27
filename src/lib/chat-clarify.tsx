@@ -2,22 +2,6 @@ import { memo, useCallback, useId, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { plainTextForLabel } from "@/lib/chat-markdown";
 import type { ClarifyQuestion } from "@/lib/harness/transport";
-// The shared card palette — the same six colours the approval and gateway
-// question cards draw with, so the three cannot drift apart. Same values.
-import {
-  BODY_FG,
-  CARD_BG,
-  CARD_BORDER,
-  CHOICE_BG,
-  CHOICE_BORDER,
-  ERROR_FG,
-  INPUT_BG,
-  MUTED_FG,
-  PRIMARY_BG,
-  PRIMARY_BORDER,
-  TITLE_FG,
-} from "@/lib/chat-card-style";
-
 // ── The agent asking the customer a question, mid-turn ───────────────────────
 //
 // WHAT THIS REPLACES. A Hermes agent that needed a decision emitted a clarify
@@ -45,9 +29,6 @@ import {
 // ReasoningDisclosure keeps its own `open`: a draft belongs to the prompt that
 // is collecting it, and lifting it into the transcript would mean a re-render
 // of the message list could reshuffle a half-filled form.
-
-/** Amber, the palette this chat already uses for "the box is waiting". */
-const QUESTION_FG = TITLE_FG;
 
 /**
  * One live clarify, as the surface holds it.
@@ -287,31 +268,17 @@ export const ClarifyPrompt = memo(function ClarifyPrompt({ card, onAnswer }: Cla
         data-request-id={requestId}
         data-compact="true"
         title={[...questions.map((question) => plainTextForLabel(question.question)), line].join("\n")}
-        style={{
-          alignSelf: "flex-start",
-          maxWidth: "100%",
-          display: "flex",
-          alignItems: unfolded ? "flex-start" : "center",
-          gap: 6,
-          padding: "4px 10px",
-          borderRadius: 10,
-          background: CARD_BG,
-          border: CARD_BORDER,
-          opacity: 0.75,
-          font: "inherit",
-          color: "inherit",
-          textAlign: "left",
-          cursor: "pointer",
-        }}
+        className="chat-answered"
+        style={unfolded ? { alignItems: "flex-start" } : undefined}
       >
-        <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 14, color: QUESTION_FG }}>
+        <span className="material-symbols-rounded" aria-hidden="true">
           check_circle
         </span>
         <span
           data-testid="chat-clarify-answered"
           style={unfolded
-            ? { color: MUTED_FG, fontSize: 12, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }
-            : { color: MUTED_FG, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+            ? { whiteSpace: "pre-wrap", overflowWrap: "anywhere" }
+            : { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
         >
           {line}
         </span>
@@ -323,28 +290,13 @@ export const ClarifyPrompt = memo(function ClarifyPrompt({ card, onAnswer }: Cla
     <div
       data-testid="chat-clarify"
       data-request-id={requestId}
-      style={{
-        alignSelf: "flex-start",
-        maxWidth: "100%",
-        display: "flex",
-        flexDirection: "column",
-        gap: 10,
-        padding: "10px 12px",
-        borderRadius: 12,
-        background: CARD_BG,
-        border: CARD_BORDER,
-        // Expired is a state to SEE, not only to be told about: the card stays
-        // on screen so a question never silently vanishes, and it has to be
-        // obvious at a glance that it is no longer a control.
-        opacity: expired ? 0.55 : 1,
-      }}
+      className="chat-ask"
+      // Expired is a state to SEE, not only to be told about: the card stays on
+      // screen, and at a glance it is no longer a control.
+      data-settled={expired ? "true" : undefined}
     >
-      <div
-        style={{ display: "flex", alignItems: "center", gap: 6, color: QUESTION_FG, fontSize: 12, fontWeight: 600 }}
-      >
-        <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 15 }}>
-          help
-        </span>
+      <div className="chat-ask-head">
+        <span className="material-symbols-rounded" aria-hidden="true">{expired ? "timer_off" : "contact_support"}</span>
         <span>{t("chat.clarify.title")}</span>
       </div>
 
@@ -364,7 +316,7 @@ export const ClarifyPrompt = memo(function ClarifyPrompt({ card, onAnswer }: Cla
             data-testid="chat-clarify-question"
             style={{ display: "flex", flexDirection: "column", gap: 6 }}
           >
-            <div id={labelId} style={{ color: BODY_FG, fontSize: 13, lineHeight: 1.4, wordBreak: "break-word" }}>
+            <div id={labelId} className="chat-ask-lede">
               {question.question}
             </div>
 
@@ -374,7 +326,7 @@ export const ClarifyPrompt = memo(function ClarifyPrompt({ card, onAnswer }: Cla
               // exactly why the control is taken away: two answers to one
               // question is a confusion the customer cannot see and the agent
               // cannot resolve.
-              <div data-testid="chat-clarify-answered" style={{ color: MUTED_FG, fontSize: 12.5, wordBreak: "break-word" }}>
+              <div data-testid="chat-clarify-answered" className="chat-ask-note">
                 {t("chat.clarify.answered", {
                   answer: describeClarifyAnswer(answered[question.qid], t("chat.clarify.skipped")),
                 })}
@@ -390,7 +342,7 @@ export const ClarifyPrompt = memo(function ClarifyPrompt({ card, onAnswer }: Cla
                     // name cannot drift from what is on screen.
                     role="group"
                     aria-labelledby={labelId}
-                    style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}
+                    style={{ display: "flex", flexDirection: "column", gap: 6 }}
                   >
                     {question.multiSelect
                       ? question.choices.map((choice, choiceIndex) => {
@@ -404,18 +356,9 @@ export const ClarifyPrompt = memo(function ClarifyPrompt({ card, onAnswer }: Cla
                             <label
                               key={checkId}
                               htmlFor={checkId}
-                              style={{
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: 6,
-                                padding: "4px 10px",
-                                borderRadius: 999,
-                                background: CHOICE_BG,
-                                border: CHOICE_BORDER,
-                                color: BODY_FG,
-                                fontSize: 12.5,
-                                cursor: expired ? "default" : "pointer",
-                              }}
+                              className="chat-choice"
+                              data-picked={(ticked[question.qid] ?? []).includes(choice)}
+                              aria-disabled={expired || undefined}
                             >
                               <input
                                 id={checkId}
@@ -444,16 +387,7 @@ export const ClarifyPrompt = memo(function ClarifyPrompt({ card, onAnswer }: Cla
                             disabled={expired}
                             aria-disabled={expired}
                             onClick={() => submit(question.qid, choice)}
-                            style={{
-                              padding: "4px 10px",
-                              borderRadius: 999,
-                              background: CHOICE_BG,
-                              border: CHOICE_BORDER,
-                              color: BODY_FG,
-                              fontSize: 12.5,
-                              fontFamily: "inherit",
-                              cursor: expired ? "default" : "pointer",
-                            }}
+                            className="chat-choice"
                           >
                             {choice}
                           </button>
@@ -464,7 +398,7 @@ export const ClarifyPrompt = memo(function ClarifyPrompt({ card, onAnswer }: Cla
                 {/* Free text is offered even when choices are — an agent's
                     guess at the options is a guess, and a customer whose answer
                     is not on the list must not be pushed into a wrong one. */}
-                <label htmlFor={inputId} style={{ color: MUTED_FG, fontSize: 11.5 }}>
+                <label htmlFor={inputId} className="chat-ask-note">
                   {question.choices.length > 0 ? t("chat.clarify.other") : t("chat.clarify.chooseOption")}
                 </label>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
@@ -487,17 +421,8 @@ export const ClarifyPrompt = memo(function ClarifyPrompt({ card, onAnswer }: Cla
                       event.preventDefault();
                       submit(question.qid, value);
                     }}
-                    style={{
-                      flex: "1 1 160px",
-                      minWidth: 0,
-                      padding: "5px 8px",
-                      borderRadius: 8,
-                      background: INPUT_BG,
-                      border: CHOICE_BORDER,
-                      color: BODY_FG,
-                      fontSize: 12.5,
-                      fontFamily: "inherit",
-                    }}
+                    className="chat-field"
+                    style={{ flex: "1 1 160px" }}
                   />
                   <button
                     type="button"
@@ -509,17 +434,8 @@ export const ClarifyPrompt = memo(function ClarifyPrompt({ card, onAnswer }: Cla
                     disabled={submitDisabled}
                     aria-disabled={submitDisabled}
                     onClick={() => draft !== null && submit(question.qid, draft)}
-                    style={{
-                      padding: "5px 10px",
-                      borderRadius: 8,
-                      background: CHOICE_BG,
-                      border: CHOICE_BORDER,
-                      color: BODY_FG,
-                      fontSize: 12.5,
-                      fontFamily: "inherit",
-                      cursor: submitDisabled ? "default" : "pointer",
-                      opacity: submitDisabled ? 0.5 : 1,
-                    }}
+                    className="chat-button"
+                    data-kind={isBatch ? undefined : "primary"}
                   >
                     {t("chat.clarify.submit")}
                   </button>
@@ -533,17 +449,8 @@ export const ClarifyPrompt = memo(function ClarifyPrompt({ card, onAnswer }: Cla
                     // ANSWERED and the agent stops waiting on it, which is the
                     // only way out of a batch the customer cannot answer.
                     onClick={() => submit(question.qid, "")}
-                    style={{
-                      padding: "5px 10px",
-                      borderRadius: 8,
-                      background: "none",
-                      border: "none",
-                      color: MUTED_FG,
-                      fontSize: 12,
-                      fontFamily: "inherit",
-                      textDecoration: "underline",
-                      cursor: expired ? "default" : "pointer",
-                    }}
+                    className="chat-button"
+                    data-kind="quiet"
                   >
                     {t("chat.clarify.skip")}
                   </button>
@@ -559,18 +466,9 @@ export const ClarifyPrompt = memo(function ClarifyPrompt({ card, onAnswer }: Cla
           type="button"
           data-testid="chat-clarify-confirm"
           onClick={() => void confirmAll()}
-          style={{
-            alignSelf: "flex-start",
-            padding: "5px 12px",
-            borderRadius: 8,
-            background: PRIMARY_BG,
-            border: PRIMARY_BORDER,
-            color: QUESTION_FG,
-            fontSize: 12.5,
-            fontWeight: 500,
-            fontFamily: "inherit",
-            cursor: "pointer",
-          }}
+          className="chat-button"
+          data-kind="primary"
+          style={{ alignSelf: "flex-start" }}
         >
           {t("chat.clarify.confirm")}
         </button>
@@ -581,12 +479,12 @@ export const ClarifyPrompt = memo(function ClarifyPrompt({ card, onAnswer }: Cla
           assertive region talks over whatever the customer is in the middle of
           reading or typing. */}
       {expired && (
-        <div data-testid="chat-clarify-expired" role="status" aria-live="polite" style={{ color: MUTED_FG, fontSize: 11.5 }}>
+        <div data-testid="chat-clarify-expired" role="status" aria-live="polite" className="chat-ask-note">
           {t("chat.clarify.expired")}
         </div>
       )}
       {failed && !expired && (
-        <div data-testid="chat-clarify-error" role="status" aria-live="polite" style={{ color: ERROR_FG, fontSize: 11.5 }}>
+        <div data-testid="chat-clarify-error" role="status" aria-live="polite" className="chat-ask-note" style={{ color: "var(--chat-bad-ink)" }}>
           {t("chat.clarify.sendFailed")}
         </div>
       )}

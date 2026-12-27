@@ -2,7 +2,7 @@
 
 import { memo, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, ReactNode } from "react";
 import { useT } from "@/lib/i18n";
-import { WINDOW_CHROME, WindowChromeContext, type WindowChrome, type WindowTone } from "@/lib/window-chrome";
+import { WindowChromeContext, chromeFor, type WindowChrome, type WindowTone } from "@/lib/window-chrome";
 import { createPortal } from "react-dom";
 import * as kv from "@/lib/client-kv";
 import SnapPreviewOverlay from "@/components/SnapPreviewOverlay";
@@ -27,6 +27,7 @@ import { useKioskBarInset } from "@/lib/kiosk-bar-inset";
 import { useTrialBannerInset } from "@/lib/trial-banner";
 import { followLayout, mainScreen, rejoinLayout, screenAt, screenIdOf } from "@/lib/desktop-screens";
 import { useDeskScreens } from "@/lib/use-desk-screens";
+import DeskGlyph from "@/components/DeskGlyph";
 
 /** Flat fallback for the CSS `calc()` that maximizes a window. */
 const SHELF_HEIGHT = 56;
@@ -192,7 +193,7 @@ function ChromeWindow({
   const [actionsEl, setActionsEl] = useState<HTMLDivElement | null>(null);
   const [tone, setTone] = useState<WindowTone>("dark");
   const chrome = useMemo<WindowChrome>(() => ({ actions: actionsEl, active: isActive, tone, setTone }), [actionsEl, isActive, tone]);
-  const palette = WINDOW_CHROME[tone];
+  const palette = chromeFor(tone);
   const windowRef = useRef<HTMLDivElement>(null);
   // `moved`: the window has left the place the press found it — the moment it
   // takes a compositor layer of its own (see handleMove).
@@ -846,6 +847,7 @@ function ChromeWindow({
     <div
       ref={windowRef}
       data-testid={appId ? `chrome-window-${appId}` : undefined}
+      data-desk-part="window"
       data-window-id={windowId}
       data-active={isActive ? "true" : "false"}
       data-maximized={maximized ? "true" : undefined}
@@ -873,6 +875,7 @@ function ChromeWindow({
     >
       {/* Title bar — ChromeOS style */}
       <div
+        data-desk-part="titlebar"
         className="flex items-center h-9 px-2 cursor-default select-none shrink-0"
         style={{
           background: isActive ? palette.titleBar : palette.titleBarInactive,
@@ -904,7 +907,7 @@ function ChromeWindow({
               title={t("window.minimize")}
               aria-label={t("window.minimize")}
             >
-              <span className={`material-symbols-rounded ${palette.controlClass}`} style={{ fontSize: 16 }}>minimize</span>
+              <DeskGlyph><span className={`material-symbols-rounded ${palette.controlClass}`} style={{ fontSize: 16 }}>minimize</span></DeskGlyph>
             </button>
           )}
 
@@ -915,7 +918,7 @@ function ChromeWindow({
             title={maximized ? t("window.restore") : t("window.maximize")}
             aria-label={maximized ? t("window.restore") : t("window.maximize")}
           >
-            <span className={`material-symbols-rounded ${palette.controlClass}`} style={{ fontSize: 16 }}>{maximized ? "filter_none" : "crop_square"}</span>
+            <DeskGlyph><span className={`material-symbols-rounded ${palette.controlClass}`} style={{ fontSize: 16 }}>{maximized ? "filter_none" : "crop_square"}</span></DeskGlyph>
           </button>
 
           {/* Close */}
@@ -925,7 +928,7 @@ function ChromeWindow({
             title={t("window.close")}
             aria-label={t("window.close")}
           >
-            <span className={`material-symbols-rounded ${palette.controlClass} group-hover:text-white`} style={{ fontSize: 16 }}>close</span>
+            <DeskGlyph><span className={`material-symbols-rounded ${palette.controlClass} group-hover:text-white`} style={{ fontSize: 16 }}>close</span></DeskGlyph>
           </button>
         </div>
       </div>

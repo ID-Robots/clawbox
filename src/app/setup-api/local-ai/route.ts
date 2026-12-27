@@ -94,7 +94,7 @@ async function disableLocalAi(): Promise<NextResponse> {
   if (await externalEngineSelected()) {
     return NextResponse.json(
       {
-        error: "An external AI engine is selected as Local AI. Use Remove in Settings → Local AI → External engine.",
+        error: "An external AI engine is selected as Local AI. Use Remove in Settings → AI → AI on this box → AI on another computer of yours.",
         code: "external_engine_selected",
       },
       { status: 409 },

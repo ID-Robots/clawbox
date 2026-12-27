@@ -180,10 +180,13 @@ export function discoverOpenClawTabs(
 ): ChatTabRecord[] {
   const found: ChatTabRecord[] = [];
   for (const agentId of listAgentIds(agentsDir)) {
-    const rows = readSessionEntries(agentId, agentsDir) ?? legacySessionEntries(agentsDir, agentId);
+    // Asked of the store by prefix: this runs on every send, open and focus of
+    // every chat, and must not parse the box's other sessions to answer.
+    const tabPrefix = `agent:${agentId.toLowerCase()}:clawbox-`;
+    const rows = readSessionEntries(agentId, agentsDir, tabPrefix) ?? legacySessionEntries(agentsDir, agentId);
     for (const { key, entry } of rows) {
       const lower = key.toLowerCase();
-      if (!lower.startsWith(`agent:${agentId.toLowerCase()}:clawbox-`) || !isTabOf(principal, lower) || known.has(lower)) continue;
+      if (!lower.startsWith(tabPrefix) || !isTabOf(principal, lower) || known.has(lower)) continue;
       const stamp = [entry.createdAt, entry.updatedAt].find(
         (value): value is number => typeof value === "number" && Number.isFinite(value) && value > 0,
       );

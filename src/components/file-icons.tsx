@@ -4,6 +4,8 @@
  * that drifts a colour at a time.
  */
 
+import DeskGlyph from "@/components/DeskGlyph";
+
 export function fileExtension(name: string): string {
   const dot = name.lastIndexOf(".");
   return dot !== -1 ? name.slice(dot + 1).toLowerCase() : "";
@@ -72,7 +74,7 @@ export function fileIcon(name: string, type: "file" | "directory"): { icon: stri
 
 export function Icon({ name, size = 20, color, className = "", ariaLabel }: { name: string; size?: number; color?: string; className?: string; ariaLabel?: string }) {
   return (
-    <span
+    <DeskGlyph><span
       className={`material-symbols-rounded ${className}`}
       style={{ fontSize: size, color, lineHeight: 1 }}
       aria-hidden={ariaLabel ? undefined : true}
@@ -80,6 +82,6 @@ export function Icon({ name, size = 20, color, className = "", ariaLabel }: { na
       role={ariaLabel ? "img" : undefined}
     >
       {name}
-    </span>
+    </span></DeskGlyph>
   );
 }

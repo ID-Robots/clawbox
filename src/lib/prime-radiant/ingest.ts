@@ -217,7 +217,7 @@ export class IngestBusyError extends Error {
 /** The box's own model has a window too small to write one document's page (writer.ts `writerLimits`): no job is started. */
 export class IngestWindowError extends Error {
   constructor(readonly contextTokens: number) {
-    super(`The model on this box has a window of ${contextTokens} tokens, too small to write pages with. Choose a model with a larger window in Settings → Local AI.`);
+    super(`The model on this box has a window of ${contextTokens} tokens, too small to write pages with. Choose a model with a larger window in Settings → AI → AI on this box.`);
     this.name = "IngestWindowError";
   }
 }

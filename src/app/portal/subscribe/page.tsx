@@ -61,7 +61,7 @@ const claimSteps = [
 
 export default function PortalSubscribePage() {
   return (
-    <main className="min-h-screen overflow-y-auto bg-[radial-gradient(circle_at_top,rgba(236,72,153,0.16),transparent_30%),radial-gradient(circle_at_20%_20%,rgba(249,115,22,0.12),transparent_24%),var(--bg-deep)] text-[var(--text-primary)]">
+    <main className="look-plain min-h-screen overflow-y-auto bg-[radial-gradient(circle_at_top,rgba(236,72,153,0.16),transparent_30%),radial-gradient(circle_at_20%_20%,rgba(249,115,22,0.12),transparent_24%),var(--bg-deep)] text-[var(--text-primary)]">
       <div className="mx-auto flex min-h-screen max-w-7xl flex-col px-4 py-6 sm:px-6 lg:px-8">
         <header className="flex flex-wrap items-center justify-between gap-4">
           <a

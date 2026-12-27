@@ -122,7 +122,7 @@ export const HARNESS_NOT_READY_SENTENCE =
   "The coding harness on this ClawBox is not ready: it could not get a model to answer."
   + " This is a problem with the device, not with the task."
   + " Check that ClawBox AI is connected and that your plan covers the model the harness asks for"
-  + " (Settings → AI Models), then start the run again.";
+  + " (Settings → AI), then start the run again.";
 
 /**
  * The record's `error` for a run that died because the harness is not ready:

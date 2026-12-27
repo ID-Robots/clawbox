@@ -2499,7 +2499,7 @@ record = read_record(state_path)
 if record is None:
     print("[register-mcp] WARN: the background-job record (data/background-optouts.json) exists but"
           " cannot be read; the Hermes background jobs are left exactly as they are and nothing is"
-          " recorded. Settings -> Harness switches each of them.", file=sys.stderr)
+          " recorded. Settings -> Advanced -> What it does by itself switches each of them.", file=sys.stderr)
     raise SystemExit(0)
 seeded, generation = record
 # A done box pays one small file read and nothing else — no YAML load, no

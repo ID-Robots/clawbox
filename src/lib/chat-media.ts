@@ -454,6 +454,11 @@ export function isAudioMedia(source: string): boolean {
   return AUDIO_EXT_RE.test(bare);
 }
 
+/** The sound files a person sent with one message, as the player's URLs. Every one: a cap is for replies. */
+export function ownAudio(paths: string[]): string[] {
+  return [...new Set(paths.filter((path) => isAudioMedia(path)).map((path) => mediaUrl(path)))];
+}
+
 /** Spoken replies kept per message. */
 const MAX_AUDIO_PER_MESSAGE = 4;
 
@@ -567,16 +572,17 @@ function displayName(source: string): string {
  * dies on the first refresh and so could never satisfy "still there after a
  * reboot".
  *
- * A non-image attachment has nothing to render, so its BASENAME comes back
- * separately for the caller to show the way the live composer does. Dropping
+ * A sound file goes the same way, to the player (`audio`). Any other attachment
+ * has nothing to render, so its BASENAME comes back separately for the caller to show the way the live composer does. Dropping
  * the line outright would leave a caption like "summarise this" pointing at
  * nothing; keeping the line would print the absolute path.
  */
 export function splitUserAttachments(
   raw: string,
-): { text: string; images: string[]; files: string[] } {
-  if (!raw.includes("[Attached file:") && !raw.includes("[Attached image:")) return { text: raw, images: [], files: [] };
+): { text: string; images: string[]; audio: string[]; files: string[] } {
+  if (!raw.includes("[Attached file:") && !raw.includes("[Attached image:")) return { text: raw, images: [], audio: [], files: [] };
   const images: string[] = [];
+  const audio: string[] = [];
   const files: string[] = [];
   const kept: string[] = [];
   for (const line of raw.split("\n")) {
@@ -587,8 +593,9 @@ export function splitUserAttachments(
       continue;
     }
     if (isImageMedia(source)) images.push(mediaUrl(source));
+    else if (isAudioMedia(source)) audio.push(mediaUrl(source));
     else files.push(displayName(source));
   }
   const text = kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
-  return { text, images, files };
+  return { text, images, audio: [...new Set(audio)], files };
 }

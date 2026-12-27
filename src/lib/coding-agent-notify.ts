@@ -905,7 +905,7 @@ export type AnthropicLimitNotice =
 export function buildAnthropicLimitNotice(notice: AnthropicLimitNotice, timeZone?: string): string {
   if (notice.kind === "switched") {
     const why = notice.reason === "auth"
-      ? `was refused by Anthropic and needs to be signed in again (Settings → Providers)`
+      ? `was refused by Anthropic and needs to be signed in again (Settings → AI)`
       : notice.resetAt !== null
         ? `hit its usage limit (back at ${formatResetClock(notice.resetAt, timeZone)})`
         : "hit its usage limit";
@@ -931,9 +931,9 @@ export function buildCloudBudgetNotice(status: CloudBudgetStatus): string {
   const share = status.capEur > 0 ? Math.round((status.spentEur / status.capEur) * 100) : 100;
   const head = `Coding Agent cloud budget: ${eur(status.spentEur)} of ${eur(status.capEur)} spent in ${status.month} (${share}%).`;
   if (status.level === "capped") {
-    return `${head} No new EC2 machines start this month; running ones stop once their current task ends. Raise the cap in Coding Agent Settings → Machines.`;
+    return `${head} No new EC2 machines start this month; running ones stop once their current task ends. Raise the cap in the Coding Agent app → Settings → Remote machines.`;
   }
-  return `${head} Forecast for the month: ${eur(status.forecastEur)}. At the cap no new EC2 machines start. Coding Agent Settings → Machines has the cap and the prices.`;
+  return `${head} Forecast for the month: ${eur(status.forecastEur)}. At the cap no new EC2 machines start. The Coding Agent app → Settings → Remote machines has the cap and the prices.`;
 }
 
 /**
@@ -980,10 +980,10 @@ export type KeptWorkNotice =
 export function buildKeptWorkNotice(notice: KeptWorkNotice): string {
   if (notice.kind === "budget") {
     return `Unfinished work of ${notice.tasks === 1 ? "a coding task" : `${notice.tasks} coding tasks`} is kept on EC2 and waits: there is no cloud budget left this month, so nothing is started to fetch it.`
-      + " It is fetched once there is budget again. Coding Agent Settings → Machines has the cap.";
+      + " It is fetched once there is budget again. The Coding Agent app → Settings → Remote machines has the cap.";
   }
   return `${notice.teamId}: ClawBox could not fetch the work of ${notice.taskId} from "${notice.machine}" and has stopped trying.`
-    + " Its EC2 instance is kept and its disk costs money: copy the work off, or remove the machine in Coding Agent Settings → Machines to discard it.";
+    + " Its EC2 instance is kept and its disk costs money: copy the work off, or remove the machine in the Coding Agent app → Settings → Remote machines to discard it.";
 }
 
 export async function announceKeptWork(notice: KeptWorkNotice): Promise<void> {

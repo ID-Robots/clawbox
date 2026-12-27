@@ -208,8 +208,8 @@ export function registerLocalAiTools(reg: Registrar): void {
           ? { local_memory_search: `not offered on this box: ${embed?.detail ?? "it needs the real ClawBox."} There is nothing to install or download for it here.` }
           : {}),
         guidance: missing.length
-          ? `Not installed here: ${missing.join(", ")}. The owner installs an engine with Install in Settings → Local AI — it runs as root and downloads the model, so the ClawBox takes it only from them and there is no tool for it. Tell them what it would give them and where the button is.`
-          : "Installing, removing or switching engines is the owner's, in Settings → Local AI; there is no tool for it.",
+          ? `Not installed here: ${missing.join(", ")}. The owner installs an engine with Install in Settings → AI → AI on this box — it runs as root and downloads the model, so the ClawBox takes it only from them and there is no tool for it. Tell them what it would give them and where the button is.`
+          : "Installing, removing or switching engines is the owner's, in Settings → AI → AI on this box; there is no tool for it.",
       });
     },
   );

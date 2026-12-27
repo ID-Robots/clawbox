@@ -502,7 +502,7 @@ export async function settlePrompt(prompt: ApprovalPrompt, approve: boolean): Pr
       const text =
         dropped.reason === "gone"
           ? staleTapAnswer(prompt.draftId)
-          : "That draft changed after this message was posted, so it was NOT deleted. Handle it in Settings → Email.";
+          : "That draft changed after this message was posted, so it was NOT deleted. Handle it in Settings → Chat apps and email → Email.";
       return { outcome: dropped.reason === "gone" ? "gone" : "changed", answer: text, note: text };
     }
     recordOutcome(dropped.draft, "rejected");
@@ -530,7 +530,7 @@ export async function settlePrompt(prompt: ApprovalPrompt, approve: boolean): Pr
     const text =
       claim.reason === "gone"
         ? staleTapAnswer(prompt.draftId)
-        : "That draft changed after this message was posted, so it was NOT sent. Approve it in Settings → Email.";
+        : "That draft changed after this message was posted, so it was NOT sent. Approve it in Settings → Chat apps and email → Email.";
     return { outcome: claim.reason === "gone" ? "gone" : "changed", answer: text, note: text };
   }
 
@@ -652,7 +652,7 @@ function refused(status: number, code: string, error: string): ApprovalAnswer {
 }
 
 /** Said in the row of a queued e-mail longer than the view shows, and when one is approved anyway. */
-const TOO_LONG_NOTE = "This e-mail is too long to show here in full: read and approve it in Settings → Email, or reject it here.";
+const TOO_LONG_NOTE = "This e-mail is too long to show here in full: read and approve it in Settings → Chat apps and email → Email, or reject it here.";
 
 /** The whole message as the row shows it. */
 function sendDetail(draft: Pick<PendingEmailView, "to" | "subject" | "body">): string {

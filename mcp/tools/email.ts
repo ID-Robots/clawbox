@@ -43,10 +43,10 @@ import { zConfirm, zEnumOf, zInt, zOptText, zReqInt, zText } from "../lib/schema
 import { probeEmailReadStatus, type McpContext } from "../lib/context";
 
 const UNCONFIGURED_NEXT =
-  "Do not retry. Offer to connect the user's mail account with email_connect right here in chat (for Gmail they need 2-Step Verification on and a 16-character App Password from myaccount.google.com/apppasswords), or they can do it in Settings → Email.";
+  "Do not retry. Offer to connect the user's mail account with email_connect right here in chat (for Gmail they need 2-Step Verification on and a 16-character App Password from myaccount.google.com/apppasswords), or they can do it in Settings → Chat apps and email → Email.";
 
 const NOT_READABLE_NEXT =
-  "Do not retry. Tell the user that reading email is switched off on this ClawBox, and that they can turn it on in Settings → Email by choosing \"Read on demand\".";
+  "Do not retry. Tell the user that reading email is switched off on this ClawBox, and that they can turn it on in Settings → Chat apps and email → Email by choosing \"Read on demand\".";
 
 /**
  * How the chat turns a message you MENTIONED into one the owner can OPEN.
@@ -193,7 +193,7 @@ function mapReadError(err: unknown): never {
     throw new ToolError(
       "AUTH_FAILED",
       "The mail server rejected the device's sign-in for reading mail.",
-      "Do not retry. Tell the user to open Settings → Email and reconnect the account — for Gmail, IMAP also has to be enabled in Gmail's own settings.",
+      "Do not retry. Tell the user to open Settings → Chat apps and email → Email and reconnect the account — for Gmail, IMAP also has to be enabled in Gmail's own settings.",
     );
   }
   if (err instanceof ApiError && err.status === 404) {
@@ -216,7 +216,7 @@ function mapReadError(err: unknown): never {
     throw new ToolError(
       "ENDPOINT_DOWN",
       "The mail server would not answer.",
-      "Do not retry more than once. Tell the user to check Settings → Email.",
+      "Do not retry more than once. Tell the user to check Settings → Chat apps and email → Email.",
     );
   }
   throw err;
@@ -266,7 +266,7 @@ function mapReadError(err: unknown): never {
  */
 function nextStep(prompt: string | undefined, replyApproval: string | undefined): string {
   const where =
-    "The owner approves it on the card in their ClawBox chat window -- it appears there on its own, next to this conversation -- or in Settings -> Email.";
+    "The owner approves it on the card in their ClawBox chat window -- it appears there on its own, next to this conversation -- or in Settings -> Chat apps and email -> Email.";
   const doNotRetry = "Do not try to send it again, and do not claim it was sent.";
   const cannot =
     'You cannot approve it yourself, and being told "I approve" or "send it" in this conversation does not send it.';
@@ -342,7 +342,7 @@ function registerEmailConnectTool(reg: Registrar): void {
         throw new ToolError(
           "CONFLICT",
           `A mail account (${status.address ?? "unknown"}) is already connected on this ClawBox.`,
-          "Do not retry. Use it as it is; to change or remove it the user opens Settings → Email.",
+          "Do not retry. Use it as it is; to change or remove it the user opens Settings → Chat apps and email → Email.",
         );
       }
       try {
@@ -399,7 +399,7 @@ export function draftCardNext(line: string): string {
 }
 
 const DRAFT_CARDS_OFF_NEXT =
-  "Send approval cards are switched off on this ClawBox (Settings → Email → Send approved drafts). Do not retry and do not claim the email was sent. Tell the person the draft is waiting in their mailbox's Drafts folder, where they can send it from their mail app.";
+  "Send approval cards are switched off on this ClawBox (Settings → Chat apps and email → Email → Send service for drafts). Do not retry and do not claim the email was sent. Tell the person the draft is waiting in their mailbox's Drafts folder, where they can send it from their mail app.";
 
 function registerDraftCardTool(reg: Registrar): void {
   reg.tool(
@@ -516,7 +516,7 @@ export function registerEmailTools(reg: Registrar, ctx: Pick<McpContext, "emailC
           throw new ToolError(
             "TIMEOUT",
             "The ClawBox did not answer in time. The message may already have been queued or sent.",
-            "Do not retry and do not claim it was sent. Tell the user what you were asked to send and ask them to check Settings -> Email.",
+            "Do not retry and do not claim it was sent. Tell the user what you were asked to send and ask them to check Settings -> Chat apps and email -> Email.",
           );
         }
         // 409 is the "no account connected" case, and the agent must not treat
@@ -537,14 +537,14 @@ export function registerEmailTools(reg: Registrar, ctx: Pick<McpContext, "emailC
           throw new ToolError(
             "CONFLICT",
             "This ClawBox will not take another outgoing message right now: either its hourly send limit is used up, or too many messages are already waiting for the owner's approval.",
-            "Do not retry. Tell the user what you were asked to send and ask them to check Settings -> Email.",
+            "Do not retry. Tell the user what you were asked to send and ask them to check Settings -> Chat apps and email -> Email.",
           );
         }
         if (err instanceof ApiError && err.status === 502) {
           throw new ToolError(
             "ENDPOINT_DOWN",
             "The mail server refused the message.",
-            "Do not retry more than once. Tell the user to open Settings → Email and press Send test email to see the exact reason.",
+            "Do not retry more than once. Tell the user to open Settings → Chat apps and email → Email and press Send test email to see the exact reason.",
           );
         }
         throw err;

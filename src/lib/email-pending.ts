@@ -392,7 +392,7 @@ export function queuePending(input: { to: string[]; subject: string; body: strin
     return {
       ok: false,
       reason: "full",
-      error: `${MAX_PENDING} messages are already waiting for approval. Approve or delete some in Settings → Email first.`,
+      error: `${MAX_PENDING} messages are already waiting for approval. Approve or delete some in Settings → Chat apps and email → Email first.`,
     };
   }
 
