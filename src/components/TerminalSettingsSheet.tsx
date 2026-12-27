@@ -44,7 +44,8 @@ export default function TerminalSettingsSheet({ onClose }: { onClose: () => void
   const panelRef = useRef<HTMLDivElement>(null);
   const [mac] = useState(() => isMacPlatform());
   const [shells, setShells] = useState<ShellsAnswer | null>(null);
-  const [cwdDraft, setCwdDraft] = useState(settings.cwd);
+  // The folder as typed; null until it is, so the saved one shows (and stays).
+  const [cwdDraft, setCwdDraft] = useState<string | null>(null);
   const set = useCallback((patch: Partial<TerminalSettings>) => updateTerminalSettings(patch), []);
 
   // The keyboard comes into the sheet when it opens.
@@ -64,7 +65,9 @@ export default function TerminalSettingsSheet({ onClose }: { onClose: () => void
   }, []);
 
   const commitCwd = useCallback(() => {
+    if (cwdDraft === null) return;
     if (cwdDraft.trim() !== settings.cwd) set({ cwd: cwdDraft.trim() });
+    setCwdDraft(null);
   }, [cwdDraft, settings.cwd, set]);
 
   // A folder typed and not yet left is kept too: closing the sheet is leaving it.
@@ -218,7 +221,7 @@ export default function TerminalSettingsSheet({ onClose }: { onClose: () => void
             </Row>
             <Row label={words.cwd} stack>
               <Field
-                label={words.cwd} quiet type="text" value={cwdDraft} placeholder={tr("terminal.settings.cwdPlaceholder", "~ (home folder)")} spellCheck={false} autoCapitalize="off" autoCorrect="off" testId="terminal-cwd"
+                label={words.cwd} quiet type="text" value={cwdDraft ?? settings.cwd} placeholder={tr("terminal.settings.cwdPlaceholder", "~ (home folder)")} spellCheck={false} autoCapitalize="off" autoCorrect="off" testId="terminal-cwd"
                 onChange={(e) => setCwdDraft(e.target.value)} onBlur={commitCwd} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitCwd(); } }}
               />
             </Row>
@@ -234,7 +237,7 @@ export default function TerminalSettingsSheet({ onClose }: { onClose: () => void
           {saveFailed
             ? <span role="status">{tr("terminal.settings.saveFailed", "Not saved to this box — the change lasts until the page reloads")}</span>
             : <span>{tr("terminal.settings.savedPerUser", "Saved to your ClawBox preferences")}</span>}
-          <Button small disabled={isDefault} onClick={() => { resetTerminalSettings(); setCwdDraft(""); }} testId="terminal-settings-reset">{tr("terminal.settings.reset", "Reset to defaults")}</Button>
+          <Button small disabled={isDefault} onClick={() => { resetTerminalSettings(); setCwdDraft(null); }} testId="terminal-settings-reset">{tr("terminal.settings.reset", "Reset to defaults")}</Button>
         </div>
       </div></div>
     </div>
