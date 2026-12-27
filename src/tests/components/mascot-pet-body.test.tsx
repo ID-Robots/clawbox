@@ -519,6 +519,8 @@ describe("edition gating", () => {
       }
       const frames = [...seen].map((v) => Math.abs(Math.round(parseFloat(v) / 56))).sort((a, b) => a - b);
       expect(frames).toEqual([0, 1, 2, 3, 4, 5]);
+      // It stands as still as the crab: one stir about every ten seconds.
+      expect(EGG_IDLE_STEPS.filter(([frame]) => frame === 0)).toEqual([[0, BLINK_EVERY_MS]]);
     } finally {
       vi.useRealTimers();
     }
