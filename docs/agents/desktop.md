@@ -55,7 +55,7 @@ The desktop shell: windows, shelf, launcher, tray, mascot and pets, notices and 
 
 ## The assistant's hands (TASK-4062)
 
-"Pin the chat to the left", "Files next to it", "move that icon": what the mouse does on the desktop layer the assistant does through `ui_state`, `ui_arrange`, `ui_open_app` and `clawdle_open`, by the functions the mouse uses. No second window system, no simulated pointer.
+"Pin the chat to the left", "Files next to it", "move that icon": what the mouse does on the desktop layer the assistant does through `ui_desktop_state`, `ui_desktop_arrange`, `ui_open_app` and `clawdle_open`, by the functions the mouse uses. No second window system, no simulated pointer.
 
 - **The way there and back** (`src/lib/desktop-line.ts`): every visible desktop keeps one `POST /setup-api/desktop/line` open (`useDesktopLine`; 20 s, then again), under the person signed in to it. `POST /setup-api/desktop/act`, the assistant's bearer only, hands a command to the desktop its user TOUCHED LAST and answers with that page's own word, or `no_desktop`, `in_background`, `no_answer`, `whose_desktop`; the others open are named in the answer. In memory, one book per server. The ring (`pending-actions.ts`) stays for what every desktop should show. Another command that needs an answer back is one more `action`, not another route.
 - **Whose desktop** (`src/lib/desktop-asker.ts`): a tool call carries no person. One person on the box, or an organisation's box: the owner. Otherwise the turns running now say who is talking, and two people at once move nothing.

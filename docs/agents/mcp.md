@@ -33,7 +33,7 @@ of them kept failing.
     `telegram_status`, `email_send`, `wifi_scan`, `wifi_status`, `vnc_status`,
     `preferences_get`, `preferences_set`, `ui_open_app` (with `run_id` /
     `team_id` / `project_id` for the `coding` app, and `state` / `side` /
-    `monitor` for any), `ui_state` and `ui_arrange` (the user's desktop seen and
+    `monitor` for any), `ui_desktop_state` and `ui_desktop_arrange` (the user's desktop seen and
     moved: chat, windows, icons, bar; desktop.md, "The assistant's hands"), `ui_open_card` (`new_app`: the chat's Create card, an
     `open_card` ring action `page.tsx` opens the chat for), `ui_list_apps`,
     `ui_notify`, `app_uninstall`, `webapp_create`, `webapp_update`,

@@ -139,7 +139,7 @@ ClawBox adds no web tools on this harness. Reach the web with whatever your Herm
 ### 📲 UI control
 
 - `ui_open_app` — pop a window onto the desktop
-- `ui_state` / `ui_arrange` — see the desktop; pin, move or close the chat, windows and icons when asked
+- `ui_desktop_state` / `ui_desktop_arrange` — see the desktop; pin, move or close the chat, windows and icons when asked
 - `ui_list_apps` — see what's installed
 - `ui_notify` — toast messages
 

@@ -10,7 +10,7 @@
  * approves, pays, sends or changes a setting.
  */
 
-/** `ui_arrange`'s actions, in the order the tool lists them. */
+/** `ui_desktop_arrange`'s actions, in the order the tool lists them. */
 export const ARRANGE_ACTIONS = [
   "chat_open", "chat_close", "chat_place", "chat_new_tab", "chat_tab",
   "window_front", "window_place", "window_minimize", "window_maximize", "window_restore", "window_close", "window_new",

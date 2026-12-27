@@ -54,7 +54,7 @@ The Chromium window is visible on the ClawBox desktop (accessible via the VNC vi
 | Tool | Purpose |
 |---|---|
 | `ui_open_app` | Open a built-in ClawBox desktop app. Call `ui_list_apps` for the ids that exist on THIS device — the set differs by harness, and the chat window is `clawbox`, not `chat`. Two to know: `coding` is the Coding Agent app (see below), and `browser` is the Browser *Setup* panel — not for real web browsing, use the `browser_*` tools instead (see Browser section above) |
-| `ui_state` / `ui_arrange` | See the user's desktop, and arrange it when they ask: pin the chat left or right, float, open or close it; place, snap, minimize or close windows, two side by side; move icons, pin to the bar. Say what the tool answered |
+| `ui_desktop_state` / `ui_desktop_arrange` | See the user's desktop, and arrange it when they ask: pin the chat left or right, float, open or close it; place, snap, minimize or close windows, two side by side; move icons, pin to the bar. Say what the tool answered |
 | `ui_list_apps` | What is on THIS desktop: the built-in apps for this harness, the apps the user installed or you built (`installed-<id>`), and on Hermes the agent skills too |
 | `ui_notify` | Show a toast notification on the ClawBox desktop |
 | `app_search` | Search the ClawBox App Store |

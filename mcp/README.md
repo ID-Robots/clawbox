@@ -439,7 +439,7 @@ the same way the shelf shield publishes no verdict for one.
 with no `DISPLAY`, and the desktop is the VNC Xvfb, not `:0`.
 
 ### Desktop, apps and building
-`ui_open_app` · `ui_state` · `ui_arrange` · `ui_list_apps` · `ui_notify` · `app_search`* · `app_install`* ·
+`ui_open_app` · `ui_desktop_state` · `ui_desktop_arrange` · `ui_list_apps` · `ui_notify` · `app_search`* · `app_install`* ·
 `app_uninstall` · `webapp_create` · `webapp_update` · `code_project_init` ·
 `code_project_list` · `code_project_build` · `code_project_delete` (needs
 `confirm: true`)  &nbsp;&nbsp;*(\* OpenClaw only)*
@@ -450,8 +450,8 @@ team, or that project's page. "Show me the run" is one call. For any app it
 takes how the window should stand: `state` (normal, maximized, minimized),
 `side` and `monitor`; `clawdle_open` takes the same three.
 
-`ui_state` reads the user's desktop (windows, the chat and its tabs, icons, bar,
-monitors, with places and sizes) and `ui_arrange` moves it: one tool with an
+`ui_desktop_state` reads the user's desktop (windows, the chat and its tabs, icons, bar,
+monitors, with places and sizes) and `ui_desktop_arrange` moves it: one tool with an
 `action`, because every tool's text rides in every turn of the local model. These
 and `ui_open_app` go through `askDesktop` (`mcp/lib/desktop.ts`,
 `POST /setup-api/desktop/act`): they reach the one desktop their user touched
