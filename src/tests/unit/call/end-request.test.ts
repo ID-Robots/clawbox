@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asksToEndCall } from "@/lib/call/end-request";
+import { asksToEndCall, saysOnlyGoodbye } from "@/lib/call/end-request";
 
 /** "Close the call" in the owner's finished sentence: the request itself, in every language of the interface, and nothing near it. */
 
@@ -46,5 +46,22 @@ describe("asksToEndCall", () => {
     for (const word of ["bye ", "ok ", "thank you ", "好好的好了", "моля те "]) asksToEndCall(`${word.repeat(400).slice(0, 150)}x`);
     // A rule that tries every way through the line takes minutes; a slow machine does not.
     expect(performance.now() - from).toBeLessThan(5_000);
+  });
+});
+
+describe("saysOnlyGoodbye", () => {
+  it("hears a goodbye without a word about ending anything, in every language", () => {
+    for (const line of [
+      "OK, Mum, bye-bye, see you tomorrow.", "Чао, мамо, до утре!", "Tschüss Mama, bis morgen.", "Adiós, mamá.", "Au revoir maman, à demain.",
+      "Ciao mamma, a domani.", "Doei mam, tot morgen.", "Hej då, mamma.", "じゃあね、また明日。", "妈妈再见，明天见。",
+    ]) expect(saysOnlyGoodbye(line), line).toBe(true);
+  });
+
+  it("leaves everything else to the assistant", () => {
+    for (const line of [
+      "", "Yes, please.", "We are done here, you may go ahead and disconnect us.", "Finish this call, goodbye.", "Чао, прекъсни връзката.", "Tschüss, trenn die Verbindung.",
+      "Adiós, corta la comunicación.", "Au revoir, coupe la communication.", "Ciao, chiudi pure.", "Doei, verbreek de verbinding.", "Hej då, koppla ner.",
+      "さようなら、通話を終わりにして。", "再见，结束吧。", "What does goodbyes mean?",
+    ]) expect(saysOnlyGoodbye(line), line).toBe(false);
   });
 });

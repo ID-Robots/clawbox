@@ -26,7 +26,7 @@ import {
 } from "@/lib/call/engine";
 import { createOpenclawLiveEngine } from "@/lib/call/engine-openclaw-live";
 import { createSimpleCallEngine } from "@/lib/call/engine-simple";
-import { asksToEndCall } from "@/lib/call/end-request";
+import { asksToEndCall, saysOnlyGoodbye } from "@/lib/call/end-request";
 import { createCallTones, type CallTones } from "@/lib/call/tones";
 import type { EndedCall } from "@/lib/call/ended-call";
 import { uuid } from "@/lib/chat-history-cache";
@@ -61,9 +61,10 @@ export interface CallHost {
   engineNow?(sessionKey: string): Promise<{ engine?: CallEngineId; voice: CallVoice; clears?: number } | { refused: CallErrorCode } | null>;
   /**
    * Lets the box know that this call is up, until the returned function says
-   * that it is over. `onEndAsked`: the assistant was asked to end it.
+   * that it is over. `onEndAsked`: the assistant was asked to end it; false
+   * when the call goes on.
    */
-  holdLine?(call: { callId: string; sessionKey: string }, onEndAsked: () => void): () => void;
+  holdLine?(call: { callId: string; sessionKey: string }, onEndAsked: () => boolean): () => void;
   /** A turn the call sent has settled in `sessionKey`. */
   onTurnSettled?(sessionKey: string): void;
   onEnded(call: EndedCall): void;
@@ -158,8 +159,23 @@ interface LiveCall {
   connected: boolean;
   /** The owner asked for the end: they are heard no more, and only the goodbye is waited for. */
   leaving: boolean;
+  /** How many lines there were when an end was refused because the owner had only said goodbye. */
+  askedBackAt: number | null;
   lines: EndedCall["lines"];
   cleanups: (() => void)[];
+}
+
+/**
+ * Whether the owner's last words are a goodbye and nothing more, whatever the
+ * assistant has said since. Not when they are the first since the page said so
+ * (`askedBackAt`): "yes, bye" is the answer to "shall I end the call?".
+ */
+function onlySaidGoodbye({ lines, askedBackAt }: LiveCall): boolean {
+  const to = lines.findLastIndex((line) => line.role === "user") + 1;
+  const from = lines.slice(0, to).findLastIndex((line) => line.role !== "user") + 1;
+  const isAnswer = askedBackAt !== null && from >= askedBackAt
+    && !lines.slice(askedBackAt, from).some((line) => line.role === "user");
+  return !isAnswer && saysOnlyGoodbye(lines.slice(from, to).map((line) => line.text).join(" "));
 }
 
 export function useCall(options: UseCallOptions): CallControls {
@@ -266,6 +282,7 @@ export function useCall(options: UseCallOptions): CallControls {
       startedAt,
       connected: false,
       leaving: false,
+      askedBackAt: null,
       lines: [],
       cleanups: [],
     };
@@ -310,7 +327,15 @@ export function useCall(options: UseCallOptions): CallControls {
       }
     };
 
-    const letGo = host.holdLine?.({ callId: uuid(), sessionKey: call.sessionKey }, () => { if (mine()) leave(); });
+    const letGo = host.holdLine?.({ callId: uuid(), sessionKey: call.sessionKey }, () => {
+      if (!mine()) return true;
+      if (onlySaidGoodbye(call)) {
+        call.askedBackAt = call.lines.length;
+        return false;
+      }
+      leave();
+      return true;
+    });
     if (letGo) call.cleanups.push(letGo);
     const asked = host.engineNow?.(call.sessionKey).catch(() => null) ?? null;
     void (async () => {

@@ -427,6 +427,8 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
           throw new ToolError("NOT_FOUND", "No call was ended: no voice call is open on this ClawBox.", "Tell the owner that no call is open. If they still see one, its red End button closes it.");
         case "several_calls":
           throw new ToolError("CONFLICT", "No call was ended: calls are open on more than one screen, and which one is meant is not known.", "Tell the owner to press the red End button on the call they mean.");
+        case "only_goodbye":
+          throw new ToolError("CONFLICT", "The call stays open: the owner said a goodbye, perhaps to somebody in the room, and nothing about ending the call.", "Ask the owner in one short sentence whether to end the call. If they say yes, call this again; the End button of the call works too.");
         default:
           throw new ToolError("TIMEOUT", "The call was NOT confirmed as ended: its page did not answer.", button);
       }
