@@ -54,7 +54,9 @@ export default function Telegram(props: PageProps) {
             {tg.tgApproved.map((one) => <Row key={one.id} icon="person" label={one.name || one.id} help={one.name ? one.id : undefined} />)}
             {tg.tgApproved.length === 0 && <Row label={<span style={{ color: "var(--k-ink-3)" }}>{t("settings.pairingNoApproved")}</span>} />}
             {tg.tgPending?.map((one, i) => (
-              <Row key={one.code || one.id || i} icon="person_add" label={one.name || one.id || one.code || `#${i + 1}`} help={t("settings.pairingPending")}>
+              <Row key={one.code || one.id || i} icon="person_add" label={one.name || one.id || one.code || `#${i + 1}`}
+                // Two people can have one name: what tells them apart is beside it.
+                help={[one.name && (one.id || one.code), t("settings.pairingPending")].filter(Boolean).join(" · ")}>
                 {one.code && <Button small disabled={tg.tgApproving} onClick={() => void tg.approvePairingCode(one.code!)}>{t("settings.pairingApprove")}</Button>}
               </Row>
             ))}

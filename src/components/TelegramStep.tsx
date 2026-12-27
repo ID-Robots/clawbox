@@ -39,10 +39,10 @@ const CONTROL_TRANSITION =
 const PRIMARY_SURFACE = {
   on: {
     backgroundImage:
-      "linear-gradient(135deg, var(--coral-bright) 0%, var(--coral-dark) 100%)",
+      "var(--q-main, linear-gradient(135deg, var(--coral-bright) 0%, var(--coral-dark) 100%))",
     border: "1px solid transparent",
-    boxShadow: "0 4px 20px var(--shadow-coral-mid)",
-    color: "#fff",
+    boxShadow: "var(--q-glow, 0 4px 20px var(--shadow-coral-mid))",
+    color: "var(--q-on-main, #fff)",
   },
   off: {
     backgroundImage: "none",

@@ -67,8 +67,9 @@ export interface HermesConfigPatchResult {
   fallbackReason?: string;
 }
 
-export function hermesConfigPath(): string {
-  return path.join(hermesHome(), "config.yaml");
+/** The box's own config.yaml, or the one of the Hermes home (a profile) named. */
+export function hermesConfigPath(home: string = hermesHome()): string {
+  return path.join(home, "config.yaml");
 }
 
 const CONFIG_MODE = 0o600;
@@ -260,6 +261,15 @@ export async function patchHermesConfig(patch: HermesConfigPatch): Promise<Herme
     return { mode: "cli", backupPath: null, fallbackReason };
   };
 
+  return queueHermesConfigWrite(run);
+}
+
+/**
+ * Take a turn among this process's config.yaml writes. For a write that is not
+ * a patch: a script of ours that rewrites the file (TASK-3994). Never call
+ * {@link patchHermesConfig} inside `run` — it would wait for itself.
+ */
+export function queueHermesConfigWrite<T>(run: () => Promise<T>): Promise<T> {
   const result = writeChain.then(run, run);
   // Keep the chain alive whatever this call does, so one failure does not
   // wedge every later write.
@@ -342,10 +352,10 @@ export type HermesConfigRead =
   | { state: "absent" }
   | { state: "unreadable" };
 
-export async function resolveHermesConfigValue(key: string): Promise<HermesConfigRead> {
+export async function resolveHermesConfigValue(key: string, home?: string): Promise<HermesConfigRead> {
   let text: string;
   try {
-    ({ text } = await readConfigText(hermesConfigPath()));
+    ({ text } = await readConfigText(hermesConfigPath(home)));
   } catch (err) {
     // ENOENT/ENOTDIR never reach here — readConfigText answers them with an
     // empty file, which is genuinely "nothing configured".
@@ -363,11 +373,12 @@ export async function resolveHermesConfigValue(key: string): Promise<HermesConfi
   }
 }
 
-export async function readHermesConfigValue(key: string): Promise<string | null> {
+/** `home`: a Hermes profile's own config.yaml (an agent role's) instead of the box's. */
+export async function readHermesConfigValue(key: string, home?: string): Promise<string | null> {
   // `null` means "unset" to every caller (hermes-local-ai reads it as "this
   // leaf is not a scalar" and as "not applied yet"), and this signature has no
   // other state to give them. A caller that needs the rest asks
   // `resolveHermesConfigValue` instead; the failure is logged there either way.
-  const read = await resolveHermesConfigValue(key);
+  const read = await resolveHermesConfigValue(key, home);
   return read.state === "value" ? read.value : null;
 }

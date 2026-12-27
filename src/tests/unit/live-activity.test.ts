@@ -160,9 +160,9 @@ describe("Hermes: the desktop chat's live turns", () => {
   it("rows the owner's turns as `main` with the chat's own Stop, and a member's without one", () => {
     const rows = hermesTurnRows(
       [
-        { sessionKey: "desktop", startedAt: NOW - 3_000, activity: { event: "tool", data: { kind: "tool", phase: "start", id: "t1", name: "web_search" } } },
-        { sessionKey: "desktop-0123456789ab", startedAt: NOW - 4_000, activity: { event: "status", data: { text: "Thinking it over" } } },
-        { sessionKey: "desktop-user-ivan", startedAt: NOW - 1_000, activity: { event: "status", data: { text: "Reading mail" } } },
+        { sessionKey: "desktop", turnId: "t-1", startedAt: NOW - 3_000, activity: { event: "tool", data: { kind: "tool", phase: "start", id: "t1", name: "web_search" } } },
+        { sessionKey: "desktop-0123456789ab", turnId: "t-2", startedAt: NOW - 4_000, activity: { event: "status", data: { text: "Thinking it over" } } },
+        { sessionKey: "desktop-user-ivan", turnId: "t-3", startedAt: NOW - 1_000, activity: { event: "status", data: { text: "Reading mail" } } },
       ],
       { viewer: OWNER },
     );
@@ -175,14 +175,14 @@ describe("Hermes: the desktop chat's live turns", () => {
       state: "running",
       step: "web_search",
       startedAt: NOW - 3_000,
-      stop: { kind: "hermes", sessionKey: "desktop" },
+      stop: { kind: "hermes", sessionKey: "desktop", turnId: "t-1" },
     });
-    expect(rows[1]).toMatchObject({ step: "Thinking it over", stop: { kind: "hermes", sessionKey: "desktop-0123456789ab" } });
+    expect(rows[1]).toMatchObject({ step: "Thinking it over", stop: { kind: "hermes", sessionKey: "desktop-0123456789ab", turnId: "t-2" } });
     expect(rows[2]).toMatchObject({ agent: "main", step: null, stop: null });
   });
 
   it("names a member of staff's own profile as the agent on an organisation box", () => {
-    const [row] = hermesTurnRows([{ sessionKey: "desktop-user-ivan", startedAt: NOW }], { viewer: OWNER, orgMode: true });
+    const [row] = hermesTurnRows([{ sessionKey: "desktop-user-ivan", turnId: "t-1", startedAt: NOW }], { viewer: OWNER, orgMode: true });
     expect(row.agent).toBe("clawbox-staff-ivan");
     expect(row.stop).toBeNull();
   });
@@ -200,7 +200,10 @@ describe("Hermes: the desktop chat's live turns", () => {
       turn.emit("delta", { text: "lo" });
       expect(liveTurnActivity("desktop")).toEqual({ event: "tool", data: { kind: "tool", phase: "start", id: "t1", name: "read_file" } });
       expect(turn.signal.aborted).toBe(false);
-      expect(liveTurnKeys()).toEqual([{ sessionKey: "desktop", startedAt: NOW }]);
+      expect(liveTurnKeys()).toEqual([{ sessionKey: "desktop", startedAt: NOW, turnId: turn.id }]);
+      // A newer turn under the same key is the one the row shows and stops.
+      const next = beginLiveTurn("desktop", { now: NOW + 1 });
+      expect(liveTurnKeys()).toEqual([{ sessionKey: "desktop", startedAt: NOW + 1, turnId: next.id }]);
       await stopLiveTurns("desktop", { waitMs: 1 });
       expect(liveTurnActivity("desktop")).toBeNull();
       expect(liveTurnActivity("desktop-nobody")).toBeNull();
@@ -340,9 +343,9 @@ describe("stop dispatch per kind", () => {
       url: "/setup-api/activity",
       body: { sessionKey: "agent:main:subagent:5f0c" },
     });
-    expect(stopRequestFor(row("chat", { kind: "hermes", sessionKey: "desktop-0123456789ab" }))).toEqual({
+    expect(stopRequestFor(row("chat", { kind: "hermes", sessionKey: "desktop-0123456789ab", turnId: "t-2" }))).toEqual({
       method: "DELETE",
-      url: "/setup-api/hermes/chat?sessionKey=desktop-0123456789ab",
+      url: "/setup-api/hermes/chat?sessionKey=desktop-0123456789ab&turnId=t-2&only=1",
       body: null,
     });
     expect(stopRequestFor(row("coding", { kind: "run", runId: "run-aaaa1111" }))).toEqual({

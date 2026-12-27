@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { APP_WORDS, appTranslations } from "@/lib/app-translations";
+import { newWords } from "@/lib/new-words";
 import { translations } from "@/lib/translations";
 
 /** The apps' new words (TASK-3907): both languages said, the same slots in each, no key said twice. */
@@ -20,12 +21,13 @@ describe("the apps' words", () => {
   });
   it("only rewords keys the app already had, and keeps their slots", () => {
     for (const { fresh, plainer } of APP_WORDS) {
-      // German is one of the languages that keeps the old sentence, so a key it lacks was never there.
+      // German keeps the old sentence, so a reworded key it had no words for was never there.
       for (const [key, [en]] of Object.entries(plainer)) {
+        expect(newWords.de[key], `${key} is an old key: German has its own words for it`).toBeUndefined();
         expect(translations.de[key], `${key} is not an old key`).toBeTruthy();
         expect(slots(en).filter((slot) => !slots(translations.de[key]).includes(slot)), key).toEqual([]);
       }
-      for (const key of Object.keys(fresh)) expect(translations.de[key], `${key} is an old key: it belongs in plainer`).toBeUndefined();
+      for (const key of Object.keys(fresh)) expect(newWords.de[key], `${key} is new: it belongs in new-words`).toBeTruthy();
     }
   });
   it("reaches the merged tables", () => {

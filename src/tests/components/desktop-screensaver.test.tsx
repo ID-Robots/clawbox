@@ -27,7 +27,7 @@ vi.mock("@/components/Screensaver", async (importOriginal) => ({
 
 /**
  * The screensaver setting (TASK-3677): read from the box with the other
- * appearance preferences, shown in Settings → Appearance, saved back.
+ * appearance preferences, shown in Settings → Look and language, saved back.
  */
 
 // Mounts the whole desktop once per case and waits on the 500 ms debounced
@@ -88,7 +88,7 @@ async function openAppearanceSettings() {
   const settings = Array.from(menu.querySelectorAll("button")).find((b) => /settings/i.test(b.textContent || ""));
   expect(settings).toBeTruthy();
   fireEvent.click(settings!);
-  fireEvent.click(await screen.findByRole("button", { name: /appearance/i }, PAINTS_SOON));
+  fireEvent.click(await screen.findByRole("button", { name: /look and language/i }, PAINTS_SOON));
 }
 
 beforeAll(async () => {

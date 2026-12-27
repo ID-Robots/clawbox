@@ -160,9 +160,9 @@ describe("Settings → System, the figures page", () => {
     for (const busy of ["93%", "4%", "51%", "0%", "12%", "7%"]) {
       expect(within(panel).getByText(busy)).toBeInTheDocument();
     }
-    // All three load averages, not just the one-minute figure the aggregate
-    // CPU row already shows.
-    expect(within(panel).getByText(/2\.69 · 2\.10 · 1\.90/)).toBeInTheDocument();
+    // All three load averages stand once, under the processor's own bar.
+    expect(screen.getByText(/2\.69 · 2\.10 · 1\.90/)).toBeInTheDocument();
+    expect(within(panel).queryByText(/2\.69/)).toBeNull();
     // Opening is what makes the box measure it.
     expect(lastStatsQuery().get("perCore")).toBe("1");
     // …and only it. The other block is still shut and still not computed.

@@ -346,7 +346,7 @@ export const primeRadiantWords = words({
   "primeRadiant.usage.allowance.spentAt": ["Your allowance is used up until {at}. Adding documents waits, and the nightly tidy-up skips what needs the model.", "Лимитът ви е изчерпан до {at}. Добавянето на документи чака, а нощното подреждане пропуска това, за което трябва модел."],
   "primeRadiant.usage.allowance.freesUp": ["more from {at}", "отново от {at}"],
   "primeRadiant.usage.allowance.weekly": ["{percent}% of this week's allowance is used", "Използвани са {percent}% от лимита за седмицата"],
-  "primeRadiant.usage.allowance.unread": ["Your allowance could not be read just now. Settings → Providers shows it.", "Лимитът ви не можа да се прочете сега. Вижте го в Настройки → Доставчици."],
+  "primeRadiant.usage.allowance.unread": ["Your allowance could not be read just now. Settings → AI shows it.", "Лимитът ви не можа да се прочете сега. Вижте го в Настройки → AI."],
 
   "primeRadiant.nightly.title": ["Nightly tidy-up", "Нощно подреждане"],
   "primeRadiant.nightly.none": ["It has not run yet.", "Още не е пускано."],
@@ -467,7 +467,7 @@ export const primeRadiantWords = words({
   "primeRadiant.error.unknownBatch": ["That took too long. Drop the files again.", "Отне твърде дълго. Пуснете файловете пак."],
   "primeRadiant.error.vaultUnavailable": ["The wiki could not be read on this box.", "Уикито не можа да се прочете на тази кутия."],
   "primeRadiant.error.verifyFailed": ["The fact could not be confirmed.", "Фактът не можа да се потвърди."],
-  "primeRadiant.error.windowTooSmall": ["The model on this box cannot read enough at once to write pages. Choose a bigger one in Settings → Local AI.", "Моделът на тази кутия не може да прочете достатъчно наведнъж, за да пише страници. Изберете по-голям в Настройки → Локален AI."],
+  "primeRadiant.error.windowTooSmall": ["The model on this box cannot read enough at once to write pages. Choose a bigger one in Settings → AI → AI on this box.", "Моделът на тази кутия не може да прочете достатъчно наведнъж, за да пише страници. Изберете по-голям в Настройки → AI → AI в кутията."],
   "primeRadiant.error.wiringFailed": ["The wiki is ready, but the assistant could not be told about it. Try again.", "Уикито е готово, но асистентът не можа да разбере за него. Опитайте пак."],
   "primeRadiant.error.writeFailed": ["It could not be saved on the box.", "Не можа да се запази на кутията."],
 });

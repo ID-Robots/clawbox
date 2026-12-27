@@ -95,6 +95,7 @@ export const ANTHROPIC_API_KEY_CONFIG_KEY = "anthropic_api_key";
  * already on a run record — it only stops the next caller naming it.
  */
 export const ANTHROPIC_MODELS = [
+  "claude-opus-5-6",
   "claude-opus-5-5",
   "claude-fable-5-2",
   "claude-sonnet-5-5",

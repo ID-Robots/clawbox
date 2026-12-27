@@ -198,3 +198,22 @@ describe("portal-heartbeat — pushHeartbeatTick (periodic liveness)", () => {
     }
   });
 });
+
+describe("portal-heartbeat — getOrCreateDeviceId", () => {
+  it("gives two first callers at once the same id, the one it saved (no /etc/machine-id to read)", async () => {
+    const file = path.join(TEST_ROOT, "data", "cloudflared", "device-id");
+    await fs.rm(file, { force: true });
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+    try {
+      const [a, b] = await Promise.all([heartbeat.getOrCreateDeviceId(), heartbeat.getOrCreateDeviceId()]);
+      expect(a).toMatch(/^dev_[a-f0-9]{16}$/);
+      expect(b).toBe(a);
+      expect((await fs.readFile(file, "utf8")).trim()).toBe(a);
+      expect(await heartbeat.getOrCreateDeviceId()).toBe(a);
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+      await fs.rm(file, { force: true });
+    }
+  });
+});

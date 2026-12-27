@@ -75,6 +75,18 @@ describe("Settings → Appearance and Network expose named, stateful controls", 
     expect(toggle).toHaveAttribute("aria-checked", "true");
   });
 
+  it("offers dark, white and the device's own first, and says which it is on", () => {
+    openAppearance();
+    const choice = screen.getByRole("group", { name: "settings.theme.label" });
+    expect(Array.from(choice.querySelectorAll("button"), (b) => b.textContent)).toEqual(["settings.theme.dark", "settings.theme.light", "settings.theme.system"]);
+    expect(choice.compareDocumentPosition(screen.getAllByTestId("wallpaper-tile")[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("button", { name: "settings.theme.dark" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "settings.theme.light" }));
+    expect(screen.getByRole("button", { name: "settings.theme.light" })).toHaveAttribute("aria-pressed", "true");
+    expect(document.documentElement.dataset.deskTheme).toBe("light");
+    fireEvent.click(screen.getByRole("button", { name: "settings.theme.dark" }));
+  });
+
   it("names the opacity slider", () => {
     openAppearance();
     expect(screen.getByRole("slider", { name: "settings.opacity" })).toHaveValue("50");

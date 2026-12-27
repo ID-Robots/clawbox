@@ -72,7 +72,8 @@ async function shieldHeadline(): Promise<string> {
     { level: 2, name: /You're protected|Protection lapsed|Not protected yet/ },
     { timeout: 5000 },
   );
-  return heading.textContent ?? "";
+  // Without the mark of its tone, which is drawn, not read.
+  return (heading.textContent ?? "").trim();
 }
 
 describe("the ClawKeep shield's age term", () => {

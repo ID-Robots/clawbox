@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 /** What a colour says, the same everywhere: good = works, warn = needs you, bad = danger, busy = working on it. */
 export type Tone = "good" | "warn" | "bad" | "busy";
@@ -129,9 +129,9 @@ export function Verdict({ said }: { said: { type: "success" | "error" | "info"; 
 }
 
 /** How far. `null` is "no figure": an empty bar, or a moving one while work runs that cannot say how far it is. */
-export function Bar({ percent, tone, label, said, moving }: { percent: number | null; tone?: Exclude<Tone, "busy">; label?: string; /** The figure in words, where a percentage is not it. */ said?: string; moving?: boolean }) {
+export function Bar({ percent, tone, color, label, said, moving }: { percent: number | null; tone?: Exclude<Tone, "busy">; /** Its own colour, where a figure has one. */ color?: string; label?: string; /** The figure in words, where a percentage is not it. */ said?: string; moving?: boolean }) {
   const at = Math.max(0, Math.min(100, percent ?? 0));
-  return <div className="k-bar" data-tone={tone} data-moving={moving && percent === null ? "" : undefined} role={label ? "progressbar" : undefined} aria-label={label} aria-valuenow={label && percent !== null ? Math.round(at) : undefined} aria-valuetext={said} aria-valuemin={label ? 0 : undefined} aria-valuemax={label ? 100 : undefined}><i style={{ width: `${at}%` }} /></div>;
+  return <div className="k-bar" data-tone={tone} data-moving={moving && percent === null ? "" : undefined} role={label ? "progressbar" : undefined} aria-label={label} aria-valuenow={label && percent !== null ? Math.round(at) : undefined} aria-valuetext={said} aria-valuemin={label ? 0 : undefined} aria-valuemax={label ? 100 : undefined}><i style={{ width: `${at}%`, ...(color ? { background: color } : {}) }} /></div>;
 }
 
 const TICKS = 41;
@@ -181,19 +181,32 @@ export function State({ icon, title, children, action, testId, alert }: { icon: 
 // ── Things that open, steps, danger ──
 
 /** What most people never need, one press away. What is inside is not mounted (and asks for nothing) while it is shut. */
-export function Fold({ title, about, icon, children, keep, plain, bare, open: start = false, onToggle, testId, buttonTestId, panelId }: { title: string; about?: ReactNode; /** One of several on a plate, which draws the edges. */ plain?: boolean; /** What opens brings its own plates, so it stands under this one and not in it. */ bare?: boolean; icon?: string; children: ReactNode; /** Mounted all the time, only not drawn while shut: for work it must go on following. */ keep?: boolean; open?: boolean; onToggle?: (open: boolean) => void; testId?: string; buttonTestId?: string; panelId?: string }) {
+export function Fold({ title, about, icon, children, keep, plain, bare, contentOnly, open: start = false, onToggle, testId, buttonTestId, panelId }: { title: string; about?: ReactNode; /** One of several on a plate, which draws the edges. */ plain?: boolean; /** What opens brings its own plates, so it stands under this one and not in it. */ bare?: boolean; icon?: string; children: ReactNode; /** Mounted all the time, only not drawn while shut: for work it must go on following. */ keep?: boolean; /** What is in it alone, with no head and no plate, and still mounted: it has the page to itself for now. */ contentOnly?: boolean; open?: boolean; onToggle?: (open: boolean) => void; testId?: string; buttonTestId?: string; panelId?: string }) {
   const [own, setOwn] = useState(start);
   const open = onToggle ? start : own;
   const auto = useId();
   const id = panelId ?? auto;
-  const body = (open || keep) && <div id={id} className={bare ? "k-fold-under" : "k-fold-body"} hidden={!open}>{children}</div>;
+  // What is kept in a shut fold stays there for the browser's own search, and a match opens it. React writes `hidden` as on or off only.
+  const under = useRef<HTMLDivElement>(null);
+  const findable = Boolean(keep) && !open && !contentOnly;
+  useLayoutEffect(() => {
+    const el = under.current;
+    if (!findable || !el) return;
+    el.setAttribute("hidden", "until-found");
+    const show = () => (onToggle ? onToggle(true) : setOwn(true));
+    el.addEventListener("beforematch", show);
+    return () => el.removeEventListener("beforematch", show);
+  }, [findable, onToggle]);
+  const body = (open || keep || contentOnly) && <div ref={under} id={id} className={contentOnly ? undefined : bare ? "k-fold-under" : "k-fold-body"} hidden={!open && !contentOnly}>{children}</div>;
   const plate = (
-    <div className={plain ? "k-fold" : "k-plate k-fold"} data-testid={testId}>
-      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => (onToggle ? onToggle(!open) : setOwn(!open))} data-testid={buttonTestId}>
-        {icon && <Icon name={icon} />}
-        <span className="k-row-text"><span className="k-row-label">{title}</span>{about && <span className="k-row-help">{about}</span>}</span>
-        <Icon name="expand_more" />
-      </button>
+    <div className={contentOnly ? undefined : plain ? "k-fold" : "k-plate k-fold"} data-testid={testId}>
+      {!contentOnly && (
+        <button type="button" aria-expanded={open} aria-controls={id} onClick={() => (onToggle ? onToggle(!open) : setOwn(!open))} data-testid={buttonTestId}>
+          {icon && <Icon name={icon} />}
+          <span className="k-row-text"><span className="k-row-label">{title}</span>{about && <span className="k-row-help">{about}</span>}</span>
+          <Icon name="expand_more" />
+        </button>
+      )}
       {!bare && body}
     </div>
   );

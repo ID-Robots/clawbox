@@ -395,6 +395,22 @@ function installFetch() {
   }));
 }
 
+/** Holds the answer to the first request `match` picks until `release` is called; `release(false)` answers it with a refusal. */
+function hold(match: (url: string, method: string) => boolean): { release: (good?: boolean) => void } {
+  const real = globalThis.fetch;
+  let go: (good: boolean) => void = () => {};
+  const gate = new Promise<boolean>((done) => { go = done; });
+  let taken = false;
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    if (taken || !match(String(input), (init?.method ?? "GET").toUpperCase())) return real(input, init);
+    taken = true;
+    // The box answers from what it holds now; only the answer is late.
+    const answer = await real(input, init);
+    return (await gate) ? answer : { ok: false, status: 503, json: async () => ({ error: "Not now." }) };
+  }));
+  return { release: (good = true) => go(good) };
+}
+
 /** Reads one word through the provider's own `t`: it is English only once the catalogue is in. */
 function CatalogueProbe() {
   const { t } = useT();
@@ -1358,6 +1374,17 @@ describe("PrimeRadiantApp", () => {
     expect(screen.queryByTestId("prime-radiant-browse-more")).toBeNull();
   });
 
+  it("asks for no more pages of the old list once a filter is set", async () => {
+    listed = Array.from({ length: 503 }, (_, i) => ({ ...LIST_ENTRY, path: `notes/page-${i}.md`, title: `Page ${i}` }));
+    await mount();
+    await openTab("browse");
+    const more = await screen.findByTestId("prime-radiant-browse-more", undefined, { timeout: 5000 });
+    fireEvent.change(screen.getByTestId("prime-radiant-browse-q"), { target: { value: "page" } });
+    fireEvent.click(more);
+    await waitFor(() => expect(calls.some((c) => c.url.includes("/pages?") && c.url.includes("q=page"))).toBe(true));
+    expect(calls.filter((c) => c.url.includes("q=page") && c.url.includes("offset=")).map((c) => c.url)).toEqual([]);
+  });
+
   it("keeps settings that are not saved yet while another page is looked at", async () => {
     await mount();
     await openTab("settings");
@@ -1365,6 +1392,130 @@ describe("PrimeRadiantApp", () => {
     await openTab("browse");
     await openTab("settings");
     expect(await screen.findByTestId("prime-radiant-settings-save")).toBeInTheDocument();
+  });
+
+  it("keeps a change made while a save runs, also from Settings opened again meanwhile", async () => {
+    await mount();
+    await openTab("settings");
+    await changeSomething();
+    const put = hold((url, method) => url.endsWith("/settings") && method === "PUT");
+    fireEvent.click(screen.getByTestId("prime-radiant-settings-save"));
+    await openTab("browse");
+    await openTab("settings");
+    fireEvent.click(await screen.findByTestId("prime-radiant-nightly-enabled"));
+    expect(screen.getByTestId("prime-radiant-nightly-enabled")).not.toBeChecked();
+    await act(async () => { put.release(); });
+    await waitFor(() => expect(calls.filter((c) => c.url.endsWith("/status")).length).toBeGreaterThan(1));
+    expect(screen.getByTestId("prime-radiant-nightly-enabled")).not.toBeChecked();
+    expect(screen.getByTestId("prime-radiant-settings-save")).toBeInTheDocument();
+  });
+
+  it("adds the home folder to the form as it is when the box answers, not as it was when asked", async () => {
+    await mount();
+    await openTab("settings");
+    const browse = hold((url) => url.startsWith("/setup-api/coding-agent/browse"));
+    fireEvent.click(await screen.findByTestId("prime-radiant-nightly-folders-home"));
+    fireEvent.click(screen.getByTestId("prime-radiant-contradictions"));
+    expect(screen.getByTestId("prime-radiant-contradictions")).not.toBeChecked();
+    await act(async () => { browse.release(); });
+    await waitFor(() => expect(screen.getByTestId("prime-radiant-nightly-folders")).toHaveTextContent("/srv/box"));
+    expect(screen.getByTestId("prime-radiant-contradictions")).not.toBeChecked();
+  });
+
+  it("reads the list from the top again when pages came in further up and the next ones bring nothing new", async () => {
+    const page = (i: number) => ({ ...LIST_ENTRY, path: `notes/page-${i}.md`, title: `Page ${i}` });
+    listed = Array.from({ length: 501 }, (_, i) => page(i));
+    await mount();
+    await openTab("browse");
+    const more = await screen.findByTestId("prime-radiant-browse-more", undefined, { timeout: 5000 });
+    // A page is written before all of them, and then the last one is known: 501 of 502 on screen.
+    listed = [page(900), ...listed];
+    fireEvent.click(more);
+    await waitFor(() => expect(screen.getAllByTestId("prime-radiant-page-row")).toHaveLength(501));
+    fireEvent.click(screen.getByTestId("prime-radiant-browse-more"));
+    await waitFor(() => expect(screen.getByTestId("prime-radiant-page-list")).toHaveTextContent("Page 900"));
+  });
+
+  it("asks nothing more for a list that a filter has replaced", async () => {
+    const page = (i: number) => ({ ...LIST_ENTRY, path: `notes/page-${i}.md`, title: `Page ${i}` });
+    listed = Array.from({ length: 501 }, (_, i) => page(i));
+    await mount();
+    await openTab("browse");
+    const more = await screen.findByTestId("prime-radiant-browse-more", undefined, { timeout: 5000 });
+    // One came in further up and one went at the end: the next page brings only what is here.
+    listed = [page(900), ...listed.slice(0, 500)];
+    const next = hold((url) => url.includes("offset=500"));
+    fireEvent.click(more);
+    fireEvent.change(screen.getByTestId("prime-radiant-browse-type"), { target: { value: "entity" } });
+    await waitFor(() => expect(screen.getByTestId("prime-radiant-page-list")).toHaveTextContent("Page 900"));
+    const before = vi.mocked(globalThis.fetch).mock.calls.length;
+    await act(async () => { next.release(); await new Promise((r) => setTimeout(r, 20)); });
+    expect(vi.mocked(globalThis.fetch).mock.calls.slice(before).filter(([url]) => String(url).includes("/pages"))).toEqual([]);
+  });
+
+  it("does not show the old list's failure over the list a filter brought", async () => {
+    listed = Array.from({ length: 503 }, (_, i) => ({ ...LIST_ENTRY, path: `notes/page-${i}.md`, title: `Page ${i}` }));
+    await mount();
+    await openTab("browse");
+    const more = await screen.findByTestId("prime-radiant-browse-more", undefined, { timeout: 5000 });
+    const next = hold((url) => url.includes("offset=500"));
+    fireEvent.click(more);
+    fireEvent.change(screen.getByTestId("prime-radiant-browse-type"), { target: { value: "entity" } });
+    await waitFor(() => expect(screen.getByTestId("prime-radiant-browse")).toHaveTextContent("Found: 503"));
+    await act(async () => { next.release(false); });
+    expect(screen.queryByText("Not now.")).toBeNull();
+  });
+
+  it("never calls the wiki empty because a search found nothing and the whole list then failed", async () => {
+    await mount();
+    await openTab("browse");
+    await screen.findByTestId("prime-radiant-page-list");
+    const all = listed;
+    listed = [];
+    fireEvent.change(screen.getByTestId("prime-radiant-browse-type"), { target: { value: "entity" } });
+    await screen.findByTestId("prime-radiant-browse-none");
+    listed = all;
+    const unfiltered = hold((url) => url.includes("/pages?") && !url.includes("type="));
+    fireEvent.click(within(screen.getByTestId("prime-radiant-browse-none")).getByRole("button"));
+    expect(screen.getByTestId("prime-radiant-browse-type")).toBeInTheDocument();
+    unfiltered.release(false);
+    expect(await screen.findByText("Not now.")).toBeInTheDocument();
+    expect(screen.getByTestId("prime-radiant-browse-type")).toBeInTheDocument();
+  });
+
+  it("reads the review queue again when the filter that is on already is picked after a failure", async () => {
+    await mount();
+    const queue = hold((url) => url.includes("/review?status=open"));
+    await openTab("review");
+    queue.release(false);
+    expect(await screen.findByText("Not now.")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("prime-radiant-review-status-open"));
+    await waitFor(() => expect(screen.queryByText("Not now.")).toBeNull());
+    expect((await screen.findAllByText(REVIEW_ITEM.candidates[0].text)).length).toBeGreaterThan(0);
+  });
+
+  it("keeps the failed files of one import open when another import's list fails late", async () => {
+    ingestJobs = [DEAD_JOB, { ...DEAD_JOB, id: "job-other" }];
+    await mount();
+    await openTab("ingest");
+    const other = hold((url) => url.endsWith("/ingest/job-other"));
+    const [dead, late] = await screen.findAllByTestId("prime-radiant-dead-letter-toggle");
+    fireEvent.click(late);
+    fireEvent.click(dead);
+    expect(await screen.findByText(/broken\.pdf/)).toBeInTheDocument();
+    await act(async () => { other.release(false); });
+    expect(screen.getByText(/broken\.pdf/)).toBeInTheDocument();
+  });
+
+  it("gives the keyboard back to Add when the question form is shut", async () => {
+    await mount();
+    await openTab("questions");
+    const add = await screen.findByTestId("prime-radiant-golden-add");
+    add.focus();
+    fireEvent.click(add);
+    expect(await screen.findByTestId("prime-radiant-golden-question")).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(add).toHaveFocus());
   });
 
   it("ingests a picked folder, follows its progress over SSE and can stop it", async () => {

@@ -54,9 +54,12 @@ export interface GraphTeam {
    * The board's cast list, in the order the runs started. Absent from an older
    * server. `provider`, `model` and `modelRole` are what each member runs on
    * (coding-team-board.ts TeamRunRef), each absent on a board from before they
-   * were kept — the panel's model line then says nothing.
+   * were kept — the panel's model line then says nothing. `machine` is the
+   * name of the coding machine the run was placed on (TASK-3655), absent for a
+   * run on this box: the node names it on a line under the model's
+   * (`MACHINE_LINE`).
    */
-  runs?: { id: string; role: "planner" | "worker" | "reviewer" | "lead"; taskId: string | null; tokens?: number; provider?: string | null; model?: string | null; modelRole?: string | null }[];
+  runs?: { id: string; role: "planner" | "worker" | "reviewer" | "lead"; taskId: string | null; tokens?: number; provider?: string | null; model?: string | null; modelRole?: string | null; machine?: string | null }[];
   /** The plan ran as one ordinary run: its tasks have one agent between them. */
   singleRun?: boolean;
   /** The board's log: its `message` entries say who wrote to whom. */
@@ -657,6 +660,23 @@ export const GEOMETRY_NAMED: Geometry = { ...GEOMETRY, modelLine: 28, row: 90 };
 export const GEOMETRY_NAMED_COMPACT: Geometry = { ...GEOMETRY_COMPACT, modelLine: 28, row: 86, labelWidth: 74, step: 78 };
 /** The small drawing on a row: dots and lines and no words, so the line the layout keeps for a name is taken back. */
 export const GEOMETRY_MARK: Geometry = { radius: 5, modelLine: -18, labelWidth: 10, step: 19, row: 15, indent: 12, chipWidth: 0, chipHeight: 0, pad: 4 };
+
+/**
+ * The line under the model's naming the coding machine a run was placed on
+ * (TASK-3655). "Sonnet 5 · build-1" in one chip does not fit a label's width,
+ * so the machine has a line of its own — kept only in a chart where some run
+ * WAS placed on a machine (`teamHasMachines`): a chart without one is laid out
+ * exactly as before.
+ */
+export const MACHINE_LINE = 14;
+const withMachineLine = (g: Geometry): Geometry => ({ ...g, modelLine: g.modelLine + MACHINE_LINE, row: g.row + MACHINE_LINE });
+export const GEOMETRY_MACHINE: Geometry = withMachineLine(GEOMETRY_NAMED);
+export const GEOMETRY_COMPACT_MACHINE: Geometry = withMachineLine(GEOMETRY_NAMED_COMPACT);
+
+/** Some run on the board was placed on a coding machine: its chart keeps the machine line. */
+export function teamHasMachines(team: Pick<GraphTeam, "runs">): boolean {
+  return (team.runs ?? []).some((r) => typeof r.machine === "string" && r.machine.length > 0);
+}
 
 export interface PlacedNode {
   x: number;

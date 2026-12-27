@@ -153,6 +153,16 @@ export function fixCapStop(input: { source: FixRoundSource; rounds: number; max:
   };
 }
 
+/**
+ * A cap stop the ASSISTANT decides on, not the owner (TASK-3924): a single run
+ * it started, stopped over its checker's findings. That run ends `gave_up`, so
+ * `coding_agent_resume` gives it one more round. Not the review loop's stop:
+ * its run is `completed` and cannot be resumed; only its inbox entry can.
+ */
+export function capStopIsAssistants(run: { source?: string; team?: unknown; fixRounds?: FixRounds | null }): boolean {
+  return run.source === "agent" && !run.team && run.fixRounds?.stop?.source === "checker";
+}
+
 /** A stored stop, or null. Strict, for the reason parseReviewLoop is: the record is read back on every boot. */
 export function parseFixCapStop(raw: unknown): FixCapStop | null {
   if (typeof raw !== "object" || raw === null) return null;

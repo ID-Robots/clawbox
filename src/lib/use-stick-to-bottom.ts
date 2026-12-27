@@ -88,6 +88,8 @@ export function useStickToBottom(
   threshold: number = STICK_THRESHOLD_PX,
   /** Move to the newest line instead of jumping there: the phone's chat. */
   glide: boolean = false,
+  /** Which conversation it is: another one is shown at its newest line, not travelled to, whatever rows it shares with the last. */
+  conversation?: unknown,
 ): () => void {
   // Starts pinned: a transcript that opens is read from its newest line.
   const pinned = useRef(true);
@@ -338,7 +340,7 @@ export function useStickToBottom(
       observed.clear();
       mutations?.disconnect();
     };
-  }, [containerRef, enabled, threshold, glide]);
+  }, [containerRef, enabled, threshold, glide, conversation]);
 
   return scrollToBottom;
 }

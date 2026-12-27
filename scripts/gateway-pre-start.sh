@@ -3248,11 +3248,19 @@ def _clawai_vision_probe_url():
         try:
             with open(_store_path) as _fh:
                 _store = json.load(_fh)
-            _override = _store.get("clawai_vision_probe_url") if isinstance(_store, dict) else None
-            if isinstance(_override, str) and re.match(r"^https?://", _override.strip(), re.I):
-                return _override.strip()
+        except FileNotFoundError:
+            _store = {}
         except Exception:
-            pass
+            _store = None
+        # Nothing is asked of the cloud under the local-only AI lock, which
+        # `_clawbox_cloud_ai_locked` further down reads by the same rule: a
+        # store that cannot be read is a locked one.
+        if not isinstance(_store, dict) or _store.get("ai_cloud_lock") in (True, "pinned") or _store.get("local_only_mode") is True:
+            _clawai_vision_why.append("not asked: local-only AI is on")
+            return None
+        _override = _store.get("clawai_vision_probe_url")
+        if isinstance(_override, str) and re.match(r"^https?://", _override.strip(), re.I):
+            return _override.strip()
     return _one_model_base if isinstance(_one_model_base, str) and _one_model_base.strip() else "https://clawbox.com/api/ai"
 
 
@@ -3297,7 +3305,7 @@ if _deepseek_is_clawai and _flash_row is not None and isinstance(_one_model_toke
         _flash_look = "blind" if _forced in ("fallback", "none") else ("sees" if _forced == "flash" else "unknown")
     else:
         _probe_base = _clawai_vision_probe_url()
-        _flash_look = _clawai_vision_look(CLAWBOX_AI_FLASH_ID, _one_model_token, _probe_base)
+        _flash_look = _clawai_vision_look(CLAWBOX_AI_FLASH_ID, _one_model_token, _probe_base) if _probe_base else "unknown"
         if _flash_look == "sees":
             _vision_verdict = "flash"
         elif _flash_look == "unknown":
@@ -4088,28 +4096,17 @@ if isinstance(_clawai_token, str) and _clawai_token.startswith("claw_"):
 #
 # A voice note arriving over a chat channel — Telegram is the one v4 ships — is
 # transcribed through OpenClaw's media-understanding surface, and that surface
-# is not a models[] row and never reads one. It takes its endpoint from
-# `tools.media.audio.baseUrl` and its bearer from the credential the core
-# resolves for the row's provider — which until this build meant
-# `models.providers.openai.apiKey`, the field the image migration used to write.
-# It no longer does, so the row names its own auth profile instead (see
-# CLAWBOX_TRANSCRIBE_AUTH_PROFILE below). So on a paired ClawBox that configures
-# no audio at all, every voice
-# note ships the claw_ subscription token to OpenAI's default host and comes
-# back
-#   HTTP 401 Incorrect API key provided: claw_…
-# Reproduced on both loop boxes on beta 02249c1; see TASK-502. That broke two
-# things, not one: no channel voice note could ever be transcribed, and the
-# token the block above takes such care never to hand to a foreign route was
-# being handed to one on every attempt.
+# is not a models[] row and never reads one: it has its own ordered list of
+# engines. ClawBox AI is a CLI row there, running scripts/stt-cloud-client.py,
+# which sends the voice note to the proxy with this box's own token.
 #
-# Both fields written below are load-bearing, measured against the live proxy
-# on 2026-08-22:
-#   - the baseUrl alone still fails, because OpenClaw's default audio model for
-#     `openai` is gpt-4o-transcribe and the proxy answers 400 "Model not
-#     supported for transcription: gpt-4o-transcribe. Use
-#     gpt-4o-mini-transcribe."
-#   - the model pin alone still resolves to api.openai.com and still 401s
+# It was a provider row until TASK-3997: `openai` with our proxy as
+# `tools.media.audio.baseUrl` and `deepseek:default` as its bearer. The pinned
+# core (OpenClaw 2026.12.6) refuses a profile whose provider does not fit the
+# row's, so every voice note was lost, and it had already refused the row beside
+# a ChatGPT sign-in. The block below replaces that row in place and takes our
+# endpoint back: nothing reads it any more, and a provider the owner adds would
+# send its own key there.
 #
 # The device chat microphone does not come through here — it posts to the proxy
 # itself from src/app/setup-api/chat/transcribe/route.ts — which is exactly why
@@ -4117,8 +4114,8 @@ if isinstance(_clawai_token, str) and _clawai_token.startswith("claw_"):
 #
 # The model id is duplicated from TRANSCRIBE_MODEL in src/lib/stt-preference.ts
 # for the same reason the image id is duplicated above: a shell migration cannot
-# import a TS constant. It must name a model production allows, because the
-# proxy matches the bare id and answers 400 on a miss.
+# import a TS constant. Here it only recognises the provider row of an earlier
+# release.
 CLAWBOX_TRANSCRIBE_MODEL_ID = "gpt-4o-mini-transcribe"
 
 
@@ -4152,7 +4149,10 @@ def _clawbox_cloud_ai_locked():
     if not isinstance(_store, dict):
         return True
     _lock = _store.get("ai_cloud_lock")
-    return _lock is True or _lock == "pinned"
+    # Local-only mode holds the lock too (TASK-4000). Asked by name as well: a
+    # box updated with the mode on starts this gateway before, or after, the
+    # web server stores the lock for it (`adoptLocalOnlyLock`).
+    return _lock is True or _lock == "pinned" or _store.get("local_only_mode") is True
 # end of the local-only AI lock reader
 
 
@@ -4163,37 +4163,22 @@ _clawbox_ai_locked = _clawbox_cloud_ai_locked()
 # config on disk still lets that cloud leg run, so the gateway config write
 # below must not start the gateway on it if the write fails.
 _clawbox_lock_applied = False
-# The auth profile the cloud row names as its OWN bearer, and it is now
-# load-bearing rather than belt-and-braces. This row's provider is `openai` —
-# the only bundled media-understanding provider that speaks the proxy's
-# transcription API — and its bearer used to be the ClawBox AI token the image
-# migration wrote onto `models.providers.openai.apiKey`. That key is gone (see
-# CLAWBOX_IMAGE_PROVIDER above: on the pinned core its presence alone takes a
-# ChatGPT sign-in off its own provider), so without a profile here the core
-# resolves the openai provider's ordinary credentials — the owner's ChatGPT
-# OAuth, or nothing — and refuses every channel voice note before it is
-# uploaded.
-#
-# `deepseek:default` is not a borrowed credential: it is the auth profile
-# ClawBox itself writes for the ClawBox AI subscription (CLAWBOX_AI_PROFILE_KEY
-# in the ai-models configure route), the same token, already in the core's own
-# store. `tools.media.models[].profile` is the core's per-row credential binding
-# and is resolved as a LOCKED profile id, by id rather than by the profile's own
-# provider — which is exactly why the field exists. Duplicated from
-# TRANSCRIBE_AUTH_PROFILE in src/lib/stt-preference.ts; keep the two in step.
+# The auth profile a ClawBox AI sign-in records (CLAWBOX_AI_PROFILE_KEY in the
+# ai-models configure route), read by `_clawai_transcribe_profile_problem`.
+# Duplicated from TRANSCRIBE_AUTH_PROFILE in src/lib/stt-preference.ts; keep the
+# two in step.
 CLAWBOX_TRANSCRIBE_AUTH_PROFILE = "deepseek:default"
-CLAWBOX_CLOUD_AUDIO_MODEL = {
-    "provider": "openai",
-    "model": CLAWBOX_TRANSCRIBE_MODEL_ID,
-    "profile": CLAWBOX_TRANSCRIBE_AUTH_PROFILE,
-}
-# The same row as every box in the field still carries it — before the profile
-# was needed. Recognised as OURS so the migration repairs it in place instead of
-# calling it the owner's own transcription setup and standing down.
-CLAWBOX_LEGACY_CLOUD_AUDIO_MODEL = {
-    "provider": "openai",
-    "model": CLAWBOX_TRANSCRIBE_MODEL_ID,
-}
+# The provider rows earlier releases wrote for ClawBox AI, with the profile and
+# without. Recognised as OURS so the migration replaces them in place instead of
+# calling them the owner's own transcription setup and standing down.
+CLAWBOX_LEGACY_CLOUD_AUDIO_MODELS = (
+    {
+        "provider": "openai",
+        "model": CLAWBOX_TRANSCRIBE_MODEL_ID,
+        "profile": CLAWBOX_TRANSCRIBE_AUTH_PROFILE,
+    },
+    {"provider": "openai", "model": CLAWBOX_TRANSCRIBE_MODEL_ID},
+)
 # What a box with no audio config gets: the on-box engine first when it is
 # installed here (`_clawbox_local_stt_row`), then the cloud row while a
 # ClawBox AI credential backs it — the order `resolveSttPrimary` in
@@ -4208,7 +4193,9 @@ CLAWBOX_STT_CLIENT_SCRIPT = "stt-client.py"
 # the device store and keeps the private-address rule. Ours like the on-box
 # row; `buildAudioModels` (src/lib/stt-preference.ts) writes it field for field.
 CLAWBOX_STT_ENDPOINT_SCRIPT = "stt-endpoint-client.py"
-CLAWBOX_STT_SCRIPTS = (CLAWBOX_STT_CLIENT_SCRIPT, CLAWBOX_STT_ENDPOINT_SCRIPT)
+# ClawBox AI (STT_CLOUD_CLIENT_SCRIPT in src/lib/stt-preference.ts).
+CLAWBOX_STT_CLOUD_SCRIPT = "stt-cloud-client.py"
+CLAWBOX_STT_SCRIPTS = (CLAWBOX_STT_CLIENT_SCRIPT, CLAWBOX_STT_ENDPOINT_SCRIPT, CLAWBOX_STT_CLOUD_SCRIPT)
 # The modes `isKeyModeProfile` (src/lib/auth-profile-mode.ts) reads as a
 # key of the profile's own; anything else — `oauth` above all — is not.
 CLAWBOX_KEY_PROFILE_MODES = ("token", "api_key", "api-key")
@@ -4218,8 +4205,17 @@ CLAWBOX_KEY_PROFILE_MODES = ("token", "api_key", "api-key")
 _clawbox_v2 = bool(globals().get("CLAWBOX_OPENCLAW_V2", False))
 
 
+def _runs_clawbox_stt_script(_entry, _scripts):
+    """Does a CLI row name one of these scripts of ours, as its command or an argument?"""
+    _args = _entry.get("args")
+    return any(
+        isinstance(_v, str) and _v.endswith(_scripts)
+        for _v in [_entry.get("command")] + (_args if isinstance(_args, list) else [])
+    )
+
+
 def _is_clawbox_audio_model(_entry):
-    """Is one models[] row one of the two ClawBox itself writes?
+    """Is one models[] row one ClawBox itself writes, or wrote?
 
     v2 rows carry capabilities: ["audio"]; the field says where the row may
     be used, not whose it is, so it is ignored for the ownership question.
@@ -4229,71 +4225,38 @@ def _is_clawbox_audio_model(_entry):
     if list(_entry.get("capabilities") or []) in ([], ["audio"]):
         _entry = {k: v for k, v in _entry.items() if k != "capabilities"}
     if _entry.get("type") == "cli":
-        _args = _entry.get("args")
-        _named = [_entry.get("command")] + (list(_args) if isinstance(_args, list) else [])
-        return any(
-            isinstance(_v, str) and any(_v.endswith(_script) for _script in CLAWBOX_STT_SCRIPTS)
-            for _v in _named
-        )
-    return _entry in (CLAWBOX_CLOUD_AUDIO_MODEL, CLAWBOX_LEGACY_CLOUD_AUDIO_MODEL)
+        return _runs_clawbox_stt_script(_entry, CLAWBOX_STT_SCRIPTS)
+    return _entry in CLAWBOX_LEGACY_CLOUD_AUDIO_MODELS
 
 
 def _is_clawbox_cloud_audio_model(_entry):
-    """Is one row the ClawBox AI cloud row (as opposed to the on-box CLI row)?"""
-    return isinstance(_entry, dict) and _entry.get("type") != "cli" and _is_clawbox_audio_model(_entry)
+    """Is one row of OURS the ClawBox AI one, in today's shape or an earlier one?"""
+    return _entry.get("type") != "cli" or _runs_clawbox_stt_script(_entry, CLAWBOX_STT_CLOUD_SCRIPT)
 
 
-def _openai_signed_in_with_oauth(_cfg):
-    """Is the openai provider's credential a ChatGPT sign-in (an OAuth profile)?
+def _clawbox_cloud_stt_row():
+    """The ClawBox AI row `buildAudioModels` (src/lib/stt-preference.ts) writes, field for field."""
+    import os
 
-    The cloud row is `provider: "openai"` with our proxy as the endpoint, and
-    the pinned core refuses that pair for an OAuth credential: "Custom
-    endpoints and request overrides require an API-key profile" (OpenClaw
-    2026.10.7 docs/nodes/audio.md). On a real box that had moved to a ChatGPT
-    sign-in every Telegram voice note came back "OpenAI OAuth audio
-    transcription requires the official endpoint without custom request
-    overrides", and the repair below kept re-stamping the row at every start.
-    So with a sign-in like that this migration neither seeds the row nor keeps
-    it; src/lib/stt-channel.ts (`decideCloudSttBacking`) withholds it on the
-    same rule, and puts the box's own engine in its place.
-
-    Read from openclaw.json's `auth.profiles` — the provider field, else the
-    id's prefix, the rule `profileProviderId` in
-    src/lib/chatgpt-subscription.ts uses — so this block stays runnable on its
-    own (the unit tests run it extracted from the file).
-    """
-    _auth = _cfg.get("auth") if isinstance(_cfg, dict) else None
-    _profiles = _auth.get("profiles") if isinstance(_auth, dict) else None
-    if not isinstance(_profiles, dict):
-        return False
-    for _id, _entry in _profiles.items():
-        if not isinstance(_entry, dict):
-            continue
-        _provider = _entry.get("provider")
-        if not (isinstance(_provider, str) and _provider.strip()):
-            _provider = str(_id).split(":")[0]
-        _mode = _entry.get("mode")
-        if (
-            _provider.strip().lower() == "openai"
-            and isinstance(_mode, str)
-            and _mode.strip().lower() == "oauth"
-        ):
-            return True
-    return False
+    return {
+        "type": "cli",
+        "command": "/usr/bin/python3",
+        "args": [
+            os.path.join(os.environ.get("CLAWBOX_ROOT") or "/home/clawbox/clawbox", "scripts", CLAWBOX_STT_CLOUD_SCRIPT),
+            "{{MediaPath}}",
+        ],
+        "timeoutSeconds": 120,
+    }
 
 
 def _clawai_transcribe_profile_problem(_cfg):
-    """Why the row's own profile cannot carry it, or None when it can.
+    """Why this box's ClawBox AI sign-in cannot transcribe, or None when it can.
 
-    The cloud row names CLAWBOX_TRANSCRIBE_AUTH_PROFILE as its bearer, and
-    ClawBox records that profile in openclaw.json's `auth.profiles` as
-    `{provider: "deepseek", mode: "api_key"}` with every ClawBox AI sign-in.
-    A release that signed in by subscription recorded `mode: "oauth"`; on a
-    box still carrying that row the core took the bearer for an OAuth
-    credential and refused our endpoint on every voice note ("OpenAI OAuth
-    audio transcription requires the official endpoint without custom request
-    overrides"), and the repair below re-stamped the profile at every start.
-    No record at all says the profile was never ours to name.
+    ClawBox records CLAWBOX_TRANSCRIBE_AUTH_PROFILE in openclaw.json's
+    `auth.profiles` as `{provider: "deepseek", mode: "api_key"}` with every
+    ClawBox AI sign-in. A release that signed in by subscription recorded
+    `mode: "oauth"`: a sign-in that is out of date. No record at all says the
+    sign-in was never ours.
 
     `transcribeProfileProblem` in src/lib/stt-preference.ts is this rule over
     the same field, and src/lib/stt-channel.ts withholds the row on it; keep
@@ -4397,6 +4360,242 @@ def _is_clawbox_audio_models(_models):
         and len(_models) > 0
         and all(_is_clawbox_audio_model(_entry) for _entry in _models)
     )
+
+
+# ── Pictures, and the owner's own transcription, under the lock (TASK-4000) ──
+#
+# The core looks at a picture or a PDF with `imageModel` / `pdfModel`, and with
+# any provider it has a key for while the picture slot is unset; the rows of
+# `tools.media.models` are asked before either. So under the local-only AI lock
+# the slots name this box's own model, and the cloud rows that are not ClawBox's
+# (the transcription migration below takes those out) leave the list. What was
+# there waits in a file beside the gateway config and comes back when the lock
+# goes, but never over a later pick of the owner's.
+CLAWBOX_LOCAL_AI_PROVIDERS = ("llamacpp", "ollama", "clawlocal", "clawext")  # LOCAL_AI_PROVIDER_IDS, src/lib/ai-cloud-lock-shared.ts
+CLAWBOX_CLOUD_AI_TOOLS = ("image_generate", "video_generate", "music_generate", "x_search")  # CLOUD_AI_TOOLS, clawbox-spend-cap/spend-cap.mjs
+# The transcription CLIs the core knows that run on the box itself (docs/nodes/audio.md); `gemini` is a cloud one.
+CLAWBOX_LOCAL_MEDIA_CLIS = ("whisper", "whisper-cli", "sherpa-onnx-offline")
+# Removed after the gateway config write, as `_clawbox_tts_held_to_remove`.
+_clawbox_media_held_to_remove = None
+
+
+def _clawbox_url_is_local(_url):
+    """`isLocalAiBaseUrl` (src/lib/ai-cloud-lock-shared.ts); keep the two in step."""
+    import ipaddress
+    import re as _re
+    import urllib.parse
+
+    try:
+        _host = (urllib.parse.urlsplit(_url.strip()).hostname or "").lower()
+    except (AttributeError, ValueError):
+        return False
+    try:
+        _ip = ipaddress.ip_address(_host)
+    except ValueError:
+        # A bare number is an address written another way (134744072 is 8.8.8.8), not a name.
+        return not _re.search(r"^(0x[0-9a-f]*|[0-9]+)$", _host) and bool(_re.search(r"^[a-z0-9-]+$|\.(localhost|local|lan|internal|home\.arpa)$", _host))
+    return any(_ip in ipaddress.ip_network(_net) for _net in (
+        "10.0.0.0/8", "127.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10",
+        "::1/128", "fe80::/10", "fc00::/7",
+    ))
+
+
+def _clawbox_model_refs(_slot):
+    """The refs of a model slot, which is one ref or `{primary, fallbacks}`."""
+    _all = [_slot]
+    if isinstance(_slot, dict):
+        _all = [_slot.get("primary")] + (_slot["fallbacks"] if isinstance(_slot.get("fallbacks"), list) else [])
+    return [_ref.strip() for _ref in _all if isinstance(_ref, str) and _ref.strip()]
+
+
+def _clawbox_model_is_local(_ref):
+    """By the provider's name, and by the address the config gives the model, else the provider."""
+    _id, _, _model = _ref.partition("/")
+    if _id not in CLAWBOX_LOCAL_AI_PROVIDERS:
+        return False
+    _providers = cfg["models"].get("providers") if isinstance(cfg.get("models"), dict) else None
+    _entry = _providers.get(_id) if isinstance(_providers, dict) else None
+    _entry = _entry if isinstance(_entry, dict) else {}
+    _models = _entry["models"] if isinstance(_entry.get("models"), list) else []
+    _urls = [_row.get("baseUrl") for _row in _models if isinstance(_row, dict) and _row.get("id") == _model] + [_entry.get("baseUrl")]
+    _url = next((_url for _url in _urls if _url), None)
+    return not _url or _clawbox_url_is_local(_url)
+
+
+def _clawbox_sync_dir(_path):
+    """A renamed file has its name on the disk only once its folder is written through."""
+    import os
+
+    _fd = os.open(_path or ".", os.O_RDONLY)
+    try:
+        os.fsync(_fd)
+    finally:
+        os.close(_fd)
+
+
+def _clawbox_media_lock_pass():
+    import os, time
+
+    global changed, _clawbox_lock_applied, _clawbox_media_held_to_remove
+    _store_path = os.environ.get("CLAWBOX_DEVICE_STORE") or ""
+    if not _store_path:
+        return
+    _held_path = os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), ".media-local-only-held.json")
+    try:
+        with open(_held_path) as _fh:
+            _held = json.load(_fh)
+        if not isinstance(_held, dict):
+            raise ValueError("not an object")
+    except FileNotFoundError:
+        _held = {}
+    except Exception as _exc:
+        # The only copy of what the lock took out: set aside, never written over.
+        _held = {}
+        _aside = "%s.damaged-%d" % (_held_path, int(time.time()))
+        try:
+            os.replace(_held_path, _aside)
+        except OSError:
+            _aside = _held_path
+        print("  WARNING: the picture and transcription models Local-only AI held aside could not be read (%s); they are kept in %s" % (_exc, _aside), file=sys.stderr)
+    _defaults = cfg["agents"].get("defaults") if isinstance(cfg.get("agents"), dict) else None
+    _defaults = _defaults if isinstance(_defaults, dict) else {}
+    _media = cfg["tools"].get("media") if isinstance(cfg.get("tools"), dict) else None
+    _media = _media if isinstance(_media, dict) else {}
+    _rows = _media.get("models") if isinstance(_media.get("models"), list) else []
+    _audio = _media.get("audio") if isinstance(_media.get("audio"), dict) else {}
+    _base = _audio.get("baseUrl")
+    _owner_base = bool(_base) and not str(_base).rstrip("/") == str(globals().get("_clawai_proxy_base_url")).rstrip("/")
+
+    def _stays(_row, _all):
+        if not isinstance(_row, dict):
+            return True
+        if _row.get("provider") in CLAWBOX_LOCAL_AI_PROVIDERS:
+            return _clawbox_url_is_local(_row["baseUrl"]) if _row.get("baseUrl") else _clawbox_model_is_local("%s/%s" % (_row["provider"], _row.get("model")))
+        # Ours goes with the migration below, which takes it only out of a list that is all ours.
+        if _is_clawbox_audio_models(_all) and globals().get("_clawai_openai_route_is_ours") and not _owner_base:
+            return True
+        if _row.get("type") == "cli" or _row.get("command"):
+            # Another command may well be a cloud service's own, and one of ours is ClawBox AI's.
+            if _is_clawbox_audio_model(_row):
+                return not _is_clawbox_cloud_audio_model(_row)
+            return os.path.basename(str(_row.get("command"))) in CLAWBOX_LOCAL_MEDIA_CLIS
+        if _row.get("baseUrl"):
+            return _clawbox_url_is_local(_row["baseUrl"])
+        # Without its own, each kind of media it takes goes to that kind's.
+        _caps = _row.get("capabilities") if isinstance(_row.get("capabilities"), list) else []
+        _kinds = [_media.get(_cap) if isinstance(_cap, str) else None for _cap in _caps]
+        return bool(_kinds) and all(isinstance(_kind, dict) and _clawbox_url_is_local(_kind.get("baseUrl")) for _kind in _kinds)
+
+    if not globals().get("_clawbox_ai_locked"):
+        if not _held:
+            return
+        for _key in ("imageModel", "pdfModel"):
+            _record = _held.get(_key)
+            if not isinstance(_record, dict) or not _defaults.get(_key) or _defaults[_key] not in (_record.get("now"), _record.get("before")):
+                continue
+            _was = _record.get("was")
+            if _key == "imageModel" and "_vision_ref" in globals() and (_clawbox_model_refs(_was) or [""])[0] in ["deepseek/" + _id for _id in (
+                (CLAWBOX_AI_FLASH_ID, CLAWBOX_AI_VISION_FALLBACK_ID) + CLAWBOX_AI_RETIRED_CHAT_IDS + CLAWBOX_AI_RETIRED_VISION_IDS
+            )]:
+                # ClawBox AI's own: back as the vision check above answered now.
+                _was = {_k: _v for _k, _v in _was.items() if _k != "primary"} if isinstance(_was, dict) else {}
+                if _vision_ref:
+                    _was["primary"] = _vision_ref
+            if _was:
+                _defaults[_key] = _was
+            else:
+                _defaults.pop(_key, None)
+        _list = _held.get("models")
+        if isinstance(_list, list):
+            # Without what stayed and the owner took out or changed since, with what
+            # they added; ClawBox's own rows are its to write.
+            _out = _held.get("out") if isinstance(_held.get("out"), list) else []
+            _list = [_row for _row in _list if _row in _rows or _row in _out]
+            _media["models"] = _list + [_row for _row in _rows if _row not in _list and not _is_clawbox_audio_model(_row)]
+            # The section may have gone meanwhile, and these are the only copy.
+            if not isinstance(cfg.get("tools"), dict):
+                cfg["tools"] = {}
+            cfg["tools"]["media"] = _media
+        _tools = cfg.get("tools")
+        if isinstance(_tools, dict) and isinstance(_tools.get("deny"), list) and _held.get("deny"):
+            _tools["deny"] = [_tool for _tool in _tools["deny"] if _tool not in _held["deny"]]
+            if not _tools["deny"]:
+                del _tools["deny"]
+        changed = True
+        _clawbox_media_held_to_remove = _held_path
+        print("  Local-only AI is off: the picture and transcription models it held aside are back")
+        return
+
+    _next = dict(_held)
+    _moved = False
+    # This box's own model: the one the chat answers with, else the Local AI one.
+    _own = _clawbox_model_refs(_defaults.get("model"))[:1]
+    if not (_own and _clawbox_model_is_local(_own[0])):
+        try:
+            with open(_store_path) as _fh:
+                _own = [_ref for _ref in _clawbox_model_refs(json.load(_fh).get("local_ai_model")) if _clawbox_model_is_local(_ref)]
+        except Exception:
+            _own = []
+    if not _own:
+        # A local name no engine answers to: an empty slot would go to any provider with a key.
+        # The chat's own model is the switch's to move and not this pass's.
+        _own = ["llamacpp/not-set-up"]
+        print("  WARNING: local-only AI is on, but this box has no model of its own set up: pictures are not read until it has one", file=sys.stderr)
+    for _key in ("imageModel", "pdfModel"):
+        _now = _defaults.get(_key)
+        _refs = _clawbox_model_refs(_now)
+        # `before`: what this pass had put there last, should the config write after it have failed.
+        _set_by_lock = isinstance(_held.get(_key), dict) and _now in (_held[_key].get("now"), _held[_key].get("before"))
+        if not _refs and _key == "pdfModel":
+            continue
+        if _refs and all(_clawbox_model_is_local(_ref) for _ref in _refs) and not _set_by_lock:
+            continue
+        _want = {"primary": _own[0]}
+        if _now == _want:
+            continue
+        _next[_key] = {"was": _held[_key].get("was"), "now": _want, "before": _now} if _set_by_lock else {"was": _now, "now": _want}
+        cfg.setdefault("agents", {}).setdefault("defaults", {})[_key] = _want
+        _moved = True
+
+    if not all(_stays(_row, _rows) for _row in _rows):
+        _list = _held.get("models") if isinstance(_held.get("models"), list) else []
+        _next["models"] = _rows + [_row for _row in _list if _row not in _rows]
+        # What was taken out, by name: what a row's address is by then may differ.
+        _out = _held.get("out") if isinstance(_held.get("out"), list) else []
+        _next["out"] = _out + [_row for _row in _rows if _row not in _out and not _stays(_row, _rows)]
+        _media["models"] = [_row for _row in _rows if _stays(_row, _rows)]
+        _moved = True
+    # The tools whose model is always a cloud one, out in the core's own list: the
+    # clawbox-spend-cap plugin says why in words, and may fail to load.
+    _tools = cfg.setdefault("tools", {})
+    if isinstance(_tools, dict) and isinstance(_tools.get("deny", []), list):
+        _deny = _tools.get("deny", [])
+        _added = [_tool for _tool in CLAWBOX_CLOUD_AI_TOOLS if _tool not in _deny]
+        if _added:
+            _tools["deny"] = _deny + _added
+            _next["deny"] = [_tool for _tool in _held.get("deny") or [] if _tool not in _added] + _added
+            _moved = True
+    if not _moved:
+        return
+    try:
+        with os.fdopen(os.open(_held_path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as _fh:
+            json.dump(_next, _fh)
+            # On the disk before the config goes on without them: a power cut must not leave this one empty.
+            _fh.flush()
+            os.fsync(_fh.fileno())
+        os.replace(_held_path + ".tmp", _held_path)
+        _clawbox_sync_dir(os.path.dirname(_held_path))
+    except OSError as _exc:
+        # Taking them out would lose them, leaving them in would break the lock:
+        # no start, as when the gateway config itself cannot be written (below).
+        print("  ERROR: local-only AI is on and the picture and transcription models it takes out could not be kept for later (%s); the gateway is not started on them" % _exc, file=sys.stderr)
+        sys.exit(1)
+    changed = True
+    _clawbox_lock_applied = True
+    print("  Local-only AI is on: cloud picture and transcription models held aside")
+
+
+_clawbox_media_lock_pass()
 
 
 def _same_endpoint(_a, _b):
@@ -4582,8 +4781,6 @@ if _clawai_openai_route_is_ours:
         # kept, and the withdrawal below takes ours and our endpoint back.
         "local-only AI is on, so no recording is sent to a cloud transcription engine"
         if _clawbox_ai_locked
-        else "the openai credential is a ChatGPT sign-in, which OpenClaw will not send to a custom endpoint"
-        if _openai_signed_in_with_oauth(cfg)
         else _clawai_transcribe_profile_problem(cfg)
     )
     _audio_route_taken = bool(
@@ -4605,7 +4802,7 @@ if _clawai_openai_route_is_ours:
         _audio_endpoint_row = _clawbox_endpoint_stt_row()
         _audio_seed = ([_audio_endpoint_row] if _audio_endpoint_row else []) + (
             [_audio_local_row] if _audio_local_row else []
-        ) + ([] if _audio_cloud_refused else [dict(CLAWBOX_CLOUD_AUDIO_MODEL)])
+        ) + ([] if _audio_cloud_refused else [_clawbox_cloud_stt_row()])
         if _clawbox_ai_locked:
             _audio_seed = _audio_seed[:1]
         if _audio_endpoint_row:
@@ -4621,7 +4818,7 @@ if _clawai_openai_route_is_ours:
             _media["models"] = _rows
         else:
             _audio["models"] = _rows
-        if _audio or not _clawbox_v2:
+        if _audio or "audio" in _media or not _clawbox_v2:
             _media["audio"] = _audio
         _tools["media"] = _media
         cfg["tools"] = _tools
@@ -4640,92 +4837,57 @@ if _clawai_openai_route_is_ours:
                 else "tools.media.audio already names its own transcription route"
             )
         )
-    elif _audio_cloud_refused:
-        # No cloud row and no endpoint: see `_openai_signed_in_with_oauth` and
-        # `_clawai_transcribe_profile_problem`. The box's own engine is seeded
-        # alone when it is installed; the withdrawal below takes back what an
-        # earlier boot wrote.
-        if _audio_seed:
-            _audio_write_seed(_audio_seed)
-            changed = True
-            if _clawbox_ai_locked:
-                # On disk there is no list, so the core auto-detects one.
-                _clawbox_lock_applied = True
-    elif _audio_models is None or (
-        # The endpoint only ever travels WITH the cloud row. A list Settings
-        # wrote without one — the box's own engine alone, because no ClawBox
-        # AI credential backs the cloud row (src/lib/stt-channel.ts) — has no
-        # row that reads it, and writing it back at every start would undo
-        # what Settings just took away.
-        _audio_base_url != _clawai_proxy_base_url
-        and any(_is_clawbox_cloud_audio_model(_row) for _row in _audio_models)
-    ):
-        _audio["baseUrl"] = _clawai_proxy_base_url
-        # Seed the list only where there is none (`_audio_seed`). A list this
-        # migration recognises is left exactly as Settings wrote it, order
-        # included. `baseUrl` is still written beside a legacy key in flight:
-        # it lives at the same address in both generations, which is what the
-        # comment on the in-flight flag says.
-        if _audio_seed is not None:
-            _audio_write_seed(_audio_seed)
-        _media["audio"] = _audio
-        _tools["media"] = _media
-        cfg["tools"] = _tools
+    elif _audio_seed:
+        _audio_write_seed(_audio_seed)
         changed = True
+        if _clawbox_ai_locked:
+            # On disk there is no list, so the core auto-detects one.
+            _clawbox_lock_applied = True
 
-    # REPAIR the row a box in the field already carries.
-    #
-    # The seed above only ever runs where there is no list, so every box paired
-    # before this change keeps a cloud row with no `profile` — and that row lost
-    # its bearer the moment the image migration stopped writing
-    # `models.providers.openai.apiKey`. Without this, channel voice notes on
-    # every existing box would be refused before upload with no way back short
-    # of clearing the list by hand.
+    # REPLACE the row a box in the field already carries: the seed above only
+    # ever runs where there is no list, and the core refuses the provider row of
+    # an earlier release on every voice note (see the top of this migration).
     #
     # OURS only, by the same `_is_clawbox_audio_models` test the skip above uses,
     # so a list the owner wrote is never touched; the ORDER is his speech-to-text
-    # preference and is preserved row for row. Idempotent: a row that already
-    # names the profile is left alone, so the next boot writes nothing.
+    # preference and is preserved row for row. Idempotent: today's row is left
+    # alone, so the next boot writes nothing.
     #
-    # WITHDRAWN instead of repaired once no ClawBox AI credential backs it —
-    # the openai credential is a ChatGPT sign-in, or the profile the row names
-    # is not recorded as a key: a profile re-stamped onto a row the core
-    # refuses is the row that answered every voice note on a real box with
-    # "requires the official endpoint". src/lib/stt-channel.ts leaves the row
-    # out on the same rule, so this never puts back what Settings left out.
+    # WITHDRAWN instead once ClawBox AI may not transcribe here: the local-only
+    # AI lock, or a sign-in that is out of date. src/lib/stt-channel.ts leaves the
+    # row out on the same rule, so this never puts back what Settings left out.
     # Only OUR rows and OUR endpoint go; the on-box CLI row stays, in its
     # place, and is then the first thing a voice note tries.
-    if not _audio_route_taken and _audio_cloud_refused:
+    if not _audio_route_taken:
         if isinstance(_audio_models, list) and _is_clawbox_audio_models(_audio_models):
-            _audio_kept = [_row for _row in _audio_models if not _is_clawbox_cloud_audio_model(_row)]
-            if len(_audio_kept) != len(_audio_models):
+            if _audio_cloud_refused:
+                _audio_kept = [_row for _row in _audio_models if not _is_clawbox_cloud_audio_model(_row)]
+            else:
+                _audio_kept = [
+                    _row if _row.get("type") == "cli"
+                    else {
+                        **_clawbox_cloud_stt_row(),
+                        **({"capabilities": _row["capabilities"]} if "capabilities" in _row else {}),
+                    }
+                    for _row in _audio_models
+                ]
+            if _audio_kept != _audio_models:
                 _audio_models[:] = _audio_kept
-                print("  Withdrew the ClawBox AI transcription row: %s" % _audio_cloud_refused)
+                print(
+                    "  Withdrew the ClawBox AI transcription row: %s" % _audio_cloud_refused
+                    if _audio_cloud_refused
+                    else "  Channel voice notes now reach ClawBox AI through scripts/%s" % CLAWBOX_STT_CLOUD_SCRIPT
+                )
                 changed = True
                 if _clawbox_ai_locked:
                     _clawbox_lock_applied = True
-        if _audio_has_base_url and _same_endpoint(_audio_base_url, _clawai_proxy_base_url):
+        if _audio_has_base_url:
+            # Past the test above, so ours.
             del _audio["baseUrl"]
-            print("  Removed the ClawBox AI transcription endpoint along with its row")
+            print("  Removed the ClawBox AI transcription endpoint: no row reads it")
             changed = True
             if _clawbox_ai_locked:
                 _clawbox_lock_applied = True
-    elif not _audio_route_taken and isinstance(_audio_models, list) and _is_clawbox_audio_models(_audio_models):
-        _audio_repaired = False
-        for _row in _audio_models:
-            if not isinstance(_row, dict) or _row.get("type") == "cli":
-                continue
-            if _row.get("model") != CLAWBOX_TRANSCRIBE_MODEL_ID:
-                continue
-            if _row.get("profile") != CLAWBOX_TRANSCRIBE_AUTH_PROFILE:
-                _row["profile"] = CLAWBOX_TRANSCRIBE_AUTH_PROFILE
-                _audio_repaired = True
-        if _audio_repaired:
-            print(
-                "  Gave the ClawBox AI transcription row its own auth profile:"
-                " the image migration no longer writes models.providers.openai.apiKey"
-            )
-            changed = True
 
 
 # THE LOCAL-ONLY AI LOCK AND AUDIO AUTO-DETECTION (TASK-2501 PR-D).
@@ -4773,10 +4935,9 @@ def _clawbox_audio_lock_switch():
         _rows = list(_list) if isinstance(_list, list) else []
     _base = _audio.get("baseUrl")
     _proxy = globals().get("_clawai_proxy_base_url") or ""
-    _owner_route = (
-        isinstance(_base, str) and bool(_base.strip())
-        and not (_proxy and _base.strip().rstrip("/") == _proxy.rstrip("/"))
-    )
+    # The owner's own server, on the box or their network: under the lock no
+    # key is tried at a public one (TASK-4000).
+    _owner_route = _clawbox_url_is_local(_base) and not (_proxy and _base.strip().rstrip("/") == _proxy.rstrip("/"))
     if globals().get("_clawbox_ai_locked") and not _rows and not _owner_route:
         if _audio.get("enabled") is not False:
             if _marker:
@@ -5279,7 +5440,11 @@ def _clawbox_tts_lock_pass():
                 _fd = os.open(_tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                 with os.fdopen(_fd, "w") as _fh:
                     json.dump(_next, _fh)
+                    # On the disk before the config goes on without them, as the media rows are.
+                    _fh.flush()
+                    os.fsync(_fh.fileno())
                 os.replace(_tmp, _held_path)
+                _clawbox_sync_dir(os.path.dirname(_held_path))
             except OSError:
                 _in_file = False
         for _target, _key, _how in _moves:
@@ -5858,18 +6023,30 @@ if changed:
         tmp_fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(cfg_path), prefix=".openclaw.", suffix=".tmp")
         with os.fdopen(tmp_fd, "w") as f:
             json.dump(cfg, f, indent=2)
+            if globals().get("_clawbox_media_held_to_remove") or globals().get("_clawbox_tts_held_to_remove"):
+                f.flush()
+                os.fsync(f.fileno())
         os.replace(tmp_path, cfg_path)
         cfg_written = True
         print("  Updated gateway config")
         # Read through globals(): the block is also run on its own (tests).
         if globals().get("_clawbox_tts_held_to_remove"):
             try:
+                # Not before the config that has them back is on the disk itself.
+                _clawbox_sync_dir(os.path.dirname(cfg_path))
                 os.unlink(globals()["_clawbox_tts_held_to_remove"])
             except OSError:
                 pass
         if globals().get("_clawbox_audio_mark_to_remove"):
             try:
                 os.unlink(globals()["_clawbox_audio_mark_to_remove"])
+            except OSError:
+                pass
+        if globals().get("_clawbox_media_held_to_remove"):
+            try:
+                # As above.
+                _clawbox_sync_dir(os.path.dirname(cfg_path))
+                os.unlink(globals()["_clawbox_media_held_to_remove"])
             except OSError:
                 pass
         if globals().get("_lt_written"):
@@ -7812,7 +7989,7 @@ if record is None:
     # repairs the file: a record this block cannot read is left for a person.
     print("  WARN: the background-job record (data/background-optouts.json) exists but cannot be read;"
           " the OpenClaw 2 background jobs are left exactly as they are and nothing is recorded."
-          " Settings → Harness switches each of them.", file=sys.stderr)
+          " Settings → Advanced → What it does by itself switches each of them.", file=sys.stderr)
     print("")
     raise SystemExit(0)
 seeded, generation = record
@@ -8010,12 +8187,12 @@ SEEDPY
         CLAWBOX_JOBS_SAY="$(printf %s "$CLAWBOX_JOBS_PLAN" | python3 -c 'import json,sys; p=json.load(sys.stdin); print(("on" if p["flipped"] else "") + ("off" if p["quieted"] else "") or "none")' || true)"
         case "$CLAWBOX_JOBS_SAY" in
           on|onoff)
-            echo "  Brought the OpenClaw 2 background jobs ClawBox had switched off back to their defaults — on; Settings → Harness switches any of them off"
+            echo "  Brought the OpenClaw 2 background jobs ClawBox had switched off back to their defaults — on; Settings → Advanced → What it does by itself switches any of them off"
             ;;
         esac
         case "$CLAWBOX_JOBS_SAY" in
           off|onoff)
-            echo "  Single-engine box (CLAWBOX_SINGLE_ENGINE): self-learning's background review and memory dreaming are off by default — every chat shares one AI engine; Settings → Harness switches them on"
+            echo "  Single-engine box (CLAWBOX_SINGLE_ENGINE): self-learning's background review and memory dreaming are off by default — every chat shares one AI engine; Settings → Advanced → What it does by itself switches them on"
             ;;
         esac
         # RECORDED ONLY AFTER THE WRITES LANDED, and merged with what is there:
@@ -10782,11 +10959,11 @@ if [ "$CLAWBOX_HOOK_PLUGIN_READY" = "1" ] && [ -n "$CLAWBOX_SPEND_CAP_NODE" ]; t
     const plugin = (await import(`${dir}/index.mjs`)).default;
     const handlers = {};
     plugin.register({ on: (name, fn) => { handlers[name] = fn; }, config: {} });
-    for (const name of ["before_agent_reply", "before_model_request"]) {
+    for (const name of ["before_agent_reply", "before_model_request", "before_tool_call"]) {
       if (typeof handlers[name] !== "function") throw new Error(`no ${name} hook`);
     }
   ' 2>&1; then
-    echo "  WARNING: the installed $CLAWBOX_SPEND_CAP_ID plugin did not load or did not register its hooks — no agent's spending cap is enforced" >&2
+    echo "  WARNING: the installed $CLAWBOX_SPEND_CAP_ID plugin did not load or did not register its hooks — no agent's spending cap is enforced, and Local-only mode does not hold back the cloud AI tools" >&2
   fi
 fi
 
@@ -11595,7 +11772,7 @@ if [ -d "$CLAWBOX_WORKSPACE" ]; then
     # already present on every box in the field, so anything guarded by it can
     # never be delivered again.
     CLAWBOX_AGENTS_RULE="## System actions on this ClawBox"
-    printf -v CLAWBOX_AGENTS_RULE_TEXT '\n\n%s\n\nRestarting the OpenClaw gateway is not yours to do from a chat turn: the gateway hosts this session, so the restart kills the reply before it lands. It is rarely needed either — saving a setting under Settings -> Providers, Voice or Channels restarts it. Say that, and name the setting.\n\nA device restart or shutdown IS yours when the owner asks in their own words: `system_power`, `confirm: true`, with their reason. Their own control is the power menu in the desktop tray, not Settings -> System.\n\nNever queue an `operator_approval` proposal for any of this. ClawBox renders no approval card, so a queued proposal is shown to nobody; a parked one is answered with `openclaw approvals pending` / `openclaw approvals resolve` from the Terminal app. `CLAWBOX.md` has the long form.\n' "$CLAWBOX_AGENTS_RULE"
+    printf -v CLAWBOX_AGENTS_RULE_TEXT '\n\n%s\n\nRestarting the OpenClaw gateway is not yours to do from a chat turn: the gateway hosts this session, so the restart kills the reply before it lands. It is rarely needed either — saving a setting under Settings -> AI, Voice or Chat apps and email restarts it. Say that, and name the setting.\n\nA device restart or shutdown IS yours when the owner asks in their own words: `system_power`, `confirm: true`, with their reason. Their own control is the power menu in the desktop tray, or Settings -> Restart and reset.\n\nNever queue an `operator_approval` proposal for any of this. ClawBox renders no approval card, so a queued proposal is shown to nobody; a parked one is answered with `openclaw approvals pending` / `openclaw approvals resolve` from the Terminal app. `CLAWBOX.md` has the long form.\n' "$CLAWBOX_AGENTS_RULE"
     clawbox_agents_append "$CLAWBOX_AGENTS_RULE" "$CLAWBOX_AGENTS_RULE_TEXT" \
       "Appended the system-actions rule to AGENTS.md" \
       "could not append the system-actions rule to AGENTS.md"
@@ -11611,7 +11788,7 @@ if [ -d "$CLAWBOX_WORKSPACE" ]; then
     # rules above, rather than inside the system-actions section, which every box
     # in the field already carries (TASK-2902).
     CLAWBOX_AGENTS_UPDATE_RULE="## OpenClaw updates on this ClawBox"
-    printf -v CLAWBOX_AGENTS_UPDATE_RULE_TEXT '\n\n%s\n\nOpenClaw is updated on this ClawBox only by a ClawBox update, which installs the OpenClaw version ClawBox has tested: Settings -> System Update, or `update_check` and then `update_run` when the owner asks you (they confirm it with a button). Never start OpenClaw'"'"'s own updater: not the gateway tool'"'"'s `update.run`, not `openclaw update` in a shell, not even when the owner asks you to update OpenClaw. Offer the ClawBox update instead.\n\nOpenClaw'"'"'s own updater can stall here on a large session store and leave a failed record behind. An `openclaw update status` that says "OpenClaw update failed: abandoned" is such an old record: the box is fine and runs the OpenClaw ClawBox installed. Say so, and do not try to repair it from a chat turn.\n' "$CLAWBOX_AGENTS_UPDATE_RULE"
+    printf -v CLAWBOX_AGENTS_UPDATE_RULE_TEXT '\n\n%s\n\nOpenClaw is updated on this ClawBox only by a ClawBox update, which installs the OpenClaw version ClawBox has tested: Settings -> Updates, or `update_check` and then `update_run` when the owner asks you (they confirm it with a button). Never start OpenClaw'"'"'s own updater: not the gateway tool'"'"'s `update.run`, not `openclaw update` in a shell, not even when the owner asks you to update OpenClaw. Offer the ClawBox update instead.\n\nOpenClaw'"'"'s own updater can stall here on a large session store and leave a failed record behind. An `openclaw update status` that says "OpenClaw update failed: abandoned" is such an old record: the box is fine and runs the OpenClaw ClawBox installed. Say so, and do not try to repair it from a chat turn.\n' "$CLAWBOX_AGENTS_UPDATE_RULE"
     clawbox_agents_append "$CLAWBOX_AGENTS_UPDATE_RULE" "$CLAWBOX_AGENTS_UPDATE_RULE_TEXT" \
       "Appended the OpenClaw-updates rule to AGENTS.md" \
       "could not append the OpenClaw-updates rule to AGENTS.md"
@@ -11626,7 +11803,7 @@ if [ -d "$CLAWBOX_WORKSPACE" ]; then
     # the two ways in, in the words Settings uses. Its own marker, so it lands
     # on every box once, like the rule above.
     CLAWBOX_AGENTS_VOICE_RULE="## Voice notes on this ClawBox"
-    printf -v CLAWBOX_AGENTS_VOICE_RULE_TEXT '\n\n%s\n\nA voice note or audio message that reaches you with no transcript (no `[Audio]` block, or a marker that the audio could not be transcribed) means speech-to-text is not available on this ClawBox right now. Do not just ask for text. Say that voice notes cannot be transcribed here yet, and how the owner turns it on: Settings -> Local AI -> Whisper -> Install (transcribes on the box itself), or connect ClawBox AI under Settings -> Providers for cloud transcription. Then answer anything they also typed, and offer to carry on in text meanwhile.\n' "$CLAWBOX_AGENTS_VOICE_RULE"
+    printf -v CLAWBOX_AGENTS_VOICE_RULE_TEXT '\n\n%s\n\nA voice note or audio message that reaches you with no transcript (no `[Audio]` block, or a marker that the audio could not be transcribed) means speech-to-text is not available on this ClawBox right now. Do not just ask for text. Say that voice notes cannot be transcribed here yet, and how the owner turns it on: Settings -> AI -> AI on this box -> Whisper -> Install (transcribes on the box itself), or connect ClawBox AI under Settings -> AI for cloud transcription. Then answer anything they also typed, and offer to carry on in text meanwhile.\n' "$CLAWBOX_AGENTS_VOICE_RULE"
     clawbox_agents_append "$CLAWBOX_AGENTS_VOICE_RULE" "$CLAWBOX_AGENTS_VOICE_RULE_TEXT" \
       "Appended the voice-notes rule to AGENTS.md" \
       "could not append the voice-notes rule to AGENTS.md"
@@ -11850,6 +12027,60 @@ PY_LANG
     unset CLAWBOX_LANG_USER_MD CLAWBOX_LANG_SOUL_MD
   fi
   # --- end clawbox language re-apply ---
+
+  # The Settings pages have new names and places (TASK-3907), and a section that
+  # is already in the file is never appended again: without this, every box in
+  # the field would keep sending its owner to pages that are gone. Only the
+  # sentences ClawBox wrote itself, word for word; the owner's and the agent's
+  # own lines stay, and a box that has the new names is not written to.
+  for CLAWBOX_RENAMED_MD in "$CLAWBOX_GUIDE_DST" "$CLAWBOX_AGENTS_MD"; do
+    [ -f "$CLAWBOX_RENAMED_MD" ] && [ -r "$CLAWBOX_RENAMED_MD" ] || continue
+    python3 - "$CLAWBOX_RENAMED_MD" <<'PY_RENAMED' || echo "  WARNING: could not bring the Settings names in $CLAWBOX_RENAMED_MD up to date" >&2
+import os, shutil, sys
+
+RENAMED = (
+    ("saving a setting under Settings -> Providers, Voice or Channels restarts it",
+     "saving a setting under Settings -> AI, Voice or Chat apps and email restarts it"),
+    ("Their own control is the power menu in the desktop tray, not Settings -> System.",
+     "Their own control is the power menu in the desktop tray, or Settings -> Restart and reset."),
+    ("the OpenClaw version ClawBox has tested: Settings -> System Update, or `update_check`",
+     "the OpenClaw version ClawBox has tested: Settings -> Updates, or `update_check`"),
+    ("how the owner turns it on: Settings -> Local AI -> Whisper -> Install (transcribes on the box itself), "
+     "or connect ClawBox AI under Settings -> Providers for cloud transcription",
+     "how the owner turns it on: Settings -> AI -> AI on this box -> Whisper -> Install (transcribes on the box itself), "
+     "or connect ClawBox AI under Settings -> AI for cloud transcription"),
+    ("when it is saved (Settings → Providers, Voice, Channels).",
+     "when it is saved (Settings → AI, Voice, Chat apps and email)."),
+    ("""is the power menu in the desktop tray. What is NOT on Settings → System is any power button — that
+tab holds the harness picker, the performance mode, the read-only device stats and the system
+password. The update is under Settings → About. The device name is the Local URL card under
+Settings → Network, and saving it reboots the box.""",
+     """is the power menu in the desktop tray, or Settings → Restart and reset. The harness picker is under
+Settings → Advanced → Engine and permissions, the performance mode under Settings → Advanced → Power
+and storage, the read-only device stats under Settings → Health and the system password under
+Settings → Your password. The update is under Settings → Updates. The device name is “Give the box
+another name” under Settings → Internet, and saving it reboots the box."""),
+)
+path = os.path.realpath(sys.argv[1])
+with open(path, "rb") as fh:
+    before = fh.read()
+after = before
+for old, new in RENAMED:
+    after = after.replace(old.encode(), new.encode())
+if after != before:
+    tmp = path + ".clawbox-names.tmp"
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(after)
+        shutil.copymode(path, tmp)
+        os.replace(tmp, path)
+    except OSError as err:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        sys.exit(str(err))
+    print("  Brought the Settings names in %s up to date" % os.path.basename(path))
+PY_RENAMED
+  done
 fi
 # --- end guide seeding ---
 

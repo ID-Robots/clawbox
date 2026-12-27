@@ -5,6 +5,7 @@ import { useT } from "@/lib/i18n";
 import { SECRET_SCOPE_RE } from "@/lib/project-secrets-shape";
 import CodingProjectFinishStepsCard from "../../CodingProjectFinishStepsCard";
 import CodingProjectMcpServersCard from "../../CodingProjectMcpServersCard";
+import CodingProjectProofPackCard from "../../CodingProjectProofPackCard";
 import { Fold, Section, Select } from "../../kit";
 import type { Project } from "../model";
 
@@ -29,6 +30,8 @@ export default function PerProject({ projects, start }: { projects: readonly Pro
         {/* The owner's consent, kept as the owner's own checklist (src/lib/project-mcp-servers.ts): read only once unfolded. */}
         <Fold icon="hub" title={t("codingAgent.app.mcpServers")} about={t("codingAgent.app.mcpServersAbout")} testId="coding-project-tools" buttonTestId="coding-project-tools-change"><CodingProjectMcpServersCard key={`mcp-${project.directory}`} project={project.folder} /></Fold>
         <CodingProjectFinishStepsCard key={`finish-${project.directory}`} project={project.folder} />
+        {/* What the box keeps of every finished run here and what a pull request carries of it (src/lib/coding-proof-pack.ts). */}
+        <CodingProjectProofPackCard key={`proof-${project.kind}-${project.directory}`} project={project.folder} kind={project.kind} />
       </div>
     </Section></div>
   );

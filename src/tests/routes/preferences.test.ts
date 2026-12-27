@@ -275,44 +275,45 @@ describe("/setup-api/preferences", () => {
       });
     });
 
-    // The security scan switch (TASK-3477) is what the daily timer obeys with its
-    // own credential: written by the owner's own browser alone, like the scan route.
-    describe("the security scan switch", () => {
-      const write = (headers: Record<string, string>) => POST(new Request("http://localhost/setup-api/preferences", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ ui_clawkeep_security_scan: true, wp_opacity: 80 }),
-      }));
+    // The experiment a run's skills hang on: switched off by the owner, the
+    // agent's bearer must not be able to switch it back on.
+    describe("ui_coding_skills writes", () => {
+      const write = (body: unknown) => POST(new Request("http://localhost/setup-api/preferences", { method: "POST", body: JSON.stringify(body) }));
 
-      it("refuses the agent's bearer and another signed-in user, the whole request", async () => {
+      it("refuses the whole request from a caller without the owner's session, another signed-in person included", async () => {
         const { hasOwnerSession, hasPersonSession } = await import("@/lib/owner-session");
-        vi.mocked(hasOwnerSession).mockResolvedValue(false);
-        const bearer = await write({ Authorization: "Bearer not-a-cookie" });
-        expect(bearer.status).toBe(403);
-        expect(await bearer.json()).toMatchObject({ code: "owner_only" });
         vi.mocked(hasPersonSession).mockResolvedValue(true);
-        const user = await write({ Cookie: "clawbox_session=user" });
-        expect(user.status).toBe(403);
+        vi.mocked(hasOwnerSession).mockResolvedValue(false);
+        const res = await write({ wp_opacity: 80, ui_coding_skills: true });
+        expect(res.status).toBe(403);
+        expect(await res.json()).toMatchObject({ code: "owner_only" });
         expect(mockSetMany).not.toHaveBeenCalled();
       });
 
-      it("refuses the owner's cookie from another site", async () => {
+      it("lands from the owner's own session, on and off", async () => {
+        const { hasOwnerSession } = await import("@/lib/owner-session");
+        vi.mocked(hasOwnerSession).mockResolvedValue(true);
+        vi.mocked((await import("@/lib/same-origin")).isSameOriginRequest).mockReturnValue(true);
+        for (const on of [true, false]) {
+          expect((await write({ ui_coding_skills: on })).status).toBe(200);
+          expect(mockSetMany).toHaveBeenLastCalledWith({ "pref:ui_coding_skills": on });
+        }
+      });
+
+      it("refuses the owner's session when another site's page is asking", async () => {
         const { hasOwnerSession } = await import("@/lib/owner-session");
         const { isSameOriginRequest } = await import("@/lib/same-origin");
         vi.mocked(hasOwnerSession).mockResolvedValue(true);
-        vi.mocked(isSameOriginRequest).mockReturnValue(false);
-        expect((await write({ Cookie: "clawbox_session=owner" })).status).toBe(403);
+        vi.mocked(isSameOriginRequest).mockReturnValueOnce(false);
+        expect((await write({ ui_coding_skills: true })).status).toBe(403);
         expect(mockSetMany).not.toHaveBeenCalled();
       });
 
-      it("lands from the owner's own browser", async () => {
-        const { hasOwnerSession } = await import("@/lib/owner-session");
-        const { isSameOriginRequest } = await import("@/lib/same-origin");
-        vi.mocked(hasOwnerSession).mockResolvedValue(true);
-        vi.mocked(isSameOriginRequest).mockReturnValue(true);
-        const res = await write({ Cookie: "clawbox_session=owner" });
-        expect(res.status).toBe(200);
-        expect(mockSetMany).toHaveBeenCalledWith({ "pref:ui_clawkeep_security_scan": true, "pref:wp_opacity": 80 });
+      it("leaves the other experiments' switches as they were", async () => {
+        const { hasPersonSession } = await import("@/lib/owner-session");
+        vi.mocked(hasPersonSession).mockResolvedValue(false);
+        expect((await write({ ui_linked_boxes: true })).status).toBe(200);
+        expect(hasPersonSession).not.toHaveBeenCalled();
       });
     });
 

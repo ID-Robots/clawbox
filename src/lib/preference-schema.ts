@@ -67,6 +67,9 @@ export type PreferenceLanguage = (typeof PREFERENCE_LANGUAGES)[number];
 
 export const WALLPAPER_FITS = ["fill", "fit", "center"] as const;
 
+/** Dark, light, or what the device is set to (src/lib/theme.ts). */
+export const UI_THEMES = ["dark", "light", "system"] as const;
+
 /** Longest single string allowed anywhere inside a preference value. */
 export const MAX_PREFERENCE_STRING_LENGTH = 4096;
 /** Largest serialized preference value, so one key can't bloat config.json. */
@@ -150,6 +153,7 @@ export function safePreferenceKey(key: unknown): string | null {
 const CLOSED_DOMAINS = new Map<string, readonly string[]>([
   ["ui_language", PREFERENCE_LANGUAGES],
   ["wp_fit", WALLPAPER_FITS],
+  ["ui_theme", UI_THEMES],
   [VNC_RESOLUTION_PREF, VNC_RESOLUTIONS],
 ]);
 

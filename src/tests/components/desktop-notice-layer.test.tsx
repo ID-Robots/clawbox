@@ -20,8 +20,8 @@ import { BACKGROUND_TASK_EVENT, type BackgroundTaskView } from "@/lib/background
  * own focus order: drawn over the chat by default, under it once the owner
  * presses it, back on top when a bubble is pressed, hovered or arrives.
  *
- * The chat is a stub that draws itself the way ChatPopup does: docked or on a
- * phone at DESKTOP_LAYERS.chat, floating at the layer the desktop hands it,
+ * The chat is a stub that draws itself the way ChatPopup does: docked at
+ * DESKTOP_LAYERS.chat, on a phone at phoneChat, floating at the layer the desktop hands it,
  * and reporting a press (`onFocus`) and its docked width (`onPanelModeChange`).
  */
 
@@ -49,7 +49,7 @@ vi.mock("@/components/ChatPopup", async () => {
     return (
       <div
         data-testid="chat-stub"
-        style={{ position: "fixed", zIndex: docked || mobile ? LAYERS.chat : floatingZIndex ?? LAYERS.chat }}
+        style={{ position: "fixed", zIndex: mobile ? LAYERS.phoneChat : docked ? LAYERS.chat : floatingZIndex ?? LAYERS.chat }}
         onPointerDownCapture={onFocus}
       >
         <button type="button" onClick={() => setDockWidth(420)}>dock</button>
@@ -310,7 +310,7 @@ describe("on a phone", () => {
     expect(column().style.overflowY).toBe("auto");
 
     await openChat();
-    expect(chatZ()).toBe(DESKTOP_LAYERS.chat);
+    expect(chatZ()).toBe(DESKTOP_LAYERS.phoneChat);
     expect(columnZ()).toBeGreaterThan(chatZ());
     expect(place()).toEqual(phonePlace);
 

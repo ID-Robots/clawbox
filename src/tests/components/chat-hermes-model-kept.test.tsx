@@ -154,6 +154,24 @@ describe("the Hermes chat after the model pill changes mid-conversation", () => 
     await waitFor(() => expect(screen.queryByTestId("chat-model-kept")).toBeNull());
   });
 
+  it("says a fallback model wrote a reply, and keeps the chat on its pick (TASK-2522)", async () => {
+    box.chatResponse = () => ({
+      ok: true,
+      json: async () => ({
+        text: "hello back",
+        sessionId: HERMES_SESSION,
+        model: "deepseek-v4-flash",
+        provider: "clawai",
+        fallback: { model: "claude-fable-5", provider: "anthropic", reason: "rate_limit", servedModel: "deepseek-v4-flash", servedProvider: "clawai" },
+      }),
+    });
+    await mountHermesChat(box);
+    await waitFor(() => expect(modelPill()).toBeTruthy());
+    await sendTurn("hi");
+    await screen.findByText(/^This reply came from deepseek-v4-flash, not claude-fable-5/);
+    expect(screen.queryByTestId("chat-model-kept")).toBeNull();
+  });
+
   it("goes away on a new chat, which opens its session on the picked model", async () => {
     await mountHermesChat(box);
     await waitFor(() => expect(modelPill()).toBeTruthy());

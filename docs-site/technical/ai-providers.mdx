@@ -23,7 +23,7 @@ For choosing a provider as a user, see [Choose Your AI Provider](/setup/choose-a
 | Provider | Auth | Model namespace | Default model | Notes |
 |---|---|---|---|---|
 | **ClawBox AI** | Portal device-pairing token | `deepseek/…` | `deepseek-v4-flash` | Proxied via the portal. The chat is pinned to the flash alias and renders no model pill, so there is no model choice in chat; the plan decides allowance and device features |
-| **Anthropic (Claude)** | API key, or Claude Pro/Max sign-in | `anthropic/…` | `claude-opus-5-5` | An API key is routed via Anthropic's OpenAI-compatible endpoint; a Claude Pro/Max sign-in uses the native plugin. `claude-opus-5` is still selectable, and a box that picked it keeps it |
+| **Anthropic (Claude)** | API key, or Claude Pro/Max sign-in | `anthropic/…` | `claude-opus-5-6` | An API key is routed via Anthropic's OpenAI-compatible endpoint; a Claude Pro/Max sign-in uses the native plugin. `claude-opus-5-5` and `claude-opus-5` are still selectable, and a box that picked one keeps it |
 | **OpenAI (API key)** | `sk-…` API key | `openai/…` | `gpt-5.4` | Direct `api.openai.com`, per-token billing |
 | **ChatGPT subscription** | ChatGPT OAuth sign-in | `openai/…` + Codex runtime | `openai/gpt-5.5` | Uses your ChatGPT plan. Models: `gpt-5.6-sol/terra/luna`, `gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.3-codex-spark` only (no `-pro` variants) |
 | **Google Gemini** | API key | `google/…` | `gemini-2.5-flash` | Routed via Google's OpenAI-compat endpoint |

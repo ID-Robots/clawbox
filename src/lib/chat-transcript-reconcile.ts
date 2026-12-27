@@ -111,18 +111,6 @@ export function withEmptyRunNote<T extends ChatMessage>(transcript: T[], note: T
 }
 
 /**
- * The transcript once a turn is known to have ended while the chat was cut
- * off. The box's reply, when it stored one, is already here from the read; if
- * the turn has nothing under it, what had streamed before the cut is kept, and
- * a turn with nothing at all says so. One a restart `interrupted` says so under
- * what had streamed too: half an answer does not look like one.
- */
-export function withMissedTurnEnd<T extends ChatMessage>(transcript: T[], partial: T | null, note: T & { failedRun: string }, interrupted = false): T[] {
-  const noted = withEmptyRunNote(transcript, note);
-  return partial && noted !== transcript ? [...transcript, partial, ...(interrupted ? [note] : [])] : noted;
-}
-
-/**
  * Has the transcript re-read already put this reply on screen, WITH the media
  * the live frame is missing?
  *
@@ -185,16 +173,32 @@ function repeatsShownReply(latestShown: ChatMessage | undefined, reply: ChatMess
  * half is left to the audio fold below, and one with a picture or file the
  * bubble lacks is not this bubble.
  */
-function shownUnderLatestQuestion(previous: ChatMessage[], reply: ChatMessage): boolean {
+function shownUnderLatestQuestion(previous: ChatMessage[], reply: ChatMessage): number {
   const run = runIdOf(reply.idempotencyKey);
-  if (!run || !reply.text || reply.audio?.length) return false;
+  if (!run || !reply.text || reply.audio?.length) return -1;
   for (let i = previous.length - 1; i >= 0; i--) {
     const shown = previous[i];
-    if (shown.role === "user") return false;
+    if (shown.role === "user") return -1;
     if (shown.role !== "assistant" || shown.text !== reply.text || runIdOf(shown.idempotencyKey) !== run) continue;
-    if (within(reply.images, shown.images) && within(reply.files, shown.files)) return true;
+    if (within(reply.images, shown.images) && within(reply.files, shown.files)) return i;
   }
-  return false;
+  return -1;
+}
+
+/** Where a finished reply is on screen already, or -1. */
+const shownAt = (previous: ChatMessage[], reply: ChatMessage) =>
+  repeatsShownReply(previous[previous.length - 1], reply) ? previous.length - 1 : shownUnderLatestQuestion(previous, reply);
+
+/**
+ * A reply that is on screen already gets the steps its run took: the read that
+ * painted it knows none, and the live record goes with the turn. Not over steps
+ * it has, nor on a reply that is not known to be of the same run.
+ */
+export function withReplySteps(previous: ChatMessage[], reply: ChatMessage, at = shownAt(previous, reply)): ChatMessage[] {
+  const shown = previous[at];
+  const run = runIdOf(shown?.idempotencyKey);
+  if (!shown || shown.toolCalls?.length || !reply.toolCalls?.length || !run || run !== runIdOf(reply.idempotencyKey)) return previous;
+  return previous.map((message, i) => (i === at ? { ...message, toolCalls: reply.toolCalls } : message));
 }
 
 /**
@@ -203,8 +207,9 @@ function shownUnderLatestQuestion(previous: ChatMessage[], reply: ChatMessage): 
  * Three rules, in order:
  * 1. A copy of the bubble the transcript re-read already painted with its
  *    media — stripped of it, or carrying the same — is the same reply, and
- *    changes nothing (see above). So is a reply already shown, word for word,
- *    under the question it answers (`shownUnderLatestQuestion`).
+ *    adds no bubble (see above). So is a reply already shown, word for word,
+ *    under the question it answers (`shownUnderLatestQuestion`). The steps of
+ *    its run go to the one that is there.
  * 2. The spoken half of a reply arrives as a SECOND message repeating the text
  *    of the one already rendered. Appending it verbatim showed the answer
  *    twice, once silent and once playable, so its audio is folded into the
@@ -221,15 +226,17 @@ export function withAssistantReply(
   reply: ChatMessage,
   opts?: { ownClips?: ReadonlySet<string> },
 ): ChatMessage[] {
+  const at = shownAt(previous, reply);
+  if (at >= 0) return withReplySteps(previous, reply, at);
   const last = previous[previous.length - 1];
-  if (repeatsShownReply(last, reply) || shownUnderLatestQuestion(previous, reply)) return previous;
   const audio = reply.audio ?? [];
   if (reply.text.length > 0 && audio.length > 0 && !(reply.images?.length) && !(reply.files?.length)
       && last && last.role === "assistant" && last.text === reply.text) {
     const own = opts?.ownClips;
     const merged = boundedAudio((last.audio ?? []).filter((src) => !own?.has(src)), audio);
-    if (last.audio?.length === merged.length && last.audio.every((src, i) => src === merged[i])) return previous;
-    return [...previous.slice(0, -1), { ...last, audio: merged }];
+    const known = withReplySteps(previous, reply, previous.length - 1);
+    if (last.audio?.length === merged.length && last.audio.every((src, i) => src === merged[i])) return known;
+    return [...known.slice(0, -1), { ...known[known.length - 1], audio: merged }];
   }
   return [...previous, reply];
 }
@@ -622,8 +629,8 @@ export function carryUnconfirmedReplies(previous: ChatMessage[], next: ChatMessa
  * The transcript after a history read: the server's list, with the turns it has
  * not echoed yet kept at the end and live spoken replies carried over.
  *
- * The full-page chat also asks for two carries: `keepUnconfirmedReplies`, the
- * live replies the box has not stored yet (see `carryUnconfirmedReplies`), and
+ * Both chats ask for `keepUnconfirmedReplies`, the live replies the box has not
+ * stored yet (see `carryUnconfirmedReplies`), and the full-page chat for
  * `keepLocalNotes`, its own notes (see `carryLocalNotes`). The mascot chat
  * clears and repaints those on its own schedule — except a failed turn's line
  * (`keepFailureNotes`, the notes tagged with their run): nothing repaints that

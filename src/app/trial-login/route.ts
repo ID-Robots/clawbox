@@ -4,8 +4,11 @@ import { createSessionCookie, getSessionGeneration, getSessionSigningSecret } fr
 import { recordAudit } from "@/lib/audit-log";
 import { isTunnelRequest } from "@/lib/host-allowlist";
 import { ownerUsername } from "@/lib/owner-username";
+import { cookieClaims } from "@/lib/owner-session";
+import { endPairedSession } from "@/lib/phone-pairing";
 import { consumeTrialLoginToken, isTrialBox } from "@/lib/trial";
 import { TRIAL_COOKIE, TRIAL_JOURNEY_COOKIE } from "@/lib/trial-client";
+import { readTwoFactor } from "@/lib/two-factor";
 
 export const dynamic = "force-dynamic";
 
@@ -65,12 +68,20 @@ export async function GET(request: NextRequest) {
   } catch {
     return redirect("/login");
   }
+  // The link is a password-free sign-in: once the owner has turned two-factor
+  // sign-in on (TASK-3114), or its state cannot be read, it is not one any
+  // more. /login asks for the password and the code; the token is not spent.
+  // Read after the session generation above: turning it on writes its state
+  // before it ends the other sessions, so a cookie that outlives that sees it on.
+  if ((await readTwoFactor()).state !== "off") return redirect("/login");
   const use = await consumeTrialLoginToken(token);
   if (!use) return redirect("/login");
   await recordAudit(
     { event: "login", actor: username, detail: { remote: isTunnelRequest(request.headers), via: "trial_link" } },
     request,
   ).catch(() => undefined);
+  // As /login: a paired phone's session ends with the cookie this one replaces (TASK-3923).
+  await endPairedSession(await cookieClaims(request)).catch((err) => console.error("[trial-login] ending the paired session failed:", err));
 
   const res = redirect("/");
   const secure = requestIsHttps(request);

@@ -287,7 +287,7 @@ const SOFT_RESET_RE = /^soft(?:\s|$)/i;
  * does for whoever asks:
  *
  *  - OpenClaw refuses it from a socket without `operator.admin`, which a
- *    user's relayed socket never has — `scripts/gateway-user-relay.js` reads
+ *    user's relayed socket has only for an admin — `scripts/gateway-user-relay.js` reads
  *    the command with ITS copy of this function (a CommonJS entry point cannot
  *    import TypeScript; `chat-slash-commands.test.ts` runs one table through
  *    both) and runs the reset itself;

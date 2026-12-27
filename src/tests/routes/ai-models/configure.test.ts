@@ -48,6 +48,8 @@ vi.mock("@/lib/config-store", () => ({
   // The owner's explicit model picks are read and cleared through the tri-state
   // reader, so a store that cannot be read is not mistaken for an empty one.
   getKnown: vi.fn(),
+  // Asked by the picker's rows, which name the backup provider (cloud-providers-server.ts).
+  getKnownMany: vi.fn(async () => ({ values: {}, known: true })),
   setMany: vi.fn(),
   // The route reads and clears the persisted credential refusal through these
   // (@/lib/clawai-credential-refusal). Omit them and the calls throw inside
@@ -325,6 +327,7 @@ const accountList = vi.hoisted(() => ({
   setDefaultProvider: vi.fn(),
   setChatModel: vi.fn(),
   connectAnthropicForCoding: vi.fn(),
+  connectOpenAIForCoding: vi.fn(),
   harness: { value: null as null | "openclaw" | "hermes" },
 }));
 vi.mock("@/lib/anthropic-accounts", async (importOriginal) => {
@@ -351,6 +354,7 @@ vi.mock("@/app/setup-api/chat/model/route", async (importOriginal) => ({
 vi.mock("@/lib/coding-agent", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-agent")>()),
   connectAnthropicForCoding: accountList.connectAnthropicForCoding,
+  connectOpenAIForCoding: accountList.connectOpenAIForCoding,
 }));
 vi.mock("@/lib/harness", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/harness")>();
@@ -1795,6 +1799,8 @@ describe("POST /setup-api/ai-models/configure", () => {
     const written = JSON.parse(mockFs.writeFile.mock.calls.at(-1)?.[1] as string);
     expect(written.profiles["openai:chatgpt"]).toEqual(expect.objectContaining({ type: "oauth", provider: "openai" }));
     expect(written.profiles["codex:default"]).toBeUndefined();
+    // TASK-3850: the same sign-in serves coding runs, connected once per sign-in.
+    expect(accountList.connectOpenAIForCoding).toHaveBeenCalledTimes(1);
     // One openai profile on this box, so there is nothing to disambiguate and
     // an explicit order would only hide the credential the owner adds next —
     // the core already selects a usable profile over the
@@ -2651,6 +2657,28 @@ describe("POST /setup-api/ai-models/configure", () => {
     expect(commands).toContain("config set agents.defaults.model.fallbacks [] --json");
   });
 
+  // The first of the two is what stays when the core refuses the backup.
+  // Without these the list was empty, or named only the primary itself, and a
+  // spent limit ended the turn on `next=none` beside a provider that could answer.
+  it.each([
+    ["ClawBox AI is the new primary", { provider: "clawai", apiKey: "claw_token_abc" }, ["deepseek/deepseek-v4-flash"], ["deepseek/deepseek-v4-flash", "anthropic/claude-opus-4-8"]],
+    ["the box has neither Local AI nor ClawBox AI", { provider: "openai", apiKey: "sk-openai-key" }, [], ["anthropic/claude-opus-4-8"]],
+  ])("backs the primary up with another connected provider when %s", async (_when, save, first, list) => {
+    mockReadOpenClawConfig.mockResolvedValue({
+      auth: { profiles: { "anthropic:default": { provider: "anthropic", mode: "api_key" } } },
+      models: { providers: { anthropic: { models: [{ id: "claude-opus-4-8", name: "Opus" }] } } },
+      agents: { defaults: { model: { primary: "anthropic/claude-opus-4-8", fallbacks: [] } } },
+    });
+
+    await configurePost(jsonRequest(save));
+
+    const commands = configSetCommands(vi.mocked(runOpenclawConfigSet), vi.mocked(runOpenclawConfigSetBatch));
+    expect(commands.filter((command) => command.includes("agents.defaults.model.fallbacks")))
+      .toEqual([first, list].map((models) => `config set agents.defaults.model.fallbacks ${JSON.stringify(models)} --json`));
+    // The core refuses a reference to a provider whose plugin is off.
+    expect(commands).toContain("config set plugins.entries.anthropic.enabled true --json");
+  });
+
   it("turns a switched-off provider back on when the owner connects it", async () => {
     // Re-entering a key is the owner saying "use this one". Without this the
     // save would route the chat to a provider the list still shows as off.
@@ -3233,7 +3261,7 @@ describe("POST /setup-api/ai-models/configure", () => {
 
     const commands = configSetCommands(vi.mocked(runOpenclawConfigSet), vi.mocked(runOpenclawConfigSetBatch));
     expect(commands.some((command) => command.includes("config set models.providers.anthropic"))).toBe(true);
-    expect(commands).toContain("config set agents.defaults.model.primary anthropic/claude-opus-5-5");
+    expect(commands).toContain("config set agents.defaults.model.primary anthropic/claude-opus-5-6");
 
     const providerCall = findConfigSet(vi.mocked(runOpenclawConfigSet), vi.mocked(runOpenclawConfigSetBatch), "models.providers.anthropic");
     const providerDef = providerCall ? JSON.parse(providerCall.value || "{}") : {};
@@ -3244,6 +3272,38 @@ describe("POST /setup-api/ai-models/configure", () => {
     expect(modelIds).toContain("claude-sonnet-5");
 
     expect(pasteStdin("anthropic:default")).toContain("sk-ant-test123");
+  });
+
+  // The 2026-12-22 move of the Anthropic default to Opus 5.6 is the answer to
+  // "no model was named" only: a box whose owner picked Opus 5.5 keeps it, and
+  // nothing rewrites the stored pick.
+  it("keeps an explicit Opus 5.5 pick, and lands a save that names no model on Opus 5.6", async () => {
+    mockGetAll.mockResolvedValue({ ai_model_explicit_picks: { anthropic: "anthropic/claude-opus-5-5" } });
+    mockReadOpenClawConfig.mockResolvedValue({
+      agents: { defaults: { model: { primary: "anthropic/claude-opus-5-5" } } },
+    } as never);
+    const primaries = () => configSetCommands(vi.mocked(runOpenclawConfigSet), vi.mocked(runOpenclawConfigSetBatch))
+      .filter((command) => command.startsWith("config set agents.defaults.model.primary "));
+
+    const picked = await configurePost(jsonRequest({ provider: "anthropic", apiKey: "sk-ant-test123", model: "claude-opus-5-5" }));
+    expect(picked.status).toBe(200);
+    expect(primaries()).toEqual(["config set agents.defaults.model.primary anthropic/claude-opus-5-5"]);
+    expect(mockSetMany).toHaveBeenCalledWith(expect.objectContaining({
+      ai_model_explicit_picks: { anthropic: "anthropic/claude-opus-5-5" },
+    }));
+
+    // A box with no pick and no Anthropic primary: the "no model named" half.
+    mockGetAll.mockResolvedValue({});
+    mockReadOpenClawConfig.mockResolvedValue({
+      agents: { defaults: { model: { primary: "deepseek/deepseek-v4-flash" } } },
+    } as never);
+    vi.mocked(runOpenclawConfigSet).mockClear();
+    vi.mocked(runOpenclawConfigSetBatch).mockClear();
+    mockSetMany.mockClear();
+    const unnamed = await configurePost(jsonRequest({ provider: "anthropic", apiKey: "sk-ant-test123" }));
+    expect(unnamed.status).toBe(200);
+    expect(primaries()).toEqual(["config set agents.defaults.model.primary anthropic/claude-opus-5-6"]);
+    expect(mockSetMany).not.toHaveBeenCalledWith(expect.objectContaining({ ai_model_explicit_picks: expect.anything() }));
   });
 
   // ------------------------------------------------------------------
@@ -3282,7 +3342,7 @@ describe("POST /setup-api/ai-models/configure", () => {
 
     // ...and the rest of the save is unchanged: the subscription still becomes
     // the primary, in merge mode, with an oauth auth profile.
-    expect(commands).toContain("config set agents.defaults.model.primary anthropic/claude-opus-5-5");
+    expect(commands).toContain("config set agents.defaults.model.primary anthropic/claude-opus-5-6");
     expect(commands).toContain("config set models.mode merge");
 
     const writtenContent = JSON.parse(mockFs.writeFile.mock.calls.at(-1)?.[1] as string);
@@ -5279,8 +5339,8 @@ describe("POST /setup-api/ai-models/configure", () => {
   // the flag as it was.
   describe("the anthropic plugin around the primary write", () => {
     const UNKNOWN_MODEL =
-      'Cannot set model reference "anthropic/claude-opus-5-5" at agents.defaults.model.primary: '
-      + "Unknown model: anthropic/claude-opus-5-5. Run openclaw models list to list available models.";
+      'Cannot set model reference "anthropic/claude-opus-5-6" at agents.defaults.model.primary: '
+      + "Unknown model: anthropic/claude-opus-5-6. Run openclaw models list to list available models.";
     const ENABLE_OP = ["plugins.entries.anthropic.enabled", "true", "--json"];
 
     /** Where in vitest's global call sequence the first call `pick` accepts sits. */
@@ -5356,7 +5416,7 @@ describe("POST /setup-api/ai-models/configure", () => {
 
       const res = await configurePost(jsonRequest({ provider: "anthropic", apiKey: "sk-ant-test123" }));
       expect(res.status).toBe(200);
-      expect(vi.mocked(setPrimaryModelWithoutCatalogValidation)).toHaveBeenCalledWith("anthropic/claude-opus-5-5");
+      expect(vi.mocked(setPrimaryModelWithoutCatalogValidation)).toHaveBeenCalledWith("anthropic/claude-opus-5-6");
       const batches = vi.mocked(runOpenclawConfigSetBatch).mock.calls;
       expect(batches.length).toBeGreaterThanOrEqual(2);
       const retry = batches[1][0];

@@ -6,7 +6,7 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { apiError, type ScreenLink } from "./use-screen";
 
 /** Text carried to the box's screen (a dialog, or Ctrl+V over the picture) and back from it. */
-export function useClipboard({ rfbRef, viewOnlyRef, pasteOpenRef, authExpiredRef, openPasteModalRef, writeAndPasteRef, fetchRemoteClipboardRef, setupFetch, focusVncSurface, deactivateVncInput }: ScreenLink) {
+export function useClipboard({ screen, rfbRef, viewOnlyRef, pasteOpenRef, authExpiredRef, openPasteModalRef, writeAndPasteRef, fetchRemoteClipboardRef, setupFetch, focusVncSurface, deactivateVncInput }: ScreenLink) {
   const { t } = useT();
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState("");
@@ -51,7 +51,7 @@ export function useClipboard({ rfbRef, viewOnlyRef, pasteOpenRef, authExpiredRef
   const writeAndPaste = useCallback(async (text: string): Promise<boolean> => {
     // View-only never sends the host's clipboard to the guest, whatever
     // shortcut asked — the screen is a picture and the paste is a write.
-    if (viewOnlyRef.current) return false;
+    if (viewOnlyRef.current || screen) return false;
     if (!text) return false;
     try {
       const result = await setupFetch<{ error?: string }>("/setup-api/vnc/clipboard", {
@@ -82,7 +82,7 @@ export function useClipboard({ rfbRef, viewOnlyRef, pasteOpenRef, authExpiredRef
     rfb.sendKey(0x76, "KeyV", false);
     rfb.sendKey(0xffe3, "ControlLeft", false);
     return true;
-  }, [rfbRef, setupFetch, t, viewOnlyRef]);
+  }, [rfbRef, screen, setupFetch, t, viewOnlyRef]);
 
   const sendPaste = useCallback(async () => {
     // Rapid Ctrl+Enter / double-click can re-enter this callback before the
@@ -111,7 +111,8 @@ export function useClipboard({ rfbRef, viewOnlyRef, pasteOpenRef, authExpiredRef
   // delivers. Tries the modern Clipboard API first (HTTPS / localhost), and
   // falls back to the manual-copy toast on insecure origins.
   const fetchRemoteClipboard = useCallback(async () => {
-    if (authExpiredRef.current) return;
+    // The bridge reads the box's own display: an extra screen's copy is not on it.
+    if (authExpiredRef.current || screen) return;
     if (remoteClipboardInflightRef.current) {
       // Another fetch is already in flight — record that we need a second
       // pass once it resolves so we don't miss the latest selection.
@@ -148,7 +149,7 @@ export function useClipboard({ rfbRef, viewOnlyRef, pasteOpenRef, authExpiredRef
         setTimeout(() => { void fetchRemoteClipboard(); }, 0);
       }
     }
-  }, [authExpiredRef, setupFetch]);
+  }, [authExpiredRef, screen, setupFetch]);
 
   // Keep the late-bound refs pointing at the current callbacks so the
   // Ctrl+V handler (in a useEffect closure declared earlier) can invoke

@@ -19,6 +19,18 @@ vi.mock("@/lib/harness/hermes-turn-record", () => ({
 }));
 vi.mock("@/lib/org-mode-server", () => ({ orgMemberStrictOf: vi.fn(async () => null) }));
 vi.mock("@/lib/hermes-config-yaml", () => ({ readHermesConfigValue: vi.fn() }));
+// An agent role's chat (TASK-3711): who asks, and whether the role is installed on Hermes.
+const roleBox = vi.hoisted(() => ({ owner: true, installed: true }));
+vi.mock("@/lib/owner-session", () => ({ personSession: async () => ({ username: roleBox.owner ? "owner" : "maria", isOwner: roleBox.owner }) }));
+// The role's install is admitted and HELD as the real one is: the hold is the real one (agent-roles-server.ts).
+vi.mock("@/lib/agent-roles-hermes", async () => {
+  const { holdRoleTurn } = await import("@/lib/agent-roles-server");
+  return {
+    admitRoleOnHermes: async (id: string) => (roleBox.installed
+      ? { profile: `clawbox-role-${id}`, home: `/hermes/profiles/clawbox-role-${id}`, install: 1, release: holdRoleTurn(id) }
+      : null),
+  };
+});
 
 import { GET } from "@/app/setup-api/hermes/session-size/route";
 import { requireSession } from "@/lib/route-auth";
@@ -27,6 +39,7 @@ import { readHermesSessionBytes } from "@/lib/harness/hermes-turn-record";
 import { readHermesConfigValue } from "@/lib/hermes-config-yaml";
 import { orgMemberStrictOf } from "@/lib/org-mode-server";
 import { staffHermesProfilePaths } from "@/lib/hermes-staff-profile";
+import { roleTurnRunning } from "@/lib/agent-roles-server";
 
 const SESSION = "20260810_221825_609d1e";
 const ask = (id = SESSION) => GET(new Request(`http://localhost/setup-api/hermes/session-size?sessionId=${encodeURIComponent(id)}`));
@@ -41,6 +54,8 @@ beforeEach(() => {
   vi.mocked(readHermesSessionBytes).mockResolvedValue(401840);
   vi.mocked(orgMemberStrictOf).mockResolvedValue(null);
   scope.homes.length = 0;
+  roleBox.owner = true;
+  roleBox.installed = true;
   config({ "compression.enabled": "true", "compression.threshold": "0.5" });
 });
 
@@ -79,6 +94,62 @@ describe("GET /setup-api/hermes/session-size", () => {
     expect((await (await ask()).json()).tokens).toBeNull();
     expect(readHermesSessionBytes).toHaveBeenCalledTimes(1);
     expect(scope.homes).toEqual([]);
+  });
+
+  it("measures an agent role's conversation in the role's own profile's store, for the owner of an installed role only", async () => {
+    const askRole = (agent: string) => GET(new Request(`http://localhost/setup-api/hermes/session-size?sessionId=${SESSION}&agent=${agent}`));
+    expect((await (await askRole("clawbox-role-research")).json()).tokens).toBe(100460);
+    expect(scope.homes).toEqual(["/hermes/profiles/clawbox-role-research"]);
+    expect((await askRole("main")).status).toBe(400);
+    roleBox.installed = false;
+    expect((await askRole("clawbox-role-research")).status).toBe(404);
+    roleBox.owner = false;
+    expect((await askRole("clawbox-role-research")).status).toBe(403);
+    expect(readHermesSessionBytes).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds the role's install while its history is read, and gives it back — also when the read fails, or the request is refused (TASK-3711)", async () => {
+    const askRole = () => GET(new Request(`http://localhost/setup-api/hermes/session-size?sessionId=${SESSION}&agent=clawbox-role-research`));
+    const during: boolean[] = [];
+    vi.mocked(readHermesSessionBytes).mockImplementationOnce(async () => {
+      during.push(roleTurnRunning("research"));
+      return 401840;
+    });
+    expect((await askRole()).status).toBe(200);
+    expect(during).toEqual([true]);
+    expect(roleTurnRunning("research")).toBe(false);
+    vi.mocked(readHermesSessionBytes).mockImplementationOnce(async () => {
+      during.push(roleTurnRunning("research"));
+      throw new Error("state.db is locked");
+    });
+    await askRole().catch(() => undefined);
+    expect(during).toEqual([true, true]);
+    expect(roleTurnRunning("research")).toBe(false);
+    roleBox.installed = false;
+    expect((await askRole()).status).toBe(404);
+    expect(roleTurnRunning("research")).toBe(false);
+    // The owner's own conversation takes no hold.
+    roleBox.installed = true;
+    vi.mocked(readHermesSessionBytes).mockImplementationOnce(async () => {
+      during.push(roleTurnRunning("research"));
+      return 1;
+    });
+    await ask();
+    expect(during).toEqual([true, true, false]);
+  });
+
+  it("reads an agent role's compression line from the role profile's own config.yaml, not the owner's", async () => {
+    const roleConfig: Record<string, string> = { "compression.enabled": "false" };
+    const ownerConfig: Record<string, string> = { "compression.enabled": "true", "compression.threshold": "0.5" };
+    vi.mocked(readHermesConfigValue).mockImplementation(async (key: string, home?: string) =>
+      (home === "/hermes/profiles/clawbox-role-research" ? roleConfig : home === undefined ? ownerConfig : {})[key] ?? null);
+    const askRole = () => GET(new Request(`http://localhost/setup-api/hermes/session-size?sessionId=${SESSION}&agent=clawbox-role-research`));
+    expect((await (await askRole()).json()).limit).toBeNull();
+    roleConfig["compression.enabled"] = "true";
+    roleConfig["compression.threshold_tokens"] = "12000";
+    expect((await (await askRole()).json()).limit).toBe(12000);
+    // The owner's own conversation still reads the box's config.yaml.
+    expect((await (await ask()).json()).limit).toBe(32768);
   });
 
   it("refuses anything that is not a Hermes session id", async () => {

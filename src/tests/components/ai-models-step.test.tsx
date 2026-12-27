@@ -287,6 +287,22 @@ describe("AIModelsStep variants", () => {
     expect(getByText("All-in cloud AI for ClawBox — backups, remote desktop, full support")).toBeInTheDocument();
   });
 
+  it("keeps the model that was typed when the list of models is put away", async () => {
+    const { getByRole, findByRole, getByLabelText } = render(
+      <AIModelsStep testId="ai-step" embedded providerIds={["openrouter"]} defaultProviderId="openrouter" currentProviderId="openrouter" currentModel="openrouter/acme/tuned-one" />,
+    );
+    const change = await findByRole("button", { name: /acme\/tuned-one/ });
+    expect(change).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(change);
+    expect(getByRole("button", { name: /acme\/tuned-one/ })).toHaveAttribute("aria-expanded", "false");
+    fireEvent.change(getByLabelText(/^set\.connect\.key/), { target: { value: "not-a-real-key" } });
+    fireEvent.click(getByRole("button", { name: /^(Connect|settings\.connect)$/ }));
+    await waitFor(() => {
+      const saved = vi.mocked(fetch).mock.calls.find(([input]) => String(input).includes("/setup-api/ai-models/configure"));
+      expect(JSON.parse(String(saved?.[1]?.body ?? "{}"))).toMatchObject({ provider: "openrouter", model: "acme/tuned-one" });
+    });
+  });
+
   it("kicks off the device-auth flow when an external offer is requested", async () => {
     const fetchMock = vi.mocked(fetch);
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {

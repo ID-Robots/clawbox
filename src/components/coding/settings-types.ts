@@ -140,6 +140,8 @@ export interface AgentStatus {
    *  controls are not drawn. */
   acceptanceChecks?: boolean;
   acceptanceMinFiles?: number;
+  /** Which bundled skills runs get (@/lib/coding-skills). */
+  skills?: Record<string, boolean>;
   /** The owner's switch for every project's finish steps (src/lib/coding-finish-steps.ts).
    *  Optional: an older server answers without it, and they were not there to switch. */
   finishSteps?: boolean;
@@ -167,6 +169,12 @@ export interface AgentStatus {
    *  an older server answers without it, and the rows then say nothing more
    *  than their two selects. */
   roleModelMap?: Partial<Record<ModelRole, RoleModelMapEntry>>;
+  /** Where a team's workers and reviewers run: "local", "auto" or a machine's
+   *  name (src/lib/coding-machines-placement.ts). Optional: an older server
+   *  answers without it, and no placement select is drawn. */
+  rolePlacement?: { worker: string; reviewer: string };
+  /** The owner's Remote machines switch; absent (an older server) is off. */
+  machinesEnabled?: boolean;
   /** May a run have this box draw pictures (and the box draw the project's
    *  icon and favicon) and speak clips into its project? One switch since
    *  SCA C3. Optional: an older server does not answer with it. ON by

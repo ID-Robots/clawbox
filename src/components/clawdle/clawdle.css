@@ -8,6 +8,8 @@
 .cd-end { flex: none; display: flex; align-items: center; gap: 2px; margin-inline-start: auto; }
 .cd-which { width: 172px; margin-inline-end: 4px; }
 .cd-refused { position: absolute; inset-block-start: calc(100% + 8px); inset-inline-end: 10px; max-width: 300px; padding: 8px 12px; border-radius: var(--k-r); background: var(--k-pop); box-shadow: var(--k-pop-shadow); color: var(--k-bad); font-size: 13px; }
+/* Two at once: the second under the first, which has room for two lines. */
+.cd-refused ~ .cd-refused { inset-block-start: calc(100% + 72px); }
 
 .cd-tool { position: relative; display: grid; place-items: center; width: 40px; height: 40px; flex: none; padding: 0; border: 0; border-radius: var(--k-r); background: none; color: var(--k-ink-2); cursor: pointer; }
 .cd-tool > .k-i { font-size: 20px; }
@@ -17,12 +19,15 @@
 .cd .cd-tool[aria-disabled="true"] { background: none; color: var(--k-ink-3); opacity: 0.5; cursor: default; }
 .cd-ink { position: absolute; inset: auto 10px 4px; height: 4px; border-radius: var(--k-r-in); box-shadow: 0 0 0 1px var(--k-edge); }
 /* What a tool is called, under the pointer or the keyboard. */
-.cd-word { position: absolute; z-index: 30; inset-block-start: calc(100% + 5px); inset-inline-start: 50%; translate: -50% 0; padding: 4px 9px; border-radius: 8px; background: var(--k-pop); box-shadow: var(--k-pop-shadow); color: var(--k-ink); font-size: 12.5px; font-weight: 500; white-space: nowrap; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 90ms 260ms, visibility 0s 350ms; }
+.cd-word { position: absolute; z-index: 30; inset-block-start: calc(100% + 5px); inset-inline-start: 50%; translate: -50% 0; padding: 4px 9px; border-radius: 8px; background: var(--k-pop); box-shadow: var(--k-pop-shadow); color: var(--k-ink); font-size: 12.5px; font-weight: 500; white-space: nowrap; opacity: 0; visibility: hidden; transition: opacity 90ms 260ms, visibility 0s 350ms; }
+/* The pointer can go onto the name to read it, over the gap as well. */
+.cd-word::before { content: ""; position: absolute; inset: -5px 0 100%; }
 .cd-tool:is(:hover, :focus-visible):not([aria-expanded="true"]) > .cd-word { opacity: 1; visibility: visible; transition: opacity 90ms 260ms, visibility 0s 260ms; }
+.cd .cd-tool[data-quiet] > .cd-word { opacity: 0; visibility: hidden; transition: none; }
 .cd-tools > .cd-group:first-child > .cd-tool > .cd-word { inset-inline-start: 0; translate: none; }
 .cd-end .cd-word { inset-inline: auto 0; translate: none; }
 
-.cd-panel { position: absolute; min-width: 200px; padding: 6px; border-radius: var(--k-r-pop); background: var(--k-pop); box-shadow: var(--k-pop-shadow); }
+.cd-panel { position: absolute; min-width: 200px; overflow-y: auto; padding: 6px; border-radius: var(--k-r-pop); background: var(--k-pop); box-shadow: var(--k-pop-shadow); }
 .cd-row { display: flex; gap: 2px; }
 .cd-width { width: 20px; border-radius: var(--k-r-in); background: currentColor; }
 .cd-colours { display: grid; grid-template-columns: repeat(6, 32px); gap: 8px; padding: 6px; }
@@ -64,6 +69,8 @@
   .cd-bar { flex-direction: column-reverse; align-items: stretch; }
   .cd-end { width: 100%; margin: 0; }
   .cd-which { flex: 1; width: auto; min-width: 0; }
+  /* The tools can stand in two rows here: a name over the second one lets the pointer through to it. */
+  .cd-word { pointer-events: none; }
 }
 /* Two full rows of tools on a phone, no lonely one in a third. */
 @container cd (max-width: 420px) { .cd-line { display: none; } }

@@ -52,7 +52,7 @@ export const NAV: readonly { id: string; label?: SettingsKey; pages: readonly Pa
   { id: "advanced", label: "set.advanced", pages: ["harness", "jobs", "performance", "cluster", "linkedBoxes"], folded: true },
 ];
 
-export interface Finding { id: string; page: PageId; label: string; find: SettingsKey; /** `id` of the block on the page to bring into view. */ at?: string; owner?: boolean }
+export interface Finding { id: string; page: PageId; label: string; find: SettingsKey; /** `id` of the block on the page to bring into view. */ at?: string; owner?: boolean; /** The edition whose page has no such block. */ notOn?: string }
 /** Everything the search knows. `label` is what is shown, `find` the ordinary words (and the old names) that lead there. */
 export const FINDINGS: readonly Finding[] = [
   { id: "home", page: "home", label: "set.home", find: "set.find.home" },
@@ -67,6 +67,8 @@ export const FINDINGS: readonly Finding[] = [
   { id: "discord", page: "discord", label: "settings.discord", find: "set.find.discord" },
   { id: "google", page: "channels", label: "settings.googleConnect.title", find: "set.find.google", at: "set-google" },
   { id: "voice", page: "voice", label: "set.voice", find: "set.find.voice" },
+  { id: "calls", page: "voice", label: "call.settings.title", find: "set.find.calls", at: "set-calls" },
+  { id: "theme", page: "appearance", label: "settings.theme.label", find: "set.find.theme", at: "set-theme" },
   { id: "language", page: "appearance", label: "settings.language", find: "set.find.language", at: "set-language" },
   { id: "wallpaper", page: "appearance", label: "settings.wallpaper", find: "set.find.wallpaper", at: "set-picture" },
   { id: "screensaver", page: "appearance", label: "settings.screensaver", find: "set.find.screensaver", at: "set-screensaver" },
@@ -78,6 +80,8 @@ export const FINDINGS: readonly Finding[] = [
   { id: "remote", page: "remote", label: "set.remote", find: "set.find.remote" },
   { id: "people", page: "people", label: "set.people", find: "set.find.people" },
   { id: "password", page: "password", label: "set.password", find: "set.find.password" },
+  { id: "admins", page: "people", label: "users.admin.title", find: "set.find.admins", at: "set-admins", owner: true },
+  { id: "twoFactor", page: "password", label: "settings.twoFactor.title", find: "set.find.twoFactor", at: "set-two-factor", owner: true },
   { id: "update", page: "update", label: "set.update", find: "set.find.update" },
   { id: "health", page: "system", label: "set.health", find: "set.find.health" },
   { id: "restart", page: "power", label: "set.power.restart", find: "set.find.restart" },
@@ -88,7 +92,7 @@ export const FINDINGS: readonly Finding[] = [
   { id: "tools", page: "harness", label: "set.harness.may", find: "set.find.tools", at: "set-may" },
   { id: "jobs", page: "jobs", label: "set.jobs", find: "set.find.jobs" },
   { id: "performance", page: "performance", label: "set.performance", find: "set.find.performance" },
-  { id: "databases", page: "performance", label: "dbMaintenance.title", find: "set.find.databases", at: "set-databases" },
+  { id: "databases", page: "performance", label: "dbMaintenance.title", find: "set.find.databases", at: "set-databases", notOn: "hermes" },
   { id: "cluster", page: "cluster", label: "set.cluster", find: "set.find.cluster" },
   { id: "linkedBoxes", page: "linkedBoxes", label: "set.linkedBoxes", find: "set.find.linkedBoxes" },
 ];

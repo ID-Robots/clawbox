@@ -38,8 +38,9 @@ export function apiError(data: unknown): string | undefined {
  * The box's screen (noVNC over our own `/novnc-ws`): the connection, and every
  * key and click that has to reach the desktop on it and none that must not.
  * What the paste dialog and the copy notice do to it comes in through the refs.
+ * `screen` is an extra screen to watch instead of the box's own (VNCApp).
  */
-export function useScreen(viewOnly: boolean) {
+export function useScreen(viewOnly: boolean, screen?: string) {
   const canvasContainerRef = useRef<HTMLDivElement>(null);
   const rfbRef = useRef<InstanceType<typeof import("@novnc/novnc").default> | null>(null);
   const vncFocusedRef = useRef(false);
@@ -47,6 +48,9 @@ export function useScreen(viewOnly: boolean) {
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const [trouble, setTrouble] = useState<Trouble | null>(null);
   const [vncInfo, setVncInfo] = useState<{ host: string; wsPort: number } | null>(null);
+  // An extra screen's VNC password, handed over by the gated route for this
+  // picture only; the box's own screen has none.
+  const screenPasswordRef = useRef("");
   // Mirrors the paste dialog so the focus/keyboard handlers (which live in effect
   // closures and can't see React state updates directly) can short-circuit
   // while it is open.
@@ -83,15 +87,17 @@ export function useScreen(viewOnly: boolean) {
 
   // Fetch a setup endpoint and fold in expired-session handling: on an expired
   // session, show the auth-expired screen and return null so callers can bail
-  // with their own return value; otherwise return the resolved outcome.
+  // with their own return value; otherwise return the resolved outcome. An
+  // answer that came too late (`late`) says nothing of the session of now.
   const setupFetch = useCallback(
     async <T,>(
       input: RequestInfo | URL,
       init?: RequestInit,
+      late?: () => boolean,
     ): Promise<SetupFetchOutcome<T> | null> => {
       const result = await fetchSetupJson<T>(input, init);
       if (result.kind === "auth-expired") {
-        handleAuthExpired();
+        if (!late?.()) handleAuthExpired();
         return null;
       }
       return result;
@@ -99,12 +105,34 @@ export function useScreen(viewOnly: boolean) {
     [handleAuthExpired],
   );
 
+  // The check whose answer counts: a retry can start while the one before is still out.
+  const checkRef = useRef(0);
   const checkVnc = useCallback(async () => {
+    const mine = ++checkRef.current;
+    const overtaken = () => mine !== checkRef.current;
     try {
+      if (screen) {
+        // An extra screen has no websockify of its own to check: the server
+        // bridges it. What it needs first is its password, if it has one.
+        const creds = await setupFetch<{ password?: string | null }>("/setup-api/vnc/screens/password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ screen }),
+        }, overtaken);
+        if (!creds || overtaken()) return;
+        if (creds.kind === "error") {
+          setStatus("error");
+          setTrouble({ why: creds.response.status === 403 ? "notAllowed" : "silent", said: apiError(creds.data) || `VNC check failed (HTTP ${creds.response.status})` });
+          return;
+        }
+        screenPasswordRef.current = creds.data.password ?? "";
+        setVncInfo({ host: window.location.hostname, wsPort: 0 });
+        return;
+      }
       const result = await setupFetch<{ available?: boolean; wsPort?: number; error?: string }>(
-        "/setup-api/vnc",
+        "/setup-api/vnc", undefined, overtaken,
       );
-      if (!result) return;
+      if (!result || overtaken()) return;
       if (result.kind === "error") {
         setStatus("error");
         setTrouble({ why: result.response.status === 403 ? "notAllowed" : "silent", said: apiError(result.data) || `VNC check failed (HTTP ${result.response.status})` });
@@ -120,10 +148,11 @@ export function useScreen(viewOnly: boolean) {
         setTrouble({ why: "off", said: data.error });
       }
     } catch (err) {
+      if (overtaken()) return;
       setStatus("error");
       setTrouble({ why: "silent", said: err instanceof Error ? err.message : undefined });
     }
-  }, [setupFetch]);
+  }, [setupFetch, screen]);
 
   useEffect(() => {
     void (async () => { await checkVnc(); })();
@@ -195,9 +224,9 @@ export function useScreen(viewOnly: boolean) {
         // content), and through the Cloudflare tunnel (only port 80/443
         // exposed there).
         const wsProto = window.location.protocol === "https:" ? "wss" : "ws";
-        const wsUrl = `${wsProto}://${window.location.host}/novnc-ws`;
+        const wsUrl = `${wsProto}://${window.location.host}/novnc-ws${screen ? `?screen=${encodeURIComponent(screen)}` : ""}`;
         rfb = new RFB(canvasContainerRef.current!, wsUrl, {
-          credentials: { password: "" },
+          credentials: { password: screenPasswordRef.current },
         });
 
         // What is left beside the picture is the ground it stands on, not noVNC's own grey.
@@ -259,7 +288,7 @@ export function useScreen(viewOnly: boolean) {
         rfbRef.current = null;
       }
     };
-  }, [deactivateVncInput, focusVncSurface, getInputCanvas, vncInfo]);
+  }, [deactivateVncInput, focusVncSurface, getInputCanvas, screen, vncInfo]);
 
   useEffect(() => {
     if (status !== "connected") return;
@@ -304,14 +333,15 @@ export function useScreen(viewOnly: boolean) {
     // the paste modal so the user can paste into a textarea (which works
     // on any origin) and submit from there.
     const onKeyDown = (event: KeyboardEvent) => {
-      if (pasteOpenRef.current) return;
+      if (viewOnlyRef.current || pasteOpenRef.current) return;
       if (!vncFocusedRef.current) return;
       const isPasteShortcut =
         (event.ctrlKey || event.metaKey) &&
         !event.shiftKey &&
         !event.altKey &&
         event.key.toLowerCase() === "v";
-      if (!isPasteShortcut) return;
+      // An extra screen has no paste bridge: the shortcut reaches its own clipboard.
+      if (!isPasteShortcut || screen) return;
       event.preventDefault();
       event.stopPropagation();
       if (!navigator.clipboard?.readText) {
@@ -367,7 +397,7 @@ export function useScreen(viewOnly: boolean) {
       observer?.disconnect();
       deactivateVncInput();
     };
-  }, [activateVncInput, deactivateVncInput, focusVncSurface, status]);
+  }, [activateVncInput, deactivateVncInput, focusVncSurface, screen, status]);
 
   // Let noVNC handle keys directly on its canvas. If a keydown bubbles out to
   // the document anyway, focus has drifted or the browser never handed it to
@@ -459,7 +489,7 @@ export function useScreen(viewOnly: boolean) {
   }, []);
 
   return {
-    canvasContainerRef, rfbRef, viewOnlyRef, pasteOpenRef, authExpiredRef, openPasteModalRef, writeAndPasteRef, fetchRemoteClipboardRef,
+    screen, canvasContainerRef, rfbRef, viewOnlyRef, pasteOpenRef, authExpiredRef, openPasteModalRef, writeAndPasteRef, fetchRemoteClipboardRef,
     status, trouble, vncInfo, authExpired, setupFetch, focusVncSurface, deactivateVncInput, reconnect, found,
   };
 }

@@ -67,6 +67,8 @@ const flush = () => act(async () => { await Promise.resolve(); await Promise.res
 
 beforeEach(() => {
   window.localStorage.clear();
+  // These older cases were written against the grid as the starting view.
+  window.localStorage.setItem("clawbox.files.viewMode", "grid");
   stubFetch();
 });
 afterEach(() => {
@@ -75,6 +77,28 @@ afterEach(() => {
 });
 
 describe("FilesApp — the toolbar in a window", () => {
+  it("opens in list view by default and remembers the last view chosen", async () => {
+    window.localStorage.removeItem("clawbox.files.viewMode");
+    const { unmount } = render(<FilesApp />);
+    await screen.findByTestId("files-list");
+    expect(screen.queryByTestId("files-grid")).toBeNull();
+    // Toggling to grid both switches the view and persists the choice.
+    fireEvent.click(screen.getByTitle(t("files.switchToGrid")));
+    await screen.findByTestId("files-grid");
+    expect(window.localStorage.getItem("clawbox.files.viewMode")).toBe("grid");
+    unmount();
+    // A fresh window comes back to the remembered grid, not the default.
+    render(<FilesApp />);
+    await screen.findByTestId("files-grid");
+    expect(screen.queryByTestId("files-list")).toBeNull();
+  });
+
+  it("ignores a stored value it does not recognize and falls back to list", async () => {
+    window.localStorage.setItem("clawbox.files.viewMode", "tiles");
+    render(<FilesApp />);
+    await screen.findByTestId("files-list");
+  });
+
   it("keeps the whole trail in a wide window, and lets the ancestors — never the current folder — give way", async () => {
     render(<FilesApp initialPath="Projects/angry-pigs" />);
     const crumbs = await screen.findByTestId("files-breadcrumbs");
@@ -314,8 +338,8 @@ describe("FilesApp — rename", () => {
 // TASK-3907: what used to go wrong in silence, or say it for a moment.
 describe("FilesApp — when the box does not play along", () => {
   /** One answer a request, by its address; what is not listed gets the home folder. */
-  const answer = (by: (url: string, method: string) => Promise<unknown> | unknown) => vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-    const said = await by(url, init?.method ?? "GET");
+  const answer = (by: (url: string, method: string, init?: RequestInit) => Promise<unknown> | unknown) => vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const said = await by(url, init?.method ?? "GET", init);
     return said ?? { ok: true, status: 200, statusText: "OK", json: async () => ({ files: HOME }), text: async () => "first line" };
   }));
   const no = (status: number, error: string) => ({ ok: false, status, statusText: "", json: async () => ({ error }) });
@@ -371,6 +395,113 @@ describe("FilesApp — when the box does not play along", () => {
     await flush();
     expect(screen.getByTitle("new.zip")).toBeInTheDocument();
     expect(screen.queryByTitle("old.pdf")).toBeNull();
+  });
+
+  it("still goes to the folder asked for when another window's change is read meanwhile", async () => {
+    const late: Array<(value: unknown) => void> = [];
+    const listing = (name: string) => ({ ok: true, status: 200, statusText: "OK", json: async () => ({ files: [{ name, type: "file", size: 1, modified: ISO }] }) });
+    answer((url) => (url.endsWith("dir=Downloads") ? new Promise((done) => { late.push(done); }) : null));
+    render(<FilesApp />);
+    await screen.findByTestId("files-grid");
+    fireEvent.click(screen.getByRole("button", { name: t("files.downloads") }));
+    act(() => { window.dispatchEvent(new CustomEvent("clawbox:files-changed", { detail: { source: "another window" } })); });
+    await flush();
+    await act(async () => { late.forEach((done) => done(listing("new.zip"))); await Promise.resolve(); });
+    expect(await screen.findByTitle("new.zip")).toBeInTheDocument();
+    expect(screen.getByTestId("files-breadcrumbs")).toHaveTextContent(t("files.downloads"));
+  });
+
+  it("sends one save at a time, however often the shortcut is pressed, and what was typed since after it", async () => {
+    const puts: unknown[] = [];
+    let done: (value: unknown) => void = () => {};
+    answer((_url, method, init) => { if (method !== "PUT") return null; puts.push(init?.body); return new Promise((resolve) => { done = resolve; }); });
+    render(<FilesApp />);
+    fireEvent.doubleClick(await screen.findByTitle("notes.txt"));
+    const editor = await screen.findByRole("textbox", { name: "notes.txt" });
+    fireEvent.change(editor, { target: { value: "A" } });
+    fireEvent.keyDown(screen.getByTestId("files-viewer"), { key: "s", ctrlKey: true });
+    fireEvent.change(editor, { target: { value: "AB" } });
+    fireEvent.keyDown(screen.getByTestId("files-viewer"), { key: "s", ctrlKey: true });
+    expect(puts).toEqual(["A"]);
+    await act(async () => { done({ ok: true, status: 200, json: async () => ({}) }); });
+    await flush();
+    expect(puts).toEqual(["A", "AB"]);
+    await act(async () => { done({ ok: true, status: 200, json: async () => ({}) }); });
+    await flush();
+    expect(puts).toHaveLength(2);
+  });
+
+  it("sends nothing more once the editor was closed over unsaved text", async () => {
+    const puts: unknown[] = [];
+    let done: (value: unknown) => void = () => {};
+    answer((_url, method, init) => { if (method !== "PUT") return null; puts.push(init?.body); return new Promise((resolve) => { done = resolve; }); });
+    render(<FilesApp />);
+    fireEvent.doubleClick(await screen.findByTitle("notes.txt"));
+    const editor = await screen.findByRole("textbox", { name: "notes.txt" });
+    fireEvent.change(editor, { target: { value: "A" } });
+    fireEvent.keyDown(screen.getByTestId("files-viewer"), { key: "s", ctrlKey: true });
+    fireEvent.change(editor, { target: { value: "AB" } });
+    fireEvent.keyDown(screen.getByTestId("files-viewer"), { key: "s", ctrlKey: true });
+    fireEvent.change(editor, { target: { value: "ABC" } });
+    fireEvent.keyDown(screen.getByTestId("files-viewer"), { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: t("files.discard") }));
+    await act(async () => { done({ ok: true, status: 200, json: async () => ({}) }); });
+    await flush();
+    expect(puts).toEqual(["A"]);
+  });
+
+  it("sends nothing more once another person has signed in on this browser", async () => {
+    const puts: unknown[] = [];
+    let done: (value: unknown) => void = () => {};
+    answer((_url, method, init) => { if (method !== "PUT") return null; puts.push(init?.body); return new Promise((resolve) => { done = resolve; }); });
+    render(<FilesApp />);
+    fireEvent.doubleClick(await screen.findByTitle("notes.txt"));
+    const editor = await screen.findByRole("textbox", { name: "notes.txt" });
+    fireEvent.change(editor, { target: { value: "A" } });
+    fireEvent.keyDown(screen.getByTestId("files-viewer"), { key: "s", ctrlKey: true });
+    fireEvent.change(editor, { target: { value: "AB" } });
+    fireEvent.keyDown(screen.getByTestId("files-viewer"), { key: "s", ctrlKey: true });
+    act(() => { window.dispatchEvent(new Event("clawbox:session-switch")); });
+    await act(async () => { done({ ok: true, status: 200, json: async () => ({}) }); });
+    await flush();
+    expect(puts).toEqual(["A"]);
+  });
+
+  it("sends the text of a second press when it was asked for, not what was typed since; and the same text again when the first try failed", async () => {
+    const puts: unknown[] = [];
+    let done: (value: unknown) => void = () => {};
+    answer((_url, method, init) => { if (method !== "PUT") return null; puts.push(init?.body); return new Promise((resolve) => { done = resolve; }); });
+    render(<FilesApp />);
+    fireEvent.doubleClick(await screen.findByTitle("notes.txt"));
+    const editor = await screen.findByRole("textbox", { name: "notes.txt" });
+    const press = () => fireEvent.keyDown(screen.getByTestId("files-viewer"), { key: "s", ctrlKey: true });
+    const settle = async (ok: boolean) => { await act(async () => { done({ ok, status: ok ? 200 : 503, json: async () => ({}) }); }); await flush(); };
+    fireEvent.change(editor, { target: { value: "A" } });
+    press(); press();
+    await settle(false);
+    expect(puts).toEqual(["A", "A"]);
+    fireEvent.change(editor, { target: { value: "AB" } });
+    press();
+    fireEvent.change(editor, { target: { value: "ABC" } });
+    await settle(true);
+    await settle(true);
+    expect(puts).toEqual(["A", "A", "AB"]);
+  });
+
+  it("goes on asking about what was typed after the save that has just landed", async () => {
+    let done: (value: unknown) => void = () => {};
+    answer((_url, method) => (method === "PUT" ? new Promise((resolve) => { done = resolve; }) : null));
+    render(<FilesApp />);
+    fireEvent.doubleClick(await screen.findByTitle("notes.txt"));
+    const editor = await screen.findByRole("textbox", { name: "notes.txt" });
+    fireEvent.change(editor, { target: { value: "A" } });
+    fireEvent.click(screen.getByRole("button", { name: t("files.save") }));
+    fireEvent.change(editor, { target: { value: "AB" } });
+    fireEvent.keyDown(screen.getByTestId("files-viewer"), { key: "Escape" });
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    await act(async () => { done({ ok: true, status: 200, json: async () => ({}) }); });
+    await flush();
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
   });
 
   it("says so when a new folder is never answered", async () => {

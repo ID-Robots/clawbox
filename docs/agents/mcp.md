@@ -29,7 +29,7 @@ of them kept failing.
     are ever opened; the field guide and the tool notes tell the agent to
     `docs_search` a symptom first and follow `support/troubleshooting`),
     `system_stats`, `system_info`, `system_power`, `disk_usage`, `disk_cleanup`,
-    `update_check`, `logs_tail`, `screen_capture`, `backup_status`,
+    `update_check`, `logs_tail`, `screen_capture`, `backup_status/list/now`,
     `telegram_status`, `email_send`, `wifi_scan`, `wifi_status`, `vnc_status`,
     `preferences_get`, `preferences_set`, `ui_open_app` (with `run_id` /
     `team_id` / `project_id` for the `coding` app, a `target` on the ring's
@@ -37,6 +37,7 @@ of them kept failing.
     `open_card` ring action `page.tsx` opens the chat for), `ui_list_apps`,
     `ui_notify`, `app_uninstall`, `webapp_create`, `webapp_update`,
     `code_project_init/list/build/delete`, `browser_open/navigate/screenshot/close`,
+    `browser_click/type/fill/keypress/scroll`,
     `describe_image`, `memory_shard_status`, `local_ai_status`, `clawbox_ai_usage`
     (read-only; installs and the plan stay the owner's), the `memory_shard_*`
     management tools (incremental passes on its own; a full re-embed, a
@@ -73,7 +74,19 @@ of them kept failing.
     history, media, commit identity — through `GET/POST
     coding-agent/settings`, which admits the bearer for exactly that set and
     refuses the owner's consent surfaces by name; `coding-settings-patch.ts`
-    in coding-agent.md),
+    in coding-agent.md; `worker_machine` / `reviewer_machine` post
+    `rolePlacement`), `coding_machine_list`, `coding_machine_add`,
+    `coding_machine_remove`, `coding_machine_test` (`mcp/tools/coding-machines.ts`,
+    TASK-3655: the SSH hosts and EC2 configurations a team's workers and
+    reviewers may run on, through `coding-agent/machines/*`, owner cookie or
+    bearer, except adding a machine, which is the owner's session alone —
+    `coding_machine_add` adds nothing and says so; no answer carries a key; `coding_team_run` takes `machines`, the
+    team's placement over the owner's; all of it is behind the owner's
+    Remote machines switch, off by default (`coding_settings_set`'s
+    `machines_enabled`, which the assistant may only turn off): off, the list, remove and test tools, `machines` and
+    `worker_machine` / `reviewer_machine` answer CONFLICT `machines_off` with
+    the next step to turn it on in Settings → Coding Agent; see
+    [coding-machines.md](coding-machines.md)),
     `coding_secret_list`
     (registered only while the owner's switch is on
     and the `claude-ds` harness is ready — probed at startup, and unlike
@@ -122,8 +135,7 @@ of them kept failing.
     draws its own icon — the box draws the project's icon and favicons for it.
   - **Hermes only**: `skill_search`, `skill_list`, `skill_info`, `skill_install`,
     `skill_uninstall`, `ai_list_models`, `ai_set_provider`, `ai_set_model`
-  - **OpenClaw only**: `app_search`, `app_install`, `backup_list`, `backup_now`,
-    `browser_click/type/keypress/scroll`, and the coding family — `bash`,
+  - **OpenClaw only**: `app_search`, `app_install`, and the coding family — `bash`,
     `job_status`, `job_stop`, `read_file`, `write_file`, `edit_file`,
     `list_directory`, `glob`, `grep`, `notebook_edit`, `web_fetch`, `web_search`
   - **ClawBox Vault** (both editions, full profile only): `vault_list`, `vault_match`, `vault_fill`, `vault_save`, `vault_generate`, `vault_delete`, `vault_audit` (`mcp/tools/vault.ts` over `vault/src/mcp/tools.ts`). No tool returns a password and none declares `readOnly`, so a delegated run never gets them; the rules are in [vault.md](vault.md).

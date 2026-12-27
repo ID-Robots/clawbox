@@ -292,7 +292,7 @@ describe.each([
     await waitFor(() => expect(bubbles(TRIAL_CLAWAI_FAILURE_TEXT)).toHaveLength(1));
     expect(screen.queryByTestId("chat-notice-clawai-sign-in")).toBeNull();
     expect(bubbles(SIGN_IN_LINE)).toHaveLength(0);
-    expect(document.body.textContent).not.toMatch(/Sign in to ClawBox AI|Settings, under Providers/);
+    expect(document.body.textContent).not.toMatch(/Sign in to ClawBox AI|Settings, under AI/);
   });
 
   it("physical twin: the same owner off a trial is never held, asks /setup-api/trial nothing, and is offered the sign-in", async () => {

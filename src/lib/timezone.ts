@@ -219,7 +219,7 @@ export async function applyTimeZoneToHarness(tz: string): Promise<HarnessTimeZon
       // load, and bouncing the agent underneath a turn in progress to apply a
       // clock setting is a worse trade than saying when it takes effect.
       pending = "Hermes reads the timezone when its gateway starts, so the assistant answers in the new "
-        + "zone after the next restart (Settings → System → Restart assistant).";
+        + "zone after the next restart (Settings → Restart and reset → Restart the box).";
     } catch (err) {
       console.error("[timezone] could not set the Hermes timezone:", err);
       failure = failure

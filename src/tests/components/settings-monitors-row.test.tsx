@@ -75,6 +75,8 @@ function installFetch(monitors: MonitorsAnswer) {
       if (monitors === "reject") throw new TypeError("Failed to fetch");
       return { ok: monitors.ok, status: monitors.status, json: async () => monitors.body };
     }
+    // Which AI answers is still out: a box that does not say has another headline on Home.
+    if (url.startsWith("/setup-api/ai-models/status")) return new Promise<never>(() => {});
     return { ok: true, status: 200, json: async () => ({}) };
   });
   vi.stubGlobal("fetch", fetchMock);

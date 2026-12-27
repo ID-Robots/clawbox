@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { FIX_CAP_REASON_KEYS } from "@/lib/coding-fix-rounds";
 import { pauseReasonText } from "@/lib/coding-pause-reason-copy";
 import { CODING_PROVIDER_NAME_KEY } from "@/lib/coding-provider";
@@ -20,6 +20,7 @@ import CodingRunAcceptance from "../CodingRunAcceptance";
 import CodingRunCiCard from "../CodingRunCiCard";
 import CodingRunDenials from "../CodingRunDenials";
 import CodingRunFinishSteps from "../CodingRunFinishSteps";
+import CodingRunProofPack from "../CodingRunProofPack";
 import CodingRunSummary from "../CodingRunSummary";
 import CodingRunTimeline, { describeStep } from "../CodingRunTimeline";
 import CodingRunWorktreeCard, { worktreeCardApplies } from "../CodingRunWorktreeCard";
@@ -186,7 +187,8 @@ function Live({ run, command }: { run: Run; command: string | null }) {
   const [tab, setTab] = useState<LiveTab>("timeline");
   // Mounted once picked and kept, hidden, from then on: the terminal types its command once.
   const [terminal, setTerminal] = useState(false);
-  const base = "coding-agent-live";
+  // An id of its own: a second window of the app has the same tabs.
+  const base = `coding-agent-live-${useId()}`;
   return (
     <div className="co-page" data-testid="coding-agent-live-card" data-tab={tab}>
       <Section
@@ -198,9 +200,9 @@ function Live({ run, command }: { run: Run; command: string | null }) {
             <Tabs
               label={t("codingAgent.app.watch")} base={base} value={tab} onPick={(id) => { setTab(id); if (id === "terminal") setTerminal(true); }}
               tabs={[
-                { id: "timeline", label: t("codingAgent.timelineTitle"), testId: `${base}-tab-timeline` },
-                ...(command ? [{ id: "terminal" as const, label: t("codingAgent.livePreviewTitle"), testId: `${base}-tab-terminal` }] : []),
-                { id: "browser", label: t("codingAgent.browserPreviewTitle"), testId: `${base}-tab-browser` },
+                { id: "timeline", label: t("codingAgent.timelineTitle"), testId: "coding-agent-live-tab-timeline" },
+                ...(command ? [{ id: "terminal" as const, label: t("codingAgent.livePreviewTitle"), testId: "coding-agent-live-tab-terminal" }] : []),
+                { id: "browser", label: t("codingAgent.browserPreviewTitle"), testId: "coding-agent-live-tab-browser" },
               ]}
             />
           </div>
@@ -280,6 +282,8 @@ export default function RunPage({ app, run }: { app: App; run: Run }) {
         />
       )}
       {run.finishSteps && <CodingRunFinishSteps record={run.finishSteps} />}
+      {/* The box's proof pack: every section, and why one is missing. */}
+      {settled && <CodingRunProofPack key={`proof-${run.id}`} runId={run.id} pack={run.proofPack} />}
       <Review run={run} chip={chip} />
       {run.fixRounds?.stop && (
         // Where the cap on fix rounds stopped it (TASK-3448): how many it used, why it stopped, and the three choices.

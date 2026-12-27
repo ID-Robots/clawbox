@@ -3,9 +3,8 @@ import type { Locale } from "./i18n";
 // ── Settings, the new one (TASK-3907) ──
 //
 // The names of its pages, the words that find them, and every sentence that is
-// new. English and Bulgarian are written; the other languages read English
-// until somebody translates them (SETTINGS_LOCALES_MISSING, held by
-// settings-translations.test.ts). `set.find.*` are the ordinary words a person
+// new, in English and Bulgarian; the other eight languages are in
+// `new-words/`. `set.find.*` are the ordinary words a person
 // would type, the page's old names among them; they are never shown.
 
 const en = {
@@ -153,7 +152,7 @@ const en = {
   "set.localAi.parts": "What the box does by itself",
   "set.localAi.more": "More settings",
   "set.look": "Look and language",
-  "set.look.about": "The language of the box, the picture behind your desktop, and the crab.",
+  "set.look.about": "Dark or white, the language of the box, the picture behind your desktop, and the crab.",
   "set.look.picture": "Picture",
   "set.look.pictureAbout": "Behind your icons and windows.",
   "set.look.fit": "How it fills the screen",
@@ -272,6 +271,8 @@ const en = {
   "set.find.discord": "discord bot server members channel",
   "set.find.google": "google calendar drive connect",
   "set.find.voice": "voice speak speech sound read aloud listen tts kokoro spoken replies",
+  "set.find.calls": "call calls phone talk speak hands-free ring",
+  "set.find.theme": "dark light white black night day mode theme look colours colors",
   "set.find.language": "language english bulgarian translate locale bg",
   "set.find.wallpaper": "wallpaper background picture image appearance display fit opacity colour color upload live",
   "set.find.screensaver": "screensaver idle minutes screen",
@@ -284,7 +285,9 @@ const en = {
   "set.find.linkedBoxes": "linked clawboxes other boxes switch workspaces",
   "set.find.people": "user users add person family account member share sharing sign in",
   "set.find.password": "password change ssh sudo security login",
-  "set.find.update": "update upgrade version new release beta channel branch weekly system update",
+  "set.find.admins": "admin admins administrator rights sudo owner",
+  "set.find.twoFactor": "two-factor two-step 2fa code authenticator recovery codes",
+  "set.find.update": "ubuntu update upgrade version new release beta channel branch weekly system update",
   "set.find.health": "slow speed cpu processor memory ram temperature hot disk storage full gpu system processes resources",
   "set.find.restart": "restart reboot shut down turn off power switch off",
   "set.find.reset": "factory reset erase delete everything wipe start over",
@@ -445,7 +448,7 @@ const bg: Record<SettingsKey, string> = {
   "set.localAi.parts": "Какво прави кутията сама",
   "set.localAi.more": "Още настройки",
   "set.look": "Изглед и език",
-  "set.look.about": "Езикът на кутията, картината зад десктопа и ракът.",
+  "set.look.about": "Тъмна или бяла тема, езикът на кутията, картината зад десктопа и ракът.",
   "set.look.picture": "Картина",
   "set.look.pictureAbout": "Зад иконите и прозорците.",
   "set.look.fit": "Как запълва екрана",
@@ -564,6 +567,8 @@ const bg: Record<SettingsKey, string> = {
   "set.find.discord": "discord дискорд бот сървър членове канал",
   "set.find.google": "google календар drive свържи",
   "set.find.voice": "глас говор звук чете на глас слушай kokoro говорими отговори",
+  "set.find.calls": "обаждане обаждания телефон разговор говори звъни",
+  "set.find.theme": "тъмен тъмна светъл светла бял бяла черен нощен режим тема облик цветове",
   "set.find.language": "език български английски превод",
   "set.find.wallpaper": "тапет фон картина снимка изглед екран прозрачност цвят качи жив",
   "set.find.screensaver": "скрийнсейвър предпазител екран минути бездействие",
@@ -576,7 +581,9 @@ const bg: Record<SettingsKey, string> = {
   "set.find.linkedBoxes": "свързани кутии други clawbox превключи",
   "set.find.people": "потребител потребители добави човек семейство акаунт член сподели споделяне вход",
   "set.find.password": "парола смени ssh sudo сигурност вход",
-  "set.find.update": "обновяване обнови актуализация версия нова бета канал клон седмично",
+  "set.find.admins": "администратор администратори права собственик",
+  "set.find.twoFactor": "двуфакторно две стъпки 2fa код приложение резервни кодове",
+  "set.find.update": "ubuntu обновяване обнови актуализация версия нова бета канал клон седмично",
   "set.find.health": "бавна бавно скорост процесор памет ram температура гореща диск пълен gpu система процеси ресурси",
   "set.find.restart": "рестарт рестартирай изключи спри захранване",
   "set.find.reset": "фабрични настройки нулиране изтрий всичко отначало",
@@ -719,8 +726,5 @@ const plainer: Record<string, readonly [en: string, bg: string]> = {
   "dbMaintenance.runNow": ["Tidy up now", "Подреди сега"],
 };
 const plain = (at: 0 | 1) => Object.fromEntries(Object.entries(plainer).map(([key, said]) => [key, said[at]]));
-
-/** Not translated yet: these read English (the generated tables carry it under every key a language lacks). */
-export const SETTINGS_LOCALES_MISSING: readonly Locale[] = ["de", "es", "fr", "it", "ja", "nl", "sv", "zh"];
 
 export const settingsTranslations: Record<Locale, Record<string, string>> = { en: { ...en, ...plain(0) }, bg: { ...bg, ...plain(1) }, de: {}, es: {}, fr: {}, it: {}, ja: {}, nl: {}, sv: {}, zh: {} };

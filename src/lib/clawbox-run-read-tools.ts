@@ -49,6 +49,8 @@ export const CLAWBOX_READ_ONLY_TOOLS = [
   "clawdle_view",
   "code_project_list",
   "coding_agent_status",
+  // The coding Machines, read (TASK-3655): names, hosts, pinned fingerprints — never a key.
+  "coding_machine_list",
   "coding_project_folders",
   "coding_project_status",
   "coding_run_list",

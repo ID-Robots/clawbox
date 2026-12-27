@@ -28,7 +28,7 @@ import { Switch } from "@/components/kit";
 const ROOT = path.join(process.cwd(), "src/components");
 const FILES = Object.fromEntries(
   (fs.readdirSync(ROOT, { recursive: true }) as string[])
-    .filter((file) => file.endsWith(".tsx") && !file.startsWith("holiday-demo"))
+    .filter((file) => file.endsWith(".tsx"))
     .map((file) => [file, path.join("src/components", file)] as const)
     .filter(([, file]) => switchInputs(fs.readFileSync(path.join(process.cwd(), file), "utf8")).length > 0),
 );

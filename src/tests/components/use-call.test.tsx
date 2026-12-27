@@ -1,0 +1,386 @@
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useCall, type CallHost, type UseCallOptions } from "@/hooks/useCall";
+import { HarnessError } from "@/lib/harness/transport";
+import { CALL_CONNECT_TIMEOUT_MS, CALL_MAX_MS, CALL_SETTLE_MS } from "@/lib/call/call-state";
+import type { EndedCall } from "@/lib/call/ended-call";
+import { FakeGatewaySocket, FakeMic, FakePeer, fakeTalkGateway } from "@/tests/helpers/fake-call";
+
+/**
+ * The shell of a call over the REAL live engine, with the network, the peer and
+ * the microphone faked underneath. What is pinned: only a press starts a call,
+ * and there is no way out of one that leaves a microphone track live.
+ */
+
+const mics: FakeMic[] = [];
+const peers: FakePeer[] = [];
+let autoConnect = true;
+let answerOffer: () => Response;
+const getUserMedia = vi.fn();
+
+const liveTracks = () => mics.flatMap((mic) => mic.tracks).filter((track) => track.readyState === "live");
+/** Lets every promise in flight settle without moving the clock. */
+const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
+const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+function setup(overrides: Partial<UseCallOptions> = {}) {
+  const socket = new FakeGatewaySocket();
+  const gateway = fakeTalkGateway();
+  const ended: EndedCall[] = [];
+  let sessionKey = "agent:main:main";
+  const host: CallHost = {
+    sessionKey: () => sessionKey,
+    socket: () => socket as unknown as WebSocket,
+    request: gateway.request,
+    sendTurn: vi.fn(),
+    onEnded: (call) => ended.push(call),
+  };
+  const options: UseCallOptions = { allowed: true, engine: "openclaw-live", voice: "cove", host, ...overrides };
+  const hook = renderHook((props: UseCallOptions) => useCall(props), { initialProps: options });
+  return {
+    ...hook, socket, gateway, ended, options, host,
+    openTab: (key: string) => { sessionKey = key; },
+    press: async () => { act(() => hook.result.current.start()); await settle(); },
+  };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  mics.length = 0;
+  peers.length = 0;
+  autoConnect = true;
+  answerOffer = () => new Response("v=0 answer", { status: 201 });
+  Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+  vi.stubGlobal("MediaRecorder", class {});
+  getUserMedia.mockReset().mockImplementation(async () => {
+    const mic = new FakeMic();
+    mics.push(mic);
+    return mic;
+  });
+  Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia }, configurable: true });
+  vi.stubGlobal("RTCPeerConnection", class extends FakePeer {
+    constructor() { super(autoConnect); peers.push(this); }
+  });
+  vi.stubGlobal("fetch", vi.fn(async () => answerOffer()));
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("the microphone", () => {
+  type Rig = ReturnType<typeof setup>;
+  const exits: [name: string, leave: (rig: Rig) => void, phase: "ended" | "error", code?: string][] = [
+    ["hang up", (rig) => rig.result.current.hangUp(), "ended"],
+    ["an error: the peer fails", () => peers.at(-1)!.become("failed"), "error", "network"],
+    ["page hide", () => window.dispatchEvent(new Event("pagehide")), "ended"],
+    ["a lost gateway", (rig) => rig.socket.lose(), "error", "network"],
+    ["the provider closing the session", (rig) => rig.socket.frame("talk.event", { voiceSessionId: "vs-1", talkEvent: { type: "session.closed" } }), "ended"],
+    ["the microphone unplugged", () => mics[0].tracks[0].unplug(), "error", "mic_lost"],
+    ["signing out", (rig) => rig.rerender({ ...rig.options, allowed: false }), "ended"],
+  ];
+
+  it.each(exits)("has no live track after %s", async (_name, leave, phase, code) => {
+    const rig = setup();
+    await rig.press();
+    expect(rig.result.current.state.phase).toBe("listening");
+    expect(liveTracks()).toHaveLength(1);
+
+    act(() => leave(rig));
+    // At once: not after a goodbye the network may never answer.
+    expect(liveTracks()).toHaveLength(0);
+    expect(rig.result.current.state.phase).toBe(phase);
+    if (code) expect(rig.result.current.failure?.code).toBe(code);
+    expect(peers.every((peer) => peer.closed)).toBe(true);
+    await settle();
+    expect(rig.gateway.of("talk.client.close")).toEqual([{ sessionKey: "agent:main:main", voiceSessionId: "vs-1" }]);
+  });
+
+  it("is released on every exit: hang up, error, refused offer, page hide, lost gateway", async () => {
+    const leaveBy: Record<string, (rig: Rig) => void> = {
+      "hang up": (rig) => rig.result.current.hangUp(),
+      error: () => peers.at(-1)!.become("failed"),
+      "page hide": () => window.dispatchEvent(new Event("pagehide")),
+      "lost gateway": (rig) => rig.socket.lose(),
+    };
+    for (const [exit, leave] of Object.entries(leaveBy)) {
+      const rig = setup();
+      await rig.press();
+      expect(liveTracks(), `${exit}: the call holds the microphone`).toHaveLength(1);
+      act(() => leave(rig));
+      expect(liveTracks(), exit).toHaveLength(0);
+      rig.unmount();
+    }
+    answerOffer = () => new Response("", { status: 502 });
+    const refused = setup();
+    await refused.press();
+    expect(refused.result.current.state.phase).toBe("error");
+    expect(mics).toHaveLength(5);
+    expect(liveTracks(), "refused offer").toHaveLength(0);
+  });
+
+  it("has no live track after a refused offer", async () => {
+    answerOffer = () => new Response("ChatGPT authentication failed", { status: 403 });
+    const rig = setup();
+    await rig.press();
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(liveTracks()).toHaveLength(0);
+    expect(rig.result.current.state.phase).toBe("error");
+    expect(rig.result.current.failure?.code).toBe("auth_failed");
+    expect(rig.gateway.of("talk.client.close")).toHaveLength(1);
+    expect(rig.ended).toHaveLength(0);
+  });
+
+  it("has no live track when nobody picks up within 20 seconds", async () => {
+    autoConnect = false;
+    const rig = setup();
+    await rig.press();
+    await pass(CALL_CONNECT_TIMEOUT_MS - 1);
+    expect(rig.result.current.state.phase).toBe("connecting");
+    await pass(1);
+    expect(liveTracks()).toHaveLength(0);
+    expect(rig.result.current.failure).toMatchObject({ code: "network" });
+  });
+
+  it("has no live track after the 30 minutes a call may last", async () => {
+    const rig = setup();
+    await rig.press();
+    await pass(CALL_MAX_MS);
+    expect(liveTracks()).toHaveLength(0);
+    expect(rig.result.current.state).toMatchObject({ phase: "ended", endReason: "time_limit" });
+  });
+
+  it("has no live track once the chat that placed the call is gone", async () => {
+    const rig = setup();
+    await rig.press();
+    rig.unmount();
+    expect(liveTracks()).toHaveLength(0);
+  });
+
+  it("is let go when it is granted only after the owner hung up", async () => {
+    let grant!: (mic: FakeMic) => void;
+    getUserMedia.mockImplementation(() => new Promise((resolve) => { grant = (mic) => { mics.push(mic); resolve(mic); }; }));
+    const rig = setup();
+    await rig.press();
+    act(() => rig.result.current.hangUp());
+    grant(new FakeMic());
+    await settle();
+    expect(mics).toHaveLength(1);
+    expect(liveTracks()).toHaveLength(0);
+    expect(rig.gateway.of("talk.client.create")).toHaveLength(0);
+  });
+
+  it("is let go, and the session given back, when the owner hangs up while the gateway is still answering", async () => {
+    const rig = setup();
+    let answer!: (value: unknown) => void;
+    rig.gateway.request.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    await rig.press();
+    act(() => rig.result.current.hangUp());
+    expect(liveTracks()).toHaveLength(0);
+    answer({ voiceSessionId: "vs-late", clientSecret: "ek_late" });
+    await settle();
+    expect(rig.gateway.of("talk.client.close")).toEqual([{ sessionKey: "agent:main:main", voiceSessionId: "vs-late" }]);
+    expect(peers).toHaveLength(0);
+  });
+
+  it("is let go, once and with the reason, the moment the session is closed under an unanswered offer", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const rig = setup();
+    await rig.press();
+    expect(rig.result.current.state.phase).toBe("connecting");
+    expect(liveTracks()).toHaveLength(1);
+    const say = (type: string, message?: string) => rig.socket.frame("talk.event", { voiceSessionId: "vs-1", talkEvent: { type, payload: { message } } });
+    act(() => { say("session.error", "ChatGPT authentication failed"); say("session.closed"); say("session.closed"); });
+    expect(liveTracks()).toHaveLength(0);
+    expect(rig.result.current.state.phase).toBe("error");
+    expect(rig.result.current.failure?.code).toBe("auth_failed");
+    await settle();
+    expect(rig.gateway.of("talk.client.close")).toHaveLength(1);
+  });
+
+  it("refused by the browser: the owner reads why, and nothing was asked of the gateway", async () => {
+    getUserMedia.mockRejectedValue(new DOMException("no", "NotAllowedError"));
+    const rig = setup();
+    await rig.press();
+    expect(rig.result.current.failure?.code).toBe("mic_denied");
+    expect(rig.gateway.request).not.toHaveBeenCalled();
+  });
+
+  it("is asked for before the gateway, so a slow answer never burns the one-minute secret", async () => {
+    getUserMedia.mockImplementation(() => new Promise(() => {}));
+    const rig = setup();
+    await rig.press();
+    await pass(10_000);
+    expect(rig.gateway.request).not.toHaveBeenCalled();
+    await pass(10_000);
+    expect(rig.result.current.failure?.code).toBe("mic_denied");
+  });
+});
+
+describe("starting a call", () => {
+  it("takes the owner's press: mounting, readiness and re-rendering open nothing", async () => {
+    const rig = setup({ engine: null });
+    rig.rerender({ ...rig.options, engine: "openclaw-live" });
+    await pass(60_000);
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(rig.result.current.state.phase).toBe("idle");
+  });
+
+  it("does nothing for anyone but the owner", async () => {
+    const rig = setup({ allowed: false });
+    await rig.press();
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(rig.result.current.state.phase).toBe("idle");
+  });
+
+  it("says why on an insecure page and on a box with no engine", async () => {
+    const none = setup({ engine: null });
+    await none.press();
+    expect(none.result.current.failure?.code).toBe("no_engine");
+    Object.defineProperty(navigator, "mediaDevices", { value: undefined, configurable: true });
+    Object.defineProperty(window, "isSecureContext", { value: false, configurable: true });
+    const http = setup();
+    await http.press();
+    expect(http.result.current.failure?.code).toBe("insecure");
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it("allows one call in the page, whichever chat asks second", async () => {
+    const first = setup();
+    const second = setup();
+    await first.press();
+    await second.press();
+    expect(second.result.current.failure?.code).toBe("busy");
+    expect(first.result.current.state.phase).toBe("listening");
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    act(() => first.result.current.hangUp());
+    await pass(CALL_SETTLE_MS);
+    await second.press();
+    expect(second.result.current.state.phase).toBe("listening");
+  });
+
+  it("does not begin a second call on a second press", async () => {
+    const rig = setup();
+    await rig.press();
+    await rig.press();
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a call that is up", () => {
+  it("mutes by switching the track off, and back on", async () => {
+    const rig = setup();
+    await rig.press();
+    act(() => rig.result.current.toggleMute());
+    expect(rig.result.current.state).toMatchObject({ phase: "listening", muted: true });
+    expect(mics[0].tracks[0]).toMatchObject({ enabled: false, readyState: "live" });
+    act(() => rig.result.current.toggleMute());
+    expect(mics[0].tracks[0].enabled).toBe(true);
+  });
+
+  it("stays in the conversation it was placed from when the owner opens another tab", async () => {
+    const rig = setup();
+    await rig.press();
+    rig.openTab("agent:main:other");
+    act(() => rig.socket.frame("agent", { sessionKey: "agent:main:other", stream: "lifecycle", data: { phase: "start" } }));
+    expect(rig.result.current.state.phase).toBe("listening");
+    act(() => rig.socket.frame("agent", { sessionKey: "agent:main:main", stream: "lifecycle", data: { phase: "start" } }));
+    expect(rig.result.current.state.phase).toBe("working");
+    act(() => rig.result.current.hangUp());
+    expect(rig.ended[0].sessionKey).toBe("agent:main:main");
+  });
+
+  it("ends when its own conversation is deleted, and not for another's", async () => {
+    const rig = setup();
+    await rig.press();
+    act(() => rig.result.current.hangUpIn("agent:main:other"));
+    expect(rig.result.current.state.phase).toBe("listening");
+    act(() => rig.result.current.hangUpIn("agent:main:main"));
+    expect(liveTracks()).toHaveLength(0);
+    expect(rig.result.current.state).toMatchObject({ phase: "ended", endReason: "hangup" });
+  });
+
+  it("leaves a card with how long it was and what was said, and is idle again after 1.5 s", async () => {
+    const rig = setup();
+    await rig.press();
+    act(() => peers[0].event({ type: "turn.done", turn: { role: "user", transcript: "What time is it?" } }));
+    act(() => peers[0].event({ type: "turn.done", turn: { role: "assistant", transcript: "Ten past six." } }));
+    await pass(83_000);
+    act(() => rig.result.current.hangUp());
+    expect(rig.ended).toHaveLength(1);
+    expect(rig.ended[0]).toMatchObject({ engine: "openclaw-live", voiceSessionId: "vs-1", durationMs: 83_000 });
+    expect(rig.ended[0].lines.map(({ role, text }) => [role, text])).toEqual([["user", "What time is it?"], ["assistant", "Ten past six."]]);
+    await pass(CALL_SETTLE_MS - 1);
+    expect(rig.result.current.state.phase).toBe("ended");
+    await pass(1);
+    expect(rig.result.current.state.phase).toBe("idle");
+  });
+
+  it("keeps a failure readable after the call has settled, until it is closed", async () => {
+    const rig = setup();
+    await rig.press();
+    act(() => rig.socket.lose());
+    await pass(CALL_SETTLE_MS * 4);
+    expect(rig.result.current.state.phase).toBe("idle");
+    expect(rig.result.current.failure?.code).toBe("network");
+    act(() => rig.result.current.dismissFailure());
+    expect(rig.result.current.failure).toBeNull();
+  });
+});
+
+describe("two calls in one conversation, one after the other", () => {
+  /** Calls whose engine is only the way to say something, and a box that answers when told to. */
+  function rig() {
+    const say: CallHost["sendTurn"][] = [];
+    const box: ((answer: { voice: "cove"; clears: number }) => void)[] = [];
+    const sendTurn = vi.fn<CallHost["sendTurn"]>();
+    const createEngine: UseCallOptions["createEngine"] = (_id, parts) => {
+      say.push(parts.host.sendTurn);
+      return { id: "simple", fullDuplex: false, start: async () => {}, setMuted() {}, interrupt() {}, outputLevel: () => 0, stop: async () => {} };
+    };
+    const base = setup({ engine: "simple", createEngine });
+    base.rerender({ ...base.options, host: { ...base.host, sendTurn, engineNow: () => new Promise((resolve) => { box.push(resolve); }) } });
+    return { ...base, say, box, sendTurn };
+  }
+  const turn = { text: "hello", idempotencyKey: "k", sessionKey: "agent:main:main" };
+
+  it("a late refusal of the first does not hang up the second; its own does", async () => {
+    const { result, press, say, box, sendTurn } = rig();
+    await press();
+    box[0]({ voice: "cove", clears: 0 });
+    await settle();
+    let refuse!: (err: unknown) => void;
+    sendTurn.mockImplementationOnce(() => new Promise((_resolve, reject) => { refuse = reject; }));
+    const first = say[0](turn).catch(() => {});
+    act(() => result.current.hangUp());
+    await pass(2_000);
+    await press();
+    box[1]({ voice: "cove", clears: 1 });
+    await settle();
+    refuse(new HarnessError("cleared", "This conversation was cleared."));
+    await act(async () => { await first; });
+    expect(result.current.state.phase).toBe("listening");
+    expect(liveTracks()).toHaveLength(1);
+    sendTurn.mockRejectedValueOnce(new HarnessError("cleared", "This conversation was cleared."));
+    await act(async () => { await say[1](turn).catch(() => {}); });
+    expect(liveTracks()).toHaveLength(0);
+  });
+
+  it("the first one's late answer from the box does not change what the second sends", async () => {
+    const { result, press, say, box, sendTurn } = rig();
+    await press();
+    act(() => result.current.hangUp());
+    await pass(2_000);
+    await press();
+    box[1]({ voice: "cove", clears: 1 });
+    await settle();
+    box[0]({ voice: "cove", clears: 0 });
+    await settle();
+    sendTurn.mockResolvedValue({ acknowledged: false, text: "" });
+    await say[0](turn);
+    expect(sendTurn).toHaveBeenCalledWith(expect.objectContaining({ clears: 1 }));
+  });
+});

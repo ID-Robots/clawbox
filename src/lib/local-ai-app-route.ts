@@ -216,7 +216,7 @@ export async function handleAppAiRequest(
   // 2. A model on this device, and only that.
   const engine = await resolveLocalEngine().catch(() => null);
   if (!engine) {
-    return openAiError(503, "server_error", "local_ai_off", "Local AI is off on this box. The owner can switch it on in Settings → Local AI.");
+    return openAiError(503, "server_error", "local_ai_off", "Local AI is off on this box. The owner can switch it on in Settings → AI → AI on this box.");
   }
   if (engine.kind === "clawext") {
     return openAiError(503, "server_error", "not_local", "The box's Local AI is an external engine, which apps cannot use. Only a model on this device answers here.");
@@ -272,7 +272,7 @@ export async function handleAppAiRequest(
   } catch (err) {
     if (request.signal.aborted) return openAiError(499, "invalid_request_error", "cancelled", "The request was cancelled.");
     warn(app, `the ${engine.kind} engine did not answer`, err);
-    return openAiError(502, "server_error", "engine_unreachable", "The box's local model did not answer. Check Settings → Local AI.");
+    return openAiError(502, "server_error", "engine_unreachable", "The box's local model did not answer. Check Settings → AI → AI on this box.");
   }
   if (upstream.status >= 300 && upstream.status < 400) {
     await upstream.body?.cancel().catch(() => undefined);

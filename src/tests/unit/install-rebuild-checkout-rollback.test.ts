@@ -81,6 +81,26 @@ function stamp(commit: string | null): void {
   fs.writeFileSync(path.join(dir, "build-info.json"), `${JSON.stringify(info, null, 2)}\n`);
 }
 
+/** The shipped record helper, retargeted onto the fixture. */
+function manifestHelper(): string {
+  const etc = path.join(tmp, "etc");
+  let text = fs.readFileSync(path.join(REPO, "config", "clawbox-root-manifest.sh"), "utf-8");
+  for (const [re, val] of [
+    [/^PROJECT_DIR=.*$/m, `PROJECT_DIR="${proj}"`],
+    [/^MANIFEST_DIR=.*$/m, `MANIFEST_DIR="${etc}"`],
+    [/^MANIFEST_FILE=.*$/m, `MANIFEST_FILE="${path.join(etc, "root-exec.manifest")}"`],
+    [/^MIRROR_DIR=.*$/m, `MIRROR_DIR="${path.join(tmp, "mirror")}"`],
+  ] as const) {
+    if (!re.test(text)) throw new Error(`constant ${re} not found in clawbox-root-manifest.sh`);
+    text = text.replace(re, val);
+  }
+  // `install -o root -g root` needs root; the copy itself is what matters.
+  return text.replace(/install (-d )?-o root -g root /g, "install $1");
+}
+
+const helperPath = () => path.join(tmp, "libexec", "clawbox-root-manifest.sh");
+const manifest = (verb: string) => spawnSync("bash", [helperPath(), verb], { encoding: "utf-8" });
+
 /** step_rebuild_reboot with the root-side steps stubbed and do_rebuild exiting `rebuildRc`. */
 function runStep(
   rebuildRc: number,
@@ -92,6 +112,8 @@ function runStep(
     `PROJECT_DIR=${JSON.stringify(proj)}`,
     `NPM_PREFIX=${JSON.stringify(npmPrefix)}`,
     `CLAWBOX_EDITION=${JSON.stringify(edition)}`,
+    `ROOT_EXEC_MANIFEST_HELPER=${JSON.stringify(helperPath())}`,
+    shellFunctionIfPresent(INSTALL_SH, "drop_previous_root_exec_record"),
     EDITION_PREDICATES,
     "as_clawbox() { \"$@\"; }",
     "is_test_mode() { return 0; }",
@@ -144,6 +166,8 @@ beforeEach(() => {
   fs.writeFileSync(path.join(proj, "config", "openclaw-target.txt"), `${NEW_PIN}\n`);
   git("commit", "-q", "-am", "new");
   newSha = git("rev-parse", "HEAD");
+  fs.mkdirSync(path.dirname(helperPath()), { recursive: true });
+  fs.writeFileSync(helperPath(), manifestHelper(), { mode: 0o755 });
 });
 
 afterEach(() => {
@@ -235,24 +259,7 @@ d("step_rebuild_reboot: never puts the checkout behind the installed OpenClaw co
     // The update's bootstrap records install.sh, scripts/ and config/ right
     // after it moves the tree (config/clawbox-root-manifest.sh); the root
     // dispatcher refuses every pinned step while the tree differs from that
-    // record. Here the shipped helper, retargeted onto the fixture.
-    const libexec = path.join(tmp, "libexec");
-    const etc = path.join(tmp, "etc");
-    fs.mkdirSync(libexec, { recursive: true });
-    const helper = path.join(libexec, "clawbox-root-manifest.sh");
-    let text = fs.readFileSync(path.join(REPO, "config", "clawbox-root-manifest.sh"), "utf-8");
-    for (const [re, val] of [
-      [/^PROJECT_DIR=.*$/m, `PROJECT_DIR="${proj}"`],
-      [/^MANIFEST_DIR=.*$/m, `MANIFEST_DIR="${etc}"`],
-      [/^MANIFEST_FILE=.*$/m, `MANIFEST_FILE="${path.join(etc, "root-exec.manifest")}"`],
-      [/^MIRROR_DIR=.*$/m, `MIRROR_DIR="${path.join(tmp, "mirror")}"`],
-    ] as const) {
-      if (!re.test(text)) throw new Error(`constant ${re} not found in clawbox-root-manifest.sh`);
-      text = text.replace(re, val);
-    }
-    // `install -o root -g root` needs root; the copy itself is what matters.
-    fs.writeFileSync(helper, text.replace(/install (-d )?-o root -g root /g, "install $1"), { mode: 0o755 });
-    const manifest = (verb: string) => spawnSync("bash", [helper, verb], { encoding: "utf-8" });
+    // record.
     expect(manifest("--write").status).toBe(0);
 
     core(NEW_PIN);
@@ -303,6 +310,182 @@ d("step_rebuild_reboot: never puts the checkout behind the installed OpenClaw co
     stamp(oldSha);
     expect(runStep(3, undefined, { edition: "hermes" }).status).toBe(3);
     expect(git("rev-parse", "HEAD")).toBe(oldSha);
+  });
+});
+
+/**
+ * The update's bootstrap records the NEW tree as what root may execute, and the
+ * rollback above then moves the checkout off it: root's record has to go back
+ * too, or the dispatcher refuses every pinned root step (chpasswd, harness_swap)
+ * until an update succeeds. TASK-1423.
+ */
+d("step_rebuild_reboot: root's record follows the checkout back", () => {
+  const previous = () => path.join(tmp, "etc", "root-exec.manifest.previous");
+  const installSh = () => path.join(proj, "install.sh");
+
+  /** Root's record of the old tree, then the update's bootstrap over the new one. */
+  function recordUpdate(): void {
+    git("reset", "-q", "--hard", oldSha);
+    expect(manifest("--write").status).toBe(0);
+    git("reset", "-q", "--hard", newSha);
+    expect(manifest("--write").status).toBe(0);
+    stamp(oldSha);
+  }
+
+  it("verifies again after a failed rebuild and the checkout rollback", () => {
+    recordUpdate();
+    // rebuild_reboot's own bootstrap records the same tree once more.
+    expect(manifest("--write").status).toBe(0);
+    expect(runStep(3).status).toBe(3);
+    expect(git("rev-parse", "HEAD")).toBe(oldSha);
+    const r = manifest("--verify");
+    expect(r.status, r.stderr).toBe(0);
+  });
+
+  it("keeps the record's lock where only root can open and hold it", () => {
+    fs.mkdirSync(path.join(tmp, "etc"));
+    const lock = path.join(tmp, "etc", "root-exec.manifest.lock");
+    fs.writeFileSync(lock, "", { mode: 0o644 });
+    expect(manifest("--write").status).toBe(0);
+    expect(fs.statSync(lock).mode & 0o777).toBe(0o600);
+  });
+
+  it("does not vouch for a commit the clawbox user made and stamped as the served build", () => {
+    recordUpdate();
+    git("checkout", "-q", "--detach", oldSha);
+    fs.writeFileSync(installSh(), "# payload\n");
+    git("commit", "-q", "-am", "payload");
+    stamp(git("rev-parse", "HEAD"));
+    git("checkout", "-q", "beta");
+    expect(runStep(3).status).toBe(3);
+    expect(fs.readFileSync(installSh(), "utf-8")).toBe("# payload\n");
+    expect(manifest("--verify").status).toBe(65);
+  });
+
+  it("stops accepting the previous tree once the update has its new build", () => {
+    recordUpdate();
+    expect(fs.existsSync(previous())).toBe(true);
+    expect(runStep(0).status).toBe(0);
+    git("reset", "-q", "--hard", oldSha);
+    expect(manifest("--restore-previous").status).not.toBe(0);
+    expect(manifest("--verify").status).toBe(65);
+  });
+
+  it.each(["step_rebuild", "step_heal_build"])("...and when %s lands the build an interrupted update never did", (step) => {
+    recordUpdate();
+    const src = path.join(tmp, "src");
+    fs.mkdirSync(path.join(src, "config"), { recursive: true });
+    // Stale until the rebuild, then nothing to heal.
+    fs.writeFileSync(path.join(src, "config", "clawbox-build-heal.sh"), `[ ! -e ${path.join(tmp, "built")} ] && echo stale-build\n`);
+    const r = spawnSync("bash", ["-c", [
+      "set -euo pipefail",
+      `PROJECT_DIR=${JSON.stringify(proj)}`,
+      `SRC_DIR=${JSON.stringify(src)}`,
+      `ROOT_EXEC_MANIFEST_HELPER=${JSON.stringify(helperPath())}`,
+      `do_rebuild() { touch ${JSON.stringify(path.join(tmp, "built"))}; }`,
+      "systemctl() { :; }",
+      "step_systemd_services() { :; }",
+      "step_polkit_rules() { :; }",
+      shellFunctionIfPresent(INSTALL_SH, "drop_previous_root_exec_record"),
+      fn(step),
+      step,
+    ].join("\n")], { encoding: "utf-8" });
+    expect(r.status, r.stderr).toBe(0);
+    expect(fs.existsSync(previous())).toBe(false);
+    expect(manifest("--verify").status).toBe(0);
+  });
+
+  describe("on the first update to this release, whose installed helper kept no previous record", () => {
+    const official = () => path.join(tmp, "official.git");
+    /** The official repository, with its beta branch at `sha`. */
+    function publish(sha: string): void {
+      git("init", "-q", "--bare", official());
+      git("push", "-q", official(), `${sha}:refs/heads/beta`, `${git("rev-parse", `${oldSha}^`)}:refs/heads/main`);
+      git("-C", official(), "config", "uploadpack.allowFilter", "true");
+    }
+
+    /** The real install_root_libexec, run out of the mirror over the helper of the release before. */
+    function replaceOldHelper(): void {
+      const src = path.join(tmp, "src");
+      fs.mkdirSync(path.join(src, "config"), { recursive: true });
+      fs.writeFileSync(path.join(src, "config", "clawbox-root-manifest.sh"), manifestHelper(), { mode: 0o755 });
+      const old = manifestHelper().replace(/^ *--(restore|drop)-previous\).*\n|^ *--previous-path\).*\n/gm, "");
+      fs.writeFileSync(helperPath(), old, { mode: 0o755 });
+      expect(manifest("--previous-path").status).toBe(64);
+      const r = spawnSync("bash", ["-c", [
+        "set -euo pipefail",
+        `PROJECT_DIR=${JSON.stringify(proj)}`,
+        `SRC_DIR=${JSON.stringify(src)}`,
+        `ROOT_LIBEXEC_DIR=${JSON.stringify(path.dirname(helperPath()))}`,
+        `ROOT_EXEC_MANIFEST_HELPER=${JSON.stringify(helperPath())}`,
+        `REPO_URL=${JSON.stringify(`file://${official()}`)}`,
+        "as_clawbox() { \"$@\"; }",
+        "install() { :; }",
+        "install_root_file() { cp \"$1\" \"$2\"; }",
+        "write_root_exec_manifest() { :; }",
+        "record_provision_failure() { :; }",
+        fn("served_build_commit"),
+        fn("git_with_retry"),
+        shellFunctionIfPresent(INSTALL_SH, "seed_previous_root_exec_record"),
+        fn("install_root_libexec"),
+        // The fixture ships none of the other copies, so the verdict is not what counts.
+        "install_root_libexec || true",
+      ].join("\n")], {
+        encoding: "utf-8",
+        env: testEnv({ PATH: process.env.PATH ?? "", HOME: tmp, GIT_CONFIG_NOSYSTEM: "1" }),
+      });
+      expect(r.status, r.stderr).toBe(0);
+    }
+
+    beforeEach(() => {
+      if (!CAN_RUN) return;
+      fs.mkdirSync(path.join(proj, "scripts"));
+      fs.writeFileSync(path.join(proj, "scripts", "a b.sh"), "exit 0\n", { mode: 0o755 });
+      git("add", "-A");
+      git("commit", "-q", "-m", "served");
+      oldSha = git("rev-parse", "HEAD");
+      fs.writeFileSync(path.join(proj, "scripts", "a b.sh"), "exit 1\n");
+      git("commit", "-q", "-am", "newer");
+      newSha = git("rev-parse", "HEAD");
+      // Only the new tree was ever recorded.
+      expect(manifest("--write").status).toBe(0);
+      stamp(oldSha);
+    });
+
+    it("takes the record from the served build's published commit, and the rollback ends verified", () => {
+      publish(newSha);
+      replaceOldHelper();
+      expect(runStep(3).status).toBe(3);
+      expect(git("rev-parse", "HEAD")).toBe(oldSha);
+      const r = manifest("--verify");
+      expect(r.status, r.stderr).toBe(0);
+      // Line for line what the helper itself records over that tree.
+      const seeded = fs.readFileSync(path.join(tmp, "etc", "root-exec.manifest"), "utf-8");
+      expect(manifest("--write").status).toBe(0);
+      const walked = fs.readFileSync(path.join(tmp, "etc", "root-exec.manifest"), "utf-8");
+      expect(seeded.split("\n").sort()).toEqual(walked.split("\n").sort());
+    });
+
+    it("takes it over one left from before the box went to an older release and back", () => {
+      fs.writeFileSync(previous(), `${"0".repeat(64)}  install.sh\n`);
+      publish(newSha);
+      replaceOldHelper();
+      expect(runStep(3).status).toBe(3);
+      expect(git("rev-parse", "HEAD")).toBe(oldSha);
+      const r = manifest("--verify");
+      expect(r.status, r.stderr).toBe(0);
+    });
+
+    it("records nothing for a commit only the checkout's own refs call published", () => {
+      fs.writeFileSync(previous(), `${"0".repeat(64)}  install.sh\n`);
+      publish(git("rev-parse", `${oldSha}^`));
+      git("push", "-q", official(), `${oldSha}:refs/heads/someones-branch`);
+      git("update-ref", "refs/remotes/origin/beta", newSha);
+      replaceOldHelper();
+      expect(fs.existsSync(previous())).toBe(false);
+      expect(runStep(3).status).toBe(3);
+      expect(manifest("--verify").status).toBe(65);
+    });
   });
 });
 

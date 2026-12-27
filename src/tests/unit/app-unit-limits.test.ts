@@ -16,8 +16,8 @@ import { APP_CPU_WEIGHT, APP_IO_WEIGHT } from "@/lib/app-server-start";
 import { capForeignAppServers, foreignUserServiceOf, showProperties } from "@/lib/app-unit-limits";
 import { resolveBin, type ChildResult } from "@/lib/child-run";
 
-const ok = (stdout: string): ChildResult => ({ code: 0, stdout, stderr: "", signal: null, timedOut: false, startFailed: false });
-const failed = (stderr = "no"): ChildResult => ({ code: 1, stdout: "", stderr, signal: null, timedOut: false, startFailed: false });
+const ok = (stdout: string): ChildResult => ({ code: 0, stdout, stderr: "", signal: null, timedOut: false, startFailed: false, startError: null });
+const failed = (stderr = "no"): ChildResult => ({ code: 1, stdout: "", stderr, signal: null, timedOut: false, startFailed: false, startError: null });
 
 /** Where the box's systemctl is: the pass hands runChild this absolute path, never the bare name. */
 const SYSTEMCTL = "/usr/bin/systemctl";

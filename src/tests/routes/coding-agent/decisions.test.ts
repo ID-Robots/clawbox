@@ -31,6 +31,7 @@ vi.mock("@/lib/pending-actions", () => ({ pushPendingAction: vi.fn(async () => (
 // A new entry's chat notice never leaves the test for a real bot.
 vi.mock("@/lib/owner-telegram", () => ({ notifyOwnerTelegram: vi.fn(async () => undefined) }));
 const engine = vi.hoisted(() => ({
+  closeStaleDecisions: vi.fn(async () => {}),
   getRun: vi.fn(),
   queueRunMessage: vi.fn(),
   resumeRun: vi.fn(),
@@ -139,6 +140,25 @@ describe("listing the inbox", () => {
   });
 });
 
+describe("who may answer, and what nobody can act on any more (TASK-3886)", () => {
+  it("says canAnswer to the owner and not to a signed-in user who is not the owner, nor to the bearer", async () => {
+    openDeliverable();
+    expect((await (await get("", "cookie")).json()).canAnswer).toBe(true);
+    const cookie = await userCookie();
+    const other = await route.GET(new Request("http://localhost/setup-api/coding-agent/decisions", { headers: { host: "localhost", Cookie: cookie } }));
+    expect((await other.json()).canAnswer).toBe(false);
+    expect((await (await get("", "bearer")).json()).canAnswer).toBe(false);
+  });
+
+  it("closes what nobody can act on before it lists, from the box's own records", async () => {
+    const entry = openDeliverable();
+    engine.closeStaleDecisions.mockImplementationOnce(async () => { store.supersedeDecisions({ key: entry.key }); });
+    expect((await (await get("", "cookie")).json()).decisions).toEqual([]);
+    expect(engine.closeStaleDecisions).toHaveBeenCalled();
+    expect((await (await get("?status=closed", "cookie")).json()).decisions[0]).toMatchObject({ id: entry.id, closedReason: "superseded" });
+  });
+});
+
 describe("the owner's typed words and closed entries are the owner's", () => {
   it("a signed-in user who is not the owner reads the open entries only, whatever they ask for", async () => {
     const open = openDeliverable();
@@ -199,7 +219,7 @@ describe("answering", () => {
     const body = await res.json();
     expect(body.already).toBe(false);
     expect(body.decision).toMatchObject({ status: "closed", answer: { choiceId: "tryAgain", by: "assistant", via: "assistant", name: null } });
-    expect(engine.resumeRun).toHaveBeenCalledWith(RUN);
+    expect(engine.resumeRun).toHaveBeenCalledWith(RUN, { answerer: "the owner" });
   });
 
   it("refuses a coding run's own token, on the owner's word too, and on work the agent started; it still reads the open entries (TASK-3780)", async () => {
@@ -234,7 +254,7 @@ describe("answering", () => {
     const answered = await post({ id: entry.id, choice: "tryAgain", userAsked: true }, "bearer");
     expect(answered.status).toBe(200);
     expect(await answered.json()).toMatchObject({ decision: { status: "closed", answer: { by: "assistant" } } });
-    expect(engine.resumeRun).toHaveBeenCalledWith(RUN);
+    expect(engine.resumeRun).toHaveBeenCalledWith(RUN, { answerer: "the owner" });
   });
 
   it("still refuses a run's token when the run token file is rotated between the session check and the answer (TASK-3780)", async () => {
@@ -324,7 +344,7 @@ describe("answering", () => {
     expect(engine.answerReviewDecision).not.toHaveBeenCalled();
     // The owner's own Merge now merges.
     expect((await post({ id: clean.id, choice: "mergeNow" })).status).toBe(200);
-    expect(engine.answerReviewDecision).toHaveBeenCalledWith("run-zz99yy88", "mergeNow");
+    expect(engine.answerReviewDecision).toHaveBeenCalledWith("run-zz99yy88", "mergeNow", "the owner");
   });
 
   it("holds the bearer's answer that would set held work going again to the owner's stop, as the resume route does; the owner's own answer is not held", async () => {
@@ -339,7 +359,7 @@ describe("answering", () => {
     // The owner answers it: resumed.
     const own = await post({ id: entry.id, choice: "tryAgain" });
     expect(await own.json()).toMatchObject({ decision: { status: "closed", outcome: { ok: true } } });
-    expect(engine.resumeRun).toHaveBeenCalledWith(RUN);
+    expect(engine.resumeRun).toHaveBeenCalledWith(RUN, { answerer: "the owner" });
   });
 
   it("does not hold the assistant's reply to a paused run the OWNER started: it only queues the words, and another hold on the folder is not its business", async () => {
@@ -368,7 +388,7 @@ describe("answering", () => {
     engine.getRun.mockReturnValue({ ...run, status: "paused" });
     const again = store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: null, text: "Which host?" }))!;
     await post({ id: again.id, choice: "reply", text: "localhost" });
-    expect(engine.resumeRun).toHaveBeenCalledWith(RUN);
+    expect(engine.resumeRun).toHaveBeenCalledWith(RUN, { answerer: "the owner" });
   });
 
   it("holds the assistant's Check again of a loop to the owner's stop on that work, as One more round is", async () => {

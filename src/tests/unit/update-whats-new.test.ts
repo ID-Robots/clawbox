@@ -137,7 +137,7 @@ describe("updateWhatsNewPanel", () => {
   });
 
   it("never draws an empty list: notes with only blank items fall back", () => {
-    const panel = updateWhatsNewPanel(answer({ version: "9.0.0", highlights: [{ title: "", body: "" }] }));
+    const panel = updateWhatsNewPanel(answer({ version: "9.0.0", highlights: [{ title: "", body: "", media: null }] }));
     expect(panel.kind).toBe("generic");
   });
 

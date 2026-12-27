@@ -11,7 +11,7 @@
  *
  *   OpenClaw turn      POST /setup-api/activity {sessionKey}  → the gateway's
  *                      `chat.abort`, the RPC the chat's own Stop sends
- *   Hermes turn        DELETE /setup-api/hermes/chat?sessionKey=…
+ *   Hermes turn        DELETE /setup-api/hermes/chat?sessionKey=…&turnId=…&only=1
  *   coding run         POST /setup-api/coding-agent/stop {runId}
  *   coding team        POST /setup-api/coding-agent/team/stop {id}
  *   background task    POST /setup-api/background-jobs/tasks {id, action: "cancel"}
@@ -52,7 +52,7 @@ export type SourceState = "ok" | "unavailable";
 /** The existing Stop a row is ended through — see the header. */
 export type StopTarget =
   | { kind: "gateway"; sessionKey: string }
-  | { kind: "hermes"; sessionKey: string }
+  | { kind: "hermes"; sessionKey: string; turnId: string }
   | { kind: "run"; runId: string }
   | { kind: "team"; teamId: string }
   | { kind: "task"; taskId: string };
@@ -196,6 +196,7 @@ export function gatewaySessionRows(payload: unknown, opts: { viewer: ChatPrincip
 
 export interface HermesTurn {
   sessionKey: string;
+  turnId: string;
   startedAt: number;
   /** The turn's latest `status` or `tool` frame (hermes-live-turn.ts `liveTurnActivity`). */
   activity?: { event: string; data: unknown } | null;
@@ -209,7 +210,8 @@ export function hermesStep(activity: HermesTurn["activity"]): string | null {
 /**
  * Every running Hermes chat turn as a row. The agent is `main`, except for a
  * member of staff on an organisation box (`orgMode`), whose turns run on their
- * own profile (hermes-staff-profile.ts). Stop is the chat's own DELETE,
+ * own profile (hermes-staff-profile.ts). Stop is the chat's own DELETE for the
+ * turn the row shows — the next one under its key may be another install's of a role —
  * offered only for a key the viewer may use — the gate that route applies
  * (`transcriptKeyFor`).
  */
@@ -228,7 +230,7 @@ export function hermesTurnRows(turns: readonly HermesTurn[], opts: { viewer: Cha
         state: "running" as const,
         step: user === null ? hermesStep(turn.activity) : null,
         startedAt: epochMs(turn.startedAt),
-        stop: stoppable ? { kind: "hermes" as const, sessionKey: turn.sessionKey } : null,
+        stop: stoppable ? { kind: "hermes" as const, sessionKey: turn.sessionKey, turnId: turn.turnId } : null,
       };
     });
 }
@@ -396,7 +398,7 @@ export function stopRequestFor(row: Pick<ActivityRow, "kind" | "stop">): StopReq
     case "gateway":
       return { method: "POST", url: LIVE_ACTIVITY_URL, body: { sessionKey: target.sessionKey } };
     case "hermes":
-      return { method: "DELETE", url: `/setup-api/hermes/chat?sessionKey=${encodeURIComponent(target.sessionKey)}`, body: null };
+      return { method: "DELETE", url: `/setup-api/hermes/chat?sessionKey=${encodeURIComponent(target.sessionKey)}&turnId=${encodeURIComponent(target.turnId)}&only=1`, body: null };
     case "run":
       return { method: "POST", url: "/setup-api/coding-agent/stop", body: { runId: target.runId } };
     case "team":

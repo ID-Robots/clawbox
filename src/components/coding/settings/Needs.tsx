@@ -11,15 +11,16 @@ import DeviceCodeCard from "../../DeviceCodeCard";
 import { Button, Fold, InKit, Note, Pad, Row, Section, Status, Tag } from "../../kit";
 import Ask from "../Ask";
 import type { SettingsState } from "../use-settings";
-import { Refused } from "./parts";
+import { Refused, useRefusedFold } from "./parts";
 
 /** Where the work goes. The folder is chosen, never typed (CodingAgentFolderPicker). */
 export function Folder({ s, open }: { s: SettingsState; /** Asked for: it opens with the page. */ open?: boolean }) {
   const { t } = useT();
   const [picking, setPicking] = useState(false);
   const dir = s.status?.defaultDirectory ?? null;
+  const fold = useRefusedFold(s, "folder", open);
   return (
-    <Fold icon="folder" title={t("codingAgent.folderLabel")} about={t("codingAgent.app.folderAbout")} open={open} buttonTestId="coding-agent-settings-folder">
+    <Fold {...fold} icon="folder" title={t("codingAgent.folderLabel")} about={t("codingAgent.app.folderAbout")} buttonTestId="coding-agent-settings-folder">
       <Row icon="folder" wrap label={<span className={dir ? "k-mono" : undefined} data-testid="coding-agent-folder" data-value={dir ?? ""}>{dir ?? t("codingAgent.folderUnset")}</span>}>
         <Button icon="folder_open" onClick={() => setPicking(true)} testId="coding-agent-folder-browse">{t("codingAgent.app.chooseFolder")}</Button>
       </Row>

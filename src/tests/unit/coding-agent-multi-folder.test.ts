@@ -185,7 +185,7 @@ describe("a run on a multi-folder project", () => {
     ));
     const bodies = new Map<number, string>();
     github.updatePullRequestBody.mockImplementation(async ({ number, rewrite }: { number: number; rewrite: (b: string) => string }) => {
-      bodies.set(number, rewrite("TASK-2757 body"));
+      bodies.set(number, rewrite(bodies.get(number) ?? "TASK-2757 body"));
       return { ok: true, changed: true };
     });
     vi.resetModules();
@@ -348,8 +348,10 @@ describe("a run on a multi-folder project", () => {
     const run = await settled(started.id);
     expect(github.openPullRequest).toHaveBeenCalledTimes(1);
     expect(path.basename((github.openPullRequest.mock.calls[0][0] as { directory: string }).directory)).toBe("dashboard");
-    // One request has nobody to name.
-    expect(github.updatePullRequestBody).not.toHaveBeenCalled();
+    // One request has nobody to name: no body rewrite adds a related request (the proof block may still be written).
+    for (const [input] of github.updatePullRequestBody.mock.calls) {
+      expect((input as { rewrite: (b: string) => string }).rewrite("body")).not.toContain("https://github.com/acme/");
+    }
     expect(run.multiFolder!.folders[0].pr).toBeNull();
   });
 

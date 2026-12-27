@@ -95,20 +95,22 @@ export const WEB_ROOT_STEPS: readonly string[] = [
   "openclaw_patch",
   "openclaw_setup",
   "openclaw_tts",
+  // Settings → System Update → Update Ubuntu (TASK-2756): list, then install,
+  // the waiting Ubuntu package updates of the release the box runs.
+  //
+  // Read it as the privilege decision it is: the clawbox ACCOUNT can start
+  // both. They take no argument and read nothing that account can write;
+  // install.sh decides what is installed, only from Ubuntu's own archive for
+  // this release, with NVIDIA's, the kernel's and the boot packages held. The
+  // worst outcome is Ubuntu's own updates, unasked. Off UI_ROOT_STEPS, like
+  // set_timezone: the agent's bearer reaches install/run-step, and this is the
+  // owner's decision (/setup-api/update/ubuntu).
+  "os_updates_apply",
+  "os_updates_check",
   "performance_mode",
   "post_update",
   "rebuild_reboot",
   "restart_ap",
-  // ClawKeep → Security scan → "Enable auto fixes" (TASK-3301): installs the
-  // pending distro SECURITY updates. A capability of the clawbox account like
-  // every name here, and bounded by reading nothing that account can write:
-  // install.sh decides the packages (a `-security` pocket only), the exclusions
-  // (held, NVIDIA/L4T/CUDA, kernel, firmware, boot loaders), refuses a plan
-  // that would change anything else, never waits on a busy apt and never
-  // reboots. The worst a stray start can do is install those updates. Started
-  // only by the scan when the owner ticked the box; off UI_ROOT_STEPS, so
-  // `install/run-step` (the agent's bearer) cannot.
-  "security_updates",
   "set_hostname",
   // The owner's timezone, applied to the OS with `timedatectl set-timezone`.
   //

@@ -59,7 +59,7 @@ describe("OpenClaw", () => {
 
   it("is read back by the transcript as the file's name, the hint stripped", () => {
     const turn = `${attachmentLine({ path: DOCX(), type: "" }, false)}\nWhat grew?`;
-    expect(splitUserAttachments(turn)).toEqual({ text: "What grew?", images: [], files: ["report.docx"] });
+    expect(splitUserAttachments(turn)).toEqual({ text: "What grew?", images: [], audio: [], files: ["report.docx"] });
   });
 });
 

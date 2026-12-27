@@ -33,8 +33,10 @@ ProtectSystem=strict
 # first ChatGPT login, and systemd refuses to start a unit whose ReadWritePaths
 # names a path that isn't there — which would turn "not logged in yet" into a
 # failed unit on every fresh box. install.sh pre-creates it; this is insurance
-# for boxes that got here another way.
-ReadWritePaths=-/home/clawbox/.openclaw -/home/clawbox/.codex
+# for boxes that got here another way. data/coding-agent-codex is the Coding
+# Agent's CODEX_HOME, where this keeps the access-token-only copy of the sign-in
+# (TASK-3850); the web server makes it when coding runs may use the sign-in.
+ReadWritePaths=-/home/clawbox/.openclaw -/home/clawbox/.codex -/home/clawbox/clawbox/data/coding-agent-codex
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes

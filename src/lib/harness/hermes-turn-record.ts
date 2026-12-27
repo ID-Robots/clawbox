@@ -54,6 +54,7 @@
 // not lose the reply.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { existsSync } from "node:fs";
 import path from "../runtime-path";
 
 /** One tool the agent invoked during a turn. */
@@ -513,6 +514,17 @@ export async function readHermesSessionBytes(sessionId: string): Promise<number 
     const bytes = Number(row?.bytes);
     return Number.isFinite(bytes) && bytes >= 0 ? bytes : null;
   });
+}
+
+/**
+ * Whether the store holds that session: false also when there is no store yet
+ * (a profile no turn has run on), null when it could not be read.
+ */
+export async function hermesSessionStored(sessionId: string): Promise<boolean | null> {
+  if (!existsSync(statePath())) return false;
+  return withStateDb<boolean | null>("the conversation's session", null, (db) => (
+    db.prepare("SELECT 1 FROM sessions WHERE id = ?").all(sessionId).length > 0
+  ));
 }
 
 /** The four columns both billing reads select, so their marks are comparable. */

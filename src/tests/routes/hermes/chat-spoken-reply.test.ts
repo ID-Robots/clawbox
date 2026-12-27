@@ -285,6 +285,18 @@ describe("the owner's spoken-replies switch, on a Hermes box", () => {
   });
 });
 
+describe("a Hermes reply in a voice call", () => {
+  it("comes back as text alone with the switch on: the call speaks it itself", async () => {
+    const res = await post({ message: "what colour", callerSpeaks: true });
+
+    expect(res.status).toBe(200);
+    expect(speakCalls.map((c) => c.path)).not.toContain("/api/audio/speak");
+    const assistant = transcript().filter((m) => m.role === "assistant").pop();
+    expect(assistant.text).toBe("The lantern is green.");
+    expect(assistant.audio).toBeUndefined();
+  });
+});
+
 describe("a Hermes reply on a trial ClawBox (TASK-3380)", () => {
   it("comes back as text alone with the switch on: no clip, and no call to the voice", async () => {
     // The route cannot tell a typed question from a spoken one, and on a
@@ -397,6 +409,44 @@ describe("a clip directory whose mode cannot be enforced", () => {
       expect(assistant.audio).toBeUndefined();
       chmod.mockRestore();
     });
+  });
+});
+
+describe("a turn of a call whose conversation was cleared since", () => {
+  it("is refused: nothing is asked of the agent, and no transcript comes back", async () => {
+    const store = await import("@/lib/harness/transcript-store");
+    const clears = store.transcriptClears("desktop");
+    expect((await post({ message: "what colour", callerSpeaks: true, clears })).status).toBe(200);
+    const asked = spawned.length;
+    await (await import("@/lib/harness/transcript-store")).clearTranscript("desktop");
+
+    const late = await post({ message: "said before the restart", callerSpeaks: true, clears });
+    expect(late.status).toBe(409);
+    expect((await late.json()).code).toBe("conversation_cleared");
+    expect(spawned).toHaveLength(asked);
+    expect(fs.existsSync(path.join(root, "data", "chat-transcripts", "desktop.jsonl"))).toBe(false);
+    // A typed message names no number and goes to the fresh conversation.
+    expect((await post({ message: "typed after it" })).status).toBe(200);
+  });
+
+  it("is stopped when the clearing comes just as it is let in, and leaves no line behind", async () => {
+    const { transcriptClears } = await import("@/lib/harness/transcript-store");
+    const { hasLiveTurn } = await import("@/lib/harness/hermes-live-turn");
+    const late = post({ message: "said during the restart", callerSpeaks: true, clears: transcriptClears("desktop") });
+    // After `post` has reset the modules: this test's own transcript folder.
+    const { clearTranscript } = await import("@/lib/harness/transcript-store");
+    await vi.waitFor(() => expect(hasLiveTurn("desktop")).toBe(true), { interval: 1, timeout: 10_000 });
+    await clearTranscript("desktop");
+    expect((await late).status).toBe(499);
+    expect(fs.existsSync(path.join(root, "data", "chat-transcripts", "desktop.jsonl"))).toBe(false);
+  });
+
+  it("is never a command to clear it, whatever the words look like", async () => {
+    const { transcriptClears } = await import("@/lib/harness/transcript-store");
+    const clears = transcriptClears("desktop");
+    const res = await post({ message: "/new what colour", callerSpeaks: true, clears });
+    expect(await res.json()).toMatchObject({ text: "The lantern is green." });
+    expect(transcriptClears("desktop")).toBe(clears);
   });
 });
 

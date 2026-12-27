@@ -25,7 +25,7 @@ import { onStandaloneAppPage, openNewAppCard } from "@/lib/ui-events";
 import CodingAgentSetupWizard from "./CodingAgentSetupWizard";
 import CodingProjectDeleteDialog from "./CodingProjectDeleteDialog";
 import CodingTeamPage from "./CodingTeamPage";
-import { Button, Loading, State, type NavGroup } from "./kit";
+import { Button, Loading, Note, State, type NavGroup } from "./kit";
 import { AppFrame } from "./kit/app";
 import Finished from "./coding/Finished";
 import { runBelongsTo, teamBelongsTo, type Project } from "./coding/model";
@@ -104,12 +104,16 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     <>
       <AppFrame label={t("app.codingAgent")} testId="coding-agent-panel" groups={groups} page={at} onPage={(id) => p.go(id as PageId)} back={back}>
         {a.trouble && <div ref={said}><TroubleNote trouble={a.trouble} /></div>}
-        {c.loading ? <Loading label={t("codingAgent.app.reading")} rows={4} />
-          : !c.status ? <State alert icon="cloud_off" title={t("codingAgent.app.noAnswer")} testId="coding-agent-unread" action={<Button kind="main" icon="refresh" onClick={() => { void c.load(); }}>{t("codingAgent.app.again")}</Button>}>{t("codingAgent.app.noAnswerAbout")}</State>
-            : at === "settings" ? <Settings app={app} />
+        {/* A later read that failed: what stands here may be old. The settings say so of themselves. */}
+        {c.unread && c.status && at !== "settings" && <Note tone="warn" title={t("codingAgent.app.noAnswer")} testId="coding-agent-stale" action={<Button small icon="refresh" onClick={() => { void c.load(); }}>{t("codingAgent.app.again")}</Button>}>{t("codingAgent.app.noAnswerAbout")}</Note>}
+        {/* The settings read for themselves, and hold what is there without the status: GitHub, the rules, the secrets. */}
+        {at === "settings" ? <Settings app={app} />
+          : c.loading ? <Loading label={t("codingAgent.app.reading")} rows={4} />
+            : !c.status ? <State alert icon="cloud_off" title={t("codingAgent.app.noAnswer")} testId="coding-agent-unread" action={<Button kind="main" icon="refresh" onClick={() => { void c.load(); }}>{t("codingAgent.app.again")}</Button>}>{t("codingAgent.app.noAnswerAbout")}</State>
               : fresh ? <CodingAgentSetupWizard status={c.status} onDone={() => { void c.load(); }} />
                 : open === "run" ? (run ? <RunPage key={run.id} app={app} run={run} />
                   : older.gone === p.openRunId ? <State icon="history" title={t("codingAgent.app.goneTitle")} testId="coding-agent-run-gone" action={<Button onClick={p.closeRun}>{pageName}</Button>}>{t("codingAgent.app.goneAbout")}</State>
+                  : older.unread === p.openRunId ? <State alert icon="cloud_off" title={t("codingAgent.app.noAnswer")} testId="coding-agent-run-unread" action={<Button kind="main" icon="refresh" onClick={older.again}>{t("codingAgent.app.again")}</Button>}>{t("codingAgent.app.noAnswerAbout")}</State>
                     : <Loading label={t("codingAgent.app.reading")} rows={3} />)
                   : open === "team" ? (
                     <CodingTeamPage

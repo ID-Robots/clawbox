@@ -29,6 +29,14 @@ export interface VNCAppProps {
    * Browser app — through `ref.openPaste()`.
    */
   pasteButton?: "overlay" | "hidden";
+  /**
+   * An extra screen to watch instead of the box's own, by the id the screen
+   * list gave (TASK-3885) — never a port. Fixed for the life of the component:
+   * a host switches screens by mounting it again (`key`). On an extra screen
+   * the paste bridge is off — it writes the box's own display, not this one —
+   * and the repair flow (which reinstalls the box's own VNC) is not offered.
+   */
+  screen?: string;
   /** Told how the connection is, for a host that draws its own controls beside the picture. */
   onState?: (state: ScreenState) => void;
   ref?: Ref<VNCHandle>;
@@ -41,16 +49,16 @@ const SLOW_MS = 12_000;
  * Remote Desktop: the box's own screen, with this keyboard and mouse on it.
  * The connection, the clipboard both ways and the repair are in remote-screen/.
  */
-export default function VNCApp({ viewOnly = false, pasteButton = "overlay", onState, ref }: VNCAppProps = {}) {
+export default function VNCApp({ viewOnly = false, pasteButton = "overlay", screen: extra, onState, ref }: VNCAppProps = {}) {
   const { t } = useT();
-  const screen = useScreen(viewOnly);
+  const screen = useScreen(viewOnly, extra);
   const { canvasContainerRef, viewOnlyRef, openPasteModalRef, status, trouble, vncInfo, authExpired, reconnect } = screen;
   const { repairState, repairError, repair } = useRepair(screen);
   const { pasteOpen, pasteText, setPasteText, pasteBusy, pasteError, openPasteModal, closePasteModal, sendPaste, copyToast, copyToastTextToHost, dismissCopyToast } = useClipboard(screen);
   const [asked, setAsked] = useState(false);
   const [slow, setSlow] = useState(false);
 
-  useImperativeHandle(ref, () => ({ openPaste: () => { if (!viewOnlyRef.current) openPasteModalRef.current?.(); } }), [openPasteModalRef, viewOnlyRef]);
+  useImperativeHandle(ref, () => ({ openPaste: () => { if (!viewOnlyRef.current && !extra) openPasteModalRef.current?.(); } }), [extra, openPasteModalRef, viewOnlyRef]);
 
   useEffect(() => { onState?.(status); }, [onState, status]);
 
@@ -62,9 +70,11 @@ export default function VNCApp({ viewOnly = false, pasteButton = "overlay", onSt
   }, [connecting, vncInfo]);
 
   if (status === "error") {
-    const said = [trouble?.said, repairError].filter(Boolean).join("\n\n");
+    // What a screen of its own says of its end is the answer, not something to look up.
+    const ended = extra ? trouble?.said : undefined;
+    const said = [ended ? undefined : trouble?.said, repairError].filter(Boolean).join("\n\n");
     const why = trouble?.why ?? "silent";
-    const mayRepair = !viewOnly && (why === "off" || why === "silent");
+    const mayRepair = !viewOnly && !extra && (why === "off" || why === "silent");
     return (
       <div className="k-app"><div className="k rs-trouble" data-testid="vnc-trouble">
         {repairState === "repairing" || repairState === "rebooting" ? (
@@ -86,7 +96,7 @@ export default function VNCApp({ viewOnly = false, pasteButton = "overlay", onSt
                   </>
                 )}
             >
-              {t(`vnc.why.${why}Help`)}
+              {ended ?? t(`vnc.why.${why}Help`)}
             </State>
             {repairState === "failed" && !authExpired && <Note tone="bad" title={t("vnc.repairFailed")}>{t("vnc.repairFailedHelp")}</Note>}
             {said && !authExpired && <Fold title={t("vnc.said")}><div className="k-pad"><p className="k-log">{said}</p></div></Fold>}
@@ -107,7 +117,7 @@ export default function VNCApp({ viewOnly = false, pasteButton = "overlay", onSt
       {pasteButton === "overlay" && !viewOnly && (
         <div className="rs-top">
           <Status tone={status === "connected" ? "good" : status === "connecting" ? "busy" : "bad"}>{t(status === "connected" ? "vnc.connected" : status === "connecting" ? "vnc.connecting" : "vnc.disconnected")}</Status>
-          {status === "connected" && <Button small icon="content_paste" onClick={openPasteModal} title={t("vnc.pasteToRemote")}>{t("vnc.pasteToRemote")}</Button>}
+          {status === "connected" && !extra && <Button small icon="content_paste" onClick={openPasteModal} title={t("vnc.pasteToRemote")}>{t("vnc.pasteToRemote")}</Button>}
         </div>
       )}
       <div ref={canvasContainerRef} tabIndex={0} className="rs-screen" data-testid="vnc-screen">
@@ -137,7 +147,7 @@ export default function VNCApp({ viewOnly = false, pasteButton = "overlay", onSt
         <p>{t("vnc.pasteHelp")}</p>
         <div className="k-box">
           <textarea
-            autoFocus rows={5} value={pasteText} aria-label={t("vnc.pasteToRemote")} placeholder={t("vnc.pastePlaceholder")} onChange={(e) => setPasteText(e.target.value)}
+            rows={5} value={pasteText} aria-label={t("vnc.pasteToRemote")} placeholder={t("vnc.pastePlaceholder")} onChange={(e) => setPasteText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void sendPaste(); } }}
           />
         </div>

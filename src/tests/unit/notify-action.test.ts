@@ -159,7 +159,7 @@ describe("parseNotifyAction — a focus inside the section", () => {
       for (const [k, v] of Object.entries(params ?? {})) str = str.replaceAll(`{${k}}`, String(v));
       return str;
     };
-    expect(notifyActionLabel(OPEN_ANTHROPIC_ACCOUNTS_SETTINGS, t)).toBe(`Open Settings → ${translations.en["settings.providers"]}`);
+    expect(notifyActionLabel(OPEN_ANTHROPIC_ACCOUNTS_SETTINGS, t)).toBe(`Open Settings → ${translations.en["set.ai"]}`);
   });
 });
 

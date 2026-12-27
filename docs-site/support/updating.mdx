@@ -92,9 +92,18 @@ installed until you confirm.
 
     - Nothing new: the bot answers that ClawBox is up to date.
     - A new version: the bot says which version is ready and which one the box runs now. When
-      the release has highlights, it lists up to three of them under **What's new:**. It ends with "Tap Update to install it. The
-      box asks you to confirm first and is offline for a few minutes while it updates." An
-      **Update** button is under the message.
+      the release has highlights, it lists up to three of them under **What's new:**. When the
+      box skips releases on the way, for example from 4.4.2 to 4.5.1, the highlights come from
+      all of them, newest release first. Next comes "Everything new:" with a link to
+      [What's new](/whats-new), then "Tap Update to install it. The box asks you to confirm
+      first and is offline for a few minutes while it updates." An **Update** button is under
+      the message.
+    - To open the box from the message: when ClawBox AI is connected and the box's permanent
+      address (`<name>.clawbox.tech`) is up, an **Open ClawBox** button is next to **Update**.
+      Otherwise the message ends with "Open ClawBox: http://clawbox.local", which opens the box
+      from a phone or computer on the same network, as long as that network finds `.local` names
+      and the box keeps its default name. If you renamed the box, use `http://<new-name>.local`
+      instead.
   </Step>
   <Step title="Tap Update">
     Tap **Update** under the message. The button goes away, and the bot answers:

@@ -385,14 +385,17 @@ describe("the ClawBox player for a spoken reply", () => {
       `chat.audioPause chat.audioReply: ${SPOKEN_TEXT}`));
   });
 
-  it("falls back to a plain progress bar when the clip cannot be decoded", async () => {
+  it("keeps its bars, drawn at rest, when the clip cannot be decoded", async () => {
     decodeMode = "fail";
     await renderReplyWithAudio();
     await waitFor(() => expect(wave()).toHaveAttribute("data-peaks", "unavailable"));
-    // Still a slider, still seekable — only the bars are gone.
+    // Still bars, still a slider, still seekable — only the shape is not the clip's own.
+    const bars = wave().querySelectorAll(".spoken-reply-bar");
+    expect(bars.length).toBeGreaterThan(8);
     fireEvent.keyDown(wave(), { key: "End" });
     const audio = screen.getByTestId("chat-audio") as HTMLAudioElement;
     await waitFor(() => expect(audio.currentTime).toBe(21));
+    await waitFor(() => expect(wave().querySelectorAll(".spoken-reply-bar.on")).toHaveLength(bars.length));
   });
 
   it("draws the clip's own shape, and fills it as the reply plays", async () => {

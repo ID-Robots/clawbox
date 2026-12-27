@@ -357,7 +357,7 @@ export async function stopTunnel(): Promise<{ success: boolean; error?: string }
     return {
       success: false,
       error:
-        "Remote access is running as the clawbox-tunnel system service, which this endpoint cannot stop. Turn it off in Settings > Remote Control (POST /setup-api/portal/stop).",
+        "Remote access is running as the clawbox-tunnel system service, which this endpoint cannot stop. Turn it off in Settings > From anywhere (POST /setup-api/portal/stop).",
     };
   }
 

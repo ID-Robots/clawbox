@@ -2087,7 +2087,8 @@ export interface AccountUsageView {
 function usageView(entry: { reading: AnthropicUsageReading | null; at: number } | undefined, now: number): AccountUsageView | null {
   if (!entry?.reading || now - entry.at >= ROOM_TTL_MS) return null;
   const { reading } = entry;
-  const week = (reading.windows ?? []).filter((w) => w.kind === "weekly").sort((a, b) => b.percent - a.percent)[0] ?? null;
+  // The account's own week first: the old shape's Opus and Sonnet weeks are in `windows` too, and can be fuller.
+  const week = reading.accountWeek ?? (reading.windows ?? []).filter((w) => w.kind === "weekly").sort((a, b) => b.percent - a.percent)[0] ?? null;
   return {
     at: entry.at,
     sessionPercent: reading.utilization.fiveHour,

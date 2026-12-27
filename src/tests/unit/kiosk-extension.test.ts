@@ -112,6 +112,8 @@ const RELEASES: readonly { version: string; files: string }[] = [
   { version: "1.7.1", files: "f74920a9b3c8761a3e215e4a6741905dbb6c732c2ee77f4066beb82de1da27ca" },
   // A linked box's page is laid out by this kiosk's monitors (second experiment): the worker hands it the geometry, the kiosk's desktop reads it.
   { version: "1.8.0", files: "03b81586d20de9309f725bed41173c8d5b2fb1bfac2ace25ab877e437cc969dd" },
+  // The empty switcher names the page by its new place in Settings.
+  { version: "1.8.1", files: "0a2f0291f8d96158977bd682685741beb34ffefb5b2e5fee252a158561efed34" },
 ];
 
 /**

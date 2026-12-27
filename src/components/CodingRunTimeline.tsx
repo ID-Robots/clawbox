@@ -60,6 +60,7 @@ const STEP_KEY: Record<ProgressLabelKey, string> = {
   reviewRound: "codingAgent.stepReviewRound",
   resuming: "codingAgent.stepResuming",
   reattached: "codingAgent.stepReattached",
+  outputUnread: "codingAgent.stepOutputUnread",
   startingFresh: "codingAgent.stepStartingFresh",
   noRepository: "codingAgent.stepNoRepository",
   notRepositoryRoot: "codingAgent.stepNotRepositoryRoot",

@@ -575,6 +575,44 @@ describe("after a restart", () => {
     expect(shimCalls(systemctlLog()).join("\n")).toContain("--user is-active clawbox-run-detach01-abc.scope");
   });
 
+  it("removes the skills folders and memory copies a crash left, of every run but the one it reattaches", async () => {
+    installSystemdRun();
+    installSystemctl("active");
+    const skills = (id: string) => path.join(root, "data", "coding-agent-streams", `${id}.skills-0a1b2c`);
+    const memory = (id: string) => path.join(root, "data", "coding-agent-artifacts", id, ".clawbox-memory");
+    const leave = (dir: string, name: string) => {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, name), "{}");
+    };
+    // Reattached; lost to the restart; settled just before it; no record any more; and one with its copy alone left.
+    for (const id of ["run-detach01", "run-lost0001", "run-done0001", "run-gone0001"]) {
+      leave(skills(id), "settings.json");
+      leave(memory(id), "CLAUDE.md");
+    }
+    leave(memory("run-copy0001"), "CLAUDE.md");
+    leave(path.join(root, "data", "coding-agent-artifacts", "run-gone0001"), "report.md");
+    fs.writeFileSync(runsFile(), JSON.stringify([
+      liveRecord(),
+      liveRecord({ id: "run-lost0001", unit: null }),
+      liveRecord({ id: "run-done0001", unit: null, status: "completed", completedAt: Date.now() }),
+    ]));
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+
+    await lib.reconcileAfterRestart();
+    expect(lib.getRun("run-detach01")?.status).toBe("running");
+    const left = ["run-detach01", "run-lost0001", "run-done0001", "run-gone0001", "run-copy0001"].map((id) => [id, fs.existsSync(skills(id)), fs.existsSync(memory(id))]);
+    expect(left).toEqual([
+      ["run-detach01", true, true],
+      ["run-lost0001", false, false],
+      ["run-done0001", false, false],
+      ["run-gone0001", false, false],
+      ["run-copy0001", false, false],
+    ]);
+    // The rest of the evidence is not its business.
+    expect(fs.existsSync(path.join(root, "data", "coding-agent-artifacts", "run-gone0001", "report.md"))).toBe(true);
+  });
+
   it("starts the idle clock at the reattach, not at what the last server saw", async () => {
     // The watchdog is armed against `lastActivityAt`. Judged on the PREVIOUS
     // server's last event, a run that outlived a restart longer than the idle

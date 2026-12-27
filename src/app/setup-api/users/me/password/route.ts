@@ -204,7 +204,7 @@ export async function POST(req: Request) {
   const who = await personSession(req);
   if (!who) return sessionRequiredResponse();
   if (who.isOwner) {
-    return refuse(409, "owner_password", "The owner's password is changed in Settings → System.");
+    return refuse(409, "owner_password", "The owner's password is changed in Settings → Your password.");
   }
   if (!isSameOriginRequest(req)) {
     return refuse(403, "cross_origin", "Passwords can only be changed from this ClawBox's own pages.");

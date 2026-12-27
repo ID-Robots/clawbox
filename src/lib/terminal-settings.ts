@@ -13,7 +13,7 @@
  */
 
 import { useSyncExternalStore } from "react";
-import { quietLook } from "@/lib/quiet-look";
+import { newLook } from "@/lib/look";
 import { WINDOW_CHROME, type WindowTone } from "@/lib/window-chrome";
 
 export const TERMINAL_SETTINGS_KEY = "ui_terminal_settings";
@@ -285,7 +285,7 @@ const QUIET_THEMES: Partial<Record<TerminalThemeId, TerminalThemeDef>> = {
   },
 };
 
-export function terminalThemeFor(id: TerminalThemeId, quiet = quietLook()): TerminalThemeDef {
+export function terminalThemeFor(id: TerminalThemeId, quiet = newLook): TerminalThemeDef {
   const known = TERMINAL_THEMES[id] ? id : "clawbox-dark";
   return (quiet ? QUIET_THEMES[known] : undefined) ?? TERMINAL_THEMES[known];
 }

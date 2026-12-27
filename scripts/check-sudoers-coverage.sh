@@ -282,7 +282,7 @@ my %DECLARED_ARGV = (
               . 'cookie against the clawbox_users registry, re-checked by the PTY server '
               . '(USERNAME_RE) and again, as root, by config/clawbox-user-helper.sh, which '
               . 'refuses anyone outside clawbox-users, root, uid < 1000 and administrators. '
-              . 'Users are created at run time from Settings -> Users, so there is no list.',
+              . 'Users are created at run time from Settings -> People, so there is no list.',
     },
   },
 );

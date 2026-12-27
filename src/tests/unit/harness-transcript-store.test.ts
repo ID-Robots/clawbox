@@ -55,6 +55,17 @@ describe("transcript store", () => {
     expect(await store.readTranscript()).toEqual([]);
   });
 
+  it("knows which message cleared the conversation, and shows no reader the line that says so (TASK-3965)", async () => {
+    await store.noteTranscriptReset("turn-1");
+    await store.appendTranscript({ role: "user", text: "hello", timestamp: 10, turnId: "turn-2" });
+    expect(await store.transcriptHasTurn("turn-1", undefined, true)).toBe(true);
+    // Its words are a turn of their own, not taken yet.
+    expect(await store.transcriptHasTurn("turn-1")).toBe(false);
+    expect((await store.readTranscript()).map((r) => r.text)).toEqual(["hello"]);
+    await store.clearTranscript();
+    expect(await store.transcriptHasTurn("turn-1", undefined, true)).toBe(false);
+  });
+
   it("carries the media refs so a replayed picture is still a picture", async () => {
     await store.appendTranscript({
       role: "assistant",
@@ -290,6 +301,17 @@ describe("transcript store", () => {
     await store.appendTranscript({ role: "assistant", text: "hi", timestamp: 1, toolCalls: many });
     const [record] = await store.readTranscript();
     expect(record.toolCalls).toHaveLength(store.TRANSCRIPT_LIMITS.MAX_TOOL_CALLS);
+  });
+
+  it("still knows an earlier typed reset after a later one, and forgets it with the conversation", async () => {
+    await store.noteTranscriptReset("turn-1");
+    await store.appendTranscript({ role: "user", text: "between", timestamp: 1 });
+    await store.clearTranscript(undefined, { keepResets: true });
+    store = await loadStore();
+    expect(await store.transcriptHasTurn("turn-1", undefined, true)).toBe(true);
+    expect(await store.readTranscript()).toEqual([]);
+    await store.clearTranscript();
+    expect(fs.existsSync(file())).toBe(false);
   });
 
   it("lives under the data directory a factory reset wipes by default", async () => {

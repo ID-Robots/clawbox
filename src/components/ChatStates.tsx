@@ -4,7 +4,6 @@ import React from 'react'
 
 import { useT } from '@/lib/i18n'
 import { useTr } from '@/lib/i18n-floor'
-import { CHAT_THEMES, useChatTheme, type ChatTheme } from '@/lib/chat-theme'
 
 // ── What both chats draw around a conversation ──
 //
@@ -139,28 +138,3 @@ export const ChatRestoreRunsChip = React.forwardRef<HTMLButtonElement, { label: 
     )
   },
 )
-
-const THEME_ICON: Record<ChatTheme, string> = { dark: 'dark_mode', light: 'light_mode', system: 'contrast' }
-const THEME_FALLBACK: Record<ChatTheme, string> = { dark: 'Dark', light: 'Light', system: 'Match this device' }
-
-/** Steps the chat's appearance: dark, light, the device's own. The name says which it is on. */
-export function ChatThemeButton({ size = 28, onPointerDown }: { size?: number; onPointerDown?: (e: React.PointerEvent<HTMLElement>) => void }) {
-  const tr = useTr()
-  const [theme, setTheme] = useChatTheme()
-  const label = `${tr('chat.theme.label', 'Chat appearance')}: ${tr(`chat.theme.${theme}`, THEME_FALLBACK[theme])}`
-  return (
-    <button
-      type="button"
-      className="chat-icon-button"
-      data-testid="chat-theme"
-      data-theme={theme}
-      style={{ width: size, height: size }}
-      title={label}
-      aria-label={label}
-      onPointerDown={onPointerDown}
-      onClick={() => setTheme(CHAT_THEMES[(CHAT_THEMES.indexOf(theme) + 1) % CHAT_THEMES.length])}
-    >
-      <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 17 }}>{THEME_ICON[theme]}</span>
-    </button>
-  )
-}

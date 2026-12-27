@@ -340,6 +340,7 @@ describe("DESKTOP_LAYERS", () => {
   it("keeps the ladder in one order: windows under the shelf, menus over everything but a modal", () => {
     const ladder = [
       DESKTOP_LAYERS.window,
+      DESKTOP_LAYERS.phoneChat,
       DESKTOP_LAYERS.shelf,
       DESKTOP_LAYERS.mascot,
       DESKTOP_LAYERS.chat,

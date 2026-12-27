@@ -46,7 +46,7 @@ function recordingWindow(): { win: EventTarget & Pending; seen: Seen[] } {
 /** The page-side expression the driver evaluates to open Settings on Local AI. */
 function driverOpenExpression(): string {
   const match = /page\.evaluate\(`(window\.__clawboxPendingSettingsSection = "localAi";[\s\S]*?)`\)/.exec(DRIVER);
-  if (!match) throw new Error("the driver no longer opens Settings -> Local AI through a page.evaluate this test can find");
+  if (!match) throw new Error("the driver no longer opens Settings -> AI -> AI on this box through a page.evaluate this test can find");
   return match[1];
 }
 
@@ -85,12 +85,12 @@ describe("nano tests 66/99: opening Settings -> Local AI (TASK-2379)", () => {
 
   it("waits for the Local AI page before the row, so a Settings that opened elsewhere says where", () => {
     const opened = DRIVER.indexOf(driverOpenExpression());
-    const page = DRIVER.indexOf('waitFor("Settings -> Local AI"');
-    const row = DRIVER.indexOf("waitFor(\"Settings -> Local AI's memory-model download\"");
+    const page = DRIVER.indexOf('waitFor("Settings -> AI -> AI on this box"');
+    const row = DRIVER.indexOf("waitFor(\"Settings -> AI -> AI on this box's memory-model download\"");
     expect(opened).toBeGreaterThan(0);
     expect(page).toBeGreaterThan(opened);
     expect(row).toBeGreaterThan(page);
-    expect(DRIVER).toContain("Settings -> Local AI did not open within 30 s");
+    expect(DRIVER).toContain("Settings -> AI -> AI on this box did not open within 30 s");
   });
 
   it("puts the owner's saved desktop back after the browser has re-saved it, also when the run is cut short", () => {

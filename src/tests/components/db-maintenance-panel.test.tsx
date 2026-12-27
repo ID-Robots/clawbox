@@ -112,7 +112,7 @@ describe("DbMaintenancePanel", () => {
     beforeEach(() => {
       const base = fetchMock.getMockImplementation();
       fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
-        init?.method === "POST" ? base!(url, init) : new Response(JSON.stringify(OFF), { status: 200 }));
+        init?.method === "POST" ? (base as (url: string, init?: RequestInit) => Promise<Response>)(url, init) : new Response(JSON.stringify(OFF), { status: 200 }));
     });
 
     it("shows the switch off, with neither a time nor a next check to set", async () => {

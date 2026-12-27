@@ -41,7 +41,7 @@ export default function Projects({ app, removed, onSeen }: { app: App; /** Where
         </State>
       ) : (
         <>
-          {c.projects.length > 2 * FIRST && <SearchBox value={find} onChange={setFind} label={t("codingAgent.app.findProject")} clear={t("codingAgent.app.clearFind")} testId="coding-agent-find-project" />}
+          {(c.projects.length > 2 * FIRST || find !== "") && <SearchBox value={find} onChange={setFind} label={t("codingAgent.app.findProject")} clear={t("codingAgent.app.clearFind")} testId="coding-agent-find-project" />}
           {found.length === 0 ? <State icon="search_off" title={t("codingAgent.app.noneFound", { word: find.trim() })} action={<Button onClick={() => setFind("")}>{t("codingAgent.app.clearFind")}</Button>} /> : (
             <Section testId="coding-agent-projects-section">
               <ul className="co-jobs" data-testid="coding-agent-projects">

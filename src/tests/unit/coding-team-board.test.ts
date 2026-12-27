@@ -555,7 +555,7 @@ describe("teamMetrics", () => {
     ];
     const task = (id: string, extra: Partial<import("@/lib/coding-team-board").TeamTask>) => ({
       task_id: id, task_description: id, assigned_to: null, status: "pending" as const, result: null, depends_on: [], files_hint: [], review: null,
-      attempts: 0, worktree: null, branch: null, reviewRunId: null, origin: "plan" as const, rejections: 0, holds: 0, hold: null, ciReoffers: 0, budgetReoffers: 0, created_at: 1, updated_at: 1, ...extra,
+      attempts: 0, worktree: null, branch: null, reviewRunId: null, origin: "plan" as const, rejections: 0, holds: 0, hold: null, ciReoffers: 0, budgetReoffers: 0, reviewReoffers: 0, acceptance: null, created_at: 1, updated_at: 1, ...extra,
     });
     b.tasks = [
       task("t1", { status: "complete", attempts: 1, review: { verdict: "accepted", notes: "", at: 1 } }),
@@ -750,6 +750,34 @@ describe("readOnlyDenial", () => {
       "Bash: [ -d dist ] && ls dist >/dev/null 2>&1",
       "Bash: pgrep -f server.py &>/dev/null; rg -n TODO src; stat units.py; file units.py; which python3; pwd; tail -n 5 log.txt",
     ]) expect(lib.readOnlyDenial(action), action).toBe(true);
+  });
+
+  // TASK-3930: `git merge-base` was not known, and correct work was done again.
+  it("knows the git subcommands that only read whatever their options are, and none that can write or run something", () => {
+    for (const action of [
+      "Bash: git merge-base --is-ancestor 64da4a67a HEAD; echo \"ancestor: $?\"; git log --oneline | head -3; ls src docs package.json",
+      "Bash: git rev-parse --show-toplevel && git -C /home/clawbox/Projects/site ls-files -m -o --exclude-standard | wc -l",
+      "Bash: git ls-tree -r --name-only HEAD; git name-rev HEAD; git show-ref --heads; git count-objects -v; git check-ignore -v dist; git check-attr -a app.js",
+    ]) expect(lib.readOnlyDenial(action), action).toBe(true);
+    for (const action of [
+      "Bash: git merge-base HEAD beta > base.txt",
+      "Bash: git merge-base --is-ancestor a HEAD && git merge beta",
+      "Bash: git rev-list --output=x HEAD", "Bash: git blame --output=x app.js", "Bash: git shortlog --output=x HEAD",
+      "Bash: git rev-list HEAD", "Bash: git blame app.js",
+      "Bash: git cat-file --textconv HEAD:app.js", "Bash: git describe --dirty", "Bash: git for-each-ref --format=%(signature)",
+      "Bash: git ls-remote --upload-pack=x .", "Bash: git grep -Ox TODO", "Bash: git merge-tree --write-tree a b", "Bash: git update-ref HEAD a",
+    ]) expect(lib.readOnlyDenial(action), action).toBe(false);
+  });
+
+  // Past the kept five only the runner's count speaks for a refusal: it may not take one of these for a look.
+  it("knows file and rg by their options: neither when it writes a file or runs a program", () => {
+    for (const action of ["Bash: file src/app.js", "Bash: file -b --mime-type src/*.png | head", "Bash: rg --hidden TODO src"]) {
+      expect(lib.readOnlyDenial(action), action).toBe(true);
+    }
+    for (const action of [
+      "Bash: file -C -m magic", "Bash: file -bC -m magic", "Bash: file --compile -m magic", "Bash: ls src; file $ARGS",
+      "Bash: rg --hostname-bin ./x TODO", "Bash: rg --hostname-bin=./x TODO",
+    ]) expect(lib.readOnlyDenial(action), action).toBe(false);
   });
 
   it("calls anything that may write a write: the file tools, a redirection, a writing command, a command it cannot read to the end", () => {
@@ -1303,6 +1331,86 @@ describe("closeRejected: a rejection with no attempt left", () => {
     expect(lib.closeRejected(b, SYSTEM, "t1")).toMatchObject({ status: "rejected", assigned_to: null, review: { verdict: "rejected" } });
     expect(lib.isExhausted(b)).toBe(true);
     expect(lib.allComplete(b)).toBe(false);
+  });
+});
+
+describe("reopenAfterMachineLoss: the review a lost attempt stood under (TASK-3655)", () => {
+  it("keeps the rejection a reviewer wrote, beside the loss's own notes, through a second loss and a reload", () => {
+    const b = board();
+    lib.postTask(b, PLANNER, { task_description: "Write index.html", files_hint: ["index.html"] });
+    lib.assignTask(b, SYSTEM, "t1", "run-aaaaaaaa");
+    lib.updateStatus(b, worker("run-aaaaaaaa"), "t1", "in_progress");
+    lib.updateStatus(b, worker("run-aaaaaaaa"), "t1", "complete");
+    lib.reviewTask(b, REVIEWER, "t1", "rejected", "The title is missing: add <title>Invoices</title> to index.html.");
+    // The next attempt loses its machine before it commits anything, twice.
+    for (const [run, machine] of [["run-bbbbbbbb", "m-build001"], ["run-cccccccc", "m-spare001"]] as const) {
+      lib.assignTask(b, SYSTEM, "t1", run);
+      lib.updateStatus(b, worker(run), "t1", "in_progress");
+      lib.reopenAfterMachineLoss(b, SYSTEM, "t1", machine, null, `The coding machine the previous worker (${run}) ran on was lost mid-run. Start the task afresh.`);
+      const notes = b.tasks[0].review!.notes;
+      expect(notes).toMatch(new RegExp(`^The coding machine the previous worker \\(${run}\\)`));
+      expect(notes).toContain("add <title>Invoices</title> to index.html");
+      // Said once, never nested into itself.
+      expect(notes.split("The review of an attempt before it").length).toBe(2);
+    }
+    lib.saveBoard(b);
+    const loaded = lib.loadBoard(b.id)!;
+    expect(loaded.tasks[0].machineLoss).toMatchObject({ machines: ["m-build001", "m-spare001"], lastReview: "The title is missing: add <title>Invoices</title> to index.html." });
+  });
+
+  it("keeps the earlier rejection through a hold that cleared the review between two losses", () => {
+    const b = board();
+    lib.postTask(b, PLANNER, { task_description: "Write index.html", files_hint: ["index.html"] });
+    lib.assignTask(b, SYSTEM, "t1", "run-aaaaaaaa");
+    lib.updateStatus(b, worker("run-aaaaaaaa"), "t1", "in_progress");
+    lib.updateStatus(b, worker("run-aaaaaaaa"), "t1", "complete");
+    lib.reviewTask(b, REVIEWER, "t1", "rejected", "The title is missing.");
+    lib.assignTask(b, SYSTEM, "t1", "run-bbbbbbbb");
+    lib.updateStatus(b, worker("run-bbbbbbbb"), "t1", "in_progress");
+    lib.reopenAfterMachineLoss(b, SYSTEM, "t1", "m-build001", null, "Lost mid-run.");
+    // A hold (its dependency reopened) clears the review; the next attempt is lost too.
+    b.tasks[0].review = null;
+    lib.assignTask(b, SYSTEM, "t1", "run-cccccccc");
+    lib.updateStatus(b, worker("run-cccccccc"), "t1", "in_progress");
+    lib.reopenAfterMachineLoss(b, SYSTEM, "t1", "m-spare001", null, "Lost again.");
+    expect(b.tasks[0].review!.notes).toContain("The title is missing.");
+    expect(b.tasks[0].machineLoss).toMatchObject({ lastReview: "The title is missing." });
+  });
+
+  it("never takes a loss's own notes on a board saved before the change for a review", () => {
+    const b = board();
+    lib.postTask(b, PLANNER, { task_description: "Write index.html", files_hint: ["index.html"] });
+    lib.assignTask(b, SYSTEM, "t1", "run-aaaaaaaa");
+    lib.updateStatus(b, worker("run-aaaaaaaa"), "t1", "in_progress");
+    // As the previous version left it: the loss's notes as the review, no notedAt.
+    b.tasks[0].review = { verdict: "rejected", notes: "The coding machine the previous worker (run-0000000a) ran on, build-pc, was lost mid-run. Start the task afresh.", at: 1 };
+    b.tasks[0].machineLoss = { machines: ["m-build001"], branch: null };
+    lib.reopenAfterMachineLoss(b, SYSTEM, "t1", "m-spare001", null, "The coding machine the previous worker (run-aaaaaaaa) ran on, spare-pc, was lost mid-run. Start the task afresh.");
+    expect(b.tasks[0].review!.notes).not.toContain("The review of an attempt before it");
+    expect(b.tasks[0].machineLoss).not.toHaveProperty("lastReview");
+  });
+
+  it("takes a newer review over the one it kept: a rejection after a loss is the one that still applies", () => {
+    // A whole attempt runs between a loss and the next review: time passes.
+    let clock = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => (clock += 1_000));
+    const b = board();
+    lib.postTask(b, PLANNER, { task_description: "Write index.html", files_hint: ["index.html"] });
+    lib.assignTask(b, SYSTEM, "t1", "run-aaaaaaaa");
+    lib.updateStatus(b, worker("run-aaaaaaaa"), "t1", "in_progress");
+    lib.reopenAfterMachineLoss(b, SYSTEM, "t1", "m-build001", null, "Lost mid-run. Start the task afresh.");
+    // Nothing reviewed before it: only the loss.
+    expect(b.tasks[0].review!.notes).toBe("Lost mid-run. Start the task afresh.");
+    lib.assignTask(b, SYSTEM, "t1", "run-bbbbbbbb");
+    lib.updateStatus(b, worker("run-bbbbbbbb"), "t1", "in_progress");
+    lib.updateStatus(b, worker("run-bbbbbbbb"), "t1", "complete");
+    lib.reviewTask(b, REVIEWER, "t1", "rejected", "app.js still logs to the console.");
+    lib.assignTask(b, SYSTEM, "t1", "run-cccccccc");
+    lib.updateStatus(b, worker("run-cccccccc"), "t1", "in_progress");
+    lib.reopenAfterMachineLoss(b, SYSTEM, "t1", "m-spare001", null, "Lost again.");
+    expect(b.tasks[0].review!.notes).toContain("app.js still logs to the console.");
+    expect(b.tasks[0].review!.notes).not.toContain("Start the task afresh");
+    vi.restoreAllMocks();
   });
 });
 
