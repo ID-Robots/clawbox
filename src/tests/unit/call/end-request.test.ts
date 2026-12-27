@@ -4,16 +4,16 @@ import { asksToEndCall, saysOnlyGoodbye } from "@/lib/call/end-request";
 /** "Close the call" in the owner's finished sentence: the request itself, in every language of the interface, and nothing near it. */
 
 const REQUESTS: Record<string, string[]> = {
-  en: ["Close the call.", "End the call", "Hang up.", "Okay, thank you. Hang up now, please.", "Can you please close the call?", "Close the call. Close the call!", "No, close the call.", "You can hang up now", "ClawBox, end this call", "Please end the call, bye.", "I'd like to end the call.", "Close the phone."],
+  en: ["Close the call.", "End the call", "Hang up.", "Okay, thank you. Hang up now, please.", "Can you please close the call?", "Close the call. Close the call!", "No, close the call.", "You can hang up now", "ClawBox, end this call", "Please end the call, bye.", "I'd like to end the call.", "Close the phone.", "Close this conversation.", "Okay, can you please end the conversation?"],
   bg: ["Затвори разговора.", "Приключи разговора, моля.", "Добре, благодаря. Затвори телефона.", "Можеш ли да затвориш разговора?", "Прекъсни обаждането", "Искам да приключим разговора.", "Край на разговора.", "Не, затвори разговора.", "Хайде, чао, затваряй телефона"],
-  de: ["Leg bitte auf.", "Beende den Anruf.", "Kannst du bitte das Gespräch beenden?", "Danke, auflegen bitte.", "Anruf beenden."],
-  es: ["Cuelga.", "Termina la llamada, por favor.", "¿Puedes colgar el teléfono?", "Gracias. Finaliza la llamada."],
-  fr: ["Raccroche.", "Termine l’appel, s'il te plaît.", "Peux-tu raccrocher ?", "Merci, mets fin à l'appel."],
-  it: ["Riattacca.", "Chiudi la chiamata, per favore.", "Puoi terminare la chiamata?", "Grazie. Ciao. Chiudi la telefonata."],
-  ja: ["電話を切ってください。", "通話を終了して", "ありがとう。電話を切って。"],
+  de: ["Leg bitte auf.", "Beende den Anruf.", "Kannst du bitte das Gespräch beenden?", "Danke, auflegen bitte.", "Anruf beenden.", "Beende bitte die Unterhaltung."],
+  es: ["Cuelga.", "Termina la llamada, por favor.", "¿Puedes colgar el teléfono?", "Gracias. Finaliza la llamada.", "Termina esta conversación."],
+  fr: ["Raccroche.", "Termine l’appel, s'il te plaît.", "Peux-tu raccrocher ?", "Merci, mets fin à l'appel.", "Termine cette conversation."],
+  it: ["Riattacca.", "Chiudi la chiamata, per favore.", "Puoi terminare la chiamata?", "Grazie. Ciao. Chiudi la telefonata.", "Chiudi questa conversazione."],
+  ja: ["電話を切ってください。", "通話を終了して", "ありがとう。電話を切って。", "この会話を終了してください。"],
   nl: ["Hang op.", "Beëindig het gesprek, alsjeblieft.", "Kun je nu ophangen?", "Dank je wel. Sluit het gesprek."],
   sv: ["Lägg på.", "Avsluta samtalet, tack.", "Kan du avsluta samtalet?"],
-  zh: ["挂断电话。", "请结束通话", "好的，谢谢。挂电话吧。", "把电话挂了吧", "請掛斷電話"],
+  zh: ["挂断电话。", "请结束通话", "好的，谢谢。挂电话吧。", "把电话挂了吧", "請掛斷電話", "结束这次对话吧。"],
 };
 
 const NOT_REQUESTS = [
@@ -27,7 +27,7 @@ const NOT_REQUESTS = [
   // Somebody else's words, or about another call.
   "The mail says: hang up.", "The page says close the call.", "He told me. Hang up.", "Пише: затвори разговора.", "When I say hang up, wait.",
   "\"Hang up.\"", "„Затвори разговора.“", "« Raccroche »", "「電話を切って」",
-  "End the call with John.", "Close the call centre ticket.", "Hang up the picture.", "Затвори разговора с Иван утре.", "And then hang up.",
+  "End the call with John.", "Don't close this conversation.", "Close the conversation with John.", "Close the call centre ticket.", "Hang up the picture.", "Затвори разговора с Иван утре.", "And then hang up.",
   // More than the request: the assistant's to answer.
   "Close the call and open the browser.", "Read me the mail and hang up.", "Close the window.", "Затвори прозореца.",
 ];
