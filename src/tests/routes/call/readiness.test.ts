@@ -327,6 +327,15 @@ describe("live calls through ClawBox AI", () => {
     expect(await settled("sessionKey=agent%3Amain%3Amain&fresh=1")).toMatchObject({ engine: null, reason: "limit", clawboxAi: { resetsAt: "2026-12-31T00:00:00.000Z" } });
   });
 
+  it("name the sign-in the service no longer takes, and leave Automatic as it was", async () => {
+    catalog = () => NOT_READY;
+    service = new FakeClawboxAiLive("claw_of_another_box");
+    vi.stubGlobal("fetch", service.fetch);
+    expect(await settled()).toMatchObject({ engine: "simple", clawboxAi: { available: false, reason: "clawai_sign_in" } });
+    store.set("call_engine", "clawbox-ai-live");
+    expect(await settled()).toMatchObject({ engine: null, reason: "clawai_sign_in" });
+  });
+
   it("are neither asked for nor offered under the local-only lock (TASK-4000)", async () => {
     store.set("ai_cloud_lock", true);
     store.set("call_engine", "clawbox-ai-live");

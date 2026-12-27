@@ -65,6 +65,12 @@ describe("the pick rule", () => {
     expect(row(preference, live, true, true, clawboxAi)).toEqual({ engine, reason });
   });
 
+  it("names the sign-in for the owner's choice on a box without one", () => {
+    const facts: CallFacts = { preference: "clawbox-ai-live", live: "ready", linked: false, canTranscribe: false, canSpeak: true };
+    expect(pickCallEngine(facts)).toEqual({ engine: null, reason: "clawai_sign_in" });
+    expect(pickCallEngine({ ...facts, preference: "auto" })).toEqual({ engine: "openclaw-live", reason: null });
+  });
+
   it("knows the choices there are", () => {
     expect(["auto", "openclaw-live", "clawbox-ai-live", "simple", "other", 7].map(isCallEnginePreference)).toEqual([true, true, true, true, false, false]);
   });

@@ -184,7 +184,8 @@ export async function readCallReadiness(
     waitMs: decided ? 0 : CLAWBOX_AI_WAIT_MS,
     firstWaitMs: decided || (preference === "auto" && canTranscribe && speaks) ? 0 : CLAWBOX_AI_WAIT_MS,
   }).catch(() => undefined);
-  const pick = pickCallEngine({ preference, live, clawboxAi, canTranscribe, canSpeak: speaks });
+  // Off the lock it is the ClawBox AI sign-in that transcribes, and nothing else.
+  const pick = pickCallEngine({ preference, live, clawboxAi, linked: locked || canTranscribe, canTranscribe, canSpeak: speaks });
   return {
     ...pick,
     pending: pick.engine === null && pick.reason === null,

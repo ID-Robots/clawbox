@@ -42,6 +42,8 @@ export interface CallFacts {
   live: CallLiveState;
   /** Absent where the service has no live calls or did not say; null while it is being asked. */
   clawboxAi?: Pick<ClawboxAiLive, "available" | "reason"> | null;
+  /** False on a box that is not signed in to ClawBox AI. */
+  linked?: boolean;
   /** The chat's microphone works on this box: there is something to transcribe with. */
   canTranscribe: boolean;
   /** The box can speak a reply: a voice of its own, or ClawBox AI's. */
@@ -61,7 +63,7 @@ export function pickCallEngine(facts: CallFacts): CallPick {
   }
   if (facts.preference === "clawbox-ai-live") {
     if (facts.clawboxAi?.available) return { engine: "clawbox-ai-live", reason: null };
-    return { engine: null, reason: facts.clawboxAi === null ? null : facts.clawboxAi?.reason ?? "try_later" };
+    return { engine: null, reason: facts.clawboxAi === null ? null : facts.clawboxAi?.reason ?? (facts.linked === false ? "clawai_sign_in" : "try_later") };
   }
   if (facts.live === "ready") return { engine: "openclaw-live", reason: null };
   // Not decided on a gateway that is still warming up: a call offered now

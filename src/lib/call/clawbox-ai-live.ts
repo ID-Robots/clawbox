@@ -156,9 +156,13 @@ function load(service: Service): Promise<void> {
   service.since = Date.now();
   const loading = ask(service.token, "live/sessions", STATE_TIMEOUT_MS)
     .then(({ status, body }) => {
-      // Only a full answer counts. Anything else — no such address, a refusal of
-      // the token, a service in trouble — leaves the box's calls as they are.
-      service.live = status === 200 && typeof body.available === "boolean" ? readState(body) : undefined;
+      // Only the service's own word counts: what there is, or that this sign-in
+      // will not do. Anything else — no such address, a service in trouble —
+      // leaves the box's calls as they are.
+      const { code } = record(body.error);
+      service.live = status === 200 && typeof body.available === "boolean" ? readState(body)
+        : (status === 401 || status === 403) && ownerCode(code, null) !== "try_later" ? readState({ available: false, code })
+        : undefined;
       service.ttl = service.live ? STATE_TTL_MS : status === 404 ? ABSENT_TTL_MS : FAILURE_TTL_MS;
       // An answer from before a call ended would take that call up again.
       if (service.live?.call && memory().service === service) adopt(service.live.call.id, service.token);
