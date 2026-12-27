@@ -176,6 +176,8 @@ describe("the theme", () => {
     // Nor is the rest of what came with it.
     expect((await write({ ui_theme: "light", ui_language: "de", wp_id: "dunes" })).status).toBe(400);
     expect(store()).toEqual(before);
+    // What needs no room of theirs still lands.
+    expect((await write({ wp_id: "dunes" })).status).toBe(200);
   });
 
   it("is a member of staff's own on an organisation box", async () => {

@@ -414,39 +414,38 @@ export async function POST(req: Request) {
           { status: 400 },
         );
       }
-    } else {
-      const bundled = Object.keys(entries).length > 0;
-      if (bundled) {
-        // One read of the store before the write, and only for a body that
-        // actually stores something: `setMany` is about to read the same file
-        // anyway (read-modify-rewrite), so this costs one extra parse on the
-        // debounced write path and nothing at all on a body this door owns no
-        // name in.
-        const stored = await config.getAll();
-        const held = new Set(
-          Object.keys(stored).filter((key) => key.startsWith(PREFERENCE_KEY_PREFIX)),
+    } else if (Object.keys(entries).length > 0 || userTheme !== undefined) {
+      // One read of the store before the write, and only for a body that
+      // actually stores something: `setMany` is about to read the same file
+      // anyway (read-modify-rewrite), so this costs one extra parse on the
+      // debounced write path and nothing at all on a body this door owns no
+      // name in. Every limit is asked of it before anything is stored, and
+      // nothing is waited for between that and the write.
+      const stored = await config.getAll();
+      const held = new Set(
+        Object.keys(stored).filter((key) => key.startsWith(PREFERENCE_KEY_PREFIX)),
+      );
+      const names = Object.keys(entries);
+      if (names.length > 0 && held.size + names.filter((key) => !held.has(key)).length > MAX_STORED_PREFERENCES) {
+        console.error("[preferences] Rejected write: the store already holds the most preferences it may");
+        return NextResponse.json(
+          { error: `this box stores at most ${MAX_STORED_PREFERENCES} preferences` },
+          { status: 400 },
         );
-        const adding = Object.keys(entries).filter((key) => !held.has(key)).length;
-        if (held.size + adding > MAX_STORED_PREFERENCES) {
-          console.error("[preferences] Rejected write: the store already holds the most preferences it may");
-          return NextResponse.json(
-            { error: `this box stores at most ${MAX_STORED_PREFERENCES} preferences` },
-            { status: 400 },
-          );
-        }
       }
-      // Before anything of the bundle is stored: a full store refuses all of it.
-      if (pickerUsername !== null && userTheme !== undefined && (await setUserPreferences(pickerUsername, { [THEME_KEY]: userTheme })) === "full") {
+      const own = pickerUsername !== null && userTheme !== undefined ? userPreferencesFor(pickerUsername, stored) : {};
+      if (!(THEME_KEY in own) && Object.keys(own).length >= MAX_USER_PREFERENCES) {
         console.error("[preferences] Rejected write: the user already holds the most preferences they may");
         return NextResponse.json({ error: `each user stores at most ${MAX_USER_PREFERENCES} preferences` }, { status: 400 });
       }
-      if (bundled) await config.setMany(entries);
+      if (names.length > 0) await config.setMany(entries);
     }
     if (pickerUsername !== null) {
       // Their own language and nothing else: not the box default, not the
       // persona, not the deferral flag. Their chat carries it per turn instead
       // (src/lib/user-language.ts).
       if (userLanguage !== undefined) await setUserLanguage(pickerUsername, userLanguage);
+      if (userTheme !== undefined) await setUserPreferences(pickerUsername, { [THEME_KEY]: userTheme });
       return NextResponse.json({ ok: true });
     }
     // When the BOX DEFAULT changes, update the persona files of the harness

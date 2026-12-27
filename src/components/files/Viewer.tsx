@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useMobileBack, usePhoneLayout } from "@/lib/mobile-back";
+import { SESSION_SWITCH_EVENT } from "@/lib/session-switch";
 import { useT } from "@/lib/i18n";
 import { languageForFile } from "@/lib/code-language";
 import CodeEditor from "@/components/CodeEditor";
@@ -82,7 +83,17 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const put = useCallback(async (content: string) => {
+  // A save that still waits its turn goes with the editor: the file can be open again by then, or the browser be another person's.
+  const leftRef = useRef(false);
+  useEffect(() => {
+    leftRef.current = false;
+    const leave = () => { leftRef.current = true; };
+    window.addEventListener(SESSION_SWITCH_EVENT, leave);
+    return () => { leave(); window.removeEventListener(SESSION_SWITCH_EVENT, leave); };
+  }, []);
+
+  /** Answers whether the box took it. */
+  const put = useCallback(async (content: string): Promise<boolean> => {
     setSaving(true);
     setRefused(null);
     const slash = relPath.lastIndexOf("/");
@@ -96,7 +107,7 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
       if (!res.ok) {
         const data = await res.json().catch(() => ({})) as { error?: unknown; code?: unknown };
         setRefused(refusalWords(t, data) ?? (typeof data.error === "string" ? data.error : t("files.saveError")));
-        return;
+        return false;
       }
       setOriginal(content);
       // Asked while it was being saved: there is nothing left to lose, unless more was typed since.
@@ -104,8 +115,10 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
       onSaved();
+      return true;
     } catch {
       setRefused(t("files.saveError"));
+      return false;
     } finally {
       setSaving(false);
     }
@@ -114,13 +127,14 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
     if (savingRef.current) { nextRef.current = contentRef.current; return; }
     savingRef.current = true;
     let sent: string;
+    let took: boolean;
     let next: string | null = contentRef.current;
     do {
       sent = next;
       nextRef.current = null;
-      await put(sent);
+      took = await put(sent);
       next = nextRef.current;
-    } while (next !== null && next !== sent);
+    } while (!leftRef.current && next !== null && (next !== sent || !took));
     savingRef.current = false;
   }, [put]);
 
