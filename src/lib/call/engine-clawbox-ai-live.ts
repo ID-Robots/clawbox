@@ -34,7 +34,7 @@ const WORDS_MAX_MS = 3_000;
 /** Silence this long, by the provider's own clock, ends a stretch of speech. */
 const NEW_STRETCH_MS = 1_000;
 /** A short answer ("yes", "the second one") means nothing without what it answers. */
-const NEEDS_CONTEXT_CHARS = 60;
+const NEEDS_CONTEXT_CHARS = 40;
 const CONTEXT_CHARS = 240;
 /** The provider takes 500 tokens in one append; these are counted on the high side. */
 const APPEND_MAX_TOKENS = 440;
