@@ -19,7 +19,8 @@
 .st-name > button { min-width: 0; padding: 0; overflow: hidden; border: 0; background: none; color: inherit; font: inherit; text-align: start; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .st-name > button::after { content: ""; position: absolute; inset: 0; border-radius: var(--k-r-box); }
 .st-name > button:focus-visible { outline: none; }
-.st-name > button:focus-visible::after { outline: 2px solid var(--k-ring); outline-offset: 2px; }
+/* Inside the card: what a card draws outside itself is cut off (content-visibility). */
+.st-name > button:focus-visible::after { outline: 2px solid var(--k-ring); outline-offset: -2px; }
 .st-name .k-i { flex: none; color: var(--k-blue); font-size: 16px; }
 .st-about { display: -webkit-box; margin: 4px 0 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--k-ink-2); font-size: 13px; line-height: 1.45; }
 .st-meta { color: var(--k-ink-3); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

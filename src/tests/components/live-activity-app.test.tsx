@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { renderHook } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import LiveActivityApp from "@/components/LiveActivityApp";
+import { useActivity } from "@/components/live-activity/use-activity";
 import type { ActivityRow, LiveActivity } from "@/lib/live-activity";
 
 // The Live activity window (TASK-3702) on a phone's 390 px: the rows, a Stop
@@ -142,5 +144,59 @@ describe("LiveActivityApp at 390 px", () => {
     document.dispatchEvent(new Event("visibilitychange"));
     await screen.findAllByTestId("live-activity-row");
     expect(reads()).toBe(1);
+  });
+
+  describe("what ended", () => {
+    let list: unknown[] | null;
+    const ended = (over: object = {}) => ({ id: "t9", kind: "embed-model-download", title: "Memory model", state: "succeeded", startedAt: Date.now() - 9_000, finishedAt: Date.now() - 4_000, ...over });
+    const look = async () => { visibility = "hidden"; document.dispatchEvent(new Event("visibilitychange")); visibility = "visible"; const before = reads(); document.dispatchEvent(new Event("visibilitychange")); await waitFor(() => expect(reads()).toBeGreaterThan(before)); };
+    beforeEach(() => {
+      list = [];
+      const box = fetchMock as unknown as typeof fetch;
+      vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+        if (String(url).includes("/background-jobs/tasks")) return list ? new Response(JSON.stringify({ tasks: list }), { status: 200 }) : new Response("{}", { status: 503 });
+        return box(url, init);
+      }));
+      answer = { runtime: "openclaw", rows: [chat], sources: { gateway: "ok", tasks: "ok" } };
+    });
+
+    it("finds work that ran from start to end while nobody looked", async () => {
+      render(<LiveActivityApp />);
+      await screen.findAllByTestId("live-activity-row");
+      expect(screen.queryByText("Memory model")).toBeNull();
+      list = [ended()];
+      await look();
+      expect(await screen.findByText("Memory model")).toBeInTheDocument();
+    });
+
+    it("asks again for how a piece of work ended when the first answer did not come", async () => {
+      answer = { ...answer, rows: [chat, job] };
+      const { result } = renderHook(() => useActivity());
+      await waitFor(() => expect(result.current.load.state).toBe("ready"));
+      list = null;
+      answer = { ...answer, rows: [chat] };
+      await act(async () => { await result.current.refresh(); });
+      expect(result.current.ended).toMatchObject([{ id: job.id, how: null }]);
+      list = [ended({ id: job.id.replace("task:", "") })];
+      await act(async () => { await result.current.refresh(); });
+      expect(result.current.ended).toMatchObject([{ id: job.id, how: "done" }]);
+    });
+
+    it("says a thing was stopped also when it was seen gone before the box answered Stop", async () => {
+      let done: (answer: Response) => void = () => {};
+      fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+        if (init?.method) return new Promise<Response>((resolve) => { done = resolve; });
+        return new Response(JSON.stringify(answer), { status: 200 });
+      });
+      const { result } = renderHook(() => useActivity());
+      await waitFor(() => expect(result.current.load.state).toBe("ready"));
+      let stopping: Promise<void> = Promise.resolve();
+      act(() => { stopping = result.current.stop(chat); });
+      answer = { ...answer, rows: [] };
+      await act(async () => { await result.current.refresh(); });
+      expect(result.current.ended).toMatchObject([{ id: chat.id, how: null }]);
+      await act(async () => { done(new Response("{}", { status: 200 })); await stopping; });
+      expect(result.current.ended).toMatchObject([{ id: chat.id, how: "stopped" }]);
+    });
   });
 });

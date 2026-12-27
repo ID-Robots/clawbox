@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { pollClawkeepStatus, refreshClawkeepStatus, type ClawkeepStatusResult } from "@/hooks/useClawkeepShieldStatus";
+import { lastClawkeepStatusSeq, pollClawkeepStatus, refreshClawkeepStatus, type ClawkeepStatusResult } from "@/hooks/useClawkeepShieldStatus";
 import { boxNowMs } from "@/lib/box-clock";
 import { isBackupRunning } from "@/lib/clawkeep-protection";
 import { useT } from "@/lib/i18n";
@@ -341,6 +341,8 @@ export function useClawKeep() {
   );
 
   const onScheduleSaved = useCallback((next: ScheduleSaveResponse) => {
+    // A look that is still out was asked before this save: its answer would put the old schedule back.
+    shownSeq.current = lastClawkeepStatusSeq();
     setStatus((prev) => prev
       ? {
         ...prev,

@@ -409,3 +409,56 @@ describe("the rail from the keyboard", () => {
     expect(screen.queryByText(/skills? match/)).toBeNull();
   });
 });
+
+describe("Back from one skill", () => {
+  it("puts the list back where it stood", async () => {
+    mockServer();
+    await openStore("browse");
+    await screen.findByText("Official Alpha");
+    const list = document.querySelector<HTMLElement>(".k-main")!;
+    list.scrollTop = 420;
+    fireEvent.click(document.querySelector<HTMLElement>("[data-skill-open]")!);
+    const back = await screen.findByTestId("hermes-skills-store-back");
+    expect(list.scrollTop).toBe(0);
+    fireEvent.click(back);
+    await screen.findByText("Official Alpha");
+    expect(list.scrollTop).toBe(420);
+  });
+});
+
+describe("the list that fills itself, and what a card says while it works", () => {
+  it("asks for a page that failed no more by itself: the end of the list still being in view is not a new wish", async () => {
+    const seen: Array<() => void> = [];
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private readonly said: (entries: { isIntersecting: boolean }[]) => void) {}
+      // As a browser does: one word on being told to look, for what is in view already.
+      observe() { seen.push(() => this.said([{ isIntersecting: true }])); queueMicrotask(() => this.said([{ isIntersecting: true }])); }
+      disconnect() {}
+    });
+    let refuse = true;
+    const pages: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+      const url = String(input);
+      if (!url.includes("/skills/browse")) return { ok: true, json: async () => INSTALLED };
+      const page = new URL(url, "http://localhost").searchParams.get("page") ?? "1";
+      pages.push(page);
+      await new Promise((r) => setTimeout(r, 5));
+      if (page !== "1" && refuse) return { ok: false, status: 503, json: async () => ({}) };
+      // The whole catalogue, in two pages of the test's own.
+      const body = browseBody(url.replace(/(?<=[?&]page=)\d+/, "1"));
+      return { ok: true, json: async () => ({ ...body, skills: page === "1" ? body.skills.slice(0, 2) : body.skills.slice(2), hasMore: page === "1" }) };
+    }));
+    render(<HermesSkillsStore />);
+    fireEvent.click(await screen.findByTestId("hermes-skills-store-nav-browse"));
+    await waitFor(() => expect(pages).toContain("2"));
+    await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+    expect(pages.filter((one) => one === "2")).toHaveLength(1);
+    // The button there asks again, and so does coming back to the end.
+    refuse = false;
+    const cards = () => document.querySelectorAll("[data-skill-open]").length;
+    const before = cards();
+    seen.at(-1)!();
+    await waitFor(() => expect(cards()).toBeGreaterThan(before));
+    expect(pages.filter((one) => one === "2")).toHaveLength(2);
+  });
+});
