@@ -69,9 +69,10 @@ export interface CallEngine {
   /**
    * Idempotent. Everything the ENGINE opened is closed before this returns;
    * the promise only covers the goodbye to the other side. Never touches the
-   * microphone or the audio element: those are the shell's.
+   * microphone or the audio element: those are the shell's. `cleared`: the
+   * conversation is going, and nothing may be sent into it any more.
    */
-  stop(reason: "hangup" | "error" | "pagehide"): Promise<void>;
+  stop(reason: "hangup" | "error" | "pagehide" | "cleared"): Promise<void>;
 }
 
 /** A failure an engine already knows the owner's words for. */

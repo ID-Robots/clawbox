@@ -294,6 +294,48 @@ describe("a delegation", () => {
     expect(sentOnLine).toEqual([{ type: "session.close" }]);
   });
 
+  it("takes its own words while an earlier turn is still running", async () => {
+    const { connect } = setup();
+    await connect();
+    let done: (answer: CallTurnAnswer) => void = () => {};
+    assistant = () => new Promise((resolve) => { done = resolve; });
+    heard("Read the whole archive and write me a summary of every letter in it.");
+    delegation("item_1");
+    await pass(4_000);
+    heard("Put the dentist into my calendar for Thursday at ten in the morning.", 5_000);
+    delegation("item_2");
+    await pass(4_000);
+    heard("And remind me on Wednesday evening to look for the papers they wanted.", 12_000);
+    delegation("item_3");
+    await pass(4_000);
+    expect(turns).toHaveLength(1);
+    assistant = async () => ({ acknowledged: false, text: "Done." });
+    done({ acknowledged: false, text: "Done." });
+    await pass(1_000);
+    expect(turns.slice(1).map((turn) => turn.text)).toEqual([
+      "Put the dentist into my calendar for Thursday at ten in the morning.",
+      "And remind me on Wednesday evening to look for the papers they wanted.",
+    ]);
+    expect(sentOnLine.map((event) => [event.delegation_id, event.content])).toEqual([["item_1", "Done."], ["item_2", "Done."], ["item_3", "Done."]]);
+  });
+
+  it("is dropped with the conversation it was asked in", async () => {
+    const { connect, engine, controller } = setup();
+    await connect();
+    assistant = () => new Promise(() => {});
+    heard("Put the dentist into my calendar for Thursday at ten in the morning.");
+    delegation("item_1");
+    await pass(4_000);
+    heard("And remind me on Wednesday evening to look for the papers they wanted.", 9_000);
+    delegation("item_2");
+    await pass(100);
+    void engine.stop("cleared");
+    controller.abort();
+    await pass(10_000);
+    expect(turns).toHaveLength(1);
+    expect(to("end")).toHaveLength(1);
+  });
+
   it("on Hermes is not waited for once its turn is over without an answer to hand on", async () => {
     const { connect } = setup();
     await connect();

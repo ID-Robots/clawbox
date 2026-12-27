@@ -94,6 +94,8 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
 
   let call: CallStartOptions | null = null;
   let stopped = false;
+  /** The conversation went with the call: what was asked in it goes too. */
+  let cleared = false;
   let stopping: Promise<void> | null = null;
   let callId: string | null = null;
   let peer: RTCPeerConnection | null = null;
@@ -109,6 +111,8 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   /** One turn per delegation, however often it is announced, and one at a time. */
   const taken = new Set<string>();
   let turns: Promise<void> = Promise.resolve();
+  /** Each takes its own words as it is announced, however long the turn before it runs. */
+  let words: Promise<string> = Promise.resolve("");
   let waiting = 0;
 
   let live = false;
@@ -187,9 +191,8 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     } catch { /* the line has just gone: its own event says so, and the answer is in the chat */ }
   };
 
-  const answer = async (delegationId: string) => {
-    const asked = await request();
-    if (!call) return;
+  const answer = async (delegationId: string, asked: string) => {
+    if (!call || cleared) return;
     // Also for an owner who has hung up since: the voice has already said that it
     // is being done. Nobody waits then, and the answer is in the chat.
     if (!asked) { say(delegationId, NOT_HEARD); return; }
@@ -208,7 +211,8 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     taken.add(id);
     waiting++;
     show();
-    turns = turns.then(() => answer(id)).finally(() => { waiting--; show(); });
+    const asked = (words = words.then(request));
+    turns = turns.then(async () => answer(id, await asked)).finally(() => { waiting--; show(); });
   };
 
   const onChannelMessage = (raw: unknown) => {
@@ -399,9 +403,10 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     interrupt() { /* the provider hears the owner talk over it */ },
     outputLevel: () => (speaking ? loudness : 0),
     heard: () => runs.map(({ role, text, at }) => ({ role, text: text.trim(), at })).filter((line) => line.text),
-    stop() {
+    stop(reason) {
       if (stopping) return stopping;
       stopped = true;
+      cleared = reason === "cleared";
       releaseLine();
       stopping = callId ? tellEnd(callId) : Promise.resolve();
       return stopping;

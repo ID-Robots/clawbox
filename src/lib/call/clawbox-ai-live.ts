@@ -33,6 +33,8 @@ const WATCH_MS = 5_000;
 const END_GIVE_UP_MS = 2 * 60 * 60_000;
 /** A start that got no answer may show at the service a moment later; a service that does not say is asked on. */
 const LOST_START_CHECKS_MS = [0, 4_000, 15_000, 60_000];
+/** Past those, a service that cannot be reached is asked on for as long as a call can last. */
+const LOST_START_GIVE_UP_MS = 30 * 60_000;
 /** How long a new start waits for that to be cleared up. */
 const LOST_START_WAIT_MS = 5_000;
 
@@ -297,9 +299,13 @@ export async function startClawboxAiCall(offer: string, gone: AbortSignal): Prom
 
 /** Nobody has the answer of that start, so nobody can be in its call. */
 async function endLostStart(token: string): Promise<void> {
-  for (const pause of LOST_START_CHECKS_MS) {
+  const from = Date.now();
+  let reached = true;
+  for (let n = 0; n < LOST_START_CHECKS_MS.length || (!reached && Date.now() - from < LOST_START_GIVE_UP_MS); n++) {
+    const pause = LOST_START_CHECKS_MS[n] ?? LOST_START_CHECKS_MS.at(-1);
     if (pause) await sleep(pause);
     const said = await ask(token, "live/sessions", STATE_TIMEOUT_MS).catch(() => null);
+    reached = said !== null && said.status < 500;
     if (said?.status !== 200) continue;
     const { call, reason } = readState(said.body);
     // A call can be open there before the service can name it.

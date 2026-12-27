@@ -304,6 +304,14 @@ describe("a call that is up", () => {
     expect(rig.result.current.state).toMatchObject({ phase: "ended", endReason: "hangup" });
   });
 
+  it.each([["hangUp", "hangup"], ["hangUpIn", "cleared"]] as const)("%s tells the engine %s: only a conversation that is going takes its open requests along", async (how, reason) => {
+    const stop = vi.fn(async () => {});
+    const rig = setup({ engine: "simple", createEngine: () => ({ id: "simple", fullDuplex: false, start: async () => {}, setMuted() {}, interrupt() {}, outputLevel: () => 0, stop }) });
+    await rig.press();
+    act(() => rig.result.current[how]("agent:main:main"));
+    expect(stop.mock.calls).toEqual([[reason]]);
+  });
+
   it("leaves a card with how long it was and what was said, and is idle again after 1.5 s", async () => {
     const rig = setup();
     await rig.press();

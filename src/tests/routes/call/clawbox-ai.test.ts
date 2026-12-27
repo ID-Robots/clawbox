@@ -176,6 +176,23 @@ describe("a start", () => {
     expect(service.starts).toHaveLength(1);
   });
 
+  it("is still looked for when the service cannot be reached for minutes", async () => {
+    const real = service.fetch;
+    let down = true;
+    vi.stubGlobal("fetch", vi.fn(async (...args: Parameters<typeof real>) => {
+      const answer = await real(...args);
+      if (down) throw new TypeError("fetch failed");
+      return answer;
+    }));
+    expect((await start()).status).toBe(503);
+    await pass(5 * 60_000);
+    expect(service.call).not.toBeNull();
+    down = false;
+    await pass(60_000);
+    expect(service.call).toBeNull();
+    expect(service.starts).toHaveLength(1);
+  });
+
   it("goes on being looked for while the service has a call it cannot name yet", async () => {
     service.before = (method) => (method === "POST" ? new Promise(() => {}) : undefined);
     const state = service.state.bind(service);

@@ -165,7 +165,7 @@ export function useCall(options: UseCallOptions): CallControls {
     phaseRef.current = state.phase;
   });
 
-  const finish = useCallback((how: { reason: CallEndReason } | { code: CallErrorCode; detail?: string }) => {
+  const finish = useCallback((how: { reason: CallEndReason; cleared?: boolean } | { code: CallErrorCode; detail?: string }) => {
     const call = callRef.current;
     if (!call) return;
     callRef.current = null;
@@ -173,7 +173,7 @@ export function useCall(options: UseCallOptions): CallControls {
     // then the goodbye to the gateway, which `stop` sends and nothing waits for.
     for (const track of call.mic?.getTracks() ?? []) track.stop();
     const failed = "code" in how;
-    void call.engine?.stop(failed ? "error" : how.reason === "pagehide" ? "pagehide" : "hangup").catch(() => {});
+    void call.engine?.stop(failed ? "error" : how.cleared ? "cleared" : how.reason === "pagehide" ? "pagehide" : "hangup").catch(() => {});
     call.abort.abort();
     for (const cleanup of call.cleanups) cleanup();
     call.output.pause();
@@ -328,7 +328,7 @@ export function useCall(options: UseCallOptions): CallControls {
             ...host,
             sendTurn: (turn) => host.sendTurn({ ...turn, clears: now?.clears }).catch((err: unknown) => {
               // Another window or device cleared the conversation: THIS call is over, not one placed since.
-              if (err instanceof HarnessError && err.code === "cleared") stopIf({ reason: "hangup" });
+              if (err instanceof HarnessError && err.code === "cleared") stopIf({ reason: "hangup", cleared: true });
               throw err;
             }),
           },
@@ -368,7 +368,7 @@ export function useCall(options: UseCallOptions): CallControls {
   }, [finish, refuse]);
 
   const hangUp = useCallback(() => finish({ reason: "hangup" }), [finish]);
-  const hangUpIn = useCallback((sessionKey: string) => { if (callRef.current?.sessionKey === sessionKey) hangUp(); }, [hangUp]);
+  const hangUpIn = useCallback((sessionKey: string) => { if (callRef.current?.sessionKey === sessionKey) finish({ reason: "hangup", cleared: true }); }, [finish]);
 
   const toggleMute = useCallback(() => {
     const call = callRef.current;
