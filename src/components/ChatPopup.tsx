@@ -1604,8 +1604,16 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   const asksOpen = clarifies.length > 0
     || questions.some(card => card.status === 'pending')
     || approvals.some(card => card.status === 'pending')
-  const [asksSettledAt, setAsksSettledAt] = useState<number | null>(null)
-  if (asksOpen ? asksSettledAt !== null : asksSettledAt === null && questions.length + approvals.length > 0) setAsksSettledAt(asksOpen ? null : messages.length)
+  const [asksSettled, setAsksSettled] = useState<{ at: number; after?: ChatMessage } | null>(null)
+  if (asksOpen ? asksSettled !== null : asksSettled === null && questions.length + approvals.length > 0) setAsksSettled(asksOpen ? null : { at: messages.length, after: messages[messages.length - 1] })
+  // A read keeps the newest messages only: the place moves up with the message it is after.
+  let asksSettledAt = asksSettled?.at ?? null
+  if (asksSettled?.after) {
+    const { at, after } = asksSettled
+    let i = Math.min(at, messages.length) - 1
+    while (i >= 0 && !(messages[i].role === after.role && messages[i].text === after.text)) i--
+    if (i >= 0) asksSettledAt = i + 1
+  }
   const asksAt = asksSettledAt !== null
     && messages.slice(asksSettledAt).some(msg => msg.role === 'user' || (!sending && msg.role === 'assistant')) ? asksSettledAt : null
   const [errorMsg, setErrorMsg] = useState('')

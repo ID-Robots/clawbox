@@ -192,12 +192,12 @@ const shownAt = (previous: ChatMessage[], reply: ChatMessage) =>
 /**
  * A reply that is on screen already gets the steps its run took: the read that
  * painted it knows none, and the live record goes with the turn. Not over steps
- * it has, nor on another run's reply with the same words.
+ * it has, nor on a reply that is not known to be of the same run.
  */
 export function withReplySteps(previous: ChatMessage[], reply: ChatMessage, at = shownAt(previous, reply)): ChatMessage[] {
   const shown = previous[at];
   const run = runIdOf(shown?.idempotencyKey);
-  if (!shown || shown.toolCalls?.length || !reply.toolCalls?.length || (run && run !== runIdOf(reply.idempotencyKey))) return previous;
+  if (!shown || shown.toolCalls?.length || !reply.toolCalls?.length || !run || run !== runIdOf(reply.idempotencyKey)) return previous;
   return previous.map((message, i) => (i === at ? { ...message, toolCalls: reply.toolCalls } : message));
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { onProvidersChanged } from "@/lib/ui-events";
 import type { SettingsContext } from "./context";
 
@@ -10,12 +10,16 @@ export function useAiStatus({ reads, page }: SettingsContext) {
   const [aiProvider, setAiProvider] = useState<{ connected: boolean; provider: string | null; providerLabel: string | null; mode: string | null; model: string | null; clawaiTier: "flash" | "pro" | null; clawaiTokenRejected?: boolean; clawaiConfigured?: boolean } | null>(null);
   /** The last read brought nothing: said only while there is no earlier answer to show. */
   const [aiFailed, setAiFailed] = useState(false);
+  const asked = useRef(0);
   const load = useCallback(() => {
+    // Only the newest question counts: an older answer names the provider of before.
+    const mine = ++asked.current;
     fetch("/setup-api/ai-models/status", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => {
+      if (mine !== asked.current) return;
       const answered = typeof d?.connected === "boolean";
       if (answered) setAiProvider(d);
       setAiFailed(!answered);
-    }).catch(() => setAiFailed(true));
+    }).catch(() => { if (mine === asked.current) setAiFailed(true); });
   }, []);
   useEffect(() => {
     if (!reads || (page !== "ai" && page !== "home")) return;

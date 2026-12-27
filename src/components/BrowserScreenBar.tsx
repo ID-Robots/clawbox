@@ -59,6 +59,7 @@ export default function BrowserScreenBar({ screen, onScreen }: BrowserScreenBarP
 
   const refresh = useCallback(async () => {
     const asked = screenRef.current;
+    if (!asked) return;
     try {
       const [listRes, tabsRes] = await Promise.all([
         fetch("/setup-api/vnc/screens", { cache: "no-store" }),
@@ -97,7 +98,9 @@ export default function BrowserScreenBar({ screen, onScreen }: BrowserScreenBarP
   useEffect(() => {
     screenRef.current = screen;
     void refresh();
-    return setVisibleInterval(() => void refresh(), POLL_MS);
+    const stop = setVisibleInterval(() => void refresh(), POLL_MS);
+    // An answer still on its way is about a bar that is gone: it chooses nothing for the next one.
+    return () => { stop(); screenRef.current = ""; };
   }, [screen, refresh]);
 
   const tabsKnown = read?.screen === screen;

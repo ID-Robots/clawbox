@@ -260,6 +260,26 @@ describe("Settings: what the redesign must not lose", () => {
     await waitFor(() => expect(verdict()).toHaveAttribute("data-tone", "good"));
   });
 
+  it("lets no older question's answer name the AI of before", async () => {
+    serve("calm");
+    let dead = true;
+    const held: ((answer: Response) => void)[] = [];
+    instead = (path) => (!path.includes("/ai-models/status") ? undefined : dead ? Response.json({}, { status: 503 }) : new Promise<Response>((resolve) => { held.push(resolve); }) as unknown as Response);
+    render(<SettingsApp ui={ui} />);
+    await waitFor(() => expect(screen.getByTestId("settings-fact-ai")).toHaveTextContent("No answer"));
+    dead = false;
+    const again = within(verdict()).getByRole("button", { name: "Try again" });
+    fireEvent.click(again);
+    fireEvent.click(again);
+    await waitFor(() => expect(held).toHaveLength(2));
+    const says = (providerLabel: string) => Response.json({ connected: true, provider: "x", providerLabel, mode: null, model: null, clawaiTier: null });
+    await act(async () => { held[1](says("The new one")); });
+    await waitFor(() => expect(screen.getByTestId("settings-fact-ai")).toHaveTextContent("The new one"));
+    await act(async () => { held[0](says("The old one")); });
+    await pause(5);
+    expect(screen.getByTestId("settings-fact-ai")).toHaveTextContent("The new one");
+  });
+
   it("takes no empty answer for which AI answers after a provider was saved", async () => {
     serve("calm");
     render(<SettingsApp ui={ui} />);
