@@ -6,7 +6,7 @@ import TrialBanner from "@/components/TrialBanner";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { _resetSessionUserForTest } from "@/lib/use-session-user";
 import { CLAWBOX_BUY_URL, trialBannerInset } from "@/lib/trial-banner";
-import { desktopTop } from "@/lib/window-snap";
+import { desktopTop, edgeGap } from "@/lib/window-snap";
 
 /**
  * The trial ClawBox's banner (TASK-3231, docs/agents/trial-vm.md): on a box
@@ -137,11 +137,12 @@ describe("the top of the desktop under the banner", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "window.maximize" }));
     const el = screen.getByTestId("chrome-window-files");
-    expect(el.style.top).toBe(`${BANNER_H}px`);
-    expect(el.style.height).toContain(`${56 + BANNER_H}px`);
+    // `edgeGap` under the banner, and above the shelf.
+    expect(el.style.top).toBe(`${BANNER_H + edgeGap()}px`);
+    expect(el.style.height).toContain(`${56 + BANNER_H + edgeGap() * 2}px`);
     act(() => banner.unmount());
-    expect(el.style.top).toBe("0px");
-    expect(el.style.height).toContain("56px");
+    expect(el.style.top).toBe(`${edgeGap()}px`);
+    expect(el.style.height).toContain(`${56 + edgeGap() * 2}px`);
   });
 
   it("keeps the desktop's context menu below it on a short screen, and hands its height to the phone's notice rule", async () => {

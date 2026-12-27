@@ -15,7 +15,11 @@ describe.each(["desk.css", "finish.css", "theme.css", "colours.css"])("%s", (nam
       if (c === "{") { if (depth === 0) selectors.push(head.trim()); depth += 1; head = ""; } else if (c === "}") { depth -= 1; head = ""; } else head += c;
     }
     expect(selectors.length).toBeGreaterThan(0);
-    for (const s of selectors) expect(s).toMatch(/^html\[data-desk/);
+    // The one exception: the dark theme's named surfaces, which the kit reads in either look. Names only, so they paint nothing.
+    const names = name === "colours.css" ? /^:root \{\s*(?:--dark-[\w-]+: [^;{}]+;\s*)+\}/m.exec(read(name)) : null;
+    if (name === "colours.css") expect(names).not.toBeNull();
+    expect(selectors.filter((s) => s === ":root")).toHaveLength(names ? 1 : 0);
+    for (const s of selectors) if (s !== ":root") expect(s).toMatch(/^html\[data-desk/);
   });
 
   it("puts no blur and no endless animation on the desktop", () => {
