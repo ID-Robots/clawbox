@@ -45,7 +45,7 @@ export function useActivity() {
   const [tasks, setTasks] = useState<readonly BackgroundTaskView[]>([]);
   const before = useRef<readonly ActivityRow[]>([]);
   const stopped = useRef(new Set<string>());
-  /** The finished work was read since it last changed, as far as this page can tell. */
+  /** The finished work was read since the box last had something to do. */
   const tasksRead = useRef(false);
 
   /** One read; answers whether anything is running, for the next poll's pace. */
@@ -75,10 +75,9 @@ export function useActivity() {
           const at = boxNowMs();
           setLeft((prev) => [...gone.map((row): Ended => ({ id: row.id, kind: row.kind, title: row.title, agent: row.agent, at, how: stopped.current.has(row.id) ? "stopped" : null })), ...prev.filter((one) => !gone.some((row) => row.id === one.id))].slice(0, KEPT));
         }
-        // How far the box's own work is, while there is some; what it finished, whenever nothing runs, and once beside other work. Owed until it was read.
+        // How far the box's own work is, while there is some; what it finished, once when there is none.
         const working = rows.some((row) => row.id.startsWith("task:"));
-        if (gone.some((row) => row.id.startsWith("task:"))) tasksRead.current = false;
-        if (working || !running || !tasksRead.current) {
+        if (working || !tasksRead.current || gone.some((row) => row.id.startsWith("task:"))) {
           const list = await fetchBackgroundTasks();
           if (list) { setTasks(list); tasksRead.current = true; }
         }
@@ -114,10 +113,8 @@ export function useActivity() {
       timer = setTimeout(tick, running ? LIVE_POLL_MS : IDLE_POLL_MS);
     };
     const onVisibility = () => {
-      if (hidden()) { clear(); return; }
-      // Something may have run from start to end while nobody looked.
-      tasksRead.current = false;
-      void tick();
+      if (hidden()) clear();
+      else void tick();
     };
     void tick();
     document.addEventListener("visibilitychange", onVisibility);
@@ -143,11 +140,8 @@ export function useActivity() {
     } catch {
       ok = false;
     }
-    if (ok) {
-      stopped.current.add(row.id);
-      // A look in between can have seen it go before this answer said why.
-      setLeft((prev) => prev.map((one) => (one.id === row.id ? { ...one, how: "stopped" } : one)));
-    } else setFailed((prev) => new Set(prev).add(row.id));
+    if (ok) stopped.current.add(row.id);
+    else setFailed((prev) => new Set(prev).add(row.id));
     await refresh();
     setPending((prev) => without(prev, row.id));
   }, [refresh]);

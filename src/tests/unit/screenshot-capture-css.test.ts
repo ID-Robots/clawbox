@@ -154,12 +154,6 @@ describe("rules about the page's root", () => {
     expect(rootFindsHtml(":root[data-desk] .bar,:root{--a:1}")).toBe(":is(:root, html)[data-desk] .bar,:is(:root, html){--a:1}");
   });
 
-  it("leave a text, a comment or an escaped name that only spells it", () => {
-    const css = `/* don't: :root */ .label::before { content: ":root"; } [data-is=':root'] { color: red } .a\\:root { color: red }`;
-    expect(rootFindsHtml(css)).toBe(css);
-    expect(rootFindsHtml(`${css} :root { --a: 1 }`)).toBe(`${css} :is(:root, html) { --a: 1 }`);
-  });
-
   it("leave everything else as it was written", () => {
     const css = '.x::before { content: "a" } .root:hover, :rootless { color: red } @media print { a { color: blue } }';
     expect(rootFindsHtml(css)).toBe(css);

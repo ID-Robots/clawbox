@@ -395,11 +395,10 @@ describe("useStickToBottom: frames", () => {
 describe("useStickToBottom: gliding on a phone", () => {
   let frames: FrameRequestCallback[] = [];
   const state = { height: 900, room: CLIENT };
-  let shown: ReturnType<typeof render>;
 
-  function Phone({ conversation = 0 }: { conversation?: number }) {
+  function Phone() {
     const ref = useRef<HTMLDivElement>(null);
-    useStickToBottom(ref, true, undefined, true, conversation);
+    useStickToBottom(ref, true, undefined, true);
     return <div ref={ref} data-testid="transcript"><div>hello</div></div>;
   }
   /** Paint `n` frames, 16 ms apart; the position after each. */
@@ -417,7 +416,7 @@ describe("useStickToBottom: gliding on a phone", () => {
     vi.stubGlobal("cancelAnimationFrame", () => { frames = []; });
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: reduced && query.includes("reduce"), addEventListener() {}, removeEventListener() {} }));
     const measured = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => state.room);
-    shown = render(<Phone />);
+    render(<Phone />);
     measured.mockRestore();
     const el = screen.getByTestId("transcript");
     let top = 0;
@@ -495,13 +494,6 @@ describe("useStickToBottom: gliding on a phone", () => {
     await waitFor(() => expect(frames.length).toBeGreaterThan(0));
     expect(paint(el, 1)).toEqual([800]);
   });
-
-  it("jumps to another conversation that is drawn in this one's own rows", () => {
-    const el = onPhone();
-    state.height = 1100;
-    shown.rerender(<Phone conversation={1} />);
-    expect(paint(el, 1)).toEqual([800]);
-  });
 });
 
 describe("useStickToBottom: observers", () => {
@@ -563,7 +555,7 @@ describe("both chats", () => {
     // inside them leaves it true over a transcript that is not rendered.
     expect(source).toContain("const transcriptShown = isOpen && visible");
     // Gliding on a phone, as it was everywhere else.
-    expect(source).toContain("useStickToBottom(transcriptRef, transcriptShown, undefined, mobile, sessionEpoch)");
+    expect(source).toContain("useStickToBottom(transcriptRef, transcriptShown, undefined, mobile)");
     const transcript = source.slice(source.indexOf("ref={transcriptRef}"), source.indexOf('data-testid="chat-transcript"'));
     // The ref sits on the element that carries the transcript's test id.
     expect(transcript.length).toBeGreaterThan(0);

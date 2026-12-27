@@ -365,10 +365,9 @@ export function useTeamBoard(teamId: string | null, known: TeamView | null, refr
   return useTeamRead(teamId, known, refreshKey).team;
 }
 
-/** The same, and why there is none to draw: the box answered that it has no such team (`gone`), or the read failed (`unread`) and can be asked `again`. */
-export function useTeamRead(teamId: string | null, known: TeamView | null, refreshKey: unknown): { team: TeamView | null; gone: boolean; unread: boolean; again: () => void } {
-  const [none, setNone] = useState<{ id: string; why: "gone" | "unread" } | null>(null);
-  const [tries, setTries] = useState(0);
+/** The same, and whether the box answered that it has no such team (`gone`), which is no reason to say "loading" for ever. */
+export function useTeamRead(teamId: string | null, known: TeamView | null, refreshKey: unknown): { team: TeamView | null; gone: boolean } {
+  const [gone, setGone] = useState<string | null>(null);
   const [fetched, setFetched] = useState<{ id: string; team: TeamView } | null>(null);
   // `asked` holds a slim id for as long as its read is in flight or answered;
   // a read that fails lets it go, so the next render asks again.
@@ -385,28 +384,25 @@ export function useTeamRead(teamId: string | null, known: TeamView | null, refre
         const data = await res.json().catch(() => null) as { team?: TeamView } | null;
         if (!res.ok || !data?.team) {
           if (slimId) asked.current.delete(slimId);
-          else setNone({ id: teamId, why: res.status === 404 ? "gone" : "unread" });
+          else setGone(teamId);
           return;
         }
-        setNone(null);
+        setGone(null);
         // Keyed by id, no cleanup flag: a late answer can only fill in its
         // own board, and a flag that dropped it left Strict Mode's first
         // read, and the board, slim.
         setFetched({ id: teamId, team: data.team });
       } catch {
         if (slimId) asked.current.delete(slimId);
-        else setNone({ id: teamId, why: "unread" });
+        else setGone(teamId);
       }
     })();
-  }, [teamId, missing, slimId, refreshKey, tries]);
-  const again = () => { setNone(null); setTries((n) => n + 1); };
-  const found = { gone: false, unread: false, again };
-  if (!teamId) return { team: null, ...found };
-  if (known && !known.slim) return { team: known, ...found };
-  if (known && fetched?.id === teamId) return { team: { ...known, log: fetched.team.log, tasks: fetched.team.tasks, slim: false }, ...found };
+  }, [teamId, missing, slimId, refreshKey]);
+  if (!teamId) return { team: null, gone: false };
+  if (known && !known.slim) return { team: known, gone: false };
+  if (known && fetched?.id === teamId) return { team: { ...known, log: fetched.team.log, tasks: fetched.team.tasks, slim: false }, gone: false };
   const team = known ?? (fetched?.id === teamId ? fetched.team : null);
-  const why = !team && none?.id === teamId ? none.why : null;
-  return { team, gone: why === "gone", unread: why === "unread", again };
+  return { team, gone: !team && gone === teamId };
 }
 
 /** The run a task's row opens: the worker while it works, the reviewer while it is judged, the worker's run once done. */
@@ -434,7 +430,7 @@ interface Props {
 
 export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, onChanged, refreshKey, runName }: Props) {
   const { t, locale } = useT();
-  const { team, gone, unread, again } = useTeamRead(teamId, known, refreshKey);
+  const { team, gone } = useTeamRead(teamId, known, refreshKey);
   const placed = useMemo(() => (team ? placedRuns(team) : []), [team]);
   const cloudBudget = useCloudBudget(placed.length, refreshKey ?? team?.updatedAt);
   const [busy, setBusy] = useState(false);
@@ -483,10 +479,9 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
 
   if (!team) {
     return (
-      <div className="co-page" data-testid="coding-agent-team-page" data-team-id={teamId} data-loading={gone || unread ? undefined : "true"}>
+      <div className="co-page" data-testid="coding-agent-team-page" data-team-id={teamId} data-loading={gone ? undefined : "true"}>
         {gone
           ? <State icon="history" title={t("codingAgent.app.goneTeam")} testId="coding-team-gone">{t("codingAgent.app.goneAbout")}</State>
-          : unread ? <State alert icon="cloud_off" title={t("codingAgent.app.noAnswer")} testId="coding-team-unread" action={<Button kind="main" icon="refresh" onClick={again}>{t("codingAgent.app.again")}</Button>}>{t("codingAgent.app.noAnswerAbout")}</State>
           : <div data-testid="coding-team-loading"><Loading label={t("codingAgent.team.loading")} rows={4} /></div>}
       </div>
     );
@@ -494,8 +489,6 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
 
   const active = isTeamActive(team.status);
   const queued = team.status === "queued";
-  // It can end while the question is up: nothing is left to stop then, and going on later asks nothing by itself.
-  if (asking && !active && !queued) setAsking(false);
   const progress = taskProgress(team);
   const done = team.tasks.filter((x) => x.status !== "retired" && x.status === "complete" && (!x.review || x.review.verdict === "accepted")).length;
   const pct = progress.total > 0 ? Math.round((done / progress.total) * 100) : 0;

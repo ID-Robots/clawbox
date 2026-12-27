@@ -557,7 +557,7 @@ export default function AIModelsStep({
   // whenever a custom model id is in play, so a model the customer typed is
   // never hidden behind a chevron. No state the save path reads is gated on
   // this — `selectedModelId` / `customModelId` live above it either way.
-  const [modelPickerOpen, setModelPickerOpen] = useState<boolean | null>(null);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
 
   // ── Connection state, for the hero and every row ─────────────────────────
   //
@@ -2369,13 +2369,11 @@ export default function AIModelsStep({
   /** Settings: which of this AI's models answers. The usual one is already picked, so it is one line until "Change". */
   const modelInKit = () => {
     if (!activeCatalog || !selected || selected.id === "clawai") return null;
-    const id = useCustomModel ? customModelId.trim() : effectiveModelId;
-    const now = activeCatalog.models.find((option) => option.id === id)?.label || id || activeCatalog.defaultModelId;
-    // Shut by hand, a typed model stays the one that is sent, and this line names it.
-    const open = modelPickerOpen ?? useCustomModel;
+    const now = activeCatalog.models.find((option) => option.id === effectiveModelId)?.label || effectiveModelId || activeCatalog.defaultModelId;
+    const open = modelPickerOpen || useCustomModel;
     return (
       <>
-        <Row label={t("ai.model")} help={now}><Button small kind="quiet" aria-label={`${t("ai.model")}: ${now}. ${t("ai.modelChange")}`} aria-expanded={open} onClick={() => { setModelPickerOpen(!open); if (open && !customModelId.trim()) setUseCustomModel(false); }}>{t("ai.modelChange")}</Button></Row>
+        <Row label={t("ai.model")} help={now}><Button small kind="quiet" aria-label={`${t("ai.model")}: ${now}. ${t("ai.modelChange")}`} aria-expanded={open} onClick={() => { setModelPickerOpen(!open); if (open) setUseCustomModel(false); }}>{t("ai.modelChange")}</Button></Row>
         {open && (
           <div className="k-pad">
             {useCustomModel
@@ -2972,7 +2970,7 @@ export default function AIModelsStep({
           // engine replaces (and its configure is refused while it is selected).
           <div className="mt-3 text-center">{backToEngine}</div>
         )}
-        {!embedded && !(wizardScope && wizardEngine) && (
+        {!(wizardScope && wizardEngine) && (
           <div className="mt-3 text-center">
             <button
               type="button"

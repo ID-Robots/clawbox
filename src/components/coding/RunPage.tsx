@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { FIX_CAP_REASON_KEYS } from "@/lib/coding-fix-rounds";
 import { pauseReasonText } from "@/lib/coding-pause-reason-copy";
 import { CODING_PROVIDER_NAME_KEY } from "@/lib/coding-provider";
@@ -186,8 +186,7 @@ function Live({ run, command }: { run: Run; command: string | null }) {
   const [tab, setTab] = useState<LiveTab>("timeline");
   // Mounted once picked and kept, hidden, from then on: the terminal types its command once.
   const [terminal, setTerminal] = useState(false);
-  // An id of its own: a second window of the app has the same tabs.
-  const base = `coding-agent-live-${useId()}`;
+  const base = "coding-agent-live";
   return (
     <div className="co-page" data-testid="coding-agent-live-card" data-tab={tab}>
       <Section
@@ -199,9 +198,9 @@ function Live({ run, command }: { run: Run; command: string | null }) {
             <Tabs
               label={t("codingAgent.app.watch")} base={base} value={tab} onPick={(id) => { setTab(id); if (id === "terminal") setTerminal(true); }}
               tabs={[
-                { id: "timeline", label: t("codingAgent.timelineTitle"), testId: "coding-agent-live-tab-timeline" },
-                ...(command ? [{ id: "terminal" as const, label: t("codingAgent.livePreviewTitle"), testId: "coding-agent-live-tab-terminal" }] : []),
-                { id: "browser", label: t("codingAgent.browserPreviewTitle"), testId: "coding-agent-live-tab-browser" },
+                { id: "timeline", label: t("codingAgent.timelineTitle"), testId: `${base}-tab-timeline` },
+                ...(command ? [{ id: "terminal" as const, label: t("codingAgent.livePreviewTitle"), testId: `${base}-tab-terminal` }] : []),
+                { id: "browser", label: t("codingAgent.browserPreviewTitle"), testId: `${base}-tab-browser` },
               ]}
             />
           </div>

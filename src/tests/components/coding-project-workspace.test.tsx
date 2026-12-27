@@ -281,37 +281,6 @@ describe("the Files tab", () => {
     expect(screen.getByTestId("coding-agent-project-path")).toHaveTextContent("/srv/code-projects/site");
   });
 
-  it("tries again what failed: the folder, the file or the handing over, not the one that is open", async () => {
-    stubDevice();
-    const box = globalThis.fetch;
-    let down = "";
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
-      if (down && input.toString().includes(down)) { calls.push(input.toString()); return json({ error: "no" }, 500); }
-      return box(input, init);
-    }));
-    render(<CodingProjectWorkspace query="directory=site" live={false} filesDirectory="/srv/projects/site" />);
-    const again = async () => { down = ""; calls = []; fireEvent.click(within(await screen.findByTestId("coding-agent-workspace-error")).getByRole("button", { name: translations.en["codingAgent.app.again"] })); };
-    // A folder inside the project.
-    down = "path=src";
-    fireEvent.click(await screen.findByTestId("coding-agent-tree-src"));
-    await again();
-    expect(await screen.findByTestId("coding-agent-tree-src/app.js")).toBeInTheDocument();
-    expect(calls).toEqual([expect.stringContaining("path=src")]);
-    // A second file, over the first.
-    fireEvent.click(screen.getByTestId("coding-agent-tree-README.md"));
-    await waitFor(() => expect(screen.getByTestId("coding-agent-file-view")).toHaveTextContent("README.md"));
-    down = "app.js";
-    fireEvent.click(screen.getByTestId("coding-agent-tree-src/app.js"));
-    await again();
-    await waitFor(() => expect(screen.getByTestId("coding-agent-file-view")).toHaveTextContent("src/app.js"));
-    // The Files app.
-    down = "/setup-api/files";
-    fireEvent.click(screen.getByTestId("coding-agent-open-in-files"));
-    await again();
-    await waitFor(() => expect(screen.queryByTestId("coding-agent-workspace-error")).toBeNull());
-    expect(calls).toEqual([expect.stringContaining("/setup-api/files")]);
-  });
-
   it("says when the folder is empty", async () => {
     stubDevice({ tree: { path: "", truncated: false, entries: [] } });
     render(<CodingProjectWorkspace query="directory=%2Fsrv%2Fprojects%2Fx" live={false} />);

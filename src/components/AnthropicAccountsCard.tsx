@@ -476,8 +476,7 @@ export default function AnthropicAccountsCard() {
                   {confirmRemove === account.id && (
                     <div className="k-btns" style={{ marginTop: 8 }}>
                       <Button small kind="danger" disabled={off} onClick={() => { setConfirmRemove(null); void act({ action: "remove", id: account.id }, "remove"); }} testId={`anthropic-account-remove-confirm-${account.id}`}>{t("settings.anthropicAccounts.removeNamed", { label: account.label })}</Button>
-                      {/* The keyboard comes here from the menu, and goes back to it. */}
-                      <Button small kind="quiet" autoFocus onClick={(e) => { const menu = e.currentTarget.closest("li")?.querySelector<HTMLElement>('[aria-haspopup="menu"]'); setConfirmRemove(null); menu?.focus(); }}>{t("settings.anthropicAccounts.cancel")}</Button>
+                      <Button small kind="quiet" onClick={() => setConfirmRemove(null)}>{t("settings.anthropicAccounts.cancel")}</Button>
                     </div>
                   )}
                 </div>

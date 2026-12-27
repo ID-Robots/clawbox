@@ -104,7 +104,7 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
   startLabel: string;
   startDisabled: boolean;
 }) {
-  const { t, locale, localeResolved } = useT();
+  const { t, locale } = useT();
   // `id`: the code's, which the device row of the phone that used it names, so
   // only THAT phone takes it off the screen. `expiresAt` is on this browser's
   // clock. Remote Access going off or changing its address (a quick tunnel
@@ -317,7 +317,7 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
 
   const when = (iso: string) => {
     const ms = Date.parse(iso);
-    return Number.isFinite(ms) ? new Date(ms).toLocaleString(localeResolved ? locale : undefined, { dateStyle: "medium", timeStyle: "short" }) : "—";
+    return Number.isFinite(ms) ? new Date(ms).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }) : "—";
   };
 
   return (

@@ -165,15 +165,6 @@ describe("the theme", () => {
     expect((await write({ ui_theme: "sepia" })).status).toBe(400);
   });
 
-  it("is refused, not said to be saved, when the person's own store is full", async () => {
-    // Filled while the box was an organisation's; it is a home again.
-    as({ username: "bob", isOwner: false });
-    for (let i = 0; i < 200; i += 25) expect((await write(Object.fromEntries(Array.from({ length: 25 }, (_, n) => [`app_own_${i + n}`, 1])))).status).toBe(200);
-    writeStore({ ...store(), org_mode: false });
-    expect((await write({ ui_theme: "light" })).status).toBe(400);
-    expect(await read("keys=ui_theme")).toEqual({});
-  });
-
   it("is a member of staff's own on an organisation box", async () => {
     writeStore({ org_mode: true, "pref:ui_theme": "light" });
     expect(await read("all=1")).toEqual({});

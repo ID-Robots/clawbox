@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@/tests/helpers/test-utils";
+import { render, screen } from "@/tests/helpers/test-utils";
 import ClawboxAiDeviceLogin from "@/components/ClawboxAiDeviceLogin";
-import { InKit } from "@/components/kit";
 
 // One mutable pack — the same card is asked what it renders for a locale that
 // HAS these strings and for one that does not yet.
@@ -56,18 +55,5 @@ describe("ClawBox AI device login copy", () => {
     expect(screen.getByRole("button", { name: "Get device code" })).toBeInTheDocument();
     expect(screen.getByText(/Open the ClawBox portal and enter the device code/)).toBeInTheDocument();
     expect(document.body.textContent).not.toContain("ai.clawai");
-  });
-
-  it("takes a token also while a code is on screen", () => {
-    pack.strings = GERMAN;
-    const card = (inKit: boolean) => (
-      <InKit value={inKit}>
-        <ClawboxAiDeviceLogin deviceCode="ABCD-EFGH" verificationUrl="https://portal.example" polling busy={false} onStart={() => {}} onSubmitToken={async () => {}} />
-      </InKit>
-    );
-    render(card(true));
-    fireEvent.click(screen.getByRole("button", { name: GERMAN["ai.clawaiHaveToken"] }));
-    expect(document.getElementById("clawai-token")).not.toBeNull();
-    expect(screen.getByText("ABCD-EFGH")).toBeInTheDocument();
   });
 });

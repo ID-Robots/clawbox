@@ -4,7 +4,6 @@ import { useState } from "react";
 import { createPortal } from "react-dom";
 import { Button, DangerZone, Dialog, Field, Note, PageHeader, Row, SecretField, Section } from "@/components/kit";
 import { FACTORY_RESET_CONFIRMATION, isFactoryResetConfirmed } from "@/lib/factory-reset";
-import { useModalDialog } from "@/hooks/useModalDialog";
 import type { PageProps } from "../SettingsPage";
 import { usePower } from "../state/use-power";
 import WaitScreen from "../WaitScreen";
@@ -13,8 +12,6 @@ import WaitScreen from "../WaitScreen";
 export default function Power({ titleId, state, sessionUser }: PageProps) {
   const { t, reset } = state;
   const power = usePower(t);
-  // Nothing under it can be used, and nothing sends it away: Escape stops here.
-  const awayRef = useModalDialog<HTMLDivElement>({ open: power.phase !== null, onClose: () => {} });
   const [ask, setAsk] = useState<"restart" | "shutdown" | null>(null);
   const owner = sessionUser?.isOwner !== false;
   const { resetPhase: phase } = reset;
@@ -57,10 +54,10 @@ export default function Power({ titleId, state, sessionUser }: PageProps) {
         <WaitScreen panelRef={reset.factoryResetProgressPanelRef} done={phase === "done" ? "check" : undefined} title={phase === "waiting" ? `${t("settings.resetting")}${dots}` : phase === "reconnecting" ? `${t("settings.reconnecting")}${dots}` : t("settings.backOnline")} steps={steps} />, document.body)}
       {power.phase && createPortal(
         power.phase === "off"
-          ? <WaitScreen panelRef={awayRef} done="power" title={t("tray.shutdownComplete")}>{t("tray.restartInstructions")}</WaitScreen>
+          ? <WaitScreen done="power" title={t("tray.shutdownComplete")}>{t("tray.restartInstructions")}</WaitScreen>
           : power.phase === "back"
-            ? <WaitScreen panelRef={awayRef} done="check" title={t("tray.backOnline")}>{t("tray.restoringSession")}</WaitScreen>
-            : <WaitScreen panelRef={awayRef} title={t(power.phase === "stopping" ? "tray.shuttingDown" : power.phase === "waiting" ? "tray.restarting" : "tray.reconnecting")}>{t(power.phase === "stopping" ? "tray.shutdownMessage" : power.phase === "waiting" ? "tray.restartMessage" : "tray.waitingOnline")}</WaitScreen>, document.body)}
+            ? <WaitScreen done="check" title={t("tray.backOnline")}>{t("tray.restoringSession")}</WaitScreen>
+            : <WaitScreen title={t(power.phase === "stopping" ? "tray.shuttingDown" : power.phase === "waiting" ? "tray.restarting" : "tray.reconnecting")}>{t(power.phase === "stopping" ? "tray.shutdownMessage" : power.phase === "waiting" ? "tray.restartMessage" : "tray.waitingOnline")}</WaitScreen>, document.body)}
     </>
   );
 }

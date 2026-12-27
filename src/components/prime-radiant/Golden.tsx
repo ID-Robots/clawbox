@@ -34,7 +34,7 @@ function GoldenForm({ initial, isNew, domains, error, onSave, onCancel, busy }: 
     <Dialog open onClose={onCancel} locked={busy} title={t(isNew ? "primeRadiant.questions.add" : "primeRadiant.questions.change1")} testId="prime-radiant-golden-form"
       actions={<><Button kind="quiet" onClick={onCancel} disabled={busy}>{t("primeRadiant.questions.cancel")}</Button><Button kind="main" type="submit" form={id} busy={busy} disabled={!ready || busy} testId="prime-radiant-golden-save">{t("primeRadiant.questions.save")}</Button></>}>
       <form id={id} className="k-form" onSubmit={(e) => { e.preventDefault(); if (ready && !busy) onSave(d); }}>
-        <Field label={t("primeRadiant.questions.question")} value={d.question} onChange={set("question")} maxLength={300} testId="prime-radiant-golden-question" />
+        <Field autoFocus label={t("primeRadiant.questions.question")} value={d.question} onChange={set("question")} maxLength={300} testId="prime-radiant-golden-question" />
         <Field label={t("primeRadiant.questions.expected")} value={d.expected} onChange={set("expected")} maxLength={500} testId="prime-radiant-golden-expected" />
         <Field label={t("primeRadiant.questions.domain")} help={t("primeRadiant.questions.domainHelp")} error={d.domain !== "" && !area ? t("primeRadiant.questions.domainHelp") : undefined} value={d.domain} onChange={set("domain")} list={`${id}-domains`} maxLength={64} testId="prime-radiant-golden-domain" />
         <datalist id={`${id}-domains`}>{domains.map((x) => <option key={x} value={x} />)}</datalist>

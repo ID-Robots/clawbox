@@ -2,7 +2,7 @@
 
 import PetPicker from "@/components/PetPicker";
 import { SCREENSAVER_MAX_MINUTES, SCREENSAVER_MIN_MINUTES } from "@/components/Screensaver";
-import { Button, Icon, Note, Pad, PageHeader, Picker, Row, Section, Segments, Select, Slider, Switch } from "@/components/kit";
+import { Icon, PageHeader, Picker, Row, Section, Segments, Select, Slider, Switch } from "@/components/kit";
 import { customWallpaperId } from "@/lib/custom-wallpapers";
 import { LANGUAGES, useT, type Locale } from "@/lib/i18n";
 import { newLook, THEMES } from "@/lib/look";
@@ -16,7 +16,7 @@ const sentence = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 export default function Appearance({ titleId, ui, state, block }: PageProps) {
   const { t } = state;
   const { locale, setLocale } = useT();
-  const [theme, setTheme, themeUnsaved] = useTheme();
+  const [theme, setTheme] = useTheme();
   const saver = ui.screensaver;
   const pictures = [
     ...ui.wallpapers.map((one) => ({ id: one.id, name: one.name, image: one.image, own: -1 })),
@@ -31,7 +31,6 @@ export default function Appearance({ titleId, ui, state, block }: PageProps) {
           <Row label={t("settings.theme.label")} icon="contrast" stack>
             <Segments label={t("settings.theme.label")} value={theme} onPick={setTheme} options={THEMES.map((id) => ({ id, label: t(`settings.theme.${id}`), testId: `theme-${id}` }))} />
           </Row>
-          {themeUnsaved && <Pad><Note tone="bad" title={t("browser.settings.saveFailed")} testId="theme-unsaved" action={<Button small icon="refresh" onClick={() => setTheme(theme)}>{t("set.tryAgain")}</Button>} /></Pad>}
         </Section>
       )}
       <Section id="set-language">

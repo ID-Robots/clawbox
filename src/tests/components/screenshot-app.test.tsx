@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import ScreenshotApp from "@/components/ScreenshotApp";
-import { offerImage, registerOverlay, requestCapture, takeImage, type OverlayRegistration } from "@/lib/screenshot/session";
+import { offerImage, registerOverlay, takeImage, type OverlayRegistration } from "@/lib/screenshot/session";
 
 // The shipped English words, with the plainer ones the apps say now.
 vi.mock("@/lib/i18n", async () => {
@@ -89,61 +89,13 @@ describe("the saved pictures", () => {
     render(<ScreenshotApp />);
     const grid = await screen.findByTestId("screenshot-recent");
     let answer: (response: Response) => void = () => {};
-    // The slow one is that read alone: asked again after the delete, the box has none.
-    list = () => { list = async () => json({ files: [] }); return new Promise((resolve) => { answer = resolve; }); };
+    list = () => new Promise((resolve) => { answer = resolve; });
     fireEvent.click(screen.getAllByRole("button", { name: "Refresh" })[0]);
     fireEvent.click(within(grid).getByTestId("screenshot-delete"));
     fireEvent.click(await screen.findByTestId("screenshot-delete-confirm"));
     await screen.findByTestId("screenshot-recent-empty");
     await act(async () => answer(json({ files: [entry()] })));
     expect(screen.queryByTestId("screenshot-recent")).toBeNull();
-  });
-
-  it("still shows the others that a read overtaken by a delete would have brought", async () => {
-    render(<ScreenshotApp />);
-    const grid = await screen.findByTestId("screenshot-recent");
-    const other = entry("Screenshot_2026-12-21_10-00-00.png");
-    list = () => { list = async () => json({ files: [other] }); return new Promise(() => {}); };
-    fireEvent.click(screen.getAllByRole("button", { name: "Refresh" })[0]);
-    fireEvent.click(within(grid).getByTestId("screenshot-delete"));
-    fireEvent.click(await screen.findByTestId("screenshot-delete-confirm"));
-    expect(await screen.findByTitle(other.name)).toBeInTheDocument();
-  });
-
-  it("lets a second user open a picture of their own", async () => {
-    list = async () => json({ error: "Only the owner can do this.", code: "owner_only" }, 403);
-    render(<ScreenshotApp />);
-    await screen.findByTestId("screenshot-not-yours");
-    const picker = vi.spyOn(screen.getByTestId("screenshot-file-input"), "click").mockImplementation(() => {});
-    fireEvent.click(screen.getByTestId("screenshot-open-image"));
-    expect(picker).toHaveBeenCalled();
-  });
-
-  it("forgets that a file did not open once a picture is taken", async () => {
-    // jsdom loads no pictures: this one says at once that it cannot be read.
-    vi.stubGlobal("Image", class { onerror?: () => void; set src(_: string) { queueMicrotask(() => this.onerror?.()); } });
-    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:a", revokeObjectURL: () => {} }));
-    render(<ScreenshotApp />);
-    await screen.findByTestId("screenshot-recent");
-    fireEvent.change(screen.getByTestId("screenshot-file-input"), { target: { files: [new File(["x"], "a.png", { type: "image/png" })] } });
-    const words = (await import("@/lib/translations-generated/en")).default as Record<string, string>;
-    expect(await screen.findByText(words["screenshot.openFailed"])).toBeInTheDocument();
-    take(111);
-    fireEvent.click(await screen.findByTestId("screenshot-back"));
-    fireEvent.click(await screen.findByTestId("screenshot-discard-yes"));
-    await screen.findByTestId("screenshot-recent");
-    expect(screen.queryByText(words["screenshot.openFailed"])).toBeNull();
-  });
-
-  it("goes on counting down to the picture asked for while another one opens, on a page of its own", async () => {
-    overlay?.release();
-    render(<ScreenshotApp />);
-    await screen.findByTestId("screenshot-recent");
-    act(() => { requestCapture({ mode: "full", delay: 5, engine: "dom", hide: null }); });
-    expect(await screen.findByRole("timer")).toBeInTheDocument();
-    take(111);
-    await screen.findByTestId("screenshot-editor");
-    expect(screen.getByRole("timer")).toBeInTheDocument();
   });
 
   it("tells a second user whose the pictures are, instead of asking them to try again", async () => {

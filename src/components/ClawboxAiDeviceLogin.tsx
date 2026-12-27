@@ -90,19 +90,15 @@ export default function ClawboxAiDeviceLogin({
 
   const inKit = useInKit();
   if (inKit) {
-    const haveToken = onSubmitToken && !tokenOpen && <Button kind="quiet" onClick={() => setTokenOpen(true)}>{tr("ai.clawaiHaveToken", "Have an API token? Enter it instead")}</Button>;
     return (
       <div className="set-stack" ref={rootRef}>
         {deviceCode ? (
-          <>
-            <div ref={codeRef}><DeviceCodeCard code={deviceCode} verificationUrl={verificationUrl ?? PORTAL_LOGIN_URL} polling={polling} onNewCode={onStart} /></div>
-            {haveToken && <Buttons>{haveToken}</Buttons>}
-          </>
+          <div ref={codeRef}><DeviceCodeCard code={deviceCode} verificationUrl={verificationUrl ?? PORTAL_LOGIN_URL} polling={polling} onNewCode={onStart} /></div>
         ) : (
           <>
             <p>{t("set.connect.clawai")}</p>
             <Buttons><Button kind={tokenOpen ? "key" : "main"} busy={busy} onClick={onStart}>{busy ? t("connecting") : t("set.connect.signIn")}</Button>
-              {haveToken}
+              {onSubmitToken && !tokenOpen && <Button kind="quiet" onClick={() => setTokenOpen(true)}>{tr("ai.clawaiHaveToken", "Have an API token? Enter it instead")}</Button>}
             </Buttons>
           </>
         )}

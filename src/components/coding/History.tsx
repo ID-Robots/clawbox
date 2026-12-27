@@ -43,7 +43,7 @@ export default function History({ app, runs, teams, project, find }: { app: App;
   const allRead = page !== undefined && page.loaded >= page.total;
   return (
     <>
-      {find && (rows.length > 6 || word !== "") && <SearchBox value={word} onChange={(v) => { setWord(v); setShown(LIST_PAGE); }} label={t("codingAgent.app.findFinished")} clear={t("codingAgent.app.clearFind")} testId="coding-agent-find" />}
+      {find && rows.length > 6 && <SearchBox value={word} onChange={(v) => { setWord(v); setShown(LIST_PAGE); }} label={t("codingAgent.app.findFinished")} clear={t("codingAgent.app.clearFind")} testId="coding-agent-find" />}
       {found.length > 0 ? <Section testId="coding-agent-runs"><ul className="co-jobs">{found.slice(0, shown).map((r) => r.line)}</ul></Section>
         : wanted ? <State icon="search_off" title={t("codingAgent.app.noneFound", { word: word.trim() })} testId="coding-agent-find-none" action={<Button onClick={() => setWord("")}>{t("codingAgent.app.clearFind")}</Button>} />
           : <State icon="history" title={t(project === null ? "codingAgent.app.noneFinished" : "codingAgent.app.noneHere")} testId="coding-agent-runs-empty">{t(project === null ? "codingAgent.app.noneFinishedAbout" : "codingAgent.app.noneHereAbout")}</State>}

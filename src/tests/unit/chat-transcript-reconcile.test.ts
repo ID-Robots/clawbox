@@ -202,23 +202,6 @@ describe("appending a finished reply", () => {
   });
 });
 
-describe("a reply that a read painted before its last event came", () => {
-  const steps = { toolCalls: [{ name: "exec", detail: "ls" }] };
-  it("gets the steps of its run, and stays one bubble", () => {
-    const plain = [assistant("7363.", 2, { idempotencyKey: "run-1" })];
-    expect(withAssistantReply(plain, assistant("7363.", 3, { idempotencyKey: "run-1", ...steps }))).toEqual([{ ...plain[0], ...steps }]);
-    const picture = [assistant("Done", 2, { images: ["/a.png"] })];
-    expect(withAssistantReply(picture, assistant("Done", 3, { idempotencyKey: "run-1", ...steps }))).toEqual([{ ...picture[0], ...steps }]);
-    expect(withAssistantReply(plain, assistant("7363.", 3, { idempotencyKey: "run-1", audio: ["/a.wav"], ...steps }))).toEqual([{ ...plain[0], ...steps, audio: ["/a.wav"] }]);
-  });
-  it("is not given another run's, nor a second set", () => {
-    const other = [assistant("Done", 2, { images: ["/a.png"], idempotencyKey: "run-0" })];
-    expect(withAssistantReply(other, assistant("Done", 3, { idempotencyKey: "run-1", ...steps }))).toBe(other);
-    const has = [assistant("7363.", 2, { idempotencyKey: "run-1", ...steps })];
-    expect(withAssistantReply(has, assistant("7363.", 3, { idempotencyKey: "run-1", toolCalls: [{ name: "other" }] }))).toBe(has);
-  });
-});
-
 describe("a session.message push", () => {
   it("is this chat's when it names this session or none", () => {
     const message = { role: "assistant", content: "x" };

@@ -5,8 +5,8 @@ import { useT } from "@/lib/i18n";
 import MemoryShardArt from "./MemoryShardArt";
 import MemoryShardSettingsPanel from "./MemoryShardSettingsPanel";
 import MemoryShardWizard from "./MemoryShardWizard";
-import { AppFrame, Button, Loading, Note } from "./kit";
-import Home, { type Said } from "./memory-shard/Home";
+import { AppFrame, Loading } from "./kit";
+import Home from "./memory-shard/Home";
 import type { MemoryShardSettingsState } from "./memory-shard/model";
 import { useShard } from "./memory-shard/use-shard";
 import { useSwitch } from "./memory-shard/use-switch";
@@ -37,7 +37,6 @@ export default function MemoryShardApp() {
   const { state, setState, resolved, firstStatus, firstAskedAt, setFirstStatus, loadState } = useShard();
   /** The settings page sits over whichever face was up — the wizard included. */
   const [inSettings, setInSettings] = useState(false);
-  const [said, setSaid] = useState<Said | null>(null);
 
   const onChanged = (next: MemoryShardSettingsState) => {
     setState(next);
@@ -51,19 +50,15 @@ export default function MemoryShardApp() {
   const turn = useSwitch(state ?? NOT_KNOWN, onChanged);
   const name = t("clawkeep.memory.title");
   const settings = () => setInSettings(true);
-  const told = said && <Note tone={said.tone === "bad" ? "bad" : undefined} testId="memory-shard-said" action={<Button kind="quiet" small only icon="close" aria-label={t("clawkeep.memory.dismiss")} onClick={() => setSaid(null)} />}>{said.text}</Note>;
 
   return (
     <AppFrame label={name} groups={[{ id: "app", items: [{ id: "home", label: name, icon: "diamond" }] }]} page="home" onPage={() => setInSettings(false)} testId="memory-shard-app"
       back={inSettings ? { label: name, id: "settings", onBack: () => setInSettings(false) } : null}>
       {inSettings ? (
-        <>
-          {told}
-          <MemoryShardSettingsPanel state={state ?? NOT_KNOWN} onChanged={onChanged}
-            // Start over lands on the front door, which for a box that has
-            // just forgotten its setup is the wizard.
-            onReset={() => { setInSettings(false); void loadState(); }} />
-        </>
+        <MemoryShardSettingsPanel state={state ?? NOT_KNOWN} onChanged={onChanged}
+          // Start over lands on the front door, which for a box that has
+          // just forgotten its setup is the wizard.
+          onReset={() => { setInSettings(false); void loadState(); }} />
       ) : !resolved ? (
         // The window's own artwork rather than an empty column: the first read
         // shells out to the OpenClaw CLI and can take a minute and a half on a
@@ -79,7 +74,7 @@ export default function MemoryShardApp() {
       ) : state !== null && !state.setupComplete ? (
         <MemoryShardWizard onDone={() => { void loadState(); }} onSettings={settings} />
       ) : (
-        <Home initial={firstStatus} askedAt={firstAskedAt} shard={state} turn={turn} told={told} setSaid={setSaid} onSettings={settings} />
+        <Home initial={firstStatus} askedAt={firstAskedAt} shard={state} turn={turn} onSettings={settings} />
       )}
     </AppFrame>
   );

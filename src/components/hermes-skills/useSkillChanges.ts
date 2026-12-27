@@ -22,7 +22,7 @@ export type AnySkill = HermesSkill | InstalledHermesSkill;
  * red chrome and "could not install" would be the false failure the copy for
  * that code exists to remove.
  */
-export type ProgressState = { status: 'working' | 'success' | 'error' | 'unknown'; /** What is being done is taking it off the box. */ removing?: boolean; message?: string };
+export type ProgressState = { status: 'working' | 'success' | 'error' | 'unknown'; message?: string };
 
 /**
  * A refusal whose CODE says the outcome was not established, not that it failed.
@@ -258,11 +258,11 @@ export function useSkillChanges(installed: ReturnType<typeof useInstalledSkills>
   );
 
   /** Work starts: whatever the last try left on its timer must not wipe "working" off the card half way through. */
-  const begin = useCallback((key: string, removing = false) => {
+  const begin = useCallback((key: string) => {
     const old = timers.current.get(key);
     if (old) clearTimeout(old);
     timers.current.delete(key);
-    setProgress((p) => ({ ...p, [key]: { status: 'working', removing } }));
+    setProgress((p) => ({ ...p, [key]: { status: 'working' } }));
   }, []);
 
   const setProgressAutoClear = useCallback((key: string, state: ProgressState, ms: number) => {
@@ -380,7 +380,7 @@ export function useSkillChanges(installed: ReturnType<typeof useInstalledSkills>
   const doUninstall = useCallback(
     async ({ name, key, identifier, label }: UninstallTarget) => {
       setConfirmUninstall(null);
-      begin(key, true);
+      begin(key);
       setLive(COPY.liveRemoving(name));
       try {
         const res = await fetch('/setup-api/hermes/skills/uninstall', {

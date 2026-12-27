@@ -134,8 +134,6 @@ function CapsEditor({ agentId, runtime, caps, checks, onSaved, t }: {
       next[f] = n;
     }
     setStatus({ kind: "saving" });
-    // What did not work is said in here: opened again when it was put away meanwhile.
-    const fail = (text: string) => { setStatus({ kind: "error", text }); setOpen(true); };
     const sent = ++savesSent;
     try {
       const res = await fetch("/setup-api/ai-models/spend-caps", {
@@ -145,18 +143,18 @@ function CapsEditor({ agentId, runtime, caps, checks, onSaved, t }: {
       });
       const body = (await res.json().catch(() => ({}))) as Partial<CapsResponse> & { error?: string };
       if (!res.ok || !body.caps || !body.runtime) {
-        fail(t("agentSpend.saveFailed", { error: body.error ?? String(res.status) }));
+        setStatus({ kind: "error", text: t("agentSpend.saveFailed", { error: body.error ?? String(res.status) }) });
         return;
       }
       // The card checks it against the runtime shown when the save started AND
       // the one it shows now: the runtime may have changed while it ran.
       if (!onSaved(agentId, { runtime: body.runtime, caps: body.caps, checks: body.checks ?? {} }, runtime, mounted.current, sent)) {
-        fail(t("agentSpend.runtimeMismatch", { saved: RUNTIME_LABEL[body.runtime] ?? body.runtime, shown: RUNTIME_LABEL[runtime] }));
+        setStatus({ kind: "error", text: t("agentSpend.runtimeMismatch", { saved: RUNTIME_LABEL[body.runtime] ?? body.runtime, shown: RUNTIME_LABEL[runtime] }) });
         return;
       }
       setStatus({ kind: "saved", text: t("agentSpend.saved") });
     } catch (err) {
-      fail(t("agentSpend.saveFailed", { error: err instanceof Error ? err.message : String(err) }));
+      setStatus({ kind: "error", text: t("agentSpend.saveFailed", { error: err instanceof Error ? err.message : String(err) }) });
     }
   };
 

@@ -236,35 +236,6 @@ describe("CloudProvidersSettings", () => {
     expect(screen.getByTestId("cloud-providers-optional-toggle")).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("keeps what was just chosen in the cards when they get the page to themselves", async () => {
-    view = ENGINE;
-    /** Choosing in here is what asks for the page. */
-    const Cards = ({ onChoose }: { onChoose: () => void }) => {
-      const [chosen, setChosen] = useState("");
-      return <button type="button" onClick={() => { setChosen("xAI"); onChoose(); }}>{`chosen: ${chosen}`}</button>;
-    };
-    const Host = () => {
-      const [only, setOnly] = useState(false);
-      return <><button type="button" onClick={() => setOnly(false)}>back</button><CloudProvidersSettings only={only}><Cards onChoose={() => setOnly(true)} /></CloudProvidersSettings></>;
-    };
-    render(<Host />);
-    fireEvent.click(await screen.findByTestId("cloud-providers-optional-toggle"));
-    fireEvent.click(screen.getByText("chosen:"));
-    expect(screen.getByText("chosen: xAI")).toBeInTheDocument();
-    expect(screen.queryByTestId("cloud-providers-optional-toggle")).toBeNull();
-    expect(screen.queryByTestId("cloud-providers-local-choice")).toBeNull();
-    fireEvent.click(screen.getByText("back"));
-    expect(screen.getByTestId("cloud-providers-optional-toggle")).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("chosen: xAI")).toBeInTheDocument();
-  });
-
-  it("makes no offer while an AI is being connected, also on a box that cannot answer", async () => {
-    view = null;
-    render(<CloudProvidersSettings only pitch={<div data-testid="clawai-pitch" />}><CloudCards /></CloudProvidersSettings>);
-    expect(await screen.findByTestId("cloud-cards")).toBeInTheDocument();
-    expect(screen.queryByTestId("clawai-pitch")).toBeNull();
-  });
-
   it("a refused save leaves the switch where it was and says so", async () => {
     fetchMock.mockImplementation((url: string, init?: RequestInit) => {
       if ((init?.method ?? "GET") === "GET") return json(200, NORMAL);

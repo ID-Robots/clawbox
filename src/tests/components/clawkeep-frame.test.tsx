@@ -1,8 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within, fireEvent, act, waitFor } from "@/tests/helpers/test-utils";
 import ClawKeepApp from "@/components/ClawKeepApp";
-import { RestoreDone } from "@/components/clawkeep/Notices";
-import type { RestoreResponse } from "@/components/clawkeep/model";
 import { I18nProvider } from "@/lib/i18n";
 
 /**
@@ -87,65 +85,6 @@ describe("ClawKeep's frame", () => {
     expect(screen.queryByTestId("clawkeep-nav-copies")).toBeNull();
     expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull();
   }, 15_000);
-
-  it("drops a new code that arrives after Cancel, and asks nothing about it", async () => {
-    const box = globalThis.fetch;
-    let give: ((answer: unknown) => void) | null = null;
-    render(<I18nProvider><ClawKeepApp /></I18nProvider>);
-    fireEvent.click(await screen.findByRole("button", { name: "Link my account" }, { timeout: 5000 }));
-    await screen.findByText(/CODE-1/);
-    await waitFor(() => expect(polls.length).toBe(1));
-    vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => (String(input).endsWith("/pair/start") ? new Promise((resolve) => { give = resolve; }) : box(input as string, init))));
-    fireEvent.click(screen.getByRole("button", { name: "Get a new code" }));
-    await waitFor(() => expect(give).not.toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await act(async () => { give!({ ok: true, status: 200, json: async () => ({ user_code: "CODE-2", verification_url: "https://portal.example/pair", interval: 5, code_length: 8 }) }); await new Promise((r) => setTimeout(r, 20)); });
-    expect(screen.queryByText(/CODE-2/)).toBeNull();
-    expect(polls).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Link my account" })).toBeEnabled();
-  }, 15_000);
-
-  it("leaves the copy that is being named alone when an earlier one's new name is through", async () => {
-    status = { ...BASE_STATUS, paired: true, configured: true, encryptionConfigured: true, snapshotCount: 2 };
-    snapshots = ["A", "B"].map((label, i) => ({ name: `2026-09-0${i + 1}T10-00-00.000+00-00-openclaw-backup.tar.gz.enc`, label, size_bytes: 1_000, last_modified_ms: Date.now() - i * 1_000 }));
-    render(<I18nProvider><ClawKeepApp /></I18nProvider>);
-    await goTo("copies");
-    const nameIt = async (at: number) => {
-      fireEvent.click((await screen.findAllByRole("button", { name: /^More for/ }))[at]);
-      fireEvent.click(await screen.findByRole("menuitem", { name: /Rename/i }));
-    };
-    await waitFor(() => expect(screen.getAllByTestId("clawkeep-copy")).toHaveLength(2));
-    await nameIt(0);
-    const box = globalThis.fetch;
-    let list: ((answer: unknown) => void) | null = null;
-    vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => (!init?.method && String(input).endsWith("/clawkeep/snapshots") ? new Promise((resolve) => { list = resolve; }) : box(input as string, init))));
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "First" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(list).not.toBeNull());
-    // The list is still on its way, and the next copy is being named.
-    await nameIt(0);
-    const boxes = screen.getAllByRole("textbox");
-    fireEvent.change(boxes.at(-1)!, { target: { value: "Second, half typed" } });
-    await act(async () => { list!({ ok: true, status: 200, json: async () => ({ snapshots }) }); await new Promise((r) => setTimeout(r, 20)); });
-    expect(screen.getByRole("textbox")).toHaveValue("Second, half typed");
-  }, 15_000);
-
-  it("brings what is done into view once, not again when it is drawn again after later work", () => {
-    const scrolled = vi.fn();
-    const original = HTMLElement.prototype.scrollIntoView;
-    HTMLElement.prototype.scrollIntoView = scrolled;
-    try {
-      const result = { archive: "copy.tar.gz", archiveBytes: 1_024, assets: [], restartErrors: [], ok: true } satisfies RestoreResponse;
-      render(<I18nProvider><RestoreDone result={result} /></I18nProvider>).unmount();
-      expect(scrolled).toHaveBeenCalledTimes(1);
-      render(<I18nProvider><RestoreDone result={result} /></I18nProvider>).unmount();
-      expect(scrolled).toHaveBeenCalledTimes(1);
-      render(<I18nProvider><RestoreDone result={{ ...result }} /></I18nProvider>);
-      expect(scrolled).toHaveBeenCalledTimes(2);
-    } finally {
-      HTMLElement.prototype.scrollIntoView = original;
-    }
-  });
 
   it("draws no repair card where there is nothing to repair (Hermes, or no answer yet)", async () => {
     repairStatus = { repairRunning: false, repairAvailable: false, lastRepair: null };

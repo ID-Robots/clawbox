@@ -147,7 +147,7 @@ export default function VNCApp({ viewOnly = false, pasteButton = "overlay", scre
         <p>{t("vnc.pasteHelp")}</p>
         <div className="k-box">
           <textarea
-            rows={5} value={pasteText} aria-label={t("vnc.pasteToRemote")} placeholder={t("vnc.pastePlaceholder")} onChange={(e) => setPasteText(e.target.value)}
+            autoFocus rows={5} value={pasteText} aria-label={t("vnc.pasteToRemote")} placeholder={t("vnc.pastePlaceholder")} onChange={(e) => setPasteText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void sendPaste(); } }}
           />
         </div>

@@ -60,7 +60,6 @@ export function useIngest(onChanged: () => void) {
   const [uploadNote, setUploadNote] = useState<string | null>(null);
   const [openJob, setOpenJob] = useState<string | null>(null);
   const [deadLetter, setDeadLetter] = useState<DeadLetter[] | null>(null);
-  const deadLetterAsk = useRef(0);
   const [preview, setPreview] = useState<PreviewState | null>(null);
   /** The list of jobs has answered, so "nothing yet" is true and not only unread. */
   const [read, setRead] = useState(false);
@@ -231,8 +230,6 @@ export function useIngest(onChanged: () => void) {
   };
 
   const showDeadLetter = async (id: string) => {
-    // Another list opened (or this one shut) meanwhile: this answer is not its.
-    const asked = ++deadLetterAsk.current;
     if (openJob === id) {
       setOpenJob(null);
       return;
@@ -241,9 +238,8 @@ export function useIngest(onChanged: () => void) {
     setDeadLetter(null);
     try {
       const answer = await prJson<{ deadLetter: DeadLetter[] }>(`${API}/ingest/${encodeURIComponent(id)}`);
-      if (asked === deadLetterAsk.current) setDeadLetter(answer.deadLetter ?? []);
+      setDeadLetter(answer.deadLetter ?? []);
     } catch (err) {
-      if (asked !== deadLetterAsk.current) return;
       // Shut again: an open list that never fills looks as if it still loads.
       setOpenJob(null);
       setError(errorText(err, t));

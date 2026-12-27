@@ -75,25 +75,10 @@ export function ToolButton({
   expanded?: boolean;
   children?: ReactNode;
 }) {
-  // Escape takes the tool's name away until the pointer or the keyboard comes to it again: it can lie over another tool.
-  const [quiet, setQuiet] = useState(false);
-  const [at, setAt] = useState(false);
-  useEffect(() => {
-    if (!at) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setQuiet(true); };
-    document.addEventListener("keydown", onKey, true);
-    return () => document.removeEventListener("keydown", onKey, true);
-  }, [at]);
-  const come = () => { setAt(true); setQuiet(false); };
   return (
     <button
       type="button"
       className="cd-tool"
-      data-quiet={quiet ? "" : undefined}
-      onPointerEnter={come}
-      onPointerLeave={(e) => setAt(e.currentTarget === document.activeElement)}
-      onFocus={come}
-      onBlur={(e) => setAt(e.currentTarget.matches(":hover"))}
       aria-label={label}
       aria-pressed={active || undefined}
       aria-expanded={expanded}
@@ -143,7 +128,7 @@ export default function ClawdleToolbar(props: ClawdleToolbarProps) {
   const { t } = useT();
   const { tool, onTool, style, onStyle, emoji, onEmoji, hasImage, canUndo, canRedo, onUndo, onRedo, onImage, onExport, busy, trailing } = props;
   const shown = toolsShown(hasImage);
-  const [panel, setPanel] = useState<{ which: Panel; left: number; top: number; room?: number } | null>(null);
+  const [panel, setPanel] = useState<{ which: Panel; left: number; top: number } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   /** The button that opened the panel: the focus goes back to it when the panel closes from the keyboard or a choice. */
@@ -164,25 +149,6 @@ export default function ClawdleToolbar(props: ClawdleToolbarProps) {
   const openPanel = panel?.which ?? null;
   useEffect(() => {
     if (openPanel) panelRef.current?.querySelector<HTMLElement>("button, input")?.focus({ preventScroll: true });
-  }, [openPanel]);
-
-  /** Under its own button (the tools may stand in two rows), and no taller than what is left of the window. */
-  const place = (which: Panel, trigger: HTMLElement) => {
-    const root = rootRef.current?.getBoundingClientRect();
-    const button = trigger.getBoundingClientRect();
-    if (!root) return { which, left: 0, top: 0 };
-    const top = button.bottom - root.top + 6;
-    const end = rootRef.current?.closest(".cd")?.getBoundingClientRect().bottom;
-    return { which, left: Math.max(0, Math.min(button.left - root.left, root.width - 280)), top, room: end ? Math.max(120, end - root.top - top - 8) : undefined };
-  };
-
-  // The window was made another size: the button the panel hangs from may stand elsewhere.
-  useEffect(() => {
-    const root = rootRef.current;
-    if (!openPanel || !root) return;
-    const observer = new ResizeObserver(() => { if (triggerRef.current) setPanel(place(openPanel, triggerRef.current)); });
-    observer.observe(root.closest(".cd") ?? root);
-    return () => observer.disconnect();
   }, [openPanel]);
 
   useEffect(() => {
@@ -209,8 +175,12 @@ export default function ClawdleToolbar(props: ClawdleToolbarProps) {
 
   const toggle = (which: Panel, e: React.MouseEvent<HTMLButtonElement>) => {
     if (panel?.which === which) return setPanel(null);
+    const root = rootRef.current?.getBoundingClientRect();
+    const button = e.currentTarget.getBoundingClientRect();
+    const left = root ? Math.max(0, Math.min(button.left - root.left, root.width - 280)) : 0;
     triggerRef.current = e.currentTarget;
-    setPanel(place(which, e.currentTarget));
+    // Under its own button: the tools may stand in two rows.
+    setPanel({ which, left, top: root ? button.bottom - root.top + 6 : 0 });
   };
 
   const pick = (next: DrawTool, fromPanel = false) => {
@@ -286,7 +256,7 @@ export default function ClawdleToolbar(props: ClawdleToolbarProps) {
         <div
           ref={panelRef}
           className="cd-panel"
-          style={{ left: panel.left + 8, top: panel.top, maxHeight: panel.room }}
+          style={{ left: panel.left + 8, top: panel.top }}
           role="dialog"
           aria-label={panel.which === "more" ? t("clawdle.more") : label(shown.essential.find((e) => e.id === panel.which) ?? shown.essential[0])}
           data-testid={`clawdle-panel-${panel.which}`}

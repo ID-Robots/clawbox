@@ -673,13 +673,12 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
 
       <div ref={viewportRef} className="cd-ground" data-testid="clawdle-viewport">
         {!doc || !hasDoc ? (
-          // One live region for all of it: that the connection is lost is said as the word before it was.
-          <div className="cd-wait" role="status" data-testid="clawdle-placeholder">
+          <div className="cd-wait" data-testid="clawdle-placeholder">
             {canvas.status === "missing"
               ? <State icon="delete" title={t("clawdle.missing")} action={onMissing && <Button kind="main" onClick={onMissing}>{t("clawdle.openCurrent")}</Button>} />
               : canvas.status === "reconnecting"
                 ? <State icon="cloud_off" title={t("clawdle.silent")}>{t("clawdle.silentHelp")}</State>
-                : <p><Icon name="" spin /> {t("clawdle.loading")}</p>}
+                : <p role="status"><Icon name="" spin /> {t("clawdle.loading")}</p>}
           </div>
         ) : (
           <div className="cd-page">

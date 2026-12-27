@@ -205,7 +205,7 @@ export function CloudProvidersSettings({
   const onChange = useCallback((next: CloudProvidersView) => setView(next), [setView]);
 
   if (view === undefined) return <div data-testid="cloud-providers-loading" aria-busy="true" />;
-  if (view === null) return <>{!only && pitch}{children}</>;
+  if (view === null) return <>{pitch}{children}</>;
 
   // The switch is the owner's; another user signed in on a home box sees the
   // page as the owner set it, without it.
@@ -213,20 +213,19 @@ export function CloudProvidersSettings({
   if (!view.hidden && !localAiFirst(view)) {
     return <>{!only && pitch}{children}{!only && hideSwitch}</>;
   }
-  // With `only`, everything around `children` steps aside and they stay where they are: moved, they would forget what was just chosen in them.
-  const alone = only && !view.hidden;
+  if (only && !view.hidden) return <CloudRecommendContext.Provider value={false}>{children}</CloudRecommendContext.Provider>;
   return (
     <InKit value={true}>
-      {!alone && <LocalChoiceCard view={view} onOpenLocalAi={onOpenLocalAi} />}
+      <LocalChoiceCard view={view} onOpenLocalAi={onOpenLocalAi} />
       {view.hidden ? (
         <p className="k-small" data-testid="cloud-providers-hidden-note">{t("cloudProviders.hiddenNote")}</p>
       ) : (
         // In the page only while open: what is in it asks the box and the portal.
-        <Fold title={t("cloudProviders.optionalSection")} open={open} onToggle={setOpen} contentOnly={alone} testId="cloud-providers-optional" buttonTestId="cloud-providers-optional-toggle" panelId="cloud-providers-optional-body">
-          <div className={alone ? "set-stack" : "k-pad set-stack"}><CloudRecommendContext.Provider value={false}>{children}</CloudRecommendContext.Provider></div>
+        <Fold title={t("cloudProviders.optionalSection")} open={open} onToggle={setOpen} testId="cloud-providers-optional" buttonTestId="cloud-providers-optional-toggle" panelId="cloud-providers-optional-body">
+          <div className="k-pad set-stack"><CloudRecommendContext.Provider value={false}>{children}</CloudRecommendContext.Provider></div>
         </Fold>
       )}
-      {!alone && hideSwitch}
+      {hideSwitch}
     </InKit>
   );
 }

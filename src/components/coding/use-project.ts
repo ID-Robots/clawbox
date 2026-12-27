@@ -69,19 +69,12 @@ export function useRunNotes(project: Project): string {
  * rather than in it: the poll replaces that one whole, and these are not on it.
  */
 export function useOlderRuns(t: (key: string) => string, { loading, runs, openRunId, onTrouble }: { loading: boolean; runs: Run[]; openRunId: string | null; onTrouble: (trouble: Trouble | null) => void }) {
-  /** `paged`: how far each list has paged, the box's total and how many were fetched. "" is every project's list. */
-  const [{ older, paged }, setHeld] = useState<{ older: Run[]; paged: Record<string, { total: number; loaded: number }> }>({ older: [], paged: {} });
+  const [older, setOlder] = useState<Run[]>([]);
+  /** How far each list has paged: the box's total and how many were fetched. "" is every project's list. */
+  const [paged, setPaged] = useState<Record<string, { total: number; loaded: number }>>({});
   const [busy, setBusy] = useState(false);
   /** The run asked for that the box does not have any more. */
   const [gone, setGone] = useState<string | null>(null);
-  /** The run asked for that could not be read; `again` asks once more. */
-  const [unread, setUnread] = useState<string | null>(null);
-  const [tries, setTries] = useState(0);
-  // Past the limit the runs held longest go, and with them how far the other lists had read: a list that says "all read" could not bring its own back.
-  const hold = (runs: Run[], page: Record<string, { total: number; loaded: number }> = {}) => setHeld((prev) => {
-    const all = [...runs, ...prev.older.filter((r) => !runs.some((f) => f.id === r.id))];
-    return { older: all.slice(0, MAX_OLDER_RUNS_HELD), paged: { ...(all.length > MAX_OLDER_RUNS_HELD ? {} : prev.paged), ...page } };
-  });
 
   // A run page asked for (a chat card, the desktop) for a run the recent list
   // does not hold: asked of the box once per id, the runs route finds an older run by id.
@@ -96,15 +89,14 @@ export function useOlderRuns(t: (key: string) => string, { loading, runs, openRu
         const res = await fetch(`/setup-api/coding-agent/runs?id=${encodeURIComponent(id)}&artifacts=1`, { cache: "no-store" });
         const { run } = (res.ok ? await res.json().catch(() => ({})) : {}) as { run?: Run };
         // Held and live runs are the recent list's; the next poll has them.
-        if (run && isSettled(run.status)) hold([run]);
-        // Only a 404 says it is gone: a box that did not answer still has it.
-        else if (!run) { lookedUp.current.delete(id); (res.status === 404 ? setGone : setUnread)(id); }
+        if (run && isSettled(run.status)) setOlder((prev) => [run, ...prev.filter((r) => r.id !== run.id)].slice(0, MAX_OLDER_RUNS_HELD));
+        else if (!run) { lookedUp.current.delete(id); setGone(id); }
       } catch {
         lookedUp.current.delete(id);
-        setUnread(id);
+        setGone(id);
       }
     })();
-  }, [loading, openRunId, runs, older, tries]);
+  }, [loading, openRunId, runs, older]);
 
   /** The next page of the older runs, of one project folder or of them all; says how many came. */
   const showOlder = async (project: string | null): Promise<number> => {
@@ -118,7 +110,8 @@ export function useOlderRuns(t: (key: string) => string, { loading, runs, openRu
       const data = await res.json().catch(() => null) as { runs?: Run[]; total?: number; error?: string } | null;
       if (!res.ok || !Array.isArray(data?.runs)) { onTrouble({ says, said: data?.error }); return 0; }
       const fetched = data.runs;
-      hold(fetched, { [key]: { total: data.total ?? fetched.length, loaded: loaded + fetched.length } });
+      setOlder((prev) => [...fetched, ...prev.filter((r) => !fetched.some((f) => f.id === r.id))].slice(0, MAX_OLDER_RUNS_HELD));
+      setPaged((prev) => ({ ...prev, [key]: { total: data.total ?? fetched.length, loaded: loaded + fetched.length } }));
       return fetched.length;
     } catch {
       onTrouble({ says });
@@ -127,6 +120,6 @@ export function useOlderRuns(t: (key: string) => string, { loading, runs, openRu
       setBusy(false);
     }
   };
-  return { older, paged, busy, gone, unread, again: () => { setUnread(null); setTries((n) => n + 1); }, showOlder, forget: () => setHeld({ older: [], paged: {} }) };
+  return { older, paged, busy, gone, showOlder, forget: () => { setOlder([]); setPaged({}); } };
 }
 export type OlderRuns = ReturnType<typeof useOlderRuns>;

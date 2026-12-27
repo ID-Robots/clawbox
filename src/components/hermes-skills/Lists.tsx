@@ -35,20 +35,17 @@ export function Browse({ catalog, groups, changes, onOpen, filters, setFilters }
   const chips = useMemo(() => chipsFromGroups(groups), [groups]);
 
   const sentinel = useRef<HTMLDivElement>(null);
-  const { hasMore, loadMore, results } = catalog;
-  const more = useRef(loadMore);
-  useEffect(() => { more.current = loadMore; }, [loadMore]);
-  // Armed again by every page that came, and by nothing else: a page that failed is asked for by scrolling back to the end, or with the button there.
+  const { hasMore, loadMore } = catalog;
   useEffect(() => {
     const node = sentinel.current;
     if (!node || !hasMore) return;
     const observer = new IntersectionObserver(
-      (entries) => { if (entries.some((e) => e.isIntersecting)) more.current(); },
+      (entries) => { if (entries.some((e) => e.isIntersecting)) loadMore(); },
       { root: node.closest('.k-main'), rootMargin: '400px' },
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [hasMore, results]);
+  }, [hasMore, loadMore]);
 
   const q = catalog.query.trim();
   /** The one browse refusal the owner caused, and the only one Retry cannot fix. */

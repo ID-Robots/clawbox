@@ -47,13 +47,8 @@ export default function PrimeRadiantFolderPicker({ folders, onChange, max, disab
     }
   }, [t]);
 
-  // The host as it is now: the home folder is asked for, and the host's list
-  // and its other fields can change before the answer comes.
-  const host = useRef({ folders, onChange });
-  useEffect(() => { host.current = { folders, onChange }; });
   const add = (dir: string) => {
-    const now = host.current;
-    if (!now.folders.includes(dir)) now.onChange([...now.folders, dir]);
+    if (!folders.includes(dir)) onChange([...folders, dir]);
     setBrowse(null);
   };
 

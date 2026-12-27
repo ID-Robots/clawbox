@@ -149,7 +149,7 @@ describe("who emits the signal and who listens", () => {
     // strip — new default above, old one still named below — until the section
     // was left and re-entered.
     const SETTINGS = read("src", "components", "settings", "state", "use-ai-status.ts");
-    expect(between(SETTINGS, 'fetch("/setup-api/ai-models/status"', "}, [reads, page, load]);")).toContain(
+    expect(between(SETTINGS, 'fetch("/setup-api/ai-models/status"', "}, [reads, page]);")).toContain(
       "return onProvidersChanged(load);",
     );
   });

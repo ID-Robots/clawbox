@@ -451,8 +451,7 @@ const AUDIO_EXT_RE = /\.(?:mp3|wav|ogg|oga|opus|m4a|aac|flac|weba)$/i;
 /** True if `source` names something this chat can play. */
 export function isAudioMedia(source: string): boolean {
   const bare = source.split(/[?#]/, 1)[0];
-  // A file on the box can have either sign in its name; only in an address do they end it.
-  return AUDIO_EXT_RE.test(bare) || (source.startsWith("/") && !source.startsWith("/setup-api/") && AUDIO_EXT_RE.test(source));
+  return AUDIO_EXT_RE.test(bare);
 }
 
 /** The sound files a person sent with one message, as the player's URLs. Every one: a cap is for replies. */

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import DeskGlyph, { useDeskMenu } from "@/components/DeskGlyph";
 
@@ -57,23 +57,5 @@ describe("useDeskMenu", () => {
     expect(document.activeElement?.textContent).toBe("Open");
     rerender(<><button>Icon</button><Menu open={false} /></>);
     expect(document.activeElement).toBe(icon);
-  });
-
-  it("finds a row by what it says, not by the name of its glyph", () => {
-    function Shelf() {
-      const ref = useDeskMenu(true);
-      return (
-        <div ref={ref} data-testid="menu">
-          <button><DeskGlyph name="open"><span>📂</span></DeskGlyph>Open</button>
-          <button><DeskGlyph name="keep"><span>📌</span></DeskGlyph>Pin to shelf</button>
-        </div>
-      );
-    }
-    // What a browser's innerText gives: the glyph's name with the label.
-    Object.defineProperty(HTMLElement.prototype, "innerText", { configurable: true, get(this: HTMLElement) { return this.textContent; } });
-    render(<Shelf />);
-    fireEvent.keyDown(screen.getByTestId("menu"), { key: "p" });
-    Reflect.deleteProperty(HTMLElement.prototype, "innerText");
-    expect(screen.getAllByRole("menuitem")[1]).toHaveFocus();
   });
 });

@@ -173,32 +173,16 @@ function repeatsShownReply(latestShown: ChatMessage | undefined, reply: ChatMess
  * half is left to the audio fold below, and one with a picture or file the
  * bubble lacks is not this bubble.
  */
-function shownUnderLatestQuestion(previous: ChatMessage[], reply: ChatMessage): number {
+function shownUnderLatestQuestion(previous: ChatMessage[], reply: ChatMessage): boolean {
   const run = runIdOf(reply.idempotencyKey);
-  if (!run || !reply.text || reply.audio?.length) return -1;
+  if (!run || !reply.text || reply.audio?.length) return false;
   for (let i = previous.length - 1; i >= 0; i--) {
     const shown = previous[i];
-    if (shown.role === "user") return -1;
+    if (shown.role === "user") return false;
     if (shown.role !== "assistant" || shown.text !== reply.text || runIdOf(shown.idempotencyKey) !== run) continue;
-    if (within(reply.images, shown.images) && within(reply.files, shown.files)) return i;
+    if (within(reply.images, shown.images) && within(reply.files, shown.files)) return true;
   }
-  return -1;
-}
-
-/** Where a finished reply is on screen already, or -1. */
-const shownAt = (previous: ChatMessage[], reply: ChatMessage) =>
-  repeatsShownReply(previous[previous.length - 1], reply) ? previous.length - 1 : shownUnderLatestQuestion(previous, reply);
-
-/**
- * A reply that is on screen already gets the steps its run took: the read that
- * painted it knows none, and the live record goes with the turn. Not over steps
- * it has, nor on another run's reply with the same words.
- */
-export function withReplySteps(previous: ChatMessage[], reply: ChatMessage, at = shownAt(previous, reply)): ChatMessage[] {
-  const shown = previous[at];
-  const run = runIdOf(shown?.idempotencyKey);
-  if (!shown || shown.toolCalls?.length || !reply.toolCalls?.length || (run && run !== runIdOf(reply.idempotencyKey))) return previous;
-  return previous.map((message, i) => (i === at ? { ...message, toolCalls: reply.toolCalls } : message));
+  return false;
 }
 
 /**
@@ -207,9 +191,8 @@ export function withReplySteps(previous: ChatMessage[], reply: ChatMessage, at =
  * Three rules, in order:
  * 1. A copy of the bubble the transcript re-read already painted with its
  *    media — stripped of it, or carrying the same — is the same reply, and
- *    adds no bubble (see above). So is a reply already shown, word for word,
- *    under the question it answers (`shownUnderLatestQuestion`). The steps of
- *    its run go to the one that is there.
+ *    changes nothing (see above). So is a reply already shown, word for word,
+ *    under the question it answers (`shownUnderLatestQuestion`).
  * 2. The spoken half of a reply arrives as a SECOND message repeating the text
  *    of the one already rendered. Appending it verbatim showed the answer
  *    twice, once silent and once playable, so its audio is folded into the
@@ -226,17 +209,15 @@ export function withAssistantReply(
   reply: ChatMessage,
   opts?: { ownClips?: ReadonlySet<string> },
 ): ChatMessage[] {
-  const at = shownAt(previous, reply);
-  if (at >= 0) return withReplySteps(previous, reply, at);
   const last = previous[previous.length - 1];
+  if (repeatsShownReply(last, reply) || shownUnderLatestQuestion(previous, reply)) return previous;
   const audio = reply.audio ?? [];
   if (reply.text.length > 0 && audio.length > 0 && !(reply.images?.length) && !(reply.files?.length)
       && last && last.role === "assistant" && last.text === reply.text) {
     const own = opts?.ownClips;
     const merged = boundedAudio((last.audio ?? []).filter((src) => !own?.has(src)), audio);
-    const known = withReplySteps(previous, reply, previous.length - 1);
-    if (last.audio?.length === merged.length && last.audio.every((src, i) => src === merged[i])) return known;
-    return [...known.slice(0, -1), { ...known[known.length - 1], audio: merged }];
+    if (last.audio?.length === merged.length && last.audio.every((src, i) => src === merged[i])) return previous;
+    return [...previous.slice(0, -1), { ...last, audio: merged }];
   }
   return [...previous, reply];
 }

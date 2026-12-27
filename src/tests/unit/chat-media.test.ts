@@ -6,7 +6,6 @@ import {
   mediaUrl,
   mediaFileName,
   isAudioMedia,
-  ownAudio,
   extractAudioAttachments,
   extractFileAttachments,
   boundedFiles,
@@ -312,14 +311,6 @@ describe("chat-media", () => {
 
     it("ignores a query string when reading the extension", () => {
       expect(isAudioMedia("https://example.com/a.mp3?token=1")).toBe(true);
-    });
-
-    it("reads the whole name of a file on the box, which can hold either sign", () => {
-      expect(isAudioMedia("/home/clawbox/uploads/1-voice#1.mp3")).toBe(true);
-      expect(isAudioMedia("/home/clawbox/uploads/1-what?.wav")).toBe(true);
-      expect(ownAudio(["/home/clawbox/uploads/1-voice#1.mp3"])).toHaveLength(1);
-      expect(isAudioMedia("https://example.com/page#a.mp3")).toBe(false);
-      expect(isAudioMedia("/setup-api/files/a.txt?name=b.mp3")).toBe(false);
     });
 
     it("does not claim an image or a video", () => {

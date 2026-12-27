@@ -25,7 +25,6 @@ import { useT } from "@/lib/i18n";
 import { spendAutoLaunch } from "@/lib/browser-auto-launch";
 import { dispatchFixError } from "@/lib/ui-events";
 import { openInKiosk } from "@/lib/kiosk-tabs-client";
-import { MAIN_SCREEN } from "./BrowserScreenBar";
 import BrowserSetupWizard from "./BrowserSetupWizard";
 import BrowserSettingsPanel from "./BrowserSettingsPanel";
 import { AppFrame, Button, Loading, Note, OnePage } from "./kit";
@@ -40,9 +39,8 @@ interface BrowserAppProps {
 export default function BrowserApp({ onOpenApp }: BrowserAppProps) {
   const { t } = useT();
   const [page, setPage] = useState<"home" | "settings">("home");
-  const [watched, setWatched] = useState(MAIN_SCREEN);
   const link = useBrowser(page);
-  const { status, statusReadable, harnessLabel, loading, actionLoading, error, face, fetchStatus, doAction } = link;
+  const { status, harnessLabel, loading, actionLoading, error, face, fetchStatus, doAction } = link;
   const name = t("app.browser");
 
   const openVncApp = useCallback(() => {
@@ -56,13 +54,12 @@ export default function BrowserApp({ onOpenApp }: BrowserAppProps) {
   if (loading) {
     return <OnePage label={name}><p className="k-plain">{t("browser.checkingStatus")}</p><Loading label={t("browser.checkingStatus")} rows={2} /></OnePage>;
   }
-  if (face === "home") return <Home link={link} watched={watched} onWatch={setWatched} onSettings={() => setPage("settings")} onOpenVnc={openVncApp} />;
+  if (face === "home") return <Home link={link} onSettings={() => setPage("settings")} onOpenVnc={openVncApp} />;
 
   return (
     <AppFrame label={name} groups={[{ id: "app", items: [{ id: "home", label: name, icon: "captive_portal" }] }]} page="home" onPage={() => setPage("home")} testId="browser-settings"
       back={face === "settings" ? { label: name, id: "settings", onBack: () => setPage("home") } : null}>
       {error && <Note tone="bad" title={error} action={<Button small icon="chat" onClick={() => dispatchFixError({ source: "browser", message: error })}>{t("chat.fixMyError")}</Button>} testId="browser-error" />}
-      {!error && !statusReadable && <Note tone="bad" title={t("browser.errorUnreachable")} testId="browser-no-answer">{t("browser.asksAgain")}</Note>}
       {face === "settings" ? (
         <BrowserSettingsPanel
           status={status}

@@ -66,14 +66,13 @@ export default function MemoryShardFolders({ onBusyChange, onChanged, under, not
     const revision = sourcesRevision.current;
     try {
       const res = await fetch("/setup-api/clawkeep/memory/sources");
-      if (!res.ok) throw new Error("sources");
+      if (!res.ok) { setUnread(true); return; }
       const paths = ((await res.json()) as SourcesAnswer).paths ?? [];
-      if (revision !== sourcesRevision.current) return;
       setUnread(false);
-      setSources(paths);
+      if (revision === sourcesRevision.current) setSources(paths);
     } catch {
       // The controls still work; the page says that the list is not known.
-      if (revision === sourcesRevision.current) setUnread(true);
+      setUnread(true);
     }
   }, []);
   useEffect(() => { void loadSources(); }, [loadSources]);

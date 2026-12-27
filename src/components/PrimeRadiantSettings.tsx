@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { Button, Choices, Field, Fold, Loading, Note, PageHeader, Row, Section, Select, State, Switch } from "./kit";
 import PrimeRadiantFolderPicker from "./PrimeRadiantFolderPicker";
@@ -23,7 +23,7 @@ import { TIME_RE, draftOf, type Draft, type SettingsAnswer } from "./prime-radia
  *
  * No money is shown.
  */
-export default function PrimeRadiantSettings({ revision = 0, onChanged, draft: changedDraft, onDraft }: { revision?: number; onChanged: () => void; draft: Draft | null; onDraft: Dispatch<SetStateAction<Draft | null>> }) {
+export default function PrimeRadiantSettings({ revision = 0, onChanged, draft: changedDraft, onDraft }: { revision?: number; onChanged: () => void; draft: Draft | null; onDraft: (draft: Draft | null) => void }) {
   const { t, locale } = useT();
   const stableT = useStableT();
   const [answer, setAnswer] = useState<SettingsAnswer | null>(null);
@@ -84,8 +84,7 @@ export default function PrimeRadiantSettings({ revision = 0, onChanged, draft: c
         domains,
       }));
       setAnswer(next);
-      // Only what this save carried: a change made while it ran is still unsaved.
-      onDraft((now) => (now === changedDraft ? null : now));
+      onDraft(null);
       setSaved(true);
       onChanged();
     } catch (err) {

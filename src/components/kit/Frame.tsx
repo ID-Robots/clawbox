@@ -38,19 +38,17 @@ export interface FrameProps {
   asPage?: boolean;
   titleId?: string;
   pageKey: string;
-  /** Pages that share this are the tabs of one: going between them starts at the top, but the tab that was pressed stays where it is. */
-  tabsKey?: string;
   children: ReactNode;
   testId?: string;
   frameRef?: RefObject<HTMLDivElement | null>;
 }
 
 /** Sidebar and page. Every app with more than one page stands in this. */
-export default function Frame({ label, groups, current, onPick, search, found, narrow, showList, onBack, backLabel, asPage, titleId, pageKey, tabsKey, children, testId, frameRef }: FrameProps) {
+export default function Frame({ label, groups, current, onPick, search, found, narrow, showList, onBack, backLabel, asPage, titleId, pageKey, children, testId, frameRef }: FrameProps) {
   const main = useRef<HTMLDivElement>(null);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
-  // A new page starts at its top, before the app around it puts a list back where it stood.
-  useLayoutEffect(() => { if (main.current) main.current.scrollTop = 0; }, [pageKey]);
+  // A new page starts at its top.
+  useEffect(() => { if (main.current) main.current.scrollTop = 0; }, [pageKey]);
   // The lit row is always in sight, also when a link or the search went there.
   const nav = useRef<HTMLElement>(null);
   useEffect(() => { nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest" }); }, [current, found]);
@@ -100,7 +98,7 @@ export default function Frame({ label, groups, current, onPick, search, found, n
         <>
           {narrow && <button type="button" className="k-back" onClick={onBack} data-testid={`${testId}-back`}><Icon name="chevron_left" />{backLabel}</button>}
           <div className="k-main" ref={main}>
-            <Region key={tabsKey ?? pageKey} className="k-page" aria-labelledby={asPage ? undefined : titleId}>{children}</Region>
+            <Region key={pageKey} className="k-page" aria-labelledby={asPage ? undefined : titleId}>{children}</Region>
           </div>
         </>
       )}

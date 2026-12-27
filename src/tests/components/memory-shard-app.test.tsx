@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import MemoryShardApp from "@/components/MemoryShardApp";
 import { I18nProvider } from "@/lib/i18n";
 
@@ -498,103 +498,6 @@ describe("the Memory Shard app", () => {
     memory = over;
     expect(screen.queryByTestId("memory-shard-progress")).toBeNull();
     expect(screen.getByRole("button", { name: "Look for new files" })).toBeEnabled();
-  });
-
-  it("does not let a late answer put back the switch, or the hour, that was changed meanwhile", async () => {
-    memory = { ...memory, schedule: { enabled: true, frequency: "daily", timeOfDay: "03:00", weekday: 0 } };
-    mount();
-    const time = await screen.findByLabelText("Time");
-    expect(time).toHaveValue("03:00");
-    let release = () => {};
-    const slow = new Promise<void>((done) => { release = done; });
-    /** The window asks; the box answers from what it holds NOW, and that answer is slow. */
-    const askSlowly = () => {
-      const then = JSON.parse(JSON.stringify(memory)) as typeof memory;
-      const real = globalThis.fetch;
-      let taken = false;
-      vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-        if (taken || !String(url).endsWith("/setup-api/clawkeep/memory")) return real(url, init);
-        taken = true;
-        await slow;
-        return { ok: true, status: 200, json: async () => then };
-      }));
-      fireEvent(document, new Event("visibilitychange"));
-    };
-    askSlowly();
-    await new Promise((done) => setTimeout(done, 5));
-    fireEvent.change(time, { target: { value: "04:00" } });
-    fireEvent.blur(time);
-    await waitFor(() => expect(scheduleCalls).toHaveLength(1));
-    await new Promise((done) => setTimeout(done, 5));
-    await act(async () => { release(); await slow; await new Promise((done) => setTimeout(done, 20)); });
-    expect(screen.getByLabelText("Time")).toHaveValue("04:00");
-  });
-
-  it("keeps the shard off when the answer that still says on was asked for before", async () => {
-    mount();
-    await screen.findByRole("button", { name: "Look for new files" });
-    const on = memory;
-    let release = () => {};
-    const slow = new Promise<void>((done) => { release = done; });
-    const real = globalThis.fetch;
-    let taken = false;
-    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-      if (taken || !String(url).endsWith("/setup-api/clawkeep/memory")) return real(url, init);
-      taken = true;
-      await slow;
-      return { ok: true, status: 200, json: async () => ({ ...on, run: { ...(on.run as object) } }) };
-    }));
-    fireEvent(document, new Event("visibilitychange"));
-    await new Promise((done) => setTimeout(done, 5));
-    // Switched off in another window; a look here is answered with that.
-    memory = { ...memory, enabled: false };
-    fireEvent.click(screen.getByRole("button", { name: "Look for new files" }));
-    await screen.findByTestId("memory-shard-paused");
-    await act(async () => { release(); await slow; await new Promise((done) => setTimeout(done, 20)); });
-    expect(screen.getByTestId("memory-shard-paused")).toBeTruthy();
-  });
-
-  it("says that the hour was not saved although its settings were opened before the answer", async () => {
-    memory = { ...memory, schedule: { enabled: true, frequency: "daily", timeOfDay: "03:00", weekday: 0 } };
-    let refuse = () => {};
-    scheduleGate = new Promise<void>((_done, fail) => { refuse = () => fail(new TypeError("Failed to fetch")); });
-    mount();
-    const time = await screen.findByLabelText("Time");
-    fireEvent.change(time, { target: { value: "04:00" } });
-    fireEvent.blur(time);
-    fireEvent.click(screen.getByTestId("memory-shard-open-settings"));
-    await screen.findByTestId("memory-shard-settings-panel");
-    await act(async () => { refuse(); await new Promise((done) => setTimeout(done, 5)); });
-    expect(await screen.findByTestId("memory-shard-said")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("memory-shard-app-back"));
-    expect(await screen.findByTestId("memory-shard-said")).toBeTruthy();
-  });
-
-  it("sends the owner to the settings, not into a full pass, when the model does not answer", async () => {
-    memory = { ...memory, health: "degraded", error: "The embedding model did not answer.", errorCode: "embedder_unavailable" };
-    mount();
-    const hero = await screen.findByTestId("memory-shard-hero");
-    await screen.findByTestId("memory-shard-status-error");
-    expect(within(hero).queryByTestId("memory-shard-full-reindex")).toBeNull();
-    fireEvent.click(within(hero).getByRole("button"));
-    expect(await screen.findByTestId("memory-shard-settings-panel")).toBeTruthy();
-  });
-
-  it("says why the last look failed also while the index itself needs a look", async () => {
-    memory = { ...memory, health: "degraded", indexIdentity: "mismatched", error: "The index does not match.", errorCode: "index_identity_mismatched", run: { ...(memory.run as object), status: "failed", error: "Another pass is still moving the index.", errorCode: "migration_busy" } };
-    mount();
-    await screen.findByTestId("memory-shard-status-error");
-    expect(screen.getByTestId("memory-shard-untold")).toBeTruthy();
-  });
-
-  it("lets a box with only wiki pages be asked", async () => {
-    memory = { ...memory, files: 0, chunks: 0, vectors: 0, pendingFiles: 0, sourceCount: 0 };
-    const real = globalThis.fetch;
-    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => (String(url).endsWith("/setup-api/prime-radiant/status")
-      ? { ok: true, status: 200, json: async () => ({ initialised: true, vault: { pages: 7 } }) }
-      : real(url, init))));
-    mount();
-    expect(await screen.findByTestId("memory-shard-try")).toBeTruthy();
   });
 
   it("carries the switch it just flipped back to the index card, without waiting on the status probe", async () => {

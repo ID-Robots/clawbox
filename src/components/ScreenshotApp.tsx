@@ -58,9 +58,7 @@ export default function ScreenshotApp() {
   const [error, setError] = useState<"screenshot.openFailed" | "screenshot.deleteFailed" | "screenshot.recordingDeleteFailed" | null>(null);
   const openFailed = useCallback(() => setError("screenshot.openFailed"), []);
 
-  const shown = useCallback(() => setError(null), []);
-
-  const pictures = usePictures(openFailed, shown);
+  const pictures = usePictures(openFailed);
   const how = useCaptureOptions();
   const { engine, browserCapture, microphoneNow } = how;
   const hideWindow = how.options.hideWindow;
@@ -125,34 +123,31 @@ export default function ScreenshotApp() {
   const overlay = onDesktop ? null : <ScreenshotOverlay owner="app" />;
 
   if (pictures.current) {
-    // The overlay keeps its place in both views: a picture that opens must not take a running countdown with it.
     return (
-      <>
+      <div ref={rootRef} className="k-app" data-testid="screenshot-app">
         {overlay}
-        <div ref={rootRef} className="k-app" data-testid="screenshot-app">
-          <ScreenshotEditor
-            key={pictures.current.id}
-            image={pictures.current}
-            onBack={pictures.leave}
-            onDirtyChange={pictures.onDirtyChange}
-            onSaved={shots.load}
-            canUseBrowserCapture={browserCapture}
-            onBrowserCapture={onBrowserCapture}
-            canShowInFiles={onDesktop}
-            notice={pictures.waiting > 0 && (
-              <Note
-                icon="photo_camera" testId="screenshot-queued"
-                action={<>
-                  <Button small onClick={pictures.showNext} testId="screenshot-queued-open">{t("screenshot.waitingLook")}</Button>
-                  <Button small kind="quiet" onClick={pictures.dropNext} testId="screenshot-queued-drop">{t("screenshot.waitingDrop")}</Button>
-                </>}
-              >
-                {pictures.waiting > 1 ? t("screenshot.waitingMany", { count: pictures.waiting }) : t("screenshot.incomingReady")}
-              </Note>
-            )}
-          />
-        </div>
-      </>
+        <ScreenshotEditor
+          key={pictures.current.id}
+          image={pictures.current}
+          onBack={pictures.leave}
+          onDirtyChange={pictures.onDirtyChange}
+          onSaved={shots.load}
+          canUseBrowserCapture={browserCapture}
+          onBrowserCapture={onBrowserCapture}
+          canShowInFiles={onDesktop}
+          notice={pictures.waiting > 0 && (
+            <Note
+              icon="photo_camera" testId="screenshot-queued"
+              action={<>
+                <Button small onClick={pictures.showNext} testId="screenshot-queued-open">{t("screenshot.waitingLook")}</Button>
+                <Button small kind="quiet" onClick={pictures.dropNext} testId="screenshot-queued-drop">{t("screenshot.waitingDrop")}</Button>
+              </>}
+            >
+              {pictures.waiting > 1 ? t("screenshot.waitingMany", { count: pictures.waiting }) : t("screenshot.incomingReady")}
+            </Note>
+          )}
+        />
+      </div>
     );
   }
 

@@ -20,8 +20,8 @@ const ONLINE_AI = ["clawai", "openai", "anthropic", "google", "openrouter", "xai
  * tab the parts that run in the box. Connecting one is a page of its own in the
  * same place: the list of AIs, then the one that was chosen, and nothing else.
  */
-export default function Ai({ page, titleId, state, go, links, sessionUser, block, turn }: PageProps) {
-  const { t, online, ai: { aiProvider } } = state;
+export default function Ai({ page, titleId, state, go, links, sessionUser, block }: PageProps) {
+  const { t, online, ai: { aiProvider, setAiProvider } } = state;
   const base = useId();
   const onBox = page === "localAi";
   const asked = links.offerRequest + links.providerRequest;
@@ -32,15 +32,9 @@ export default function Ai({ page, titleId, state, go, links, sessionUser, block
   const [seen, setSeen] = useState(links.requestSeen);
   // What the link asked for is done once; a later press of the button here starts from the list.
   const [fresh, setFresh] = useState(false);
-  const [said, setSaid] = useState<Parameters<typeof Verdict>[0]["said"]>(null);
-  // The two tabs are one page here: the other one starts as if it was opened.
-  const [tab, setTab] = useState(page);
-  if (tab !== page) { setTab(page); setWanted(false); setFresh(false); setSaid(null); }
-  // The search asks also while the page is up.
-  const [turnSeen, setTurnSeen] = useState(turn);
-  if (turn !== turnSeen) { setTurnSeen(turn); if (block === "set-ai-connect") setWanted(true); }
   if (asked > seen) { setSeen(asked); setWanted(true); setFresh(true); }
   const connecting = !onBox && wanted;
+  const [said, setSaid] = useState<Parameters<typeof Verdict>[0]["said"]>(null);
   const open = useRef<HTMLButtonElement>(null);
   const [back, setBack] = useState(0);
   useEffect(() => { if (back) open.current?.focus(); }, [back]);
@@ -94,17 +88,17 @@ export default function Ai({ page, titleId, state, go, links, sessionUser, block
                     defaultProviderId="clawai"
                     currentProviderId={provider}
                     currentModel={aiProvider?.model ?? null}
-                    openClawAIOfferRequest={fresh && links.lastRequest === "offer" ? links.offerRequest : 0}
+                    openClawAIOfferRequest={fresh ? links.offerRequest : 0}
                     requestedProviderId={links.requestedProvider}
-                    providerSelectionRequest={fresh && links.lastRequest === "provider" ? links.providerRequest : 0}
+                    providerSelectionRequest={fresh ? links.providerRequest : 0}
                     onConfigured={(outcome) => {
                       setSaid(outcome);
                       leave();
+                      fetch("/setup-api/ai-models/status", { cache: "no-store" }).then((r) => r.json()).then(setAiProvider).catch(() => {});
                       window.dispatchEvent(new Event(CHAT_MODEL_STATE_EVENT));
                       // And in the edition-neutral vocabulary, so that "every path that changes
                       // the providers emits `clawbox:providers-changed`" is literally true and a
                       // listener written against that one name alone is never left deaf.
-                      // The provider named at the top of this page is read again by it too (use-ai-status).
                       notifyProvidersChanged();
                       window.dispatchEvent(new Event("clawbox:primary-ai-configured"));
                     }}
@@ -117,7 +111,7 @@ export default function Ai({ page, titleId, state, go, links, sessionUser, block
               cloud wrapper: local models and caps are not cloud settings. */}
           {!connecting && sessionUser?.isOwner === true && (
             <div id="set-ai-spend">
-              <Fold key={block === "set-ai-spend" ? turn : "shut"} open={block === "set-ai-spend"} icon="payments" title={t("set.ai.spend")} about={t("set.ai.spendAbout")} buttonTestId="settings-ai-spend"><AgentSpendCard /></Fold>
+              <Fold key={block === "set-ai-spend" ? "asked" : "shut"} open={block === "set-ai-spend"} icon="payments" title={t("set.ai.spend")} about={t("set.ai.spendAbout")} buttonTestId="settings-ai-spend"><AgentSpendCard /></Fold>
             </div>
           )}
         </div>

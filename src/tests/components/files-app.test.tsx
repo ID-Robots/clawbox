@@ -338,8 +338,8 @@ describe("FilesApp — rename", () => {
 // TASK-3907: what used to go wrong in silence, or say it for a moment.
 describe("FilesApp — when the box does not play along", () => {
   /** One answer a request, by its address; what is not listed gets the home folder. */
-  const answer = (by: (url: string, method: string, init?: RequestInit) => Promise<unknown> | unknown) => vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-    const said = await by(url, init?.method ?? "GET", init);
+  const answer = (by: (url: string, method: string) => Promise<unknown> | unknown) => vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const said = await by(url, init?.method ?? "GET");
     return said ?? { ok: true, status: 200, statusText: "OK", json: async () => ({ files: HOME }), text: async () => "first line" };
   }));
   const no = (status: number, error: string) => ({ ok: false, status, statusText: "", json: async () => ({ error }) });
@@ -395,56 +395,6 @@ describe("FilesApp — when the box does not play along", () => {
     await flush();
     expect(screen.getByTitle("new.zip")).toBeInTheDocument();
     expect(screen.queryByTitle("old.pdf")).toBeNull();
-  });
-
-  it("still goes to the folder asked for when another window's change is read meanwhile", async () => {
-    const late: Array<(value: unknown) => void> = [];
-    const listing = (name: string) => ({ ok: true, status: 200, statusText: "OK", json: async () => ({ files: [{ name, type: "file", size: 1, modified: ISO }] }) });
-    answer((url) => (url.endsWith("dir=Downloads") ? new Promise((done) => { late.push(done); }) : null));
-    render(<FilesApp />);
-    await screen.findByTestId("files-grid");
-    fireEvent.click(screen.getByRole("button", { name: t("files.downloads") }));
-    act(() => { window.dispatchEvent(new CustomEvent("clawbox:files-changed", { detail: { source: "another window" } })); });
-    await flush();
-    await act(async () => { late.forEach((done) => done(listing("new.zip"))); await Promise.resolve(); });
-    expect(await screen.findByTitle("new.zip")).toBeInTheDocument();
-    expect(screen.getByTestId("files-breadcrumbs")).toHaveTextContent(t("files.downloads"));
-  });
-
-  it("sends one save at a time, however often the shortcut is pressed, and what was typed since after it", async () => {
-    const puts: unknown[] = [];
-    let done: (value: unknown) => void = () => {};
-    answer((_url, method, init) => { if (method !== "PUT") return null; puts.push(init?.body); return new Promise((resolve) => { done = resolve; }); });
-    render(<FilesApp />);
-    fireEvent.doubleClick(await screen.findByTitle("notes.txt"));
-    const editor = await screen.findByRole("textbox", { name: "notes.txt" });
-    fireEvent.change(editor, { target: { value: "A" } });
-    fireEvent.keyDown(screen.getByTestId("files-viewer"), { key: "s", ctrlKey: true });
-    fireEvent.change(editor, { target: { value: "AB" } });
-    fireEvent.keyDown(screen.getByTestId("files-viewer"), { key: "s", ctrlKey: true });
-    expect(puts).toEqual(["A"]);
-    await act(async () => { done({ ok: true, status: 200, json: async () => ({}) }); });
-    await flush();
-    expect(puts).toEqual(["A", "AB"]);
-    await act(async () => { done({ ok: true, status: 200, json: async () => ({}) }); });
-    await flush();
-    expect(puts).toHaveLength(2);
-  });
-
-  it("goes on asking about what was typed after the save that has just landed", async () => {
-    let done: (value: unknown) => void = () => {};
-    answer((_url, method) => (method === "PUT" ? new Promise((resolve) => { done = resolve; }) : null));
-    render(<FilesApp />);
-    fireEvent.doubleClick(await screen.findByTitle("notes.txt"));
-    const editor = await screen.findByRole("textbox", { name: "notes.txt" });
-    fireEvent.change(editor, { target: { value: "A" } });
-    fireEvent.click(screen.getByRole("button", { name: t("files.save") }));
-    fireEvent.change(editor, { target: { value: "AB" } });
-    fireEvent.keyDown(screen.getByTestId("files-viewer"), { key: "Escape" });
-    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
-    await act(async () => { done({ ok: true, status: 200, json: async () => ({}) }); });
-    await flush();
-    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
   });
 
   it("says so when a new folder is never answered", async () => {

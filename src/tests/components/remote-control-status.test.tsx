@@ -1,9 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { render, screen } from "@/tests/helpers/test-utils";
 import RemoteControlPanel from "@/components/RemoteControlPanel";
 
-/** What i18n says of the language: nothing in most tests. */
-const language: { locale?: string; localeResolved?: boolean } = {};
 vi.mock("@/lib/i18n", () => ({
   useT: (() => {
     const strings: Record<string, string> = {
@@ -11,7 +9,7 @@ vi.mock("@/lib/i18n", () => ({
       "remoteControl.tunnelInstallButton": "Install Cloudflare Tunnel",
     };
     const t = (key: string) => strings[key] ?? key;
-    return () => ({ t, ...language });
+    return () => ({ t });
   })(),
 }));
 
@@ -19,9 +17,6 @@ vi.mock("@/lib/clipboard", () => ({ copyToClipboard: vi.fn(async () => true) }))
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-  delete language.locale;
-  delete language.localeResolved;
 });
 
 describe("RemoteControlPanel status availability", () => {
@@ -52,20 +47,5 @@ describe("RemoteControlPanel status availability", () => {
 
     expect(await screen.findByRole("button", { name: /Install Cloudflare Tunnel/ }))
       .toBeInTheDocument();
-  });
-
-  it("writes no date in the language that only stands in until the owner's is known", async () => {
-    const phone = { id: "p1", username: "alice", name: "Phone", pairedAt: "2026-09-30T10:00:00.000Z", lastSeen: "2026-09-30T10:00:00.000Z" };
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => Response.json(String(input).includes("/pair/devices") ? { devices: [phone] }
-      : { tunnel: { installed: true, service: "active", url: "https://box.example.com", history: [] }, portalAddDeviceUrl: "https://clawbox.com/addDevice", portalWeb: "https://clawbox.com" })));
-    const written = vi.spyOn(Date.prototype, "toLocaleString");
-    const languages = () => written.mock.calls.filter(([, how]) => how?.dateStyle).map(([locale]) => locale);
-    Object.assign(language, { locale: "en", localeResolved: false });
-    const { rerender } = render(<RemoteControlPanel />);
-    await screen.findByText(/alice/);
-    expect(languages()).not.toContain("en");
-    Object.assign(language, { locale: "de", localeResolved: true });
-    rerender(<RemoteControlPanel key="known" />);
-    await waitFor(() => expect(languages()).toContain("de"));
   });
 });

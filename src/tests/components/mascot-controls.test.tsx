@@ -92,16 +92,6 @@ describe("the mascot's right-click menu", () => {
     expect(hide.isConnected).toBe(false);
   });
 
-  it("closes on Tab as the desk's other menus do, and gives the keyboard back", async () => {
-    const { mascot } = await mountMascot();
-    mascot.focus();
-    fireEvent.contextMenu(mascot, { clientX: 200, clientY: 400 });
-    await screen.findByText("Hide mascot");
-    fireEvent.keyDown(screen.getByRole("menu"), { key: "Tab" });
-    await waitFor(() => expect(screen.queryByText("Hide mascot")).toBeNull());
-    expect(mascot).toHaveFocus();
-  });
-
   it("does not paint itself over the words the mascot is saying", async () => {
     const { container, mascot } = await mountMascot();
     // The frenzy easter egg is the deterministic way to make it speak.

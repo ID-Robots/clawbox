@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import TelegramConfiguringOverlay from "@/components/TelegramConfiguringOverlay";
-import { InKit } from "@/components/kit";
 import { resetHarnessCache } from "@/lib/client-harness";
 
 // The Telegram configure overlay waits for "something is listening again"
@@ -94,15 +93,6 @@ describe("TelegramConfiguringOverlay readiness", () => {
     // The label lands in two places at phase 4 — the visible subtitle and the
     // sr-only live region — so count rather than expect a single node.
     expect(screen.queryAllByText("telegram.botReady").length).toBeGreaterThan(0);
-  });
-
-  it("says each step as it begins in the kit's look too", async () => {
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => jsonResponse(String(input) === "/setup-api/harness/active" ? { active: "openclaw", edition: "openclaw" } : {})));
-    render(<InKit value><TelegramConfiguringOverlay onDone={vi.fn()} onTimeout={vi.fn()} waitFor={Promise.resolve()} /></InKit>);
-    const said = screen.getByRole("status");
-    const heard = new Set<string>();
-    for (let ms = 0; ms < PHASES_MS; ms += 500) { heard.add(said.textContent ?? ""); await advance(500); }
-    expect([...heard].filter((words) => words.startsWith("telegram.settingUpTelegram")).length).toBeGreaterThan(1);
   });
 
   it("still polls the gateway on an openclaw device", async () => {

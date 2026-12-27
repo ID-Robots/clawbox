@@ -13,7 +13,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { openFolds } from "@/tests/helpers/open-folds";
 import { translations } from "@/lib/translations";
-import CodingAgentFolderPicker from "@/components/CodingAgentFolderPicker";
 import CodingAgentSettingsPanel from "@/components/CodingAgentSettingsPanel";
 import { CODING_AGENT_CHANGED_EVENT } from "@/lib/ui-events";
 import { RETIRED_CLAWBOX_AI_CHAT_MODEL_IDS } from "@/lib/clawbox-ai-retired-models";
@@ -1195,44 +1194,6 @@ describe("one setting write at a time", () => {
     enabled: true, ready: true, readiness: READY, running: 0, defaultDirectory: "/home/clawbox/projects",
     effort: "max", effortLevels: ["low", "xhigh", "max"], subagents: true,
   };
-
-  it("opens a fold again for a refusal that came after it was shut", async () => {
-    let release: ((r: Response) => void) | null = null;
-    stubDeferredWrites(STATUS);
-    const box = globalThis.fetch;
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => (init?.method === "POST" ? new Promise<Response>((done) => { release = done; }) : box(input, init))));
-    await openPanel();
-    fireEvent.click(screen.getByTestId("coding-agent-auto-pr"));
-    const fold = screen.getByTestId("coding-agent-settings-pr");
-    fireEvent.click(fold);
-    expect(fold).toHaveAttribute("aria-expanded", "false");
-    await waitFor(() => expect(release).not.toBeNull());
-    await act(async () => { release!(json({ error: "The box said no." }, 500)); await new Promise((r) => setTimeout(r, 0)); });
-    expect(await screen.findByTestId("coding-agent-refused-pr")).toHaveTextContent("The box said no.");
-    expect(fold).toHaveAttribute("aria-expanded", "true");
-    // It can be shut again.
-    fireEvent.click(fold);
-    expect(fold).toHaveAttribute("aria-expanded", "false");
-  });
-
-  it("tries the folder again that could not be read, not the one on screen", async () => {
-    stubDeferredWrites(STATUS);
-    const box = globalThis.fetch;
-    let down = true;
-    const asked: string[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
-      const url = input.toString();
-      if (url.includes("/browse")) asked.push(new URL(url, "http://box").searchParams.get("dir") ?? "");
-      return down && url.includes("link") ? json({ error: "no" }, 500) : box(input, init);
-    }));
-    render(<CodingAgentFolderPicker initialDir={BROWSE_ROOT} onPick={() => {}} onClose={() => {}} testId="pick" />);
-    fireEvent.click(await screen.findByTestId("pick-entry"));
-    const again = await screen.findByTestId("pick-again");
-    down = false;
-    fireEvent.click(again);
-    await waitFor(() => expect(screen.getByTestId("pick-path")).toHaveTextContent(`${BROWSE_ROOT}/link`));
-    expect(asked.at(-1)).toBe(`${BROWSE_ROOT}/link`);
-  });
 
   it("disables every setting control while a write is in flight, and queues rather than races a second", async () => {
     // Two writes in flight at once can land in either order, and the older

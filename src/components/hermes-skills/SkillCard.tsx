@@ -71,8 +71,7 @@ export function BrowseAction({ skill, changes, big }: { skill: HermesSkill; chan
   const state = changes.progress[skill.id];
   const target = changes.uninstallTargetFor(skill);
   const remove = target && <Button kind="quiet" small={!big} icon="delete" onClick={() => changes.setConfirmUninstall(target)}>{COPY.remove}</Button>;
-  const doing = state?.removing ? COPY.removing : COPY.installing;
-  if (state?.status === 'working') return <div className="st-wait"><Status tone="busy">{doing}</Status><Working label={doing} /></div>;
+  if (state?.status === 'working') return <div className="st-wait"><Status tone="busy">{COPY.installing}</Status><Working label={COPY.installing} /></div>;
   if (state?.status === 'error' || state?.status === 'unknown') {
     return (
       <>

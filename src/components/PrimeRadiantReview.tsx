@@ -98,11 +98,7 @@ export default function PrimeRadiantReview({ revision, onChanged, onOpenPage, on
           {t("primeRadiant.home.heldHelp")}
         </Note>
       )}
-      <Segments label={t("primeRadiant.review.filter")} value={status} onPick={(next) => {
-          // The filter that is on already reads again: nothing else would after its error was cleared.
-          if (next === status) return void load();
-          setSaid(null); setError(null); setStatus(next);
-        }}
+      <Segments label={t("primeRadiant.review.filter")} value={status} onPick={(next) => { setSaid(null); setError(null); setStatus(next); }}
         options={STATUSES.map((s) => ({ id: s, label: `${t(`primeRadiant.review.status.${s}`)}${counts ? ` ${formatCount(counts[s] ?? 0, locale)}` : ""}`, testId: `prime-radiant-review-status-${s}` }))} />
       {error && <Note tone="bad">{error}</Note>}
       {said && <Note tone="good" testId="prime-radiant-review-said">{said}</Note>}

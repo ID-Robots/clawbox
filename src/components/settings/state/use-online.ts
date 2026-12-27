@@ -19,7 +19,6 @@ export function useOnline({ reads, page }: SettingsContext): boolean | null {
       .then((d) => { if (alive && typeof d?.online === "boolean") setOnline(d.online); })
       .catch(() => {});
     return () => { alive = false; };
-    // `page` too: from one of the two to the other is a new look, and the answer can have changed.
-  }, [asks, page]);
+  }, [asks]);
   return online;
 }

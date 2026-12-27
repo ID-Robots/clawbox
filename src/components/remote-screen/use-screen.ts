@@ -87,17 +87,15 @@ export function useScreen(viewOnly: boolean, screen?: string) {
 
   // Fetch a setup endpoint and fold in expired-session handling: on an expired
   // session, show the auth-expired screen and return null so callers can bail
-  // with their own return value; otherwise return the resolved outcome. An
-  // answer that came too late (`late`) says nothing of the session of now.
+  // with their own return value; otherwise return the resolved outcome.
   const setupFetch = useCallback(
     async <T,>(
       input: RequestInfo | URL,
       init?: RequestInit,
-      late?: () => boolean,
     ): Promise<SetupFetchOutcome<T> | null> => {
       const result = await fetchSetupJson<T>(input, init);
       if (result.kind === "auth-expired") {
-        if (!late?.()) handleAuthExpired();
+        handleAuthExpired();
         return null;
       }
       return result;
@@ -105,11 +103,7 @@ export function useScreen(viewOnly: boolean, screen?: string) {
     [handleAuthExpired],
   );
 
-  // The check whose answer counts: a retry can start while the one before is still out.
-  const checkRef = useRef(0);
   const checkVnc = useCallback(async () => {
-    const mine = ++checkRef.current;
-    const overtaken = () => mine !== checkRef.current;
     try {
       if (screen) {
         // An extra screen has no websockify of its own to check: the server
@@ -118,8 +112,8 @@ export function useScreen(viewOnly: boolean, screen?: string) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ screen }),
-        }, overtaken);
-        if (!creds || overtaken()) return;
+        });
+        if (!creds) return;
         if (creds.kind === "error") {
           setStatus("error");
           setTrouble({ why: creds.response.status === 403 ? "notAllowed" : "silent", said: apiError(creds.data) || `VNC check failed (HTTP ${creds.response.status})` });
@@ -130,9 +124,9 @@ export function useScreen(viewOnly: boolean, screen?: string) {
         return;
       }
       const result = await setupFetch<{ available?: boolean; wsPort?: number; error?: string }>(
-        "/setup-api/vnc", undefined, overtaken,
+        "/setup-api/vnc",
       );
-      if (!result || overtaken()) return;
+      if (!result) return;
       if (result.kind === "error") {
         setStatus("error");
         setTrouble({ why: result.response.status === 403 ? "notAllowed" : "silent", said: apiError(result.data) || `VNC check failed (HTTP ${result.response.status})` });
@@ -148,7 +142,6 @@ export function useScreen(viewOnly: boolean, screen?: string) {
         setTrouble({ why: "off", said: data.error });
       }
     } catch (err) {
-      if (overtaken()) return;
       setStatus("error");
       setTrouble({ why: "silent", said: err instanceof Error ? err.message : undefined });
     }
@@ -333,7 +326,7 @@ export function useScreen(viewOnly: boolean, screen?: string) {
     // the paste modal so the user can paste into a textarea (which works
     // on any origin) and submit from there.
     const onKeyDown = (event: KeyboardEvent) => {
-      if (viewOnlyRef.current || pasteOpenRef.current) return;
+      if (pasteOpenRef.current) return;
       if (!vncFocusedRef.current) return;
       const isPasteShortcut =
         (event.ctrlKey || event.metaKey) &&

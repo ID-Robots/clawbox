@@ -126,8 +126,7 @@ function FilesPane({ query, directory, filesDirectory }: { query: string; direct
   const formatSize = useSizes();
   const [listings, setListings] = useState<Record<string, TreeListing>>({});
   const [open, setOpen] = useState<Set<string>>(() => new Set([""]));
-  /** What did not work, and what it was, for the way to try it again. */
-  const [failed, setFailed] = useState<{ says: string; was: "folder" | "file" | "openInFiles"; path?: string } | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   const [file, setFile] = useState<TreeFile | null>(null);
   const [fileBusy, setFileBusy] = useState<string | null>(null);
   const [filesBusy, setFilesBusy] = useState(false);
@@ -143,7 +142,7 @@ function FilesPane({ query, directory, filesDirectory }: { query: string; direct
       setListings((prev) => ({ ...prev, [rel]: data.listing! }));
       setFailed(null);
     } catch (err) {
-      setFailed({ says: saidBy(err, t("codingAgent.workspaceError")), was: "folder", path: rel });
+      setFailed(saidBy(err, t("codingAgent.workspaceError")));
     }
   }, [query, t]);
 
@@ -174,7 +173,7 @@ function FilesPane({ query, directory, filesDirectory }: { query: string; direct
       setFailed(null);
     } catch (err) {
       if (opening.current !== mine) return;
-      setFailed({ says: saidBy(err, t("codingAgent.workspaceError")), was: "file", path: rel });
+      setFailed(saidBy(err, t("codingAgent.workspaceError")));
     } finally {
       if (opening.current === mine) setFileBusy(null);
     }
@@ -195,15 +194,13 @@ function FilesPane({ query, directory, filesDirectory }: { query: string; direct
       });
       const data = await res.json().catch(() => null) as { relPath?: string; error?: string } | null;
       if (!res.ok || typeof data?.relPath !== "string") throw new Error(t("codingAgent.openInFilesFailed"));
-      setFailed((prev) => (prev?.was === "openInFiles" ? null : prev));
       dispatchOpenApp("files", { forceNew: true, meta: { path: data.relPath } });
     } catch (err) {
-      setFailed({ says: saidBy(err, t("codingAgent.openInFilesFailed")), was: "openInFiles" });
+      setFailed(saidBy(err, t("codingAgent.openInFilesFailed")));
     } finally {
       setFilesBusy(false);
     }
   };
-  const again = () => void (failed?.was === "openInFiles" ? openInFiles() : failed?.was === "file" ? openFile(failed.path ?? "") : load(failed?.path ?? ""));
 
   // The tree, flattened in render order: a folder's children follow it while
   // it is open. Depth draws the indent.
@@ -233,7 +230,7 @@ function FilesPane({ query, directory, filesDirectory }: { query: string; direct
           {filesDirectory && <Button small kind="quiet" icon="open_in_new" busy={filesBusy} onClick={() => void openInFiles()} testId="coding-agent-open-in-files">{t("codingAgent.openInFiles")}</Button>}
         </div>
       )}
-      {failed && (!root || !file) && <Unread says={failed.says} again={again} />}
+      {failed && (!root || !file) && <Unread says={failed} again={() => void load("")} />}
       {!root && !failed && <Loading label={t("codingAgent.app.readingFiles")} rows={3} />}
       {root && (
         <div className="co-panes" data-second={file ? "" : undefined}>
@@ -262,7 +259,7 @@ function FilesPane({ query, directory, filesDirectory }: { query: string; direct
             {root.truncated && <p className="co-in k-small">{t("codingAgent.listTruncated")}</p>}
           </div>
           <div className="co-view" data-testid="coding-agent-file-view">
-            {failed && file && <Unread says={failed.says} again={again} />}
+            {failed && file && <Unread says={failed} again={() => void openFile(file.path)} />}
             {!file ? <p className="co-in k-small">{t("codingAgent.pickFile")}</p> : (
               <>
                 <div className="co-bar">

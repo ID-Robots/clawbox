@@ -15,20 +15,15 @@ import type { BrowserLink } from "./use-browser";
  * back for a screen that is missing. What a picture cannot say (closed, out of
  * sight, nothing to open) is said on a card over it, with the way out.
  */
-export default function Home({ link, watched, onWatch, onSettings, onOpenVnc }: {
-  link: BrowserLink;
-  /** The screen being watched: the box's own, or an extra one the box lists (BrowserScreenBar). The app's, so that a look at the settings does not change it. */
-  watched: string;
-  onWatch: (screen: string) => void;
-  onSettings: () => void;
-  onOpenVnc: () => void;
-}) {
+export default function Home({ link, onSettings, onOpenVnc }: { link: BrowserLink; onSettings: () => void; onOpenVnc: () => void }) {
   const { t } = useT();
   const { status, statusReadable, harnessLabel, actionLoading, error, doAction, browserRunning, noRemoteDebugging, closable, starting, agentBrowsing, chromiumInstalled, canRunBrowser } = link;
   // The screen, for the header's own Paste button.
   const vncRef = useRef<VNCHandle>(null);
   const [screen, setScreen] = useState<ScreenState>("connecting");
-  // Open, Close and Paste belong to the box's own browser.
+  // The screen being watched: the box's own, or an extra one the box lists
+  // (BrowserScreenBar). Open, Close and Paste belong to the box's own browser.
+  const [watched, setWatched] = useState(MAIN_SCREEN);
   const onMain = watched === MAIN_SCREEN;
   /** The owner put the card aside to look at the screen under it, for the state the card was about. */
   const [aside, setAside] = useState<string | null>(null);
@@ -80,7 +75,7 @@ export default function Home({ link, watched, onWatch, onSettings, onOpenVnc }: 
         </div>
       </div>
 
-      <BrowserScreenBar screen={watched} onScreen={onWatch} />
+      <BrowserScreenBar screen={watched} onScreen={setWatched} />
       {onMain && (error || !statusReadable) && (
         <div className="br-said">
           {error ? (

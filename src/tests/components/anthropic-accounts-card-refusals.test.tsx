@@ -125,14 +125,4 @@ describe("Remove", () => {
     fireEvent.click(await screen.findByTestId(`anthropic-account-remove-confirm-${WORK}`));
     await waitFor(() => expect(posted()).toHaveLength(1));
   });
-
-  it("takes the keyboard to the question, and back to the menu on Cancel", async () => {
-    render(<AnthropicAccountsCard />);
-    await pick("remove");
-    await screen.findByTestId(`anthropic-account-remove-confirm-${WORK}`);
-    const cancel = screen.getByRole("button", { name: GERMAN["settings.anthropicAccounts.cancel"] });
-    expect(cancel).toHaveFocus();
-    fireEvent.click(cancel);
-    expect(screen.getByTestId(`anthropic-account-menu-${WORK}`)).toHaveFocus();
-  });
 });

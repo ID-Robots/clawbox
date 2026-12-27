@@ -181,26 +181,6 @@ describe("MemoryShardFolders", () => {
     expect(list).toContain(B);
   });
 
-  it("does not call the list unknown over a first read that failed after a folder was added", async () => {
-    const real = globalThis.fetch;
-    const late = deferred();
-    let first = true;
-    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-      if (!first || init?.method || !String(url).endsWith("/memory/sources")) return real(url, init);
-      first = false;
-      await late.promise;
-      return new Response(null, { status: 503 });
-    }));
-    render(<MemoryShardFolders />);
-    await openPicker();
-    fireEvent.click(screen.getByTestId("memory-shard-pick"));
-    await waitFor(() => expect(screen.getByTestId("memory-shard-sources").textContent).toContain(PICKED));
-    const shown = screen.getByTestId("memory-shard-sources").textContent;
-    await act(async () => { late.release(); await new Promise((resolve) => setTimeout(resolve, 20)); });
-    expect(screen.getByTestId("memory-shard-sources").textContent).toBe(shown);
-    expect(screen.queryByTestId("memory-shard-folders-unread")).toBeNull();
-  });
-
   it("tells its host when a write starts and when it is answered, so a control the host owns can wait too", async () => {
     const onBusyChange = vi.fn();
     render(<MemoryShardFolders onBusyChange={onBusyChange} />);

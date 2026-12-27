@@ -23,12 +23,9 @@ export function useSaved(api: string, mayBe: (name: unknown) => boolean, again: 
   /** The box keeps them for its owner: asking again would change nothing. */
   const [notYours, setNotYours] = useState(false);
   const read = useRef(0);
-  /** The reads that have not answered yet. */
-  const reading = useRef(0);
 
   const load = useCallback(async () => {
     const mine = ++read.current;
-    reading.current += 1;
     try {
       const response = await fetch(api, { cache: "no-store" });
       if (mine === read.current) setNotYours(response.status === 403);
@@ -41,8 +38,6 @@ export function useSaved(api: string, mayBe: (name: unknown) => boolean, again: 
       if (mine !== read.current) return;
       setFailed(true);
       setFiles((prev) => prev ?? []);
-    } finally {
-      reading.current -= 1;
     }
   }, [api, mayBe]);
 
@@ -58,13 +53,11 @@ export function useSaved(api: string, mayBe: (name: unknown) => boolean, again: 
       if (!response.ok && response.status !== 404) throw new Error(`HTTP ${response.status}`);
       read.current += 1;
       setFiles((prev) => prev?.filter((entry) => entry.name !== name) ?? prev);
-      // The read just overtaken would have brought more than the one that is gone.
-      if (reading.current > 0) void load();
       return true;
     } catch {
       return false;
     }
-  }, [api, load]);
+  }, [api]);
 
   return { files, failed, notYours, load, remove };
 }

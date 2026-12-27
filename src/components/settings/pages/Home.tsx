@@ -11,7 +11,7 @@ interface Need { id: string; tone: "warn" | "bad"; title: string; help: string; 
 
 /** How the box is, what waits for the owner, and the way to what people look for most. */
 export default function Home({ titleId, state, go, canGo, versions }: PageProps) {
-  const { t, reads, online, ai: { aiProvider, aiSilent, loadAi }, network, figures: { stats, statsFailed }, email: { emailStatus }, channelState } = state;
+  const { t, reads, online, ai: { aiProvider }, network, figures: { stats, statsFailed }, email: { emailStatus }, channelState } = state;
   const disk = stats?.storage?.find((one) => one.mountpoint === "/")?.usePercent ?? 0;
   const memory = stats?.memory?.usedPercent ?? 0;
   const heat = stats?.temperature?.value ?? 0;
@@ -34,16 +34,15 @@ export default function Home({ titleId, state, go, canGo, versions }: PageProps)
   if (versions.ready) needs.push({ id: "update", tone: "warn", title: t("set.home.need.update", { v: versions.ready }), help: t("set.home.need.updateHelp"), does: t("set.home.need.updateDo"), page: "update" });
 
   // Nothing is called well before the box itself has said something.
-  const looking = !reads || (!stats && !statsFailed) || (aiProvider === null && !aiSilent);
-  const silence = statsFailed || aiSilent;
-  const tone: Tone = online === false ? "bad" : needs.length ? "warn" : looking ? "busy" : silence ? "warn" : "good";
-  const headline = online === false ? t("set.home.offline") : needs.length === 1 ? t("set.home.one") : needs.length ? t("set.home.many", { n: needs.length }) : looking ? t("set.home.busy") : silence ? t("set.noAnswer") : t("set.home.good");
-  const about = online === false ? t("set.home.offlineAbout") : needs.length ? t("set.home.needsAbout") : looking ? undefined : silence ? t("set.noAnswerHint") : stats ? t("set.home.uptime", { time: durationWords(stats.overview.uptime, locale) }) : t("set.home.goodAbout");
+  const looking = !reads || (!stats && !statsFailed) || aiProvider === null;
+  const tone: Tone = online === false ? "bad" : needs.length ? "warn" : looking ? "busy" : statsFailed ? "warn" : "good";
+  const headline = online === false ? t("set.home.offline") : needs.length === 1 ? t("set.home.one") : needs.length ? t("set.home.many", { n: needs.length }) : looking ? t("set.home.busy") : statsFailed ? t("set.noAnswer") : t("set.home.good");
+  const about = online === false ? t("set.home.offlineAbout") : needs.length ? t("set.home.needsAbout") : looking ? undefined : statsFailed ? t("set.noAnswerHint") : stats ? t("set.home.uptime", { time: durationWords(stats.overview.uptime, locale) }) : t("set.home.goodAbout");
 
   const network1 = network.connectedSSID ?? (network.ethernet.connected ? t("set.home.wired") : null);
   const strained = disk >= 90 || memory >= 90 || heat > 80;
   const facts: { id: string; name: string; says: string; tone?: Tone; page: PageId }[] = [
-    { id: "ai", name: t("set.home.ai"), page: "ai", says: aiProvider === null ? t(aiSilent ? "set.home.noAnswer" : "set.home.checking") : cutOff ? t("set.home.aiCutOff", { name: aiProvider.providerLabel ?? aiProvider.model ?? "" }) : aiProvider.connected ? aiProvider.providerLabel ?? aiProvider.model ?? "" : t("set.home.noneYet"), tone: aiProvider === null ? undefined : aiProvider.connected && !refused && !cutOff ? "good" : "bad" },
+    { id: "ai", name: t("set.home.ai"), page: "ai", says: aiProvider === null ? t("set.home.checking") : cutOff ? t("set.home.aiCutOff", { name: aiProvider.providerLabel ?? aiProvider.model ?? "" }) : aiProvider.connected ? aiProvider.providerLabel ?? aiProvider.model ?? "" : t("set.home.noneYet"), tone: aiProvider === null ? undefined : aiProvider.connected && !refused && !cutOff ? "good" : "bad" },
     { id: "internet", name: t("set.home.internet"), page: "wifi", says: online === false ? t("set.home.offlineShort") : network1 ?? (network.networkKnown ? t("set.home.offlineShort") : t("set.home.checking")), tone: online === false ? "bad" : network1 ? "good" : undefined },
     { id: "chats", name: t("set.home.chats"), page: "channels", says: connected.length ? connected.map((id) => t(PAGE_NAME[id])).join(", ") : CHANNEL_IDS.some((id) => channelState(id) === "unknown") ? t("set.home.checking") : CHANNEL_IDS.some((id) => channelState(id) === "unreachable") ? t("set.home.noAnswer") : t("set.home.noneYet"), tone: silent.length ? "warn" : connected.length ? "good" : undefined },
     { id: "health", name: t("set.home.health"), page: "system", says: stats ? (disk >= 90 || memory >= 90 ? t("set.home.full") : strained || (stats.cpu?.usage ?? 0) >= 85 ? t("set.home.strained") : t("set.home.calm")) : statsFailed ? t("set.home.noAnswer") : t("set.home.checking"), tone: stats ? (strained ? "warn" : "good") : undefined },
@@ -61,8 +60,7 @@ export default function Home({ titleId, state, go, canGo, versions }: PageProps)
   return (
     <>
       <div className="set-hero" role="status" data-testid="settings-home-verdict" data-tone={tone}>
-        {/* The figures are asked for again by themselves; which AI answers is not. */}
-        <PageHeader id={titleId} title={headline} tone={tone} about={about} action={aiSilent && <Button icon="refresh" onClick={loadAi}>{t("set.tryAgain")}</Button>} />
+        <PageHeader id={titleId} title={headline} tone={tone} about={about} />
       </div>
       {needs.length > 0 && (
         <Section title={t("set.home.needs")} testId="settings-home-needs">

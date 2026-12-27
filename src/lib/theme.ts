@@ -22,15 +22,6 @@ const listeners = new Set<() => void>();
 let held: Theme | null = null;
 /** The person picked one on this page: an answer still on its way from the box is older. */
 let picked = false;
-/** The pick the box has yet to be told of; and whether one is on its way there. */
-let owed: Theme | null = null;
-let saving = false;
-/** The box did not take the last pick: it lasts until this page is loaded again. */
-let unsaved = false;
-/** The device's own setting, held: the listener is on this object and comes off no other. */
-let device: MediaQueryList | null = null;
-/** So long a save may take before the next pick is sent after all. */
-const SAVE_TIMEOUT_MS = 15_000;
 
 export function parseTheme(raw: unknown): Theme {
   return THEMES.find((theme) => theme === raw) ?? DEFAULT_THEME;
@@ -78,38 +69,15 @@ function keep(theme: Theme): void {
   announce();
 }
 
-/** One save at a time: the box keeps what reaches it last, and that has to be the last pick. */
-async function save(): Promise<void> {
-  if (saving) return;
-  saving = true;
-  while (owed) {
-    const theme = owed;
-    owed = null;
-    let took = false;
-    try {
-      took = (await fetch("/setup-api/preferences", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ [THEME_PREFERENCE]: theme }),
-        signal: AbortSignal.timeout(SAVE_TIMEOUT_MS),
-      })).ok;
-    } catch {
-      // No answer is no save.
-    }
-    if (!owed && unsaved === took) {
-      unsaved = !took;
-      announce();
-    }
-  }
-  saving = false;
-}
-
 /** The person's pick: on screen at once, and kept on the box as theirs. */
 export function writeTheme(theme: Theme): void {
   picked = true;
   keep(theme);
-  owed = theme;
-  void save();
+  void fetch("/setup-api/preferences", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ [THEME_PREFERENCE]: theme }),
+  }).catch(() => {});
 }
 
 /** What the box holds for whoever is signed in; no answer changes nothing. */
@@ -135,22 +103,20 @@ function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   if (listeners.size === 1) {
     window.addEventListener("storage", onStorage);
-    device = lightQuery();
-    device?.addEventListener?.("change", announce);
+    lightQuery()?.addEventListener?.("change", announce);
     apply();
   }
   return () => {
     listeners.delete(listener);
     if (listeners.size > 0) return;
     window.removeEventListener("storage", onStorage);
-    device?.removeEventListener?.("change", announce);
+    lightQuery()?.removeEventListener?.("change", announce);
   };
 }
 
-/** The person's choice, the way to change it, and whether the box did not take the last one. Mounting it applies the theme. */
-export function useTheme(): [Theme, (theme: Theme) => void, boolean] {
+/** The person's choice, and the way to change it. Mounting it applies the theme. */
+export function useTheme(): [Theme, (theme: Theme) => void] {
   const theme = useSyncExternalStore(subscribe, readTheme, () => DEFAULT_THEME);
-  const lost = useSyncExternalStore(subscribe, () => unsaved, () => false);
   const set = useCallback((next: Theme) => writeTheme(next), []);
-  return [theme, set, lost];
+  return [theme, set];
 }
