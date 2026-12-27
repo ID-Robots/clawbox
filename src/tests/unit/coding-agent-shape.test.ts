@@ -101,6 +101,20 @@ describe("shapeOf — a team", () => {
     expect(shapeOf({ kind: "team", team: team({ branch: null }) }).id).toBe("lineEach");
   });
 
+  it("is one after another where the runner has one place only, whatever the plan asked for", () => {
+    // coding-team.ts: without a branch of its own a team works in the project's folder, one at a time.
+    const side = "Three separate pages, all at once.";
+    for (const [review, id] of [["each", "lineEach"], ["final", "lineFinal"]] as const) {
+      const shape = shapeOf(shaped(3, review, side, { branch: null }));
+      expect(shape).toMatchObject({ id, said: null });
+      expect(says(shape)).toMatch(/^Each part waits for the one before\./);
+    }
+    expect(shapeOf(shaped(1, "each", "One small step at a time.", { branch: null }))).toMatchObject({ id: "lineEach", said: "One small step at a time." });
+    // Planned a moment ago: a folder project's team is about to get its branch, a code project's never does.
+    expect(shapeOf(shaped(3, "each", side, { branch: null, status: "planning" }))).toMatchObject({ id: "sideEach", said: side });
+    expect(shapeOf(shaped(3, "each", side, { branch: null, status: "planning", projectId: "site" })).id).toBe("lineEach");
+  });
+
   it("does not speak of parts that wait for each other where there is only one", () => {
     expect(says(shapeOf(shaped(1, "each", "", { tasks: [task("t1")] })))).toBe("There is one part. A reviewer looks at it after.");
     expect(shapeOf(shaped(1, "each", "Small enough for one.", { tasks: [task("t1")] })).said).toBe("Small enough for one.");

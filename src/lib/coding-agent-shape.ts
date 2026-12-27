@@ -16,7 +16,7 @@ export type ShapeId = (typeof SHAPE_IDS)[number];
 
 /** What a shape is read from: the app's `Run` and `TeamView` have it all. */
 export type ShapeRun = GraphRun;
-export type ShapeTeam = Pick<GraphTeam, "status" | "tasks" | "shape" | "singleRun"> & { branch?: string | null };
+export type ShapeTeam = Pick<GraphTeam, "status" | "tasks" | "shape" | "singleRun"> & { branch?: string | null; projectId?: string | null };
 export type ShapeSource<R extends ShapeRun = ShapeRun, T extends ShapeTeam = ShapeTeam> =
   | { kind: "team"; team: T }
   /** `runs`: the others on record, among them the ones that came after this one. */
@@ -49,11 +49,15 @@ function teamShape(team: ShapeTeam): AgentShape {
   // Planned as several and folded: the planner's reason was for those, not for the one agent that did them.
   if (team.singleRun) return parts.length > 1 ? shape("teamAsOne", "codingAgent.shapeWhy.folded", null, parts.length) : shape("teamAsOne", undefined, said);
   if (parts.length === 0) return shape(null, team.status === "done" || team.status === "failed" || team.status === "stopped" ? "codingAgent.shapeWhy.noPlan" : "codingAgent.shapeWhy.planning");
-  // No shape on the board: the default team, a reviewer for each task and every task at once that can be. In the project's own folder they take turns.
-  const review = team.shape?.review ?? "each";
+  // No shape on the board: the default team, a reviewer for each task and every task at once that can be.
+  const review = team.shape?.review ?? "each", many = (team.shape?.parallelism ?? 0) > 1;
   if (review === "none") return shape("unreviewed", undefined, said);
-  const side = team.shape?.parallelism ? team.shape.parallelism > 1 : team.branch !== null && independent(parts);
-  return shape(review === "final" ? (side ? "sideFinal" : "lineFinal") : side ? "sideEach" : "lineEach", parts.length === 1 ? "codingAgent.shapeWhy.onePart" : undefined, said);
+  // The runner's rule before the plan's (coding-team.ts, `plannedSlots`): with no branch of its own a team works in the
+  // project's folder, one at a time. While it plans a folder project's has none YET; a code project's never gets one.
+  const turns = team.branch === null && (team.status !== "planning" || Boolean(team.projectId));
+  const side = !turns && (team.shape?.parallelism ? many : independent(parts));
+  // A reason for several at once is not one for taking turns.
+  return shape(review === "final" ? (side ? "sideFinal" : "lineFinal") : side ? "sideEach" : "lineEach", parts.length === 1 ? "codingAgent.shapeWhy.onePart" : undefined, turns && many ? null : said);
 }
 
 /** The outermost loop around the agent names it: its pull request's, then a second look, then its checks. */
