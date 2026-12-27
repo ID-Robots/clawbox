@@ -1531,6 +1531,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // Whether this connection has said what is still open in the conversation on screen, or failed to:
   // until then a message nobody pressed Send on could go out as the answer to a question not drawn yet.
   const [questionsRead, setQuestionsRead] = useState(false)
+  /** The newest asking: one from before a switch away and back says nothing about this one. */
+  const questionsAskedRef = useRef(0)
   // The clock those cards judge their own window against. One timeout at the
   // earliest expiry still ahead of it, never a ticker — an idle chat with a
   // card on screen must not re-render once a second on a Jetson. The same
@@ -3535,11 +3537,12 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           // waiting for and this frame must not sit in front of it — and
           // because every frame added ahead of the history read shifts the
           // interleaving of a turn that is already in flight.
+          const asked = ++questionsAskedRef.current
           void loadPendingQuestions(wsRequest, boundKey, (pending, forKey) => {
             if (forKey !== sessionKeyRef.current) return
             setQuestions(prev => questionsAfterReplay(prev, pending))
           }, { signal: controller.signal }).finally(() => {
-            if (!controller.signal.aborted && boundKey === sessionKeyRef.current) setQuestionsRead(true)
+            if (!controller.signal.aborted && asked === questionsAskedRef.current) setQuestionsRead(true)
           })
         },
         reject: (err: Error) => {
@@ -4805,11 +4808,12 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       setApprovals(prev => approvalsAfterReplay(prev, replay))
     }, { signal: connectionSignal })
     setQuestionsRead(false)
+    const asked = ++questionsAskedRef.current
     void loadPendingQuestions(wsRequest, key, (pending, forKey) => {
       if (forKey !== sessionKeyRef.current) return
       setQuestions(prev => questionsAfterReplay(prev, pending))
     }, { signal: connectionSignal }).finally(() => {
-      if (!connectionSignal?.aborted && key === sessionKeyRef.current) setQuestionsRead(true)
+      if (!connectionSignal?.aborted && asked === questionsAskedRef.current) setQuestionsRead(true)
     })
     lastSentThinkingRef.current = undefined
     setSessionEpoch(e => e + 1)

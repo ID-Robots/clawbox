@@ -53,7 +53,7 @@ class FakeGatewayWs {
   }
   /** What `question.list` answers, and a hold on it. */
   static open: unknown[] = [];
-  static heldLists: Array<() => void> | null = null;
+  static heldLists: Array<(ok?: boolean) => void> | null = null;
   send(raw: string) {
     const frame = JSON.parse(raw) as { type: string; id: string; method: string; params: { message?: string; idempotencyKey?: string } };
     if (frame.type !== "req") return;
@@ -61,8 +61,8 @@ class FakeGatewayWs {
     if (frame.method === "chat.send") { sends.push(frame.params.message ?? ""); runs.push(frame.params.idempotencyKey ?? ""); }
     const payload = frame.method === "connect" ? { snapshot: { sessionDefaults: { mainSessionKey: "agent:main:main" } } }
       : frame.method === "chat.send" ? { runId: "r1", status: "started" } : { messages: [], questions: [] };
-    const answer = () => this.emit({ type: "res", id: frame.id, ok: true, payload: frame.method === "question.list" ? { questions: FakeGatewayWs.open } : payload });
-    if (frame.method === "question.list" && FakeGatewayWs.heldLists) FakeGatewayWs.heldLists.push(answer); else setTimeout(answer, 0);
+    const answer = (ok = true) => this.emit({ type: "res", id: frame.id, ok, ...(ok ? {} : { error: { code: "INTERNAL", message: "no" } }), payload: frame.method === "question.list" ? { questions: FakeGatewayWs.open } : payload });
+    if (frame.method === "question.list" && FakeGatewayWs.heldLists) FakeGatewayWs.heldLists.push(answer); else setTimeout(() => answer(), 0);
   }
   close() { this.readyState = 3; }
   addEventListener() {}
@@ -243,6 +243,30 @@ describe("a question the chat does not know of yet", () => {
     expect(screen.getByTestId("chat-ask-user")).toBeInTheDocument();
     expect(methods).not.toContain("question.resolve");
     expect(sends).toEqual(["hello"]);
+  });
+
+  it("asked for again after a switch to another tab and back, a failed older read lets no Fix out in the popup", async () => {
+    FakeGatewayWs.open = [question()]; FakeGatewayWs.heldLists = [];
+    openclawBox();
+    render(<><FixButton warning="disk" state={state} /><ChatPopup isOpen onClose={() => {}} /></>);
+    await waitFor(() => expect(FakeGatewayWs.heldLists!.length).toBeGreaterThan(0));
+    const lists = () => FakeGatewayWs.heldLists!.length;
+    fireEvent.click(screen.getByTestId("chat-new-tab"));
+    await waitFor(() => expect(screen.getAllByTestId("chat-tab").length).toBeGreaterThan(1));
+    await settle();
+    const before = lists();
+    fireEvent.click(screen.getAllByTestId("chat-tab").find((one) => one.getAttribute("data-session-key") === "agent:main:main")!);
+    await waitFor(() => expect(lists()).toBeGreaterThan(before));
+    fireEvent.click(screen.getByTestId("settings-fix-disk"));
+    await settle();
+    await act(async () => { FakeGatewayWs.heldLists!.slice(0, before).forEach((go) => go(false)); });
+    await settle(300);
+    expect(sends).toHaveLength(0);
+    await act(async () => { FakeGatewayWs.heldLists!.slice(before).forEach((go) => go()); });
+    await screen.findByTestId("chat-ask-user");
+    await settle(200);
+    expect(sends).toHaveLength(0);
+    expect(kept()).toHaveLength(1);
   });
 
   it("found after a reconnect, it gets no Fix that was queued in the popup before the drop", async () => {
