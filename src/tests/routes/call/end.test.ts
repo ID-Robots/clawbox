@@ -78,6 +78,17 @@ describe("ending the call that is up", () => {
     expect(later.answer).toBeUndefined();
   });
 
+  it("still takes the word of a page whose goodbye was a long one, whoever else asks meanwhile", async () => {
+    hold(LAPTOP);
+    await pass();
+    const asked = end();
+    await pass(CALL_GRACE_MS + 1_000);
+    hold(PHONE);
+    await over(LAPTOP);
+    await pass();
+    expect(asked.answer).toEqual({ ended: true, already: false });
+  });
+
   it("ends neither of two calls on two screens", async () => {
     const laptop = hold(LAPTOP);
     const phone = hold(PHONE);
