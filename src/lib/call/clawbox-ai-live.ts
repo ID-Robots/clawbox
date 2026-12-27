@@ -185,7 +185,7 @@ function load(service: Service): Promise<void> {
  * Whether live calls through ClawBox AI are there, and what is left. Undefined
  * without the service, the sign-in or cloud AI; null while the service has not
  * answered. Waits at most `waitMs`, counted from when the question went out: for
- * a service that had live calls the last time, or was never asked (`firstWaitMs`).
+ * a service that had live calls the last time; `firstWaitMs` for any other.
  */
 export async function readClawboxAiLive({ fresh = false, maxAgeMs = Infinity, waitMs = 0, firstWaitMs = waitMs }: { fresh?: boolean; maxAgeMs?: number; waitMs?: number; firstWaitMs?: number } = {}): Promise<ClawboxAiLive | null | undefined> {
   if (await isCloudAiLocked()) return undefined;
@@ -198,7 +198,7 @@ export async function readClawboxAiLive({ fresh = false, maxAgeMs = Infinity, wa
   const service = (mine.service ??= { token, live: undefined, answered: false, at: 0, ttl: 0, loading: null, since: 0 });
   if (service.answered && Date.now() - service.at < Math.min(service.ttl, maxAgeMs)) return service.live;
   const loading = service.loading ?? load(service);
-  const patience = !service.answered ? firstWaitMs : service.live ? waitMs : 0;
+  const patience = service.live ? waitMs : firstWaitMs;
   const wait = service.since + patience - Date.now();
   if (wait > 0) await Promise.race([loading, sleep(wait)]);
   return service.answered ? service.live : null;

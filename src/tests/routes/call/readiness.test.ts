@@ -320,6 +320,14 @@ describe("live calls through ClawBox AI", () => {
     expect(await settled()).toMatchObject({ engine: "simple" });
   });
 
+  it("are there at once after a service in trouble has recovered, for the owner who chose them", async () => {
+    store.set("call_engine", "clawbox-ai-live");
+    service.before = () => { throw new Error("down"); };
+    expect(await settled()).toMatchObject({ engine: null, reason: "try_later" });
+    service.before = () => {};
+    expect(await (await ask("sessionKey=agent%3Amain%3Amain&fresh=1")).json()).toMatchObject({ engine: "clawbox-ai-live" });
+  });
+
   it("keep the owner's choice, and say why it cannot be used", async () => {
     store.set("call_engine", "clawbox-ai-live");
     expect(await settled()).toMatchObject({ engine: "clawbox-ai-live" }); // also with ChatGPT ready
