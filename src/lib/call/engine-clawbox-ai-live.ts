@@ -31,8 +31,9 @@ export const DELEGATION_ANSWER_MAX_MS = 5 * 60_000;
 const WORDS_QUIET_MS = 500;
 const WORDS_MIN_MS = 300;
 const WORDS_MAX_MS = 3_000;
-/** Silence this long, by the provider's own clock, ends a stretch of speech. */
+/** Silence this long, by the provider's own clock, ends a stretch of speech, unless it falls inside a sentence nobody else spoke into. */
 const NEW_STRETCH_MS = 1_000;
+const SENTENCE_END = /[.!?…。！？]\s*$/;
 /** A short answer ("yes", "the second one") means nothing without what it answers. */
 const NEEDS_CONTEXT_CHARS = 40;
 const CONTEXT_CHARS = 240;
@@ -146,7 +147,7 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     const endMs = typeof event.end_ms === "number" ? event.end_ms : startMs;
     if (role === "user") ownerHeardAt = Date.now();
     const last = runs.findLast((run) => run.role === role);
-    if (last && startMs - last.endMs < NEW_STRETCH_MS) {
+    if (last && (startMs - last.endMs < NEW_STRETCH_MS || (last === runs.at(-1) && !SENTENCE_END.test(last.text)))) {
       last.text += text;
       last.endMs = endMs;
     } else runs.push({ role, text, at: Date.now(), endMs, sent: 0 });

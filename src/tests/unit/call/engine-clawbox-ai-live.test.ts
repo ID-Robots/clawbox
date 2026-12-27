@@ -325,3 +325,19 @@ it("puts the pieces of what was said together, each side for itself, for the car
   heard("What time is it?", 9_000);
   expect(engine.heard?.().map(({ role, text }) => [role, text])).toEqual([["assistant", "Good morning."], ["user", "Hello there."], ["user", "What time is it?"]]);
 });
+
+it("a pause inside a sentence does not break it in two", async () => {
+  const { engine, connect } = setup();
+  await connect();
+  // The times of a real call: spelling a name out leaves the voice's clock 2.6 s behind.
+  spoken(" Let me check.", 13_000);
+  spoken(" The hostname is nanolab2-s0527", 21_800);
+  spoken(",", 25_600);
+  spoken(" and it has about 398 gigabytes free.", 26_000);
+  heard("Thank you.", 30_000);
+  expect(engine.heard?.().map(({ role, text }) => [role, text])).toEqual([
+    ["assistant", "Let me check."],
+    ["assistant", "The hostname is nanolab2-s0527, and it has about 398 gigabytes free."],
+    ["user", "Thank you."],
+  ]);
+});
