@@ -310,6 +310,38 @@ describe("the desktop card, dragged", () => {
   });
 });
 
+describe("the phone's buttons", () => {
+  const row = () => screen.getByTestId("call-end").parentElement!.parentElement!;
+  const shown = () => Array.from(row().children, (cell) => cell.querySelector("button")?.getAttribute("data-testid"));
+
+  it("stand in the middle as a group, End and Mute as a pair where there is no Speaker", async () => {
+    phone = true;
+    await mountChat().call();
+    expect(shown()).toEqual(["call-end", "call-mute"]);
+    expect(row().style.justifyContent).toBe("center");
+    // The words may take two lines in some languages: they are one line high all the same.
+    const words = () => (screen.getByTestId("call-mute").nextElementSibling as HTMLElement);
+    expect([words().textContent, words().style.height]).toEqual(["Mute", "18px"]);
+    const before = row().style.cssText;
+    fireEvent.click(screen.getByTestId("call-mute"));
+    expect([words().textContent, words().style.height]).toEqual(["Unmute", "18px"]);
+    expect(row().style.cssText).toBe(before);
+  });
+
+  it("are three with a Speaker, End in the middle", async () => {
+    phone = true;
+    const device = (deviceId: string, label: string) => ({ kind: "audiooutput", deviceId, label });
+    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia, enumerateDevices: async () => [device("a", "Earpiece"), device("b", "Speakerphone")] }, configurable: true });
+    Object.defineProperty(HTMLMediaElement.prototype, "setSinkId", { value: vi.fn(async () => {}), configurable: true });
+    try {
+      await mountChat().call();
+      await screen.findByTestId("call-speaker");
+      expect(shown()).toEqual(["call-speaker", "call-end", "call-mute"]);
+      expect(row().style.justifyContent).toBe("center");
+    } finally { delete (HTMLMediaElement.prototype as { setSinkId?: unknown }).setSinkId; }
+  });
+});
+
 describe("the Speaker button", () => {
   it("starts every call switched off: each call has its own sound", async () => {
     phone = true;

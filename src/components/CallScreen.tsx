@@ -186,13 +186,14 @@ export default function CallScreen({ call, name }: CallViewProps) {
         )}
       </div>
       {live && (
-        <div style={{ position: "relative", flexShrink: 0, width: "100%", maxWidth: 420, display: "grid", gridTemplateColumns: "1fr 1fr 1fr", justifyItems: "center", padding: "0 12px", boxSizing: "border-box" }}>
-          {/* End is in the middle and Mute on the right with or without Speaker: a thumb finds them blind. */}
-          {speaker.available ? (
+        <div style={{ position: "relative", flexShrink: 0, width: "100%", display: "grid", gridAutoFlow: "column", gridAutoColumns: "minmax(0, 116px)", justifyContent: "center" }}>
+          {/* The buttons there are, in the middle as a group: columns of one width, 40 px between the
+              buttons (less on a narrow phone), so no word under them moves anything. */}
+          {speaker.available && (
             <CallRoundButton label={tr("call.speaker", "Speaker")} size={76} tone={speaker.on ? "on" : "glass"} pressed={speaker.on} showLabel onClick={() => void speaker.toggle()} testId="call-speaker">
               <SpeakerIcon size={30} />
             </CallRoundButton>
-          ) : <span aria-hidden="true" />}
+          )}
           <CallRoundButton label={tr("call.end", "End")} size={76} tone="end" showLabel onClick={call.hangUp} testId="call-end">
             <HangUpIcon size={36} />
           </CallRoundButton>
