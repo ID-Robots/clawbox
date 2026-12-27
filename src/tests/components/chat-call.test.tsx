@@ -16,7 +16,8 @@ import { FakeGatewaySocket, FakeMic, FakePeer, fakeTalkGateway } from "@/tests/h
 /** The simple engine without its microphone and voice: a test says the words itself. */
 let say: SimpleCallOptions["sendTurn"];
 const interrupt = vi.fn();
-vi.mock("@/lib/call/engine-simple", () => ({
+vi.mock("@/lib/call/engine-simple", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/call/engine-simple")>()),
   createSimpleCallEngine: (options: SimpleCallOptions): CallEngine => {
     say = options.sendTurn;
     return { id: "simple", fullDuplex: false, start: async () => {}, setMuted() {}, interrupt, outputLevel: () => 0, stop: async () => {} };
@@ -215,6 +216,82 @@ describe.each([["phone", true, "call-screen"], ["desktop", false, "call-card"]])
     expect(screen.getByRole("alert").textContent).toBe("The call connection was lost.");
     fireEvent.click(screen.getByTestId(small ? "call-error-close" : "call-failure-close"));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull(), { timeout: 3_000 });
+  });
+});
+
+describe.each([["phone", true], ["desktop", false]])("a live call through ClawBox AI on a %s", (_where, small) => {
+  const LIVE: Partial<CallReadiness> = {
+    engine: "clawbox-ai-live", available: { "openclaw-live": false, simple: true },
+    clawboxAi: { available: true, reason: null, resetsAt: null, planSeconds: 780, creditSeconds: 0, nextCallSeconds: 780, call: null },
+  };
+  let secondsLeft: number;
+  let started: () => Response;
+  const sent: string[] = [];
+
+  beforeEach(() => {
+    phone = small;
+    readiness = LIVE;
+    secondsLeft = 725;
+    started = () => Response.json({ id: "lc_1", sdp: "v=0 answer" }, { status: 201 });
+    sent.length = 0;
+    const base = doFetch.getMockImplementation()!;
+    doFetch.mockImplementation(async (url: URL | string, init?: RequestInit) => {
+      const path = String(url);
+      if (!path.includes("/clawbox-ai/")) return base(url, init);
+      sent.push(path.split("/clawbox-ai/")[1]);
+      if (path.endsWith("/start")) return started();
+      if (path.endsWith("/end")) return Response.json({ status: "ended" });
+      return Response.json({ live: { ...LIVE.clawboxAi, available: false, reason: "call_active", call: { id: "lc_1", secondsLeft, capped: false } } });
+    });
+  });
+
+  it("shows the minutes left before and during the call, by the service's count, and ends it there", async () => {
+    let connect: (() => void) | null = null;
+    const base = doFetch.getMockImplementation()!;
+    doFetch.mockImplementation(async (url: URL | string, init?: RequestInit) => {
+      if (String(url).endsWith("/start")) await new Promise<void>((resolve) => { connect = resolve; });
+      return base(url, init);
+    });
+    mountChat();
+    const button = await screen.findByTestId("chat-call");
+    expect(button.getAttribute("aria-label")).toBe("Call Nova");
+    expect(button.title).toBe("Call Nova · 13 min left");
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.getByTestId("call-time-left").textContent).toBe("13 min left"));
+    expect(screen.getByTestId("call-status").textContent).toBe("Connecting…");
+    await waitFor(() => expect(connect).not.toBeNull());
+    await act(async () => { connect?.(); });
+    await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Say hello"));
+    await waitFor(() => expect(screen.getByTestId("call-time-left").textContent).toBe("12 min left"));
+    fireEvent.click(screen.getByTestId("call-end"));
+    expect(screen.queryByTestId("call-time-left")).toBeNull();
+    await waitFor(() => expect(sent.filter((path) => path === "end")).toHaveLength(1));
+    expect(sent.filter((path) => path === "start")).toHaveLength(1);
+    expect((await screen.findByTestId("call-ended-card")).textContent).toContain("Live call (ClawBox AI)");
+  });
+
+  it("says so in the last minute", async () => {
+    secondsLeft = 59;
+    const chat = mountChat();
+    await chat.call();
+    await waitFor(() => expect(screen.getByTestId("call-time-left").textContent).toBe("Less than a minute left"));
+  });
+
+  it.each([
+    ["limit", "2026-12-31T09:00:00.000Z", "Your live call minutes for this week are used up. They come back on December 31."],
+    ["limit_reached", undefined, "Your ClawBox AI allowance for live calls is used up."],
+    ["call_active", undefined, "A live call is already open on your ClawBox AI account, or the last one is still ending. Try again in a moment."],
+    ["clawai_sign_in", undefined, "Sign in to ClawBox AI once more in Settings → AI, then call again."],
+    ["email_unconfirmed", undefined, "Confirm the email address of your ClawBox AI account, then call again."],
+    ["try_later", undefined, "Live calls through ClawBox AI can't start right now. Try again later."],
+  ])("says in plain words why it was refused: %s", async (code, detail, text) => {
+    started = () => Response.json({ error: "x", code, detail }, { status: 429 });
+    mountChat();
+    fireEvent.click(await screen.findByTestId("chat-call"));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(text));
+    // No price and nothing to buy: the words are the same inside every app.
+    expect(text).not.toMatch(/€|\$|EUR|upgrade|plan|buy/i);
+    expect(mics.flatMap((mic) => mic.tracks).every((track) => track.readyState === "ended")).toBe(true);
   });
 });
 
@@ -619,6 +696,35 @@ describe("Settings → Voice → Calls", () => {
     render(<CallSettings />);
     await waitFor(() => expect(screen.getByTestId("call-readiness").textContent).toContain("need ChatGPT sign-in"));
     expect(screen.getByTestId("call-insecure").textContent).toContain("https");
+  });
+
+  it("shows the minutes of live calls through ClawBox AI and lets the owner choose them, only on a box whose service has them", async () => {
+    const values = () => [...screen.getByTestId("call-engine").querySelectorAll("option")].map((option) => option.value);
+    const clawboxAi = { available: true, reason: null, resetsAt: null, planSeconds: 780, creditSeconds: 3_000, nextCallSeconds: 2_000, call: null };
+    readiness = { engine: "clawbox-ai-live", clawboxAi };
+    const { unmount } = render(<CallSettings />);
+    await waitFor(() => expect(screen.getByTestId("call-clawbox-ai").textContent).toBe("Live calls through ClawBox AI: 13 min left. Your credits cover 50 min more."));
+    expect(screen.getByTestId("call-readiness").textContent).toBe("Ready. A call would use: Live call (ClawBox AI).");
+    expect(values()).toEqual(["auto", "openclaw-live", "clawbox-ai-live", "simple"]);
+    fireEvent.change(screen.getByTestId("call-engine"), { target: { value: "clawbox-ai-live" } });
+    await waitFor(() => expect(posted).toEqual([{ engine: "clawbox-ai-live" }]));
+    unmount();
+
+    // Used up: said in words, and no longer offered as a choice.
+    readiness = { engine: "simple", clawboxAi: { ...clawboxAi, available: false, reason: "limit", resetsAt: "2026-12-31T09:00:00.000Z" } };
+    const used = render(<CallSettings />);
+    await waitFor(() => expect(screen.getByTestId("call-clawbox-ai").textContent).toBe("Your live call minutes for this week are used up. They come back on December 31."));
+    expect(values()).toEqual(["auto", "openclaw-live", "simple"]);
+    used.unmount();
+
+    for (const none of [undefined, null]) {
+      readiness = { clawboxAi: none };
+      const today = render(<CallSettings />);
+      await waitFor(() => expect(screen.getByTestId("call-readiness").textContent).toContain("Ready"));
+      expect(document.body.textContent).not.toContain("ClawBox AI");
+      expect(values()).toEqual(["auto", "openclaw-live", "simple"]);
+      today.unmount();
+    }
   });
 
   it("does not offer the live call where it can never work", async () => {

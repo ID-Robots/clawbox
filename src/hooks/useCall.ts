@@ -23,6 +23,7 @@ import {
   type CallTurnAnswer,
   type CallVoice,
 } from "@/lib/call/engine";
+import { createClawboxAiLiveEngine } from "@/lib/call/engine-clawbox-ai-live";
 import { createOpenclawLiveEngine } from "@/lib/call/engine-openclaw-live";
 import { createSimpleCallEngine } from "@/lib/call/engine-simple";
 import { createCallTones, type CallTones } from "@/lib/call/tones";
@@ -54,9 +55,9 @@ export interface CallHost {
    * chosen another one on a page this one has not heard from. `refused` when
    * their choice cannot be used: it is never swapped for another engine. Null
    * when the box does not say, no `engine` while it has not picked one: the
-   * engine on the button is tried.
+   * engine on the button is tried. `left`: the live seconds the plan has.
    */
-  engineNow?(sessionKey: string): Promise<{ engine?: CallEngineId; voice: CallVoice; clears?: number } | { refused: CallErrorCode } | null>;
+  engineNow?(sessionKey: string): Promise<{ engine?: CallEngineId; voice: CallVoice; clears?: number; left?: number } | { refused: CallErrorCode; detail?: string } | null>;
   /** A turn the call sent has settled in `sessionKey`. */
   onTurnSettled?(sessionKey: string): void;
   onEnded(call: EndedCall): void;
@@ -84,6 +85,8 @@ export interface CallControls {
   fullDuplex: boolean;
   /** The assistant waits for the owner's first words: the screen says so. */
   sayHello: boolean;
+  /** How long a call through ClawBox AI may still go on, as last counted there; null on the others. */
+  secondsLeft: number | null;
   /** The last failure, until the owner closes it or calls again: 1.5 s is no time to read a sentence. */
   failure: { code: CallErrorCode; detail?: string } | null;
   dismissFailure(): void;
@@ -122,16 +125,12 @@ function defaultEngine(id: CallEngineId, { gateway, voice, host }: EngineParts):
     if (!gateway) throw new CallError("network", "no gateway");
     return createOpenclawLiveEngine({ gateway, voice });
   }
-  if (id === "simple") {
-    return createSimpleCallEngine({
-      gateway,
-      sendTurn: (turn) => host.sendTurn(turn),
-      onTurnSettled: (key) => host.onTurnSettled?.(key),
-      newId: uuid,
-    });
-  }
-  // `clawbox-ai-live` is a reserved id with nothing behind it.
-  throw new CallError("no_engine");
+  return (id === "simple" ? createSimpleCallEngine : createClawboxAiLiveEngine)({
+    gateway,
+    sendTurn: (turn) => host.sendTurn(turn),
+    onTurnSettled: (key) => host.onTurnSettled?.(key),
+    newId: uuid,
+  });
 }
 
 interface LiveCall {
@@ -156,6 +155,7 @@ export function useCall(options: UseCallOptions): CallControls {
   const [engine, setEngine] = useState<CallEngineId | null>(null);
   const [fullDuplex, setFullDuplex] = useState(true);
   const [sayHello, setSayHello] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const [failure, setFailure] = useState<CallControls["failure"]>(null);
   const callRef = useRef<LiveCall | null>(null);
   const phaseRef = useRef(state.phase);
@@ -195,7 +195,7 @@ export function useCall(options: UseCallOptions): CallControls {
         voiceSessionId: call.engine?.voiceSessionId ?? null,
         startedAt: call.startedAt,
         durationMs: Math.max(0, at - call.startedAt),
-        lines: call.lines,
+        lines: call.engine?.heard?.() ?? call.lines,
       });
     }
     // Last: the microphone is closed, and nothing waits for it.
@@ -242,6 +242,7 @@ export function useCall(options: UseCallOptions): CallControls {
     callRef.current = call;
     setEngine(engineId);
     setSayHello(false);
+    setSecondsLeft(null);
     dispatch({ type: "press", at: startedAt });
     const mine = () => callRef.current === call;
     const stopIf = (how: Parameters<typeof finish>[0]) => { if (mine()) finish(how); };
@@ -274,6 +275,7 @@ export function useCall(options: UseCallOptions): CallControls {
         case "greeting": setSayHello(!event.spoken); return;
         case "error": finish({ code: event.code, detail: event.detail }); return;
         case "closed": finish({ reason: "closed" }); return;
+        case "left": setSecondsLeft(event.seconds); return;
         case "usage": return;
       }
     };
@@ -304,7 +306,8 @@ export function useCall(options: UseCallOptions): CallControls {
       // Nothing has left the page yet: the engine that hears it is decided here.
       const now = await asked;
       if (!mine()) return;
-      if (now && "refused" in now) { finish({ code: now.refused }); return; }
+      if (now && "refused" in now) { finish({ code: now.refused, detail: now.detail }); return; }
+      if (now?.left !== undefined) setSecondsLeft(now.left);
       if (now?.engine) {
         call.engineId = now.engine;
         setEngine(now.engine);
@@ -420,9 +423,9 @@ export function useCall(options: UseCallOptions): CallControls {
 
   return useMemo(
     () => ({
-      state, engine, fullDuplex, sayHello, failure,
+      state, engine, fullDuplex, sayHello, secondsLeft, failure,
       dismissFailure, start, hangUp, hangUpIn, toggleMute, setMinimised, interrupt, outputLevel, output,
     }),
-    [state, engine, fullDuplex, sayHello, failure, dismissFailure, start, hangUp, hangUpIn, toggleMute, setMinimised, interrupt, outputLevel, output],
+    [state, engine, fullDuplex, sayHello, secondsLeft, failure, dismissFailure, start, hangUp, hangUpIn, toggleMute, setMinimised, interrupt, outputLevel, output],
   );
 }

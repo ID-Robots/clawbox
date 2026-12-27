@@ -65,6 +65,8 @@ export interface ChatCall {
   /** A call is up, or its end is still on screen: the button waits. */
   busy: boolean;
   label: string;
+  /** The label, and the live minutes a call would have where they are counted. */
+  title: string;
   start: () => void;
   /**
    * The chat is deleting or clearing this conversation: a call placed in it
@@ -124,10 +126,11 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
       try {
         const now = await askCallReadiness(sessionKey, { signal: stop.signal });
         if (!now) return null;
-        if (!now.engine && now.reason) return { refused: now.reason };
+        const { clawboxAi } = now;
+        if (!now.engine && now.reason) return { refused: now.reason, detail: clawboxAi?.resetsAt ?? undefined };
         // Still asking its gateway: an engine chosen by name is the one to try.
         const engine = now.engine ?? (now.preference === "auto" ? undefined : now.preference);
-        return { engine, voice: now.voice, clears: now.clears };
+        return { engine, voice: now.voice, clears: now.clears, ...(engine === "clawbox-ai-live" && clawboxAi ? { left: clawboxAi.nextCallSeconds } : {}) };
       } finally { clearTimeout(timer); }
     },
     // Only the conversation on screen is read again; another one is read when it is opened.
@@ -170,11 +173,13 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     [messages, ended, activeKey],
   );
   const label = tr("call.start", "Call {name}", { name });
+  const left = readiness?.engine === "clawbox-ai-live" ? readiness.clawboxAi?.nextCallSeconds : undefined;
 
   return {
     available: isOwner && ready && canCall && Boolean(readiness?.engine),
     busy: call.state.phase !== "idle",
     label,
+    title: left === undefined ? label : `${label} · ${tr("call.minutesLeft", "{minutes} min left", { minutes: Math.floor(left / 60) })}`,
     start: startCall,
     hangUpIn: endIn,
     view: phone ? <CallScreen call={call} name={called} /> : <CallCard call={call} name={called} />,
@@ -197,7 +202,7 @@ export function CallButton({ call, large = false }: {
       onClick={call.start}
       disabled={call.busy}
       aria-label={call.label}
-      title={call.label}
+      title={call.title}
       data-testid="chat-call"
       className="chat-tool chat-call"
       style={large ? { width: 44, height: 44, borderRadius: 12 } : undefined}

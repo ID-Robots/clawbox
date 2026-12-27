@@ -15,6 +15,7 @@ import {
   ShrinkIcon,
   useCallFailureText,
   useCallStatus,
+  useCallTimeLeft,
   type CallViewProps,
 } from "@/components/CallParts";
 import { isCallLive } from "@/lib/call/call-state";
@@ -104,6 +105,7 @@ export default function CallCard(props: CallViewProps) {
 function Card({ call, name }: CallViewProps) {
   const tr = useTr();
   const status = useCallStatus(call);
+  const timeLeft = useCallTimeLeft(call);
   const errorText = useCallFailureText(call);
   const { state } = call;
   const { ref, onPointerDown, place } = useDraggable(`${state.phase} ${state.minimised}`);
@@ -156,6 +158,7 @@ function Card({ call, name }: CallViewProps) {
           <div style={{ fontSize: 15, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", paddingRight: 28 }}>{name}</div>
           {state.phase !== "idle" && <CallTimer state={state} style={{ display: "block", fontSize: 22, fontWeight: 500, lineHeight: 1.3 }} />}
           <div role="status" data-testid="call-status" style={{ fontSize: 13, color: "rgba(255,255,255,0.8)", minHeight: 18 }}>{status}</div>
+          {timeLeft && <div data-testid="call-time-left" style={{ fontSize: 12.5, color: "rgba(255,255,255,0.65)" }}>{timeLeft}</div>}
         </div>
         {live ? (
           <button type="button" onClick={() => call.setMinimised(true)} aria-label={tr("call.minimise", "Minimise")} title={tr("call.minimise", "Minimise")} className="call-focus" data-testid="call-minimise" style={{ ...SMALL_BUTTON, position: "absolute", top: 10, right: 10 }}>

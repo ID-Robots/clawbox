@@ -1,0 +1,316 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { FakeClawboxAiLive, LIVE_BASE } from "@/tests/helpers/fake-clawbox-ai-live";
+
+/** /setup-api/call/clawbox-ai/{state,start,end}: the box's half of a live call on its ClawBox AI plan. */
+
+const TOKEN = "claw_box_token_for_tests";
+const OFFER = "v=0\r\no=- 1 2 IN IP4 192.0.2.7\r\ns=private-sdp\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
+
+const owner = vi.fn();
+const token = vi.fn();
+const store = new Map<string, unknown>();
+vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: async () => owner() }));
+vi.mock("@/lib/harness/credentials", () => ({ resolveClawaiEntitlementToken: async () => token() }));
+vi.mock("@/lib/config-store", () => ({
+  get: async (key: string) => store.get(key),
+  getKnown: async (key: string) => ({ value: store.get(key), known: true }),
+  set: async (key: string, value: unknown) => { store.set(key, value); },
+}));
+
+import { POST as endRoute } from "@/app/setup-api/call/clawbox-ai/end/route";
+import { POST as startRoute } from "@/app/setup-api/call/clawbox-ai/start/route";
+import { GET as stateRoute } from "@/app/setup-api/call/clawbox-ai/state/route";
+import { readClawboxAiLive, resetClawboxAiLive } from "@/lib/call/clawbox-ai-live";
+import { CLAWBOX_AI_CALL_GONE_MS } from "@/lib/call/engine";
+
+let service: FakeClawboxAiLive;
+const said: string[] = [];
+
+const headers = (extra: Record<string, string> = {}) => ({ host: "box.example", origin: "https://box.example", ...extra });
+const url = (path: string) => `https://box.example/setup-api/call/clawbox-ai/${path}`;
+/** Everything the browser gets is kept, to look for the token in. */
+const heard = async (res: Response) => {
+  const text = await res.clone().text();
+  said.push(text, JSON.stringify([...res.headers]));
+  return res;
+};
+const start = async (body = OFFER, extra: Record<string, string> = {}, signal?: AbortSignal) =>
+  heard(await startRoute(new NextRequest(url("start"), { method: "POST", headers: headers({ "content-type": "application/sdp", ...extra }), body, signal })));
+const end = async (id: unknown, extra: Record<string, string> = {}) =>
+  heard(await endRoute(new Request(url("end"), { method: "POST", headers: headers({ "content-type": "application/json", ...extra }), body: JSON.stringify({ id }) })));
+const state = async (call?: string, extra: Record<string, string> = {}) =>
+  heard(await stateRoute(new Request(url(`state${call ? `?call=${call}` : ""}`), { headers: { host: "box.example", ...extra } })));
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubEnv("CLAWBOX_AI_PROXY_URL", `${LIVE_BASE}/`);
+  resetClawboxAiLive();
+  store.clear();
+  said.length = 0;
+  owner.mockReturnValue(true);
+  token.mockReturnValue(TOKEN);
+  service = new FakeClawboxAiLive(TOKEN);
+  vi.stubGlobal("fetch", vi.fn(service.fetch));
+  // The real one keeps its own clock.
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const limit = new AbortController();
+    setTimeout(() => limit.abort(new DOMException("timed out", "TimeoutError")), ms);
+    return limit.signal;
+  });
+  for (const level of ["log", "info", "warn", "error", "debug"] as const) {
+    vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { said.push(args.map(String).join(" ")); });
+  }
+});
+afterEach(() => {
+  resetClawboxAiLive();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  // Whatever a test did: neither the token nor the page's offer left the box's server.
+  expect(said.join("\n")).not.toContain(TOKEN);
+  expect(said.join("\n")).not.toContain("private-sdp");
+});
+
+describe("who may ask", () => {
+  it("is the owner on this box's own page, for all three", async () => {
+    owner.mockReturnValue(false);
+    for (const res of [await start(), await end("lc_1"), await state()]) expect(res.status).toBe(403);
+    owner.mockReturnValue(true);
+    const elsewhere = { origin: "https://evil.example" };
+    for (const res of [await start(OFFER, elsewhere), await end("lc_1", elsewhere), await state(undefined, elsewhere)]) expect(res.status).toBe(403);
+    expect(service.requests).toEqual([]);
+  });
+
+  it("sends an offer on only if it is SDP of at most 64 KB, and never past the owner's other choice or the local-only lock", async () => {
+    expect((await start(OFFER, { "content-type": "application/json" })).status).toBe(415);
+    expect((await start("{}")).status).toBe(400);
+    expect((await start(`v=0${"a".repeat(64 * 1024)}`)).status).toBe(413);
+    for (const chosen of ["simple", "openclaw-live"]) {
+      store.set("call_engine", chosen);
+      const res = await start();
+      expect([res.status, (await res.json()).code]).toEqual([409, "engine_off"]);
+    }
+    store.clear();
+    store.set("ai_cloud_lock", true);
+    expect((await start()).status).toBe(409);
+    expect(service.requests).toEqual([]);
+  });
+});
+
+describe("a start", () => {
+  it("goes to the service once, with the box's own token, and the page gets the answer and the id alone", async () => {
+    const res = await start();
+    expect(res.status).toBe(201);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await res.json()).toEqual({ id: "lc_1", sdp: "v=0 the answer" });
+    expect(service.starts).toEqual([{ method: "POST", path: "live/sessions", type: "application/sdp", body: OFFER, authorised: true }]);
+  });
+
+  it.each([
+    [429, "usage_limit", 429, "limit"],
+    [403, "upgrade_required", 429, "limit_reached"],
+    [403, "trial_ai_cap_reached", 429, "limit_reached"],
+    [409, "live_call_active", 409, "call_active"],
+    [403, "linked_box_required", 403, "clawai_sign_in"],
+    [403, "invalid_token", 403, "clawai_sign_in"],
+    [403, "box_token_required", 403, "clawai_sign_in"],
+    [403, "email_not_verified", 403, "email_unconfirmed"],
+    [429, "live_calls_per_hour", 503, "try_later"],
+    [429, "rate_limit_exceeded", 503, "try_later"],
+    [503, "metering_unavailable", 503, "try_later"],
+    [503, "live_unavailable", 503, "try_later"],
+    [404, "not_found", 503, "try_later"],
+    [418, "constructor", 503, "try_later"],
+  ])("refused with %s %s is not sent again, and says %s %s to the page", async (status, code, told, meaning) => {
+    service.refusal = { status, code };
+    const res = await start();
+    expect(res.status).toBe(told);
+    const body = await res.json();
+    expect(body.code).toBe(meaning);
+    // The day the minutes come back is the service's own number.
+    expect(body.detail).toBe(meaning === "limit" ? "2026-12-31T00:00:00.000Z" : undefined);
+    await pass(120_000);
+    expect(service.starts).toHaveLength(1);
+    expect(service.ends).toEqual([]);
+  });
+
+  it("names no day for used up minutes that come back on none", async () => {
+    service.refusal = { status: 429, code: "usage_limit" };
+    service.resetsAt = null;
+    expect((await (await start()).json()).code).toBe("limit_reached");
+  });
+
+  it("that timed out is never repeated: the service is asked, and the call it opened is ended", async () => {
+    service.before = (method) => (method === "POST" ? new Promise(() => {}) : undefined);
+    const waiting = start();
+    await pass(20_000);
+    expect((await (await waiting).json()).code).toBe("try_later");
+    await pass(0);
+    expect(service.of("GET", "live/sessions")).toHaveLength(1);
+    expect(service.ends.map((request) => request.path)).toEqual(["live/sessions/lc_1/end"]);
+    expect(service.call).toBeNull();
+    await pass(120_000);
+    expect(service.starts).toHaveLength(1);
+  });
+
+  it("without an answer goes on being looked for while the service does not say", async () => {
+    const real = service.fetch;
+    let down = true;
+    vi.stubGlobal("fetch", vi.fn(async (...args: Parameters<typeof real>) => {
+      const answer = await real(...args);
+      if (down) throw new TypeError("fetch failed");
+      return answer;
+    }));
+    expect((await start()).status).toBe(503);
+    await pass(10_000);
+    expect(service.call).not.toBeNull();
+    // Pressed again meanwhile: nothing is started on top of it.
+    const again = start();
+    await pass(5_000);
+    expect((await (await again).json()).code).toBe("try_later");
+    down = false;
+    await pass(15_000);
+    expect(service.call).toBeNull();
+    expect(service.starts).toHaveLength(1);
+  });
+
+  it("answered to a page that has gone is ended at once", async () => {
+    const page = new AbortController();
+    service.before = (method, path) => { if (method === "POST" && !path.endsWith("/end")) page.abort(); };
+    await start(OFFER, {}, page.signal);
+    await pass(0);
+    expect(service.ends).toHaveLength(1);
+    expect(service.call).toBeNull();
+  });
+
+  it("needs a ClawBox AI token: an owner's own key in that slot is not sent anywhere", async () => {
+    token.mockReturnValue("sk-owners-own-deepseek-key");
+    expect((await (await start()).json()).code).toBe("clawai_sign_in");
+    expect(service.requests).toEqual([]);
+  });
+});
+
+describe("an end", () => {
+  const open = async () => (await (await start()).json()).id as string;
+
+  it("is sent when the page says so, and is asked for again on 202 by the box alone until it is over", async () => {
+    service.endsAfter = 3;
+    const id = await open();
+    const res = await end(id);
+    expect([res.status, await res.json()]).toEqual([202, { status: "ending" }]);
+    expect(service.ends).toHaveLength(1);
+    await pass(2_000);
+    expect(service.ends).toHaveLength(2);
+    await pass(60_000);
+    expect(service.ends).toHaveLength(4);
+    expect(service.call).toBeNull();
+    await pass(600_000);
+    expect(service.ends).toHaveLength(4);
+  });
+
+  it("is asked for again when the service was not reached", async () => {
+    const id = await open();
+    const real = service.fetch;
+    let failures = 2;
+    vi.stubGlobal("fetch", vi.fn(async (...args: Parameters<typeof real>) => { if (failures-- > 0) throw new TypeError("fetch failed"); return real(...args); }));
+    expect((await end(id)).status).toBe(202);
+    await pass(10_000);
+    expect(service.call).toBeNull();
+  });
+
+  it("goes out under the local-only lock too, and says 200 when it is over", async () => {
+    const id = await open();
+    store.set("ai_cloud_lock", true);
+    const res = await end(id);
+    expect([res.status, await res.json()]).toEqual([200, { status: "ended" }]);
+  });
+
+  it("is sent with the token the call was opened with, after another sign-in", async () => {
+    const id = await open();
+    token.mockReturnValue("claw_another_account");
+    await end(id);
+    expect(service.ends[0].authorised).toBe(true);
+    expect(service.call).toBeNull();
+  });
+
+  it("is sent by the box for a page that is gone, and not for one that still asks", async () => {
+    const id = await open();
+    for (let i = 0; i < 8; i++) {
+      await state(id);
+      await pass(15_000);
+    }
+    expect(service.ends).toEqual([]);
+    await pass(CLAWBOX_AI_CALL_GONE_MS);
+    expect(service.ends.map((request) => request.path)).toEqual([`live/sessions/${id}/end`]);
+  });
+
+  it("is sent sooner for a page that never took the answer", async () => {
+    await open();
+    await pass(36_000);
+    expect(service.call).toBeNull();
+  });
+
+  it("is sent once the owner turns the local-only lock on during a call", async () => {
+    const id = await open();
+    await state(id);
+    store.set("ai_cloud_lock", true);
+    await pass(5_000);
+    expect(service.call).toBeNull();
+  });
+
+  it("is sent for a call left over from before the box's server was restarted, unless its page still asks", async () => {
+    const id = await open();
+    resetClawboxAiLive();
+    await state(id);
+    await pass(CLAWBOX_AI_CALL_GONE_MS - 10_000);
+    expect(service.ends).toEqual([]);
+    await pass(20_000);
+    expect(service.call).toBeNull();
+  });
+
+  it("takes no address for an id", async () => {
+    for (const id of ["../sessions", "lc_1/end?x", "", 7, null]) expect((await end(id)).status).toBe(400);
+    expect((await state("..%2Fx")).status).toBe(400);
+    expect(service.requests).toEqual([]);
+  });
+});
+
+describe("what is left", () => {
+  it("is the service's own count, before and during a call", async () => {
+    service.creditSeconds = 120;
+    const before = (await (await state()).json()).live;
+    expect(before).toEqual({ available: true, reason: null, resetsAt: "2026-12-31T00:00:00.000Z", planSeconds: 780, creditSeconds: 120, nextCallSeconds: 900, call: null });
+    const { id } = await (await start()).json();
+    service.planSeconds = 480;
+    await pass(30_000);
+    const during = (await (await state(id)).json()).live;
+    // Held, left of the plan and the credits; the call's own length is further off.
+    expect(during.call).toEqual({ id, secondsLeft: 300 + 480 + 120, capped: false });
+    service.planSeconds = 9_000;
+    await pass(15_000);
+    expect((await (await state(id)).json()).live.call).toEqual({ id, secondsLeft: 2000 - 45, capped: true });
+  });
+
+  it.each([
+    ["no such address", () => { service.on = false; }],
+    ["a service in trouble", () => { service.before = () => { throw new Error("down"); }; }],
+    ["another answer than the contract's", () => { service.state = () => ({}) as ReturnType<FakeClawboxAiLive["state"]>; }],
+  ])("is nothing with %s", async (_what, break_) => {
+    break_();
+    expect(await readClawboxAiLive({ waitMs: 1_000 })).toBeUndefined();
+    expect(await (await state()).json()).toEqual({ live: null });
+  });
+
+  it("asks an address that is not there once an hour", async () => {
+    service.on = false;
+    await readClawboxAiLive({ waitMs: 1_000 });
+    await pass(59 * 60_000);
+    await readClawboxAiLive({ waitMs: 1_000 });
+    expect(service.requests).toHaveLength(1);
+    await pass(60_000);
+    await readClawboxAiLive({ waitMs: 1_000 });
+    expect(service.requests).toHaveLength(2);
+  });
+});

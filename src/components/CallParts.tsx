@@ -6,6 +6,7 @@ import type { CallControls } from "@/hooks/useCall";
 import { callDurationMs, formatCallTimer, isCallLive, type CallState } from "@/lib/call/call-state";
 import type { CallErrorCode } from "@/lib/call/engine";
 import { CLAWBOX_CRAB_DATA_URI } from "@/lib/clawbox-crab-inline";
+import { useT } from "@/lib/i18n";
 import { useTr } from "@/lib/i18n-floor";
 
 /** What both faces of a call — the phone's full screen and the desktop's card — are drawn from. */
@@ -19,7 +20,7 @@ export interface CallViewProps {
 export const END_RED = "#dc2626";
 
 /** The codes the engines speak, as the catalogue's camelCase keys, with the English beside them. */
-export const CALL_ERROR_TEXTS: Record<CallErrorCode, readonly [key: string, english: string]> = {
+const CALL_ERROR_TEXTS: Record<CallErrorCode, readonly [key: string, english: string]> = {
   insecure: ["call.error.insecure", "Calls need a secure page. Open ClawBox through Remote Access (https) to call."],
   mic_denied: ["call.error.micDenied", "ClawBox can't use your microphone. Allow it in the browser and try again."],
   mic_lost: ["call.error.micLost", "The microphone was disconnected, so the call ended."],
@@ -27,17 +28,40 @@ export const CALL_ERROR_TEXTS: Record<CallErrorCode, readonly [key: string, engl
   chatgpt_required: ["call.error.chatgptRequired", "Live calls with gpt-live-1.1-codex need ChatGPT sign-in. Sign in under Settings → AI, or pick another call engine."],
   auth_failed: ["call.error.authFailed", "ChatGPT refused the call. Check the signed-in account in Settings → AI."],
   limit: ["call.error.limit", "Your live call minutes for this week are used up. They come back on {date}."],
+  limit_reached: ["call.error.limitReached", "Your ClawBox AI allowance for live calls is used up."],
+  call_active: ["call.error.callActive", "A live call is already open on your ClawBox AI account, or the last one is still ending. Try again in a moment."],
+  clawai_sign_in: ["call.error.clawaiSignIn", "Sign in to ClawBox AI once more in Settings → AI, then call again."],
+  email_unconfirmed: ["call.error.emailUnconfirmed", "Confirm the email address of your ClawBox AI account, then call again."],
+  try_later: ["call.error.tryLater", "Live calls through ClawBox AI can't start right now. Try again later."],
   busy: ["call.error.busy", "Too many calls are open on this ClawBox. End another call and try again."],
   network: ["call.error.network", "The call connection was lost."],
 };
 
+/** A failure in the owner's words. Only `limit` names a date; whoever knows it hands it over as the detail. */
+export function useCallErrorText(): (code: CallErrorCode, detail?: string | null) => string {
+  const tr = useTr();
+  const { locale } = useT();
+  return (code, detail) => {
+    const [key, english] = CALL_ERROR_TEXTS[code];
+    if (code !== "limit") return tr(key, english);
+    const at = new Date(detail ?? "");
+    return tr(key, english, { date: Number.isNaN(at.getTime()) ? detail ?? "" : at.toLocaleDateString(locale, { day: "numeric", month: "long" }) });
+  };
+}
+
 /** The last failure in the owner's words, or null. */
 export function useCallFailureText({ failure }: Pick<CallControls, "failure">): string | null {
+  const errorText = useCallErrorText();
+  return failure && errorText(failure.code, failure.detail);
+}
+
+/** The live minutes there still are, whole ones: never more than is left. Null on a call without a limit of its own. */
+export function useCallTimeLeft({ state, secondsLeft }: Pick<CallControls, "state" | "secondsLeft">): string | null {
   const tr = useTr();
-  if (!failure) return null;
-  const [key, english] = CALL_ERROR_TEXTS[failure.code];
-  // Only `limit` names a date, and the engine that knows one hands it over as the detail.
-  return tr(key, english, failure.code === "limit" ? { date: failure.detail ?? "" } : undefined);
+  if (secondsLeft === null || !isCallLive(state.phase)) return null;
+  return secondsLeft < 60
+    ? tr("call.lastMinute", "Less than a minute left")
+    : tr("call.minutesLeft", "{minutes} min left", { minutes: Math.floor(secondsLeft / 60) });
 }
 
 /** What the call is doing, in a word or two. */

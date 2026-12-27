@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** GET /setup-api/call/readiness and POST /setup-api/call/settings. */
 
@@ -16,7 +16,9 @@ let storeFails: "read" | "write" | null = null;
 
 vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: (...a: unknown[]) => owner(...a) }));
 vi.mock("@/lib/harness", () => ({ getActiveHarness: async () => harness() }));
-vi.mock("@/lib/harness/credentials", () => ({ hasClawaiToken: async () => token() }));
+/** The box's own token, for the ClawBox AI service; a box without one is every box of today. */
+const boxToken = vi.fn();
+vi.mock("@/lib/harness/credentials", () => ({ hasClawaiToken: async () => token(), resolveClawaiEntitlementToken: async () => boxToken() }));
 vi.mock("@/lib/stt-local", () => ({ localSttInstalled: async () => ({ installed: whisper(), detail: "" }) }));
 vi.mock("@/lib/stt-endpoint", () => ({ readSttEndpoint: async () => ownServer() }));
 vi.mock("@/lib/hermes-tts", () => ({ hermesSpeaksReplies: async () => hermesSpeaks() }));
@@ -38,9 +40,11 @@ vi.mock("@/lib/config-store", () => ({
 
 import { GET } from "@/app/setup-api/call/readiness/route";
 import { POST } from "@/app/setup-api/call/settings/route";
-import { CALL_READINESS_TTL_MS, CALL_READINESS_WAIT_MS, resetCallReadinessCache } from "@/lib/call/readiness";
+import { CALL_READINESS_TTL_MS, CALL_READINESS_WAIT_MS, CLAWBOX_AI_WAIT_MS, resetCallReadinessCache } from "@/lib/call/readiness";
 import { clearTranscript } from "@/lib/harness/transcript-store";
 import { GatewayRpcError } from "@/lib/openclaw-gateway-ws";
+import { resetClawboxAiLive } from "@/lib/call/clawbox-ai-live";
+import { FakeClawboxAiLive, LIVE_BASE } from "@/tests/helpers/fake-clawbox-ai-live";
 
 const READY = { realtime: { ready: true, activeProvider: "openai", providers: [{ id: "openai", authRoute: "chatgpt-sign-in", models: ["gpt-live-1.1-codex"] }] } };
 const NOT_READY = { realtime: { ready: false, providers: [] } };
@@ -59,6 +63,8 @@ const asked = (method: string) => gateway.mock.calls.filter(([name]) => name ===
 beforeEach(() => {
   vi.useRealTimers();
   resetCallReadinessCache();
+  resetClawboxAiLive();
+  boxToken.mockReturnValue(null);
   store.clear();
   storeFails = null;
   owner.mockResolvedValue(true);
@@ -258,6 +264,95 @@ describe("readiness", () => {
   });
 });
 
+describe("live calls through ClawBox AI", () => {
+  const TOKEN = "claw_box_token_for_tests";
+  let service: FakeClawboxAiLive;
+  /** The page's next question, once the service's answer is in. */
+  const settled = async (query?: string) => {
+    await ask(query);
+    await vi.waitFor(() => expect(service.requests.length).toBeGreaterThan(0));
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    return (await ask(query)).json();
+  };
+
+  beforeEach(() => {
+    vi.stubEnv("CLAWBOX_AI_PROXY_URL", LIVE_BASE);
+    boxToken.mockReturnValue(TOKEN);
+    service = new FakeClawboxAiLive(TOKEN);
+    vi.stubGlobal("fetch", vi.fn(service.fetch));
+  });
+  afterEach(() => { resetClawboxAiLive(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+  /** Every kind of box today, and each choice: asked without the service, then with it saying no. */
+  it.each([
+    ["the address is not there (404)", () => { service.on = false; }],
+    ["it says available: false", () => { service.refusal = { status: 429, code: "usage_limit" }; }],
+    ["it is in trouble", () => { service.before = () => { throw new Error("down"); }; }],
+  ])("are not offered, and today's engine is the same, when %s", async (_why, breaks) => {
+    breaks();
+    for (const runtime of ["openclaw", "hermes"]) for (const preference of ["auto", "openclaw-live", "simple"]) for (const signedIn of [READY, NOT_READY]) for (const voice of [true, false]) {
+      harness.mockReturnValue(runtime);
+      store.set("call_engine", preference);
+      catalog = () => signedIn;
+      speaks.mockReturnValue(voice);
+      hermesSpeaks.mockReturnValue(voice);
+      resetCallReadinessCache();
+      resetClawboxAiLive();
+      boxToken.mockReturnValue(null);
+      const { clawboxAi: none, ...today } = await (await ask()).json();
+      expect(none).toBeUndefined();
+      boxToken.mockReturnValue(TOKEN);
+      const { clawboxAi, ...now } = await settled();
+      expect(now).toEqual(today);
+      expect(clawboxAi?.available ?? false).toBe(false);
+      if (!service.on) expect(clawboxAi).toBeUndefined();
+    }
+  });
+
+  it("come after ChatGPT and before the simple call, on OpenClaw and on Hermes", async () => {
+    expect(await settled()).toMatchObject({ engine: "openclaw-live" });
+    resetCallReadinessCache();
+    catalog = () => NOT_READY;
+    expect(await settled()).toMatchObject({ engine: "clawbox-ai-live", reason: null, pending: false, clawboxAi: { available: true, planSeconds: 780, nextCallSeconds: 780 } });
+    harness.mockReturnValue("hermes");
+    expect(await settled()).toMatchObject({ engine: "clawbox-ai-live", liveSupported: false, clears: 0 });
+    store.set("call_engine", "simple");
+    expect(await settled()).toMatchObject({ engine: "simple" });
+  });
+
+  it("keep the owner's choice, and say why it cannot be used", async () => {
+    store.set("call_engine", "clawbox-ai-live");
+    expect(await settled()).toMatchObject({ engine: "clawbox-ai-live" }); // also with ChatGPT ready
+    service.refusal = { status: 429, code: "usage_limit" };
+    expect(await settled("sessionKey=agent%3Amain%3Amain&fresh=1")).toMatchObject({ engine: null, reason: "limit", clawboxAi: { resetsAt: "2026-12-31T00:00:00.000Z" } });
+  });
+
+  it("are neither asked for nor offered under the local-only lock (TASK-4000)", async () => {
+    store.set("ai_cloud_lock", true);
+    store.set("call_engine", "clawbox-ai-live");
+    whisper.mockReturnValue(true);
+    const answer = await (await ask()).json();
+    expect(answer).toMatchObject({ engine: "simple" });
+    expect(answer.clawboxAi).toBeUndefined();
+    expect(service.requests).toEqual([]);
+  });
+
+  it("hold up no call of today: a service that never answers is not waited for", async () => {
+    vi.useFakeTimers();
+    catalog = () => NOT_READY;
+    service.before = () => new Promise(() => {});
+    const answer = ask();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await (await answer).json()).toMatchObject({ engine: "simple", pending: false, clawboxAi: null });
+    // With nothing else to call with, it gets a second before the page asks again.
+    speaks.mockReturnValue(false);
+    const other = ask();
+    await vi.advanceTimersByTimeAsync(CLAWBOX_AI_WAIT_MS);
+    expect(await (await other).json()).toMatchObject({ engine: null, reason: null, pending: true });
+    expect(service.requests).toHaveLength(1);
+  });
+});
+
 describe("settings", () => {
   it("keeps the engine and the voice", async () => {
     expect(await (await save({ engine: "simple" })).json()).toEqual({ preference: "simple", voice: "cove" });
@@ -273,8 +368,8 @@ describe("settings", () => {
     expect(await res.json()).toMatchObject({ code: "failed", error: expect.any(String) });
   });
 
-  it("refuses the engine that is not built, unknown words and an empty change", async () => {
-    for (const body of [{ engine: "clawbox-ai-live" }, { engine: "x" }, { voice: "dot" }, {}, "{", { engine: "simple", voice: 3 }]) {
+  it("refuses unknown words and an empty change", async () => {
+    for (const body of [{ engine: "x" }, { voice: "dot" }, {}, "{", { engine: "simple", voice: 3 }]) {
       expect((await save(body)).status).toBe(400);
     }
     expect(store.size).toBe(0);

@@ -1,17 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
-  CALL_ENGINE_PREFERENCES,
   isCallEnginePreference,
   liveStateFromCatalog,
   pickCallEngine,
+  type CallFacts,
   type CallEnginePreference,
   type CallLiveState,
 } from "@/lib/call/pick";
 
 /** Which engine a call uses, as a table: every preference on every kind of box. */
 
-const row = (preference: CallEnginePreference, live: CallLiveState, canTranscribe: boolean, canSpeak: boolean) =>
-  pickCallEngine({ preference, live, canTranscribe, canSpeak });
+const row = (preference: CallEnginePreference, live: CallLiveState, canTranscribe: boolean, canSpeak: boolean, clawboxAi?: CallFacts["clawboxAi"]) =>
+  pickCallEngine({ preference, live, clawboxAi, canTranscribe, canSpeak });
 
 describe("the pick rule", () => {
   it.each<[CallEnginePreference, CallLiveState, boolean, boolean, string | null, string | null]>([
@@ -36,17 +36,37 @@ describe("the pick rule", () => {
     expect(row(preference, live, canTranscribe, canSpeak)).toEqual({ engine, reason });
   });
 
-  it("never offers the engine that is not built, and never takes it as a choice", () => {
-    for (const preference of CALL_ENGINE_PREFERENCES) {
-      for (const live of ["ready", "no_chatgpt", "unavailable", "pending"] as const) {
-        for (const canTranscribe of [true, false]) {
-          for (const canSpeak of [true, false]) {
-            expect(row(preference, live, canTranscribe, canSpeak).engine).not.toBe("clawbox-ai-live");
-          }
-        }
-      }
+  const ready = { available: true, reason: null };
+  const usedUp = { available: false, reason: "limit" } as const;
+
+  it("changes nothing about a call where ClawBox AI has none to give: no service, one that says no, one still being asked", () => {
+    const lives = ["ready", "no_chatgpt", "unavailable", "pending"] as const;
+    for (const preference of ["auto", "openclaw-live", "simple"] as const) for (const live of lives) for (const hears of [true, false]) for (const speaks of [true, false]) {
+      const today = row(preference, live, hears, speaks);
+      expect(today.engine).not.toBe("clawbox-ai-live");
+      expect(row(preference, live, hears, speaks, usedUp)).toEqual(today);
+      // Being asked, it may only keep "there is no engine" from being said too early.
+      expect(row(preference, live, hears, speaks, null)).toEqual(today.reason === "no_engine" && preference === "auto" ? { engine: null, reason: null } : today);
     }
-    expect(isCallEnginePreference("clawbox-ai-live")).toBe(false);
+  });
+
+  it.each<[CallEnginePreference, CallLiveState, CallFacts["clawboxAi"], string | null, string | null]>([
+    ["auto", "ready", ready, "openclaw-live", null],
+    ["auto", "pending", ready, null, null],
+    ["auto", "no_chatgpt", ready, "clawbox-ai-live", null],
+    ["auto", "unavailable", ready, "clawbox-ai-live", null], // Hermes
+    ["openclaw-live", "no_chatgpt", ready, null, "chatgpt_required"],
+    ["simple", "no_chatgpt", ready, "simple", null],
+    ["clawbox-ai-live", "ready", ready, "clawbox-ai-live", null],
+    ["clawbox-ai-live", "ready", usedUp, null, "limit"], // the owner's choice is never swapped in silence
+    ["clawbox-ai-live", "ready", null, null, null],
+    ["clawbox-ai-live", "ready", undefined, null, "try_later"],
+  ])("%s, ChatGPT %s, ClawBox AI %o → %s (%s)", (preference, live, clawboxAi, engine, reason) => {
+    expect(row(preference, live, true, true, clawboxAi)).toEqual({ engine, reason });
+  });
+
+  it("knows the choices there are", () => {
+    expect(["auto", "openclaw-live", "clawbox-ai-live", "simple", "other", 7].map(isCallEnginePreference)).toEqual([true, true, true, true, false, false]);
   });
 });
 

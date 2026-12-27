@@ -4,10 +4,9 @@
  * card, the order things close in — belongs to the shell (`src/hooks/useCall.ts`),
  * so every engine is started, muted and stopped the same way.
  *
- * `openclaw-live` is GPT-Live through OpenClaw Talk, `simple` is the box's own
+ * `openclaw-live` is GPT-Live through OpenClaw Talk, `clawbox-ai-live` is the
+ * same kind of call through the box's ClawBox AI plan, `simple` is the box's own
  * transcription, the normal chat turn and the box's own voice.
- * `clawbox-ai-live` is a RESERVED id: nothing builds it yet and nothing may
- * offer it.
  */
 
 export type CallEngineId = "openclaw-live" | "clawbox-ai-live" | "simple";
@@ -21,6 +20,11 @@ export type CallErrorCode =
   | "chatgpt_required"
   | "auth_failed"
   | "limit"
+  | "limit_reached"
+  | "call_active"
+  | "clawai_sign_in"
+  | "email_unconfirmed"
+  | "try_later"
   | "busy"
   | "network";
 
@@ -28,6 +32,8 @@ export type CallEvent =
   | { t: "state"; s: "listening" | "speaking" | "working" }
   | { t: "transcript"; role: "user" | "assistant"; text: string; final: boolean }
   | { t: "usage"; seconds: number }
+  /** How long this call may still go on, by the side that counts its time. */
+  | { t: "left"; seconds: number }
   /**
    * Who opens the conversation: the assistant greets by voice (`spoken`), or
    * the owner has to speak first and the screen says so.
@@ -51,6 +57,8 @@ export interface CallEngine {
   readonly fullDuplex: boolean;
   /** The provider's id for this call, once there is one: its transcript rows are filed under it. */
   readonly voiceSessionId?: string | null;
+  /** What was said, from an engine that hears it in pieces and puts them together itself. */
+  heard?(): { role: "user" | "assistant"; text: string; at: number }[];
   /** Resolves when the engine is listening. */
   start(options: CallStartOptions): Promise<void>;
   setMuted(muted: boolean): void;
@@ -104,3 +112,9 @@ export const CALL_LIVE_PROVIDER = "openai";
 export const CALL_LIVE_MODEL = "gpt-live-1.1-codex";
 /** Where the browser posts its SDP offer; `src/app/plugins/openai/realtime/calls/route.ts` answers. */
 export const CALL_OFFER_PATH = "/plugins/openai/realtime/calls";
+
+/** The box's own way to a live call through ClawBox AI (`src/lib/call/clawbox-ai-live.ts`). */
+export const CLAWBOX_AI_CALL_PATH = "/setup-api/call/clawbox-ai";
+/** A page in a call asks for its time this often, and is taken for gone after this long without. */
+export const CLAWBOX_AI_CALL_POLL_MS = 15_000;
+export const CLAWBOX_AI_CALL_GONE_MS = 60_000;

@@ -19,7 +19,7 @@ const STALE_MS = 60_000;
 function parse(value: unknown): CallReadiness | null {
   if (!value || typeof value !== "object") return null;
   const body = value as Partial<CallReadiness>;
-  const known = body.engine === null || body.engine === "openclaw-live" || body.engine === "simple";
+  const known = body.engine === null || body.engine === "openclaw-live" || body.engine === "clawbox-ai-live" || body.engine === "simple";
   return known && body.available && typeof body.available === "object" ? (body as CallReadiness) : null;
 }
 
@@ -62,7 +62,8 @@ export function useCallReadiness({ enabled, sessionKey }: { enabled: boolean; se
           : answer;
         return { key: sessionKey, readiness };
       });
-      if ((!answer || answer.pending) && ++tries < PENDING_TRIES) retry = setTimeout(() => void load(false), PENDING_RETRY_MS);
+      // ClawBox AI had not answered yet: what it has may still change the engine, or the minutes shown.
+      if ((!answer || answer.pending || answer.clawboxAi === null) && ++tries < PENDING_TRIES) retry = setTimeout(() => void load(false), PENDING_RETRY_MS);
     };
     void load(false);
     const reread = () => { tries = 0; void load(true); };

@@ -38,7 +38,8 @@ export async function POST(request: NextRequest) {
   if (!isSameOriginRequest(request)) return refuse("Calls only work from this ClawBox's own pages.", "cross_origin", 403);
   // The last door before a microphone reaches the provider: a page that has not
   // heard of the owner's choice yet must not take it past that choice.
-  if ((await readCallSettings()).preference === "simple") return refuse("Calls are set to Simple in Settings → Voice.", "engine_off", 409);
+  const { preference } = await readCallSettings();
+  if (preference === "simple" || preference === "clawbox-ai-live") return refuse("Another call engine is chosen in Settings → Voice.", "engine_off", 409);
   if (await isCloudAiLocked()) return refuse(CLOUD_AI_LOCKED_MESSAGE, CLOUD_AI_LOCKED_CODE, 409);
 
   const type = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
