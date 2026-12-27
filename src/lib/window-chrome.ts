@@ -67,11 +67,11 @@ export const WINDOW_CHROME: Record<WindowTone, WindowChromePalette> = {
   },
 };
 
-/** The same two faces in the new look (TASK-3907): one flat bar, one hairline, slate or white. */
+/** The same two faces in the new look (TASK-3907): one flat bar, one hairline, near-black (desk/colours.css) or white. */
 const QUIET_CHROME: Record<WindowTone, WindowChromePalette> = {
   dark: {
-    ...WINDOW_CHROME.dark, titleBar: "#1b2536", titleBarInactive: "#172030", strip: "#1b2536", hairline: "rgba(148, 163, 184, 0.17)", ground: "#0f1725",
-    shadow: "0 12px 40px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(148, 163, 184, 0.24)", shadowInactive: "0 4px 20px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(148, 163, 184, 0.17)",
+    ...WINDOW_CHROME.dark, titleBar: "var(--dark-bar)", titleBarInactive: "var(--dark-ground)", strip: "var(--dark-bar)", hairline: "var(--dark-line)", ground: "var(--dark-ground)",
+    shadow: "0 12px 40px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--dark-line-2)", shadowInactive: "0 4px 20px rgba(0, 0, 0, 0.3), 0 0 0 1px var(--dark-line)",
   },
   light: {
     ...WINDOW_CHROME.light, titleInactiveClass: "text-black/60", titleBar: "#ffffff", titleBarInactive: "#f5f6f8", strip: "#ffffff", hairline: "rgba(31, 41, 55, 0.12)", ground: "#ffffff",

@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
+import { hair } from "@/tests/helpers/edge-gap";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   DESKTOP_GAP,
+  edgeGap,
   MIN_WINDOW_HEIGHT,
   MIN_WINDOW_WIDTH,
   SNAP_THRESHOLD,
@@ -108,6 +110,10 @@ const old = {
     };
   },
   getSnapRect(zone: SnapZone, rInset = 0) {
+    const share = this.shareOf(zone, rInset);
+    return zone && share ? hair(share, zone, rInset) : null;
+  },
+  shareOf(zone: SnapZone, rInset = 0) {
     if (!zone) return null;
     const w = window.innerWidth - rInset;
     const t = desktopTop();
@@ -138,7 +144,7 @@ const old = {
    */
   maximized(rInset = 0) {
     const t = desktopTop();
-    return { x: 0, y: t, width: window.innerWidth - rInset, height: window.innerHeight - shelfHeight() - t };
+    return hair({ x: 0, y: t, width: window.innerWidth - rInset, height: window.innerHeight - shelfHeight() - t }, "top", rInset);
   },
 };
 
@@ -363,30 +369,30 @@ describe("over a row of monitors", () => {
   describe("maximizedRect", () => {
     it("fills the main monitor's work area when no point says which monitor", () => {
       setDeskScreens(ROW_MAIN_LEFT);
-      expect(maximizedRect()).toEqual({ x: 0, y: 0, width: MON_W, height: MON_H - SHELF });
+      expect(maximizedRect()).toEqual(hair({ x: 0, y: 0, width: MON_W, height: MON_H - SHELF }, "top"));
       setDeskScreens(ROW_MAIN_RIGHT);
-      expect(maximizedRect()).toEqual({ x: MON_W, y: 0, width: MON_W, height: MON_H - SHELF });
+      expect(maximizedRect()).toEqual(hair({ x: MON_W, y: 0, width: MON_W, height: MON_H - SHELF }, "top"));
     });
 
     it("fills the monitor under the point: the main one short of the shelf and the chat, another whole", () => {
       setDeskScreens(ROW_MAIN_LEFT);
-      expect(maximizedRect(300, { x: 100, y: 100 })).toEqual({ x: 0, y: 0, width: MON_W - 300, height: MON_H - SHELF });
-      expect(maximizedRect(300, { x: 3000, y: 100 })).toEqual({ x: MON_W, y: 0, width: MON_W, height: MON_H });
+      expect(maximizedRect(300, { x: 100, y: 100 })).toEqual(hair({ x: 0, y: 0, width: MON_W - 300, height: MON_H - SHELF }, "top", 300));
+      expect(maximizedRect(300, { x: 3000, y: 100 })).toEqual(hair({ x: MON_W, y: 0, width: MON_W, height: MON_H }, "top"));
     });
 
     it("starts under the kiosk bar on the main monitor only", () => {
       setDeskScreens(ROW_MAIN_LEFT);
       setBar(40);
-      expect(maximizedRect(0, { x: 100, y: 100 })).toEqual({ x: 0, y: 40, width: MON_W, height: MON_H - SHELF - 40 });
-      expect(maximizedRect(0, { x: 3000, y: 100 })).toEqual({ x: MON_W, y: 0, width: MON_W, height: MON_H });
+      expect(maximizedRect(0, { x: 100, y: 100 })).toEqual(hair({ x: 0, y: 40, width: MON_W, height: MON_H - SHELF - 40 }, "top"));
+      expect(maximizedRect(0, { x: 3000, y: 100 })).toEqual(hair({ x: MON_W, y: 0, width: MON_W, height: MON_H }, "top"));
     });
 
     it("takes the nearest monitor for a point on none (the dead strip, past an edge)", () => {
       setViewport(4480, 1440);
       setDeskScreens(MIXED);
-      expect(maximizedRect(0, { x: 100, y: 1300 })).toEqual({ x: 0, y: 0, width: 1920, height: 1080 - SHELF });
-      expect(maximizedRect(0, { x: 9000, y: 100 })).toEqual({ x: 1920, y: 0, width: 2560, height: 1440 });
-      expect(maximizedRect(0, { x: -50, y: 100 })).toEqual({ x: 0, y: 0, width: 1920, height: 1080 - SHELF });
+      expect(maximizedRect(0, { x: 100, y: 1300 })).toEqual(hair({ x: 0, y: 0, width: 1920, height: 1080 - SHELF }, "top"));
+      expect(maximizedRect(0, { x: 9000, y: 100 })).toEqual(hair({ x: 1920, y: 0, width: 2560, height: 1440 }, "top"));
+      expect(maximizedRect(0, { x: -50, y: 100 })).toEqual(hair({ x: 0, y: 0, width: 1920, height: 1080 - SHELF }, "top"));
     });
   });
 
@@ -503,22 +509,22 @@ describe("over a row of monitors", () => {
   describe("getSnapRect", () => {
     it("lays a zone on the main monitor when no point says which", () => {
       setDeskScreens(ROW_MAIN_LEFT);
-      expect(getSnapRect("left")).toEqual({ x: 0, y: 0, width: MON_W / 2, height: MON_H - SHELF });
+      expect(getSnapRect("left")).toEqual(hair({ x: 0, y: 0, width: MON_W / 2, height: MON_H - SHELF }, "left"));
       setDeskScreens(ROW_MAIN_RIGHT);
-      expect(getSnapRect("right")).toEqual({ x: MON_W + MON_W / 2, y: 0, width: MON_W / 2, height: MON_H - SHELF });
+      expect(getSnapRect("right")).toEqual(hair({ x: MON_W + MON_W / 2, y: 0, width: MON_W / 2, height: MON_H - SHELF }, "right"));
     });
 
     it("lays every zone on the monitor under the point, all of it window space off the main one", () => {
       setDeskScreens(ROW_MAIN_LEFT);
       const at = { x: 3000, y: 700 };
       const half = MON_W / 2;
-      expect(getSnapRect("left", 0, at)).toEqual({ x: MON_W, y: 0, width: half, height: MON_H });
-      expect(getSnapRect("right", 0, at)).toEqual({ x: MON_W + half, y: 0, width: half, height: MON_H });
-      expect(getSnapRect("top", 0, at)).toEqual({ x: MON_W, y: 0, width: MON_W, height: MON_H });
-      expect(getSnapRect("top-left", 0, at)).toEqual({ x: MON_W, y: 0, width: half, height: MON_H / 2 });
-      expect(getSnapRect("top-right", 0, at)).toEqual({ x: MON_W + half, y: 0, width: half, height: MON_H / 2 });
-      expect(getSnapRect("bottom-left", 0, at)).toEqual({ x: MON_W, y: MON_H / 2, width: half, height: MON_H / 2 });
-      expect(getSnapRect("bottom-right", 0, at)).toEqual({ x: MON_W + half, y: MON_H / 2, width: half, height: MON_H / 2 });
+      expect(getSnapRect("left", 0, at)).toEqual(hair({ x: MON_W, y: 0, width: half, height: MON_H }, "left"));
+      expect(getSnapRect("right", 0, at)).toEqual(hair({ x: MON_W + half, y: 0, width: half, height: MON_H }, "right"));
+      expect(getSnapRect("top", 0, at)).toEqual(hair({ x: MON_W, y: 0, width: MON_W, height: MON_H }, "top"));
+      expect(getSnapRect("top-left", 0, at)).toEqual(hair({ x: MON_W, y: 0, width: half, height: MON_H / 2 }, "top-left"));
+      expect(getSnapRect("top-right", 0, at)).toEqual(hair({ x: MON_W + half, y: 0, width: half, height: MON_H / 2 }, "top-right"));
+      expect(getSnapRect("bottom-left", 0, at)).toEqual(hair({ x: MON_W, y: MON_H / 2, width: half, height: MON_H / 2 }, "bottom-left"));
+      expect(getSnapRect("bottom-right", 0, at)).toEqual(hair({ x: MON_W + half, y: MON_H / 2, width: half, height: MON_H / 2 }, "bottom-right"));
       expect(getSnapRect(null, 0, at)).toBeNull();
     });
 
@@ -527,13 +533,13 @@ describe("over a row of monitors", () => {
       const at = { x: 3000, y: 700 };
       const l = getSnapRect("left", 0, at)!;
       const r = getSnapRect("right", 0, at)!;
-      expect(l.x).toBe(MON_W);
+      expect(l.x).toBe(MON_W + edgeGap());
       expect(l.x + l.width).toBe(r.x);
-      expect(r.x + r.width).toBe(2 * MON_W);
+      expect(r.x + r.width).toBe(2 * MON_W - edgeGap());
       const tl = getSnapRect("top-left", 0, at)!;
       const bl = getSnapRect("bottom-left", 0, at)!;
       expect(tl.y + tl.height).toBe(bl.y);
-      expect(bl.y + bl.height).toBe(MON_H);
+      expect(bl.y + bl.height).toBe(MON_H - edgeGap());
     });
 
     it("keeps the main monitor's halves clear of the shelf, the kiosk bar and the chat", () => {
@@ -542,10 +548,10 @@ describe("over a row of monitors", () => {
       const at = { x: 100, y: 700 };
       const w = MON_W - 300;
       const h = MON_H - SHELF - 40;
-      expect(getSnapRect("right", 300, at)).toEqual({ x: w / 2, y: 40, width: w / 2, height: h });
-      expect(getSnapRect("bottom-left", 300, at)).toEqual({ x: 0, y: 40 + h / 2, width: w / 2, height: h / 2 });
+      expect(getSnapRect("right", 300, at)).toEqual(hair({ x: w / 2, y: 40, width: w / 2, height: h }, "right", 300));
+      expect(getSnapRect("bottom-left", 300, at)).toEqual(hair({ x: 0, y: 40 + h / 2, width: w / 2, height: h / 2 }, "bottom-left", 300));
       // The chat is on the main monitor: the other one's halves ignore its strip.
-      expect(getSnapRect("right", 300, { x: 3000, y: 700 })).toEqual({ x: MON_W + MON_W / 2, y: 0, width: MON_W / 2, height: MON_H });
+      expect(getSnapRect("right", 300, { x: 3000, y: 700 })).toEqual(hair({ x: MON_W + MON_W / 2, y: 0, width: MON_W / 2, height: MON_H }, "right"));
     });
 
     it("lays the zone getSnapZone found on the monitor it found it on", () => {
@@ -554,17 +560,17 @@ describe("over a row of monitors", () => {
       const zone = getSnapZone(drop.x, drop.y);
       expect(zone).toBe("right");
       const rect = getSnapRect(zone, 0, drop)!;
-      expect(rect.x + rect.width).toBe(2 * MON_W);
+      expect(rect.x + rect.width).toBe(2 * MON_W - edgeGap());
       expect(rect.x).toBeGreaterThanOrEqual(MON_W);
     });
 
     it("uses each monitor's own height on a mixed row", () => {
       setViewport(4480, 1440);
       setDeskScreens(MIXED);
-      expect(getSnapRect("top", 0, { x: 3000, y: 100 })).toEqual({ x: 1920, y: 0, width: 2560, height: 1440 });
-      expect(getSnapRect("top", 0, { x: 100, y: 100 })).toEqual({ x: 0, y: 0, width: 1920, height: 1080 - SHELF });
+      expect(getSnapRect("top", 0, { x: 3000, y: 100 })).toEqual(hair({ x: 1920, y: 0, width: 2560, height: 1440 }, "top"));
+      expect(getSnapRect("top", 0, { x: 100, y: 100 })).toEqual(hair({ x: 0, y: 0, width: 1920, height: 1080 - SHELF }, "top"));
       // A drop in the dead strip lands on the nearest monitor.
-      expect(getSnapRect("left", 0, { x: 100, y: 1300 })).toEqual({ x: 0, y: 0, width: 960, height: 1080 - SHELF });
+      expect(getSnapRect("left", 0, { x: 100, y: 1300 })).toEqual(hair({ x: 0, y: 0, width: 960, height: 1080 - SHELF }, "left"));
     });
   });
 
@@ -671,7 +677,7 @@ describe("over a row of monitors", () => {
       expect(target.zone).toBe("right");
       // What the preview draws and what the drop lays out are one rect.
       expect(getSnapRect(target.zone, 0, target.at)).toEqual(getSnapRect(getSnapZone(2 * MON_W - 5, 700), 0, { x: 2 * MON_W - 5, y: 700 }));
-      expect(getSnapRect(target.zone, 0, target.at)).toEqual({ x: MON_W + MON_W / 2, y: 0, width: MON_W / 2, height: MON_H });
+      expect(getSnapRect(target.zone, 0, target.at)).toEqual(hair({ x: MON_W + MON_W / 2, y: 0, width: MON_W / 2, height: MON_H }, target.zone));
     });
 
     it("hands the previous target back while the zone and the monitor stay the same", () => {
@@ -687,7 +693,7 @@ describe("over a row of monitors", () => {
       const top = snapTargetAt(3000, 3)!;
       const topMain = snapTargetAt(100, 3, 0, top)!;
       expect(topMain).not.toBe(top);
-      expect(getSnapRect(topMain.zone, 0, topMain.at)!.x).toBe(0);
+      expect(getSnapRect(topMain.zone, 0, topMain.at)!.x).toBe(edgeGap());
       // Off every zone: nothing.
       expect(snapTargetAt(3000, 700, 0, top)).toBeNull();
     });
@@ -798,9 +804,9 @@ describe("beside a chat docked to the LEFT (TASK-3648)", () => {
 
   it("lays a maximized and a left-snapped window from the chat's edge, never under it", () => {
     setDeskScreens(ROW_MAIN_LEFT);
-    expect(maximizedRect(0, undefined, 300)).toEqual({ x: 300, y: 0, width: MON_W - 300, height: MON_H - SHELF });
-    expect(getSnapRect("left", 0, undefined, 300)).toEqual({ x: 300, y: 0, width: (MON_W - 300) / 2, height: MON_H - SHELF });
-    expect(getSnapRect("right", 0, undefined, 300)).toEqual({ x: 300 + (MON_W - 300) / 2, y: 0, width: (MON_W - 300) / 2, height: MON_H - SHELF });
+    expect(maximizedRect(0, undefined, 300)).toEqual(hair({ x: 300, y: 0, width: MON_W - 300, height: MON_H - SHELF }, "top", 0, 300));
+    expect(getSnapRect("left", 0, undefined, 300)).toEqual(hair({ x: 300, y: 0, width: (MON_W - 300) / 2, height: MON_H - SHELF }, "left", 0, 300));
+    expect(getSnapRect("right", 0, undefined, 300)).toEqual(hair({ x: 300 + (MON_W - 300) / 2, y: 0, width: (MON_W - 300) / 2, height: MON_H - SHELF }, "right", 0, 300));
     // The chat's side is a zone of its own, inside the monitor and shared with nothing.
     expect(getSnapZone(305, MON_H / 2, 0, 300)).toBe("left");
     expect(snapTargetAt(305, MON_H / 2, 0, null, 300)?.zone).toBe("left");

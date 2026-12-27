@@ -122,7 +122,7 @@ export function ChangeIconDialog({ appId, appName, color, icon, onClose }: {
             <button type="button" onClick={onClose} data-testid="change-icon-cancel" className="flex-1 px-4 py-2 rounded-lg text-sm font-medium bg-white/10 hover:bg-white/15 text-white transition-colors cursor-pointer">
               {t("cancel")}
             </button>
-            <button type="submit" disabled={drawing || !prompt.trim()} data-testid="change-icon-generate" className="flex-1 px-4 py-2 rounded-lg text-sm font-medium bg-orange-500 hover:bg-orange-400 text-black transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default">
+            <button type="submit" disabled={drawing || !prompt.trim()} data-testid="change-icon-generate" className="flex-1 px-4 py-2 rounded-lg text-sm font-medium bg-orange-500 hover:bg-orange-400 text-white transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default">
               {t("desktop.changeIcon.generate")}
             </button>
           </div>

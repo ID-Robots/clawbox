@@ -5,6 +5,7 @@ import { getActiveHarness } from "@/lib/harness";
 import {
   PREFERENCE_KEY_PREFIX,
   safePreferenceKey,
+  currentPreferenceValue,
   sanitizePreferences,
   validatePreference,
 } from "@/lib/preference-schema";
@@ -360,7 +361,7 @@ export async function POST(req: Request) {
     // be `__proto__` today, but a later change that drops the prefix or adds a
     // second assignment here must not be the one that discovers this.
     const entries: Record<string, unknown> = Object.create(null);
-    for (const [key, value] of Object.entries(body)) {
+    for (const [key, sent] of Object.entries(body)) {
       // A name with the wrong prefix is not this door's to write and is
       // skipped, as it always has been. A name WITH the prefix but spelled
       // impossibly is this door's and is refused, like an impossible value:
@@ -382,6 +383,7 @@ export async function POST(req: Request) {
           { status: 400 },
         );
       }
+      const value = currentPreferenceValue(safeKey, sent);
       const check = validatePreference(safeKey, value);
       if (!check.ok) {
         // The reason is built from the rejected key. That key is now bounded

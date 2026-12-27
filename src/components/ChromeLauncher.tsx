@@ -598,7 +598,7 @@ function ChromeLauncher({
             onClick={() => handleAppClick(ctxMenu.app.id)}
             className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
           >
-            <DeskGlyph name="open"><span className="text-base">▶️</span></DeskGlyph> {t("launcher.open")}
+            <DeskGlyph name="play_arrow"><span className="text-base">▶️</span></DeskGlyph> {t("launcher.open")}
           </button>
 
           {ctxMenu.app.isPinned ? (

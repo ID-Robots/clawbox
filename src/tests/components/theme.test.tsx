@@ -3,8 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { THEME_SCRIPT, THEME_STORAGE_KEY } from "@/lib/look";
 
 /** One theme for the whole of ClawBox: dark until chosen otherwise, kept in this browser and, for the person, on the box. */
-let deviceIsLight = false;
-let deviceChanged: () => void = () => {};
 const answer = vi.fn();
 const shown = () => document.documentElement.dataset.deskTheme;
 const fresh = async () => { vi.resetModules(); return import("@/lib/theme"); };
@@ -13,8 +11,6 @@ const firstPaint = () => { document.documentElement.dataset.deskTheme = "dark"; 
 
 beforeEach(() => {
   window.localStorage.clear();
-  deviceIsLight = false;
-  vi.stubGlobal("matchMedia", () => ({ get matches() { return deviceIsLight; }, addEventListener: (_: string, fn: () => void) => { deviceChanged = fn; }, removeEventListener: () => {} }));
   answer.mockReset().mockResolvedValue(new Response("{}"));
   vi.stubGlobal("fetch", answer);
 });
@@ -32,14 +28,18 @@ describe("the theme", () => {
     expect(answer).toHaveBeenCalledWith("/setup-api/preferences", expect.objectContaining({ method: "POST", body: '{"ui_theme":"light"}' }));
   });
 
-  it("follows the device when asked to, also when the device changes its mind", async () => {
-    const { useTheme } = await fresh();
+  it("reads a stored \"Match this device\" as dark, on the box and in this browser, whatever the device is set to", async () => {
+    window.localStorage.setItem(THEME_STORAGE_KEY, "system");
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+    expect(firstPaint()).toBe("dark");
+    const { loadTheme, readTheme, useTheme } = await fresh();
     const { result } = renderHook(() => useTheme());
-    act(() => result.current[1]("system"));
+    expect(result.current[0]).toBe("dark");
     expect(shown()).toBe("dark");
-    deviceIsLight = true;
-    act(() => deviceChanged());
-    expect(shown()).toBe("light");
+    answer.mockResolvedValueOnce(new Response('{"ui_theme":"system"}'));
+    await loadTheme();
+    expect(readTheme()).toBe("dark");
+    expect(result.current[2]).toBe(false);
   });
 
   it("takes what the box remembers for the person, but never over a pick made since", async () => {
@@ -52,10 +52,10 @@ describe("the theme", () => {
     window.localStorage.setItem(THEME_STORAGE_KEY, "light");
     await loadTheme();
     expect(readTheme()).toBe("light");
-    writeTheme("system");
+    writeTheme("light");
     answer.mockResolvedValueOnce(new Response('{"ui_theme":"dark"}'));
     await loadTheme();
-    expect(readTheme()).toBe("system");
+    expect(readTheme()).toBe("light");
   });
 
   it("keeps a pick made in another tab over an answer this one was still waiting for", async () => {
@@ -78,7 +78,7 @@ describe("the theme", () => {
     let done: (answer: Response) => void = () => {};
     answer.mockReturnValueOnce(new Promise<Response>((resolve) => { done = resolve; }));
     writeTheme("light");
-    writeTheme("system");
+    writeTheme("light");
     writeTheme("dark");
     expect(sent()).toEqual(['{"ui_theme":"light"}']);
     done(new Response("{}"));
@@ -100,22 +100,9 @@ describe("the theme", () => {
     await waitFor(() => expect(result.current[2]).toBe(true));
   });
 
-  it("takes its listener off the very object it put it on", async () => {
-    const on: object[] = [], off: object[] = [];
-    vi.stubGlobal("matchMedia", () => { const query = { matches: false, addEventListener: () => { on.push(query); }, removeEventListener: () => { off.push(query); } }; return query; });
-    const { useTheme } = await fresh();
-    renderHook(() => useTheme()).unmount();
-    expect(on).toHaveLength(1);
-    expect(off[0]).toBe(on[0]);
-  });
-
   it("is on the page before the first paint", () => {
     expect(firstPaint()).toBe("dark");
     window.localStorage.setItem(THEME_STORAGE_KEY, "light");
-    expect(firstPaint()).toBe("light");
-    window.localStorage.setItem(THEME_STORAGE_KEY, "system");
-    expect(firstPaint()).toBe("dark");
-    deviceIsLight = true;
     expect(firstPaint()).toBe("light");
   });
 });

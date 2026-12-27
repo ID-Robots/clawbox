@@ -176,7 +176,7 @@ function gatewayOfflineResponse(health: GatewayServiceHealth) {
   const html = `<!DOCTYPE html>
 <html><head><style>
   body { margin:0; height:100vh; display:flex; align-items:center; justify-content:center;
-         background:#0a0f1a; color:#94a3b8; font-family:system-ui,sans-serif; }
+         background:#0d1117; color:#94a3b8; font-family:system-ui,sans-serif; }
   .box { text-align:center; }
   h2 { color:#e2e8f0; margin:0 0 8px; font-size:18px; }
   p { margin:0; font-size:14px; }
@@ -186,9 +186,9 @@ function gatewayOfflineResponse(health: GatewayServiceHealth) {
   code { color:#fed7aa; }
   pre { margin:14px 0 0; padding:12px; text-align:left; white-space:pre-wrap; overflow-wrap:anywhere;
         border:1px solid #7f1d1d; border-radius:8px; background:#1f1115; color:#fecaca; font-size:12px; }
-  button { margin-top:16px; padding:8px 20px; border:1px solid #334155; border-radius:8px;
-           background:#1e293b; color:#e2e8f0; cursor:pointer; font-size:13px; }
-  button:hover { background:#334155; }
+  button { margin-top:16px; padding:8px 20px; border:1px solid #35393d; border-radius:8px;
+           background:#1e2227; color:#e2e8f0; cursor:pointer; font-size:13px; }
+  button:hover { background:#303438; }
 </style></head><body>
 <div class="box">
   <h2>${heading}</h2>

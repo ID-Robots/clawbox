@@ -1175,7 +1175,7 @@ export default function UpdateWhatsNewShowcase({
                 className={`wns-chip inline-flex cursor-pointer items-center gap-[5px] rounded-full border leading-snug focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-300 ${
                   narrow ? "shrink-0 whitespace-nowrap px-3 py-1.5 text-[12px] pointer-coarse:snap-start pointer-coarse:focus-visible:-outline-offset-2" : "px-[9px] py-1 text-[10.5px]"
                 } ${
-                  on ? "border-[#f97316] bg-[#f97316] font-bold text-[#111]" : "border-[var(--q-line,#26334a)] bg-[var(--q-raised,#0d1420cc)] text-[var(--q-ink-3,#8d99ae)] hover:text-[var(--q-ink,#e8edf5)]"
+                  on ? "border-[#f97316] bg-[#f97316] font-bold text-[#fff]" : "border-[var(--q-line,#26334a)] bg-[var(--q-raised,#0d1420cc)] text-[var(--q-ink-3,#8d99ae)] hover:text-[var(--q-ink,#e8edf5)]"
                 }`}
                 data-testid="whats-new-showcase-chip"
               >

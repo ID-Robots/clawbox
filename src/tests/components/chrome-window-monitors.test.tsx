@@ -13,6 +13,8 @@ vi.mock("@/lib/i18n", () => ({
  * the shelf) on the left, the page one window spread over both.
  */
 
+/** `edgeGap()` at devicePixelRatio 1. */
+const EDGE = 1;
 const MON_W = 2560;
 const MON_H = 1440;
 const SHELF = 56;
@@ -63,10 +65,10 @@ describe("a window restored snapped before the page knows its monitors", () => {
     win({ initialPosition: { x: MON_W, y: 0 }, initialSize: { width: MON_W / 2, height: MON_H }, initialSnapped: "left" });
     act(() => setDeskScreens(ROW));
     expect(el()).toHaveAttribute("data-snapped", "left");
-    expect(el().style.left).toBe(`${MON_W}px`);
-    expect(el().style.width).toBe(`${MON_W / 2}px`);
+    expect(el().style.left).toBe(`${MON_W + EDGE}px`);
+    expect(el().style.width).toBe(`${MON_W / 2 - EDGE}px`);
     // The other monitor is all window space: no shelf there.
-    expect(el().style.height).toBe(`${MON_H}px`);
+    expect(el().style.height).toBe(`${MON_H - 2 * EDGE}px`);
   });
 
   it("stays on the main monitor when that is where it was snapped", () => {
@@ -75,21 +77,21 @@ describe("a window restored snapped before the page knows its monitors", () => {
     win({ initialPosition: { x: MON_W / 2, y: 0 }, initialSize: { width: MON_W / 2, height: MON_H - SHELF }, initialSnapped: "right" });
     act(() => setDeskScreens(ROW));
     expect(el().style.left).toBe(`${MON_W / 2}px`);
-    expect(el().style.width).toBe(`${MON_W / 2}px`);
-    expect(el().style.height).toBe(`${MON_H - SHELF}px`);
+    expect(el().style.width).toBe(`${MON_W / 2 - EDGE}px`);
+    expect(el().style.height).toBe(`${MON_H - SHELF - 2 * EDGE}px`);
   });
 
   it("fills the monitor it was snapped full on", () => {
     win({ initialPosition: { x: 0, y: 0 }, initialSize: { width: MON_W, height: MON_H - SHELF }, initialSnapped: "top" });
     act(() => setDeskScreens(ROW));
-    expect(el().style.left).toBe("0px");
-    expect(el().style.width).toBe(`${MON_W}px`);
+    expect(el().style.left).toBe(`${EDGE}px`);
+    expect(el().style.width).toBe(`${MON_W - 2 * EDGE}px`);
   });
 
   it("is where it was saved at once when the monitors were known first", () => {
     act(() => setDeskScreens(ROW));
     win({ initialPosition: { x: MON_W, y: 0 }, initialSize: { width: MON_W / 2, height: MON_H }, initialSnapped: "left" });
-    expect(el().style.left).toBe(`${MON_W}px`);
+    expect(el().style.left).toBe(`${MON_W + EDGE}px`);
   });
 
   it("follows its own rect, not the saved one, once the monitors are known", () => {
@@ -102,8 +104,8 @@ describe("a window restored snapped before the page knows its monitors", () => {
         <div>body</div>
       </ChromeWindow>,
     );
-    expect(el().style.left).toBe(`${MON_W}px`);
-    expect(el().style.width).toBe(`${MON_W / 2}px`);
+    expect(el().style.left).toBe(`${MON_W + EDGE}px`);
+    expect(el().style.width).toBe(`${MON_W / 2 - EDGE}px`);
   });
 });
 
@@ -116,8 +118,8 @@ describe("the snap preview while a window is dragged", () => {
     fireEvent.mouseMove(window, { clientX: 2 * MON_W - 5, clientY: 700 });
     const plate = screen.getByTestId("snap-preview");
     expect(plate.style.left).toBe(`${MON_W + MON_W / 2}px`);
-    expect(plate.style.width).toBe(`${MON_W / 2}px`);
-    expect(plate.style.height).toBe(`${MON_H}px`);
+    expect(plate.style.width).toBe(`${MON_W / 2 - EDGE}px`);
+    expect(plate.style.height).toBe(`${MON_H - 2 * EDGE}px`);
     fireEvent.mouseUp(window, { clientX: 2 * MON_W - 5, clientY: 700 });
     expect(screen.queryByTestId("snap-preview")).toBeNull();
     expect(el()).toHaveAttribute("data-snapped", "right");
@@ -133,8 +135,8 @@ describe("the snap preview while a window is dragged", () => {
     fireEvent.mouseMove(window, { clientX: 1438, clientY: 400 });
     const plate = screen.getByTestId("snap-preview");
     expect(plate.style.left).toBe("720px");
-    expect(plate.style.width).toBe("720px");
-    expect(plate.style.height).toBe(`${900 - SHELF}px`);
+    expect(plate.style.width).toBe(`${720 - EDGE}px`);
+    expect(plate.style.height).toBe(`${900 - SHELF - 2 * EDGE}px`);
     fireEvent.mouseUp(window, { clientX: 1438, clientY: 400 });
   });
 });

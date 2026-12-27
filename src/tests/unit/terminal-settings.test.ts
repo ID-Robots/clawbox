@@ -14,11 +14,13 @@ import {
   getTerminalSettings,
   loadTerminalSettings,
   normalizeTerminalSettings,
+  resetTerminalSettings,
   resetTerminalSettingsStoreForTests,
   terminalFontFor,
   terminalThemeFor,
   updateTerminalSettings,
 } from "@/lib/terminal-settings";
+import { THEME_STORAGE_KEY } from "@/lib/look";
 import { WINDOW_CHROME } from "@/lib/window-chrome";
 import { validatePreference } from "@/lib/preference-schema";
 
@@ -32,6 +34,7 @@ describe("normalizeTerminalSettings", () => {
   it("keeps every valid value", () => {
     const chosen = {
       theme: "dracula",
+      themePicked: true,
       font: "fira-code",
       fontSize: 16,
       lineHeight: 1.2,
@@ -185,5 +188,51 @@ describe("the settings store", () => {
     answer(new Response(JSON.stringify({ [TERMINAL_SETTINGS_KEY]: { fontSize: 11 } })));
     await loading;
     expect(getTerminalSettings().fontSize).toBe(18);
+  });
+
+  // TASK-4052, point 15. What was stored before this: the default beside every
+  // other change, or a scheme somebody picked. `themePicked` marks the one
+  // pick those two cannot be told apart by.
+  describe("follows the desktop's theme until a theme is picked", () => {
+    const stored = (value: Record<string, unknown>) => fetchMock.mockImplementation(async () => new Response(JSON.stringify({ [TERMINAL_SETTINGS_KEY]: value })));
+    const shown = () => getTerminalSettings().theme;
+    const saved = () => JSON.parse(fetchMock.mock.calls.filter(([url]) => url === "/setup-api/preferences" ).at(-1)![1].body)[TERMINAL_SETTINGS_KEY];
+    const desktop = (theme: "dark" | "light") => vi.stubGlobal("window", { localStorage: { getItem: (key: string) => (key === THEME_STORAGE_KEY ? theme : null) } });
+
+    it("is ClawBox Light in the light theme, for nothing stored and for the default stored with another change", async () => {
+      desktop("light");
+      stored({ theme: "clawbox-dark", fontSize: 15 });
+      expect(shown()).toBe("clawbox-light");
+      await loadTerminalSettings();
+      expect(getTerminalSettings()).toMatchObject({ theme: "clawbox-light", fontSize: 15 });
+      desktop("dark");
+      expect(shown()).toBe("clawbox-dark");
+    });
+
+    it("keeps a picked theme in both, ClawBox Dark too once it is picked", async () => {
+      desktop("light");
+      stored({ theme: "nord" });
+      await loadTerminalSettings();
+      expect(shown()).toBe("nord");
+      updateTerminalSettings({ theme: "clawbox-dark" });
+      expect(shown()).toBe("clawbox-dark");
+      await vi.advanceTimersByTimeAsync(500);
+      expect(saved()).toMatchObject({ theme: "clawbox-dark", themePicked: true });
+      stored(saved());
+      resetTerminalSettingsStoreForTests();
+      await loadTerminalSettings();
+      expect(shown()).toBe("clawbox-dark");
+    });
+
+    it("does not store the theme it followed as a pick, and follows again after a reset", async () => {
+      desktop("light");
+      stored({});
+      updateTerminalSettings({ fontSize: 16 });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(saved()).toMatchObject({ theme: "clawbox-dark", themePicked: false, fontSize: 16 });
+      updateTerminalSettings({ theme: "dracula" });
+      resetTerminalSettings();
+      expect(shown()).toBe("clawbox-light");
+    });
   });
 });

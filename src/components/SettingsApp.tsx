@@ -42,19 +42,6 @@ export interface UISettings {
   liveWallpaperId?: string;
   liveWallpaperApps?: readonly { id: string; name: string }[];
   onLiveWallpaperChange?: (appId: string) => void;
-  /**
-   * The desktop's screensaver (TASK-3677). Only the desktop, where it runs,
-   * hands this over; without it the block is not drawn.
-   */
-  screensaver?: {
-    /** The installed app it shows; null is Off. */
-    appId: string | null;
-    minutes: number;
-    /** The installed apps that have a page (`webappUrl`). */
-    apps: readonly { id: string; name: string }[];
-    onAppChange: (appId: string | null) => void;
-    onMinutesChange: (minutes: number) => void;
-  };
   onWallpaperUpload: () => void;
   onCustomWallpaperDelete: (idx: number) => void;
 }

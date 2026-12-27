@@ -1003,9 +1003,6 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "settings.about": "About",
     "settings.title": "Settings",
     "settings.theme.label": "Theme",
-    "settings.theme.dark": "Dark",
-    "settings.theme.light": "White",
-    "settings.theme.system": "Match this device",
     "settings.wallpaper": "Wallpaper",
     "settings.upload": "Upload",
     // The desktop's toast (src/app/page.tsx) and the standalone Settings page
@@ -1037,6 +1034,8 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "settings.mascot.petInstallFailed": "Could not set that pet up. Check the connection and try again.",
     "settings.mascot.petAttribution": "Pet art comes from the Petdex community and stays credited to its authors. Sprites download to this device when you pick one.",
     "settings.mascot.petBrowseAll": "Browse the full gallery",
+    "settings.mascot.petAll": "Show all of them",
+    "settings.mascot.petFewer": "Show only the first row",
     "settings.mascot.petMoreOnPetdex": "More pets on Petdex",
     "settings.mascot.eggHatch": "Click to hatch a random pet",
     "settings.status": "Status",

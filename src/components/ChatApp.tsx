@@ -35,8 +35,9 @@ import { ChatConnectionLine } from '@/components/ChatConnectionLine'
 import { ChatProgressCard } from '@/components/ChatProgressCard'
 // One message row, one preview and one set of states for both chats.
 import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
-import { ChatImagePreview } from '@/components/ChatImagePreview'
-import { ChatMark, ChatConnectingState, ChatEmptyState, ChatReadingState, ChatRestoreRunsChip, ChatStatusLine } from '@/components/ChatStates'
+import { ChatAttachedPicture, ChatImagePreview } from '@/components/ChatImagePreview'
+import { useKeptMessage } from '@/lib/use-kept-message'
+import { ChatConnectingState, ChatEmptyState, ChatReadingState, ChatRestoreRunsChip, ChatSpinner, ChatStatusLine } from '@/components/ChatStates'
 import { OwnTurnClock } from '@/components/ChatStatusClocks'
 import { stopSpokenReply } from '@/lib/spoken-reply-playback'
 import { extractImageFilesFromClipboard } from '@/lib/clipboard'
@@ -45,7 +46,7 @@ import { useChatToolCalls, ToolCallPills, toolCallRecord } from '@/lib/chat-tool
 import { isCodingAgentTool, isCodingStartTool } from '@/lib/use-coding-agent-activity'
 import { isClawdleTool } from '@/lib/clawdle/use-clawdle-chat-cards'
 import { cardsForChat, CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
-import { CHAT_ATTACH_EVENT, CHAT_MESSAGE_EVENT, onProvidersChanged, onStandaloneAppPage, type ChatAttachDetail, type ChatMessageDetail } from '@/lib/ui-events'
+import { CHAT_ATTACH_EVENT, CHAT_MESSAGE_EVENT, onProvidersChanged, onStandaloneAppPage, takeAskedInChat, type ChatAttachDetail, type ChatMessageDetail } from '@/lib/ui-events'
 import { LocalAiLeanNote, chatOnLocalAi } from '@/components/LocalAiChatBanner'
 import { HERMES_LOCAL_REASONING_PROVIDER } from '@/lib/hermes-reasoning'
 import { useChatFullscreen, useChatTextScale, usePhoneViewport } from '@/lib/use-chat-phone-layout'
@@ -306,7 +307,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     return named === null ? null : parseEmailUid(named)
   })
   const closeEmail = useCallback(() => setOpenEmailUid(null), [])
-  const [preview, setPreview] = useState<{ src: string; alt: string } | null>(null)
+  const [preview, setPreview] = useState<{ src: string; alt: string; name?: string } | null>(null)
   const closePreview = useCallback(() => setPreview(null), [])
   // A long paste folds, and the owner unfolds it — as in the mascot chat.
   const [expandedLong, setExpandedLong] = useState<Set<string>>(() => new Set())
@@ -344,6 +345,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // and `question.list` replays what is still open), Hermes' clarify from the
   // turn it parks (it dies with that turn). See ChatPopup for the long form.
   const [questions, setQuestions] = useState<QuestionCard[]>([])
+  // Whether this connection has said what is still open in the conversation on screen, or failed to:
+  // until then a message nobody pressed Send on could go out as the answer to a question not drawn yet.
+  const [questionsRead, setQuestionsRead] = useState(false)
   const [clarifies, setClarifies] = useState<ClarifyCardState[]>([])
   // One timeout at the earliest expiry still ahead, never a ticker — as ChatPopup.
   const [questionNow, setQuestionNow] = useState(() => Date.now())
@@ -1074,6 +1078,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         resolve: (hello: unknown) => {
           clearHandshakeTimer()
           setStatus('connected')
+          setQuestionsRead(false)
           // The first one too: a gateway start can change the picture models after this page asked.
           refreshFacts()
           connectedOnceRef.current = true
@@ -1100,7 +1105,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           void loadPendingQuestions(wsRequest, mainSessionKey, (pending, forKey) => {
             if (forKey !== sessionKeyRef.current) return
             setQuestions(prev => questionsAfterReplay(prev, pending))
-          })
+          }).finally(() => { if (wsRef.current === ws) setQuestionsRead(true) })
         },
         reject: (err: Error) => {
           clearHandshakeTimer()
@@ -2105,6 +2110,20 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     await sendTurn(text, staged)
   }, [input, sending, openQuestion, wsRequest, pendingAttachments, sendTurn])
 
+  const keepMessage = useKeptMessage({
+    ready: status === 'connected' && !sending && !openQuestion && !withdrawing && (questionsRead || !caps.hasLiveConnection),
+    opening: (!everConnected && status === 'connecting') || (status === 'connected' && !questionsRead && caps.hasLiveConnection),
+    input,
+    setInput,
+    send: useCallback((text: string) => { void sendTurn(text, []) }, [sendTurn]),
+  })
+  // What Settings on its own page asked for (askInChat).
+  useEffect(() => {
+    const asked = takeAskedInChat()
+    if (asked) keepMessage(asked)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   // The Create card — and the Coding Agent app's hand-off buttons — send
   // their one message through CHAT_MESSAGE_EVENT, the way the mascot chat
   // takes it: into the composer, then sent on the render that sees it there
@@ -2112,14 +2131,15 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // here composed a message nobody sent.
   useEffect(() => {
     const onMessage = (e: Event) => {
-      const text = (e as CustomEvent<ChatMessageDetail>).detail?.text
+      const { text, keep } = (e as CustomEvent<ChatMessageDetail>).detail ?? {}
       if (typeof text !== 'string' || !text.trim()) return
+      if (keep) return keepMessage(text.trim())
       handoffPendingRef.current = true
       setInput(text)
     }
     window.addEventListener(CHAT_MESSAGE_EVENT, onMessage)
     return () => window.removeEventListener(CHAT_MESSAGE_EVENT, onMessage)
-  }, [])
+  }, [keepMessage])
 
   // A file handed over already staged (Clawdle's Ask in chat, CHAT_ATTACH_EVENT):
   // into this composer's attachments, unsent, the composer focused — or the
@@ -2591,7 +2611,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
               itself connected so the composer works, and a green dot beside that
               would be describing a wire that does not exist. */}
           {caps.hasLiveConnection && status === 'connecting' && (
-            <ChatMark working />
+            <ChatSpinner />
           )}
           {caps.hasLiveConnection && status === 'connected' && (
             <div style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--chat-ok)' }} />
@@ -2808,7 +2828,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
               {/* Named, not `alt=""`: a thumbnail is what says WHICH file is
                   attached, and a decorative image tells a screen reader nothing. */}
               {item.previewUrl
-                ? <img src={item.previewUrl} alt={t('chat.attachment.previewAlt', { name: item.name })} style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'cover' }} />
+                ? <ChatAttachedPicture src={item.previewUrl} alt={t('chat.attachment.previewAlt', { name: item.name })} name={item.name} onOpen={setPreview} />
                 : <span className="material-symbols-rounded" aria-hidden="true">{item.kind === 'folder' ? 'folder' : 'attach_file'}</span>}
               <span className="chat-chip-name">{item.name}</span>
               {item.kind === 'folder' && typeof item.fileCount === 'number' && (

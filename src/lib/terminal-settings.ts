@@ -14,6 +14,7 @@
 
 import { useSyncExternalStore } from "react";
 import { newLook } from "@/lib/look";
+import { readTheme, subscribeTheme } from "@/lib/theme";
 import { WINDOW_CHROME, type WindowTone } from "@/lib/window-chrome";
 
 export const TERMINAL_SETTINGS_KEY = "ui_terminal_settings";
@@ -45,6 +46,11 @@ export const TERMINAL_LINE_HEIGHT = { min: 1, max: 1.6, step: 0.05 } as const;
 
 export interface TerminalSettings {
   theme: TerminalThemeId;
+  /**
+   * Whether the person chose that theme here. Until they do, ClawBox Dark and
+   * ClawBox Light follow the desktop's own theme (TASK-4052).
+   */
+  themePicked: boolean;
   font: TerminalFontId;
   fontSize: number;
   lineHeight: number;
@@ -61,6 +67,7 @@ export interface TerminalSettings {
 
 export const DEFAULT_TERMINAL_SETTINGS: Readonly<TerminalSettings> = Object.freeze({
   theme: "clawbox-dark",
+  themePicked: false,
   font: "jetbrains-mono",
   fontSize: 13,
   // 1.0: a full-screen TUI draws its vertical borders one glyph per row, and
@@ -103,8 +110,12 @@ export function normalizeTerminalSettings(raw: unknown): TerminalSettings {
   const shell = typeof src.shell === "string" && SHELL_PATH.test(src.shell) && !src.shell.includes("..") ? src.shell : "";
   const cwd = typeof src.cwd === "string" && src.cwd.length <= 1024 && !CONTROL.test(src.cwd) ? src.cwd.trim() : "";
   const lineHeight = clamp(src.lineHeight, TERMINAL_LINE_HEIGHT.min, TERMINAL_LINE_HEIGHT.max, d.lineHeight);
+  const theme = pick(src.theme, TERMINAL_THEME_IDS, d.theme);
   return {
-    theme: pick(src.theme, TERMINAL_THEME_IDS, d.theme),
+    theme,
+    // Any scheme but the default can only have been picked. The default itself
+    // was stored with every other change too, so it counts only when marked.
+    themePicked: theme !== d.theme || src.themePicked === true,
     font: pick(src.font, TERMINAL_FONT_IDS, d.font),
     fontSize: Math.round(clamp(src.fontSize, TERMINAL_FONT_SIZE.min, TERMINAL_FONT_SIZE.max, d.fontSize)),
     // Kept on the slider's grid, so 1.1 stays 1.1 rather than 1.1000000000000001.
@@ -277,11 +288,11 @@ export const TERMINAL_THEMES: Record<TerminalThemeId, TerminalThemeDef> = {
   },
 };
 
-/** ClawBox's own dark theme in the new look (TASK-3907) stands on its slate; every other scheme is the same in both. */
+/** ClawBox's own dark theme in the new look (TASK-3907) stands on its near-black (--dark-ground, spelled out for xterm); every other scheme is the same in both. */
 const QUIET_THEMES: Partial<Record<TerminalThemeId, TerminalThemeDef>> = {
   "clawbox-dark": {
     ...TERMINAL_THEMES["clawbox-dark"],
-    colors: { ...TERMINAL_THEMES["clawbox-dark"].colors, background: "#0f1725", cursorAccent: "#0f1725" },
+    colors: { ...TERMINAL_THEMES["clawbox-dark"].colors, background: "#0d1117", cursorAccent: "#0d1117" },
   },
 };
 
@@ -339,6 +350,13 @@ interface StoreState {
   saveFailed: boolean;
 }
 
+/** What is stored: an unpicked theme is the default, whatever is on screen. */
+const asStored = (settings: TerminalSettings): TerminalSettings =>
+  settings.themePicked ? settings : { ...settings, theme: DEFAULT_TERMINAL_SETTINGS.theme };
+/** What is on screen: an unpicked theme is the desktop's. The shipped look has one theme. */
+const asShown = (settings: TerminalSettings): TerminalSettings =>
+  settings.themePicked ? settings : { ...settings, theme: newLook && readTheme() === "light" ? "clawbox-light" : "clawbox-dark" };
+
 let state: StoreState = { settings: { ...DEFAULT_TERMINAL_SETTINGS }, loaded: false, saveFailed: false };
 let loadPromise: Promise<TerminalSettings> | null = null;
 // Changed before the stored value arrived: the owner's change wins over it.
@@ -351,14 +369,30 @@ function emit(next: Partial<StoreState>) {
   for (const listener of listeners) listener();
 }
 
+/** The desktop's theme changed, or was read for the first time. */
+function follow() {
+  const settings = asShown(state.settings);
+  if (settings.theme !== state.settings.theme) emit({ settings });
+}
+let unfollow: (() => void) | null = null;
+
 function subscribe(listener: Listener): () => void {
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  if (!unfollow) {
+    unfollow = subscribeTheme(follow);
+    follow();
+  }
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size > 0) return;
+    unfollow?.();
+    unfollow = null;
+  };
 }
 
 /** The settings as they stand, synchronously. */
 export function getTerminalSettings(): TerminalSettings {
-  return state.settings;
+  return asShown(state.settings);
 }
 
 /**
@@ -372,7 +406,7 @@ export function loadTerminalSettings(): Promise<TerminalSettings> {
         const res = await fetch(`/setup-api/preferences?keys=${TERMINAL_SETTINGS_KEY}`);
         if (res.ok) {
           const data = (await res.json()) as Record<string, unknown>;
-          if (!changedBeforeLoad) emit({ settings: normalizeTerminalSettings(data?.[TERMINAL_SETTINGS_KEY]) });
+          if (!changedBeforeLoad) emit({ settings: asShown(normalizeTerminalSettings(data?.[TERMINAL_SETTINGS_KEY])) });
         }
       } catch {
         // Offline, or no session yet: the defaults stand.
@@ -390,7 +424,7 @@ function scheduleSave() {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     saveTimer = null;
-    const body = JSON.stringify({ [TERMINAL_SETTINGS_KEY]: state.settings });
+    const body = JSON.stringify({ [TERMINAL_SETTINGS_KEY]: asStored(state.settings) });
     fetch("/setup-api/preferences", { method: "POST", headers: { "Content-Type": "application/json" }, body })
       .then((res) => emit({ saveFailed: !res.ok }))
       .catch(() => emit({ saveFailed: true }));
@@ -400,7 +434,8 @@ function scheduleSave() {
 /** Change some settings: every terminal redraws at once, the store is written a moment later. */
 export function updateTerminalSettings(patch: Partial<TerminalSettings>): void {
   if (!state.loaded) changedBeforeLoad = true;
-  emit({ settings: normalizeTerminalSettings({ ...state.settings, ...patch }) });
+  const picked = patch.theme && patch.themePicked === undefined ? { themePicked: true } : {};
+  emit({ settings: asShown(normalizeTerminalSettings({ ...asStored(state.settings), ...patch, ...picked })) });
   scheduleSave();
 }
 
