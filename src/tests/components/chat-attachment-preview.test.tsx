@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import ChatApp from "@/components/ChatApp";
 import ChatPopup from "@/components/ChatPopup";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { I18nProvider } from "@/lib/i18n";
@@ -203,11 +204,10 @@ describe("device chat attachment preview", () => {
     // jsdom ships no object-URL implementation, so it is stubbed rather than
     // spied on. Recording the revokes is the point: a preview that is never
     // released pins the whole Blob for the life of the document.
-    vi.stubGlobal("URL", {
-      ...URL,
+    vi.stubGlobal("URL", Object.assign(class extends URL {}, {
       createObjectURL: vi.fn(() => `blob:preview-${++nextBlobId}`),
       revokeObjectURL: vi.fn((u: string) => { revoked.push(u); }),
-    });
+    }));
     vi.stubGlobal("WebSocket", FakeGatewayWs as unknown as typeof WebSocket);
   });
 
@@ -235,6 +235,40 @@ describe("device chat attachment preview", () => {
     expect(screen.getByTestId("chat-attachments").textContent).toContain("paste-1.png");
   });
 
+  // TASK-4052, point 14.
+  it.each([["the popup", () => <ChatPopup isOpen onClose={() => {}} />], ["the full page", () => <ChatApp />]] as const)("opens the waiting picture big in %s, closes it three ways, and never sends", async (_name, chat) => {
+    render(<I18nProvider>{chat()}</I18nProvider>);
+    await connected();
+    const box = await screen.findByRole("textbox");
+    await waitFor(() => expect(box).not.toBeDisabled());
+    pasteImage(box);
+    const small = await waitFor(() => {
+      const button = document.querySelector<HTMLButtonElement>(".chat-chip-shot");
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    const closes = [
+      () => fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" }),
+      () => fireEvent.click(screen.getByRole("button", { name: translations.en["chat.closePreview"] })),
+      () => fireEvent.click(screen.getByTestId("chat-image-preview-scrim")),
+    ];
+    // The full page puts the caret in the box a moment after it connects.
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    for (const close of closes) {
+      small.focus();
+      fireEvent.click(small);
+      const big = await screen.findByRole("dialog", { name: translations.en["chat.imagePreview"] });
+      expect(big.querySelector("img")!.getAttribute("src")).toBe(small.querySelector("img")!.getAttribute("src"));
+      expect(big.querySelector("a")!.getAttribute("download")).toBe("paste-1.png");
+      close();
+      await waitFor(() => expect(screen.queryByTestId("chat-image-preview-scrim")).toBeNull());
+      expect(document.activeElement).toBe(small);
+    }
+    expect(sentFrames.some((f) => f.method === "chat.send")).toBe(false);
+    fireEvent.click(small.parentElement!.querySelector(".chat-icon-button")!);
+    await waitFor(() => expect(document.querySelector(".chat-chip-shot")).toBeNull());
+  });
+
   it("releases the thumbnail when the attachment is removed", async () => {
     render(<I18nProvider><ChatPopup isOpen onClose={() => {}} /></I18nProvider>);
     const textarea = await screen.findByRole("textbox");
@@ -243,7 +277,7 @@ describe("device chat attachment preview", () => {
     pasteImage(textarea);
     await waitFor(() => expect(thumbnail()).toBeTruthy());
 
-    fireEvent.click(screen.getByRole("button", { name: /paste-1\.png/i }));
+    fireEvent.click(screen.getByRole("button", { name: /remove .*paste-1\.png/i }));
 
     await waitFor(() => expect(revoked).toContain("blob:preview-1"));
     expect(thumbnail()).toBeFalsy();

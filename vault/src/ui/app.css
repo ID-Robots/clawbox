@@ -1,22 +1,23 @@
-/* ClawBox's own slate and orange, flat (src/components/kit has the same values for the other apps); white below. */
+/* ClawBox's own near-black and orange, flat (src/components/kit has the same values for the other apps); white below. */
 :root {
-  --bg: #131c2b;
-  --bg-2: #0d1420;
-  --panel: #1b2536;
-  --panel-2: #2a374a;
-  --line: rgba(148, 163, 184, 0.17);
-  --line-2: rgba(148, 163, 184, 0.3);
+  --bg: #0d1117;
+  --bg-2: #070a0e;
+  --panel: #181c20;
+  --panel-2: #1e2227;
+  --line: rgba(255, 255, 255, 0.06);
+  --line-2: rgba(255, 255, 255, 0.12);
   --text: #f9fafb;
   --muted: #a3aebd;
   --accent: #f97316;
-  --on-accent: #111827;
+  --on-accent: #ffffff;
   --ok: #34e0cb;
   --warn: #fbc34d;
   --bad: #fca5a5;
-  --over: #2f3d52;
-  --nav-on: #2c3a4f;
-  --side: #0f1725;
+  --over: #303438;
+  --nav-on: #303438;
+  --side: #0a0e12;
   --soft: #ffa25e;
+  --grey: #4b5057;
   --float: 0 16px 40px rgba(0, 0, 0, 0.5);
   --radius: 14px;
   --mono: ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace;
@@ -38,6 +39,7 @@
   --nav-on: #e4e9f0;
   --side: #eceff3;
   --soft: #b93c07;
+  --grey: #475569;
   --float: 0 16px 40px rgba(17, 24, 39, 0.28);
   color-scheme: light;
 }
@@ -198,7 +200,7 @@ nav { display: flex; flex-direction: column; gap: 4px; }
   font-weight: 650; color: #ffffff; text-transform: uppercase;
   background: #c2410c;
 }
-.avatar.alt1 { background: #475569; }
+.avatar.alt1 { background: var(--grey); }
 .avatar.alt2 { background: #0f766e; }
 .avatar.alt3 { background: #1d4ed8; }
 .entry-text { min-width: 0; }
@@ -296,7 +298,7 @@ nav { display: flex; flex-direction: column; gap: 4px; }
 
 /* Cards */
 .card-badge { width: 44px; height: 30px; border-radius: 7px; flex: none; display: grid; place-items: center;
-  font-size: 10px; font-weight: 650; letter-spacing: .05em; color: #ffffff; background: #475569; }
+  font-size: 10px; font-weight: 650; letter-spacing: .05em; color: #ffffff; background: var(--grey); }
 .detail-head .card-badge { width: 62px; height: 42px; font-size: 12px; border-radius: 10px; }
 .digits { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .tag.bad { color: var(--bad); border-color: var(--bad); }

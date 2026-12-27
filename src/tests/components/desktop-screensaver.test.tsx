@@ -10,24 +10,10 @@ vi.mock("@/components/ChatPopup", () => ({
   default: () => null,
   CHAT_PANEL_GAP: 12,
 }));
-// What the desktop hands the screensaver, as attributes. Its idle timer is
-// src/tests/components/screensaver.test.tsx's.
-vi.mock("@/components/Screensaver", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/components/Screensaver")>()),
-  default: (props: { appId: string | null; url: string | null; name: string; minutes: number }) => (
-    <div
-      data-testid="screensaver-props"
-      data-app={props.appId ?? ""}
-      data-url={props.url ?? ""}
-      data-name={props.name}
-      data-minutes={props.minutes}
-    />
-  ),
-}));
-
 /**
- * The screensaver setting (TASK-3677): read from the box with the other
- * appearance preferences, shown in Settings → Look and language, saved back.
+ * There is no screensaver (TASK-4052): a box that has one stored from an
+ * earlier version starts as any other, never covers the screen and says
+ * nothing more about it.
  */
 
 // Mounts the whole desktop once per case and waits on the 500 ms debounced
@@ -66,11 +52,6 @@ function installFetch() {
     if (url.includes("/setup-api/preferences?all=1")) return answer(stored);
     return answer({});
   }));
-}
-
-function screensaverProps() {
-  const el = screen.getByTestId("screensaver-props");
-  return { app: el.dataset.app, url: el.dataset.url, name: el.dataset.name, minutes: el.dataset.minutes };
 }
 
 function screensaverWrites() {
@@ -126,62 +107,24 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-describe("desktop screensaver setting", () => {
-  it("reads the box's choice and hands the screensaver that app and those minutes", async () => {
-    stored = { ...INSTALLED, ui_screensaver_app: "solar-system", ui_screensaver_minutes: 5 };
+describe("a box that has a screensaver stored", () => {
+  it("starts normally, shows none and offers none", async () => {
+    stored = { ...INSTALLED, ui_mascot_hidden: 1, ui_screensaver_app: "solar-system", ui_screensaver_minutes: 1 };
     await mountDesktop();
-    await waitFor(() => expect(screensaverProps()).toEqual({
-      app: "solar-system", url: "/apps/solar-system/", name: "Solar System", minutes: "5",
-    }));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await vi.advanceTimersByTimeAsync(3 * 60_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(document.querySelector("iframe")).toBeNull();
+    expect(screen.queryByTestId("screensaver")).toBeNull();
 
     await openAppearanceSettings();
-    const select = await screen.findByTestId("screensaver-app", {}, PAINTS_SOON) as HTMLSelectElement;
-    expect(select.value).toBe("solar-system");
-    // Off, and only the installed app that has a page.
-    expect(Array.from(select.options).map((o) => o.value)).toEqual(["", "solar-system"]);
-    expect((screen.getByTestId("screensaver-minutes") as HTMLInputElement).value).toBe("5");
-  });
-
-  it("is Off on a box that never chose, and writes nothing for it", async () => {
-    stored = { ...INSTALLED };
-    await mountDesktop();
-    await openAppearanceSettings();
-    const select = await screen.findByTestId("screensaver-app", {}, PAINTS_SOON) as HTMLSelectElement;
-    expect(select.value).toBe("");
-    const minutes = screen.getByTestId("screensaver-minutes") as HTMLInputElement;
-    expect(minutes.value).toBe("10");
-    expect(minutes.disabled).toBe(true);
-    expect(screensaverProps().app).toBe("");
-    // Past the writer's 500 ms debounce: still nothing about the screensaver.
-    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(await screen.findByRole("group", { name: "Theme" }, PAINTS_SOON)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/screensaver/i);
+    // The rest of the same save was read, and nothing is written back about it.
+    expect(screen.getByRole("switch", { name: "Show Mascot" })).toHaveAttribute("aria-checked", "false");
     expect(screensaverWrites()).toEqual([]);
-  });
-
-  it("is Off when the chosen app is no longer installed", async () => {
-    stored = { ...INSTALLED, installed_apps: ["notes-skill"], ui_screensaver_app: "solar-system" };
-    await mountDesktop();
-    await openAppearanceSettings();
-    const select = await screen.findByTestId("screensaver-app", {}, PAINTS_SOON) as HTMLSelectElement;
-    expect(select.value).toBe("");
-    expect(screensaverProps().app).toBe("");
-  });
-
-  it("saves the app and the minutes the owner picks, and Off", async () => {
-    stored = { ...INSTALLED };
-    await mountDesktop();
-    await openAppearanceSettings();
-    const select = await screen.findByTestId("screensaver-app", {}, PAINTS_SOON);
-
-    fireEvent.change(select, { target: { value: "solar-system" } });
-    await waitFor(() => expect(screensaverWrites().at(-1)).toEqual({ ui_screensaver_app: "solar-system" }), PAINTS_SOON);
-    // A delay change writes the delay alone: it never carries the app over
-    // an Off another tab saved meanwhile.
-    fireEvent.change(screen.getByTestId("screensaver-minutes"), { target: { value: "1" } });
-    await waitFor(() => expect(screensaverWrites().at(-1)).toEqual({ ui_screensaver_minutes: 1 }), PAINTS_SOON);
-    expect(screensaverProps()).toMatchObject({ app: "solar-system", minutes: "1" });
-
-    fireEvent.change(select, { target: { value: "" } });
-    await waitFor(() => expect(screensaverWrites().at(-1)).toEqual({ ui_screensaver_app: "" }), PAINTS_SOON);
-    expect(screensaverProps().app).toBe("");
   });
 });

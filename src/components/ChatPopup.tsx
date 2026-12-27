@@ -125,8 +125,9 @@ import { useReplySuggestions, type ReplySuggestion, type ReplySuggestionSource }
 import { useDraftWaiting } from '@/lib/chat-email-draft'
 import { samePlainData } from '@/lib/same-plain-data'
 import { RecordingClock, SpeakingReplyLabel, TurnClock } from '@/components/ChatStatusClocks'
-import { ChatMark, ChatConnectingState, ChatEmptyState, ChatReadingState, ChatRestoreRunsChip, ChatStatusLine } from '@/components/ChatStates'
-import { ChatImagePreview } from '@/components/ChatImagePreview'
+import { useKeptMessage } from '@/lib/use-kept-message'
+import { ChatConnectingState, ChatEmptyState, ChatReadingState, ChatRestoreRunsChip, ChatSpinner, ChatStatusLine } from '@/components/ChatStates'
+import { ChatAttachedPicture, ChatImagePreview } from '@/components/ChatImagePreview'
 // The live final, the pushed append and the history merge, written once for
 // this chat and the full-page one (TASK-1372).
 import {
@@ -302,7 +303,7 @@ export function speakFailureIsNewest(
  *   waiting to hear a project plan they never asked out loud for, and on a
  *   cold Kokoro that is the most expensive text on this surface to speak.
  * `background` — nobody pressed anything in the chat for it (the question after
- *   a skill change), so it never takes back a question the owner has open.
+ *   a skill change, Settings' Fix), so it never takes back a question the owner has open.
  */
 type QueuedSend = { id: string; text: string; attachments: ChatAttachment[]; voice?: boolean; asked?: boolean; background?: boolean }
 /** Where a turn came from — see QueuedSend. */
@@ -591,7 +592,7 @@ function getProviderPillText(option: ChatModelState['options'][number], trial = 
 import { claimSpokenReply, releaseSpokenReply, spokenReplyInterruptions, stopSpokenReply } from '@/lib/spoken-reply-playback'
 import { typedReplyAutoPlays } from '@/lib/spoken-reply-autoplay'
 import SnapPreviewOverlay from '@/components/SnapPreviewOverlay'
-import { DESKTOP_GAP, DESKTOP_LAYERS, clampFloatingRect, desktopTop, dockedChatMaxWidth, dockedChatWidth, getSnapRect, MIN_DOCKED_CHAT_WIDTH, getSnapZone, snapTargetAt, type SnapTarget } from '@/lib/window-snap'
+import { DESKTOP_GAP, DESKTOP_LAYERS, clampFloatingRect, desktopTop, edgeGap, dockedChatMaxWidth, dockedChatWidth, getSnapRect, MIN_DOCKED_CHAT_WIDTH, getSnapZone, snapTargetAt, type SnapTarget } from '@/lib/window-snap'
 import { PHONE_HANDLE_PX } from '@/lib/phone-gestures'
 import { useKioskBarInset } from '@/lib/kiosk-bar-inset'
 import { useTrialBannerInset } from '@/lib/trial-banner'
@@ -728,26 +729,6 @@ const MIN_CHAT_HEIGHT = 250
 // The docked panel keeps the old default width: it sits beside the desktop,
 // where every extra pixel comes out of the windows next to it.
 const DEFAULT_PANEL_WIDTH = 420
-
-/**
- * The breathing room the DOCKED (expanded) chat keeps from the screen edges.
- *
- * Docked used to mean flush: `right/top: 0`, `bottom: 56`, square corners and a
- * one-pixel seam for a left border — a full-height slab that read as a
- * different component from the chat the owner had just been using. It is the
- * same chat, only wider, so it keeps the popup's radius and shadow and floats
- * clear of the edges instead.
- *
- * It is the DESKTOP's gap, not the chat's own — the margin the desktop keeps
- * between the panel and the windows beside it (a maximized window fills the
- * strip up to it edge to edge) — which is why the number comes from
- * `window-snap`. Still
- * exported under this name because the desktop reserves this strip: `page.tsx`
- * passes the reserved width to windows and to the mascot as `rightInset`, and
- * that reservation has to include the gap or a maximized window slides under
- * it and shows through.
- */
-export const CHAT_PANEL_GAP = DESKTOP_GAP
 
 /** ChromeShelf's height — what the docked chat sits above. */
 const SHELF_HEIGHT_PX = 56
@@ -1547,6 +1528,11 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // still open — which is why, unlike a Hermes clarify, one of these survives
   // a reload.
   const [questions, setQuestions] = useState<QuestionCard[]>([])
+  // Whether this connection has said what is still open in the conversation on screen, or failed to:
+  // until then a message nobody pressed Send on could go out as the answer to a question not drawn yet.
+  const [questionsRead, setQuestionsRead] = useState(false)
+  /** The newest asking: one from before a switch away and back says nothing about this one. */
+  const questionsAskedRef = useRef(0)
   // The clock those cards judge their own window against. One timeout at the
   // earliest expiry still ahead of it, never a ticker — an idle chat with a
   // card on screen must not re-render once a second on a Jetson. The same
@@ -1657,7 +1643,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // It carries the picture's accessible name as well as its URL: a screen
   // reader must not be told "generated image" after opening one the customer
   // sent, and the src alone cannot tell the two apart.
-  const [preview, setPreview] = useState<{ src: string; alt: string } | null>(null)
+  const [preview, setPreview] = useState<{ src: string; alt: string; name?: string } | null>(null)
   // A run card's screenshot into that same preview: one function for the
   // chat's life, so the coding cards (memoized) are not redrawn for a new one.
   const previewRunShot = useCallback((src: string, alt: string) => setPreview({ src, alt }), [])
@@ -3422,6 +3408,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           clearHandshakeTimer()
           connectionDeadlineRef.current = null
           setStatus('connected')
+          setQuestionsRead(false)
           // A reconnect follows every restart, and a restart follows some model
           // switches made elsewhere: what the box runs may have changed. The
           // first handshake is not a reconnect; the open effect already read it.
@@ -3550,10 +3537,13 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           // waiting for and this frame must not sit in front of it — and
           // because every frame added ahead of the history read shifts the
           // interleaving of a turn that is already in flight.
+          const asked = ++questionsAskedRef.current
           void loadPendingQuestions(wsRequest, boundKey, (pending, forKey) => {
             if (forKey !== sessionKeyRef.current) return
             setQuestions(prev => questionsAfterReplay(prev, pending))
-          }, { signal: controller.signal })
+          }, { signal: controller.signal }).finally(() => {
+            if (!controller.signal.aborted && asked === questionsAskedRef.current) setQuestionsRead(true)
+          })
         },
         reject: (err: Error) => {
           if (!isCurrent()) return
@@ -4817,10 +4807,14 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       if (forKey !== sessionKeyRef.current) return
       setApprovals(prev => approvalsAfterReplay(prev, replay))
     }, { signal: connectionSignal })
+    setQuestionsRead(false)
+    const asked = ++questionsAskedRef.current
     void loadPendingQuestions(wsRequest, key, (pending, forKey) => {
       if (forKey !== sessionKeyRef.current) return
       setQuestions(prev => questionsAfterReplay(prev, pending))
-    }, { signal: connectionSignal })
+    }, { signal: connectionSignal }).finally(() => {
+      if (!connectionSignal?.aborted && asked === questionsAskedRef.current) setQuestionsRead(true)
+    })
     lastSentThinkingRef.current = undefined
     setSessionEpoch(e => e + 1)
     const stash = tabStashRef.current.get(key)
@@ -7599,9 +7593,11 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // Not into an open question, nor before the turn it parked has ended.
     if (openQuestion || withdrawingKeysRef.current.has(sessionKeyRef.current)) return
     const [next, ...rest] = queuedSends
+    // Nobody pressed Send on it: it waits out a reconnect until the open questions are read again.
+    if (next.background && caps.hasLiveConnection && (status !== 'connected' || !questionsRead)) return
     setQueuedSends(rest)
     startRun(next.text, next.attachments, { voice: next.voice === true, asked: next.asked === true })
-  }, [sending, queuedSends, questions, openQuestion, startRun, goneRole])
+  }, [sending, queuedSends, questions, openQuestion, startRun, goneRole, caps.hasLiveConnection, status, questionsRead])
 
   const cancelQueuedSend = useCallback((id: string) => {
     setQueuedSends(prev => prev.filter(q => q.id !== id))
@@ -7644,6 +7640,19 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     return () => window.removeEventListener(FIX_ERROR_EVENT, handler)
   }, [scrollToBottom, pinned])
 
+  // Asked for from elsewhere on the desktop: shown at the bottom, where its reply comes.
+  const keepMessage = useKeptMessage({
+    // An open question stands: only the person's own Send takes it back.
+    ready: harnessLoaded && status === 'connected' && goneRole === null && !openQuestion && (questionsRead || !caps.hasLiveConnection),
+    opening: goneRole === null && (!harnessLoaded || (!everConnected && status === 'connecting') || (status === 'connected' && !questionsRead && caps.hasLiveConnection)),
+    input,
+    setInput,
+    send: useCallback((text: string) => {
+      setQueuedSends(prev => [...prev, { id: uuid(), text, attachments: [], background: true }])
+      scrollToBottom()
+    }, [scrollToBottom]),
+  })
+
   // A message handed over by another app — the Coding Agent's New wizard —
   // goes through the SAME queue as a fix-error prompt, and for the same
   // reasons: the drain effect is the one send path, so the text is sent as
@@ -7652,15 +7661,16 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   useEffect(() => {
     if (pinned) return
     const handler = (e: Event) => {
-      const text = (e as CustomEvent<ChatMessageDetail>).detail?.text
+      const { text, keep } = (e as CustomEvent<ChatMessageDetail>).detail ?? {}
       if (typeof text !== 'string' || !text.trim()) return
       greetedRef.current = true
+      if (keep) return keepMessage(text.trim())
       setQueuedSends(prev => [...prev, { id: uuid(), text: text.trim(), attachments: [] }])
       scrollToBottom()
     }
     window.addEventListener(CHAT_MESSAGE_EVENT, handler)
     return () => window.removeEventListener(CHAT_MESSAGE_EVENT, handler)
-  }, [scrollToBottom, pinned])
+  }, [scrollToBottom, pinned, keepMessage])
 
   // A DRAFT handed over by another app — the Coding Agent run page's "Message
   // in chat" — lands in the composer and nowhere else: nothing is queued, nothing
@@ -8711,15 +8721,15 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   const defaultLeft = Math.max(main.x + 8, Math.min(mascotCenterPx - size.w / 2, main.x + main.width - size.w - 8))
   const posStyle: React.CSSProperties = panelMode
     ? {
-        // Against the edge it was docked to (`dockSide`).
-        ...(dockSide === 'left' ? { left: DESKTOP_GAP + ins.left } : { right: DESKTOP_GAP + ins.right }),
-        // Under the kiosk bar on the laptop while it is up; the bar's height
-        // is 0 everywhere else, so this is the old DESKTOP_GAP there.
-        top: barInset + DESKTOP_GAP + ins.top,
+        // Against the edge it was docked to (`dockSide`), a hair inside it like a
+        // maximized window (`edgeGap`): `page.tsx` reserves the same for the windows.
+        ...(dockSide === 'left' ? { left: edgeGap() + ins.left } : { right: edgeGap() + ins.right }),
+        // Under the kiosk bar on the laptop while it is up; the bar's height is 0 everywhere else.
+        top: barInset + edgeGap() + ins.top,
         // The safe-area inset rides along because a maximized window subtracts
         // it from its height too; a flat 62 left the panel hanging below the
         // window's bottom edge on a device that has an inset.
-        bottom: `calc(${SHELF_HEIGHT_PX + DESKTOP_GAP + ins.bottom}px + env(safe-area-inset-bottom, 0px))`,
+        bottom: `calc(${SHELF_HEIGHT_PX + edgeGap() + ins.bottom}px + env(safe-area-inset-bottom, 0px))`,
       }
     : mobile
       // Full screen on a phone, under a trial box's banner (0 everywhere else).
@@ -9338,7 +9348,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
         position: 'fixed',
         ...posStyle,
         ...(panelMode
-          ? { width: tablet ? tabletPanelWidth : drawnPanelWidth ?? panelWidth ?? undefined, minWidth: MIN_CHAT_WIDTH, height: 'auto', maxHeight: 'none', borderRadius: 18 }
+          ? { width: tablet ? tabletPanelWidth : drawnPanelWidth ?? panelWidth ?? undefined, minWidth: MIN_CHAT_WIDTH, height: 'auto', maxHeight: 'none', /* square, as the window it stands against */ borderRadius: 0 }
           : mobile
             ? {
                 width: 'auto', height: 'auto', maxHeight: 'none', borderRadius: 0,
@@ -9873,7 +9883,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           reloadingSkill ? (
             <div className="chat-state">
               <style>{`@keyframes clawReloadFill { from { transform: scaleX(0.04) } to { transform: scaleX(0.9) } }`}</style>
-              <ChatMark working size={30} />
+              <ChatSpinner size={24} />
               {/* Two states only: a skill change no longer restarts the gateway,
                   so it never raises this overlay (TASK-508). Worded through `tr`
                   with the English as the floor, not bare `t`: the regression
@@ -10164,15 +10174,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           {attachments.map((a, i) => (
             <div key={`${a.path}-${i}`} className="chat-chip" style={a.previewUrl ? { paddingLeft: 4 } : undefined}>
               {a.previewUrl ? (
-                // Raw <img>, like the other three in this file: the source is
-                // a `blob:` object URL for bytes the browser already holds, so
-                // next/image has nothing to optimise and its loader cannot
-                // fetch it at all.
-                <img
-                  src={a.previewUrl}
-                  alt={t('chat.attachment.previewAlt', { name: a.name })}
-                  style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'cover', display: 'block', background: 'var(--chat-well)' }}
-                />
+                <ChatAttachedPicture src={a.previewUrl} alt={t('chat.attachment.previewAlt', { name: a.name })} name={a.name} onOpen={setPreview} />
               ) : (
                 <span className="material-symbols-rounded" aria-hidden="true">{a.kind === 'folder' ? 'folder' : isPreviewableImage(a.type) ? 'image' : 'attach_file'}</span>
               )}

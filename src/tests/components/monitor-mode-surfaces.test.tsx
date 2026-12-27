@@ -4,6 +4,7 @@ import SnapPreviewOverlay from "@/components/SnapPreviewOverlay";
 import ToastHost, { TOAST_EVENT } from "@/components/ToastHost";
 import MonitorIdentifyOverlay, { IDENTIFY_MS } from "@/components/MonitorIdentifyOverlay";
 import { MONITORS_IDENTIFY_EVENT, identifyMonitors, setDeskScreens, type DeskScreen } from "@/lib/desktop-screens";
+import { edgeGap } from "@/lib/window-snap";
 
 vi.mock("@/lib/i18n", () => ({
   useT: () => ({ locale: "en", t: (key: string) => key }),
@@ -46,8 +47,8 @@ describe("the snap preview plate", () => {
     render(<SnapPreviewOverlay zone="right" at={{ x: 2 * MON_W - 5, y: 700 }} />);
     const plate = screen.getByTestId("snap-preview");
     expect(plate.style.left).toBe(`${MON_W + MON_W / 2}px`);
-    expect(plate.style.width).toBe(`${MON_W / 2}px`);
-    expect(plate.style.height).toBe(`${MON_H}px`);
+    expect(plate.style.width).toBe(`${MON_W / 2 - edgeGap()}px`);
+    expect(plate.style.height).toBe(`${MON_H - edgeGap() * 2}px`);
   });
 
   it("stands on the main monitor without a point, and on the viewport with one screen", () => {

@@ -136,6 +136,13 @@
 
 /* A pet: its picture, and under it its name and where it comes from, so that no word is cut. */
 .set-pets { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 16px 12px; }
+/* Opens the rows under the first one, and shuts them. */
+.set-pets-more { display: grid; place-items: center; width: 44px; height: 28px; margin-inline: auto; padding: 0; border: 0; border-radius: var(--k-r-in); background: none; color: var(--k-ink-2); cursor: pointer; }
+.set-pets-more:hover { background: var(--k-over); color: var(--k-ink); }
+.set-pets-more .k-i { font-size: 28px; transition: rotate 160ms; }
+.set-pets-more[aria-expanded="true"] .k-i { rotate: 180deg; }
+@media (pointer: coarse) { .set-pets-more { height: 44px; } }
+.set-pets-chosen { display: flex; justify-content: center; align-items: center; gap: 4px; }
 .set-pet { display: block; min-width: 0; padding: 0; border: 0; background: none; text-align: center; cursor: pointer; }
 .set-pet:disabled { cursor: default; }
 .set-pet-frame { position: relative; display: grid; place-items: center; aspect-ratio: 1; margin-bottom: 6px; border-radius: var(--k-r-box); background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-edge); transition: box-shadow 120ms; }

@@ -67,8 +67,13 @@ export type PreferenceLanguage = (typeof PREFERENCE_LANGUAGES)[number];
 
 export const WALLPAPER_FITS = ["fill", "fit", "center"] as const;
 
-/** Dark, light, or what the device is set to (src/lib/theme.ts). */
-export const UI_THEMES = ["dark", "light", "system"] as const;
+/** Dark or light (src/lib/theme.ts). */
+export const UI_THEMES = ["dark", "light"] as const;
+
+/** A value as it is meant today: "system" ("Match this device") was a theme once and is dark now. */
+export function currentPreferenceValue(key: string, value: unknown): unknown {
+  return key === "ui_theme" && value === "system" ? "dark" : value;
+}
 
 /** Longest single string allowed anywhere inside a preference value. */
 export const MAX_PREFERENCE_STRING_LENGTH = 4096;
@@ -286,7 +291,8 @@ export type PreferenceOutcome = { ok: true; value: unknown } | { ok: false };
  * which every consumer already handles, instead of claiming a value the store
  * does not hold.
  */
-export function sanitizePreferenceValue(key: string, value: unknown): PreferenceOutcome {
+export function sanitizePreferenceValue(key: string, stored: unknown): PreferenceOutcome {
+  const value = currentPreferenceValue(key, stored);
   if (validatePreference(key, value).ok) return { ok: true, value };
   // A name that does not pass has nothing to keep part of: pruning members
   // changes the value, never the name. Asked AFTER the whole-value check, not

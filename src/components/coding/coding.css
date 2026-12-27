@@ -118,6 +118,9 @@
 .co-more { justify-content: center; }
 /* What a fold holds: words, ticks and small forms, one under the other. */
 .co-fold { display: grid; justify-items: start; gap: 12px; padding: 4px 0 2px; }
+/* Standing straight in the fold, with no `Pad` around it: the fold's own sides, as its head has them. */
+.k-fold-body > .co-fold { padding: 14px 18px 16px; }
+.k-fold-body > .k-help { margin: 0; padding: 14px 18px; }
 .co-fold p { margin: 0; }
 .co-fold > .k-note, .co-fold > ul, .co-fold > form { width: 100%; }
 .co-checks, .co-plain { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }

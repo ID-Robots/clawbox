@@ -58,7 +58,7 @@ const BAR: React.CSSProperties = {
   ...LAYER,
   top: "calc(env(safe-area-inset-top, 0px) + 58px)", left: 10, right: 10,
   display: "flex", alignItems: "center", gap: 10, padding: "8px 10px 8px 12px", borderRadius: 16,
-  background: "linear-gradient(100deg, #7c2d12 0%, #1e2939 55%, #134e4a 100%)",
+  background: "linear-gradient(100deg, #7c2d12 0%, var(--q-call, #1e2939) 55%, #134e4a 100%)",
   border: "1px solid rgba(255,255,255,0.14)", boxShadow: "0 8px 28px rgba(0,0,0,0.45)", color: "#fff",
 };
 
@@ -93,7 +93,7 @@ export default function CallScreen({ call, name }: CallViewProps) {
   if (state.phase === "idle") {
     if (!errorText) return null;
     return createPortal(
-      <div role="alert" data-testid="call-failure" style={{ ...BAR, background: "#1e2939", alignItems: "flex-start" }}>
+      <div role="alert" data-testid="call-failure" style={{ ...BAR, background: "var(--q-call, #1e2939)", alignItems: "flex-start" }}>
         <CallMotion />
         <p style={{ margin: 0, flex: 1, fontSize: 14, lineHeight: 1.45 }}>{errorText}</p>
         <button type="button" onClick={call.dismissFailure} aria-label={tr("call.close", "Close")} className="call-focus" data-testid="call-failure-close"
@@ -143,7 +143,7 @@ export default function CallScreen({ call, name }: CallViewProps) {
       data-testid="call-screen"
       data-phase={state.phase}
       style={{
-        ...LAYER, inset: 0, overflow: "hidden", background: "#0f1a2b", color: "#fff", outline: "none",
+        ...LAYER, inset: 0, overflow: "hidden", background: "var(--q-call-ground, #0f1a2b)", color: "#fff", outline: "none",
         display: "flex", flexDirection: "column", alignItems: "center",
         paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 44px)",
       }}
@@ -186,13 +186,14 @@ export default function CallScreen({ call, name }: CallViewProps) {
         )}
       </div>
       {live && (
-        <div style={{ position: "relative", flexShrink: 0, width: "100%", maxWidth: 420, display: "grid", gridTemplateColumns: "1fr 1fr 1fr", justifyItems: "center", padding: "0 12px", boxSizing: "border-box" }}>
-          {/* End is in the middle and Mute on the right with or without Speaker: a thumb finds them blind. */}
-          {speaker.available ? (
+        <div style={{ position: "relative", flexShrink: 0, width: "100%", display: "grid", gridAutoFlow: "column", gridAutoColumns: "minmax(0, 116px)", justifyContent: "center" }}>
+          {/* The buttons there are, in the middle as a group: columns of one width, 40 px between the
+              buttons (less on a narrow phone), so no word under them moves anything. */}
+          {speaker.available && (
             <CallRoundButton label={tr("call.speaker", "Speaker")} size={76} tone={speaker.on ? "on" : "glass"} pressed={speaker.on} showLabel onClick={() => void speaker.toggle()} testId="call-speaker">
               <SpeakerIcon size={30} />
             </CallRoundButton>
-          ) : <span aria-hidden="true" />}
+          )}
           <CallRoundButton label={tr("call.end", "End")} size={76} tone="end" showLabel onClick={call.hangUp} testId="call-end">
             <HangUpIcon size={36} />
           </CallRoundButton>

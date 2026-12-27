@@ -268,9 +268,10 @@ export function CallRoundButton({ label, size, tone, pressed, showLabel, onClick
   );
   if (!showLabel) return button;
   return (
-    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10, minWidth: 84 }}>
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10, minWidth: 0 }}>
       {button}
-      <span aria-hidden="true" style={{ fontSize: 14, color: "#fff" }}>{label}</span>
+      {/* One line high whatever it says: a second line stands in the room under it, and no button moves. */}
+      <span aria-hidden="true" style={{ height: 18, lineHeight: "18px", fontSize: 14, textAlign: "center", color: "#fff" }}>{label}</span>
     </div>
   );
 }

@@ -8,6 +8,7 @@ import * as kv from "@/lib/client-kv";
 import SnapPreviewOverlay from "@/components/SnapPreviewOverlay";
 import {
   DESKTOP_GAP,
+  edgeGap,
   MIN_WINDOW_HEIGHT,
   MIN_WINDOW_WIDTH,
   clampWindowPosition,
@@ -817,27 +818,26 @@ function ChromeWindow({
 
   if (minimized && !restoring) return null;
 
-  // Maximized: edge to edge, flush with the screen and the shelf, square
-  // corners — exactly what a snapped window is (the owner's ask, 2026-09-30:
-  // no small paddings around the windows; it used to keep DESKTOP_GAP on every
-  // side, with its corners). Beside a docked chat it ends where `rightInset`
-  // ends, the chat's left edge, so the one margin left on screen is the chat's
-  // own, on the chat's side of that line. On the laptop's kiosk it starts
+  // Maximized: `edgeGap` from the screen and the shelf, square corners — exactly
+  // what a snapped window is. Beside a docked chat it ends where `rightInset`
+  // ends, the chat's left edge, with nothing between. On the laptop's kiosk it starts
   // under the kiosk bar while that bar is up (`barInset`, 0 everywhere else).
   //
   // Over a row of monitors (`deskScreens`) it fills the monitor its free rect
   // is on — the main one stops above the shelf and short of a docked chat,
   // another is filled whole.
   const maxRect = maximized && deskScreens ? maximizedRect(rightInset, anchorOf({ ...position, ...size }), leftInset) : null;
+  const gap = edgeGap();
+  const maxLeft = leftInset || gap, maxRight = rightInset || gap;
   const windowStyle = maxRect
     ? { left: maxRect.x, top: maxRect.y, width: maxRect.width, height: maxRect.height }
     : maximized
     ? {
       // Beside a chat docked to the left it starts at the chat's right edge.
-      left: leftInset,
-      top: barInset,
-      width: rightInset + leftInset > 0 ? `calc(100% - ${rightInset + leftInset}px)` : "100%",
-      height: `calc(100vh - ${SHELF_HEIGHT + barInset}px - env(safe-area-inset-bottom, 0px))`,
+      left: maxLeft,
+      top: barInset + gap,
+      width: `calc(100% - ${maxLeft + maxRight}px)`,
+      height: `calc(100vh - ${SHELF_HEIGHT + barInset + gap * 2}px - env(safe-area-inset-bottom, 0px))`,
     }
       : { left: position.x, top: position.y, width: size.width, height: size.height };
   // A flush window has no corners to round: snapped to an edge, or maximized.

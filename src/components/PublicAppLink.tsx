@@ -259,7 +259,7 @@ const DURATIONS: { minutes: number; key: string }[] = [
 
 const FIELD = { background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 9, color: "rgba(255,255,255,0.9)", fontSize: 12.5, padding: "7px 10px" } as const;
 const QUIET = { padding: "7px 14px", borderRadius: 9, fontSize: 12.5, cursor: "pointer", background: "rgba(255,255,255,0.08)", border: "none", color: "rgba(255,255,255,0.75)" } as const;
-const PRIMARY = { padding: "7px 14px", borderRadius: 9, fontSize: 12.5, cursor: "pointer", background: "#f97316", border: "none", color: "#1c1207", fontWeight: 600 } as const;
+const PRIMARY = { padding: "7px 14px", borderRadius: 9, fontSize: 12.5, cursor: "pointer", background: "#f97316", border: "none", color: "#ffffff", fontWeight: 600 } as const;
 const NOTE = { margin: 0, fontSize: 11.5, lineHeight: 1.45, color: "rgba(255,255,255,0.55)" } as const;
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;

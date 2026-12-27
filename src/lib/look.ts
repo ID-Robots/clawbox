@@ -7,11 +7,12 @@ import { UI_THEMES } from "@/lib/preference-schema";
  */
 export const newLook = process.env.NEXT_PUBLIC_CLAWBOX_DESKTOP_STYLE !== "shipped";
 
-/** Dark, light, or what the device is set to; the store is src/lib/theme.ts. */
+/** Dark or light; the store is src/lib/theme.ts. */
 export const THEMES = UI_THEMES;
 export type Theme = (typeof THEMES)[number];
+/** What people read: names, so the same in every language. */
+export const THEME_NAMES: Record<Theme, string> = { dark: "Anthropomorphic", light: "Open Air" };
 export const THEME_STORAGE_KEY = "clawbox-theme";
-export const LIGHT_QUERY = "(prefers-color-scheme: light)";
 
 /** Runs in <head>, before anything is painted (src/app/layout.tsx). Dark is what the page is sent in. */
-export const THEME_SCRIPT = `try{var t=localStorage.getItem("${THEME_STORAGE_KEY}");if(t==="light"||(t==="system"&&matchMedia("${LIGHT_QUERY}").matches))document.documentElement.dataset.deskTheme="light"}catch(e){}`;
+export const THEME_SCRIPT = `try{if(localStorage.getItem("${THEME_STORAGE_KEY}")==="light")document.documentElement.dataset.deskTheme="light"}catch(e){}`;

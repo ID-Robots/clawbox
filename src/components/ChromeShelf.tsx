@@ -13,7 +13,6 @@ import { desktopOverlayMounted, quickCaptureRequest, requestCapture, subscribeOv
 import { captureShortcutKeys } from "@/lib/screenshot/shortcuts";
 import { useCanRequestFullscreen, useIsFullscreen } from "@/lib/use-is-fullscreen";
 import BatteryIndicator from "./BatteryIndicator";
-import LauncherIcon from "./LauncherIcon";
 import { PhoneNavHandle } from "./PhoneGestureLayer";
 import { PHONE_HANDLE_PX } from "@/lib/phone-gestures";
 import { usePortrait } from "@/lib/use-portrait";
@@ -36,7 +35,7 @@ type AtRiskReason = Exclude<ProtectionReason, "ok">;
  * where the blur used to smear it. kiosk/extension/bar.js wears the same fill
  * on the desktop (kiosk-extension.test.ts).
  */
-const SHELF_FILL = "rgba(17, 24, 39, 0.8)";
+const SHELF_FILL = "rgba(10, 14, 18, 0.8)";
 
 /**
  * The phone bar's fill, more opaque than the shelf's. On a phone the icon grid
@@ -52,7 +51,7 @@ const SHELF_FILL = "rgba(17, 24, 39, 0.8)";
  * the labels 40% brighter than anything the glass let through; anything more
  * opaque only darkens the bar further from the glass's tone.
  */
-const PHONE_BAR_FILL = "rgba(17, 24, 39, 0.93)";
+const PHONE_BAR_FILL = "rgba(10, 14, 18, 0.93)";
 
 /**
  * THE ROOM A BAR HAS, NOT THE DEVICE IT IS ON.
@@ -683,7 +682,7 @@ export default function ChromeShelf({
                 data-testid="shelf-launcher-button"
               >
                 <div className="w-9 h-9 rounded-full flex items-center justify-center bg-gradient-to-br from-white/20 to-white/5 border border-white/10">
-                  <LauncherIcon size={20} className="text-white/80" />
+                  <DeskGlyph><span className="material-symbols-rounded text-white/80" style={{ fontSize: 20 }}>apps</span></DeskGlyph>
                 </div>
               </button>
             </div>}
@@ -726,7 +725,7 @@ export default function ChromeShelf({
           data-testid="shelf-launcher-button"
         >
           <div className="w-10 h-10 rounded-full flex items-center justify-center bg-gradient-to-br from-white/20 to-white/5 border border-white/10">
-            <LauncherIcon size={22} className="text-white/80" />
+            <DeskGlyph><span className="material-symbols-rounded text-white/80" style={{ fontSize: 22 }}>apps</span></DeskGlyph>
           </div>
         </button>
 
@@ -813,7 +812,7 @@ export default function ChromeShelf({
             onClick={() => { onAppClick(ctxMenu.app.id); setCtxMenu(null); }}
             className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
           >
-            <DeskGlyph name="open"><span className="text-base">▶️</span></DeskGlyph> {ctxMenu.app.isOpen ? t("shelf.focus") : t("shelf.open")}
+            <DeskGlyph name="play_arrow"><span className="text-base">▶️</span></DeskGlyph> {ctxMenu.app.isOpen ? t("shelf.focus") : t("shelf.open")}
           </button>
 
           {/* New Window — only if app is already open, and never for a web

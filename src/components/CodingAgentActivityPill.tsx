@@ -10,7 +10,7 @@ import { runModelId } from "@/lib/coding-model-names";
 import { notifyCodingRunStarted } from "@/lib/ui-events";
 import { useCardClock } from "@/lib/use-card-clock";
 import RunProgressBar from "./RunProgressBar";
-import { ChatMark } from "./ChatStates";
+import { ChatSpinner } from "./ChatStates";
 import { RunModelChip } from "./CodingModelChip";
 
 /**
@@ -647,7 +647,7 @@ function CodingAgentActivityPill(
           style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, minWidth: 0, outlineOffset: 2 }}
         >
           <span aria-hidden="true" data-testid="coding-agent-activity-glyph" style={{ color: tone.color, flexShrink: 0, display: "inline-flex" }}>
-            {live ? <ChatMark working size={18} /> : <span className="material-symbols-rounded" style={{ fontSize: 18 }}>{tone.icon}</span>}
+            {live ? <ChatSpinner size={16} /> : <span className="material-symbols-rounded" style={{ fontSize: 18 }}>{tone.icon}</span>}
           </span>
           <span className="chat-run-title" style={{
             fontWeight: 600,

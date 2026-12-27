@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import SettingsApp, { type UISettings } from "@/components/SettingsApp";
+import { FINDINGS } from "@/components/settings/map";
 
 // The whole settings app mounts here — every panel and every status fetch.
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -75,16 +76,23 @@ describe("Settings → Appearance and Network expose named, stateful controls", 
     expect(toggle).toHaveAttribute("aria-checked", "true");
   });
 
-  it("offers dark, white and the device's own first, and says which it is on", () => {
+  it("offers the two themes first, by their names, and says which it is on", () => {
     openAppearance();
     const choice = screen.getByRole("group", { name: "settings.theme.label" });
-    expect(Array.from(choice.querySelectorAll("button"), (b) => b.textContent)).toEqual(["settings.theme.dark", "settings.theme.light", "settings.theme.system"]);
+    expect(Array.from(choice.querySelectorAll("button"), (b) => b.textContent)).toEqual(["Anthropomorphic", "Open Air"]);
     expect(choice.compareDocumentPosition(screen.getAllByTestId("wallpaper-tile")[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByRole("button", { name: "settings.theme.dark" })).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(screen.getByRole("button", { name: "settings.theme.light" }));
-    expect(screen.getByRole("button", { name: "settings.theme.light" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Anthropomorphic" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Open Air" }));
+    expect(screen.getByRole("button", { name: "Open Air" })).toHaveAttribute("aria-pressed", "true");
     expect(document.documentElement.dataset.deskTheme).toBe("light");
-    fireEvent.click(screen.getByRole("button", { name: "settings.theme.dark" }));
+    fireEvent.click(screen.getByRole("button", { name: "Anthropomorphic" }));
+  });
+
+  it("has no screensaver, on the page or in the search", () => {
+    openAppearance();
+    expect(document.body.textContent).not.toMatch(/screensaver/i);
+    expect(document.getElementById("set-screensaver")).toBeNull();
+    expect(FINDINGS.map((one) => one.id as string)).not.toContain("screensaver");
   });
 
   it("names the opacity slider", () => {

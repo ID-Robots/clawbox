@@ -996,8 +996,10 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
       const face = terminalFontFor(initial.font);
       const fontLate = await loadTerminalFont(face, initial.fontSize);
       if (!mountedRef.current || !containerRef.current) { connectLockRef.current = false; return; }
+      // The desktop's theme may have changed during the waits, with no terminal here to hear it.
+      const current = { ...initial, theme: getTerminalSettings().theme };
       const term = new Terminal({
-        ...liveOptions(initial),
+        ...liveOptions(current),
         // The look every terminal shares (src/lib/xterm-setup.ts).
         ...XTERM_LOOK,
         macOptionIsMeta: true,
@@ -1005,7 +1007,7 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
         // on a word without dragging first.
         rightClickSelectsWord: true,
       });
-      appliedSettingsRef.current = initial;
+      appliedSettingsRef.current = current;
 
       const fitAddon = new FitAddon();
       term.loadAddon(fitAddon);
