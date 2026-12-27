@@ -66,7 +66,11 @@ function stubBox(over: Partial<typeof box> = {}) {
       if (box.refuse?.url === url) return json(box.refuse.body, box.refuse.status);
       if (path === "run") { const run = { ...LIVE, id: "run-new00001", task: body.task, sessionId: null, startedAt: Date.now() }; box.runs = [run, ...box.runs]; return json({ started: true, queued: false, run }, 202); }
       if (path === "team") { const team = { ...TEAM, id: "team-new0001", goal: body.goal, createdAt: Date.now() }; box.teams = [team, ...box.teams]; return json({ started: true, queued: false, team }, 202); }
-      if (path === "message") return json({ delivery: "after_tool_call" });
+      if (path === "message") {
+        const messageId = `msg-${posts.length}`;
+        box.runs = box.runs.map((r) => (r.id === body.runId ? { ...r, messages: [...(r.messages as Json[] ?? []), { id: messageId, at: Date.now(), text: body.text, deliveredAt: null }] } : r));
+        return json({ delivery: "after_tool_call", messageId });
+      }
       if (path === "stop") { box.runs = box.runs.map((r) => (r.id === body.runId ? { ...r, status: "stopped", completedAt: Date.now() } : r)); return json({ run: box.runs.find((r) => r.id === body.runId) }); }
       if (path === "team/stop") { box.teams = box.teams.map((x) => (x.id === body.id ? { ...x, status: "stopped" } : x)); return json({ team: box.teams.find((x) => x.id === body.id) }); }
       if (path === "decisions") {
@@ -229,6 +233,62 @@ describe("the message box: what is said there starts over the route that was alw
     send();
     expect(await talk().findByText(/The folder is not there any more\./)).toBeInTheDocument();
     expect(box$()).toHaveValue("Make the buttons larger");
+  });
+
+  it("answers what the project used with the box's own total, not the sum of the tasks listed here, and says so when it cannot be read", async () => {
+    stubBox({
+      runs: [{ ...RUN, tokensUsed: 2_000 }],
+      tokens: { projects: [{ kind: "folder", project: "site", directory: "/srv/elsewhere/site", tokens: 9_000_000, runs: 1 }, { kind: "codeProject", project: "site", directory: SITE.directory, tokens: 1_240_000, runs: 40 }], runs: [] },
+    });
+    render(<CodingAgentApp />);
+    await open();
+    write("How many tokens so far?");
+    send();
+    expect(await talk().findByText(t("codingAgent.app.answerTokens", { n: "1.2M" }))).toBeInTheDocument();
+    box.tokens = null;
+    write("And the tokens now?");
+    await waitFor(() => expect(screen.getByTestId("coding-write-send")).toBeEnabled());
+    send();
+    expect(await talk().findByText(t("codingAgent.app.tokensUnread"))).toBeInTheDocument();
+    // Nothing used is an answer of its own.
+    box.tokens = { projects: [], runs: [] };
+    write("Any tokens at all?");
+    await waitFor(() => expect(screen.getByTestId("coding-write-send")).toBeEnabled());
+    send();
+    expect(await talk().findByText(t("codingAgent.app.tokensNone"))).toBeInTheDocument();
+    expect(posts).toEqual([]);
+  });
+
+  it("keeps what a team was told under its team, once, over a reload, and nothing the members or the box wrote", async () => {
+    const WORKER = {
+      ...LIVE, id: "run-work0001", task: "The grid of the planner", source: "agent", directory: `${SITE.directory}/.clawbox/worktrees/t1-1`, team: { id: TEAM.id, role: "worker", taskId: "t1" },
+      messages: [
+        { id: "msg-box", at: NOW - 50_000, text: "[from ClawBox] Look in your own copy.", deliveredAt: NOW, from: "box" },
+        { id: "msg-mate", at: NOW - 40_000, text: "[from reviewer run-abcd1234] The grid is off by one.", deliveredAt: NOW },
+      ],
+    };
+    stubBox({ runs: [WORKER], teams: [{ ...TEAM, tasks: [{ ...TEAM.tasks[0], assigned_to: WORKER.id }], runs: [{ id: WORKER.id, role: "worker", taskId: "t1" }] }] });
+    const said = () => talk().getAllByTestId("coding-talk-you").map((el) => el.querySelector("p")!.lastChild!.textContent);
+    const { unmount } = render(<CodingAgentApp />);
+    await open();
+    expect(said()).toEqual([TEAM.goal]);
+    write("Weeks start on Monday");
+    way(`tell:${WORKER.id}`);
+    send();
+    await waitFor(() => expect(posted("message")).toEqual([{ runId: WORKER.id, text: "Weeks start on Monday" }]));
+    expect(await talk().findByText(new RegExp(t("codingAgent.app.toldSoon")))).toBeInTheDocument();
+    expect(said()).toEqual([TEAM.goal, "Weeks start on Monday"]);
+    unmount();
+
+    // What only this window knew is gone with it.
+    clearDesks();
+    render(<CodingAgentApp />);
+    await open();
+    expect(said()).toEqual([TEAM.goal, "Weeks start on Monday"]);
+    expect(talk().getAllByTestId("coding-talk-you")[1]).toHaveTextContent(t("codingAgent.app.toldTo", { task: `${TEAM.goal}: The grid` }));
+    expect(talk().getByTestId(`coding-talk-item-${TEAM.id}`)).toBeInTheDocument();
+    expect(talk().queryByTestId(`coding-talk-item-${WORKER.id}`)).toBeNull();
+    expect(talk().getAllByTestId(/^coding-talk-item-/)).toHaveLength(1);
   });
 
   it("starts nothing while the agent is off or not ready, and says so before Send is pressed", async () => {

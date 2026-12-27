@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { TokenUse } from "@/lib/coding-agent";
 import { isLive } from "@/lib/coding-agent-status";
 import { shapeNameKey, shapeOf, type ShapeSource } from "@/lib/coding-agent-shape";
 import { revokePreviews } from "@/lib/chat-attachments";
@@ -12,7 +13,7 @@ import { dispatchChatMessage } from "@/lib/ui-events";
 import CodingAgentDiagram, { AgentsMark, type DiagramSource } from "../CodingAgentDiagram";
 import { isTeamActive, type TeamView } from "../CodingTeamPage";
 import { Button, Buttons, Icon, Menu, Pad, Select, State, Tag } from "../kit";
-import { aboutJob, askedAbout, changeDesk, deskOf, isBig, isQuestion, newKey, turnsOf, useDesk, type Desk, type Plan, type Turn, type Way } from "./desk";
+import { aboutJob, askedAbout, changeDesk, deskOf, isBig, isQuestion, newKey, turnsOf, useDesk, type Desk, type Plan, type Said as Spoken, type Turn, type Way } from "./desk";
 import { itemOfDecision, type Groups, type Item, type Work } from "./groups";
 import type { Project, Run } from "./model";
 import { tokens } from "./model";
@@ -41,7 +42,7 @@ export default function Talk({ app, project, here, groups, hidden, onOpen }: { a
     ...here.runs.filter((run) => !isBoxOwn(run) && !run.team).map((run): Item => ({ kind: "run", id: run.id, run })),
     ...here.teams.map((team): Item => ({ kind: "team", id: team.id, team })),
   ];
-  const turns = turnsOf(items, desk.said, (run) => runTitle(t, run, all, 80));
+  const turns = turnsOf(items, desk.said, (run, team) => (team ? memberTitle(t, team, run) : runTitle(t, run, all, 80)), here.runs);
   const waits = new Set(groups.waiting.map((d) => itemOfDecision(d, { runs: all, teams: app.c.teams })?.id));
   const jobs = turns.filter((turn) => turn.who === "box").length;
   // Cut before the oldest job still shown, with what was asked for it.
@@ -202,12 +203,25 @@ function PlanCard({ app, project, plan }: { app: App; project: Project; plan: Pl
 
 // ── The message box ──
 
+/** A member of a team by name, where more than its team is spoken of. */
+const memberTitle = (t: ReturnType<typeof useT>["t"], team: TeamView, run: Run) => `${taskTitle(team.goal, 40)}: ${memberName(t, team, run)}`;
+
+/** The tokens of a project, as the box adds them up over every task it keeps, not only the ones listed here; null when it cannot be read. */
+async function tokensOf(project: Project): Promise<number | null> {
+  try {
+    const res = await fetch("/setup-api/coding-agent/history?tokens=1", { cache: "no-store" });
+    if (!res.ok) return null;
+    const { projects } = await res.json() as TokenUse;
+    return projects.find((row) => row.kind === project.kind && row.project === project.folder)?.tokens ?? 0;
+  } catch { return null; }
+}
+
 /** An answer from the records, with nothing guessed: null when they do not hold one. */
-function answerFrom(t: ReturnType<typeof useT>["t"], locale: string, question: string, app: App, here: Work, groups: Groups): string | null {
+async function answerFrom(t: ReturnType<typeof useT>["t"], locale: string, question: string, app: App, project: Project, groups: Groups): Promise<string | null> {
   const name = (run: Run) => t("codingAgent.app.quoted", { name: runTitle(t, run, app.c.runs, 80) }), goal = (team: TeamView) => t("codingAgent.app.quoted", { name: taskTitle(team.goal, 80) });
   const list = (names: string[]) => new Intl.ListFormat(locale, { type: "conjunction" }).format(names.slice(0, 5));
   switch (askedAbout(question)) {
-    case "tokens": { const used = here.runs.reduce((sum, run) => sum + (run.tokensUsed ?? 0), 0); return used > 0 ? t("codingAgent.app.answerTokens", { n: tokens(used) }) : t("codingAgent.app.tokensNone"); }
+    case "tokens": { const used = await tokensOf(project); return used === null ? t("codingAgent.app.tokensUnread") : used > 0 ? t("codingAgent.app.answerTokens", { n: tokens(used) }) : t("codingAgent.app.tokensNone"); }
     case "waits": return groups.waiting.length ? t("codingAgent.app.answerWaits", { n: groups.waiting.length }) : t("codingAgent.decisions.noneOpen");
     case "works": {
       const { runs, teams } = groups.working, live = [...teams.filter((x) => isTeamActive(x.status)).map(goal), ...runs.filter((r) => isLive(r.status)).map(name)];
@@ -234,7 +248,7 @@ function Write({ app, project, here, groups, desk }: { app: App; project: Projec
   const teams = here.teams.filter((team) => isTeamActive(team.status));
   const jobs = [
     ...solo.map((run) => ({ run, name: runTitle(t, run, c.runs, 60) })),
-    ...teams.flatMap((team) => membersAtWork(team, c.runs).map((run) => ({ run, name: `${taskTitle(team.goal, 40)}: ${memberName(t, team, run)}` }))),
+    ...teams.flatMap((team) => membersAtWork(team, c.runs).map((run) => ({ run, name: memberTitle(t, team, run) }))),
   ];
   const chosen = desk.way?.startsWith("tell:") && !jobs.some((job) => `tell:${job.run.id}` === desk.way) ? null : desk.way;
   const about = pictures.length === 0 && words ? aboutJob(words, solo, project.name) : null;
@@ -270,9 +284,13 @@ function Write({ app, project, here, groups, desk }: { app: App; project: Projec
     if (!words || stuck || busy) return;
     setTrouble(null);
     if (way === "ask") {
-      const now = Date.now(), key = newKey("said"), answer = answerFrom(t, locale, words, app, here, groups);
-      changeDesk(id, (was) => ({ said: [...was.said, { key, at: now, who: "you", text: words }, { key: `${key}-box`, at: now, who: "box", text: answer ?? t("codingAgent.app.answerUnknown"), asks: words }] }));
+      const key = newKey("said"), say = (one: Omit<Spoken, "at">) => changeDesk(id, (was) => ({ said: [...was.said, { ...one, at: Date.now() }] }));
+      say({ key, who: "you", text: words });
       clear();
+      setBusy(true);
+      const answer = await answerFrom(t, locale, words, app, project, groups);
+      say({ key: `${key}-box`, who: "box", text: answer ?? t("codingAgent.app.answerUnknown"), asks: words });
+      setBusy(false);
       return;
     }
     if (big) { plan(); return; }
@@ -282,10 +300,10 @@ function Write({ app, project, here, groups, desk }: { app: App; project: Projec
       await begin(app, t, project, { text: words, pictures, as: way === "team" ? "team" : "run" });
     } else {
       try {
-        const how = await a.tell(told.run.id, words);
+        const { delivery, messageId } = await a.tell(told.run.id, words);
         const now = Date.now(), key = newKey("said");
-        // A run's own record shows what it was told; a team's member has no turn of its own here.
-        changeDesk(id, (was) => ({ said: [...was.said, ...(told.run.team ? [{ key, at: now, who: "you" as const, text: words }] : []), { key: `${key}-box`, at: now + 1, who: "box", text: `${t("codingAgent.app.gaveTo", { task: told.name })} ${deliveryOf(t, how)}` }] }));
+        // The record of whoever was told shows it, a team's member's too (`ref`); until the list has that member, this does.
+        changeDesk(id, (was) => ({ said: [...was.said, ...(told.run.team ? [{ key, at: now, who: "you" as const, text: words, ref: messageId }] : []), { key: `${key}-box`, at: now + 1, who: "box", text: `${t("codingAgent.app.gaveTo", { task: told.name })} ${deliveryOf(t, delivery)}` }] }));
         // Typed on while it was on its way: that stays.
         if (deskOf(id).text.trim() === words) clear();
       } catch (err) { setTrouble(refusalOf(t, err as Trouble)); }

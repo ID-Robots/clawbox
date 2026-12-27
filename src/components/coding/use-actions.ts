@@ -96,11 +96,11 @@ export function useActions(t: (key: string, params?: Record<string, string | num
       await load();
       return { id: data?.team?.id, queued: data?.queued === true };
     },
-    /** A word to a run that can still be told something; how it reaches it. */
-    tell: async (id: string, text: string): Promise<RunMessageDelivery> => {
-      const data = await ask<{ delivery?: RunMessageDelivery }>(t("codingAgent.app.notTold"), "/setup-api/coding-agent/message", json({ runId: id, text }));
+    /** A word to a run that can still be told something; how it reaches it, and its id on the run's record. */
+    tell: async (id: string, text: string): Promise<{ delivery: RunMessageDelivery; messageId?: string }> => {
+      const data = await ask<{ delivery?: RunMessageDelivery; messageId?: string }>(t("codingAgent.app.notTold"), "/setup-api/coding-agent/message", json({ runId: id, text }));
       await load();
-      return data?.delivery ?? "next_start";
+      return { delivery: data?.delivery ?? "next_start", messageId: data?.messageId };
     },
     /** More work after a finished run, in its folder and on its branch: a new run, and its page. */
     carryOn: async (id: string, task: string): Promise<void> => {

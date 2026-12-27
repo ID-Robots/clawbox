@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from "react";
 import { isLive } from "@/lib/coding-agent-status";
+import { teammateOf } from "@/lib/coding-run-messages";
 import { taskTitle } from "@/lib/task-title";
-import type { Item } from "./groups";
+import type { TeamView } from "../CodingTeamPage";
+import { teamOfRun, type Item } from "./groups";
 import type { Run } from "./model";
 
 /**
@@ -42,8 +44,8 @@ export type Turn =
   | { key: string; at: number; who: "you"; text: string; /** The job it was said to. */ to?: string; /** Told and not read yet. */ unread?: boolean }
   | { key: string; at: number; who: "box"; text: string | null; item?: Item; bad?: boolean; asks?: string };
 
-/** The talk, oldest first. */
-export function turnsOf(items: readonly Item[], said: readonly Said[], nameOf: (run: Run) => string): Turn[] {
+/** The talk, oldest first. `runs`: every run here; the teams' members among them have no line of their own, only what they were told. */
+export function turnsOf(items: readonly Item[], said: readonly Said[], nameOf: (run: Run, team?: TeamView) => string, runs: readonly Run[] = []): Turn[] {
   const turns: Turn[] = [];
   const known = new Set<string>();
   for (const item of items) {
@@ -51,11 +53,14 @@ export function turnsOf(items: readonly Item[], said: readonly Said[], nameOf: (
     const [at, source, task] = item.kind === "run" ? [item.run.queued?.at ?? item.run.startedAt, item.run.source, item.run.task] : [item.team.createdAt, item.team.source, item.team.goal];
     if (source === "owner") turns.push({ key: `you-${item.id}`, at, who: "you", text: task });
     turns.push({ key: `job-${item.id}`, at, who: "box", text: outcome(item), item });
-    if (item.kind === "team") continue;
-    for (const m of item.run.messages ?? []) {
-      if (m.from === "box") continue;
-      known.add(m.id);
-      turns.push({ key: m.id, at: m.at, who: "you", text: m.text, to: nameOf(item.run), unread: m.deliveredAt === null });
+    const team = item.kind === "team" ? item.team : undefined;
+    for (const run of item.kind === "run" ? [item.run] : runs.filter((one) => one.team && teamOfRun(one, [item.team]))) {
+      for (const m of run.messages ?? []) {
+        // Neither the box's own note nor what one member wrote to another was said by anybody here.
+        if (m.from === "box" || (team && teammateOf(m.text))) continue;
+        known.add(m.id);
+        turns.push({ key: m.id, at: m.at, who: "you", text: m.text, to: nameOf(run, team), unread: m.deliveredAt === null });
+      }
     }
   }
   for (const one of said) if (!one.ref || !known.has(one.ref)) turns.push(one.who === "you" ? { key: one.key, at: one.at, who: "you", text: one.text } : { key: one.key, at: one.at, who: "box", text: one.text, bad: one.bad, asks: one.asks });
