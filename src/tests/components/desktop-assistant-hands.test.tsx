@@ -309,6 +309,30 @@ describe("windows, from the assistant", () => {
     expect(box(win("files"))).toMatchObject({ width: 700, height: 500 });
   });
 
+  // The browser steps back a moment AFTER it was told to; an entry pushed before
+  // it has is lost, and the next close steps out of the desktop's page.
+  it("opens nothing before the step back of what it closed has landed", async () => {
+    await desktop();
+    await did({ action: "open", target: "files" });
+    const seen: string[] = [];
+    const go = window.history.go.bind(window.history);
+    const push = window.history.pushState.bind(window.history);
+    vi.spyOn(window.history, "go").mockImplementation((by) => { seen.push("go"); setTimeout(() => go(by), 150); });
+    vi.spyOn(window.history, "pushState").mockImplementation((...args) => { seen.push("push"); push(...args); });
+    const landed = () => { seen.push("landed"); };
+    window.addEventListener("popstate", landed);
+    try {
+      const closing = ask({ action: "window_close", target: "files" });
+      const opening = ask({ action: "open", target: "settings" });
+      expect((await closing).ok).toBe(true);
+      expect((await opening).ok).toBe(true);
+      expect(seen).toEqual(["go", "landed", "push"]);
+    } finally {
+      window.removeEventListener("popstate", landed);
+      vi.restoreAllMocks();
+    }
+  });
+
   it("moves a window to the other monitor as it stood, and says when there is none", async () => {
     await desktop();
     await did({ action: "open", target: "files", place: "left" });

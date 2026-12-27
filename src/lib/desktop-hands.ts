@@ -71,6 +71,8 @@ export interface DeskControls {
   menu: { open: boolean; set: (open: boolean) => void } | null;
   /** A phone's home pages, from 0; null anywhere else. */
   pages: { at: number; of: number; show: (page: number) => void } | null;
+  /** Whether the browser's history has caught up with what is open: closing something steps it back, and that takes a moment. */
+  backSettled: () => boolean;
 }
 
 /** How long the page may take to draw what was asked. */
@@ -80,6 +82,8 @@ const NEW_APP_MS = 3_500;
 /** A chat that has just been opened, or is reconnecting, has no tab to give yet. */
 const CHAT_READY_MS = 4_000;
 const POLL_MS = 15;
+/** How long a command waits for `backSettled`. */
+const BACK_MS = 500;
 
 /** What a phone can do for the assistant; the rest it says it cannot. */
 const PHONE_ACTIONS: ReadonlySet<string> = new Set([
@@ -124,6 +128,10 @@ export async function runDesktopCommand(command: DesktopCommand, read: () => Des
   } catch (err) {
     if (err instanceof Refusal) return { ok: false, code: err.code, message: err.message };
     return { ok: false, code: "not_possible", message: `The desktop could not do that: ${err instanceof Error ? err.message : "unknown error"}.` };
+  } finally {
+    // What the next command opens must not overtake the step back this one took:
+    // that entry would be lost, and a later close would leave the desktop's page.
+    await until(() => read().backSettled(), BACK_MS);
   }
 }
 

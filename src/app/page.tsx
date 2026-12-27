@@ -4395,6 +4395,7 @@ function ChromeDesktopInner() {
       unpin: handleUnpinApp,
       menu: phonePortrait ? null : { open: launcherOpen, set: (open) => { setTrayOpen(false); setLauncherOpen(open); } },
       pages: phonePortrait ? { at: phonePage, of: Math.max(1, phonePages), show: (n) => { goPhoneHome(); setPhonePage(n); } } : null,
+      backSettled: () => historyDepthRef.current === backDepth && ignoredPopsRef.current <= 0,
     };
   };
   const deskControlsRef = useRef(deskControls);
