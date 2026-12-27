@@ -297,6 +297,23 @@ async function withSecrets(oneRun: boolean): Promise<void> {
   }
 }
 
+/** A project of its own repository, one commit on `main`, with DEPLOY_TOKEN stored for it and injection on. */
+async function shopRepository(): Promise<{ dir: string; git: (cwd: string, ...args: string[]) => string }> {
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@x" };
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env }).trim();
+  writeConfig({ coding_agent_inject_secrets: true });
+  const secrets = await import("@/lib/project-secrets");
+  secrets._resetSecretKeyCacheForTests();
+  await secrets.setSecret({ name: "DEPLOY_TOKEN", value: STORED, scope: "shop", inject: true });
+  const dir = path.join(home, "Projects", "shop");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "README.md"), "# shop\n");
+  git(dir, "init", "--quiet", "-b", "main");
+  git(dir, "add", "-A");
+  git(dir, "commit", "--quiet", "-m", "first");
+  return { dir, git };
+}
+
 beforeEach(async () => {
   restore = saveEnv("HOME", "CLAWBOX_ROOT", "USER", "LOGNAME", "SESSION_SECRET", "CLAWBOX_MCP_TOKEN");
   base = fs.mkdtempSync(path.join(os.tmpdir(), "coding-restart-secrets-"));
@@ -735,18 +752,7 @@ describe("a web server restart under a live builder", () => {
   });
 
   it("never merges its work into the project's base branch once its output was passed over: with no pull request it ends failed and its branch stays unmerged", async () => {
-    const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@x" };
-    const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env }).trim();
-    writeConfig({ coding_agent_inject_secrets: true });
-    const secrets = await import("@/lib/project-secrets");
-    secrets._resetSecretKeyCacheForTests();
-    await secrets.setSecret({ name: "DEPLOY_TOKEN", value: STORED, scope: "shop", inject: true });
-    const dir = path.join(home, "Projects", "shop");
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "README.md"), "# shop\n");
-    git(dir, "init", "--quiet", "-b", "main");
-    git(dir, "add", "-A");
-    git(dir, "commit", "--quiet", "-m", "first");
+    const { dir, git } = await shopRepository();
     // Its first turn commits its work on the run's branch, then works on.
     hold("builder", 1);
     const wait = fs.readFileSync(path.join(base, "builder-1.sh"), "utf-8");
@@ -1064,18 +1070,7 @@ describe("a web server restart under a live checker", () => {
   });
 
   it("never merges a run's work into the project's base branch when its checker's answer was not read: its branch stays unmerged, with the reason (TASK-3912)", async () => {
-    const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@x" };
-    const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env }).trim();
-    writeConfig({ coding_agent_inject_secrets: true });
-    const secrets = await import("@/lib/project-secrets");
-    secrets._resetSecretKeyCacheForTests();
-    await secrets.setSecret({ name: "DEPLOY_TOKEN", value: STORED, scope: "shop", inject: true });
-    const dir = path.join(home, "Projects", "shop");
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "README.md"), "# shop\n");
-    git(dir, "init", "--quiet", "-b", "main");
-    git(dir, "add", "-A");
-    git(dir, "commit", "--quiet", "-m", "first");
+    const { dir, git } = await shopRepository();
     fs.writeFileSync(path.join(base, "builder-1.sh"), "echo work > work.txt && git add -A && git -c user.name=t -c user.email=t@x commit --quiet -m work\n");
     fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([init("sess-builder"), result("Done.")]));
     hold("checker", 1);
