@@ -270,6 +270,8 @@ function run(opts: RunOpts = {}) {
     env: {
       ...process.env,
       PATH: `${binDir}:${process.env.PATH}`,
+      // No gateway unless a test makes one: this machine may run its own.
+      GATEWAY_CGROUP_DIRS: "/nonexistent",
       OPENCLAW_BIN: openclawBin,
       OPENCLAW_CONFIG: configPath,
       CLAWBOX_OPENCLAW_V2: opts.v2Env ?? "",

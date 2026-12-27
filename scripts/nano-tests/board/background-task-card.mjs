@@ -156,7 +156,7 @@ async function run() {
     // focused that window, still on Appearance: no Local AI page, so no
     // memory-search row to find (TASK-2379).
     const restoredSettings = await page.evaluate(`!!document.querySelector('[data-testid="chrome-window-settings"]')`).catch(() => false);
-    if (restoredSettings) note("the owner's saved desktop brought a Settings window back on load; it is moved to Local AI the way the box's own links move it");
+    if (restoredSettings) note("the owner's saved desktop brought a Settings window back on load; it is moved to AI on this box the way the box's own links move it");
     await page.evaluate(`window.__clawboxPendingSettingsSection = "localAi";
       delete window.__clawboxPendingSettingsFocus;
       window.dispatchEvent(new CustomEvent("clawbox:open-settings-section", { detail: { section: "localAi" } }));
@@ -184,7 +184,7 @@ async function run() {
       const seen = await page.evaluate(`(() => {
         const row = document.querySelector('[data-testid="local-model-embeddings"]');
         if (row) return "the row said: " + row.textContent.replace(/\\s+/g, " ").trim().slice(0, 200);
-        if (!document.querySelector('[data-testid="local-ai-panel"]')) return "no memory-search row was drawn: the Local AI page never loaded its inventory";
+        if (!document.querySelector('[data-testid="local-ai-panel"]')) return "no memory-search row was drawn: the AI on this box page never loaded its inventory";
         const rows = [...document.querySelectorAll('[data-testid="local-ai-panel"] li[data-testid^="local-model-"]')].map((li) => li.getAttribute("data-testid").slice("local-model-".length));
         return "no memory-search row was drawn; the page drew " + (rows.length ? rows.join(", ") : "no rows");
       })()`).catch(() => "no memory-search row was drawn");
