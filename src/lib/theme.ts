@@ -119,7 +119,7 @@ function onStorage(event: StorageEvent): void {
   announce();
 }
 
-function subscribe(listener: () => void): () => void {
+export function subscribeTheme(listener: () => void): () => void {
   listeners.add(listener);
   if (listeners.size === 1) {
     window.addEventListener("storage", onStorage);
@@ -134,8 +134,8 @@ function subscribe(listener: () => void): () => void {
 
 /** The person's choice, the way to change it, and whether the box did not take the last one. Mounting it applies the theme. */
 export function useTheme(): [Theme, (theme: Theme) => void, boolean] {
-  const theme = useSyncExternalStore(subscribe, readTheme, () => DEFAULT_THEME);
-  const lost = useSyncExternalStore(subscribe, () => unsaved, () => false);
+  const theme = useSyncExternalStore(subscribeTheme, readTheme, () => DEFAULT_THEME);
+  const lost = useSyncExternalStore(subscribeTheme, () => unsaved, () => false);
   const set = useCallback((next: Theme) => writeTheme(next), []);
   return [theme, set, lost];
 }
