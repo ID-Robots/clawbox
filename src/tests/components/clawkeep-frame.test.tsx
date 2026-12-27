@@ -99,6 +99,8 @@ describe("ClawKeep's frame", () => {
     fireEvent.click(screen.getByRole("button", { name: "Get a new code" }));
     await waitFor(() => expect(give).not.toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    // The box keeps the code asked for last: no other is asked for while this one is on its way.
+    expect(screen.queryByRole("button", { name: "Link my account" })).toBeNull();
     await act(async () => { give!({ ok: true, status: 200, json: async () => ({ user_code: "CODE-2", verification_url: "https://portal.example/pair", interval: 5, code_length: 8 }) }); await new Promise((r) => setTimeout(r, 20)); });
     expect(screen.queryByText(/CODE-2/)).toBeNull();
     expect(polls).toHaveLength(1);

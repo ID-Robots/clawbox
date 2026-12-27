@@ -83,6 +83,8 @@ let resolveAnswer: { ok: boolean; payload?: unknown; error?: string } = {
 };
 /** The pending set the subscribe replays. */
 let replay: unknown[] = [];
+/** The conversation as the box gives it back; null is the first line alone. */
+let stored: unknown[] | null = null;
 /** Whether the gateway refuses a subscribe that carries the approval opt-in. */
 let refuseApprovalOptIn = false;
 
@@ -109,7 +111,7 @@ class FakeGatewayWs {
       return;
     }
     if (frame.method === "chat.history") {
-      this.respond(id, { messages: [assistantMessage(SEED_TEXT, 500)] });
+      this.respond(id, { messages: stored ?? [assistantMessage(SEED_TEXT, 500)] });
       return;
     }
     if (frame.method === "sessions.messages.subscribe") {
@@ -321,6 +323,14 @@ describe("a pending operator approval in the ClawBox chat", () => {
     await settleFrames();
     expect(order()).toEqual([false, true]);
     expect(screen.getByText("It is back.")).toBe(row);
+    // The box gives back its newest messages only: the first line is not among them any more.
+    const at = Date.now();
+    stored = [{ role: "user", content: [{ type: "text", text: "Restart it" }], timestamp: at + 1 }, assistantMessage("It is back.", at + 2), { role: "user", content: [{ type: "text", text: "Thanks" }], timestamp: at + 3 }, assistantMessage("Any time.", at + 4)];
+    try {
+      act(() => { socket()?.emit({ type: "event", event: "session.message", payload: { sessionKey: SESSION, message: assistantMessage("Any time.", at + 4) } }); });
+      await waitFor(() => expect(screen.queryByText(SEED_TEXT)).toBeNull(), { timeout: 5000 });
+      expect(order()).toEqual([false, true]);
+    } finally { stored = null; }
   });
 
   it("shows the answer given in Telegram rather than resolving it again", async () => {

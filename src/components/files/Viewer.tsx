@@ -40,8 +40,8 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
 
   // One save at a time: an older one that lands last would put its text back over the newer.
   const savingRef = useRef(false);
-  /** Save was pressed again while one ran. */
-  const againRef = useRef(false);
+  /** What was on screen when Save was pressed again while one ran. Not what is typed after that: it may be discarded. */
+  const nextRef = useRef<string | null>(null);
   /** What is typed now, for a save that was sent some time ago. */
   const contentRef = useRef(content);
   useEffect(() => { contentRef.current = content; }, [content]);
@@ -111,14 +111,16 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
     }
   }, [relPath, onSaved, t]);
   const save = useCallback(async () => {
-    if (savingRef.current) { againRef.current = true; return; }
+    if (savingRef.current) { nextRef.current = contentRef.current; return; }
     savingRef.current = true;
-    let text: string;
+    let sent: string;
+    let next: string | null = contentRef.current;
     do {
-      againRef.current = false;
-      text = contentRef.current;
-      await put(text);
-    } while (againRef.current && contentRef.current !== text);
+      sent = next;
+      nextRef.current = null;
+      await put(sent);
+      next = nextRef.current;
+    } while (next !== null && next !== sent);
     savingRef.current = false;
   }, [put]);
 

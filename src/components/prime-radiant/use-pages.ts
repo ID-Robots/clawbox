@@ -72,6 +72,7 @@ export function usePages(revision: number, on: boolean) {
     setAdding(true);
     try {
       const answer = await prJson<Answer>(pagesUrl(filters, was.pages.length));
+      if (current.current !== was) return;
       const known = new Set(was.pages.map((p) => p.path));
       const fresh = answer.pages.filter((p) => !known.has(p.path));
       // Pages came in further up: from this place on the box gives only rows that

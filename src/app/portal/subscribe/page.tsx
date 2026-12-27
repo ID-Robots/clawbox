@@ -145,7 +145,7 @@ export default function PortalSubscribePage() {
             </div>
           </div>
 
-          <aside className="rounded-[28px] border border-white/10 bg-black/20 p-6 backdrop-blur">
+          <aside className="rounded-[28px] border border-white/10 bg-[var(--surface-card)] p-6">
             <div className="text-sm font-semibold uppercase tracking-[0.18em] text-fuchsia-200">
               How to claim the bonus
             </div>

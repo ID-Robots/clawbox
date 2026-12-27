@@ -294,9 +294,9 @@ export function useNetwork({ t, reads, page, gate }: SettingsContext) {
         // Refused: the box stays up under its old name, so nobody is sent to the
         // new one. A 502 to 504 is a tunnel that lost the box as it went down.
         if (!power.ok && ![502, 503, 504].includes(power.status)) {
-          const refused = await power.json().catch(() => ({} as { error?: string }));
+          const refused = await power.json().catch(() => null) as { error?: unknown } | null;
           setHostnameRebootTo(null);
-          setHostnameStatus({ type: "error", message: refused.error || t("tray.powerFailed") });
+          setHostnameStatus({ type: "error", message: typeof refused?.error === "string" && refused.error ? refused.error : t("tray.powerFailed") });
           setHostnameSaving(false);
         }
       } catch { /* device reboots, connection drops */ }

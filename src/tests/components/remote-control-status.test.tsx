@@ -65,7 +65,7 @@ describe("RemoteControlPanel status availability", () => {
     await screen.findByText(/alice/);
     expect(languages()).not.toContain("en");
     Object.assign(language, { locale: "de", localeResolved: true });
-    rerender(<RemoteControlPanel key="known" />);
+    rerender(<RemoteControlPanel />);
     await waitFor(() => expect(languages()).toContain("de"));
   });
 });

@@ -1436,6 +1436,23 @@ describe("PrimeRadiantApp", () => {
     await waitFor(() => expect(screen.getByTestId("prime-radiant-page-list")).toHaveTextContent("Page 900"));
   });
 
+  it("asks nothing more for a list that a filter has replaced", async () => {
+    const page = (i: number) => ({ ...LIST_ENTRY, path: `notes/page-${i}.md`, title: `Page ${i}` });
+    listed = Array.from({ length: 501 }, (_, i) => page(i));
+    await mount();
+    await openTab("browse");
+    const more = await screen.findByTestId("prime-radiant-browse-more", undefined, { timeout: 5000 });
+    // One came in further up and one went at the end: the next page brings only what is here.
+    listed = [page(900), ...listed.slice(0, 500)];
+    const next = hold((url) => url.includes("offset=500"));
+    fireEvent.click(more);
+    fireEvent.change(screen.getByTestId("prime-radiant-browse-type"), { target: { value: "entity" } });
+    await waitFor(() => expect(screen.getByTestId("prime-radiant-page-list")).toHaveTextContent("Page 900"));
+    const before = vi.mocked(globalThis.fetch).mock.calls.length;
+    await act(async () => { next.release(); await new Promise((r) => setTimeout(r, 20)); });
+    expect(vi.mocked(globalThis.fetch).mock.calls.slice(before).filter(([url]) => String(url).includes("/pages"))).toEqual([]);
+  });
+
   it("does not show the old list's failure over the list a filter brought", async () => {
     listed = Array.from({ length: 503 }, (_, i) => ({ ...LIST_ENTRY, path: `notes/page-${i}.md`, title: `Page ${i}` }));
     await mount();

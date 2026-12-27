@@ -101,7 +101,8 @@ export function usePairing(onPaired: () => Promise<void> | void) {
     } catch (e) {
       if (mine === asked.current) setError(failureText(e, t));
     } finally {
-      if (mine === asked.current) setStarting(false);
+      // Also after Cancel, and only now: the box keeps the code that was asked for last, so no other is asked for meanwhile.
+      setStarting(false);
     }
   }, [stopPolling, t]);
 
@@ -109,7 +110,6 @@ export function usePairing(onPaired: () => Promise<void> | void) {
     invalidate.current();
     stopPolling();
     asked.current += 1;
-    setStarting(false);
     setChallenge(null);
     setPhase("");
     setError(null);

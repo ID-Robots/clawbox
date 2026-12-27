@@ -170,8 +170,12 @@ describe("the theme", () => {
     as({ username: "bob", isOwner: false });
     for (let i = 0; i < 200; i += 25) expect((await write(Object.fromEntries(Array.from({ length: 25 }, (_, n) => [`app_own_${i + n}`, 1])))).status).toBe(200);
     writeStore({ ...store(), org_mode: false });
+    const before = store();
     expect((await write({ ui_theme: "light" })).status).toBe(400);
     expect(await read("keys=ui_theme")).toEqual({});
+    // Nor is the rest of what came with it.
+    expect((await write({ ui_theme: "light", ui_language: "de", wp_id: "dunes" })).status).toBe(400);
+    expect(store()).toEqual(before);
   });
 
   it("is a member of staff's own on an organisation box", async () => {

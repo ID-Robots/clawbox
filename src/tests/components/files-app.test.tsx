@@ -431,6 +431,27 @@ describe("FilesApp — when the box does not play along", () => {
     expect(puts).toHaveLength(2);
   });
 
+  it("saves what was on screen when Save was pressed, not what was typed later and discarded", async () => {
+    const puts: unknown[] = [];
+    let done: (value: unknown) => void = () => {};
+    answer((_url, method, init) => { if (method !== "PUT") return null; puts.push(init?.body); return new Promise((resolve) => { done = resolve; }); });
+    render(<FilesApp />);
+    fireEvent.doubleClick(await screen.findByTitle("notes.txt"));
+    const editor = await screen.findByRole("textbox", { name: "notes.txt" });
+    fireEvent.change(editor, { target: { value: "A" } });
+    fireEvent.keyDown(screen.getByTestId("files-viewer"), { key: "s", ctrlKey: true });
+    fireEvent.change(editor, { target: { value: "AB" } });
+    fireEvent.keyDown(screen.getByTestId("files-viewer"), { key: "s", ctrlKey: true });
+    fireEvent.change(editor, { target: { value: "ABC" } });
+    fireEvent.keyDown(screen.getByTestId("files-viewer"), { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: t("files.discard") }));
+    await act(async () => { done({ ok: true, status: 200, json: async () => ({}) }); });
+    await flush();
+    await act(async () => { done({ ok: true, status: 200, json: async () => ({}) }); });
+    await flush();
+    expect(puts).toEqual(["A", "AB"]);
+  });
+
   it("goes on asking about what was typed after the save that has just landed", async () => {
     let done: (value: unknown) => void = () => {};
     answer((_url, method) => (method === "PUT" ? new Promise((resolve) => { done = resolve; }) : null));

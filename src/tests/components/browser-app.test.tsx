@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, waitFor } from "@/tests/helpers/test-utils";
 import BrowserApp from "@/components/BrowserApp";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { resetBrowserAutoLaunch } from "@/lib/browser-auto-launch";
@@ -431,6 +431,31 @@ describe("BrowserApp", () => {
     fireEvent.change(picker, { target: { value: "team-1" } });
     fireEvent.click(getByTestId("browser-open-settings"));
     fireEvent.click(await findByTestId("browser-settings-back"));
+    expect(await findByRole("combobox")).toHaveValue("team-1");
+  });
+
+  it("lets no late answer of the bar that was left choose another screen", async () => {
+    const fetchMock = stubDevice(READY_STATUS);
+    const real = fetchMock.getMockImplementation()!;
+    let late: (() => void) | null = null;
+    let hold = false;
+    const both = { screens: [{ id: "main", main: true, label: "main", until: null }, { id: "team-1", main: false, label: "team-1", until: null }] };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/screens/tabs")) return json({ tabs: [] });
+      if (!String(input).includes("/screens")) return real(input, init);
+      if (!hold) return json(both);
+      hold = false;
+      return new Promise((resolve) => { late = () => resolve(json({ screens: both.screens.slice(0, 1) })); });
+    });
+    const { findByTestId, getByTestId, findByRole } = render(<BrowserApp />);
+    const picker = await findByRole("combobox");
+    hold = true;
+    fireEvent.change(picker, { target: { value: "team-1" } });
+    await waitFor(() => expect(late).not.toBeNull());
+    fireEvent.click(getByTestId("browser-open-settings"));
+    fireEvent.click(await findByTestId("browser-settings-back"));
+    expect(await findByRole("combobox")).toHaveValue("team-1");
+    await act(async () => { late!(); await new Promise((r) => setTimeout(r, 20)); });
     expect(await findByRole("combobox")).toHaveValue("team-1");
   });
 

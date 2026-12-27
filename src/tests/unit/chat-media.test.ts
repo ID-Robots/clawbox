@@ -320,6 +320,7 @@ describe("chat-media", () => {
       expect(ownAudio(["/home/clawbox/uploads/1-voice#1.mp3"])).toHaveLength(1);
       expect(isAudioMedia("https://example.com/page#a.mp3")).toBe(false);
       expect(isAudioMedia("/setup-api/files/a.txt?name=b.mp3")).toBe(false);
+      expect(isAudioMedia("/api/chat/media/report.txt?name=voice.mp3")).toBe(false);
     });
 
     it("does not claim an image or a video", () => {
