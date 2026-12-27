@@ -476,7 +476,7 @@ const table: Record<string, string> = {
   "call.ring.calling": "belt je",
   "call.ring.decline": "Weigeren",
   "call.ring.failed": "Het gesprek kon niet worden geopend. Het bericht staat in de chat.",
-  "call.ring.later": "Later",
+  "call.ring.later": "Straks",
   "call.ring.settings.goodNews": "Echt goed nieuws",
   "call.ring.settings.help": "Het gaat over op de ClawBox-pagina's die je open hebt en laat in één regel zien waar het over gaat. Je microfoon gaat pas aan als je op Opnemen drukt. Neem je niet op, dan staat het bericht in de chat.",
   "call.ring.settings.jobDone": "Een grote klus is klaar",

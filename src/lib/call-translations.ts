@@ -515,7 +515,7 @@ const nl: CallTranslations = {
   "call.settings.saveFailed": "Opslaan is niet gelukt. Probeer het opnieuw.",
   "call.ring.calling": "belt je",
   "call.ring.answer": "Opnemen",
-  "call.ring.later": "Later",
+  "call.ring.later": "Straks",
   "call.ring.decline": "Weigeren",
   "call.ring.failed": "Het gesprek kon niet worden geopend. Het bericht staat in de chat.",
   "call.ring.settings.title": "De assistent mag je bellen",

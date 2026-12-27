@@ -67,12 +67,12 @@ export default function CallRingSettings() {
       </Row>
       {settings.enabled && (
         <>
-          <Pad testId="ring-kinds">
-            <p className="k-small">{tr("call.ring.settings.kinds", "It may call about")}</p>
+          <div role="group" aria-labelledby="ring-kinds" data-testid="ring-kinds">
+            <Row labelId="ring-kinds" label={tr("call.ring.settings.kinds", "It may call about")} />
             {RING_KINDS.map((kind) => (
               <Check key={kind} testId={`ring-kind-${kind}`} label={tr(...KIND_TEXTS[kind])} on={settings.kinds[kind]} disabled={saving} onChange={(on) => void save({ kinds: { ...settings.kinds, [kind]: on } })} />
             ))}
-          </Pad>
+          </div>
           <Row stack label={<label htmlFor="ring-per-day">{tr("call.ring.settings.perDay", "Calls a day, at most")}</label>}>
             <Select id="ring-per-day" testId="ring-per-day" value={settings.perDay} disabled={saving} onChange={(e) => void save({ perDay: Number(e.target.value) })}>
               {Array.from({ length: RING_PER_DAY_MAX }, (_, i) => <option key={i + 1}>{i + 1}</option>)}
