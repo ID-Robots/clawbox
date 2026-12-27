@@ -112,7 +112,7 @@ function Card({ call, name }: CallViewProps) {
   const shell: React.CSSProperties = {
     position: "fixed", zIndex: DESKTOP_LAYERS.overlay, ...place,
     color: "#fff", border: "1px solid rgba(255,255,255,0.14)", boxShadow: "0 18px 50px rgba(0,0,0,0.5)",
-    background: "radial-gradient(120% 130% at 0% 0%, rgba(234,88,12,0.38), rgba(234,88,12,0) 60%), radial-gradient(120% 130% at 100% 100%, rgba(20,184,166,0.28), rgba(20,184,166,0) 60%), #172030",
+    background: "radial-gradient(120% 130% at 0% 0%, rgba(234,88,12,0.38), rgba(234,88,12,0) 60%), radial-gradient(120% 130% at 100% 100%, rgba(20,184,166,0.28), rgba(20,184,166,0) 60%), var(--q-call, #172030)",
     cursor: "grab", touchAction: "none", userSelect: "none",
   };
   const mute = (size: number, icon: number) => (

@@ -99,10 +99,10 @@
   const STYLE = `
     :host { all: initial; position: fixed; top: 0; left: 0; right: 0; height: ${BAR_H}px; z-index: 2147483647; }
     .bar {
-      --ground: #0a0f1a; --bg-surface: #172030; --bg-elevated: #1e2939;
+      --ground: #0d1117; --bg-surface: #181c20; --bg-elevated: #1e2227;
       --coral-bright: #f97316; --coral-mid: #ea580c; --cyan-bright: #00e5cc;
       --text-primary: #f9fafb; --text-secondary: #9ca3af; --text-muted: #6b7280;
-      --border-subtle: rgba(54, 65, 83, 0.6); --coral-ring: rgba(249, 115, 22, 0.6);
+      --border-subtle: rgba(255, 255, 255, 0.12); --coral-ring: rgba(249, 115, 22, 0.6);
       box-sizing: border-box; position: relative; height: ${BAR_H}px; padding: 0 6px;
       display: grid; grid-template-columns: minmax(0, 1fr) clamp(260px, 32vw, 560px) minmax(0, 1fr); align-items: center; column-gap: 12px;
       background: var(--ground); border-bottom: 1px solid var(--border-subtle);
@@ -127,7 +127,7 @@
     .home .word { font-weight: 700; font-size: 14px; letter-spacing: -0.01em;
       background: linear-gradient(135deg, #f97316 0%, #ea580c 100%); -webkit-background-clip: text; background-clip: text;
       -webkit-text-fill-color: transparent; color: var(--coral-bright); }
-    .bar.desktop { background: rgba(17, 24, 39, 0.8);
+    .bar.desktop { background: rgba(10, 14, 18, 0.8);
       border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
     .bar.desktop .home { background: rgba(249,115,22,0.14); cursor: default; }
     .bar.desktop .home::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--coral-bright); }

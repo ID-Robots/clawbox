@@ -1,16 +1,21 @@
 /*
- * The new look (TASK-3907) on the rest of the page. What is not built from the kit (the
- * chat, the shell's cards, older panels) already wears ClawBox's own slate and
- * orange, so only three things are said here: the chat's few warm fills and its faintest ink, what
- * brought a gradient or a glow of its own, and the colours set from code
- * (`var(--q-…, today's)`), which are dark by default and need a light theme.
- * Without data-desk nothing here matches.
+ * The new look (TASK-3907) on the rest of the page: the dark theme's one set of surfaces, which
+ * theme.css, the kit and the chat all read; what is drawn without the kit; what brought a gradient
+ * or a glow of its own; and the colours set from code (`var(--q-…, today's)`).
+ * Apart from that set, without data-desk nothing here matches.
  */
 
-/* ── The chat (src/app/chat.css): near-black in the dark, not the desk's slate; an owner's words and a quiet fill are no tint of orange; the faintest ink reads too ── */
+/* ── The dark theme's surfaces: near-black, and white lines (TASK-4052). Whoever needs one names it; nobody writes it again. ── */
+:root {
+  --dark-ground: #0d1117; --dark-bar: #0a0e12; --dark-raised: #181c20; --dark-raised-2: #1e2227; --dark-well: #070a0e;
+  --dark-line: rgba(255, 255, 255, 0.06); --dark-line-2: rgba(255, 255, 255, 0.12);
+  --dark-lit: color-mix(in srgb, #ffffff 8%, var(--dark-raised-2)); /* a raised key under the pointer, a chosen row */
+}
+
+/* ── The chat (src/app/chat.css): an owner's words and a quiet fill are no tint of orange; the faintest ink reads too ── */
 html[data-desk]:root:not([data-desk-theme="light"]) .chat-surface {
-  --chat-ground: #0d1117; --chat-bar: #0a0e12; --chat-raised: #181c20; --chat-raised-2: #1e2227; --chat-well: #070a0e; --chat-line: rgba(255, 255, 255, 0.06); --chat-line-2: rgba(255, 255, 255, 0.12);
-  --chat-ink-4: #98a4b5; --chat-user: #1e2227; --chat-user-ink: #f9fafb; --chat-accent-wash: rgba(255, 255, 255, 0.065); --chat-accent-tint: rgba(255, 255, 255, 0.1);
+  --chat-ground: var(--dark-ground); --chat-bar: var(--dark-bar); --chat-raised: var(--dark-raised); --chat-raised-2: var(--dark-raised-2); --chat-well: var(--dark-well); --chat-line: var(--dark-line); --chat-line-2: var(--dark-line-2);
+  --chat-ink-4: #98a4b5; --chat-user: var(--dark-raised-2); --chat-user-ink: #f9fafb; --chat-accent-wash: rgba(255, 255, 255, 0.065); --chat-accent-tint: rgba(255, 255, 255, 0.1);
 }
 html[data-desk]:root[data-desk-theme="light"] .chat-surface {
   --chat-ink-4: #646f80; --chat-user: #e9edf3; --chat-user-ink: #111827; --chat-accent-wash: rgba(31, 41, 55, 0.05); --chat-accent-tint: rgba(31, 41, 55, 0.09);
@@ -23,13 +28,15 @@ html[data-desk] [data-testid="chat-approval"] .chat-button[aria-disabled="true"]
 /* ── What brought a gradient or a glow of its own ── */
 html[data-desk] {
   .title-gradient { background: none; -webkit-text-fill-color: currentColor; color: var(--text-primary); }
-  .btn-gradient, .btn-gradient:hover { background: var(--coral-bright); box-shadow: none; transform: none; color: #111827; }
+  .btn-gradient, .btn-gradient:hover { background: var(--coral-bright); box-shadow: none; transform: none; color: #ffffff; }
   .chat-voice-large { background: var(--chat-accent); color: var(--chat-on-accent); box-shadow: none; }
   .chat-voice-large--recording { background: var(--chat-bad); }
   /* A gradient or a coloured shadow from Tailwind: its first colour, flat. The wallpaper is a picture and keeps its own. */
   :is(.bg-gradient-to-r, .bg-gradient-to-br, .bg-gradient-to-b, .bg-gradient-to-t):not([data-testid*="wallpaper"], [data-testid*="wallpaper"] *) { background-image: none; background-color: var(--tw-gradient-from); }
   [class*="drop-shadow-["] { filter: none; }
-  .text-white:is(.from-fuchsia-500, .from-pink-500, .from-orange-500, .bg-orange-500, .bg-green-500, .bg-pink-500, [class*=" bg-[var(--coral-bright)]"]:not([class*="bg-[var(--coral-bright)]/"])) { color: #111827; }
+  .text-white:is(.from-fuchsia-500, .from-pink-500, .bg-green-500, .bg-pink-500) { color: #111827; }
+  /* On orange the words are white in both themes, also where the light one turns white by name to ink. */
+  .text-white:is(.from-orange-500, .bg-orange-500, [class*=" bg-[var(--coral-bright)]"]:not([class*="bg-[var(--coral-bright)]/"])), .text-white:is(.from-orange-500, .bg-orange-500, [class*=" bg-[var(--coral-bright)]"]:not([class*="bg-[var(--coral-bright)]/"])) .text-white { color: #ffffff; }
   .btn-gradient :is(.text-white, [class*="bg-white/"]) { color: inherit; }
   [data-testid="whats-new-showcase-glow"] { display: none; }
   .wns-pts { background: var(--q-well); }
@@ -40,7 +47,7 @@ html[data-desk] {
   .st-icon[style*="--st-own"] { background: var(--st-own) !important; }
   .st-icon[style*="--st-own"] > span { color: oklch(from var(--st-own) clamp(0, (0.565 - l) * 1000, 1) 0 0); }
   /* The page behind everything: no stars, no nebula. A wallpaper that has them is a picture and keeps them. */
-  --background: #131c2b;
+  --background: var(--dark-ground);
   /* White words stand on the test version's bar. */
   [data-testid="trial-banner"] { --coral-mid: #c2410c; }
   body.bg-stars { background-image: none; } body.bg-nebula::before { content: none; }
@@ -49,13 +56,18 @@ html[data-desk] {
 /*
  * ── What is drawn without the kit ──
  * Sign-in, the setup wizard, the update's screen and the desktop's dialogs wear the page's own tokens
- * (globals.css) and white by name: here those are the look's slate, and in the light its ink on white.
+ * (globals.css) and white by name: here those are the look's surfaces, and in the light its ink on white.
  */
-html[data-desk] { --ground: #131c2b; --ground-fade: rgba(19, 28, 43, 0.88); --ground-0: rgba(19, 28, 43, 0); }
+html[data-desk] { --ground: var(--dark-ground); --ground-fade: color-mix(in srgb, var(--dark-ground) 88%, transparent); --ground-0: color-mix(in srgb, var(--dark-ground) 0%, transparent); }
+html[data-desk]:not([data-desk-theme="light"]) {
+  --bg-deep: var(--dark-ground); --bg-deep-veil: color-mix(in srgb, var(--dark-ground) 40%, transparent); --bg-surface: var(--dark-raised); --bg-elevated: var(--dark-raised-2); --surface-card: var(--dark-raised); --surface-card-strong: var(--dark-raised);
+  --border-subtle: var(--dark-line-2); --color-gray-600: #4b5057; --color-gray-700: #363a3f; --color-gray-800: #26292e;
+  --q-call: var(--dark-raised-2); --q-call-ground: var(--dark-ground); --q-dim: color-mix(in srgb, var(--dark-bar) 92%, transparent);
+}
 html[data-desk][data-desk-theme="light"] { --ground: #f5f6f8; --ground-fade: rgba(245, 246, 248, 0.88); --ground-0: rgba(245, 246, 248, 0); }
 html[data-desk] :is(.look-plain, .setup-shell, .reconnect-stage, .header-dropdown-popover, .main-screen-scrim > [role="dialog"]) {
-  --bg-deep: #131c2b; --bg-surface: #1b2536; --bg-elevated: #1f2a3c; --surface-card: #1b2536; --surface-card-strong: #1b2536;
-  --text-secondary: #cbd3de; --text-muted: #a3aebd; --border-subtle: rgba(148, 163, 184, 0.24); --coral-halo: transparent;
+  --bg-deep: var(--dark-ground); --bg-surface: var(--dark-raised); --bg-elevated: var(--dark-raised-2); --surface-card: var(--dark-raised); --surface-card-strong: var(--dark-raised);
+  --text-secondary: #cbd3de; --text-muted: #a3aebd; --border-subtle: var(--dark-line-2); --coral-halo: transparent;
   color: var(--text-primary); font-family: "Inter Desk", system-ui, sans-serif;
   .card-surface { box-shadow: none; backdrop-filter: none; }
   [class*="shadow-lg"] { box-shadow: none; }
@@ -83,12 +95,12 @@ html[data-desk][data-desk-theme="light"] :is(.look-plain, .setup-shell, .reconne
 
 /* ── Colours set from code (`var(--q-…, today's)`) ── */
 html[data-desk] {
-  --q-surface: #1b2536; --q-raised: #1f2a3c; --q-well: #0d1420; --q-line: #35445a; --q-ink: #f9fafb; --q-ink-2: #cbd3de; --q-ink-3: #a3aebd;
-  --q-main: linear-gradient(#f97316, #f97316); --q-on-main: #111827;
+  --q-surface: var(--dark-raised); --q-raised: var(--dark-raised-2); --q-well: var(--dark-well); --q-line: var(--dark-line-2); --q-ink: #f9fafb; --q-ink-2: #cbd3de; --q-ink-3: #a3aebd;
+  --q-main: linear-gradient(#f97316, #f97316); --q-on-main: #ffffff;
   --q-pick-wash: rgba(249, 115, 22, 0.12); --q-pick-edge: rgba(249, 115, 22, 0.55);
-  --q-bubble: #1f2a3c; --q-bubble-ring: 0 0 0 1px #35445a; --q-glow: 0 0 #0000; --q-glow-drop: none;
+  --q-bubble: var(--dark-raised-2); --q-bubble-ring: 0 0 0 1px var(--dark-line-2); --q-glow: 0 0 #0000; --q-glow-drop: none;
   /* A person's initial: the owner's disc is orange, anyone else's indigo, as the bar has them. */
-  [style*="--q-person"] { --q-person: #f97316; color: #111827 !important; }
+  [style*="--q-person"] { --q-person: #f97316; color: #ffffff !important; }
   [style*="--q-person"][style*="6366f1"] { --q-person: #4f46e5; color: #ffffff !important; }
 }
 html[data-desk][data-desk-theme="light"] {

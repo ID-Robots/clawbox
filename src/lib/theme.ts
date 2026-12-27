@@ -48,7 +48,7 @@ function apply(): void {
   const shown = readTheme();
   document.documentElement.dataset.deskTheme = shown;
   // A phone's own bar around the page.
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", shown === "light" ? "#f5f6f8" : "#0a0f1a");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", shown === "light" ? "#f5f6f8" : "#0d1117");
 }
 
 function announce(): void {

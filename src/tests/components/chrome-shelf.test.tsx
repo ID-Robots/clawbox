@@ -268,7 +268,7 @@ describe("ChromeShelf", () => {
     // them could never be seen at all.
     const { container } = render(<ChromeShelf {...baseProps} onShelfSettings={vi.fn()} />);
     const bar = container.querySelector("[data-mascot-ground]") as HTMLElement;
-    expect(bar.style.background).toBe("rgba(17, 24, 39, 0.8)");
+    expect(bar.style.background).toBe("rgba(10, 14, 18, 0.8)");
     expect(bar.getAttribute("style")).not.toMatch(/backdrop/);
 
     fireEvent.contextMenu(screen.getByTestId("shelf-app-settings"));
@@ -500,7 +500,7 @@ describe("the phone bar", () => {
     const { container } = render(<ChromeShelf {...baseProps} />);
     const bar = container.querySelector("[data-mascot-ground]") as HTMLElement;
     expect(screen.getByTestId("shelf-phone-nav")).toBeInTheDocument();
-    expect(bar.style.background).toBe("rgba(17, 24, 39, 0.93)");
+    expect(bar.style.background).toBe("rgba(10, 14, 18, 0.93)");
     expect(bar.getAttribute("style")).not.toMatch(/backdrop/);
     // The same hairline as the desktop shelf.
     expect(bar.style.borderTop).toBe("1px solid rgba(255, 255, 255, 0.1)");
@@ -511,7 +511,7 @@ describe("the phone bar", () => {
       Object.defineProperty(window, "innerHeight", { value: 375, configurable: true });
       window.dispatchEvent(new Event("resize"));
     });
-    expect(bar.style.background).toBe("rgba(17, 24, 39, 0.93)");
+    expect(bar.style.background).toBe("rgba(10, 14, 18, 0.93)");
 
     // Widened past the phone layout, it is the desktop shelf again, at the
     // shelf's own fill (the one kiosk/extension/bar.js copies).
@@ -521,7 +521,7 @@ describe("the phone bar", () => {
       window.dispatchEvent(new Event("resize"));
     });
     expect(screen.queryByTestId("shelf-phone-nav")).not.toBeInTheDocument();
-    expect(bar.style.background).toBe("rgba(17, 24, 39, 0.8)");
+    expect(bar.style.background).toBe("rgba(10, 14, 18, 0.8)");
   });
 
   it("draws the chat button on a portrait phone too — the way back to the chat from the desktop", () => {

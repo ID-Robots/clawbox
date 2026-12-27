@@ -277,11 +277,11 @@ export const TERMINAL_THEMES: Record<TerminalThemeId, TerminalThemeDef> = {
   },
 };
 
-/** ClawBox's own dark theme in the new look (TASK-3907) stands on its slate; every other scheme is the same in both. */
+/** ClawBox's own dark theme in the new look (TASK-3907) stands on its near-black (--dark-ground, spelled out for xterm); every other scheme is the same in both. */
 const QUIET_THEMES: Partial<Record<TerminalThemeId, TerminalThemeDef>> = {
   "clawbox-dark": {
     ...TERMINAL_THEMES["clawbox-dark"],
-    colors: { ...TERMINAL_THEMES["clawbox-dark"].colors, background: "#0f1725", cursorAccent: "#0f1725" },
+    colors: { ...TERMINAL_THEMES["clawbox-dark"].colors, background: "#0d1117", cursorAccent: "#0d1117" },
   },
 };
 

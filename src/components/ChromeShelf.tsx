@@ -35,7 +35,7 @@ type AtRiskReason = Exclude<ProtectionReason, "ok">;
  * where the blur used to smear it. kiosk/extension/bar.js wears the same fill
  * on the desktop (kiosk-extension.test.ts).
  */
-const SHELF_FILL = "rgba(17, 24, 39, 0.8)";
+const SHELF_FILL = "rgba(10, 14, 18, 0.8)";
 
 /**
  * The phone bar's fill, more opaque than the shelf's. On a phone the icon grid
@@ -51,7 +51,7 @@ const SHELF_FILL = "rgba(17, 24, 39, 0.8)";
  * the labels 40% brighter than anything the glass let through; anything more
  * opaque only darkens the bar further from the glass's tone.
  */
-const PHONE_BAR_FILL = "rgba(17, 24, 39, 0.93)";
+const PHONE_BAR_FILL = "rgba(10, 14, 18, 0.93)";
 
 /**
  * THE ROOM A BAR HAS, NOT THE DEVICE IT IS ON.
