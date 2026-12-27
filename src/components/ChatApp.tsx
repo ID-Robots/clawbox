@@ -36,7 +36,7 @@ import { ChatProgressCard } from '@/components/ChatProgressCard'
 // One message row, one preview and one set of states for both chats.
 import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
 import { ChatImagePreview } from '@/components/ChatImagePreview'
-import { ChatMark, ChatConnectingState, ChatEmptyState, ChatReadingState, ChatRestoreRunsChip, ChatStatusLine } from '@/components/ChatStates'
+import { ChatConnectingState, ChatEmptyState, ChatReadingState, ChatRestoreRunsChip, ChatSpinner, ChatStatusLine } from '@/components/ChatStates'
 import { OwnTurnClock } from '@/components/ChatStatusClocks'
 import { stopSpokenReply } from '@/lib/spoken-reply-playback'
 import { extractImageFilesFromClipboard } from '@/lib/clipboard'
@@ -2591,7 +2591,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
               itself connected so the composer works, and a green dot beside that
               would be describing a wire that does not exist. */}
           {caps.hasLiveConnection && status === 'connecting' && (
-            <ChatMark working />
+            <ChatSpinner />
           )}
           {caps.hasLiveConnection && status === 'connected' && (
             <div style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--chat-ok)' }} />

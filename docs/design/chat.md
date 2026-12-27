@@ -27,11 +27,11 @@ One column, 720px at most, centred on the full page. The gutter is 18px, 24px an
 
 Dark is the default, as the desktop is: near-black, so the words come first. Light is the choice made for all of ClawBox in Settings > Look and language (`src/lib/theme.ts`).
 
-Coral is the one accent, on both assistants: the send button, the primary answer on a card, the working mark, the caret, focus. It never colours running text except links. The other hues have one meaning each: teal is done, amber is waiting for you, red is failed or cannot be undone, blue is a fact about an account. Colour is never the only sign; there is a word or an icon beside it. Every text pair is at least 4.5:1 in both themes and the focus ring at least 3:1.
+Coral is the one accent, on both assistants: the send button, the primary answer on a card, the working ring, the caret, focus. It never colours running text except links. The other hues have one meaning each: teal is done, amber is waiting for you, red is failed or cannot be undone, blue is a fact about an account. Colour is never the only sign; there is a word or an icon beside it. Every text pair is at least 4.5:1 in both themes and the focus ring at least 3:1.
 
 ## Motion
 
-Motion says "still working" or "this is new", nothing else. The mark is two pincers that close and open; it is the only spinner. A caret stands after the last streamed character. A card that asks something rises 6px once. Everything that loops moves by transform or opacity, which the box draws without repainting. Under reduced motion nothing loops: the mark rests half open and the caret stands still.
+Motion says "still working" or "this is new", nothing else. The sign of work is an orange ring that turns; it is the only spinner. The words beside it in the status line shimmer: a soft band of light goes through the letters every 2 s, only while work is going on, never on the clock or on a line that only reports or waits. A caret stands after the last streamed character. A card that asks something rises 6px once. Everything else that loops moves by transform or opacity, which the box draws without repainting; the shimmer repaints its one line. Under reduced motion nothing loops: the ring and the words stand still, the words in their full colour, and the caret stands still.
 
 Nothing jumps. The live steps stand where the finished record will be, the status line keeps its height, and scrolled-up readers are left where they are.
 

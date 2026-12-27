@@ -125,7 +125,7 @@ import { useReplySuggestions, type ReplySuggestion, type ReplySuggestionSource }
 import { useDraftWaiting } from '@/lib/chat-email-draft'
 import { samePlainData } from '@/lib/same-plain-data'
 import { RecordingClock, SpeakingReplyLabel, TurnClock } from '@/components/ChatStatusClocks'
-import { ChatMark, ChatConnectingState, ChatEmptyState, ChatReadingState, ChatRestoreRunsChip, ChatStatusLine } from '@/components/ChatStates'
+import { ChatConnectingState, ChatEmptyState, ChatReadingState, ChatRestoreRunsChip, ChatSpinner, ChatStatusLine } from '@/components/ChatStates'
 import { ChatImagePreview } from '@/components/ChatImagePreview'
 // The live final, the pushed append and the history merge, written once for
 // this chat and the full-page one (TASK-1372).
@@ -9873,7 +9873,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           reloadingSkill ? (
             <div className="chat-state">
               <style>{`@keyframes clawReloadFill { from { transform: scaleX(0.04) } to { transform: scaleX(0.9) } }`}</style>
-              <ChatMark working size={30} />
+              <ChatSpinner size={24} />
               {/* Two states only: a skill change no longer restarts the gateway,
                   so it never raises this overlay (TASK-508). Worded through `tr`
                   with the English as the floor, not bare `t`: the regression

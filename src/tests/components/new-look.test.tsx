@@ -116,6 +116,26 @@ describe("the dark chat of the new look", () => {
   });
 });
 
+describe("the chat's sign of work (TASK-4052)", () => {
+  const css = readFileSync("src/app/chat.css", "utf-8");
+  const colours = (rule: string) => ["rest", "light"].map((name) => new RegExp(`--shimmer-${name}: (#[0-9a-f]{6})`).exec(rule)![1]);
+  const [dark, white] = [/\.chat-shimmer \{([^}]+)\}/, /="light"\] \.chat-shimmer \{([^}]+)\}/].map((find) => colours(find.exec(css)![1]));
+
+  it.each([["dark", dark, "--dark-ground"], ["light", white, null]] as const)("every letter of the shimmer reads at 4.5 or better, at rest and in the band, %s", (_theme, pair, ground) => {
+    for (const colour of pair) expect(contrast(paint(colour, [0, 0, 0]), ground ? paint(DARK_SURFACES[ground], [0, 0, 0]) : [255, 255, 255]), colour).toBeGreaterThanOrEqual(4.5);
+    expect(pair[0]).not.toBe(pair[1]);
+  });
+
+  it("stands still under reduced motion, the words in the line's own colour", () => {
+    const moving = [...css.matchAll(/@media \(prefers-reduced-motion: no-preference\)[^{]*\{(?:[^{}]*\{[^{}]*\})*\s*\}/g)].map((m) => m[0]).join("\n");
+    expect(moving).toMatch(/\.chat-spinner \{ animation: spin 0\.8s linear infinite; \}/);
+    expect(moving).toMatch(/animation: chat-shimmer 2s linear infinite;/);
+    const rest = [...css.matchAll(/@media \(prefers-reduced-motion: no-preference\)[^{]*\{(?:[^{}]*\{[^{}]*\})*\s*\}/g)].reduce((left, m) => left.replace(m[0], ""), css);
+    expect(rest).not.toMatch(/\.chat-shimmer|chat-spinner[^}]*animation/);
+    expect(css).not.toMatch(/chat-mark|chat-jaw/);
+  });
+});
+
 describe("the bottom bar", () => {
   const css = readFileSync("src/components/desk/theme.css", "utf-8");
   const [dark, light] = css.split('html[data-desk="classic"][data-desk-theme="light"]:root {');

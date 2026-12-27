@@ -1,6 +1,6 @@
 "use client";
 
-import { ChatMark } from "./ChatStates";
+import { ChatSpinner } from "./ChatStates";
 
 /**
  * What the chat says about its connection, right above the message box and
@@ -24,5 +24,5 @@ export function ChatConnectionLine({ away, error, onRetry, t }: {
     );
   }
   if (!away) return null;
-  return <div data-testid="chat-away" role="status" className="chat-strip"><ChatMark working /><span>{t("chat.away")}</span></div>;
+  return <div data-testid="chat-away" role="status" className="chat-strip"><ChatSpinner /><span>{t("chat.away")}</span></div>;
 }

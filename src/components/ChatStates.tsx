@@ -11,19 +11,9 @@ import { useTr } from '@/lib/i18n-floor'
 // error panel and their own empty state, and they had drifted. One of each
 // here; the look is app/chat.css, the reasons docs/design/chat.md.
 
-/**
- * The chat's one sign of work: two pincers that close on something and open
- * again. Transform only, so a Jetson's compositor carries it without a repaint;
- * under reduced motion the pincers rest half open.
- */
-export function ChatMark({ working = false, size = 16 }: { working?: boolean; size?: number }) {
-  return (
-    <svg className="chat-mark" data-working={working || undefined} aria-hidden="true" width={size} height={size} viewBox="0 0 16 16">
-      <path className="chat-mark-jaw" d="M7.1 13.6C3.4 12.4 1.7 8.2 4.6 3.4" />
-      <path className="chat-mark-jaw" d="M8.9 13.6c3.7-1.2 5.4-5.4 2.5-10.2" />
-      <circle cx="8" cy="7.4" r="1.35" fill="currentColor" />
-    </svg>
-  )
+/** The chat's one sign of work: an orange ring that turns; still under reduced motion (chat.css). */
+export function ChatSpinner({ size = 12 }: { size?: number }) {
+  return <span className="chat-spinner" aria-hidden="true" style={{ width: size, height: size }} />
 }
 
 /** One quiet line of what is going on now. `clock` ticks outside the live text. */
@@ -31,14 +21,15 @@ export function ChatStatusLine({ children, clock, testId, icon, tone }: {
   children: React.ReactNode
   clock?: React.ReactNode
   testId?: string
-  /** A symbol in place of the mark, for a line that reports rather than works. */
+  /** A symbol in place of the ring, for a line that reports rather than works. */
   icon?: string
   tone?: 'wait'
 }) {
   return (
     <div className="chat-status" data-testid={testId} data-tone={tone} role="status">
-      {icon ? <span className="material-symbols-rounded" aria-hidden="true">{icon}</span> : <ChatMark working />}
-      <span>{children}</span>
+      {icon ? <span className="material-symbols-rounded" aria-hidden="true">{icon}</span> : <ChatSpinner />}
+      {/* Only words that say work is going on shimmer (chat.css): the text stands still, so nothing is announced twice. */}
+      <span className={icon || tone ? undefined : 'chat-shimmer'}>{children}</span>
       {clock}
     </div>
   )
@@ -47,7 +38,7 @@ export function ChatStatusLine({ children, clock, testId, icon, tone }: {
 export function ChatConnectingState({ children }: { children: React.ReactNode }) {
   return (
     <div className="chat-state" role="status" aria-live="polite">
-      <ChatMark working size={30} />
+      <ChatSpinner size={24} />
       <span>{children}</span>
     </div>
   )
@@ -57,7 +48,7 @@ export function ChatConnectingState({ children }: { children: React.ReactNode })
 export function ChatReadingState({ testId, label }: { testId: string; label: string }) {
   return (
     <div className="chat-state chat-reading" data-testid={testId} role="status" aria-label={label}>
-      <ChatMark working size={24} />
+      <ChatSpinner size={24} />
     </div>
   )
 }
