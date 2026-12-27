@@ -97,7 +97,7 @@ function makeProject(name: string): string {
 }
 
 beforeEach(async () => {
-  restore = saveEnv("HOME", "CLAWBOX_ROOT", "USER", "LOGNAME", "SESSION_SECRET", "CLAWBOX_MCP_TOKEN");
+  restore = saveEnv("HOME", "CLAWBOX_ROOT", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "SESSION_SECRET", "CLAWBOX_MCP_TOKEN");
   // Real path: a run's folder is recorded symlink-resolved.
   base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "coding-instructions-")));
   root = path.join(base, "home", "clawbox");
@@ -106,6 +106,8 @@ beforeEach(async () => {
   for (const dir of [path.join(root, "data"), projects, calls]) fs.mkdirSync(dir, { recursive: true });
   process.env.HOME = path.join(base, "home");
   process.env.CLAWBOX_ROOT = root;
+  // No session bus: the runs are plain children, never scopes of the real one.
+  process.env.XDG_RUNTIME_DIR = path.join(base, "no-runtime");
   fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({
     clawai_token: "claw_test_token",
     coding_agent_enabled: true,
@@ -129,6 +131,8 @@ afterEach(async () => {
 async function solo(directory: string | null, task = "Add a page", projectId: string | null = null): Promise<string> {
   const run = await agent.startRun({ task, directory, projectId, source: "owner" });
   expect((await agent.waitForRun(run.id, 30_000))?.status).toBe("completed");
+  // Its proof is still being collected in that folder after that, and nobody else gets the folder meanwhile.
+  expect(await agent.waitForRunSettled(run.id, 30_000)).toBe(true);
   return promptOf(run.id);
 }
 
@@ -200,7 +204,7 @@ describe("instructions set once", () => {
         expect(promptOf(run.id), `${run.role} ${run.id}`).not.toContain(other);
       }
     }
-  });
+  }, 120_000);
 
   it("reach a Codex run as its developer instructions, beside the run notes", async () => {
     const { projectInstructionsBlock } = store;

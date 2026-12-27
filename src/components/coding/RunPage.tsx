@@ -251,7 +251,7 @@ export default function RunPage({ app, run }: { app: App; run: Run }) {
   const chip = (id: string, label: string, testId: string) => (all.some((r) => r.id === id)
     ? <Button key={testId} small kind="quiet" icon="arrow_forward" onClick={() => p.showRun(id)} testId={testId}>{label}</Button>
     : <span key={testId} className="k-small" data-testid={testId}>{label}</span>);
-  const denials = <CodingRunDenials runId={run.id} inputs={run.inputs} denials={run.denials} deniedActions={run.deniedActions} resumable={run.status === "paused"} onAllowed={notifyCodingAgentChanged} onResume={() => void a.resume(run.id)} />;
+  const denials = <CodingRunDenials runId={run.id} inputs={run.inputs} denials={run.denials} deniedActions={run.deniedActions} resumable={listed && run.status === "paused"} onAllowed={notifyCodingAgentChanged} onResume={() => void a.resume(run.id)} />;
   const refused = run.permissionDenials > 0 || (run.denials?.length ?? 0) > 0 || (run.deniedActions?.length ?? 0) > 0;
   const stopped = (
     <>
@@ -379,7 +379,7 @@ export default function RunPage({ app, run }: { app: App; run: Run }) {
           Only once the run is OVER: a paused one carries on against what it left. */}
       {run.leftover && settled && <Note live={false} icon="bolt" testId="coding-agent-run-leftover" action={<Button small busy={busy} onClick={() => void a.kill(run.id)} testId={`coding-agent-kill-${run.id}`}>{t("codingAgent.killLeftover")}</Button>}>{t("codingAgent.leftoverRunning")}</Note>}
       {/* Who works on it, who looks at it after, and why so: before it starts, while it works, and after. */}
-      <RunAgentsDiagram run={run} runs={all} onOpenRun={p.showRun} onChanged={() => { void c.load(); }} refreshKey={c.runs} />
+      <RunAgentsDiagram run={run} runs={all} listed={c.runs} onOpenRun={p.showRun} onChanged={() => { void c.load(); }} refreshKey={c.runs} />
       {!working && summary}
       {!working && verdicts}
       {!working && <Changed app={app} run={run} />}

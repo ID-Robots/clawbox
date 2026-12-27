@@ -246,6 +246,23 @@ describe("the panel: what an agent is doing now", () => {
     }
   });
 
+  it("offers a message and Stop to one that works or waits only where the box still lists it", () => {
+    const asks = () => ["message", "stop"].map((what) => screen.queryByTestId(`coding-agent-node-panel-${what}`) !== null);
+    const paused: Record<string, DiagramRun> = { ...RUNS, "run-work0002": { ...RUNS["run-work0002"], status: "paused" } };
+    const { unmount } = renderTeam({ runOf: (id) => paused[id], listed: [{ id: "run-work0002" }] });
+    fireEvent.click(node("run-work0002"));
+    expect(asks()).toEqual([true, true]);
+    unmount();
+    const older = renderTeam({ runOf: (id) => paused[id], listed: [{ id: "run-work0001" }] });
+    fireEvent.click(node("run-work0002"));
+    expect(asks()).toEqual([false, false]);
+    older.unmount();
+    // One at work is never an older one: the list has only not been read again since it started.
+    renderTeam({ listed: [] });
+    fireEvent.click(node("run-work0002"));
+    expect(asks()).toEqual([true, true]);
+  });
+
   it("opens a reviewer on Enter with its verdict and notes, and a worker's result on Space", () => {
     renderTeam();
     node("run-revw0001").focus();
