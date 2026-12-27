@@ -27,6 +27,7 @@ import {
   MAX_THREAD_BODY_CHARS,
   buildReviewFeedback,
 } from "@/lib/coding-review-state";
+import { parseRunAcceptance } from "@/lib/coding-acceptance";
 import { readFirstTurn } from "@/tests/helpers/fake-harness";
 
 // The same ceiling the other coding-agent suites carry: the awaited reset in
@@ -506,6 +507,60 @@ describe("the review loop's watcher", () => {
     if (unread) expect(detail).toMatch(/the rest of its output was not read.*auto-merge is on for it, it may still merge by itself: check it on GitHub\.$/);
     else expect(detail).not.toMatch(/auto-merge/);
     expect(github.mergePullRequest).not.toHaveBeenCalled();
+  /** The record as its checker's settle left it: the checker's answer was not read after a restart, no pass was due. */
+  function writeWithUnreadChecker(over: Record<string, unknown>, checkerUnread = true): void {
+    const CHECKER_ID = "run-chkr0003";
+    const loop = record({ roundStartedAt: Date.now() - 10 * 60_000 });
+    const acceptance = { minFiles: 3, given: true, checks: [], results: [], state: "unchecked", note: null, rounds: 1, fixRounds: 0, checkerRunId: CHECKER_ID, checkedAt: null, chain: null, checkout: null };
+    const origin = { ...loop, acceptance, ...over, pr: { ...loop.pr, autoMergeAt: Date.now() - 5 * 60_000, ...(over.pr as object | undefined) } };
+    // The loader takes the record's acceptance only whole: dropped, the test would show nothing.
+    expect(parseRunAcceptance(acceptance)).not.toBeNull();
+    const checker = { ...record(), id: CHECKER_ID, status: "failed", pr: null, review: undefined, acceptanceOf: RUN_ID, ...(checkerUnread ? { outputUnread: true } : {}) };
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([origin, checker]));
+  }
+
+  it("does not merge a run whose acceptance checker's answer was not read after a restart: green, it goes to the owner with the reason and GitHub's auto-merge goes off (TASK-3912)", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap());
+    github.readAutoMergeFacts.mockResolvedValue({ state: "OPEN", draft: false, base: "beta", labels: [], mergeState: "BLOCKED", enabled: true });
+    await boot({ coding_agent_auto_merge: true });
+    writeWithUnreadChecker({});
+
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(["needs_owner", "merged"]).toContain(lib.getRun(RUN_ID)?.review?.state); });
+
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+    expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner");
+    expect(lib.getRun(RUN_ID)?.review?.detail).toMatch(/the rest of its output was not read/);
+    expect(github.disableAutoMerge).toHaveBeenCalledWith(home, PR_NUMBER);
+  });
+
+  it("still merges a run whose acceptance checker gave no answer for another reason than a restart (TASK-3912)", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap());
+    await boot({ coding_agent_auto_merge: true });
+    writeWithUnreadChecker({}, false);
+
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("merged"); });
+  });
+
+  it("does not let the checks-only watcher merge a run whose acceptance checker's answer was not read after a restart (TASK-3912)", async () => {
+    vi.useFakeTimers();
+    try {
+      github.readPullRequest.mockResolvedValue({ state: "OPEN", mergeable: "MERGEABLE", checks: { total: 1, passed: 1, failed: 0, pending: 0 }, noChecks: false });
+      github.readAutoMergeFacts.mockResolvedValue({ state: "OPEN", draft: false, base: "beta", labels: [], mergeState: "BLOCKED", enabled: true });
+      await boot({ coding_agent_review_rounds: 0 });
+      writeWithUnreadChecker({ review: null, pr: { phase: "waiting", startedAt: Date.now() - 5 * 60_000 } });
+
+      lib.resumePullRequestWatches();
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+
+      expect(github.mergePullRequest).not.toHaveBeenCalled();
+      expect(github.disableAutoMerge).toHaveBeenCalledWith(home, PR_NUMBER);
+      expect(lib.getRun(RUN_ID)?.pr?.phase).toBe("blocked");
+      expect(lib.getRun(RUN_ID)?.pr?.detail).toMatch(/the rest of its output was not read/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not poll on after a restart from a round whose output was passed over unread: green and mergeable, the loop goes to the owner and the pull request stays open", async () => {

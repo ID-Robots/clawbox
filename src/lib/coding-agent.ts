@@ -12494,8 +12494,9 @@ async function maybeOpenPullRequest(finished: CodingRun, ended: "stop" | "pause"
     // different questions, and a green suite over a review that failed is not
     // consent to merge. A review that was due and could not start is no
     // verdict either, nor one whose output was passed over unread after a
-    // restart (CodingRun.outputUnread). Written on the record — see PrState.reviewOk.
-    const reviewOk = finished.reviewOf !== null ? finished.status === "completed" && finished.outputUnread !== true : review !== "refused";
+    // restart (CodingRun.outputUnread), nor an acceptance checker's that was
+    // (checkerOutputUnread). Written on the record — see PrState.reviewOk.
+    const reviewOk = !checkerOutputUnread(origin) && (finished.reviewOf !== null ? finished.status === "completed" && finished.outputUnread !== true : review !== "refused");
     await beginPullRequestWatch(origin, { number, url, branch: prBranch, base, foundBy, reviewOk });
   } catch (err) {
     console.error(`[coding-agent] pull request for ${finished.id} not opened:`, err instanceof Error ? err.message : err);
@@ -12751,7 +12752,7 @@ async function adoptRunPullRequest(
     foundBy: "adopted",
     // The same verdict the opening path records, from the same two facts: the
     // review pass either ran over this chain and completed, or was never due.
-    reviewOk: finished.reviewOf !== null ? finished.status === "completed" && finished.outputUnread !== true : review !== "refused",
+    reviewOk: !checkerOutputUnread(origin) && (finished.reviewOf !== null ? finished.status === "completed" && finished.outputUnread !== true : review !== "refused"),
   });
 }
 
@@ -13253,10 +13254,18 @@ function unreadAutoMergeNote(origin: CodingRun): string {
   return reviewOutputUnread(origin) ? ` ${REVIEW_OUTPUT_UNREAD} If GitHub's auto-merge is on for it, it may still merge by itself: check it on GitHub.` : "";
 }
 
-/** Output passed over unread after a restart (passOverStream), the run's own or
- *  its latest review round's: the loop neither polls on from it nor merges. */
+/** Is the run's acceptance checker one whose answer was passed over unread after
+ *  a restart (settleAcceptanceChecker)? Nothing is merged on such a check. */
+function checkerOutputUnread(origin: CodingRun): boolean {
+  const a = origin.acceptance;
+  return a?.state === "unchecked" && a.checkerRunId !== null && loadRuns().find((r) => r.id === a.checkerRunId)?.outputUnread === true;
+}
+
+/** Output passed over unread after a restart (passOverStream), the run's own, its
+ *  acceptance checker's or its latest review round's: the loop neither polls on
+ *  from it nor merges. */
 function reviewOutputUnread(origin: CodingRun): boolean {
-  if (origin.outputUnread === true) return true;
+  if (origin.outputUnread === true || checkerOutputUnread(origin)) return true;
   const fixRunId = origin.review?.fixRunId;
   return !!fixRunId && loadRuns().find((r) => r.id === fixRunId)?.outputUnread === true;
 }
@@ -13773,9 +13782,9 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot, autoMergeRea
   const previousRound = live.review.fixRunId
     ? loadRuns().find((r) => r.id === live.review?.fixRunId) ?? null
     : null;
-  // Output passed over unread after a restart (passOverStream), the run's own
-  // or its last round's: no round carries it on.
-  if (live.outputUnread === true || previousRound?.outputUnread === true) {
+  // Output passed over unread after a restart (reviewOutputUnread): no round
+  // carries it on.
+  if (reviewOutputUnread(live)) {
     // The tick's own reading of GitHub's auto-merge, or one taken now when the
     // output was passed over after that tick read it: said as the loop's other
     // unread settlements say it, with what could not be turned off or read.
@@ -18626,9 +18635,9 @@ async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.wo
       persist(true);
     };
     // Nor is work whose output was passed over unread after a restart
-    // (passOverStream), the run's own or the run its review pass reviewed:
-    // the owner looks at it before it goes home.
-    const unread = run.outputUnread === true || owner?.outputUnread === true ? UNREAD_UNMERGED : null;
+    // (passOverStream), the run's own, the run's its review pass reviewed or
+    // their acceptance checker's: the owner looks at it before it goes home.
+    const unread = run.outputUnread === true || owner?.outputUnread === true || (owner && checkerOutputUnread(owner)) ? UNREAD_UNMERGED : null;
     if (run.status === "stopped" || unmerged || unread) {
       const why = unmerged ?? unread ?? STOPPED_UNMERGED;
       wt.result = { kind: "unmerged", reason: "stopped", detail: why, base: null, commit: null };

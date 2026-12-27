@@ -1022,6 +1022,78 @@ describe("a web server restart under a live checker", () => {
     expect(await kept(started.id)).not.toContain(STORED);
   });
 
+  /** A builder that has settled with its checker live, as the last server left it. */
+  async function checkerLive(builderId: string): Promise<{ checkerId: string; left: { runs: DiskRun[]; secrets: string } }> {
+    let checkerId = "";
+    const left = await leftOnDisk(builderId, (r) => {
+      const a = r.acceptance as { state?: string; checkerRunId?: string | null } | null;
+      if (a?.state !== "checking" || !a.checkerRunId || turns("checker") !== 1) return false;
+      checkerId = a.checkerRunId;
+      return onDisk().some((c) => c.id === checkerId && c.status === "running");
+    });
+    return { checkerId, left };
+  }
+
+  it("opens the pull request of a run whose checker's answer was not read as not reviewed: nothing merges it (TASK-3912)", async () => {
+    await withSecrets(false);
+    writeConfig({ coding_agent_inject_secrets: true, coding_agent_auto_pr: true });
+    commit.sha = "abc1234";
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([
+      init("sess-builder"),
+      { type: "assistant", message: { content: [{ type: "tool_use", id: "w-1", name: "Write", input: { file_path: path.join(root, "data", "code-projects", "site", "index.html") } }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "w-1", content: "ok" }] } },
+      result("Done."),
+    ]));
+    hold("checker", 1);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const { checkerId, left } = await checkerLive(started.id);
+
+    await restart({ runs: left.runs, secrets: "not json" }, checkerId);
+    await printsThenEnds(checkerId, [init("sess-checker-1"), result(verdict("ran it"))]);
+    const done = await settled(started.id);
+
+    expect(lib.getRun(checkerId)?.outputUnread).toBe(true);
+    expect(done.acceptance?.state).toBe("unchecked");
+    expect(done.status).toBe("completed");
+    expect(done.pr?.number).toBe(7);
+    expect(done.pr?.reviewOk).toBe(false);
+  });
+
+  it("never merges a run's work into the project's base branch when its checker's answer was not read: its branch stays unmerged, with the reason (TASK-3912)", async () => {
+    const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@x" };
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env }).trim();
+    writeConfig({ coding_agent_inject_secrets: true });
+    const secrets = await import("@/lib/project-secrets");
+    secrets._resetSecretKeyCacheForTests();
+    await secrets.setSecret({ name: "DEPLOY_TOKEN", value: STORED, scope: "shop", inject: true });
+    const dir = path.join(home, "Projects", "shop");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "README.md"), "# shop\n");
+    git(dir, "init", "--quiet", "-b", "main");
+    git(dir, "add", "-A");
+    git(dir, "commit", "--quiet", "-m", "first");
+    fs.writeFileSync(path.join(base, "builder-1.sh"), "echo work > work.txt && git add -A && git -c user.name=t -c user.email=t@x commit --quiet -m work\n");
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([init("sess-builder"), result("Done.")]));
+    hold("checker", 1);
+    const started = await lib.startRun({ task: "build", directory: "shop", source: "owner", acceptance: GIVEN });
+    const { checkerId, left } = await checkerLive(started.id);
+    const wt = left.runs.find((r) => r.id === started.id)!.worktree as { path: string; branch: string };
+
+    await restart({ runs: left.runs, secrets: "not json" }, checkerId);
+    // Its copy as the last server left it: this test's reset ended the checker, whose settle put the copy away and the work home.
+    git(dir, "reset", "--quiet", "--hard", git(dir, "rev-list", "--max-parents=0", "HEAD"));
+    if (!fs.existsSync(wt.path)) git(dir, "worktree", "add", "--quiet", wt.path, wt.branch);
+    await printsThenEnds(checkerId, [init("sess-checker-1"), result(verdict("ran it"))]);
+    await settled(started.id);
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.worktree?.result).not.toBeNull(), { timeout: 10_000, interval: 20 });
+
+    expect(lib.getRun(checkerId)?.outputUnread).toBe(true);
+    expect(lib.getRun(started.id)?.worktree?.result).toMatchObject({ kind: "unmerged" });
+    expect(lib.getRun(started.id)?.worktree?.result?.detail).toMatch(/the rest of its output was not read/);
+    expect(git(dir, "ls-tree", "--name-only", "main")).not.toContain("work.txt");
+    expect(git(dir, "ls-tree", "--name-only", wt.branch)).toContain("work.txt");
+  });
+
   // The credential of the account it runs on was in the last server's memory too, and is on no record.
   it.each([
     ["anthropic", (text: string) => [init("sess-checker-1"), said(text), result(verdict(text))]],
