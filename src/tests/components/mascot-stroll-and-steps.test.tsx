@@ -857,6 +857,28 @@ describe("sent by the assistant", () => {
     expect(drawnX(container)).toBeCloseTo(edge, 6);
   });
 
+  it("goes to the nearest end of the lane from outside it", async () => {
+    for (const [from, to, end] of [[2, "left", 5], [97, "right", 88]] as const) {
+      kvState.store.set(POS_KEY, JSON.stringify({ x: from }));
+      const { container, unmount } = await mount();
+      advance(3000);
+      const el = root(container)!;
+      // Let go past the end, at rest: dropped where the drag left it.
+      const px = (from / 100) * window.innerWidth;
+      const y = window.innerHeight - 28;
+      fireEvent.pointerDown(el, { button: 0, pointerId: 1, clientX: 400, clientY: y });
+      for (let i = 0; i < 3; i++) { advance(20); fireEvent.pointerMove(el, { pointerId: 1, clientX: px, clientY: y }); }
+      fireEvent.pointerUp(el, { pointerId: 1, clientX: px, clientY: y });
+      for (let i = 0; i < 1000 && frames.size > 0; i++) { clock += 16; runFrame(clock); }
+      expect(Math.abs(drawnX(container) - end)).toBeGreaterThan(1); // outside, or this proves nothing
+      expect(order(to)).toBe("done");
+      if (animations.some((a) => !a.cancelled)) liveStroll().finish();
+      expect(drawnX(container)).toBeCloseTo(end, 6);
+      expect(walkingPicture(container)).toBe(false);
+      unmount();
+    }
+  });
+
   it("does not leave the owner's hand for the page's own first action", async () => {
     vi.spyOn(Math, "random").mockReturnValue(ACTION_SHARE.waddle);
     const { container } = await mount();

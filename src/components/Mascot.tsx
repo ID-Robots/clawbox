@@ -1085,7 +1085,11 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     // A body thrown past the lane's end is drawn at that end from the first step.
     const startX = clampTo(lane, xRef.current)
     const end = clampTo(lane, target)
-    if (Math.abs(end - startX) < 0.2) return 0
+    if (Math.abs(end - startX) < 0.2) {
+      // Let go past this very end: it steps back onto it.
+      if (Math.abs(end - xRef.current) >= 0.2) setX(end)
+      return 0
+    }
     // Facing follows the actual travel, not the intent.
     setFacingDirect(end > startX ? 'right' : 'left')
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) { setX(end); return 0 }
