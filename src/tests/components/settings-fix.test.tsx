@@ -244,6 +244,54 @@ describe("a question the chat does not know of yet", () => {
     expect(methods).not.toContain("question.resolve");
     expect(sends).toEqual(["hello"]);
   });
+
+  it("found after a reconnect, it gets no Fix that was queued in the popup before the drop", async () => {
+    openclawBox();
+    render(<><FixButton warning="disk" state={state} /><ChatPopup isOpen onClose={() => {}} /></>);
+    await waitFor(() => expect(box()).not.toBeDisabled());
+    fireEvent.change(box(), { target: { value: "hello" } });
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await waitFor(() => expect(sends).toEqual(["hello"]));
+    twice();
+    await settle();
+    FakeGatewayWs.open = [question()]; FakeGatewayWs.heldLists = [];
+    await act(async () => { const gone = sockets.at(-1)!; gone.readyState = 3; gone.onclose?.(); });
+    await waitFor(() => expect(FakeGatewayWs.heldLists!.length).toBeGreaterThan(0), { timeout: 15_000 });
+    const fixes = () => sends.filter((one) => WARNING.test(one));
+    // The turn is over, so the queue is free to go; what is open is not known yet.
+    act(() => sockets.at(-1)!.emit({ type: "event", event: "chat", payload: { sessionKey: "agent:main:main", runId: runs[0], state: "final", message: { role: "assistant", content: [{ type: "text", text: "Done." }], timestamp: Date.now() } } }));
+    await settle(400);
+    expect(fixes()).toHaveLength(0);
+    await act(async () => { FakeGatewayWs.heldLists!.forEach((go) => go()); });
+    await screen.findByTestId("chat-ask-user");
+    await settle(300);
+    expect(fixes()).toHaveLength(0);
+    // Answered elsewhere: now it goes, once.
+    act(() => sockets.at(-1)!.emit({ type: "event", event: "question.resolved", payload: { id: "q1", status: "answered", answers: { where: { answers: ["Here"] } } } }));
+    await waitFor(() => expect(fixes()).toHaveLength(1));
+  });
+});
+
+it.each(CHATS)("words of the person's own that quote the warning stay as they were in %s", async (_name, chat) => {
+  const asked: string[] = [];
+  const hear = (event: Event) => asked.push((event as CustomEvent<ChatMessageDetail>).detail.text);
+  window.addEventListener(CHAT_MESSAGE_EVENT, hear);
+  openclawBox();
+  render(<><FixButton warning="disk" state={state} />{chat()}</>);
+  await waitFor(() => expect(box()).not.toBeDisabled());
+  twice();
+  await waitFor(() => expect(sends).toHaveLength(1));
+  window.removeEventListener(CHAT_MESSAGE_EVENT, hear);
+  act(() => sockets.at(-1)!.emit({ type: "event", event: "chat", payload: { sessionKey: "agent:main:main", runId: runs[0], state: "final", message: { role: "assistant", content: [{ type: "text", text: "Done." }], timestamp: Date.now() } } }));
+  await settle();
+  const draft = `It says "${asked[0]}" and I do not get it.`;
+  fireEvent.change(box(), { target: { value: draft } });
+  const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10_000);
+  fireEvent.click(screen.getByTestId("settings-fix-disk"));
+  later.mockRestore();
+  await waitFor(() => expect(sends).toHaveLength(2));
+  await settle();
+  expect(box().value).toBe(draft);
 });
 
 it.each(CHATS)("Fix pressed again later, with the warning still unsent in %s, does not write it twice", async (_name, chat) => {

@@ -4,6 +4,13 @@ import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } 
 
 const inBox = (before: string, texts: string[]) => texts.length > 0 ? [before.trim(), ...texts].filter(Boolean).join("\n\n") : before;
 
+/** The box without a `text` this hook left in it, unsent: a paragraph of its own, never words inside the person's own. */
+function withoutLeft(input: string, text: string): string {
+  const all = `\n\n${input}\n\n`;
+  const left = `\n\n${text}\n\n`;
+  return all.includes(left) ? all.replace(left, () => "\n\n").trim() : input;
+}
+
 /**
  * A message another page asks the chat to send (`askInChat`, src/lib/ui-events.ts),
  * which is never lost: it stands in the message box until it can go.
@@ -41,8 +48,7 @@ export function useKeptMessage({ ready, opening, input, setInput, send }: {
     const waiting = kept?.shown === input ? kept : null;
     if (waiting?.texts.includes(text)) return;
     const texts = [...(waiting?.texts ?? []), text];
-    // Asked for before and still in the box, unsent: the same one, not another.
-    const before = waiting?.before ?? input.replace(text, "").trim();
+    const before = waiting?.before ?? withoutLeft(input, text);
     const shown = inBox(before, texts);
     setInput(shown);
     setKept({ texts, before, shown, going: waiting?.going });

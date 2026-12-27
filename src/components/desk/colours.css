@@ -62,6 +62,7 @@ html[data-desk] { --ground: var(--dark-ground); --ground-fade: color-mix(in srgb
 html[data-desk]:not([data-desk-theme="light"]) {
   --bg-deep: var(--dark-ground); --bg-deep-veil: color-mix(in srgb, var(--dark-ground) 40%, transparent); --bg-surface: var(--dark-raised); --bg-elevated: var(--dark-raised-2); --surface-card: var(--dark-raised); --surface-card-strong: var(--dark-raised);
   --border-subtle: var(--dark-line-2); --color-gray-600: #4b5057; --color-gray-700: #363a3f; --color-gray-800: #26292e;
+  --q-space: var(--dark-ground); /* the Deep Space wallpaper */
   --q-call: var(--dark-raised-2); --q-call-ground: var(--dark-ground); --q-dim: color-mix(in srgb, var(--dark-bar) 92%, transparent);
 }
 html[data-desk][data-desk-theme="light"] { --ground: #f5f6f8; --ground-fade: rgba(245, 246, 248, 0.88); --ground-0: rgba(245, 246, 248, 0); }

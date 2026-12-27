@@ -133,7 +133,7 @@ const DEEP_SPACE_WALLPAPER: BuiltinWallpaper = {
   id: DEEP_SPACE_WALLPAPER_ID,
   name: "Deep Space",
   image: "",
-  gradient: "bg-gradient-to-br from-[#0a0f1a] via-[#111827] to-[#1a1f2e]",
+  gradient: "bg-gradient-to-br from-[var(--q-space,#0a0f1a)] via-[var(--q-space,#111827)] to-[var(--q-space,#1a1f2e)]",
   stars: true,
   nebula: false,
 };

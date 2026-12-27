@@ -7589,9 +7589,11 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     // Not into an open question, nor before the turn it parked has ended.
     if (openQuestion || withdrawingKeysRef.current.has(sessionKeyRef.current)) return
     const [next, ...rest] = queuedSends
+    // Nobody pressed Send on it: it waits out a reconnect until the open questions are read again.
+    if (next.background && caps.hasLiveConnection && (status !== 'connected' || !questionsRead)) return
     setQueuedSends(rest)
     startRun(next.text, next.attachments, { voice: next.voice === true, asked: next.asked === true })
-  }, [sending, queuedSends, questions, openQuestion, startRun, goneRole])
+  }, [sending, queuedSends, questions, openQuestion, startRun, goneRole, caps.hasLiveConnection, status, questionsRead])
 
   const cancelQueuedSend = useCallback((id: string) => {
     setQueuedSends(prev => prev.filter(q => q.id !== id))

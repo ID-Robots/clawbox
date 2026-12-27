@@ -64,6 +64,13 @@ describe.each(Object.entries(SETS))("the new look's colours, %s", (_theme, set) 
 });
 
 describe("the dark theme's surfaces (TASK-4052)", () => {
+  it("are the ground of Deep Space too, the desktop with no picture; light and the shipped look keep today's", () => {
+    const deep = readFileSync("src/lib/builtin-wallpapers.ts", "utf-8").match(/gradient: "bg-gradient-to-br ([^"]+)"/)![1];
+    expect(deep).toBe("from-[var(--q-space,#0a0f1a)] via-[var(--q-space,#111827)] to-[var(--q-space,#1a1f2e)]");
+    expect(surfaces.match(/--q-space:/g)).toHaveLength(1);
+    expect(/html\[data-desk\]:not\(\[data-desk-theme="light"\]\) \{([^}]+)\}/.exec(surfaces)![1]).toContain("--q-space: var(--dark-ground);");
+  });
+
   it("are the dark chat's near-black, and no slate is left where slate was", () => {
     expect(DARK_SURFACES).toMatchObject({ "--dark-ground": "#0d1117", "--dark-bar": "#0a0e12", "--dark-raised": "#181c20", "--dark-raised-2": "#1e2227", "--dark-well": "#070a0e", "--dark-line": "rgba(255, 255, 255, 0.06)", "--dark-line-2": "rgba(255, 255, 255, 0.12)" });
     // The surfaces and lines it stood on before, wherever they were written.
