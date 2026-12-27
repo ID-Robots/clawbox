@@ -12,6 +12,7 @@ import { useModalDialog } from "@/hooks/useModalDialog";
 import { useClawboxLogin } from "@/lib/use-clawbox-login";
 import { useT } from "@/lib/i18n";
 import { PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
+import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
 import * as kv from "@/lib/client-kv";
 
 // Announces account-PLAN transitions:
@@ -123,6 +124,7 @@ export default memo(function TierUpgradeCelebration() {
   // second 30 s chain asking the status route the same question).
   const { plan, loading } = useClawboxLogin();
   const { t } = useT();
+  const inApp = useInClawBoxApp();
   const [dialog, dispatch] = useReducer(dialogReducer, null);
 
   useEffect(() => {
@@ -202,7 +204,7 @@ export default memo(function TierUpgradeCelebration() {
       >
         {t("tierCelebration.freeCta")}
       </button>
-      <a
+      {!inApp && <a
         href={PORTAL_DASHBOARD_URL}
         target="_blank"
         rel="noopener noreferrer"
@@ -211,7 +213,7 @@ export default memo(function TierUpgradeCelebration() {
       >
         <span className="material-symbols-rounded" style={{ fontSize: 18 }}>open_in_new</span>
         {t("tierCelebration.resubscribe")}
-      </a>
+      </a>}
     </div>
   );
 
@@ -220,7 +222,7 @@ export default memo(function TierUpgradeCelebration() {
       tone={content.tone}
       badge={t(content.badgeKey)}
       headline={t(content.headlineKey)}
-      body={t(content.bodyKey)}
+      body={t(inApp && contentKey === "free" ? "inApp.planEnded" : content.bodyKey)}
       onClose={onClose}
       primary={primary}
     />

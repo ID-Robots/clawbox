@@ -923,4 +923,9 @@ export const es: Record<string, string> = {
   "codingAgent.stepEndedLeftovers": "Terminó lo que había dejado en marcha",
   "codingAgent.stepOwnerEndedLeftovers": "Terminaste lo que había dejado en marcha",
   "codingAgent.stepDropped": "{count} pasos anteriores no se conservan",
+  "inApp.accountNotActive": "Esta cuenta de ClawBox AI todavía no está activa y no se puede usar en esta box.",
+  "inApp.planEnded": "Las copias en la nube de ClawKeep y Remote Desktop están bloqueadas, pero tu ClawBox sigue funcionando con el modelo local.",
+  "inApp.backupNoSpace": "Tu espacio de ClawKeep está lleno. Elimina algunas copias para hacer sitio.",
+  "inApp.backupNoRoomFor": "Esta copia necesita {needed}, pero solo quedan {free} libres de tus {quota}, así que no se ha enviado nada. Puede que se hayan eliminado copias que superan el número que conservas; las más recientes y las protegidas se quedan. Elimina las copias que ya no necesites y vuelve a intentarlo.",
+  "inApp.backupTooLarge": "Esta copia ocupa {needed}, más de lo que cabe en todo tu plan ({quota}). No se ha enviado nada y tus copias anteriores siguen intactas. Eliminar copias no ayuda en este caso.",
 };

@@ -544,6 +544,19 @@ describe("proxy", () => {
       expect(response.status).toBe(200);
     });
 
+    // TASK-4053: the plans page is all offer, so our Android app gets the desktop instead.
+    it("sends the Android app from the plans page to the desktop, and no browser", async () => {
+      process.env.SESSION_SECRET = "test-secret";
+      vi.resetModules();
+      const mod = await import("@/proxy");
+      const asked = (userAgent: string) => mod.proxy(new NextRequest("http://localhost/portal/subscribe", { headers: { "user-agent": userAgent } }));
+
+      const app = await asked("Mozilla/5.0 (Linux; Android 15; wv) Chrome/140.0.0.0 ClawBoxApp/1.0.0");
+      expect(app.status).toBe(307);
+      expect(new URL(app.headers.get("location")!).pathname).toBe("/");
+      expect((await asked("Mozilla/5.0 (Linux; Android 15) Chrome/140.0.0.0")).status).toBe(200);
+    });
+
     // A permanent public link's stable address (TASK-2278): a visitor holds no
     // session. Only GET/HEAD of exactly `/l/<16 hex>` — nothing below it, no
     // write, and no other spelling.

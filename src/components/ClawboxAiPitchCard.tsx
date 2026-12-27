@@ -2,6 +2,7 @@
 
 import { useT } from "@/lib/i18n";
 import { PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
+import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
 import { Button, ButtonLink, Buttons, Pad, Row, Section } from "./kit";
 
 interface ClawboxAiPitchCardProps {
@@ -36,15 +37,17 @@ interface ClawboxAiPitchCardProps {
  */
 export default function ClawboxAiPitchCard({ onConnect, onLocalAi }: ClawboxAiPitchCardProps) {
   const { t } = useT();
+  const inApp = useInClawBoxApp();
   return (
     <Section testId="clawai-pitch-card" title={null}>
       <Pad>
         <h3 className="k-say">{t("settings.clawaiPitch.title")}</h3>
-        <p>{t("settings.clawaiPitch.body")}</p>
+        {/* The Android app gets the sign-in only: neither the subscription's pitch nor its prices. */}
+        {!inApp && <p>{t("settings.clawaiPitch.body")}</p>}
         <Buttons>
           <Button kind="main" onClick={onConnect} testId="clawai-pitch-connect">{t("settings.clawaiPitch.connect")}</Button>
           {/* The portal, in a tab of its own: the plans and the payment are the account's, not the box's. */}
-          <ButtonLink kind="quiet" icon="open_in_new" href={PORTAL_DASHBOARD_URL} testId="clawai-pitch-plans">{t("settings.clawaiPitch.plans")}</ButtonLink>
+          {!inApp && <ButtonLink kind="quiet" icon="open_in_new" href={PORTAL_DASHBOARD_URL} testId="clawai-pitch-plans">{t("settings.clawaiPitch.plans")}</ButtonLink>}
         </Buttons>
       </Pad>
       {/* The other route, stated plainly rather than hidden behind the offer. */}

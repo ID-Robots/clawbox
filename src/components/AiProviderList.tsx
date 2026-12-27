@@ -5,6 +5,7 @@ import { useT } from "@/lib/i18n";
 import AIProviderIcon from "./AIProviderIcon";
 import AnthropicAccountsCard from "./AnthropicAccountsCard";
 import ClawboxAiUsageCard from "./ClawboxAiUsageCard";
+import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
 import PluginRepairNotice from "./PluginRepairNotice";
 import ProviderConnectionLabel from "./ProviderConnectionLabel";
 import { Button, Icon, InKit, Loading, Note, Section, Switch, Tag } from "./kit";
@@ -124,6 +125,7 @@ interface AiProviderListProps {
 
 export default function AiProviderList({ showAnthropicAccounts = false, onAnthropicAccountsShown, onPlan }: AiProviderListProps = {}) {
   const { t } = useT();
+  const inApp = useInClawBoxApp();
   const { summary, loading, error, settingDefault, defaultError, defaultWarning, setDefault, refresh, readNonce, summaryNonce } = useProviderStatus();
   /** The provider change the box is running, whoever started it (TASK-2148). */
   const { running: providerChange } = useProviderAuthTasks();
@@ -612,7 +614,7 @@ export default function AiProviderList({ showAnthropicAccounts = false, onAnthro
                       <span className="set-account-do" data-testid={tid(`ai-provider-controls-${row.id}`)}>
                         {canMakeDefault && <span className="provider-sign-out-dim"><Button small onClick={() => void setDefault(row.id)} disabled={busy} testId={tid(`ai-provider-make-default-${row.id}`)}>{t("settings.providers.makeDefault")}</Button></span>}
                         {hasUsage && <Opens open={usageOpen} onToggle={() => setUsageOpen((open) => !open)} label={t("clawaiUsage.title")} controls="clawai-usage-panel" testId="clawai-usage-toggle" />}
-                        {hasUsage && onPlan && <span className="provider-sign-out-dim"><Button small kind="quiet" onClick={onPlan} disabled={busy && !row.isDefault} testId="clawai-plan-open">{t("set.ai.plan")}</Button></span>}
+                        {hasUsage && onPlan && !inApp && <span className="provider-sign-out-dim"><Button small kind="quiet" onClick={onPlan} disabled={busy && !row.isDefault} testId="clawai-plan-open">{t("set.ai.plan")}</Button></span>}
                         {hasAccounts && <Opens open={accountsOpen} onToggle={() => setAccountsOpen((open) => !open)} label={t("settings.anthropicAccounts.title")} controls="anthropic-accounts-panel" testId="anthropic-accounts-toggle" />}
                         {canSignOut && (
                           <span data-testid={tid(`ai-provider-sign-out-slot-${row.id}`)}>

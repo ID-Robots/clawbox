@@ -1,6 +1,7 @@
 import { PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
 import { ButtonLink, State, useInKit } from "@/components/kit";
 import { useT } from "@/lib/i18n";
+import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
 
 interface FreeTierUpgradeCardProps {
   /** Feature being gated, used in the headline ("X needs a paid plan"). */
@@ -18,6 +19,9 @@ interface FreeTierUpgradeCardProps {
 export default function FreeTierUpgradeCard({ featureName, description }: FreeTierUpgradeCardProps) {
   const { t } = useT();
   const inKit = useInKit();
+  const inApp = useInClawBoxApp();
+  // Inside the Android app: why it is closed, and no way to buy it (src/lib/clawbox-app.ts).
+  if (inApp) return <State icon="workspace_premium" title={t("upgradeCard.needsPaidPlan", { feature: featureName })}>{description}</State>;
   // One way there, not two: the free month and the plan are the same page of the portal.
   if (inKit) {
     return (
