@@ -62,6 +62,8 @@ export interface DeskControls {
   /** By the icon's id. */
   removeIcon: (id: string) => void;
   arrangeIcons: () => void;
+  /** Whether they stand as `arrangeIcons` puts them. */
+  iconsArranged: () => boolean;
   pinned: string[];
   pin: (appId: string) => void;
   unpin: (appId: string) => void;
@@ -192,11 +194,16 @@ const stateOf = (win: DeskWindow) => (win.minimized ? "minimized" : win.maximize
 const whole = (rect: DeskRect) => ({ x: px(rect.x), y: px(rect.y), width: px(rect.width), height: px(rect.height) });
 const chatWindowId = (index: number) => `chat-window-${index + 1}`;
 
+/** The layer of what is in front. A pinned chat stands beside the windows, not over them. */
+function topLayer(desk: DeskControls): number {
+  const floating = desk.chat.open && desk.layout !== "phone" && desk.chat.control?.look().docked === null;
+  return Math.max(...desk.windows.filter((win) => !win.minimized).map((win) => win.zIndex), ...desk.chatWindows.map((win) => win.zIndex), ...(floating ? [desk.chat.zIndex] : []), -Infinity);
+}
+
 async function look(desk: DeskControls): Promise<DesktopLook> {
   const chat = desk.chat.control?.look() ?? null;
   const floating = desk.chat.open && chat?.docked === null && desk.layout !== "phone";
-  const layers = [...desk.windows.filter((win) => !win.minimized).map((win) => win.zIndex), ...desk.chatWindows.map((win) => win.zIndex), ...(floating ? [desk.chat.zIndex] : [])];
-  const top = Math.max(...layers, -Infinity);
+  const top = topLayer(desk);
   return {
     layout: desk.layout,
     monitors: deskScreens().map((screen, i) => ({ monitor: i + 1, ...(screen.label ? { name: title(screen.label) } : {}), main: screen.main, ...whole(screen) })),
@@ -437,7 +444,11 @@ function windowNow(win: DeskWindow): string {
   return `${win.title} stands ${rect ? shown(rect) : "on the desktop"}${where}.`;
 }
 
-/** Refuses when putting the window away would lose something of the owner's. */
+/**
+ * Refuses when putting the window away would lose something of the owner's. A
+ * Terminal may be minimized: its shell is a session on the box that goes on,
+ * and only closing the window ends it.
+ */
 async function mayPutAway(win: DeskWindow, closing: boolean): Promise<void> {
   const holds = win.minimized ? null : await unsavedIn(windowElement(win.id));
   if (holds === "text") {
@@ -452,6 +463,9 @@ async function frontWindow(win: DeskWindow, read: () => DeskControls): Promise<s
   const chat = chatWindowOf(read(), win);
   if (chat) {
     read().showChatWindow(chat.session);
+    if (!await until(() => { const now = read(); const its = now.chatWindows.find((one) => one.session === chat.session); return !!its && its.zIndex === topLayer(now); })) {
+      throw new Refusal("not_possible", "That chat window did not come to the front.");
+    }
     return "That chat window is in front.";
   }
   read().showWindow(win.id);
@@ -527,8 +541,8 @@ async function minimizeAll(read: () => DeskControls): Promise<string> {
     if (await unsavedIn(windowElement(win.id)) === "text") kept.push(win.title);
     else read().minimizeWindow(win.id);
   }
+  if (!await until(() => front(read()).length <= kept.length)) throw new Refusal("not_possible", `Not every window was minimized: ${listed(front(read()).map((win) => win.title))} still on the desktop.`);
   const done = open.length - kept.length;
-  await until(() => front(read()).length <= kept.length);
   const stays = kept.length ? ` ${listed(kept)} ${kept.length === 1 ? "stays: it holds" : "stay: they hold"} text that may not be saved.` : "";
   return `${done === 0 ? "No window was" : done === 1 ? "One window is" : `${done} windows are`} minimized.${stays}`;
 }
@@ -554,7 +568,7 @@ async function close(win: DeskWindow, read: () => DeskControls): Promise<string>
   if (chat) {
     if (await unsavedIn(chat.control?.element() ?? null) === "text") throw new Refusal("unsaved", "That chat window holds words that were not sent, so it was not closed.");
     read().closeChatWindow(chat.session);
-    await until(() => !read().chatWindows.some((one) => one.session === chat.session));
+    if (!await until(() => !read().chatWindows.some((one) => one.session === chat.session))) throw new Refusal("not_possible", "That chat window did not close.");
     return "That chat window is closed. Its tab is still in the chat.";
   }
   await mayPutAway(win, true);
@@ -603,8 +617,12 @@ async function open(command: DesktopCommand, read: () => DeskControls): Promise<
 async function another(command: DesktopCommand, read: () => DeskControls): Promise<string> {
   const app = findApp(read(), command.target);
   if (app.kind !== "window") throw new Refusal("not_possible", `${app.name} has no windows of its own to open another of.`);
+  // Refused before anything opens, not after.
+  placeSaid(command.place);
+  monitorNamed(command.monitor);
+  sizeSaid(command.size, { width: 1, height: 1 }, { width: 1, height: 1 });
   const win = await launch(app, read, undefined, true);
-  if (win && (command.place || command.monitor)) return `Another ${app.name} window is open. ${await placeWindow(win, command, read)}`;
+  if (win && (command.place || command.monitor || command.size)) return `Another ${app.name} window is open. ${await placeWindow(win, command, read)}`;
   return `Another ${app.name} window is open and in front.`;
 }
 
@@ -614,36 +632,28 @@ async function arrange(command: DesktopCommand, read: () => DeskControls): Promi
   const names = (command.target ?? "").split(",").map((name) => name.trim()).filter(Boolean);
   const monitor = monitorNamed(command.monitor);
   const withChat = names.some((name) => CHAT_WORDS.test(name));
-  const wins: DeskWindow[] = [];
+  // Everything named is looked up, and everything that can be refused is, before
+  // the first of them opens.
+  const planned = new Map<string, DeskWindow | DeskControls["apps"][number]>();
   for (const name of names.filter((one) => !CHAT_WORDS.test(one))) {
     const known = matchWindow(read(), name);
-    if (known) { if (!wins.some((win) => win.id === known.id)) wins.push(known); continue; }
-    const app = matchApp(read(), name);
-    if (!app) throw new Refusal("not_found", `There is no window or app "${title(name)}" on this desktop, so nothing was arranged.`);
-    if (app.kind !== "window") throw new Refusal("not_possible", `${app.name} opens outside the desktop, so it cannot stand beside a window.`);
-    const win = await launch(app, read);
-    if (win) wins.push(win);
+    const app = known ? null : matchApp(read(), name);
+    if (known) planned.set(`window ${known.id}`, known);
+    else if (!app) throw new Refusal("not_found", `There is no window or app "${title(name)}" on this desktop, so nothing was arranged.`);
+    else if (app.kind !== "window") throw new Refusal("not_possible", `${app.name} opens outside the desktop, so it cannot stand beside a window. Nothing was arranged.`);
+    else planned.set(`app ${app.id}`, app);
   }
-  if (names.length === 0) wins.push(...(pair ? front(read()).slice(0, 2) : front(read())));
-  if (wins.length + (withChat ? 1 : 0) < (pair ? 2 : 1)) {
+  if (names.length === 0) for (const win of pair ? front(read()).slice(0, 2) : front(read())) planned.set(`window ${win.id}`, win);
+  const count = planned.size;
+  if (count + (withChat ? 1 : 0) < (pair ? 2 : 1)) {
     throw new Refusal("not_found", pair ? "Two windows are needed to stand side by side, and there are not two. Name the apps." : "No window is open to arrange.");
   }
-  let chatSaid = "";
-  if (withChat) {
-    if (read().layout === "tablet") {
-      await showChat(read);
-      chatSaid = " The chat stands beside them.";
-    } else {
-      chatSaid = ` ${await placeChat({ action: "chat_place", place: CHAT_WORDS.test(names[0]) ? "left" : "right" }, read)}`;
-    }
-  }
   const main = deskScreens().find((screen) => screen.main) ?? deskScreens()[0];
-  const screen = monitor ?? (withChat ? main : screenForRect(rectOf(wins[0]) ?? main));
+  const first = [...planned.values()].find((one): one is DeskWindow => "zIndex" in one);
+  const screen = monitor ?? (withChat ? main : screenForRect((first && rectOf(first)) ?? main));
   const at = centre(screen);
-  const room = roomOn(read(), screen);
-  const count = wins.length;
-  const columns = pair ? count : Math.ceil(Math.sqrt(count));
-  const rows = Math.ceil(count / columns);
+  const columns = Math.max(1, pair ? count : Math.ceil(Math.sqrt(count)));
+  const rows = Math.max(1, Math.ceil(count / columns));
   // Three or four "side by side" are columns, not a snap's quarters.
   const zones: Record<number, WindowAsk["to"][] | undefined> = {
     1: ["maximized"],
@@ -651,17 +661,36 @@ async function arrange(command: DesktopCommand, read: () => DeskControls): Promi
     3: pair ? undefined : ["left", "top-right", "bottom-right"],
     4: pair ? undefined : ["top-left", "top-right", "bottom-left", "bottom-right"],
   };
-  const cell = (i: number): DeskRect => ({
-    x: room.x + (i % columns) * (room.width / columns),
-    y: room.y + Math.floor(i / columns) * (room.height / rows),
-    width: room.width / columns,
-    height: room.height / rows,
-  });
-  if (!zones[count] && (cell(0).width < MIN_WINDOW_WIDTH || cell(0).height < MIN_WINDOW_HEIGHT)) throw new Refusal("not_possible", `${count} windows do not fit on this monitor.`);
+  const cell = (i: number): DeskRect => {
+    const room = roomOn(read(), screen);
+    return {
+      x: room.x + (i % columns) * (room.width / columns),
+      y: room.y + Math.floor(i / columns) * (room.height / rows),
+      width: room.width / columns,
+      height: room.height / rows,
+    };
+  };
+  const fits = () => !!zones[count] || (cell(0).width >= MIN_WINDOW_WIDTH && cell(0).height >= MIN_WINDOW_HEIGHT);
+  if (!fits()) throw new Refusal("not_possible", `${count} windows do not fit on this monitor, so nothing was arranged.`);
+  let chatSaid = "";
+  if (withChat) {
+    if (read().layout === "tablet") {
+      await showChat(read);
+      chatSaid = "The chat stands beside them.";
+    } else {
+      chatSaid = await placeChat({ action: "chat_place", place: CHAT_WORDS.test(names[0]) ? "left" : "right" }, read);
+    }
+    if (!fits()) throw new Refusal("not_possible", `${chatSaid} ${count} windows do not fit beside it, so they were left as they were.`);
+  }
+  const wins: DeskWindow[] = [];
+  for (const one of planned.values()) {
+    const win = "zIndex" in one ? one : await launch(one, read);
+    if (win) wins.push(win);
+  }
   const said: string[] = [];
   // From the last to the first, so the first named ends in front.
   for (const [i, win] of [...wins.entries()].reverse()) said.unshift(await ask(win, zones[count]?.[i] ?? cell(i), at, read));
-  return `${said.join(" ")}${chatSaid}`;
+  return [...said, chatSaid].filter(Boolean).join(" ");
 }
 
 // ── Icons, the bar and the menu ────────────────────────────────────────────
@@ -723,7 +752,7 @@ async function removeIcon(command: DesktopCommand, read: () => DeskControls): Pr
 
 async function arrangeIcons(read: () => DeskControls): Promise<string> {
   read().arrangeIcons();
-  await pause(POLL_MS * 2);
+  if (!await until(() => read().iconsArranged())) throw new Refusal("not_possible", "The icons were not put back in their original order.");
   return "The icons stand in their original order.";
 }
 

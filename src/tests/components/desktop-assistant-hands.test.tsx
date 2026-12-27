@@ -297,6 +297,18 @@ describe("windows, from the assistant", () => {
     expect(await did({ action: "minimize_all" })).toBe("No window was open on the desktop.");
   });
 
+  it("opens nothing when it then has to refuse, and gives a new window the size asked for", async () => {
+    await desktop();
+    expect(await refused({ action: "side_by_side", target: "files, no-such-app" })).toMatchObject({ code: "not_found", message: expect.stringContaining("nothing was arranged") });
+    expect(await refused({ action: "side_by_side", target: "files, files" })).toMatchObject({ code: "not_found" });
+    expect(await refused({ action: "window_new", target: "files", monitor: 5 })).toMatchObject({ code: "not_found" });
+    expect(await refused({ action: "window_new", target: "files", place: "next door" })).toMatchObject({ code: "bad_request" });
+    expect(await refused({ action: "window_new", target: "files", size: "huge" })).toMatchObject({ code: "bad_request" });
+    expect((await look()).windows).toEqual([]);
+    await did({ action: "window_new", target: "files", size: "700x500" });
+    expect(box(win("files"))).toMatchObject({ width: 700, height: 500 });
+  });
+
   it("moves a window to the other monitor as it stood, and says when there is none", async () => {
     await desktop();
     await did({ action: "open", target: "files", place: "left" });
@@ -361,6 +373,10 @@ describe("icons, the bar and the menu, from the assistant", () => {
     expect(await did({ action: "icon_add", target: last })).toContain("now has an icon");
     expect(await order()).toContain(last);
     expect(await did({ action: "icon_add", target: last })).toContain("already had an icon");
+
+    await did({ action: "icon_move", target: last, place: "top left" });
+    expect(await did({ action: "icons_arrange" })).toBe("The icons stand in their original order.");
+    expect(await order()).toEqual(before);
 
     const wasPinned = (await look()).bar.includes(last);
     if (wasPinned) await did({ action: "bar_unpin", target: last });

@@ -4389,6 +4389,7 @@ function ChromeDesktopInner() {
       addIcon: handleAddToDesktop,
       removeIcon: handleRemoveFromDesktop,
       arrangeIcons,
+      iconsArranged: () => layoutsEqual(iconLayout, layoutIcons(allIconIds, {}, iconGeometry, iconCanonicalOrder)),
       pinned: pinnedApps.map((app) => app.id),
       pin: handlePinApp,
       unpin: handleUnpinApp,
