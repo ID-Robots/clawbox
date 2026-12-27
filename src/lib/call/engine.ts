@@ -104,10 +104,10 @@ export interface CallTurn {
  */
 export const SPOKEN_TURN_FACTS = {
   spoken: "The owner said this aloud in a voice call that is open now. The answer is read out to them.",
-  ending: "Asked to end this call: use the tool call_end (tool_search finds it) before answering. Words do not close the call.",
-  goodbye: "A bye alone does not ask for that, it may be meant for somebody in the room: keep the call open, and ask if unsure.",
+  ending: "Only if the owner asks you to end the call: use the tool call_end (tool_search finds it) first, words do not close it.",
+  goodbye: "A bye is not such a request, it may be meant for somebody in the room: the call stays open. If unsure, ask the owner.",
 } as const;
-export const SPOKEN_TURN_NOTE = "[Said aloud by the owner in a voice call that is open now; the answer is read out. Asked to end this call: use the call_end tool before answering, words do not close it. A bye alone does not ask for that, it may be meant for somebody in the room: keep the call open, and ask if unsure.]";
+export const SPOKEN_TURN_NOTE = "[Said aloud by the owner in a voice call that is open now; the answer is read out. Only if the owner asks you to end the call: use the call_end tool first, words do not close it. A bye is not such a request, it may be meant for somebody in the room: the call stays open. If unsure, ask the owner.]";
 
 /** `acknowledged`: the turn was only accepted; its answer comes over the gateway socket. */
 export type CallTurnAnswer = { acknowledged: true } | { acknowledged: false; text: string };
