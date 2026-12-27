@@ -508,6 +508,41 @@ describe("NewAppWizardCard — the planner", () => {
     expect(screen.getByTestId("coding-agent-new-create")).not.toBeDisabled();
   });
 
+  it("says which pictures were left out when only some of them went in", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    render(<NewAppWizardCard onClose={() => {}} />);
+    const png = (name: string) => new File(["x"], name, { type: "image/png" });
+    const huge = png("huge.png");
+    Object.defineProperty(huge, "size", { value: 26 * 1024 * 1024 });
+    const add = (files: File[]) => fireEvent.change(screen.getByTestId("coding-agent-planner-file"), { target: { files } });
+    add([png("a.png"), huge]);
+    expect(planText(brief())).toBe("[image 1] ");
+    expect(screen.getByTestId("coding-agent-new-error").textContent).toBe("codingAgent.planner.imageFailed");
+    add(Array.from({ length: 12 }, (_, i) => png(`p${i}.png`)));
+    expect(screen.getAllByTestId("coding-agent-planner-image")).toHaveLength(12);
+    expect(screen.getByTestId("coding-agent-new-error").textContent).toBe("codingAgent.planner.imageTooMany");
+  });
+
+  it("does not send a 13th picture whose token was typed back in", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ path: "/m/p.png" }), { status: 200 })));
+    const { heard, stop } = listenToChat();
+    try {
+      render(<NewAppWizardCard onClose={() => {}} />);
+      fireEvent.change(screen.getByTestId("coding-agent-new-name"), { target: { value: "Shop" } });
+      const add = (n: number) => fireEvent.change(screen.getByTestId("coding-agent-planner-file"), { target: { files: Array.from({ length: n }, (_, i) => new File(["x"], `p${i}.png`, { type: "image/png" })) } });
+      add(12);
+      fireEvent.click(screen.getAllByTestId("coding-agent-planner-image-remove")[0]);
+      add(1);
+      type(`${planText(brief())}[image 1]`);
+      await waitFor(() => expect(screen.getByTestId("coding-agent-new-create")).not.toBeDisabled());
+      fireEvent.click(screen.getByTestId("coding-agent-new-create"));
+      expect(heard).toEqual([]);
+      expect(screen.getByTestId("coding-agent-new-error").textContent).toBe("codingAgent.planner.imageTooMany");
+    } finally {
+      stop();
+    }
+  });
+
   it("writes the last keystrokes on the way out, even inside the draft's debounce", () => {
     const first = render(<NewAppWizardCard onClose={() => {}} />);
     fireEvent.change(screen.getByTestId("coding-agent-new-name"), { target: { value: "Quick" } });

@@ -202,6 +202,22 @@ describe("PopoutWindow — beside a docked chat", () => {
     expect(box()).toMatchObject({ left: (W - 760) / 2, width: 760 });
   });
 
+  it("keeps its controls on the screen beside a chat wider than leaves room for it", () => {
+    resizeTo(1024, 768);
+    render(desk(771, 0));
+    expect(box()).toMatchObject({ left: 1024 - 300, width: 300 });
+  });
+
+  it("stays inside a desktop that became smaller than it is", () => {
+    render(desk(0, 0));
+    resizeTo(700, 400);
+    fireEvent(window, new Event("resize"));
+    const { left, top, width, height } = box();
+    expect({ left, width }).toEqual({ left: 0, width: 700 });
+    expect(top).toBe(0);
+    expect(height).toBeLessThan(400);
+  });
+
   it("follows the chat as it docks, changes sides and closes, while nobody moved it", () => {
     const { rerender } = render(desk(0, 0));
     rerender(desk(0, 500));

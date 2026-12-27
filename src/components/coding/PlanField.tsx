@@ -2,7 +2,7 @@
 
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { deleteCharBackward, deleteCharForward, deleteGroupBackward, deleteGroupForward, history, historyKeymap, standardKeymap } from "@codemirror/commands";
-import { Compartment, EditorSelection, EditorState, StateEffect, StateField, Transaction, type ChangeSpec, type Range, type Text } from "@codemirror/state";
+import { ChangeSet, Compartment, EditorSelection, EditorState, StateEffect, StateField, Transaction, type ChangeSpec, type Range, type Text } from "@codemirror/state";
 import { Decoration, EditorView, keymap, placeholder, WidgetType, type Command, type DecorationSet } from "@codemirror/view";
 import { continueList, htmlToText, imageToken, indentLines, insertText, planMarkup, toggleInline, type EditResult, type LineMark } from "@/lib/plan-editor";
 
@@ -219,7 +219,7 @@ const WORD = /[\p{L}\p{N}_]/u;
  * — so a sign only ever goes in AFTER what is typed: one put in before it would
  * move the letters an input method or a phone's keyboard is still composing.
  */
-function mend(tr: Transaction): ChangeSpec[] {
+function mend(tr: Transaction): { changes: ChangeSpec[]; reopened: number } {
   const was = tr.startState.doc;
   const doc = tr.newDoc;
   const map = (pos: number, side: number) => tr.changes.mapPos(pos, side);
@@ -229,7 +229,7 @@ function mend(tr: Transaction): ChangeSpec[] {
   };
   // Inner runs close before outer ones and open after them.
   const cuts: ChangeSpec[] = [], closes: ChangeSpec[] = [], opens: ChangeSpec[] = [];
-  let lo = Infinity, hi = -1, typedTo = -1;
+  let lo = Infinity, hi = -1, typedTo = -1, reopened = -1;
   tr.changes.iterChangedRanges((from, to, _, end) => { lo = Math.min(lo, from); hi = Math.max(hi, to); if (tr.isUserEvent("input.type")) typedTo = end; });
 
   for (const line of markup(was)) {
@@ -271,8 +271,18 @@ function mend(tr: Transaction): ChangeSpec[] {
       if (lines.length > 1) {
         const lastAt = end - last.length;
         const body = markup(doc).find((l) => l.from === lastAt)?.body ?? lastAt;
-        if (doc.sliceString(body, end).trim()) opens.push({ from: body, insert: open });
-        else if (closed) cutClose();
+        const rest = doc.sliceString(body, end);
+        if (rest.trim()) {
+          reopened = body + rest.length - rest.trimStart().length;
+          opens.push({ from: reopened, insert: open });
+        } else if (closed) cutClose();
+        // The lines between, pasted in: each is styled on its own, but for one that brings signs of its own.
+        for (const l of markup(doc)) {
+          const words = doc.sliceString(l.body, l.to);
+          if (l.from <= start || l.to >= lastAt || !words.trim() || /[*_`]/.test(words)) continue;
+          opens.push({ from: l.to - words.trimStart().length, insert: open });
+          closes.unshift({ from: l.body + words.trimEnd().length, insert: close });
+        }
       }
       if (!closed && (lines.length === 1 || last.trim())) closes.unshift({ from: end, insert: close });
       // An underscore styles nothing inside a word; a star does.
@@ -283,7 +293,7 @@ function mend(tr: Transaction): ChangeSpec[] {
       }
     }
   }
-  return [...cuts, ...closes, ...opens];
+  return { changes: [...cuts, ...closes, ...opens], reopened };
 }
 
 /** The filters run last to first: the text is mended, then the caret put past a line's sign. */
@@ -296,8 +306,12 @@ const keepWhole = [
   }),
   EditorState.transactionFilter.of((tr) => {
     if (!tr.docChanged || !(tr.isUserEvent("input") || tr.isUserEvent("delete"))) return tr;
-    const changes = mend(tr);
-    return changes.length > 0 ? [tr, { changes, sequential: true }] : tr;
+    const { changes, reopened } = mend(tr);
+    if (changes.length === 0) return tr;
+    // On a new line inside a run the caret stands behind the sign put there: what is typed next is in its style.
+    const { main } = tr.newSelection;
+    const selection = main.empty && main.head === reopened ? { anchor: ChangeSet.of(changes, tr.newDoc.length).mapPos(reopened, 1) } : undefined;
+    return [tr, { changes, selection, sequential: true }];
   }),
 ];
 
@@ -412,6 +426,8 @@ export default function PlanField(props: PlanFieldProps) {
     const submit: Command = (view) => { if (!view.compositionStarted) latest.current.onSubmit(); return true; };
     return EditorState.create({
       doc,
+      // Behind the first line's own sign, as everywhere (`keepWhole`).
+      selection: { anchor: planMarkup(doc)[0].body },
       extensions: [
         history(),
         drawn,

@@ -98,18 +98,22 @@ function getInitialPosition(width: number, height: number, rInset = 0, lInset = 
   if (typeof window === "undefined") return { x: 100, y: 50 };
   // Centred on the MAIN monitor's work area — the viewport with one screen:
   // the strip between the kiosk bar (0 without one) and the shelf.
-  const area = workArea(mainScreen(), rInset, lInset);
+  const screen = mainScreen();
+  const area = workArea(screen, rInset, lInset);
   const maxWidth = area.width;
   const top = area.y;
   const maxHeight = area.height;
   const centredX = Math.max(20, (maxWidth - width) / 2);
+  // Beside a docked chat the 20px floor alone could still put the right end
+  // of a strip-wide window — where its controls live — under the panel, so
+  // the window ends DESKTOP_GAP before the chat's edge, the margin the
+  // desktop's floating surfaces keep from each other.
+  const x = area.x + (rInset > 0 || lInset > 0 ? Math.min(centredX, Math.max(DESKTOP_GAP, maxWidth - DESKTOP_GAP - width)) : centredX);
   return {
-    // Beside a docked chat the 20px floor alone could still put the right end
-    // of a strip-wide window — where its controls live — under the panel, so
-    // the window ends DESKTOP_GAP before the chat's edge, the margin the
-    // desktop's floating surfaces keep from each other.
-    x: devicePx(area.x + (rInset > 0 || lInset > 0 ? Math.min(centredX, Math.max(DESKTOP_GAP, maxWidth - DESKTOP_GAP - width)) : centredX)),
-    y: devicePx(top + Math.max(20, (maxHeight - height) / 2)),
+    // Never past the screen: a window as wide as the free part, or wider than
+    // what a very wide chat leaves, gives up its margin first.
+    x: devicePx(Math.max(screen.x, Math.min(x, screen.x + screen.width - width))),
+    y: devicePx(top + Math.min(Math.max(20, (maxHeight - height) / 2), Math.max(0, maxHeight - height))),
   };
 }
 

@@ -11,7 +11,6 @@ import {
   insertText,
   placePictures,
   planMarkup,
-  renumberImageTokens,
   settlePictures,
   toggleBullets,
   toggleInline,
@@ -64,6 +63,12 @@ describe("toolbar", () => {
   it("styles every line of a selection on its own, past the line's own sign", () => {
     expect(bold("- a\n- b", 0, 7).value).toBe("- **a**\n- **b**");
     expect(bold("- **a**\n- **b**", 0, 15).value).toBe("- a\n- b");
+  });
+
+  it("takes a style off a run inside another of its kind without repeating a word", () => {
+    expect(bold("__a **b** c__", 0, 13).value).toBe("a b c");
+    expect(italic("*a _b_ c*", 0, 9).value).toBe("a b c");
+    expect(bold("__**x**__", 0, 9).value).toBe("x");
   });
 
   it("writes italics inside a word with a star, since an underscore is only an underscore there", () => {
@@ -121,15 +126,23 @@ describe("planMarkup", () => {
 describe("image tokens", () => {
   it("removes a picture's tokens and renumbers the later ones, keeping indentation", () => {
     expect(imageToken(3)).toBe("[image 3]");
-    expect(renumberImageTokens("See [image 1] and [image 2].\n  - [image 3] x", 2)).toBe("See [image 1] and.\n  - [image 2] x");
-    expect(renumberImageTokens("[image 1] [image 2] ", 1)).toBe("[image 1] ");
-    expect(renumberImageTokens("[image 1] ", 1)).toBe("");
+    const text = (brief: string, ...paths: string[]) => settlePictures(brief, paths.map((path) => ({ path }))).text;
+    expect(text("See [image 1] and [image 2].\n  - [image 3] x", "/a", "", "/c")).toBe("See [image 1] and.\n  - [image 2] x");
+    expect(text("[image 1] [image 2] ", "", "/b")).toBe("[image 1] ");
+    expect(text("[image 1] ", "")).toBe("");
   });
 
   it("leaves only the pictures the text names and the box has, numbered from 1", () => {
     const [a, b, c] = ["/a", "/b", ""].map((path) => ({ path }));
     expect(settlePictures("See [image 2] and [image 3] now", [a, b, c])).toEqual({ text: "See [image 1] and now", pictures: [b] });
     expect(settlePictures("[image 2] [image 1]", [a, b])).toEqual({ text: "[image 2] [image 1]", pictures: [a, b] });
+  });
+
+  it("names the same pictures the field draws, and leaves words that only look like one as typed", () => {
+    const [a, b] = [{ path: "/a" }, { path: "/b" }];
+    expect(settlePictures("[image 7]", [a])).toEqual({ text: "[image 7]", pictures: [] });
+    expect(settlePictures("[image 02] and [image 7]", [a, b])).toEqual({ text: "[image 1] and [image 7]", pictures: [b] });
+    expect(settlePictures("`[image 1]` [image 2]", [a, b])).toEqual({ text: "`[image 1]` [image 1]", pictures: [b] });
   });
 
   it("puts a saved picture the text never named at its end", () => {

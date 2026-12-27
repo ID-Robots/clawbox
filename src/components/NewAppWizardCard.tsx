@@ -5,7 +5,7 @@ import { useT } from "@/lib/i18n";
 import { taskTitle } from "@/lib/task-title";
 import { mediaUrl } from "@/lib/chat-media";
 import { CHAT_ATTACHMENT_MAX_BYTES, createPreviewUrl, revokePreviews } from "@/lib/chat-attachments";
-import { imageToken, insertText, placePictures, settlePictures, toggleBullets } from "@/lib/plan-editor";
+import { imageToken, insertText, namedPictures, placePictures, settlePictures, toggleBullets } from "@/lib/plan-editor";
 import {
   buildNewAppPrompt,
   buildResumeProjectPrompt,
@@ -380,7 +380,8 @@ export default function NewAppWizardCard({
   const imagesRef = useRef(images);
   useEffect(() => { imagesRef.current = images; }, [images]);
   /** The pictures the text holds now. */
-  const inText = images.filter((_, i) => brief.includes(imageToken(i + 1)));
+  const named = namedPictures(brief);
+  const inText = images.filter((_, i) => named.has(i + 1));
   const inTextRef = useRef(inText.length);
   useEffect(() => { inTextRef.current = inText.length; });
   useEffect(() => () => revokePreviews(imagesRef.current), []);
@@ -409,8 +410,6 @@ export default function NewAppWizardCard({
     const room = PLANNER_MAX_IMAGES - inText.length;
     if (room <= 0) { setError(t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES })); return false; }
     const taken = pictures.slice(0, room);
-    if (pictures.length > room) setError(t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES }));
-    else if (tooBig.length === 0) setError(null);
     const entries: PlannerImage[] = stagedNames(taken).map((name, idx) => (
       { key: nextImageKey(), name, path: "", previewUrl: createPreviewUrl(taken[idx]), uploading: true }
     ));
@@ -420,6 +419,9 @@ export default function NewAppWizardCard({
     addedRef.current += entries.length;
     const tokens = entries.map((_, i) => imageToken(first + i)).join(" ");
     editorRef.current?.edit((v, s, e) => insertText(v, s, e, (s > 0 && !/\s$/.test(v.slice(0, s)) ? " " : "") + tokens + " "));
+    // Said after the edit, which clears the last error like any typing.
+    if (pictures.length > room) setError(t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES }));
+    else if (tooBig.length > 0) setError(t("codingAgent.planner.imageFailed", { name: tooBig[0].name || "image" }));
     setImages((prev) => [...prev, ...entries]);
     taken.forEach((file, idx) => { void upload(file, entries[idx]); });
     return true;
@@ -590,6 +592,8 @@ export default function NewAppWizardCard({
   const uploading = inText.some((i) => i.uploading) || snapshotsPending > 0;
   const create = () => {
     if (uploading) return setError(t("codingAgent.planner.imageUploading"));
+    // One taken out keeps its number, so typing its token again can pass the limit.
+    if (references.length > PLANNER_MAX_IMAGES) return setError(t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES }));
     const trimmedBrief = settled.text.trim();
     if (trimmedBrief.length > maxTaskChars) return setError(t("codingAgent.newWhatTooLong", { max: maxTaskChars }));
     const opts = { team, ultracode, planFirst, references };

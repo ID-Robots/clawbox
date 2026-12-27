@@ -157,6 +157,31 @@ describe("PlanField — the keys keep every style whole", () => {
     expect(planText(field())).toBe("**one**\n");
   });
 
+  it("types on in the same style on the new line of a split run", () => {
+    render(<Harness />);
+    at("**one two**", 6);
+    key("Enter");
+    typePlan(field(), "x");
+    expect(planText(field())).toBe("**one** \n**xtwo**");
+    at("- _**one two**_", 9);
+    key("Enter");
+    typePlan(field(), "x");
+    expect(planText(field())).toBe("- _**one**_ \n- _**xtwo**_");
+    // Split before the space: no sign is left standing in sight.
+    at("**one two**", 5);
+    key("Enter");
+    expect(planText(field())).toBe("**one**\n **two**");
+    expect(drawn(".pl-strong")).toEqual(["one", "two"]);
+  });
+
+  it("styles every line pasted into a bold, but for one with signs of its own", () => {
+    render(<Harness text="**ab**" />);
+    selectPlan(field(), 3);
+    paste({ "text/plain": "X\n- Y y \n\n_w_\nZ" });
+    expect(planText(field())).toBe("**aX**\n- **Y y** \n\n_w_\n**Zb**");
+    expect(drawn(".pl-strong")).toEqual(["aX", "Y y", "Zb"]);
+  });
+
   it("carries on in bold when typed over the end of one, and puts no sign in front of what is typed", () => {
     render(<Harness />);
     at("a **bcd** ef", 5, 11);
@@ -184,6 +209,12 @@ describe("PlanField — the keys keep every style whole", () => {
     expect(planView(field()).state.selection.main.head).toBe(2);
     typePlan(field(), "x");
     expect(planText(field())).toBe("- xone");
+  });
+
+  it("opens with the caret behind the first line's sign, so a heading stays one", () => {
+    render(<Harness text="## Goal" />);
+    typePlan(field(), "x");
+    expect(planText(field())).toBe("## xGoal");
   });
 
   it("turns an item back into a plain line on Backspace at its start", () => {

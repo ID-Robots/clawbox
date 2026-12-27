@@ -248,6 +248,8 @@ export function toggleInline(value: string, selectionStart: number, selectionEnd
   let at = 0;
   let start = selectionStart;
   let end = selectionEnd;
+  // A run inside another of its kind: its signs were queued after the outer closing one.
+  edits.sort((a, b) => a.from - b.from);
   for (const e of edits) {
     next += value.slice(at, e.from) + e.insert;
     at = e.to;
@@ -304,41 +306,49 @@ export function imageToken(n: number): string {
   return `[image ${n}]`;
 }
 
-/**
- * Renumber `[image N]` tokens after picture `removed` (1-based) is taken out:
- * the removed one's tokens go, every later one moves down by one, so the brief
- * and the list of pictures keep naming the same ones.
- */
-export function renumberImageTokens(brief: string, removed: number): string {
-  // A removed token takes ONE space with it — the one before it, or, at the
-  // start of a line, the one after — so no double or leading space is left;
-  // indentation and every other space stay exactly as typed.
-  return brief.replace(/( ?)\[image (\d+)\]( ?)/g, (whole, before: string, d: string, after: string) => {
-    const n = Number(d);
-    if (n === removed) return before ? after : "";
-    return n > removed ? before + imageToken(n - 1) + after : whole;
-  });
+/** Every picture the text names, as the field draws them: a token inside `code` is only words. */
+function pictureTokens(text: string): { from: number; to: number; n: number }[] {
+  return planMarkup(text).flatMap((l) => l.inline).filter((m) => m.kind === "image").map(({ from, to }) => ({ from, to, n: Number(text.slice(from + 7, to - 1)) }));
+}
+
+/** The numbers of the pictures the text names. */
+export function namedPictures(text: string): Set<number> {
+  return new Set(pictureTokens(text).map((p) => p.n));
 }
 
 /**
  * The text and its pictures as they leave the field — for the draft and for
  * the message. In the field a picture keeps the number it was added with, so
  * an undo brings it back; here only the ones the text names and the box has
- * staged are left, numbered from 1 in the order they were added.
+ * staged are left, numbered from 1 in the order they were added. A token of a
+ * picture the box does not have goes, with ONE space beside it; words that
+ * only look like a picture (`[image 7]` of two) stay as typed.
  */
 export function settlePictures<P extends { path: string }>(text: string, pictures: readonly P[]): { text: string; pictures: P[] } {
-  let out = text;
-  const kept: P[] = [];
-  for (let i = pictures.length - 1; i >= 0; i -= 1) {
-    if (pictures[i].path && text.includes(imageToken(i + 1))) kept.unshift(pictures[i]);
-    else out = renumberImageTokens(out, i + 1);
+  const tokens = pictureTokens(text);
+  const named = new Set(tokens.map((p) => p.n));
+  const kept = pictures.filter((p, i) => p.path && named.has(i + 1));
+  let out = "";
+  let at = 0;
+  for (const { from, to, n } of tokens) {
+    const picture = pictures[n - 1];
+    if (!picture) continue;
+    const before = text.slice(at, from);
+    at = to;
+    if (picture.path) out += before + imageToken(kept.indexOf(picture) + 1);
+    else if (before.endsWith(" ")) out += before.slice(0, -1);
+    else {
+      out += before;
+      if (text[to] === " ") at += 1;
+    }
   }
-  return { text: out, pictures: kept };
+  return { text: out + text.slice(at), pictures: kept };
 }
 
 /** A saved plan's text with every picture in it: one the text does not name is put at its end. */
 export function placePictures(text: string, count: number): string {
-  const loose = Array.from({ length: count }, (_, i) => imageToken(i + 1)).filter((token) => !text.includes(token));
+  const named = namedPictures(text);
+  const loose = Array.from({ length: count }, (_, i) => i + 1).filter((n) => !named.has(n)).map(imageToken);
   return loose.length === 0 ? text : `${text}${text && !text.endsWith("\n") ? "\n" : ""}${loose.join(" ")} `;
 }
 
