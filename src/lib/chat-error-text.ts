@@ -25,11 +25,12 @@ import {
   formatFreesUpAt,
   isTrialAiCapRefusal,
   parseClawaiAllowanceRefusal,
-  TRIAL_AI_CAP_TEXT,
+  trialAiCapText,
   type ClawaiAllowanceKind,
 } from "@/lib/clawai-allowance";
 import { PORTAL_CREDITS_URL, type ClawaiUsage } from "@/lib/clawai-usage";
-import { FREE_PLAN_NOT_ACTIVATED_KEY, FREE_PLAN_NOT_ACTIVATED_TEXT, PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
+import { inClawBoxApp } from "@/lib/clawbox-app";
+import { ACCOUNT_NOT_ACTIVE_KEY, FREE_PLAN_NOT_ACTIVATED_KEY, FREE_PLAN_NOT_ACTIVATED_TEXT, PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
 import { creditConsoleFor, statesZeroRateLimit } from "@/lib/zero-quota";
 import { parseLimitReset } from "@/lib/anthropic-limit";
 import { modelAvailabilityEn } from "@/lib/edition-translations/en-model-availability";
@@ -615,6 +616,7 @@ const ALLOWANCE_EN: Record<string, string> = {
   "chat.allowanceSeeUsage": "Your usage is in Settings, under AI.",
   "chat.allowanceGeneric": "That message did not go through — a ClawBox AI usage limit is reached.",
   "chat.allowanceExtraUsage": "To keep going before then, add an extra-usage pack: {url}",
+  "inApp.accountNotActive": "This ClawBox AI account is not active yet, so it cannot be used on this box.",
 };
 
 /** What a chat surface hands in so the sentence comes out in the owner's language and clock. */
@@ -670,7 +672,7 @@ function allowanceWords(kind: ClawaiAllowanceKind | "generic", resetAt: string |
     say(kind === "generic" ? "chat.allowanceGeneric" : ALLOWANCE_KEY[kind]),
     time ? say("chat.allowanceFreesUpAt", { time }) : say("chat.allowanceFreesUpLater"),
   ];
-  if (kind === "weekly" || kind === "generic") parts.push(say("chat.allowanceExtraUsage", { url: PORTAL_CREDITS_URL }));
+  if ((kind === "weekly" || kind === "generic") && !inClawBoxApp()) parts.push(say("chat.allowanceExtraUsage", { url: PORTAL_CREDITS_URL }));
   parts.push(say("chat.allowanceSeeUsage"));
   return parts.join(" ");
 }
@@ -948,7 +950,7 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   // chain, only where ClawBox AI was picked: a fallback's is not why it failed.
   const picked = requestedAttempt(text);
   if (words?.trial && (!picked || isClawaiProviderId(providerFromRef(picked)))
-    && isTrialAiCapRefusal(`${evidence}\n${context?.code ?? ""}`)) return TRIAL_AI_CAP_TEXT;
+    && isTrialAiCapRefusal(`${evidence}\n${context?.code ?? ""}`)) return trialAiCapText();
   // A 429 that states the account's limit as ZERO, ahead of the rate limit it
   // also is: "wait a minute and send it again" is the advice that cannot work
   // here, however long the owner waits (src/lib/zero-quota.ts). Read off the
@@ -956,6 +958,8 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   // passes a short refusal through, and on the Hermes path.
   if (statesZeroRateLimit(evidence)) return zeroQuotaSentence(context, words);
   if (isFreePlanNotActivated(evidence)) {
+    // Inside the Android app: no payment card and no portal (src/lib/clawbox-app.ts).
+    if (inClawBoxApp()) return sayWith(words)(ACCOUNT_NOT_ACTIVE_KEY);
     const said = words?.t(FREE_PLAN_NOT_ACTIVATED_KEY);
     return `${said && said !== FREE_PLAN_NOT_ACTIVATED_KEY ? said : FREE_PLAN_NOT_ACTIVATED_TEXT} ${PORTAL_DASHBOARD_URL}`;
   }
@@ -964,7 +968,7 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   // button under this line (`chatFailureNote`).
   const clawai = clawaiSignInFailure(text, context);
   // On a trial none of them is the visitor's to sign in again, the plan's included.
-  if (clawai) return words?.trial ? TRIAL_CLAWAI_FAILURE_TEXT : CLAWAI_SIGN_IN_SENTENCE[clawai];
+  if (clawai) return words?.trial ? TRIAL_CLAWAI_FAILURE_TEXT : inClawBoxApp() ? CLAWAI_SIGN_IN_SENTENCE[clawai].replace(", or check the plan on your ClawBox account,", ",") : CLAWAI_SIGN_IN_SENTENCE[clawai];
   // Before the sanitizer: the raw rate-limit wording would itself pass the leak
   // rules ("API rate limit reached…" carries no path or handle), so without
   // this the customer would get that bare operator line instead of the calm,

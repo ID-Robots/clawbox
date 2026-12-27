@@ -16,6 +16,7 @@
  * unlike the old per-UTC-day picture allowance, no zone is privileged here.
  */
 
+import { inClawBoxApp } from "@/lib/clawbox-app";
 import { CLAWBOX_BUY_URL } from "@/lib/max-subscription";
 
 export const CLAWAI_ALLOWANCE_KINDS = ["weekly", "burst", "embeddings"] as const;
@@ -128,6 +129,11 @@ export const TRIAL_AI_CAP_CODE = "trial_ai_cap_reached";
  * of the visitor's own is ordered.
  */
 export const TRIAL_AI_CAP_TEXT = `That message did not go through — this trial's ClawBox AI allowance is used up. A ClawBox of your own carries on: ${CLAWBOX_BUY_URL}`;
+
+/** `TRIAL_AI_CAP_TEXT` as this page may say it: inside the Android app, without the shop (src/lib/clawbox-app.ts). */
+export function trialAiCapText(): string {
+  return inClawBoxApp() ? TRIAL_AI_CAP_TEXT.slice(0, TRIAL_AI_CAP_TEXT.indexOf(" A ClawBox of your own")) : TRIAL_AI_CAP_TEXT;
+}
 
 /**
  * Is this the trial's spent allowance? By its code, or by the proxy's own

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ClawaiTier } from "@/lib/clawbox-ai-tiers";
 import type { ClawAiConnectScope } from "@/lib/clawai-connect";
 import { humanizeApiError } from "@/lib/api-error-message";
+import { inClawBoxApp } from "@/lib/clawbox-app";
 
 // ClawBox AI device-authorisation state machine (RFC 8628 style), lifted out of
 // AIModelsStep so the OpenClaw wizard and the Hermes provider panel run the
@@ -207,7 +208,9 @@ export function useClawaiDeviceLogin(options: ClawaiDeviceLoginOptions): ClawaiD
         stop();
         cbRef.current.onBusyChange?.(false);
         setDeviceCode(null);
-        cbRef.current.onError(humanizeApiError(data.error, "ClawBox AI authorisation failed"));
+        const said = humanizeApiError(data.error, "ClawBox AI authorisation failed");
+        // Two of the poll route's refusals go on to name a plan to buy; inside the Android app they stop at the reason.
+        cbRef.current.onError(inClawBoxApp() ? said.replace(/ Subscribe to Pro or Max in the ClawBox portal,.*$| or upgrade your plan/, "") : said);
         return;
       }
       // Pending (or a transient upstream blip): schedule the next tick.
