@@ -243,8 +243,8 @@ function Write({ app, project, here, groups, desk }: { app: App; project: Projec
   const { text, pictures } = desk;
   const words = text.trim();
 
-  // Whom a word can go to: a run at work or paused, and whoever works in a team now.
-  const solo = here.runs.filter((run) => (run.status === "running" || run.status === "paused") && !run.team && !isBoxOwn(run));
+  // Whom a word can go to: a run at work or paused, of the ones the box still lists (it reads nothing for an older one), and whoever works in a team now.
+  const solo = here.runs.filter((run) => c.runs.some((r) => r.id === run.id) && (run.status === "running" || run.status === "paused") && !run.team && !isBoxOwn(run));
   const teams = here.teams.filter((team) => isTeamActive(team.status));
   const jobs = [
     ...solo.map((run) => ({ run, name: runTitle(t, run, c.runs, 60) })),

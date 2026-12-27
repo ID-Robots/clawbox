@@ -50,10 +50,12 @@ export function runHasHelpers(run: Pick<LiveRun, "subagents" | "activeSubagents"
  * with this one marked. NOTHING for a team member without helpers: its team's
  * chart is on the Team page, which the member's page leads to.
  */
-export function RunAgentsDiagram({ run, runs = [], onOpenRun, onChanged, refreshKey }: {
+export function RunAgentsDiagram({ run, runs = [], listed, onOpenRun, onChanged, refreshKey }: {
   run: LiveRun;
   /** Every run on record: whoever came after this one is among them. */
   runs?: readonly LiveRun[];
+  /** The ones the box still lists (CodingAgentDiagram). */
+  listed?: readonly { id: string }[];
   onOpenRun: (id: string) => void;
   onChanged?: () => void;
   refreshKey?: unknown;
@@ -67,7 +69,7 @@ export function RunAgentsDiagram({ run, runs = [], onOpenRun, onChanged, refresh
     <div data-testid="coding-agent-run-helpers" data-kind="run">
       <Section title={t("codingAgent.app.whoDoesWhat")} about={t("codingAgent.app.agentsAbout")}>
         <div className="co-chart">
-          <CodingAgentDiagram source={{ kind: "run", run: about, runs }} current={run.id} onOpenRun={onOpenRun} onChanged={onChanged} refreshKey={refreshKey} figures={false} legend={false} testId="coding-agent-run-diagram" />
+          <CodingAgentDiagram source={{ kind: "run", run: about, runs }} listed={listed} current={run.id} onOpenRun={onOpenRun} onChanged={onChanged} refreshKey={refreshKey} figures={false} legend={false} testId="coding-agent-run-diagram" />
         </div>
       </Section>
     </div>

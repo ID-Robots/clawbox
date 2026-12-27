@@ -418,6 +418,8 @@ interface Props {
   source: DiagramSource;
   /** The app's copy of a run, by id — what a node's state and its panel read first. */
   runOf?: (id: string) => DiagramRun | undefined;
+  /** The runs the box still lists: an older one is not messaged or stopped, whatever its status. Absent: the host has no older ones. */
+  listed?: readonly { id: string }[];
   onOpenRun: (id: string) => void;
   /** A message was sent or a stop asked for: the host reads again. */
   onChanged?: () => void;
@@ -453,7 +455,7 @@ interface Props {
   className?: string;
 }
 
-export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged, current = null, initialSelected = null, refreshKey, header, figures = true, legend = true, compact: forceCompact = false, testId = "coding-agent-diagram", className = "" }: Props) {
+export default function CodingAgentDiagram({ source, runOf, listed, onOpenRun, onChanged, current = null, initialSelected = null, refreshKey, header, figures = true, legend = true, compact: forceCompact = false, testId = "coding-agent-diagram", className = "" }: Props) {
   const { t } = useT();
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const wrap = useRef<HTMLDivElement>(null);
@@ -681,6 +683,7 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
             node={node}
             team={team}
             supplied={node.runId ? lookup(node.runId) : undefined}
+            listed={listed}
             parentRun={node.parentRunId ? lookup(node.parentRunId) : undefined}
             title={fullName(t, node, aboutOf(node))}
             // What moves when the data does — never the source object itself,
@@ -796,13 +799,14 @@ export function DiagramFigures({ source, lookup }: { source: DiagramSource; look
 }
 
 /** What one agent is doing NOW: its step, its last steps, its figures, its task and what came of it, and what you can do. */
-function AgentPanel({ id, node, title, team, supplied, parentRun, refreshKey, isCurrent, current, sheet, onClose, onOpenRun, onChanged }: {
+function AgentPanel({ id, node, title, team, supplied, listed, parentRun, refreshKey, isCurrent, current, sheet, onClose, onOpenRun, onChanged }: {
   id: string;
   node: AgentNode;
   /** Its full name, as its button says it. */
   title: string;
   team: TeamView | null;
   supplied: DiagramRun | undefined;
+  listed: readonly { id: string }[] | undefined;
   parentRun: DiagramRun | undefined;
   refreshKey: unknown;
   isCurrent: boolean;
@@ -829,7 +833,9 @@ function AgentPanel({ id, node, title, team, supplied, parentRun, refreshKey, is
     if (stopError) stopErrorRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [stopError]);
   const live = run ? isLive(run.status) : false;
-  const stoppable = run !== null && isHeld(run.status) && run.status !== "draft";
+  // One at work is listed, if not read yet.
+  const reached = run !== null && (live || !listed || listed.some((r) => r.id === run.id));
+  const stoppable = reached && isHeld(run.status) && run.status !== "draft";
   const now = useSecondTicker(live || (node.role === "helper" && node.state === "working"));
   const task: TeamTaskView | null = node.taskId && team ? team.tasks?.find((x) => x.task_id === node.taskId) ?? null : null;
   const helper = node.helper;
@@ -983,7 +989,7 @@ function AgentPanel({ id, node, title, team, supplied, parentRun, refreshKey, is
             gone, as is every other input in the app. Only for a session that
             can still take a message, and never for the page's own run, whose
             controls have the same button. */}
-        {run && !isCurrent && holdsResumableSession(run.status) && (
+        {reached && !isCurrent && holdsResumableSession(run.status) && (
           <Button small icon="chat" onClick={() => dispatchOpenChat({ draft: t("codingAgent.messageDraft", { id: run.id }) })} testId="coding-agent-node-panel-message">{t("codingAgent.messageInChat")}</Button>
         )}
         {stoppable && (
