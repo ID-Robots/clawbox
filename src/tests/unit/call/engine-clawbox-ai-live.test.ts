@@ -319,6 +319,20 @@ describe("a delegation", () => {
     expect(sentOnLine.map((event) => [event.delegation_id, event.content])).toEqual([["item_1", "Done."], ["item_2", "Done."], ["item_3", "Done."]]);
   });
 
+  it("waits for its own words when only small talk was heard before it", async () => {
+    const { connect } = setup();
+    await connect();
+    heard("Good morning, how are you?");
+    spoken("Very well.", 1_000);
+    await pass(6_000);
+    delegation("item_1");
+    await pass(1_000);
+    expect(turns).toEqual([]);
+    heard("Put the dentist into my calendar for Thursday at ten in the morning.", 7_000);
+    await pass(1_000);
+    expect(turns.map((turn) => turn.text)).toEqual(["Good morning, how are you? Put the dentist into my calendar for Thursday at ten in the morning."]);
+  });
+
   it("is dropped with the conversation it was asked in", async () => {
     const { connect, engine, controller } = setup();
     await connect();

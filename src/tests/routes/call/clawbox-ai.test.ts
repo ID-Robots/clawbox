@@ -42,6 +42,17 @@ const end = async (id: unknown, extra: Record<string, string> = {}) =>
 const state = async (call?: string, extra: Record<string, string> = {}) =>
   heard(await stateRoute(new Request(url(`state${call ? `?call=${call}` : ""}`), { headers: { host: "box.example", ...extra } })));
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+/** What the service does arrives there, and no answer comes back, until the returned function is called. */
+const loseAnswers = () => {
+  const real = service.fetch;
+  let down = true;
+  vi.stubGlobal("fetch", vi.fn(async (...args: Parameters<typeof real>) => {
+    const answer = await real(...args);
+    if (down) throw new TypeError("fetch failed");
+    return answer;
+  }));
+  return () => { down = false; };
+};
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -156,13 +167,7 @@ describe("a start", () => {
   });
 
   it("without an answer goes on being looked for while the service does not say", async () => {
-    const real = service.fetch;
-    let down = true;
-    vi.stubGlobal("fetch", vi.fn(async (...args: Parameters<typeof real>) => {
-      const answer = await real(...args);
-      if (down) throw new TypeError("fetch failed");
-      return answer;
-    }));
+    const back = loseAnswers();
     expect((await start()).status).toBe(503);
     await pass(10_000);
     expect(service.call).not.toBeNull();
@@ -170,24 +175,18 @@ describe("a start", () => {
     const again = start();
     await pass(5_000);
     expect((await (await again).json()).code).toBe("try_later");
-    down = false;
+    back();
     await pass(15_000);
     expect(service.call).toBeNull();
     expect(service.starts).toHaveLength(1);
   });
 
   it("is still looked for when the service cannot be reached for minutes", async () => {
-    const real = service.fetch;
-    let down = true;
-    vi.stubGlobal("fetch", vi.fn(async (...args: Parameters<typeof real>) => {
-      const answer = await real(...args);
-      if (down) throw new TypeError("fetch failed");
-      return answer;
-    }));
+    const back = loseAnswers();
     expect((await start()).status).toBe(503);
     await pass(5 * 60_000);
     expect(service.call).not.toBeNull();
-    down = false;
+    back();
     await pass(60_000);
     expect(service.call).toBeNull();
     expect(service.starts).toHaveLength(1);

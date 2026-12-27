@@ -31,6 +31,8 @@ export const DELEGATION_ANSWER_MAX_MS = 5 * 60_000;
 const WORDS_QUIET_MS = 500;
 const WORDS_MIN_MS = 300;
 const WORDS_MAX_MS = 3_000;
+/** Words from before this are not what a delegation is about: its own are still to come. */
+const WORDS_RECENT_MS = 3_000;
 /** Silence this long, by the provider's own clock, ends a stretch of speech, unless it falls inside a sentence nobody else spoke into. */
 const NEW_STRETCH_MS = 1_000;
 const SENTENCE_END = /[.!?…。！？]\s*$/;
@@ -172,13 +174,13 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     return `> ${before.length > CONTEXT_CHARS ? `…${before.slice(-CONTEXT_CHARS).trimStart()}` : before}\n\n${owner}`;
   };
 
-  const request = async (): Promise<string> => {
+  const request = async (announcedAt: number): Promise<string> => {
     const from = Date.now();
     const unsent = () => runs.some((run) => run.role === "user" && run.text.slice(run.sent).trim());
     for (;;) {
       const now = Date.now();
       if (stopped || now - from >= WORDS_MAX_MS) break;
-      if (now - from >= WORDS_MIN_MS && now - ownerHeardAt >= WORDS_QUIET_MS && unsent()) break;
+      if (now - from >= WORDS_MIN_MS && now - ownerHeardAt >= WORDS_QUIET_MS && announcedAt - ownerHeardAt < WORDS_RECENT_MS && unsent()) break;
       await sleep(100);
     }
     return takeRequest();
@@ -211,7 +213,8 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     taken.add(id);
     waiting++;
     show();
-    const asked = (words = words.then(request));
+    const announcedAt = Date.now();
+    const asked = (words = words.then(() => request(announcedAt)));
     turns = turns.then(async () => answer(id, await asked)).finally(() => { waiting--; show(); });
   };
 
