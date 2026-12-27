@@ -237,7 +237,7 @@ function Write({ app, project, here, groups, desk }: { app: App; project: Projec
     ...teams.flatMap((team) => membersAtWork(team, c.runs).map((run) => ({ run, name: `${taskTitle(team.goal, 40)}: ${memberName(t, team, run)}` }))),
   ];
   const chosen = desk.way?.startsWith("tell:") && !jobs.some((job) => `tell:${job.run.id}` === desk.way) ? null : desk.way;
-  const about = pictures.length === 0 && words ? aboutJob(words, solo) : null;
+  const about = pictures.length === 0 && words ? aboutJob(words, solo, project.name) : null;
   const way: Way = chosen ?? (words && isQuestion(words) && pictures.length === 0 ? "ask" : about ? `tell:${about.id}` : "run");
   const told = jobs.find((job) => `tell:${job.run.id}` === way);
   // Several jobs in one message, and nobody said how: it is shown first.
@@ -334,7 +334,7 @@ function Write({ app, project, here, groups, desk }: { app: App; project: Projec
           <option value="ask">{t("codingAgent.app.wayAsk")}</option>
         </Select>
         <p id={`coding-write-says-${project.folder}`} className="k-help" role="status" data-bad={stuck || trouble ? "" : undefined} data-testid="coding-write-says">{trouble ?? says}</p>
-        {more.length > 0 && <Menu label={t("codingAgent.app.more")} items={more} testId="coding-write-more" />}
+        {more.length > 0 && <Menu label={t("codingAgent.app.moreWays")} items={more} testId="coding-write-more" />}
       </div>
     </form>
   );

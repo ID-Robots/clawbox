@@ -79,10 +79,11 @@ export function isBig(text: string): boolean {
   const parts = text.split(/[,;\n]|\s(?:and|then|и|после)\s/i).filter((part) => part.trim().split(/\s+/).length > 1);
   return lines.length > 1 || parts.length > 2;
 }
-/** The job at work a sentence is about: one of its longer words is in the name. */
-export function aboutJob(text: string, runs: readonly Run[]): Run | null {
+/** The job at work a sentence is about: one of its longer words is in the name. A word of the project's own name says nothing. */
+export function aboutJob(text: string, runs: readonly Run[], project = ""): Run | null {
   const longer = (of: string) => new Set(of.toLocaleLowerCase().match(/\p{L}{5,}/gu) ?? []);
   const words = longer(text);
+  for (const word of longer(project)) words.delete(word);
   return runs.find((run) => [...longer(taskTitle(run.task, 120))].some((word) => words.has(word))) ?? null;
 }
 

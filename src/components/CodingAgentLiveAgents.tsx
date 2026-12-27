@@ -32,6 +32,7 @@ import { aboutLeft, spell } from "./coding/model";
 /** A run as home reads it: the diagram's run and its place in the queue. */
 export interface LiveRun extends DiagramRun {
   queued?: { at?: number; position?: number } | null;
+  permissionDenials?: number;
 }
 
 /** The catalogue key of a run's status word: `gave_up` is camelCased there. */
@@ -143,7 +144,7 @@ export default function CodingAgentLiveAgents({ runs, all = runs, teams, starts 
         data={{ "data-item": team.id, "data-kind": "team", "data-queued": team.status === "queued" ? "true" : undefined }}
         tag={team.status === "queued" && next}
         status={<TeamStatus team={team} testId={`coding-agent-live-status-${team.id}`} />}
-        says={step ? stepLine(`coding-agent-live-team-step-${team.id}`, teamStepWord[step], team.id, team.createdAt) : (
+        says={step ? <>{stepLine(`coding-agent-live-team-step-${team.id}`, teamStepWord[step], team.id, team.createdAt)}{p.total > 0 && <> · {t("codingAgent.app.parts", { done: p.accepted, total: p.total })}</>}</> : (
           <>
             {where && <>{where} · </>}<span data-testid={`coding-agent-live-shape-${team.id}`}>{shapeName(t, { kind: "team", team }) ?? t("codingAgent.app.team")}</span>{p.total > 0 && <> · {t("codingAgent.app.parts", { done: p.accepted, total: p.total })}</>}
             {teamModelIds(team, runOf).length > 0 && <> · <ModelName ids={teamModelIds(team, runOf)} testId={`coding-agent-live-model-${team.id}`} /></>}
@@ -167,12 +168,14 @@ export default function CodingAgentLiveAgents({ runs, all = runs, teams, starts 
         tag={run.status === "queued" && next}
         status={<RunStatus run={run as Parameters<typeof RunStatus>[0]["run"]} testId={`coding-agent-live-status-${run.id}`} />}
         says={startStep ? stepLine(`coding-agent-live-run-step-${run.id}`, runStepWord[startStep], run.id, run.startedAt) : (
-          <>
+          <span data-testid={`coding-agent-live-meta-${run.id}`}>
             {last ? <span data-testid={`coding-agent-live-now-${run.id}`}>{t("codingAgent.rowNow", { step: describeStep(t, last).label })}</span> : null}
             {where && <>{last && " · "}{where}</>}
             {shape && <span data-testid={`coding-agent-live-shape-${run.id}`}>{(last || where) && " · "}{shape}</span>}
+            {!started && run.source && <>{(where || shape) && " · "}{t(run.source === "owner" ? "codingAgent.startedByOwner" : "codingAgent.startedByAgent")}</>}
             {started && (model || run.effort) && <>{(last || where || shape) && " · "}<ModelName ids={model ? [model] : []} run={run} testId={`coding-agent-live-model-${run.id}`} /></>}
-          </>
+            {(run.permissionDenials ?? 0) > 0 && <span className="co-warn"> · {t("codingAgent.app.denied", { n: run.permissionDenials! })}</span>}
+          </span>
         )}
         far={far?.fraction == null ? null : far.fraction * 100} left={far?.etaMs == null ? null : t("codingAgent.app.left", { time: aboutLeft(far.etaMs, locale) })}
         action={runDo?.(run)} onOpen={() => onOpenRun(run.id)}

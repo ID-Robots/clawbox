@@ -15,7 +15,7 @@ import { RunDo, RunLine, runTitle, TeamDo, TeamLine, type App } from "./parts";
 const FIRST = 5;
 
 /** A group's name with how many are in it. */
-export const Counted = ({ name, n }: { name: string; n: number }) => <>{name}{n > 0 && <span className="co-count"> {n}</span>}</>;
+export const Counted = ({ name, n }: { name: string; n: number }) => <>{name}{n > 0 && <> <span className="co-count">{n}</span></>}</>;
 
 /** The questions of these entries, each a card that is answered here. The one component every question of the app is drawn by. */
 export function Questions({ app, decisions, inItem, children }: { app: App; decisions: App["c"]["decisions"]; /** On the page of what they are about: no way to it is offered. */ inItem?: boolean; children?: ReactNode }) {

@@ -133,7 +133,7 @@ export const codingWords = words({
   "codingAgent.app.sayNoPictures": ["Pictures can go only to a new task. Take them off, or start one.", "Снимки могат да отидат само към нова задача. Махнете ги или започнете нова."],
   "codingAgent.app.notStarted": ["It did not start.", "Не започна."],
   "codingAgent.app.notTold": ["The message did not get there.", "Съобщението не стигна."],
-  "codingAgent.app.more": ["More ways to start", "Други начини за започване"],
+  "codingAgent.app.moreWays": ["More ways to start", "Други начини за започване"],
   "codingAgent.app.moreRun": ["One agent, with all choices", "Един агент, с всички настройки"],
   "codingAgent.app.moreTeam": ["A team, with all choices", "Екип, с всички настройки"],
   // The plan before a start.

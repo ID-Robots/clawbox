@@ -1,0 +1,131 @@
+/**
+ * What stands where on a project's page, as plain questions asked of invented
+ * records: the four groups (src/components/coding/groups.ts) and the talk with
+ * what a message is (src/components/coding/desk.ts).
+ */
+import { describe, expect, it } from "vitest";
+import { aboutJob, askedAbout, isBig, isQuestion, turnsOf } from "@/components/coding/desk";
+import { countOf, groupWork, itemOfDecision, projectOfDecision, REVIEW_MS, workOf, type Item, type Work } from "@/components/coding/groups";
+import type { Project, Run } from "@/components/coding/model";
+import type { TeamView } from "@/components/CodingTeamPage";
+import type { DecisionEntry } from "@/lib/coding-decision-state";
+
+const NOW = 1_800_000_000_000, DAY = 86_400_000;
+const SITE = { folder: "site", directory: "/srv/p/site", kind: "codeProject", name: "Site" } as Project;
+const SHOP = { folder: "shop", directory: "/srv/p/shop", kind: "folder", name: "Shop" } as Project;
+const run = (id: string, more: Partial<Run> = {}) => ({ id, task: `Task ${id}`, directory: SITE.directory, projectId: "site", source: "agent", status: "completed", startedAt: NOW - DAY, completedAt: NOW - DAY / 2, summary: null, filesTouched: [], progress: [], permissionDenials: 0, ...more }) as unknown as Run;
+const team = (id: string, more: Partial<TeamView> = {}) => ({ id, goal: `Goal ${id}`, projectId: "site", directory: SITE.directory, status: "working", tasks: [], runs: [], log: [], createdAt: NOW - DAY, updatedAt: NOW - DAY / 2, ...more }) as unknown as TeamView;
+const asked = (id: string, more: Partial<DecisionEntry> = {}) => ({ id, runId: null, teamId: null, projectId: null, status: "open", createdAt: NOW, ...more }) as unknown as DecisionEntry;
+const work = (more: Partial<Work>): Work => ({ runs: [], teams: [], starts: [], decisions: [], projects: [SITE, SHOP], ...more });
+const groups = (more: Partial<Work>, project: Project | null = SITE) => { const all = work(more); return groupWork(workOf(all, project), all, NOW); };
+const ids = (items: readonly { id: string }[]) => items.map((x) => x.id);
+
+describe("groupWork: one place for each", () => {
+  it("takes what a question is about out of every other group, and gives it back once it is answered", () => {
+    const r = run("run-a", { pr: { phase: "open" } as never });
+    const open = groups({ runs: [r], decisions: [asked("dec-a", { runId: "run-a" })] });
+    expect(ids(open.waiting)).toEqual(["dec-a"]);
+    expect(countOf(open)).toEqual({ waiting: 1, ready: 0, working: 0, done: 0 });
+    const closed = groups({ runs: [r], decisions: [asked("dec-a", { runId: "run-a", status: "closed" })] });
+    expect(closed.waiting).toEqual([]);
+    expect(ids(closed.answered)).toEqual(["dec-a"]);
+    expect(ids(closed.ready)).toEqual(["run-a"]);
+  });
+
+  it("calls finished work ready only while there is something to look at: not merged, not failed, not older than a week", () => {
+    const is = (more: Partial<Run>) => groups({ runs: [run("run-a", more)] }).ready.length === 1;
+    expect(is({ pr: { phase: "open" } as never })).toBe(true);
+    expect(is({ worktree: { result: { kind: "unmerged" } } as never })).toBe(true);
+    expect(is({ acceptance: { state: "passed" } as never })).toBe(true);
+    expect(is({ finishSteps: { verdict: "passed" } as never })).toBe(true);
+    // A failed run whose pull request is open still has something to look at.
+    expect(is({ status: "failed", pr: { phase: "open" } as never })).toBe(true);
+    expect(is({})).toBe(false);
+    expect(is({ status: "failed" })).toBe(false);
+    expect(is({ pr: { phase: "merged" } as never })).toBe(false);
+    expect(is({ finishSteps: { verdict: "passed" } as never, completedAt: NOW - REVIEW_MS })).toBe(false);
+    expect(is({ finishSteps: { verdict: "failed" } as never })).toBe(false);
+    // The box's own look at another run is that run's business.
+    expect(is({ finishSteps: { verdict: "passed" } as never, reviewOf: "run-b" } as never)).toBe(false);
+  });
+
+  it("keeps everything unfinished under Working, a team's members only in their team", () => {
+    const g = groups({
+      runs: [run("run-live", { status: "running" }), run("run-queue", { status: "queued" }), run("run-held", { status: "paused" }), run("run-draft", { status: "draft" }), run("run-member", { status: "running", team: { id: "team-a", role: "worker", taskId: "t1" } as never })],
+      teams: [team("team-a"), team("team-q", { status: "queued" })],
+      starts: [{ id: "run-live", projectId: "site" }, { id: "run-soon", projectId: "site" }] as never,
+    });
+    expect(ids(g.working.runs)).toEqual(["run-live", "run-queue", "run-held", "run-draft"]);
+    expect(ids(g.working.teams)).toEqual(["team-a", "team-q"]);
+    // A start whose run is listed already is that run, once.
+    expect(ids(g.working.starts)).toEqual(["run-soon"]);
+    expect(countOf(g).working).toBe(7);
+  });
+
+  it("counts under Done what was asked for, not the box's own looks and the members", () => {
+    const g = groups({ runs: [run("run-a"), run("run-look", { reviewOf: "run-a" } as never), run("run-m", { team: { id: "team-a", role: "worker", taskId: "t1" } as never })], teams: [team("team-a", { status: "failed" as never })] });
+    expect(ids(g.done.runs)).toEqual(["run-a", "run-look", "run-m"]);
+    expect(countOf(g).done).toBe(2);
+  });
+
+  it("files a question by what it is about: a member's under its team, a cleared run's under the project it names, a stranger's nowhere", () => {
+    const all = work({ runs: [run("run-m", { projectId: null, directory: "/srv/copies/t1", team: { id: "team-a", role: "worker", taskId: "t1" } as never })], teams: [team("team-a")] });
+    expect(itemOfDecision({ runId: "run-m", teamId: null }, all)?.id).toBe("team-a");
+    expect(projectOfDecision({ runId: "run-m", teamId: null, projectId: null }, all)).toBe(SITE);
+    expect(projectOfDecision({ runId: "run-gone", teamId: null, projectId: "site" }, all)).toBe(SITE);
+    expect(projectOfDecision({ runId: "run-gone", teamId: null, projectId: "elsewhere" }, all)).toBeNull();
+    expect(ids(groups({ decisions: [asked("dec-x", { runId: "run-gone" })] }, null).waiting)).toEqual(["dec-x"]);
+    expect(groups({ decisions: [asked("dec-x", { runId: "run-gone" })] }).waiting).toEqual([]);
+  });
+});
+
+describe("the talk", () => {
+  const item = (r: Run): Item => ({ kind: "run", id: r.id, run: r });
+
+  it("is read off the records, oldest first: what the owner asked, the job, and what it was told", () => {
+    const told = run("run-a", { source: "owner", startedAt: 100, status: "running", messages: [{ id: "m1", from: "owner", text: "Larger", at: 150, deliveredAt: null }, { id: "m2", from: "box", text: "a note of the box", at: 160, deliveredAt: 160 }] } as never);
+    const turns = turnsOf([item(told), item(run("run-b", { startedAt: 50 }))], [], (r) => r.task);
+    expect(turns.map((x) => x.key)).toEqual(["job-run-b", "you-run-a", "job-run-a", "m1"]);
+    expect(turns[3]).toMatchObject({ who: "you", text: "Larger", to: "Task run-a", unread: true });
+  });
+
+  it("drops this window's own copy of what is on record by now, and keeps the rest", () => {
+    const said = [{ key: "s1", at: 90, who: "you" as const, text: "Build it", ref: "run-a" }, { key: "s2", at: 95, who: "box" as const, text: "Not taken", bad: true }];
+    expect(turnsOf([], said, () => "").map((x) => x.key)).toEqual(["s1", "s2"]);
+    expect(turnsOf([item(run("run-a", { source: "owner", startedAt: 100 }))], said, () => "").map((x) => x.key)).toEqual(["s2", "you-run-a", "job-run-a"]);
+  });
+
+  it("tells what came of a finished job by its report's first sentence, without its marks", () => {
+    const of = (summary: string | null, more = {}) => (turnsOf([item(run("run-a", { summary, ...more }))], [], () => "")[0] as { text: string | null }).text;
+    expect(of("# Result\n\n- **The toggle** is in the `header`.\nMore.")).toBe("The toggle is in the header.");
+    expect(of(null)).toBeNull();
+    expect(of("half done", { status: "running" })).toBeNull();
+  });
+});
+
+describe("what a message is", () => {
+  it("knows a question by its mark, and what a short one asks of the records, in English and Bulgarian", () => {
+    expect(isQuestion("What waits on me? ")).toBe(true);
+    expect(isQuestion("いつ終わる？")).toBe(true);
+    expect(isQuestion("Build it")).toBe(false);
+    expect(["How many tokens did it use?", "What waits on me?", "What is working?", "What is ready?", "Why is it blue?"].map(askedAbout)).toEqual(["tokens", "waits", "works", "ready", null]);
+    expect(["Колко токена похарчи?", "Какво чака от мен?", "Какво работи сега?", "Кое е готово?"].map(askedAbout)).toEqual(["tokens", "waits", "works", "ready"]);
+    // A long sentence is not a question to the records, whatever words are in it.
+    expect(askedAbout("Can you make the page that is ready for the shop look a little warmer?")).toBeNull();
+  });
+
+  it("sees several jobs in a list or a row of three, not in one sentence", () => {
+    expect(isBig("- a page\n- a mail")).toBe(true);
+    expect(isBig("Add a comment box, send a mail, list the newest ones")).toBe(true);
+    expect(isBig("Make the red buttons larger and rounder")).toBe(false);
+  });
+
+  it("finds the job at work a sentence is about by one of its longer words, else none", () => {
+    const jobs = [run("run-a", { task: "Draw the harbour map" }), run("run-b", { task: "Translate the menu" })];
+    expect(aboutJob("Make the harbour larger", jobs)?.id).toBe("run-a");
+    expect(aboutJob("Make the map larger", jobs)).toBeNull();
+    // Every sentence in "Harbour guide" may say harbour: that alone names no job.
+    expect(aboutJob("Make the harbour larger", jobs, "Harbour guide")).toBeNull();
+    expect(aboutJob("Translate the harbour page", jobs, "Harbour guide")?.id).toBe("run-b");
+  });
+});

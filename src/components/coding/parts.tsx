@@ -192,10 +192,11 @@ export function TeamLine({ app, team, project }: { app: App; team: TeamView; pro
   const { c, a, p } = app;
   const { done, total } = teamCount(team);
   const where = project ? c.projects.find((x) => teamBelongsTo(team, x))?.name : null;
+  const runOf = (id: string) => c.runs.find((r) => r.id === id), models = teamModelIds(team, runOf);
   const wall = team.metrics?.wallMs ?? 0, over = !isTeamActive(team.status) && team.status !== "queued";
   return (
     <Job
-      mark={<AgentsMark source={{ kind: "team", team }} runOf={(id) => c.runs.find((r) => r.id === id)} />} title={taskTitle(team.goal, 120)} testId={`coding-team-row-${team.id}`} openId={`coding-team-row-open-${team.id}`} data={{ "data-item": team.id, "data-team-id": team.id, "data-status": team.status }}
+      mark={<AgentsMark source={{ kind: "team", team }} runOf={runOf} />} title={taskTitle(team.goal, 120)} testId={`coding-team-row-${team.id}`} openId={`coding-team-row-open-${team.id}`} data={{ "data-item": team.id, "data-team-id": team.id, "data-status": team.status }}
       tag={team.pr && <Tag>{t("codingAgent.viewPr", { n: team.pr.number })}</Tag>}
       status={<TeamStatus team={team} testId={`coding-team-row-status-${team.id}`} />}
       says={
@@ -203,6 +204,7 @@ export function TeamLine({ app, team, project }: { app: App; team: TeamView; pro
           {where && <>{where} · </>}<span data-testid={`coding-team-row-shape-${team.id}`}>{shapeName(t, { kind: "team", team }) ?? t("codingAgent.app.team")}</span>
           {total > 0 && <span data-testid={`coding-team-row-tasks-${team.id}`}> · {t("codingAgent.app.parts", { done, total })}</span>}
           {over && <> · {timeAgo(team.updatedAt ?? team.createdAt, t)}{wall > 0 && <> · {spell(wall, locale)}</>}</>}
+          {models.length > 0 && <> · <ModelName ids={models} testId={`coding-team-row-model-${team.id}`} /></>}
         </>
       }
       far={!over && total > 0 ? (done / total) * 100 : null}

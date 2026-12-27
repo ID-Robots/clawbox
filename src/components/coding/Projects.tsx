@@ -16,10 +16,24 @@ import Standing from "./Standing";
 /** How many projects the page lists before "Show all". */
 const FIRST = 6;
 
-/** The first page: the projects, each a line that says what waits in it and opens its conversation; under them what belongs to none, and everything that is finished. */
-export default function Projects({ app, work, removed, onSeen }: { app: App; work: Work; /** Where the last removed project went: kept here, because that path is the undo. */ removed: { folder: string; trashPath: string } | null; onSeen: () => void }) {
+const Create = ({ app }: { app: App }) => { const { t } = useT(); return app.ask ? <Button kind="main" icon="add" onClick={() => app.ask?.()} testId="coding-agent-new">{t("codingAgent.createNewProject")}</Button> : null; };
+
+/** The first page's name and its gear. Also over a page that is not read yet, or cannot be: the settings are always in reach. */
+export function Head({ app }: { app: App }) {
   const { t } = useT();
-  const { c, p, ask, standalone } = app;
+  const gear = t("codingAgent.openSettings");
+  return (
+    <PageHeader
+      title={t("codingAgent.app.projects")} about={app.c.status && t("codingAgent.app.projectsAbout")}
+      action={<Buttons>{app.c.projects.length > 0 && <Create app={app} />}<Button only kind="quiet" icon="settings" onClick={() => app.p.showSettings(null)} aria-label={gear} title={gear} testId="coding-agent-settings-open" /></Buttons>}
+    />
+  );
+}
+
+/** The first page: the projects, each a line that says what waits in it and opens its conversation; under them what belongs to none, and everything that is finished. */
+export default function Projects({ app, work, removed, onSeen, finished, onFinished }: { app: App; work: Work; /** Where the last removed project went: kept here, because that path is the undo. */ removed: { folder: string; trashPath: string } | null; onSeen: () => void; /** The fold at the end, open or shut. */ finished: boolean; onFinished: (open: boolean) => void }) {
+  const { t } = useT();
+  const { c, p, standalone } = app;
   const [all, setAll] = useState(false);
   const [find, setFind] = useState("");
   const rows = c.projects.map((project) => {
@@ -30,15 +44,9 @@ export default function Projects({ app, work, removed, onSeen }: { app: App; wor
   }).sort((a, b) => Number(b.n.waiting > 0) - Number(a.n.waiting > 0) || Number(b.live) - Number(a.live));
   const word = find.trim().toLocaleLowerCase();
   const found = word ? rows.filter(({ project: x }) => `${x.name} ${x.folder}`.toLocaleLowerCase().includes(word)) : rows;
-  const create = ask && <Button kind="main" icon="add" onClick={() => ask()} testId="coding-agent-new">{t("codingAgent.createNewProject")}</Button>;
-  const gear = t("codingAgent.openSettings");
   const loose = groupWork(workOf(work, null), work, c.now), k = countOf(loose), any = work.runs.length + work.teams.length > 0;
   return (
     <>
-      <PageHeader
-        title={t("codingAgent.app.projects")} about={t("codingAgent.app.projectsAbout")}
-        action={<Buttons>{c.projects.length > 0 && create}<Button only kind="quiet" icon="settings" onClick={() => p.showSettings(null)} aria-label={gear} title={gear} testId="coding-agent-settings-open" /></Buttons>}
-      />
       <Standing app={app} />
       {standalone && <Note live={false} testId="coding-agent-new-needs-desktop">{t("codingAgent.newNeedsDesktop")}</Note>}
       {removed && (
@@ -47,7 +55,7 @@ export default function Projects({ app, work, removed, onSeen }: { app: App; wor
         </Note>
       )}
       {c.projects.length === 0 ? (
-        <State icon="folder_open" title={t(c.projectsDir ? "codingAgent.app.noProjects" : "codingAgent.app.noFolder")} testId="coding-agent-projects-empty-panel" action={c.projectsDir ? create : <Button kind="main" onClick={() => p.showSettings(null, "folder")}>{t("codingAgent.app.chooseFolder")}</Button>}>
+        <State icon="folder_open" title={t(c.projectsDir ? "codingAgent.app.noProjects" : "codingAgent.app.noFolder")} testId="coding-agent-projects-empty-panel" action={c.projectsDir ? <Create app={app} /> : <Button kind="main" onClick={() => p.showSettings(null, "folder")}>{t("codingAgent.app.chooseFolder")}</Button>}>
           <span data-testid="coding-agent-projects-empty">{c.projectsDir ? t("codingAgent.noProjects", { folder: c.projectsDir }) : t("codingAgent.projectFolderUnset")}</span>
         </State>
       ) : (
@@ -77,7 +85,7 @@ export default function Projects({ app, work, removed, onSeen }: { app: App; wor
           <Overview app={app} project={null} groups={loose} />
         </section>
       )}
-      {(any || c.projects.length > 0) && <Fold bare icon="task_alt" title={t("codingAgent.app.allFinished")} about={t("codingAgent.app.allFinishedAbout")} testId="coding-agent-finished" buttonTestId="coding-agent-finished-open">
+      {(any || c.projects.length > 0) && <Fold bare open={finished} onToggle={onFinished} icon="task_alt" title={t("codingAgent.app.allFinished")} about={t("codingAgent.app.allFinishedAbout")} testId="coding-agent-finished" buttonTestId="coding-agent-finished-open">
         <div className="co-page"><History app={app} find={any} project={null} runs={work.runs.filter((r) => isSettled(r.status))} teams={work.teams.filter((x) => !isTeamActive(x.status) && x.status !== "queued")} /></div>
       </Fold>}
     </>

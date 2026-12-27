@@ -82,7 +82,7 @@ export default function ProjectPage({ app, project, work, opened, back, narrow }
   return (
     <div className="co-project" data-testid="coding-agent-project-page" ref={root} onKeyDown={keys}>
       <header className="co-head co-project-head">
-        <ProjectMark project={project} />
+        <ProjectMark project={project} big />
         <div>
           <h2 className="k-title" title={project.name}>{project.name}</h2>
           <p className="co-tags" data-testid="coding-agent-project-pills">
@@ -95,7 +95,7 @@ export default function ProjectPage({ app, project, work, opened, back, narrow }
         </div>
         <Buttons>
           {!front && <Button small onClick={() => p.showPane(true)} testId="coding-pane-open">{overview}{waits > 0 && <Tag tone="warn">{waits}<span className="k-sr"> {t("codingAgent.app.waiting")}</span></Tag>}</Button>}
-          {opens && <Button only={narrow} small={!narrow} kind={narrow ? "quiet" : undefined} icon="open_in_new" onClick={() => void a.openOrAdd(project)} aria-label={open} title={open} testId="coding-agent-project-open">{open}</Button>}
+          {opens && <Button only={!front} small={front} kind={narrow ? "quiet" : undefined} icon="open_in_new" onClick={() => void a.openOrAdd(project)} aria-label={open} title={open} testId="coding-agent-project-open">{front && open}</Button>}
           <Button only kind="quiet" icon="settings" onClick={() => p.showSettings(project.directory)} aria-label={gear} title={gear} testId="coding-agent-project-settings" />
         </Buttons>
       </header>

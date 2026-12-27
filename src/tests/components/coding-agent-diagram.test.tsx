@@ -1,6 +1,6 @@
 /**
- * The agent chart (src/components/CodingAgentDiagram.tsx) and the home's
- * live charts (CodingAgentLiveAgents.tsx): nodes from a board and from a run,
+ * The agent chart (src/components/CodingAgentDiagram.tsx) and a project's
+ * Working group (CodingAgentLiveAgents.tsx): nodes from a board and from a run,
  * each a button with its full name; the arrow keys between them; a click,
  * Enter or Space opening what the agent does NOW — for a worker, a reviewer,
  * the planner, a helper and a task nobody has taken — and the open panel
@@ -13,6 +13,7 @@ import { CODING_PROVIDER_NAME_KEY } from "@/lib/coding-provider";
 import CodingAgentDiagram, { AgentsMark, DiagramDetails, SHEET_BELOW, type DiagramRun } from "@/components/CodingAgentDiagram";
 import CodingAgentLiveAgents, { RunAgentsDiagram } from "@/components/CodingAgentLiveAgents";
 import type { TeamView } from "@/components/CodingTeamPage";
+import { TeamLine, type App } from "@/components/coding/parts";
 import { OPEN_CHAT_EVENT } from "@/lib/ui-events";
 import { MACHINE_LINE } from "@/lib/coding-agent-graph";
 
@@ -495,29 +496,24 @@ describe("the chart of one run", () => {
   });
 });
 
-describe("home: the agents first", () => {
+describe("a project's Working group: who works, one line each", () => {
   const SOLO_LIVE = run("run-solo0002", { status: "running", completedAt: null, task: "Fix the login form", progress: ["$ bun test"] });
 
-  it("draws a team at work as a card with the real chart, compact, and a solo run without helpers as a plain row; a team's runs only inside its card", () => {
+  it("draws a team and a solo run at work as one row each, its agents small on it and no chart under it; a team's runs only in its team", () => {
     const teamRun = { ...RUNS["run-work0002"], team: { id: TEAM.id, role: "worker" as const, taskId: "t2" } };
     const onOpenTeam = vi.fn();
     render(<CodingAgentLiveAgents runs={[SOLO_LIVE, teamRun]} teams={[TEAM]} onOpenRun={vi.fn()} onOpenTeam={onOpenTeam} />);
     const section = screen.getByTestId("coding-agent-live-agents");
     expect(section).toHaveAttribute("data-live", "2");
     const card = screen.getByTestId(`coding-agent-live-team-${TEAM.id}`);
-    expect(card).toHaveAttribute("data-shape", "team");
-    // ONE rendering of the chart on the card, the compact geometry, no legend
-    // and no figure chips (the heading says the tasks).
-    const chart = within(card).getByTestId(`coding-agent-live-chart-${TEAM.id}`);
-    expect(chart).toHaveAttribute("data-compact", "true");
-    expect(within(card).getAllByTestId("coding-agent-node").length).toBeGreaterThan(3);
-    expect(within(card).queryByTestId(`coding-agent-live-chart-${TEAM.id}-legend`)).toBeNull();
+    // The one large chart is on the page the row opens (CodingTeamPage), so no
+    // node, no legend and no figure chips here.
+    expect(within(card).queryAllByTestId("coding-agent-node")).toHaveLength(0);
     expect(within(card).queryByTestId("coding-agent-diagram-figures")).toBeNull();
     expect(within(card).getByTestId(`coding-agent-live-open-team-${TEAM.id}`)).toHaveTextContent("Build the invoice app");
     // The solo run is a row, its one agent small on it, with its Now line.
     const row = screen.getByTestId("coding-agent-live-run-run-solo0002");
-    expect(row).toHaveAttribute("data-plain", "true");
-    expect(row).not.toHaveAttribute("data-shape");
+    expect(within(row).queryAllByTestId("coding-agent-node")).toHaveLength(0);
     expect(within(row).getByTestId("coding-agent-mark")).toHaveAttribute("data-agents", "1");
     expect(within(row).getByTestId("coding-agent-live-shape-run-solo0002")).toHaveTextContent(t("codingAgent.shape.one"));
     // The team's has the whole plan: hidden from assistive tech, as its name beside it says it.
@@ -532,42 +528,34 @@ describe("home: the agents first", () => {
     expect(onOpenTeam).toHaveBeenCalledTimes(1);
   });
 
-  it("draws a solo run that sent helpers out as a compact chart card, and queued teams and runs as rows with their place in line", () => {
+  it("draws a solo run with the helpers it sent out small on its row, and queued teams and runs under it, marked Next, with their place in line", () => {
     const withHelpers = run("run-help0001", { status: "running", completedAt: null, activeSubagents: [{ type: "Explore", description: "Map the folder", startedAt: NOW - 30_000 }] });
     const queuedRun = { ...run("run-wait0001", { status: "queued", completedAt: null, task: "Waiting run" }), queued: { position: 2 } };
     const queuedTeam = { ...TEAM, id: "team-wait0001", status: "queued" as const, queuePosition: 1, tasks: [], runs: [] };
     render(<CodingAgentLiveAgents runs={[withHelpers, queuedRun]} teams={[queuedTeam]} onOpenRun={vi.fn()} onOpenTeam={vi.fn()} />);
-    expect(screen.getByTestId("coding-agent-live-run-run-help0001")).toHaveAttribute("data-shape", "run");
-    expect(screen.getByTestId("coding-agent-live-chart-run-help0001")).toHaveAttribute("data-compact", "true");
-    expect(screen.getByTestId("coding-agent-live-team-team-wait0001")).toHaveAttribute("data-queued", "true");
-    expect(screen.getByTestId("coding-agent-live-team-team-wait0001")).toHaveTextContent(t("codingAgent.team.queuePosition", { n: 1 }));
-    expect(screen.getByTestId("coding-agent-live-run-run-wait0001")).toHaveAttribute("data-queued", "true");
-    expect(screen.getByTestId("coding-agent-live-run-run-wait0001")).toHaveTextContent(t("codingAgent.team.queuePosition", { n: 2 }));
-    expect(screen.queryByTestId("coding-agent-live-queued")).toBeNull();
+    const helped = screen.getByTestId("coding-agent-live-run-run-help0001");
+    expect(within(helped).getByTestId("coding-agent-mark")).toHaveAttribute("data-agents", "2");
+    expect(helped).not.toHaveTextContent(t("codingAgent.app.nextTag"));
+    const team = screen.getByTestId("coding-agent-live-team-team-wait0001"), waiting = screen.getByTestId("coding-agent-live-run-run-wait0001");
+    expect(team).toHaveAttribute("data-queued", "true");
+    expect(team).toHaveTextContent(t("codingAgent.team.queuePosition", { n: 1 }));
+    expect(team).toHaveTextContent(t("codingAgent.app.nextTag"));
+    expect(waiting).toHaveAttribute("data-queued", "true");
+    expect(waiting).toHaveTextContent(t("codingAgent.team.queuePosition", { n: 2 }));
+    expect(waiting).toHaveTextContent(t("codingAgent.app.nextTag"));
     expect(screen.getByTestId("coding-agent-live-agents")).toHaveAttribute("data-queued", "2");
+    // Queued work stands under Working, after what works.
+    expect([...document.querySelectorAll("[data-item]")].map((x) => x.getAttribute("data-item"))).toEqual(["run-help0001", "team-wait0001", "run-wait0001"]);
   });
 
-  it("shows the newest that was as one row when nothing is at work, and one sentence with the way to the chat when there was nothing", () => {
+  it("says nothing when nothing is at work: what is over stands under Done, and an empty project is the conversation's to say", () => {
     const old = run("run-old00001", { task: "An older run", completedAt: NOW - 5_000_000 });
     const settledTeam = { ...TEAM, status: "done" as const, updatedAt: NOW - 1_000 };
-    const onAsk = vi.fn();
-    const view = render(<CodingAgentLiveAgents runs={[old]} teams={[settledTeam]} onOpenRun={vi.fn()} onOpenTeam={vi.fn()} onAsk={onAsk} />);
-    expect(screen.getByTestId("coding-agent-live-agents")).toHaveAttribute("data-live", "0");
-    const row = screen.getByTestId(`coding-agent-live-team-${TEAM.id}`);
-    expect(row).toHaveAttribute("data-plain", "true");
-    expect(within(row).queryByTestId(`coding-agent-live-chart-${TEAM.id}`)).toBeNull();
+    const view = render(<CodingAgentLiveAgents runs={[old]} teams={[settledTeam]} onOpenRun={vi.fn()} onOpenTeam={vi.fn()} />);
+    expect(screen.queryByTestId("coding-agent-live-agents")).toBeNull();
     expect(screen.queryByTestId("coding-agent-live-run-run-old00001")).toBeNull();
-    view.rerender(<CodingAgentLiveAgents runs={[]} teams={[]} onOpenRun={vi.fn()} onOpenTeam={vi.fn()} onAsk={onAsk} />);
-    const empty = screen.getByTestId("coding-agent-live-empty");
-    expect(empty).toHaveTextContent(t("codingAgent.app.nothingTitle"));
-    expect(empty).toHaveTextContent("Say what you want in the chat");
-    // No drawing: the delegation art went with the fake team chart.
-    expect(empty.querySelector("svg")).toBeNull();
-    fireEvent.click(within(empty).getByTestId("coding-agent-live-ask"));
-    expect(onAsk).toHaveBeenCalledTimes(1);
-    // On the standalone page there is no chat to hand to: the sentence alone.
     view.rerender(<CodingAgentLiveAgents runs={[]} teams={[]} onOpenRun={vi.fn()} onOpenTeam={vi.fn()} />);
-    expect(screen.queryByTestId("coding-agent-live-ask")).toBeNull();
+    expect(screen.queryByTestId("coding-agent-live-agents")).toBeNull();
   });
 
   it("opens a live run's page from its row", () => {
@@ -724,7 +712,7 @@ describe("the model each agent runs on (the owner, 2026-11-01)", () => {
     expect(helper.querySelector('[data-testid="coding-agent-node-model"]')).toBeNull();
   });
 
-  it("names the model on home's plain rows: a run's, and a team's distinct ones", () => {
+  it("names the model on a run's row", () => {
     const solo = run("run-solo0004", { status: "running", completedAt: null, task: "Fix the login form", requestedModel: "gpt-6-astra" });
     render(<CodingAgentLiveAgents runs={[solo]} teams={[]} onOpenRun={vi.fn()} onOpenTeam={vi.fn()} />);
     expect(screen.getByTestId("coding-agent-live-model-run-solo0004")).toHaveTextContent("GPT 6 Astra");
@@ -737,7 +725,10 @@ describe("the model each agent runs on (the owner, 2026-11-01)", () => {
       { id: "run-work0001", role: "worker", taskId: "t1", model: "claude-sonnet-5" },
       { id: "run-work0002", role: "worker", taskId: "t2", model: "claude-sonnet-5" },
     ] };
-    render(<CodingAgentLiveAgents runs={[]} teams={[settled]} onOpenRun={vi.fn()} onOpenTeam={vi.fn()} />);
+    // Its row stands under Ready or Done; one at work names them the same way.
+    render(<TeamLine app={{ c: { runs: [], projects: [] }, a: {}, p: {} } as unknown as App} team={settled} />);
+    expect(screen.getByTestId(`coding-team-row-model-${TEAM.id}`)).toHaveTextContent("Sonnet 5, Opus 5.5");
+    render(<CodingAgentLiveAgents runs={[]} teams={[{ ...settled, status: "working" }]} onOpenRun={vi.fn()} onOpenTeam={vi.fn()} />);
     expect(screen.getByTestId(`coding-agent-live-model-${TEAM.id}`)).toHaveTextContent("Sonnet 5, Opus 5.5");
   });
 });

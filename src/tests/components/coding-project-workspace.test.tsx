@@ -1,6 +1,6 @@
 /**
  * The project page's workspace (src/components/CodingProjectWorkspace.tsx):
- * Activity · Files · Changes with no inputs (2026-10-30). The folder as a
+ * Files · Changes with no inputs. The folder as a
  * tree read through the tree route, one file beside it READ-ONLY (editing
  * belongs to the Files app, which Open in Files points at the folder), and
  * what changed — the working tree or one commit, stepped with Newer / Older
@@ -121,44 +121,31 @@ beforeEach(() => { calls = []; });
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("the tabs", () => {
-  it("opens on Activity when the host hands one — Activity, Files, Changes, three tabs and no Team tab — and on Files otherwise", async () => {
+  it("opens on Files, with two tabs — Files and Changes: what was Activity is the project page's own overview — and no input on either", async () => {
     stubDevice();
-    const { unmount } = render(
-      <CodingProjectWorkspace query="projectId=site" live={false} activity={<div data-testid="activity-pane" />} activityLive />,
-    );
+    render(<CodingProjectWorkspace query="projectId=site" live={false} />);
     await screen.findByTestId("coding-agent-workspace");
     const tabs = screen.getAllByRole("tab").map((tab) => tab.getAttribute("data-testid"));
-    expect(tabs).toEqual(["coding-agent-workspace-runs", "coding-agent-workspace-files", "coding-agent-workspace-changes"]);
-    const activity = screen.getByTestId("coding-agent-workspace-runs");
-    expect(activity).toHaveAttribute("aria-selected", "true");
-    // Something in it is at work: the tab says so in words, not in a dot.
-    expect(activity).toHaveTextContent(t("codingAgent.app.activityLive"));
-    expect(screen.getByTestId("activity-pane").closest("[role=tabpanel]")).not.toHaveAttribute("hidden");
-    // No Setup tab, no Runs tab, no Team tab (a team is a row in Activity and
-    // a page of its own since 2026-10-30): notes and tools are folds on the page.
+    expect(tabs).toEqual(["coding-agent-workspace-files", "coding-agent-workspace-changes"]);
+    expect(screen.getByTestId("coding-agent-workspace-files")).toHaveAttribute("aria-selected", "true");
+    // No Setup tab, no Runs tab, no Team tab (runs and teams are rows in the
+    // overview, and open there): notes and tools are in the project's Context.
     expect(screen.queryByTestId("coding-agent-workspace-setup")).toBeNull();
     expect(screen.queryByTestId("coding-agent-workspace-team")).toBeNull();
+    expect(screen.queryByTestId("coding-agent-workspace-runs")).toBeNull();
     // Zero inputs on every tab.
-    fireEvent.click(screen.getByTestId("coding-agent-workspace-files"));
     await screen.findByTestId("coding-agent-file-tree");
     fireEvent.click(screen.getByTestId("coding-agent-workspace-changes"));
     await screen.findByTestId("coding-agent-change-a.txt");
     expect(document.querySelectorAll("input, textarea, select")).toHaveLength(0);
-    unmount();
-
-    stubDevice();
-    render(<CodingProjectWorkspace query="projectId=site" live={false} />);
-    await screen.findByTestId("coding-agent-workspace");
-    expect(screen.getAllByRole("tab")).toHaveLength(2);
-    expect(screen.getByTestId("coding-agent-workspace-files")).toHaveAttribute("aria-selected", "true");
   });
 
   it("follows a tab the host asks for after mount — a run's See the diff opening Changes", async () => {
     stubDevice();
-    const { rerender } = render(<CodingProjectWorkspace query="projectId=site" live={false} activity={<div />} />);
+    const { rerender } = render(<CodingProjectWorkspace query="projectId=site" live={false} />);
     await screen.findByTestId("coding-agent-workspace");
-    expect(screen.getByTestId("coding-agent-workspace-runs")).toHaveAttribute("aria-selected", "true");
-    rerender(<CodingProjectWorkspace query="projectId=site" live={false} activity={<div />} initialTab="changes" />);
+    expect(screen.getByTestId("coding-agent-workspace-files")).toHaveAttribute("aria-selected", "true");
+    rerender(<CodingProjectWorkspace query="projectId=site" live={false} initialTab="changes" />);
     expect(screen.getByTestId("coding-agent-workspace-changes")).toHaveAttribute("aria-selected", "true");
     expect(screen.getByTestId("coding-agent-changes").closest("[role=tabpanel]")).not.toHaveAttribute("hidden");
   });

@@ -33,7 +33,7 @@ import type { Project } from "./coding/model";
 import { Questions } from "./coding/Overview";
 import { runTitle, TroubleNote, type App } from "./coding/parts";
 import ProjectPage, { type Opened } from "./coding/ProjectPage";
-import Projects from "./coding/Projects";
+import Projects, { Head } from "./coding/Projects";
 import RunPage from "./coding/RunPage";
 import Settings from "./coding/Settings";
 import Tell from "./coding/Tell";
@@ -59,6 +59,8 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   /** The project whose Delete dialog is open, and where the last removed one went. */
   const [deleting, setDeleting] = useState<Project | null>(null);
   const [removed, setRemoved] = useState<{ folder: string; trashPath: string } | null>(null);
+  /** Whether the list of everything finished stands open: a task opened from it leads back to it as it was. */
+  const [finished, setFinished] = useState(false);
   // What did not work is said at the top of whichever page is up, and brought on screen: a button far down a page is no closer to it.
   const said = useRef<HTMLDivElement>(null);
   useEffect(() => { if (a.trouble) said.current?.scrollIntoView?.({ block: "nearest" }); }, [a.trouble]);
@@ -126,6 +128,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
         {a.trouble && <div ref={said} className="co-trouble"><TroubleNote trouble={a.trouble} /></div>}
         {/* A later read that failed: what stands here may be old. The settings say so of themselves. */}
         {c.unread && c.status && at !== "settings" && <Note tone="warn" title={t("codingAgent.app.noAnswer")} testId="coding-agent-stale" action={<Button small icon="refresh" onClick={() => { void c.load(); }}>{t("codingAgent.app.again")}</Button>}>{t("codingAgent.app.noAnswerAbout")}</Note>}
+        {at !== "settings" && !fresh && !project && !opened && <Head app={app} />}
         {/* The settings read for themselves, and hold what is there without the status: GitHub, the rules, the secrets. */}
         {at === "settings" ? <Settings app={app} onDelete={setDeleting} />
           : c.loading ? <Loading label={t("codingAgent.app.reading")} rows={4} />
@@ -133,7 +136,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
               : fresh ? <CodingAgentSetupWizard status={c.status} onDone={() => { void c.load(); }} />
                 : project ? <ProjectPage key={project.directory} app={app} project={project} work={work} opened={opened} back={step} narrow={narrow} />
                   : opened ? <>{asks.length > 0 && <Questions app={app} decisions={asks} inItem />}{opened.page}</>
-                    : <Projects app={app} work={work} removed={removed} onSeen={() => setRemoved(null)} />}
+                    : <Projects app={app} work={work} removed={removed} onSeen={() => setRemoved(null)} finished={finished} onFinished={setFinished} />}
       </AppFrame>
       {/* Beside the frame, not in its page: a removal shuts the project's page, and the dialog has yet to say where the folder went. */}
       {deleting && (
