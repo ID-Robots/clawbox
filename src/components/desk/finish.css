@@ -31,6 +31,8 @@ html[data-desk="classic"]:root {
   [data-desk-part="menu"] > button:not(.text-red-400):not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) > [data-glyph] { color: var(--now-row-mark) !important; }
   [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) .ml-auto { color: inherit; opacity: 0.8; }
   [data-desk-part="menu"] > button.text-red-400:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { background: linear-gradient(#d3322f, #b51f22); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28); color: #ffffff; }
+  /* The keys can move on while the pointer rests on another row, which keeps the fill: the row Enter presses is ringed then. */
+  [data-desk-part="menu"]:has(> button:hover) > button:focus-visible:not(:hover) { outline: 2px solid var(--dk-accent); outline-offset: -2px; }
   [data-desk-part="menu"] > button:not(:disabled):active { filter: brightness(0.94); }
 
   /* ── Power menu ── */

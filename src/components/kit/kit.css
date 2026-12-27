@@ -173,6 +173,7 @@ html[data-desk-theme="light"] .k {
 .k-box { display: flex; align-items: center; min-width: 0; min-height: 40px; border-radius: var(--k-r); background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-well-edge), var(--k-well-in); transition: box-shadow 120ms; }
 .k-box:focus-within { box-shadow: inset 0 0 0 1px var(--k-focus), 0 0 0 3px color-mix(in srgb, var(--k-focus) 24%, transparent), var(--k-well-in); }
 .k-box[data-bad] { box-shadow: inset 0 0 0 1px var(--k-bad), var(--k-well-in); }
+.k-box[data-bad]:focus-within { box-shadow: inset 0 0 0 1px var(--k-bad), 0 0 0 2px var(--k-focus), var(--k-well-in); }
 .k-box :is(input, textarea) { flex: 1; min-width: 0; width: 100%; padding: 9px 12px; border: 0; outline: none !important; background: none; }
 .k-box textarea { min-height: 84px; resize: vertical; line-height: 1.5; }
 .k-box ::placeholder { color: var(--k-ink-3); opacity: 1; }
@@ -261,6 +262,8 @@ html[data-desk-theme="light"] .k-tag[data-tone="good"] { color: color-mix(in srg
 .k-btn[aria-disabled="true"] { opacity: 0.6; cursor: default; }
 .k-fold-under { margin-top: 24px; } .k-plate.k-fold:has(+ .k-fold-under) > button[aria-expanded="true"] { border-radius: var(--k-r-plate); }
 .k-fold-body { border-top: 1px solid var(--k-line); }
+/* Kept in a shut fold for the browser's search (hidden="until-found"): that takes the content away, not the box around it. */
+.k-plate.k-plate > .k-fold-body[hidden], .k-fold-body[hidden], .k-fold-under[hidden] { margin: 0; border: 0; }
 .k-pop { position: absolute; z-index: 60; min-width: 200px; max-height: 300px; overflow-y: auto; padding: 5px; border-radius: var(--k-r-pop); background: var(--k-pop); box-shadow: var(--k-pop-shadow); }
 .k-pop > button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 6px 10px; border: 0; border-radius: var(--k-r-in); background: none; color: var(--k-ink); font-weight: 500; text-align: start; cursor: pointer; }
 .k-pop > button > .k-i { font-size: 18px; color: var(--k-ink-3); }
