@@ -19,7 +19,7 @@ import { CodingDecisionNotice, DECISIONS_ROUTE, readDecisionNotice, type Decisio
 import ApprovalsApp, { ApprovalsBadge, useApprovalsCount } from "@/components/ApprovalsApp";
 import { OPEN_SYSTEM_SETTINGS, toastDetailForNotice } from "@/lib/notify-action";
 import { boxNowMs, noteBoxClock } from "@/lib/box-clock";
-import { MASCOT_DONE_KEY, MASCOT_MOVE_EVENT, MASCOT_MOVE_FRESH_MS, MASCOT_REFUSED_KEY, type MascotMove, type MascotMoveDetail } from "@/lib/mascot-move";
+import { MASCOT_ANSWER, MASCOT_MOVE_EVENT, MASCOT_MOVE_FRESH_MS, type MascotMove, type MascotMoveDetail } from "@/lib/mascot-move";
 import { useAutoHide } from "@/lib/use-auto-hide";
 import { useDesktopFileDrag } from "@/lib/use-desktop-file-drag";
 import { useWhatsNew } from "@/lib/use-whats-new";
@@ -3693,8 +3693,8 @@ function ChromeDesktopInner() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            key: answer === "done" ? MASCOT_DONE_KEY : MASCOT_REFUSED_KEY,
-            value: JSON.stringify({ cmd: action.cmd, why: answer }),
+            key: "ui:pending-action",
+            value: JSON.stringify({ type: MASCOT_ANSWER, cmd: action.cmd, why: answer }),
           }),
         }).catch(() => { /* the tool then says no desktop answered */ });
       }

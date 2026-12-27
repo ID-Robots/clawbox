@@ -14,7 +14,7 @@ import { json, LIST_MAX_CHARS, text, type Registrar } from "../lib/register";
 import { INSTALLED_APP_ID_RE, zBool, zConfirm, zEnumOf, zInstalledAppId, zInt, zOptText, zSlug, zText } from "../lib/schema";
 import { builtInApps, desktopChromeAvailable, openedAppNotice, UNKNOWN_HARNESS_NOTE, type McpContext } from "../lib/context";
 import { HARNESS_ONLY_APP_IDS, isInstalledAppVisible } from "../../src/lib/desktop-app-editions";
-import { MASCOT_DONE_KEY, MASCOT_MOVE_WAIT_MS, MASCOT_MOVES, MASCOT_REFUSED_KEY, type MascotMove, type MascotRefusal } from "../../src/lib/mascot-move";
+import { MASCOT_ANSWER, MASCOT_MOVE_WAIT_MS, MASCOT_MOVES, type MascotMove, type MascotRefusal } from "../../src/lib/mascot-move";
 import type { InstalledHermesSkill } from "../../src/lib/hermes-skills";
 import { appStyleById, appStyleLabel, DEFAULT_APP_STYLE_ID, resolveAppStyleId, unknownAppStyleMessage } from "../../src/lib/app-styles";
 
@@ -33,14 +33,14 @@ const MASCOT_REFUSED: Record<MascotRefusal, [message: string, next: string]> = {
   held: ["The user is holding the mascot right now, so it did not move.", "Tell the user; try again when they ask."],
 };
 
-/** The desktop's answer to move `cmd` under `key`, when it is there. */
-async function mascotAnswer(key: string, cmd: string): Promise<MascotRefusal | "done" | null> {
-  const body = await apiGet<{ value?: unknown }>("/setup-api/kv", { query: { key }, timeoutMs: 5_000 }).catch(() => null);
+/** What the open desktops answered to move `cmd` so far. */
+async function mascotAnswers(cmd: string): Promise<Array<MascotRefusal | "done">> {
+  const body = await apiGet<{ value?: unknown }>("/setup-api/kv", { query: { key: "ui:pending-actions" }, timeoutMs: 5_000 }).catch(() => null);
   try {
-    const answer = JSON.parse(String(body?.value)) as { cmd?: unknown; why?: MascotRefusal | "done" } | null;
-    return answer?.cmd === cmd ? answer?.why ?? null : null;
+    const ring = JSON.parse(String(body?.value)) as Array<{ type?: unknown; cmd?: unknown; why: MascotRefusal | "done" }>;
+    return ring.filter((a) => a.type === MASCOT_ANSWER && a.cmd === cmd).map((a) => a.why);
   } catch {
-    return null;
+    return [];
   }
 }
 
@@ -443,10 +443,10 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
       let refused: MascotRefusal | null = null;
       while (Date.now() < until) {
         await new Promise((r) => setTimeout(r, 400));
-        if (await mascotAnswer(MASCOT_DONE_KEY, cmd)) return text(MASCOT_DONE[to]);
-        if (refused) continue;
-        const why = await mascotAnswer(MASCOT_REFUSED_KEY, cmd);
-        if (why && why !== "done") refused = why;
+        for (const why of await mascotAnswers(cmd)) {
+          if (why === "done") return text(MASCOT_DONE[to]);
+          refused ??= why;
+        }
       }
       if (refused) throw new ToolError("CONFLICT", ...MASCOT_REFUSED[refused]);
       throw new ToolError(

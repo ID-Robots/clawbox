@@ -1,7 +1,7 @@
 /**
  * `ui_mascot_move` (mcp/tools/desktop.ts, TASK-4068): the tool puts a move on
  * the ring and says it happened only once a desktop answered. The device is a
- * stub: /setup-api/kv with whatever the desktops wrote.
+ * stub: the notice ring of /setup-api/kv, with what the desktops put on it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,7 +11,7 @@ vi.mock("../../../mcp/lib/api", () => ({ apiGet, apiPost, apiTry, API_BASE: "htt
 import type { McpContext } from "../../../mcp/lib/context";
 import { captureRegistrar, type CallOutcome } from "../helpers/mcp-registrar";
 import { registerDesktopTools } from "../../../mcp/tools/desktop";
-import { MASCOT_DONE_KEY, MASCOT_MOVE_FRESH_MS, MASCOT_REFUSED_KEY } from "@/lib/mascot-move";
+import { MASCOT_MOVE_FRESH_MS } from "@/lib/mascot-move";
 
 const ctx = (edition: "openclaw" | "hermes"): McpContext => ({
   edition, install: edition, appHarness: edition, profile: "full",
@@ -24,22 +24,22 @@ function harness(edition: "openclaw" | "hermes" = "openclaw") {
   return h;
 }
 
-let kv: Record<string, string> = {};
+let ring: Record<string, unknown>[] = [];
 /** Each open desktop: how long until it answers, and what. */
-let desktops: Array<{ after: number; key: string; why: string }> = [];
+let desktops: Array<{ after: number; why: string }> = [];
 let pushed: Record<string, unknown>[] = [];
 
 beforeEach(() => {
   vi.useFakeTimers();
-  kv = {}; desktops = []; pushed = [];
+  ring = []; desktops = []; pushed = [];
   apiPost.mockReset().mockImplementation(async (_path: string, body: { key: string; value: string }) => {
     expect(body.key).toBe("ui:pending-action");
     const action = JSON.parse(body.value) as Record<string, unknown>;
     pushed.push(action);
-    for (const d of desktops) setTimeout(() => { kv[d.key] = JSON.stringify({ cmd: action.cmd, why: d.why }); }, d.after);
+    for (const d of desktops) setTimeout(() => { ring.push({ type: "mascot_moved", cmd: action.cmd, why: d.why }); }, d.after);
     return {};
   });
-  apiGet.mockReset().mockImplementation(async (_path: string, opts: { query: { key: string } }) => ({ value: kv[opts.query.key] ?? null }));
+  apiGet.mockReset().mockImplementation(async (_path: string, opts: { query: { key: string } }) => ({ value: opts.query.key === "ui:pending-actions" ? JSON.stringify(ring) : null }));
 });
 afterEach(() => { vi.useRealTimers(); });
 
@@ -65,7 +65,7 @@ describe("ui_mascot_move", () => {
 
   for (const [to, said] of [["left", /left end/], ["right", /right end/], ["middle", /middle/], ["stop", /stopped/]] as const) {
     it(`${to}: success only after a desktop answered`, async () => {
-      desktops = [{ after: 1900, key: MASCOT_DONE_KEY, why: "done" }];
+      desktops = [{ after: 1900, why: "done" }];
       const { out, ms } = await move(to, to === "left" ? "hermes" : "openclaw");
       expect(pushed).toHaveLength(1);
       expect(pushed[0]).toMatchObject({ type: "mascot_move", to });
@@ -77,15 +77,25 @@ describe("ui_mascot_move", () => {
   }
 
   it("takes one desktop's yes over another's no, whichever came first", async () => {
-    desktops = [{ after: 300, key: MASCOT_REFUSED_KEY, why: "absent" }, { after: 5900, key: MASCOT_DONE_KEY, why: "done" }];
+    desktops = [{ after: 300, why: "absent" }, { after: 5900, why: "done" }];
     expect((await move("left")).out.isError).toBe(false);
-    desktops = [{ after: 300, key: MASCOT_DONE_KEY, why: "done" }, { after: 310, key: MASCOT_REFUSED_KEY, why: "hidden" }];
+    desktops = [{ after: 300, why: "done" }, { after: 310, why: "hidden" }];
     expect((await move("left")).out.isError).toBe(false);
+  });
+
+  it("each of two calls at once finds its own answer", async () => {
+    desktops = [{ after: 300, why: "done" }];
+    const tools = harness();
+    const calls = ["left", "stop"].map((to) => tools.call("ui_mascot_move", { to }));
+    await vi.advanceTimersByTimeAsync(20_000);
+    const [left, stop] = await Promise.all(calls);
+    expect(left.isError ? left.error.message : left.text).toMatch(/left end/);
+    expect(stop.isError ? stop.error.message : stop.text).toMatch(/stopped/);
   });
 
   for (const [why, said] of [["hidden", /hidden/], ["absent", /no mascot/], ["held", /holding/]] as const) {
     it(`says plainly when the mascot is ${why}`, async () => {
-      desktops = [{ after: 500, key: MASCOT_REFUSED_KEY, why }];
+      desktops = [{ after: 500, why }];
       const { out, ms } = await move("right");
       expect(out.isError && out.error.message).toMatch(said);
       expect(out.isError && out.error.message).toMatch(/not move|nothing moved/);
@@ -96,7 +106,7 @@ describe("ui_mascot_move", () => {
   }
 
   it("says plainly when no desktop is open, and is not fooled by the last move's answer", async () => {
-    kv[MASCOT_DONE_KEY] = JSON.stringify({ cmd: "an older move", why: "done" });
+    ring.push({ type: "mascot_moved", cmd: "an older move", why: "done" });
     const { out, ms } = await move("stop");
     expect(out.isError && out.error.message).toMatch(/no open desktop answered/);
     expect(ms).toBeGreaterThanOrEqual(MASCOT_MOVE_FRESH_MS + 1000);
