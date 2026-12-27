@@ -721,7 +721,7 @@ describe("Settings → Voice → Calls", () => {
     used.unmount();
 
     // A service in trouble is no news to an owner who did not choose it.
-    for (const none of [undefined, null, { ...clawboxAi, available: false, reason: "try_later" }]) {
+    for (const none of [undefined, null, { ...clawboxAi, available: false, reason: "try_later" as const }]) {
       readiness = { clawboxAi: none };
       const today = render(<CallSettings />);
       await waitFor(() => expect(screen.getByTestId("call-readiness").textContent).toContain("Ready"));
