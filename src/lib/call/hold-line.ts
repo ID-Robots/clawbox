@@ -8,9 +8,19 @@ const LIVE_PATH = "/setup-api/call/live";
 /** After a failure, and never sooner than this after an answer that came back at once. */
 const RETRY_MS = 1_500;
 
-/** Returns what tells the box that the call is over: to be called once the microphone is off. */
-export function holdCallLine(call: { callId: string; sessionKey: string }, onEndAsked: () => void): () => void {
+/**
+ * `onEndAsked` ends the call, or answers false: it goes on, and the box is told.
+ * Returns what tells the box that the call is over: to be called once the microphone is off.
+ */
+export function holdCallLine(call: { callId: string; sessionKey: string }, onEndAsked: () => boolean): () => void {
   const over = new AbortController();
+  // `keepalive`: a page that is closing still gets its word out.
+  const tell = (stays: boolean) => Promise.resolve(fetch(LIVE_PATH, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ callId: call.callId, ...(stays ? { stays } : {}) }),
+    keepalive: true,
+  })).catch(() => { /* the box notices by itself a few seconds later */ });
   void (async () => {
     while (!over.signal.aborted) {
       const askedAt = Date.now();
@@ -18,7 +28,11 @@ export function holdCallLine(call: { callId: string; sessionKey: string }, onEnd
         const res = await fetch(`${LIVE_PATH}?${new URLSearchParams(call)}`, { cache: "no-store", signal: over.signal });
         const said = res.ok ? ((await res.json()) as { end?: unknown }) : null;
         if (over.signal.aborted) return;
-        if (said?.end === true) { onEndAsked(); return; }
+        if (said?.end === true) {
+          if (onEndAsked()) return;
+          await tell(true);
+          continue;
+        }
         if (said && Date.now() - askedAt >= RETRY_MS) continue;
       } catch { /* the box is busy, or the call is over */ }
       await new Promise((resolve) => { setTimeout(resolve, RETRY_MS); });
@@ -26,12 +40,6 @@ export function holdCallLine(call: { callId: string; sessionKey: string }, onEnd
   })();
   return () => {
     over.abort();
-    // `keepalive`: a page that is closing still gets its word out.
-    void Promise.resolve(fetch(LIVE_PATH, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ callId: call.callId }),
-      keepalive: true,
-    })).catch(() => { /* the box notices by itself a few seconds later */ });
+    void tell(false);
   };
 }

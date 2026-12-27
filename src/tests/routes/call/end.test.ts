@@ -22,7 +22,7 @@ function hold(callId: string, headers: Record<string, string> = {}) {
     .then(async (res) => { asked.answer = await res.json(); });
   return asked;
 }
-const over = (callId: string) => POST(new Request("https://box.example/setup-api/call/live", { method: "POST", headers: SITE, body: JSON.stringify({ callId }) }));
+const over = (callId: string, stays?: true) => POST(new Request("https://box.example/setup-api/call/live", { method: "POST", headers: SITE, body: JSON.stringify({ callId, stays }) }));
 function end(authorization = "Bearer assistant") {
   const asked = { status: 0, answer: undefined as Record<string, unknown> | undefined };
   void END(new Request("https://box.example/setup-api/call/end", { method: "POST", headers: { host: "box.example", authorization }, body: "{}" }))
@@ -87,6 +87,24 @@ describe("ending the call that is up", () => {
     await over(LAPTOP);
     await pass();
     expect(asked.answer).toEqual({ ended: true, already: false });
+  });
+
+  it("says at once that the page keeps its call after a mere goodbye, and can ask it again", async () => {
+    hold(LAPTOP);
+    await pass();
+    const asked = end();
+    await pass();
+    await over(LAPTOP, true);
+    const page = hold(LAPTOP);
+    await pass();
+    expect(asked.answer).toEqual({ ended: false, reason: "only_goodbye" });
+    expect(page.answer, "it is still up, and not asked twice").toBeUndefined();
+    const again = end();
+    await pass();
+    expect(page.answer).toEqual({ end: true });
+    await over(LAPTOP);
+    await pass();
+    expect(again.answer).toEqual({ ended: true, already: false });
   });
 
   it("ends neither of two calls on two screens", async () => {

@@ -460,7 +460,8 @@ asking several questions.
 `/setup-api/call/end`, which asks the one page holding the call and waits up to
 8 s for that page's word that its microphone is off: only then does the tool say
 the call has ended. No call, calls on two screens, or no word from the page is an
-error that names the call's End button.
+error that names the call's End button. After nothing but a goodbye the page
+keeps its call, and the error has the assistant ask the owner.
 
 `call_ring({ about, kind, topic })` rings the owner (TASK-4064): their open
 ClawBox pages show an incoming call with that one line, and Answer, Later and

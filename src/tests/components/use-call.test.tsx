@@ -447,7 +447,7 @@ describe("the call's sounds", () => {
 describe("asked to end the call", () => {
   /** A page whose box can ask it for the end, and that hears back when it is over. */
   function lined() {
-    const box = { asked: null as { callId: string; sessionKey: string } | null, end: () => {}, over: vi.fn() };
+    const box = { asked: null as { callId: string; sessionKey: string } | null, end: () => true, over: vi.fn() };
     const rig = setup();
     rig.host.holdLine = (call, onEndAsked) => { box.asked = call; box.end = onEndAsked; return () => { box.over(liveTracks().length); }; };
     return { ...rig, box };
@@ -509,6 +509,33 @@ describe("asked to end the call", () => {
     await pass(CALL_GOODBYE_MS);
     expect(rig.result.current.state.phase).toBe("listening");
     expect(mics[0].tracks[0].enabled).toBe(true);
+  });
+
+  it("not by an assistant that takes a goodbye for a request; by the owner's answer to it, though that says goodbye too", async () => {
+    const rig = lined();
+    await rig.press();
+    const said = (role: "user" | "assistant", transcript: string) => act(() => peers[0].event({ type: "turn.done", turn: { role, transcript } }));
+    const asked = () => { let ends: boolean | undefined; act(() => { ends = rig.box.end(); }); return ends; };
+    said("user", "OK, Mum, bye-bye.");
+    said("user", "See you tomorrow.");
+    said("assistant", "Goodbye!");
+    expect(asked()).toBe(false);
+    // Asked again for the same words, it is the same answer.
+    expect(asked()).toBe(false);
+    await pass(CALL_GOODBYE_MS);
+    expect(mics[0].tracks[0].enabled).toBe(true);
+    expect(rig.box.over).not.toHaveBeenCalled();
+    said("assistant", "Do you want me to end the call?");
+    said("user", "No, not yet.");
+    said("assistant", "Fine.");
+    said("user", "Bye, Dad!");
+    expect(asked()).toBe(false);
+    said("assistant", "Shall I end the call?");
+    said("user", "Yes, bye.");
+    expect(asked()).toBe(true);
+    await pass(CALL_GOODBYE_MS + 100);
+    expect(rig.result.current.state.phase).toBe("ended");
+    expect(liveTracks()).toHaveLength(0);
   });
 
   it("while still connecting: at once", async () => {

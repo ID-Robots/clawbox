@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { hasOwnerSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
-import { callOver, holdCall } from "@/lib/call/open-calls";
+import { callOver, callStays, holdCall } from "@/lib/call/open-calls";
 
 export const dynamic = "force-dynamic";
 
@@ -38,12 +38,13 @@ export async function GET(request: Request) {
   return NextResponse.json(await holdCall(callId, sessionKey, request.signal), { headers: NO_STORE });
 }
 
-/** POST /setup-api/call/live {callId} → the page's word that its call is over and its microphone off. */
+/** POST /setup-api/call/live {callId} → the page's word that its call is over and its microphone off; with `stays`, that it does not end it as asked. */
 export async function POST(request: Request) {
   const refused = await refusal(request);
   if (refused) return refused;
-  const body = (await request.json().catch(() => null)) as { callId?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { callId?: unknown; stays?: unknown } | null;
   if (typeof body?.callId !== "string" || !CALL_ID_RE.test(body.callId)) return badRequest();
-  callOver(body.callId);
+  if (body.stays === true) callStays(body.callId);
+  else callOver(body.callId);
   return NextResponse.json({ ok: true }, { headers: NO_STORE });
 }

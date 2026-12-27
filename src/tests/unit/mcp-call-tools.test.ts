@@ -54,6 +54,11 @@ describe("call_end", () => {
     expect(answer).toMatchObject({ isError: true, error: { code, message: expect.stringMatching(message), next: expect.stringMatching(/End button/) } });
   });
 
+  it("has the owner asked after a mere goodbye", async () => {
+    apiPost.mockResolvedValue({ ended: false, reason: "only_goodbye" });
+    expect(await harness().call("call_end", {})).toMatchObject({ isError: true, error: { code: "CONFLICT", message: expect.stringMatching(/stays open/), next: expect.stringMatching(/Ask the owner/) } });
+  });
+
   it("fails the same way when the box does not answer", async () => {
     apiPost.mockImplementation(async (_path, _body, options: { onTimeout: { message: string; next: string } }) => {
       throw new ToolError("TIMEOUT", options.onTimeout.message, options.onTimeout.next);

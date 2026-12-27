@@ -29,7 +29,8 @@ interface OpenCall {
   /** Answers the request the page is waiting on. */
   answer: ((end: boolean) => void) | null;
   endAsked: boolean;
-  onOver: Set<() => void>;
+  /** The page's word on an end it was asked for: its call is over, or goes on. */
+  onWord: Set<(ended: boolean) => void>;
 }
 
 const key: unique symbol = Symbol.for("clawbox.open-calls");
@@ -60,7 +61,7 @@ export function holdCall(callId: string, sessionKey: string, signal: AbortSignal
   const up = openCalls().length;
   let call = book.open.get(callId);
   if (signal.aborted || (!call && up >= MAX_OPEN)) return Promise.resolve({ end: false });
-  if (!call) book.open.set(callId, call = { sessionKey, seenAt: Date.now(), answer: null, endAsked: false, onOver: new Set<() => void>() });
+  if (!call) book.open.set(callId, call = { sessionKey, seenAt: Date.now(), answer: null, endAsked: false, onWord: new Set<(ended: boolean) => void>() });
   // The same page asking again: its earlier request is one nobody reads.
   call.answer?.(false);
   if (call.endAsked) return Promise.resolve({ end: true });
@@ -87,13 +88,21 @@ export function callOver(callId: string): void {
   book.open.delete(callId);
   book.overAt = Date.now();
   call.answer?.(false);
-  for (const heard of call.onOver) heard();
+  for (const heard of call.onWord) heard(true);
+}
+
+/** The page's word that it does not end its call: the owner only said goodbye. */
+export function callStays(callId: string): void {
+  const call = book.open.get(callId);
+  if (!call) return;
+  call.endAsked = false;
+  for (const heard of call.onWord) heard(false);
 }
 
 export type EndCallAnswer =
   /** `already`: it had ended by itself, or by the owner's hand, a moment before. */
   | { ended: true; already: boolean }
-  | { ended: false; reason: "no_call" | "several_calls" | "not_confirmed" };
+  | { ended: false; reason: "no_call" | "several_calls" | "not_confirmed" | "only_goodbye" };
 
 /** Ask the page that holds the call to end it, and wait for its word that it has. */
 export async function endCall(waitMs = CALL_END_WAIT_MS): Promise<EndCallAnswer> {
@@ -105,13 +114,14 @@ export async function endCall(waitMs = CALL_END_WAIT_MS): Promise<EndCallAnswer>
   // Two screens in two calls: which one was meant is not known here, and the wrong one is not a guess to make.
   if (another) return { ended: false, reason: "several_calls" };
   call.endAsked = true;
-  const confirmed = await new Promise<boolean>((resolve) => {
-    const heard = () => { clearTimeout(timer); resolve(true); };
-    const timer = setTimeout(() => { call.onOver.delete(heard); resolve(false); }, waitMs);
-    call.onOver.add(heard);
+  const ended = await new Promise<boolean | null>((resolve) => {
+    const heard = (word: boolean | null) => { clearTimeout(timer); call.onWord.delete(heard); resolve(word); };
+    const timer = setTimeout(() => heard(null), waitMs);
+    call.onWord.add(heard);
     call.answer?.(true);
   });
-  if (confirmed) return { ended: true, already: false };
+  if (ended) return { ended: true, already: false };
+  if (ended === false) return { ended: false, reason: "only_goodbye" };
   // The assistant now says it did not work: a page that comes back later must not make that untrue.
   call.endAsked = false;
   return { ended: false, reason: "not_confirmed" };

@@ -77,6 +77,42 @@ const QUOTED_RE = /["“”„«»「」『』《》]/u;
 /** "No, hang up": the answer to "anything else?". Only with its comma: without one it is Bulgarian or Spanish for "don't". */
 const LEADING_NO_RE = /^\s*(?:no|nope|не|nein|non|nee|nej|いいえ|不)\s*[,.!、，。]\s*/u;
 
+/** One sentence without its case, punctuation and, in Japanese and Chinese, spaces. */
+function bare(sentence: string): string {
+  const words = sentence.replace(/[^\p{L}\p{M}\p{N}']+/gu, " ").trim();
+  return CJK_RE.test(words) ? words.replace(/ /g, "") : words;
+}
+
+const FAREWELL_RE = new RegExp(
+  "(?<!\\p{L})(?:bye|good ?bye|good ?night|see (?:you|ya)|take care|farewell|talk (?:to you )?(?:later|soon)"
+  + "|чао|довиждане|лека (?:нощ|вечер)|до (?:утре|скоро|после)|бай бай"
+  + "|tschü(?:ss|ß|s)|ciao|auf wieder(?:sehen|hören)|bis (?:morgen|bald|später|dann)|gute nacht"
+  + "|adi[óo]s|cha[ou]|hasta (?:mañana|luego|pronto)|buenas noches|nos vemos"
+  + "|au revoir|à (?:demain|bientôt|plus)|bonne (?:nuit|soirée)"
+  + "|arrivederci|a (?:domani|presto|dopo)|buona ?notte|ci vediamo"
+  + "|doe[ig]|tot (?:ziens|morgen|straks|later|snel)|welterusten"
+  + "|hej ?då|adjö|god natt|vi (?:ses|hörs))(?!\\p{L})"
+  + "|さようなら|さよなら|バイバイ|じゃあね|またね|また明日|おやすみ|再见|再見|拜拜|晚安|明天见|明天見",
+  "u",
+);
+/** The beginnings of the words for ending a call, in any of the languages: with one of them it is the assistant's to judge. */
+const ENDING_RE = new RegExp(
+  "(?<!\\p{L})(?:end|clos|hang|disconnect|stop|finish|cut|terminat|leave|затв|приключ|прек|спр|свърш|край|beend|leg|aufleg|trenn|schlie|schluss"
+  + "|cuelg|colg|cort|cierr|cerr|termin|acab|desconect|raccroch|coup|ferm|arrêt|déconnect|chiud|riagg|riatt|stacc|ophang|opgehang|beëind|sluit|verbreek|afsluit"
+  + "|lägg|avslut|avbryt|stäng|koppl|slut)|切|終|挂|掛|结束|結束|关|關|断|斷",
+  "u",
+);
+
+/**
+ * "OK, Mum, bye-bye, see you tomorrow": a goodbye, perhaps to somebody in the
+ * room, with no word about ending anything. An assistant that takes it for a
+ * request (one did, on a board, though it is told not to) is refused.
+ */
+export function saysOnlyGoodbye(words: string): boolean {
+  const said = bare(words.normalize("NFC").toLowerCase());
+  return FAREWELL_RE.test(said) && !ENDING_RE.test(said);
+}
+
 /** One finished utterance of the owner's: is it, as a whole, the request to end the call? */
 export function asksToEndCall(utterance: string): boolean {
   // Words in quotation marks are somebody's, not the request itself.
@@ -88,8 +124,7 @@ export function asksToEndCall(utterance: string): boolean {
     .replace(/[’‘ʼ]/g, "'")
     // Not at a colon or a comma: "the mail says: hang up" stays one sentence, and is no request.
     .split(/[.!?…。！？\n]+/u)
-    .map((sentence) => sentence.replace(/claw ?box/g, " ").replace(/[^\p{L}\p{M}\p{N}']+/gu, " ").trim())
-    .map((sentence) => (CJK_RE.test(sentence) ? sentence.replace(/ /g, "") : sentence))
+    .map((sentence) => bare(sentence.replace(/claw ?box/g, " ")))
     .filter(Boolean);
   const isRequest = (sentence: string) => RULES.some((rule) => rule.request.test(sentence));
   return sentences.some(isRequest) && sentences.every((sentence) => isRequest(sentence) || RULES.some((rule) => rule.polite.test(sentence)));
