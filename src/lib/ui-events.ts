@@ -343,11 +343,42 @@ export function dispatchFixError(ctx: FixErrorContext): void {
 
 export interface ChatMessageDetail {
   text: string;
+  /** Where the chat cannot send it now, it stands in the message box (src/lib/use-kept-message.ts). */
+  keep?: true;
 }
 
 export function dispatchChatMessage(text: string): void {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent<ChatMessageDetail>(CHAT_MESSAGE_EVENT, { detail: { text } }));
+}
+
+/** What `/app/settings` hands to `/app/clawbox`, taken once by the chat there. */
+const ASKED_IN_CHAT_KEY = "clawbox-ask-in-chat";
+
+/**
+ * Open the chat and send `text` as the person's message; where it cannot go now
+ * it is in the message box. On an app's own page there is no chat beside it, so
+ * the chat's own page opens with it.
+ */
+export function askInChat(text: string): void {
+  if (typeof window === "undefined") return;
+  if (onStandaloneAppPage()) {
+    try { window.sessionStorage.setItem(ASKED_IN_CHAT_KEY, text); } catch { /* the chat opens without it */ }
+    window.location.assign(standaloneAppHref("clawbox"));
+    return;
+  }
+  window.dispatchEvent(new CustomEvent<ChatMessageDetail>(CHAT_MESSAGE_EVENT, { detail: { text, keep: true } }));
+}
+
+/** The words `askInChat` left for this page, taken exactly once. */
+export function takeAskedInChat(): string | null {
+  try {
+    const text = window.sessionStorage.getItem(ASKED_IN_CHAT_KEY);
+    window.sessionStorage.removeItem(ASKED_IN_CHAT_KEY);
+    return text;
+  } catch {
+    return null;
+  }
 }
 
 /**

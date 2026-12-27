@@ -125,6 +125,7 @@ import { useReplySuggestions, type ReplySuggestion, type ReplySuggestionSource }
 import { useDraftWaiting } from '@/lib/chat-email-draft'
 import { samePlainData } from '@/lib/same-plain-data'
 import { RecordingClock, SpeakingReplyLabel, TurnClock } from '@/components/ChatStatusClocks'
+import { useKeptMessage } from '@/lib/use-kept-message'
 import { ChatConnectingState, ChatEmptyState, ChatReadingState, ChatRestoreRunsChip, ChatSpinner, ChatStatusLine } from '@/components/ChatStates'
 import { ChatImagePreview } from '@/components/ChatImagePreview'
 // The live final, the pushed append and the history merge, written once for
@@ -7624,6 +7625,18 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   }, [queuedSends, droppedStashes])
   useEffect(() => () => {
     revokePreviews([...queuedPreviewUrlsRef.current].map(previewUrl => ({ previewUrl })))
+  // Asked for from elsewhere on the desktop: shown at the bottom, where its reply comes.
+  const keepMessage = useKeptMessage({
+    ready: harnessLoaded && status === 'connected' && goneRole === null,
+    opening: goneRole === null && (!harnessLoaded || (!everConnected && status === 'connecting')),
+    input,
+    setInput,
+    send: useCallback((text: string) => {
+      setQueuedSends(prev => [...prev, { id: uuid(), text, attachments: [] }])
+      scrollToBottom()
+    }, [scrollToBottom]),
+  })
+
   }, [])
 
   // Fix-My-Error: queue an investigation prompt for the agent. Mark the
@@ -7635,6 +7648,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     const handler = (e: Event) => {
       const ctx = (e as CustomEvent<FixErrorContext>).detail
       if (!ctx?.message) return
+      if (keep) return keepMessage(text.trim())
       greetedRef.current = true
       setQueuedSends(prev => [...prev, { id: uuid(), text: buildFixErrorPrompt(ctx), attachments: [] }])
       // Asked for from elsewhere on the desktop: the owner is not reading here.
@@ -7642,7 +7656,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     }
     window.addEventListener(FIX_ERROR_EVENT, handler)
     return () => window.removeEventListener(FIX_ERROR_EVENT, handler)
-  }, [scrollToBottom, pinned])
+  }, [scrollToBottom, pinned, keepMessage])
 
   // A message handed over by another app — the Coding Agent's New wizard —
   // goes through the SAME queue as a fix-error prompt, and for the same
@@ -7652,7 +7666,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   useEffect(() => {
     if (pinned) return
     const handler = (e: Event) => {
-      const text = (e as CustomEvent<ChatMessageDetail>).detail?.text
+      const { text, keep } = (e as CustomEvent<ChatMessageDetail>).detail ?? {}
       if (typeof text !== 'string' || !text.trim()) return
       greetedRef.current = true
       setQueuedSends(prev => [...prev, { id: uuid(), text: text.trim(), attachments: [] }])

@@ -35,7 +35,8 @@ import { ChatConnectionLine } from '@/components/ChatConnectionLine'
 import { ChatProgressCard } from '@/components/ChatProgressCard'
 // One message row, one preview and one set of states for both chats.
 import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
-import { ChatImagePreview } from '@/components/ChatImagePreview'
+import { ChatAttachedPicture, ChatImagePreview } from '@/components/ChatImagePreview'
+import { useKeptMessage } from '@/lib/use-kept-message'
 import { ChatConnectingState, ChatEmptyState, ChatReadingState, ChatRestoreRunsChip, ChatSpinner, ChatStatusLine } from '@/components/ChatStates'
 import { OwnTurnClock } from '@/components/ChatStatusClocks'
 import { stopSpokenReply } from '@/lib/spoken-reply-playback'
@@ -45,7 +46,7 @@ import { useChatToolCalls, ToolCallPills, toolCallRecord } from '@/lib/chat-tool
 import { isCodingAgentTool, isCodingStartTool } from '@/lib/use-coding-agent-activity'
 import { isClawdleTool } from '@/lib/clawdle/use-clawdle-chat-cards'
 import { cardsForChat, CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
-import { CHAT_ATTACH_EVENT, CHAT_MESSAGE_EVENT, onProvidersChanged, onStandaloneAppPage, type ChatAttachDetail, type ChatMessageDetail } from '@/lib/ui-events'
+import { CHAT_ATTACH_EVENT, CHAT_MESSAGE_EVENT, onProvidersChanged, onStandaloneAppPage, takeAskedInChat, type ChatAttachDetail, type ChatMessageDetail } from '@/lib/ui-events'
 import { LocalAiLeanNote, chatOnLocalAi } from '@/components/LocalAiChatBanner'
 import { HERMES_LOCAL_REASONING_PROVIDER } from '@/lib/hermes-reasoning'
 import { useChatFullscreen, useChatTextScale, usePhoneViewport } from '@/lib/use-chat-phone-layout'
@@ -2105,6 +2106,20 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     await sendTurn(text, staged)
   }, [input, sending, openQuestion, wsRequest, pendingAttachments, sendTurn])
 
+  const keepMessage = useKeptMessage({
+    ready: status === 'connected' && !sending && !openQuestion && !withdrawing,
+    opening: !everConnected && status === 'connecting',
+    input,
+    setInput,
+    send: useCallback((text: string) => { void sendTurn(text, []) }, [sendTurn]),
+  })
+  // What Settings on its own page asked for (askInChat).
+  useEffect(() => {
+    const asked = takeAskedInChat()
+    if (asked) keepMessage(asked)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   // The Create card — and the Coding Agent app's hand-off buttons — send
   // their one message through CHAT_MESSAGE_EVENT, the way the mascot chat
   // takes it: into the composer, then sent on the render that sees it there
@@ -2112,14 +2127,15 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // here composed a message nobody sent.
   useEffect(() => {
     const onMessage = (e: Event) => {
-      const text = (e as CustomEvent<ChatMessageDetail>).detail?.text
+      const { text, keep } = (e as CustomEvent<ChatMessageDetail>).detail ?? {}
       if (typeof text !== 'string' || !text.trim()) return
+      if (keep) return keepMessage(text.trim())
       handoffPendingRef.current = true
       setInput(text)
     }
     window.addEventListener(CHAT_MESSAGE_EVENT, onMessage)
     return () => window.removeEventListener(CHAT_MESSAGE_EVENT, onMessage)
-  }, [])
+  }, [keepMessage])
 
   // A file handed over already staged (Clawdle's Ask in chat, CHAT_ATTACH_EVENT):
   // into this composer's attachments, unsent, the composer focused — or the

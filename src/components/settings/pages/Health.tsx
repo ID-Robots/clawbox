@@ -1,9 +1,10 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Bar, Button, Fold, Loading, Note, Pad, PageHeader, Row, Section, Segments, State } from "@/components/kit";
+import { Bar, Button, Buttons, Fold, Loading, Note, Pad, PageHeader, Row, Section, Segments, State } from "@/components/kit";
 import { durationWords } from "@/lib/duration";
 import { useT } from "@/lib/i18n";
+import FixButton from "../FixButton";
 import type { PageProps } from "../SettingsPage";
 import { barColor, diskFigure, formatBytes, formatLoad, localeFixed, temperatureColor } from "../figures";
 
@@ -42,7 +43,7 @@ export default function Health({ titleId, state, go, canGo }: PageProps) {
     <>
       {top}
       {statsFailed && <Note tone="warn">{t("set.noAnswerHint")}</Note>}
-      <Note tone={why === "calm" ? "good" : "warn"} live={false} title={t(`set.health.${why}`)} testId="settings-health-verdict" action={why === "calm" || why === "disk" || why === "heat" || !canGo("power") ? undefined : <Button small icon="restart_alt" onClick={() => go("power")}>{t("set.power.restart")}</Button>}>{t(`set.health.${why}About`)}</Note>
+      <Note tone={why === "calm" ? "good" : "warn"} live={false} title={t(`set.health.${why}`)} testId="settings-health-verdict" action={why === "calm" ? undefined : <Buttons><FixButton warning={why} state={state} small />{why !== "disk" && why !== "heat" && canGo("power") && <Button small icon="restart_alt" onClick={() => go("power")}>{t("set.power.restart")}</Button>}</Buttons>}>{t(`set.health.${why}About`)}</Note>
 
       <Section testId="settings-resources" title={t("settings.resources")}>
         <Meter name={t("set.health.processor")} percent={cpu.usage} shown={`${cpu.usage}%`} color={barColor(cpu.usage)} note={<>{cpu.cores} {t("settings.cores")} · {t("settings.load")} {cpu.loadAvg.map((one) => formatLoad(one, locale)).join(" · ")}</>} aside={cpu.model} />

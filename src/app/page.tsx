@@ -11,7 +11,7 @@ import { attachWebappAiBridge } from "@/lib/webapp-ai-bridge";
 import TierUpgradeCelebration from "@/components/TierUpgradeCelebration";
 import WhatsNewCard from "@/components/WhatsNewCard";
 import { UPDATES_APP_ID, UPDATES_SECTION, updatesIntoSettings } from "@/lib/updates-in-settings";
-import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp, handoffSettingsSection, handoffCodingDecision, notifyCodingDecisionChanged } from "@/lib/ui-events";
+import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, type ChatMessageDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp, handoffSettingsSection, handoffCodingDecision, notifyCodingDecisionChanged } from "@/lib/ui-events";
 import { OPEN_AGENT_ROLE_CHAT_EVENT } from "@/lib/agent-roles";
 import { CodingDecisionNotice, DECISIONS_ROUTE, readDecisionNotice, type DecisionNoticeView } from "@/components/CodingDecisionInbox";
 // Not split off: the desktop reads its count for the icon's badge from the
@@ -1816,7 +1816,12 @@ function ChromeDesktopInner() {
   // Open chat on skill-install, fix-error or handed-over-message events so
   // the user can watch the agent's response.
   useEffect(() => {
-    const handler = () => { setChatOpen(true); setRecentsOpen(false); };
+    const handler = (e: Event) => {
+      setChatOpen(true);
+      setRecentsOpen(false);
+      // Settings' Fix: an open chat may stand behind the window it was clicked in.
+      if ((e as CustomEvent<Partial<ChatMessageDetail> | undefined>).detail?.keep) raiseChat();
+    };
     window.addEventListener(SKILL_CHANGE_EVENT, handler);
     window.addEventListener(FIX_ERROR_EVENT, handler);
     window.addEventListener(CHAT_MESSAGE_EVENT, handler);
@@ -1832,7 +1837,7 @@ function ChromeDesktopInner() {
       window.removeEventListener(CHAT_MESSAGE_EVENT, handler);
       window.removeEventListener(OPEN_CHAT_EVENT, handler);
     };
-  }, []);
+  }, [raiseChat]);
   // Clawdle's Ask in chat: the popup opens ON TOP of the window the picture
   // came from (an open chat stayed behind it), and ChatPopup attaches it, unsent.
   useEffect(() => {
