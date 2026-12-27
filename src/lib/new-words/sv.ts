@@ -1070,6 +1070,7 @@ export const sv: Record<string, string> = {
   "codingAgent.app.tellIt": "Säg något till den",
   "codingAgent.app.askChange": "Be om en ändring",
   "codingAgent.app.askChangeAbout": "Skicka startar en ny uppgift som fortsätter från den här.",
+  "codingAgent.app.askOlderAbout": "Den här uppgiften är för gammal att fortsätta från. Skicka startar en ny i samma projekt.",
   "codingAgent.app.tellWho": "Vem som får det",
   "codingAgent.app.tellGoesTo": "Går till: {task}",
   "codingAgent.app.tellReviewer": "Granskare av {task}",

@@ -1630,6 +1630,7 @@ const table: Record<string, string> = {
   "codingAgent.app.askChange": "要求修改",
   "codingAgent.app.askChangeAbout": "发送后，会从这个任务继续开始一个新任务。",
   "codingAgent.app.askChat": "问问助手",
+  "codingAgent.app.askOlderAbout": "这个任务太旧，无法继续。发送后，会在同一个项目里开始一个新任务。",
   "codingAgent.app.askedRun": "这是你的助手要求的。",
   "codingAgent.app.askedTeam": "这是你的助手让团队做的。",
   "codingAgent.app.atWork": "正在处理",

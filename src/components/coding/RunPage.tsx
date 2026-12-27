@@ -231,6 +231,8 @@ export default function RunPage({ app, run }: { app: App; run: Run }) {
   const gone = missingProjectOf(run, c.projects, c.projectsDir);
   const working = isLive(run.status) || run.status === "queued", live = isLive(run.status), settled = isSettled(run.status);
   const started = run.status !== "draft" && run.status !== "queued";
+  // The box goes on only from a run it still lists: over an older one nothing here says it would (Tell.tsx offers a new task).
+  const listed = c.runs.some((r) => r.id === run.id);
   // A run that did not finish on its own: the reason goes first. A finished run's refusals fold away.
   const badly = !working && run.status !== "completed" && run.status !== "draft";
   const title = runTitle(t, run, all, 160), own = run.reviewOf || run.acceptanceOf || run.reviewLoopOf;
@@ -298,12 +300,12 @@ export default function RunPage({ app, run }: { app: App; run: Run }) {
           </Note>
         </div>
       )}
-      {run.ci && <CodingRunCiCard runId={run.id} ci={run.ci} settled={settled} onStarted={a.continued} runChip={(id) => chip(id, id, `coding-agent-ci-fix-chip-${id}`)} />}
+      {run.ci && <CodingRunCiCard runId={run.id} ci={run.ci} settled={settled && listed} onStarted={a.continued} runChip={(id) => chip(id, id, `coding-agent-ci-fix-chip-${id}`)} />}
     </>
   );
 
   // One orange button: the way on for a run that is held, else more of the same in the chat.
-  const on = run.status === "paused" || run.status === "gave_up" ? { id: "resume", says: t("codingAgent.resume"), go: () => a.resume(run.id) }
+  const on = !listed ? null : run.status === "paused" || run.status === "gave_up" ? { id: "resume", says: t("codingAgent.resume"), go: () => a.resume(run.id) }
     : run.status === "draft" ? { id: "start", says: t("codingAgent.startDraft"), go: () => a.start(run.id) }
       // For a failure the session can take, a ceiling; any other failed run offers nothing here.
       : run.status === "failed" && run.resumable === true ? { id: "continue", says: t("codingAgent.continueRun"), go: () => a.continueRun(run.id) } : null;
@@ -315,7 +317,7 @@ export default function RunPage({ app, run }: { app: App; run: Run }) {
         {run.status === "running" && <Button icon="pause" busy={busy} onClick={() => void a.pause(run.id)} testId={`coding-agent-pause-${run.id}`}>{t("codingAgent.pause")}</Button>}
         {run.status === "queued" && <Button icon="close" busy={busy} onClick={() => void a.cancel(run.id)} testId={`coding-agent-cancel-queued-${run.id}`} aria-label={t("codingAgent.app.cancelNamed", { task: title })}>{t("codingAgent.cancelQueued")}</Button>}
         {/* Stop belongs to a run that can still change: a live one it ends, a paused one it closes the book on; a draft offers Discard. */}
-        {isHeld(run.status) && run.status !== "gave_up" && run.status !== "queued" && (run.status === "draft"
+        {listed && isHeld(run.status) && run.status !== "gave_up" && run.status !== "queued" && (run.status === "draft"
           ? <Button icon="delete" busy={busy} onClick={() => void a.discard(run.id)} testId={`coding-agent-discard-${run.id}`}>{t("codingAgent.discardDraft")}</Button>
           : <Button icon="stop_circle" busy={busy} onClick={() => void a.stop(run.id)} testId={`coding-agent-stop-${run.id}`}>{t("codingAgent.stop")}</Button>)}
         {c.github?.connected && run.commit && <Button kind="quiet" icon="cloud_upload" busy={c.busy === `backup-${run.id}`} onClick={() => void a.backup({ projectId: run.projectId, directory: run.directory }, run.id)} testId={`coding-agent-backup-${run.id}`}>{t(c.busy === `backup-${run.id}` ? "codingAgent.backupBusy" : "codingAgent.backup")}</Button>}

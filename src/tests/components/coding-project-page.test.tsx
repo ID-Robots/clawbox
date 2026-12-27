@@ -52,11 +52,11 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 let posts: { url: string; body: Json }[];
 /** What the box holds, and how it answers a start: a test may change either while the app is up. */
-let box: { runs: Json[]; teams: Json[]; decisions: Json[]; projects: Json[]; status: Json; refuse?: { url: string; body: Json; status: number } };
+let box: { runs: Json[]; /** The older runs, past the ones the box lists. */ older: Json[]; /** `history?tokens=1`; null: it cannot be read. */ tokens: Json | null; teams: Json[]; decisions: Json[]; projects: Json[]; status: Json; refuse?: { url: string; body: Json; status: number } };
 
 function stubBox(over: Partial<typeof box> = {}) {
   posts = [];
-  box = { runs: [], teams: [], decisions: [], projects: [SITE, SHOP], status: {}, ...over };
+  box = { runs: [], older: [], tokens: null, teams: [], decisions: [], projects: [SITE, SHOP], status: {}, ...over };
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = input.toString(), path = url.split("?")[0].replace("/setup-api/coding-agent/", ""), method = init?.method ?? "GET";
     if (url === "/setup-api/chat/attachments") { posts.push({ url, body: {} }); return json({ path: "/srv/uploads/picture-1.png" }); }
@@ -81,7 +81,8 @@ function stubBox(over: Partial<typeof box> = {}) {
         maxParallelRuns: 3, teamsAtOnce: 2, teamsPerProject: "single", defaultDirectory: "/srv/projects", setupComplete: true, effort: "high", effortLevels: ["low", "high"], reviewPass: false, ...box.status,
       });
     }
-    if (path === "runs") return url.includes("history=1") ? json({ runs: [], total: 0, offset: 0 }) : json({ runs: box.runs });
+    if (path === "runs") return url.includes("history=1") ? json({ runs: box.older, total: box.older.length, offset: 0 }) : json({ runs: box.runs });
+    if (path === "history") return box.tokens ? json(box.tokens) : json({ error: "no" }, 500);
     if (path === "team") { const id = new URL(url, "http://box").searchParams.get("id"); const one = box.teams.find((x) => x.id === id); return id ? (one ? json({ team: one }) : json({ error: "no such team" }, 404)) : json({ teams: box.teams }); }
     if (path === "projects") return json({ directory: "/srv/projects", projects: box.projects });
     if (path === "decisions") return json({ decisions: box.decisions });
@@ -108,6 +109,10 @@ const says = () => screen.getByTestId("coding-write-says");
 const way = (value: string) => fireEvent.change(screen.getByTestId("coding-write-way"), { target: { value } });
 const talk = () => within(screen.getByTestId("coding-talk-log"));
 const overview = () => within(screen.getByTestId("coding-overview"));
+const openDone = async () => {
+  const fold = await screen.findByTestId("coding-overview-done-open");
+  if (fold.getAttribute("aria-expanded") !== "true") fireEvent.click(fold);
+};
 
 describe("the message box: what is said there starts over the route that was always there", () => {
   it("starts a run on a plain sentence, having said that it will", async () => {
@@ -455,6 +460,70 @@ describe("an opened row: everything about it, in the same pane", () => {
     fireEvent.click(screen.getByTestId("coding-tell-send"));
     await waitFor(() => expect(screen.getByTestId("coding-tell-said")).toHaveTextContent("The run is over."));
     expect(screen.getByTestId("coding-tell-text")).toHaveValue("One more");
+  });
+
+  it("goes on from a finished run the box still lists, and offers a new task in the project over an older one, which it cannot go on from", async () => {
+    const OLD = { ...RUN, id: "run-olde0001", task: "Paint the old gate", sessionId: "sess-old", status: "failed", resumable: true, startedAt: NOW - 90 * HOUR, completedAt: NOW - 89 * HOUR, ci: { prNumber: 7, checks: ["unit"], tests: [], files: [], excerpt: "", unread: [], attempt: 0, fixRunId: null } };
+    const LISTED = { ...OLD, id: "run-list0001", task: "Paint the new gate" };
+    stubBox({ runs: [LISTED], older: [OLD] });
+    render(<CodingAgentApp />);
+    await open();
+    await openDone();
+    fireEvent.click(await screen.findByTestId(`coding-agent-details-${LISTED.id}`));
+    const listed = await screen.findByTestId("coding-agent-run-page");
+    expect(within(listed).getByTestId(`coding-agent-continue-${LISTED.id}`)).toBeInTheDocument();
+    expect(within(listed).getByTestId("coding-agent-ci-fix")).toBeInTheDocument();
+    expect(screen.getByTestId("coding-tell-said")).toHaveTextContent(t("codingAgent.app.askChangeAbout"));
+    fireEvent.change(screen.getByTestId("coding-tell-text"), { target: { value: "Make it blue" } });
+    fireEvent.click(screen.getByTestId("coding-tell-send"));
+    await waitFor(() => expect(posted("run")).toEqual([{ task: "Make it blue", resumeRunId: LISTED.id }]));
+    await waitFor(() => expect(screen.getByTestId("coding-agent-run-page")).toHaveAttribute("data-run-id", "run-new00001"));
+
+    fireEvent.click(screen.getByTestId("coding-pane-back"));
+    fireEvent.click(await screen.findByTestId("coding-agent-show-older"));
+    fireEvent.click(await screen.findByTestId(`coding-agent-details-${OLD.id}`));
+    await waitFor(() => expect(screen.getByTestId("coding-agent-run-page")).toHaveAttribute("data-run-id", OLD.id));
+    const old = within(screen.getByTestId("coding-agent-run-page"));
+    expect(old.queryByTestId(`coding-agent-continue-${OLD.id}`)).toBeNull();
+    expect(old.getByTestId("coding-agent-run-ci")).toBeInTheDocument();
+    expect(old.queryByTestId("coding-agent-ci-fix")).toBeNull();
+    expect(screen.getByTestId("coding-tell-said")).toHaveTextContent(t("codingAgent.app.askOlderAbout"));
+    fireEvent.change(screen.getByRole("textbox", { name: t("codingAgent.app.talkEmpty") }), { target: { value: "A gate for the garden" } });
+    box.runs = box.runs.filter((r) => r.id !== "run-new00001");
+    fireEvent.click(screen.getByTestId("coding-tell-send"));
+    await waitFor(() => expect(posted("run").at(-1)).toEqual({ task: "A gate for the garden", projectId: "site" }));
+    await waitFor(() => expect(screen.getByTestId("coding-agent-run-page")).toHaveAttribute("data-run-id", "run-new00001"));
+  });
+
+  it.each(["paused", "gave_up", "draft"])("offers no way on that always fails for an older run whose folder is gone: %s", async (status) => {
+    const OLD = { ...RUN, id: "run-gone0001", task: "Paint the lost gate", sessionId: "sess-gone", status, completedAt: status === "gave_up" ? NOW - 89 * HOUR : null, startedAt: NOW - 90 * HOUR };
+    stubBox({ runs: [RUN], older: [OLD] });
+    render(<CodingAgentApp />);
+    await open();
+    await openDone();
+    fireEvent.click(await screen.findByTestId("coding-agent-show-older"));
+    await screen.findByTestId(new RegExp(`^coding-agent-(details|live-run)-${OLD.id}$`));
+    expect(screen.queryByTestId(`coding-agent-resume-${OLD.id}`)).toBeNull();
+    expect(screen.queryByTestId(`coding-agent-start-${OLD.id}`)).toBeNull();
+    fireEvent.click(overview().getByRole("button", { name: /Paint the lost gate/ }));
+    await waitFor(() => expect(screen.getByTestId("coding-agent-run-page")).toHaveAttribute("data-run-id", OLD.id));
+    for (const way of ["resume", "start", "stop", "discard"]) expect(screen.queryByTestId(`coding-agent-${way}-${OLD.id}`)).toBeNull();
+    expect(screen.getByTestId("coding-tell-said")).toHaveTextContent(t("codingAgent.app.askOlderAbout"));
+    fireEvent.change(screen.getByTestId("coding-tell-text"), { target: { value: "A gate for the garden" } });
+    fireEvent.click(screen.getByTestId("coding-tell-send"));
+    await waitFor(() => expect(posted("run")).toEqual([{ task: "A gate for the garden", projectId: "site" }]));
+    expect(posted("message")).toEqual([]);
+  });
+
+  it("lists what a run made once in the Context when it is among the older ones too", async () => {
+    stubBox({ runs: [RUN], older: [RUN] });
+    render(<CodingAgentApp />);
+    await open();
+    await openDone();
+    fireEvent.click(await screen.findByTestId("coding-agent-show-older"));
+    await waitFor(() => expect(screen.queryByTestId("coding-agent-show-older")).toBeNull());
+    fireEvent.click(screen.getByTestId("coding-pane-context"));
+    expect(await screen.findAllByTestId(`coding-project-made-${RUN.id}`)).toHaveLength(1);
   });
 
   it("shows the result, leads to the pull request and to exactly its own diff, and Back leads to the task again", async () => {

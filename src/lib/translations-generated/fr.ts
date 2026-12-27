@@ -1630,6 +1630,7 @@ const table: Record<string, string> = {
   "codingAgent.app.askChange": "Demandez une modification",
   "codingAgent.app.askChangeAbout": "L'envoi lance une nouvelle tâche qui prolonge celle-ci.",
   "codingAgent.app.askChat": "Demander à l'assistant",
+  "codingAgent.app.askOlderAbout": "Cette tâche est trop ancienne pour être prolongée. L'envoi en lance une nouvelle dans son projet.",
   "codingAgent.app.askedRun": "Votre assistant l'a demandé.",
   "codingAgent.app.askedTeam": "Votre assistant l'a demandé à une équipe.",
   "codingAgent.app.atWork": "En cours de travail",

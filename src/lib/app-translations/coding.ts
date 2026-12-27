@@ -147,6 +147,7 @@ export const codingWords = words({
   "codingAgent.app.tellIt": ["Tell it something", "Кажете му нещо"],
   "codingAgent.app.askChange": ["Ask for a change", "Поискайте промяна"],
   "codingAgent.app.askChangeAbout": ["Send starts a new task that goes on from this one.", "Ще започне нова задача, която продължава тази."],
+  "codingAgent.app.askOlderAbout": ["This task is too old to go on from. Send starts a new one in its project.", "Тази задача е твърде стара, за да се продължи. Ще започне нова в проекта ѝ."],
   "codingAgent.app.tellWho": ["Who gets it", "Кой го получава"],
   "codingAgent.app.tellGoesTo": ["Goes to: {task}", "Отива при: {task}"],
   "codingAgent.app.tellReviewer": ["Reviewer of {task}", "Проверяващ {task}"],

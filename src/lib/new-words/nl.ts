@@ -1070,6 +1070,7 @@ export const nl: Record<string, string> = {
   "codingAgent.app.tellIt": "Zeg er iets tegen",
   "codingAgent.app.askChange": "Vraag om een wijziging",
   "codingAgent.app.askChangeAbout": "Versturen start een nieuwe taak die hierop verdergaat.",
+  "codingAgent.app.askOlderAbout": "Deze taak is te oud om op verder te gaan. Versturen start een nieuwe in hetzelfde project.",
   "codingAgent.app.tellWho": "Wie krijgt het",
   "codingAgent.app.tellGoesTo": "Gaat naar: {task}",
   "codingAgent.app.tellReviewer": "Beoordelaar van {task}",

@@ -181,7 +181,7 @@ export function RunLine({ app, run, project }: { app: App; run: Run; /** Name th
           {run.permissionDenials > 0 && <span className="co-warn"> · {t("codingAgent.app.denied", { n: run.permissionDenials })}</span>}
         </span>
       }
-      {...runFar(t, locale, run, c.now)} action={<RunDo run={run} a={a} busy={c.busy === run.id} />} onOpen={() => p.showRun(run.id)}
+      {...runFar(t, locale, run, c.now)} action={c.runs.some((r) => r.id === run.id) && <RunDo run={run} a={a} busy={c.busy === run.id} />} onOpen={() => p.showRun(run.id)}
     />
   );
 }

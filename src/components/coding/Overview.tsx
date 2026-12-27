@@ -60,7 +60,7 @@ export default function Overview({ app, project, groups, elsewhere }: { app: App
           title={<Counted name={t("codingAgent.app.working")} n={n.working} />}
           runs={working.runs} teams={working.teams} starts={working.starts} all={work.runs} now={c.now} onOpenRun={p.showRun} onOpenTeam={(team) => p.showTeam(team.id)}
           runTitle={(run) => runTitle(t, run as Run, work.runs)} whereRun={project ? undefined : (run) => projectOfRun(run as Run, work)?.name} whereTeam={project ? undefined : (team) => projectOfTeam(team, c.projects)?.name}
-          runDo={(run) => <RunDo run={run} a={a} busy={c.busy === run.id} />} teamDo={(team) => <TeamDo team={team} stop={(id) => void a.stopTeam(id)} busy={c.busy === `team-${team.id}`} />}
+          runDo={(run) => c.runs.some((r) => r.id === run.id) && <RunDo run={run} a={a} busy={c.busy === run.id} />} teamDo={(team) => <TeamDo team={team} stop={(id) => void a.stopTeam(id)} busy={c.busy === `team-${team.id}`} />}
         />
         {/* With nothing else here and nothing finished, its own words say so, with the way to what is older still. */}
         {history && (alone && n.done === 0 ? history : (

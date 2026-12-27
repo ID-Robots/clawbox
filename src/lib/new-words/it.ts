@@ -1070,6 +1070,7 @@ export const it: Record<string, string> = {
   "codingAgent.app.tellIt": "Digli qualcosa",
   "codingAgent.app.askChange": "Chiedi una modifica",
   "codingAgent.app.askChangeAbout": "L'invio avvia una nuova attività che prosegue questa.",
+  "codingAgent.app.askOlderAbout": "Questa attività è troppo vecchia per proseguirla. L'invio ne avvia una nuova nel suo progetto.",
   "codingAgent.app.tellWho": "Chi lo riceve",
   "codingAgent.app.tellGoesTo": "Va a: {task}",
   "codingAgent.app.tellReviewer": "Revisore di {task}",

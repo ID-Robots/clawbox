@@ -8,9 +8,9 @@ import { taskTitle } from "@/lib/task-title";
 import type { TeamView } from "../CodingTeamPage";
 import { Button, Icon, Section, Select } from "../kit";
 import { changeDesk, useDesk } from "./desk";
-import type { Run } from "./model";
+import { runBelongsTo, type Run } from "./model";
 import { isBoxOwn, type App } from "./parts";
-import type { Trouble } from "./use-actions";
+import { targetOf, type Trouble } from "./use-actions";
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
@@ -35,6 +35,8 @@ export function memberName(t: Translate, team: TeamView, run: Run): string {
  * The message box of one job. While it can still be told something, the words go
  * to its own run, over the route that was always there; over a finished one they
  * begin the next run in the same place, which carries its session on where it can.
+ * The box goes on only from a run it still lists: over an older one they begin a
+ * new task in its project.
  */
 export default function Tell({ app, run, team }: { app: App; run?: Run; /** A team is told through a member at work: nobody else reads anything. */ team?: TeamView }) {
   const { t } = useT();
@@ -47,9 +49,11 @@ export default function Tell({ app, run, team }: { app: App; run?: Run; /** A te
   const [said, setSaid] = useState<{ says: string; bad?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   if (!to) return null;
-  const tells = holdsResumableSession(to.status);
+  const older = !c.runs.some((r) => r.id === to.id), tells = !older && holdsResumableSession(to.status);
   // What the box began itself, or a team, is that run's or that team's business: nothing is asked for on top of it once it is over.
   if (!tells && (isBoxOwn(to) || to.team || !to.sessionId)) return null;
+  const project = c.projects.find((x) => runBelongsTo(to, x));
+  if (older && !project) return null;
   const words = text.trim(), over = words.length - (tells ? MAX_RUN_MESSAGE_CHARS : c.status?.maxTaskChars ?? Infinity);
   const off = !tells && c.status !== null && (!c.status.enabled || c.status.readiness?.ready === false);
   const send = async () => {
@@ -58,8 +62,11 @@ export default function Tell({ app, run, team }: { app: App; run?: Run; /** A te
     setSaid(null);
     try {
       if (tells) {
-        const how = await a.tell(to.id, words);
-        setSaid({ says: deliveryOf(t, how) });
+        const { delivery } = await a.tell(to.id, words);
+        setSaid({ says: deliveryOf(t, delivery) });
+      } else if (older && project) {
+        const { id: started } = await a.startRun(targetOf(project), words, []);
+        if (started) app.p.showRun(started);
       } else await a.carryOn(to.id, words);
       // Typed on while it was on its way: that stays.
       changeDesk(id, (desk) => (desk.text.trim() === words ? { text: "" } : {}));
@@ -69,7 +76,7 @@ export default function Tell({ app, run, team }: { app: App; run?: Run; /** A te
       setBusy(false);
     }
   };
-  const label = t(tells ? "codingAgent.app.tellIt" : "codingAgent.app.askChange");
+  const label = t(tells ? "codingAgent.app.tellIt" : older ? "codingAgent.app.talkEmpty" : "codingAgent.app.askChange");
   const told = (to.messages ?? []).filter((m) => m.from !== "box").slice(-5);
   return (
     <div className="co-tell" data-testid="coding-tell">
@@ -87,7 +94,7 @@ export default function Tell({ app, run, team }: { app: App; run?: Run; /** A te
           <Button type="submit" kind="quiet" only icon="arrow_upward" aria-label={t("codingAgent.app.send")} busy={busy} disabled={!words || over > 0 || off} testId="coding-tell-send" />
         </div>
         <p className="k-help" role="status" data-bad={said?.bad || over > 0 ? "" : undefined} data-testid="coding-tell-said">
-          {over > 0 ? t("codingAgent.app.instructionsOver", { n: over }) : said?.says ?? (tells ? team ? t("codingAgent.app.tellGoesTo", { task: memberName(t, team, to) }) : "" : t(off ? "codingAgent.app.sayOff" : "codingAgent.app.askChangeAbout"))}
+          {over > 0 ? t("codingAgent.app.instructionsOver", { n: over }) : said?.says ?? (tells ? team ? t("codingAgent.app.tellGoesTo", { task: memberName(t, team, to) }) : "" : t(off ? "codingAgent.app.sayOff" : older ? "codingAgent.app.askOlderAbout" : "codingAgent.app.askChangeAbout"))}
         </p>
       </form>
       {told.length > 0 && (

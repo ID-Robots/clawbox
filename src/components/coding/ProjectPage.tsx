@@ -41,7 +41,7 @@ interface Props {
  */
 export default function ProjectPage({ app, project, work, opened, back, narrow }: Props) {
   const { t } = useT();
-  const { c, a, p, older, ask } = app;
+  const { c, a, p, ask } = app;
   const root = useRef<HTMLDivElement>(null);
   const pane = useRef<HTMLDivElement>(null);
   const here = workOf(work, project), groups = groupWork(here, work, c.now);
@@ -117,7 +117,7 @@ export default function ProjectPage({ app, project, work, opened, back, narrow }
                 {p.files && !opened && <Folder app={app} project={project} live={live} back={narrow ? null : back} />}
                 <div hidden={p.files !== null}>
                   <ProjectContext
-                    project={project} runs={[...c.runs, ...older.older]} candidates={c.projects.filter((x) => x.kind === "folder" && x.folder !== project.folder && x.lastCommit).map((x) => x.folder)}
+                    project={project} runs={work.runs} candidates={c.projects.filter((x) => x.kind === "folder" && x.folder !== project.folder && x.lastCommit).map((x) => x.folder)}
                     onOpenRun={p.showRun} onFiles={p.showFiles} onAsk={ask && (() => dispatchChatMessage(buildRunNotesPrompt({ name: project.name, directory: project.directory })))}
                   />
                 </div>

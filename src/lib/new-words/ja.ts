@@ -1070,6 +1070,7 @@ export const ja: Record<string, string> = {
   "codingAgent.app.tellIt": "何か伝える",
   "codingAgent.app.askChange": "変更を頼む",
   "codingAgent.app.askChangeAbout": "送信すると、このタスクの続きが新しく始まります。",
+  "codingAgent.app.askOlderAbout": "このタスクは古いため、続きから始められません。送信すると、同じプロジェクトで新しいタスクが始まります。",
   "codingAgent.app.tellWho": "送り先",
   "codingAgent.app.tellGoesTo": "送り先：{task}",
   "codingAgent.app.tellReviewer": "{task}のレビュアー",

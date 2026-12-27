@@ -1070,6 +1070,7 @@ export const zh: Record<string, string> = {
   "codingAgent.app.tellIt": "对它说点什么",
   "codingAgent.app.askChange": "要求修改",
   "codingAgent.app.askChangeAbout": "发送后，会从这个任务继续开始一个新任务。",
+  "codingAgent.app.askOlderAbout": "这个任务太旧，无法继续。发送后，会在同一个项目里开始一个新任务。",
   "codingAgent.app.tellWho": "发给谁",
   "codingAgent.app.tellGoesTo": "发给：{task}",
   "codingAgent.app.tellReviewer": "{task} 的审核者",
