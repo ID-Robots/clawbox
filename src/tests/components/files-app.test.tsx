@@ -431,7 +431,7 @@ describe("FilesApp — when the box does not play along", () => {
     expect(puts).toHaveLength(2);
   });
 
-  it("saves what was on screen when Save was pressed, not what was typed later and discarded", async () => {
+  it("sends nothing more once the editor was closed over unsaved text", async () => {
     const puts: unknown[] = [];
     let done: (value: unknown) => void = () => {};
     answer((_url, method, init) => { if (method !== "PUT") return null; puts.push(init?.body); return new Promise((resolve) => { done = resolve; }); });
@@ -447,9 +447,45 @@ describe("FilesApp — when the box does not play along", () => {
     fireEvent.click(screen.getByRole("button", { name: t("files.discard") }));
     await act(async () => { done({ ok: true, status: 200, json: async () => ({}) }); });
     await flush();
+    expect(puts).toEqual(["A"]);
+  });
+
+  it("sends nothing more once another person has signed in on this browser", async () => {
+    const puts: unknown[] = [];
+    let done: (value: unknown) => void = () => {};
+    answer((_url, method, init) => { if (method !== "PUT") return null; puts.push(init?.body); return new Promise((resolve) => { done = resolve; }); });
+    render(<FilesApp />);
+    fireEvent.doubleClick(await screen.findByTitle("notes.txt"));
+    const editor = await screen.findByRole("textbox", { name: "notes.txt" });
+    fireEvent.change(editor, { target: { value: "A" } });
+    fireEvent.keyDown(screen.getByTestId("files-viewer"), { key: "s", ctrlKey: true });
+    fireEvent.change(editor, { target: { value: "AB" } });
+    fireEvent.keyDown(screen.getByTestId("files-viewer"), { key: "s", ctrlKey: true });
+    act(() => { window.dispatchEvent(new Event("clawbox:session-switch")); });
     await act(async () => { done({ ok: true, status: 200, json: async () => ({}) }); });
     await flush();
-    expect(puts).toEqual(["A", "AB"]);
+    expect(puts).toEqual(["A"]);
+  });
+
+  it("sends the text of a second press when it was asked for, not what was typed since; and the same text again when the first try failed", async () => {
+    const puts: unknown[] = [];
+    let done: (value: unknown) => void = () => {};
+    answer((_url, method, init) => { if (method !== "PUT") return null; puts.push(init?.body); return new Promise((resolve) => { done = resolve; }); });
+    render(<FilesApp />);
+    fireEvent.doubleClick(await screen.findByTitle("notes.txt"));
+    const editor = await screen.findByRole("textbox", { name: "notes.txt" });
+    const press = () => fireEvent.keyDown(screen.getByTestId("files-viewer"), { key: "s", ctrlKey: true });
+    const settle = async (ok: boolean) => { await act(async () => { done({ ok, status: ok ? 200 : 503, json: async () => ({}) }); }); await flush(); };
+    fireEvent.change(editor, { target: { value: "A" } });
+    press(); press();
+    await settle(false);
+    expect(puts).toEqual(["A", "A"]);
+    fireEvent.change(editor, { target: { value: "AB" } });
+    press();
+    fireEvent.change(editor, { target: { value: "ABC" } });
+    await settle(true);
+    await settle(true);
+    expect(puts).toEqual(["A", "A", "AB"]);
   });
 
   it("goes on asking about what was typed after the save that has just landed", async () => {
