@@ -13,6 +13,7 @@ import { TRIAL_AI_CAP_TEXT } from "@/lib/clawai-allowance";
 import { isClawBoxAppAgent } from "@/lib/clawbox-app";
 import { capabilitiesFor, UNKNOWN_FACTS } from "@/lib/harness/capabilities";
 import { HermesAdapter } from "@/lib/harness/hermes-adapter";
+import { describeModelFallback } from "@/lib/model-fallback-chat";
 import { translations } from "@/lib/translations";
 
 const PHONE = "Mozilla/5.0 (Linux; Android 15; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36";
@@ -24,7 +25,7 @@ const say = (locale: keyof typeof translations) => (key: string, params?: Record
   return out;
 };
 /** Where to pay, or the word for it. */
-const SELLS = /clawbox\.com|upgrade|bigger plan|extra-usage|payment card|subscribe to|check the plan|of your own/i;
+const SELLS = /clawbox\.com|upgrade|bigger plan|extra-usage|payment card|add credit|subscribe to|check the plan|of your own/i;
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -54,6 +55,22 @@ describe("a chat line", () => {
     expect(app).not.toMatch(SELLS);
     expect(app).toMatch(/^(That message did not go through|This ClawBox AI account is not active yet)/);
     expect(app.length).toBeLessThan(browser.length + 5);
+  });
+
+  it("a model with no quota on the owner's own account: the reason and the switch, not where to add credit", () => {
+    const answer = { handled: true, kind: "zero_quota", provider: "xai", model: "grok-4", modelLabel: "Grok 4", fallbackLabel: null } as const;
+    const said: [string, () => string | null][] = [
+      ["the failed turn", () => describeChatFailure("429 Too Many Requests: Requests per Minute (actual/limit): 0/0", { provider: "xai", model: "grok-4" })],
+      ["the box moved the chat", () => describeModelFallback({ ...answer, fallbackLabel: "Grok 3", switched: true }, { t: say("en") })],
+      ["no model of the provider runs", () => describeModelFallback({ ...answer, accountExhausted: true }, { t: say("en") })],
+    ];
+    for (const [what, line] of said) {
+      inApp(false);
+      expect(line(), what).toMatch(/add credit at console\.x\.ai/i);
+      inApp(true);
+      expect(line(), what).toMatch(/is not available on this \S+ account — its rate limit is 0/);
+      expect(line(), what).not.toMatch(/add credit|console\.x\.ai|\{\w+\}/i);
+    }
   });
 
   it("the trial's line already stored in a Hermes chat is shown without the shop", async () => {
@@ -95,6 +112,19 @@ describe("a backup that does not fit", () => {
     expect(failureText(refused, say("en"))).toBe("The ClawKeep account is out of space — free some snapshots");
     expect(failureText(new Error("Deleting snapshots will not make room for it; upgrade the plan"), say("en"))).toBe("Deleting snapshots will not make room for it");
     expect(failureText(new Error("Something else"), say("en"))).toBe("Something else");
+  });
+});
+
+describe("a ClawBox AI sign-in", () => {
+  // The app shows no plan picker, so a paid plan picked on an earlier visit cannot be taken back there.
+  it.each([[false, "pro"], [true, "free"]] as const)("in the app: %s, asks the portal for %s", async (app, tier) => {
+    inApp(app);
+    const fetched = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => Response.json({ user_code: "ABCD-1234", verification_url: "https://example.test", interval: 60 }));
+    vi.stubGlobal("fetch", fetched);
+    const { result, unmount } = renderHook(() => useClawaiDeviceLogin({ getTier: () => "pro", onComplete: vi.fn(), onError: vi.fn() }));
+    await result.current.start();
+    unmount();
+    expect(JSON.parse(String(fetched.mock.calls[0][1].body)).tier).toBe(tier);
   });
 });
 

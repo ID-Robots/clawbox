@@ -241,7 +241,9 @@ export function useClawaiDeviceLogin(options: ClawaiDeviceLoginOptions): ClawaiD
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             scope: cbRef.current.scope ?? "primary",
-            tier: cbRef.current.getTier(),
+            // Inside the Android app no plan can be picked, so a choice an earlier visit left must not decide: a paid one
+            // refuses a Free account. The account's own plan is read from the portal once it is linked.
+            tier: inClawBoxApp() ? "free" : cbRef.current.getTier(),
           }),
           signal: controller.signal,
         });

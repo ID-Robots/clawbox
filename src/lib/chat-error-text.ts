@@ -829,7 +829,10 @@ function allowanceSentence(raw: string, words: ChatFailureWords | undefined): st
 function zeroQuotaSentence(context: ChatRunFailureContext | undefined, words: ChatFailureWords | undefined): string {
   const providerId = context?.provider ?? providerFromRef(context?.model);
   const provider = providerLabel(providerId);
-  return sayWith(words)("chat.modelUnavailableNoQuota", {
+  const say = sayWith(words);
+  // Inside the Android app: the reason and the switch, not where to add credit (src/lib/clawbox-app.ts).
+  if (inClawBoxApp()) return `${say("chat.modelUnavailableZeroQuota", { model: modelLabel(context?.model), provider })} ${say("chat.modelUnavailablePlanLimitSwitch")}`;
+  return say("chat.modelUnavailableNoQuota", {
     model: modelLabel(context?.model),
     provider,
     console: creditConsoleFor(providerId) ?? provider,

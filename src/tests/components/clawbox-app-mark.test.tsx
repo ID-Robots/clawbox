@@ -143,6 +143,7 @@ describe("inside the app nothing is for sale, and the reason is still said", () 
     cleanup();
     await draw(list, true);
     expect(screen.queryByTestId("clawai-plan-open")).toBeNull();
+    expect(screen.getByTestId("ai-provider-sign-out-clawai")).toBeInTheDocument();
   });
 
   it("a sign-in the portal refused for want of a payment card names neither the card nor the portal", async () => {

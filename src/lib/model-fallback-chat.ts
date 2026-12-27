@@ -26,6 +26,7 @@
 import type { ChatRunFailureContext, ChatFailureWords } from "@/lib/chat-error-text";
 import { providerDisplayName } from "@/lib/chat-error-text";
 import type { ChatNoticeActions } from "@/lib/chat-history-cache";
+import { inClawBoxApp } from "@/lib/clawbox-app";
 import { modelAvailabilityEn } from "@/lib/edition-translations/en-model-availability";
 import { followsNewestModel } from "@/lib/provider-newest-model";
 import {
@@ -240,12 +241,14 @@ export function modelFallbackNotice(answer: ModelFallbackAnswer | null, words: P
   if (!answer?.handled) return null;
   const say = (key: string, params: Record<string, string>): string => modelAvailabilityText(words.t, key, params);
   const provider = providerDisplayName(answer.provider);
-  const creditConsole = creditConsoleFor(answer.provider);
+  // Inside the Android app the note does not say where to add credit (src/lib/clawbox-app.ts).
+  const inApp = inClawBoxApp();
+  const creditConsole = inApp ? null : creditConsoleFor(answer.provider);
   const fallback = answer.fallbackLabel || answer.fallbackModel || "";
   const actions: ChatNoticeActions | undefined = fallback
     ? undefined
     : { openProviders: true, ...(answer.alternative?.model ? { switchTo: answer.alternative } : {}) };
-  if (answer.accountExhausted && !fallback) {
+  if (answer.accountExhausted && !fallback && !inApp) {
     return { text: say("chat.modelUnavailableAccountNoQuota", { provider, console: creditConsole ?? provider }), variant: "notice", actions };
   }
   const model = answer.modelLabel || answer.model || "";
