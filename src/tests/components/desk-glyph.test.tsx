@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import DeskGlyph, { useDeskMenu } from "@/components/DeskGlyph";
@@ -25,6 +26,16 @@ describe("DeskGlyph", () => {
     expect(sign).toHaveClass("text-white/60");
     expect(pin.querySelector(".material-symbols-rounded")).toHaveTextContent(/^keep$/);
     expect(container).not.toHaveTextContent("📌");
+  });
+});
+
+describe("the signs in the shell's right-click menus", () => {
+  // A name the font does not have draws as that word, or as nothing at 18 px.
+  const font = readFileSync("src/assets/fonts/material-symbols-rounded.ttf", "latin1");
+  it.each(["src/components/ChromeShelf.tsx", "src/components/ChromeLauncher.tsx", "src/components/Mascot.tsx", "src/app/page.tsx"])("are all in the icon font, %s", (file) => {
+    const names = [...readFileSync(file, "utf-8").matchAll(/<DeskGlyph name="(\w+)"|>(\w+)<\/span><\/DeskGlyph> \{/g)].map(([, name, ligature]) => name ?? ligature);
+    expect(names.length).toBeGreaterThan(1);
+    expect(names.filter((name) => !new RegExp(`(^|[^A-Za-z0-9_])${name}([^A-Za-z0-9_]|$)`).test(font))).toEqual([]);
   });
 });
 
@@ -64,7 +75,7 @@ describe("useDeskMenu", () => {
       const ref = useDeskMenu(true);
       return (
         <div ref={ref} data-testid="menu">
-          <button><DeskGlyph name="open"><span>📂</span></DeskGlyph>Open</button>
+          <button><DeskGlyph name="play_arrow"><span>📂</span></DeskGlyph>Open</button>
           <button><DeskGlyph name="keep"><span>📌</span></DeskGlyph>Pin to shelf</button>
         </div>
       );
