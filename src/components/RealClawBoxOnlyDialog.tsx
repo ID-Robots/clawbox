@@ -6,6 +6,7 @@ import { Button, ButtonLink, Dialog, useInKit } from "@/components/kit";
 import { useT } from "@/lib/i18n";
 import { useModalDialog } from "@/hooks/useModalDialog";
 import { CLAWBOX_BUY_URL } from "@/lib/trial-banner";
+import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
 import { useSettledSessionUser } from "@/lib/use-session-user";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
 
@@ -38,10 +39,11 @@ export function RealClawBoxOnlyDialog(props: RealOnlyProps) {
 
 function InSettings({ feature, onClose }: RealOnlyProps) {
   const { t } = useT();
+  const inApp = useInClawBoxApp();
   const whyId = useId();
   return (
     <Dialog open over onClose={onClose} testId="real-clawbox-only-dialog" describedBy={whyId} data={{ "data-feature": feature }} title={t("desktop.trial.onlyRealTitle")}
-      actions={<><Button onClick={onClose} testId="real-clawbox-only-close">{t("desktop.trial.close")}</Button><ButtonLink kind="main" href={CLAWBOX_BUY_URL} testId="real-clawbox-only-buy">{t("desktop.trial.getClawBox")}</ButtonLink></>}>
+      actions={<><Button onClick={onClose} testId="real-clawbox-only-close">{t("desktop.trial.close")}</Button>{!inApp && <ButtonLink kind="main" href={CLAWBOX_BUY_URL} testId="real-clawbox-only-buy">{t("desktop.trial.getClawBox")}</ButtonLink>}</>}>
       <p id={whyId}>{t(WHY_KEYS[feature])}</p>
     </Dialog>
   );
@@ -49,6 +51,7 @@ function InSettings({ feature, onClose }: RealOnlyProps) {
 
 function OnDesktop({ feature, onClose }: RealOnlyProps) {
   const { t } = useT();
+  const inApp = useInClawBoxApp();
   const panelRef = useModalDialog<HTMLDivElement>({ onClose });
   const titleId = useId();
   const whyId = useId();
@@ -85,7 +88,7 @@ function OnDesktop({ feature, onClose }: RealOnlyProps) {
           >
             {t("desktop.trial.close")}
           </button>
-          <a
+          {!inApp && <a
             href={CLAWBOX_BUY_URL}
             target="_blank"
             rel="noopener noreferrer"
@@ -93,7 +96,7 @@ function OnDesktop({ feature, onClose }: RealOnlyProps) {
             className="rounded-lg bg-[var(--coral-bright)] px-4 py-2 text-sm font-semibold text-white no-underline hover:bg-[var(--coral-mid)]"
           >
             {t("desktop.trial.getClawBox")}
-          </a>
+          </a>}
         </div>
       </div>
     </div>,

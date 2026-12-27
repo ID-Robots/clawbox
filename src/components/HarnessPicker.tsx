@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useT } from "@/lib/i18n";
 import { PORTAL_DASHBOARD_URL, PORTAL_SUBSCRIBE_URL } from "@/lib/max-subscription";
+import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
 import { shellScanEn } from "@/lib/edition-translations/en-shell-scan";
 import { Button, ButtonLink, Dialog, Note, Pad, Row, Section, Status, Tag } from "./kit";
 
@@ -518,12 +519,14 @@ function SwapDialog({
   }, [t, target]);
 
   const gate = swapGateFace(swap);
+  // Inside the Android app the callout says what the switch needs, and nothing says where to get it.
+  const inApp = useInClawBoxApp();
   const calloutBody =
     gate === "allowed"
       ? t("settings.harnessSwapMaxIncluded", { plan })
       : gate === "upgrade"
         ? t("settings.harnessSwapMaxRequired", { plan })
-        : t("settings.harnessSwapMaxSubscribe");
+        : t(inApp ? "settings.harnessSwapRefusedPlan" : "settings.harnessSwapMaxSubscribe");
   const cta = gate === "allowed" ? null : GATE_CTA[gate];
   const currentIndex = SWAP_PHASES.indexOf(phase);
 
@@ -537,7 +540,7 @@ function SwapDialog({
           {/* Off rather than gone while the plan is in the way: gone, the dialog said what the switch does and offered nothing to do it with. */}
           <Button ref={continueRef} kind={cta ? "key" : "main"} icon="swap_horiz" disabled={!swap.allowed} title={swap.allowed ? undefined : t("settings.harnessSwapRefusedPlan")} onClick={() => void start()} testId="harness-swap-continue">{t("settings.harnessSwapContinue", { plan })}</Button>
           {/* The way forward on this plan: to subscribe, or to move an account up to Max. */}
-          {cta && <ButtonLink ref={upgradeRef} kind="main" icon="open_in_new" href={cta.href} testId={cta.testId}>{t(cta.labelKey)}</ButtonLink>}
+          {cta && !inApp && <ButtonLink ref={upgradeRef} kind="main" icon="open_in_new" href={cta.href} testId={cta.testId}>{t(cta.labelKey)}</ButtonLink>}
         </>
       ) : stage === "done" && notes.length > 0 ? <Button ref={reloadRef} kind="main" icon="refresh" onClick={() => window.location.reload()} testId="harness-swap-reload">{t("settings.harnessSwapReloadNow")}</Button>
         : stage === "failed" ? <Button ref={closeRef} onClick={() => onClose(true)} testId="harness-swap-close">{t("settings.harnessSwapClose")}</Button> : undefined}>
