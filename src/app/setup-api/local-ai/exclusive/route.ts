@@ -462,6 +462,8 @@ async function postLocalOnly(request: Request) {
       return NextResponse.json({ enabled: body.enabled });
     }
     const warnings: string[] = [];
+    // Before anything is stored: from here on an earlier restart settles nothing.
+    const mine = ++lastRestart;
 
     if (saved) {
       // Stored by an earlier press whose restart was refused: only that is left to do.
@@ -699,7 +701,6 @@ async function postLocalOnly(request: Request) {
     // CLI internals in an owner-facing string.
     let back: Promise<unknown> = Promise.resolve();
     try {
-      const mine = ++lastRestart;
       const taken = (await restartGatewayAnsweringEarly()).back;
       // Owed until the gateway is back: it can still fail after systemd took it.
       // Left behind it costs one more restart; it does not make this one a failed one.

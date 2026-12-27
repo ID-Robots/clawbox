@@ -421,7 +421,18 @@ function gatewayStart(): { changed: boolean; lockApplied: boolean; vision: strin
     "    if _file: os.unlink(_file)",
     "print(json.dumps({'changed': changed, 'lockApplied': _clawbox_lock_applied, 'vision': globals().get('_vision_verdict'), 'look': _clawai_vision_why}))",
   ].join("\n");
-  const env = { ...process.env, CLAWBOX_DEVICE_STORE: STORE, CLAWBOX_VISION_PROBE: "", HOME: box.dir };
+  // An unlocked start asks the cloud whether its model sees pictures: here it asks a closed port.
+  let deviceStore = STORE;
+  try {
+    const settings = fs.existsSync(STORE) ? store() : {};
+    if (!settings.local_only_mode && !settings.ai_cloud_lock) {
+      deviceStore = `${STORE}.start`;
+      fs.writeFileSync(deviceStore, JSON.stringify({ clawai_vision_probe_url: "http://127.0.0.1:9", ...settings }));
+    }
+  } catch {
+    // A store that cannot be read is locked: the start gets it as it is.
+  }
+  const env = { ...process.env, CLAWBOX_DEVICE_STORE: deviceStore, CLAWBOX_VISION_PROBE: "", HOME: box.dir };
   const out = execFileSync("python3", ["-c", program, CONFIG], { encoding: "utf-8", env, stdio: ["ignore", "pipe", "pipe"] }).trim().split("\n");
   return JSON.parse(out[out.length - 1]);
 }
