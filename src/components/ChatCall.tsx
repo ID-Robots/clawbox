@@ -3,7 +3,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import CallCard from "@/components/CallCard";
 import CallEndedCard from "@/components/CallEndedCard";
-import { PhoneIcon } from "@/components/CallParts";
+import { PhoneIcon, useMinutesLeft } from "@/components/CallParts";
 import CallScreen from "@/components/CallScreen";
 import { useCall, type CallHost } from "@/hooks/useCall";
 import { askCallReadiness, useCallReadiness } from "@/hooks/useCallReadiness";
@@ -94,6 +94,7 @@ export function placeEndedCalls<Call extends EndedCall>(messages: readonly Pick<
 
 export function useChatCall(options: ChatCallOptions): ChatCall {
   const tr = useTr();
+  const minutesLeft = useMinutesLeft();
   const optionsRef = useRef(options);
   useLayoutEffect(() => { optionsRef.current = options; });
   const { isOwner, ready, activeKey, messages } = options;
@@ -179,7 +180,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     available: isOwner && ready && canCall && Boolean(readiness?.engine),
     busy: call.state.phase !== "idle",
     label,
-    title: left === undefined ? label : `${label} · ${tr("call.minutesLeft", "{minutes} min left", { minutes: Math.floor(left / 60) })}`,
+    title: left === undefined ? label : `${label} · ${minutesLeft(left)}`,
     start: startCall,
     hangUpIn: endIn,
     view: phone ? <CallScreen call={call} name={called} /> : <CallCard call={call} name={called} />,

@@ -55,13 +55,18 @@ export function useCallFailureText({ failure }: Pick<CallControls, "failure">): 
   return failure && errorText(failure.code, failure.detail);
 }
 
-/** The live minutes there still are, whole ones: never more than is left. Null on a call without a limit of its own. */
-export function useCallTimeLeft({ state, secondsLeft }: Pick<CallControls, "state" | "secondsLeft">): string | null {
+/** Live minutes in words, whole ones: never more than is left. */
+export function useMinutesLeft(): (seconds: number) => string {
   const tr = useTr();
-  if (secondsLeft === null || !isCallLive(state.phase)) return null;
-  return secondsLeft < 60
+  return (seconds) => seconds < 60
     ? tr("call.lastMinute", "Less than a minute left")
-    : tr("call.minutesLeft", "{minutes} min left", { minutes: Math.floor(secondsLeft / 60) });
+    : tr("call.minutesLeft", "{minutes} min left", { minutes: Math.floor(seconds / 60) });
+}
+
+/** What the call on screen still has. Null on a call without a limit of its own. */
+export function useCallTimeLeft({ state, secondsLeft }: Pick<CallControls, "state" | "secondsLeft">): string | null {
+  const minutesLeft = useMinutesLeft();
+  return secondsLeft === null || !isCallLive(state.phase) ? null : minutesLeft(secondsLeft);
 }
 
 /** What the call is doing, in a word or two. */

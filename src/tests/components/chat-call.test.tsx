@@ -715,9 +715,13 @@ describe("Settings → Voice → Calls", () => {
     const used = render(<CallSettings />);
     await waitFor(() => expect(screen.getByTestId("call-clawbox-ai").textContent).toBe("Your live call minutes for this week are used up. They come back on December 31."));
     expect(values()).toEqual(["auto", "openclaw-live", "simple"]);
+    // Automatic could not use it, so its hints do not name it.
+    expect(document.body.textContent).not.toContain("through ClawBox AI while");
+    expect(document.body.textContent).not.toContain("a voice of their own");
     used.unmount();
 
-    for (const none of [undefined, null]) {
+    // A service in trouble is no news to an owner who did not choose it.
+    for (const none of [undefined, null, { ...clawboxAi, available: false, reason: "try_later" }]) {
       readiness = { clawboxAi: none };
       const today = render(<CallSettings />);
       await waitFor(() => expect(screen.getByTestId("call-readiness").textContent).toContain("Ready"));

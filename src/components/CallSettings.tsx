@@ -65,6 +65,8 @@ export default function CallSettings() {
   // Calls through ClawBox AI are a choice while the service has one to give, or once they are the owner's.
   const choices = CALL_ENGINE_PREFERENCES.filter((id) => id === "openclaw-live" ? readiness?.liveSupported !== false
     : id !== "clawbox-ai-live" || clawboxAi?.available || engine === id);
+  // Named in the hints only where Automatic could use it now, or where the owner chose it.
+  const viaClawboxAi = clawboxAi?.available || engine === "clawbox-ai-live";
   const voice = picked.voice ?? readiness?.voice ?? "cove";
   const unsaved = failed && (failed.engine ? failed.engine !== readiness?.preference : failed.voice !== readiness?.voice);
   const using = readiness?.engine ? tr(...CALL_ENGINE_NAMES[readiness.engine]) : null;
@@ -74,7 +76,7 @@ export default function CallSettings() {
     <Section id="set-calls" title={tr("call.settings.title", "Calls")} about={tr("call.settings.intro", "Talk to your assistant from the chat, like a phone call.")} testId="call-settings">
       <Row stack label={<label htmlFor="call-engine">{tr("call.settings.engine", "Call engine")}</label>} help={readiness && (
         <span data-testid="call-engine-hint">
-          {clawboxAi
+          {viaClawboxAi
             ? readiness.liveSupported
               ? tr("call.settings.engineHintClawboxAi", "Automatic uses the live call through ChatGPT when you are signed in there, then the one through ClawBox AI while there are minutes left, and the simple call otherwise.")
               : tr("call.settings.engineHintClawboxAiOnly", "Automatic uses the live call through ClawBox AI while there are minutes left, and the simple call otherwise.")
@@ -88,7 +90,7 @@ export default function CallSettings() {
         </Select>
       </Row>
       {readiness?.liveSupported !== false && (
-        <Row stack label={<label htmlFor="call-voice">{tr("call.settings.voice", "Call voice")}</label>} help={clawboxAi
+        <Row stack label={<label htmlFor="call-voice">{tr("call.settings.voice", "Call voice")}</label>} help={viaClawboxAi
           ? tr("call.settings.voiceHintClawboxAi", "For live calls through ChatGPT, from the next call on. Live calls through ClawBox AI have a voice of their own, and simple calls use the voice chosen above.")
           : tr("call.settings.voiceHint", "For live calls, from the next call on. Simple calls use the voice chosen above.")}>
           <Select id="call-voice" testId="call-voice" value={voice} disabled={!readiness || saving} onChange={(e) => void save({ voice: e.target.value })}>
@@ -106,7 +108,7 @@ export default function CallSettings() {
                 : errorText(readiness.reason ?? "no_engine", clawboxAi?.resetsAt)}
           </Status>
         </p>
-        {clawboxAi && (clawboxAi.available || clawboxAi.reason !== readiness.reason) && (
+        {clawboxAi && (clawboxAi.available || (clawboxAi.reason !== readiness.reason && clawboxAi.reason !== "try_later")) && (
           <p data-testid="call-clawbox-ai" className="k-small">
             {clawboxAi.available
               ? tr("call.settings.clawboxAiMinutes", "Live calls through ClawBox AI: {minutes} min left.", { minutes: Math.floor(clawboxAi.planSeconds / 60) })
