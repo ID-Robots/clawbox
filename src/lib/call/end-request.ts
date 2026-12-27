@@ -73,12 +73,14 @@ const RULES = PHRASES.map(({ polite, request }) => {
     polite: new RegExp(`^(?:${polite})(?:${gap}(?:${polite}))*$`, "u"),
   };
 });
+const QUOTED_RE = /["“”„«»「」『』《》]/u;
 /** "No, hang up": the answer to "anything else?". Only with its comma: without one it is Bulgarian or Spanish for "don't". */
 const LEADING_NO_RE = /^\s*(?:no|nope|не|nein|non|nee|nej|いいえ|不)\s*[,.!、，。]\s*/u;
 
 /** One finished utterance of the owner's: is it, as a whole, the request to end the call? */
 export function asksToEndCall(utterance: string): boolean {
-  if (utterance.length > MAX_CHARS) return false;
+  // Words in quotation marks are somebody's, not the request itself.
+  if (utterance.length > MAX_CHARS || QUOTED_RE.test(utterance)) return false;
   const sentences = utterance
     .normalize("NFC")
     .toLowerCase()

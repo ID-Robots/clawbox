@@ -46,7 +46,8 @@ export function resetOpenCalls(): void {
 
 function openCalls(): OpenCall[] {
   for (const [id, call] of book.open) {
-    if (!call.answer && Date.now() - call.seenAt > CALL_GRACE_MS) book.open.delete(id);
+    // A page that was asked to end its call has nothing to ask meanwhile: it says goodbye, and its word is waited for.
+    if (!call.answer && !call.endAsked && Date.now() - call.seenAt > CALL_GRACE_MS) book.open.delete(id);
   }
   return [...book.open.values()];
 }
