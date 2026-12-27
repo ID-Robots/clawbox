@@ -15,6 +15,20 @@ const CONTROL: React.CSSProperties = {
   display: 'flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none',
 }
 
+/** A picture waiting in the message box: small, and one press shows it whole. It never sends. */
+export function ChatAttachedPicture({ src, alt, onOpen }: {
+  src: string
+  alt: string
+  onOpen: (preview: { src: string; alt: string }) => void
+}) {
+  return (
+    <button type="button" className="chat-chip-shot" title={alt} onClick={() => onOpen({ src, alt })}>
+      {/* Raw <img>: a `blob:` URL for bytes the browser already holds, which next/image cannot fetch. */}
+      <img src={src} alt={alt} />
+    </button>
+  )
+}
+
 /**
  * A chat's full-size picture, for both chat surfaces.
  *

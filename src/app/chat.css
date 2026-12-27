@@ -389,6 +389,8 @@
 .chat-strip[data-tone="bad"] { color: var(--chat-bad-ink); }
 .chat-chip { display: flex; align-items: center; gap: 7px; min-height: 30px; max-width: 240px; padding: 3px 6px 3px 9px; border-radius: 9px; border: 1px solid var(--chat-line); background: var(--chat-raised); color: var(--chat-ink); font-size: 12.5px; box-sizing: border-box; }
 .chat-chip > .material-symbols-rounded { font-size: 16px; color: var(--chat-accent-ink); }
+.chat-chip-shot { flex: none; padding: 0; border: 0; border-radius: 6px; background: none; cursor: zoom-in; }
+.chat-chip-shot img { display: block; width: 60px; height: 60px; border-radius: 6px; object-fit: cover; background: var(--chat-well); }
 .chat-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
 /* The recording line: the level is the point, so it is drawn, not described. */

@@ -127,7 +127,7 @@ import { samePlainData } from '@/lib/same-plain-data'
 import { RecordingClock, SpeakingReplyLabel, TurnClock } from '@/components/ChatStatusClocks'
 import { useKeptMessage } from '@/lib/use-kept-message'
 import { ChatConnectingState, ChatEmptyState, ChatReadingState, ChatRestoreRunsChip, ChatSpinner, ChatStatusLine } from '@/components/ChatStates'
-import { ChatImagePreview } from '@/components/ChatImagePreview'
+import { ChatAttachedPicture, ChatImagePreview } from '@/components/ChatImagePreview'
 // The live final, the pushed append and the history merge, written once for
 // this chat and the full-page one (TASK-1372).
 import {
@@ -10178,15 +10178,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           {attachments.map((a, i) => (
             <div key={`${a.path}-${i}`} className="chat-chip" style={a.previewUrl ? { paddingLeft: 4 } : undefined}>
               {a.previewUrl ? (
-                // Raw <img>, like the other three in this file: the source is
-                // a `blob:` object URL for bytes the browser already holds, so
-                // next/image has nothing to optimise and its loader cannot
-                // fetch it at all.
-                <img
-                  src={a.previewUrl}
-                  alt={t('chat.attachment.previewAlt', { name: a.name })}
-                  style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'cover', display: 'block', background: 'var(--chat-well)' }}
-                />
+                <ChatAttachedPicture src={a.previewUrl} alt={t('chat.attachment.previewAlt', { name: a.name })} onOpen={setPreview} />
               ) : (
                 <span className="material-symbols-rounded" aria-hidden="true">{a.kind === 'folder' ? 'folder' : isPreviewableImage(a.type) ? 'image' : 'attach_file'}</span>
               )}

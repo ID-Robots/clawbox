@@ -2824,7 +2824,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
               {/* Named, not `alt=""`: a thumbnail is what says WHICH file is
                   attached, and a decorative image tells a screen reader nothing. */}
               {item.previewUrl
-                ? <img src={item.previewUrl} alt={t('chat.attachment.previewAlt', { name: item.name })} style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'cover' }} />
+                ? <ChatAttachedPicture src={item.previewUrl} alt={t('chat.attachment.previewAlt', { name: item.name })} onOpen={setPreview} />
                 : <span className="material-symbols-rounded" aria-hidden="true">{item.kind === 'folder' ? 'folder' : 'attach_file'}</span>}
               <span className="chat-chip-name">{item.name}</span>
               {item.kind === 'folder' && typeof item.fileCount === 'number' && (
