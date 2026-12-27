@@ -13259,9 +13259,15 @@ function liveFixTurnFor(originId: string): boolean {
  * and does this again (resumePullRequestWatches).
  */
 async function settleUnreadReview(originId: string, detail: string | null = null): Promise<void> {
+  const ending = loadRuns().find((r) => r.id === originId);
+  if (ending?.review?.state === "working") {
+    ending.review = { ...ending.review, outputUnread: true };
+    persist(true);
+  }
   const autoMerge = await reconcileAutoMerge(originId, { refusal: "the rest of a run's output was not read after a restart", outstanding: null, early: false });
   const current = loadRuns().find((r) => r.id === originId);
   if (!current?.review || current.review.state !== "working") return;
+  delete current.review.outputUnread;
   const said = autoMerge.on === null
     ? `${REVIEW_OUTPUT_UNREAD} GitHub's auto-merge could not be read: an auto-merge left on would merge it by itself. Check it on GitHub.`
     : withAutoMergeNote(REVIEW_OUTPUT_UNREAD, autoMerge);
@@ -13272,14 +13278,14 @@ async function settleUnreadReview(originId: string, detail: string | null = null
  *  a restart (settleAcceptanceChecker)? Nothing is merged on such a check. */
 function checkerOutputUnread(origin: CodingRun): boolean {
   const a = origin.acceptance;
-  return a?.state === "unchecked" && a.checkerRunId !== null && loadRuns().find((r) => r.id === a.checkerRunId)?.outputUnread === true;
+  return a?.state === "unchecked" && a.checkerUnread === true;
 }
 
 /** Output passed over unread after a restart (passOverStream), the run's own, its
  *  acceptance checker's or its latest review round's: the loop neither polls on
  *  from it nor merges. */
 function reviewOutputUnread(origin: CodingRun): boolean {
-  if (origin.outputUnread === true || checkerOutputUnread(origin)) return true;
+  if (origin.outputUnread === true || origin.review?.outputUnread === true || checkerOutputUnread(origin)) return true;
   const fixRunId = origin.review?.fixRunId;
   return !!fixRunId && loadRuns().find((r) => r.id === fixRunId)?.outputUnread === true;
 }
@@ -15119,6 +15125,7 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
   a.rounds = round;
   a.state = "checking";
   a.checkerRunId = null;
+  delete a.checkerUnread;
   a.results = [];
   a.outside = [];
   a.note = null;
@@ -15311,6 +15318,7 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
     a.checkout = null;
     a.chain = null;
     a.checkerRunId = checker.id;
+    if (checker.outputUnread) a.checkerUnread = true;
     const answer = ended === "stop"
       ? { ok: false as const, reason: "the checker was stopped before it answered" }
       // Nor one whose output was passed over unread (reviewAndShip): no fix round

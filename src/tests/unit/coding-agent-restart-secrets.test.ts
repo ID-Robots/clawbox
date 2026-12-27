@@ -1044,7 +1044,10 @@ describe("a web server restart under a live checker", () => {
     return { checkerId, left };
   }
 
-  it("opens the pull request of a run whose checker's answer was not read as not reviewed: nothing merges it (TASK-3912)", async () => {
+  it.each([
+    ["", false],
+    [", also when the owner clears the history while it is opened", true],
+  ])("opens the pull request of a run whose checker's answer was not read as not reviewed: nothing merges it%s (TASK-3912)", async (_case, clears) => {
     await withSecrets(false);
     writeConfig({ coding_agent_inject_secrets: true, coding_agent_auto_pr: true });
     commit.sha = "abc1234";
@@ -1059,10 +1062,17 @@ describe("a web server restart under a live checker", () => {
     const { checkerId, left } = await checkerLive(started.id);
 
     await restart({ runs: left.runs, secrets: "not json" }, checkerId);
+    let unread: boolean | undefined;
+    vi.mocked((await import("@/lib/coding-pr")).openPullRequest).mockImplementationOnce(async () => {
+      unread = lib.getRun(checkerId)?.outputUnread;
+      if (clears) lib.clearFinishedRuns();
+      return { ok: true, number: 7, url: "https://github.com/o/r/pull/7" };
+    });
     await printsThenEnds(checkerId, [init("sess-checker-1"), result(verdict("ran it"))]);
     const done = await settled(started.id);
 
-    expect(lib.getRun(checkerId)?.outputUnread).toBe(true);
+    expect(unread).toBe(true);
+    expect(lib.getRun(checkerId) === null).toBe(clears);
     expect(done.acceptance?.state).toBe("unchecked");
     expect(done.status).toBe("completed");
     expect(done.pr?.number).toBe(7);
