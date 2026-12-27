@@ -87,6 +87,22 @@ describe("the desktops of this box", () => {
     await expect(asked).resolves.toMatchObject({ heard: true });
   });
 
+  // The page does a command once and says again what became of it: with an id
+  // it had seen before the restart it would answer the new one with the old word.
+  it("never gives a command the id of an earlier one, not even after the server restarted", async () => {
+    const ids: string[] = [];
+    for (let start = 0; start < 2; start++) {
+      vi.resetModules();
+      Reflect.deleteProperty(globalThis, Symbol.for("clawbox.desktop-line"));
+      const server = await import("@/lib/desktop-line");
+      const page = server.holdLine(null, hello("desk-one"), new AbortController().signal);
+      void server.askDesktop(null, { action: "chat_open" });
+      ids.push((await page)!.id);
+      server.resetDesktopLines();
+    }
+    expect(new Set(ids).size).toBe(2);
+  });
+
   it("gives a page one command at a time, in the order they were asked", async () => {
     const page = open(null, "desk-one");
     const one = askDesktop(null, { action: "chat_open" });

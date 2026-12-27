@@ -14,6 +14,7 @@
  * In memory only: a restarted web server has no open request either.
  */
 
+import { randomUUID } from "node:crypto";
 import type { DesktopCommand, DesktopResult, DesktopSeen } from "./desktop-command";
 
 /** How long one request of a page is kept before it is answered "nothing": under every proxy's patience. */
@@ -58,9 +59,9 @@ interface Desk extends DesktopSeen {
 }
 
 const key: unique symbol = Symbol.for("clawbox.desktop-line");
-const runtime = globalThis as typeof globalThis & { [key]?: { desks: Map<string, Desk>; next: number } };
+const runtime = globalThis as typeof globalThis & { [key]?: { desks: Map<string, Desk> } };
 // One book for every route's bundle of this module.
-const book = runtime[key] ??= { desks: new Map(), next: 1 };
+const book = runtime[key] ??= { desks: new Map() };
 
 /** Test seam. */
 export function resetDesktopLines(): void {
@@ -131,7 +132,9 @@ export async function askDesktop(user: string | null, command: DesktopCommand, w
   const theirs = openDesks().filter((desk) => desk.user === user);
   const [desk, ...others] = theirs.filter((one) => !one.hidden).sort((a, b) => b.usedAt - a.usedAt);
   if (!desk) return { heard: false, reason: theirs.length > 0 ? "in_background" : "no_desktop" };
-  const id = String(book.next++);
+  // Never one a page has seen, not even from the server before a restart: it
+  // would answer with what became of that one.
+  const id = randomUUID();
   const result = await new Promise<DesktopResult | null>((resolve) => {
     const waiting: Waiting = { id, command, answer: (said) => { clearTimeout(timer); resolve(said); } };
     const timer = setTimeout(() => {
