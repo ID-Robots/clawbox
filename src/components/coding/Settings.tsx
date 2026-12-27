@@ -7,12 +7,13 @@ import { buildHarnessTestPrompt, dispatchChatMessage } from "@/lib/ui-events";
 import CodingAgentResetCard from "../CodingAgentResetCard";
 import CodingAgentSettingsPanel from "../CodingAgentSettingsPanel";
 import { Button, Dialog, Fold, PageHeader, Pad, Row } from "../kit";
+import type { Project } from "./model";
 import type { App } from "./parts";
 import PerProject from "./settings/PerProject";
 import TokenUse from "./settings/TokenUse";
 
 /** The one gear: what is changed often, what the tasks used, and everything else under Advanced, each project's own last. */
-export default function Settings({ app }: { app: App }) {
+export default function Settings({ app, onDelete }: { app: App; onDelete: (project: Project) => void }) {
   const { t } = useT();
   const { c, a, p } = app;
   const [asking, setAsking] = useState(false);
@@ -29,10 +30,10 @@ export default function Settings({ app }: { app: App }) {
         <Fold icon="restart_alt" title={t("codingAgent.app.startOver")} about={t("codingAgent.app.startOverAbout")} buttonTestId="coding-agent-settings-reset">
           <Pad><div className="k-split"><span>{t("codingAgent.app.clearAbout")}</span><Button icon="delete_sweep" busy={c.busy === "clear"} disabled={nothing} onClick={() => setAsking(true)} testId="coding-agent-clear">{t("codingAgent.clearRuns")}</Button></div></Pad>
           {/* Start over lands on the front door, not on a settings page for what was just erased. */}
-          <CodingAgentResetCard onReset={() => p.go("now")} />
+          <CodingAgentResetCard onReset={() => p.go("projects")} />
         </Fold>
       </div>
-      <PerProject projects={c.projects} start={p.settingsFor?.project ?? null} />
+      <PerProject projects={c.projects} start={p.settingsFor?.project ?? null} onDelete={onDelete} />
     </>
   );
   return (

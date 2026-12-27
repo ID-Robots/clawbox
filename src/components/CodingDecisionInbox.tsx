@@ -26,8 +26,8 @@ import { Button, Buttons, Fold, Icon, Note, Section, Tag } from "./kit";
 
 /**
  * The decision inbox (src/lib/coding-decisions.ts) — everything a Coding
- * Agent run or team waits on a person for — on the Coding Agent app's
- * first page, and the desktop's top-right card for one entry (`CodingDecisionNotice`).
+ * Agent run or team waits on a person for — as the first group of a project's
+ * overview, and the desktop's top-right card for one entry (`CodingDecisionNotice`).
  *
  * WORDS. An entry the box wrote is worded here, in the owner's language, from
  * its `reason` and `params` (codingAgent.decisions.reason.<reason>, the
@@ -271,6 +271,8 @@ export interface CodingDecisionInboxProps {
   names?: { run?: (id: string) => string | null | undefined; team?: (id: string) => string | null | undefined; project?: (id: string) => string | null | undefined };
   /** On a page of its own things: nothing is drawn while nothing waits and nothing was asked. */
   quiet?: boolean;
+  /** The open questions' heading, where the page has a name of its own for them. */
+  title?: ReactNode;
   /** What stands between the open questions and the ones already answered. */
   children?: ReactNode;
 }
@@ -293,7 +295,7 @@ interface ApprovalDone {
   left: boolean;
 }
 
-export default function CodingDecisionInbox({ decisions, readState = "ok", canAnswer = true, onRefused, onRetry, focusId = null, onAnswered, onOpenRun, onOpenTeam, onOpenProject, approvals, approvalsFailed, approvalsReadAt = 0, onApprovalAnswered, names, quiet, children }: CodingDecisionInboxProps) {
+export default function CodingDecisionInbox({ decisions, readState = "ok", canAnswer = true, onRefused, onRetry, focusId = null, onAnswered, onOpenRun, onOpenTeam, onOpenProject, approvals, approvalsFailed, approvalsReadAt = 0, onApprovalAnswered, names, quiet, title, children }: CodingDecisionInboxProps) {
   const { t } = useT();
   const [approvalBusy, setApprovalBusy] = useState<Record<string, ApprovalChoice>>({});
   const [approvalFailed, setApprovalFailed] = useState<Record<string, { error: string | null; code: string | null }>>({});
@@ -393,12 +395,12 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
     const run = entry.runId && names?.run?.(entry.runId), team = entry.teamId && names?.team?.(entry.teamId);
     return !run && !team ? entry : { ...entry, params: { ...entry.params, ...(run ? { run: t("codingAgent.app.quoted", { name: run }) } : {}), ...(team ? { team: t("codingAgent.app.quoted", { name: team }) } : {}) } };
   };
-  /** What it is about: the run's, the team's and the project's own pages. */
+  /** What it is about: the run's, the team's and the project's own pages, but for the one this stands on. */
   const refs = (entry: DecisionEntry) => {
     const go = [
-      entry.runId && { id: "run", icon: "smart_toy", to: () => onOpenRun?.(entry.runId!), says: names?.run?.(entry.runId) ? t("codingAgent.app.openTask") : t("codingAgent.decisions.openRun", { id: entry.runId }) },
-      entry.teamId && { id: "team", icon: "groups", to: () => onOpenTeam?.(entry.teamId!), says: names?.team?.(entry.teamId) ? t("codingAgent.app.openTeam") : t("codingAgent.decisions.openTeam", { id: entry.teamId }) },
-      entry.projectId && { id: "project", icon: "folder", to: () => onOpenProject?.(entry.projectId!), says: names?.project?.(entry.projectId) ?? t("codingAgent.decisions.openProject", { id: entry.projectId }) },
+      entry.runId && onOpenRun && { id: "run", icon: "smart_toy", to: () => onOpenRun(entry.runId!), says: names?.run?.(entry.runId) ? t("codingAgent.app.openTask") : t("codingAgent.decisions.openRun", { id: entry.runId }) },
+      entry.teamId && onOpenTeam && { id: "team", icon: "groups", to: () => onOpenTeam(entry.teamId!), says: names?.team?.(entry.teamId) ? t("codingAgent.app.openTeam") : t("codingAgent.decisions.openTeam", { id: entry.teamId }) },
+      entry.projectId && onOpenProject && { id: "project", icon: "folder", to: () => onOpenProject(entry.projectId!), says: names?.project?.(entry.projectId) ?? t("codingAgent.decisions.openProject", { id: entry.projectId }) },
     ].filter((x) => !!x);
     return go.length > 0 && <div className="co-refs">{go.map((x) => <Button key={x.id} kind="quiet" small icon={x.icon} onClick={x.to} testId={`coding-decision-open-${x.id}`}>{x.says}</Button>)}</div>;
   };
@@ -425,7 +427,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
   const card = (entry: DecisionEntry, inside: ReactNode) => (
     <li
       key={entry.id} ref={entry.id === focusId ? focusRef : undefined} className="co-ask" data-testid="coding-decision-entry"
-      data-decision-id={entry.id} data-status={entry.status} data-focused={entry.id === focusId ? "true" : undefined}
+      data-decision-id={entry.id} data-item={entry.teamId ?? entry.runId ?? undefined} data-status={entry.status} data-focused={entry.id === focusId ? "true" : undefined}
     >
       <Icon name={KIND_GLYPH[entry.kind]} />
       <div>{inside}</div>
@@ -561,7 +563,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
   return (
     <div className="co-stack" data-testid="coding-decision-inbox">
       {(!quiet || something) && (
-        <Section title={t("codingAgent.decisions.openHeading")} testId="coding-decision-open">
+        <Section title={title ?? t("codingAgent.decisions.openHeading")} testId="coding-decision-open">
           {readState === "failed" && (
             <div className="co-in"><Note tone="bad" title={t("codingAgent.decisions.readFailed")} testId="coding-decision-read-failed" action={<Button small onClick={() => onRetry?.()} testId="coding-decision-retry">{t("codingAgent.decisions.retry")}</Button>} /></div>
           )}

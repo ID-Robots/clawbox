@@ -1,0 +1,582 @@
+/**
+ * A project's page in the Coding Agent app (src/components/coding/ProjectPage.tsx):
+ * ONE conversation whose message box starts the work (Talk.tsx), and beside it
+ * the overview (Overview.tsx) and whatever run or team is open (RunPage.tsx,
+ * CodingTeamPage.tsx, Tell.tsx).
+ *
+ * Every start, message, answer and stop goes over the route the box always had
+ * for it, so what is held here is the request itself: its address and its body.
+ * The device is a stub with invented records; the sentences are the real ones.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { translations } from "@/lib/translations";
+import CodingAgentApp from "@/components/CodingAgentApp";
+import { clearDesks } from "@/components/coding/desk";
+import { NEW_APP_EVENT, OPEN_CODING_RUN_EVENT } from "@/lib/ui-events";
+
+const t = (key: string, params?: Record<string, string | number>) => {
+  let str = translations.en[key] ?? key;
+  if (params) for (const [k, v] of Object.entries(params)) str = str.replaceAll(`{${k}}`, String(v));
+  return str;
+};
+vi.mock("@/lib/i18n", () => ({ useT: () => ({ locale: "en", t }) }));
+vi.mock("@/components/TerminalApp", () => ({ default: () => <div data-testid="terminal-mock" /> }));
+vi.mock("@/components/VNCApp", () => ({ default: () => <div data-testid="vnc-mock" /> }));
+
+const HOUR = 3_600_000, NOW = Date.now();
+const SITE = { folder: "site", directory: "/srv/projects/site", kind: "codeProject", name: "My Site", lastCommit: { subject: "First", date: NOW - HOUR }, onDesktop: true, latestRun: null };
+const SHOP = { ...SITE, folder: "shop", directory: "/srv/projects/shop", kind: "folder", name: "My Shop", onDesktop: false };
+const RUN = {
+  id: "run-base0001", task: "Add a dark mode toggle", directory: SITE.directory, projectId: "site", source: "owner", status: "completed", startedAt: NOW - 2 * HOUR, completedAt: NOW - HOUR,
+  summary: "The toggle is in the header.", error: null, numTurns: 4, filesTouched: ["index.html"], permissionDenials: 0, progress: [] as string[],
+};
+const LIVE = { ...RUN, id: "run-live0001", task: "Draw the harbour map", status: "running", startedAt: NOW - 10 * 60_000, completedAt: null, summary: null, sessionId: "sess-live", filesTouched: [] };
+const QUEUED = { ...LIVE, id: "run-wait0001", task: "Translate the menu", status: "queued", sessionId: null, queued: { at: NOW - 60_000, position: 1 } };
+const TEAM = {
+  id: "team-live0001", goal: "Build the week planner", projectId: "site", directory: SITE.directory, source: "owner", status: "working", plannerRunId: null, branch: null, base: null, runs: [] as unknown[],
+  tasks: [{ task_id: "t1", task_description: "The grid", assigned_to: null, status: "in_progress", result: null, depends_on: [], review: null, attempts: 1 }],
+  log: [], alerts: 0, error: null, shape: null, finalReview: null, pr: null, createdAt: NOW - HOUR, updatedAt: NOW - 60_000, finishedAt: null,
+};
+const PR = { phase: "open", number: 12, url: "https://github.com/owner/site/pull/12", branch: "clawbox/run-review01", base: "main", checks: { total: 3, passed: 3, failed: 0, pending: 0 }, detail: null, startedAt: NOW - HOUR, endedAt: null, reviewOk: true, foundBy: "opened" };
+const ASKED = {
+  id: "dec-merge001", key: "review:run-merge001", kind: "merge", reason: "reviewClean", params: { prNumber: 14, round: 1, maxRounds: 3 }, runId: "run-merge001", teamId: null, taskId: null, projectId: "site",
+  ask: "The pull request #14 is green. Merge it now?", unblocks: "Its work lands on main.", askedBy: "box", choices: [{ id: "mergeNow", label: "Merge now", recommended: true }, { id: "leave", label: "Leave it open" }],
+  freeText: false, status: "open", createdAt: NOW - 60_000, closedAt: null, closedReason: null, answer: null, outcome: null, effect: "reviewLoop",
+};
+/** Finished and its pull request waits for the owner: what `ASKED` is about. */
+const MERGE = { ...RUN, id: "run-merge001", task: "Sort the recipes", commit: "abc1234def5678", pr: { ...PR, number: 14, url: "https://github.com/owner/site/pull/14" } };
+
+type Json = Record<string, unknown>;
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+let posts: { url: string; body: Json }[];
+/** What the box holds, and how it answers a start: a test may change either while the app is up. */
+let box: { runs: Json[]; teams: Json[]; decisions: Json[]; projects: Json[]; status: Json; refuse?: { url: string; body: Json; status: number } };
+
+function stubBox(over: Partial<typeof box> = {}) {
+  posts = [];
+  box = { runs: [], teams: [], decisions: [], projects: [SITE, SHOP], status: {}, ...over };
+  vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+    const url = input.toString(), path = url.split("?")[0].replace("/setup-api/coding-agent/", ""), method = init?.method ?? "GET";
+    if (url === "/setup-api/chat/attachments") { posts.push({ url, body: {} }); return json({ path: "/srv/uploads/picture-1.png" }); }
+    if (method !== "GET") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Json;
+      posts.push({ url, body });
+      if (box.refuse?.url === url) return json(box.refuse.body, box.refuse.status);
+      if (path === "run") { const run = { ...LIVE, id: "run-new00001", task: body.task, sessionId: null, startedAt: Date.now() }; box.runs = [run, ...box.runs]; return json({ started: true, queued: false, run }, 202); }
+      if (path === "team") { const team = { ...TEAM, id: "team-new0001", goal: body.goal, createdAt: Date.now() }; box.teams = [team, ...box.teams]; return json({ started: true, queued: false, team }, 202); }
+      if (path === "message") return json({ delivery: "after_tool_call" });
+      if (path === "stop") { box.runs = box.runs.map((r) => (r.id === body.runId ? { ...r, status: "stopped", completedAt: Date.now() } : r)); return json({ run: box.runs.find((r) => r.id === body.runId) }); }
+      if (path === "team/stop") { box.teams = box.teams.map((x) => (x.id === body.id ? { ...x, status: "stopped" } : x)); return json({ team: box.teams.find((x) => x.id === body.id) }); }
+      if (path === "decisions") {
+        box.decisions = box.decisions.map((d) => (d.id === body.id ? { ...d, status: "closed", closedAt: Date.now(), closedReason: "answered", answer: { choiceId: body.choice, text: null, by: "owner", via: "app", name: null, at: Date.now() } } : d));
+        return json({ decision: box.decisions.find((d) => d.id === body.id), already: false });
+      }
+      return json({ ok: true });
+    }
+    if (path === "status") {
+      return json({
+        enabled: true, ready: true, readiness: { ready: true, wrapperInstalled: true, claudeInstalled: true, clawaiConnected: true, problems: [] }, running: 1, harnessCommand: "claude-ds", maxTaskChars: 400,
+        maxParallelRuns: 3, teamsAtOnce: 2, teamsPerProject: "single", defaultDirectory: "/srv/projects", setupComplete: true, effort: "high", effortLevels: ["low", "high"], reviewPass: false, ...box.status,
+      });
+    }
+    if (path === "runs") return url.includes("history=1") ? json({ runs: [], total: 0, offset: 0 }) : json({ runs: box.runs });
+    if (path === "team") { const id = new URL(url, "http://box").searchParams.get("id"); const one = box.teams.find((x) => x.id === id); return id ? (one ? json({ team: one }) : json({ error: "no such team" }, 404)) : json({ teams: box.teams }); }
+    if (path === "projects") return json({ directory: "/srv/projects", projects: box.projects });
+    if (path === "decisions") return json({ decisions: box.decisions });
+    if (path === "tree") return json({ listing: { path: "", truncated: false, entries: [] } });
+    if (path === "git" && url.includes("changes=1")) return json({ changes: { available: true, truncated: false, additions: 4, deletions: 1, files: [{ path: "index.html", status: "modified", additions: 4, deletions: 1 }] }, log: [{ sha: MERGE.commit, subject: "Sort the recipes", date: NOW - HOUR }] });
+    if (path === "git" && url.includes("?")) return json({ git: { branch: "main", commits: 3, remote: null, lastCommit: SITE.lastCommit } });
+    if (path === "git") return json({ installed: true, connected: true, login: "owner", loginCommand: "gh auth login" });
+    return json({ error: "unexpected" }, 404);
+  }));
+}
+const posted = (path: string) => posts.filter((p) => p.url === `/setup-api/coding-agent/${path}`).map((p) => p.body);
+
+beforeEach(() => { clearDesks(); });
+afterEach(() => { vi.unstubAllGlobals(); });
+
+async function open(folder = "site") {
+  fireEvent.click(await screen.findByTestId(`coding-agent-project-open-${folder}`));
+  await screen.findByTestId("coding-talk");
+}
+const box$ = () => screen.getByTestId("coding-write-text") as HTMLTextAreaElement;
+const write = (text: string) => fireEvent.change(box$(), { target: { value: text } });
+const send = () => fireEvent.click(screen.getByTestId("coding-write-send"));
+const says = () => screen.getByTestId("coding-write-says");
+const way = (value: string) => fireEvent.change(screen.getByTestId("coding-write-way"), { target: { value } });
+const talk = () => within(screen.getByTestId("coding-talk-log"));
+const overview = () => within(screen.getByTestId("coding-overview"));
+
+describe("the message box: what is said there starts over the route that was always there", () => {
+  it("starts a run on a plain sentence, having said that it will", async () => {
+    stubBox();
+    render(<CodingAgentApp />);
+    await open();
+    expect(screen.getByTestId("coding-write-send")).toBeDisabled();
+    write("Make the buttons larger");
+    expect(says()).toHaveTextContent(t("codingAgent.app.sayRun"));
+    send();
+    await waitFor(() => expect(posted("run")).toEqual([{ task: "Make the buttons larger", projectId: "site" }]));
+    expect(posted("team")).toEqual([]);
+    expect(posted("message")).toEqual([]);
+    // What was said stands in the talk with the job it became, once, and the box is empty for the next word.
+    await waitFor(() => expect(talk().getByTestId("coding-talk-item-run-new00001")).toBeInTheDocument());
+    expect(talk().getAllByTestId("coding-talk-you")).toHaveLength(1);
+    expect(box$()).toHaveValue("");
+    // And the overview has it under Working.
+    expect(overview().getByTestId("coding-agent-live-run-run-new00001")).toBeInTheDocument();
+  });
+
+  it("names a folder of the owner's by its directory, and sends its pictures with the task", async () => {
+    stubBox();
+    render(<CodingAgentApp />);
+    await open("shop");
+    fireEvent.change(screen.getByTestId("coding-write-file"), { target: { files: [new File(["x"], "plan.png", { type: "image/png" })] } });
+    expect(await screen.findByTestId("coding-write-pictures")).toBeInTheDocument();
+    write("Build the page in this picture");
+    await waitFor(() => expect(screen.getByTestId("coding-write-send")).toBeEnabled());
+    send();
+    await waitFor(() => expect(posted("run")).toEqual([{ task: "Build the page in this picture", directory: SHOP.directory, inputs: ["/srv/uploads/picture-1.png"] }]));
+    await waitFor(() => expect(screen.queryByTestId("coding-write-pictures")).toBeNull());
+  });
+
+  it("starts a team where a team is chosen", async () => {
+    stubBox();
+    render(<CodingAgentApp />);
+    await open();
+    write("Build a shop with a basket");
+    way("team");
+    expect(says()).toHaveTextContent(t("codingAgent.app.sayTeam"));
+    send();
+    await waitFor(() => expect(posted("team")).toEqual([{ goal: "Build a shop with a basket", projectId: "site" }]));
+    expect(posted("run")).toEqual([]);
+    await waitFor(() => expect(overview().getByTestId("coding-agent-live-team-team-new0001")).toBeInTheDocument());
+  });
+
+  it("shows several jobs as a plan first: nothing starts until Start, one agent can do it instead, and Not now gives the words back", async () => {
+    stubBox();
+    render(<CodingAgentApp />);
+    await open();
+    const big = "- Let people comment\n- Mail the owner\n- List the newest";
+    write(big);
+    expect(says()).toHaveTextContent(t("codingAgent.app.sayPlan"));
+    send();
+    const plan = await screen.findByTestId("coding-plan");
+    expect(plan).toHaveAttribute("data-as", "team");
+    expect(posts).toEqual([]);
+    fireEvent.click(within(plan).getByTestId("coding-plan-swap"));
+    expect(screen.getByTestId("coding-plan")).toHaveAttribute("data-as", "run");
+    fireEvent.click(screen.getByTestId("coding-plan-drop"));
+    expect(screen.queryByTestId("coding-plan")).toBeNull();
+    expect(box$()).toHaveValue(big);
+    expect(posts).toEqual([]);
+
+    send();
+    fireEvent.click(await screen.findByTestId("coding-plan-start"));
+    await waitFor(() => expect(posted("team")).toEqual([{ goal: big, projectId: "site" }]));
+    expect(posted("run")).toEqual([]);
+  });
+
+  it("gives a word to the run at work, chosen by hand or by its name, and starts nothing new", async () => {
+    stubBox({ runs: [LIVE] });
+    render(<CodingAgentApp />);
+    await open();
+    write("Use the house orange");
+    way(`tell:${LIVE.id}`);
+    expect(says()).toHaveTextContent(t("codingAgent.app.sayTell", { task: LIVE.task }));
+    send();
+    await waitFor(() => expect(posted("message")).toEqual([{ runId: LIVE.id, text: "Use the house orange" }]));
+    // It says when the run reads it, and the box is empty.
+    expect(await talk().findByText(new RegExp(t("codingAgent.app.toldSoon")))).toBeInTheDocument();
+    expect(box$()).toHaveValue("");
+    // Its own name in the sentence is enough, and that is said before it goes.
+    write("Make the harbour larger");
+    expect(says()).toHaveTextContent(t("codingAgent.app.sayTell", { task: LIVE.task }));
+    send();
+    await waitFor(() => expect(posted("message")).toHaveLength(2));
+    expect(posted("run")).toEqual([]);
+  });
+
+  it("answers a question from the project's own records, in place, and starts nothing", async () => {
+    stubBox({ runs: [LIVE] });
+    render(<CodingAgentApp />);
+    await open();
+    write("What is working?");
+    expect(says()).toHaveTextContent(t("codingAgent.app.sayAsk"));
+    send();
+    expect(await talk().findByText(new RegExp(LIVE.task + ".*", "s"), { selector: ".co-boxsaid > p" })).toBeInTheDocument();
+    // One the records do not answer is not guessed at: it can be passed on.
+    write("Why is the header blue?");
+    send();
+    expect(await talk().findByText(t("codingAgent.app.answerUnknown"))).toBeInTheDocument();
+    fireEvent.click(screen.getAllByTestId("coding-talk-ask-agent").at(-1)!);
+    expect(await screen.findByTestId("coding-plan")).toHaveAttribute("data-as", "run");
+    expect(posts).toEqual([]);
+  });
+
+  it("says why the box refused a start, and gives the words back", async () => {
+    stubBox({ refuse: { url: "/setup-api/coding-agent/run", body: { error: "The folder is not there any more.", kind: "not_found" }, status: 404 } });
+    render(<CodingAgentApp />);
+    await open();
+    write("Make the buttons larger");
+    send();
+    expect(await talk().findByText(/The folder is not there any more\./)).toBeInTheDocument();
+    expect(box$()).toHaveValue("Make the buttons larger");
+  });
+
+  it("starts nothing while the agent is off or not ready, and says so before Send is pressed", async () => {
+    stubBox({ status: { enabled: false } });
+    render(<CodingAgentApp />);
+    await open();
+    write("Make the buttons larger");
+    expect(says()).toHaveTextContent(t("codingAgent.app.sayOff"));
+    expect(screen.getByTestId("coding-write-send")).toBeDisabled();
+    expect(screen.getByTestId("coding-write-plan")).toBeDisabled();
+    fireEvent.keyDown(box$(), { key: "Enter" });
+    expect(posts).toEqual([]);
+  });
+
+  it("says how many are ahead when the job would wait its turn, and stops a text longer than the box takes", async () => {
+    stubBox({ runs: [LIVE], status: { maxParallelRuns: 1 } });
+    render(<CodingAgentApp />);
+    await open();
+    write("Paint it green");
+    expect(says()).toHaveTextContent(t("codingAgent.app.sayWaits", { n: 1 }));
+    write("x".repeat(403));
+    expect(says()).toHaveTextContent(t("codingAgent.app.instructionsOver", { n: 3 }));
+    expect(screen.getByTestId("coding-write-send")).toBeDisabled();
+  });
+
+  it("sends on Enter, not on Shift and Enter, and opens the chat's Create card for what it has no field for", async () => {
+    stubBox();
+    const cards: unknown[] = [];
+    const onCard = (e: Event) => cards.push((e as CustomEvent).detail);
+    window.addEventListener(NEW_APP_EVENT, onCard);
+    try {
+      render(<CodingAgentApp />);
+      await open();
+      write("Make the buttons larger");
+      fireEvent.keyDown(box$(), { key: "Enter", shiftKey: true });
+      expect(posts).toEqual([]);
+      fireEvent.keyDown(box$(), { key: "Enter" });
+      await waitFor(() => expect(posted("run")).toHaveLength(1));
+      fireEvent.click(screen.getByTestId("coding-write-more"));
+      fireEvent.click(await screen.findByTestId("coding-agent-project-start-team"));
+      expect(cards).toEqual([expect.objectContaining({ project: SITE.directory, team: true })]);
+    } finally {
+      window.removeEventListener(NEW_APP_EVENT, onCard);
+    }
+  });
+
+  it("keeps a half-written message, its picture and what Send does, each project its own, through another page and a closed window", async () => {
+    stubBox({ runs: [LIVE] });
+    const { unmount } = render(<CodingAgentApp />);
+    await open();
+    fireEvent.change(screen.getByTestId("coding-write-file"), { target: { files: [new File(["x"], "plan.png", { type: "image/png" })] } });
+    await screen.findByTestId("coding-write-pictures");
+    write("A page for the harb");
+    way("team");
+    // To the settings, to another project, and back.
+    fireEvent.click(screen.getByTestId("coding-agent-project-settings"));
+    await screen.findByTestId("coding-agent-embedded-settings");
+    fireEvent.click(screen.getByTestId("coding-agent-panel-back"));
+    expect(await screen.findByTestId("coding-write-text")).toHaveValue("A page for the harb");
+    fireEvent.click(screen.getByTestId("coding-agent-panel-back"));
+    await open("shop");
+    expect(box$()).toHaveValue("");
+    expect(screen.queryByTestId("coding-write-pictures")).toBeNull();
+    write("The shop's own words");
+    fireEvent.click(screen.getByTestId("coding-agent-panel-back"));
+    await open("site");
+    expect(box$()).toHaveValue("A page for the harb");
+    // The word to one job is kept the same way.
+    fireEvent.click(overview().getByTestId(`coding-agent-live-open-run-${LIVE.id}`));
+    fireEvent.change(await screen.findByTestId("coding-tell-text"), { target: { value: "Use bl" } });
+    unmount();
+
+    render(<CodingAgentApp />);
+    await open("site");
+    expect(box$()).toHaveValue("A page for the harb");
+    expect(screen.getByTestId("coding-write-way")).toHaveValue("team");
+    expect(screen.getByTestId("coding-write-pictures")).toBeInTheDocument();
+    fireEvent.click(overview().getByTestId(`coding-agent-live-open-run-${LIVE.id}`));
+    expect(await screen.findByTestId("coding-tell-text")).toHaveValue("Use bl");
+    expect(posts.filter((p) => p.url.includes("coding-agent"))).toEqual([]);
+  });
+});
+
+describe("the overview: each thing in one group", () => {
+  const READY_PR = { ...RUN, id: "run-ready001", task: "Show the cooking time", pr: PR };
+  const READY_CHECKED = { ...RUN, id: "run-ready002", task: "Print a recipe", finishSteps: { verdict: "passed", checkedAt: NOW - HOUR, steps: [] } };
+  const FAILED = { ...RUN, id: "run-failed01", task: "Import the old menu", status: "failed", error: "It stopped." };
+  const MERGED = { ...RUN, id: "run-merged01", task: "Change the logo", pr: { ...PR, phase: "merged", endedAt: NOW - HOUR } };
+  const PAUSED = { ...LIVE, id: "run-paused01", task: "Count the spoons", status: "paused" };
+  const full = () => stubBox({ runs: [LIVE, QUEUED, PAUSED, READY_PR, READY_CHECKED, FAILED, MERGED, MERGE], teams: [TEAM], decisions: [ASKED] });
+  const rowsIn = (el: HTMLElement) => [...el.querySelectorAll("li[data-item]")].map((li) => li.getAttribute("data-item"));
+
+  it("puts what waits, what is ready, what is worked on with the queue marked Next, and the rest under Done", async () => {
+    full();
+    render(<CodingAgentApp />);
+    await open();
+    const waiting = await screen.findByTestId("coding-decision-open");
+    expect(within(waiting).getByRole("heading")).toHaveTextContent(`${t("codingAgent.app.waiting")} 1`);
+    expect(within(waiting).getAllByTestId("coding-decision-entry")).toHaveLength(1);
+
+    const ready = screen.getByTestId("coding-overview-ready");
+    expect(within(ready).getByRole("heading")).toHaveTextContent(`${t("codingAgent.app.ready")} 2`);
+    expect(rowsIn(ready).sort()).toEqual([READY_PR.id, READY_CHECKED.id]);
+
+    const working = screen.getByTestId("coding-agent-live-agents");
+    expect(within(working).getByRole("heading")).toHaveTextContent(`${t("codingAgent.app.working")} 4`);
+    // At work first, then what is held, and what waits its turn last: that one alone is marked Next.
+    expect(rowsIn(working)).toEqual([TEAM.id, LIVE.id, PAUSED.id, QUEUED.id]);
+    const next = within(working).getAllByText(t("codingAgent.app.nextTag"));
+    expect(next).toHaveLength(1);
+    expect(screen.getByTestId(`coding-agent-live-run-${QUEUED.id}`)).toContainElement(next[0]);
+
+    // Done is folded, says how many, and holds the failed and the merged ones.
+    const done = screen.getByTestId("coding-overview-done-open");
+    expect(done).toHaveAttribute("aria-expanded", "false");
+    expect(done).toHaveTextContent(`${t("codingAgent.app.done")} 2`);
+    fireEvent.click(done);
+    expect(rowsIn(await screen.findByTestId("coding-agent-runs")).sort()).toEqual([FAILED.id, MERGED.id]);
+    // No line stands in two groups.
+    const all = rowsIn(screen.getByTestId("coding-overview"));
+    expect(new Set(all).size).toBe(all.length);
+  });
+
+  it("answers a question from there, and shows it in no second place: not in the talk, not as a row, not on the first page", async () => {
+    full();
+    render(<CodingAgentApp />);
+    await screen.findByTestId("coding-agent-project-site");
+    await waitFor(() => expect(screen.getByTestId("coding-agent-project-site")).toHaveTextContent(t("codingAgent.app.waits", { n: 1 })));
+    expect(screen.queryByTestId("coding-decision-entry")).toBeNull();
+    await open();
+    expect(await screen.findAllByTestId("coding-decision-entry")).toHaveLength(1);
+    expect(screen.getAllByTestId("coding-decision-choice-mergeNow")).toHaveLength(1);
+    // What it is about has no row of its own meanwhile; the talk only says that it waits.
+    expect(overview().queryByTestId(`coding-agent-run-row-${MERGE.id}`)).toBeNull();
+    const said = talk().getByTestId(`coding-talk-item-${MERGE.id}`);
+    expect(said).toHaveTextContent(t("codingAgent.app.waitsForYou"));
+    expect(within(said).queryByRole("button", { name: /Merge/ })).toBeNull();
+
+    fireEvent.click(screen.getByTestId("coding-decision-choice-mergeNow"));
+    await waitFor(() => expect(posted("decisions")).toEqual([{ id: ASKED.id, choice: "mergeNow", text: null, via: "app" }]));
+    // Answered: nothing waits, and the run it was about is ready to be looked at again.
+    await waitFor(() => expect(screen.queryByTestId("coding-decision-open")).toBeNull());
+    expect(within(screen.getByTestId("coding-overview-ready")).getByTestId(`coding-agent-run-row-${MERGE.id}`)).toBeInTheDocument();
+    expect(talk().getByTestId(`coding-talk-item-${MERGE.id}`)).not.toHaveTextContent(t("codingAgent.app.waitsForYou"));
+  });
+
+  it("moves the question onto the page of what it is about while that is open, and back", async () => {
+    full();
+    render(<CodingAgentApp />);
+    await open();
+    fireEvent.click(await screen.findByTestId("coding-decision-open-run"));
+    const item = await screen.findByTestId("coding-pane-item");
+    expect(within(item).getByTestId("coding-agent-run-page")).toHaveAttribute("data-run-id", MERGE.id);
+    const entries = screen.getAllByTestId("coding-decision-entry");
+    expect(entries).toHaveLength(1);
+    expect(item).toContainElement(entries[0]);
+    fireEvent.click(screen.getByTestId("coding-pane-back"));
+    expect(screen.getAllByTestId("coding-decision-entry")).toHaveLength(1);
+    expect(screen.getByTestId("coding-overview")).toContainElement(screen.getByTestId("coding-decision-entry"));
+  });
+
+  it("finds a finished task by its words, and shows more than the first ones on request", async () => {
+    const many = Array.from({ length: 14 }, (_, i) => ({ ...FAILED, id: `run-many${String(i).padStart(4, "0")}`, task: `Try number ${i}`, completedAt: NOW - (i + 1) * HOUR }));
+    stubBox({ runs: many });
+    render(<CodingAgentApp />);
+    await open();
+    // With nothing else in the project it stands open.
+    await waitFor(() => expect(screen.getByTestId("coding-overview-done-open")).toHaveAttribute("aria-expanded", "true"));
+    const done = () => screen.getByTestId("coding-agent-runs");
+    await waitFor(() => expect(rowsIn(done())).toHaveLength(10));
+    fireEvent.click(screen.getByTestId("coding-agent-runs-more"));
+    expect(rowsIn(done())).toHaveLength(14);
+    const find = screen.getByTestId("coding-agent-find");
+    fireEvent.change(find.matches("input") ? find : find.querySelector("input")!, { target: { value: "number 13" } });
+    await waitFor(() => expect(rowsIn(done())).toEqual(["run-many0013"]));
+  });
+
+  it("says that nothing is here yet, once, in a project nobody has worked in", async () => {
+    stubBox();
+    render(<CodingAgentApp />);
+    await open();
+    expect(await screen.findByTestId("coding-talk-empty")).toBeInTheDocument();
+    expect(screen.getAllByTestId("coding-agent-runs-empty")).toHaveLength(1);
+    expect(screen.queryByTestId("coding-overview-ready")).toBeNull();
+    expect(screen.queryByTestId("coding-agent-live-agents")).toBeNull();
+    expect(screen.queryByTestId("coding-decision-open")).toBeNull();
+  });
+});
+
+describe("an opened row: everything about it, in the same pane", () => {
+  it("stops a run at once, as before, and a team only after its question", async () => {
+    stubBox({ runs: [LIVE], teams: [TEAM] });
+    render(<CodingAgentApp />);
+    await open();
+    fireEvent.click(await screen.findByTestId(`coding-agent-live-open-team-${TEAM.id}`));
+    const team = await screen.findByTestId("coding-agent-team-page");
+    // The conversation stays where it is beside it.
+    expect(screen.getByTestId("coding-talk")).not.toHaveAttribute("hidden");
+    fireEvent.click(within(team).getByTestId("coding-team-stop"));
+    expect(await screen.findByRole("alertdialog")).toHaveAccessibleName(t("codingAgent.app.stopTeamAsk"));
+    fireEvent.click(screen.getByRole("button", { name: t("codingAgent.app.keepGoing") }));
+    expect(posts).toEqual([]);
+    fireEvent.click(within(team).getByTestId("coding-team-stop"));
+    fireEvent.click(await screen.findByTestId("coding-team-stop-yes"));
+    await waitFor(() => expect(posted("team/stop")).toEqual([{ id: TEAM.id }]));
+
+    fireEvent.click(screen.getByTestId("coding-pane-back"));
+    fireEvent.click(await screen.findByTestId(`coding-agent-live-open-run-${LIVE.id}`));
+    const run = await screen.findByTestId("coding-agent-run-page");
+    fireEvent.click(within(run).getByTestId(`coding-agent-stop-${LIVE.id}`));
+    await waitFor(() => expect(posted("stop")).toEqual([{ runId: LIVE.id }]));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("gives a word to exactly that run, and says why the box did not take one", async () => {
+    stubBox({ runs: [LIVE] });
+    render(<CodingAgentApp />);
+    await open();
+    fireEvent.click(await screen.findByTestId(`coding-agent-live-open-run-${LIVE.id}`));
+    const tell = await screen.findByTestId("coding-tell-text");
+    fireEvent.change(tell, { target: { value: "Use the house orange" } });
+    fireEvent.keyDown(tell, { key: "Enter" });
+    await waitFor(() => expect(posted("message")).toEqual([{ runId: LIVE.id, text: "Use the house orange" }]));
+    await waitFor(() => expect(screen.getByTestId("coding-tell-said")).toHaveTextContent(t("codingAgent.app.toldSoon")));
+    expect(screen.getByTestId("coding-tell-text")).toHaveValue("");
+
+    box.refuse = { url: "/setup-api/coding-agent/message", body: { error: "The run is over.", kind: "invalid" }, status: 409 };
+    fireEvent.change(screen.getByTestId("coding-tell-text"), { target: { value: "One more" } });
+    fireEvent.click(screen.getByTestId("coding-tell-send"));
+    await waitFor(() => expect(screen.getByTestId("coding-tell-said")).toHaveTextContent("The run is over."));
+    expect(screen.getByTestId("coding-tell-text")).toHaveValue("One more");
+  });
+
+  it("shows the result, leads to the pull request and to exactly its own diff, and Back leads to the task again", async () => {
+    stubBox({ runs: [MERGE] });
+    render(<CodingAgentApp />);
+    await open();
+    fireEvent.click(await screen.findByTestId(`coding-agent-details-${MERGE.id}`));
+    const page = await screen.findByTestId("coding-agent-run-page");
+    expect(within(page).getByTestId("coding-agent-summary")).toHaveTextContent("The toggle is in the header.");
+    expect(within(page).getByTestId("coding-agent-run-pr-open")).toHaveAttribute("href", MERGE.pr.url);
+    fireEvent.click(within(page).getByTestId("coding-agent-run-see-diff"));
+    expect(await screen.findByTestId("coding-agent-workspace-changes")).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes("changes=1") && String(u).includes(`ref=${MERGE.commit}`))).toBe(true));
+    expect(screen.queryByTestId("coding-agent-run-page")).toBeNull();
+    const back = screen.getByTestId("coding-pane-back");
+    expect(back).toHaveTextContent(t("codingAgent.app.backToTask"));
+    fireEvent.click(back);
+    expect(await screen.findByTestId("coding-agent-run-page")).toHaveAttribute("data-run-id", MERGE.id);
+  });
+
+  it("answers the merge question on the run's own page: one press, one request, and it is gone from both places", async () => {
+    stubBox({ runs: [MERGE], decisions: [ASKED] });
+    render(<CodingAgentApp />);
+    await open();
+    fireEvent.click(await screen.findByTestId("coding-decision-open-run"));
+    const item = await screen.findByTestId("coding-pane-item");
+    fireEvent.click(within(item).getByTestId("coding-decision-choice-mergeNow"));
+    await waitFor(() => expect(posted("decisions")).toEqual([{ id: ASKED.id, choice: "mergeNow", text: null, via: "app" }]));
+    await waitFor(() => expect(screen.queryByTestId("coding-decision-choice-mergeNow")).toBeNull());
+    fireEvent.click(screen.getByTestId("coding-pane-back"));
+    expect(screen.queryByTestId("coding-decision-open")).toBeNull();
+  });
+
+  it("offers the answers to a user who may not give them as the inbox always did: said, and nothing sent", async () => {
+    stubBox({ runs: [MERGE], decisions: [ASKED], refuse: { url: "/setup-api/coding-agent/decisions", body: { error: "Only the owner answers.", code: "owner_only" }, status: 403 } });
+    render(<CodingAgentApp />);
+    await open();
+    fireEvent.click(await screen.findByTestId("coding-decision-choice-mergeNow"));
+    expect(await screen.findByText(t("codingAgent.decisions.answerOwnerOnly"))).toBeInTheDocument();
+    expect(screen.getAllByTestId("coding-decision-entry")).toHaveLength(1);
+  });
+
+  it("shows the model and the effort only where the record has them", async () => {
+    stubBox({ runs: [{ ...MERGE, provider: "anthropic", requestedModel: "claude-opus-5-6", effort: "high" }, { ...RUN, id: "run-plain001", task: "Old one", pr: PR }] });
+    render(<CodingAgentApp />);
+    await open();
+    expect(await screen.findByTestId(`coding-agent-run-model-${MERGE.id}`)).toHaveTextContent("Opus 5.6");
+    expect(screen.queryByTestId("coding-agent-run-model-run-plain001")).toBeNull();
+  });
+
+  it("leads back where it was opened from with the keyboard too: Escape is one step, and focus lands on the row", async () => {
+    stubBox({ runs: [LIVE] });
+    render(<CodingAgentApp />);
+    await open();
+    const row = await screen.findByTestId(`coding-agent-live-open-run-${LIVE.id}`);
+    row.focus();
+    fireEvent.click(row);
+    const item = await screen.findByTestId("coding-pane-item");
+    expect(item).toHaveFocus();
+    fireEvent.keyDown(item, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("coding-pane-item")).toBeNull());
+    expect(screen.getByTestId(`coding-agent-live-open-run-${LIVE.id}`)).toHaveFocus();
+    // A box with words in it keeps its Escape.
+    fireEvent.click(screen.getByTestId(`coding-agent-live-open-run-${LIVE.id}`));
+    const tell = await screen.findByTestId("coding-tell-text");
+    fireEvent.change(tell, { target: { value: "Use" } });
+    fireEvent.keyDown(tell, { key: "Escape" });
+    expect(screen.getByTestId("coding-pane-item")).toBeInTheDocument();
+  });
+});
+
+describe("on a phone: the conversation, and the overview one tap away", () => {
+  const wide = window.innerWidth;
+  beforeEach(() => { window.innerWidth = 390; });
+  afterEach(() => { window.innerWidth = wide; });
+
+  it("opens on the conversation, counts what waits on the way to the overview, and leads back where it was", async () => {
+    stubBox({ runs: [LIVE, MERGE], decisions: [ASKED] });
+    render(<CodingAgentApp />);
+    await open();
+    expect(screen.getByTestId("coding-talk")).not.toHaveAttribute("hidden");
+    expect(screen.getByTestId("coding-pane")).toHaveAttribute("hidden");
+    write("Half a sen");
+    const over = screen.getByTestId("coding-pane-open");
+    await waitFor(() => expect(over).toHaveTextContent("1"));
+    expect(over).toHaveAccessibleName(new RegExp(t("codingAgent.app.waiting")));
+    fireEvent.click(over);
+    expect(screen.getByTestId("coding-pane")).not.toHaveAttribute("hidden");
+    expect(screen.getByTestId("coding-talk")).toHaveAttribute("hidden");
+    // One step at a time: the run, the overview, the conversation, the projects.
+    fireEvent.click(await screen.findByTestId(`coding-agent-live-open-run-${LIVE.id}`));
+    await screen.findByTestId("coding-agent-run-page");
+    const back = () => screen.getByTestId("coding-agent-panel-back");
+    expect(back()).toHaveTextContent(t("codingAgent.app.overview"));
+    fireEvent.click(back());
+    expect(screen.queryByTestId("coding-agent-run-page")).toBeNull();
+    expect(back()).toHaveTextContent(t("codingAgent.app.conversation"));
+    fireEvent.click(back());
+    expect(screen.getByTestId("coding-talk")).not.toHaveAttribute("hidden");
+    expect(box$()).toHaveValue("Half a sen");
+    expect(back()).toHaveTextContent(t("codingAgent.app.projects"));
+    fireEvent.click(back());
+    expect(await screen.findByTestId("coding-agent-projects-section")).toBeInTheDocument();
+  });
+
+  it("opens a row of the conversation over it, and Back leads to the conversation", async () => {
+    stubBox({ runs: [LIVE] });
+    render(<CodingAgentApp />);
+    await open();
+    fireEvent.click(await screen.findByTestId(`coding-talk-open-${LIVE.id}`));
+    await screen.findByTestId("coding-agent-run-page");
+    expect(screen.getByTestId("coding-agent-panel-back")).toHaveTextContent(t("codingAgent.app.conversation"));
+    fireEvent.click(screen.getByTestId("coding-agent-panel-back"));
+    expect(screen.getByTestId("coding-talk")).not.toHaveAttribute("hidden");
+  });
+
+  it("lands a run the chat handed over on its page, not on the conversation", async () => {
+    stubBox({ runs: [LIVE] });
+    render(<CodingAgentApp />);
+    await screen.findByTestId("coding-agent-projects-section");
+    act(() => { window.dispatchEvent(new CustomEvent(OPEN_CODING_RUN_EVENT, { detail: { runId: LIVE.id } })); });
+    expect(await screen.findByTestId("coding-agent-run-page")).toHaveAttribute("data-run-id", LIVE.id);
+    expect(screen.getByTestId("coding-pane")).not.toHaveAttribute("hidden");
+  });
+});

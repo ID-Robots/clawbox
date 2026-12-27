@@ -7,10 +7,10 @@ import { CODING_PROVIDER_NAME_KEY } from "@/lib/coding-provider";
 import { foldReviewChecks } from "@/lib/coding-review-state";
 import { livePreviewCommand } from "@/lib/coding-run-preview";
 import { estimateRunProgress } from "@/lib/coding-agent-progress";
-import { holdsResumableSession, isHeld, isLive, isSettled } from "@/lib/coding-agent-status";
+import { isHeld, isLive, isSettled } from "@/lib/coding-agent-status";
 import { formatBytes } from "@/lib/format-bytes";
 import { useT } from "@/lib/i18n";
-import { dispatchOpenApp, dispatchOpenChat, notifyCodingAgentChanged } from "@/lib/ui-events";
+import { dispatchOpenApp, notifyCodingAgentChanged } from "@/lib/ui-events";
 import { artifactUrl } from "@/lib/use-coding-agent-activity";
 import AnimatedNumber from "../AnimatedNumber";
 import { timeAgo } from "../clawkeep-ui";
@@ -32,6 +32,7 @@ import VNCApp from "../VNCApp";
 import { runModelId } from "@/lib/coding-model-names";
 import { aboutLeft, duration, missingProjectOf, runBelongsTo, runModels, tokens, type Run } from "./model";
 import { ModelName, prWord, RunStatus, runTitle, type App } from "./parts";
+import Tell from "./Tell";
 
 /** How many of a run's pictures and files, and how many changed files, its page shows before "Show all". */
 const PICTURES = 4, FILES = 6;
@@ -170,7 +171,7 @@ function Changed({ app, run }: { app: App; run: Run }) {
           <div className="co-in">
             <Buttons>
               {opens && project && <Button small icon="open_in_new" onClick={() => void a.openOrAdd(project)} testId="coding-agent-project-open-app">{t(project.onDesktop ? "codingAgent.open" : "launcher.addToDesktop")}</Button>}
-              {commit && project && <Button small icon="difference" onClick={() => p.showProject(project.directory, { tab: "changes", ref: commit })} testId="coding-agent-run-see-diff">{t("codingAgent.seeDiff")}</Button>}
+              {commit && project && <Button small icon="difference" onClick={() => p.showDiff(project.directory, commit)} testId="coding-agent-run-see-diff">{t("codingAgent.seeDiff")}</Button>}
               {run.pr?.url && <ButtonLink small icon="merge" href={run.pr.url} testId="coding-agent-run-pr-open">{run.pr.number ? t("codingAgent.viewPr", { n: run.pr.number }) : t("codingAgent.prOpening")}</ButtonLink>}
               {commit && <span className="k-small" title={commit} data-testid="coding-agent-run-commit">{t("codingAgent.statCommit").toLowerCase()} <span className="k-mono">{commit.slice(0, 7)}</span></span>}
             </Buttons>
@@ -222,7 +223,7 @@ function Live({ run, command }: { run: Run; command: string | null }) {
 /** One run, on its own page: how it stands, what to do about it, what came of it, and the rest folded. */
 export default function RunPage({ app, run }: { app: App; run: Run }) {
   const { t, locale } = useT();
-  const { c, a, p, older, ask, standalone } = app;
+  const { c, a, p, older, ask } = app;
   const [task, setTask] = useState(false);
   const all = [...c.runs, ...older.older];
   const project = c.projects.find((x) => runBelongsTo(run, x)) ?? null;
@@ -317,8 +318,6 @@ export default function RunPage({ app, run }: { app: App; run: Run }) {
         {isHeld(run.status) && run.status !== "gave_up" && run.status !== "queued" && (run.status === "draft"
           ? <Button icon="delete" busy={busy} onClick={() => void a.discard(run.id)} testId={`coding-agent-discard-${run.id}`}>{t("codingAgent.discardDraft")}</Button>
           : <Button icon="stop_circle" busy={busy} onClick={() => void a.stop(run.id)} testId={`coding-agent-stop-${run.id}`}>{t("codingAgent.stop")}</Button>)}
-        {/* Steering, while there is something to steer: the composer opens on "Tell coding run <id>: " and the assistant delivers it. */}
-        {!standalone && holdsResumableSession(run.status) && <Button kind="quiet" icon="forum" onClick={() => dispatchOpenChat({ draft: t("codingAgent.messageDraft", { id: run.id }) })} testId="coding-agent-run-message">{t("codingAgent.messageInChat")}</Button>}
         {c.github?.connected && run.commit && <Button kind="quiet" icon="cloud_upload" busy={c.busy === `backup-${run.id}`} onClick={() => void a.backup({ projectId: run.projectId, directory: run.directory }, run.id)} testId={`coding-agent-backup-${run.id}`}>{t(c.busy === `backup-${run.id}` ? "codingAgent.backupBusy" : "codingAgent.backup")}</Button>}
         {/* The exact session of a run that has STOPPED; a live one is on this page already. */}
         {command && <Button kind="quiet" icon="terminal" onClick={() => a.openInTerminal(run)} testId="coding-agent-run-terminal-open">{t("codingAgent.livePreviewOpenApp")}</Button>}
@@ -372,6 +371,7 @@ export default function RunPage({ app, run }: { app: App; run: Run }) {
         </Section>
       )}
       {controls}
+      <Tell app={app} run={run} />
       {working && stopped}
       {/* Whatever it started that still runs: an app that serves itself is meant to stay up, so the box says so, and the owner ends it.
           Only once the run is OVER: a paused one carries on against what it left. */}
