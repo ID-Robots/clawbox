@@ -249,8 +249,7 @@ describe("BatteryIndicator — the glyph and the percentage", () => {
   ])("%s at %i%% draws %s", async (state, percent, name) => {
     await renderReading(reading(percent, state));
     expect(glyph()).toHaveTextContent(name);
-    expect(glyph()).toHaveClass("material-symbols-rounded");
-    expect(glyph()).toHaveStyle({ fontSize: "18px" });
+    expect(glyph().querySelector(".material-symbols-rounded")).toHaveStyle({ fontSize: "18px" });
     expect(screen.getByText(`${percent}%`)).toBeInTheDocument();
   });
 

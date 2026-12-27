@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@/tests/helpers/test-utils";
+import { act, render, screen, within } from "@/tests/helpers/test-utils";
 import userEvent from "@testing-library/user-event";
 import { translations } from "@/lib/translations";
 import SettingsApp, { type UISettings } from "@/components/SettingsApp";
@@ -160,9 +160,9 @@ describe("Settings → System, the figures page", () => {
     for (const busy of ["93%", "4%", "51%", "0%", "12%", "7%"]) {
       expect(within(panel).getByText(busy)).toBeInTheDocument();
     }
-    // All three load averages, not just the one-minute figure the aggregate
-    // CPU row already shows.
-    expect(within(panel).getByText(/2\.69 · 2\.10 · 1\.90/)).toBeInTheDocument();
+    // All three load averages stand once, under the processor's own bar.
+    expect(screen.getByText(/2\.69 · 2\.10 · 1\.90/)).toBeInTheDocument();
+    expect(within(panel).queryByText(/2\.69/)).toBeNull();
     // Opening is what makes the box measure it.
     expect(lastStatsQuery().get("perCore")).toBe("1");
     // …and only it. The other block is still shut and still not computed.
@@ -259,7 +259,7 @@ describe("Settings → System against a server that predates the new figures", (
     expect(within(panel).getByRole("status")).toHaveTextContent("Checking");
     // The aggregate figure is still there — withholding the per-core row is not
     // withholding the rest of the page.
-    expect(screen.getByText("19%")).toBeInTheDocument();
+    expect(screen.getByTestId("settings-resources")).toHaveTextContent("19%");
   });
 
   it("offers no ordering toggle when only one ordering was sent", async () => {
@@ -296,21 +296,23 @@ describe("Settings → System against a server that predates the new figures", (
 describe("where the set-once cards live", () => {
   beforeEach(() => serve(statsResponse()));
 
-  it("puts the box's password on System — it is about the box, not the assistant (owner, 2026-09-16)", async () => {
+  it("gives the box's password a page of its own, and keeps it off the figures", async () => {
     await openSection("system");
     await screen.findByTestId("settings-processes");
-    // By its accessible name, the way the mobile-overlay e2e drives it: the
-    // move must not disturb the labels that test selects on.
-    expect(screen.getByPlaceholderText("Current password")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Verify" })).toBeInTheDocument();
-    expect(screen.queryByText("Desktop & power")).toBeNull();
+    expect(screen.queryByPlaceholderText("Current password")).toBeNull();
+    act(() => { window.dispatchEvent(new CustomEvent("clawbox:open-settings-section", { detail: { section: "password" } })); });
+    // By its accessible name, the way the mobile-overlay e2e drives it.
+    expect(await screen.findByPlaceholderText("Current password")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next" })).toBeInTheDocument();
   });
 
-  it("keeps the Desktop & power card on Harness, and the password off it", async () => {
+  it("keeps the box's own screen and the performance mode on Power and storage, and off Engine", async () => {
     await openSection("harness");
-    // Awaited, not read: the card returns null until its own two status fetches
-    // land.
-    expect(await screen.findByText("Desktop & power")).toBeInTheDocument();
+    await screen.findByTestId("settings-harness-page");
+    expect(screen.queryByTestId("settings-system-profile")).toBeNull();
+    act(() => { window.dispatchEvent(new CustomEvent("clawbox:open-settings-section", { detail: { section: "performance" } })); });
+    // Awaited, not read: the block returns null until its own two status fetches land.
+    expect(await screen.findByTestId("settings-system-profile")).toBeInTheDocument();
     expect(screen.queryByPlaceholderText("Current password")).toBeNull();
   });
 });

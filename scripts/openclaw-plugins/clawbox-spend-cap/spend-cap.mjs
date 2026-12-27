@@ -150,9 +150,9 @@ const WHY = { mode: "Local-only mode is on", lock: "This ClawBox is locked to it
 /** The answer to a voice note or picture no engine of the box's could read. */
 const UNREAD_MEDIA_REPLIES = {
   Audio: (by) => `${WHY[by]}, and this box could not write out your voice note itself. `
-    + "Install voice input (Whisper) in Settings → Local AI, or send the message as text.",
+    + "Install voice input (Whisper) in Settings → AI → AI on this box, or send the message as text.",
   Image: (by) => `${WHY[by]}, and the model on this box could not look at your picture. `
-    + `Describe it in words${by === "mode" ? ", or turn the mode off in Settings → Local AI" : ""}.`,
+    + `Describe it in words${by === "mode" ? ", or turn the mode off in Settings → AI → AI on this box" : ""}.`,
 };
 
 /**
@@ -203,7 +203,7 @@ export function localOnlyRefusal(toolName, params, env = process.env, cfg = null
   const by = localOnly(env);
   if (!by) return null;
   return `${WHY[by]}, and this needs a cloud AI model. `
-    + (by === "mode" ? "Tell the user it is not available until they turn the mode off in Settings → Local AI." : "Tell the user it is not available here.");
+    + (by === "mode" ? "Tell the user it is not available until they turn the mode off in Settings → AI → AI on this box." : "Tell the user it is not available here.");
 }
 
 /** `provider/model` of the agent's primary model in openclaw.json (its own, else the defaults'). */

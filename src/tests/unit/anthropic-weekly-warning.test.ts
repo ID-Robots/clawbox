@@ -101,7 +101,7 @@ describe("the weekly limit warning", () => {
 
     await sweepAt({ Work: { week: 86 } });
     expect(notices()).toHaveLength(1);
-    expect(notices()[0]).toMatch(/^Claude account "Work" has used 86% of its weekly limit for all models\. Resets: \S.*\d\d:\d\d.*model picker.*Settings → Providers\.$/);
+    expect(notices()[0]).toMatch(/^Claude account "Work" has used 86% of its weekly limit for all models\. Resets: \S.*\d\d:\d\d.*model picker.*Settings → AI\.$/);
     expect(desktop.pushPendingAction.mock.calls[0][0].action).toEqual({ open: "settings", section: "ai", focus: "anthropicAccounts" });
     expect(telegram.notifyOwnerTelegram.mock.calls.map(([message]) => message)).toEqual(notices());
 

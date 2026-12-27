@@ -211,13 +211,13 @@ describe("the same panel in Settings", () => {
     // credentials for this provider yet" — a control that could not pick.
     render(<HermesProviderConfig embedded testId="hermes-ai" />);
 
-    fireEvent.click(await screen.findByRole("radio", { name: /OpenRouter/ }));
-    await screen.findByLabelText(/OpenRouter API key/i);
+    fireEvent.click(await screen.findByRole("button", { name: /^OpenRouter/ }));
+    await screen.findByLabelText("OpenRouter key");
     expect(screen.queryByLabelText(/Default model/i)).toBeNull();
     expect(screen.queryByText("No credentials for this provider yet")).toBeNull();
   });
 
-  it("still lists every provider and still shows the default hero", async () => {
+  it("lists every provider at once, with no title and no default card of its own", async () => {
     statusBody = summary({
       defaultProvider: "clawai",
       providers: summary().providers.map((row) =>
@@ -230,8 +230,9 @@ describe("the same panel in Settings", () => {
     render(<HermesProviderConfig embedded testId="hermes-ai" />);
 
     await screen.findByText("OpenRouter");
-    expect(await screen.findByTestId("provider-default-hero")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "AI Providers" })).toBeTruthy();
+    // The page around it says which AI answers and what this is.
+    expect(screen.queryByTestId("provider-default-hero")).toBeNull();
+    expect(screen.queryByRole("heading")).toBeNull();
     expect(screen.queryByRole("button", { name: /Show more providers/i })).toBeNull();
   });
 });
@@ -401,30 +402,30 @@ describe("Anthropic — a provider Hermes' dashboard will not sign in itself", (
 
   async function openAnthropic() {
     render(<HermesProviderConfig embedded testId="hermes-ai" />);
-    fireEvent.click(await screen.findByRole("radio", { name: /Anthropic/ }));
-    await screen.findByRole("tab", { name: "Sign in" }).catch(() => null);
+    fireEvent.click(await screen.findByRole("button", { name: /^Anthropic/ }));
+    await screen.findByRole("tab", { name: "With your account" }).catch(() => null);
   }
 
-  it("offers Sign in | API key tabs, the steps, and a Sign in button — no terminal command", async () => {
+  it("offers the account and the key as two tabs, the steps, and a Sign in button — no terminal command", async () => {
     oauthProviders = [anthropicExternal(true)];
     await openAnthropic();
 
-    expect(screen.getByRole("tab", { name: "Sign in" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "API key" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "With your account" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "With a key" })).toBeInTheDocument();
     expect(screen.getByTestId("hermes-oauth-steps").textContent).toMatch(/Paste the code Anthropic shows you/);
     expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
     expect(screen.queryByText("hermes auth add anthropic")).toBeNull();
     expect(screen.queryByText(/Run this in the device terminal/)).toBeNull();
     // The key field lives on its own tab now, not under the card.
-    expect(screen.queryByLabelText(/Anthropic API key/i)).toBeNull();
+    expect(screen.queryByLabelText("Anthropic key")).toBeNull();
   });
 
   it("the API key tab shows the key field in the card", async () => {
     oauthProviders = [anthropicExternal(true)];
     await openAnthropic();
 
-    fireEvent.click(screen.getByRole("tab", { name: "API key" }));
-    expect(await screen.findByLabelText(/Anthropic API key/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "With a key" }));
+    expect(await screen.findByLabelText("Anthropic key")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
   });
 
@@ -435,14 +436,14 @@ describe("Anthropic — a provider Hermes' dashboard will not sign in itself", (
 
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
 
-    await screen.findByPlaceholderText(/Paste the code from Anthropic/i);
+    await screen.findByLabelText(/Paste the code from Anthropic/i);
     expect(startCalls).toEqual([{ providerId: "anthropic" }]);
   });
 
   it("says plainly when the provider's own tool is not on the box, instead of printing a command", async () => {
     oauthProviders = [{ ...anthropicExternal(false), id: "copilot-acp", name: "GitHub Copilot", cliFlow: "device_code", cliCommand: "copilot login", docsUrl: "https://docs.github.com/en/copilot" }];
     render(<HermesProviderConfig embedded testId="hermes-ai" />);
-    fireEvent.click(await screen.findByRole("radio", { name: /GitHub Copilot/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^GitHub Copilot/ }));
 
     expect(await screen.findByText(/command-line tool, which is not installed on this box yet/)).toBeInTheDocument();
     expect(screen.queryByText("copilot login")).toBeNull();

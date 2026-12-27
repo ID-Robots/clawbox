@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { useT } from "@/lib/i18n";
+import { Button, Check, Note, Pad, Row, Section, Status, Switch } from "./kit";
 
 // The scheduled-job alerts' card in Settings → Harness (src/lib/job-alerts.ts,
 // docs/design/scheduled-job-alerts.md): the owner's switch — ON by default —,
@@ -235,149 +236,48 @@ export default function JobAlertsPanel({ show = false, onShown }: JobAlertsPanel
     && (recipients.approved.length > 0 || !recipients.known || (recipients.picked?.length ?? 0) > 0);
 
   return (
-    <div ref={cardRef} className="max-w-xl scroll-mt-4" data-testid="settings-job-alerts">
-      <div className="flex items-center gap-2 mb-1">
-        <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }} aria-hidden="true">
-          notification_important
-        </span>
-        <h3 className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">
-          {t("jobAlerts.title")}
-        </h3>
-      </div>
-
-      <div className="rounded-xl border border-white/[0.08] overflow-hidden divide-y divide-white/[0.06]">
-        <div className="flex items-start gap-3 px-3 py-3">
-          <span className="flex-1 min-w-0">
-            <span className="block text-sm text-[var(--text-primary)] font-medium">{t("jobAlerts.switch")}</span>
-            <span className="block text-[11px] text-[var(--text-secondary)] leading-relaxed">{t("jobAlerts.helper")}</span>
-            {failed && (
-              <span className="block text-[11px] text-[var(--amber-ink)] mt-1" data-testid="job-alerts-failed">
-                {t("jobAlerts.saveFailed")}
-              </span>
-            )}
-          </span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={status.enabled}
-            aria-label={t("jobAlerts.switch")}
-            aria-busy={busy}
-            disabled={busy || lockedOff}
-            data-testid="job-alerts-switch"
-            onClick={() => void save({ enabled: !status.enabled })}
-            className={`relative shrink-0 w-11 h-6 rounded-full transition-colors disabled:opacity-50 ${status.enabled ? "bg-[var(--coral-bright)]" : "bg-white/15"}`}
-          >
-            <span
-              className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all ${status.enabled ? "left-[22px]" : "left-0.5"}`}
-              aria-hidden="true"
-            />
-          </button>
-        </div>
-
-        {showRecipients && recipients && (
-          <div className="px-3 py-3" data-testid="job-alerts-recipients">
-            <span className="block text-sm text-[var(--text-primary)] font-medium">{t("jobAlerts.recipients.title")}</span>
-            <span className="block text-[11px] text-[var(--text-secondary)] leading-relaxed">{t("jobAlerts.recipients.helper")}</span>
-            {recipients.approved.length > 0 && (
-              <ul className="mt-2 space-y-0.5">
-                {recipients.approved.map((u) => {
-                  const on = ticked.has(u.id);
-                  return (
-                    <li key={u.id}>
-                      <label className="flex items-center gap-2.5 rounded-lg px-1.5 py-1 cursor-pointer hover:bg-white/[0.04]">
-                        <input
-                          type="checkbox"
-                          checked={on}
-                          disabled={busy || (!on && atLimit)}
-                          onChange={(e) => pick(u.id, e.target.checked)}
-                          data-testid={`job-alerts-recipient-${u.id}`}
-                          className="shrink-0 w-4 h-4 accent-[var(--coral-bright)] disabled:opacity-50"
-                        />
-                        <span className="flex-1 min-w-0 truncate text-sm text-[var(--text-primary)]">{u.name ?? u.id}</span>
-                        {u.name && (
-                          <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">{u.id}</span>
-                        )}
-                      </label>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            {(!recipients.known || recipients.picked === null || recipients.effective.length === 0 || stale > 0 || atLimit) && (
-            <span className="block text-[11px] text-[var(--text-secondary)] leading-relaxed mt-1.5" data-testid="job-alerts-recipients-note">
-              {!recipients.known ? (
-                <span className="block text-[var(--amber-ink)]">{t("jobAlerts.recipients.unreadable")}</span>
-              ) : recipients.picked === null ? (
-                <span className="block">{t("jobAlerts.recipients.default", { count: recipients.defaultCount })}</span>
-              ) : recipients.effective.length === 0 ? (
-                <span className="block text-[var(--amber-ink)]">{t("jobAlerts.recipients.none")}</span>
-              ) : null}
-              {recipients.known && stale > 0 && (
-                <span className="block">{t("jobAlerts.recipients.stale", { count: stale })}</span>
-              )}
-              {recipients.known && atLimit && (
-                <span className="block">{t("jobAlerts.recipients.limit", { count: recipients.maxPicked })}</span>
-              )}
-            </span>
-            )}
-            {(recipients.picked !== null || !recipients.known) && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void save({ recipients: null })}
-                data-testid="job-alerts-recipients-reset"
-                className="mt-1.5 text-[11px] font-medium text-[var(--coral-bright)] hover:underline disabled:opacity-50"
-              >
-                {t("jobAlerts.recipients.reset")}
-              </button>
-            )}
-          </div>
-        )}
-
-        <div className="px-3 py-2.5 text-[11px] text-[var(--text-secondary)] leading-relaxed" data-testid="job-alerts-status">
-          {!status.enabled ? (
-            <span>{t(lockedOff ? "jobAlerts.offByEnv" : "jobAlerts.off")}</span>
-          ) : status.checkedAt === 0 ? (
-            <span>{t("jobAlerts.notChecked")}</span>
-          ) : (
-            <>
-              {!status.reachable && (
-                <span className="block text-[var(--amber-ink)] mb-1" data-testid="job-alerts-unreachable">
-                  {t("jobAlerts.unreachable")}
-                </span>
-              )}
-              {status.problems.length === 0 && (
-                <span className="block">
-                  {status.watched === 0
-                    ? t("jobAlerts.none")
-                    : status.watched === 1 ? t("jobAlerts.allGoodOne") : t("jobAlerts.allGood", { count: status.watched })}
-                </span>
-              )}
-              <span className="block text-[10px] text-[var(--text-muted)] mt-0.5">
-                {t("jobAlerts.checked", { time: time(status.checkedAt) })}
-              </span>
-            </>
-          )}
-        </div>
-
+    <div ref={cardRef} data-testid="settings-job-alerts">
+      <Section title={t("jobAlerts.title")}>
         {status.enabled && status.problems.map((p) => (
-          <div key={p.id} className="px-3 py-2.5" data-testid={`job-alerts-problem-${p.id}`}>
-            <span className="flex items-baseline gap-2">
-              <span className="material-symbols-rounded text-[var(--amber-ink)] self-center" style={{ fontSize: 16 }} aria-hidden="true">
-                warning
-              </span>
-              <span className="flex-1 min-w-0 text-sm text-[var(--text-primary)] font-medium break-words">{p.name}</span>
-              <span className="shrink-0 text-[11px] text-[var(--amber-ink)]">{problemLabel(p, t)}</span>
-            </span>
-            <span className="block text-[10px] text-[var(--text-muted)] mt-0.5 pl-6">
-              {t("jobAlerts.since", { time: time(p.since) })}
-            </span>
-            {p.error && (
-              <span className="block text-[10px] text-[var(--text-muted)] font-mono mt-0.5 pl-6 break-all">{p.error}</span>
-            )}
+          <div key={p.id} data-testid={`job-alerts-problem-${p.id}`}>
+            <Row wrap label={p.name} help={t("jobAlerts.since", { time: time(p.since) })}><Status tone="warn">{problemLabel(p, t)}</Status></Row>
+            {p.error && <p className="k-small k-mono" style={{ padding: "0 18px 12px" }}>{p.error}</p>}
           </div>
         ))}
-      </div>
+        <Row label={t("jobAlerts.switch")} help={t("jobAlerts.helper")}>
+          <Switch on={status.enabled} label={t("jobAlerts.switch")} busy={busy} disabled={lockedOff} testId="job-alerts-switch" onChange={(enabled) => void save({ enabled })} />
+        </Row>
+        {failed && <Pad><Note tone="bad" testId="job-alerts-failed">{t("jobAlerts.saveFailed")}</Note></Pad>}
+        {showRecipients && recipients && (
+          <div data-testid="job-alerts-recipients">
+            <Row label={t("jobAlerts.recipients.title")} help={t("jobAlerts.recipients.helper")} />
+            {recipients.approved.map((u) => {
+              const on = ticked.has(u.id);
+              return <Check key={u.id} on={on} disabled={busy || (!on && atLimit)} onChange={(next) => pick(u.id, next)} label={u.name ?? u.id} help={u.name ? u.id : undefined} testId={`job-alerts-recipient-${u.id}`} />;
+            })}
+            {(!recipients.known || recipients.picked === null || recipients.effective.length === 0 || stale > 0 || atLimit) && (
+              <div className="k-pad k-small" data-testid="job-alerts-recipients-note">
+                {!recipients.known ? <p>{t("jobAlerts.recipients.unreadable")}</p>
+                  : recipients.picked === null ? <p>{t("jobAlerts.recipients.default", { count: recipients.defaultCount })}</p>
+                    : recipients.effective.length === 0 ? <p>{t("jobAlerts.recipients.none")}</p> : null}
+                {recipients.known && stale > 0 && <p>{t("jobAlerts.recipients.stale", { count: stale })}</p>}
+                {recipients.known && atLimit && <p>{t("jobAlerts.recipients.limit", { count: recipients.maxPicked })}</p>}
+              </div>
+            )}
+            {(recipients.picked !== null || !recipients.known) && <Pad><Button small disabled={busy} onClick={() => void save({ recipients: null })} testId="job-alerts-recipients-reset">{t("jobAlerts.recipients.reset")}</Button></Pad>}
+          </div>
+        )}
+        <div className="k-pad k-small" data-testid="job-alerts-status">
+          {!status.enabled ? <span>{t(lockedOff ? "jobAlerts.offByEnv" : "jobAlerts.off")}</span>
+            : status.checkedAt === 0 ? <span>{t("jobAlerts.notChecked")}</span> : (
+              <>
+                {!status.reachable && <p style={{ color: "var(--k-warn)" }} data-testid="job-alerts-unreachable">{t("jobAlerts.unreachable")}</p>}
+                {status.problems.length === 0 && <p>{status.watched === 0 ? t("jobAlerts.none") : status.watched === 1 ? t("jobAlerts.allGoodOne") : t("jobAlerts.allGood", { count: status.watched })}</p>}
+                <p>{t("jobAlerts.checked", { time: time(status.checkedAt) })}</p>
+              </>
+            )}
+        </div>
+      </Section>
     </div>
   );
 }

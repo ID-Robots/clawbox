@@ -63,7 +63,7 @@ describe("live step rows", () => {
       { toolCallId: "c2", name: "Grep", phase: "result" },
       { toolCallId: "c3", name: "Bash", phase: "start", args: { command: "openclaw wiki search alpha", description: "Search the wiki" } },
     ]);
-    const rows = Array.from(view.container.querySelectorAll("div[style]")).map((row) => row.textContent);
+    const rows = Array.from(view.container.querySelectorAll(".chat-step")).map((row) => row.textContent);
     expect(view.container.textContent).toContain("Memory Shard Search");
     expect(view.container.textContent).not.toContain("openclaw memory search");
     expect(view.container.textContent).toContain("Grep");

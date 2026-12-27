@@ -27,13 +27,13 @@ async function localOnlyRefusal(harness: Harness, switching = false): Promise<Ne
   if (harness !== "hermes") return null;
   if (!switching && localAiTransitionMark().running) {
     return NextResponse.json(
-      { error: "Settings → Local AI is still applying a change. Wait for it to finish before changing the harness.", code: "local_ai_changing" },
+      { error: "Settings → AI → AI on this box is still applying a change. Wait for it to finish before changing the harness.", code: "local_ai_changing" },
       { status: 409 },
     );
   }
   if (!(await get("local_only_mode"))) return null;
   return NextResponse.json(
-    { error: "Turn off Local-only mode in Settings → Local AI before changing the harness.", code: "local_only_mode" },
+    { error: "Turn off Local-only mode in Settings → AI → AI on this box before changing the harness.", code: "local_only_mode" },
     { status: 409 },
   );
 }

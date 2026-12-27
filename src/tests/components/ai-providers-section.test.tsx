@@ -152,12 +152,10 @@ function modelsPostCalls(): unknown[] {
     .map(([, init]) => JSON.parse((init as RequestInit).body as string));
 }
 
-/** The radio row carrying this provider, once it has rendered. */
+/** The row of the list carrying this provider, once it has rendered. */
 async function row(label: string): Promise<HTMLElement> {
-  return (await screen.findByText(label)).closest("label") as HTMLElement;
+  return (await screen.findByText(label)).closest("button") as HTMLElement;
 }
-
-const hero = () => screen.getByTestId("provider-default-hero");
 
 /** The POSTs this section made to the make-default endpoint, as bodies. */
 function defaultCalls(): unknown[] {
@@ -176,75 +174,6 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.unstubAllGlobals());
-
-describe("the hero — what is answering right now", () => {
-  it("names the default provider, its model and its connection in one card", async () => {
-    render(<HermesProviderConfig embedded testId="hermes-ai" />);
-
-    const card = await screen.findByTestId("provider-default-hero");
-    expect(within(card).getByText("ClawBox AI")).toBeInTheDocument();
-    // The model id is the half of the answer the old picker only revealed
-    // after you had selected the provider and read a dropdown.
-    expect(within(card).getByText("deepseek-v4-flash")).toBeInTheDocument();
-    expect(within(card).getByText(/switches natively through Hermes/)).toBeInTheDocument();
-    expect(within(card).getByText("Connected")).toBeInTheDocument();
-    expect(within(card).getByText("Default")).toBeInTheDocument();
-  });
-
-  it("marks exactly one provider as the default", async () => {
-    render(<HermesProviderConfig embedded testId="hermes-ai" />);
-    await screen.findByTestId("provider-default-hero");
-    // Once in the hero, and nowhere else — the ticked row carries a radio and a
-    // tint, not a second copy of the word.
-    expect(screen.getAllByText("Default")).toHaveLength(1);
-  });
-
-  it("names the model the BOX is paired with, not the one the tier implies", async () => {
-    // Caught on a live box. ClawBox AI derives its model from the stored tier,
-    // so an account could report a stale id — while the pairing a bare
-    // "make default" had just written said `deepseek-v4-flash`. Both values are
-    // real; only the pairing is what the box will actually run, and naming that
-    // one is the hero's entire claim.
-    pairing = { provider: "clawai", current: "deepseek-v4-flash" };
-    clawaiModel = "a-stale-model-id";
-    render(<HermesProviderConfig embedded testId="hermes-ai" />);
-
-    const card = await screen.findByTestId("provider-default-hero");
-    await waitFor(() => {
-      expect(within(card).getByText("deepseek-v4-flash")).toBeInTheDocument();
-    });
-    expect(within(card).queryByText("a-stale-model-id")).toBeNull();
-  });
-
-  it("stays away entirely until the box has a default at all", async () => {
-    statusBody = summary({
-      defaultProvider: null,
-      providers: summary().providers.map((p) => ({ ...p, isDefault: false })),
-    });
-    render(<HermesProviderConfig embedded testId="hermes-ai" />);
-
-    await screen.findByText("OpenRouter");
-    expect(screen.queryByTestId("provider-default-hero")).toBeNull();
-  });
-
-  it("offers Change model, and lands it on the model UI for that provider", async () => {
-    statusBody = summary({
-      defaultProvider: "anthropic",
-      providers: summary().providers.map((p) => ({ ...p, isDefault: p.id === "anthropic" })),
-    });
-    pairing = { provider: "anthropic", current: "claude-opus-4-8" };
-    render(<HermesProviderConfig embedded testId="hermes-ai" />);
-
-    fireEvent.click(await screen.findByRole("button", { name: "Change model" }));
-
-    // Selecting the row is what puts that provider's scoped model dropdown on
-    // screen; the hero deliberately grows no model UI of its own.
-    await waitFor(() => {
-      expect(screen.getByRole("radio", { name: /Anthropic/ })).toBeChecked();
-    });
-    expect(screen.getByLabelText(/Default model/i)).toBeInTheDocument();
-  });
-});
 
 describe("every row is honest about its own connection", () => {
   it("carries a WORD for every state, not only a colour", async () => {
@@ -301,50 +230,34 @@ describe("every row is honest about its own connection", () => {
   });
 });
 
-describe("the radio's two verbs", () => {
-  it("makes a CONNECTED provider the default, and swaps the hero live", async () => {
-    render(<HermesProviderConfig embedded testId="hermes-ai" />);
-    await screen.findByTestId("provider-default-hero");
+/** Settings opens on the list: this is what the list has to have before a row is pressed. */
+const listed = () => waitFor(() => expect(screen.getAllByText("Connected").length).toBeGreaterThan(0));
 
-    fireEvent.click(screen.getByRole("radio", { name: /Anthropic/ }));
+describe("choosing one from the list", () => {
+  it("makes a CONNECTED provider the default, and opens its page", async () => {
+    render(<HermesProviderConfig embedded testId="hermes-ai" />);
+    await listed();
+    fireEvent.click(await row("Anthropic"));
 
     await waitFor(() => expect(defaultCalls()).toEqual([{ provider: "anthropic" }]));
-
-    // The hero moves because the box was RE-ASKED, never because the browser
-    // assumed the write landed.
-    statusBody = summary({
-      defaultProvider: "anthropic",
-      providers: summary().providers.map((p) => ({ ...p, isDefault: p.id === "anthropic" })),
-    });
-    pairing = { provider: "anthropic", current: "claude-opus-4-8" };
-
-    await waitFor(() => {
-      expect(within(hero()).getByText("Anthropic")).toBeInTheDocument();
-      expect(within(hero()).getByText("claude-opus-4-8")).toBeInTheDocument();
-    });
-    // …without a reload, and without the section being left and re-entered.
-    expect(within(hero()).queryByText("deepseek-v4-flash")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Anthropic" })).toBeInTheDocument();
   });
 
   it("routes a DISCONNECTED provider to its sign-in flow instead", async () => {
     render(<HermesProviderConfig embedded testId="hermes-ai" />);
-    await screen.findByTestId("provider-default-hero");
+    await listed();
+    fireEvent.click(await row("OpenRouter"));
 
-    fireEvent.click(await screen.findByRole("radio", { name: /OpenRouter/ }));
-
-    await waitFor(() => expect(screen.getByRole("radio", { name: /OpenRouter/ })).toBeChecked());
-    // A provider with no credential cannot be made the default — the write
-    // would be refused, and pretending otherwise is what the row's state is
-    // there to prevent. It gets the key/sign-in controls instead.
+    // A provider with no credential cannot be made the default — the write would be refused, and
+    // pretending otherwise is what the row's state is there to prevent. It gets the key field instead.
+    expect(await screen.findByLabelText("OpenRouter key")).toBeInTheDocument();
     expect(defaultCalls()).toEqual([]);
-    expect(screen.getByLabelText(/OpenRouter API key/i)).toBeInTheDocument();
   });
 
   it("writes nothing when the provider chosen is already the default", async () => {
     render(<HermesProviderConfig embedded testId="hermes-ai" />);
-    await screen.findByTestId("provider-default-hero");
-
-    fireEvent.click(await screen.findByRole("radio", { name: /ClawBox AI/ }));
+    await listed();
+    fireEvent.click(await row("ClawBox AI"));
 
     await new Promise((r) => setTimeout(r, 50));
     expect(defaultCalls()).toEqual([]);
@@ -353,11 +266,20 @@ describe("the radio's two verbs", () => {
   it("reports a refusal instead of pretending it worked", async () => {
     defaultResponse = { ok: false, status: 409, body: { error: "provider_unauthenticated" } };
     render(<HermesProviderConfig embedded testId="hermes-ai" />);
-    await screen.findByTestId("provider-default-hero");
-
-    fireEvent.click(screen.getByRole("radio", { name: /Anthropic/ }));
+    await listed();
+    fireEvent.click(await row("Anthropic"));
 
     expect(await screen.findByText(/provider_unauthenticated/)).toBeInTheDocument();
+  });
+
+  it("goes back to the list, with the focus on it", async () => {
+    render(<HermesProviderConfig embedded testId="hermes-ai" />);
+    await listed();
+    fireEvent.click(await row("OpenRouter"));
+    expect(screen.queryByText("Google Gemini")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Choose another" }));
+    expect(await screen.findByText("Google Gemini")).toBeInTheDocument();
+    expect(screen.getByTestId("hermes-ai")).toHaveFocus();
   });
 });
 
@@ -381,7 +303,7 @@ describe("staying live", () => {
 
   it("keeps the last good answer when a refresh fails", async () => {
     render(<HermesProviderConfig embedded testId="hermes-ai" />);
-    await screen.findByTestId("provider-default-hero");
+    await listed();
 
     fetchMock.mockImplementation(async () => ({ ok: false, status: 500, json: async () => ({}) }) as Response);
     notifyProvidersChanged();
@@ -390,7 +312,7 @@ describe("staying live", () => {
     // "everything disconnected", which is the one thing it must never say by
     // accident.
     await new Promise((r) => setTimeout(r, 250));
-    expect(within(hero()).getByText("ClawBox AI")).toBeInTheDocument();
+    expect(screen.getByText("ClawBox AI")).toBeInTheDocument();
     expect(screen.getAllByText("Connected").length).toBeGreaterThan(0);
   });
 });
@@ -414,7 +336,7 @@ describe("in the setup wizard (not embedded)", () => {
     unmount();
 
     render(<HermesProviderConfig embedded testId="hermes-settings" onNext={vi.fn()} />);
-    fireEvent.click(await screen.findByRole("radio", { name: /Anthropic/ }));
+    fireEvent.click(await row("Anthropic"));
     // …but Settings still owns it.
     expect(await screen.findByLabelText(/Default model/i)).toBeInTheDocument();
   });
@@ -469,9 +391,9 @@ describe("in the setup wizard (not embedded)", () => {
     const onNext = vi.fn();
     render(<HermesProviderConfig embedded testId="hermes-settings" onNext={onNext} />);
 
-    fireEvent.click(await screen.findByRole("radio", { name: /Anthropic/ }));
+    fireEvent.click(await row("Anthropic"));
     fireEvent.click(await screen.findByRole("button", { name: "Sign in" }));
-    const codeInput = await screen.findByPlaceholderText(/Paste the code/i);
+    const codeInput = await screen.findByLabelText(/Paste the code/i);
     fireEvent.change(codeInput, { target: { value: "auth-code-abc123" } });
     fireEvent.click(screen.getByRole("button", { name: "Submit code" }));
 
@@ -486,9 +408,9 @@ describe("in the setup wizard (not embedded)", () => {
     // Settings embeds the same panel; a connect there must not navigate.
     render(<HermesProviderConfig embedded testId="hermes-settings" onNext={onNext} />);
 
-    fireEvent.click(await screen.findByRole("radio", { name: /OpenRouter/ }));
+    fireEvent.click(await row("OpenRouter"));
     fireEvent.change(
-      await screen.findByLabelText(/OpenRouter API key/i),
+      await screen.findByLabelText("OpenRouter key"),
       { target: { value: "sk-or-abcdefgh12345678" } },
     );
     fireEvent.click(screen.getByRole("button", { name: "Save model & provider" }));

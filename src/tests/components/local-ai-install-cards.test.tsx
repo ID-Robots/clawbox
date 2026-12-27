@@ -187,7 +187,8 @@ describe("EmbeddingModelCard", () => {
     await waitFor(() => expect(screen.getByTestId("local-ai-embed-not-offered").textContent).toBe(clawkeepTranslations.en["localModels.embed.unavailable.cloudVm"]));
     expect(screen.queryByTestId("local-ai-embed-download")).toBeNull();
     expect(screen.queryByTestId("local-ai-embed-models")).toBeNull();
-    expect(screen.queryByRole("button")).toBeNull();
+    // Its own heading, which opens it, is the only thing to press.
+    expect(screen.getAllByRole("button").map((b) => b.dataset.testid)).toEqual(["local-ai-embed-card-open"]);
     expect(calls.some((c) => c.method !== "GET")).toBe(false);
   });
 

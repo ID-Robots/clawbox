@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react'
 import { useT } from '@/lib/i18n'
+import { ButtonLink, Buttons, Icon, Note } from './kit'
 import { VIBRANT_CLAWD_SLUG } from '@/lib/pet-builtin'
 import { announcePetChanged } from '@/lib/pet-client'
 
@@ -87,50 +88,23 @@ function PetTile({
   slug, label, byline, badge, selected, busy, busyLabel, disabled, onClick, testId,
 }: PetTileProps) {
   return (
-    <button
-      data-testid={testId}
-      onClick={onClick}
-      disabled={disabled}
-      aria-pressed={selected}
-      title={byline ? `${label} — ${byline}` : label}
-      className={`relative rounded-xl overflow-hidden aspect-square transition-all cursor-pointer border-none p-0 bg-white/[0.03] disabled:opacity-50 group ${
-        selected ? 'ring-2 ring-orange-400 ring-offset-2 ring-offset-[#0d1117]' : 'hover:ring-1 hover:ring-white/20'
-      }`}
-    >
-      {/* The preview is a server-cropped idle frame, not the 2.2 MB sheet and
-          not a CDN hotlink. A 404 (offline, or a pet taken down since) leaves
-          the name-only tile, which is why the label is drawn underneath rather
-          than over the image. */}
-      <img
-        src={`/setup-api/pets/thumb?slug=${encodeURIComponent(slug)}`}
-        alt=""
-        loading="lazy"
-        className="absolute inset-0 w-full h-full object-contain p-1.5"
-        style={{ imageRendering: 'pixelated' }}
-        onError={e => { (e.currentTarget as HTMLImageElement).style.visibility = 'hidden' }}
-      />
-      {busy && (
-        <span role="status" className="absolute inset-0 flex items-center justify-center bg-black/60 text-[10px] text-white/80">
-          {busyLabel}
-        </span>
-      )}
-      <span className="absolute bottom-0 inset-x-0 text-[9px] leading-tight py-1 text-center font-medium backdrop-blur-md bg-black/55 text-white/80">
-        {label}
-        {byline && <span className="block text-[8px] text-white/45">{byline}</span>}
+    <button type="button" className="set-pet" data-testid={testId} onClick={onClick} disabled={disabled} aria-pressed={selected} title={byline ? `${label} — ${byline}` : label}>
+      <span className="set-pet-frame">
+        {/* A frame cut out by the box, not the 2.2 MB sheet and not a link out. A 404 (offline, or a pet
+            taken down since) leaves the name, which stands under it for that reason. */}
+        <img
+          src={`/setup-api/pets/thumb?slug=${encodeURIComponent(slug)}`}
+          alt=""
+          loading="lazy"
+          onError={e => { (e.currentTarget as HTMLImageElement).style.visibility = 'hidden' }}
+        />
+        {busy && <span role="status" className="set-pet-busy"><Icon name="" spin />{busyLabel}</span>}
+        {selected && <Icon name="check" />}
       </span>
-      {/* "Built in" outranks "Curated": both are true of a pet we ship, and
-          which one the owner needs to know is that this one is already on the
-          device and needs no internet. */}
-      {badge && !selected && (
-        <span className="absolute top-1 left-1 text-[8px] px-1 py-[1px] rounded bg-white/10 text-white/60">
-          {badge}
-        </span>
-      )}
-      {selected && (
-        <span className="absolute top-1 right-1 w-5 h-5 rounded-full bg-orange-500 flex items-center justify-center shadow-lg">
-          <span className="material-symbols-rounded text-white" style={{ fontSize: 14 }} aria-hidden="true">check</span>
-        </span>
-      )}
+      <span className="set-pet-name">{label}</span>
+      {byline && <span className="k-row-help">{byline}</span>}
+      {/* "Built in" outranks "Curated": what the owner needs to know is that it is on the box already and needs no internet. */}
+      {badge && <span className="k-row-help">{badge}</span>}
     </button>
   )
 }
@@ -209,56 +183,19 @@ export default function PetPicker() {
   // With no pack on the device there is nothing to select on either edition.
   const brandChoice = brandSlug && brandRow?.installed && gallery.edition === 'dual' ? brandSlug : null
 
+  const more = gallery.galleryUrl || 'https://petdex.dev'
+  const noneSelected = brandSlug ? brandSelected : activeSlug === ''
   return (
-    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5">
-      {/* Wraps, and the heading does not. With the link taking the end of this
-          row, a long translated title had nowhere to go but onto two lines:
-          German's "Maskottchen-Begleiter" broke at its own hyphen and left
-          "BEGLEITER" sitting under the button (measured at 430 px). The row
-          gives way instead — the link drops to its own line and the title
-          stays one line — which is what the provider rows already do when
-          their controls stop fitting beside the name. */}
-      <div className="flex flex-wrap items-center gap-2 mb-1">
-        <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }}>pets</span>
-        <h3 className="whitespace-nowrap text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">{t('settings.mascot.pets')}</h3>
-        {/* Where the rest of the pets are.
-
-            It OPENS Petdex rather than installing from it, and the label says
-            so, because "install any of the 4,600" is not a thing this box may
-            do: `pet-curated.ts` is the standing decision — Petdex art carries
-            no blanket licence, ~2,297 of the entries are recognisable fan art
-            of other people's characters, and ClawBox therefore offers the
-            `/curated/` namespace and links out for the rest instead of
-            mirroring the gallery in-product. A button that quietly widened
-            `installPetDirect` past `curatedPet()` would reverse that ruling,
-            not implement a button.
-
-            So this is the same destination the attribution line below already
-            credits, promoted to an affordance an owner can actually find: a
-            real control beside the grid rather than a word inside a paragraph.
-            It adds no outbound service of its own — the browser makes the
-            request, not the box. */}
-        <a
-          href={gallery.galleryUrl || 'https://petdex.dev'}
-          target="_blank"
-          rel="noreferrer noopener"
-          data-testid="pet-more-on-petdex"
-          className="ml-auto flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg border border-white/10 text-[var(--text-secondary)] hover:bg-white/5 transition-colors shrink-0 no-underline"
-        >
-          <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 14 }}>open_in_new</span>
-          {t('settings.mascot.petMoreOnPetdex')}
-        </a>
+    <div className="k-pad">
+      <div>
+        <h4 className="k-row-label">{t('settings.mascot.pets')}</h4>
+        <p className="k-small">{t('settings.mascot.petHint')}</p>
       </div>
-      <p className="text-[11px] text-[var(--text-muted)] mb-4">{t('settings.mascot.petHint')}</p>
-
-      <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
-        {/* The first tile draws what the box wears with nothing picked, and posts
-            `brandChoice` (see above): `{ slug: null }` on Hermes — `hermes pets
-            off`, the desktop stays bare with the egg rather than falling back to
-            the crab, which is ClawBox's own brand — and on an openclaw-only box,
-            where "no pet" already IS the crab; the bundled slug on a `dual` box,
-            whose Hermes-owned surfaces read the same store and would otherwise
-            be left with no pet at all. */}
+      <div className="set-pets">
+        {/* The first tile draws what the box wears with nothing picked, and posts `brandChoice` (see above):
+            `{ slug: null }` on Hermes — the desktop stays bare with the egg — and on an openclaw-only box, where
+            "no pet" already IS the crab; the bundled slug on a `dual` box, whose Hermes-owned surfaces read the
+            same store and would otherwise be left with no pet at all. */}
         {brandRow?.installed ? (
           <PetTile
             testId="pet-tile-none"
@@ -267,42 +204,19 @@ export default function PetPicker() {
             byline={byline(brandRow.submittedBy)}
             badge={t('settings.mascot.petBuiltin')}
             selected={brandSelected}
-            /* Only the dual pick copies anything (the pack into the harness
-               store); where the tile posts "no pet" nothing is fetched, so
-               there is no "Downloading…" state to show. */
+            /* Only the dual pick copies anything (the pack into the harness store); where the tile posts
+               "no pet" nothing is fetched, so there is no "Downloading…" to show. */
             busy={brandChoice !== null && busySlug === brandChoice}
             busyLabel={t('settings.mascot.petInstalling')}
             disabled={busySlug !== null}
             onClick={() => choose(brandChoice)}
           />
         ) : (
-          <button
-            data-testid="pet-tile-none"
-            onClick={() => choose(null)}
-            disabled={busySlug !== null}
-            aria-pressed={brandSlug ? brandSelected : activeSlug === ''}
-            className={`relative rounded-xl overflow-hidden aspect-square transition-all cursor-pointer border-none p-0 flex flex-col items-center justify-center gap-1 bg-white/[0.03] disabled:opacity-50 ${
-              (brandSlug ? brandSelected : activeSlug === '') ? 'ring-2 ring-orange-400 ring-offset-2 ring-offset-[#0d1117]' : 'hover:ring-1 hover:ring-white/20'
-            }`}
-          >
-            {brandSlug ? (
-              // The crab with no bundled pack to draw it from — a build whose
-              // sheet did not survive the copy, or a server that predates it.
-              // The still PNG is the desktop's own fail-open body, so the tile
-              // shows what the owner would actually get.
-              <>
-                <img src="/clawbox-crab.png" alt="" className="w-12 h-12 object-contain" />
-                <span className="text-[10px] text-white/70 font-medium">{t('settings.mascot.petCrab')}</span>
-              </>
-            ) : (
-              <>
-                <span className="material-symbols-rounded text-white/40" style={{ fontSize: 22 }} aria-hidden="true">block</span>
-                <span className="text-[10px] text-white/50 font-medium">{t('settings.mascot.petNone')}</span>
-              </>
-            )}
+          <button type="button" className="set-pet" data-testid="pet-tile-none" onClick={() => choose(null)} disabled={busySlug !== null} aria-pressed={noneSelected}>
+            <span className="set-pet-frame">{brandSlug ? <img src="/clawbox-crab.png" alt="" /> : <Icon name="block" />}{noneSelected && brandSlug && <Icon name="check" />}</span>
+            <span className="set-pet-name">{t(brandSlug ? 'settings.mascot.petCrab' : 'settings.mascot.petNone')}</span>
           </button>
         )}
-
         {pets.map(p => (
           <PetTile
             key={p.slug}
@@ -318,22 +232,12 @@ export default function PetPicker() {
           />
         ))}
       </div>
-
-      {error && (
-        <p className="mt-3 text-[11px] text-red-400/90">{t('settings.mascot.petInstallFailed')}</p>
-      )}
-
-      <p className="mt-4 text-[10px] leading-relaxed text-[var(--text-muted)]">
-        {t('settings.mascot.petAttribution')}{' '}
-        <a
-          href={gallery.galleryUrl || 'https://petdex.dev'}
-          target="_blank"
-          rel="noreferrer noopener"
-          className="text-[var(--coral-bright)]/80 hover:underline"
-        >
-          {t('settings.mascot.petBrowseAll')}
-        </a>
-      </p>
+      {error && <Note tone="bad">{t('settings.mascot.petInstallFailed')}</Note>}
+      {/* It OPENS Petdex and does not install from it: `pet-curated.ts` is the standing decision. Most of that gallery
+          is fan art of other people's characters with no blanket licence, so ClawBox offers the `/curated/` ones and
+          links out for the rest. The browser makes the request, not the box. */}
+      <Buttons><ButtonLink small icon="open_in_new" href={more} testId="pet-more-on-petdex">{t('settings.mascot.petMoreOnPetdex')}</ButtonLink></Buttons>
+      <p className="k-small">{t('settings.mascot.petAttribution')} <a className="k-link" href={more} target="_blank" rel="noreferrer noopener">{t('settings.mascot.petBrowseAll')}</a></p>
     </div>
   )
 }

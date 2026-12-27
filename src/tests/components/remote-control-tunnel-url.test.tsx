@@ -11,6 +11,8 @@
  * It is text to be READ, so it wraps: the whole address is on screen, still
  * selectable, and Copy is still beside it.
  */
+import { readFileSync } from "fs";
+import { resolve } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@/tests/helpers/test-utils";
 import RemoteControlPanel from "@/components/RemoteControlPanel";
@@ -49,23 +51,19 @@ describe("RemoteControlPanel — the tunnel URL is shown whole", () => {
     expect(url).toHaveTextContent(LONG_URL);
   });
 
-  it("wraps instead of clipping: no truncation, and a break the hostname allows", async () => {
+  it("wraps instead of clipping: the rule that lets a string with no spaces break", async () => {
     const url = await mountPanel();
-    // `break-all` is what lets a string with no spaces wrap at all; `truncate`
-    // (overflow-hidden + text-ellipsis + whitespace-nowrap) is the opposite of
-    // showing the whole thing and must not be here.
-    expect(url.className).toContain("break-all");
-    expect(url.className).not.toContain("truncate");
-    expect(url.className).not.toContain("whitespace-nowrap");
-    // Without `min-w-0` a flex child will not shrink below its content width,
-    // which is what pushed the address under the button in the first place.
-    expect(url.className).toContain("min-w-0");
+    // jsdom has no layout, so the class and its rule are the assertion.
+    expect(url).toHaveClass("k-mono");
+    expect(url.style.whiteSpace).toBe("");
+    const css = readFileSync(resolve(process.cwd(), "src/components/kit/kit.css"), "utf8");
+    expect(css).toMatch(/\.k-mono \{[^}]*overflow-wrap: anywhere/);
   });
 
   it("keeps the text selectable rather than shipping an inert label", async () => {
     const url = await mountPanel();
-    // `select-all` preserves the old input's click-selects-the-whole-address.
-    expect(url.className).toContain("select-all");
+    // One click selects the whole address, as the old input did.
+    expect(url.style.userSelect).toBe("all");
   });
 
   it("keeps the Copy button beside it", async () => {

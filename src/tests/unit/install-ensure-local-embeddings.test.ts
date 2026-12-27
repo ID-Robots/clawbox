@@ -524,7 +524,7 @@ describe("ensure_local_embeddings never fails the update", () => {
     const r = run({ model: false });
     expect(r.out).toContain("RC=0");
     expect(r.out).toMatch(/not installed on this box/);
-    expect(r.out).toMatch(/Settings → Local AI/);
+    expect(r.out).toMatch(/Settings → AI → AI on this box/);
     expect(r.out).not.toContain("HELPER_RAN");
     expect(r.out).not.toContain("MODEL_STEP_RAN");
     expect(r.out).not.toMatch(/could not read an embedder/i);

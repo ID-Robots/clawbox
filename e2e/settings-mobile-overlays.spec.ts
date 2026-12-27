@@ -15,17 +15,16 @@ test("mobile Settings renders account and password confirmation overlays", async
   });
 
   await page.goto("/app/settings");
-  await page.getByRole("button", { name: /Remote Control/ }).click();
+  await page.getByTestId("settings-nav-remote").click();
+  await page.getByRole("button", { name: "Open ClawBox Portal" }).click();
   await expect(page.getByRole("dialog", { name: "Sign in to use Remote Control" })).toBeVisible();
   await page.getByRole("button", { name: "Maybe later" }).click();
 
-  // System: the box's password is about the box, so it sits with the device's
-  // figures (owner, 2026-09-16); the Desktop & power switches stay on Harness.
-  // The row's accessible name carries its icon glyph and status subtitle
-  // around the label, and "System Update" is a sibling row: filter, don't anchor.
-  await page.getByRole("button", { name: /System/ }).filter({ hasNotText: "Update" }).click();
+  // The box's password has a page of its own.
+  await page.getByTestId("settings-back").click();
+  await page.getByTestId("settings-nav-password").click();
   await page.getByPlaceholder("Current password").fill("existing-password");
-  await page.getByRole("button", { name: "Verify" }).click();
+  await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("textbox", { name: "New password", exact: true }).fill("new-password-123");
   await page.getByRole("textbox", { name: "Confirm new password", exact: true }).fill("new-password-123");
   const updatePassword = page.getByRole("button", { name: "Update password" });
@@ -35,13 +34,12 @@ test("mobile Settings renders account and password confirmation overlays", async
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText("New password");
 
-  const reveal = dialog.getByRole("button", { name: "Reveal password" });
-  const confirm = dialog.getByRole("button", { name: "I’ve written it down — change" });
-  await expect(reveal).toBeFocused();
-  await reveal.press("Shift+Tab");
-  await expect(confirm).toBeFocused();
-  await confirm.press("Tab");
-  await expect(reveal).toBeFocused();
+  // The keyboard stays in the question until it is answered.
+  await expect(dialog.getByRole("button", { name: "Reveal password" })).toBeVisible();
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press("Tab");
+    expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  }
 
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);

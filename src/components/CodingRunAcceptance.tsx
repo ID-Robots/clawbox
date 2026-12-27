@@ -29,7 +29,7 @@ import {
 } from "@/lib/coding-acceptance";
 import type { CodingRunStatus } from "@/lib/coding-agent-status";
 import { artifactUrl } from "@/lib/use-coding-agent-activity";
-import { BTN_PRIMARY, BTN_QUIET, BTN_SECONDARY, CARD_SURFACE, FIELD, INSET_SURFACE, SECTION_LABEL } from "./coding-agent-ui";
+import { Button, Buttons, Field, Icon, Note, Section, Select, Status, type Tone } from "./kit";
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
@@ -65,12 +65,7 @@ const RESULT_KEY: Record<CheckShown, string> = {
   pending: "codingAgent.acceptanceResultPending",
 };
 
-const RESULT_TONE: Record<CheckShown, string> = {
-  pass: "text-emerald-300 border-emerald-400/40",
-  fail: "text-red-300 border-red-400/40",
-  unverified: "text-amber-300 border-amber-400/40",
-  pending: "text-[var(--text-muted)] border-white/15",
-};
+const RESULT_TONE: Partial<Record<CheckShown, "good" | "warn" | "bad">> = { pass: "good", fail: "bad", unverified: "warn" };
 
 const RESULT_ICON: Record<CheckShown, string> = {
   pass: "check_circle",
@@ -88,6 +83,7 @@ const STATE_KEY: Record<RunAcceptance["state"], string> = {
   failed: "codingAgent.acceptanceStateFailed",
   unchecked: "codingAgent.acceptanceStateUnchecked",
 };
+const STATE_TONE: Partial<Record<RunAcceptance["state"], Tone>> = { drafting: "busy", checking: "busy", fixing: "busy", passed: "good", failed: "bad", unchecked: "warn" };
 
 /** The route's refusal codes the card words itself; any other is the route's own sentence. */
 const REFUSAL_KEY: Record<string, string> = {
@@ -146,12 +142,14 @@ function refusalText(t: Translate, code: unknown, error: unknown): string {
   return typeof error === "string" && error.trim() ? error.trim() : t("codingAgent.acceptanceSaveFailed");
 }
 
-function ResultChip({ shown, label }: { shown: CheckShown; label: string }) {
+/** One check: its sign, what it says, and its result as a word. */
+function Found({ shown, label, testId, children }: { shown: CheckShown; label: string; testId: string; children: ReactNode }) {
   return (
-    <span className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${RESULT_TONE[shown]}`}>
-      <span className="material-symbols-rounded" style={{ fontSize: 12 }} aria-hidden="true">{RESULT_ICON[shown]}</span>
-      {label}
-    </span>
+    <li data-testid={testId} data-result={shown} data-tone={RESULT_TONE[shown]}>
+      <Icon name={RESULT_ICON[shown]} />
+      <div>{children}</div>
+      <span className="co-result k-small">{label}</span>
+    </li>
   );
 }
 
@@ -187,10 +185,10 @@ export default function CodingRunAcceptance({ run, checker, runChip, onSaved }: 
   // All passed: one line, like a met deliverable.
   if (acceptanceAllPassed(a) && !editing) {
     return (
-      <p className="mt-3 px-1 text-[11px] text-[var(--text-muted)] break-words flex items-start gap-1.5 flex-wrap" data-testid="coding-agent-acceptance" data-state="passed">
-        <span className="material-symbols-rounded text-emerald-400 shrink-0" style={{ fontSize: 14 }} aria-hidden="true">check_circle</span>
+      <p className="co-ok" data-testid="coding-agent-acceptance" data-state="passed">
+        <Icon name="check_circle" />
         <span data-testid="coding-agent-acceptance-verdict">{t("codingAgent.acceptanceAllPassed", { n: a.checks.length })}</span>
-        {a.fixRounds > 0 && <span data-testid="coding-agent-acceptance-fix-rounds">· {t("codingAgent.acceptanceFixRounds", { n: a.fixRounds })}</span>}
+        {a.fixRounds > 0 && <span className="k-small" data-testid="coding-agent-acceptance-fix-rounds">{t("codingAgent.acceptanceFixRounds", { n: a.fixRounds })}</span>}
         {checkerChip}
       </p>
     );
@@ -247,154 +245,82 @@ export default function CodingRunAcceptance({ run, checker, runChip, onSaved }: 
     }
   };
 
+  const kind = (evidence: AcceptanceEvidence, testId?: string) => <span className="k-small" data-testid={testId}>{t(EVIDENCE_KEY[evidence])}</span>;
   return (
-    <div className={`mt-3 ${CARD_SURFACE} px-4 py-3`} data-testid="coding-agent-acceptance" data-state={a.state}>
-      <p className={SECTION_LABEL}>
-        {t("codingAgent.acceptanceTitle")}
-        <span className="normal-case tracking-normal font-normal text-[var(--text-secondary)]" data-testid="coding-agent-acceptance-state">· {t(stateKey)}</span>
-      </p>
-      {why && (
-        <p className={`mt-1.5 text-[11px] break-words ${a.state === "unchecked" || belowSize ? "text-amber-300/90" : "text-[var(--text-secondary)]"}`} data-testid="coding-agent-acceptance-why">
-          {a.state === "checking" || a.state === "fixing" ? <span aria-hidden="true" className="mr-1.5 inline-block w-1.5 h-1.5 rounded-full bg-sky-300 motion-safe:animate-pulse" /> : null}
-          {why}
-        </p>
-      )}
+    <div data-testid="coding-agent-acceptance" data-state={a.state}>
+      <Section title={t("codingAgent.acceptanceTitle")} action={<Status tone={settledUnlooked ? "warn" : STATE_TONE[a.state]} testId="coding-agent-acceptance-state">{t(stateKey)}</Status>}>
+        {why && <p className={`co-in${a.state === "unchecked" || belowSize ? " co-warn" : ""}`} data-testid="coding-agent-acceptance-why">{why}</p>}
 
-      {!editing && a.checks.length > 0 && (
-        <ul className="mt-2 flex flex-col gap-1.5" data-testid="coding-agent-acceptance-checks">
-          {a.checks.map((c) => {
-            const shown = checkShown(a, c.id);
-            const result = a.results.find((r) => r.id === c.id);
-            const shot = result ? screenshotLink(result.evidence, places) : null;
-            return (
-              <li key={c.id} className={`${INSET_SURFACE} px-3 py-2`} data-testid={`coding-agent-acceptance-check-${c.id}`} data-result={shown}>
-                <div className="flex items-start gap-2">
-                  <span className="min-w-0 flex-1 text-xs text-[var(--text-primary)] break-words">
-                    <span className="mr-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]" data-testid={`coding-agent-acceptance-evidence-${c.id}`}>{t(EVIDENCE_KEY[c.evidence])}</span>
-                    {c.text}
-                  </span>
-                  <ResultChip shown={shown} label={shown === "pending" ? pendingLabel : t(RESULT_KEY[shown])} />
-                </div>
-                {result && (
-                  <p className="mt-1 text-[11px] text-[var(--text-secondary)] break-words" data-testid={`coding-agent-acceptance-found-${c.id}`}>
-                    {t("codingAgent.acceptanceCheckerSaid", { evidence: result.evidence })}
-                    {shot && (
-                      <>
-                        {" "}
-                        <a href={shot} target="_blank" rel="noreferrer" className="text-sky-300 hover:underline" data-testid={`coding-agent-acceptance-shot-${c.id}`}>
-                          {t("codingAgent.acceptanceOpenScreenshot")}
-                        </a>
-                      </>
-                    )}
-                  </p>
-                )}
-              </li>
-            );
-          })}
-          {deliverable && (
-            <li className={`${INSET_SURFACE} px-3 py-2`} data-testid="coding-agent-acceptance-check-deliverable" data-result={deliverable.result}>
-              <div className="flex items-start gap-2">
-                <span className="min-w-0 flex-1 text-xs text-[var(--text-primary)] break-words">{t("codingAgent.acceptanceDeliverable")}</span>
-                <ResultChip shown={deliverable.result} label={t(RESULT_KEY[deliverable.result])} />
-              </div>
-              {deliverable.evidence && <p className="mt-1 text-[11px] text-[var(--text-secondary)] break-words">{deliverable.evidence}</p>}
-            </li>
-          )}
-        </ul>
-      )}
-
-      {outside.length > 0 && !editing && (
-        <div className="mt-2 text-[11px] text-amber-300/90 break-words" data-testid="coding-agent-acceptance-outside">
-          <p>{t("codingAgent.acceptanceOutside")}</p>
-          <ul className="mt-1 flex flex-col gap-0.5">
-            {outside.map((o, i) => (
-              <li key={i} className="flex items-start gap-1.5" data-testid={`coding-agent-acceptance-outside-${i}`}>
-                <span className="material-symbols-rounded shrink-0" style={{ fontSize: 14 }} aria-hidden="true">warning</span>
-                <span className="min-w-0"><span className="font-mono">{o.file}</span> — {o.change}</span>
-              </li>
-            ))}
+        {!editing && a.checks.length > 0 && (
+          <ul className="co-results" data-testid="coding-agent-acceptance-checks">
+            {a.checks.map((c) => {
+              const shown = checkShown(a, c.id);
+              const result = a.results.find((r) => r.id === c.id);
+              const shot = result ? screenshotLink(result.evidence, places) : null;
+              return (
+                <Found key={c.id} shown={shown} label={shown === "pending" ? pendingLabel : t(RESULT_KEY[shown])} testId={`coding-agent-acceptance-check-${c.id}`}>
+                  <span>{c.text}</span>
+                  {kind(c.evidence, `coding-agent-acceptance-evidence-${c.id}`)}
+                  {result && (
+                    <span className="k-small" data-testid={`coding-agent-acceptance-found-${c.id}`}>
+                      {t("codingAgent.acceptanceCheckerSaid", { evidence: result.evidence })}
+                      {shot && <> <a className="k-link" href={shot} target="_blank" rel="noreferrer" data-testid={`coding-agent-acceptance-shot-${c.id}`}>{t("codingAgent.acceptanceOpenScreenshot")}</a></>}
+                    </span>
+                  )}
+                </Found>
+              );
+            })}
+            {deliverable && (
+              <Found shown={deliverable.result} label={t(RESULT_KEY[deliverable.result])} testId="coding-agent-acceptance-check-deliverable">
+                <span>{t("codingAgent.acceptanceDeliverable")}</span>
+                {deliverable.evidence && <span className="k-small">{deliverable.evidence}</span>}
+              </Found>
+            )}
           </ul>
-        </div>
-      )}
+        )}
 
-      {(a.fixRounds > 0 || checkerChip) && !editing && (
-        <p className="mt-2 text-[11px] text-[var(--text-secondary)] flex items-center gap-2 flex-wrap">
-          {a.fixRounds > 0 && <span data-testid="coding-agent-acceptance-fix-rounds">{t("codingAgent.acceptanceFixRounds", { n: a.fixRounds })}</span>}
-          {checkerChip}
-        </p>
-      )}
-
-      {editing && rows && (
-        <div className="mt-2" data-testid="coding-agent-acceptance-editor">
-          <p className="text-[11px] text-[var(--text-muted)]">{t("codingAgent.acceptanceEditHint", { max: MAX_CHECKS })}</p>
-          <ol className="mt-2 flex flex-col gap-1.5">
-            {rows.map((row, i) => (
-              <li key={i} className="flex items-center gap-1.5">
-                <select
-                  value={row.evidence}
-                  aria-label={t("codingAgent.acceptanceEvidenceLabel", { n: i + 1 })}
-                  data-testid={`coding-agent-acceptance-edit-evidence-${i}`}
-                  disabled={saving}
-                  onChange={(e) => setRows(rows.map((r, j) => (j === i ? { ...r, evidence: e.target.value as AcceptanceEvidence } : r)))}
-                  className={`text-base sm:text-xs ${FIELD} w-28 shrink-0`}
-                >
-                  {ACCEPTANCE_EVIDENCE.map((kind) => <option key={kind} value={kind}>{t(EVIDENCE_KEY[kind])}</option>)}
-                </select>
-                <input
-                  type="text"
-                  value={row.text}
-                  maxLength={MAX_CHECK_TEXT_CHARS}
-                  aria-label={t("codingAgent.acceptanceCheckLabel", { n: i + 1 })}
-                  placeholder={t("codingAgent.acceptanceCheckPlaceholder")}
-                  data-testid={`coding-agent-acceptance-edit-text-${i}`}
-                  disabled={saving}
-                  onChange={(e) => setRows(rows.map((r, j) => (j === i ? { ...r, text: e.target.value } : r)))}
-                  className={`text-base sm:text-xs ${FIELD} min-w-0 flex-1`}
-                />
-                <button
-                  type="button"
-                  aria-label={t("codingAgent.acceptanceRemoveCheck", { n: i + 1 })}
-                  title={t("codingAgent.acceptanceRemoveCheck", { n: i + 1 })}
-                  data-testid={`coding-agent-acceptance-edit-remove-${i}`}
-                  disabled={saving}
-                  onClick={() => setRows(rows.filter((_, j) => j !== i))}
-                  className={`${BTN_QUIET} shrink-0 px-2`}
-                >
-                  <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">close</span>
-                </button>
-              </li>
-            ))}
-          </ol>
-          <div className="mt-2 flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              data-testid="coding-agent-acceptance-edit-add"
-              disabled={saving || rows.length >= MAX_CHECKS}
-              onClick={() => setRows([...rows, { text: "", evidence: "test" }])}
-              className={BTN_QUIET}
-            >
-              {t("codingAgent.acceptanceAddCheck")}
-            </button>
-            <span className="flex-1" />
-            <button type="button" data-testid="coding-agent-acceptance-edit-cancel" disabled={saving} onClick={() => { setRows(null); setError(null); }} className={BTN_SECONDARY}>
-              {t("codingAgent.acceptanceCancel")}
-            </button>
-            <button type="button" data-testid="coding-agent-acceptance-edit-save" disabled={saving} onClick={() => void save()} className={BTN_PRIMARY}>
-              {t("codingAgent.acceptanceSave")}
-            </button>
+        {outside.length > 0 && !editing && (
+          <div className="co-in" data-testid="coding-agent-acceptance-outside">
+            <Note tone="warn" live={false} title={t("codingAgent.acceptanceOutside")}>
+              <ul className="co-names">{outside.map((o, i) => <li key={i} data-testid={`coding-agent-acceptance-outside-${i}`}><span className="k-mono">{o.file}</span> — {o.change}</li>)}</ul>
+            </Note>
           </div>
-        </div>
-      )}
+        )}
 
-      {error && (
-        <p role="alert" className="mt-2 text-[11px] text-red-300 break-words" data-testid="coding-agent-acceptance-error">{error}</p>
-      )}
+        {(a.fixRounds > 0 || checkerChip) && !editing && (
+          <p className="co-in k-small">
+            {a.fixRounds > 0 && <span data-testid="coding-agent-acceptance-fix-rounds">{t("codingAgent.acceptanceFixRounds", { n: a.fixRounds })}</span>} {checkerChip}
+          </p>
+        )}
 
-      {editable && !editing && (
-        <button type="button" data-testid="coding-agent-acceptance-edit" onClick={startEditing} className={`${BTN_SECONDARY} mt-2`}>
-          {a.checks.length ? t("codingAgent.acceptanceEdit") : t("codingAgent.acceptanceAdd")}
-        </button>
-      )}
+        {editing && rows && (
+          <div className="co-in co-fold" data-testid="coding-agent-acceptance-editor">
+            <p className="k-small">{t("codingAgent.acceptanceEditHint", { max: MAX_CHECKS })}</p>
+            <ol className="co-check-rows">
+              {rows.map((row, i) => (
+                <li key={i}>
+                  <Select
+                    value={row.evidence} aria-label={t("codingAgent.acceptanceEvidenceLabel", { n: i + 1 })} testId={`coding-agent-acceptance-edit-evidence-${i}`} disabled={saving}
+                    onChange={(e) => setRows(rows.map((r, j) => (j === i ? { ...r, evidence: e.target.value as AcceptanceEvidence } : r)))}
+                  >{ACCEPTANCE_EVIDENCE.map((k) => <option key={k} value={k}>{t(EVIDENCE_KEY[k])}</option>)}</Select>
+                  <Field
+                    quiet label={t("codingAgent.acceptanceCheckLabel", { n: i + 1 })} value={row.text} maxLength={MAX_CHECK_TEXT_CHARS} placeholder={t("codingAgent.acceptanceCheckPlaceholder")} testId={`coding-agent-acceptance-edit-text-${i}`} disabled={saving}
+                    onChange={(e) => setRows(rows.map((r, j) => (j === i ? { ...r, text: e.target.value } : r)))}
+                  />
+                  <Button small only kind="quiet" icon="close" disabled={saving} aria-label={t("codingAgent.acceptanceRemoveCheck", { n: i + 1 })} onClick={() => setRows(rows.filter((_, j) => j !== i))} testId={`coding-agent-acceptance-edit-remove-${i}`} />
+                </li>
+              ))}
+            </ol>
+            <Button small kind="quiet" icon="add" disabled={saving || rows.length >= MAX_CHECKS} onClick={() => setRows([...rows, { text: "", evidence: "test" }])} testId="coding-agent-acceptance-edit-add">{t("codingAgent.acceptanceAddCheck")}</Button>
+            <Buttons>
+              <Button busy={saving} onClick={() => void save()} testId="coding-agent-acceptance-edit-save">{t("codingAgent.acceptanceSave")}</Button>
+              <Button kind="quiet" disabled={saving} onClick={() => { setRows(null); setError(null); }} testId="coding-agent-acceptance-edit-cancel">{t("codingAgent.acceptanceCancel")}</Button>
+            </Buttons>
+          </div>
+        )}
+        {error && <div className="co-in"><Note tone="bad" title={error} testId="coding-agent-acceptance-error" /></div>}
+        {editable && !editing && <div className="co-in"><Button small icon="edit" onClick={startEditing} testId="coding-agent-acceptance-edit">{t(a.checks.length ? "codingAgent.acceptanceEdit" : "codingAgent.acceptanceAdd")}</Button></div>}
+      </Section>
     </div>
   );
 }
@@ -409,24 +335,20 @@ export function TeamTaskAcceptance({ acceptance, taskId }: { acceptance?: RunAcc
   if (!acceptance || acceptance.checks.length === 0) return null;
   const a = acceptance;
   return (
-    <span className="mt-1 block" data-testid={`coding-team-task-acceptance-${taskId}`} data-state={a.state}>
-      <span className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-        {t("codingAgent.acceptanceTitle")} · {t(STATE_KEY[a.state])}
-      </span>
-      {a.checks.map((c) => {
-        const shown = checkShown(a, c.id);
-        const result = a.results.find((r) => r.id === c.id);
-        return (
-          <span key={c.id} className="mt-0.5 flex items-start gap-1.5 text-[11px] break-words" data-testid={`coding-team-task-check-${taskId}-${c.id}`} data-result={shown}>
-            <ResultChip shown={shown} label={t(RESULT_KEY[shown])} />
-            <span className="min-w-0 flex-1 text-[var(--text-secondary)]">
-              <span className="mr-1 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">{t(EVIDENCE_KEY[c.evidence])}</span>
-              {c.text}
-              {result && <span className="block text-[var(--text-muted)]">{t("codingAgent.acceptanceCheckerSaid", { evidence: result.evidence })}</span>}
-            </span>
-          </span>
-        );
-      })}
-    </span>
+    <div data-testid={`coding-team-task-acceptance-${taskId}`} data-state={a.state}>
+      <span className="k-small">{t("codingAgent.acceptanceTitle")} · {t(STATE_KEY[a.state])}</span>
+      <ul className="co-results co-in-task">
+        {a.checks.map((c) => {
+          const shown = checkShown(a, c.id);
+          const result = a.results.find((r) => r.id === c.id);
+          return (
+            <Found key={c.id} shown={shown} label={t(RESULT_KEY[shown])} testId={`coding-team-task-check-${taskId}-${c.id}`}>
+              <span>{c.text}</span>
+              <span className="k-small">{t(EVIDENCE_KEY[c.evidence])}{result && <> · {t("codingAgent.acceptanceCheckerSaid", { evidence: result.evidence })}</>}</span>
+            </Found>
+          );
+        })}
+      </ul>
+    </div>
   );
 }

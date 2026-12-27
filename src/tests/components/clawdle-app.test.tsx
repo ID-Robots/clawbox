@@ -145,6 +145,36 @@ describe("ClawdleApp", () => {
     for (const id of ids("more")) expect(within(panel).getByTestId(`clawdle-tool-${id}`)).toBeInTheDocument();
   });
 
+  it("takes a tool's name away on Escape, until the pointer comes to it again", async () => {
+    await openWindow();
+    const tool = screen.getByTestId("clawdle-tool-rect");
+    fireEvent.pointerEnter(tool);
+    expect(tool).not.toHaveAttribute("data-quiet");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(tool).toHaveAttribute("data-quiet");
+    fireEvent.pointerLeave(tool);
+    fireEvent.pointerEnter(tool);
+    expect(tool).not.toHaveAttribute("data-quiet");
+  });
+
+  it("keeps an open panel under its button when the window changes size, and inside the window", async () => {
+    const seen: Array<() => void> = [];
+    vi.stubGlobal("ResizeObserver", class { constructor(private readonly said: () => void) {} observe() { seen.push(() => this.said()); } unobserve() {} disconnect() {} });
+    await openWindow();
+    const button = screen.getByTestId("clawdle-more");
+    const box = (left: number, bottom: number, width = 40) => () => ({ left, right: left + width, top: 0, bottom, width, height: bottom, x: left, y: 0, toJSON: () => ({}) });
+    vi.spyOn(button.closest(".cd")!, "getBoundingClientRect").mockImplementation(box(0, 400, 900));
+    vi.spyOn(button.closest(".cd-top")!, "getBoundingClientRect").mockImplementation(box(0, 52, 900));
+    const at = vi.spyOn(button, "getBoundingClientRect").mockImplementation(box(300, 46));
+    fireEvent.click(button);
+    const panel = screen.getByTestId("clawdle-panel-more");
+    expect(panel).toHaveStyle({ top: "52px", maxHeight: "340px" });
+    // The tools now stand in two rows, and the button in the second.
+    at.mockImplementation(box(40, 88));
+    act(() => seen.forEach((say) => say()));
+    expect(panel).toHaveStyle({ top: "94px", left: "48px", maxHeight: "298px" });
+  });
+
   it("posts a drawn rectangle as one add op", async () => {
     const { canvas } = await openWindow();
     vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 1600, height: 1000, right: 1600, bottom: 1000, x: 0, y: 0, toJSON: () => ({}) });

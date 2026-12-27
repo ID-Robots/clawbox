@@ -38,7 +38,7 @@ export const clusterEn: Record<string, string> = {
   "cluster.engineQueued": "Queued requests",
   "cluster.engineTokens": "Tokens per second",
   "cluster.engineTokensValue": "{value} tok/s",
-  "cluster.engineNone": "No AI engine is set up. Add one under Settings → Local AI → External engine.",
+  "cluster.engineNone": "No AI engine is set up. Add one under Settings → AI → AI on this box → AI on another computer of yours.",
   "cluster.engineNoMetrics": "The engine publishes no metrics this page can read, so its load shows n/a.",
   "cluster.engineReason.unreachable": "The gate did not answer.",
   "cluster.engineReason.notLan": "The gate is outside the local network, so it was not contacted.",
@@ -47,5 +47,5 @@ export const clusterEn: Record<string, string> = {
   "cluster.engineReason.addressRefused": "The gate's address is not allowed.",
   "cluster.engineUnreadable": "This box could not read its AI engine settings, so the engine is not shown.",
   "cluster.engineChanging": "The AI settings are being changed right now, so the engine was not read. Its load shows again once that is done.",
-  "cluster.engineUnbound": "The saved API key does not belong to the saved engine, so it was not sent. Save the engine again under Settings → Local AI → External engine.",
+  "cluster.engineUnbound": "The saved API key does not belong to the saved engine, so it was not sent. Save the engine again under Settings → AI → AI on this box → AI on another computer of yours.",
 };

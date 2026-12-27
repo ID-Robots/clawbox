@@ -4,10 +4,9 @@ import ClawKeepApp from "@/components/ClawKeepApp";
 import { I18nProvider } from "@/lib/i18n";
 
 /**
- * "What's in a backup" lives behind a question mark beside the title now,
- * not in a card of its own. Pinned: the list is off screen until asked for,
- * one click shows it with the credential warning, and Escape or a click
- * elsewhere puts it away.
+ * "What is saved" is a page of ClawKeep (TASK-3907; it was a popover behind a
+ * question mark). Pinned: one click shows the list for this edition with the
+ * warning that a copy holds the box's keys.
  */
 
 function status(over: Record<string, unknown> = {}) {
@@ -43,33 +42,26 @@ function stubFetch(over: Record<string, unknown> = {}) {
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
+/** To the page that says what is saved. */
+const openWhat = async () => { fireEvent.click(await screen.findByTestId("clawkeep-nav-what")); return screen.findByTestId("clawkeep-contents"); };
+
 describe("ClawKeep's backup contents", () => {
-  it("stay behind the question mark until it is clicked, and close on Escape", async () => {
+  it("have a page of their own, with the list and the warning about the keys in it", async () => {
     stubFetch();
     render(<ClawKeepApp />);
-    const toggle = await screen.findByTestId("clawkeep-contents-toggle");
-    expect(screen.queryByTestId("clawkeep-contents-popover")).not.toBeInTheDocument();
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-
-    fireEvent.click(toggle);
-    const popover = await screen.findByTestId("clawkeep-contents-popover");
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    // The per-edition list and the credential warning are what the owner
-    // came to read.
-    expect(popover.querySelectorAll("li").length).toBeGreaterThan(0);
-    expect(popover).toHaveTextContent("🔒");
-
-    fireEvent.keyDown(document, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByTestId("clawkeep-contents-popover")).not.toBeInTheDocument());
+    await screen.findByTestId("clawkeep-nav-what");
+    expect(screen.queryByTestId("clawkeep-contents")).not.toBeInTheDocument();
+    const list = await openWhat();
+    // The per-edition list and the credential warning are what the owner came to read.
+    expect(list.querySelectorAll("li").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("clawkeep-contents-warning")).toBeInTheDocument();
   });
 
-  it("closes on a click anywhere else", async () => {
-    stubFetch();
+  it("does not warn about keys on a box whose copies hold none", async () => {
+    stubFetch({ backupContainsCredentials: false });
     render(<ClawKeepApp />);
-    fireEvent.click(await screen.findByTestId("clawkeep-contents-toggle"));
-    await screen.findByTestId("clawkeep-contents-popover");
-    fireEvent.pointerDown(document.body);
-    await waitFor(() => expect(screen.queryByTestId("clawkeep-contents-popover")).not.toBeInTheDocument());
+    await openWhat();
+    expect(screen.queryByTestId("clawkeep-contents-warning")).not.toBeInTheDocument();
   });
 });
 
@@ -86,29 +78,29 @@ describe("what a backup leaves out, and what it carried", () => {
   const said = (id: string, text: string | RegExp) =>
     waitFor(() => expect(screen.getByTestId(id)).toHaveTextContent(text), { timeout: 5000 });
 
-  it("lists the box's own backups under Not included", async () => {
+  it("lists the box's own backups under what is left out", async () => {
     stubFetch();
     app();
-    fireEvent.click(await screen.findByTestId("clawkeep-contents-toggle"));
-    await said("clawkeep-contents-popover", /Not included:.*~\/\.openclaw\/backups/);
-    expect(screen.getByTestId("clawkeep-contents-popover")).toHaveTextContent(/never contains older backups/);
+    await openWhat();
+    await said("clawkeep-contents-excluded", /~\/\.openclaw\/backups/);
+    expect(screen.getByTestId("clawkeep-contents-excluded")).toHaveTextContent(/never contains older backups/);
     // Nothing was left out yet: no count to report.
     expect(screen.queryByTestId("clawkeep-contents-left-out")).not.toBeInTheDocument();
     expect(screen.queryByTestId("clawkeep-left-out")).not.toBeInTheDocument();
     expect(screen.queryByTestId("clawkeep-large-archives")).not.toBeInTheDocument();
   });
 
-  it("says how much the last backup left out, on the card and in the popover", async () => {
+  it("says how much the last backup left out, on the first page and beside the list", async () => {
     stubFetch({ leftOutCount: 8, leftOutBytes: 20 * 1024 ** 3 });
     app();
     await said(
       "clawkeep-left-out",
-      "Left out of the last backup: 8 backup archive(s) kept on this box, 20.0 GB in all.",
+      "Older backup files on this box were left out: 8, 20.0 GB in all.",
     );
-    expect(screen.getByTestId("clawkeep-left-out")).toHaveTextContent("untouched");
+    expect(screen.getByTestId("clawkeep-left-out")).toHaveTextContent("They stay where they are.");
 
-    fireEvent.click(screen.getByTestId("clawkeep-contents-toggle"));
-    await said("clawkeep-contents-left-out", "The last backup left out 8 such file(s), 20.0 GB in all.");
+    await openWhat();
+    await said("clawkeep-contents-left-out", "Left out of the last backup: 8, 20.0 GB in all.");
   });
 
   it("warns about the snapshot-sized archives the last backup carried", async () => {
@@ -121,7 +113,7 @@ describe("what a backup leaves out, and what it carried", () => {
       largeArchiveBytes: 3 * 1024 ** 3,
     });
     app();
-    await said("clawkeep-large-archives", "The last backup carried 4 archive file(s), 3.0 GB in all");
+    await said("clawkeep-large-archives", "The last backup carried large packed files (4, 3.0 GB in all)");
     const card = screen.getByTestId("clawkeep-large-archives");
     expect(card).toHaveAttribute("role", "status");
     const rows = card.querySelectorAll("li");
@@ -130,7 +122,7 @@ describe("what a backup leaves out, and what it carried", () => {
     expect(rows[0]).toHaveTextContent("1.9 GB");
     expect(rows[1]).toHaveTextContent("300 MB");
     expect(card).toHaveTextContent("…and 2 more.");
-    expect(card).toHaveTextContent(/into ~\/\.openclaw\/backups, which ClawKeep leaves out/);
+    expect(card).toHaveTextContent(/into ~\/\.openclaw\/backups, which is left out/);
   });
 });
 
@@ -156,8 +148,8 @@ describe("the links a backup skipped", () => {
   it("says the backup finished, and lists the links it skipped", async () => {
     stubFetch(skipped);
     app();
-    await said("clawkeep-skipped-links-summary", "Backup finished · 3 symbolic link(s) skipped");
-    await said("clawkeep-skipped-links", "3 symbolic link(s) point outside the backed-up folders");
+    await said("clawkeep-skipped-links-summary", "Backup finished · shortcuts left out: 3");
+    await said("clawkeep-skipped-links", "Left out: 3. They lead outside the saved folders");
     const card = screen.getByTestId("clawkeep-skipped-links");
     // Informational, not an error: the box is fine and the backup finished.
     expect(card).toHaveAttribute("role", "status");
@@ -168,21 +160,21 @@ describe("the links a backup skipped", () => {
     expect(rows[0]).toHaveTextContent("/home/clawbox/Shared/Exports/catalogue");
     expect(rows[1]).toHaveTextContent("../../../../Shared/notes.txt");
     expect(card).toHaveTextContent("…and 1 more.");
-    expect(card).toHaveTextContent(/keep the file itself inside the backed-up folders/);
+    expect(card).toHaveTextContent(/keep the file itself in the saved folders/);
   });
 
   it("does not call a backup finished while it is still uploading", async () => {
     stubFetch({ ...skipped, lastHeartbeatStatus: "running" });
     app();
-    await said("clawkeep-skipped-links", "3 symbolic link(s)");
+    await said("clawkeep-skipped-links", "Left out: 3");
     expect(screen.queryByTestId("clawkeep-skipped-links-summary")).not.toBeInTheDocument();
   });
 
   it("names the rule under Not included, and draws nothing when nothing was skipped", async () => {
     stubFetch();
     app();
-    fireEvent.click(await screen.findByTestId("clawkeep-contents-toggle"));
-    await said("clawkeep-contents-popover", /symbolic links that point outside these folders, or at nothing/);
+    await openWhat();
+    await said("clawkeep-contents-excluded", /symbolic links that point outside these folders, or at nothing/);
     expect(screen.queryByTestId("clawkeep-skipped-links")).not.toBeInTheDocument();
     expect(screen.queryByTestId("clawkeep-skipped-links-summary")).not.toBeInTheDocument();
   });

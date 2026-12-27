@@ -8,15 +8,15 @@
  * shell and the starting folder apply to tabs opened afterwards, because a
  * running shell cannot be swapped under what it is doing.
  *
- * Drawn with the desktop Settings app's own controls — its switch, its
- * segmented control, its slider — on the window chrome's palette, in the
- * chrome's dark or light face to match the terminal under it.
+ * Drawn with the desktop's own controls (components/kit) in the desktop's
+ * theme; the terminal's own look is what is chosen in it.
  */
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { useTr } from "@/lib/i18n-floor";
-import { WINDOW_CHROME } from "@/lib/window-chrome";
+import { Button, Field, Fold, Icon, Row, Section, Segments, Select, Slider, Switch } from "./kit";
+import "./terminal-settings.css";
 import {
   DEFAULT_TERMINAL_SETTINGS,
   TERMINAL_FONTS,
@@ -24,10 +24,9 @@ import {
   TERMINAL_FONT_SIZE,
   TERMINAL_LINE_HEIGHT,
   TERMINAL_SCROLLBACK_CHOICES,
-  TERMINAL_THEMES,
+  terminalThemeFor,
   TERMINAL_THEME_IDS,
   resetTerminalSettings,
-  terminalThemeFor,
   updateTerminalSettings,
   useTerminalSettings,
   type TerminalCursorStyle,
@@ -35,80 +34,22 @@ import {
 } from "@/lib/terminal-settings";
 import { isMacPlatform, shortcutFallbackLabel, shortcutLabel } from "@/lib/terminal-keys";
 
-interface Look {
-  panel: string;
-  header: string;
-  text: string;
-  muted: string;
-  label: string;
-  field: string;
-  segment: string;
-  segmentOn: string;
-  segmentOff: string;
-  divider: string;
-  toggleOff: string;
-  row: string;
-  kbd: string;
-  closeHover: string;
-}
-
-/** The two faces of the sheet, as the window chrome has two. */
-const LOOK: Record<"dark" | "light", Look> = {
-  dark: {
-    panel: WINDOW_CHROME.dark.titleBarInactive,
-    header: WINDOW_CHROME.dark.strip,
-    text: "text-white/90",
-    muted: "text-white/55",
-    label: "text-white/45",
-    field: "bg-white/[0.05] border-white/10 text-white/90 focus:border-orange-500/70",
-    segment: "bg-white/[0.04]",
-    segmentOn: "bg-orange-500/15 text-[var(--coral-bright)] shadow-sm",
-    segmentOff: "text-white/50 hover:text-white/80 hover:bg-white/[0.05]",
-    divider: "border-white/[0.06]",
-    toggleOff: "bg-white/15",
-    row: "hover:bg-white/[0.04]",
-    kbd: "bg-white/[0.06] border-white/10 text-white/70",
-    closeHover: "hover:bg-white/10 text-white/60 hover:text-white/90",
-  },
-  light: {
-    panel: WINDOW_CHROME.light.titleBarInactive,
-    header: WINDOW_CHROME.light.strip,
-    text: "text-black/85",
-    muted: "text-black/55",
-    label: "text-black/50",
-    field: "bg-white border-black/15 text-black/85 focus:border-orange-500/70",
-    segment: "bg-black/[0.05]",
-    segmentOn: "bg-orange-500/15 text-orange-700 shadow-sm",
-    segmentOff: "text-black/55 hover:text-black/80 hover:bg-black/[0.05]",
-    divider: "border-black/[0.08]",
-    toggleOff: "bg-black/20",
-    row: "hover:bg-black/[0.04]",
-    kbd: "bg-black/[0.05] border-black/10 text-black/70",
-    closeHover: "hover:bg-black/[0.07] text-black/55 hover:text-black/85",
-  },
-};
-
-const SLIDER = "w-full h-1.5 rounded-full appearance-none cursor-pointer accent-orange-500 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[#fe6e00] [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:shadow-[0_0_0_2px_rgba(254,110,0,0.3),0_2px_6px_rgba(0,0,0,0.3)]";
-
 interface ShellsAnswer { shells: string[]; defaultShell: string }
 
 export default function TerminalSettingsSheet({ onClose }: { onClose: () => void }) {
   const { locale } = useT();
   const tr = useTr();
   const { settings, saveFailed } = useTerminalSettings();
-  const theme = terminalThemeFor(settings.theme);
-  const tone = theme.tone;
-  const look = LOOK[tone];
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
   const [mac] = useState(() => isMacPlatform());
   const [shells, setShells] = useState<ShellsAnswer | null>(null);
-  const [cwdDraft, setCwdDraft] = useState(settings.cwd);
+  // The folder as typed; null until it is, so the saved one shows (and stays).
+  const [cwdDraft, setCwdDraft] = useState<string | null>(null);
   const set = useCallback((patch: Partial<TerminalSettings>) => updateTerminalSettings(patch), []);
 
   // The keyboard comes into the sheet when it opens.
-  useEffect(() => { closeRef.current?.focus(); }, []);
+  useEffect(() => { panelRef.current?.querySelector<HTMLElement>("button")?.focus(); }, []);
 
   // The shells this box has, for the default-shell list.
   useEffect(() => {
@@ -124,15 +65,23 @@ export default function TerminalSettingsSheet({ onClose }: { onClose: () => void
   }, []);
 
   const commitCwd = useCallback(() => {
+    if (cwdDraft === null) return;
     if (cwdDraft.trim() !== settings.cwd) set({ cwd: cwdDraft.trim() });
+    setCwdDraft(null);
   }, [cwdDraft, settings.cwd, set]);
+
+  // A folder typed and not yet left is kept too: closing the sheet is leaving it.
+  const leave = useCallback(() => {
+    commitCwd();
+    onClose();
+  }, [commitCwd, onClose]);
 
   // Escape closes; Tab stays inside the sheet while it is open.
   const onKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      onClose();
+      leave();
       return;
     }
     if (e.key !== "Tab") return;
@@ -144,7 +93,7 @@ export default function TerminalSettingsSheet({ onClose }: { onClose: () => void
     const last = focusable[focusable.length - 1];
     if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-  }, [onClose]);
+  }, [leave]);
 
   const number = (n: number) => n.toLocaleString(locale || undefined);
   const defaultShell = shells?.defaultShell ?? "/bin/bash";
@@ -159,10 +108,10 @@ export default function TerminalSettingsSheet({ onClose }: { onClose: () => void
     ? [...TERMINAL_SCROLLBACK_CHOICES]
     : [...TERMINAL_SCROLLBACK_CHOICES, settings.scrollback].sort((a, b) => a - b);
 
-  const cursorChoices: Array<{ id: TerminalCursorStyle; label: string; glyph: string }> = [
-    { id: "block", label: tr("terminal.settings.cursorBlock", "Block"), glyph: "█" },
-    { id: "bar", label: tr("terminal.settings.cursorBar", "Bar"), glyph: "▏" },
-    { id: "underline", label: tr("terminal.settings.cursorUnderline", "Underline"), glyph: "▁" },
+  const cursorChoices: Array<{ id: TerminalCursorStyle; label: string; testId: string }> = [
+    { id: "block", label: `█ ${tr("terminal.settings.cursorBlock", "Block")}`, testId: "terminal-cursor-block" },
+    { id: "bar", label: `▏ ${tr("terminal.settings.cursorBar", "Bar")}`, testId: "terminal-cursor-bar" },
+    { id: "underline", label: `▁ ${tr("terminal.settings.cursorUnderline", "Underline")}`, testId: "terminal-cursor-underline" },
   ];
 
   const shortcutRows: Array<{ label: string; keys: string[] }> = [
@@ -178,356 +127,119 @@ export default function TerminalSettingsSheet({ onClose }: { onClose: () => void
 
   const isDefault = JSON.stringify(settings) === JSON.stringify(DEFAULT_TERMINAL_SETTINGS);
 
+  const words = {
+    theme: tr("terminal.settings.theme", "Theme"), font: tr("terminal.settings.font", "Font"), size: tr("terminal.settings.fontSize", "Font size"), line: tr("terminal.settings.lineHeight", "Line height"),
+    cursor: tr("terminal.settings.cursor", "Cursor"), blink: tr("terminal.settings.cursorBlink", "Blinking cursor"), scrollback: tr("terminal.settings.scrollback", "Scrollback"), copy: tr("terminal.settings.copyOnSelect", "Copy on select"),
+    bell: tr("terminal.settings.bell", "Bell"), shell: tr("terminal.settings.shell", "Default shell"), cwd: tr("terminal.settings.cwd", "Starting folder"), close: tr("terminal.settings.close", "Close settings"),
+    smaller: tr("terminal.settings.smaller", "Smaller"), larger: tr("terminal.settings.larger", "Larger"),
+  };
+
   return (
-    <div className="absolute inset-0 z-20 flex justify-end" data-testid="terminal-settings">
+    <div className="ts-over" data-testid="terminal-settings">
       {/* The terminal stays visible, dimmed, so a theme change is seen as it is made. */}
-      <div className="absolute inset-0 bg-black/25" onMouseDown={onClose} aria-hidden="true" />
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        data-testid="terminal-settings-sheet"
-        onKeyDown={onKeyDown}
-        className={`relative flex h-full w-[360px] max-w-full flex-col shadow-2xl border-l ${look.divider} ${look.text}`}
-        style={{ background: look.panel }}
-      >
-        <div className={`flex items-center gap-2 h-11 shrink-0 pl-4 pr-2 border-b ${look.divider}`} style={{ background: look.header }}>
-          <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }} aria-hidden="true">tune</span>
-          <h2 id={titleId} className="flex-1 min-w-0 truncate text-sm font-semibold m-0">{tr("terminal.settings.title", "Terminal settings")}</h2>
-          <button
-            ref={closeRef}
-            type="button"
-            data-testid="terminal-settings-close"
-            aria-label={tr("terminal.settings.close", "Close settings")}
-            title={tr("terminal.settings.close", "Close settings")}
-            onClick={onClose}
-            className={`w-7 h-7 flex items-center justify-center rounded-full border-none bg-transparent cursor-pointer transition-colors ${look.closeHover}`}
-          >
-            <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">close</span>
-          </button>
+      <div className="ts-scrim" onMouseDown={leave} aria-hidden="true" />
+      <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby={titleId} data-testid="terminal-settings-sheet" onKeyDown={onKeyDown} className="k-app ts-sheet"><div className="k ts">
+        <div className="ts-top">
+          <h2 id={titleId}>{tr("terminal.settings.title", "Terminal settings")}</h2>
+          <Button kind="quiet" small only icon="close" onClick={leave} aria-label={words.close} title={words.close} testId="terminal-settings-close" />
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-5">
-          <Section title={tr("terminal.settings.appearance", "Appearance")} look={look}>
-            <Field label={tr("terminal.settings.theme", "Theme")} look={look}>
-              <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={tr("terminal.settings.theme", "Theme")}>
-                {TERMINAL_THEME_IDS.map((id) => {
-                  const def = TERMINAL_THEMES[id];
-                  const selected = settings.theme === id;
-                  const c = def.colors;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      data-testid={`terminal-theme-${id}`}
-                      onClick={() => set({ theme: id })}
-                      className={`group rounded-lg p-1 text-left border cursor-pointer transition-colors ${
-                        selected ? "border-orange-500 ring-1 ring-orange-500/60" : `${look.divider} ${look.row}`
-                      } bg-transparent`}
-                    >
-                      <div className="rounded-md px-2 py-1.5 font-mono text-[10px] leading-[1.35] overflow-hidden" style={{ background: c.background, color: c.foreground }}>
-                        <div className="truncate"><span style={{ color: c.green }}>~</span> <span style={{ color: c.blue }}>ls</span> -l</div>
-                        <div className="truncate"><span style={{ color: c.blue }}>src</span> <span style={{ color: c.green }}>run.sh</span> <span style={{ color: c.red }}>x</span></div>
-                        <div className="flex gap-[3px] mt-1" aria-hidden="true">
-                          {[c.red, c.green, c.yellow, c.blue, c.magenta, c.cyan].map((swatch, i) => (
-                            <span key={i} className="w-2 h-2 rounded-sm" style={{ background: swatch }} />
-                          ))}
-                          <span className="w-1.5 h-2 ml-auto" style={{ background: c.cursor }} />
-                        </div>
-                      </div>
-                      <div className={`px-1 pt-1 text-[11px] font-medium truncate ${selected ? "" : look.muted}`}>
-                        {def.labelKey ? tr(def.labelKey, def.name) : def.name}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </Field>
-
-            <Field label={tr("terminal.settings.font", "Font")} look={look}>
-              <div className="space-y-1" role="radiogroup" aria-label={tr("terminal.settings.font", "Font")}>
-                {TERMINAL_FONT_IDS.map((id) => {
-                  const def = TERMINAL_FONTS[id];
-                  const selected = settings.font === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      data-testid={`terminal-font-${id}`}
-                      onClick={() => set({ font: id })}
-                      className={`w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left border cursor-pointer transition-colors bg-transparent ${
-                        selected ? "border-orange-500/70 bg-orange-500/10" : `border-transparent ${look.row}`
-                      }`}
-                    >
-                      <span className="flex-1 min-w-0 truncate text-[13px]" style={{ fontFamily: def.family }}>
-                        {def.labelKey ? tr(def.labelKey, def.name) : def.name}
+        <div className="ts-all">
+          <Section title={words.theme}>
+            <div className="ts-themes" role="radiogroup" aria-label={words.theme}>
+              {TERMINAL_THEME_IDS.map((id) => {
+                const def = terminalThemeFor(id);
+                const c = def.colors;
+                return (
+                  <button key={id} type="button" role="radio" aria-checked={settings.theme === id} data-testid={`terminal-theme-${id}`} onClick={() => set({ theme: id })} className="ts-theme">
+                    <span className="ts-shell" data-no-measure="" aria-hidden="true" style={{ background: c.background, color: c.foreground }}>
+                      <span style={{ color: c.green }}>~</span> <span style={{ color: c.blue }}>ls</span> -l<br />
+                      <span style={{ color: c.blue }}>src</span> <span style={{ color: c.green }}>run.sh</span> <span style={{ color: c.red }}>x</span>
+                      <span className="ts-swatches">
+                        {[c.red, c.green, c.yellow, c.blue, c.magenta, c.cyan, c.cursor].map((swatch, i) => <i key={i} style={{ background: swatch }} />)}
                       </span>
-                      <span className={`shrink-0 text-[12px] ${look.muted}`} style={{ fontFamily: def.family }} aria-hidden="true">{"{ 0O 1lI }"}</span>
-                      {selected && <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 16 }} aria-hidden="true">check</span>}
-                    </button>
-                  );
-                })}
+                    </span>
+                    <span className="ts-name">{def.labelKey ? tr(def.labelKey, def.name) : def.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </Section>
+
+          <Section title={tr("terminal.settings.appearance", "Appearance")}>
+            <div role="radiogroup" aria-label={words.font}>
+              {TERMINAL_FONT_IDS.map((id) => {
+                const def = TERMINAL_FONTS[id];
+                return (
+                  <button key={id} type="button" role="radio" aria-checked={settings.font === id} data-testid={`terminal-font-${id}`} onClick={() => set({ font: id })} className="ts-font">
+                    <span style={{ fontFamily: def.family }}>{def.labelKey ? tr(def.labelKey, def.name) : def.name}</span>
+                    <span className="ts-sample" style={{ fontFamily: def.family }} aria-hidden="true">{"{ 0O 1lI }"}</span>
+                    <Icon name={settings.font === id ? "check" : ""} />
+                  </button>
+                );
+              })}
+            </div>
+            <Row label={words.size} value={`${settings.fontSize} px`} stack>
+              <div className="ts-size">
+                <Button small only icon="remove" aria-label={words.smaller} title={words.smaller} disabled={settings.fontSize <= TERMINAL_FONT_SIZE.min} onClick={() => set({ fontSize: settings.fontSize - 1 })} />
+                <Slider min={TERMINAL_FONT_SIZE.min} max={TERMINAL_FONT_SIZE.max} step={1} value={settings.fontSize} onChange={(e) => set({ fontSize: Number(e.target.value) })} aria-label={words.size} testId="terminal-font-size" />
+                <Button small only icon="add" aria-label={words.larger} title={words.larger} disabled={settings.fontSize >= TERMINAL_FONT_SIZE.max} onClick={() => set({ fontSize: settings.fontSize + 1 })} />
               </div>
-            </Field>
-
-            <Field label={tr("terminal.settings.fontSize", "Font size")} look={look} value={`${settings.fontSize} px`}>
-              <div className="flex items-center gap-2">
-                <StepButton icon="remove" label={tr("terminal.settings.smaller", "Smaller")} look={look} disabled={settings.fontSize <= TERMINAL_FONT_SIZE.min} onClick={() => set({ fontSize: settings.fontSize - 1 })} />
-                <input
-                  type="range"
-                  data-testid="terminal-font-size"
-                  aria-label={tr("terminal.settings.fontSize", "Font size")}
-                  min={TERMINAL_FONT_SIZE.min}
-                  max={TERMINAL_FONT_SIZE.max}
-                  step={1}
-                  value={settings.fontSize}
-                  onChange={(e) => set({ fontSize: Number(e.target.value) })}
-                  className={SLIDER}
-                  style={{ background: `color-mix(in srgb, currentColor 18%, transparent)` }}
-                />
-                <StepButton icon="add" label={tr("terminal.settings.larger", "Larger")} look={look} disabled={settings.fontSize >= TERMINAL_FONT_SIZE.max} onClick={() => set({ fontSize: settings.fontSize + 1 })} />
-              </div>
-            </Field>
-
-            <Field label={tr("terminal.settings.lineHeight", "Line height")} look={look} value={settings.lineHeight.toFixed(2)}>
-              <input
-                type="range"
-                data-testid="terminal-line-height"
-                aria-label={tr("terminal.settings.lineHeight", "Line height")}
-                min={TERMINAL_LINE_HEIGHT.min}
-                max={TERMINAL_LINE_HEIGHT.max}
-                step={TERMINAL_LINE_HEIGHT.step}
-                value={settings.lineHeight}
-                onChange={(e) => set({ lineHeight: Number(e.target.value) })}
-                className={SLIDER}
-                style={{ background: `color-mix(in srgb, currentColor 18%, transparent)` }}
-              />
-            </Field>
-
-            <Field label={tr("terminal.settings.cursor", "Cursor")} look={look}>
-              <Segmented
-                look={look}
-                label={tr("terminal.settings.cursor", "Cursor")}
-                value={settings.cursorStyle}
-                choices={cursorChoices.map((c) => ({ id: c.id, label: c.label, glyph: c.glyph }))}
-                onChange={(id) => set({ cursorStyle: id })}
-                testId="terminal-cursor"
-              />
-              <Toggle
-                look={look}
-                label={tr("terminal.settings.cursorBlink", "Blinking cursor")}
-                on={settings.cursorBlink}
-                onToggle={(on) => set({ cursorBlink: on })}
-                testId="terminal-cursor-blink"
-              />
-            </Field>
+            </Row>
+            <Row label={words.line} value={settings.lineHeight.toFixed(2)} stack>
+              <Slider min={TERMINAL_LINE_HEIGHT.min} max={TERMINAL_LINE_HEIGHT.max} step={TERMINAL_LINE_HEIGHT.step} value={settings.lineHeight} onChange={(e) => set({ lineHeight: Number(e.target.value) })} aria-label={words.line} testId="terminal-line-height" />
+            </Row>
+            <Row label={words.cursor} stack>
+              <Segments<TerminalCursorStyle> label={words.cursor} options={cursorChoices} value={settings.cursorStyle} onPick={(id) => set({ cursorStyle: id })} />
+            </Row>
+            <Row label={words.blink}><Switch on={settings.cursorBlink} label={words.blink} onChange={(on) => set({ cursorBlink: on })} testId="terminal-cursor-blink" /></Row>
           </Section>
 
-          <Section title={tr("terminal.settings.behaviour", "Behaviour")} look={look}>
-            <Field label={tr("terminal.settings.scrollback", "Scrollback")} look={look}>
-              <select
-                data-testid="terminal-scrollback"
-                aria-label={tr("terminal.settings.scrollback", "Scrollback")}
-                value={String(settings.scrollback)}
-                onChange={(e) => set({ scrollback: Number(e.target.value) })}
-                className={`w-full rounded-lg border px-2.5 py-1.5 text-sm outline-none cursor-pointer ${look.field}`}
-              >
-                {scrollbackChoices.map((n) => (
-                  <option key={n} value={n} style={{ background: look.panel }}>
-                    {tr("terminal.settings.scrollbackLines", "{n} lines", { n: number(n) })}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Toggle
-              look={look}
-              label={tr("terminal.settings.copyOnSelect", "Copy on select")}
-              hint={tr("terminal.settings.copyOnSelectHint", "Selected text goes straight to the clipboard")}
-              on={settings.copyOnSelect}
-              onToggle={(on) => set({ copyOnSelect: on })}
-              testId="terminal-copy-on-select"
-            />
-            <Field label={tr("terminal.settings.bell", "Bell")} look={look}>
-              <Segmented
-                look={look}
-                label={tr("terminal.settings.bell", "Bell")}
-                value={settings.bell}
-                choices={[
-                  { id: "off", label: tr("terminal.settings.bellOff", "Off") },
-                  { id: "visual", label: tr("terminal.settings.bellVisual", "Visual") },
-                ]}
-                onChange={(id) => set({ bell: id })}
-                testId="terminal-bell"
+          <Section title={tr("terminal.settings.behaviour", "Behaviour")}>
+            <Row label={words.scrollback} wrap>
+              <Select aria-label={words.scrollback} value={String(settings.scrollback)} onChange={(e) => set({ scrollback: Number(e.target.value) })} testId="terminal-scrollback">
+                {scrollbackChoices.map((n) => <option key={n} value={n}>{tr("terminal.settings.scrollbackLines", "{n} lines", { n: number(n) })}</option>)}
+              </Select>
+            </Row>
+            <Row label={words.copy} help={tr("terminal.settings.copyOnSelectHint", "Selected text goes straight to the clipboard")}>
+              <Switch on={settings.copyOnSelect} label={words.copy} onChange={(on) => set({ copyOnSelect: on })} testId="terminal-copy-on-select" />
+            </Row>
+            <Row label={words.bell} wrap>
+              <Segments<TerminalSettings["bell"]>
+                label={words.bell} value={settings.bell} onPick={(id) => set({ bell: id })}
+                options={[{ id: "off", label: tr("terminal.settings.bellOff", "Off"), testId: "terminal-bell-off" }, { id: "visual", label: tr("terminal.settings.bellVisual", "Visual"), testId: "terminal-bell-visual" }]}
               />
-            </Field>
+            </Row>
           </Section>
 
-          <Section title={tr("terminal.settings.shellSection", "Shell")} look={look} note={tr("terminal.settings.newTabsOnly", "Applies to tabs opened from now on")}>
-            <Field label={tr("terminal.settings.shell", "Default shell")} look={look}>
-              <select
-                data-testid="terminal-shell"
-                aria-label={tr("terminal.settings.shell", "Default shell")}
-                value={settings.shell}
-                onChange={(e) => set({ shell: e.target.value })}
-                className={`w-full rounded-lg border px-2.5 py-1.5 text-sm font-mono outline-none cursor-pointer ${look.field}`}
-              >
-                <option value="" style={{ background: look.panel }}>{tr("terminal.settings.shellDefault", "Box default ({shell})", { shell: defaultShell })}</option>
-                {listedShells.filter((s) => s !== defaultShell).map((s) => (
-                  <option key={s} value={s} style={{ background: look.panel }}>{s}</option>
-                ))}
-              </select>
-            </Field>
-            <Field label={tr("terminal.settings.cwd", "Starting folder")} look={look}>
-              <input
-                type="text"
-                data-testid="terminal-cwd"
-                aria-label={tr("terminal.settings.cwd", "Starting folder")}
-                value={cwdDraft}
-                placeholder={tr("terminal.settings.cwdPlaceholder", "~ (home folder)")}
-                spellCheck={false}
-                autoCapitalize="off"
-                autoCorrect="off"
-                onChange={(e) => setCwdDraft(e.target.value)}
-                onBlur={commitCwd}
-                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitCwd(); } }}
-                className={`w-full rounded-lg border px-2.5 py-1.5 text-sm font-mono outline-none ${look.field}`}
+          <Section title={tr("terminal.settings.shellSection", "Shell")} about={tr("terminal.settings.newTabsOnly", "Applies to tabs opened from now on")}>
+            <Row label={words.shell} stack>
+              <Select aria-label={words.shell} value={settings.shell} onChange={(e) => set({ shell: e.target.value })} testId="terminal-shell">
+                <option value="">{tr("terminal.settings.shellDefault", "Box default ({shell})", { shell: defaultShell })}</option>
+                {listedShells.filter((s) => s !== defaultShell).map((s) => <option key={s} value={s}>{s}</option>)}
+              </Select>
+            </Row>
+            <Row label={words.cwd} stack>
+              <Field
+                label={words.cwd} quiet type="text" value={cwdDraft ?? settings.cwd} placeholder={tr("terminal.settings.cwdPlaceholder", "~ (home folder)")} spellCheck={false} autoCapitalize="off" autoCorrect="off" testId="terminal-cwd"
+                onChange={(e) => setCwdDraft(e.target.value)} onBlur={commitCwd} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitCwd(); } }}
               />
-            </Field>
+            </Row>
           </Section>
 
-          <Section title={tr("terminal.settings.shortcuts", "Keyboard shortcuts")} look={look} note={tr("terminal.settings.shortcutsNote", "In a browser tab the browser keeps Ctrl+Shift+T, Ctrl+Shift+W and Ctrl+Tab for itself; the Alt+Shift keys work everywhere.")}>
-            <dl className="m-0 space-y-1.5">
-              {shortcutRows.map((row) => (
-                <div key={row.label} className="flex items-center gap-2 text-[13px]">
-                  <dt className={`flex-1 min-w-0 truncate ${look.muted}`}>{row.label}</dt>
-                  <dd className="m-0 flex flex-wrap justify-end gap-1">
-                    {row.keys.map((keys) => (
-                      <kbd key={keys} className={`rounded-md border px-1.5 py-px font-mono text-[11px] ${look.kbd}`}>{keys}</kbd>
-                    ))}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </Section>
+          <Fold title={tr("terminal.settings.shortcuts", "Keyboard shortcuts")} icon="keyboard" buttonTestId="terminal-settings-shortcuts">
+            {shortcutRows.map((row) => <Row key={row.label} label={row.label}><span className="ts-keys">{row.keys.map((keys) => <kbd key={keys}>{keys}</kbd>)}</span></Row>)}
+            <p className="k-help k-pad">{tr("terminal.settings.shortcutsNote", "In a browser tab the browser keeps Ctrl+Shift+T, Ctrl+Shift+W and Ctrl+Tab for itself; the Alt+Shift keys work everywhere.")}</p>
+          </Fold>
         </div>
 
-        <div className={`flex items-center gap-2 shrink-0 px-4 py-2.5 border-t ${look.divider}`}>
-          {saveFailed ? (
-            <span role="status" className="flex-1 min-w-0 text-xs text-amber-500">{tr("terminal.settings.saveFailed", "Not saved to this box — the change lasts until the page reloads")}</span>
-          ) : (
-            <span className={`flex-1 min-w-0 text-xs ${look.label}`}>{tr("terminal.settings.savedPerUser", "Saved to your ClawBox preferences")}</span>
-          )}
-          <button
-            type="button"
-            data-testid="terminal-settings-reset"
-            disabled={isDefault}
-            onClick={() => { resetTerminalSettings(); setCwdDraft(""); }}
-            className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium border cursor-pointer bg-transparent transition-colors disabled:opacity-40 disabled:cursor-default ${look.divider} ${look.row}`}
-          >
-            {tr("terminal.settings.reset", "Reset to defaults")}
-          </button>
+        <div className="ts-foot">
+          {saveFailed
+            ? <span role="status">{tr("terminal.settings.saveFailed", "Not saved to this box — the change lasts until the page reloads")}</span>
+            : <span>{tr("terminal.settings.savedPerUser", "Saved to your ClawBox preferences")}</span>}
+          <Button small disabled={isDefault} onClick={() => { resetTerminalSettings(); setCwdDraft(null); }} testId="terminal-settings-reset">{tr("terminal.settings.reset", "Reset to defaults")}</Button>
         </div>
-      </div>
-    </div>
-  );
-}
-
-function Section({ title, note, look, children }: { title: string; note?: string; look: Look; children: React.ReactNode }) {
-  return (
-    <section className="space-y-3">
-      <h3 className={`m-0 text-[11px] font-semibold uppercase tracking-wider ${look.label}`}>{title}</h3>
-      {children}
-      {note && <p className={`m-0 text-xs leading-snug ${look.label}`}>{note}</p>}
-    </section>
-  );
-}
-
-function Field({ label, value, look, children }: { label: string; value?: string; look: Look; children: React.ReactNode }) {
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[13px] font-medium">{label}</span>
-        {value && <span className={`text-xs font-mono tabular-nums ${look.muted}`}>{value}</span>}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-function StepButton({ icon, label, look, disabled, onClick }: { icon: string; label: string; look: Look; disabled: boolean; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      disabled={disabled}
-      onClick={onClick}
-      className={`w-7 h-7 shrink-0 flex items-center justify-center rounded-lg border cursor-pointer bg-transparent transition-colors disabled:opacity-35 disabled:cursor-default ${look.divider} ${look.row}`}
-    >
-      <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">{icon}</span>
-    </button>
-  );
-}
-
-/** The Settings app's segmented control. */
-function Segmented<T extends string>({ look, label, value, choices, onChange, testId }: {
-  look: Look;
-  label: string;
-  value: T;
-  choices: Array<{ id: T; label: string; glyph?: string }>;
-  onChange: (id: T) => void;
-  testId: string;
-}) {
-  return (
-    <div className={`flex gap-1 rounded-xl p-1 ${look.segment}`} role="radiogroup" aria-label={label}>
-      {choices.map((choice) => {
-        const on = choice.id === value;
-        return (
-          <button
-            key={choice.id}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            data-testid={`${testId}-${choice.id}`}
-            onClick={() => onChange(choice.id)}
-            className={`flex-1 flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium border-none cursor-pointer transition-colors ${on ? look.segmentOn : `bg-transparent ${look.segmentOff}`}`}
-          >
-            {choice.glyph && <span className="font-mono leading-none" aria-hidden="true">{choice.glyph}</span>}
-            {choice.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-/** The Settings app's switch. */
-function Toggle({ look, label, hint, on, onToggle, testId }: { look: Look; label: string; hint?: string; on: boolean; onToggle: (on: boolean) => void; testId: string }) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <div className="min-w-0">
-        <div className="text-[13px] font-medium">{label}</div>
-        {hint && <div className={`text-xs leading-snug ${look.muted}`}>{hint}</div>}
-      </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={on}
-        aria-label={label}
-        data-testid={testId}
-        onClick={() => onToggle(!on)}
-        className={`relative inline-flex items-center w-10 h-5 rounded-full transition-colors cursor-pointer border-none shrink-0 ${on ? "bg-orange-500" : look.toggleOff}`}
-      >
-        <span
-          className="absolute w-4 h-4 rounded-full bg-white shadow-md transition-transform duration-200"
-          style={{ left: 2, transform: on ? "translateX(18px)" : "translateX(0)" }}
-        />
-      </button>
+      </div></div>
     </div>
   );
 }

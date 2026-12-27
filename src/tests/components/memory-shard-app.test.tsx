@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import MemoryShardApp from "@/components/MemoryShardApp";
 import { I18nProvider } from "@/lib/i18n";
 
@@ -130,6 +130,13 @@ function mount() {
   return render(<I18nProvider><MemoryShardApp /></I18nProvider>);
 }
 
+/** The numbers and the big repair are one press away from the page. */
+const openDetails = () => fireEvent.click(screen.getByTestId("memory-shard-details-open"));
+const askFull = async () => {
+  fireEvent.click(await screen.findByTestId("memory-shard-details-open"));
+  fireEvent.click(screen.getByTestId("memory-shard-full-reindex"));
+};
+
 describe("the Memory Shard app", () => {
   beforeEach(() => {
     memory = { ...LOCAL_MEMORY };
@@ -165,9 +172,12 @@ describe("the Memory Shard app", () => {
     // second page of tests — it is the FIRST mount that pays for the i18n
     // catalogue's dynamic import, so this one assertion carries the whole
     // file's cold start.
-    expect(await screen.findByText("On device", {}, { timeout: 15_000 })).toBeTruthy();
-    expect(await screen.findByText("Embedding with qwen3-embedding:0.6b", {}, { timeout: 15_000 })).toBeTruthy();
-    expect(screen.getByText("Healthy")).toBeTruthy();
+    expect(await screen.findByText("on this box", {}, { timeout: 15_000 })).toBeTruthy();
+    // The state is the page's first sentence; the model's name is for whoever helps, one press away.
+    expect(screen.getByTestId("memory-shard-hero").getAttribute("data-tone")).toBe("good");
+    expect(screen.getByText("Knows 41 files")).toBeTruthy();
+    openDetails();
+    expect(screen.getByText("qwen3-embedding:0.6b")).toBeTruthy();
   });
 
   it("opens the setup wizard on a box whose owner has not been through it", async () => {
@@ -176,21 +186,21 @@ describe("the Memory Shard app", () => {
     expect(await screen.findByTestId("memory-shard-wizard")).toBeTruthy();
     // The wizard REPLACES the card: an index card underneath it would invite
     // "Index now" on a box with no embedding model yet.
-    expect(screen.queryByRole("button", { name: "Index now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Look for new files" })).toBeNull();
   });
 
   it("does not put a configured owner in front of onboarding when the status carries no flag", async () => {
     // The e2e mock's `{}` again, and a server mid-restart answers the same way.
     // A missing `setupComplete` says nothing about setup: only an explicit
-    // false opens the wizard, so the index card stays and says it is loading.
+    // false opens the wizard, so the page stays and says there is no answer yet.
     memory = {} as Record<string, unknown>;
     mount();
     await waitFor(() => expect(fetch).toHaveBeenCalled());
-    expect(await screen.findByText(/Memory index — Loading/)).toBeTruthy();
+    expect(await screen.findByText(/does not answer about its memory/)).toBeTruthy();
     expect(screen.queryByTestId("memory-shard-wizard")).toBeNull();
   });
 
-  it("keeps its loading line when the route answers something else, rather than throwing", async () => {
+  it("says that there is no answer when the route answers something else, rather than throwing", async () => {
     // Exactly what the e2e mock does: any unrecognised /setup-api/* path is
     // answered `{}` with HTTP 200. That used to be adopted as a status, and
     // the first render read `status.run.status` off undefined and threw —
@@ -202,19 +212,19 @@ describe("the Memory Shard app", () => {
     expect(screen.getByTestId("memory-shard-app")).toBeTruthy();
     await waitFor(() => expect(fetch).toHaveBeenCalled());
     // Awaited: the copy arrives with the locale's chunk, a moment after mount.
-    expect(await screen.findByText(/Memory index — Loading/)).toBeTruthy();
+    expect(await screen.findByText(/does not answer about its memory/)).toBeTruthy();
   });
 
   it("shows a cloud embedder as cloud", async () => {
     memory = { ...LOCAL_MEMORY, provider: "openai", model: "text-embedding-3-large", location: "cloud" };
     mount();
-    expect(await screen.findByText("Cloud")).toBeTruthy();
+    expect(await screen.findByText("in the cloud")).toBeTruthy();
   });
 
   it("shows the index it actually has, not a spinner", async () => {
     mount();
-    await screen.findByText("On device");
-    expect(screen.getByText("41")).toBeTruthy();
+    expect(await screen.findByText("Knows 41 files")).toBeTruthy();
+    openDetails();
     expect(screen.getByText("318")).toBeTruthy();
     expect(screen.getByText("4.0 MB")).toBeTruthy();
     expect(screen.getByText(/a1b2c3d4e5f6/)).toBeTruthy();
@@ -222,7 +232,7 @@ describe("the Memory Shard app", () => {
 
   it("runs an incremental index from the button, without a confirmation", async () => {
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Index now" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Look for new files" }));
     await waitFor(() => expect(indexCalls).toEqual([{ mode: "incremental" }]));
   });
 
@@ -232,8 +242,8 @@ describe("the Memory Shard app", () => {
     // run and a flash of "Indexing…" once it was done.
     indexGate = new Promise(() => {});
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Index now" }));
-    const button = await screen.findByRole("button", { name: "Indexing…" });
+    fireEvent.click(await screen.findByRole("button", { name: "Look for new files" }));
+    const button = await screen.findByRole("button", { name: "Looking…" });
     expect((button as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -246,10 +256,11 @@ describe("the Memory Shard app", () => {
       run: { status: "succeeded", mode: "full", trigger: "schedule", startedAtMs: Date.now() - 68_248, finishedAtMs: Date.now() - 60_000, durationMs: 8_248, error: "" },
     };
     mount();
-    const line = await screen.findByText(/finished 1m ago/);
-    expect(line.textContent).toContain("scheduled");
-    expect(line.textContent).toContain("full");
-    expect(line.textContent).toContain("8 s");
+    expect(await screen.findByText("1m ago")).toBeTruthy();
+    openDetails();
+    const line = screen.getByText(/8 s/);
+    expect(line.textContent).toContain("by itself");
+    expect(line.textContent).toContain("read everything");
   });
 
   it("says there is nothing to index yet on a box whose assistant has written no memory", async () => {
@@ -258,7 +269,7 @@ describe("the Memory Shard app", () => {
     // own words instead.
     memory = { ...LOCAL_MEMORY, files: 0, chunks: 0, vectors: 0, pendingFiles: 0, sourceCount: 1, indexBytes: 131_072 };
     mount();
-    expect(await screen.findByText(/Nothing to index yet/)).toBeTruthy();
+    expect(await screen.findByText(/Nothing to remember yet/)).toBeTruthy();
   });
 
   it("emphasises Full reindex when the index was built by another model", async () => {
@@ -275,50 +286,50 @@ describe("the Memory Shard app", () => {
     };
     mount();
     const full = await screen.findByTestId("memory-shard-full-reindex");
-    // `btn-gradient` is what BTN_PRIMARY is — the filled button on this desktop.
-    expect(full.className).toContain("btn-gradient");
-    expect(screen.getByTestId("memory-shard-index-now").className).not.toContain("btn-gradient");
+    // One main button a page, and it is the one the sentence asks for.
+    expect(full.getAttribute("data-kind")).toBe("main");
+    expect(screen.queryByTestId("memory-shard-index-now")).toBeNull();
   });
 
   it("leaves Index now as the emphasised action on an index that matches", async () => {
     mount();
     const incremental = await screen.findByTestId("memory-shard-index-now");
-    expect(incremental.className).toContain("btn-gradient");
-    expect(screen.getByTestId("memory-shard-full-reindex").className).not.toContain("btn-gradient");
+    expect(incremental.getAttribute("data-kind")).toBe("main");
+    openDetails();
+    expect(screen.getByTestId("memory-shard-full-reindex").getAttribute("data-kind")).not.toBe("main");
   });
 
   it("asks before a full reindex, and only sends it once confirmed", async () => {
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Full reindex" }));
+    await askFull();
     // A full reindex re-embeds everything on an 8 GB box. It must not be one
     // stray click away.
-    expect(await screen.findByText("Rebuild the whole index?")).toBeTruthy();
+    expect(await screen.findByText("Read everything again?")).toBeTruthy();
     expect(indexCalls).toEqual([]);
-    const confirm = screen.getAllByRole("button", { name: "Full reindex" }).at(-1)!;
-    fireEvent.click(confirm);
+    fireEvent.click(screen.getByTestId("memory-shard-full-confirm"));
     await waitFor(() => expect(indexCalls).toEqual([{ mode: "full" }]));
   });
 
   it("tells the customer when a run was declined because one is already going", async () => {
     indexStatus = 409;
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Index now" }));
-    expect(await screen.findByText(/Indexing is already running/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Look for new files" }));
+    expect(await screen.findByText(/already looking through your files/)).toBeTruthy();
   });
 
   it("lets the customer dismiss that notice, since nothing else in this window clears it", async () => {
     indexStatus = 409;
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Index now" }));
-    await screen.findByText(/Indexing is already running/);
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-    expect(screen.queryByText(/Indexing is already running/)).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Look for new files" }));
+    await screen.findByText(/already looking through your files/);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByText(/already looking through your files/)).toBeNull();
   });
 
   it("saves the schedule the moment it is switched on, so it cannot be half-applied", async () => {
     mount();
-    await screen.findByText("On device");
-    fireEvent.click(screen.getByLabelText("Automatic indexing"));
+    await screen.findByText("on this box");
+    fireEvent.click(screen.getByLabelText("Look by itself"));
     await waitFor(() => expect(scheduleCalls).toEqual([
       { enabled: true, frequency: "daily", timeOfDay: "03:00", weekday: 0 },
     ]));
@@ -355,7 +366,7 @@ describe("the Memory Shard app", () => {
     const time = await screen.findByLabelText("Time");
     fireEvent.change(time, { target: { value: "" } });
     await waitFor(() => expect((time as HTMLInputElement).value).toBe(""));
-    fireEvent.click(screen.getByRole("button", { name: "Daily" }));
+    fireEvent.click(screen.getByRole("button", { name: "Every day" }));
     await waitFor(() => expect(scheduleCalls).toEqual([
       { enabled: true, frequency: "daily", timeOfDay: "21:45", weekday: 3 },
     ]));
@@ -375,8 +386,8 @@ describe("the Memory Shard app", () => {
     fireEvent.change(time, { target: { value: "04:45" } });
     await waitFor(() => expect(scheduleCalls).toHaveLength(1));
     expect((time as HTMLInputElement).disabled).toBe(false);
-    expect((screen.getByRole("button", { name: "Daily" }) as HTMLButtonElement).disabled).toBe(false);
-    expect((screen.getByLabelText("Automatic indexing") as HTMLInputElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: "Every day" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByLabelText("Look by itself") as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("names the weekday picker as a group, since no single control owns that label", async () => {
@@ -400,10 +411,10 @@ describe("the Memory Shard app", () => {
     // Neither face before the box has answered: a fresh-looking window must
     // not offer onboarding it may not need, nor an index it has not read.
     expect(screen.queryByTestId("memory-shard-wizard")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Index now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Look for new files" })).toBeNull();
 
     release();
-    expect(await screen.findByRole("button", { name: "Index now" }, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Look for new files" }, { timeout: 5000 })).toBeTruthy();
     expect(screen.queryByTestId("memory-shard-loading")).toBeNull();
   });
 
@@ -411,7 +422,7 @@ describe("the Memory Shard app", () => {
     // Two reads meant two OpenClaw probes for one payload — the second of them
     // behind the same 90 s ceiling as the first.
     mount();
-    await screen.findByText("On device");
+    await screen.findByText("on this box");
     const reads = (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls
       .filter((call) => String(call[0]).endsWith("/setup-api/clawkeep/memory"));
     expect(reads).toHaveLength(1);
@@ -420,13 +431,13 @@ describe("the Memory Shard app", () => {
   it("opens its settings page from the header and comes back the same way", async () => {
     mount();
     fireEvent.click(await screen.findByTestId("memory-shard-open-settings"));
-    expect(await screen.findByTestId("memory-shard-embedded-settings")).toBeTruthy();
+    expect(await screen.findByTestId("memory-shard-settings-panel")).toBeTruthy();
     // The page REPLACES the index card rather than stacking over it, so Back
     // is the only way out and the window has one subject at a time.
-    expect(screen.queryByRole("button", { name: "Index now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Look for new files" })).toBeNull();
 
-    fireEvent.click(screen.getByTestId("memory-shard-settings-back"));
-    expect(await screen.findByRole("button", { name: "Index now" })).toBeTruthy();
+    fireEvent.click(screen.getByTestId("memory-shard-app-back"));
+    expect(await screen.findByRole("button", { name: "Look for new files" })).toBeTruthy();
   });
 
   it("switches the shard off through the route, and shows what the route answered", async () => {
@@ -436,10 +447,11 @@ describe("the Memory Shard app", () => {
     await waitFor(() => expect(enableCalls).toEqual([{ enabled: false }]));
     // Never optimistic: this switch is the owner's consent for the box to read
     // their documents, so what it shows is what the box said, not what was
-    // clicked. The header chip reads the same state.
+    // clicked. The page behind reads the same state.
     await waitFor(() => expect(screen.getByTestId("memory-shard-switch").getAttribute("aria-checked")).toBe("false"));
-    expect(screen.getByTestId("memory-shard-state").textContent).toContain("Off");
     expect(screen.getByTestId("memory-shard-off-hint")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("memory-shard-app-back"));
+    expect(await screen.findByText("Memory Shard is off")).toBeTruthy();
   });
 
   it("offers no indexing at all while the shard is switched off", async () => {
@@ -447,16 +459,147 @@ describe("the Memory Shard app", () => {
     // than one that says why it is not available.
     memory = { ...LOCAL_MEMORY, enabled: false };
     mount();
-    const indexNow = await screen.findByRole("button", { name: "Index now" });
-    expect((indexNow as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: "Full reindex" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId("memory-shard-paused")).toBeTruthy();
+    expect(await screen.findByTestId("memory-shard-paused")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Look for new files" })).toBeNull();
+    openDetails();
+    expect((screen.getByTestId("memory-shard-full-reindex") as HTMLButtonElement).disabled).toBe(true);
     expect(indexCalls).toEqual([]);
+    // What there is to do instead stands in its place.
+    fireEvent.click(screen.getByRole("button", { name: "Turn it on" }));
+    await waitFor(() => expect(enableCalls).toEqual([{ enabled: true }]));
+    expect(await screen.findByRole("button", { name: "Look for new files" })).toBeTruthy();
+  });
+
+  it("goes on saying what went wrong while the shard is switched off", async () => {
+    memory = { ...LOCAL_MEMORY, enabled: false, run: { ...LOCAL_MEMORY.run, status: "failed", error: "The disk is full." } };
+    mount();
+    expect(await screen.findByTestId("memory-shard-paused")).toBeTruthy();
+    expect(screen.getByTestId("memory-shard-untold")).toHaveTextContent("The disk is full.");
+  });
+
+  it("does not let an answer that comes a minute late bring back a pass that is over", async () => {
+    mount();
+    await screen.findByRole("button", { name: "Look for new files" });
+    // The window asks again when it comes to the front; the box takes its time over that one.
+    let release = () => {};
+    const slow = new Promise<void>((done) => { release = done; });
+    statusGate = slow;
+    fireEvent(document, new Event("visibilitychange"));
+    statusGate = null;
+    await new Promise((done) => setTimeout(done, 5));
+    // Meanwhile a look is asked for here, begun and over.
+    const over = memory;
+    fireEvent.click(screen.getByRole("button", { name: "Look for new files" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Look for new files" })).toBeEnabled());
+    expect(indexCalls).toHaveLength(1);
+    // The slow answer was drawn up while the pass ran.
+    memory = { ...memory, run: { ...(memory.run as object), status: "running" } };
+    await act(async () => { release(); await slow; await new Promise((done) => setTimeout(done, 20)); });
+    memory = over;
+    expect(screen.queryByTestId("memory-shard-progress")).toBeNull();
+    expect(screen.getByRole("button", { name: "Look for new files" })).toBeEnabled();
+  });
+
+  it("does not let a late answer put back the switch, or the hour, that was changed meanwhile", async () => {
+    memory = { ...memory, schedule: { enabled: true, frequency: "daily", timeOfDay: "03:00", weekday: 0 } };
+    mount();
+    const time = await screen.findByLabelText("Time");
+    expect(time).toHaveValue("03:00");
+    let release = () => {};
+    const slow = new Promise<void>((done) => { release = done; });
+    /** The window asks; the box answers from what it holds NOW, and that answer is slow. */
+    const askSlowly = () => {
+      const then = JSON.parse(JSON.stringify(memory)) as typeof memory;
+      const real = globalThis.fetch;
+      let taken = false;
+      vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+        if (taken || !String(url).endsWith("/setup-api/clawkeep/memory")) return real(url, init);
+        taken = true;
+        await slow;
+        return { ok: true, status: 200, json: async () => then };
+      }));
+      fireEvent(document, new Event("visibilitychange"));
+    };
+    askSlowly();
+    await new Promise((done) => setTimeout(done, 5));
+    fireEvent.change(time, { target: { value: "04:00" } });
+    fireEvent.blur(time);
+    await waitFor(() => expect(scheduleCalls).toHaveLength(1));
+    await new Promise((done) => setTimeout(done, 5));
+    await act(async () => { release(); await slow; await new Promise((done) => setTimeout(done, 20)); });
+    expect(screen.getByLabelText("Time")).toHaveValue("04:00");
+  });
+
+  it("keeps the shard off when the answer that still says on was asked for before", async () => {
+    mount();
+    await screen.findByRole("button", { name: "Look for new files" });
+    const on = memory;
+    let release = () => {};
+    const slow = new Promise<void>((done) => { release = done; });
+    const real = globalThis.fetch;
+    let taken = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (taken || !String(url).endsWith("/setup-api/clawkeep/memory")) return real(url, init);
+      taken = true;
+      await slow;
+      return { ok: true, status: 200, json: async () => ({ ...on, run: { ...(on.run as object) } }) };
+    }));
+    fireEvent(document, new Event("visibilitychange"));
+    await new Promise((done) => setTimeout(done, 5));
+    // Switched off in another window; a look here is answered with that.
+    memory = { ...memory, enabled: false };
+    fireEvent.click(screen.getByRole("button", { name: "Look for new files" }));
+    await screen.findByTestId("memory-shard-paused");
+    await act(async () => { release(); await slow; await new Promise((done) => setTimeout(done, 20)); });
+    expect(screen.getByTestId("memory-shard-paused")).toBeTruthy();
+  });
+
+  it("says that the hour was not saved although its settings were opened before the answer", async () => {
+    memory = { ...memory, schedule: { enabled: true, frequency: "daily", timeOfDay: "03:00", weekday: 0 } };
+    let refuse = () => {};
+    scheduleGate = new Promise<void>((_done, fail) => { refuse = () => fail(new TypeError("Failed to fetch")); });
+    mount();
+    const time = await screen.findByLabelText("Time");
+    fireEvent.change(time, { target: { value: "04:00" } });
+    fireEvent.blur(time);
+    fireEvent.click(screen.getByTestId("memory-shard-open-settings"));
+    await screen.findByTestId("memory-shard-settings-panel");
+    await act(async () => { refuse(); await new Promise((done) => setTimeout(done, 5)); });
+    expect(await screen.findByTestId("memory-shard-said")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("memory-shard-app-back"));
+    expect(await screen.findByTestId("memory-shard-said")).toBeTruthy();
+  });
+
+  it("sends the owner to the settings, not into a full pass, when the model does not answer", async () => {
+    memory = { ...memory, health: "degraded", error: "The embedding model did not answer.", errorCode: "embedder_unavailable" };
+    mount();
+    const hero = await screen.findByTestId("memory-shard-hero");
+    await screen.findByTestId("memory-shard-status-error");
+    expect(within(hero).queryByTestId("memory-shard-full-reindex")).toBeNull();
+    fireEvent.click(within(hero).getByRole("button"));
+    expect(await screen.findByTestId("memory-shard-settings-panel")).toBeTruthy();
+  });
+
+  it("says why the last look failed also while the index itself needs a look", async () => {
+    memory = { ...memory, health: "degraded", indexIdentity: "mismatched", error: "The index does not match.", errorCode: "index_identity_mismatched", run: { ...(memory.run as object), status: "failed", error: "Another pass is still moving the index.", errorCode: "migration_busy" } };
+    mount();
+    await screen.findByTestId("memory-shard-status-error");
+    expect(screen.getByTestId("memory-shard-untold")).toBeTruthy();
+  });
+
+  it("lets a box with only wiki pages be asked", async () => {
+    memory = { ...memory, files: 0, chunks: 0, vectors: 0, pendingFiles: 0, sourceCount: 0 };
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => (String(url).endsWith("/setup-api/prime-radiant/status")
+      ? { ok: true, status: 200, json: async () => ({ initialised: true, vault: { pages: 7 } }) }
+      : real(url, init))));
+    mount();
+    expect(await screen.findByTestId("memory-shard-try")).toBeTruthy();
   });
 
   it("carries the switch it just flipped back to the index card, without waiting on the status probe", async () => {
     mount();
-    await screen.findByRole("button", { name: "Index now" });
+    await screen.findByRole("button", { name: "Look for new files" });
     // Every status read from here on hangs, the way a cold box's does: the
     // route shells out to the OpenClaw CLI and can take a minute and a half.
     statusGate = new Promise<void>(() => {});
@@ -468,10 +611,9 @@ describe("the Memory Shard app", () => {
     // Back REMOUNTS the card, which seeds itself from the status the window is
     // holding. Without the switch reaching that copy the card kept its live
     // buttons over a route that refuses them, for as long as the probe took.
-    fireEvent.click(screen.getByTestId("memory-shard-settings-back"));
-    const indexNow = await screen.findByRole("button", { name: "Index now" });
-    expect((indexNow as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId("memory-shard-paused")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("memory-shard-app-back"));
+    expect(await screen.findByTestId("memory-shard-paused")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Look for new files" })).toBeNull();
   });
 
   it("says the shard is off when that is why a run was declined, not that one is already going", async () => {
@@ -480,9 +622,9 @@ describe("the Memory Shard app", () => {
     indexStatus = 409;
     indexRefusalKind = "disabled";
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Index now" }));
-    expect(await screen.findByText(/switched off/)).toBeTruthy();
-    expect(screen.queryByText(/Indexing is already running/)).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Look for new files" }));
+    expect(await screen.findByText(/Turn it on first/)).toBeTruthy();
+    expect(screen.queryByText(/already looking through your files/)).toBeNull();
   });
 
   it("says the assistant keeps the index current when that is why an Index now was declined", async () => {
@@ -492,9 +634,9 @@ describe("the Memory Shard app", () => {
     indexStatus = 409;
     indexRefusalKind = "gateway_indexes";
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Index now" }));
-    expect(await screen.findByText(/keeps this index up to date by itself/)).toBeTruthy();
-    expect(screen.queryByText(/Indexing is already running/)).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Look for new files" }));
+    expect(await screen.findByText(/keeps this up to date by itself/)).toBeTruthy();
+    expect(screen.queryByText(/already looking through your files/)).toBeNull();
   });
 
   it("does not say a pass could not be started when the request was dropped while the pass is on record as going", async () => {
@@ -505,13 +647,13 @@ describe("the Memory Shard app", () => {
     indexDrops = true;
     indexDropsWithRunOnRecord = true;
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Full reindex" }));
-    fireEvent.click(screen.getAllByRole("button", { name: "Full reindex" }).at(-1)!);
+    await askFull();
+    fireEvent.click(screen.getByTestId("memory-shard-full-confirm"));
     await waitFor(() => expect(indexCalls).toEqual([{ mode: "full" }]));
-    // The card has adopted the run the box has on record: it says so...
-    expect(await screen.findByText(/running now/)).toBeTruthy();
+    // The page has adopted the run the box has on record: it says so...
+    expect(await screen.findByText("Looking through your files")).toBeTruthy();
     // ...and says nothing about a pass that could not be started.
-    expect(screen.queryByText(/could not be started/)).toBeNull();
+    expect(screen.queryByText(/could not start looking/)).toBeNull();
   });
 
   it("does not say so either when the dropped request's pass has already finished", async () => {
@@ -520,56 +662,42 @@ describe("the Memory Shard app", () => {
     indexDrops = true;
     indexDropsWithRunFinished = true;
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Full reindex" }));
-    fireEvent.click(screen.getAllByRole("button", { name: "Full reindex" }).at(-1)!);
+    await askFull();
+    fireEvent.click(screen.getByTestId("memory-shard-full-confirm"));
     await waitFor(() => expect(indexCalls).toEqual([{ mode: "full" }]));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Index now" })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Look for new files" })).toBeTruthy());
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/setup-api/clawkeep/memory")).length).toBeGreaterThan(1));
-    expect(screen.queryByText(/could not be started/)).toBeNull();
+    expect(screen.queryByText(/could not start looking/)).toBeNull();
   });
 
   it("is not reassured by an older success that was already on record before the press", async () => {
     indexDrops = true;
     memory = { ...LOCAL_MEMORY, run: { status: "succeeded", mode: "full", trigger: "manual", startedAtMs: 1_700_000_000_000, finishedAtMs: 1_700_000_060_000, durationMs: 60_000, error: "" } };
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Index now" }));
-    expect(await screen.findByText(/could not be started/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Look for new files" }));
+    expect(await screen.findByText(/could not start looking/)).toBeTruthy();
   });
 
   it("still says a pass could not be started when the request failed and nothing is going", async () => {
     indexDrops = true;
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Index now" }));
-    expect(await screen.findByText(/could not be started/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Look for new files" }));
+    expect(await screen.findByText(/could not start looking/)).toBeTruthy();
   });
 
   it("asks twice before a reset, and then puts the setup wizard back in front of the owner", async () => {
     mount();
     fireEvent.click(await screen.findByTestId("memory-shard-open-settings"));
     fireEvent.click(await screen.findByTestId("memory-shard-reset"));
-    // The first tap only arms it: nothing has been sent, and the button now
-    // says what the second one will do.
+    // The first press only asks, and says what goes and what stays.
     expect(resetCalls).toBe(0);
-    expect(screen.getByTestId("memory-shard-reset").textContent).toContain("tap again");
+    expect(screen.getByRole("alertdialog").textContent).toContain("Your folders, the model and what it knows stay");
 
-    fireEvent.click(screen.getByTestId("memory-shard-reset"));
+    fireEvent.click(screen.getByTestId("memory-shard-reset-confirm"));
     await waitFor(() => expect(resetCalls).toBe(1));
     // And the window leaves the settings page on its own — the setup it
     // described no longer exists.
     expect(await screen.findByTestId("memory-shard-wizard")).toBeTruthy();
-  });
-
-  it("shows on screen the name its reset help mark is announced with", async () => {
-    // The mark's accessible name is "Start over" (what docs/agents/memory-shard.md and the tip
-    // itself call this), while the only visible words in the card were the
-    // button's "Reset" — a reader was told the name of something nothing on
-    // screen said.
-    mount();
-    fireEvent.click(await screen.findByTestId("memory-shard-open-settings"));
-    const help = await screen.findByTestId("memory-shard-reset-help");
-    const announced = help.getAttribute("aria-label") ?? "";
-    expect(announced).toBe("Start over");
-    expect(screen.getByTestId("memory-shard-reset-card").textContent).toContain(announced);
   });
 
   it("keeps reading at the fast cadence for a few ticks after it sees a run end — so a stale reading cannot sit for 30 s", async () => {
@@ -591,7 +719,7 @@ describe("the Memory Shard app", () => {
       run: { ...LOCAL_MEMORY.run, status: "running", mode: "full", trigger: "manual", startedAtMs },
     };
     mount();
-    await screen.findByRole("button", { name: "Indexing…" });
+    await screen.findByRole("progressbar");
     const before = statusReads();
 
     // The run ends; the fast poll's next tick is the read that flips `running` off.
@@ -603,7 +731,7 @@ describe("the Memory Shard app", () => {
       },
     };
     await act(async () => { await vi.advanceTimersByTimeAsync(3_100); });
-    await screen.findByRole("button", { name: "Index now" });
+    await screen.findByRole("button", { name: "Look for new files" });
     // Two: the tick that flipped it, and the poll's own immediate re-read on
     // a change of cadence, which it has always done.
     expect(statusReads()).toBe(before + 2);
@@ -650,13 +778,11 @@ describe("the Memory Shard app", () => {
       // The copy, not the test id, is awaited: `I18nProvider` loads its
       // catalogue through a dynamic import, so the card paints its keys raw
       // for a tick or two first.
-      expect(await screen.findByText("140 of 980 files · 3,412 chunks", {}, { timeout: 8000 })).toBeTruthy();
-      const bar = screen.getByTestId("memory-shard-progress");
-      expect(bar.querySelector('[data-determinate="true"]')).toBeTruthy();
+      expect(await screen.findByText("140 of 980 files · 3,412 pieces of text", {}, { timeout: 8000 })).toBeTruthy();
       expect(screen.getByTestId("memory-shard-progress-percent").textContent).toBe("14%");
       // What assistive tech reads: a real fraction, not a busy spinner.
       expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("14");
-      expect(screen.getByTestId("memory-shard-progress-fill").getAttribute("style")).toContain("width: 14%");
+      expect(screen.getByRole("progressbar").querySelector("i")?.getAttribute("style")).toContain("width: 14%");
     });
 
     it("draws the same fraction for an OpenClaw box's pass, read off its CLI's reporter", async () => {
@@ -672,8 +798,7 @@ describe("the Memory Shard app", () => {
         location: "cloud",
       };
       mount();
-      expect(await screen.findByText("3 of 6 files · 7 chunks", {}, { timeout: 8000 })).toBeTruthy();
-      expect(screen.getByTestId("memory-shard-progress").querySelector('[data-determinate="true"]')).toBeTruthy();
+      expect(await screen.findByText("3 of 6 files · 7 pieces of text", {}, { timeout: 8000 })).toBeTruthy();
       expect(screen.getByTestId("memory-shard-progress-percent").textContent).toBe("50%");
       expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("50");
       expect(screen.queryByText(/Working through your files/)).toBeNull();
@@ -688,7 +813,7 @@ describe("the Memory Shard app", () => {
         location: "cloud",
       };
       mount();
-      expect(await screen.findByText(/3 от 6 файла · 7 части/, {}, { timeout: 8000 })).toBeTruthy();
+      expect(await screen.findByText(/3 от 6 файла · 7 части текст/, {}, { timeout: 8000 })).toBeTruthy();
       expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("50");
     });
 
@@ -699,8 +824,6 @@ describe("the Memory Shard app", () => {
       memory = RUNNING(null);
       mount();
       expect(await screen.findByText(/Working through your files/, {}, { timeout: 8000 })).toBeTruthy();
-      const bar = screen.getByTestId("memory-shard-progress");
-      expect(bar.querySelector('[data-determinate="false"]')).toBeTruthy();
       expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBeNull();
       expect(screen.queryByTestId("memory-shard-progress-percent")).toBeNull();
     });
@@ -710,14 +833,14 @@ describe("the Memory Shard app", () => {
       // with a total of zero rather than by holding the bar back.
       memory = RUNNING({ filesDone: 0, filesTotal: 0, chunks: 0 });
       mount();
-      const bar = await screen.findByTestId("memory-shard-progress");
-      expect(bar.querySelector('[data-determinate="false"]')).toBeTruthy();
+      await screen.findByTestId("memory-shard-progress");
+      expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBeNull();
       expect(screen.queryByTestId("memory-shard-progress-percent")).toBeNull();
     });
 
     it("keeps the bar off the card when no pass is going", async () => {
       mount();
-      await screen.findByText("On device", {}, { timeout: 8000 });
+      await screen.findByText("on this box", {}, { timeout: 8000 });
       expect(screen.queryByTestId("memory-shard-progress")).toBeNull();
     });
 
@@ -732,6 +855,45 @@ describe("the Memory Shard app", () => {
     });
   });
 
+  /** The search answers, on the edition whose index is ClawBox's own. */
+  const answerSearch = (answer: (q: string) => { status: number; body: unknown }) => {
+    const box = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (!url.includes("/memory/search")) return box(input, init);
+      const { status, body } = answer(new URL(url, "http://box").searchParams.get("q") ?? "");
+      return { ok: status < 400, status, json: async () => body } as Response;
+    });
+  };
+
+  it("answers a question from the passages it found, and says when there are none", async () => {
+    answerSearch((q) => (!q ? { status: 400, body: { code: "no_query" } } : q === "deposit"
+      ? { status: 200, body: { results: [{ path: "Documents/lease.pdf", snippet: "The deposit is returned within 14 days.", score: 0.9 }] } }
+      : { status: 200, body: { results: [] } }));
+    mount();
+    const box = await screen.findByRole("searchbox");
+    fireEvent.change(box, { target: { value: "deposit" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Look" }));
+    expect(await screen.findByText("lease.pdf")).toBeTruthy();
+    expect(screen.getByText("The deposit is returned within 14 days.")).toBeTruthy();
+    fireEvent.change(box, { target: { value: "zebra" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(await screen.findByText(/Nothing about “zebra” yet/)).toBeTruthy();
+    expect(screen.queryByText("lease.pdf")).toBeNull();
+  });
+
+  it("takes the question to the chat, unsent, where the assistant is the one who searches", async () => {
+    answerSearch(() => ({ status: 409, body: { code: "edition" } }));
+    const drafts: unknown[] = [];
+    const heard = (e: Event) => drafts.push((e as CustomEvent).detail);
+    window.addEventListener("clawbox:open-chat", heard);
+    mount();
+    fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "What did the tiles cost?" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Ask in the chat" }));
+    expect(drafts).toEqual([{ draft: "What did the tiles cost?" }]);
+    window.removeEventListener("clawbox:open-chat", heard);
+  });
+
   it("surfaces a mismatched index as something to fix, not as a healthy box", async () => {
     memory = {
       ...LOCAL_MEMORY,
@@ -740,7 +902,9 @@ describe("the Memory Shard app", () => {
       error: "The index does not match the configured embedding model. Run a full reindex.",
     };
     mount();
+    // A server that names no code: its own sentence is the floor.
     expect(await screen.findByText(/does not match the configured embedding model/)).toBeTruthy();
-    expect(screen.getByText("Needs attention")).toBeTruthy();
+    expect(screen.getByText("The memory needs you")).toBeTruthy();
+    expect(screen.getByTestId("memory-shard-hero").getAttribute("data-tone")).toBe("warn");
   });
 });

@@ -427,7 +427,7 @@ export function createLocalFlashClient(engine: LocalEngine, options: { fetchImpl
         const status = res.status;
         const body = await errorBodyOf(res);
         if (status === 401 || status === 403) {
-          throw new FlashCallError("auth", engine.kind === "clawext" ? "The External engine refused this box's key. Check it in Settings → Local AI." : "The model on this box refused ClawBox's own key.", status);
+          throw new FlashCallError("auth", engine.kind === "clawext" ? "The External engine refused this box's key. Check it in Settings → AI → AI on this box." : "The model on this box refused ClawBox's own key.", status);
         }
         if ((status === 400 || status === 413) && CONTEXT_REFUSAL_RE.test(body)) {
           throw new FlashCallError("too_long", `${name} refused the request as too long for its window.`, status);

@@ -53,6 +53,7 @@ function stub(answers: {
 
 function renderCard(onChanged = vi.fn()) {
   render(<I18nProvider><ExternalEngineCard onChanged={onChanged} /></I18nProvider>);
+  fireEvent.click(screen.getByTestId("local-ai-external-card-open"));
   return onChanged;
 }
 
@@ -150,7 +151,7 @@ describe("ExternalEngineCard", () => {
     await fillForm();
     fireEvent.click(screen.getByTestId("local-ai-external-save"));
     expect(await screen.findByText(warning)).toBeTruthy();
-    expect(screen.getByTestId("local-ai-external-result").className).toContain("amber");
+    expect(screen.getByTestId("local-ai-external-result").dataset.tone).toBe("warn");
     expect(screen.getByTestId("local-ai-external-result").className).not.toContain("emerald");
   });
 

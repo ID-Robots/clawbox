@@ -66,21 +66,21 @@ async function openAboutVersions(versions: unknown) {
   }));
 
   render(<SettingsApp ui={defaultUi} />);
-  fireEvent.click(screen.getByRole("button", { name: /settings\.about$/ }));
+  fireEvent.click(screen.getByRole("button", { name: /set\.about$/ }));
 
   // The versions are the owner's (TASK-2435): asked once /users/me has said who
   // is looking — here no one could be told, which reads as the owner.
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u) === "/setup-api/update/versions")).toBe(true));
   await new Promise((r) => setTimeout(r, 20));
-  const label = await screen.findByText("settings.version");
-  const block = label.closest(".space-y-2");
+  const label = await screen.findByText("set.about.versions");
+  const block = label.closest("section");
   if (!block) throw new Error("About version block not found");
   return within(block as HTMLElement);
 }
 
 /** Read the value cell of a version row by its label. */
 function rowValue(block: ReturnType<typeof within>, label: string): string {
-  const cell = block.getByText(label).parentElement?.lastElementChild;
+  const cell = block.getByText(label).closest(".k-row")?.querySelector(".k-row-value");
   return cell?.textContent ?? "";
 }
 

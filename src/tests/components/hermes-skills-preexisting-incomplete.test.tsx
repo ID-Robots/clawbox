@@ -121,7 +121,7 @@ function mockStore(opts: { installedPages: Installed[]; body: Record<string, unk
 
 async function openBrowseTab() {
   render(<HermesSkillsStore />);
-  const tab = await screen.findByTestId("skill-tab-browse");
+  const tab = await screen.findByTestId("hermes-skills-store-nav-browse");
   await act(async () => {
     fireEvent.click(tab);
   });

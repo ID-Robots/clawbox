@@ -189,11 +189,11 @@ describe("approving a draft somebody already decided", () => {
       screen.getByText("settings.emailApprove").click();
     });
 
-    const message = await screen.findByText("That message was already sent.");
+    const message = (await screen.findByText("That message was already sent.")).closest<HTMLElement>(".k-note")!;
     // `polite`, which is what a success is announced with; an error is
     // `assertive` and red.
     expect(message).toHaveAttribute("aria-live", "polite");
-    expect(message.className).not.toContain("text-red-400");
+    expect(message.dataset.tone).not.toBe("bad");
   });
 
   it("does not congratulate him for a send he was trying to stop", async () => {
@@ -219,11 +219,11 @@ describe("approving a draft somebody already decided", () => {
       screen.getByText("settings.emailReject").click();
     });
 
-    const message = await screen.findByText("That message was already sent.");
-    expect(message.className).not.toContain("text-red-400");
-    // Never the cyan the product uses for "done", either.
-    expect(message.className).not.toContain("#00e5cc");
-    expect(message.className).toContain("text-amber-300");
+    const message = (await screen.findByText("That message was already sent.")).closest<HTMLElement>(".k-note")!;
+    expect(message.dataset.tone).not.toBe("bad");
+    // Never the green of "works", either.
+    expect(message.dataset.tone).not.toBe("good");
+    expect(message.dataset.tone).toBe("warn");
   });
 
   it("does not paint an approve green when the draft had been deleted", async () => {
@@ -241,7 +241,7 @@ describe("approving a draft somebody already decided", () => {
       screen.getByText("settings.emailApprove").click();
     });
 
-    expect(await screen.findByText("That draft was deleted.")).toHaveAttribute("aria-live", "assertive");
+    expect((await screen.findByText("That draft was deleted.")).closest(".k-note")).toHaveAttribute("aria-live", "assertive");
   });
 
   it("reports a discard that a deletion elsewhere had already made true as news", async () => {
@@ -259,7 +259,7 @@ describe("approving a draft somebody already decided", () => {
       screen.getByText("settings.emailReject").click();
     });
 
-    expect(await screen.findByText("That draft was deleted.")).toHaveAttribute("aria-live", "polite");
+    expect((await screen.findByText("That draft was deleted.")).closest(".k-note")).toHaveAttribute("aria-live", "polite");
   });
 
   it("does not claim a failure over a draft whose ending nobody knows yet", async () => {
@@ -282,7 +282,7 @@ describe("approving a draft somebody already decided", () => {
       screen.getByText("settings.emailApprove").click();
     });
 
-    const message = await screen.findByText("That draft is no longer waiting.");
+    const message = (await screen.findByText("That draft is no longer waiting.")).closest<HTMLElement>(".k-note")!;
     expect(message).toHaveAttribute("aria-live", "polite");
   });
 
@@ -302,7 +302,7 @@ describe("approving a draft somebody already decided", () => {
       screen.getByText("settings.emailApprove").click();
     });
 
-    const message = await screen.findByText("This device has no email account connected.");
+    const message = (await screen.findByText("This device has no email account connected.")).closest<HTMLElement>(".k-note")!;
     expect(message).toHaveAttribute("aria-live", "assertive");
   });
 });

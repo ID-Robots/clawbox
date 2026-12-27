@@ -52,13 +52,14 @@ describe("CodingTaskDialog", () => {
     const win = screen.getByTestId("chrome-window-coding-task");
     expect(within(win).getByLabelText(t("window.maximize"))).toBeInTheDocument();
     expect(within(win).queryByLabelText(t("window.minimize"))).toBeNull();
-    expect(screen.getByText(t("codingAgent.taskDialogTitle"))).toBeInTheDocument();
+    // Its bar says what it is and which task, so two of them are told apart.
+    expect(within(win).getByText(`${t("codingAgent.taskDialogTitle")} · Add a dark mode toggle`)).toBeInTheDocument();
     expect(screen.getByText("run-k3x9q2ab")).toBeInTheDocument();
     const body = screen.getByTestId("coding-agent-task-dialog-body");
     // Elements, not a pre-wrapped string: the heading is a heading, the
     // numbered steps are rows with their markers (the chat's renderer draws a
     // list as marker + text rows), and the code span is code.
-    expect(body.querySelector("h2")?.textContent).toBe("What is left");
+    expect(within(body).getByRole("heading", { name: "What is left" })).toBeInTheDocument();
     expect(within(body).getByText("1.")).toBeInTheDocument();
     expect(within(body).getByText("2.")).toBeInTheDocument();
     expect(within(body).getByText("Add the switch")).toBeInTheDocument();

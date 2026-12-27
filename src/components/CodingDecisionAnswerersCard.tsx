@@ -2,9 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
-import StatusMessage from "./StatusMessage";
-import Switch from "./CodingAgentSwitch";
-import { CARD } from "./coding-agent-ui";
+import { Button, Fold, Note, Pad, Row, Switch } from "./kit";
 
 const ROUTE = "/setup-api/settings/decision-answerers";
 
@@ -63,38 +61,23 @@ export default function CodingDecisionAnswerersCard() {
     else setFailed(true);
   };
 
-  if (unread) {
-    return (
-      <div className={CARD} data-testid="coding-decision-answerers-unread">
-        <span className="text-xs font-medium text-[var(--text-secondary)]">{t("codingAgent.decisionAnswerers.title")}</span>
-        <div className="mt-1.5 flex items-center gap-3 text-xs text-red-300" role="alert">
-          <span>{t("codingAgent.decisionAnswerers.readFailed")}</span>
-          <button type="button" onClick={() => setAttempt((n) => n + 1)} data-testid="coding-decision-answerers-retry" className="rounded-md bg-white/[0.06] px-2 py-0.5 text-xs text-[var(--text-secondary)] hover:bg-white/10 hover:text-white cursor-pointer">
-            {t("codingAgent.decisions.retry")}
-          </button>
-        </div>
-      </div>
-    );
-  }
-  if (!users?.length) return null;
+  if (!unread && !users?.length) return null;
   return (
-    <div className={CARD} data-testid="coding-decision-answerers">
-      <span className="text-xs font-medium text-[var(--text-secondary)]">{t("codingAgent.decisionAnswerers.title")}</span>
-      <p className="mt-1.5 text-[11px] text-[var(--text-muted)] leading-relaxed">{t("codingAgent.decisionAnswerers.hint")}</p>
-      {users.map((user) => (
-        <div key={user.username} className="flex items-center justify-between gap-4 mt-3">
-          <span className="min-w-0 truncate text-xs text-[var(--text-primary)]">{user.username}</span>
-          <Switch
-            checked={user.allowed}
-            busy={busy === user.username}
-            disabled={busy !== null}
-            label={user.username}
-            testId={`coding-decision-answerer-${user.username}`}
-            onChange={(next) => void save(user, next)}
-          />
+    <Fold icon="how_to_vote" title={t("codingAgent.decisionAnswerers.title")} testId="coding-decision-answerers-card" buttonTestId="coding-agent-settings-answerers" keep
+      about={unread ? t("codingAgent.decisionAnswerers.readFailed") : users!.filter((u) => u.allowed).map((u) => u.username).join(", ") || undefined}>
+      {unread ? (
+        <Pad><Note tone="bad" testId="coding-decision-answerers-unread" action={<Button small icon="refresh" onClick={() => setAttempt((n) => n + 1)} testId="coding-decision-answerers-retry">{t("codingAgent.decisions.retry")}</Button>}>{t("codingAgent.decisionAnswerers.readFailed")}</Note></Pad>
+      ) : (
+        <div className="co-block" data-testid="coding-decision-answerers">
+          <Pad><p className="k-small">{t("codingAgent.decisionAnswerers.hint")}</p></Pad>
+          {users!.map((user) => (
+            <Row key={user.username} icon="person" label={user.username}>
+              <Switch on={user.allowed} busy={busy === user.username} disabled={busy !== null} label={user.username} testId={`coding-decision-answerer-${user.username}`} onChange={(next) => void save(user, next)} />
+            </Row>
+          ))}
+          {failed && <Pad><Note tone="bad">{t("codingAgent.decisionAnswerers.failed")}</Note></Pad>}
         </div>
-      ))}
-      {failed && <StatusMessage type="error" message={t("codingAgent.decisionAnswerers.failed")} />}
-    </div>
+      )}
+    </Fold>
   );
 }

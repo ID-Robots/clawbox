@@ -1,0 +1,5 @@
+/* Live Activity (TASK-3907): what a row says under its name, and how far it is. Only --k-* colours. */
+.la-says { display: grid; gap: 2px; }
+.la-step { color: var(--k-ink-2); overflow-wrap: anywhere; }
+.la-far { display: flex; align-items: center; gap: 12px; padding: 0 18px 14px 56px; color: var(--k-ink-3); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.la-far > .k-bar { flex: 1; }

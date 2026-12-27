@@ -13,6 +13,7 @@
  */
 
 import { useSyncExternalStore } from "react";
+import { newLook } from "@/lib/look";
 import { WINDOW_CHROME, type WindowTone } from "@/lib/window-chrome";
 
 export const TERMINAL_SETTINGS_KEY = "ui_terminal_settings";
@@ -276,8 +277,17 @@ export const TERMINAL_THEMES: Record<TerminalThemeId, TerminalThemeDef> = {
   },
 };
 
-export function terminalThemeFor(id: TerminalThemeId): TerminalThemeDef {
-  return TERMINAL_THEMES[id] ?? TERMINAL_THEMES["clawbox-dark"];
+/** ClawBox's own dark theme in the new look (TASK-3907) stands on its slate; every other scheme is the same in both. */
+const QUIET_THEMES: Partial<Record<TerminalThemeId, TerminalThemeDef>> = {
+  "clawbox-dark": {
+    ...TERMINAL_THEMES["clawbox-dark"],
+    colors: { ...TERMINAL_THEMES["clawbox-dark"].colors, background: "#0f1725", cursorAccent: "#0f1725" },
+  },
+};
+
+export function terminalThemeFor(id: TerminalThemeId, quiet = newLook): TerminalThemeDef {
+  const known = TERMINAL_THEMES[id] ? id : "clawbox-dark";
+  return (quiet ? QUIET_THEMES[known] : undefined) ?? TERMINAL_THEMES[known];
 }
 
 // ── Faces ──────────────────────────────────────────────────────────────

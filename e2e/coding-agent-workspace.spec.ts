@@ -107,7 +107,9 @@ test("a project's page carries its activity, its files read-only and its changes
   const win = page.getByTestId("chrome-window-coding");
   await expect(win).toBeVisible();
 
-  // Home: a lean row, no folder path on it.
+  // Projects: a lean row, no folder path on it.
+  const pages = win.getByRole("navigation");
+  await pages.getByRole("button", { name: "Projects" }).click();
   const row = win.getByTestId("coding-agent-project-site");
   await expect(row).toContainText("My Site");
   await expect(row).not.toContainText(PROJECT.directory);
@@ -115,7 +117,7 @@ test("a project's page carries its activity, its files read-only and its changes
 
   // The project page: the git line, then the workspace.
   await expect(win.getByTestId("coding-agent-project-page")).toBeVisible();
-  await expect(win.getByTestId("coding-agent-header")).toContainText("My Site");
+  await expect(win.getByTestId("coding-agent-project-page").getByRole("heading", { name: "My Site" })).toBeVisible();
   await expect(win.getByTestId("coding-agent-git-info")).toContainText("main");
   // The page opens on its Activity (teams and runs, one list); the files
   // and the changes are one tab away, and nothing on the page is an input.
@@ -169,10 +171,9 @@ test("a project's page carries its activity, its files read-only and its changes
   await expect(win.getByTestId("coding-agent-browser-preview")).toBeVisible();
   await expect(win.getByTestId("coding-agent-open-vnc")).toBeVisible();
 
-  // The header names the project; its arrow leads to the project, and the
-  // project page's arrow home.
-  await win.getByTestId("coding-agent-run-back").click();
+  // The way back leads to the project, and from there to the projects.
+  await win.getByTestId("coding-agent-panel-back").click();
   await expect(win.getByTestId("coding-agent-project-page")).toBeVisible();
-  await win.getByTestId("coding-agent-project-back").click();
+  await win.getByTestId("coding-agent-panel-back").click();
   await expect(win.getByTestId("coding-agent-project-site")).toBeVisible();
 });

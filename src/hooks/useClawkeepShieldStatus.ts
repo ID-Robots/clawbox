@@ -152,6 +152,11 @@ export function refreshClawkeepStatus(): Promise<ClawkeepStatusResult> {
   return startStatusRequest();
 }
 
+/** The number of the newest request: every answer up to it was asked for before now. */
+export function lastClawkeepStatusSeq(): number {
+  return statusIssued;
+}
+
 /** Every answer from here on, whoever asked. Answers the unsubscribe. */
 function watchClawkeepStatus(watch: (result: ClawkeepStatusResult) => void): () => void {
   statusWatchers.add(watch);

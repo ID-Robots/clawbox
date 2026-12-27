@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Icon } from "@/components/file-icons";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Icon } from "@/components/kit";
 import { useT } from "@/lib/i18n";
 import { ANNOTATION_COLORS, EMOJI_STAMPS, STROKE_WIDTHS, type AnnotationStyle } from "@/lib/screenshot/annotations";
 import { toolsShown, type ClawdleTool } from "@/lib/clawdle/tools";
@@ -10,8 +10,10 @@ import { toolsShown, type ClawdleTool } from "@/lib/clawdle/tools";
  * Clawdle's toolbar (TASK-2881): ONE row, drawn from the manifest
  * (src/lib/clawdle/tools.ts) in its order — the essentials, then the picture
  * tools while the canvas holds a picture, then one overflow button for the
- * rest. Every button is the same 40 px square with a 20 px glyph; colour,
- * width, export and the overflow open a small panel under their button.
+ * rest. Every button is the same 40 px square with a 20 px glyph and says its
+ * name under the pointer; colour, width, export and the overflow open a small
+ * panel under their button. Where the window is too narrow for one row the
+ * tools go on to a second one: a row that scrolled out of sight hid half of them.
  */
 
 /** The glyph each manifest tool is drawn with (all in the bundled Material Symbols subset). */
@@ -73,10 +75,25 @@ export function ToolButton({
   expanded?: boolean;
   children?: ReactNode;
 }) {
+  // Escape takes the tool's name away until the pointer or the keyboard comes to it again: it can lie over another tool.
+  const [quiet, setQuiet] = useState(false);
+  const [at, setAt] = useState(false);
+  useEffect(() => {
+    if (!at) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setQuiet(true); };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [at]);
+  const come = () => { setAt(true); setQuiet(false); };
   return (
     <button
       type="button"
-      title={label}
+      className="cd-tool"
+      data-quiet={quiet ? "" : undefined}
+      onPointerEnter={come}
+      onPointerLeave={(e) => setAt(e.currentTarget === document.activeElement)}
+      onFocus={come}
+      onBlur={(e) => setAt(e.currentTarget.matches(":hover"))}
       aria-label={label}
       aria-pressed={active || undefined}
       aria-expanded={expanded}
@@ -85,20 +102,22 @@ export function ToolButton({
       aria-disabled={disabled || undefined}
       onClick={disabled ? undefined : onClick}
       data-testid={testId}
-      className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors ${
-        active
-          ? "bg-[var(--coral-bright)] text-white"
-          : "text-[var(--text-secondary)] hover:bg-white/[0.08] hover:text-[var(--text-primary)]"
-      } ${disabled ? "cursor-default opacity-35 hover:bg-transparent" : "cursor-pointer"}`}
     >
-      <Icon name={icon} size={20} />
+      <Icon name={icon} />
       {children}
+      <span className="cd-word" aria-hidden="true">{label}</span>
     </button>
   );
 }
 
+const EXPORTS: readonly { kind: ExportKind; icon: string; words: string }[] = [
+  { kind: "png", icon: "download", words: "clawdle.exportPng" },
+  { kind: "jpg", icon: "download", words: "clawdle.exportJpg" },
+  { kind: "copy", icon: "content_copy", words: "clawdle.copy" },
+];
+
 function Divider() {
-  return <span className="mx-1 h-6 w-px shrink-0 bg-white/10" aria-hidden />;
+  return <span className="cd-line" aria-hidden />;
 }
 
 export interface ClawdleToolbarProps {
@@ -116,7 +135,7 @@ export interface ClawdleToolbarProps {
   onImage: () => void;
   onExport: (kind: ExportKind) => void;
   busy: boolean;
-  /** Drawn at the row's far end: the canvas switcher. */
+  /** Drawn at the row's far end (above the tools in a narrow window): which canvas, and where it can go. */
   trailing?: ReactNode;
 }
 
@@ -124,7 +143,7 @@ export default function ClawdleToolbar(props: ClawdleToolbarProps) {
   const { t } = useT();
   const { tool, onTool, style, onStyle, emoji, onEmoji, hasImage, canUndo, canRedo, onUndo, onRedo, onImage, onExport, busy, trailing } = props;
   const shown = toolsShown(hasImage);
-  const [panel, setPanel] = useState<{ which: Panel; left: number } | null>(null);
+  const [panel, setPanel] = useState<{ which: Panel; left: number; top: number; room?: number } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   /** The button that opened the panel: the focus goes back to it when the panel closes from the keyboard or a choice. */
@@ -136,15 +155,34 @@ export default function ClawdleToolbar(props: ClawdleToolbarProps) {
     return text && text !== key ? text : entry.label;
   };
 
-  const closePanel = () => {
+  const closePanel = useCallback(() => {
     setPanel(null);
     triggerRef.current?.focus({ preventScroll: true });
-  };
+  }, []);
 
   // Opened: the focus moves into the panel, which comes after the whole row in the tab order.
   const openPanel = panel?.which ?? null;
   useEffect(() => {
     if (openPanel) panelRef.current?.querySelector<HTMLElement>("button, input")?.focus({ preventScroll: true });
+  }, [openPanel]);
+
+  /** Under its own button (the tools may stand in two rows), and no taller than what is left of the window. */
+  const place = (which: Panel, trigger: HTMLElement) => {
+    const root = rootRef.current?.getBoundingClientRect();
+    const button = trigger.getBoundingClientRect();
+    if (!root) return { which, left: 0, top: 0 };
+    const top = button.bottom - root.top + 6;
+    const end = rootRef.current?.closest(".cd")?.getBoundingClientRect().bottom;
+    return { which, left: Math.max(0, Math.min(button.left - root.left, root.width - 280)), top, room: end ? Math.max(120, end - root.top - top - 8) : undefined };
+  };
+
+  // The window was made another size: the button the panel hangs from may stand elsewhere.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!openPanel || !root) return;
+    const observer = new ResizeObserver(() => { if (triggerRef.current) setPanel(place(openPanel, triggerRef.current)); });
+    observer.observe(root.closest(".cd") ?? root);
+    return () => observer.disconnect();
   }, [openPanel]);
 
   useEffect(() => {
@@ -171,17 +209,19 @@ export default function ClawdleToolbar(props: ClawdleToolbarProps) {
 
   const toggle = (which: Panel, e: React.MouseEvent<HTMLButtonElement>) => {
     if (panel?.which === which) return setPanel(null);
-    const root = rootRef.current?.getBoundingClientRect();
-    const button = e.currentTarget.getBoundingClientRect();
-    const left = root ? Math.max(0, Math.min(button.left - root.left, root.width - 280)) : 0;
     triggerRef.current = e.currentTarget;
-    setPanel({ which, left });
+    setPanel(place(which, e.currentTarget));
   };
 
   const pick = (next: DrawTool, fromPanel = false) => {
     if (fromPanel) closePanel();
     else setPanel(null);
     onTool(next);
+  };
+
+  const exportAs = (kind: ExportKind) => {
+    closePanel();
+    onExport(kind);
   };
 
   const button = (entry: ClawdleTool) => {
@@ -199,10 +239,10 @@ export default function ClawdleToolbar(props: ClawdleToolbarProps) {
       case "width":
       case "export":
         return (
-          <span data-clawdle-panel-button className="contents">
+          <span data-clawdle-panel-button className="cd-group">
             <ToolButton {...common} expanded={panel?.which === id} disabled={id === "export" && busy} onClick={(e) => toggle(id, e)}>
               {id === "color" && (
-                <span className="absolute bottom-1 left-2.5 right-2.5 h-1 rounded-full ring-1 ring-white/60" style={{ backgroundColor: style.color }} aria-hidden />
+                <span className="cd-ink" style={{ backgroundColor: style.color }} aria-hidden />
               )}
             </ToolButton>
           </span>
@@ -216,150 +256,92 @@ export default function ClawdleToolbar(props: ClawdleToolbarProps) {
   const moreActive = shown.more.some((entry) => entry.id === tool);
 
   return (
-    <div ref={rootRef} className="relative z-20 shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-      <div
-        className="flex items-center gap-1 overflow-x-auto px-2 py-1.5 [scrollbar-width:none]"
-        role="toolbar"
-        aria-label={t("clawdle.tools")}
-        data-testid="clawdle-toolbar"
-      >
-        {shown.essential.map((entry) => (
-          <span key={entry.id} className="contents">
-            {breaksBefore.has(entry.id) && <Divider />}
-            {button(entry)}
+    <div ref={rootRef} className="cd-top">
+      <div className="cd-bar">
+        <div className="cd-tools" role="toolbar" aria-label={t("clawdle.tools")} data-testid="clawdle-toolbar">
+          {shown.essential.map((entry) => (
+            <span key={entry.id} className="cd-group">
+              {breaksBefore.has(entry.id) && <Divider />}
+              {button(entry)}
+            </span>
+          ))}
+          {shown.picture.length > 0 && <Divider />}
+          {shown.picture.map((entry) => <span key={entry.id} className="cd-group">{button(entry)}</span>)}
+          <Divider />
+          <span data-clawdle-panel-button className="cd-group">
+            <ToolButton
+              icon="more_horiz"
+              label={t("clawdle.more")}
+              active={moreActive}
+              expanded={panel?.which === "more"}
+              onClick={(e) => toggle("more", e)}
+              testId="clawdle-more"
+            />
           </span>
-        ))}
-        {shown.picture.length > 0 && <Divider />}
-        {shown.picture.map((entry) => (
-          <span key={entry.id} className="contents">
-            {button(entry)}
-          </span>
-        ))}
-        <Divider />
-        <span data-clawdle-panel-button className="contents">
-          <ToolButton
-            icon="more_horiz"
-            label={t("clawdle.more")}
-            active={moreActive}
-            expanded={panel?.which === "more"}
-            onClick={(e) => toggle("more", e)}
-            testId="clawdle-more"
-          />
-        </span>
-        <span className="min-w-2 flex-1" />
+        </div>
         {trailing}
       </div>
 
       {panel && (
         <div
           ref={panelRef}
-          className="absolute top-full mt-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2 shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
-          style={{ left: panel.left + 8 }}
+          className="cd-panel"
+          style={{ left: panel.left + 8, top: panel.top, maxHeight: panel.room }}
           role="dialog"
           aria-label={panel.which === "more" ? t("clawdle.more") : label(shown.essential.find((e) => e.id === panel.which) ?? shown.essential[0])}
           data-testid={`clawdle-panel-${panel.which}`}
         >
           {panel.which === "color" && (
-            <div className="grid grid-cols-6 gap-1.5">
+            <div className="cd-colours">
               {ANNOTATION_COLORS.map((color) => (
                 <button
-                  key={color}
-                  type="button"
-                  title={color}
-                  aria-label={`${t("clawdle.tool.color")} ${color}`}
-                  aria-pressed={style.color === color}
-                  onClick={() => onStyle({ color })}
-                  className={`h-8 w-8 cursor-pointer rounded-full border-2 ${style.color === color ? "border-[var(--coral-bright)]" : "border-white/20 hover:border-white/50"}`}
-                  style={{ backgroundColor: color }}
+                  key={color} type="button" className="cd-colour" title={color}
+                  aria-label={`${t("clawdle.tool.color")} ${color}`} aria-pressed={style.color === color}
+                  onClick={() => onStyle({ color })} style={{ backgroundColor: color }}
                 />
               ))}
-              <label
-                className="relative flex h-8 w-8 cursor-pointer items-center justify-center overflow-hidden rounded-full border-2 border-white/20"
-                title={t("clawdle.customColor")}
-                style={{ background: "conic-gradient(#ef4444, #facc15, #22c55e, #06b6d4, #3b82f6, #a855f7, #ef4444)" }}
-              >
+              <label className="cd-colour cd-any" title={t("clawdle.customColor")}>
                 <input
                   type="color"
                   value={/^#[0-9a-f]{6}$/i.test(style.color) ? style.color : "#111827"}
                   onChange={(e) => onStyle({ color: e.target.value })}
                   aria-label={t("clawdle.customColor")}
-                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
                 />
               </label>
             </div>
           )}
           {panel.which === "width" && (
-            <div className="flex items-center gap-1">
+            <div className="cd-row">
               {STROKE_WIDTHS.map((width) => (
-                <button
-                  key={width}
-                  type="button"
-                  title={`${t("clawdle.tool.width")} ${width}`}
-                  aria-label={`${t("clawdle.tool.width")} ${width}`}
-                  aria-pressed={style.strokeWidth === width}
-                  onClick={() => onStyle({ strokeWidth: width })}
-                  className={`flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-[var(--text-primary)] ${style.strokeWidth === width ? "bg-white/[0.16]" : "hover:bg-white/[0.08]"}`}
-                >
-                  <span className="rounded-full bg-current" style={{ width: 20, height: Math.min(width, 14) }} />
+                <button key={width} type="button" className="cd-tool" aria-label={`${t("clawdle.tool.width")} ${width}`} aria-pressed={style.strokeWidth === width} onClick={() => onStyle({ strokeWidth: width })}>
+                  <span className="cd-width" style={{ height: Math.min(width, 14) }} />
                 </button>
               ))}
             </div>
           )}
-          {panel.which === "export" && (
-            <div className="flex min-w-44 flex-col">
-              {([
-                ["png", "download", t("clawdle.exportPng")],
-                ["jpg", "download", t("clawdle.exportJpg")],
-                ["copy", "content_copy", t("clawdle.copy")],
-              ] as const).map(([kind, icon, text]) => (
-                <button
-                  key={kind}
-                  type="button"
-                  onClick={() => {
-                    closePanel();
-                    onExport(kind);
-                  }}
-                  className="flex min-h-9 cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-sm text-[var(--text-primary)] hover:bg-white/[0.08]"
-                  data-testid={`clawdle-export-${kind}`}
-                >
-                  <Icon name={icon} size={18} />
-                  {text}
-                </button>
-              ))}
-            </div>
-          )}
+          {panel.which === "export" && EXPORTS.map((one) => (
+            <button key={one.kind} type="button" className="cd-item" onClick={() => exportAs(one.kind)} data-testid={`clawdle-export-${one.kind}`}>
+              <Icon name={one.icon} />{t(one.words)}
+            </button>
+          ))}
           {panel.which === "more" && (
-            <div className="flex flex-col gap-1">
-              <div className="flex items-center gap-1">
-                {shown.more.map((entry) => (
-                  <ToolButton
-                    key={entry.id}
-                    icon={TOOL_GLYPHS[entry.id] ?? "circle"}
-                    label={label(entry)}
-                    active={tool === entry.id}
-                    onClick={() => (isDrawTool(entry.id) ? pick(entry.id, true) : closePanel())}
-                    testId={`clawdle-tool-${entry.id}`}
-                  />
-                ))}
-              </div>
-              <div className="grid grid-cols-6 gap-0.5 border-t border-white/10 pt-1" role="group" aria-label={label(shown.more.find((e) => e.id === "emoji") ?? shown.more[0])}>
-                {EMOJI_STAMPS.map((stamp) => (
-                  <button
-                    key={stamp}
-                    type="button"
-                    aria-label={stamp}
-                    aria-pressed={tool === "emoji" && emoji === stamp}
-                    onClick={() => {
-                      onEmoji(stamp);
-                      pick("emoji", true);
-                    }}
-                    className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-lg ${tool === "emoji" && emoji === stamp ? "bg-white/[0.16]" : "hover:bg-white/[0.08]"}`}
-                  >
-                    {stamp}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <>
+              {shown.more.filter((entry) => entry.id !== "emoji").map((entry) => (
+                <button key={entry.id} type="button" className="cd-item" aria-pressed={tool === entry.id} onClick={() => (isDrawTool(entry.id) ? pick(entry.id, true) : closePanel())} data-testid={`clawdle-tool-${entry.id}`}>
+                  <Icon name={TOOL_GLYPHS[entry.id] ?? "circle"} />{label(entry)}
+                </button>
+              ))}
+              {shown.more.filter((entry) => entry.id === "emoji").map((entry) => (
+                <div key={entry.id} role="group" aria-label={label(entry)}>
+                  <button type="button" className="cd-item" aria-pressed={tool === entry.id} onClick={() => pick("emoji", true)} data-testid={`clawdle-tool-${entry.id}`}><Icon name={TOOL_GLYPHS.emoji} />{label(entry)}</button>
+                  <div className="cd-stamps">
+                    {EMOJI_STAMPS.map((stamp) => (
+                      <button key={stamp} type="button" className="cd-stamp" aria-label={stamp} aria-pressed={tool === "emoji" && emoji === stamp} onClick={() => { onEmoji(stamp); pick("emoji", true); }}>{stamp}</button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </>
           )}
         </div>
       )}

@@ -99,7 +99,7 @@ const hasRow = (label: string) => rows().some((text) => text.includes(label));
 
 async function mount() {
   render(<SettingsApp ui={ui} />);
-  await waitFor(() => expect(hasRow("Appearance")).toBe(true));
+  await waitFor(() => expect(hasRow("Look and language")).toBe(true));
   await waitFor(() => expect(calls).toContain("GET /setup-api/users/me"));
 }
 
@@ -119,26 +119,26 @@ describe("a member of staff on an organisation box", () => {
     me = { ...IVAN, orgMode: true };
   });
 
-  it("sees Appearance and Account, and none of the owner's sections", async () => {
+  it("sees Look and language and their password, and none of the owner's sections", async () => {
     await mount();
-    await waitFor(() => expect(hasRow("Account")).toBe(true));
-    for (const label of ["Providers", "Local AI", "System", "Network", "System Update", "Messaging", "Remote", "About"]) {
+    await waitFor(() => expect(hasRow("Your password")).toBe(true));
+    for (const label of ["Home", "auto_awesomeAI", "Health", "Internet", "Updates", "Chat apps", "From anywhere", "Help and about", "People", "Restart and reset", "Advanced"]) {
       expect(hasRow(label), label).toBe(false);
     }
   });
 
-  it("lands on Appearance when a link asks for a section that is not theirs", async () => {
+  it("lands on Look and language when a link asks for a section that is not theirs", async () => {
     await mount();
-    await waitFor(() => expect(hasRow("Account")).toBe(true));
+    await waitFor(() => expect(hasRow("Your password")).toBe(true));
     act(() => dispatchOpenSettingsSection("ai"));
     await waitFor(() => expect(screen.getByText("Language")).toBeInTheDocument());
     expect(screen.queryByTestId("ai-models-step")).toBeNull();
   });
 
-  it("changes their own password from Account", async () => {
+  it("changes their own password", async () => {
     await mount();
-    await waitFor(() => expect(hasRow("Account")).toBe(true));
-    fireEvent.click(within(sidebar()).getAllByRole("button").find((b) => (b.textContent ?? "").includes("Account"))!);
+    await waitFor(() => expect(hasRow("Your password")).toBe(true));
+    fireEvent.click(within(sidebar()).getAllByRole("button").find((b) => (b.textContent ?? "").includes("Your password"))!);
     const card = await screen.findByTestId("own-password-card");
     fireEvent.change(within(card).getByLabelText("Current password"), { target: { value: "old secret" } });
     fireEvent.change(within(card).getByLabelText("New password"), { target: { value: "new secret 1" } });
@@ -151,8 +151,8 @@ describe("a member of staff on an organisation box", () => {
   it("is told plainly when the current password is wrong", async () => {
     passwordAnswer = { status: 400, body: { code: "wrong_password", error: "x" } };
     await mount();
-    await waitFor(() => expect(hasRow("Account")).toBe(true));
-    fireEvent.click(within(sidebar()).getAllByRole("button").find((b) => (b.textContent ?? "").includes("Account"))!);
+    await waitFor(() => expect(hasRow("Your password")).toBe(true));
+    fireEvent.click(within(sidebar()).getAllByRole("button").find((b) => (b.textContent ?? "").includes("Your password"))!);
     const card = await screen.findByTestId("own-password-card");
     fireEvent.change(within(card).getByLabelText("Current password"), { target: { value: "nope" } });
     fireEvent.change(within(card).getByLabelText("New password"), { target: { value: "new secret 1" } });
@@ -171,7 +171,7 @@ describe("what a section that is not drawn may still ask", () => {
     me = { ...IVAN, orgMode: true };
     (window as Window & { __clawboxPendingSettingsSection?: unknown }).__clawboxPendingSettingsSection = "system";
     await mount();
-    await waitFor(() => expect(hasRow("Account")).toBe(true));
+    await waitFor(() => expect(hasRow("Your password")).toBe(true));
     await new Promise((r) => setTimeout(r, 300));
     expect(calls.filter((c) => c.includes("/setup-api/system/stats"))).toEqual([]);
     expect(screen.getByText("Language")).toBeInTheDocument();
@@ -179,7 +179,7 @@ describe("what a section that is not drawn may still ask", () => {
 });
 
 describe("the ClawBox AI pitch in Providers", () => {
-  const openProviders = () => fireEvent.click(within(sidebar()).getAllByRole("button").find((b) => (b.textContent ?? "").includes("Providers"))!);
+  const openProviders = () => fireEvent.click(within(sidebar()).getAllByRole("button").find((b) => (b.textContent ?? "").includes("auto_awesomeAI"))!);
 
   it("is shown to a home box's owner without ClawBox AI", async () => {
     await mount();
@@ -198,35 +198,35 @@ describe("the ClawBox AI pitch in Providers", () => {
 });
 
 describe("a user on a home box", () => {
-  it("is not offered System Update from About", async () => {
+  it("is not offered Updates from Help and about", async () => {
     me = IVAN;
     await mount();
-    await waitFor(() => expect(hasRow("Account")).toBe(true));
-    fireEvent.click(within(sidebar()).getAllByRole("button").find((b) => (b.textContent ?? "").includes("About"))!);
-    await screen.findByText("settings.version".replace("settings.version", translations.en["settings.version"] ?? "settings.version"));
+    await waitFor(() => expect(hasRow("Your password")).toBe(true));
+    fireEvent.click(within(sidebar()).getAllByRole("button").find((b) => (b.textContent ?? "").includes("Help and about"))!);
+    await screen.findByText(translations.en["set.about.versions"]);
     expect(screen.queryByTestId("settings-about-open-update")).toBeNull();
   });
 
-  it("has Account, every app section, and no System Update", async () => {
+  it("has their password, every app page, and neither Updates nor People", async () => {
     me = IVAN;
     await mount();
-    await waitFor(() => expect(hasRow("Account")).toBe(true));
-    expect(hasRow("Providers")).toBe(true);
-    expect(hasRow("System Update")).toBe(false);
+    await waitFor(() => expect(hasRow("Your password")).toBe(true));
+    expect(hasRow("auto_awesomeAI")).toBe(true);
+    expect(hasRow("Updates")).toBe(false);
+    expect(hasRow("People")).toBe(false);
   });
 });
 
 describe("the owner", () => {
-  it("keeps every section, on an organisation box too, and has no Account row", async () => {
+  it("keeps every section, on an organisation box too", async () => {
     for (const orgMode of [false, true]) {
       me = { ...OWNER, orgMode };
       _resetSessionUserForTest();
       serve();
       const view = render(<SettingsApp ui={ui} />);
       await waitFor(() => expect(calls).toContain("GET /setup-api/users/me"));
-      await waitFor(() => expect(hasRow("System Update")).toBe(true));
-      for (const label of ["Providers", "Local AI", "System", "Network"]) expect(hasRow(label), `${label} (${orgMode})`).toBe(true);
-      expect(hasRow("Account")).toBe(false);
+      await waitFor(() => expect(hasRow("Updates")).toBe(true));
+      for (const label of ["Home", "auto_awesomeAI", "Health", "Internet", "People"]) expect(hasRow(label), `${label} (${orgMode})`).toBe(true);
       view.unmount();
     }
   });

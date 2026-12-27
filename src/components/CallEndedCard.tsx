@@ -30,25 +30,25 @@ function TranscriptPanel({ lines, title, name, onClose }: { lines: CallLine[] | 
   return createPortal(
     <div style={{ position: "fixed", inset: 0, zIndex: DESKTOP_LAYERS.overlay, background: "rgba(3,7,18,0.5)", display: "flex", justifyContent: "flex-end" }}
       onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} data-testid="call-transcript"
-        style={{ width: "min(400px, 100%)", height: "100%", background: "#172030", color: "#e5e7eb", borderLeft: "1px solid rgba(255,255,255,0.1)", boxShadow: "-18px 0 50px rgba(0,0,0,0.45)", display: "flex", flexDirection: "column", outline: "none", paddingTop: "env(safe-area-inset-top, 0px)", boxSizing: "border-box" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 10px 14px 18px", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
+      <div ref={panelRef} className="chat-surface" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} data-testid="call-transcript"
+        style={{ width: "min(400px, 100%)", height: "100%", background: "var(--chat-ground)", borderLeft: "1px solid var(--chat-line)", boxShadow: "var(--chat-shadow-pop)", display: "flex", flexDirection: "column", outline: "none", paddingTop: "env(safe-area-inset-top, 0px)", boxSizing: "border-box" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 10px 14px 18px", borderBottom: "1px solid var(--chat-line)" }}>
           <h2 id={titleId} style={{ margin: 0, flex: 1, minWidth: 0, fontSize: 16, fontWeight: 600 }}>{title}</h2>
           <button type="button" onClick={onClose} aria-label={tr("call.close", "Close")} data-testid="call-transcript-close"
-            style={{ width: 44, height: 44, border: "none", background: "none", color: "rgba(255,255,255,0.75)", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", borderRadius: 10 }}>
+            className="chat-icon-button" style={{ width: 44, height: 44 }}>
             <CloseIcon size={18} />
           </button>
         </div>
         <div style={{ flex: 1, overflowY: "auto", padding: "16px 18px 28px" }}>
           {lines === null ? (
-            <p role="status" style={{ margin: 0, fontSize: 14, color: "rgba(255,255,255,0.65)" }}>{tr("call.transcriptLoading", "Loading the transcript…")}</p>
+            <p role="status" style={{ margin: 0, fontSize: 14, color: "var(--chat-ink-2)" }}>{tr("call.transcriptLoading", "Loading the transcript…")}</p>
           ) : lines.length === 0 ? (
-            <p style={{ margin: 0, fontSize: 14, color: "rgba(255,255,255,0.65)" }}>{tr("call.transcriptEmpty", "Nothing was said in this call.")}</p>
+            <p style={{ margin: 0, fontSize: 14, color: "var(--chat-ink-2)" }}>{tr("call.transcriptEmpty", "Nothing was said in this call.")}</p>
           ) : (
             <dl style={{ margin: 0, display: "flex", flexDirection: "column", gap: 14 }}>
               {lines.map((line, i) => (
                 <div key={i}>
-                  <dt style={{ fontSize: 12.5, fontWeight: 600, color: line.role === "user" ? "#fdba74" : "#5eead4" }}>
+                  <dt style={{ fontSize: 12.5, fontWeight: 600, color: line.role === "user" ? "var(--chat-accent-ink)" : "var(--chat-ok-ink)" }}>
                     {line.role === "user" ? tr("call.you", "You") : name}
                   </dt>
                   <dd style={{ margin: "2px 0 0", fontSize: 14.5, lineHeight: 1.5, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{line.text}</dd>
@@ -92,16 +92,16 @@ export default function CallEndedCard({ call, name, loadTranscript }: {
         title={tr("call.transcriptOpen", "Open the transcript")}
         style={{
           width: "100%", maxWidth: 440, display: "flex", alignItems: "center", gap: 12, padding: "10px 12px", borderRadius: 14, textAlign: "left", cursor: "pointer",
-          background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.12)", color: "rgba(255,255,255,0.9)", font: "inherit",
+          background: "var(--chat-fill-1)", border: "1px solid var(--chat-line-2)", color: "var(--chat-ink)", font: "inherit",
         }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={CLAWBOX_CRAB_DATA_URI} alt="" width={36} height={36} style={{ width: 36, height: 36, objectFit: "contain", flexShrink: 0 }} />
         <span style={{ flex: 1, minWidth: 0 }}>
           <span style={{ display: "block", fontSize: 13.5, fontWeight: 600 }}>{title}</span>
-          <span style={{ display: "block", fontSize: 12, color: "rgba(255,255,255,0.6)" }}>{engine}</span>
-          {summary && <span data-testid="call-summary" style={{ display: "block", marginTop: 3, fontSize: 12.5, color: "rgba(255,255,255,0.78)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{summary}</span>}
+          <span style={{ display: "block", fontSize: 12, color: "var(--chat-ink-3)" }}>{engine}</span>
+          {summary && <span data-testid="call-summary" style={{ display: "block", marginTop: 3, fontSize: 12.5, color: "var(--chat-ink-2)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{summary}</span>}
         </span>
-        <span style={{ color: "rgba(255,255,255,0.5)", flexShrink: 0 }}>{chevron}</span>
+        <span style={{ color: "var(--chat-ink-3)", flexShrink: 0 }}>{chevron}</span>
       </button>
       {open && <TranscriptPanel lines={lines} title={title} name={name} onClose={() => setOpen(false)} />}
     </>

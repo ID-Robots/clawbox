@@ -124,6 +124,25 @@ describe("the settings gear", () => {
 });
 
 describe("the settings sheet", () => {
+  it("leaves the saved starting folder alone when it is closed before that folder was even read", async () => {
+    const real = globalThis.fetch;
+    let answer = () => {};
+    const gate = new Promise<void>((done) => { answer = done; });
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST" || !url.startsWith("/setup-api/preferences")) return real(url, init);
+      await gate;
+      return new Response(JSON.stringify({ [TERMINAL_SETTINGS_KEY]: { ...DEFAULT_TERMINAL_SETTINGS, cwd: "/work" } }));
+    }));
+    render(<TerminalTabs />);
+    fireEvent.click(await screen.findByTestId("terminal-settings-button"));
+    expect(screen.getByTestId("terminal-cwd")).toHaveValue("");
+    await act(async () => { answer(); });
+    await waitFor(() => expect(getTerminalSettings().cwd).toBe("/work"));
+    expect(screen.getByTestId("terminal-cwd")).toHaveValue("/work");
+    fireEvent.keyDown(screen.getByTestId("terminal-settings-sheet"), { key: "Escape" });
+    expect(getTerminalSettings().cwd).toBe("/work");
+  });
+
   it("offers the six themes with ClawBox dark chosen, and the bundled faces with the system one", async () => {
     render(<TerminalTabs />);
     await waitFor(() => expect(terms.length).toBe(1));

@@ -75,6 +75,8 @@ function installFetch(monitors: MonitorsAnswer) {
       if (monitors === "reject") throw new TypeError("Failed to fetch");
       return { ok: monitors.ok, status: monitors.status, json: async () => monitors.body };
     }
+    // Which AI answers is still out: a box that does not say has another headline on Home.
+    if (url.startsWith("/setup-api/ai-models/status")) return new Promise<never>(() => {});
     return { ok: true, status: 200, json: async () => ({}) };
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -84,12 +86,12 @@ function installFetch(monitors: MonitorsAnswer) {
 /** The sidebar row "Monitors" (its label span's own text is the key). */
 const navRow = (key: string) =>
   screen.queryAllByText(key, { exact: true }).map((el) => el.closest("button")).find((b) => b !== null) ?? null;
-const monitorsRow = () => navRow("settings.monitors");
+const monitorsRow = () => navRow("set.monitors");
 
 async function mountAndAsk(fetchMock: ReturnType<typeof installFetch>) {
   render(<SettingsApp ui={ui} />);
   // The sidebar is up…
-  await waitFor(() => expect(navRow("settings.appearance")).not.toBeNull());
+  await waitFor(() => expect(navRow("set.look")).not.toBeNull());
   // …and the monitors question has been asked and answered.
   await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u) === "/setup-api/monitors")).toBe(true));
   await act(async () => {
@@ -113,8 +115,8 @@ describe("SettingsApp — the Monitors row", () => {
     await mountAndAsk(fetchMock);
     expect(monitorsRow()).toBeNull();
     // The rest of the sidebar is untouched.
-    expect(navRow("settings.appearance")).not.toBeNull();
-    expect(navRow("settings.about")).not.toBeNull();
+    expect(navRow("set.look")).not.toBeNull();
+    expect(navRow("set.about")).not.toBeNull();
   });
 
   it("is hidden when the question cannot be answered (an error status, or no answer at all)", async () => {
@@ -151,8 +153,8 @@ describe("SettingsApp — a deep link to Monitors", () => {
     const fetchMock = installFetch({ ok: true, status: 200, body: UNAVAILABLE });
     await mountAndAsk(fetchMock);
 
-    expect(paneTitle()).toContain("settings.appearance");
-    expect(paneTitle()).not.toContain("settings.monitors");
+    expect(paneTitle().join()).toContain("set.home");
+    expect(paneTitle()).not.toContain("set.monitors");
     expect(screen.queryByTestId("monitors-panel")).toBeNull();
     expect(screen.queryByTestId("monitors-unavailable")).toBeNull();
     expect(screen.queryByTestId("monitors-loading")).toBeNull();
@@ -164,7 +166,7 @@ describe("SettingsApp — a deep link to Monitors", () => {
     (window as PendingSlot).__clawboxPendingSettingsSection = "monitors";
     const failed = installFetch("reject");
     await mountAndAsk(failed);
-    expect(paneTitle()).toContain("settings.appearance");
+    expect(paneTitle().join()).toContain("set.home");
     expect(screen.queryByTestId("monitors-unavailable")).toBeNull();
   });
 
@@ -174,7 +176,7 @@ describe("SettingsApp — a deep link to Monitors", () => {
     act(() => {
       window.dispatchEvent(new CustomEvent("clawbox:open-settings-section", { detail: { section: "monitors" } }));
     });
-    expect(paneTitle()).toContain("settings.appearance");
+    expect(paneTitle().join()).toContain("set.home");
     expect(screen.queryByTestId("monitors-unavailable")).toBeNull();
   });
 
@@ -183,7 +185,7 @@ describe("SettingsApp — a deep link to Monitors", () => {
     installFetch({ ok: true, status: 200, body: AVAILABLE });
     render(<SettingsApp ui={ui} />);
     expect(await screen.findByTestId("monitors-panel")).toBeInTheDocument();
-    expect(paneTitle()).toContain("settings.monitors");
+    expect(paneTitle()).toContain("set.monitors");
   });
 
   it("a waiting Monitors link gives way to a later link or a click elsewhere", async () => {
@@ -206,7 +208,7 @@ describe("SettingsApp — a deep link to Monitors", () => {
     await act(async () => { release?.(); await gate; });
     await waitFor(() => expect(monitorsRow()).not.toBeNull());
     expect(screen.queryByTestId("monitors-panel")).toBeNull();
-    expect(paneTitle()).toContain("settings.network");
+    expect(paneTitle()).toContain("set.wifi");
   });
 
   it("an event for Monitors after the box has answered yes opens it at once", async () => {
@@ -249,7 +251,7 @@ describe("SettingsApp — Monitors on a box shown in another box's kiosk", () =>
     fireEvent.click(monitorsRow()!);
     const viewed = await screen.findByTestId("monitors-viewed");
     expect(viewed).toHaveTextContent("settings.monitors.viewedElsewhere");
-    const items = screen.getAllByRole("listitem");
+    const items = [...screen.getByTestId("monitors-viewed-list").querySelectorAll(".k-row")];
     expect(items).toHaveLength(2);
     expect(items[0]).toHaveTextContent(/DP-1.*1920×1080.*settings\.monitors\.main/);
     expect(items[1]).toHaveTextContent(/DP-2.*1920×1080/);

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { useT } from "@/lib/i18n";
+import { Icon, Note, Row, Switch } from "./kit";
 
 // The route's shape, declared here rather than imported: the server module
 // behind it reads config files and spawns processes, and a client component
@@ -81,57 +82,15 @@ export default function ClawboxMcpPanel() {
   if (!status) return null;
 
   return (
-    <div className="max-w-xl" data-testid="clawbox-mcp-panel">
-      <div className="flex items-center gap-2 mb-1">
-        <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }} aria-hidden="true">
-          handyman
-        </span>
-        {/* A heading, not a `label`: the switch below names itself. */}
-        <h3 className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">
-          {t("settings.mcp.title")}
-        </h3>
-      </div>
-      <p className="text-[11px] text-[var(--text-muted)] mb-3 leading-relaxed">{t("settings.mcp.hint")}</p>
-
-      <div className="rounded-xl border border-white/[0.08] overflow-hidden">
-        <div className="flex items-start gap-3 px-3 py-3">
-          <span className="flex-1 min-w-0">
-            <span className="block text-sm text-[var(--text-primary)] font-medium" data-testid="clawbox-mcp-state">
-              {t(status.enabled ? "settings.mcp.on" : "settings.mcp.off")}
-            </span>
-            {busy && (
-              <span className="block text-[11px] text-[var(--text-secondary)] mt-1" data-testid="clawbox-mcp-restarting">
-                {t("settings.mcp.restarting")}
-              </span>
-            )}
-            {failed !== null && (
-              <span className="block text-[11px] text-[var(--amber-ink)] mt-1" data-testid="clawbox-mcp-failed">
-                {t("settings.mcp.failed")}
-                {failed ? ` ${failed}` : ""}
-              </span>
-            )}
-          </span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={status.enabled}
-            aria-label={t("settings.mcp.title")}
-            aria-busy={busy}
-            // The POST writes the key, rewrites each harness's config and
-            // restarts the assistant — seconds on an Orin — and a second write
-            // started meanwhile could land its older answer last.
-            disabled={busy}
-            data-testid="clawbox-mcp-switch"
-            onClick={() => void toggle(!status.enabled)}
-            className={`relative shrink-0 w-11 h-6 rounded-full transition-colors disabled:opacity-50 ${status.enabled ? "bg-[var(--coral-bright)]" : "bg-white/15"}`}
-          >
-            <span
-              className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all ${status.enabled ? "left-[22px]" : "left-0.5"}`}
-              aria-hidden="true"
-            />
-          </button>
-        </div>
-      </div>
+    <div data-testid="clawbox-mcp-panel">
+      <Row label={t("settings.mcp.title")} help={t("settings.mcp.hint")}>
+        {busy && <Icon name="" spin />}
+        <Switch on={status.enabled} label={t("settings.mcp.title")} busy={busy} testId="clawbox-mcp-switch" onChange={(on) => void toggle(on)} />
+      </Row>
+      {/* Read out as it changes; the switch says on or off to everybody else. */}
+      <span className="k-sr" data-testid="clawbox-mcp-state">{t(status.enabled ? "settings.mcp.on" : "settings.mcp.off")}</span>
+      {busy && <p className="k-small" role="status" style={{ padding: "0 18px 12px" }} data-testid="clawbox-mcp-restarting">{t("settings.mcp.restarting")}</p>}
+      {failed !== null && <div className="k-pad" style={{ paddingTop: 0 }}><Note tone="bad" testId="clawbox-mcp-failed">{t("settings.mcp.failed")}{failed ? ` ${failed}` : ""}</Note></div>}
     </div>
   );
 }

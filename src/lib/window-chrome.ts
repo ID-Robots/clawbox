@@ -13,6 +13,7 @@
  */
 
 import { createContext, useContext } from "react";
+import { newLook } from "@/lib/look";
 
 export type WindowTone = "dark" | "light";
 
@@ -65,6 +66,20 @@ export const WINDOW_CHROME: Record<WindowTone, WindowChromePalette> = {
     controlHoverClass: "hover:bg-black/[0.07] active:bg-black/15",
   },
 };
+
+/** The same two faces in the new look (TASK-3907): one flat bar, one hairline, slate or white. */
+const QUIET_CHROME: Record<WindowTone, WindowChromePalette> = {
+  dark: {
+    ...WINDOW_CHROME.dark, titleBar: "#1b2536", titleBarInactive: "#172030", strip: "#1b2536", hairline: "rgba(148, 163, 184, 0.17)", ground: "#0f1725",
+    shadow: "0 12px 40px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(148, 163, 184, 0.24)", shadowInactive: "0 4px 20px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(148, 163, 184, 0.17)",
+  },
+  light: {
+    ...WINDOW_CHROME.light, titleInactiveClass: "text-black/60", titleBar: "#ffffff", titleBarInactive: "#f5f6f8", strip: "#ffffff", hairline: "rgba(31, 41, 55, 0.12)", ground: "#ffffff",
+    shadow: "0 12px 40px rgba(17, 24, 39, 0.3), 0 0 0 1px rgba(31, 41, 55, 0.2)", shadowInactive: "0 4px 20px rgba(17, 24, 39, 0.2), 0 0 0 1px rgba(31, 41, 55, 0.15)",
+  },
+};
+
+export const chromeFor = (tone: WindowTone, quiet = newLook): WindowChromePalette => (quiet ? QUIET_CHROME : WINDOW_CHROME)[tone];
 
 /**
  * What a desktop window offers the app inside it. `actions` is the element in

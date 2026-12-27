@@ -1640,7 +1640,7 @@ export async function ec2Test(machine: Ec2Machine): Promise<{ ok: true; test: Ma
       unsupported ? `${UNSUPPORTED_NOTES[unsupported].charAt(0).toUpperCase()}${UNSUPPORTED_NOTES[unsupported].slice(1)}.` : "",
       unpriced.length ? `No price for ${unpriced.join(", ")} in the cloud budget's table, so ${unpriced.length === 1 ? "it is" : "they are"} never started.` : "",
       refused.length && ok ? `AWS's dry run refused ${refused.join(", ")}.` : "",
-      !priced.length ? `Give a price for at least one of its instance types (Coding Agent Settings → Machines).` : "",
+      !priced.length ? `Give a price for at least one of its instance types (the Coding Agent app → Settings → Remote machines).` : "",
     ].filter(Boolean);
     return { ok: true, test, message: [ec2TestMessage(machine, test), ...notes].join(" ") };
   } catch (err) {

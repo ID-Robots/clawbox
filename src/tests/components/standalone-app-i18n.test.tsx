@@ -70,13 +70,13 @@ describe("/app/<id> resolves its copy", () => {
     // The app is a `dynamic(..., { ssr: false })` import and the provider loads
     // its catalogue with a second one, so both have to land first.
     await screen.findByTestId("hermes-skills-store", {}, { timeout: 5000 });
-    await screen.findByText("Browse", {}, { timeout: 5000 });
+    await screen.findByText("Everything", {}, { timeout: 5000 });
     // The one property that matters: nothing on the page reads as a raw key.
     await waitFor(() =>
       expect(document.body.textContent).not.toMatch(/\bskills\.[a-zA-Z]/),
     );
     // And a positive check, so the assertion above cannot pass on an empty page.
-    expect(screen.getByTestId("skill-tab-browse").textContent).toBe("Browse");
-    expect(screen.getAllByText("Filters").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("hermes-skills-store-nav-browse").textContent).toContain("Everything");
+    expect(screen.getByRole("heading", { name: "Installed" })).toBeTruthy();
   });
 });

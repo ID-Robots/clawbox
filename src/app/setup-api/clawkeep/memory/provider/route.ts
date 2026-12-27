@@ -294,7 +294,7 @@ async function localModelSelection(id: LocalEmbeddingModelId): Promise<LocalEmbe
   const bytes = localEmbeddingVariant(id, gate.quant).bytes;
   return NextResponse.json(
     {
-      error: `${spec.label} is not downloaded yet (about ${(bytes / 1e9).toFixed(1)} GB). The owner downloads it from Settings → Local AI or Memory Shard's settings.`,
+      error: `${spec.label} is not downloaded yet (about ${(bytes / 1e9).toFixed(1)} GB). The owner downloads it from Settings → AI → AI on this box or Memory Shard's settings.`,
       kind: "local_not_installed",
       model: id,
     },

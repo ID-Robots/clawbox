@@ -43,7 +43,7 @@ describe("OrgModeCard", () => {
     render(<OrgModeCard />);
     const toggle = await screen.findByTestId("org-mode-switch");
     expect(toggle).toHaveAttribute("aria-checked", "false");
-    expect(screen.getByText("users.orgMode.hint")).toBeInTheDocument();
+    expect(screen.getByTestId("org-mode")).toHaveTextContent("users.orgMode.hint");
     expect(screen.getByTestId("org-mode-state")).toHaveTextContent("users.orgMode.off");
   });
 

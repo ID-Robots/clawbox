@@ -2,6 +2,7 @@
 
 import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { TOAST_EVENT } from "@/components/ToastHost";
+import { Button, Icon } from "@/components/kit";
 import { captureScreen, currentCaptureScale } from "@/components/screenshot/capture";
 import { CaptureError, IGNORE_ATTRIBUTE } from "@/components/screenshot/dom-capture";
 import { useRecordingClock } from "@/components/screenshot/recording-clock";
@@ -23,6 +24,7 @@ import {
 } from "@/lib/screenshot/session";
 import { captureShortcut, createShortcutState, isCaptureShortcutKey, isTypingTarget } from "@/lib/screenshot/shortcuts";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
+import "@/components/screenshot/screenshot.css";
 
 /**
  * The Screenshot app's presence on the desktop (TASK-1475): its capture keys,
@@ -99,40 +101,17 @@ function RecordingIndicator({ below = false }: { below?: boolean }) {
   const clock = useRecordingClock(recording ? recorder.startedAt : null);
   if (!recording && recorder.phase !== "saving") return null;
   return (
-    <div
-      {...IGNORE}
-      className={`fixed left-1/2 ${below ? "bottom-4" : "top-2"} flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/15 bg-[var(--bg-elevated)] py-1 pl-3 pr-1 text-sm text-white shadow-lg`}
-      style={{ zIndex: OVERLAY_Z }}
-      role="status"
-      data-testid="recording-indicator"
-    >
+    <div {...IGNORE} className="k ss-pill" data-only={recording ? undefined : ""} style={{ zIndex: OVERLAY_Z, ...(below ? { bottom: 16 } : { top: 8 }) }} role="status" data-testid="recording-indicator">
       {recording ? (
         <>
           {/* A still dot: a free-running animation would keep Chrome drawing frames for the whole recording. */}
-          <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-red-500" aria-hidden />
-          <span className="font-medium tabular-nums" role="timer" aria-label={t("screenshot.recordIndicator", { time: clock })}>
-            {clock}
-          </span>
-          {recorder.microphone && (
-            <span className="material-symbols-rounded text-white/80" style={{ fontSize: 16 }} title={t("screenshot.microphone")} aria-hidden>
-              mic
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={stopScreenRecording}
-            className="flex cursor-pointer items-center gap-1 rounded-full bg-red-600 px-3 py-1 text-xs font-semibold text-white hover:bg-red-500"
-            data-testid="recording-indicator-stop"
-          >
-            <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden>stop</span>
-            {t("screenshot.recordStopShort")}
-          </button>
+          <span className="ss-red" aria-hidden />
+          <span className="ss-time" role="timer" aria-label={t("screenshot.recordIndicator", { time: clock })}>{clock}</span>
+          {recorder.microphone && <span title={t("screenshot.microphone")} className="k-i material-symbols-rounded" aria-hidden>mic</span>}
+          <Button kind="danger" small icon="stop" onClick={stopScreenRecording} testId="recording-indicator-stop">{t("screenshot.recordStopShort")}</Button>
         </>
       ) : (
-        <span className="flex items-center gap-2 py-1 pr-2">
-          <span className="material-symbols-rounded motion-safe:animate-spin" style={{ fontSize: 16 }} aria-hidden>progress_activity</span>
-          {t("screenshot.recordSaving")}
-        </span>
+        <><Icon name="" spin />{t("screenshot.recordSaving")}</>
       )}
     </div>
   );
@@ -395,14 +374,8 @@ function ScreenshotOverlay({ owner = "desktop" }: { owner?: OverlayOwner }) {
     // built-in renderer still has a second of work to do — say so.
     if (!phase.read || phase.request.engine !== "dom") return null;
     return (
-      <div
-        {...IGNORE}
-        className="pointer-events-none fixed left-1/2 top-4 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/15 bg-[var(--bg-elevated)] px-4 py-2 text-sm text-white shadow-lg"
-        style={{ zIndex: OVERLAY_Z }}
-        role="status"
-      >
-        <span className="material-symbols-rounded motion-safe:animate-spin" style={{ fontSize: 18 }}>progress_activity</span>
-        {t("screenshot.capturing")}
+      <div {...IGNORE} className="k ss-pill pointer-events-none" data-only="" style={{ zIndex: OVERLAY_Z, top: 16 }} role="status">
+        <Icon name="" spin />{t("screenshot.capturing")}
       </div>
     );
   }
@@ -412,31 +385,12 @@ function ScreenshotOverlay({ owner = "desktop" }: { owner?: OverlayOwner }) {
     return (
       <>
         {region && (
-          <div
-            {...IGNORE}
-            className="pointer-events-none fixed rounded-sm border-2 border-dashed border-[var(--coral-bright)]"
-            style={{ zIndex: OVERLAY_Z, left: region.x, top: region.y, width: region.width, height: region.height }}
-          />
+          <div {...IGNORE} className="k ss-chosen pointer-events-none fixed" style={{ zIndex: OVERLAY_Z, left: region.x, top: region.y, width: region.width, height: region.height }} />
         )}
-        <div
-          {...IGNORE}
-          className="fixed left-1/2 top-4 flex -translate-x-1/2 items-center gap-3 rounded-full border border-white/15 bg-[var(--bg-elevated)] py-1.5 pl-2 pr-1.5 text-sm text-white shadow-lg"
-          style={{ zIndex: OVERLAY_Z }}
-          role="timer"
-          aria-live="polite"
-          data-testid="screenshot-countdown"
-        >
-          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--coral-bright)] text-base font-semibold tabular-nums text-white">
-            {phase.left}
-          </span>
+        <div {...IGNORE} className="k ss-pill" style={{ zIndex: OVERLAY_Z, top: 16 }} role="timer" aria-live="polite" data-testid="screenshot-countdown">
+          <span className="ss-count" aria-hidden>{phase.left}</span>
           <span>{t("screenshot.countdown", { seconds: phase.left })}</span>
-          <button
-            type="button"
-            onClick={cancel}
-            className="cursor-pointer rounded-full bg-white/10 px-3 py-1.5 text-xs font-medium hover:bg-white/20"
-          >
-            {t("screenshot.cancel")}
-          </button>
+          <Button small onClick={cancel}>{t("screenshot.cancel")}</Button>
         </div>
         <RecordingIndicator below />
       </>
@@ -456,7 +410,7 @@ function ScreenshotOverlay({ owner = "desktop" }: { owner?: OverlayOwner }) {
     <div
       {...IGNORE}
       data-testid="screenshot-region-overlay"
-      className="fixed inset-0 select-none"
+      className="k fixed inset-0 select-none"
       style={{ zIndex: OVERLAY_Z, touchAction: "none", cursor: "crosshair" }}
       onContextMenu={(e) => e.preventDefault()}
       onPointerDown={(e) => {
@@ -494,24 +448,15 @@ function ScreenshotOverlay({ owner = "desktop" }: { owner?: OverlayOwner }) {
       onPointerCancel={() => setDrag(null)}
     >
       {focus ? (
-        <div
-          className={`pointer-events-none fixed ${dragging ? "border border-white" : "border-2 border-[var(--coral-bright)]"}`}
-          style={{
-            left: focus.x,
-            top: focus.y,
-            width: focus.width,
-            height: focus.height,
-            // The dimming IS the shadow: everything but the selection goes dark.
-            boxShadow: "0 0 0 200vmax rgba(0, 0, 0, 0.5)",
-          }}
-        />
+        // Everything but the selection goes dark: the dimming is its shadow.
+        <div className="ss-area pointer-events-none fixed" data-drag={dragging ? "" : undefined} data-window={dragging ? undefined : ""} style={{ left: focus.x, top: focus.y, width: focus.width, height: focus.height }} />
       ) : (
-        <div className="pointer-events-none fixed inset-0 bg-black/50" />
+        <div className="ss-dim pointer-events-none fixed inset-0" />
       )}
 
       {dragging && dragRect && (
         <div
-          className="pointer-events-none fixed rounded-md bg-black/80 px-2 py-1 font-mono text-xs tabular-nums text-white shadow"
+          className="ss-measure pointer-events-none fixed"
           data-testid="screenshot-region-size"
           style={{
             left: Math.min(Math.max(dragRect.x, 4), Math.max(4, viewport.width - 110)),
@@ -522,19 +467,9 @@ function ScreenshotOverlay({ owner = "desktop" }: { owner?: OverlayOwner }) {
         </div>
       )}
 
-      <div
-        className="pointer-events-none fixed left-1/2 top-4 flex max-w-[calc(100vw-24px)] -translate-x-1/2 items-center gap-3 rounded-2xl border border-white/15 bg-[var(--bg-elevated)] py-1.5 pl-4 pr-1.5 text-sm text-white shadow-lg"
-        role="status"
-      >
-        <span className="min-w-0">{t("screenshot.regionHint")}</span>
-        <button
-          type="button"
-          onClick={cancel}
-          className="pointer-events-auto shrink-0 cursor-pointer rounded-full bg-white/10 px-3 py-1.5 text-xs font-medium hover:bg-white/20"
-          style={{ cursor: "pointer" }}
-        >
-          {t("screenshot.cancel")}
-        </button>
+      <div className="ss-pill pointer-events-none" style={{ top: 16 }} role="status">
+        <span>{t("screenshot.regionHint")}</span>
+        <Button small onClick={cancel} style={{ pointerEvents: "auto" }}>{t("screenshot.cancel")}</Button>
       </div>
     </div>
   );

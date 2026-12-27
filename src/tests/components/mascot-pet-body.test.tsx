@@ -393,7 +393,9 @@ describe("edition gating", () => {
     await waitFor(() => expect(crab.container.querySelector('img[src="/clawbox-crab.png"]')).toBeTruthy());
     const crabShell = crab.container.querySelector('[data-mascot="crab"]') as HTMLElement;
     expect(crabShell.style.zIndex).toBe("10001");
-    expect(crabShell.style.pointerEvents).toBe("auto");
+    // Its box hangs over the shelf: at `auto` it took the clicks on the tray under it.
+    expect(crabShell.style.pointerEvents).toBe("none");
+    expect((crab.container.querySelector('img[src="/clawbox-crab.png"]') as HTMLElement).style.pointerEvents).toBe("auto");
   });
 
   it("keeps one vertical convention: bottom is the ground line, always", async () => {

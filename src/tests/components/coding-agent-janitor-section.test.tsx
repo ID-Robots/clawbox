@@ -104,13 +104,17 @@ describe("CodingAgentJanitorSection", () => {
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("plan=1"))).toBe(true);
   });
 
-  it("cleans now and says what it did", async () => {
+  it("asks before it cleans, then cleans and says what it did", async () => {
     render(<CodingAgentJanitorSection />);
     const clean = await screen.findByTestId("coding-agent-janitor-clean");
     await waitFor(() => expect((clean as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(clean);
+    // What will happen is read out with the question.
+    expect(screen.getByRole("alertdialog")).toHaveAccessibleDescription(t("codingAgent.app.cleanAbout"));
+    expect(posts).not.toContainEqual({ action: "clean" });
+    fireEvent.click(screen.getByTestId("coding-agent-janitor-clean-yes"));
     const result = await screen.findByTestId("coding-agent-janitor-result");
-    expect(result.textContent).toBe(t("codingAgent.janitorResult", { removed: 1, trashed: 0, pruned: 0, kept: 2, size: "2.0 KB" }));
+    expect(result).toHaveTextContent(t("codingAgent.janitorResult", { removed: 1, trashed: 0, pruned: 0, kept: 2, size: "2.0 KB" }));
     expect(posts).toContainEqual({ action: "clean" });
   });
 
@@ -132,6 +136,7 @@ describe("CodingAgentJanitorSection", () => {
     const clean = await screen.findByTestId("coding-agent-janitor-clean");
     await waitFor(() => expect((clean as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(clean);
+    fireEvent.click(screen.getByTestId("coding-agent-janitor-clean-yes"));
     expect(await screen.findByText(translations.en["codingAgent.janitorBusy"])).toBeTruthy();
   });
 });

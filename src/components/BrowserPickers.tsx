@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "@/lib/i18n";
 import { browserErrorText, runBrowserAction, saveBrowserSetup } from "@/lib/browser-actions";
-import StatusMessage from "./StatusMessage";
-import { BTN_PRIMARY, BTN_SECONDARY, CARD, FIELD } from "./coding-agent-ui";
+import { Button, Field, Fold, Icon, Note, Row, Section, Tag } from "./kit";
+import "./browser/browser.css";
 
 /**
  * Settings → Browser's pickers: WHICH browser opens on the box's screen, and
@@ -66,8 +66,18 @@ export interface BrowserChoicesView {
   vault?: { extensionDir: string | null; extensionId: string | null; inProfile: boolean };
 }
 
-const ROW = "flex items-start gap-3 rounded-lg px-3 py-2.5 border border-white/[0.06] bg-black/20";
-const PILL = "ml-2 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold align-middle";
+type Picked = "browser" | "session";
+
+/** One radio of a list whose rows say more than a word: a kit pick with tags beside the name and lines under it. */
+function Choice({ group, name, tags, lines, testId, pickable, checked, offered, spinning, where, onPick }: { group: string; name: string; tags: ReactNode; lines: ReactNode; testId: string; /** Not greyed: it could be picked now or after this save. */ offered: boolean; pickable: boolean; checked: boolean; spinning: boolean; where?: string; onPick: () => void }) {
+  return (
+    <label className="k-pick" data-off={offered ? undefined : ""} data-testid={testId} title={where}>
+      <input type="radio" name={group} checked={checked} disabled={!pickable} onChange={onPick} />
+      <span className="k-row-text"><span className="k-row-label">{name}<span className="br-tags">{tags}</span></span><span className="k-row-help">{lines}</span></span>
+      {spinning && <Icon name="" spin />}
+    </label>
+  );
+}
 
 /** `reloadKey`: a change lists the browsers again, keeping what the owner sees (a pick's restart offer). */
 export default function BrowserPickers({ onChanged, reloadKey }: { onChanged: () => void; reloadKey?: string }) {
@@ -75,9 +85,12 @@ export default function BrowserPickers({ onChanged, reloadKey }: { onChanged: ()
   const [data, setData] = useState<BrowserChoicesView | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // Said under the list it is about: the sessions are folded, and a page's end is far from either.
+  const [error, setError] = useState<{ at: Picked; says: string } | null>(null);
   // After a pick: it waits for the next start, and whether this browser is ClawBox's to restart.
-  const [saved, setSaved] = useState<{ restartOffered: boolean; port: number | null } | null>(null);
+  const [saved, setSaved] = useState<{ at: Picked; restartOffered: boolean; port: number | null } | null>(null);
+  /** Folded until the owner opens it, unless the profile in use has something to say. */
+  const [sessionsOpen, setSessionsOpen] = useState<boolean | null>(null);
   // The custom folder as typed; null until the owner touches the field.
   const [customDraft, setCustomDraft] = useState<string | null>(null);
 
@@ -100,7 +113,7 @@ export default function BrowserPickers({ onChanged, reloadKey }: { onChanged: ()
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load, reloadKey]);
+  useEffect(() => { void (async () => { await load(); })(); }, [load, reloadKey]);
 
   // While a new box's own Chrome install runs, read the list again until it
   // ends — Chrome landing comes before its selection — bounded (the job's own
@@ -121,13 +134,14 @@ export default function BrowserPickers({ onChanged, reloadKey }: { onChanged: ()
     setError(null);
     const result = await saveBrowserSetup(patch);
     setBusy(null);
+    const at: Picked = patch.profileDir !== undefined ? "session" : "browser";
     if (!result.ok) {
-      setError(browserErrorText(t, result, "browser.settings.saveFailed"));
+      setError({ at, says: browserErrorText(t, result, "browser.settings.saveFailed") });
       return;
     }
     // The port a session brought with it: the one its open browser answers on.
     const port = patch.profileDir && typeof result.portTaken === "number" ? result.portTaken : null;
-    setSaved({ restartOffered: result.restartOffered === true, port });
+    setSaved({ at, restartOffered: result.restartOffered === true, port });
     if (patch.profileDir !== undefined) setCustomDraft(null);
     await load();
     onChanged();
@@ -139,7 +153,7 @@ export default function BrowserPickers({ onChanged, reloadKey }: { onChanged: ()
     const result = await runBrowserAction("restart-browser");
     setBusy(null);
     if (!result.ok) {
-      setError(browserErrorText(t, result));
+      setError({ at: saved?.at ?? "browser", says: browserErrorText(t, result) });
       return;
     }
     setSaved(null);
@@ -153,7 +167,7 @@ export default function BrowserPickers({ onChanged, reloadKey }: { onChanged: ()
     const result = await runBrowserAction("install-chrome");
     setBusy(null);
     if (!result.ok) {
-      setError(browserErrorText(t, result, "browser.picker.chromeInstallFailed"));
+      setError({ at: "browser", says: browserErrorText(t, result, "browser.picker.chromeInstallFailed") });
       return;
     }
     await load();
@@ -161,7 +175,7 @@ export default function BrowserPickers({ onChanged, reloadKey }: { onChanged: ()
   };
 
   if (!data) {
-    return loadFailed ? <StatusMessage type="error" message={t("browser.picker.loadFailed")} /> : null;
+    return loadFailed ? <Note tone="bad" title={t("browser.picker.loadFailed")} action={<Button small icon="refresh" onClick={() => { setLoadFailed(false); void load(); }} testId="browser-pickers-retry">{t("browser.picker.tryAgain")}</Button>} /> : null;
   }
 
   const lockedBrowser = data.locked.executable;
@@ -179,221 +193,127 @@ export default function BrowserPickers({ onChanged, reloadKey }: { onChanged: ()
   const chromeAutoFailed = !!defaultInstall && defaultInstall.outcome !== "installing"
     && data.browsers.some((b) => b.path === null && b.inUse);
 
+  /** Two programs of one name are told apart by where they are; otherwise the path is under "For the technically minded". */
+  const twin = (b: BrowserChoiceView) => data.browsers.filter((other) => other.label === b.label).length > 1;
+  const usual = <Tag>{t("browser.picker.default")}</Tag>;
+  const openWords = (x: BrowserSessionView) => (x.open ? x.debugPort !== null ? t("browser.picker.sessionOpenDebug", { port: x.debugPort }) : t("browser.picker.sessionOpen") : t("browser.picker.sessionClosed"));
+  const sessionName = (x: BrowserSessionView) => (x.kind === "default" ? t("browser.picker.sessionOwn") : x.kind === "custom" ? t("browser.picker.sessionCustom") : x.name);
+  /** This profile is open in a browser the assistant cannot reach: Open would do nothing until it is closed. */
+  const stuck = !!inUseSession && inUseSession.kind !== "default" && inUseSession.open && inUseSession.debugPort === null;
+  const answer = (at: Picked) => (
+    <>
+      {saved?.at === at && (
+        <Note tone="good" title={t("browser.picker.appliesNextStart")} testId="browser-picker-saved" action={saved.restartOffered && <Button small onClick={() => void restart()} disabled={busy !== null} busy={busy === "restart"} testId="browser-picker-restart">{t(busy === "restart" ? "browser.picker.restarting" : "browser.picker.restartNow")}</Button>}>
+          {saved.port !== null ? t("browser.picker.sessionPortTaken", { port: saved.port }) : undefined}
+        </Note>
+      )}
+      {error?.at === at && <Note tone="bad" title={error.says} testId="browser-picker-refused" />}
+    </>
+  );
+
   return (
-    <div className="space-y-5" data-testid="browser-pickers">
-      <div className={CARD} data-testid="browser-picker">
-        <h3 className="text-xs font-semibold text-[var(--text-primary)]">{t("browser.picker.title")}</h3>
-        <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">{t("browser.picker.hint")}</p>
-        {lockedBrowser && (
-          <p className="mt-2 text-[11px] leading-relaxed text-amber-400" data-testid="browser-picker-locked">
-            {t("browser.picker.locked", { key: "CLAWBOX_BROWSER_EXECUTABLE" })}
-          </p>
-        )}
-        <div className="mt-3 space-y-2" role="radiogroup" aria-label={t("browser.picker.title")}>
+    <div className="br-pickers" data-testid="browser-pickers">
+      <Section title={t("browser.picker.title")} about={t("browser.picker.hint")} testId="browser-picker">
+        {lockedBrowser && <p className="br-line" data-tone="warn" data-testid="browser-picker-locked">{t("browser.picker.locked", { key: "CLAWBOX_BROWSER_EXECUTABLE" })}</p>}
+        <div role="radiogroup" aria-label={t("browser.picker.title")}>
           {data.browsers.map((b) => {
             const id = b.path ?? "default";
-            const name = b.path === null ? t("browser.picker.clawboxChromium") : b.label ?? t("browser.picker.configured");
             return (
-              <label key={id} className={`${ROW} ${b.usable && !lockedBrowser ? "cursor-pointer" : "opacity-60"}`} data-testid={`browser-choice-${id}`}>
-                <input
-                  type="radio"
-                  name="browser-choice"
-                  className="mt-0.5 accent-[var(--coral-bright)]"
-                  checked={b.inUse}
-                  disabled={!b.usable || lockedBrowser || busy !== null}
-                  onChange={() => void pick({ executable: b.path }, `browser:${id}`)}
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="text-xs font-medium text-[var(--text-primary)]">{name}</span>
-                  {b.path === null && <span className={`${PILL} bg-white/10 text-[var(--text-secondary)]`}>{t("browser.picker.default")}</span>}
-                  {b.inUse && <span className={`${PILL} bg-[var(--coral-bright)]/20 text-[var(--coral-bright)]`}>{t("browser.picker.inUse")}</span>}
-                  {b.version && <span className="block text-[11px] text-[var(--text-muted)]">{b.version}</span>}
-                  {b.binary && <span className="block font-mono text-[11px] text-[var(--text-muted)] truncate" title={b.binary}>{b.binary}</span>}
-                  {b.reason === "snap" && <span className="block text-[11px] text-amber-400">{t("browser.picker.snapUnusable")}</span>}
-                  {b.reason === "missing" && <span className="block text-[11px] text-amber-400">{t("browser.picker.missing")}</span>}
-                </span>
-                {busy === `browser:${id}` && (
-                  <span className="material-symbols-rounded motion-safe:animate-spin text-[var(--text-muted)]" style={{ fontSize: 16 }} aria-hidden="true">progress_activity</span>
+              <Choice
+                key={id} group="browser-choice" testId={`browser-choice-${id}`} name={b.path === null ? t("browser.picker.clawboxChromium") : b.label ?? t("browser.picker.configured")}
+                tags={b.path === null && usual} where={b.binary ?? undefined} checked={b.inUse} offered={b.usable && !lockedBrowser} pickable={b.usable && !lockedBrowser && busy === null} spinning={busy === `browser:${id}`}
+                onPick={() => void pick({ executable: b.path }, `browser:${id}`)}
+                lines={(
+                  <>
+                    {b.version}
+                    {b.binary && (twin(b) || !b.usable) && <span className="br-path">{b.binary}</span>}
+                    {b.reason === "snap" && <span className="br-why">{t("browser.picker.snapUnusable")}</span>}
+                    {b.reason === "missing" && <span className="br-why">{t("browser.picker.missing")}</span>}
+                  </>
                 )}
-              </label>
+              />
             );
           })}
         </div>
-        {vaultByHand && (
-          <div className="mt-3 rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2.5" data-testid="browser-picker-vault-by-hand">
-            <p className="text-[11px] font-medium text-[var(--text-secondary)]">{t("browser.picker.vaultByHandTitle")}</p>
-            <ol className="mt-1 list-decimal pl-4 text-[11px] leading-relaxed text-[var(--text-muted)] space-y-0.5">
-              <li>{t("browser.picker.vaultStep1")}</li>
-              <li>{t("browser.picker.vaultStep2")}</li>
-              <li>
-                {t("browser.picker.vaultStep3")}
-                <span className="block font-mono break-all text-[var(--text-secondary)]">{data.vault!.extensionDir}</span>
-              </li>
-            </ol>
-            <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">{t("browser.picker.vaultPinned")}</p>
-          </div>
-        )}
-        {brandedInUse && data.vault?.inProfile && (
-          <p className="mt-3 text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid="browser-picker-vault-loaded">{t("browser.picker.vaultLoaded")}</p>
-        )}
-        {chromeAutoFailed && (
-          <p className="mt-3 text-[11px] leading-relaxed text-amber-400" data-testid="browser-picker-chrome-default-failed">
-            {t("browser.picker.chromeAutoFailed", { reason: defaultInstall?.reason ?? t("browser.picker.chromeInstallFailed") })}
-          </p>
-        )}
         {/* Google Chrome, when it is not there: installed from Google's own
             repository by install.sh's step, where Google builds it. */}
         {data.chrome && !data.chrome.installed && (
-          <div className="mt-4 flex items-start justify-between gap-4 border-t border-[var(--border-subtle)] pt-4" data-testid="browser-picker-chrome">
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-[var(--text-secondary)]">{t("browser.picker.chromeMissing")}</p>
-              <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
-                {!data.chrome.archSupported
-                  ? t("browser.picker.chromeNoBuildArch", { arch: data.chrome.arch })
-                  : data.chrome.stepAvailable === false ? t("browser.picker.chromeStepMissing")
-                    : chromeAutoInstalling ? t("browser.picker.chromeAutoInstalling") : t("browser.picker.chromeInstallHint")}
-              </p>
-            </div>
+          <Row
+            label={t("browser.picker.chromeMissing")} testId="browser-picker-chrome" wrap
+            help={!data.chrome.archSupported
+              ? t("browser.picker.chromeNoBuildArch", { arch: data.chrome.arch })
+              : data.chrome.stepAvailable === false ? t("browser.picker.chromeStepMissing")
+                : chromeAutoInstalling ? t("browser.picker.chromeAutoInstalling") : t("browser.picker.chromeInstallHint")}
+          >
             {data.chrome.archSupported && data.chrome.stepAvailable !== false && !chromeAutoInstalling && (
-              <button
-                type="button"
-                className={BTN_PRIMARY}
-                onClick={() => void installChrome()}
-                disabled={busy !== null}
-                data-testid="browser-picker-install-chrome"
-              >
-                {busy === "install-chrome" ? t("browser.picker.chromeInstalling") : t("browser.picker.chromeInstall")}
-              </button>
+              <Button onClick={() => void installChrome()} disabled={busy !== null} busy={busy === "install-chrome"} testId="browser-picker-install-chrome">{t(busy === "install-chrome" ? "browser.picker.chromeInstalling" : "browser.picker.chromeInstall")}</Button>
             )}
-          </div>
+          </Row>
         )}
-      </div>
+      </Section>
+      {answer("browser")}
+      {chromeAutoFailed && <Note tone="warn" title={t("browser.picker.chromeAutoFailed", { reason: defaultInstall?.reason ?? t("browser.picker.chromeInstallFailed") })} testId="browser-picker-chrome-default-failed" live={false} />}
+      {vaultByHand && (
+        <Note title={t("browser.picker.vaultByHandTitle")} icon="extension" testId="browser-picker-vault-by-hand" live={false}>
+          <ol className="br-steps">
+            <li>{t("browser.picker.vaultStep1")}</li>
+            <li>{t("browser.picker.vaultStep2")}</li>
+            <li>{t("browser.picker.vaultStep3")}<span className="br-path">{data.vault!.extensionDir}</span></li>
+          </ol>
+          {t("browser.picker.vaultPinned")}
+        </Note>
+      )}
+      {brandedInUse && data.vault?.inProfile && <p className="k-help" data-testid="browser-picker-vault-loaded">{t("browser.picker.vaultLoaded")}</p>}
 
       {sessions.length > 0 && (
-        <div className={CARD} data-testid="browser-session-picker">
-          <h3 className="text-xs font-semibold text-[var(--text-primary)]">{t("browser.picker.sessionTitle")}</h3>
-          <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">{t("browser.picker.sessionHint")}</p>
-          {lockedSession && (
-            <p className="mt-2 text-[11px] leading-relaxed text-amber-400" data-testid="browser-session-locked">
-              {t("browser.picker.locked", { key: "CLAWBOX_BROWSER_PROFILE_DIR" })}
-            </p>
-          )}
-          {!lockedSession && data.locked.cdpPort && (
-            <p className="mt-2 text-[11px] leading-relaxed text-amber-400" data-testid="browser-session-port-locked">
-              {t("browser.picker.portLocked", { key: "CLAWBOX_BROWSER_CDP_PORT" })}
-            </p>
-          )}
-          <div className="mt-3 space-y-2" role="radiogroup" aria-label={t("browser.picker.sessionTitle")}>
+        <Fold title={t("browser.picker.sessionTitle")} about={inUseSession ? sessionName(inUseSession) : undefined} icon="account_circle" open={sessionsOpen ?? stuck} onToggle={setSessionsOpen} testId="browser-session-picker" buttonTestId="browser-session-fold">
+          <p className="br-line">{t("browser.picker.sessionHint")}</p>
+          {lockedSession && <p className="br-line" data-tone="warn" data-testid="browser-session-locked">{t("browser.picker.locked", { key: "CLAWBOX_BROWSER_PROFILE_DIR" })}</p>}
+          {!lockedSession && data.locked.cdpPort && <p className="br-line" data-tone="warn" data-testid="browser-session-port-locked">{t("browser.picker.portLocked", { key: "CLAWBOX_BROWSER_CDP_PORT" })}</p>}
+          <div role="radiogroup" aria-label={t("browser.picker.sessionTitle")}>
             {sessions.filter((x) => x.kind !== "custom").map((x) => {
               const id = x.path ?? "default";
-              const pickable = x.usable && !lockedSession && busy === null;
               return (
-                <label key={id} className={`${ROW} ${x.usable && !lockedSession ? "cursor-pointer" : "opacity-60"}`} data-testid={`browser-session-${x.kind === "default" ? "default" : x.name}`}>
-                  <input
-                    type="radio"
-                    name="browser-session"
-                    className="mt-0.5 accent-[var(--coral-bright)]"
-                    checked={x.inUse}
-                    disabled={!pickable}
-                    onChange={() => void pick({ profileDir: x.path }, `session:${id}`)}
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="text-xs font-medium text-[var(--text-primary)]">{x.kind === "default" ? t("browser.picker.sessionOwn") : x.name}</span>
-                    {x.kind === "default" && <span className={`${PILL} bg-white/10 text-[var(--text-secondary)]`}>{t("browser.picker.default")}</span>}
-                    {x.inUse && <span className={`${PILL} bg-[var(--coral-bright)]/20 text-[var(--coral-bright)]`}>{t("browser.picker.inUse")}</span>}
-                    <span className="block text-[11px] text-[var(--text-muted)]">
-                      {x.open
-                        ? x.debugPort !== null ? t("browser.picker.sessionOpenDebug", { port: x.debugPort }) : t("browser.picker.sessionOpen")
-                        : t("browser.picker.sessionClosed")}
-                    </span>
-                    <span className="block font-mono text-[11px] text-[var(--text-muted)] truncate" title={x.dir}>{x.dir}</span>
-                    {!x.usable && (
-                      <span className="block text-[11px] text-amber-400" data-testid={x.reason ? `browser-session-reason-${x.reason}` : undefined}>
-                        {x.reason === "chrome_default_profile" ? t("browser.picker.chromeDefaultProfile") : t("browser.picker.sessionUnusable")}
-                      </span>
-                    )}
-                  </span>
-                  {busy === `session:${id}` && (
-                    <span className="material-symbols-rounded motion-safe:animate-spin text-[var(--text-muted)]" style={{ fontSize: 16 }} aria-hidden="true">progress_activity</span>
+                <Choice
+                  key={id} group="browser-session" testId={`browser-session-${x.kind === "default" ? "default" : x.name}`} name={sessionName(x)} tags={x.kind === "default" && usual}
+                  checked={x.inUse} offered={x.usable && !lockedSession} pickable={x.usable && !lockedSession && busy === null} spinning={busy === `session:${id}`} onPick={() => void pick({ profileDir: x.path }, `session:${id}`)}
+                  lines={(
+                    <>
+                      {openWords(x)}
+                      <span className="br-path">{x.dir}</span>
+                      {!x.usable && <span className="br-why" data-testid={x.reason ? `browser-session-reason-${x.reason}` : undefined}>{t(x.reason === "chrome_default_profile" ? "browser.picker.chromeDefaultProfile" : "browser.picker.sessionUnusable")}</span>}
+                    </>
                   )}
-                </label>
+                />
               );
             })}
 
             {/* A folder of the owner's: typed, then saved — never on each keystroke. */}
-            <div className={ROW} data-testid="browser-session-custom">
-              <input
-                type="radio"
-                name="browser-session"
-                aria-label={t("browser.picker.sessionCustom")}
-                className="mt-0.5 accent-[var(--coral-bright)]"
-                checked={!!custom?.inUse}
-                disabled={lockedSession || busy !== null || customValue.trim() === ""}
-                onChange={() => void pick({ profileDir: customValue }, "session:custom")}
+            <div data-testid="browser-session-custom">
+              <Choice
+                group="browser-session" testId="browser-session-custom-pick" name={t("browser.picker.sessionCustom")} tags={null} checked={!!custom?.inUse} offered={!lockedSession} pickable={!lockedSession && busy === null && customValue.trim() !== ""} spinning={busy === "session:custom"}
+                onPick={() => void pick({ profileDir: customValue }, "session:custom")}
+                lines={(
+                  <>
+                    {custom && openWords(custom)}
+                    {/* A folder saved before Chrome's default was refused (a link to it, or one Chrome has not made yet). */}
+                    {custom?.reason === "chrome_default_profile" && <span className="br-why" data-testid="browser-session-reason-chrome_default_profile">{t("browser.picker.chromeDefaultProfile")}</span>}
+                  </>
+                )}
               />
-              <div className="min-w-0 flex-1">
-                <label htmlFor="browser-session-custom-path" className="text-xs font-medium text-[var(--text-primary)]">{t("browser.picker.sessionCustom")}</label>
-                {custom?.inUse && <span className={`${PILL} bg-[var(--coral-bright)]/20 text-[var(--coral-bright)]`}>{t("browser.picker.inUse")}</span>}
-                {custom && (
-                  <span className="block text-[11px] text-[var(--text-muted)]">
-                    {custom.open
-                      ? custom.debugPort !== null ? t("browser.picker.sessionOpenDebug", { port: custom.debugPort }) : t("browser.picker.sessionOpen")
-                      : t("browser.picker.sessionClosed")}
-                  </span>
-                )}
-                {/* A folder saved before Chrome's default was refused (a link to it, or one Chrome has not made yet). */}
-                {custom?.reason === "chrome_default_profile" && (
-                  <span className="block text-[11px] text-amber-400" data-testid="browser-session-reason-chrome_default_profile">{t("browser.picker.chromeDefaultProfile")}</span>
-                )}
-                <div className="mt-1.5 flex items-center gap-2">
-                  <input
-                    id="browser-session-custom-path"
-                    type="text"
-                    spellCheck={false}
-                    autoComplete="off"
-                    value={customValue}
-                    onChange={(e) => setCustomDraft(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter" && busy === null && customValue.trim() !== "") void pick({ profileDir: customValue }, "session:custom"); }}
-                    placeholder="~/.config/my-browser-profile"
-                    disabled={lockedSession || busy !== null}
-                    data-testid="browser-session-custom-path"
-                    className={`flex-1 min-w-0 font-mono text-base sm:text-xs ${FIELD}`}
-                  />
-                  <button
-                    type="button"
-                    className={BTN_SECONDARY}
-                    onClick={() => void pick({ profileDir: customValue }, "session:custom")}
-                    disabled={lockedSession || busy !== null || customValue.trim() === "" || (custom?.inUse && customValue === custom.dir)}
-                    data-testid="browser-session-custom-save"
-                  >
-                    {busy === "session:custom" ? t("browser.settings.saving") : t("browser.picker.sessionCustomSave")}
-                  </button>
-                </div>
-                <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">{t("browser.picker.sessionCustomHint")}</p>
+              <div className="br-own k-join">
+                <Field
+                  label={t("browser.picker.sessionCustom")} quiet type="text" spellCheck={false} autoComplete="off" value={customValue} placeholder="~/.config/my-browser-profile" disabled={lockedSession || busy !== null} help={t("browser.picker.sessionCustomHint")} testId="browser-session-custom-path"
+                  onChange={(e) => setCustomDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && busy === null && customValue.trim() !== "") void pick({ profileDir: customValue }, "session:custom"); }}
+                />
+                <Button onClick={() => void pick({ profileDir: customValue }, "session:custom")} disabled={lockedSession || busy !== null || customValue.trim() === "" || (custom?.inUse && customValue === custom.dir)} busy={busy === "session:custom"} testId="browser-session-custom-save">{t(busy === "session:custom" ? "browser.settings.saving" : "browser.picker.sessionCustomSave")}</Button>
               </div>
             </div>
           </div>
-          {inUseSession && inUseSession.kind !== "default" && inUseSession.open && inUseSession.debugPort === null && (
-            <p className="mt-3 text-[11px] leading-relaxed text-amber-400" data-testid="browser-session-open-hint">{t("browser.picker.sessionOpenHint")}</p>
-          )}
-        </div>
+          {stuck && <p className="br-line" data-tone="warn" data-testid="browser-session-open-hint">{t("browser.picker.sessionOpenHint")}</p>}
+          <div className="br-answer">{answer("session")}</div>
+        </Fold>
       )}
-
-      {saved && (
-        <div className={`${CARD} flex items-start justify-between gap-4`} role="status" data-testid="browser-picker-saved">
-          <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
-            {t("browser.picker.appliesNextStart")}
-            {saved.port !== null && <> {t("browser.picker.sessionPortTaken", { port: saved.port })}</>}
-          </p>
-          {saved.restartOffered && (
-            <button type="button" className={BTN_SECONDARY} onClick={() => void restart()} disabled={busy !== null} data-testid="browser-picker-restart">
-              {busy === "restart" ? t("browser.picker.restarting") : t("browser.picker.restartNow")}
-            </button>
-          )}
-        </div>
-      )}
-
-      {error && <StatusMessage type="error" message={error} />}
     </div>
   );
 }

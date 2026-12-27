@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "@/lib/i18n";
 import {
   DECISION_ID_RE,
@@ -21,13 +21,13 @@ import {
   type DecisionKind,
   type DecisionParams,
 } from "@/lib/coding-decision-state";
-import { BTN_PRIMARY, BTN_SECONDARY, CARD_SURFACE, FIELD, INSET_SURFACE, SECTION_LABEL } from "./coding-agent-ui";
 import { timeAgo } from "./clawkeep-ui";
+import { Button, Buttons, Fold, Icon, Note, Section, Tag } from "./kit";
 
 /**
  * The decision inbox (src/lib/coding-decisions.ts) — everything a Coding
- * Agent run or team waits on a person for — as the Coding Agent app's face,
- * and the desktop's top-right card for one entry (`CodingDecisionNotice`).
+ * Agent run or team waits on a person for — on the Coding Agent app's
+ * first page, and the desktop's top-right card for one entry (`CodingDecisionNotice`).
  *
  * WORDS. An entry the box wrote is worded here, in the owner's language, from
  * its `reason` and `params` (codingAgent.decisions.reason.<reason>, the
@@ -70,11 +70,8 @@ function worded(t: Translate, key: string, params: Record<string, string | numbe
 
 /** The slots a sentence may use: the entry's numbers and ids, and its run, team and task when it has them. */
 function slots(e: Wordable): Record<string, string | number> {
-  const out: Record<string, string | number> = { ...e.params };
-  if (e.runId) out.run = e.runId;
-  if (e.teamId) out.team = e.teamId;
-  if (e.taskId) out.task = e.taskId;
-  return out;
+  // The entry's own values last: a run or a team the app knows by name is called by it, not by its id.
+  return { ...(e.runId ? { run: e.runId } : {}), ...(e.teamId ? { team: e.teamId } : {}), ...(e.taskId ? { task: e.taskId } : {}), ...e.params };
 }
 
 /** What a box-authored entry asks, in the owner's language. */
@@ -207,22 +204,16 @@ const KIND_GLYPH: Record<DecisionKind, string> = {
   approval: "verified_user",
 };
 
-const APP_LOOK = {
-  primary: BTN_PRIMARY,
-  secondary: BTN_SECONDARY,
-  badge: "ml-1 rounded-full bg-white/20 px-1.5 py-px text-[10px] font-semibold uppercase tracking-wider",
-};
-
-/** The choices as buttons, in the entry's order: the recommended one first, filled and marked. */
+/** The choices as the desktop card's buttons, in the entry's order: the recommended one first, filled and marked. */
 function ChoiceButtons({
-  choices, busy, disabledIds, onChoose, testId, look = APP_LOOK,
+  choices, busy, disabledIds, onChoose, testId, look,
 }: {
   choices: DecisionChoice[];
   busy: boolean;
   disabledIds?: ReadonlySet<string>;
   onChoose: (choice: DecisionChoice) => void;
   testId: string;
-  look?: { primary: string; secondary: string; badge: string };
+  look: { primary: string; secondary: string; badge: string };
 }) {
   const { t } = useT();
   return (
@@ -276,9 +267,15 @@ export interface CodingDecisionInboxProps {
   approvalsReadAt?: number;
   /** A row was answered — here, or elsewhere first (`already`): the caller re-reads. */
   onApprovalAnswered?: (row: ApprovalRow, result: { choice: ApprovalChoice; already: boolean }) => void;
+  /** What a run, a team and a project are called, where the app still has them: a person is asked about a name, not an id. */
+  names?: { run?: (id: string) => string | null | undefined; team?: (id: string) => string | null | undefined; project?: (id: string) => string | null | undefined };
+  /** On a page of its own things: nothing is drawn while nothing waits and nothing was asked. */
+  quiet?: boolean;
+  /** What stands between the open questions and the ones already answered. */
+  children?: ReactNode;
 }
 
-type Note = "already" | Refusal;
+type Said = "already" | Refusal;
 
 let ticks = 0;
 /** The order a read's issue and an answer's return are compared in: counted, as two times off a coarse clock can be equal. */
@@ -296,7 +293,7 @@ interface ApprovalDone {
   left: boolean;
 }
 
-export default function CodingDecisionInbox({ decisions, readState = "ok", canAnswer = true, onRefused, onRetry, focusId = null, onAnswered, onOpenRun, onOpenTeam, onOpenProject, approvals, approvalsFailed, approvalsReadAt = 0, onApprovalAnswered }: CodingDecisionInboxProps) {
+export default function CodingDecisionInbox({ decisions, readState = "ok", canAnswer = true, onRefused, onRetry, focusId = null, onAnswered, onOpenRun, onOpenTeam, onOpenProject, approvals, approvalsFailed, approvalsReadAt = 0, onApprovalAnswered, names, quiet, children }: CodingDecisionInboxProps) {
   const { t } = useT();
   const [approvalBusy, setApprovalBusy] = useState<Record<string, ApprovalChoice>>({});
   const [approvalFailed, setApprovalFailed] = useState<Record<string, { error: string | null; code: string | null }>>({});
@@ -346,7 +343,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
   // that left before it: an entry closed HERE is not drawn open again by it.
   const [answeredHere, setAnsweredHere] = useState<Record<string, DecisionEntry>>({});
   const [busy, setBusy] = useState<Record<string, boolean>>({});
-  const [notes, setNotes] = useState<Record<string, Note>>({});
+  const [notes, setNotes] = useState<Record<string, Said>>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const inFlight = useRef(new Set<string>());
 
@@ -361,7 +358,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
   const open = shown.filter((d) => d.status === "open").sort((a, b) => b.createdAt - a.createdAt);
   const closed = shown.filter((d) => d.status === "closed").sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0));
 
-  const focusRef = useRef<HTMLDivElement | null>(null);
+  const focusRef = useRef<HTMLLIElement | null>(null);
   // Also once the entry arrives: a handoff can land before the read that brings it.
   const focusLoaded = focusId !== null && shown.some((d) => d.id === focusId);
   useEffect(() => {
@@ -391,44 +388,31 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
     onAnswered?.(decision);
   };
 
-  const refs = (entry: DecisionEntry) => (
-    (entry.runId || entry.teamId || entry.projectId) ? (
-      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-        {entry.runId && (
-          <button type="button" onClick={() => onOpenRun?.(entry.runId!)} data-testid="coding-decision-open-run" className="rounded-md bg-white/[0.06] px-2 py-0.5 font-mono text-[var(--text-secondary)] hover:bg-white/10 hover:text-white cursor-pointer">
-            {t("codingAgent.decisions.openRun", { id: entry.runId })}
-          </button>
-        )}
-        {entry.teamId && (
-          <button type="button" onClick={() => onOpenTeam?.(entry.teamId!)} data-testid="coding-decision-open-team" className="rounded-md bg-white/[0.06] px-2 py-0.5 font-mono text-[var(--text-secondary)] hover:bg-white/10 hover:text-white cursor-pointer">
-            {t("codingAgent.decisions.openTeam", { id: entry.teamId })}
-          </button>
-        )}
-        {entry.projectId && (
-          <button type="button" onClick={() => onOpenProject?.(entry.projectId!)} data-testid="coding-decision-open-project" className="rounded-md bg-white/[0.06] px-2 py-0.5 font-mono text-[var(--text-secondary)] hover:bg-white/10 hover:text-white cursor-pointer">
-            {t("codingAgent.decisions.openProject", { id: entry.projectId })}
-          </button>
-        )}
-      </div>
-    ) : null
-  );
+  /** The entry with its run and team called by what they are doing, in quotes, where the app knows. */
+  const named = (entry: DecisionEntry): DecisionEntry => {
+    const run = entry.runId && names?.run?.(entry.runId), team = entry.teamId && names?.team?.(entry.teamId);
+    return !run && !team ? entry : { ...entry, params: { ...entry.params, ...(run ? { run: t("codingAgent.app.quoted", { name: run }) } : {}), ...(team ? { team: t("codingAgent.app.quoted", { name: team }) } : {}) } };
+  };
+  /** What it is about: the run's, the team's and the project's own pages. */
+  const refs = (entry: DecisionEntry) => {
+    const go = [
+      entry.runId && { id: "run", icon: "smart_toy", to: () => onOpenRun?.(entry.runId!), says: names?.run?.(entry.runId) ? t("codingAgent.app.openTask") : t("codingAgent.decisions.openRun", { id: entry.runId }) },
+      entry.teamId && { id: "team", icon: "groups", to: () => onOpenTeam?.(entry.teamId!), says: names?.team?.(entry.teamId) ? t("codingAgent.app.openTeam") : t("codingAgent.decisions.openTeam", { id: entry.teamId }) },
+      entry.projectId && { id: "project", icon: "folder", to: () => onOpenProject?.(entry.projectId!), says: names?.project?.(entry.projectId) ?? t("codingAgent.decisions.openProject", { id: entry.projectId }) },
+    ].filter((x) => !!x);
+    return go.length > 0 && <div className="co-refs">{go.map((x) => <Button key={x.id} kind="quiet" small icon={x.icon} onClick={x.to} testId={`coding-decision-open-${x.id}`}>{x.says}</Button>)}</div>;
+  };
 
   /** What is asked: the box's sentence, or the run's own words marked as such. */
   const asked = (entry: DecisionEntry) => entry.askedBy === "agent" ? (
-    <div>
-      <div className="text-sm font-semibold text-[var(--text-primary)]">
-        {entry.runId ? t("codingAgent.decisions.agentAsksRun", { run: entry.runId }) : t("codingAgent.decisions.agentAsks")}
-      </div>
-      <div className={`${INSET_SURFACE} mt-1.5 px-3 py-2`} data-testid="coding-decision-agent-words">
-        <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">{t("codingAgent.decisions.agentWords")}</div>
-        <div className="mt-1 whitespace-pre-wrap break-words text-sm text-[var(--text-secondary)]">{entry.ask}</div>
-      </div>
-    </div>
-  ) : (
-    <div className="text-sm font-semibold text-[var(--text-primary)]" data-testid="coding-decision-ask">
-      {decisionAskText(t, entry, entry.ask)}
-    </div>
-  );
+    <>
+      <strong>{entry.runId ? names?.run?.(entry.runId) ? t("codingAgent.app.taskAsks", { task: names.run(entry.runId)! }) : t("codingAgent.decisions.agentAsksRun", { run: entry.runId }) : t("codingAgent.decisions.agentAsks")}</strong>
+      <blockquote className="co-words" data-testid="coding-decision-agent-words">
+        <span className="k-small">{t("codingAgent.decisions.agentWords")}</span>
+        <span>{entry.ask}</span>
+      </blockquote>
+    </>
+  ) : <strong data-testid="coding-decision-ask">{decisionAskText(t, named(entry), entry.ask)}</strong>;
 
   const whoAnswered = (entry: DecisionEntry) => {
     const a = entry.answer;
@@ -438,248 +422,165 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
     if (a.via !== "assistant" || a.by !== "assistant") parts.push(t(`codingAgent.decisions.via.${a.via}`));
     return t("codingAgent.decisions.answeredBy", { who: parts.join(" · "), when: timeAgo(a.at, t) });
   };
+  const card = (entry: DecisionEntry, inside: ReactNode) => (
+    <li
+      key={entry.id} ref={entry.id === focusId ? focusRef : undefined} className="co-ask" data-testid="coding-decision-entry"
+      data-decision-id={entry.id} data-status={entry.status} data-focused={entry.id === focusId ? "true" : undefined}
+    >
+      <Icon name={KIND_GLYPH[entry.kind]} />
+      <div>{inside}</div>
+    </li>
+  );
+  const undone = (entry: DecisionEntry, says: string, testId?: string) => entry.outcome && !entry.outcome.ok && (
+    <Note tone="warn" live={false} title={says} testId={testId}>{entry.outcome.detail && <span className="k-small">{entry.outcome.detail}</span>}</Note>
+  );
 
-  const openCard = (entry: DecisionEntry) => {
+  const openCard = (entry: DecisionEntry, i: number) => {
     const isBusy = Boolean(busy[entry.id]);
     const draft = drafts[entry.id] ?? "";
-    const needsWords = new Set<string>(entry.freeText && !draft.trim() ? ["reply"] : []);
-    return (
-      <div
-        key={entry.id}
-        ref={entry.id === focusId ? focusRef : undefined}
-        data-testid="coding-decision-entry"
-        data-decision-id={entry.id}
-        data-status="open"
-        data-focused={entry.id === focusId ? "true" : undefined}
-        className={`${CARD_SURFACE} p-4 ${entry.id === focusId ? "ring-1 ring-[var(--coral-bright)]" : ""}`}
-      >
-        <div className="flex items-start gap-3">
-          <span className="material-symbols-rounded shrink-0 text-[var(--coral-bright)]" style={{ fontSize: 20 }} aria-hidden="true">{KIND_GLYPH[entry.kind]}</span>
-          <div className="min-w-0 flex-1">
-            {asked(entry)}
-            {entry.unblocks && <div className="mt-1 text-xs text-[var(--text-muted)]" data-testid="coding-decision-unblocks">{unblocksText(t, entry)}</div>}
-            {refs(entry)}
-            <div className="mt-1 text-[11px] text-[var(--text-muted)]">{t("codingAgent.decisions.askedAgo", { when: timeAgo(entry.createdAt, t) })}</div>
-          </div>
-        </div>
-        {entry.outcome && !entry.outcome.ok && (
-          <div className="mt-3 text-xs text-amber-300" data-testid="coding-decision-outcome-failed">
-            {t("codingAgent.decisions.outcomeFailed")}
-            {entry.outcome.detail && <span className="block text-[var(--text-muted)]">{entry.outcome.detail}</span>}
-          </div>
-        )}
+    return card(entry, (
+      <>
+        {asked(entry)}
+        {entry.unblocks && <p className="k-help" data-testid="coding-decision-unblocks">{unblocksText(t, named(entry))}</p>}
+        <p className="k-small">{t("codingAgent.decisions.askedAgo", { when: timeAgo(entry.createdAt, t) })}</p>
+        {refs(entry)}
+        {undone(entry, t("codingAgent.decisions.outcomeFailed"), "coding-decision-outcome-failed")}
         {canAnswer && entry.freeText && (
-          <label className="mt-3 block">
-            <span className="text-[11px] text-[var(--text-muted)]">{t("codingAgent.decisions.replyLabel")}</span>
-            <textarea
-              value={draft}
-              onChange={(e) => setDrafts((d) => ({ ...d, [entry.id]: e.target.value }))}
-              maxLength={MAX_DECISION_ANSWER_CHARS}
-              rows={3}
-              disabled={isBusy}
-              placeholder={t("codingAgent.decisions.replyPlaceholder")}
-              data-testid="coding-decision-reply"
-              className={`${FIELD} mt-1 w-full resize-y`}
-            />
+          <label className="k-field">
+            <span className="k-field-label">{t("codingAgent.decisions.replyLabel")}</span>
+            <span className="k-box"><textarea
+              value={draft} rows={3} maxLength={MAX_DECISION_ANSWER_CHARS} disabled={isBusy} placeholder={t("codingAgent.decisions.replyPlaceholder")}
+              onChange={(e) => setDrafts((d) => ({ ...d, [entry.id]: e.target.value }))} data-testid="coding-decision-reply"
+            /></span>
           </label>
         )}
-        {canAnswer ? (
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <ChoiceButtons choices={entry.choices} busy={isBusy} disabledIds={needsWords} onChoose={(c) => void answer(entry, c)} testId="coding-decision-choice" />
-          </div>
-        ) : (
-          <div className="mt-3 text-xs text-[var(--text-muted)]" data-testid="coding-decision-owner-answers">{t("codingAgent.decisions.ownerAnswers")}</div>
-        )}
-        {notes[entry.id] && notes[entry.id] !== "already" && (
-          <div className="mt-2 text-xs text-red-300" role="alert" data-testid="coding-decision-failed">{t(REFUSAL_TEXT[notes[entry.id] as Refusal])}</div>
-        )}
-      </div>
-    );
+        {!canAnswer ? <p className="k-help" data-testid="coding-decision-owner-answers">{t("codingAgent.decisions.ownerAnswers")}</p> : <Buttons>
+          {/* One orange button on the page: the recommended answer of the question asked last. */}
+          {entry.choices.map((choice) => (
+            <Button
+              key={choice.id} kind={choice.recommended ? (i === 0 ? "main" : "key") : choice.id === "reply" ? "key" : "quiet"} disabled={isBusy || (choice.id === "reply" && Boolean(entry.freeText) && !draft.trim())}
+              onClick={() => void answer(entry, choice)} testId={`coding-decision-choice-${choice.id}`} data-recommended={choice.recommended ? "true" : undefined}
+            >
+              {decisionChoiceLabel(t, choice)}{choice.recommended && <span className="co-best" data-testid="coding-decision-recommended">{t("recommended")}</span>}
+            </Button>
+          ))}
+        </Buttons>}
+        {notes[entry.id] && notes[entry.id] !== "already" && <Note tone="bad" title={t(REFUSAL_TEXT[notes[entry.id] as Refusal])} testId="coding-decision-failed" />}
+      </>
+    ));
   };
 
   const closedCard = (entry: DecisionEntry) => {
     const chosen = entry.answer ? entry.choices.find((c) => c.id === entry.answer!.choiceId) : undefined;
     const by = whoAnswered(entry);
-    return (
-      <div
-        key={entry.id}
-        ref={entry.id === focusId ? focusRef : undefined}
-        data-testid="coding-decision-entry"
-        data-decision-id={entry.id}
-        data-status="closed"
-        data-focused={entry.id === focusId ? "true" : undefined}
-        className={`${CARD_SURFACE} p-4 opacity-90 ${entry.id === focusId ? "ring-1 ring-[var(--coral-bright)]" : ""}`}
-      >
-        <div className="flex items-start gap-3">
-          <span className="material-symbols-rounded shrink-0 text-[var(--text-muted)]" style={{ fontSize: 20 }} aria-hidden="true">{KIND_GLYPH[entry.kind]}</span>
-          <div className="min-w-0 flex-1">
-            {asked(entry)}
-            {refs(entry)}
-            {notes[entry.id] === "already" && (
-              <div className="mt-2 text-xs text-[var(--text-secondary)]" data-testid="coding-decision-already">{t("codingAgent.decisions.already")}</div>
-            )}
-            {notes[entry.id] === "notOpen" && (
-              <div className="mt-2 text-xs text-[var(--text-secondary)]" data-testid="coding-decision-not-open">{t(REFUSAL_TEXT.notOpen)}</div>
-            )}
-            {entry.closedReason === "superseded" ? (
-              <div className="mt-2 text-xs text-[var(--text-muted)]" data-testid="coding-decision-superseded">
-                {t("codingAgent.decisions.superseded", { when: timeAgo(entry.closedAt ?? entry.createdAt, t) })}
-              </div>
-            ) : (
-              <div className="mt-2 text-xs" data-testid="coding-decision-answer">
-                {chosen && <div className="font-semibold text-[var(--text-primary)]">{t("codingAgent.decisions.chose", { choice: decisionChoiceLabel(t, chosen) })}</div>}
-                {entry.answer?.text && (
-                  <div className={`${INSET_SURFACE} mt-1 px-3 py-2 whitespace-pre-wrap break-words text-[var(--text-secondary)]`}>{entry.answer.text}</div>
-                )}
-                {by && <div className="mt-1 text-[var(--text-muted)]" data-testid="coding-decision-answered-by">{by}</div>}
-              </div>
-            )}
-            {entry.outcome && !entry.outcome.ok && (
-              <div className="mt-1 text-xs text-amber-300">
-                {t("codingAgent.decisions.outcomeNotDone")}
-                {entry.outcome.detail && <span className="block text-[var(--text-muted)]">{entry.outcome.detail}</span>}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-    );
+    return card(entry, (
+      <>
+        {asked(entry)}
+        {notes[entry.id] === "already" && <Note live title={t("codingAgent.decisions.already")} testId="coding-decision-already" />}
+        {notes[entry.id] === "notOpen" && <Note live title={t(REFUSAL_TEXT.notOpen)} testId="coding-decision-not-open" />}
+        {entry.closedReason === "superseded"
+          ? <p className="k-help" data-testid="coding-decision-superseded">{t("codingAgent.decisions.superseded", { when: timeAgo(entry.closedAt ?? entry.createdAt, t) })}</p>
+          : (
+            <div className="co-answer" data-testid="coding-decision-answer">
+              {chosen && <Tag tone="good">{t("codingAgent.decisions.chose", { choice: decisionChoiceLabel(t, chosen) })}</Tag>}
+              {entry.answer?.text && <blockquote className="co-words"><span>{entry.answer.text}</span></blockquote>}
+              {by && <span className="k-small" data-testid="coding-decision-answered-by">{by}</span>}
+            </div>
+          )}
+        {undone(entry, t("codingAgent.decisions.outcomeNotDone"))}
+        {refs(entry)}
+      </>
+    ));
   };
 
+  /** What another agent waits on: who, what it wants to do, whole, and the two answers. */
   const approvalCard = (row: ApprovalRow) => {
     const key = approvalKey(row);
     const kept = keptKeys.has(key);
     const busyChoice = approvalBusy[key];
     const exec = isCommandRow(row);
-    const failed = key in approvalFailed;
-    const failedDetail = approvalFailed[key]?.error;
     const unconfirmed = UNCONFIRMED_CODES.has(approvalFailed[key]?.code ?? "");
+    const failedDetail = approvalFailed[key]?.error;
     return (
-      <div key={key} data-testid="approval-row" data-source={row.source} data-approval-id={row.id} className={`${CARD_SURFACE} p-4`}>
-        <div className="flex items-start gap-3">
-          <span className="material-symbols-rounded shrink-0 text-[var(--coral-bright)]" style={{ fontSize: 20 }} aria-hidden="true">{exec || !isExecSource(row.source) ? APPROVAL_GLYPH[row.source] : KIND_GLYPH.approval}</span>
-          {/* Selectable, as the desktop around its windows is not: a kept e-mail is there to be copied. */}
-          <div className="min-w-0 flex-1 select-text">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--text-muted)]">
-              <span data-testid="approval-source" className="rounded-full bg-white/[0.08] px-2 py-px font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                {approvalSourceLabel(t, row.source)}
-              </span>
-              {row.agent && <span data-testid="approval-agent" className="font-semibold text-[var(--text-primary)] break-all">{row.agent}</span>}
-              <span data-testid="approval-when">{t("codingAgent.decisions.askedAgo", { when: timeAgo(row.createdAt, t) })}</span>
-            </div>
-            <div className="mt-1.5 text-xs text-[var(--text-muted)]">
-              {t(exec
-                ? "codingAgent.approvals.wants.exec"
-                : isExecSource(row.source)
-                  ? "codingAgent.approvals.wants.request"
-                  : row.source === "email-draft" ? "codingAgent.approvals.wants.emailDraft" : "codingAgent.approvals.wants.emailSend")}
-            </div>
-            {exec ? (
-              <pre data-testid="approval-action" className={`${INSET_SURFACE} mt-1 px-3 py-2 m-0 whitespace-pre-wrap break-words font-mono text-[13px] leading-relaxed text-[var(--text-primary)]`}>{row.action}</pre>
-            ) : (
-              <div data-testid="approval-action" className="mt-1 whitespace-pre-wrap break-words text-sm font-semibold text-[var(--text-primary)]">{row.action}</div>
-            )}
-            {row.detail && (
-              <details data-testid="approval-detail" open={kept || row.detailOpen === true} className="mt-2 text-xs">
-                <summary className="cursor-pointer select-none text-[var(--text-muted)] hover:text-[var(--text-secondary)]">{t("codingAgent.approvals.detail")}</summary>
-                <div className={`${INSET_SURFACE} mt-1 px-3 py-2 whitespace-pre-wrap break-words text-[var(--text-secondary)]`}>{row.detail}</div>
-              </details>
-            )}
-          </div>
-        </div>
-        {!kept && <div className="mt-3 flex flex-wrap items-center gap-2">
-          {/* Not offered for what the owner could not be shown whole: its detail says why. */}
-          {row.approvable !== false && (
-            <button
-              type="button"
-              onClick={() => void answerApproval(row, "approve")}
-              disabled={Boolean(busyChoice)}
-              data-testid="approval-approve"
-              className={`${BTN_PRIMARY} flex-1 @md:flex-none disabled:opacity-50 disabled:cursor-wait`}
-            >
-              {busyChoice === "approve" ? t("codingAgent.approvals.approving") : t("codingAgent.approvals.approve")}
-            </button>
+      <li key={key} className="co-ask" data-testid="approval-row" data-source={row.source} data-approval-id={row.id}>
+        <Icon name={exec || !isExecSource(row.source) ? APPROVAL_GLYPH[row.source] : KIND_GLYPH.approval} />
+        {/* Selectable, as the desktop around its windows is not: a kept e-mail is there to be copied. */}
+        <div className="select-text">
+          <span className="co-from">
+            <span data-testid="approval-source"><Tag>{approvalSourceLabel(t, row.source)}</Tag></span>
+            {row.agent && <strong data-testid="approval-agent">{row.agent}</strong>}
+            <span className="k-small" data-testid="approval-when">{t("codingAgent.decisions.askedAgo", { when: timeAgo(row.createdAt, t) })}</span>
+          </span>
+          <p className="k-help">
+            {t(exec
+              ? "codingAgent.approvals.wants.exec"
+              : isExecSource(row.source)
+                ? "codingAgent.approvals.wants.request"
+                : row.source === "email-draft" ? "codingAgent.approvals.wants.emailDraft" : "codingAgent.approvals.wants.emailSend")}
+          </p>
+          {exec ? <pre className="co-out co-whole" data-testid="approval-action">{row.action}</pre> : <strong className="co-lines-kept" data-testid="approval-action">{row.action}</strong>}
+          {row.detail && (
+            <details className="co-detail" data-testid="approval-detail" open={kept || row.detailOpen === true}>
+              <summary>{t("codingAgent.approvals.detail")}</summary>
+              <div className="co-words">{row.detail}</div>
+            </details>
           )}
-          <button
-            type="button"
-            onClick={() => void answerApproval(row, "reject")}
-            disabled={Boolean(busyChoice)}
-            data-testid="approval-reject"
-            className={`${BTN_SECONDARY} flex-1 @md:flex-none disabled:opacity-50 disabled:cursor-wait`}
-          >
-            {busyChoice === "reject" ? t("codingAgent.approvals.rejecting") : t("codingAgent.approvals.reject")}
-          </button>
-        </div>}
-        {failed && (
-          <div className={`mt-2 text-xs ${unconfirmed ? "text-amber-300" : "text-red-300"}`} role="alert" data-testid="approval-failed" data-unconfirmed={unconfirmed ? "true" : undefined}>
-            {t(unconfirmed ? "codingAgent.approvals.answerUnconfirmed" : "codingAgent.approvals.answerFailed")}
-            {failedDetail && <span className="block text-[var(--text-muted)]">{failedDetail}</span>}
-          </div>
-        )}
-      </div>
+          {!kept && <Buttons>
+            {/* Not offered for what the owner could not be shown whole: its detail says why. */}
+            {row.approvable !== false && <Button onClick={() => void answerApproval(row, "approve")} disabled={Boolean(busyChoice)} testId="approval-approve">{busyChoice === "approve" ? t("codingAgent.approvals.approving") : t("codingAgent.approvals.approve")}</Button>}
+            <Button kind="quiet" onClick={() => void answerApproval(row, "reject")} disabled={Boolean(busyChoice)} testId="approval-reject">{busyChoice === "reject" ? t("codingAgent.approvals.rejecting") : t("codingAgent.approvals.reject")}</Button>
+          </Buttons>}
+          {key in approvalFailed && (
+            <div className="co-wide" role="alert" data-testid="approval-failed" data-unconfirmed={unconfirmed ? "true" : undefined}>
+              <Note live={false} tone={unconfirmed ? "warn" : "bad"} title={t(unconfirmed ? "codingAgent.approvals.answerUnconfirmed" : "codingAgent.approvals.answerFailed")}>{failedDetail || undefined}</Note>
+            </div>
+          )}
+        </div>
+      </li>
     );
   };
-
   const doneLine = (done: ApprovalDone) => (
-    <div
-      key={done.key}
-      data-testid={done.already ? "approval-already" : "approval-done"}
-      data-source={done.row.source}
-      className={`${CARD_SURFACE} flex items-start gap-2 px-4 py-2.5 text-xs text-[var(--text-secondary)] opacity-90`}
-      role="status"
-    >
-      <span className="material-symbols-rounded shrink-0 text-[var(--text-muted)]" style={{ fontSize: 16 }} aria-hidden="true">
-        {done.already ? "info" : done.choice === "approve" ? "check_circle" : "block"}
-      </span>
-      <div className="min-w-0 flex-1">
-        <div className="font-semibold text-[var(--text-primary)]">
-          {done.already
-            ? t("codingAgent.approvals.answeredElsewhere")
-            : t(done.choice === "approve" ? "codingAgent.approvals.approved" : "codingAgent.approvals.rejected")}
-        </div>
-        <div className={`mt-0.5 truncate text-[var(--text-muted)] ${isCommandRow(done.row) ? "font-mono" : ""}`}>
-          {approvalSourceLabel(t, done.row.source)}{done.row.agent ? ` · ${done.row.agent}` : ""} · {done.row.action.split("\n")[0]}
-        </div>
+    <li key={done.key} className="co-ask" role="status" data-testid={done.already ? "approval-already" : "approval-done"} data-source={done.row.source}>
+      <Icon name={done.already ? "info" : done.choice === "approve" ? "check_circle" : "block"} />
+      <div>
+        <strong>{done.already
+          ? t("codingAgent.approvals.answeredElsewhere")
+          : t(done.choice === "approve" ? "codingAgent.approvals.approved" : "codingAgent.approvals.rejected")}</strong>
+        <p className={isCommandRow(done.row) ? "k-small k-mono" : "k-small"}>{approvalSourceLabel(t, done.row.source)}{done.row.agent ? ` · ${done.row.agent}` : ""} · {done.row.action.split("\n")[0]}</p>
       </div>
-    </div>
+    </li>
   );
-
+  const waiting = [...approvalKept, ...liveApprovals.filter((row) => !keptKeys.has(approvalKey(row)))].sort((a, b) => b.createdAt - a.createdAt);
   // "Nothing is waiting" only when every read worked and nothing is left.
   const nothingWaiting = open.length === 0 && liveApprovals.length === 0 && readState === "ok" && failedSources.length === 0;
 
+  const something = open.length > 0 || waiting.length > 0 || approvalDone.length > 0 || failedSources.length > 0 || readState === "failed";
+  if (quiet && !children && !something && closed.length === 0) return null;
+  // Which entry the answered fold opens for: the one pointed at, and the last one answered here.
+  const opensFor = [closed.find((d) => d.id === focusId)?.id, closed.find((d) => answeredHere[d.id])?.id].filter(Boolean).join(" ");
   return (
-    <div className="mt-1 flex flex-col gap-6 pb-6" data-testid="coding-decision-inbox">
-      <section className="flex flex-col gap-3" data-testid="coding-decision-open">
-        <h2 className={SECTION_LABEL}>{t("codingAgent.decisions.openHeading")}</h2>
-        {failedSources.length > 0 && (
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200" role="alert" data-testid="approvals-read-failed">
-            {t("codingAgent.approvals.sourcesFailed", {
+    <div className="co-stack" data-testid="coding-decision-inbox">
+      {(!quiet || something) && (
+        <Section title={t("codingAgent.decisions.openHeading")} testId="coding-decision-open">
+          {readState === "failed" && (
+            <div className="co-in"><Note tone="bad" title={t("codingAgent.decisions.readFailed")} testId="coding-decision-read-failed" action={<Button small onClick={() => onRetry?.()} testId="coding-decision-retry">{t("codingAgent.decisions.retry")}</Button>} /></div>
+          )}
+          {failedSources.length > 0 && (
+            <div className="co-in" role="alert" data-testid="approvals-read-failed"><Note live={false} tone="warn" title={t("codingAgent.approvals.sourcesFailed", {
               sources: failedSources.map((s) => t(`codingAgent.approvals.sourceName.${APPROVAL_SOURCE_KEY[s]}`)).join(", "),
-            })}
-          </div>
-        )}
-        {[...approvalKept, ...liveApprovals.filter((row) => !keptKeys.has(approvalKey(row)))].sort((a, b) => b.createdAt - a.createdAt).map(approvalCard)}
-        {approvalDone.map(doneLine)}
-        {readState === "failed" && (
-          <div className="flex items-center gap-3 text-sm text-red-300" role="alert" data-testid="coding-decision-read-failed">
-            <span>{t("codingAgent.decisions.readFailed")}</span>
-            <button type="button" onClick={() => onRetry?.()} data-testid="coding-decision-retry" className="rounded-md bg-white/[0.06] px-2 py-0.5 text-xs text-[var(--text-secondary)] hover:bg-white/10 hover:text-white cursor-pointer">
-              {t("codingAgent.decisions.retry")}
-            </button>
-          </div>
-        )}
-        {nothingWaiting
-          ? <p className="text-sm text-[var(--text-muted)]" data-testid="coding-decision-none">{t(approvals ? "codingAgent.approvals.noneOpen" : "codingAgent.decisions.noneOpen")}</p>
-          : open.map(openCard)}
-        {readState === "pending" && shown.length === 0 && liveApprovals.length === 0 && (
-          <p className="text-sm text-[var(--text-muted)]" role="status" data-testid="coding-decision-loading">{t("loading")}</p>
-        )}
-      </section>
+            })} /></div>
+          )}
+          {(waiting.length > 0 || approvalDone.length > 0 || open.length > 0) && <ul className="co-jobs">{waiting.map(approvalCard)}{approvalDone.map(doneLine)}{open.map(openCard)}</ul>}
+          {nothingWaiting && <p className="co-in k-help" data-testid="coding-decision-none">{t(approvals ? "codingAgent.approvals.noneOpen" : "codingAgent.decisions.noneOpen")}</p>}
+          {readState === "pending" && shown.length === 0 && liveApprovals.length === 0 && <p className="co-in k-help" role="status" data-testid="coding-decision-loading">{t("loading")}</p>}
+        </Section>
+      )}
+      {children}
       {closed.length > 0 && (
-        <section className="flex flex-col gap-3" data-testid="coding-decision-closed">
-          <h2 className={SECTION_LABEL}>{t("codingAgent.decisions.closedHeading")}</h2>
-          {closed.map(closedCard)}
-        </section>
+        // Opens by itself for the one just answered here, and for the one a card pointed at.
+        <Fold key={opensFor} keep open={opensFor !== ""} icon="inbox" title={t("codingAgent.decisions.closedHeading")} about={t("codingAgent.app.answered", { n: closed.length })} testId="coding-decision-closed">
+          <ul className="co-jobs">{closed.map(closedCard)}</ul>
+        </Fold>
       )}
     </div>
   );

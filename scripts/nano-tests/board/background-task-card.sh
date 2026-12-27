@@ -104,7 +104,7 @@ switch_runtime() {
       say "not ok - the harness swap to $target did not finish within its budget: $(printf '%s' "$last" | head -c 200)"
       return 1
     fi
-    SWITCHED_BY="the harness swap (Settings -> Harness -> Switch to)"
+    SWITCHED_BY="the harness swap (Settings -> Advanced -> Engine and permissions -> Switch to)"
   fi
   for _ in $(seq 1 36); do
     [ "$(active_runtime)" = "$target" ] && break
@@ -201,7 +201,7 @@ elif [ "$MEMORY_SOURCE" = cloud ]; then
     say "not ok - moving memory search onto the box (Memory Shard's \"On this box\") answered $(status_of "$r"): $(body_of "$r" | head -c 200)"
     exit 0
   fi
-  printf 'NOTE memory search embedded in the ClawBox AI cloud (%s), where Local AI offers no memory model; it is moved onto the box for the test\n' \
+  printf 'NOTE memory search embedded in the ClawBox AI cloud (%s), where Settings -> AI -> AI on this box offers no memory model; it is moved onto the box for the test\n' \
     "$([ "$MEMORY_OWNER_PICK" = True ] && echo "the owner's pick" || echo "the plan's default")"
 fi
 

@@ -98,11 +98,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("Settings → System → Device: a trial's password state that could not be read", () => {
+describe("Settings → Your password: a trial's password state that could not be read", () => {
   it("says so on the password card and asks again on Retry", async () => {
-    handoffSettingsSection("system");
+    handoffSettingsSection("password");
     render(<SettingsApp ui={ui} />);
-    const panel = await screen.findByRole("tabpanel", { name: "Device" });
+    const panel = await screen.findByRole("region", { name: "Your password" });
     const unread = await within(panel).findByTestId("trial-password-unread");
     expect(unread).toHaveTextContent("ClawBox could not check whether this trial still needs a password of yours.");
     expect(within(panel).queryByTestId("trial-password-hint")).toBeNull();
@@ -112,5 +112,24 @@ describe("Settings → System → Device: a trial's password state that could no
     await waitFor(() => expect(within(panel).queryByTestId("trial-password-unread")).toBeNull());
     expect(trialReads).toBe(2);
     expect(within(panel).queryByLabelText("Current password")).toBeNull();
+  });
+});
+
+describe("Settings → Your password: the confirm window", () => {
+  it("hides the new password again each time it opens", async () => {
+    trialReads = 1;
+    handoffSettingsSection("password");
+    render(<SettingsApp ui={ui} />);
+    fireEvent.change(await screen.findByLabelText("New password"), { target: { value: "correct-horse-9" } });
+    fireEvent.change(screen.getByLabelText("Confirm new password"), { target: { value: "correct-horse-9" } });
+    const ask = () => fireEvent.click(screen.getByRole("button", { name: translations.en["settings.security.updatePassword"] }));
+    ask();
+    fireEvent.click(await screen.findByRole("button", { name: translations.en["settings.security.revealPassword"] }));
+    expect(screen.getByText("correct-horse-9")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: translations.en["cancel"] }));
+    await waitFor(() => expect(screen.queryByText("correct-horse-9")).toBeNull());
+    ask();
+    await screen.findByRole("button", { name: translations.en["settings.security.revealPassword"] });
+    expect(screen.queryByText("correct-horse-9")).toBeNull();
   });
 });

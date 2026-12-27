@@ -40,6 +40,7 @@ import {
   parseFontFaces,
   fontFaceIsUsed,
   replaceCssUrls,
+  rootFindsHtml,
   rewriteFontFaces,
   sanitizeXml,
 } from "@/lib/screenshot/capture-css";
@@ -688,7 +689,7 @@ async function collectCss(doc: Document): Promise<string> {
       return media && media !== "all" ? `@media ${media}{${text}}` : text;
     }),
   );
-  return parts.filter(Boolean).join("\n");
+  return rootFindsHtml(parts.filter(Boolean).join("\n"));
 }
 
 function loadImage(url: string): Promise<HTMLImageElement> {

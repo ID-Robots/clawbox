@@ -173,7 +173,7 @@ async function setChatModelToClaude(extra: Record<string, unknown>): Promise<{ o
     return { ok: true };
   }
   const error = data.kind === "provider_disabled"
-    ? "Anthropic is switched off in Settings → Providers. Switch it on first."
+    ? "Anthropic is switched off in Settings → AI. Switch it on first."
     : data.error === "provider_unconfigured"
       ? "The chat found no Claude model to use. See the box's log."
       : typeof data.error === "string" && data.error.trim() ? data.error : "The chat's model could not be set.";

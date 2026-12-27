@@ -10,7 +10,8 @@ import { attachWebappKvBridge } from "@/lib/webapp-kv-bridge";
 import { attachWebappAiBridge } from "@/lib/webapp-ai-bridge";
 import TierUpgradeCelebration from "@/components/TierUpgradeCelebration";
 import WhatsNewCard from "@/components/WhatsNewCard";
-import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp, handoffCodingDecision, notifyCodingDecisionChanged } from "@/lib/ui-events";
+import { UPDATES_APP_ID, UPDATES_SECTION, updatesIntoSettings } from "@/lib/updates-in-settings";
+import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp, handoffSettingsSection, handoffCodingDecision, notifyCodingDecisionChanged } from "@/lib/ui-events";
 import { OPEN_AGENT_ROLE_CHAT_EVENT } from "@/lib/agent-roles";
 import { CodingDecisionNotice, DECISIONS_ROUTE, readDecisionNotice, type DecisionNoticeView } from "@/components/CodingDecisionInbox";
 // Not split off: the desktop reads its count for the icon's badge from the
@@ -59,6 +60,10 @@ import { webappRegistrationFlags, webappWindowLaunch, type InstalledMeta } from 
 import { SKILL_CHANGE_EVENT, announceSkillChange, installedAppRemovedDetail } from "@/lib/skill-change-message";
 import { APP_GLYPHS, apps, type AppDef } from "@/lib/desktop-apps";
 import { hiddenAppIdsForHarness, isInstalledAppVisible } from "@/lib/desktop-app-editions";
+import DeskGlyph, { DeskKeys, useDeskMenu } from "@/components/DeskGlyph";
+import MascotStage from "@/components/MascotStage";
+import { newLook } from "@/lib/look";
+import { pageReplySource } from "@/lib/chat-reply-suggestions";
 import { fetchSessionUser, mayUseOwnerApis, useMayUseOwnerApis, useSettledSessionUser } from "@/lib/use-session-user";
 import { useFollowSessionSwitch } from "@/lib/session-switch";
 import { KIOSK_PAGES_APP_ID, kioskPageTabs, openInKiosk, useKioskTabs } from "@/lib/kiosk-tabs-client";
@@ -156,7 +161,7 @@ const Mascot = dynamic(() => import("@/components/Mascot"), { ssr: false });
 function WindowLoading() {
   return (
     <div className="h-full flex items-center justify-center text-white/40" aria-busy="true">
-      <span className="material-symbols-rounded animate-spin" style={{ fontSize: 28 }}>progress_activity</span>
+      <DeskGlyph><span className="material-symbols-rounded animate-spin" style={{ fontSize: 28 }}>progress_activity</span></DeskGlyph>
     </div>
   );
 }
@@ -179,7 +184,6 @@ const PrimeRadiantApp = dynamic(() => import("@/components/PrimeRadiantApp"), { 
 const ScreenshotApp = dynamic(() => import("@/components/ScreenshotApp"), { ssr: false, loading: WindowLoading });
 const ClawdleApp = dynamic(() => import("@/components/ClawdleApp"), { ssr: false, loading: WindowLoading });
 const LiveActivityApp = dynamic(() => import("@/components/LiveActivityApp"), { ssr: false, loading: WindowLoading });
-const SystemUpdateApp = dynamic(() => import("@/components/SystemUpdateApp"), { ssr: false, loading: WindowLoading });
 const VaultApp = dynamic(() => import("@/components/VaultApp"), { ssr: false, loading: WindowLoading });
 const TerminalTabs = dynamic(() => import("@/components/TerminalTabs"), { ssr: false, loading: WindowLoading });
 const CodingAgentApp = dynamic(() => import("@/components/CodingAgentApp"), { ssr: false, loading: WindowLoading });
@@ -321,6 +325,7 @@ const PAIRING_NO_BOT_POLL_MS = 20_000;
 // `rowsPerColumn` without reaching into the component.
 const CELL_H = 110; // px — one icon cell, label included
 const TASKBAR_RESERVE = 72; // px kept clear at the bottom for the taskbar
+const HOME_SETTLE_MS = 450; // after the phone's home screen is uncovered: a keyboard on its way down has given the height back
 const PHONE_HOME_TOP_PX = 24; // px — the icon surface's top padding (`desktop-surface`)
 // The top-right notice column's distance from the screen's corner, on both
 // sides. Fixed: the column is never placed against the chat — it stands in the
@@ -416,7 +421,7 @@ function desktopIconElement(grid: HTMLElement | null, iconId: string): HTMLEleme
 
 // Inline SVG icons for each app
 function MIcon({ name, className = "", size = 24 }: { name: string; className?: string; size?: number }) {
-  return <span className={`material-symbols-rounded ${className}`} style={{ fontSize: size }}>{name}</span>;
+  return <DeskGlyph><span className={`material-symbols-rounded ${className}`} style={{ fontSize: size }}>{name}</span></DeskGlyph>;
 }
 
 function AppIcon({ id, size = "w-6 h-6" }: { id: string; size?: string }) {
@@ -662,8 +667,6 @@ const WindowContent = memo(function WindowContent({ app, meta, windowId, termina
       return <MemoryShardApp />;
     case "prime_radiant":
       return <PrimeRadiantApp />;
-    case "system_update":
-      return <SystemUpdateApp />;
     case "vault":
       return <VaultApp />;
     case "browser":
@@ -859,6 +862,7 @@ const ChatTabWindow = memo(function ChatTabWindow({ entry, chatUser, orgMember, 
       chatUser={chatUser}
       orgMember={orgMember}
       terminal={terminal}
+      replySuggestions={pageReplySource()}
       onOpenSettingsSection={onOpenSettingsSection}
       floatingZIndex={entry.zIndex}
       windowSession={session}
@@ -1265,6 +1269,8 @@ function ChromeDesktopInner() {
   const [liveWallpaper, setLiveWallpaper] = useState<string | null>(null);
   // ─── Unified SQLite load on mount ───
   const prefsLoaded = useRef(false);
+  // The same, for what must wait to be drawn until the saved layout is known.
+  const [prefsRead, setPrefsRead] = useState(false);
   // The ids a shed removed from the saved list during this load, or null when
   // there was nothing to shed. Read by the icon-grid load below, which has to
   // drop their cells, and by the `desktop_apps` write, which records the version
@@ -1300,6 +1306,7 @@ function ChromeDesktopInner() {
       .then(r => r.json())
       .then((data: Record<string, unknown>) => {
         prefsLoaded.current = true;
+        setPrefsRead(true);
         // Wallpaper. A saved choice always wins; wallpaperChosen records that
         // one exists, so the harness default below can't overwrite it later —
         // the two answers arrive from different requests and either can land
@@ -1398,7 +1405,7 @@ function ChromeDesktopInner() {
           setChatOpen(true);
         }
       })
-      .catch(() => { prefsLoaded.current = true; });
+      .catch(() => { prefsLoaded.current = true; setPrefsRead(true); });
   }, [ownerApis]);
 
   // ─── Open windows, per user (TASK-1306) ───
@@ -1421,7 +1428,7 @@ function ChromeDesktopInner() {
     void loadDesktopState({ whoAmI: () => fetchSessionUser().then((u) => u?.username ?? null) }).then(({ user, state, resend }) => {
       if (!live) return;
       desktopSaverRef.current = createDesktopStateSaver({ user });
-      const restored: OpenWindow[] = state
+      const saved: OpenWindow[] = state
         ? restoreDesktopWindows(state, {
           viewport: { width: window.innerWidth, height: window.innerHeight, shelf: shelfHeight() },
           // A phone shows one window at a time, full screen: the desktop's
@@ -1429,6 +1436,8 @@ function ChromeDesktopInner() {
           clamp: window.innerWidth >= 768,
         })
         : [];
+      const { windows: restored, opened: updates } = updatesIntoSettings(saved);
+      if (updates) handoffSettingsSection(UPDATES_SECTION);
       lastSavedLayoutRef.current = resend ? null : desktopLayoutKey(snapshotDesktop(restored, { savedAt: 0 }));
       if (restored.length > 0) {
         const n = restored.length;
@@ -1909,7 +1918,16 @@ function ChromeDesktopInner() {
   const [gridDims, setGridDims] = useState({ cols: 10, cellW: 100, mobile: false, rowsPerColumn: 6, portrait: false, pageRows: 6, tabletChat: 0 });
   // The kiosk bar's room above the icons, and a trial box's banner's (0 without either).
   const kioskIconReserve = kioskBarInset + trialBannerInset;
+  // While the phone's home screen is behind the full-screen chat or an app
+  // (`homeCovered`, below) a new height is the keyboard's or the address
+  // bar's, and must not lay the icons out again under them.
+  const homeCoveredRef = useRef(false);
+  const measureGridRef = useRef<() => void>(() => {});
+  // On a phone icons travel to their cells only once one has been picked up:
+  // a grid laid out anew (the page loading, the phone turned) is just there.
+  const [iconsTravel, setIconsTravel] = useState(false);
   useEffect(() => {
+    let laidOutFor = 0;
     // The pointer is half of the tablet's rule: a convertible that loses its
     // keyboard becomes one without a resize.
     const coarse = typeof window.matchMedia === "function" ? window.matchMedia("(pointer: coarse)") : null;
@@ -1917,6 +1935,8 @@ function ChromeDesktopInner() {
       // The icons live on the main monitor (the viewport with one screen).
       const area = mainScreen();
       const w = area.width;
+      if (homeCoveredRef.current && w === laidOutFor) return;
+      laidOutFor = w;
       const cellW = w < 500 ? 85 : 100;
       const cols = Math.max(3, Math.floor(w / cellW));
       // On the laptop's kiosk the rows fit under the kiosk bar.
@@ -1931,6 +1951,7 @@ function ChromeDesktopInner() {
       );
     };
     update();
+    measureGridRef.current = update;
     window.addEventListener("resize", update);
     coarse?.addEventListener?.("change", update);
     return () => {
@@ -1997,6 +2018,9 @@ function ChromeDesktopInner() {
   // Reserved on the side the chat is docked to (TASK-3648).
   const chatRightInset = chatDockSide === "left" ? 0 : chatPanelInset;
   const chatLeftInset = chatDockSide === "left" ? chatPanelInset : 0;
+  // The new look (TASK-3907) leaves the desktop to a docked chat: the mascot is away while the chat stands in
+  // its strip, and until the saved layout says whether it does. A docked chat that is closed holds no strip.
+  const mascotAway = newLook && (!prefsRead || (chatOpen && chatPanelInset > 0));
   const [iconPositions, setIconPositions] = useState<IconLayout>({});
   const [draggingIcon, setDraggingIcon] = useState<string | null>(null);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
@@ -2241,6 +2265,7 @@ function ChromeDesktopInner() {
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; appId?: string; isGroup?: boolean } | null>(null);
 
   const ctxMenuOpenedAt = useRef(0);
+  const ctxMenuRef = useDeskMenu(ctxMenu);
   // Public app links (TASK-1478): the owner's only, and only for webapps.
   // `ownerApis`, the strict owner signal: a second user's desktop must not ask
   // for a route that answers them 403, nor be offered a link it cannot make.
@@ -2673,6 +2698,7 @@ function ChromeDesktopInner() {
   }, []);
 
   const handleIconDragStart = useCallback((appId: string, e: React.PointerEvent) => {
+    setIconsTravel(true);
     if (!isMobile) {
       e.preventDefault();
       e.stopPropagation();
@@ -3179,7 +3205,7 @@ function ChromeDesktopInner() {
     return visibleWindows.reduce((a, b) => (a.zIndex > b.zIndex ? a : b)).id;
   }, [openWindows, getAllApps]);
 
-  const openApp = useCallback((appId: string, forceNew = false, meta?: Record<string, string>) => {
+  const openApp = useCallback((asked: string, forceNew = false, meta?: Record<string, string>) => {
     // `maximize` is a request, not a property of the window: the record
     // keeps a nonce ChromeWindow maximizes on, and the rest of `meta` rides
     // with the window (a Terminal's command).
@@ -3187,6 +3213,11 @@ function ChromeDesktopInner() {
     const wantMaximized = maximize === "true";
     const maxNonce = wantMaximized ? { maximizeNonce: Date.now() } : {};
     const allApps = getAllApps();
+    // System Update is drawn once, in Settings: its icon, the launcher and
+    // every link to it open that page — where that app is this person's at all.
+    const updates = asked === UPDATES_APP_ID && allApps.some((a) => a.id === asked);
+    if (updates) handoffSettingsSection(UPDATES_SECTION);
+    const appId = updates ? "settings" : asked;
     const app = allApps.find((a) => a.id === appId);
     if (!app) return;
 
@@ -4459,6 +4490,39 @@ function ChromeDesktopInner() {
   // other app unmounts off screen as before (a Vault back at its PIN gate, an
   // app frame's bridge gone). A window that closes is let go.
   const phoneKeepId = phoneWindow?.appId === "files" ? phoneWindow.id : null;
+  // The phone's home screen out of sight: its icons keep the layout they have
+  // (`homeCoveredRef`), and under the full-screen chat the whole desktop keeps
+  // its height, so a keyboard moves nothing back there. Both are given back a
+  // moment after, with the keyboard gone.
+  const chatCovers = isMobile && chatOpen;
+  const homeCovered = isMobile && (chatOpen || phoneWindow !== null);
+  const desktopRootRef = useRef<HTMLDivElement>(null);
+  const homeSettleRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const rootSettleRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!homeCovered) return;
+    clearTimeout(homeSettleRef.current);
+    homeCoveredRef.current = true;
+    return () => {
+      homeSettleRef.current = setTimeout(() => { homeCoveredRef.current = false; measureGridRef.current(); }, HOME_SETTLE_MS);
+    };
+  }, [homeCovered]);
+  useLayoutEffect(() => {
+    const root = desktopRootRef.current;
+    if (!chatCovers || !root) return;
+    clearTimeout(rootSettleRef.current);
+    const width = window.innerWidth;
+    const release = () => { root.style.height = "100dvh"; root.style.flexShrink = ""; };
+    const onResize = () => { if (window.innerWidth !== width) release(); };
+    root.style.height = `${root.clientHeight}px`;
+    root.style.flexShrink = "0"; // the body is a column as tall as the screen, and would squeeze it
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      rootSettleRef.current = setTimeout(release, HOME_SETTLE_MS);
+    };
+  }, [chatCovers, setupChecked, setupRequired]);
+  useEffect(() => () => { clearTimeout(homeSettleRef.current); clearTimeout(rootSettleRef.current); }, []);
   const openWindowIds = openWindows.map((w) => w.id).join("\n");
   const [phoneKept, setPhoneKept] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => {
@@ -4480,11 +4544,12 @@ function ChromeDesktopInner() {
   const noticeTop = NOTICE_MARGIN + kioskBarInset + trialBannerInset + mainIns.top;
 
   if (!setupChecked || setupRequired) {
-    return <div className="bg-[var(--bg-deep)]" style={{ height: '100dvh' }} />;
+    return <div className="look-plain bg-[var(--bg-deep)]" style={{ height: '100dvh' }} />;
   }
 
   return (
     <div
+      ref={desktopRootRef}
       data-testid="desktop-root"
       className="relative overflow-hidden select-none"
       style={{ height: '100dvh' }}
@@ -4512,7 +4577,7 @@ function ChromeDesktopInner() {
               the card centred on the MAIN monitor over a row of monitors,
               not on the seam between two (`main-screen-scrim`). */}
           <div className="flex flex-col items-center gap-3 p-8 rounded-2xl border-2 border-dashed border-orange-500/60 bg-[#0d1117]/90">
-            <span className="material-symbols-rounded text-orange-400" style={{ fontSize: 48 }}>upload_file</span>
+            <DeskGlyph><span className="material-symbols-rounded text-orange-400" style={{ fontSize: 48 }}>upload_file</span></DeskGlyph>
             <span className="text-lg font-semibold text-white">{t("files.dropToUpload")}</span>
             <span className="text-sm text-white/50">{t("desktop.dropHint")}</span>
           </div>
@@ -4596,7 +4661,7 @@ function ChromeDesktopInner() {
               >
                 <div className="flex items-start gap-3 px-4 py-3">
                   <div className="w-9 h-9 rounded-full bg-orange-500/15 border border-orange-500/30 flex items-center justify-center shrink-0">
-                    <span className="material-symbols-rounded text-orange-400" style={{ fontSize: 20 }}>system_update</span>
+                    <DeskGlyph><span className="material-symbols-rounded text-orange-400" style={{ fontSize: 20 }}>system_update</span></DeskGlyph>
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="text-sm font-semibold text-white">{t("updateNotification.title")}</div>
@@ -4619,7 +4684,7 @@ function ChromeDesktopInner() {
                     className="pointer-events-auto w-7 h-7 flex items-center justify-center rounded-md text-white/40 hover:text-white hover:bg-white/10 transition-colors shrink-0 bg-transparent border-none cursor-pointer"
                     aria-label={t("updateNotification.dismiss")}
                   >
-                    <span className="material-symbols-rounded" style={{ fontSize: 18 }}>close</span>
+                    <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 18 }}>close</span></DeskGlyph>
                   </button>
                 </div>
                 <div className="pointer-events-auto flex items-center gap-2 px-4 pb-3">
@@ -4650,12 +4715,12 @@ function ChromeDesktopInner() {
                 <div
                   className="clawbox-notification-shield-blink w-9 h-9 rounded-full bg-green-500/15 border border-green-400/30 flex items-center justify-center shrink-0"
                 >
-                  <span
+                  <DeskGlyph><span
                     className="material-symbols-rounded clawbox-notification-shield-float text-green-300"
                     style={{ fontSize: 20 }}
                   >
                     shield
-                  </span>
+                  </span></DeskGlyph>
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-semibold text-white">{t("desktop.clawAiOfferTitle")}</div>
@@ -4668,7 +4733,7 @@ function ChromeDesktopInner() {
                   className="pointer-events-auto w-7 h-7 flex items-center justify-center rounded-md text-white/40 hover:text-white hover:bg-white/10 transition-colors shrink-0 bg-transparent border-none cursor-pointer"
                   aria-label={t("desktop.clawAiOfferDismiss")}
                 >
-                  <span className="material-symbols-rounded" style={{ fontSize: 18 }}>close</span>
+                  <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 18 }}>close</span></DeskGlyph>
                 </button>
               </div>
               <div className="px-4 pb-2">
@@ -4721,7 +4786,7 @@ function ChromeDesktopInner() {
               >
                 <div className="flex items-start gap-3 px-4 py-3">
                   <div className="w-9 h-9 rounded-full flex items-center justify-center shrink-0" style={{ background: `${accent}26`, border: `1px solid ${accent}4d` }}>
-                    <span className="material-symbols-rounded" style={{ fontSize: 20, color: accent }}>{glyph}</span>
+                    <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 20, color: accent }}>{glyph}</span></DeskGlyph>
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="text-sm font-semibold text-white">{title}</div>
@@ -4734,7 +4799,7 @@ function ChromeDesktopInner() {
                     className="pointer-events-auto w-7 h-7 flex items-center justify-center rounded-md text-white/40 hover:text-white hover:bg-white/10 transition-colors shrink-0 bg-transparent border-none cursor-pointer"
                     aria-label={t("codingAgent.noticeDismiss")}
                   >
-                    <span className="material-symbols-rounded" style={{ fontSize: 18 }}>close</span>
+                    <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 18 }}>close</span></DeskGlyph>
                   </button>
                 </div>
                 <div className="pointer-events-auto flex items-center gap-2 px-4 pb-3">
@@ -4750,7 +4815,7 @@ function ChromeDesktopInner() {
                     data-testid="coding-agent-notice-open"
                     className="flex-1 px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/15 text-white text-xs font-semibold transition-colors cursor-pointer border-none inline-flex items-center justify-center gap-1.5"
                   >
-                    <span className="material-symbols-rounded" style={{ fontSize: 14 }}>smart_toy</span>
+                    <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 14 }}>smart_toy</span></DeskGlyph>
                     {t(team ? "codingAgent.chatTeam.noticeOpen" : "codingAgent.noticeOpenRun")}
                   </button>
                 </div>
@@ -4784,7 +4849,7 @@ function ChromeDesktopInner() {
               >
                 <div className="flex items-start gap-3 px-4 py-3">
                   <div className="w-9 h-9 rounded-full bg-[#229ED9]/15 border border-[#229ED9]/30 flex items-center justify-center shrink-0">
-                    <span className="material-symbols-rounded text-[#5eb8e6]" style={{ fontSize: 20 }}>person_add</span>
+                    <DeskGlyph><span className="material-symbols-rounded text-[#5eb8e6]" style={{ fontSize: 20 }}>person_add</span></DeskGlyph>
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="text-sm font-semibold text-white">{t("desktop.telegramRequestTitle")}</div>
@@ -4797,7 +4862,7 @@ function ChromeDesktopInner() {
                     className="pointer-events-auto w-7 h-7 flex items-center justify-center rounded-md text-white/40 hover:text-white hover:bg-white/10 transition-colors shrink-0 bg-transparent border-none cursor-pointer"
                     aria-label={t("desktop.toast.dismiss")}
                   >
-                    <span className="material-symbols-rounded" style={{ fontSize: 18 }}>close</span>
+                    <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 18 }}>close</span></DeskGlyph>
                   </button>
                 </div>
                 <div className="pointer-events-auto flex items-center gap-2 px-4 pb-3">
@@ -4807,7 +4872,7 @@ function ChromeDesktopInner() {
                     disabled={!code || approvingPairCode === code}
                     className="flex-1 px-3 py-1.5 rounded-md bg-[#229ED9] hover:bg-[#1b87ba] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold transition-colors cursor-pointer border-none inline-flex items-center justify-center gap-1.5"
                   >
-                    {approvingPairCode === code && <span className="material-symbols-rounded animate-spin" style={{ fontSize: 14 }}>progress_activity</span>}
+                    {approvingPairCode === code && <DeskGlyph><span className="material-symbols-rounded animate-spin" style={{ fontSize: 14 }}>progress_activity</span></DeskGlyph>}
                     Approve
                   </button>
                   <button
@@ -4831,10 +4896,11 @@ function ChromeDesktopInner() {
       {/* Desktop wallpaper background (see `wallpaperLayers`). */}
       {wallpaperLayers}
       {/* The live wallpaper, over the picture and under everything else: gone
-          while maximized windows (on a phone: any window) cover the desktop. */}
+          while maximized windows (on a phone: any window, or the chat) cover
+          the desktop. */}
       <LiveWallpaper
         url={liveWallpaperApp?.url ?? null}
-        covered={isMobile ? phoneWindow !== null : coveredByMaximized(openWindows.filter((w) => allApps.some((a) => a.id === w.appId)), deskScreens)}
+        covered={isMobile ? homeCovered : coveredByMaximized(openWindows.filter((w) => allApps.some((a) => a.id === w.appId)), deskScreens)}
         opacity={paintedWpOpacity}
         bgColor={wpBgColor}
         title={t("settings.liveWallpaper")}
@@ -4877,7 +4943,7 @@ function ChromeDesktopInner() {
               } : {
                 position: "absolute",
                 ...cellBox(pos),
-                transition: "left 0.2s, top 0.2s",
+                transition: isMobile && !iconsTravel ? "none" : "left 0.2s, top 0.2s",
               }}
               className="flex items-center justify-center pointer-events-auto"
             >
@@ -4897,6 +4963,7 @@ function ChromeDesktopInner() {
                 } ${isSelected ? "bg-white/15 ring-2 ring-blue-400/60 rounded-xl" : ""}`}
               >
                 <div
+                  data-desk-part="tile-own"
                   className="w-14 h-14 rounded-2xl flex items-center justify-center shadow-lg ring-1 ring-black/20 transition-transform duration-200 group-hover:scale-105 group-active:scale-95"
                   style={{ backgroundColor: app.color, position: "relative" }}
                 >
@@ -4939,7 +5006,7 @@ function ChromeDesktopInner() {
               } : {
                 position: "absolute",
                 ...cellBox(pos),
-                transition: "left 0.2s, top 0.2s",
+                transition: isMobile && !iconsTravel ? "none" : "left 0.2s, top 0.2s",
               }}
               className="flex items-center justify-center pointer-events-auto"
             >
@@ -4952,6 +5019,7 @@ function ChromeDesktopInner() {
                 className={`group flex flex-col items-center justify-start gap-2 p-3 rounded-xl hover:bg-white/10 active:bg-white/15 transition-all duration-200 select-none touch-none [-webkit-touch-callout:none] ${isSelected ? "bg-white/15 ring-2 ring-blue-400/60 rounded-xl" : ""}`}
               >
                 <div
+                  data-desk-part="tile"
                   className="w-14 h-14 rounded-2xl flex items-center justify-center shadow-lg ring-1 ring-black/20 transition-transform duration-200 group-hover:scale-105 group-active:scale-95"
                   style={{ backgroundColor: app.color, position: "relative" }}
                 >
@@ -4975,7 +5043,7 @@ function ChromeDesktopInner() {
           return (
             <div
               data-testid="desktop-create-app-tile"
-              style={{ position: "absolute", ...cellBox(pos), transition: "left 0.2s, top 0.2s" }}
+              style={{ position: "absolute", ...cellBox(pos), transition: isMobile && !iconsTravel ? "none" : "left 0.2s, top 0.2s" }}
               className="flex items-center justify-center pointer-events-auto"
             >
               <button
@@ -4990,10 +5058,11 @@ function ChromeDesktopInner() {
                 className="group flex flex-col items-center justify-start gap-2 p-3 rounded-xl hover:bg-white/10 active:bg-white/15 transition-all duration-200 select-none [-webkit-touch-callout:none] cursor-pointer"
               >
                 <div
+                  data-desk-part="tile-add"
                   className="w-14 h-14 rounded-2xl flex items-center justify-center transition-all duration-200 group-hover:scale-105 group-active:scale-95"
                   style={{ background: "rgba(249, 115, 22, 0.16)", border: "1.5px solid rgba(249, 115, 22, 0.55)", boxShadow: "0 4px 14px rgba(0, 0, 0, 0.25)" }}
                 >
-                  <span className="material-symbols-rounded transition-colors" style={{ fontSize: 30, color: "#fb923c" }} aria-hidden="true">add</span>
+                  <DeskGlyph><span className="material-symbols-rounded transition-colors" style={{ fontSize: 30, color: "#fb923c" }} aria-hidden="true">add</span></DeskGlyph>
                 </div>
                 <span className="text-[13px] leading-tight text-white/85 font-semibold text-center line-clamp-2 break-words hyphens-auto max-w-[80px] min-h-[calc(2*13px*1.25)]" style={{ textShadow: "0 1px 4px rgba(0,0,0,1), 0 0 10px rgba(0,0,0,0.8), 0 0 20px rgba(0,0,0,0.4)" }}>
                   {t("codingAgent.planner.desktopTile")}
@@ -5020,7 +5089,7 @@ function ChromeDesktopInner() {
                   width: 4,
                   height: CELL_H - 16,
                 }}
-                className="rounded-full bg-blue-400 shadow-[0_0_8px_rgba(96,165,250,0.6)] pointer-events-none"
+                className="rounded-full bg-blue-400 shadow-[var(--q-glow,0_0_8px_rgba(96,165,250,0.6))] pointer-events-none"
               />
             );
           }
@@ -5032,7 +5101,7 @@ function ChromeDesktopInner() {
               }}
               className="flex items-center justify-center pointer-events-none"
             >
-              <div className="w-16 h-16 rounded-2xl border-2 border-dashed border-white/30 bg-white/5" />
+              <div data-desk-part="ghost" className="w-16 h-16 rounded-2xl border-2 border-dashed border-white/30 bg-white/5" />
             </div>
           );
         })()}
@@ -5079,13 +5148,16 @@ function ChromeDesktopInner() {
 
       {/* Mascot - tapping toggles chat popup. It stays on the desktop even when
           the chat is docked as a vertical panel; the Mascot slides itself clear
-          of the panel (rightInset) so it isn't hidden behind it.
+          of the panel (rightInset) so it isn't hidden behind it. In the new look
+          it leaves instead (`mascotAway`, MascotStage).
           mascotX is captured once from onTap; we intentionally do NOT stream the
           frozen mascot's position while the chat is open — that used to nudge
           mascotX for a frame right after opening, flashing the popup to the wrong
           corner before it settled. */}
       {!isMobile && ownerApis && (
-        <Mascot frozen={chatOpen} rightInset={chatRightInset} leftInset={chatLeftInset} onTap={handleMascotTap} />
+        <MascotStage away={mascotAway} fade={newLook}>
+          <Mascot frozen={chatOpen} rightInset={chatRightInset} leftInset={chatLeftInset} onTap={handleMascotTap} />
+        </MascotStage>
       )}
       {/* Mounted once /users/me has said who is signed in: the chat is that
           person's own — their main conversation, their tabs, their cached
@@ -5102,6 +5174,7 @@ function ChromeDesktopInner() {
           chatUser={chatUser}
           orgMember={orgMember}
           terminal={terminalAvailable}
+          replySuggestions={pageReplySource()}
           onOpenSettingsSection={openSettingsSection}
           onPanelModeChange={handleChatPanelModeChange}
           initialPanelWidth={chatPanelWidth}
@@ -5236,7 +5309,7 @@ function ChromeDesktopInner() {
               id: w.id,
               title: resolveAppName(app),
               icon: (
-                <span className="w-6 h-6 rounded flex items-center justify-center" style={{ backgroundColor: app.color }}>
+                <span data-desk-part={app.storeApp ? "tile-own" : "tile"} className="w-6 h-6 rounded flex items-center justify-center" style={{ backgroundColor: app.color }}>
                   {app.storeApp
                     ? <InstalledAppIcon appId={app.storeApp.id} iconUrl={app.storeApp.iconUrl} name={app.storeApp.name} size="w-3.5 h-3.5" />
                     : <AppIcon id={app.id} size="w-3.5 h-3.5" />}
@@ -5300,13 +5373,13 @@ function ChromeDesktopInner() {
             const renderIcon = () => {
               if (app.storeApp) {
                 return (
-                  <div className="w-10 h-10 rounded-full flex items-center justify-center" style={{ backgroundColor: app.color }}>
+                  <div data-desk-part="tile-own" className="w-10 h-10 rounded-full flex items-center justify-center" style={{ backgroundColor: app.color }}>
                     <InstalledAppIcon appId={app.storeApp.id} iconUrl={app.storeApp.iconUrl} name={app.storeApp.name} />
                   </div>
                 );
               }
               return (
-                <div className="w-10 h-10 rounded-full flex items-center justify-center" style={{ backgroundColor: app.color }}>
+                <div data-desk-part="tile" className="w-10 h-10 rounded-full flex items-center justify-center" style={{ backgroundColor: app.color }}>
                   <AppIcon id={app.id} />
                 </div>
               );
@@ -5391,6 +5464,8 @@ function ChromeDesktopInner() {
           whenever anything beneath it moved — the crab, a pet. */}
       {ctxMenu && (
         <div
+          ref={ctxMenuRef}
+          data-desk-part="menu"
           data-testid="desktop-context-menu"
           className="fixed min-w-[200px] py-1 bg-[#2d2d2d] rounded-lg shadow-2xl border border-white/10 text-sm text-white/90 overflow-y-auto"
           style={{
@@ -5419,7 +5494,7 @@ function ChromeDesktopInner() {
                 });
                 setSelectedIcons(new Set());
               }} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
-                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>open_in_new</span> {t("desktop.ctx.openAll")}
+                <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>open_in_new</span></DeskGlyph> {t("desktop.ctx.openAll")}
               </button>
               <div className="border-t border-white/10 my-1" />
               <button onClick={() => {
@@ -5431,7 +5506,7 @@ function ChromeDesktopInner() {
                 resetPhoneCells(selectedIcons);
                 setSelectedIcons(new Set());
               }} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
-                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>grid_view</span> {t("desktop.ctx.resetPositions")}
+                <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>grid_view</span></DeskGlyph> {t("desktop.ctx.resetPositions")}
               </button>
               <div className="border-t border-white/10 my-1" />
               <button onClick={() => {
@@ -5445,7 +5520,7 @@ function ChromeDesktopInner() {
                 });
                 setSelectedIcons(new Set());
               }} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3 text-red-400">
-                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>visibility_off</span> {t("desktop.ctx.removeAllFromDesktop")}
+                <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>visibility_off</span></DeskGlyph> {t("desktop.ctx.removeAllFromDesktop")}
               </button>
             </>
           ) : ctxMenu.appId ? (() => {
@@ -5460,28 +5535,28 @@ function ChromeDesktopInner() {
             return (
             <>
               <button onClick={() => openApp(resolvedAppId)} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
-                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>open_in_new</span> {t("shelf.open")}
+                <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>open_in_new</span></DeskGlyph> {t("shelf.open")}
               </button>
               {openWindows.some(w => w.appId === resolvedAppId) && (
                 <button onClick={() => openApp(resolvedAppId, true)} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
-                  <span className="material-symbols-rounded" style={{ fontSize: 16 }}>tab</span> {t("shelf.newWindow")}
+                  <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>tab</span></DeskGlyph> {t("shelf.newWindow")}
                 </button>
               )}
               {!isSkill && (
                 <button onClick={() => {
                   openInKiosk(`/app/${encodeURIComponent(resolvedAppId)}`, "");
                 }} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
-                  <span className="material-symbols-rounded" style={{ fontSize: 16 }}>open_in_new</span> {t("shelf.openNewTab")}
+                  <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>open_in_new</span></DeskGlyph> {t("shelf.openNewTab")}
                 </button>
               )}
               <div className="border-t border-white/10 my-1" />
               {isAppPinned(resolvedAppId) ? (
                 <button onClick={() => handleUnpinApp(resolvedAppId)} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
-                  <span className="material-symbols-rounded" style={{ fontSize: 16 }}>keep_off</span> {t("shelf.unpinFromShelf")}
+                  <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>keep_off</span></DeskGlyph> {t("shelf.unpinFromShelf")}
                 </button>
               ) : (
                 <button onClick={() => handlePinApp(resolvedAppId)} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
-                  <span className="material-symbols-rounded" style={{ fontSize: 16 }}>keep</span> {t("shelf.pinToShelf")}
+                  <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>keep</span></DeskGlyph> {t("shelf.pinToShelf")}
                 </button>
               )}
               <div className="border-t border-white/10 my-1" />
@@ -5508,7 +5583,7 @@ function ChromeDesktopInner() {
                   <button onClick={() => {
                     if (ctxMenu.appId) requestUninstallApp(ctxMenu.appId);
                   }} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3 text-red-400">
-                    <span className="material-symbols-rounded" style={{ fontSize: 16 }}>delete</span> {t("store.uninstall")}
+                    <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>delete</span></DeskGlyph> {t("store.uninstall")}
                   </button>
                   <div className="border-t border-white/10 my-1" />
                 </>
@@ -5521,7 +5596,7 @@ function ChromeDesktopInner() {
                 });
                 if (ctxMenu.appId) resetPhoneCells([ctxMenu.appId]);
               }} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
-                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>grid_view</span> {t("desktop.ctx.resetPosition")}
+                <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>grid_view</span></DeskGlyph> {t("desktop.ctx.resetPosition")}
               </button>
               {/* Upright on a phone every app is on the home pages
                   (TASK-3386): there is no desktop to remove it from. */}
@@ -5539,7 +5614,7 @@ function ChromeDesktopInner() {
                   setHiddenInstalledApps(prev => prev.includes(id) ? prev : [...prev, id]);
                 }
               }} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3 text-red-400">
-                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>visibility_off</span> {t("desktop.ctx.removeFromDesktop")}
+                <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>visibility_off</span></DeskGlyph> {t("desktop.ctx.removeFromDesktop")}
               </button>
               </>}
             </>
@@ -5553,19 +5628,19 @@ function ChromeDesktopInner() {
                   wrong one. */}
               {!harnessHiddenAppIds.includes("hermes-skills") && (
                 <button onClick={() => openApp("hermes-skills")} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
-                  <span className="material-symbols-rounded" style={{ fontSize: 16 }}>extension</span> {t("app.skills")}
+                  <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>extension</span></DeskGlyph> {t("app.skills")}
                 </button>
               )}
               {!harnessHiddenAppIds.includes("store") && (
                 <button onClick={() => openApp("store")} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
-                  <span className="material-symbols-rounded" style={{ fontSize: 16 }}>storefront</span> {t("store.appStore")}
+                  <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>storefront</span></DeskGlyph> {t("store.appStore")}
                 </button>
               )}
               <button onClick={() => openApp("terminal")} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
-                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>terminal</span> {t("app.terminal")}
+                <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>terminal</span></DeskGlyph> {t("app.terminal")}
               </button>
               <button onClick={() => openApp("coding")} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
-                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>code</span> {t("app.codingAgent")}
+                <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>code</span></DeskGlyph> {t("app.codingAgent")}
               </button>
               <div className="border-t border-white/10 my-1" />
               {!harnessHiddenAppIds.includes("hermes") && (
@@ -5579,15 +5654,15 @@ function ChromeDesktopInner() {
                 </button>
               )}
               <button onClick={() => arrangeIcons()} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
-                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>grid_view</span> {t("desktop.ctx.arrangeIcons")}
+                <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>grid_view</span></DeskGlyph> {t("desktop.ctx.arrangeIcons")}
               </button>
               <div className="border-t border-white/10 my-1" />
               <button onClick={() => openApp("settings")} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
-                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>settings</span> {t("app.settings")}
+                <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>settings</span></DeskGlyph> {t("app.settings")}
               </button>
               <div className="border-t border-white/10 my-1" />
               <button onClick={() => window.location.reload()} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
-                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>refresh</span> {t("desktop.ctx.refresh")}
+                <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>refresh</span></DeskGlyph> {t("desktop.ctx.refresh")}
               </button>
             </>
           )}
@@ -5680,6 +5755,7 @@ export default function ChromeDesktop() {
       {/* A box already in the field never sees the wizard again, and its
           timezone was never asked for — see the component. Renders nothing. */}
       <OwnerTimezoneAdopter />
+      <DeskKeys />
       <ChromeDesktopInner />
     </I18nProvider>
   );

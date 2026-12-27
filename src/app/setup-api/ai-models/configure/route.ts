@@ -223,7 +223,7 @@ const CLAWBOX_AI_TOKEN_CONFIG_KEY = "clawai_token";
 
 /** Why a cloud provider save is refused under the local-only AI lock (TASK-2501). */
 const CONFIGURE_LOCKED_MESSAGE =
-  "Local-only AI is on: cloud AI providers cannot be connected. Turn the lock off in Settings → Local AI first.";
+  "Local-only AI is on: cloud AI providers cannot be connected. Turn the lock off in Settings → AI → AI on this box first.";
 const CLAWBOX_AI_TIER_CONFIG_KEY = "clawai_tier";
 const CLAWBOX_AI_PROFILE_KEY = "deepseek:default";
 /**
@@ -2845,7 +2845,7 @@ async function signChatInThroughAccountListLocked(model: string, signedIn: strin
       return { ok: true as const };
     }
     const error = data.kind === "provider_disabled"
-      ? "Anthropic is switched off in Settings → Providers. Switch it on first."
+      ? "Anthropic is switched off in Settings → AI. Switch it on first."
       : typeof data.error === "string" && data.error.trim() && data.error !== "provider_unconfigured"
         ? data.error
         : "The chat's model could not be set. See the box's log.";
@@ -3079,7 +3079,7 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
     if ((isOllama || isLlamaCpp) && await externalEngineSelected()) {
       return NextResponse.json(
         {
-          error: "An external AI engine is selected as Local AI. Remove it in Settings → Local AI → External engine before turning on the on-device model.",
+          error: "An external AI engine is selected as Local AI. Remove it in Settings → AI → AI on this box → AI on another computer of yours before turning on the on-device model.",
           code: "external_engine_selected",
         },
         { status: 409 },
@@ -4917,7 +4917,7 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
             err instanceof ClawaiApplyError ? err.message : err,
           );
           hermesWarning =
-            "Saved, but the on-device agent has not taken the credential yet — open Settings → AI Models and save again.";
+            "Saved, but the on-device agent has not taken the credential yet — open Settings → AI and save again.";
         }
       }
     }

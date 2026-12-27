@@ -21,7 +21,6 @@ import { RunFailureLedger } from '@/lib/chat-run-failure'
 import { readChatFirstEnvironment, shouldAutoFocusChatInput } from '@/lib/mobile-chat-first'
 import { describeChatSwap, reportAnthropicChatFailure, TurnLedger } from '@/lib/anthropic-chat-swap'
 import { modelAvailabilityText, modelFallbackNotice, ModelFallbackWatch, openProvidersSettings, reportModelFallback, switchChatToProvider, type ModelFallbackSignal } from '@/lib/model-fallback-chat'
-import ChatNoticeActions from '@/components/ChatNoticeActions'
 import { useClawboxLogin } from '@/lib/use-clawbox-login'
 import { PORTAL_LOGIN_URL } from '@/lib/max-subscription'
 import {
@@ -31,16 +30,18 @@ import {
 import { useStickToBottom } from '@/lib/use-stick-to-bottom'
 import { samePlainData } from '@/lib/same-plain-data'
 
-import { renderText, audioLabel, type CommandLabels } from '@/lib/chat-markdown'
 import { PROGRESS_CARD_CHANGED_EVENT, useGatewayProgressCard } from '@/lib/chat-progress-card'
 import { ChatConnectionLine } from '@/components/ChatConnectionLine'
 import { ChatProgressCard } from '@/components/ChatProgressCard'
-import SpokenReplyPlayer from '@/components/SpokenReplyPlayer'
+// One message row, one preview and one set of states for both chats.
+import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
+import { ChatImagePreview } from '@/components/ChatImagePreview'
+import { ChatMark, ChatConnectingState, ChatEmptyState, ChatReadingState, ChatRestoreRunsChip, ChatStatusLine } from '@/components/ChatStates'
+import { OwnTurnClock } from '@/components/ChatStatusClocks'
 import { stopSpokenReply } from '@/lib/spoken-reply-playback'
-import ChatFileCard from '@/components/ChatFileCard'
 import { extractImageFilesFromClipboard } from '@/lib/clipboard'
 import { useT } from '@/lib/i18n'
-import { useChatToolCalls, ToolCallPills } from '@/lib/chat-tool-events'
+import { useChatToolCalls, ToolCallPills, toolCallRecord } from '@/lib/chat-tool-events'
 import { isCodingAgentTool, isCodingStartTool } from '@/lib/use-coding-agent-activity'
 import { isClawdleTool } from '@/lib/clawdle/use-clawdle-chat-cards'
 import { cardsForChat, CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
@@ -57,7 +58,6 @@ import { prettifyAssistantText, isSentinel, isInterSessionEnvelope } from '@/lib
 import { splitEmailRefs, streamingEmailRefsText, dropUnfinishedDirective, parseEmailUid, CONTROL_UI_EMAIL_PARAM } from '@/lib/chat-email-refs'
 import { EmailCard, EmailFullView } from '@/lib/chat-email'
 import { splitDraftRefs, streamingDraftRefsText } from '@/lib/chat-email-draft-refs'
-import { EmailDraftCard } from '@/lib/chat-email-draft'
 // Same reason, one convention over: a generated picture and a spoken reply are
 // named by a `MEDIA:` line inside the reply text rather than delivered as
 // attachments (see lib/chat-media.ts), and only the mascot chat had learned to
@@ -67,8 +67,9 @@ import {
   splitMediaDirectives,
   splitAssistantMedia,
   boundedAudio,
+  ownAudio,
   boundedFiles,
-  mediaFileName,
+  isAudioMedia,
   isImageMedia,
   mediaUrl,
 } from '@/lib/chat-media'
@@ -95,6 +96,9 @@ import {
 } from '@/lib/chat-transcript-reconcile'
 import { subscribeSessionMessages } from '@/lib/gateway-approvals'
 import { AskUserPrompt } from '@/lib/chat-ask-user'
+import { ChatNextReplies } from '@/components/ChatReplySuggestions'
+import { useReplySuggestions, type ReplySuggestion, type ReplySuggestionSource } from '@/lib/chat-reply-suggestions'
+import { useDraftWaiting } from '@/lib/chat-email-draft'
 import { ClarifyPrompt, expireClarifyCard, upsertClarifyCard, type ClarifyCardState } from '@/lib/chat-clarify'
 import {
   loadPendingQuestions,
@@ -199,6 +203,8 @@ interface ChatAppProps {
    * instead, one tap behind the strip; one that does not keeps its bar.
    */
   onPhoneChromeHiddenChange?: (hidden: boolean) => void
+  /** Where suggested replies come from (chat-reply-suggestions.ts). None: the chat offers none. */
+  replySuggestions?: ReplySuggestionSource
 }
 
 // What the phone's fullscreen strip and its text size button open (TASK-1157).
@@ -209,202 +215,7 @@ const COMPOSER_OPTIONS_ID = 'chatapp-composer-options'
 /** The coding cards' poll here: no desktop ring tells this page of a run, so it keeps the slow idle beat (TASK-3060). */
 const CHAT_APP_CARD_OPTIONS = { idlePoll: true } as const
 
-type Translate = (key: string, params?: Record<string, string | number>) => string
-
-/**
- * What an assistant reply's command cards say (chat-markdown's CommandCard).
- * On `/app/<id>` no desktop listens for a Terminal to open, so Copy only.
- */
-const commandLabels = (t: Translate): CommandLabels => ({
-  card: t("chat.command.card"), copy: t("chat.command.copy"), copied: t("chat.command.copied"),
-  ...(onStandaloneAppPage() ? {} : { openInTerminal: t("chat.command.openInTerminal"), run: t("chat.command.run") }),
-})
-
-// ── One bubble of this page's transcript ──
-//
-// A component of its own so React can SKIP it, for the reason the mascot
-// chat's rows are one (ChatMessageRow.tsx): this page renders on every
-// keystroke in the composer, every streamed chunk and every status change, and
-// while the bubbles were built inline each of those renders parsed the
-// Markdown of every reply in the conversation again and handed React a fresh
-// tree to diff — for a transcript that had not changed. Memoised, a bubble
-// renders again only when what it shows does.
-//
-// Not the mascot chat's row: this page draws its own bubbles (the orange pill,
-// the rounded grey answer, smaller pictures with no preview, no tool chips),
-// and the markup below is the one it drew inline, line for line. The parent
-// still keys rows by position, so a bubble's own state — an open `<details>`,
-// a player mid-clip — stays exactly where it was.
-
-interface ChatAppMessageRowProps {
-  msg: ChatMessage
-  t: Translate
-  onOpenEmail: (uid: number) => void
-  /** A notice's "Settings → Providers" and one-click switch (ChatNoticeActions). Stable. */
-  onOpenProviders?: () => void
-  onSwitchTo?: (target: { model: string; label: string; provider: string | null }) => void
-}
-
-// The message by VALUE: a history read rebuilds every message object from the
-// box's answer even when only the newest one is new, and compared by identity
-// every reply would be parsed again at the end of every turn. `t` and the
-// opener are stable (the provider's memoised translator, a state setter).
-function sameChatAppRowProps(prev: ChatAppMessageRowProps, next: ChatAppMessageRowProps): boolean {
-  return prev.t === next.t
-    && prev.onOpenEmail === next.onOpenEmail
-    && prev.onOpenProviders === next.onOpenProviders
-    && prev.onSwitchTo === next.onSwitchTo
-    && samePlainData(prev.msg, next.msg)
-}
-
-const ChatAppMessageRow = memo(function ChatAppMessageRow({ msg, t, onOpenEmail, onOpenProviders, onSwitchTo }: ChatAppMessageRowProps) {
-  // `MEDIA:` is lifted on the way INTO state — by the shared history
-  // projection and by the live `final` handler — so what is stored
-  // already carries its pictures and clips and the bubble just draws
-  // them. Only the mail directives are derived here, because a card is
-  // fetched when the owner opens it and must not be built from a turn
-  // that is still streaming.
-  const emailRefs = msg.role === 'assistant' ? splitEmailRefs(msg.text) : null
-  // Where the owner pressed Stop: neutral, and worded here so a marker replayed
-  // from the box's transcript reads in the chat's current language.
-  const isStopped = msg.role === 'system' && msg.variant === 'stopped'
-  // A fact about the owner's account (no API quota right now), not a fault:
-  // calm blue, never the red of an error.
-  const isNotice = msg.role === 'system' && msg.variant === 'notice'
-  // Drafts waiting for the person's Send (`EMAIL_DRAFT:<id>`): same rule.
-  const draftRefs = emailRefs ? splitDraftRefs(emailRefs.text) : null
-  const bodyText = isStopped ? t("chat.stopped") : draftRefs ? draftRefs.text : msg.text
-  const images = msg.images ?? []
-  const audio = msg.audio ?? []
-  const files = msg.files ?? []
-  return (
-    <div style={{
-      display: 'flex',
-      justifyContent: msg.role === 'user' ? 'flex-end' : 'flex-start',
-    }}>
-      <div style={{
-        maxWidth: '85%',
-        padding: msg.role === 'system' ? '6px 12px' : '8px 14px',
-        borderRadius: msg.role === 'user' ? '14px 14px 4px 14px' : '14px 14px 14px 4px',
-        background: msg.role === 'user'
-          ? 'linear-gradient(135deg, #f97316 0%, #ea580c 100%)'
-          : isStopped
-            ? 'rgba(255,255,255,0.04)'
-            : isNotice
-            ? 'rgba(59,130,246,0.12)'
-            : msg.role === 'system'
-            ? 'rgba(239,68,68,0.15)'
-            : 'rgba(255,255,255,0.06)',
-        color: msg.role === 'user' ? '#fff' : isStopped ? 'rgba(255,255,255,0.55)' : isNotice ? '#bfdbfe' : msg.role === 'system' ? '#ef4444' : 'rgba(255,255,255,0.85)',
-        fontSize: 13.5,
-        lineHeight: 1.45,
-        wordBreak: 'break-word',
-      }}>
-        {images.length > 0 && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: bodyText ? 6 : 0 }}>
-            {images.map((src, j) => (
-              // A picture the agent drew IS the message, so it gets a
-              // real alt and is contained rather than cropped; one the
-              // customer sent is announced as theirs, because an
-              // accessible name is read out verbatim. `contain` applies
-              // to both — a sent photo is letterboxed rather than cropped
-              // here, matching the mascot chat.
-              <img
-                key={j}
-                src={src}
-                alt={msg.role === 'user' ? t("chat.sentImage") : t("chat.generatedImage")}
-                style={{ maxWidth: 180, maxHeight: 140, borderRadius: 8, objectFit: 'contain' }}
-              />
-            ))}
-          </div>
-        )}
-        {msg.role === 'user' ? msg.text : renderText(bodyText, t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, false, msg.role === 'assistant' ? commandLabels(t) : undefined)}
-        {msg.role === 'system' && msg.actions && <ChatNoticeActions actions={msg.actions} t={t} onOpenProviders={onOpenProviders} onSwitchTo={onSwitchTo} />}
-        {files.length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: bodyText ? 8 : 0, minWidth: 0 }}>
-            {files.map(src => <ChatFileCard key={src} src={src} />)}
-          </div>
-        )}
-        {audio.length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: bodyText ? 8 : 0 }}>
-            {/* The same player the mascot chat draws, from the same
-                component: two surfaces showing the same spoken reply must
-                not offer two different controls for it. Keyed by the URL
-                — the harness names every file with a uuid, so
-                re-rendering a transcript cannot hand one player
-                another's audio. */}
-            {audio.map(src => (
-              <SpokenReplyPlayer
-                key={src}
-                src={src}
-                // `bodyText`, never `msg.text`: the stored text still
-                // carries the directives, and a screen reader would read
-                // the absolute media path and the mail ids out loud.
-                label={audioLabel(bodyText, t("chat.audioReply"))}
-                downloadName={mediaFileName(src)}
-              />
-            ))}
-          </div>
-        )}
-        {emailRefs && emailRefs.uids.length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: bodyText ? 8 : 0 }}>
-            {emailRefs.uids.map(uid => (
-              <EmailCard key={uid} uid={uid} onOpen={onOpenEmail} t={t} />
-            ))}
-          </div>
-        )}
-        {draftRefs && draftRefs.draftIds.length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {draftRefs.draftIds.map(id => (
-              <EmailDraftCard key={id} draftId={id} t={t} />
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  )
-}, sameChatAppRowProps)
-
-/**
- * The reply while it streams in, in the bubble the finished answer gets.
- *
- * Memoised on the text for the reason the rows are: the reply has to be parsed
- * again on every chunk, but not on every keystroke the owner types while it
- * arrives, nor on any other render of the page.
- */
-const ChatAppStreamingBubble = memo(function ChatAppStreamingBubble({ text, t }: { text: string; t: Translate }) {
-  return (
-    <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
-      <div style={{
-        maxWidth: '85%', padding: '8px 14px',
-        borderRadius: '14px 14px 14px 4px',
-        background: 'rgba(255,255,255,0.06)',
-        color: 'rgba(255,255,255,0.85)',
-        fontSize: 13.5, lineHeight: 1.45, wordBreak: 'break-word',
-      }}>
-        {/* Stripped at RENDER, not on the way into state: the directive
-            lands in the last chunk before the turn finalises, so without
-            this the bare id sits in the bubble for that moment, and an
-            abort keeps the raw buffer it was holding — so the turn it
-            leaves behind can still become cards and pictures. No cards
-            and no pictures while streaming: half a directive is not an id
-            or a path yet.
-
-            A payload-less `MEDIA:` is deliberately kept as text by
-            `splitMediaDirectives` — a line that names nothing is not
-            swallowed — so a Stop landing exactly on the colon leaves that
-            token in the bubble and in the stored turn. Shown and stored
-            still agree, which is the property that matters; there is no
-            `dropUnfinishedDirective` equivalent for media, and the
-            mascot chat accepts the same token. */}
-        {renderText(streamingDraftRefsText(streamingEmailRefsText(splitMediaDirectives(text).text)), t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, true, commandLabels(t))}
-        <span style={{ display: 'inline-block', width: 6, height: 14, background: '#f97316', borderRadius: 1, marginLeft: 2, animation: 'chatapp-blink 1s step-end infinite', verticalAlign: 'text-bottom' }} />
-      </div>
-    </div>
-  )
-})
-
-function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhoneChromeHiddenChange }: ChatAppProps) {
+function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhoneChromeHiddenChange, replySuggestions }: ChatAppProps) {
   const { t, locale } = useT()
   const tr = useTr()
   // The phone layout (TASK-1157), the same view settings the mascot chat uses
@@ -495,6 +306,17 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     return named === null ? null : parseEmailUid(named)
   })
   const closeEmail = useCallback(() => setOpenEmailUid(null), [])
+  const [preview, setPreview] = useState<{ src: string; alt: string } | null>(null)
+  const closePreview = useCallback(() => setPreview(null), [])
+  // A long paste folds, and the owner unfolds it — as in the mascot chat.
+  const [expandedLong, setExpandedLong] = useState<Set<string>>(() => new Set())
+  const toggleLongMessage = useCallback((longKey: string) => {
+    setExpandedLong(prev => {
+      const next = new Set(prev)
+      if (!next.delete(longKey)) next.add(longKey)
+      return next
+    })
+  }, [])
   const [input, setInput] = useState('')
   const [streaming, setStreamingState] = useState('')
   // The streaming buffer, mirrored in a ref, and the ONLY way it is written.
@@ -536,6 +358,14 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     const timer = window.setTimeout(() => setQuestionNow(Date.now()), Math.max(0, soonest - Date.now()))
     return () => window.clearTimeout(timer)
   }, [questions, questionNow])
+  // Where the answered cards stand. At the end of the transcript while anything
+  // waits, and there still when it is answered (the outcome is announced where
+  // the person is); above the reply once that reply has landed after them.
+  const asksOpen = clarifies.length > 0 || questions.some(card => card.status === 'pending')
+  const [asksSettledAt, setAsksSettledAt] = useState<number | null>(null)
+  if (asksOpen ? asksSettledAt !== null : asksSettledAt === null && questions.length > 0) setAsksSettledAt(asksOpen ? null : messages.length)
+  const asksBeforeLast = asksSettledAt !== null && !sending && messages.length > asksSettledAt
+    && messages[messages.length - 1]?.role === 'assistant'
   // The question the agent is parked on: a message sent now takes it back
   // (TASK-3977), as ChatPopup's.
   const openQuestion = questions.find(card => card.status === 'pending')
@@ -549,6 +379,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // The send is held while a trial's claim sets up ClawBox AI (dispatchSend).
   const [clawaiGettingReady, setClawaiGettingReady] = useState(false)
   const { toolCalls, applyToolEvent, clearToolCalls } = useChatToolCalls()
+  // What the socket's handlers read: the steps of the turn on screen.
+  const toolCallsRef = useRef(toolCalls)
+  useEffect(() => { toolCallsRef.current = toolCalls }, [toolCalls])
   // The coding cards — one per run of its own, one per team, live then
   // settled — and the Create card over the composer, the SAME host the mascot
   // chat renders (src/components/CodingChatCards.tsx). This page is the
@@ -633,6 +466,14 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // answer that arrives after a later one's is dropped (`claimHistoryRead`).
   const historyReadOrderRef = useRef<HistoryReadOrder>({ issued: 0, applied: 0 })
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  // onInput sizes the box while it is typed in; a send or a suggestion sets
+  // the text without that event — see the mascot chat's note.
+  useEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    if (input && el.scrollHeight > 0) el.style.height = Math.min(el.scrollHeight, 160) + 'px'
+  }, [input])
   const connectedOnceRef = useRef(false)
   // The turn the gateway had taken when the connection dropped, and the ones
   // Stop was pressed on while away — see ChatPopup.
@@ -974,7 +815,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // than dropped: the transcript this surface replays carries all four, so
     // discarding them here would make the live bubble and the reloaded one
     // disagree the moment anything renders them.
-    extra?: Pick<ChatMessage, 'reasoning' | 'toolCalls' | 'model' | 'provider' | 'files' | 'unconfirmed'>,
+    extra?: Pick<ChatMessage, 'reasoning' | 'toolCalls' | 'model' | 'provider' | 'files' | 'unconfirmed' | 'idempotencyKey'>,
   ) => {
     const reply: ChatMessage = {
       role: 'assistant',
@@ -993,6 +834,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // nothing new hands back the same array (mergeRestoredTranscript).
   const messagesRef = useRef(messages)
   useEffect(() => { messagesRef.current = messages }, [messages])
+  // Until the conversation has been read, an empty list is not an empty
+  // conversation — see ChatPopup's.
+  const [transcriptRead, setTranscriptRead] = useState(false)
   const loadHistory = useCallback(async (opts?: { restore?: boolean; change?: { moved: boolean } }) => {
     const transport = adapterRef.current
     // A harness with no replay has nothing to read, and asking would be a call
@@ -1037,6 +881,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           onRetry: () => { if (!overtaken()) setRestoreState({ phase: 'retrying' }) },
         })
         : await read()
+      setTranscriptRead(true)
       // Any read that answers ends a restore's wait or failure.
       setRestoreState(null)
       // Three things read now — the restore, the re-read each pushed append
@@ -1519,7 +1364,14 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
               // `unconfirmed` until a history read shows the box holds a reply
               // for this turn: a read answered just before the box stored it
               // must not take the bubble back off the screen.
-              appendAssistantReply(text, images, audio, { ...(files.length ? { files } : {}), unconfirmed: true })
+              // Its run rides along, as in the mascot chat: a history read finds the
+              // same reply by it, and its steps stay with it.
+              const finalRun = typeof payload.runId === 'string' && payload.runId ? payload.runId : undefined
+              appendAssistantReply(text, images, audio, {
+                ...(files.length ? { files } : {}), unconfirmed: true,
+                ...(finalRun ? { idempotencyKey: finalRun } : {}),
+                ...toolCallRecord(finalRun, toolCallsRef.current),
+              })
             }
             applyStreaming('')
             // A reply another model wrote — the picked one failed and the
@@ -1528,7 +1380,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             // under the reply, or the owner reads "I'm deepseek" under a
             // header that says otherwise (a box, 2026-09-17).
             const fallbackNote = describeFallbackReply(runFailureRef.current.settle(payload))
-            if (fallbackNote) setMessages(prev => [...prev, { role: 'system', text: fallbackNote, timestamp: Date.now() }])
+            if (fallbackNote) setMessages(prev => [...prev, { role: 'system', text: fallbackNote, timestamp: Date.now(), variant: 'notice' }])
             clearToolCalls()
             runIdRef.current = null
             setSending(false)
@@ -1655,7 +1507,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
               }).then((answer) => {
                 const line = describeChatSwap(answer, failureWordsRef.current)
                 // Said in the conversation it happened in, or not at all.
-                if (line && sessionKeyRef.current === forKey) setMessages(prev => [...prev, { role: 'system', text: line, timestamp: Date.now() }])
+                if (line && sessionKeyRef.current === forKey) setMessages(prev => [...prev, { role: 'system', text: line, timestamp: Date.now(), variant: 'notice' }])
               })
               // A model the provider no longer offers to this account: the box
               // moves the chat to the next newest one and sends the turn again.
@@ -2153,6 +2005,59 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     }
   }, [dispatchSend, applyStreaming])
 
+  const sendTurn = useCallback(async (text: string, staged: ChatAttachment[]) => {
+    // A new prompt: the reply still speaking stops; its bubble keeps the clip.
+    stopSpokenReply()
+
+    // Pictures and sound render in the bubble; everything else keeps a 📎 line, because a
+    // document has nothing to show and a caption alone would refer to nothing.
+    //
+    // Tested on the STAGED PATH rather than on the browser's MIME type, so the
+    // bubble drawn now and the one rebuilt from history after a refresh make the
+    // same decision — and through `mediaUrl`, the same session-gated ref the
+    // shared projection produces, so the picture survives the reload that an
+    // object URL would not.
+    const images = staged.filter(a => isImageMedia(a.path)).map(a => mediaUrl(a.path))
+    const audio = ownAudio(staged.map(a => a.path))
+    const fileNames = staged
+      .filter(a => !isImageMedia(a.path) && !isAudioMedia(a.path))
+      .map(a => `📎 ${a.name}`)
+      .join('\n')
+    // No caption invented for a picture-only turn: the bubble draws the picture,
+    // which is the message, and the mascot chat says nothing there either.
+    const displayText = [fileNames, text].filter(Boolean).join('\n')
+    // Stamped onto the bubble as well as the request: it is how a history
+    // read recognises the server's copy of this exact turn.
+    const idempotencyKey = uuid()
+    setMessages(prev => [...prev, {
+      role: 'user',
+      text: displayText,
+      timestamp: Date.now(),
+      images,
+      ...(audio.length ? { audio } : {}),
+      idempotencyKey,
+    }])
+    // The owner's own words: shown, and the reply to them followed, wherever
+    // they had scrolled to.
+    scrollToBottom()
+    setSending(true)
+    applyStreaming('')
+
+    runIdRef.current = idempotencyKey
+
+    // Queue ONLY where there is a connection that can be down. The user's
+    // message is already in `messages`, so the chat looks responsive while the
+    // handshake finishes. A harness with no socket is never "not connected yet",
+    // so parking its turns here would hold them for ever waiting on a status
+    // change that has already happened — unless it lost the box itself.
+    if ((caps.hasLiveConnection && status !== 'connected') || away) {
+      pendingSendsRef.current.push({ text, attachments: staged, idempotencyKey })
+      return
+    }
+
+    await dispatchSend(text, staged, idempotencyKey)
+  }, [caps.hasLiveConnection, status, away, dispatchSend, applyStreaming, scrollToBottom])
+
   const sendMessage = useCallback(async ({ textOnly = false } = {}) => {
     const text = input.trim()
     // A message another app handed over leaves the owner's files on the strip, as in the mascot chat.
@@ -2187,25 +2092,6 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // Its turn could not be stopped: it holds the composer, as any other does.
       if (runIdRef.current) return keepWords()
     } else if (sending || withdrawingRef.current) return
-    // A new prompt: the reply still speaking stops; its bubble keeps the clip.
-    stopSpokenReply()
-
-    // Pictures render in the bubble; everything else keeps a 📎 line, because a
-    // document has nothing to show and a caption alone would refer to nothing.
-    //
-    // Tested on the STAGED PATH rather than on the browser's MIME type, so the
-    // bubble drawn now and the one rebuilt from history after a refresh make the
-    // same decision — and through `mediaUrl`, the same session-gated ref the
-    // shared projection produces, so the picture survives the reload that an
-    // object URL would not.
-    const images = staged.filter(a => isImageMedia(a.path)).map(a => mediaUrl(a.path))
-    const fileNames = staged
-      .filter(a => !isImageMedia(a.path))
-      .map(a => `📎 ${a.name}`)
-      .join('\n')
-    // No caption invented for a picture-only turn: the bubble draws the picture,
-    // which is the message, and the mascot chat says nothing there either.
-    const displayText = [fileNames, text].filter(Boolean).join('\n')
     // Only what is sent: more may have been added while a question was taken
     // back, and a message handed over meanwhile has replaced it whole.
     const handedOver = handoffPendingRef.current
@@ -2213,39 +2099,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     setPendingAttachments(prev => prev.filter(a => !staged.includes(a)))
     setAttachmentError(null)
     // Safe here and not later: a thumbnail is only ever rendered by the composer
-    // strip, which this send has just emptied — the bubble above draws the box's
-    // own media ref.
+    // strip, which this send has just emptied — the bubble draws the box's own
+    // media ref.
     revokePreviews(staged)
-    // Stamped onto the bubble as well as the request: it is how a history
-    // read recognises the server's copy of this exact turn.
-    const idempotencyKey = uuid()
-    setMessages(prev => [...prev, {
-      role: 'user',
-      text: displayText,
-      timestamp: Date.now(),
-      images,
-      idempotencyKey,
-    }])
-    // The owner's own words: shown, and the reply to them followed, wherever
-    // they had scrolled to.
-    scrollToBottom()
-    setSending(true)
-    applyStreaming('')
-
-    runIdRef.current = idempotencyKey
-
-    // Queue ONLY where there is a connection that can be down. The user's
-    // message is already in `messages`, so the chat looks responsive while the
-    // handshake finishes. A harness with no socket is never "not connected yet",
-    // so parking its turns here would hold them for ever waiting on a status
-    // change that has already happened — unless it lost the box itself.
-    if ((caps.hasLiveConnection && status !== 'connected') || away) {
-      pendingSendsRef.current.push({ text, attachments: staged, idempotencyKey })
-      return
-    }
-
-    await dispatchSend(text, staged, idempotencyKey)
-  }, [input, sending, openQuestion, wsRequest, pendingAttachments, caps.hasLiveConnection, status, away, dispatchSend, applyStreaming, scrollToBottom])
+    await sendTurn(text, staged)
+  }, [input, sending, openQuestion, wsRequest, pendingAttachments, sendTurn])
 
   // The Create card — and the Coding Agent app's hand-off buttons — send
   // their one message through CHAT_MESSAGE_EVENT, the way the mascot chat
@@ -2575,14 +2433,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       <button
         onClick={() => fileInputRef.current?.click()}
         title={t(caps.canAttachImages ? "chat.attachImage" : "chat.attachFile")}
-        style={{
-          width: 32, height: 32, borderRadius: 8, border: 'none',
-          background: 'transparent', color: 'rgba(255,255,255,0.35)',
-          cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-          flexShrink: 0, transition: 'color 0.15s',
-        }}
-        onMouseEnter={(e) => e.currentTarget.style.color = 'rgba(255,255,255,0.7)'}
-        onMouseLeave={(e) => e.currentTarget.style.color = 'rgba(255,255,255,0.35)'}
+        className="chat-tool"
       >
         {caps.canAttachImages ? <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
@@ -2593,14 +2444,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       {caps.canAttachImages && <button
         onClick={() => cameraInputRef.current?.click()}
         title={t("chat.takePhoto")}
-        style={{
-          width: 32, height: 32, borderRadius: 8, border: 'none',
-          background: 'transparent', color: 'rgba(255,255,255,0.35)',
-          cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-          flexShrink: 0, transition: 'color 0.15s',
-        }}
-        onMouseEnter={(e) => e.currentTarget.style.color = 'rgba(255,255,255,0.7)'}
-        onMouseLeave={(e) => e.currentTarget.style.color = 'rgba(255,255,255,0.35)'}
+        className="chat-tool"
       >
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z" />
@@ -2612,17 +2456,100 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // A phone folds them behind one control (TASK-1157) — where there is
   // anything to fold; with nothing to attach the row is already minimal.
   const tuckable = phone && attachControls !== null
+  // Parked on a question, a written message is what Send is for: it takes the
+  // question back first (sendMessage).
+  const sendButton = sending && !withdrawing && !(openQuestion && sendable) ? (
+    <button type="button" onClick={abort} title={t("chat.stop")} aria-label={t("chat.stop")} className="chat-send" data-stop="true">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <rect x="6" y="6" width="12" height="12" rx="2" />
+      </svg>
+    </button>
+  ) : (
+    <button
+      type="button"
+      onClick={() => void sendMessage()}
+      disabled={!sendable || !canWrite || withdrawing}
+      title={t("chat.send")}
+      aria-label={t("chat.send")}
+      className="chat-send"
+      data-ready={(sendable && canWrite && !withdrawing) || undefined}
+    >
+      <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 21 }}>arrow_upward</span>
+    </button>
+  )
+
+  // Suggested replies under the newest answer, as in the mascot chat.
+  const draftWaiting = useDraftWaiting(replySuggestions && messages.findLast(m => m.role === 'assistant')?.text)
+  const replies = useReplySuggestions({
+    source: replySuggestions,
+    chat: MAIN_CHAT_ORIGIN,
+    sessionKey: sessionKeyRef,
+    messages,
+    busy: sending || !!streaming,
+    aside: status === 'error' || restoreState !== null || clarifies.length > 0 || questions.some(card => card.status === 'pending' && card.expiresAtMs > questionNow)
+      || draftWaiting || input.trim() !== '' || pendingAttachments.length > 0,
+  })
+  const sendReply = (reply: ReplySuggestion, keyboard: boolean) => {
+    if (!replies.take()) return
+    void sendTurn(reply.send, [])
+    if (keyboard) inputRef.current?.focus()
+  }
+  const editReply = (reply: ReplySuggestion) => {
+    setInput(reply.send)
+    const el = inputRef.current
+    // In the press itself: a phone opens its keyboard for nothing else.
+    el?.focus()
+    requestAnimationFrame(() => el?.setSelectionRange(reply.send.length, reply.send.length))
+  }
+
+  // One row of the transcript, keyed by position.
+  const renderRow = (msg: ChatMessage, i: number) => {
+          const longKey = `${i}:${msg.timestamp}`
+          return (
+            <Fragment key={i}>
+            <ChatMessageRow
+              msg={msg}
+              longKey={longKey}
+              expanded={expandedLong.has(longKey)}
+              onToggleExpand={toggleLongMessage}
+              served={msg.role === 'assistant' && msg.model ? `${msg.provider ? `${msg.provider} · ` : ''}${msg.model}` : null}
+              t={t}
+              onPreview={setPreview}
+              onOpenEmail={setOpenEmailUid}
+              cloudSpoken={NO_AUDIO_NOTES}
+              autoplayBlocked={NO_AUDIO_NOTES}
+              onOpenProviders={openProvidersSettings}
+              onSwitchTo={switchFromNotice}
+              terminal={!onStandaloneAppPage()}
+            />
+            {chatCall.cardsAfter(i)}
+            </Fragment>
+          )
+  }
+  const asks = <>
+        {/* The agent's own question — Hermes' clarify, OpenClaw's `ask_user` —
+            after the pills: the turn STOPPING to ask (TASK-2943). */}
+        {clarifies.map(card => (
+          <ClarifyPrompt key={card.requestId} card={card} onAnswer={answerClarify} />
+        ))}
+        {questions.map(card => (
+          <AskUserPrompt key={card.id} card={card} nowMs={questionNow} onAnswer={answerQuestion} />
+        ))}
+  </>
 
   return (
     <div
       data-testid="chatapp"
+      className="chat-surface"
+      data-chat-page={!phone || undefined}
+      data-chat-mobile={phone || undefined}
       {...drop.dropHandlers}
       style={{
         width: '100%',
         height: '100%',
         display: 'flex',
         flexDirection: 'column',
-        background: '#0d1117',
+        background: 'var(--chat-ground)',
         overflow: 'hidden',
         // The drop target is drawn over the whole chat.
         position: 'relative',
@@ -2638,7 +2565,6 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           onToggleHeader={setHeaderPeek}
           label={t("chat.title")}
         >
-          <CallButton call={chatCall} size={32} />
           <ChatTextSizeButton open={textSizeOpen} onToggle={() => setTextSizeOpen(open => !open)} controls={TEXT_SIZE_BAR_ID} size={32} />
           <ChatFullscreenButton fullscreen onToggle={() => setFullscreenPref(false)} size={32} />
         </ChatHeaderStrip>
@@ -2647,46 +2573,36 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       {!hideHeader && (
         <div
           id={HEADER_REGION_ID}
+          className="chat-header"
           data-testid="chatapp-header"
           hidden={headerHidden || undefined}
           style={{
           display: headerHidden ? 'none' : 'flex',
           alignItems: 'center',
           gap: 8,
+          minHeight: 46, boxSizing: 'border-box',
           padding: '6px 14px',
-          background: 'linear-gradient(135deg, rgba(249,115,22,0.12) 0%, rgba(13,17,23,0.95) 100%)',
-          borderBottom: '1px solid rgba(249,115,22,0.15)',
           flexShrink: 0,
         }}>
-          <img src={harnessId === 'hermes' ? '/hermes-agent.png' : '/clawbox-crab.png'} alt="" style={{ width: 14, height: 14, objectFit: 'contain', opacity: 0.7 }} />
-          <span style={{ fontSize: 13, fontWeight: 500, color: 'rgba(255,255,255,0.7)', flex: 1 }}>{t("chat.title")}</span>
+          <img src={harnessId === 'hermes' ? '/hermes-agent.png' : '/clawbox-crab.png'} alt="" style={{ width: 20, height: 20, objectFit: 'contain' }} />
+          <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--chat-ink)', flex: 1 }}>{t("chat.title")}</span>
           {/* A connection indicator is honest only where there IS a connection
               that can be down. On a harness with no socket the adapter reports
               itself connected so the composer works, and a green dot beside that
               would be describing a wire that does not exist. */}
           {caps.hasLiveConnection && status === 'connecting' && (
-            <div style={{
-              width: 10, height: 10,
-              border: '2px solid rgba(249,115,22,0.3)',
-              borderTopColor: '#f97316',
-              borderRadius: '50%',
-              animation: 'chatapp-spin 0.8s linear infinite',
-            }} />
+            <ChatMark working />
           )}
           {caps.hasLiveConnection && status === 'connected' && (
-            <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#22c55e', boxShadow: '0 0 6px rgba(34,197,94,0.5)' }} />
+            <div style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--chat-ok)' }} />
           )}
           {caps.hasLiveConnection && status === 'error' && !signedOut && (
             <button
               onClick={() => { startingRetriesRef.current = 0; void connect() }}
-              style={{
-                background: 'rgba(249,115,22,0.2)', border: '1px solid rgba(249,115,22,0.3)',
-                color: '#f97316', borderRadius: 6, padding: '2px 10px', cursor: 'pointer',
-                fontSize: 12, fontWeight: 500,
-              }}
+              className="chat-button"
+              style={{ minHeight: 28, padding: '2px 10px' }}
             >{t("chat.reconnect")}</button>
           )}
-          {!fullscreenChat && <CallButton call={chatCall} size={phone ? 32 : undefined} />}
           {/* A phone outside fullscreen: the text size and the way in. */}
           {phone && !fullscreenChat && (
             <>
@@ -2703,7 +2619,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
               aria-label={t("chat.showDesktop")}
               style={{
                 display: 'flex', alignItems: 'center', gap: 6, minHeight: 32, padding: '0 10px',
-                borderRadius: 10, background: 'rgba(255,255,255,0.06)', color: 'rgba(255,255,255,0.75)',
+                borderRadius: 10, background: 'var(--chat-fill-2)', color: 'var(--chat-ink-2)',
                 fontSize: 12.5, textDecoration: 'none', flexShrink: 0,
               }}
             >
@@ -2721,151 +2637,84 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       {localAiLean && <LocalAiLeanNote />}
 
       {/* Messages area */}
-      <div ref={transcriptRef} data-testid="chatapp-transcript" data-chat-text-scale={textScale !== 1 ? textScale : undefined} style={{
-        // 22px at the bottom: the 12px all round plus the gap the end sentinel
-        // used to add after the last bubble.
-        flex: 1, overflowY: 'auto', padding: '12px 14px 22px',
-        display: 'flex', flexDirection: 'column', gap: 10,
-        ...(textScale !== 1 ? { '--chat-text-scale': String(textScale) } as React.CSSProperties : {}),
-        scrollbarWidth: 'thin',
-        scrollbarColor: 'rgba(255,255,255,0.1) transparent',
-      }}>
-        <style>{`@keyframes chatapp-spin { to { transform: rotate(360deg) } } @keyframes chatapp-blink { 50% { opacity: 0 } } @keyframes chatapp-bounce-dot { 0%, 80%, 100% { transform: translateY(0) } 40% { transform: translateY(-5px) } }`}</style>
-
+      <div ref={transcriptRef} data-testid="chatapp-transcript" data-chat-text-scale={textScale !== 1 ? textScale : undefined} className="chat-transcript" style={textScale !== 1 ? { '--chat-text-scale': String(textScale) } as React.CSSProperties : undefined}>
         {status === 'connecting' && !away && messages.length === 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 12, color: 'rgba(255,255,255,0.4)', fontSize: 13 }}>
-            <div style={{ width: 24, height: 24, border: '2px solid rgba(249,115,22,0.2)', borderTopColor: '#f97316', borderRadius: '50%', animation: 'chatapp-spin 0.8s linear infinite' }} />
-            {/* Named for assistive tech either way, and the label names the
-                GATEWAY only on a box that runs one — elsewhere the wait is the
-                harness resolving, and `chat.connectingPlaceholder` is the word
-                the composer itself already carries in this exact state, so no
-                new string is invented for ten locales to chase. */}
-            <span role="status" aria-live="polite">
-              {caps.hasLiveConnection ? t("chat.connectingGateway") : t("chat.connectingPlaceholder")}
-            </span>
-          </div>
+          // The label names the GATEWAY only on a box that runs one — elsewhere
+          // the wait is the harness resolving.
+          <ChatConnectingState>
+            {caps.hasLiveConnection ? t("chat.connectingGateway") : t("chat.connectingPlaceholder")}
+          </ChatConnectingState>
         )}
 
-        {canWrite && messages.length === 0 && !streaming && !restoreState && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 12, color: 'rgba(255,255,255,0.3)', fontSize: 13, padding: '0 16px' }}>
-            <img src={harnessId === 'hermes' ? '/hermes-agent.png' : '/clawbox-crab.png'} alt="" style={{ width: 25, height: 25, objectFit: 'contain', opacity: 0.4 }} />
-            <span>{t("chat.saySomething")}</span>
+        {canWrite && messages.length === 0 && !streaming && !restoreState && !transcriptRead && caps.canListHistory && (
+          <ChatReadingState testId="chatapp-transcript-loading" label={t("chat.connectingPlaceholder")} />
+        )}
+
+        {canWrite && messages.length === 0 && !streaming && !restoreState && (transcriptRead || !caps.canListHistory) && (
+          <ChatEmptyState
+            hermes={harnessId === 'hermes'}
+            owner={chatUser === null}
+            onSuggest={(text) => { setInput(text); inputRef.current?.focus() }}
+          >
             {offerAllowed && !clawboxLogin.loading && !clawboxLogin.loggedIn && !welcomeDismissed && (
-              <div style={{
-                marginTop: 8,
-                padding: '12px 14px',
-                background: 'linear-gradient(135deg, rgba(249,115,22,0.12), rgba(249,115,22,0.04))',
-                border: '1px solid rgba(249,115,22,0.35)',
-                borderRadius: 12,
-                color: 'rgba(255,255,255,0.85)',
-                fontSize: 12.5,
-                lineHeight: 1.5,
-                maxWidth: 360,
-                position: 'relative',
-              }}>
-                <button
-                  type="button"
-                  aria-label={t('chat.portalWelcomeDismiss')}
-                  onClick={dismissWelcome}
-                  style={{
-                    position: 'absolute', top: 6, right: 8,
-                    background: 'transparent', border: 'none', color: 'rgba(255,255,255,0.4)',
-                    fontSize: 14, lineHeight: 1, cursor: 'pointer', padding: 4,
-                  }}
-                >×</button>
-                <div style={{ fontWeight: 600, color: '#fff', marginBottom: 4 }}>{t('chat.portalWelcomeTitle')}</div>
-                <div style={{ marginBottom: 10 }}>
+              <div className="chat-notice" style={{ maxWidth: 460, marginTop: 6, textAlign: 'left' }}>
+                <span className="material-symbols-rounded" aria-hidden="true" style={{ color: 'var(--chat-accent-ink)' }}>cloud</span>
+                <div className="chat-notice-body">
+                <div style={{ fontWeight: 600, color: 'var(--chat-ink)', marginBottom: 2 }}>{t('chat.portalWelcomeTitle')}</div>
+                <div style={{ marginBottom: 10, color: 'var(--chat-ink-2)' }}>
                   {t('chat.portalWelcomeBody')}
                 </div>
                 <a
                   href={PORTAL_LOGIN_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  style={{
-                    display: 'inline-flex', alignItems: 'center', gap: 6,
-                    padding: '6px 12px', borderRadius: 8,
-                    background: 'linear-gradient(135deg, #f97316, #ea580c)',
-                    color: '#fff', fontWeight: 600, textDecoration: 'none', fontSize: 12.5,
-                  }}
+                  className="chat-button"
                 >
                   {t('chat.portalWelcomeCta')}
                 </a>
+                </div>
+                <button type="button" aria-label={t('chat.portalWelcomeDismiss')} onClick={dismissWelcome} className="chat-icon-button" style={{ margin: '-4px -6px 0 0' }}>
+                  <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 17 }}>close</span>
+                </button>
               </div>
             )}
-          </div>
+          </ChatEmptyState>
         )}
 
-        {/* One memoised row per message: a render of this page no longer
-            parses the conversation — see ChatAppMessageRow. */}
+        {/* One memoised row per message, the mascot chat's own (ChatMessageRow):
+            a render of this page no longer parses the conversation. On
+            `/app/<id>` no desktop listens for a Terminal, so Copy alone there. */}
         {chatCall.cardsAfter(-1)}
-        {messages.map((msg, i) => (
-          <Fragment key={i}>
-            <ChatAppMessageRow msg={msg} t={t} onOpenEmail={setOpenEmailUid} onOpenProviders={openProvidersSettings} onSwitchTo={switchFromNotice} />
-            {chatCall.cardsAfter(i)}
-          </Fragment>
-        ))}
+        {messages.slice(0, asksBeforeLast ? -1 : undefined).map(renderRow)}
+        {asksBeforeLast && asks}
+        {asksBeforeLast && messages.slice(-1).map((msg) => renderRow(msg, messages.length - 1))}
 
         <ToolCallPills toolCalls={toolCalls} runningLabel={t("chat.running")} />
 
-        {/* The agent's own question — Hermes' clarify, OpenClaw's `ask_user` —
-            after the pills: the turn STOPPING to ask (TASK-2943). */}
-        {clarifies.map(card => (
-          <ClarifyPrompt key={card.requestId} card={card} onAnswer={answerClarify} />
-        ))}
-        {questions.map(card => (
-          <AskUserPrompt key={card.id} card={card} nowMs={questionNow} onAnswer={answerQuestion} />
-        ))}
+        {!asksBeforeLast && asks}
 
         {/* The coding cards, after the pills and before the reply in flight:
             a team's card, then each run's — they stay once the work ends and
             report the outcome (CodingChatCards.tsx). */}
         {chatUser === null && <CodingChatCards cards={codingCards} openFromChat={openFromChat} canControl />}
         {chatUser === null && codingCards.autoHiddenCount > 0 && (
-          <div data-testid="coding-agent-restore-row" style={{ position: 'sticky', bottom: 0, alignSelf: 'flex-end', display: 'flex', justifyContent: 'flex-end', zIndex: 1, pointerEvents: 'none' }}>
-            <button
-              type="button"
-              data-testid="coding-agent-restore"
-              onClick={codingCards.restore}
-              title={t("codingAgent.chatRestore")}
-              aria-label={t("codingAgent.chatRestore")}
-              style={{
-                pointerEvents: 'auto',
-                width: 42, height: 42, borderRadius: '50%',
-                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                padding: 0, fontSize: 20, lineHeight: 1, cursor: 'pointer',
-                background: 'rgba(13,17,23,0.92)',
-                border: '1px solid rgba(252,211,77,0.45)',
-                boxShadow: '0 2px 10px rgba(0,0,0,0.45)',
-                color: '#fcd34d',
-              }}
-            >
-              <span aria-hidden="true">🤖</span>
-            </button>
-          </div>
+          <ChatRestoreRunsChip label={t("codingAgent.chatRestore")} onClick={codingCards.restore} />
         )}
 
-        {streaming && <ChatAppStreamingBubble text={streaming} t={t} />}
+        {/* Media directives come out at RENDER, not on the way into state: an
+            abort keeps the raw buffer, so the turn it leaves behind can still
+            become cards and pictures. */}
+        {streaming && <StreamingReplyBubble text={splitMediaDirectives(streaming).text} t={t} terminal={!onStandaloneAppPage()} />}
 
-        {sending && !streaming && (
-          <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
-            <div style={{
-              padding: '10px 16px',
-              borderRadius: '14px 14px 14px 4px',
-              background: 'rgba(255,255,255,0.06)',
-              display: 'flex', gap: 4, alignItems: 'center',
-            }}>
-              {[0, 0.15, 0.3].map((delay, i) => (
-                <div key={i} style={{
-                  width: 6, height: 6, borderRadius: '50%', background: 'rgba(249,115,22,0.6)',
-                  animation: `chatapp-bounce-dot 1s ${delay}s ease-in-out infinite`,
-                }} />
-              ))}
-              {(startingUp || clawaiGettingReady) && (
-                <span role="status" style={{ marginLeft: 6, fontSize: 12, color: 'rgba(255,255,255,0.6)' }}>{t(clawaiGettingReady ? 'chat.clawaiGettingReady' : 'chat.startingUp')}</span>
-              )}
-            </div>
-          </div>
+        {/* The turn's own line, for the whole of it — under the stream too: a
+            moving second is the cheapest proof a long turn is alive. */}
+        <ChatNextReplies enabled={!!replySuggestions && messages.length > 0} suggestions={replies.suggestions} onSend={sendReply} onEdit={editReply}>
+        {sending && (
+          <ChatStatusLine testId="chatapp-turn-status" clock={<OwnTurnClock />}>
+            {t(startingUp ? 'chat.startingUp' : status === 'connecting' ? 'chat.connectingPlaceholder' : clawaiGettingReady ? 'chat.clawaiGettingReady' : 'chat.working')}
+          </ChatStatusLine>
         )}
+        </ChatNextReplies>
 
         {/* The conversation being brought back, or one that could not be
             (TASK-1158). While a "not yet" is being waited out, one quiet line;
@@ -2874,19 +2723,12 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             the socket has gone. Nothing is reset or deleted. */}
         {restoreState && status === 'connected' && (
           restoreState.phase === 'retrying' ? (
-            <div
-              data-testid="chatapp-restore-status"
-              role="status"
-              style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 2px', fontSize: 12, color: 'rgba(255,255,255,0.5)' }}
-            >
-              <span aria-hidden="true" style={{ width: 10, height: 10, border: '2px solid rgba(249,115,22,0.3)', borderTopColor: '#f97316', borderRadius: '50%', animation: 'chatapp-spin 0.8s linear infinite', flexShrink: 0 }} />
-              <span>{tr('chat.restore.restoring', 'Restoring this conversation…')}</span>
-            </div>
+            <ChatStatusLine testId="chatapp-restore-status">{tr('chat.restore.restoring', 'Restoring this conversation…')}</ChatStatusLine>
           ) : (
             <div
               data-testid="chatapp-restore-failed"
               role="alert"
-              style={{ margin: '8px 0', padding: '12px 14px', borderRadius: 10, background: 'rgba(249,115,22,0.08)', border: '1px solid rgba(249,115,22,0.25)', display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13, color: 'rgba(255,255,255,0.85)' }}
+              className="chat-ask"
             >
               <span>
                 {restoreState.kind === 'busy'
@@ -2895,10 +2737,10 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
                     ? tr('chat.restore.timeout', 'The box did not answer while this conversation was being restored.')
                     : tr('chat.restore.failed', 'This conversation could not be restored.')}
               </span>
-              <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.5)' }}>
+              <span className="chat-ask-note">
                 {tr('chat.restore.hintRetry', 'Try again in a moment. Nothing in this conversation is deleted.')}
               </span>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <div className="chat-ask-actions">
                 <button
                   type="button"
                   onClick={() => {
@@ -2911,7 +2753,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
                     setRestoreState({ phase: 'retrying' })
                     void loadHistory({ restore: true })
                   }}
-                  style={{ background: 'rgba(249,115,22,0.2)', border: '1px solid rgba(249,115,22,0.3)', color: '#f97316', borderRadius: 8, padding: '6px 14px', cursor: 'pointer', fontSize: 13, fontWeight: 500 }}
+                  className="chat-button"
+                  data-kind="primary"
                 >{tr('chat.restore.retry', 'Try again')}</button>
               </div>
             </div>
@@ -2943,14 +2786,14 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         <div
           role="status"
           aria-live="polite"
-          style={{
-            padding: '8px 14px 0',
-            background: 'rgba(0,0,0,0.2)',
-            color: '#f59e0b', fontSize: 12, lineHeight: 1.4, flexShrink: 0,
-          }}
+          className="chat-strip"
+          data-tone="bad"
         >
+          <span className="material-symbols-rounded" aria-hidden="true">error</span>
+          <span style={{ flex: 1 }}>
           {t(`chat.attachment.error.${attachmentError.reason}`, { ...attachmentError.params, name: attachmentError.file })}
           {attachmentError.detail ? ` ${attachmentError.detail}` : ''}
+          </span>
         </div>
       )}
 
@@ -2959,64 +2802,28 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
 
       {/* Staged attachments */}
       {pendingAttachments.length > 0 && (
-        <div style={{
-          padding: '8px 14px 0',
-          borderTop: '1px solid rgba(255,255,255,0.06)',
-          background: 'rgba(0,0,0,0.2)',
-          display: 'flex', gap: 6, overflowX: 'auto', flexShrink: 0,
-        }}>
+        <div className="chat-strip" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
           {pendingAttachments.map((item) => (
-            <div key={item.path} style={{ position: 'relative', flexShrink: 0 }}>
-              {/* A picture shows itself; anything else shows its name, because a
-                  document has no thumbnail and an empty tile says nothing about
-                  what is attached. */}
-              {item.previewUrl ? (
-                // Named, not `alt=""`: a thumbnail is the only thing on screen
-                // that says WHICH file is attached, and a decorative image tells
-                // a screen-reader user nothing at all.
-                <img src={item.previewUrl} alt={t('chat.attachment.previewAlt', { name: item.name })} style={{ width: 56, height: 56, borderRadius: 8, objectFit: 'cover', border: '1px solid rgba(255,255,255,0.1)' }} />
-              ) : item.kind === 'folder' ? (
-                // A dropped folder: its name and how many files it carries.
-                <div
-                  title={item.name}
-                  style={{
-                    width: 56, height: 56, borderRadius: 8,
-                    border: '1px solid rgba(249,115,22,0.35)',
-                    background: 'rgba(249,115,22,0.08)',
-                    color: 'rgba(255,255,255,0.7)', fontSize: 9, lineHeight: 1.2,
-                    padding: 4, overflow: 'hidden', wordBreak: 'break-all',
-                    display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1,
-                  }}
-                >
-                  <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 18, color: '#f97316' }}>folder</span>
-                  <span style={{ maxHeight: 20, overflow: 'hidden' }}>{item.name}</span>
-                  {typeof item.fileCount === 'number' && (
-                    <span style={{ color: 'rgba(255,255,255,0.45)' }}>{t('chat.attachment.folderFiles', { count: item.fileCount })}</span>
-                  )}
-                </div>
-              ) : (
-                <div style={{
-                  width: 56, height: 56, borderRadius: 8,
-                  border: '1px solid rgba(255,255,255,0.1)',
-                  background: 'rgba(255,255,255,0.04)',
-                  color: 'rgba(255,255,255,0.55)', fontSize: 9, lineHeight: 1.2,
-                  padding: 4, overflow: 'hidden', wordBreak: 'break-all',
-                }}>{item.name}</div>
+            <div key={item.path} className="chat-chip" title={item.name} style={item.previewUrl ? { paddingLeft: 4 } : undefined}>
+              {/* Named, not `alt=""`: a thumbnail is what says WHICH file is
+                  attached, and a decorative image tells a screen reader nothing. */}
+              {item.previewUrl
+                ? <img src={item.previewUrl} alt={t('chat.attachment.previewAlt', { name: item.name })} style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'cover' }} />
+                : <span className="material-symbols-rounded" aria-hidden="true">{item.kind === 'folder' ? 'folder' : 'attach_file'}</span>}
+              <span className="chat-chip-name">{item.name}</span>
+              {item.kind === 'folder' && typeof item.fileCount === 'number' && (
+                <span style={{ color: 'var(--chat-ink-3)', whiteSpace: 'nowrap' }}>{t('chat.attachment.folderFiles', { count: item.fileCount })}</span>
               )}
               <button
                 onClick={() => removePendingAttachment(item)}
                 // Already on its way with the message being sent, as the words are.
                 disabled={withdrawing}
                 aria-label={t('chat.attachment.remove', { name: item.name })}
-                style={{
-                  position: 'absolute', top: -6, right: -6,
-                  width: 18, height: 18, borderRadius: '50%',
-                  background: '#ef4444', border: 'none', color: '#fff',
-                  fontSize: 11, cursor: 'pointer',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  lineHeight: 1,
-                }}
-              >×</button>
+                className="chat-icon-button"
+                style={{ minWidth: 24, minHeight: 24 }}
+              >
+                <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 16 }}>close</span>
+              </button>
             </div>
           ))}
         </div>
@@ -3026,29 +2833,29 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       {chatUser === null && <NewAppCardSlot card={newApp} />}
 
       {connectionLine && (
-        <div style={{ padding: '8px 14px 0', borderTop: '1px solid rgba(255,255,255,0.06)', background: 'rgba(0,0,0,0.2)' }}>
-          <ChatConnectionLine
-            away={away}
-            error={status === 'error' ? errorMsg || t("chat.connectionFailed") : null}
-            onRetry={signedOut ? undefined : () => { startingRetriesRef.current = 0; void connect() }}
-            t={t}
-          />
-        </div>
+        <ChatConnectionLine
+          away={away}
+          error={status === 'error' ? errorMsg || t("chat.connectionFailed") : null}
+          onRetry={signedOut ? undefined : () => { startingRetriesRef.current = 0; void connect() }}
+          t={t}
+        />
       )}
 
       {/* Input area */}
-      <div style={{
-        padding: '10px 14px 12px',
-        borderTop: (pendingAttachments.length > 0 || newApp.show || connectionLine) ? 'none' : '1px solid rgba(255,255,255,0.06)',
-        background: 'rgba(0,0,0,0.2)',
-        display: 'flex', gap: 8, alignItems: 'flex-end',
-        // A phone's unfolded attachment buttons take a line of their own.
-        flexWrap: tuckable ? 'wrap' : undefined,
-      }}>
-        {!tuckable && attachControls}
+      <div
+        className="chat-composer"
+        data-framed={!phone || undefined}
+        style={{
+          padding: '10px 14px 12px',
+          display: 'flex', gap: 8, alignItems: 'flex-end',
+          // A phone's unfolded attachment buttons take a line of their own.
+          flexWrap: tuckable ? 'wrap' : undefined,
+        }}
+      >
+        <div className={phone ? undefined : 'chat-composer-frame'} style={phone ? { display: 'contents' } : undefined}>
         {/* Create: the Coding Agent's New app card, right here — the chat is
             where the request lands, so it is where it starts. */}
-        {!tuckable && chatUser === null && <NewAppToggleButton card={newApp} />}
+        {phone && !tuckable && chatUser === null && <NewAppToggleButton card={newApp} />}
         {/* A phone: the fold control leads the row, so the button just
             pressed never moves; the attachment buttons it folds away sit
             on a line of their own after Send when unfolded (below). */}
@@ -3063,8 +2870,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             data-testid="chatapp-composer-options-toggle"
             style={{
               width: 36, height: 36, borderRadius: 10, border: 'none', flexShrink: 0,
-              background: composerOptionsOpen ? 'rgba(249,115,22,0.2)' : 'rgba(255,255,255,0.06)',
-              color: composerOptionsOpen ? '#f97316' : 'rgba(255,255,255,0.4)',
+              background: composerOptionsOpen ? 'var(--chat-accent-tint)' : 'var(--chat-fill-2)',
+              color: composerOptionsOpen ? 'var(--chat-accent-ink)' : 'var(--chat-ink-3)',
               cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
             }}
           >
@@ -3088,6 +2895,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           // announces from here. The role stays `textbox` on purpose — see the
           // note on the mascot chat's composer.
           aria-haspopup="listbox"
+          aria-label={t("chat.messagePlaceholder")}
           aria-controls={slash.open ? slash.listboxId : undefined}
           aria-activedescendant={slash.activeOptionId}
           aria-autocomplete="list"
@@ -3096,9 +2904,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           readOnly={withdrawing}
           rows={1}
           style={{
-            flex: 1, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)',
-            borderRadius: 12, padding: '8px 12px', color: '#fff', fontSize: 13.5,
-            resize: 'none', outline: 'none', maxHeight: 100, lineHeight: 1.4,
+            ...(phone
+              ? { flex: 1, background: 'var(--chat-raised)', border: '1px solid var(--chat-line-2)' }
+              : { width: '100%', background: 'transparent', border: 'none' }),
+            borderRadius: 12, padding: '9px 10px 7px', fontSize: 'var(--chat-fs)',
+            resize: 'none', outline: 'none', maxHeight: 160, lineHeight: 1.45,
             fontFamily: 'inherit',
             // A phone's row can wrap (see the container), so the field must be
             // allowed to give ground rather than push Send off the line.
@@ -3107,7 +2917,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           onInput={(e) => {
             const el = e.currentTarget
             el.style.height = 'auto'
-            el.style.height = Math.min(el.scrollHeight, 100) + 'px'
+            el.style.height = Math.min(el.scrollHeight, 160) + 'px'
           }}
         />
         {slash.open && (
@@ -3124,41 +2934,15 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             hermes={harnessId === 'hermes'}
           />
         )}
-        {sending && !withdrawing && !(openQuestion && sendable) ? (
-          <button
-            onClick={abort}
-            title={t("chat.stop")}
-            style={{
-              width: 36, height: 36, borderRadius: 10, border: 'none',
-              background: 'rgba(239,68,68,0.2)', color: '#ef4444',
-              cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-              flexShrink: 0, transition: 'background 0.15s',
-            }}
-            onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(239,68,68,0.35)'}
-            onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(239,68,68,0.2)'}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-              <rect x="6" y="6" width="12" height="12" rx="2" />
-            </svg>
-          </button>
-        ) : (
-          <button
-            onClick={() => void sendMessage()}
-            disabled={!sendable || !canWrite || withdrawing}
-            title={t("chat.send")}
-            style={{
-              width: 36, height: 36, borderRadius: 10, border: 'none',
-              background: sendable ? 'linear-gradient(135deg, #f97316, #ea580c)' : 'rgba(255,255,255,0.06)',
-              color: sendable ? '#fff' : 'rgba(255,255,255,0.2)',
-              cursor: sendable ? 'pointer' : 'default',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              flexShrink: 0, transition: 'all 0.15s',
-            }}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M22 2L11 13M22 2l-7 20-4-9-9-4z" />
-            </svg>
-          </button>
+        {phone && <CallButton call={chatCall} large />}
+        {phone ? sendButton : (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            {attachControls}
+            <CallButton call={chatCall} />
+            {chatUser === null && <NewAppToggleButton card={newApp} />}
+            <span style={{ flex: 1 }} />
+            {sendButton}
+          </div>
         )}
         {tuckable && composerOptionsOpen && (
           <div
@@ -3170,7 +2954,10 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             {chatUser === null && <NewAppToggleButton card={newApp} />}
           </div>
         )}
+        </div>
       </div>
+
+      <ChatImagePreview preview={preview} onClose={closePreview} t={t} />
 
       {/* Keyed by uid so opening a second card starts a fresh load rather than
           showing the first message under the second one's header. */}

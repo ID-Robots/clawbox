@@ -413,7 +413,7 @@ async function removeFromHermes(record: ExternalEngineRecord): Promise<string | 
     const back = await reRegisterOnDevice(record.previous, previous?.provider === "clawlocal" && selection === EXTERNAL_ENGINE_PROVIDER);
     return back
       ? undefined
-      : "The engine was removed, but the on-device model could not be registered with Hermes again. Turn it on in Settings → Local AI.";
+      : "The engine was removed, but the on-device model could not be registered with Hermes again. Turn it on in Settings → AI → AI on this box.";
   });
 }
 
@@ -577,7 +577,7 @@ export async function selectExternalEngine(): Promise<{ modelRef: string; harnes
     if (record.contextWindow < HERMES_MIN_CONTEXT_WINDOW) {
       throw new ExternalEngineRefusal(
         "context_too_small_for_hermes",
-        `Hermes needs a model with a context window of at least ${HERMES_MIN_CONTEXT_WINDOW.toLocaleString("en-US")} tokens; edit the engine in Settings → Local AI.`,
+        `Hermes needs a model with a context window of at least ${HERMES_MIN_CONTEXT_WINDOW.toLocaleString("en-US")} tokens; edit the engine in Settings → AI → AI on this box.`,
         409,
       );
     }

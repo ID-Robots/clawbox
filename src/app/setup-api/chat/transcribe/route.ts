@@ -504,7 +504,7 @@ const LOCKED_SUFFIX = " Local-only AI is on, so the recording was not sent to th
 
 /** The lock's answer when it leaves no engine at all: what to set up instead. */
 const LOCKED_NO_ENGINE =
-  "Local-only AI is on and this box has no transcription engine of its own. Install voice input (Whisper) in Settings → Local AI, or add your own speech server there.";
+  "Local-only AI is on and this box has no transcription engine of its own. Install voice input (Whisper) in Settings → AI → AI on this box, or add your own speech server there.";
 
 // POST /setup-api/chat/transcribe
 // Body: multipart/form-data with one `file` part holding the recording.

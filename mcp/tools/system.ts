@@ -180,7 +180,7 @@ const BACKUP_RULES: ErrorRule[] = [
     match: /"code"\s*:\s*"needs_passphrase"/,
     code: "CONFLICT",
     message: "Cloud backup needs an encryption passphrase before it can run.",
-    next: "Tell the user to set one in Settings -> Backup. Do not retry.",
+    next: "Tell the user to set one in the ClawKeep app. Do not retry.",
   },
   {
     status: 409,
@@ -203,7 +203,7 @@ const BACKUP_RULES: ErrorRule[] = [
     status: 409,
     code: "CONFLICT",
     message: "Cloud backup is not set up on this device.",
-    next: "Tell the user to pair it in Settings -> Backup. Do not retry.",
+    next: "Tell the user to pair it in the ClawKeep app. Do not retry.",
   },
   {
     status: 404,
@@ -216,7 +216,7 @@ const BACKUP_RULES: ErrorRule[] = [
     match: /"code"\s*:\s*"pairing_revoked"/,
     code: "CONFLICT",
     message: "ClawKeep rejected this device's pairing — it was probably removed at the portal.",
-    next: "Tell the user to pair the device again in Settings -> Backup. Do not retry.",
+    next: "Tell the user to pair the device again in the ClawKeep app. Do not retry.",
   },
   {
     status: 402,
@@ -376,7 +376,7 @@ function backupNotes(body: BackupStatusBody, protection: Protection | null): str
   if (body.paired === false) {
     notes.push(
       "This ClawBox is not paired with cloud backup, so no backup can run and there is no verdict to report. "
-      + "Tell the user to set it up in Settings -> Backup; no tool here can pair it.",
+      + "Tell the user to set it up in the ClawKeep app; no tool here can pair it.",
     );
   }
   // Not gated on the value: "error" and "needs-passphrase" ARE outcomes
@@ -757,7 +757,7 @@ export function registerSystemTools(reg: Registrar, ctx: McpContext): void {
 
   reg.tool(
     "wifi_scan",
-    "List the Wi-Fi networks the ClawBox can currently see, with signal strength. This does not connect to anything — joining a network is done by the user in Settings -> Network.",
+    "List the Wi-Fi networks the ClawBox can currently see, with signal strength. This does not connect to anything — joining a network is done by the user in Settings -> Internet.",
     {},
     { editions: ["openclaw", "hermes"], readOnly: true, maxChars: 4_000 },
     async () => {
@@ -895,7 +895,7 @@ export function registerSystemTools(reg: Registrar, ctx: McpContext): void {
 
   reg.tool(
     "backup_list",
-    "List the cloud backups this ClawBox has stored, newest first. Use it to tell the user what they could restore. Restoring is deliberately not available as a tool — it is done in Settings -> Backup.",
+    "List the cloud backups this ClawBox has stored, newest first. Use it to tell the user what they could restore. Restoring is deliberately not available as a tool — it is done in the ClawKeep app.",
     {},
     { editions: ["openclaw", "hermes"], readOnly: true, maxChars: 6_000 },
     async () => json(await apiGet("/setup-api/clawkeep/snapshots", { timeoutMs: 60_000, rules: BACKUP_RULES })),

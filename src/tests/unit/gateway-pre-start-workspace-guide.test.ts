@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { CLAWBOX_AGENTS_SECTIONS, withClawboxAgentsSections } from "@/lib/clawbox-agents-sections";
@@ -21,7 +21,8 @@ import { CLAWBOX_AGENTS_SECTIONS, withClawboxAgentsSections } from "@/lib/clawbo
  * and never overwrites, because these files carry the owner's and the agent's
  * own edits. So TASK-704's rewrite of that paragraph — the card exists now, so
  * the ban is gone — reaches new boxes; an existing one keeps the sentence it
- * has until somebody replaces that section by hand.
+ * has until somebody replaces that section by hand. The one exception is the
+ * names of the Settings pages, which are replaced word for word (TASK-3907).
  *
  * So an existing file is TOPPED UP with EVERY section it is missing, and never
  * overwritten — one hand-added marker per section did not scale, and the box
@@ -334,7 +335,7 @@ describe("gateway-pre-start seeds and tops up CLAWBOX.md", () => {
     // The rule arrived...
     expect(after).toContain(HEADING);
     expect(after).toContain("operator_approval");
-    expect(after).toMatch(/Settings\s*→\s*System/);
+    expect(after).toMatch(/Settings\s*→\s*Restart and reset/);
     // ...the personalization survived, and nothing else was rewritten.
     expect(after).toContain("The printer is on the shelf.");
     expect(after.startsWith(older)).toBe(true);
@@ -1045,13 +1046,11 @@ describe("gateway-pre-start puts the rule where the harness loads it", () => {
     // harness injects; CLAWBOX.md is read only if the agent opens it. So the
     // screens it names are pinned here as hard as they are in the guide's own
     // test, and for a stronger reason. Without these, the rule could be
-    // regressed back to "Settings -> AI" and "Their own control is
-    // Settings -> System" with the whole suite still green, and the box would
-    // ship the exact defect this PR exists to remove.
-    expect(after).toMatch(/Settings -> Providers/);
-    expect(after).not.toMatch(/Settings -> AI\b/);
+    // regressed back to the pages' old names with the whole suite still green.
+    expect(after).toMatch(/Settings -> AI, Voice or Chat apps and email/);
+    expect(after).not.toMatch(/Settings -> Providers/);
     expect(after).toMatch(/power menu in the desktop tray/);
-    expect(after).toMatch(/not Settings -> System/);
+    expect(after).toMatch(/or Settings -> Restart and reset/);
   });
 
   it("appends the rule once, however many times the gateway starts", () => {
@@ -1347,8 +1346,8 @@ describe("gateway-pre-start tells the agent how speech-to-text is turned on", ()
     expect(after).toMatch(/speech-to-text is not available/);
     expect(after).toMatch(/Do not just ask for text/);
     // ...and names both ways to turn it on, in the words Settings uses.
-    expect(after).toMatch(/Settings -> Local AI -> Whisper -> Install/);
-    expect(after).toMatch(/ClawBox AI under Settings -> Providers/);
+    expect(after).toMatch(/Settings -> AI -> AI on this box -> Whisper -> Install/);
+    expect(after).toMatch(/ClawBox AI under Settings -> AI/);
   });
 
   it("appends it once, however many times the gateway starts", () => {
@@ -1700,7 +1699,7 @@ describe("gateway-pre-start tells the agent that OpenClaw is updated through Sys
     // The one way, in the words the desktop uses, ClawBox's own confirmable
     // update tools beside it, and the two it must not take.
     expect(rule).toMatch(/only by a ClawBox update/);
-    expect(rule).toMatch(/Settings -> System Update/);
+    expect(rule).toMatch(/Settings -> Updates/);
     expect(rule).toMatch(/`update_check` and then `update_run` when the owner asks you/);
     expect(rule).toMatch(/not the gateway tool's `update\.run`/);
     expect(rule).toMatch(/not `openclaw update` in a shell/);
@@ -1732,5 +1731,56 @@ describe("gateway-pre-start tells the agent that OpenClaw is updated through Sys
 
     expect(readFileSync(agents, "utf-8")).toContain(section?.payload ?? "(none)");
     expect(section?.appendedLine).toBe("Appended the OpenClaw-updates rule to AGENTS.md");
+  });
+});
+
+describe("the Settings names in a box's own files (TASK-3907)", () => {
+  // What every box set up before the pages were renamed has in its two files.
+  const OLD_AGENTS: [string, string][] = [
+    ["Settings -> AI, Voice or Chat apps and email", "Settings -> Providers, Voice or Channels"],
+    ["tray, or Settings -> Restart and reset.", "tray, not Settings -> System."],
+    ["Settings -> Updates, or", "Settings -> System Update, or"],
+    ["Settings -> AI -> AI on this box -> Whisper", "Settings -> Local AI -> Whisper"],
+    ["ClawBox AI under Settings -> AI for", "ClawBox AI under Settings -> Providers for"],
+  ];
+  const OLD_GUIDE = `is the power menu in the desktop tray. What is NOT on Settings → System is any power button — that
+tab holds the harness picker, the performance mode, the read-only device stats and the system
+password. The update is under Settings → About. The device name is the Local URL card under
+Settings → Network, and saving it reboots the box.`;
+  const OWN = "\nOwner note: Settings -> System is where I look first.\n";
+
+  it("replaces ClawBox's own old sentences, once, and nothing the owner wrote", () => {
+    const agents = path.join(workspace, "AGENTS.md");
+    writeFileSync(agents, "# AGENTS\n");
+    run();
+    const newAgents = readFileSync(agents, "utf-8");
+    const newGuide = readFileSync(guide, "utf-8");
+    let oldAgents = newAgents;
+    for (const [now, before] of OLD_AGENTS) {
+      expect(oldAgents).toContain(now);
+      oldAgents = oldAgents.replace(now, before);
+    }
+    const oldGuide = newGuide
+      .replace("(Settings → AI, Voice, Chat apps and email)", "(Settings → Providers, Voice, Channels)")
+      .replace(/is the power menu in the desktop tray, or [\s\S]*?reboots the box\./, OLD_GUIDE);
+    expect(oldGuide).toContain(OLD_GUIDE);
+    writeFileSync(agents, oldAgents + OWN);
+    writeFileSync(guide, oldGuide + OWN);
+    chmodSync(agents, 0o640);
+
+    const first = run();
+
+    expect(readFileSync(agents, "utf-8")).toBe(newAgents + OWN);
+    expect(readFileSync(guide, "utf-8")).toBe(newGuide + OWN);
+    expect(statSync(agents).mode & 0o777).toBe(0o640);
+    expect(first.stdout).toContain("Brought the Settings names in AGENTS.md up to date");
+    expect(run().stdout).not.toContain("Brought the Settings names");
+  });
+
+  it("does not hold the gateway up when it cannot be done", () => {
+    writeFileSync(path.join(workspace, "AGENTS.md"), "# AGENTS\n");
+    const res = runRaw(TEMPLATE, { prelude: ['python3() { case "${2:-}" in */AGENTS.md) return 1 ;; esac; command python3 "$@"; }'] });
+    expect(res.status).toBe(0);
+    expect(res.stderr).toContain("could not bring the Settings names in");
   });
 });

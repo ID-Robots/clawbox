@@ -147,7 +147,7 @@ describe("Settings → Providers: the Anthropic accounts behind the Anthropic ro
     // The standalone card is gone from the page, not merely moved down it.
     expect(screen.queryByTestId("anthropic-accounts")).toBeNull();
     expect(accountReads).toBe(0);
-    expect(scrolled).toEqual([]);
+    expect(scrolled).not.toContain(screen.getByTestId("ai-provider-anthropic"));
   });
 
   it("lands an open Settings window on the accounts, open and scrolled into view, from a limit notice", async () => {

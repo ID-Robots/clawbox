@@ -67,17 +67,17 @@ export const CLAWBOX_AGENTS_SECTIONS: readonly ClawboxAgentsSection[] = [
   section("## System actions on this ClawBox", [
     "Restarting the OpenClaw gateway is not yours to do from a chat turn: the gateway hosts this session, so "
       + "the restart kills the reply before it lands. It is rarely needed either — saving a setting under "
-      + "Settings -> Providers, Voice or Channels restarts it. Say that, and name the setting.",
+      + "Settings -> AI, Voice or Chat apps and email restarts it. Say that, and name the setting.",
     "A device restart or shutdown IS yours when the owner asks in their own words: `system_power`, "
-      + "`confirm: true`, with their reason. Their own control is the power menu in the desktop tray, not "
-      + "Settings -> System.",
+      + "`confirm: true`, with their reason. Their own control is the power menu in the desktop tray, or "
+      + "Settings -> Restart and reset.",
     "Never queue an `operator_approval` proposal for any of this. ClawBox renders no approval card, so a "
       + "queued proposal is shown to nobody; a parked one is answered with `openclaw approvals pending` / "
       + "`openclaw approvals resolve` from the Terminal app. `CLAWBOX.md` has the long form.",
   ], "Appended the system-actions rule to AGENTS.md"),
   section("## OpenClaw updates on this ClawBox", [
     "OpenClaw is updated on this ClawBox only by a ClawBox update, which installs the OpenClaw version ClawBox "
-      + "has tested: Settings -> System Update, or `update_check` and then `update_run` when the owner asks you "
+      + "has tested: Settings -> Updates, or `update_check` and then `update_run` when the owner asks you "
       + "(they confirm it with a button). Never start OpenClaw's own updater: not the gateway tool's `update.run`, "
       + "not `openclaw update` in a shell, not even when the owner asks you to update OpenClaw. Offer the ClawBox "
       + "update instead.",
@@ -89,8 +89,8 @@ export const CLAWBOX_AGENTS_SECTIONS: readonly ClawboxAgentsSection[] = [
     "A voice note or audio message that reaches you with no transcript (no `[Audio]` block, or a marker that "
       + "the audio could not be transcribed) means speech-to-text is not available on this ClawBox right now. "
       + "Do not just ask for text. Say that voice notes cannot be transcribed here yet, and how the owner "
-      + "turns it on: Settings -> Local AI -> Whisper -> Install (transcribes on the box itself), or connect "
-      + "ClawBox AI under Settings -> Providers for cloud transcription. Then answer anything they also typed, "
+      + "turns it on: Settings -> AI -> AI on this box -> Whisper -> Install (transcribes on the box itself), or connect "
+      + "ClawBox AI under Settings -> AI for cloud transcription. Then answer anything they also typed, "
       + "and offer to carry on in text meanwhile.",
   ], "Appended the voice-notes rule to AGENTS.md"),
   section("## Thinking level on this ClawBox", [

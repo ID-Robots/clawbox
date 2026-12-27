@@ -15,6 +15,7 @@ import {
   parseFontFaces,
   replaceCssUrls,
   rewriteFontFaces,
+  rootFindsHtml,
   sanitizeXml,
 } from "@/lib/screenshot/capture-css";
 
@@ -143,5 +144,24 @@ describe("XML safety", () => {
     expect(cssPropertyName("cssFloat")).toBe("float");
     expect(cssPropertyName("cssOffset")).toBe("offset");
     expect(cssPropertyName("--tw-Scale")).toBe("--tw-Scale");
+  });
+});
+
+describe("rules about the page's root", () => {
+  // In the picture the page is laid inside an <svg>, and that is the root there.
+  it("find the page too, written beside html, alone, or with more after them", () => {
+    expect(rootFindsHtml('html[data-desk="jewel"]:root .bar{color:red}')).toBe('html[data-desk="jewel"]:is(:root, html) .bar{color:red}');
+    expect(rootFindsHtml(":root[data-desk] .bar,:root{--a:1}")).toBe(":is(:root, html)[data-desk] .bar,:is(:root, html){--a:1}");
+  });
+
+  it("leave a text, a comment or an escaped name that only spells it", () => {
+    const css = `/* don't: :root */ .label::before { content: ":root"; } [data-is=':root'] { color: red } .a\\:root { color: red }`;
+    expect(rootFindsHtml(css)).toBe(css);
+    expect(rootFindsHtml(`${css} :root { --a: 1 }`)).toBe(`${css} :is(:root, html) { --a: 1 }`);
+  });
+
+  it("leave everything else as it was written", () => {
+    const css = '.x::before { content: "a" } .root:hover, :rootless { color: red } @media print { a { color: blue } }';
+    expect(rootFindsHtml(css)).toBe(css);
   });
 });

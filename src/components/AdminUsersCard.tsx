@@ -2,8 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
-import StatusMessage from "./StatusMessage";
-import Switch from "./CodingAgentSwitch";
+import { Button, Note, Pad, Row, Section, Switch } from "./kit";
 
 const ROUTE = "/setup-api/settings/admin-users";
 
@@ -75,31 +74,16 @@ export default function AdminUsersCard({ roster }: { roster: string }) {
 
   if (!unread && !users?.length) return null;
   return (
-    <div className="rounded-xl border border-white/10 p-4" data-testid="admin-users">
-      <h4 className="text-sm font-semibold text-white">{t("users.admin.title")}</h4>
-      <p className="text-xs text-white/60 mt-1 leading-relaxed">{t("users.admin.hint")}</p>
+    <Section id="set-admins" title={t("users.admin.title")} about={t("users.admin.hint")} testId="admin-users">
       {unread && (
-        <div className="mt-3 flex items-center gap-3 text-xs text-red-300" role="alert" data-testid="admin-users-unread">
-          <span>{t("users.errLoad")}</span>
-          <button type="button" onClick={() => setAttempt((n) => n + 1)} data-testid="admin-users-retry" className="rounded-md bg-white/10 px-2 py-0.5 text-xs text-white/80 hover:bg-white/15 cursor-pointer">
-            {t("codingAgent.decisions.retry")}
-          </button>
-        </div>
+        <Pad><Note tone="bad" title={t("users.errLoad")} testId="admin-users-unread" action={<Button small icon="refresh" onClick={() => setAttempt((n) => n + 1)} testId="admin-users-retry">{t("codingAgent.decisions.retry")}</Button>} /></Pad>
       )}
       {users?.map((user) => (
-        <div key={user.username} className="flex items-center justify-between gap-4 mt-3">
-          <span className="min-w-0 truncate text-sm text-white">{user.username}</span>
-          <Switch
-            checked={user.admin}
-            busy={busy === user.username}
-            disabled={busy !== null}
-            label={`${t("users.admin.title")}: ${user.username}`}
-            testId={`admin-user-${user.username}`}
-            onChange={(next) => void save(user, next)}
-          />
-        </div>
+        <Row key={user.username} label={user.username}>
+          <Switch on={user.admin} busy={busy === user.username} disabled={busy !== null} label={`${t("users.admin.title")}: ${user.username}`} testId={`admin-user-${user.username}`} onChange={(next) => void save(user, next)} />
+        </Row>
       ))}
-      {failed && <StatusMessage type="error" message={t("users.shareOpenclaw.failed")} />}
-    </div>
+      {failed && <Pad><Note tone="bad">{t("users.shareOpenclaw.failed")}</Note></Pad>}
+    </Section>
   );
 }

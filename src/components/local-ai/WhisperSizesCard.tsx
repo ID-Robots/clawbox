@@ -6,7 +6,8 @@ import { useT } from "@/lib/i18n";
 import { findRunningBackgroundTask } from "@/lib/background-task-client";
 import { WHISPER_SIZE_DOWNLOAD_KIND } from "@/lib/background-task-kinds";
 import { BackgroundTaskInline } from "@/components/BackgroundTaskProgress";
-import { BUTTON, CARD, CardHeading, DiskNote, InstallOutcomeView, InstallProgressView, PRIMARY_BUTTON } from "@/components/local-ai/ui";
+import { Button, Pad, Row, Status } from "@/components/kit";
+import { Card, DiskNote, InstallOutcomeView, InstallProgressView } from "@/components/local-ai/ui";
 import { describeRefusal, useStreamedInstall } from "@/components/local-ai/use-streamed-install";
 import { useRealClawBoxOnly } from "@/components/RealClawBoxOnlyDialog";
 
@@ -131,89 +132,30 @@ export default function WhisperSizesCard({ onChanged }: { onChanged?: () => void
 
   if (!state) return null;
 
+  const anyBusy = install.busy !== null || removing !== null;
   return (
-    <div className={CARD} data-testid="local-ai-whisper-card">
-      <CardHeading title={t("localModels.whisper.title")} hint={t("localModels.whisper.hint")} />
-      {!state.installed ? (
-        <p className="px-4 pb-4 text-xs text-[var(--text-secondary)]" data-testid="local-ai-whisper-absent">
-          {t("localModels.whisper.notInstalled")}
-        </p>
-      ) : (
-        <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
+    <Card testId="local-ai-whisper-card" title={t("localModels.whisper.title")} hint={t("localModels.whisper.hint")} busy={anyBusy}>
+      {!state.installed ? <Pad testId="local-ai-whisper-absent"><p className="k-small">{t("localModels.whisper.notInstalled")}</p></Pad> : (
+        <ul className="set-rows">
           {state.sizes.map((size) => {
             const active = state.active === size.id;
             const busy = install.busy === size.id;
-            const anyBusy = install.busy !== null || removing !== null;
             return (
-              <li key={size.id} className="px-4 py-3" data-testid={`local-ai-whisper-${size.id}`}>
-                <div className="flex items-center gap-3">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-semibold text-[var(--text-primary)]">{size.id}</span>
-                      {active && (
-                        <span
-                          className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full border text-[var(--coral-bright)] border-[var(--coral-bright)]/40"
-                          data-testid={`local-ai-whisper-active-${size.id}`}
-                        >
-                          {t("localModels.whisper.active")}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                      {size.cached
-                        ? t("localModels.disk", { size: formatBytes(size.diskBytes ?? size.bytes, locale) ?? "" })
-                        : (
-                          <DiskNote
-                            requiredBytes={size.bytes}
-                            freeBytes={state.freeBytes}
-                            locale={locale}
-                            testId={`local-ai-whisper-disk-${size.id}`}
-                          />
-                        )}
-                    </p>
-                  </div>
-                  {!active && (
-                    <button
-                      type="button"
-                      className={PRIMARY_BUTTON}
-                      disabled={anyBusy}
-                      onClick={() => void use(size.id)}
-                      data-testid={`local-ai-whisper-use-${size.id}`}
-                    >
-                      {busy
-                        ? t("localModels.install.downloading")
-                        : size.cached ? t("localModels.whisper.use") : t("localModels.install.download")}
-                    </button>
-                  )}
-                  {size.cached && !active && (
-                    <button
-                      type="button"
-                      className={BUTTON}
-                      disabled={anyBusy}
-                      onClick={() => void remove(size.id)}
-                      data-testid={`local-ai-whisper-remove-${size.id}`}
-                    >
-                      {removing === size.id ? t("localModels.install.removing") : t("localModels.install.remove")}
-                    </button>
-                  )}
-                </div>
-                {busy && (install.taskId
-                  ? <BackgroundTaskInline taskId={install.taskId} testId={`local-ai-whisper-task-${size.id}`} />
-                  : <InstallProgressView progress={install.progress} testId={`local-ai-whisper-progress-${size.id}`} />)}
+              <li key={size.id}>
+                <Row wrap testId={`local-ai-whisper-${size.id}`} label={<span style={{ textTransform: "capitalize" }}>{size.id}</span>}
+                  help={size.cached ? t("localModels.disk", { size: formatBytes(size.diskBytes ?? size.bytes, locale) ?? "" }) : <DiskNote requiredBytes={size.bytes} freeBytes={state.freeBytes} locale={locale} testId={`local-ai-whisper-disk-${size.id}`} />}>
+                  {active && <Status tone="good" testId={`local-ai-whisper-active-${size.id}`}>{t("localModels.whisper.active")}</Status>}
+                  {!active && <Button small busy={busy} disabled={anyBusy} onClick={() => void use(size.id)} testId={`local-ai-whisper-use-${size.id}`}>{busy ? t("localModels.install.downloading") : t(size.cached ? "localModels.whisper.use" : "localModels.install.download")}</Button>}
+                  {size.cached && !active && <Button small kind="quiet" tone="bad" disabled={anyBusy} onClick={() => void remove(size.id)} testId={`local-ai-whisper-remove-${size.id}`}>{t(removing === size.id ? "localModels.install.removing" : "localModels.install.remove")}</Button>}
+                </Row>
+                {busy && <Pad>{install.taskId ? <BackgroundTaskInline taskId={install.taskId} testId={`local-ai-whisper-task-${size.id}`} /> : <InstallProgressView progress={install.progress} testId={`local-ai-whisper-progress-${size.id}`} />}</Pad>}
               </li>
             );
           })}
         </ul>
       )}
-      <div className="px-4 pb-4">
-        <InstallOutcomeView outcome={install.outcome} testId="local-ai-whisper-outcome" />
-        {note && (
-          <p role="status" className="text-xs text-[var(--text-secondary)] mt-1" data-testid="local-ai-whisper-note">
-            {note}
-          </p>
-        )}
-      </div>
+      {(install.outcome || note) && <Pad><InstallOutcomeView outcome={install.outcome} testId="local-ai-whisper-outcome" />{note && <p role="status" className="k-small" data-testid="local-ai-whisper-note">{note}</p>}</Pad>}
       {realOnlyDialog}
-    </div>
+    </Card>
   );
 }

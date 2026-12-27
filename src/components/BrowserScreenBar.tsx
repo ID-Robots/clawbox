@@ -18,6 +18,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { setVisibleInterval } from "@/lib/visible-interval";
+import { Button, Icon, Note, Select, Tag } from "./kit";
 
 export const MAIN_SCREEN = "main";
 const POLL_MS = 3000;
@@ -43,13 +44,6 @@ interface BrowserScreenBarProps {
   onScreen: (id: string) => void;
 }
 
-const CHIP =
-  "inline-flex items-center gap-1.5 shrink-0 max-w-[12rem] h-7 px-2.5 rounded-lg border text-[11px] cursor-pointer select-none"
-  + " transition-colors duration-[var(--d-2)] ease-[var(--ease-standard)]"
-  + " focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--coral-ring)]";
-const CHIP_FRONT = "border-white/20 bg-white/[0.14] text-[var(--text-primary)]";
-const CHIP_BACK = "border-white/[0.08] bg-white/[0.04] text-[var(--text-secondary)] hover:bg-white/[0.1] hover:text-[var(--text-primary)]";
-
 export default function BrowserScreenBar({ screen, onScreen }: BrowserScreenBarProps) {
   const { t } = useT();
   const [screens, setScreens] = useState<ScreenInfo[]>([]);
@@ -65,6 +59,7 @@ export default function BrowserScreenBar({ screen, onScreen }: BrowserScreenBarP
 
   const refresh = useCallback(async () => {
     const asked = screenRef.current;
+    if (!asked) return;
     try {
       const [listRes, tabsRes] = await Promise.all([
         fetch("/setup-api/vnc/screens", { cache: "no-store" }),
@@ -103,7 +98,9 @@ export default function BrowserScreenBar({ screen, onScreen }: BrowserScreenBarP
   useEffect(() => {
     screenRef.current = screen;
     void refresh();
-    return setVisibleInterval(() => void refresh(), POLL_MS);
+    const stop = setVisibleInterval(() => void refresh(), POLL_MS);
+    // An answer still on its way is about a bar that is gone: it chooses nothing for the next one.
+    return () => { stop(); screenRef.current = ""; };
   }, [screen, refresh]);
 
   const tabsKnown = read?.screen === screen;
@@ -136,9 +133,9 @@ export default function BrowserScreenBar({ screen, onScreen }: BrowserScreenBarP
 
   return (
     <>
-      <div className="@container shrink-0 flex items-center gap-2 px-4 py-1.5 border-b border-white/10 min-w-0" data-testid="browser-screens-row">
+      <div className="br-tabs" data-testid="browser-screens-row">
         {screens.length > 1 && (
-          <select
+          <Select
             value={screen}
             onChange={(e) => {
               setEnded(null);
@@ -146,67 +143,38 @@ export default function BrowserScreenBar({ screen, onScreen }: BrowserScreenBarP
               onScreen(e.target.value);
             }}
             aria-label={t("browser.screens.label")}
-            data-testid="browser-screen-picker"
-            className="shrink-0 max-w-[10rem] @md:max-w-[16rem] h-7 rounded-lg border border-white/[0.08] bg-[var(--bg-deep)] px-2 text-[11px] text-[var(--text-primary)] cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--coral-ring)]"
+            testId="browser-screen-picker"
           >
             {screens.map((s) => (
               <option key={s.id} value={s.id}>{stateText(s)}</option>
             ))}
-          </select>
+          </Select>
         )}
-        <div
-          role="group"
-          aria-label={t("browser.tabs.label")}
-          data-testid="browser-tabs"
-          className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto py-0.5"
-        >
-          {tabsKnown && tabs.length === 0 && (
-            <span className="text-[11px] text-[var(--text-muted)] truncate">{t("browser.tabs.empty")}</span>
-          )}
+        <div role="group" aria-label={t("browser.tabs.label")} data-testid="browser-tabs">
+          {tabsKnown && tabs.length === 0 && <span className="k-small">{t("browser.tabs.empty")}</span>}
           {tabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
+              className="br-tab"
               onClick={() => void activate(tab)}
               aria-current={tab.front ? "true" : undefined}
               title={tab.run ? `${t("browser.tabs.runTitle")}\n${tab.url}` : tab.url}
               data-testid="browser-tab"
               data-run={tab.run ? "true" : undefined}
-              className={`${CHIP} ${tab.front ? CHIP_FRONT : CHIP_BACK}`}
             >
-              <span className="material-symbols-rounded shrink-0" style={{ fontSize: 14 }} aria-hidden="true">
-                {tab.run ? "smart_toy" : "web_asset"}
-              </span>
-              <span className="truncate">{tab.title}</span>
-              {tab.run && (
-                <span className="shrink-0 rounded px-1 text-[9px] font-semibold uppercase tracking-wider bg-white/[0.1]">
-                  {t("browser.tabs.run")}
-                </span>
-              )}
+              <Icon name={tab.run ? "smart_toy" : "web_asset"} />
+              <span className="br-tab-name">{tab.title}</span>
+              {tab.run && <Tag>{t("browser.tabs.run")}</Tag>}
             </button>
           ))}
         </div>
       </div>
       {(ended || activateFailed) && (
-        <div
-          role="status"
-          data-testid="browser-screens-notice"
-          className="shrink-0 flex items-center gap-2 px-4 py-1.5 border-b border-white/10 bg-amber-400/10 text-[11px] text-amber-200/90"
-        >
-          <span className="flex-1 min-w-0">
+        <div className="br-said">
+          <Note tone="warn" testId="browser-screens-notice" action={<Button small kind="quiet" onClick={() => { setEnded(null); setActivateFailed(false); }}>{t("vnc.dismiss")}</Button>}>
             {ended ? t("browser.screens.ended", { label: ended }) : t("browser.tabs.activateFailed")}
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              setEnded(null);
-              setActivateFailed(false);
-            }}
-            aria-label={t("vnc.dismiss")}
-            className="shrink-0 cursor-pointer text-amber-200/70 hover:text-amber-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--coral-ring)]"
-          >
-            <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">close</span>
-          </button>
+          </Note>
         </div>
       )}
     </>

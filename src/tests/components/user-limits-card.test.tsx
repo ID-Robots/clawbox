@@ -79,7 +79,7 @@ describe("UserLimitsCard", () => {
     const field = await screen.findByTestId("user-limits-chatPerMinute");
     fireEvent.change(field, { target: { value: "2.5" } });
     expect(field).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByText('users.limits.invalid{"max":10000}')).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent('users.limits.invalid{"max":10000}');
     expect(screen.getByTestId("user-limits-save")).toBeDisabled();
     fireEvent.change(field, { target: { value: "10001" } });
     expect(screen.getByTestId("user-limits-save")).toBeDisabled();
