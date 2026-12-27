@@ -80,7 +80,8 @@ export default function ProjectPage({ app, project, work, opened, back, narrow }
 
   const overview = t("codingAgent.app.overview"), gear = t("codingAgent.openSettings"), open = t(project.onDesktop ? "codingAgent.open" : "launcher.addToDesktop");
   return (
-    <div className="co-project" data-testid="coding-agent-project-page" ref={root} onKeyDown={keys}>
+    // No control of its own: it hears the Escape pressed on what is in it, which is what this role says to a reader.
+    <div role="presentation" className="co-project" data-testid="coding-agent-project-page" ref={root} onKeyDown={keys}>
       <header className="co-head co-project-head">
         <ProjectMark project={project} big />
         <div>

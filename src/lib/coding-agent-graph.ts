@@ -291,7 +291,7 @@ function messageEdges(team: GraphTeam, nodes: AgentNode[]): AgentEdge[] {
   const pairs = new Map<string, AgentEdge>();
   const join = (from: unknown, to: unknown) => {
     const a = at.get(String(from)), b = at.get(String(to));
-    if (a && b && a.lane !== b.lane) pairs.set([a.key, b.key].sort().join("~"), { from: a.key, to: b.key, kind: "message" });
+    if (a && b && a.lane !== b.lane) pairs.set(a.key < b.key ? `${a.key}~${b.key}` : `${b.key}~${a.key}`, { from: a.key, to: b.key, kind: "message" });
   };
   for (const { type, payload } of team.log ?? []) {
     if (type !== "message" || !payload || payload.delivered === false) continue;

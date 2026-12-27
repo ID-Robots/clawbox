@@ -13,6 +13,6 @@ export async function openFolds(root: ParentNode = document): Promise<void> {
 export async function openAdvanced(...names: string[]): Promise<void> {
   for (const name of ["advanced-open", ...names]) {
     const fold = await screen.findByTestId(`coding-agent-settings-${name}`);
-    if (fold.getAttribute("aria-expanded") === "false") await act(async () => { fireEvent.click(fold); });
+    if (fold.getAttribute("aria-expanded") === "false") await act(() => { fireEvent.click(fold); return Promise.resolve(); });
   }
 }
