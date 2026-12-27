@@ -1,0 +1,120 @@
+/**
+ * This page's line to the box (TASK-4062): one request kept open at
+ * /setup-api/desktop/line, on which the assistant's word for this desktop
+ * arrives, and the next one, which says what became of it. The box's half is
+ * src/lib/desktop-line.ts.
+ *
+ * A page in a background tab holds nothing: a browser gives a host six
+ * connections, and a few forgotten tabs would leave none for the one in front.
+ * It says now and then that it is there. The box's own screen is never "in the
+ * background": another window over the desktop there is the owner's to see past.
+ */
+
+import { useEffect, useRef } from "react";
+import type { DesktopCommand, DesktopResult, DesktopSeen } from "@/lib/desktop-command";
+import { watchTyping } from "@/lib/unsaved-work";
+import { isBoxOwnScreen } from "@/lib/visible-interval";
+
+export const DESKTOP_LINE_URL = "/setup-api/desktop/line";
+/** Inside the box's patience with a hidden page (HIDDEN_GRACE_MS). */
+const HIDDEN_WORD_MS = 30_000;
+/** After an answer that was no answer, or one that came back at once with nothing. */
+const RETRY_MS = 3_000;
+/** A session that is over is the page's other polls' to act on; this one only stops hammering. */
+const REFUSED_MS = 30_000;
+/** Of several desktops the one used last is asked, so a page says so again when the last word is older than this. */
+const USED_AGAIN_MS = 5_000;
+
+export function useDesktopLine({ on, describe, run }: {
+  on: boolean;
+  /** What this desktop is, in words for the assistant. */
+  describe: () => DesktopSeen;
+  run: (command: DesktopCommand) => Promise<DesktopResult>;
+}): void {
+  const latest = useRef({ describe, run });
+  useEffect(() => { latest.current = { describe, run }; });
+
+  useEffect(() => {
+    if (!on) return;
+    // `randomUUID` needs a secure context, which a box on the LAN is not.
+    const desk = `desk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    let live = true;
+    let request: AbortController | null = null;
+    let wake: (() => void) | null = null;
+    // Opening the desktop is using it.
+    let usedAt = Date.now();
+    let saidAt = 0;
+    let done: { id: string; result: DesktopResult } | undefined;
+    let ran: typeof done;
+
+    const away = () => document.visibilityState === "hidden" && !isBoxOwnScreen();
+    const rest = (ms: number) => new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      wake = () => { clearTimeout(timer); resolve(); };
+    });
+    /** Say it anew: the request in the air is out of date. */
+    const again = () => {
+      request?.abort();
+      wake?.();
+    };
+
+    /** One request. Answers how long to wait before the next. */
+    const ask = async (): Promise<number> => {
+      const hidden = away();
+      const sentAt = Date.now();
+      saidAt = usedAt;
+      request = new AbortController();
+      const { signal } = request;
+      try {
+        const res = await fetch(DESKTOP_LINE_URL, {
+          method: "POST",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ desk, ...latest.current.describe(), hidden, idleMs: sentAt - usedAt, ...(done ? { done } : {}) }),
+          signal,
+        });
+        if (!res.ok) return res.status < 500 ? REFUSED_MS : RETRY_MS;
+        const handed = await res.json() as { id?: string; command?: DesktopCommand } | null;
+        done = undefined;
+        if (handed?.id && handed.command) {
+          // The box hands a command again when it has not heard back: it is done once.
+          if (ran?.id !== handed.id) {
+            request = null;
+            ran = { id: handed.id, result: await latest.current.run(handed.command) };
+          }
+          done = ran;
+          return 0;
+        }
+        if (hidden) return HIDDEN_WORD_MS;
+        return Date.now() - sentAt < 1_000 ? RETRY_MS : 0;
+      } catch {
+        return signal.aborted ? 0 : RETRY_MS;
+      } finally {
+        request = null;
+      }
+    };
+
+    void (async () => {
+      while (live) {
+        const wait = await ask();
+        if (live && wait > 0) await rest(wait);
+      }
+    })();
+
+    const onUse = () => {
+      usedAt = Date.now();
+      if (request && usedAt - saidAt > USED_AGAIN_MS) again();
+    };
+    const uses = ["pointerdown", "keydown", "wheel"] as const;
+    for (const use of uses) window.addEventListener(use, onUse, { capture: true, passive: true });
+    document.addEventListener("visibilitychange", again);
+    const stopWatching = watchTyping();
+    return () => {
+      live = false;
+      again();
+      for (const use of uses) window.removeEventListener(use, onUse, { capture: true });
+      document.removeEventListener("visibilitychange", again);
+      stopWatching();
+    };
+  }, [on]);
+}

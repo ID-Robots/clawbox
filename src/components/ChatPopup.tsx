@@ -342,8 +342,31 @@ const HOLD_SURFACE_STYLE: React.CSSProperties = { touchAction: 'none', userSelec
 /** The install a Hermes role's tab was opened on, or the read that still has to say it: see `tabInstallsRef` and `roleAsksRef`. */
 export type RoleTabInstall = number | Promise<ReadonlyMap<string, number> | null>
 
+/** What the assistant sees of a chat, and what it may do to it (TASK-4062): what the header's buttons, its drag and the tab strip do. */
+export interface ChatControl {
+  look: () => {
+    /** The edge it is pinned to; null while it floats. */
+    docked: 'left' | 'right' | null
+    /** Null while it is closed, or not yet where it will stand. */
+    rect: { x: number; y: number; width: number; height: number } | null
+    /** The strip, main first. */
+    tabs: { title: string; shown: boolean }[]
+  }
+  element: () => HTMLElement | null
+  /** Returns the width it will have. */
+  dock: (side: 'left' | 'right', width?: number) => number
+  /** Floating; `at` is handed the size it will have. Without `at` it stays where it is. Returns where it will stand. */
+  float: (at: ((size: { width: number; height: number }) => { x: number; y: number }) | null, size?: { width: number; height: number }) => { x: number; y: number; width: number }
+  /** False: no session to open one with, as when the chat is not connected. */
+  newTab: () => Promise<boolean>
+  /** By its place in the strip, from 0. */
+  showTab: (index: number) => Promise<boolean>
+}
+
 interface ChatPopupProps {
   isOpen: boolean
+  /** Filled in while the chat is mounted (TASK-4062). */
+  controlRef?: React.RefObject<ChatControl | null>
   /**
    * Open, but under the phone's Recents: the conversation and a running answer
    * go on, while the microphone and the unasked voice stop as on a close.
@@ -1060,7 +1083,7 @@ function shownCodingCardIds(transcript: HTMLElement | null): string[] {
   return Array.from(transcript.querySelectorAll(CODING_CARD_SELECTOR), el => el.getAttribute('data-run-id') ?? '')
 }
 
-function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMember = false, terminal = true, replySuggestions, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, windowInstall, onOpenInWindow, onTabGone }: ChatPopupProps) {
+function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = null, orgMember = false, terminal = true, replySuggestions, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, windowInstall, onOpenInWindow, onTabGone }: ChatPopupProps) {
   const { t, locale } = useT()
   // A tab opened in a window of its own (see `windowSession`). Fixed for the
   // popup's life: the desktop mounts one popup per window.
@@ -8615,6 +8638,68 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
 
   // Notify parent of thinking state
   useEffect(() => { onThinkingChange?.(sending) }, [sending, onThinkingChange])
+
+  // The assistant's hands on this chat (TASK-4062), through the state and the
+  // functions the buttons, the drag and the tab strip use. Refreshed with every
+  // render: it closes over the layout on screen.
+  useLayoutEffect(() => {
+    if (!controlRef) return
+    const strip = windowSession
+      ? [{ key: windowSession, title: windowTitle ?? '' }]
+      : [{ key: mainSessionKey, title: 'ClawBox' }, ...tabs.map(tb => ({ key: tb.key, title: tb.autoLabel && (tb.seq !== undefined || !tb.label) ? t('chat.tabUntitled', { n: tb.seq ?? 2 }) : tb.label }))]
+    const shownKey = activeTabKey ?? mainSessionKey
+    // Just opened, and about to take its dock back. Read with this render, not
+    // when asked: the effect that takes it back empties the ref a render early.
+    const redocking = !panelMode && !mobile && dockedBeforeCloseRef.current !== null
+    const standing = () => {
+      const el = popupRef.current
+      if (!isOpen || !el || redocking) return null
+      // The layout's own numbers: the entrance's scale is not where the chat stands.
+      return el.offsetWidth > 0
+        ? { x: el.offsetLeft, y: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight }
+        : { x: pos?.x ?? 0, y: pos?.y ?? 0, width: drawnPanelWidth ?? size.w, height: size.h }
+    }
+    controlRef.current = {
+      element: () => popupRef.current,
+      look: () => ({ docked: panelMode ? dockSide : null, rect: standing(), tabs: strip.map(({ key, title }) => ({ title, shown: key === shownKey })) }),
+      dock: (side, width) => {
+        const next = Math.max(MIN_CHAT_WIDTH, Math.min(width ?? panelWidth ?? widthBeforeUndockRef.current ?? DEFAULT_PANEL_WIDTH, dockedChatMaxWidth()))
+        onDockSideChange?.(side)
+        setPanelWidth(next)
+        onPanelModeChange?.(next)
+        setPos(null)
+        return dockedChatWidth(next, deskScreens !== null)
+      },
+      float: (at, asked) => {
+        const now = standing()
+        const width = Math.max(MIN_CHAT_WIDTH, asked?.width ?? size.w)
+        const height = Math.max(MIN_CHAT_HEIGHT, asked?.height ?? size.h)
+        if (panelMode) {
+          widthBeforeUndockRef.current = panelWidth
+          setPanelWidth(null)
+          onPanelModeChange?.(0)
+        }
+        const corner = at ? at({ width, height }) : { x: now?.x ?? 0, y: now?.y ?? 0 }
+        // Put somewhere, as by a drag: the entrance does not play over it.
+        burstTakenByDragRef.current = true
+        const stands = clampFloatingRect({ ...corner, width, height }, VIEWPORT_MARGIN)
+        setPos(stands)
+        setSize({ w: width, h: height })
+        if (asked && !pinned) try { window.localStorage?.setItem(SIZE_STORAGE_KEY, JSON.stringify({ w: width, h: height })) } catch { /* localStorage unavailable */ }
+        return { ...stands, width }
+      },
+      newTab: async () => status === 'connected' && (await newTab()) !== null,
+      showTab: async (index) => {
+        const key = strip[index]?.key
+        if (!key) return false
+        if (sessionKeyRef.current === key) return true
+        if (status !== 'connected') return false
+        await switchSession(key)
+        return sessionKeyRef.current === key
+      },
+    }
+  })
+  useEffect(() => () => { if (controlRef) controlRef.current = null }, [controlRef])
 
   // Hoisted above the slash hook, which needs it: the menu's `enabled` is the
   // composer's own `disabled` expression and the two must not drift.

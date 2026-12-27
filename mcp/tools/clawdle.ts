@@ -45,6 +45,7 @@ import {
   type Rect,
 } from "../../src/lib/clawdle/model";
 import { api, apiBytes, apiUpload } from "../lib/api";
+import { askDesktop, openPlace, zOpenPlace, type OpenPlace } from "../lib/desktop";
 import { ApiError, classifyError, ToolError, type ErrorRule } from "../lib/errors";
 import { LIST_MAX_CHARS, MAX_IMAGE_BASE64, text, type Registrar, type ToolResult } from "../lib/register";
 import { zBool, zEnumOf, zInt, zOptText } from "../lib/schema";
@@ -869,7 +870,7 @@ export function registerClawdleTools(reg: Registrar): void {
 
   reg.tool(
     "clawdle_open",
-    "Show a Clawdle canvas to the owner: in a window (default), a small mini window, or as a live card in the chat (`mode`). `new: true` starts a blank white canvas first, which becomes current. It asks the desktop to open it and cannot see whether the owner's screen did.",
+    "Show a Clawdle canvas to the owner: in a window (default), a small mini window, or as a live card in the chat (`mode`). `new: true` starts a blank white canvas first, which becomes current.",
     {
       canvas: zCanvas(),
       mode: zEnumOf(["window", "mini", "chat"], "window (default), mini (a small window), or chat (a live card in the chat).").default("window"),
@@ -877,9 +878,10 @@ export function registerClawdleTools(reg: Registrar): void {
       title: zOptText(MAX_TITLE_LENGTH, "Title of the new canvas (new: true only)."),
       width: zInt(1, MAX_CANVAS_SIDE, 1600, "Page width in pixels of the new canvas (new: true only)."),
       height: zInt(1, MAX_CANVAS_SIDE, 1000, "Page height in pixels of the new canvas (new: true only)."),
+      ...zOpenPlace,
     },
     {},
-    async (args: { canvas?: string; mode: "window" | "mini" | "chat"; new: boolean; title?: string; width: number; height: number }) => {
+    async (args: { canvas?: string; mode: "window" | "mini" | "chat"; new: boolean; title?: string; width: number; height: number } & OpenPlace) => {
       let view: CanvasView;
       if (args.new) {
         if (args.canvas) throw bad("canvas names an existing canvas, and new makes another.", "Leave canvas out with new: true.");
@@ -893,13 +895,18 @@ export function registerClawdleTools(reg: Registrar): void {
         if (args.title) throw bad("title is for a new canvas.", "Add new: true, or rename this one with clawdle_page (action rename).");
         view = await readCanvas(args.canvas);
       }
+      let said = "";
       try {
+        // `ask: false`: recorded there, and opened below on the asker's desktop alone.
         await api(`${canvasPath(view.doc.id)}/present`, {
           method: "POST",
-          body: { surface: args.mode },
+          body: { surface: args.mode, ...(args.mode === "chat" ? {} : { ask: false }) },
           timeoutMs: WRITE_MS,
           rules: RULES,
         });
+        if (args.mode !== "chat") {
+          ({ said } = await askDesktop({ action: "open", target: "clawdle", inside: { canvasId: view.doc.id, mode: args.mode }, ...openPlace(args) }));
+        }
       } catch (err) {
         if (!args.new) throw err;
         // The canvas is made: a retry with new: true would make a second one.
@@ -907,7 +914,7 @@ export function registerClawdleTools(reg: Registrar): void {
         throw new ToolError(
           e.code,
           `Made the new canvas ${named(view)}, but showing it failed — ${e.message}`,
-          `Do not make another. Call clawdle_open again with canvas: "${view.doc.id}", mode: "${args.mode}" and without new.`,
+          `Do not make another. ${e.next} To show it later, call clawdle_open with canvas: "${view.doc.id}", mode: "${args.mode}" and without new.`,
         );
       }
       const made = args.new
@@ -916,11 +923,7 @@ export function registerClawdleTools(reg: Registrar): void {
       if (args.mode === "chat") {
         return text(`${made}Canvas ${named(view)} is set to show as a live card in the chat; what you draw appears on it as you draw. It opens no window.`);
       }
-      return text(
-        `${made}Asked the desktop to open Clawdle on canvas ${named(view)} ${args.mode === "mini" ? "as a small mini window" : "in a window"}.`
-        + " The desktop picks this up when it next checks, and only while a ClawBox desktop is open, so tell the owner it is opening"
-        + " and ask them to look if it does not appear. What you draw shows there live.",
-      );
+      return text(`${made}${said} It shows canvas ${named(view)}${args.mode === "mini" ? " in the small mini window" : ""}. What you draw appears there live.`);
     },
   );
 

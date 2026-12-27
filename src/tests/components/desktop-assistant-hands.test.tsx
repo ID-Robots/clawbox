@@ -1,0 +1,410 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import ChromeDesktop from "@/app/page";
+import { resetHarnessCache } from "@/lib/client-harness";
+import type { DesktopCommand, DesktopLook } from "@/lib/desktop-command";
+import { askDesktop, holdLine, resetDesktopLines, type LineHello } from "@/lib/desktop-line";
+import { setDeskScreens } from "@/lib/desktop-screens";
+import { snapshotDesktop, type DesktopState } from "@/lib/desktop-state";
+import { resetMobileBackForTests } from "@/lib/mobile-back";
+import { _resetSessionUserForTest } from "@/lib/use-session-user";
+
+// TASK-4062: what the assistant asks of a desktop, end to end on the page. The
+// desktop, its windows, the chat and the line (both ends of it) are the real
+// ones; the box behind them is stubbed. Every step goes in as the box's route
+// hands it over and is read back off the page.
+
+vi.mock("@/components/Mascot", () => ({ default: () => null }));
+vi.mock("@/components/TimezoneAdopter", () => ({ default: () => null }));
+vi.mock("@/components/SettingsApp", () => ({ default: () => <label>Name<input type="text" data-testid="settings-name" /></label> }));
+vi.mock("@/components/FilesApp", () => ({ default: () => <textarea data-testid="files-text" /> }));
+
+// Mounts the whole desktop shell per case — see test-timeout-hygiene.test.ts.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+const W = 1600;
+const H = 1000;
+const SHELF = 56;
+
+function answer(body: unknown) {
+  return { ok: true, status: 200, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) };
+}
+
+/** A gateway that connects and has an empty conversation. */
+class FakeGatewayWs {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
+  readyState = FakeGatewayWs.OPEN;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onopen: (() => void) | null = null;
+  constructor(public url: string) {
+    setTimeout(() => this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "test-nonce" } }), 0);
+  }
+  send(raw: string) {
+    const frame = JSON.parse(raw) as { type: string; id: string; method: string };
+    if (frame.type !== "req") return;
+    const payload = frame.method === "connect" ? { snapshot: { sessionDefaults: { mainSessionKey: "agent:main:main" } } } : { messages: [] };
+    setTimeout(() => this.emit({ type: "res", id: frame.id, ok: true, payload }), 0);
+  }
+  close() { this.readyState = FakeGatewayWs.CLOSED; }
+  addEventListener() {}
+  removeEventListener() {}
+  private emit(frame: unknown) { this.onmessage?.({ data: JSON.stringify(frame) } as MessageEvent); }
+}
+
+let saved: DesktopState | null = null;
+let lines: LineHello[] = [];
+
+function screenSize(width: number, height: number) {
+  Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
+  Object.defineProperty(window, "innerHeight", { value: height, configurable: true });
+}
+
+beforeEach(() => {
+  resetDesktopLines();
+  resetHarnessCache();
+  _resetSessionUserForTest();
+  resetMobileBackForTests();
+  setDeskScreens(null);
+  window.localStorage.clear();
+  saved = null;
+  lines = [];
+  screenSize(W, H);
+  Element.prototype.scrollIntoView = vi.fn();
+  vi.stubGlobal("WebSocket", FakeGatewayWs);
+  vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
+    const url = String(input);
+    const read = (init?.method ?? "GET").toUpperCase() === "GET";
+    if (url.includes("/setup-api/desktop/line")) {
+      const hello = JSON.parse(String(init?.body)) as LineHello;
+      lines.push(hello);
+      return answer(await holdLine(null, hello, init?.signal ?? new AbortController().signal) ?? {});
+    }
+    if (url.includes("/setup-api/desktop/state")) return answer(read ? { user: "clawbox", state: saved } : { ok: true });
+    if (url.includes("/setup-api/preferences")) return answer(read ? { desktop_apps: ["settings", "files", "terminal", "calculator"] } : { ok: true });
+    if (url.includes("/setup-api/users/me")) return answer({ username: "clawbox", isOwner: true, multiUser: false });
+    if (url.includes("/setup-api/setup/status")) return answer({ setup_complete: true });
+    if (url.includes("/setup-api/harness/active")) return answer({ active: "openclaw", edition: "openclaw", activeKnown: true });
+    return { ...answer({}), ok: false, status: 404 };
+  }));
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: false, media: query, onchange: null,
+    addListener: () => {}, removeListener: () => {}, addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false,
+  }));
+});
+
+afterEach(() => {
+  resetDesktopLines();
+  setDeskScreens(null);
+  vi.unstubAllGlobals();
+});
+
+async function desktop() {
+  render(<ChromeDesktop />);
+  await waitFor(() => expect(lines.length).toBeGreaterThan(0), { timeout: 10_000 });
+}
+
+/** What the assistant's tool gets back. Outside act(), which would hold every
+ *  render back until the answer that waits for that render. */
+async function ask(command: DesktopCommand) {
+  const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const was = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = false;
+  try {
+    const answered = await askDesktop(null, command);
+    if (!answered.heard) throw new Error(`not heard: ${answered.reason}`);
+    return answered.result;
+  } finally {
+    env.IS_REACT_ACT_ENVIRONMENT = was;
+  }
+}
+async function did(command: DesktopCommand): Promise<string> {
+  const result = await ask(command);
+  if (!result.ok) throw new Error(`${result.code}: ${result.message}`);
+  return result.did;
+}
+async function refused(command: DesktopCommand) {
+  const result = await ask(command);
+  if (result.ok) throw new Error(`done: ${result.did}`);
+  return result;
+}
+async function look(): Promise<DesktopLook> {
+  const result = await ask({ action: "look" });
+  if (!result.ok || !result.look) throw new Error("no look");
+  return result.look;
+}
+
+const chat = () => screen.queryByTestId("chat-popup");
+const win = (appId: string) => screen.queryByTestId(`chrome-window-${appId}`);
+/** Where an element is drawn, off its own style: jsdom lays nothing out. */
+const box = (el: HTMLElement | null) => {
+  if (!el) throw new Error("not on the desktop");
+  return { x: parseFloat(el.style.left), y: parseFloat(el.style.top), width: parseFloat(el.style.width), height: parseFloat(el.style.height) };
+};
+
+describe("the chat, from the assistant", () => {
+  it("opens, pins left and right, resizes, floats in the middle and a corner, and closes", async () => {
+    await desktop();
+    expect(await did({ action: "chat_open" })).toMatch(/^The chat floats/);
+    expect(chat()).toBeInTheDocument();
+
+    expect(await did({ action: "chat_place", place: "left" })).toBe("The chat is pinned to the left, 420 px wide.");
+    expect(parseFloat(chat()!.style.left)).toBeLessThan(4);
+    expect(chat()!.style.right).toBe("");
+
+    expect(await did({ action: "chat_place", place: "right", size: "600" })).toBe("The chat is pinned to the right, 600 px wide.");
+    expect(chat()!.style.width).toBe("600px");
+    expect(parseFloat(chat()!.style.right)).toBeLessThan(4);
+
+    // A size alone leaves it on its side.
+    expect(await did({ action: "chat_place", size: "narrower" })).toBe("The chat is pinned to the right, 480 px wide.");
+
+    expect(await did({ action: "chat_place", place: "center", size: "500x600" })).toMatch(/^The chat floats, 500x600 at 550,/);
+    const middle = box(chat());
+    expect(middle.x + middle.width / 2).toBeCloseTo(W / 2, 0);
+    expect(middle.y + middle.height / 2).toBeCloseTo((H - SHELF) / 2, 0);
+
+    await did({ action: "chat_place", place: "top right" });
+    expect(box(chat())).toMatchObject({ x: W - 500 - 8, y: 8 });
+
+    // Past the edge is kept on the screen.
+    await did({ action: "chat_place", place: "5000,5000" });
+    expect(box(chat()).x).toBe(W - 500 - 8);
+    expect(box(chat()).y + 600).toBeLessThanOrEqual(H);
+
+    expect(await did({ action: "chat_close" })).toMatch(/^The chat is closed/);
+    await waitFor(() => expect(chat()).toBeNull());
+    expect((await look()).chat).toMatchObject({ open: false });
+    expect(await did({ action: "chat_close" })).toBe("The chat was already closed.");
+  });
+
+  it("comes back pinned when it was pinned, and says so", async () => {
+    await desktop();
+    await did({ action: "chat_place", place: "left" });
+    await did({ action: "chat_close" });
+    expect(await did({ action: "chat_open" })).toBe("The chat is pinned to the left, 420 px wide.");
+  });
+
+  it("opens a new tab and goes back to one by number or name; a tab that is not there is said", async () => {
+    await desktop();
+    expect(await did({ action: "chat_new_tab" })).toMatch(/^A new chat tab is open/);
+    const tabs = (await look()).chat.tabs;
+    expect(tabs).toHaveLength(2);
+    expect(tabs[1].shown).toBe(true);
+    expect(await did({ action: "chat_tab", target: "1" })).toBe("The chat shows tab 1 of 2.");
+    expect((await look()).chat.tabs[0].shown).toBe(true);
+    await did({ action: "chat_tab", target: tabs[1].title });
+    expect((await look()).chat.tabs[1].shown).toBe(true);
+    expect(await refused({ action: "chat_tab", target: "7" })).toMatchObject({ code: "not_found" });
+  });
+});
+
+describe("windows, from the assistant", () => {
+  it("opens, snaps, moves, resizes, maximizes, restores, minimizes, fronts and closes one", async () => {
+    await desktop();
+    expect(await did({ action: "open", target: "files" })).toMatch(/is open and in front\.$/);
+    expect(win("files")).toBeVisible();
+
+    await did({ action: "window_place", target: "files", place: "left" });
+    expect(win("files")).toHaveAttribute("data-snapped", "left");
+    expect(box(win("files")).x + box(win("files")).width).toBe(W / 2);
+
+    await did({ action: "window_place", target: "files", place: "bottom right corner" });
+    expect(win("files")).toHaveAttribute("data-snapped", "bottom-right");
+
+    await did({ action: "window_place", target: "files", place: "middle", size: "700x500" });
+    expect(win("files")).not.toHaveAttribute("data-snapped");
+    expect(box(win("files"))).toEqual({ x: 450, y: (H - SHELF - 500) / 2, width: 700, height: 500 });
+
+    await did({ action: "window_place", target: "files", place: "100,80" });
+    expect(box(win("files"))).toEqual({ x: 100, y: 80, width: 700, height: 500 });
+    await did({ action: "window_place", target: "files", size: "50%x50%" });
+    expect(box(win("files"))).toEqual({ x: 100, y: 80, width: 800, height: (H - SHELF) / 2 });
+
+    expect(await did({ action: "window_maximize", target: "files" })).toMatch(/ is maximized\.$/);
+    expect(win("files")).toHaveAttribute("data-maximized", "true");
+    await did({ action: "window_restore", target: "files" });
+    expect(win("files")).not.toHaveAttribute("data-maximized");
+    expect(box(win("files"))).toEqual({ x: 100, y: 80, width: 800, height: (H - SHELF) / 2 });
+
+    await did({ action: "open", target: "settings" });
+    expect((await look()).windows.find((one) => one.front)?.app).toBe("settings");
+    await did({ action: "window_front", target: "Files" });
+    expect((await look()).windows.find((one) => one.front)?.app).toBe("files");
+
+    await did({ action: "window_minimize", target: "files" });
+    await waitFor(() => expect(win("files")).toBeNull());
+    expect((await look()).windows.find((one) => one.app === "files")?.state).toBe("minimized");
+    await did({ action: "window_restore", target: "files" });
+    expect(win("files")).toBeVisible();
+
+    // No target: the one in front.
+    expect(await did({ action: "window_close" })).toMatch(/ is closed\.$/);
+    await waitFor(() => expect(win("files")).toBeNull());
+    expect(win("settings")).toBeVisible();
+    expect(await refused({ action: "window_close", target: "files" })).toMatchObject({ code: "not_found", message: expect.stringContaining("settings") });
+  });
+
+  it("keeps a window clear of a pinned chat, and on the screen", async () => {
+    await desktop();
+    await did({ action: "chat_place", place: "left" });
+    await did({ action: "open", target: "files", place: "left" });
+    // Beside the chat, not under it.
+    expect(box(win("files")).x).toBeGreaterThanOrEqual(420);
+    await did({ action: "window_place", target: "files", place: "9000,9000", size: "9000x9000" });
+    const at = box(win("files"));
+    expect(at.x).toBeGreaterThanOrEqual(420);
+    expect(at.x + at.width).toBeLessThanOrEqual(W);
+    expect(at.y + at.height).toBeLessThanOrEqual(H - SHELF);
+  });
+
+  it("opens an app maximized, minimized or at a side, and says when there is no such app", async () => {
+    await desktop();
+    await did({ action: "open", target: "files", state: "maximized" });
+    expect(win("files")).toHaveAttribute("data-maximized", "true");
+    await did({ action: "open", target: "settings", place: "right" });
+    expect(win("settings")).toHaveAttribute("data-snapped", "right");
+    await did({ action: "open", target: "settings", state: "minimized" });
+    await waitFor(() => expect(win("settings")).toBeNull());
+    expect(await refused({ action: "open", target: "no-such-app" })).toMatchObject({ code: "not_found" });
+  });
+
+  it("puts two side by side, opening one that was not, tiles four, and minimizes all", async () => {
+    await desktop();
+    await did({ action: "open", target: "files" });
+    await did({ action: "side_by_side", target: "files, settings" });
+    expect(win("files")).toHaveAttribute("data-snapped", "left");
+    expect(win("settings")).toHaveAttribute("data-snapped", "right");
+
+    // The chat is one of the two: pinned, with the window over what is left.
+    await did({ action: "side_by_side", target: "chat, files" });
+    expect(chat()!.style.left).not.toBe("");
+    expect(win("files")).toHaveAttribute("data-maximized", "true");
+    await did({ action: "chat_close" });
+
+    await did({ action: "window_new", target: "files" });
+    await did({ action: "window_new", target: "files" });
+    await did({ action: "grid" });
+    const zones = (await look()).windows.map((one) => one.side).sort();
+    expect(zones).toEqual(["bottom left", "bottom right", "top left", "top right"]);
+
+    expect(await did({ action: "minimize_all" })).toBe("4 windows are minimized.");
+    expect((await look()).windows.every((one) => one.state === "minimized")).toBe(true);
+    expect(await did({ action: "minimize_all" })).toBe("No window was open on the desktop.");
+  });
+
+  it("moves a window to the other monitor as it stood, and says when there is none", async () => {
+    await desktop();
+    await did({ action: "open", target: "files", place: "left" });
+    expect(await refused({ action: "window_place", target: "files", monitor: 2 })).toMatchObject({ code: "not_found" });
+
+    screenSize(3200, H);
+    act(() => setDeskScreens([
+      { id: "a", label: "Left", main: true, x: 0, y: 0, width: 1600, height: H },
+      { id: "b", label: "Right", main: false, x: 1600, y: 0, width: 1600, height: H },
+    ]));
+    expect(await did({ action: "window_place", target: "files", monitor: 2 })).toContain("on monitor 2");
+    expect(win("files")).toHaveAttribute("data-snapped", "left");
+    expect(box(win("files")).x).toBeGreaterThanOrEqual(1600);
+    await did({ action: "window_maximize", target: "files", monitor: 1 });
+    expect(box(win("files")).x).toBeLessThan(1600);
+    const seen = await look();
+    expect(seen.monitors).toHaveLength(2);
+    expect(seen.windows[0]).toMatchObject({ app: "files", monitor: 1, state: "maximized" });
+  });
+
+  it("leaves a window alone while it holds words that may not be saved", async () => {
+    await desktop();
+    await did({ action: "open", target: "files" });
+    fireEvent.input(screen.getByTestId("files-text"), { target: { value: "half a letter" } });
+
+    expect(await refused({ action: "window_close", target: "files" })).toMatchObject({ code: "unsaved", message: expect.stringContaining("not closed") });
+    // Minimizing takes the app off the page, and its words with it.
+    expect(await refused({ action: "window_minimize", target: "files" })).toMatchObject({ code: "unsaved" });
+    expect(await did({ action: "minimize_all" })).toContain("text that may not be saved");
+    expect(screen.getByTestId("files-text")).toHaveValue("half a letter");
+    expect((await look()).windows[0]).toMatchObject({ holds: "unsaved text" });
+
+    // Moving it loses nothing.
+    await did({ action: "window_place", target: "files", place: "right" });
+    expect(screen.getByTestId("files-text")).toHaveValue("half a letter");
+
+    fireEvent.input(screen.getByTestId("files-text"), { target: { value: "" } });
+    expect(await did({ action: "window_close", target: "files" })).toMatch(/ is closed\.$/);
+  });
+});
+
+describe("icons, the bar and the menu, from the assistant", () => {
+  it("moves an icon, takes it off, puts it back, and pins and unpins an app", async () => {
+    await desktop();
+    const order = async () => (await look()).icons.sort((a, b) => a.column - b.column || a.row - b.row).map((icon) => icon.app);
+    const before = await order();
+    const last = before.at(-1)!;
+
+    expect(await did({ action: "icon_move", target: last, place: "top left" })).toContain("column 1, row 1");
+    expect(await order()).toEqual([last, ...before.slice(0, -1)]);
+    await did({ action: "icon_move", target: last, place: "1,3" });
+    expect((await order()).indexOf(last)).toBe(2);
+    await did({ action: "icon_move", target: last, place: "1,2" });
+    expect((await order()).indexOf(last)).toBe(1);
+    // A cell past the last icon is the end: there are no gaps to stand in.
+    await did({ action: "icon_move", target: last, place: "9,9" });
+    expect((await order()).indexOf(last)).toBe(before.length - 1);
+
+    expect(await did({ action: "icon_remove", target: last })).toContain("off the desktop");
+    expect(await order()).not.toContain(last);
+    expect(await refused({ action: "icon_move", target: last, place: "left" })).toMatchObject({ code: "not_found" });
+    expect(await did({ action: "icon_add", target: last })).toContain("now has an icon");
+    expect(await order()).toContain(last);
+    expect(await did({ action: "icon_add", target: last })).toContain("already had an icon");
+
+    const wasPinned = (await look()).bar.includes(last);
+    if (wasPinned) await did({ action: "bar_unpin", target: last });
+    expect(await did({ action: "bar_pin", target: last })).toContain("is pinned to the bar");
+    expect((await look()).bar).toContain(last);
+    expect(await did({ action: "bar_unpin", target: last })).toContain("is unpinned from the bar");
+    expect((await look()).bar).not.toContain(last);
+    expect(await refused({ action: "bar_pin", target: "no-such-app" })).toMatchObject({ code: "not_found" });
+
+    await did({ action: "menu_open" });
+    expect((await look()).menu_open).toBe(true);
+    await did({ action: "menu_close" });
+    expect((await look()).menu_open).toBe(false);
+    expect(await refused({ action: "page", target: "2" })).toMatchObject({ code: "not_possible" });
+  });
+});
+
+describe("a phone, asked by the assistant", () => {
+  it("opens and closes apps and the chat, and says plainly what it cannot do", async () => {
+    saved = snapshotDesktop([{ id: "settings-1", appId: "settings", zIndex: 100, minimized: true }], { savedAt: 1 });
+    screenSize(360, 800);
+    await desktop();
+    expect(lines[0]).toMatchObject({ phone: true });
+    expect((await look()).layout).toBe("phone");
+
+    for (const command of [
+      { action: "chat_place", place: "left" },
+      { action: "window_place", target: "settings", place: "left" },
+      { action: "side_by_side", target: "files,settings" },
+      { action: "icon_move", target: "files", place: "top left" },
+      { action: "bar_pin", target: "files" },
+    ] as DesktopCommand[]) {
+      expect(await refused(command)).toMatchObject({ code: "phone", message: expect.stringMatching(/^This is a phone/) });
+    }
+
+    await did({ action: "chat_open" });
+    expect(await did({ action: "open", target: "files", place: "left" })).toMatch(/fills the phone's screen\. A phone shows one app at a time/);
+    expect(screen.getByTestId("mobile-app-window")).toHaveAttribute("data-phone-window", expect.stringMatching(/^files-/));
+    // The words in it are the owner's there too.
+    fireEvent.input(screen.getByTestId("files-text"), { target: { value: "half a letter" } });
+    expect(await refused({ action: "window_close", target: "files" })).toMatchObject({ code: "unsaved" });
+    await did({ action: "window_front", target: "settings" });
+    expect(await did({ action: "window_close", target: "settings" })).toMatch(/ is closed\.$/);
+    expect(await did({ action: "chat_open" })).toBe("The chat is open and fills the phone's screen.");
+    expect(await did({ action: "chat_close" })).toMatch(/^The chat is closed/);
+  });
+});

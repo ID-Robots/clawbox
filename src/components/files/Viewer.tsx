@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "re
 import { useMobileBack, usePhoneLayout } from "@/lib/mobile-back";
 import { SESSION_SWITCH_EVENT } from "@/lib/session-switch";
 import { useT } from "@/lib/i18n";
+import { useUnsavedGuard } from "@/lib/unsaved-work";
 import { languageForFile } from "@/lib/code-language";
 import CodeEditor from "@/components/CodeEditor";
 import { Button, Icon, Loading, State, Tag } from "@/components/kit";
@@ -49,6 +50,7 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
 
   const url = filesUrl(relPath);
   const dirty = kind === "text" && content !== original;
+  useUnsavedGuard(rootRef, () => (dirty ? "text" : null));
 
   // Fetch text content; a binary sniff downgrades to the non-editable view.
   useEffect(() => {

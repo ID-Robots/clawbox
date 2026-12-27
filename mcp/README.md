@@ -439,16 +439,30 @@ the same way the shelf shield publishes no verdict for one.
 with no `DISPLAY`, and the desktop is the VNC Xvfb, not `:0`.
 
 ### Desktop, apps and building
-`ui_open_app` · `ui_list_apps` · `ui_notify` · `app_search`* · `app_install`* ·
+`ui_open_app` · `ui_state` · `ui_arrange` · `ui_list_apps` · `ui_notify` · `app_search`* · `app_install`* ·
 `app_uninstall` · `webapp_create` · `webapp_update` · `code_project_init` ·
 `code_project_list` · `code_project_build` · `code_project_delete` (needs
 `confirm: true`)  &nbsp;&nbsp;*(\* OpenClaw only)*
 
 `ui_open_app` takes, for the `coding` app only, one of `run_id`, `team_id` or
 `project_id`: the desktop opens the Coding Agent ON that run's page, that
-team, or that project's page (the ring's `open_app` carries a `target`;
-page.tsx hands the id to the app the way the chat's cards do). "Show me the
-run" is one call. `ui_open_card({ card: "new_app", project_id?, team? })`
+team, or that project's page. "Show me the run" is one call. For any app it
+takes how the window should stand: `state` (normal, maximized, minimized),
+`side` and `monitor`; `clawdle_open` takes the same three.
+
+`ui_state` reads the user's desktop (windows, the chat and its tabs, icons, bar,
+monitors, with places and sizes) and `ui_arrange` moves it: one tool with an
+`action`, because every tool's text rides in every turn of the local model. These
+and `ui_open_app` go through `askDesktop` (`mcp/lib/desktop.ts`,
+`POST /setup-api/desktop/act`): they reach the one desktop their user touched
+last, and return what that page says it did, or a refusal (`NOT_FOUND` no desktop
+open or no such target, `CONFLICT` a window with unsaved text or a desktop in a
+background tab, `NOT_SUPPORTED_HERE` a phone, `TIMEOUT` no word from the page).
+How it works: docs/agents/desktop.md, "The assistant's hands". `ui_notify`,
+`ui_open_card` and the web-app builders still push on the owner-notice ring, which
+every open desktop reads and none answers.
+
+`ui_open_card({ card: "new_app", project_id?, team? })`
 opens the chat's "A new app for your desktop" card for the user to fill in —
 `project_id` is the project's absolute folder, `team: true` switches the card
 to a coding team — and the request arrives as their next message; use it when
@@ -1580,7 +1594,7 @@ takes a `canvas` parameter that defaults to the server's `current` canvas
 | Toolbar / action | Route | Tool |
 |---|---|---|
 | (canvases) | `GET clawdle` | `clawdle_list` (read-only) |
-| show it: window, mini window, chat card; a new blank canvas | `POST clawdle` + `POST clawdle/<id>/present {surface}` | `clawdle_open(mode, new, title, width, height)` — the last three for `new: true` only; says it **asked** the desktop: the owner-notice ring is fire-and-forget |
+| show it: window, mini window, chat card; a new blank canvas | `POST clawdle` + `POST clawdle/<id>/present {surface}` | `clawdle_open(mode, new, title, width, height)` — the last three for `new: true` only; `state`, `side`, `monitor` as on `ui_open_app`. A window is opened by `askDesktop`, on the user's own desktop, and the tool returns that desktop's word; `present` is posted with `ask: false`, so the ring opens no second one |
 | see it | `GET clawdle/<id>` + `GET clawdle/<id>/snapshot?max=` | `clawdle_view(max, image)` (read-only): a PNG image part (`max` px on its long side, default 1024; `image: false` for the list alone) (asked smaller while over the 1 MiB base64 cap) plus the object list in the drawing notation; the list alone, saying why, when the box cannot render |
 | pen, line, arrow, rectangle, ellipse, text; blur, pixelate; highlighter, callout, step, emoji | `POST clawdle/<id>/ops [{op: add}]` | `clawdle_draw(shapes[], color, stroke_width)` — one shape per POST, 100 ms apart, so they arrive one by one and each is an undo step |
 | select (move, resize), colour, width; restack | `ops [{op: update}, {op: reorder}]` | `clawdle_update(ids, dx/dy, x/y, width/height, color, stroke_width, size, text, index)` |

@@ -55,6 +55,7 @@ import {
 import { canReadClipboard as clipboardReadable, copyToClipboard, readClipboard, readClipboardImages } from "@/lib/terminal-clipboard";
 import { isMacPlatform, isPlainCtrlV, shortcutLabel, terminalShortcut } from "@/lib/terminal-keys";
 import { confirmSessionStillValid } from "@/lib/session-expiry";
+import { useUnsavedGuard } from "@/lib/unsaved-work";
 import {
   TERMINAL_PASTE_MAX_BYTES,
   asPictureTaker,
@@ -669,6 +670,11 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
     ws.send(JSON.stringify({ type: "foreground", id }));
     return asked;
   }, []);
+  // The same answer says whether closing this window would end something: a
+  // shell at its prompt has nothing in it, a shell that has ended neither.
+  useUnsavedGuard(containerRef, async () => (
+    statusRef.current === "exited" || statusRef.current === "gone" || (await askForeground()) === "shell" ? null : "program"
+  ));
 
   /** A picture paste is on its way to the box: a second one waits its turn by not starting. */
   const pasteBusyRef = useRef(false);

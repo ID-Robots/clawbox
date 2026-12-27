@@ -3,6 +3,7 @@ import { act, createEvent, fireEvent, render, screen, waitFor } from "@/tests/he
 import TerminalApp from "@/components/TerminalApp";
 import { resetTerminalSettingsStoreForTests } from "@/lib/terminal-settings";
 import { TERMINAL_PASTE_MAX_BYTES, TERMINAL_PASTE_ROUTE } from "@/lib/terminal-paste";
+import { unsavedIn } from "@/lib/unsaved-work";
 
 /**
  * Pasting a PICTURE into the Terminal.
@@ -150,6 +151,15 @@ beforeEach(() => {
 afterEach(() => {
   resetTerminalSettingsStoreForTests();
   vi.unstubAllGlobals();
+});
+
+// TASK-4062: the assistant does not close a Terminal something runs in.
+describe("what closing this Terminal would end", () => {
+  it.each([["shell", null], ["claude", "program"], [null, "program"]] as const)("in front: %s", async (taker, said) => {
+    foreground = taker;
+    await mount();
+    await expect(unsavedIn(document.body)).resolves.toBe(said);
+  });
 });
 
 describe("a picture on Ctrl+V", () => {

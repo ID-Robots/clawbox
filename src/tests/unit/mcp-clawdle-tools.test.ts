@@ -14,6 +14,7 @@ vi.mock("../../../mcp/lib/api", () => ({
   api: (...a: unknown[]) => api(...a),
   apiBytes: (...a: unknown[]) => apiBytes(...a),
   apiUpload: (...a: unknown[]) => apiUpload(...a),
+  apiPost: (path: string, body: unknown) => api(path, { method: "POST", body }),
 }));
 
 import { ApiError, matchRule, ToolError, type ErrorRule } from "../../../mcp/lib/errors";
@@ -146,22 +147,36 @@ describe("clawdle_list", () => {
 });
 
 describe("clawdle_open", () => {
-  it("presents the current canvas in a window and says it only asked the desktop", async () => {
-    routes({ "GET /setup-api/clawdle/current": VIEW, "POST /setup-api/clawdle/c1/present": { ok: true } });
-    const { text } = ok(await run("clawdle_open"));
-    expect(posted("/setup-api/clawdle/c1/present")).toEqual([{ surface: "window" }]);
-    expect(text).toContain('Asked the desktop to open Clawdle on canvas "Sketch" (c1) in a window.');
-    expect(text).toContain("ask them to look if it does not appear");
+  const DID = { ok: true, did: "Clawdle is open and in front.", desktop: "Chrome on Linux", others: [] };
+
+  it("opens the current canvas on the desktop of the person who asked, and says what that desktop did", async () => {
+    routes({ "GET /setup-api/clawdle/current": VIEW, "POST /setup-api/clawdle/c1/present": { ok: true }, "POST /setup-api/desktop/act": DID });
+    const { text } = ok(await run("clawdle_open", { mode: "window", state: "normal", side: "right", monitor: 2 }));
+    // Recorded, with the ring every desktop reads left alone.
+    expect(posted("/setup-api/clawdle/c1/present")).toEqual([{ surface: "window", ask: false }]);
+    expect(posted("/setup-api/desktop/act")).toEqual([
+      { action: "open", target: "clawdle", inside: { canvasId: "c1", mode: "window" }, state: "normal", place: "right", monitor: 2 },
+    ]);
+    expect(text).toContain('Clawdle is open and in front. It shows canvas "Sketch" (c1)');
+  });
+
+  it("does not say a window opened when no desktop is there to open it", async () => {
+    routes({
+      "GET /setup-api/clawdle/current": VIEW, "POST /setup-api/clawdle/c1/present": { ok: true },
+      "POST /setup-api/desktop/act": { ok: false, code: "no_desktop", message: "No ClawBox desktop of this user is open right now, so nothing was moved." },
+    });
+    const error = failed(await run("clawdle_open", { mode: "window" }));
+    expect(error).toMatchObject({ code: "NOT_FOUND", message: expect.stringContaining("nothing was moved") });
   });
 
   it("makes a new blank canvas and shows it as a mini window", async () => {
     const made = { ...VIEW, doc: { ...DOC, id: "c9", title: "Login flow", objects: [], rev: 0 } };
-    routes({ "POST /setup-api/clawdle": made, "POST /setup-api/clawdle/c9/present": { ok: true } });
+    routes({ "POST /setup-api/clawdle": made, "POST /setup-api/clawdle/c9/present": { ok: true }, "POST /setup-api/desktop/act": DID });
     const { text } = ok(await run("clawdle_open", { new: true, title: "Login flow", mode: "mini" }));
     expect(posted("/setup-api/clawdle")).toEqual([{ width: 1600, height: 1000, title: "Login flow" }]);
-    expect(posted("/setup-api/clawdle/c9/present")).toEqual([{ surface: "mini" }]);
+    expect(posted("/setup-api/clawdle/c9/present")).toEqual([{ surface: "mini", ask: false }]);
     expect(text).toContain('Made a new blank canvas "Login flow" (c9)');
-    expect(text).toContain("as a small mini window");
+    expect(text).toContain("in the small mini window");
   });
 
   it("shows a canvas as a live chat card without opening a window", async () => {
@@ -180,7 +195,7 @@ describe("clawdle_open", () => {
     });
     const error = failed(await run("clawdle_open", { new: true, mode: "chat" }));
     expect(error.message).toContain('Made the new canvas "Login flow" (c9), but showing it failed');
-    expect(error.next).toBe('Do not make another. Call clawdle_open again with canvas: "c9", mode: "chat" and without new.');
+    expect(error.next).toMatch(/^Do not make another\. .*To show it later, call clawdle_open with canvas: "c9", mode: "chat" and without new\.$/);
   });
 
   it("refuses a canvas the box does not have with the list to pick from", async () => {

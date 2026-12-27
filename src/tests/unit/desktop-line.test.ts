@@ -1,0 +1,101 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  ANSWER_WAIT_MS, HIDDEN_GRACE_MS, LINE_GRACE_MS, LINE_HOLD_MS,
+  askDesktop, holdLine, resetDesktopLines, type LineHello,
+} from "@/lib/desktop-line";
+
+// TASK-4062: the book of open desktops. A command reaches one page of the
+// person who asked, and what comes back is that page's word.
+
+const hello = (desk: string, more: Partial<LineHello> = {}): LineHello => ({ desk, name: desk, phone: false, hidden: false, idleMs: 0, ...more });
+const open = (user: string | null, desk: string, more: Partial<LineHello> = {}) => holdLine(user, hello(desk, more), new AbortController().signal);
+const did = (words: string) => ({ ok: true as const, did: words });
+
+beforeEach(() => { vi.useFakeTimers(); resetDesktopLines(); });
+afterEach(() => { resetDesktopLines(); vi.useRealTimers(); });
+
+describe("the desktops of this box", () => {
+  it("hands a command to the open page at once and returns what the page says", async () => {
+    const page = open(null, "desk-one");
+    const asked = askDesktop(null, { action: "chat_open" });
+    const handed = await page;
+    expect(handed).toMatchObject({ command: { action: "chat_open" } });
+    void open(null, "desk-one", { done: { id: handed!.id, result: did("The chat is open.") } });
+    await expect(asked).resolves.toEqual({ heard: true, result: did("The chat is open."), desktop: { name: "desk-one", phone: false }, others: [] });
+  });
+
+  it("asks the one used last, that one alone, and names the others", async () => {
+    const quiet = open(null, "desk-old", { idleMs: 60_000 });
+    const used = open(null, "desk-new", { idleMs: 500 });
+    let moved = false;
+    void quiet.then((command) => { moved = command !== null; });
+    const asked = askDesktop(null, { action: "minimize_all" });
+    const handed = await used;
+    void open(null, "desk-new", { done: { id: handed!.id, result: did("Done.") } });
+    await expect(asked).resolves.toMatchObject({ desktop: { name: "desk-new" }, others: [{ name: "desk-old" }] });
+    expect(moved).toBe(false);
+  });
+
+  it("never reaches another person's desktop, and lets no page answer for one", async () => {
+    const maria = open("maria", "desk-maria");
+    let reached = false;
+    void maria.then((command) => { reached = command !== null; });
+    await expect(askDesktop(null, { action: "window_close" })).resolves.toEqual({ heard: false, reason: "no_desktop" });
+    await expect(askDesktop("ivan", { action: "window_close" })).resolves.toEqual({ heard: false, reason: "no_desktop" });
+    // The owner's page that says it is Maria's desktop gets nothing of hers.
+    await expect(open(null, "desk-maria")).resolves.toBeNull();
+    expect(reached).toBe(false);
+    void askDesktop("maria", { action: "chat_open" });
+    await expect(maria).resolves.toMatchObject({ command: { action: "chat_open" } });
+  });
+
+  it("says when no desktop is open, and when it is open only in the background", async () => {
+    await expect(askDesktop(null, { action: "look" })).resolves.toEqual({ heard: false, reason: "no_desktop" });
+    await expect(open(null, "desk-one", { hidden: true })).resolves.toBeNull();
+    await expect(askDesktop(null, { action: "look" })).resolves.toEqual({ heard: false, reason: "in_background" });
+    vi.advanceTimersByTime(HIDDEN_GRACE_MS + 1);
+    await expect(askDesktop(null, { action: "look" })).resolves.toEqual({ heard: false, reason: "no_desktop" });
+  });
+
+  it("forgets a page that went away", async () => {
+    const gone = new AbortController();
+    const page = holdLine(null, hello("desk-one"), gone.signal);
+    gone.abort();
+    await expect(page).resolves.toBeNull();
+    vi.advanceTimersByTime(LINE_GRACE_MS + 1);
+    await expect(askDesktop(null, { action: "look" })).resolves.toEqual({ heard: false, reason: "no_desktop" });
+  });
+
+  it("says nothing is known when the page does not answer, and never does it late", async () => {
+    const page = open(null, "desk-one");
+    const asked = askDesktop(null, { action: "chat_close" });
+    await page;
+    await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS);
+    await expect(asked).resolves.toEqual({ heard: false, reason: "no_answer" });
+    const again = open(null, "desk-one");
+    await vi.advanceTimersByTimeAsync(LINE_HOLD_MS);
+    await expect(again).resolves.toBeNull();
+  });
+
+  it("hands a command again to a page that dropped the request it went out on", async () => {
+    const page = open(null, "desk-one");
+    const asked = askDesktop(null, { action: "chat_open" });
+    const first = await page;
+    const again = await open(null, "desk-one");
+    expect(again).toEqual(first);
+    void open(null, "desk-one", { done: { id: again!.id, result: did("Open.") } });
+    await expect(asked).resolves.toMatchObject({ heard: true });
+  });
+
+  it("gives a page one command at a time, in the order they were asked", async () => {
+    const page = open(null, "desk-one");
+    const one = askDesktop(null, { action: "chat_open" });
+    const two = askDesktop(null, { action: "chat_close" });
+    const first = await page;
+    const second = await open(null, "desk-one", { done: { id: first!.id, result: did("Open.") } });
+    expect([first!.command.action, second!.command.action]).toEqual(["chat_open", "chat_close"]);
+    void open(null, "desk-one", { done: { id: second!.id, result: did("Closed.") } });
+    await expect(one).resolves.toMatchObject({ result: did("Open.") });
+    await expect(two).resolves.toMatchObject({ result: did("Closed.") });
+  });
+});

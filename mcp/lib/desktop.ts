@@ -1,0 +1,61 @@
+// The user's open desktop, asked to do something and heard back from.
+//
+// `pushUiAction` (mcp/tools/desktop.ts) drops an action where every open
+// desktop picks it up, and nobody hears what became of it. This asks the one
+// desktop its user touched last, through POST /setup-api/desktop/act, and the
+// answer is that page's own word (src/lib/desktop-line.ts, desktop-hands.ts).
+
+import { apiPost } from "./api";
+import { ToolError, type ToolErrorCode } from "./errors";
+import { zEnumOf, zOptText, zReqInt } from "./schema";
+import { OPEN_STATES, type ActAnswer, type DesktopCommand, type DesktopLook } from "../../src/lib/desktop-command";
+
+/** Above the route's own patience with the page, so its answer is the one that counts. */
+const ACT_TIMEOUT_MS = 15_000;
+
+const REFUSED: Record<Extract<ActAnswer, { ok: false }>["code"], [ToolErrorCode, string]> = {
+  no_desktop: ["NOT_FOUND", "Tell the user to open ClawBox on a screen and ask again. Do not retry before that."],
+  in_background: ["CONFLICT", "Ask the user to bring the ClawBox tab to the front, then do it again."],
+  whose_desktop: ["CONFLICT", "Wait until the other answer is finished, then try once more."],
+  no_answer: ["TIMEOUT", "Call ui_state to see how the desktop stands before you try again."],
+  not_found: ["NOT_FOUND", "Call ui_state for what is on the desktop, or ui_list_apps for the apps, and use an id from there."],
+  phone: ["NOT_SUPPORTED_HERE", "Tell the user what this screen cannot do. Do not retry."],
+  unsaved: ["CONFLICT", "Tell the user. Do not try to put the window away another way."],
+  bad_request: ["BAD_ARGUMENT", "Fix the argument and call again."],
+  not_possible: ["NOT_SUPPORTED_HERE", "Tell the user what the desktop answered."],
+};
+
+export interface DesktopDid {
+  /** What the desktop shows now, in a sentence, and which desktop when there are several. */
+  said: string;
+  look?: DesktopLook;
+  desktop: string;
+  others: string[];
+}
+
+/** The desktop's answer, or a ToolError with why nothing (or nothing known) happened. */
+export async function askDesktop(command: DesktopCommand): Promise<DesktopDid> {
+  const answer = await apiPost<ActAnswer>("/setup-api/desktop/act", { ...command }, { timeoutMs: ACT_TIMEOUT_MS });
+  if (!answer.ok) {
+    const [code, next] = REFUSED[answer.code] ?? REFUSED.not_possible;
+    const others = "others" in answer && answer.others.length > 0 ? ` That was on ${answer.desktop}, the desktop used last; also open: ${answer.others.join(", ")}.` : "";
+    throw new ToolError(code, answer.message + others, next);
+  }
+  const which = answer.others.length > 0 ? ` This was on ${answer.desktop}, the desktop used last. Also open: ${answer.others.join(", ")}.` : "";
+  return { said: answer.did + which, look: answer.look, desktop: answer.desktop, others: answer.others };
+}
+
+/** Where a window goes when it opens: the same three on every tool that opens one. */
+export const zOpenPlace = {
+  state: zEnumOf(OPEN_STATES, "How it stands.").optional(),
+  side: zOptText(40, "Where: left, right, middle or a corner like \"top right\"."),
+  monitor: zReqInt(1, 16, "Which monitor, from 1.").optional(),
+};
+
+export interface OpenPlace { state?: (typeof OPEN_STATES)[number]; side?: string; monitor?: number }
+
+export const openPlace = ({ state, side, monitor }: OpenPlace): Pick<DesktopCommand, "state" | "place" | "monitor"> => ({
+  ...(state ? { state } : {}),
+  ...(side ? { place: side } : {}),
+  ...(monitor ? { monitor } : {}),
+});

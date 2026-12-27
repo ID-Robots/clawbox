@@ -55,6 +55,8 @@ interface ChromeWindowProps {
   leftInset?: number;
   /** Bumped by the desktop when something asks for this window maximized; each new value maximizes. */
   maximizeSignal?: number;
+  /** Where the assistant asked for this window (TASK-4062); each new `n` is done once. */
+  ask?: WindowAsk;
   /**
    * How a restored window stood when it was saved (TASK-1306): maximized, or
    * snapped to a zone (laid out again for THIS desktop), and the rect either
@@ -74,6 +76,15 @@ interface ChromeWindowProps {
 }
 
 export interface WindowRect { x: number; y: number; width: number; height: number }
+
+/** A window put somewhere from outside, ending as the mouse would leave it. */
+export interface WindowAsk {
+  n: number;
+  /** Maximized, set free again, snapped to a zone, or free at a rect. */
+  to: "maximized" | "restored" | Exclude<SnapZone, null> | WindowRect;
+  /** A point on the monitor meant; without one, the monitor the window is on. */
+  at?: { x: number; y: number };
+}
 
 export interface WindowMode {
   maximized: boolean;
@@ -144,6 +155,7 @@ function ChromeWindow({
   rightInset = 0,
   leftInset = 0,
   maximizeSignal,
+  ask,
   initialMaximized = false,
   initialSnapped = null,
   initialRestore,
@@ -721,6 +733,51 @@ function ChromeWindow({
     const timer = setTimeout(() => { savedSnapAnchorRef.current = null; }, SAVED_SNAP_ANCHOR_MS);
     return () => clearTimeout(timer);
   }, []);
+  // Put somewhere by the assistant (`ask`), through the same rects, state and
+  // report a drag, a snap or the title bar's own buttons end in.
+  const lastAsk = useRef(0);
+  useEffect(() => {
+    if (!ask || ask.n === lastAsk.current) return;
+    lastAsk.current = ask.n;
+    const here = { ...currentPosRef.current, ...currentSizeRef.current };
+    const free = maximized || snapped ? prevSizeRef.current : here;
+    let next: WindowRect = here;
+    let zone: SnapZone = null;
+    if (ask.to === "restored") {
+      next = free;
+    } else if (ask.to === "maximized") {
+      // A maximized window fills the monitor its own rect is on.
+      if (ask.at && screenAt(ask.at.x, ask.at.y).id !== screenAt(anchorOf(here).x, anchorOf(here).y).id) {
+        next = { ...free, ...clampWindowPosition({ ...free, x: ask.at.x - free.width / 2, y: ask.at.y - free.height / 2 }) };
+      }
+    } else if (typeof ask.to === "string") {
+      const rect = getSnapRect(ask.to, rightInset, ask.at ?? anchorOf(here), leftInset);
+      if (!rect) return;
+      zone = ask.to;
+      next = rect;
+    } else {
+      const fitted = fitPlacedWindow(ask.to);
+      next = { ...fitted, ...clampWindowPosition({ ...ask.to, ...fitted }) };
+      // A size asked for is remembered for the app, as one dragged is.
+      if (appId && (fitted.width !== free.width || fitted.height !== free.height)) kv.setJSON(`clawbox-winsize-${appId}`, fitted);
+    }
+    const full = ask.to === "maximized";
+    if (full || zone) prevSizeRef.current = free;
+    savedSnapAnchorRef.current = null;
+    currentPosRef.current = { x: next.x, y: next.y };
+    currentSizeRef.current = { width: next.width, height: next.height };
+    // A request from outside is external state the window synchronises to.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setPosition(currentPosRef.current);
+    setSize(currentSizeRef.current);
+    setSnapped(zone);
+    setMaximized(full);
+    // A change of mode reports itself (the effect on `maximized` and `snapped`).
+    if (full === maximized && zone === snapped) {
+      reportedRef.current = next;
+      onModeChangeRef.current?.({ maximized: full, snapped: zone, restore: full || zone ? { ...prevSizeRef.current } : null, geometry: next });
+    }
+  }, [ask, maximized, snapped, rightInset, leftInset, appId]);
   useEffect(() => {
     const prev = prevScreensRef.current;
     prevScreensRef.current = deskScreens;
