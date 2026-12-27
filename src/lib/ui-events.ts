@@ -354,6 +354,8 @@ export function dispatchChatMessage(text: string): void {
 
 /** What `/app/settings` hands to `/app/clawbox`, taken once by the chat there. */
 const ASKED_IN_CHAT_KEY = "clawbox-ask-in-chat";
+/** It is for the page that opens next: left behind by a navigation that never arrived, it is nobody's message later. */
+const ASKED_IN_CHAT_MS = 60_000;
 
 /**
  * Open the chat and send `text` as the person's message; where it cannot go now
@@ -363,7 +365,7 @@ const ASKED_IN_CHAT_KEY = "clawbox-ask-in-chat";
 export function askInChat(text: string): void {
   if (typeof window === "undefined") return;
   if (onStandaloneAppPage()) {
-    try { window.sessionStorage.setItem(ASKED_IN_CHAT_KEY, text); } catch { /* the chat opens without it */ }
+    try { window.sessionStorage.setItem(ASKED_IN_CHAT_KEY, JSON.stringify({ text, at: Date.now() })); } catch { /* the chat opens without it */ }
     window.location.assign(standaloneAppHref("clawbox"));
     return;
   }
@@ -373,9 +375,10 @@ export function askInChat(text: string): void {
 /** The words `askInChat` left for this page, taken exactly once. */
 export function takeAskedInChat(): string | null {
   try {
-    const text = window.sessionStorage.getItem(ASKED_IN_CHAT_KEY);
+    const left = window.sessionStorage.getItem(ASKED_IN_CHAT_KEY);
     window.sessionStorage.removeItem(ASKED_IN_CHAT_KEY);
-    return text;
+    const asked = JSON.parse(left ?? "null") as { text: string; at: number } | null;
+    return asked && Math.abs(Date.now() - asked.at) < ASKED_IN_CHAT_MS ? asked.text : null;
   } catch {
     return null;
   }

@@ -36,6 +36,8 @@ vi.mock("@/lib/i18n", async (importOriginal) => ({
 const sends: string[] = [];
 let gateway: "up" | "down" | "held" = "up";
 let letGo: Array<() => void> = [];
+const sockets: FakeGatewayWs[] = [];
+let runs: string[] = [];
 class FakeGatewayWs {
   static readonly OPEN = 1;
   readyState = 1;
@@ -44,13 +46,14 @@ class FakeGatewayWs {
   onerror: (() => void) | null = null;
   onopen: (() => void) | null = null;
   constructor(public url: string) {
+    sockets.push(this);
     const hello = () => this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "n" } });
     if (gateway === "held") letGo.push(hello); else setTimeout(hello, 0);
   }
   send(raw: string) {
-    const frame = JSON.parse(raw) as { type: string; id: string; method: string; params: { message?: string } };
+    const frame = JSON.parse(raw) as { type: string; id: string; method: string; params: { message?: string; idempotencyKey?: string } };
     if (frame.type !== "req") return;
-    if (frame.method === "chat.send") sends.push(frame.params.message ?? "");
+    if (frame.method === "chat.send") { sends.push(frame.params.message ?? ""); runs.push(frame.params.idempotencyKey ?? ""); }
     const payload = frame.method === "connect" ? { snapshot: { sessionDefaults: { mainSessionKey: "agent:main:main" } } }
       : frame.method === "chat.send" ? { runId: "r1", status: "started" } : { messages: [], questions: [] };
     setTimeout(() => this.emit({ type: "res", id: frame.id, ok: true, payload }), 0);
@@ -87,7 +90,7 @@ const twice = () => { const fix = screen.getByTestId("settings-fix-disk"); fireE
 const WARNING = /^The disk is nearly full \(94%\)[\s\S]*441[\s\S]*469[\s\S]*28[\s\S]*Ask me first, before you delete/;
 
 beforeEach(() => {
-  locale = "en"; gateway = "up"; letGo = []; sends.length = 0;
+  locale = "en"; gateway = "up"; letGo = []; sockets.length = 0; runs = []; sends.length = 0;
   resetHarnessCache(); _resetSessionUserForTest(); window.localStorage.clear(); window.sessionStorage.clear();
   Element.prototype.scrollIntoView = vi.fn();
 });
@@ -155,6 +158,74 @@ describe.each(CHATS)("Fix, into %s", (_name, chat) => {
     await waitFor(() => expect(sends).toHaveLength(1));
     await settle();
     expect(sends).toHaveLength(1);
+    expect(box().value).toBe("");
+  });
+
+  it("sends two different warnings asked for while it connects, each once, and keeps the draft", async () => {
+    gateway = "held";
+    openclawBox();
+    render(<><FixButton warning="disk" state={state} /><FixButton warning="memory" state={state} />{chat()}</>);
+    await waitFor(() => expect(letGo.length).toBeGreaterThan(0));
+    twice();
+    await waitFor(() => expect(box().value).toMatch(WARNING));
+    fireEvent.click(screen.getByTestId("settings-fix-memory"));
+    await waitFor(() => expect(box().value).toMatch(/disk[\s\S]*Memory is nearly full/));
+    await act(async () => { letGo.forEach((go) => go()); });
+    await waitFor(() => expect(sends).toHaveLength(1));
+    await settle();
+    expect(sends[0]).toMatch(WARNING);
+    expect(sends[0]).not.toContain("Memory is nearly full");
+    // The second goes when the first is answered.
+    act(() => sockets.at(-1)!.emit({ type: "event", event: "chat", payload: { sessionKey: "agent:main:main", runId: runs[0], state: "final", message: { role: "assistant", content: [{ type: "text", text: "Done." }], timestamp: Date.now() } } }));
+    await waitFor(() => expect(sends).toHaveLength(2));
+    await settle();
+    expect(sends).toHaveLength(2);
+    expect(sends[1]).toMatch(/^Memory is nearly full/);
+    expect(box().value).toBe("");
+  });
+
+  it("does not take back a question the assistant is waiting on: it stands in the box", async () => {
+    openclawBox();
+    show();
+    await waitFor(() => expect(box()).not.toBeDisabled());
+    act(() => sockets.at(-1)!.emit({ type: "event", event: "question.requested", payload: {
+      id: "q1", questions: [{ questionId: "where", header: "Where", question: "Where should it go?", options: [{ label: "Here", description: "" }, { label: "There", description: "" }], isOther: true }],
+      agentId: "main", sessionKey: "agent:main:main", runId: "r0", createdAtMs: Date.now(), expiresAtMs: Date.now() + 900_000, status: "pending",
+    } }));
+    await screen.findByTestId("chat-ask-user");
+    twice();
+    await settle(300);
+    expect(sends).toHaveLength(0);
+    expect(screen.getByTestId("chat-ask-user")).toBeInTheDocument();
+    expect(screen.getAllByRole("textbox").some((one) => WARNING.test((one as HTMLTextAreaElement).value))).toBe(true);
+  });
+});
+
+describe("what Settings' own page left for the chat's own page", () => {
+  const leave = (at = Date.now()) => window.sessionStorage.setItem("clawbox-ask-in-chat", JSON.stringify({ text: "The disk is nearly full (94%)", at }));
+
+  it("is sent once by OpenClaw's chat", async () => {
+    openclawBox(); leave();
+    render(<ChatApp />);
+    await waitFor(() => expect(sends).toEqual(["The disk is nearly full (94%)"]));
+    await settle();
+    expect(sends).toHaveLength(1);
+  });
+
+  it("is sent once by Hermes' chat", async () => {
+    const hermes = installHermesBox(); leave();
+    render(<ChatApp />);
+    await waitFor(() => expect(hermes.chatPosts).toHaveLength(1));
+    await settle();
+    expect(hermes.chatPosts).toHaveLength(1);
+  });
+
+  it("is dropped when it was left long ago", async () => {
+    openclawBox(); leave(Date.now() - 5 * 60_000);
+    render(<ChatApp />);
+    await waitFor(() => expect(box()).not.toBeDisabled());
+    await settle(300);
+    expect(sends).toHaveLength(0);
     expect(box().value).toBe("");
   });
 });

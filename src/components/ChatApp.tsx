@@ -307,7 +307,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     return named === null ? null : parseEmailUid(named)
   })
   const closeEmail = useCallback(() => setOpenEmailUid(null), [])
-  const [preview, setPreview] = useState<{ src: string; alt: string } | null>(null)
+  const [preview, setPreview] = useState<{ src: string; alt: string; name?: string } | null>(null)
   const closePreview = useCallback(() => setPreview(null), [])
   // A long paste folds, and the owner unfolds it — as in the mascot chat.
   const [expandedLong, setExpandedLong] = useState<Set<string>>(() => new Set())
@@ -2824,7 +2824,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
               {/* Named, not `alt=""`: a thumbnail is what says WHICH file is
                   attached, and a decorative image tells a screen reader nothing. */}
               {item.previewUrl
-                ? <ChatAttachedPicture src={item.previewUrl} alt={t('chat.attachment.previewAlt', { name: item.name })} onOpen={setPreview} />
+                ? <ChatAttachedPicture src={item.previewUrl} alt={t('chat.attachment.previewAlt', { name: item.name })} name={item.name} onOpen={setPreview} />
                 : <span className="material-symbols-rounded" aria-hidden="true">{item.kind === 'folder' ? 'folder' : 'attach_file'}</span>}
               <span className="chat-chip-name">{item.name}</span>
               {item.kind === 'folder' && typeof item.fileCount === 'number' && (

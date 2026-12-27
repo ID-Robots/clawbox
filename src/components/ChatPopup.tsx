@@ -1638,7 +1638,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // It carries the picture's accessible name as well as its URL: a screen
   // reader must not be told "generated image" after opening one the customer
   // sent, and the src alone cannot tell the two apart.
-  const [preview, setPreview] = useState<{ src: string; alt: string } | null>(null)
+  const [preview, setPreview] = useState<{ src: string; alt: string; name?: string } | null>(null)
   // A run card's screenshot into that same preview: one function for the
   // chat's life, so the coding cards (memoized) are not redrawn for a new one.
   const previewRunShot = useCallback((src: string, alt: string) => setPreview({ src, alt }), [])
@@ -7627,7 +7627,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
 
   // Asked for from elsewhere on the desktop: shown at the bottom, where its reply comes.
   const keepMessage = useKeptMessage({
-    ready: harnessLoaded && status === 'connected' && goneRole === null,
+    // An open question stands: only the person's own Send takes it back.
+    ready: harnessLoaded && status === 'connected' && goneRole === null && !openQuestion,
     opening: goneRole === null && (!harnessLoaded || (!everConnected && status === 'connecting')),
     input,
     setInput,
@@ -10158,7 +10159,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           {attachments.map((a, i) => (
             <div key={`${a.path}-${i}`} className="chat-chip" style={a.previewUrl ? { paddingLeft: 4 } : undefined}>
               {a.previewUrl ? (
-                <ChatAttachedPicture src={a.previewUrl} alt={t('chat.attachment.previewAlt', { name: a.name })} onOpen={setPreview} />
+                <ChatAttachedPicture src={a.previewUrl} alt={t('chat.attachment.previewAlt', { name: a.name })} name={a.name} onOpen={setPreview} />
               ) : (
                 <span className="material-symbols-rounded" aria-hidden="true">{a.kind === 'folder' ? 'folder' : isPreviewableImage(a.type) ? 'image' : 'attach_file'}</span>
               )}

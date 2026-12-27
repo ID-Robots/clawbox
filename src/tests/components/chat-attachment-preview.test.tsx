@@ -259,6 +259,7 @@ describe("device chat attachment preview", () => {
       fireEvent.click(small);
       const big = await screen.findByRole("dialog", { name: translations.en["chat.imagePreview"] });
       expect(big.querySelector("img")!.getAttribute("src")).toBe(small.querySelector("img")!.getAttribute("src"));
+      expect(big.querySelector("a")!.getAttribute("download")).toBe("paste-1.png");
       close();
       await waitFor(() => expect(screen.queryByTestId("chat-image-preview-scrim")).toBeNull());
       expect(document.activeElement).toBe(small);
