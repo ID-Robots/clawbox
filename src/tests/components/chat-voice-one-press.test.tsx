@@ -482,6 +482,11 @@ describe("a spoken message stays in the conversation it was said in", () => {
     expect(await screen.findByTestId("voice-retry")).toBeInTheDocument();
     openMain();
     expect(await screen.findByText("typed 1")).toBeInTheDocument();
+    // Retried with that line on screen, it is refused there too.
+    fireEvent.click(screen.getByTestId("voice-retry"));
+    await waitFor(() => expect(transcribeCalls).toBe(2));
+    expect(await screen.findByTestId("voice-retry")).toBeInTheDocument();
+    expect(screen.getByText("typed 1")).toBeInTheDocument();
     expect(sentTexts).toEqual(["typed 0"]);
   });
 

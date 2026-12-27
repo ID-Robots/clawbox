@@ -834,7 +834,7 @@ const dropHandoff = (key: string) => {
   releaseOwnPreviews(previewsOf(stash), null)
 }
 /** The chats on the page, for a file that lands after its tab has moved. */
-interface ComposerHost { session: () => string; add: (file: ChatAttachment) => void; say: (text: string) => void; stash: (key: string) => TabStash | undefined }
+interface ComposerHost { session: () => string; add: (file: ChatAttachment) => void; say: (text: string) => boolean; stash: (key: string) => TabStash | undefined }
 const composerHosts = new Set<ComposerHost>()
 /** An uploaded file goes to the tab it was added in, wherever that tab is now; a tab that is gone takes none. */
 function deliverAttachment(key: string, file: ChatAttachment): void {
@@ -853,7 +853,7 @@ function deliverAttachment(key: string, file: ChatAttachment): void {
 function deliverSpoken(key: string, text: string): 'sent' | 'waits' | 'gone' {
   const hosts = [...composerHosts]
   const host = hosts.find(h => h.session() === key)
-  if (host) { host.say(text); return 'sent' }
+  if (host) return host.say(text) ? 'sent' : 'gone'
   const kept = composerHandoffs.get(key) ?? hosts.map(h => h.stash(key)).find(Boolean)
   if (!kept || kept.queuedSends.length >= MAX_QUEUED_SENDS) return 'gone'
   kept.queuedSends = [...kept.queuedSends, { id: uuid(), text: text.trim(), attachments: [], voice: true, asked: true }]
@@ -8840,7 +8840,11 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     const host: ComposerHost = {
       session: () => windowSession ?? sessionKeyRef.current,
       add: file => setAttachments(prev => [...prev, file]),
-      say: text => sendVoiceTranscriptRef.current(text),
+      say: text => {
+        if (queuedSendsRef.current.length >= MAX_QUEUED_SENDS) return false
+        sendVoiceTranscriptRef.current(text)
+        return true
+      },
       stash: key => tabStashRef.current.get(key),
     }
     composerHosts.add(host)
