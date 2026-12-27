@@ -837,6 +837,26 @@ describe("sent by the assistant", () => {
     expect(animations.length).toBeGreaterThan(walks);
   });
 
+  it("retreats from a chat docked mid-walk from where the body is, not from where the walk began", async () => {
+    kvState.store.set(POS_KEY, JSON.stringify({ x: 20 }));
+    const { container, rerender } = await mount({ frozen: true });
+    advance(3000);
+    order("right");
+    const walk = liveStroll();
+    walk.currentTime = Number(walk.options.duration) * 0.9;
+    const plan: WalkPlan = { startX: 20, target: 88, ms: Number(walk.options.duration) };
+    const at = walkXAt(CRAB_LANE, plan, walk.currentTime);
+    const edge = ((window.innerWidth - 300 - 24 - 75) / window.innerWidth) * 100;
+    expect(at).toBeGreaterThan(edge); // under the panel already
+    rerender(<Mascot frozen rightInset={300} />);
+    expect(walk.cancelled).toBe(true);
+    clock += 1; runFrame(clock);
+    expect(drawnX(container)).toBeGreaterThan(edge);
+    expect(drawnX(container)).toBeLessThanOrEqual(at);
+    for (let i = 0; i < 60 && frames.size > 0; i++) { clock += 16; runFrame(clock); }
+    expect(drawnX(container)).toBeCloseTo(edge, 6);
+  });
+
   it("does not leave the owner's hand for the page's own first action", async () => {
     vi.spyOn(Math, "random").mockReturnValue(ACTION_SHARE.waddle);
     const { container } = await mount();

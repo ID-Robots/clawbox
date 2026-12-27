@@ -1987,6 +1987,8 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     if (inset <= 0 && insetLeft <= 0) return
     const lane = clearLane()
 
+    // Mid-walk, the body is where the animation has it.
+    syncWalkX()
     const startCrab = xRef.current
     const targetCrab = inset > 0
       ? Math.min(startCrab, lane.max)
@@ -2009,7 +2011,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     }
     raf = requestAnimationFrame(step)
     return () => { if (raf) cancelAnimationFrame(raf) }
-  }, [rightInset, leftInset, pet, updateCrabPos, setFacingDirect, clearLane, stopWalk])
+  }, [rightInset, leftInset, pet, updateCrabPos, setFacingDirect, clearLane, stopWalk, syncWalkX])
 
   // Listen for show/hide mascot events from desktop context menu
   useEffect(() => {
