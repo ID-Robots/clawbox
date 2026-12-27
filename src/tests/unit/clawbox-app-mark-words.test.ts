@@ -58,7 +58,7 @@ describe("a chat line", () => {
 
   it("the trial's line already stored in a Hermes chat is shown without the shop", async () => {
     const rows = { messages: [{ role: "assistant", text: TRIAL_AI_CAP_TEXT, timestamp: 1, variant: "error" }, { role: "assistant", text: "Hello", timestamp: 2 }] };
-    const read = async () => (await new HermesAdapter(capabilitiesFor("hermes", UNKNOWN_FACTS), () => ({ devicePairing: null, modelsReady: true, sessionKey: "desktop" }), (async () => Response.json(rows)) as unknown as typeof fetch).loadHistory({ limit: 5 })).messages.map((m) => m.text);
+    const read = async () => (await new HermesAdapter(capabilitiesFor("hermes", UNKNOWN_FACTS), () => ({ devicePairing: { provider: "clawai", model: "m" }, modelsReady: true, sessionKey: "desktop" }), (async () => Response.json(rows)) as unknown as typeof fetch).loadHistory({ limit: 5 })).messages.map((m) => m.text);
     inApp(false);
     expect(await read()).toEqual([TRIAL_AI_CAP_TEXT, "Hello"]);
     inApp(true);
@@ -92,7 +92,8 @@ describe("a backup that does not fit", () => {
     inApp(false);
     expect(failureText(refused, say("en"))).toBe(refused.message);
     inApp(true);
-    expect(failureText(refused, say("en"))).toBe(translations.en["inApp.backupNoSpace"]);
+    expect(failureText(refused, say("en"))).toBe("The ClawKeep account is out of space — free some snapshots");
+    expect(failureText(new Error("Deleting snapshots will not make room for it; upgrade the plan"), say("en"))).toBe("Deleting snapshots will not make room for it");
     expect(failureText(new Error("Something else"), say("en"))).toBe("Something else");
   });
 });

@@ -75,7 +75,7 @@ const swap = (subscribed: boolean) => ({
   "harness/status": { active: "openclaw", locked: true, edition: "openclaw", harnesses: [{ id: "openclaw", label: "OpenClaw", healthy: true }] },
   "harness/swap": { edition: "openclaw", active: "openclaw", locked: true, target: "hermes", swappable: true, inProgress: false, inProgressTarget: null, plan: { tier: null, planNameKey: "ai.planNameFree" }, maxPlanRequired: true, allowed: false, subscribed },
 });
-const freeAccount = { loading: false, loggedIn: true, tier: null, plan: "free" } as const;
+const freeAccount = { loading: false, loggedIn: true, tier: null, plan: "free", allowedModels: null } as const;
 const whatsNew = { show: true, release: "4.5", version: "4.5.0", edition: "openclaw", cta: { paidFeatures: true, editionSwitch: "hermes" }, freeMonthCode: null } as WhatsNewState;
 const clawkeep = { ck: { busy: null, onUnpair: () => {} }, status: { server: "https://clawbox.com" } } as unknown as ClawKeepPageProps;
 
@@ -148,7 +148,7 @@ describe("inside the app nothing is for sale, and the reason is still said", () 
   it("a sign-in the portal refused for want of a payment card names neither the card nor the portal", async () => {
     const refused = "Free ClawBox AI needs a verified payment card in your ClawBox portal. Nothing is charged.";
     const gate = (
-      <PaidFeatureGate feature="memory_shard" login={{ loading: false, loggedIn: false, tier: null, plan: null }} />
+      <PaidFeatureGate feature="memory_shard" login={{ loading: false, loggedIn: false, tier: null, plan: null, allowedModels: null }} />
     );
     const box = { "ai-models/clawai/start": { user_code: "ABCD-1234", verification_url: "https://clawbox.com/portal/connect", interval: 1 }, "ai-models/clawai/poll": { status: "error", error: refused } };
     const surface = { ui: gate, box, act: async () => { fireEvent.click(screen.getByTestId("paid-gate-connect-start")); await screen.findByTestId("paid-gate-connect-error", {}, { timeout: 4000 }); }, stays: "" };

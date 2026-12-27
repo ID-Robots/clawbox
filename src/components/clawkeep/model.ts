@@ -122,7 +122,7 @@ export function readRefusal(value: unknown): BackupRefusal | null {
 export const failureText = (e: unknown, t: Translate): string => {
   const said = saidBy(e, t("ck.silent"));
   // The box's own English for a full account names a bigger plan; the Android app does not.
-  return inClawBoxApp() && /upgrade the plan/i.test(said) ? t("inApp.backupNoSpace") : said;
+  return inClawBoxApp() ? said.replace(/(;| or) upgrade the plan/i, "") : said;
 };
 
 export type Translate = (key: string, params?: Record<string, string | number>) => string;
