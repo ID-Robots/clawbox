@@ -2911,6 +2911,7 @@ const table: Record<string, string> = {
   "codingAgent.stepNotOnDesktop": "Inte på skrivbordet än (port {port}): {reason}",
   "codingAgent.stepNotRepositoryRoot": "En del av kodförrådet i {root}, inte ett eget",
   "codingAgent.stepOnDesktop": "På skrivbordet som ”{name}”",
+  "codingAgent.stepOutputUnread": "Webbservern startades om utan alla hemliga värden för den här körningen, så resten av dess utdata läses inte",
   "codingAgent.stepOwnerEndedLeftovers": "Du avslutade det den hade lämnat igång",
   "codingAgent.stepPauseRequested": "Ombedd att pausa",
   "codingAgent.stepPaused": "Pausad. Tryck på ”Återuppta” för att fortsätta",

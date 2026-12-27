@@ -2911,6 +2911,7 @@ const table: Record<string, string> = {
   "codingAgent.stepNotOnDesktop": "Още не е на работния плот (порт {port}): {reason}",
   "codingAgent.stepNotRepositoryRoot": "Част от хранилището в {root}, няма свое",
   "codingAgent.stepOnDesktop": "На работния плот като „{name}“",
+  "codingAgent.stepOutputUnread": "Уеб сървърът се рестартира без всички стойности на тайните на това изпълнение, затова останалата част от изхода му не се чете",
   "codingAgent.stepOwnerEndedLeftovers": "Вие прекратихте това, което беше оставило да работи",
   "codingAgent.stepPauseRequested": "Помолен да изчака",
   "codingAgent.stepPaused": "На пауза. Натиснете „Продължи“, за да продължи",

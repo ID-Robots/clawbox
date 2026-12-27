@@ -2911,6 +2911,7 @@ const table: Record<string, string> = {
   "codingAgent.stepNotOnDesktop": "尚未在桌面上（端口 {port}）：{reason}",
   "codingAgent.stepNotRepositoryRoot": "属于 {root} 的仓库，不是独立的仓库",
   "codingAgent.stepOnDesktop": "已在桌面上，名为“{name}”",
+  "codingAgent.stepOutputUnread": "Web 服务器重启后未能取回此运行的全部密钥值，因此不再读取其余输出",
   "codingAgent.stepOwnerEndedLeftovers": "你结束了它遗留的运行内容",
   "codingAgent.stepPauseRequested": "已要求暂停",
   "codingAgent.stepPaused": "已暂停。按“继续”以继续",

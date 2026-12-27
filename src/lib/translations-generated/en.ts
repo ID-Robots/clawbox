@@ -2911,6 +2911,7 @@ const table: Record<string, string> = {
   "codingAgent.stepNotOnDesktop": "Not on the desktop yet (port {port}): {reason}",
   "codingAgent.stepNotRepositoryRoot": "Part of the repository at {root}, not one of its own",
   "codingAgent.stepOnDesktop": "On the desktop as “{name}”",
+  "codingAgent.stepOutputUnread": "The web server restarted without every secret value this run holds, so the rest of its output is not read",
   "codingAgent.stepOwnerEndedLeftovers": "You ended what it had left running",
   "codingAgent.stepPauseRequested": "Asked to pause",
   "codingAgent.stepPaused": "Paused. Press Resume to go on",

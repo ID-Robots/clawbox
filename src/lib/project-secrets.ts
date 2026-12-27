@@ -832,6 +832,106 @@ async function resolveRunSecrets(run: { project?: string | null; runId?: string 
   return { env, names: Object.keys(env), unreadable, scopes, expiresAt, claimed };
 }
 
+/** What `readRunSecretsBack` answers: the values put back, and the names that could not be. */
+export interface RunSecretsReadBack {
+  /** Name → value, as the run's own resolve handed it. */
+  env: Record<string, string>;
+  /** As `ResolvedRunSecrets.scopes`. */
+  scopes: Record<string, string>;
+  /** As `ResolvedRunSecrets.expiresAt`. */
+  expiresAt: Record<string, number>;
+  /** Names whose value cannot be had back for certain. Names only. */
+  missing: string[];
+  /** Those of `missing` that are a one-run copy this run still holds, not saved again after `since`: its value is not read back, but is the one it held. Absent when none is. */
+  unchanged?: string[];
+}
+
+/**
+ * The values a run was handed, read back by the names on its record — for a
+ * web server that took the run over from the last one (TASK-3663), whose
+ * memory held them, while everything the run prints must still be scrubbed.
+ *
+ * READ ONLY: it claims nothing and writes nothing, unlike `resolveSecretsForRun`,
+ * and the owner's switch is not asked — nothing is handed to anyone here; it
+ * says what the run already holds. Each name is taken from the entry that
+ * resolve took — the run's own scopes, the project's over the box's, ticked,
+ * not expired; the one scope the run's record names, when it keeps them — and
+ * is MISSING, never guessed, when that cannot be said for certain:
+ *  - a one-run copy this run holds (`usedBy`): by the owner's rule its value is
+ *    never read back, though its row stays in the store while its run lives;
+ *  - an entry it can have come from saved, ticked or un-ticked after `since`
+ *    (the run's start): the run may hold another value, or another entry;
+ *  - a dated copy that ran out after `since`: whether it was handed is unknown;
+ *  - on a record that keeps no scopes: any value — the project the run is in
+ *    now may not be the one it started in, nor its entry the one it took;
+ *  - no entry it can have come from, or one this box cannot open.
+ * A store that cannot be read answers every name missing. Never throws.
+ */
+export async function readRunSecretsBack(run: {
+  project: string | null;
+  /** Name → the scope the run's resolve took it from, when its record keeps them. */
+  scopes?: Readonly<Record<string, string>>;
+  runId: string;
+  names: readonly string[];
+  since: number;
+}): Promise<RunSecretsReadBack> {
+  const out: RunSecretsReadBack = { env: {}, scopes: {}, expiresAt: {}, missing: [] };
+  if (run.names.length === 0) return out;
+  let entries: StoredSecret[];
+  let k: StoreKey;
+  try {
+    [entries, k] = await Promise.all([readStore(), storeKey()]);
+  } catch (err) {
+    console.error("[secrets] could not read a run's secrets back:", err instanceof Error ? err.message : err);
+    out.missing = [...new Set(run.names)];
+    return out;
+  }
+  const project = typeof run.project === "string" && isValidSecretScope(run.project) ? run.project : null;
+  const now = Date.now();
+  for (const name of new Set(run.names)) {
+    let taken: StoredSecret | null = null;
+    let certain = true;
+    const from = run.scopes?.[name];
+    // The scope the record names, when it names one: that entry and no other —
+    // a project's own entry removed since must not read back as the box's.
+    for (const scope of from !== undefined ? [from] : project ? [BOX_SCOPE, project] : [BOX_SCOPE]) {
+      const entry = entries.find((e) => e.name === name && e.scope === scope);
+      if (!entry) continue;
+      const expiry = readSecretExpiry(entry.expiresAt);
+      if (expiry === SECRET_EXPIRY_RUN) {
+        // Another run's copy, or one nobody took, was never this run's.
+        if (entry.usedBy === run.runId) {
+          certain = false;
+          // Saved again, it stays this run's own (putSecret) with another value.
+          if (from !== undefined && entry.updatedAt <= run.since) (out.unchanged ??= []).push(name);
+        }
+        continue;
+      }
+      if (entry.updatedAt > run.since) certain = false;
+      if (typeof expiry === "number" && expiry > run.since && expiry <= now) certain = false;
+      if (!entry.inject || !SECRET_NAME_RE.test(entry.name) || isReservedSecretName(entry.name)) continue;
+      if (expiry !== undefined && expiry <= now) continue;
+      taken = entry;
+    }
+    // No scope on the record (one from before they were kept): which entry the
+    // run's resolve took cannot be said. The project it is in is the one the
+    // owner's project folder gives it NOW — a folder moved since leaves it in
+    // another, or in none, where a box entry stands that its project's own
+    // came before at its start. Fails closed.
+    if (from === undefined) certain = false;
+    const value = certain && taken ? open(taken, k) : null;
+    if (value === null || !taken) {
+      out.missing.push(name);
+      continue;
+    }
+    out.env[name] = value;
+    out.scopes[name] = taken.scope;
+    const expiry = readSecretExpiry(taken.expiresAt);
+    if (typeof expiry === "number") out.expiresAt[name] = expiry;
+  }
+  return out;
+}
+
 /**
  * A run's values carried on to a later spawn of the same run (the account
  * switch), less every copy whose date has gone by since they were resolved. The

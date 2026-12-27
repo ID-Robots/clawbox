@@ -2911,6 +2911,7 @@ const table: Record<string, string> = {
   "codingAgent.stepNotOnDesktop": "まだデスクトップにありません（ポート{port}）：{reason}",
   "codingAgent.stepNotRepositoryRoot": "{root}にあるリポジトリの一部で、独立したものではありません",
   "codingAgent.stepOnDesktop": "「{name}」としてデスクトップにあります",
+  "codingAgent.stepOutputUnread": "Web サーバーがこの実行のすべてのシークレット値を持たずに再起動したため、以降の出力は読み取られません",
   "codingAgent.stepOwnerEndedLeftovers": "動いたままだったものをあなたが終了しました",
   "codingAgent.stepPauseRequested": "一時停止を依頼しました",
   "codingAgent.stepPaused": "一時停止中です。続けるには「再開」を押してください",

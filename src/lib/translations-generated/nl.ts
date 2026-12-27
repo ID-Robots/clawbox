@@ -2911,6 +2911,7 @@ const table: Record<string, string> = {
   "codingAgent.stepNotOnDesktop": "Nog niet op het bureaublad (poort {port}): {reason}",
   "codingAgent.stepNotRepositoryRoot": "Onderdeel van de repository in {root}, geen eigen repository",
   "codingAgent.stepOnDesktop": "Op het bureaublad als “{name}”",
+  "codingAgent.stepOutputUnread": "De webserver is herstart zonder alle geheime waarden van deze run, dus de rest van de uitvoer wordt niet gelezen",
   "codingAgent.stepOwnerEndedLeftovers": "Je hebt beëindigd wat het nog had draaien",
   "codingAgent.stepPauseRequested": "Gevraagd te pauzeren",
   "codingAgent.stepPaused": "Gepauzeerd. Druk op “Hervatten” om verder te gaan",

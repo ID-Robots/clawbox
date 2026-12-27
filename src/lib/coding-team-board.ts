@@ -435,6 +435,11 @@ export interface TeamRunRef {
    * a message would hand the run another one. Absent on a board from before.
    */
   sentAt?: number[];
+  /**
+   * Its output was passed over unread after a restart (CodingRun.outputUnread),
+   * kept here as the team saw it: the run's own record may leave the history.
+   */
+  outputUnread?: true;
   /** Tokens the run spent, from its record once it settled; absent before. */
   tokens?: number;
   /**
@@ -834,7 +839,7 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
           const sentAt = Array.isArray(ref.sentAt)
             ? (ref.sentAt as unknown[]).filter((t): t is number => typeof t === "number" && Number.isFinite(t)).slice(-MAX_TEAM_MESSAGES_PER_RUN)
             : [];
-          const run: TeamRunRef = { id: ref.id, role: ref.role as TeamRunRef["role"], taskId: typeof ref.taskId === "string" ? ref.taskId : null, ...(sentAt.length ? { sentAt } : {}) };
+          const run: TeamRunRef = { id: ref.id, role: ref.role as TeamRunRef["role"], taskId: typeof ref.taskId === "string" ? ref.taskId : null, ...(sentAt.length ? { sentAt } : {}), ...(ref.outputUnread === true ? { outputUnread: true as const } : {}) };
           if (typeof ref.tokens === "number" && Number.isFinite(ref.tokens) && ref.tokens >= 0) run.tokens = ref.tokens;
           // Leniently, figure by figure: a bad one reads as 0, a field that is no breakdown as none.
           if (ref.tokenBreakdown && typeof ref.tokenBreakdown === "object" && !Array.isArray(ref.tokenBreakdown)) run.tokenBreakdown = readTokenBreakdown(ref.tokenBreakdown);
