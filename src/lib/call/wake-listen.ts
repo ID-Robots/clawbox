@@ -129,7 +129,10 @@ export async function listenForPhrase(signal: AbortSignal, heard: (pcm: ArrayBuf
       return;
     } catch (err) {
       // The lock was taken for a call in another tab: stand in line for it again.
-      if (!(err instanceof DOMException && err.name === "AbortError")) { if (!signal.aborted) setWakePage({ listening: "failed" }); return; }
+      if (!(err instanceof DOMException && err.name === "AbortError")) {
+        if (!signal.aborted) setWakePage({ listening: "failed" });
+        return;
+      }
     } finally {
       mine.abort();
       signal.removeEventListener("abort", stop);

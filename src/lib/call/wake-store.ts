@@ -1,5 +1,5 @@
 import fs from "fs/promises";
-import path from "@/lib/runtime-path";
+import path, { untraced } from "@/lib/runtime-path";
 import { DATA_DIR } from "@/lib/config-store";
 import { parseWakeCheck, type WakeCheck } from "./wake-check";
 import { WAKE_FEATURES, WAKE_RATE } from "./wake-detector";
@@ -60,7 +60,7 @@ async function modelPath(which: WakeModelFile): Promise<string | null> {
 
 export async function readWakeModel(which: WakeModelFile): Promise<Buffer | null> {
   const file = await modelPath(which);
-  return file ? fs.readFile(file).catch(() => null) : null;
+  return file ? fs.readFile(untraced(file)).catch(() => null) : null;
 }
 
 /** Recordings of one phrase are no use to another, so each has its own folder. */
@@ -88,7 +88,7 @@ export async function readWakeStatus(): Promise<WakeStatus> {
   const word = await wordFile();
   const stats = await Promise.all(WAKE_MODEL_FILES.map(async (which) => {
     const file = await modelPath(which);
-    return file ? fs.stat(file).catch(() => null) : null;
+    return file ? fs.stat(untraced(file)).catch(() => null) : null;
   }));
   const dir = await voiceDir();
   if (!word || !dir || stats.some((stat) => !stat?.isFile())) return { phrase: null, version: "", samples: [], check: null };

@@ -14,11 +14,16 @@ const mean = (xs: ArrayLike<number>, from: number, step: number) => {
   for (let i = from; i < xs.length; i += step) { sum += xs[i]; n += 1; }
   return sum / n;
 };
+/** `size` numbers, the even ones and the odd ones of `xs` each at their mean. */
+const both = (xs: ArrayLike<number>, size: number) => {
+  const means = [mean(xs, 0, 2), mean(xs, 1, 2)];
+  return Float32Array.from({ length: size }, (_, i) => means[i % 2]);
+};
 function fakeModels() {
   const calls = { mel: 0, embed: 0, word: 0 };
   const models: WakeModels = {
-    async mel(samples) { calls.mel += 1; return Float32Array.from({ length: 256 }, (_, i) => (mean(samples.slice(480), i % 2, 2) / 32_767 - 2) * 10); },
-    async embed(frames) { calls.embed += 1; const last = frames.slice(-256); return Float32Array.from({ length: 96 }, (_, i) => mean(last, i % 2, 2)); },
+    async mel(samples) { calls.mel += 1; return both(samples.slice(480), 256).map((x) => (x / 32_767 - 2) * 10); },
+    async embed(frames) { calls.embed += 1; return both(frames.slice(-256), 96); },
     async word(features) { calls.word += 1; return 1 / (1 + Math.exp(-60 * (mean(features.slice(-4 * 96), 0, 2) - 0.2))); },
   };
   return { models, calls };
@@ -90,8 +95,8 @@ describe("the personal check", () => {
   };
 
   it("trained on ten recordings, hears the owner more and starts by mistake less, on clips it never saw", async () => {
-    const ordinary = recordings(4, 0.03, OWNER.voice, 200);
-    const check = await trainFromRecordings(fakeModels().models, recordings(10, OWNER.phrase, OWNER.voice, 100), [...ordinary, ...recordings(2, MISTAKE.phrase, MISTAKE.voice, 250)]);
+    const ordinary = recordings(2, 0.03, OWNER.voice, 200);
+    const check = await trainFromRecordings(fakeModels().models, recordings(10, OWNER.phrase, OWNER.voice, 100), [...ordinary, ...recordings(1, MISTAKE.phrase, MISTAKE.voice, 250)]);
     expect(check).not.toBeNull();
     // Before: the owner is missed, and the other thing opens a call every time.
     expect(await count(12, OWNER.phrase, OWNER.voice, 300, {})).toBeLessThan(4);

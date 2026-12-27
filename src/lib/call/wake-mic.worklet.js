@@ -10,7 +10,11 @@ class WakeMic extends AudioWorkletProcessor {
   }
 
   process([[input]]) {
-    if (!input || !this.out) return true;
+    if (input && this.out) this.pass(input);
+    return true;
+  }
+
+  pass(input) {
     for (let from = 0; from < input.length;) {
       const part = input.subarray(from, from + this.chunk.length - this.filled);
       this.chunk.set(part, this.filled);
@@ -22,7 +26,6 @@ class WakeMic extends AudioWorkletProcessor {
         this.filled = 0;
       }
     }
-    return true;
   }
 }
 

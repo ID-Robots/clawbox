@@ -27,7 +27,7 @@ const CLIP_CHUNKS = 40;
 /** Behind by more than this, the oldest sound is let go: late is as good as missed. */
 const BACKLOG_CHUNKS = 50;
 
-const worker = self as unknown as { onmessage: ((event: MessageEvent<WakeWorkerRequest>) => void) | null; postMessage(answer: WakeWorkerAnswer, transfer?: Transferable[]): void };
+const worker = self as unknown as { onmessage: ((event: MessageEvent<WakeWorkerRequest>) => Promise<void>) | null; postMessage(answer: WakeWorkerAnswer, transfer?: Transferable[]): void };
 
 async function loadModels(version: string): Promise<WakeModels> {
   ort.env.wasm.numThreads = 1;
