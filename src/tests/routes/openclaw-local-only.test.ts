@@ -330,14 +330,14 @@ describe("a box whose mode was on before the mode set the lock", () => {
   });
 
   it("is locked while the store can be read but not take the lock, and until it has", async () => {
-    const data = path.dirname(STORE);
-    fs.chmodSync(data, 0o500);
+    // Where the store writes first, taken: that stops any user, root too.
+    fs.mkdirSync(`${STORE}.tmp`);
     try {
       await settleLocalOnlyLock(20);
       expect(store()).not.toHaveProperty("ai_cloud_lock");
       expect([await isCloudAiLocked(), isCloudAiLockedSync()]).toEqual([true, true]);
     } finally {
-      fs.chmodSync(data, 0o700);
+      fs.rmdirSync(`${STORE}.tmp`);
     }
     await vi.waitFor(() => expect(store()).toMatchObject({ ai_cloud_lock: true }));
     await toggle(false);
