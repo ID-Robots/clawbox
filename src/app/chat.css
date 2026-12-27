@@ -399,6 +399,16 @@
 .chat-tool:hover:not(:disabled) { background: var(--chat-fill-2); color: var(--chat-ink); }
 .chat-tool:disabled { opacity: 0.42; cursor: default; }
 .chat-tool .material-symbols-rounded { font-size: 20px; }
+/* The voice message button (TASK-3967): the composer's, and the desktop shelf's. */
+.chat-voice-pill { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 40px; min-width: 40px; flex-shrink: 0; padding: 0 14px 0 10px; border: 0; border-radius: 9999px; background: var(--chat-accent); color: var(--chat-on-accent); cursor: pointer; font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; transition: background-color var(--d-2) var(--ease-standard); }
+.chat-voice-pill:hover:not(:disabled) { background: var(--chat-accent-hover); }
+.chat-voice-pill:focus-visible { outline: 3px solid var(--chat-focus); outline-offset: 2px; }
+.chat-voice-pill:disabled { opacity: 0.5; cursor: default; }
+.chat-voice-pill[data-testid="voice-stop"]:not(:disabled), .chat-voice-pill[data-recording="true"]:not(:disabled) { background: var(--chat-bad); color: #fff; }
+.chat-voice-pill[data-held] { box-shadow: 0 0 0 3px var(--chat-bad-edge); }
+/* While it records the button keeps the width it was pressed at: a finger let
+   go at its far end must still be on it, or the hold reads as dragged away. */
+.chat-voice-label[data-keep]::after { content: attr(data-keep); display: block; height: 0; overflow: hidden; visibility: hidden; }
 .chat-send { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; flex-shrink: 0; padding: 0; border: 0; border-radius: 11px; background: var(--chat-fill-2); color: var(--chat-ink-4); cursor: default; transition: background-color var(--d-2) var(--ease-standard), color var(--d-2) var(--ease-standard), transform var(--d-1) var(--ease-standard); }
 .chat-send[data-ready="true"] { background: var(--chat-accent); color: var(--chat-on-accent); cursor: pointer; }
 .chat-send[data-ready="true"]:hover { background: var(--chat-accent-hover); }
@@ -458,7 +468,6 @@
 
 /* ── Upright phone ──────────────────────────────────────────────────────── */
 .chat-surface[data-chat-portrait="true"] .chat-composer-primary { background: var(--chat-raised) !important; border: 1px solid var(--chat-line-2) !important; }
-.chat-surface[data-chat-portrait="true"] .chat-composer-primary .chat-voice-large:not(.chat-voice-large--recording):not(.chat-voice-large--busy) { color: var(--chat-ink-2); }
 .chat-surface[data-chat-mobile="true"] .chat-composer-primary > .chat-tool { color: var(--chat-ink-2); }
 /* The camera is a ghost like the "+" before it: neither needs the row's gap, and
    the model's name gets the room. While Stop and Send are both up a 320px row
@@ -466,6 +475,16 @@
 .chat-surface[data-chat-portrait="true"] .chat-composer-primary > .chat-tool { margin: 0 -8px; }
 @media (max-width: 359px) {
   .chat-surface[data-chat-portrait="true"] .chat-composer-primary:has(> .chat-tool):has(> [data-testid="chat-stop"]):has(> [data-testid="chat-send"]) [data-testid="chat-model-pill"] { display: none !important; }
+}
+/* The microphone's word needs room too: where the row has none (the narrowest
+   phones, or Stop and Send both up) the glyph stands alone. */
+.chat-surface[data-chat-mobile="true"] .chat-voice-large:not(.chat-voice-large--recording):not(.chat-voice-large--busy) { background: var(--chat-accent); color: var(--chat-on-accent); }
+.chat-surface[data-chat-portrait="true"] .chat-composer-primary:has(> [data-testid="chat-stop"]):has(> [data-testid="chat-send"]) .chat-voice-label { display: none; }
+@media (max-width: 359px) { .chat-surface[data-chat-portrait="true"] .chat-composer-primary .chat-voice-label { display: none; } }
+/* Beside that word the model's name keeps the pill to itself; the sheet it opens says the effort. */
+@media (max-width: 400px) {
+  .chat-surface[data-chat-portrait="true"] [data-testid="chat-model-pill"] { gap: 1px !important; padding: 0 3px 0 8px !important; }
+  .chat-surface[data-chat-portrait="true"] [data-testid="chat-model-pill"] > span:nth-last-child(2):not(:first-child) { display: none; }
 }
 .chat-surface[data-chat-mobile="true"] .chat-user { max-width: 88%; }
 /* A thumb's target on a phone's side, over the pickers' 30px above. */

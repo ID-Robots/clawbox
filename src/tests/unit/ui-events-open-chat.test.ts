@@ -25,7 +25,8 @@ describe("dispatchOpenChat", () => {
       dispatchOpenChat({ draft: "Tell coding run run-k3x9q2ab: " });
       dispatchOpenChat();
       dispatchOpenChat({ draft: "" });
-      expect(opens).toEqual([{ draft: "Tell coding run run-k3x9q2ab: " }, {}, {}]);
+      dispatchOpenChat({ listen: true });
+      expect(opens).toEqual([{ draft: "Tell coding run run-k3x9q2ab: " }, {}, {}, { listen: true }]);
       expect(sends).toEqual([]);
       expect(OPEN_CHAT_EVENT).toBe("clawbox:open-chat");
       expect(OPEN_CHAT_EVENT).not.toBe(CHAT_MESSAGE_EVENT);

@@ -64,18 +64,20 @@ const PHONE_BAR_FILL = "rgba(17, 24, 39, 0.93)";
  * the buttons the bar can do without leave it, lowest value first, as the
  * BAR's own width falls: a CSS container query on the row, not a media query on
  * the viewport, so zoom, a narrow window and a docked panel all count the same.
- * It never sheds the chat crab (a phone's way back to the assistant),
- * fullscreen, the signed-in user or power.
+ * It never sheds the chat crab (a phone's way back to the assistant), the
+ * voice button (its label goes first of all), fullscreen, the signed-in user
+ * or power.
  *
  * Each width below is the room the bar needs to keep that button AND leave the
  * apps three icons, counting every button at its widest:
  *
  *   launcher + divider ........................ 57px   (44 + 13)
  *   three app icons, 4px apart, in their row .. 148px  (3 x 44 + 2 x 4 + 8)
- *   chat, fullscreen, user, power ............. 172px  (4 x 40 + 3 x 4)
- *   + shield .................................. 44px   -> needs 421px, 26.25rem
- *   + clock, "12:34 PM" ....................... 92px   -> needs 513px, 32rem
- *   + screenshot and battery, "100%" .......... 110px  -> needs 623px, 39rem
+ *   chat, voice, fullscreen, user, power ...... 216px  (5 x 40 + 4 x 4)
+ *   + shield .................................. 44px   -> needs 465px, 29rem
+ *   + clock, "12:34 PM" ....................... 92px   -> needs 557px, 34.75rem
+ *   + screenshot and battery, "100%" .......... 110px  -> needs 667px, 41.75rem
+ *   + the voice button's label, the longest ... 130px  -> needs 797px, 49.75rem
  *
  * Rounded to a tidy rem, within a pixel; a bar narrower than it gives that button up (a
  * Tailwind `@max-[X]` is a strict `width < X`). The count is the same for
@@ -83,9 +85,10 @@ const PHONE_BAR_FILL = "rgba(17, 24, 39, 0.93)";
  * than it must), and it is by width alone — never by how many apps are open —
  * so opening an app never moves the tray.
  */
-const SHED_FIRST = "@max-[39rem]:hidden"; // screenshot, battery: a bar under 624px
-const SHED_CLOCK = "@max-[32rem]:hidden"; // the clock: under 512px
-const SHED_LAST = "@max-[26.25rem]:hidden"; // the shield: under 420px
+const SHED_LABEL = "@max-[49.75rem]:hidden"; // the voice button's label: a bar under 796px
+const SHED_FIRST = "@max-[41.75rem]:hidden"; // screenshot, battery: under 668px
+const SHED_CLOCK = "@max-[34.75rem]:hidden"; // the clock: under 556px
+const SHED_LAST = "@max-[29rem]:hidden"; // the shield: under 464px
 
 /**
  * The app row of either bar. `min-w-0` lets it shrink below its icons and
@@ -188,6 +191,13 @@ interface ChromeShelfProps {
   onPowerClick?: () => void;
   onChatClick?: () => void;
   showChatButton?: boolean;
+  /**
+   * The voice message button (TASK-3967), drawn while the box can transcribe:
+   * one press opens the chat and starts recording there, and a press while it
+   * records sends.
+   */
+  voice?: "ready" | "recording" | null;
+  onVoiceClick?: () => void;
   clawAiAuthenticated?: boolean;
   /**
    * Who is signed in (TASK-1256). Drawn as an avatar beside the power button
@@ -356,6 +366,8 @@ export default function ChromeShelf({
   onPowerClick,
   onChatClick,
   showChatButton,
+  voice = null,
+  onVoiceClick,
   clawAiAuthenticated = false,
   sessionUser = null,
   phoneAppOpen = false,
@@ -473,6 +485,7 @@ export default function ChromeShelf({
   );
   const style = clawkeepShield(clawkeepStatus, clawAiAuthenticated, t);
   const dock = isMobile && !phoneAppOpen ? phoneDock : undefined;
+  const voiceName = voice === "recording" ? `${t("chat.send")} — ${t("chat.voice.stop")}` : t("chat.voice.record");
   const shieldInteractive = typeof onClawKeepShieldClick === "function";
   const renderShieldButton = (extraClass = "") => {
     if (!shieldInteractive) return null;
@@ -586,6 +599,21 @@ export default function ChromeShelf({
           <img src="/clawbox-crab.png" alt="Chat" className="w-[21px] h-[21px] object-contain" />
         </button>
       )}
+      {voice && (
+        <button
+          type="button"
+          // The second click of a double click is the same press.
+          onClick={(e) => { if (e.detail < 2) onVoiceClick?.(); }}
+          data-testid="shelf-voice-button"
+          data-recording={voice === "recording" || undefined}
+          className="chat-voice-pill @max-[49.75rem]:w-10 @max-[49.75rem]:!p-0"
+          title={voiceName}
+          aria-label={voiceName}
+        >
+          <span className="material-symbols-rounded" style={{ fontSize: 22 }} aria-hidden="true">{voice === "recording" ? "stop_circle" : "mic"}</span>
+          <span className={`chat-voice-label ${SHED_LABEL}`} data-keep={t("chat.voice.message")}>{voice === "recording" ? t("chat.send") : t("chat.voice.message")}</span>
+        </button>
+      )}
       {renderShieldButton(SHED_LAST)}
       {/* ClawKeep's OpenClaw repair, while it runs (TASK-3301): the desktop's
           bottom-right corner, off the shield's own 5 s answer. A still ring
@@ -681,7 +709,7 @@ export default function ChromeShelf({
           // the recents button, in a strip of PHONE_HANDLE_PX.
           <PhoneNavHandle compact recentsOpen={phoneRecentsOpen} onHome={onPhoneHome} onRecents={onPhoneRecents} onBack={onPhoneBack} />
         ) : dock ? (
-          <PhoneNavHandle dock={dock} recentsOpen={phoneRecentsOpen} onHome={onPhoneHome} onRecents={onPhoneRecents} onPanel={onPowerClick} />
+          <PhoneNavHandle dock={dock} onVoice={voice ? onVoiceClick : undefined} recentsOpen={phoneRecentsOpen} onHome={onPhoneHome} onRecents={onPhoneRecents} onPanel={onPowerClick} />
         ) : isMobile ? (
           <>
             {/* Every mobile bar button shares a 40×40 container for a single

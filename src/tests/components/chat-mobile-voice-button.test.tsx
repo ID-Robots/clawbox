@@ -226,6 +226,8 @@ describe("the phone chat's microphone", () => {
 
     expect(record).toHaveAttribute("data-size", "large");
     expect(record).toHaveClass("chat-voice-large");
+    // It says what it is, in a word (TASK-3967).
+    expect(record).toHaveTextContent("chat.voice.short");
     // Out of the crowded button row — which a phone folds away in fullscreen
     // chat (TASK-1157) — and beside the text box.
     expect(screen.queryByTestId("chat-composer-row")).not.toBeInTheDocument();
@@ -268,7 +270,8 @@ describe("the phone chat's microphone", () => {
     const stop = await screen.findByTestId("voice-stop");
     expect(stop).toHaveAttribute("data-size", "large");
     expect(stop).toHaveClass("chat-voice-large--recording");
-    expect(stop).toHaveAccessibleName("chat.voice.stop");
+    expect(stop).toHaveTextContent("chat.send");
+    expect(stop).toHaveAccessibleName("chat.send — chat.voice.stop");
     expect(screen.getByTestId("voice-status")).toBeInTheDocument();
 
     fireEvent.click(stop);

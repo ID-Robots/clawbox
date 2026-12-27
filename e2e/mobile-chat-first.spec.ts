@@ -612,8 +612,10 @@ test.describe("on a phone", () => {
     const box = await record.boundingBox();
     // Upright, the microphone rides the input row beside Send at the 44px every
     // control in that row gets (TASK-1003 — it used to hold a 56px row of its
-    // own, which cost the conversation a third of the screen).
-    expect(box?.width).toBe(44);
+    // own, which cost the conversation a third of the screen), as wide as its
+    // word (TASK-3967).
+    await expect(record.getByText("Voice", { exact: true })).toBeVisible();
+    expect(box?.width).toBeLessThan(110);
     expect(box?.height).toBe(44);
     await expect(page.getByTestId("chat-composer-voice-row")).toHaveCount(0);
     // Inside the screen, in the lower part where a thumb reaches.
@@ -668,12 +670,16 @@ test.describe("on a phone", () => {
     await chatOpen(page);
     const record = page.getByTestId("voice-record");
     await expect(record).toBeEnabled();
+    const pressed = (await record.boundingBox())!;
     await record.click();
     const stop = page.getByTestId("voice-stop");
     await expect(stop).toBeVisible();
     await expect(stop).toHaveClass(/chat-voice-large--recording/);
     const box = await stop.boundingBox();
-    expect(box?.width).toBe(44);
+    expect(box?.height).toBe(44);
+    // Never narrower than the button that was pressed: a finger let go at its
+    // far end is still on it.
+    expect(box!.width).toBeGreaterThanOrEqual(pressed.width);
     // The one control toggles in place: the stop stands where the microphone
     // stood, on the input row (TASK-1003), and no second button appears.
     await expect(page.getByTestId("chat-composer-primary")).toContainText("stop");

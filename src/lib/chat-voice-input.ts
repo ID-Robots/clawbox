@@ -44,6 +44,12 @@ export type VoiceError =
    * hold it, because a key that did nothing visible reads as a broken key.
    */
   | "short"
+  /**
+   * The chat's connection was not there: it never came up for a recording that
+   * was waiting to start (nothing was recorded), or it dropped during one (the
+   * audio is kept, and `canRetry` offers it).
+   */
+  | "connection"
   /** The box or the proxy failed. Retryable — the audio still exists. */
   | "transcribe";
 
@@ -193,3 +199,77 @@ export function formatRecordingClock(elapsedMs: number): string {
  * reach the wall, and long enough that no real dictation is cut short.
  */
 export const MAX_RECORDING_MS = 10 * 60 * 1000;
+
+// -- A one-press recording ends itself ---------------------------------------
+//
+// Started with one press and nobody holding anything, a recording is sent once
+// the person has spoken and then been quiet for SEND_AFTER_QUIET_MS, and thrown
+// away when NO_SPEECH_MS pass without a word. The rule reads loudness alone
+// (the RMS of short windows, 0..1) and is pure, so it is tested without a
+// microphone.
+
+/** How long the quiet after speech lasts before the recording is sent. */
+export const SEND_AFTER_QUIET_MS = 2_000;
+/** How long a recording waits for the first word. */
+export const NO_SPEECH_MS = 10_000;
+/** How often the microphone's loudness is read. */
+export const LEVEL_EVERY_MS = 50;
+/** How long the shelf's voice button waits for the chat to connect. */
+export const LISTEN_PENDING_MS = 15_000;
+
+/** The readings the room's own noise is judged from. */
+const LEVEL_WINDOW_MS = 5_000;
+/** Quieter than this (about -44 dBFS) is never speech. */
+const MIN_SPEECH_LEVEL = 0.006;
+/** Speech stands this far (8 dB) over the quietest moment before it or right after it: a fan's hum does not. */
+const SPEECH_OVER_NOISE = 2.5;
+/** Loud readings in a row that make speech (150 ms); a click or a knock is shorter. */
+const MIN_LOUD_RUN = 3;
+/**
+ * A word ends within this. The browser's noise suppression takes a second or
+ * more to learn a room, and until then lets its noise through: set against a
+ * quiet that came later than this, that slow fade would pass for a word.
+ */
+const WORD_END_MS = 300;
+/** The first sound of a microphone comes in a burst or half-filled: no measure of the room, and no word unless it lasts longer. */
+const MIC_OPENING_MS = 200;
+/** Below this (-80 dBFS) a microphone that is still opening has delivered nothing. */
+const NO_SIGNAL_LEVEL = 0.0001;
+/** Readings further apart than this were missed (a hidden tab, a busy page): what was not heard is not silence. */
+const MAX_READING_GAP_MS = 500;
+
+export type SpeechVerdict = "listening" | "send" | "noSpeech";
+
+/** Feed it the microphone's loudness as it comes; it says when the recording is over. */
+export function createSpeechWatch(): (level: number, at: number) => SpeechVerdict {
+  let readings: { level: number; at: number }[] = [];
+  let quietSince: number | null = null;
+  let roomFrom = Infinity;
+  let spoke = false;
+  return (level, at) => {
+    const last = readings[readings.length - 1];
+    if (quietSince === null || (last && at - last.at > MAX_READING_GAP_MS)) {
+      readings = [];
+      quietSince = at;
+    }
+    if (roomFrom === Infinity && level > NO_SIGNAL_LEVEL) roomFrom = at + MIC_OPENING_MS;
+    readings.push({ level, at });
+    readings = readings.filter((r) => at - r.at <= LEVEL_WINDOW_MS);
+    // Judged over the whole window each time, so a first word spoken before
+    // there was any quiet to compare it with still counts once it has ended.
+    let run = 0;
+    let before = Infinity;
+    readings.forEach((reading, i) => {
+      let floor = before;
+      for (let j = i; j < readings.length && readings[j].at - reading.at <= WORD_END_MS; j++) floor = Math.min(floor, readings[j].level);
+      if (reading.at >= roomFrom) before = Math.min(before, reading.level);
+      run = reading.level > Math.max(MIN_SPEECH_LEVEL, floor * SPEECH_OVER_NOISE) ? run + 1 : 0;
+      if (run < MIN_LOUD_RUN || reading.at < roomFrom) return;
+      spoke = true;
+      quietSince = Math.max(quietSince ?? at, reading.at);
+    });
+    const quiet = at - quietSince;
+    if (spoke) return quiet >= SEND_AFTER_QUIET_MS ? "send" : "listening";
+    return quiet >= NO_SPEECH_MS ? "noSpeech" : "listening";
+  };
+}

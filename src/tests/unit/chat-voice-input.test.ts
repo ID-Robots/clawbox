@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  LEVEL_EVERY_MS,
   MAX_RECORDING_MS,
+  NO_SPEECH_MS,
   RECORDING_MIME_CANDIDATES,
   classifyCaptureAvailability,
   classifyCaptureError,
+  createSpeechWatch,
   describeTranscribeFailure,
   formatRecordingClock,
   pickRecordingMimeType,
   recordingFileName,
+  SEND_AFTER_QUIET_MS,
 } from "@/lib/chat-voice-input";
 
 // The logic behind the microphone button in the mascot chat composer. TASK-381.
@@ -185,5 +189,70 @@ describe("classifyCaptureAvailability", () => {
       hasMediaDevices: true,
       hasMediaRecorder: true,
     })).toBe("ok");
+  });
+});
+
+describe("createSpeechWatch", () => {
+  /** Feeds [level, ms] stretches at the chat's own pace; answers the verdict that ended it and when. */
+  function run(stretches: [number, number][], every = LEVEL_EVERY_MS) {
+    const watch = createSpeechWatch();
+    let at = 0;
+    for (const [level, ms] of stretches) {
+      for (const end = at + ms; at < end; at += every) {
+        const verdict = watch(level, at);
+        if (verdict !== "listening") return { verdict, at };
+      }
+    }
+    return null;
+  }
+
+  it("sends once the quiet after speech has lasted, counted from the last word", () => {
+    expect(run([[0.001, 500], [0.1, 1000], [0.001, 1500], [0.1, 1000], [0.001, 5000]]))
+      .toEqual({ verdict: "send", at: 4000 - LEVEL_EVERY_MS + SEND_AFTER_QUIET_MS });
+  });
+
+  it("hears a word that was already being said when it started", () => {
+    expect(run([[0.1, 400], [0.001, 5000]])?.verdict).toBe("send");
+  });
+
+  it("gives up without a word: silence, a steady hum, a knock", () => {
+    for (const room of [[[0.0005, 20_000]], [[0.03, 20_000]], [[0.001, 3000], [0.3, 100], [0.001, 20_000]]] as [number, number][][]) {
+      expect(run(room)).toEqual({ verdict: "noSpeech", at: NO_SPEECH_MS });
+    }
+  });
+
+  // Loudness as Chrome delivered it with its noise suppression on: the noise
+  // comes through at first and fades over the first second or two.
+  const FAN = [0.0002, 0.0134, 0.0126, 0.0118, 0.0107, 0.0089, 0.0083, 0.0084, 0.0091, 0.008, 0.0071, 0.0077, 0.0079, 0.0065, 0.0071, 0.006, 0.0065, 0.0086, 0.0065, 0.0066, 0.0059, 0.0066, 0.0066, 0.0065, 0.0064, 0.0065, 0.0071, 0.0069, 0.007, 0.006];
+  const LOUD_FAN = [0.0006, 0.0385, 0.0549, 0.041, 0.0339, 0.0325, 0.0349, 0.028, 0.0296, 0.0282, 0.0242, 0.0251, 0.0245, 0.0248, 0.0237, 0.0226, 0.0208, 0.0207, 0.0186, 0.0178, 0.0214, 0.0167, 0.0153, 0.0144, 0.0157, 0.0151, 0.0151, 0.015, 0.0129, 0.012, 0.0145, 0.0115, 0.0124, 0.0105, 0.0114, 0.0099, 0.0106, 0.0094, 0.0095, 0.01, 0.0089, 0.0068, 0.0072, 0.0078, 0.0083, 0.0067, 0.0061, 0.0063, 0.0065, 0.0057];
+  // Its first burst, then a dip: as steep as a word's end.
+  const BURST = [0, 0, 0, 0, 0.0428, 0.032, 0.0289, 0.0099, 0.0127, 0.0202, 0.0153, 0.0143, 0.0184, 0.0126, 0.01, 0.0103, 0.0082, 0.0064, 0.0071, 0.0085, 0.0066, 0.0064, 0.0063, 0.006];
+  const WORD_OVER_FAN = [0.0246, 0.0596, 0.0407, 0.089, 0.0972, 0.0529, 0.0143, 0.009, 0.0138, 0.0128, 0.0067, 0.0072, 0.0074, 0.0063, 0.007, 0.0058, 0.006, 0.0076, 0.0054, 0.0056, 0.0052, 0.0051, 0.005, 0.0044, 0.0046, 0.0046, 0.0048, 0.0046, 0.0045, 0.0039];
+  const each = (levels: number[]) => levels.map((level): [number, number] => [level, LEVEL_EVERY_MS]);
+
+  it("takes a fan the browser is still learning to suppress for no word", () => {
+    for (const room of [
+      [...each(FAN), [0.006, 20_000]],
+      [...each(LOUD_FAN), [0.006, 20_000]],
+      [...each(BURST), [0.006, 20_000]],
+      // A microphone that delivers nothing for its first moments.
+      [[0, 700], ...each(FAN), [0.006, 20_000]],
+    ] as [number, number][][]) {
+      expect(run(room)).toEqual({ verdict: "noSpeech", at: NO_SPEECH_MS });
+    }
+  });
+
+  it("hears the first word said right at the press, over that fan too", () => {
+    const heard = run([...each(WORD_OVER_FAN), [0.006, 20_000]]);
+    expect(heard?.verdict).toBe("send");
+    expect(heard!.at).toBeLessThan(3000);
+  });
+
+  it("hears speech over a hum, and its end", () => {
+    expect(run([[0.02, 1000], [0.12, 1000], [0.02, 5000]])?.verdict).toBe("send");
+  });
+
+  it("takes readings it missed for neither silence nor a pause", () => {
+    expect(run([[0.001, 60_000]], 1000)).toBeNull();
   });
 });
