@@ -1,4 +1,4 @@
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { THEME_SCRIPT, THEME_STORAGE_KEY } from "@/lib/look";
 
@@ -70,6 +70,43 @@ describe("the theme", () => {
     await asked;
     expect(readTheme()).toBe("light");
     expect(shown()).toBe("light");
+  });
+
+  it("sends the picks one after another, so the last one is what the box keeps", async () => {
+    const { writeTheme } = await fresh();
+    const sent = () => answer.mock.calls.map(([, init]) => (init as RequestInit).body);
+    let done: (answer: Response) => void = () => {};
+    answer.mockReturnValueOnce(new Promise<Response>((resolve) => { done = resolve; }));
+    writeTheme("light");
+    writeTheme("system");
+    writeTheme("dark");
+    expect(sent()).toEqual(['{"ui_theme":"light"}']);
+    done(new Response("{}"));
+    // The one in between was never the answer.
+    await vi.waitFor(() => expect(sent()).toEqual(['{"ui_theme":"light"}', '{"ui_theme":"dark"}']));
+  });
+
+  it("says when the box did not take the pick, until it does", async () => {
+    const { useTheme } = await fresh();
+    const { result } = renderHook(() => useTheme());
+    answer.mockResolvedValueOnce(new Response('{"error":"full"}', { status: 400 }));
+    act(() => result.current[1]("light"));
+    await waitFor(() => expect(result.current[2]).toBe(true));
+    expect(shown()).toBe("light");
+    act(() => result.current[1]("light"));
+    await waitFor(() => expect(result.current[2]).toBe(false));
+    answer.mockRejectedValueOnce(new TypeError("offline"));
+    act(() => result.current[1]("dark"));
+    await waitFor(() => expect(result.current[2]).toBe(true));
+  });
+
+  it("takes its listener off the very object it put it on", async () => {
+    const on: object[] = [], off: object[] = [];
+    vi.stubGlobal("matchMedia", () => { const query = { matches: false, addEventListener: () => { on.push(query); }, removeEventListener: () => { off.push(query); } }; return query; });
+    const { useTheme } = await fresh();
+    renderHook(() => useTheme()).unmount();
+    expect(on).toHaveLength(1);
+    expect(off[0]).toBe(on[0]);
   });
 
   it("is on the page before the first paint", () => {

@@ -500,6 +500,25 @@ describe("SettingsApp factory reset overlay", () => {
     expect(screen.getByText("settings.hostnameSaveFailed")).toBeInTheDocument();
   });
 
+  it("stays where it is when the box refuses the restart that a new name needs, and says why", async () => {
+    vi.stubGlobal("fetch", vi.fn((input: string | URL, init?: RequestInit) => {
+      const url = input.toString();
+      const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
+      if (url === "/setup-api/system/hostname" && init?.method === "POST") return json({ success: true, hostname: "newbox" });
+      if (url === "/setup-api/system/power" && init?.method === "POST") return json({ error: "An update is running." }, 409);
+      return defaultFetch(input, init);
+    }));
+    const { container } = render(<SettingsApp ui={defaultUi} />);
+    fireEvent.click([...container.querySelectorAll("nav button")].find((button) => (button.textContent ?? "").includes("set.wifi"))!);
+    fireEvent.click(await screen.findByTestId("settings-rename"));
+    const field = await screen.findByPlaceholderText("clawbox");
+    fireEvent.change(field, { target: { value: "newbox" } });
+    fireEvent.click(within(field.closest(".k-plate") as HTMLElement).getByRole("button", { name: "settings.save" }));
+    fireEvent.click(await screen.findByRole("button", { name: "settings.saveAndRestart" }));
+    expect(await screen.findByText("An update is running.")).toBeInTheDocument();
+    expect(screen.queryByText("settings.hostnameRestarting")).toBeNull();
+  });
+
   it("kicks off the ClawBox AI device-auth handshake when the desktop deep-link event is fired", async () => {
     const pendingWindow = window as Window & {
       __clawboxPendingSettingsSection?: string;

@@ -116,7 +116,12 @@ export default function PrimeRadiantMap({ revision, onOpenPage, onIngest, focusM
               <ul>
                 {matches.slice(0, 8).map((i) => (
                   <li key={i}>
-                    <button type="button" onClick={() => map.focusNode(i)} data-testid="prime-radiant-map-result">
+                    <button
+                      type="button"
+                      // The list closes with this button in it: the keyboard goes back to the field first.
+                      onClick={(e) => { e.currentTarget.closest(".pr-map-find")?.querySelector("input")?.focus(); map.focusNode(i); }}
+                      data-testid="prime-radiant-map-result"
+                    >
                       {dot(model.domainOf[i])}<span>{model.titles[i]}</span><span className="k-small">{domainLabel(model.domains[model.domainOf[i]])}</span>
                     </button>
                   </li>

@@ -11,15 +11,16 @@ import { useCodingSkillsFlag } from "@/lib/use-box-switcher";
 import { Button, Buttons, Field, Fold, Note, Pad, Row, Select } from "../../kit";
 import type { CodingProviderId, Effort } from "../settings-types";
 import type { SettingsState } from "../use-settings";
-import { OnOff, Pick, range, Refused } from "./parts";
+import { OnOff, Pick, range, Refused, useRefusedFold } from "./parts";
 
 /** How one task is done: how hard it thinks, what it checks its work with, who looks at it afterwards. */
 export function HowItWorks({ s }: { s: SettingsState }) {
   const { t } = useT();
+  const fold = useRefusedFold(s, "how");
   const { status } = s;
   if (!status) return null;
   return (
-    <Fold icon="tune" title={t("codingAgent.app.howItWorks")} about={t("codingAgent.app.howItWorksAbout")} buttonTestId="coding-agent-settings-how">
+    <Fold {...fold} icon="tune" title={t("codingAgent.app.howItWorks")} about={t("codingAgent.app.howItWorksAbout")} buttonTestId="coding-agent-settings-how">
       {status.effortLevels?.length > 0 && (
         <Pick
           s={s} id="coding-agent-effort" name="effort" label={t("codingAgent.effortLabel")} help={t("codingAgent.app.effortAbout")} value={status.effort}
@@ -52,11 +53,12 @@ export function HowItWorks({ s }: { s: SettingsState }) {
 /** The bundled skills a task may load (@/lib/coding-skills): an experiment, so nothing is drawn until its switch in System update → Advanced options is on. */
 export function Skills({ s }: { s: SettingsState }) {
   const { t } = useT();
+  const fold = useRefusedFold(s, "skills");
   const on = useCodingSkillsFlag(true);
   const skills = Object.entries(s.status?.skills ?? {}).filter(([id]) => CODING_SKILL_KEYS[id]);
   if (on !== true || skills.length === 0) return null;
   return (
-    <Fold icon="school" title={t("codingAgent.skills.title")} testId="coding-agent-skills" buttonTestId="coding-agent-settings-skills" keep>
+    <Fold {...fold} icon="school" title={t("codingAgent.skills.title")} testId="coding-agent-skills" buttonTestId="coding-agent-settings-skills" keep>
       <Pad><p className="k-small">{t("codingAgent.skills.intro")}</p></Pad>
       {skills.map(([id, given]) => (
         <OnOff key={id} s={s} id={`coding-agent-skill-${id}`} name={`skills.${id}`} label={t(CODING_SKILL_KEYS[id].name)} help={t(CODING_SKILL_KEYS[id].about)} on={given} patch={(next) => ({ skills: { [id]: next } })} failed={t("codingAgent.skills.failed")} />
@@ -97,12 +99,13 @@ const PR_BODY_TASK_LABEL_KEY: Record<PrBodyTaskMode, string> = {
 /** What the box does with finished work on GitHub: the pull request, its merge, what it says and in whose name. */
 export function PullRequests({ s }: { s: SettingsState }) {
   const { t } = useT();
+  const fold = useRefusedFold(s, "pr");
   const { status } = s;
   if (!status) return null;
   const same = (s.authorNameDraft ?? "") === (status.gitAuthorName ?? "") && (s.authorEmailDraft ?? "") === (status.gitAuthorEmail ?? "");
   const enter = (e: React.KeyboardEvent) => { if (e.key === "Enter" && !same) void s.saveGitAuthor(); };
   return (
-    <Fold icon="merge" title={t("codingAgent.settingsGroupPullRequest")} about={t("codingAgent.app.pullRequestsAbout")} buttonTestId="coding-agent-settings-pr">
+    <Fold {...fold} icon="merge" title={t("codingAgent.settingsGroupPullRequest")} about={t("codingAgent.app.pullRequestsAbout")} buttonTestId="coding-agent-settings-pr">
       <OnOff s={s} id="coding-agent-auto-pr" name="autoPr" label={t("codingAgent.autoPrLabel")} help={t("codingAgent.autoPrHint")} on={status.autoPr ?? false} patch={(on) => ({ autoPr: on })} failed={t("codingAgent.autoPrFailed")} />
       {/* A consent, off until the owner says so. */}
       {typeof status.autoMerge === "boolean" && (
@@ -132,10 +135,11 @@ export function PullRequests({ s }: { s: SettingsState }) {
 /** Several tasks at once, and teams: how many, and what each role of a team runs on. */
 export function ManyAtOnce({ s }: { s: SettingsState }) {
   const { t } = useT();
+  const fold = useRefusedFold(s, "many");
   const { status } = s;
   if (!status) return null;
   return (
-    <Fold icon="groups" title={t("codingAgent.app.many")} about={t("codingAgent.app.manyAbout")} buttonTestId="coding-agent-settings-many">
+    <Fold {...fold} icon="groups" title={t("codingAgent.app.many")} about={t("codingAgent.app.manyAbout")} buttonTestId="coding-agent-settings-many">
       {typeof status.maxParallelRuns === "number" && (
         <Pick
           s={s} id="coding-agent-max-parallel-runs" name="maxParallelRuns" label={t("codingAgent.maxParallelRunsLabel")} help={t("codingAgent.maxParallelRunsHint")} value={String(status.maxParallelRuns)}

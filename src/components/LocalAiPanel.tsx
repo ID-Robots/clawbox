@@ -402,6 +402,8 @@ export default function LocalAiPanel({ active }: { active: boolean; edition: str
 
   // One change to one part. The menu gives its button the focus back by itself.
   const runAction = useCallback(async (entry: LocalModelEntry, action: Action) => {
+    // One job at a time on a row: it can have become busy under a menu or a question that was open.
+    if (!action.follows && pendingRef.current.has(entry.id)) return;
     if (!action.follows && entry.kind !== "embedding" && ON_DEVICE_STARTS.has(action.id) && realOnlyGate("localAi")) return;
     pendingRef.current.add(entry.id);
     setPending((p) => new Set(p).add(entry.id));
@@ -761,10 +763,10 @@ export default function LocalAiPanel({ active }: { active: boolean; edition: str
                 const detail = entry.kind === "embedding" && embedNotOffered && !isCloudEmbedding(entry)
                   ? t("localModels.embed.unavailable.cloudVm")
                   : rowText(t, "localModels.detail", entry.detailCode, entry.params, entry.detail);
-                const figures = [entry.runtimeCode && rowText(t, "localModels.runtime", entry.runtimeCode, entry.params, entry.runtime), disk && t("localModels.disk", { size: disk }), memory && t("localModels.memoryInUse", { size: memory })].filter(Boolean).join(" · ");
+                const figures = [rowText(t, "localModels.runtime", entry.runtimeCode, entry.params, entry.runtime), disk && t("localModels.disk", { size: disk }), memory && t("localModels.memoryInUse", { size: memory })].filter(Boolean).join(" · ");
                 const more = [
-                  ...menu.map((action) => ({ id: action.id, label: t(action.labelKey), tone: action.destructive ? "bad" as const : undefined, testId: `local-model-action-${entry.id}-${action.id}`, onPick: () => void runAction(entry, action) })),
-                  ...(uninstall ? [{ id: "uninstall", label: t(uninstall.labelKey), tone: "bad" as const, disabled: !!uninstall.blockedKey, note: uninstall.blockedKey ? t(uninstall.blockedKey) : undefined, testId: `local-model-action-${entry.id}-uninstall`, onPick: () => setConfirm({ entry, action: uninstall }) }] : []),
+                  ...menu.map((action) => ({ id: action.id, label: t(action.labelKey), tone: action.destructive ? "bad" as const : undefined, disabled: busy, testId: `local-model-action-${entry.id}-${action.id}`, onPick: () => void runAction(entry, action) })),
+                  ...(uninstall ? [{ id: "uninstall", label: t(uninstall.labelKey), tone: "bad" as const, disabled: busy || !!uninstall.blockedKey, note: uninstall.blockedKey ? t(uninstall.blockedKey) : undefined, testId: `local-model-action-${entry.id}-uninstall`, onPick: () => setConfirm({ entry, action: uninstall }) }] : []),
                 ];
                 return (
                   <li key={entry.id} className="set-part" aria-busy={busy} data-testid={`local-model-${entry.id}`}>

@@ -138,6 +138,8 @@ export function useFolder(initialPath: string, say: Say) {
   // other must not leave the first one's files under the second one's name.
   const asked = useRef(0);
   const searchAsked = useRef(0);
+  /** The folder that newest question is about, until it is answered. */
+  const goingRef = useRef<string | null>(null);
   const load = useCallback(async (dir: string) => {
     const mine = ++asked.current;
     searchAsked.current++;
@@ -150,7 +152,8 @@ export function useFolder(initialPath: string, say: Say) {
     // clears the line; a reload of the same one that an ACTION fired — the
     // one "Folder created" arms just before it — keeps it. A reload the owner
     // asked for (the Refresh button) clears it at the button, not here.
-    if (dir !== pathRef.current) say(null);
+    if (dir !== (goingRef.current ?? pathRef.current)) say(null);
+    goingRef.current = dir;
     // Recursive results are scoped to one directory — drop them when we move
     // to another folder (the typed filter in `query` is kept and re-applies to
     // the new listing). Opening a result also closes the search.
@@ -174,14 +177,18 @@ export function useFolder(initialPath: string, say: Say) {
     } catch {
       if (mine === asked.current) setFailed({ dir, why: t("files.noAnswer") });
     } finally {
-      if (mine === asked.current) setGoing(null);
+      if (mine === asked.current) { goingRef.current = null; setGoing(null); }
     }
   }, [say, t]);
+
+  /** Reads the folder on screen again. On the way to another one it is that one: the owner asked to be there. */
+  const reload = useCallback(() => { void load(goingRef.current ?? pathRef.current); }, [load]);
 
   // Once a window and once a folder it is opened on: `load` is made again when
   // the language is, and that is no reason to leave the folder on screen.
   const loadRef = useRef(load);
-  useEffect(() => { loadRef.current = load; }, [load]);
+  const reloadRef = useRef(reload);
+  useEffect(() => { loadRef.current = load; reloadRef.current = reload; }, [load, reload]);
   useEffect(() => { void loadRef.current(initialPath); }, [initialPath]);
 
   // POSIX hidden files start with a dot. We filter client-side because the
@@ -235,8 +242,8 @@ export function useFolder(initialPath: string, say: Say) {
   // re-run the search if results are showing, otherwise reload the folder.
   const refreshView = useCallback(() => {
     if (recursive && query.trim()) void runSearch(query);
-    else void load(path);
-  }, [recursive, query, runSearch, load, path]);
+    else reload();
+  }, [recursive, query, runSearch, reload]);
 
   // The same, for the end of a LONG action — an upload, a bulk delete, a move:
   // whatever is on screen when it finishes, not what was on screen when it
@@ -267,14 +274,14 @@ export function useFolder(initialPath: string, say: Say) {
   useEffect(() => {
     const onChanged = (e: Event) => {
       if ((e as CustomEvent<{ source?: string }>).detail?.source === instanceId) return;
-      if (showsFolderRef.current) void loadRef.current(pathRef.current);
+      if (showsFolderRef.current) reloadRef.current();
     };
     window.addEventListener(FILES_CHANGED_EVENT, onChanged);
     return () => window.removeEventListener(FILES_CHANGED_EVENT, onChanged);
   }, [instanceId]);
 
   return {
-    path, files, visible, shown, memberView, free, failed, load,
+    path, files, visible, shown, memberView, free, failed, load, reload,
     loading: going !== null,
     /** Another folder is on its way: what is on screen is not it. A folder read again keeps its files up. */
     waiting: going !== null && (going !== path || files.length === 0),

@@ -41,6 +41,8 @@ export interface PageProps {
   sessionUser: SettledSessionUser;
   /** The block a search or a link asked for: what is folded opens for it. */
   block: string | null;
+  /** Which asking for `block` this is: the same one asked for again is another. */
+  turn: number;
   narrow: boolean;
   onSignIn: () => void;
   onClusterGone: () => void;

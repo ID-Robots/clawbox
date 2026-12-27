@@ -23,7 +23,7 @@ import CodingRunHistoryCard from "./CodingRunHistoryCard";
 import { Button, Fold, Loading, Note, Pad, Row, Section, Switch } from "./kit";
 import { PaidPlanNotice } from "./PaidFeatureGate";
 import { Accounts, Folder, GitHub } from "./coding/settings/Needs";
-import { Refused } from "./coding/settings/parts";
+import { Refused, useRefusedFold } from "./coding/settings/parts";
 import { HowItWorks, ManyAtOnce, PullRequests, Skills, Unread } from "./coding/settings/Rest";
 import { useSettings } from "./coding/use-settings";
 import "./coding/coding.css";
@@ -35,6 +35,8 @@ export type { AgentStatus, CodingProviderId, Effort, GitHubState, Readiness, Rol
 export default function CodingAgentSettingsPanel() {
   const { t } = useT();
   const s = useSettings();
+  const kept = useRefusedFold(s, "history");
+  const machines = useRefusedFold(s, "machines");
   const { status } = s;
   if (s.loading) return <div data-testid="coding-agent-settings-panel"><div data-testid="coding-agent-settings-loading"><Loading label={t("codingAgent.app.reading")} rows={4} /></div></div>;
   const readiness = status?.readiness;
@@ -77,7 +79,7 @@ export default function CodingAgentSettingsPanel() {
             <Skills s={s} />
             <PullRequests s={s} />
             <ManyAtOnce s={s} />
-            <Fold icon="history" title={t("codingAgent.app.kept")} about={t("codingAgent.app.keptAbout")} buttonTestId="coding-agent-settings-kept">
+            <Fold {...kept} icon="history" title={t("codingAgent.app.kept")} about={t("codingAgent.app.keptAbout")} buttonTestId="coding-agent-settings-kept">
               {/* The setting goes through this page's write chain like every other; the figures are the card's own read. */}
               {status.historyRetention && (
                 <CodingRunHistoryCard mode={status.historyRetention} liveKept={status.historyLiveKept ?? 30} saving={s.saving} onSave={(patch) => s.saveSetting(patch, "history", t("codingAgent.history.saveFailed"))} error={<Refused s={s} place="history" />} />
@@ -89,7 +91,7 @@ export default function CodingAgentSettingsPanel() {
             <CodingDecisionAnswerersCard />
             {/* Where a team's workers and reviewers may run besides this box, and the monthly cloud budget (TASK-3655). It hands the machines'
                 names up for the placement selects of the roles; its switch (off by default) is saved through this page's chain. */}
-            <CodingAgentMachinesCard
+            <CodingAgentMachinesCard fold={machines}
               onMachines={s.setMachineNames} enabled={status?.machinesEnabled === true}
               toggle={<Switch on={status?.machinesEnabled === true} busy={s.busy === "machinesEnabled"} disabled={!status || s.saving} label={t("codingAgent.machines.title")} testId="coding-agent-machines-enabled" onChange={(next) => void s.saveSetting({ machinesEnabled: next }, "machinesEnabled", t("codingAgent.machines.switchFailed"))} />}
               refused={<Refused s={s} place="machines" />}

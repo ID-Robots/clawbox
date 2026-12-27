@@ -24,6 +24,8 @@ export function usePairing(onPaired: () => Promise<void> | void) {
   // polling effect; called before a new code is asked for and on Cancel, so
   // an old challenge's late "complete" cannot end the new one.
   const invalidate = useRef<() => void>(() => {});
+  /** Which request for a code counts: a later one and Cancel both end the one on its way. */
+  const asked = useRef(0);
   const paired = useRef(onPaired);
   useEffect(() => { paired.current = onPaired; });
 
@@ -84,26 +86,30 @@ export function usePairing(onPaired: () => Promise<void> | void) {
     // Whatever poll is running belongs to the code being replaced.
     invalidate.current();
     stopPolling();
+    const mine = ++asked.current;
     setStarting(true);
     setError(null);
     try {
       const next = await jsonOrError<PairStartResponse>(
         await fetch("/setup-api/clawkeep/pair/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }),
       );
+      if (mine !== asked.current) return;
       // No auto-open: the card shows the code and a button to the portal, so
       // the code is read before another tab takes the focus.
       setChallenge(next);
       setPhase("pending");
     } catch (e) {
-      setError(failureText(e, t));
+      if (mine === asked.current) setError(failureText(e, t));
     } finally {
-      setStarting(false);
+      if (mine === asked.current) setStarting(false);
     }
   }, [stopPolling, t]);
 
   const cancel = useCallback(() => {
     invalidate.current();
     stopPolling();
+    asked.current += 1;
+    setStarting(false);
     setChallenge(null);
     setPhase("");
     setError(null);

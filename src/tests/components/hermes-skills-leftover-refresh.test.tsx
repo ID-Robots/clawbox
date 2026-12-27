@@ -272,3 +272,18 @@ describe("a second try is not wiped off the card by the first one's message", ()
     expect(screen.queryByTestId("skill-install-btn")).toBeNull();
   });
 });
+
+describe("a removal started from the store's list", () => {
+  it("says that it removes, not that it installs", async () => {
+    let done: (answer: unknown) => void = () => {};
+    mockStore({ installedPages: [{ skills: [{ ...HUB_ROW, identifier: SKILL.id }], counts: { total: 1 }, categories: [] }], action: () => new Promise((resolve) => { done = resolve; }) });
+    await openBrowseTab();
+    const main = screen.getByTestId("hermes-skills-store");
+    fireEvent.click(await within(main).findByRole("button", { name: "Remove" }));
+    const dialog = await screen.findByRole("dialog");
+    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Remove" })); });
+    expect((await within(main).findAllByText(/^Removing/)).length).toBeGreaterThan(0);
+    expect(within(main).queryByText(/^Installing/)).toBeNull();
+    await act(async () => { done({ ok: true, status: 200, json: async () => ({}) }); });
+  });
+});

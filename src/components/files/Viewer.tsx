@@ -38,6 +38,14 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
   const questionRef = useRef<HTMLDivElement>(null);
   const [tries, setTries] = useState(0);
 
+  // One save at a time: an older one that lands last would put its text back over the newer.
+  const savingRef = useRef(false);
+  /** Save was pressed again while one ran. */
+  const againRef = useRef(false);
+  /** What is typed now, for a save that was sent some time ago. */
+  const contentRef = useRef(content);
+  useEffect(() => { contentRef.current = content; }, [content]);
+
   const url = filesUrl(relPath);
   const dirty = kind === "text" && content !== original;
 
@@ -74,7 +82,7 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const save = useCallback(async () => {
+  const put = useCallback(async (content: string) => {
     setSaving(true);
     setRefused(null);
     const slash = relPath.lastIndexOf("/");
@@ -91,8 +99,8 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
         return;
       }
       setOriginal(content);
-      // Asked while it was being saved: there is nothing left to lose.
-      setConfirmDiscard(false);
+      // Asked while it was being saved: there is nothing left to lose, unless more was typed since.
+      if (contentRef.current === content) setConfirmDiscard(false);
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
       onSaved();
@@ -101,7 +109,18 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
     } finally {
       setSaving(false);
     }
-  }, [content, relPath, onSaved, t]);
+  }, [relPath, onSaved, t]);
+  const save = useCallback(async () => {
+    if (savingRef.current) { againRef.current = true; return; }
+    savingRef.current = true;
+    let text: string;
+    do {
+      againRef.current = false;
+      text = contentRef.current;
+      await put(text);
+    } while (againRef.current && contentRef.current !== text);
+    savingRef.current = false;
+  }, [put]);
 
   const attemptClose = useCallback(() => {
     if (dirty) setConfirmDiscard(true);

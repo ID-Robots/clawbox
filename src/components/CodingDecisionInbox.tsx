@@ -554,11 +554,13 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
   // "Nothing is waiting" only when every read worked and nothing is left.
   const nothingWaiting = open.length === 0 && liveApprovals.length === 0 && readState === "ok" && failedSources.length === 0;
 
-  if (quiet && !children && open.length === 0 && closed.length === 0 && readState !== "failed") return null;
-  const focusClosed = closed.some((d) => d.id === focusId || answeredHere[d.id]);
+  const something = open.length > 0 || waiting.length > 0 || approvalDone.length > 0 || failedSources.length > 0 || readState === "failed";
+  if (quiet && !children && !something && closed.length === 0) return null;
+  // Which entry the answered fold opens for: the one pointed at, and the last one answered here.
+  const opensFor = [closed.find((d) => d.id === focusId)?.id, closed.find((d) => answeredHere[d.id])?.id].filter(Boolean).join(" ");
   return (
     <div className="co-stack" data-testid="coding-decision-inbox">
-      {(!quiet || open.length > 0 || readState === "failed") && (
+      {(!quiet || something) && (
         <Section title={t("codingAgent.decisions.openHeading")} testId="coding-decision-open">
           {readState === "failed" && (
             <div className="co-in"><Note tone="bad" title={t("codingAgent.decisions.readFailed")} testId="coding-decision-read-failed" action={<Button small onClick={() => onRetry?.()} testId="coding-decision-retry">{t("codingAgent.decisions.retry")}</Button>} /></div>
@@ -576,7 +578,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
       {children}
       {closed.length > 0 && (
         // Opens by itself for the one just answered here, and for the one a card pointed at.
-        <Fold key={focusClosed ? "seen" : "shut"} keep open={focusClosed} icon="inbox" title={t("codingAgent.decisions.closedHeading")} about={t("codingAgent.app.answered", { n: closed.length })} testId="coding-decision-closed">
+        <Fold key={opensFor} keep open={opensFor !== ""} icon="inbox" title={t("codingAgent.decisions.closedHeading")} about={t("codingAgent.app.answered", { n: closed.length })} testId="coding-decision-closed">
           <ul className="co-jobs">{closed.map(closedCard)}</ul>
         </Fold>
       )}

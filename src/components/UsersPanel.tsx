@@ -134,6 +134,9 @@ export default function UsersPanel() {
   // What the scope note says follows the owner's Organisation mode switch
   // (OrgModeCard reports it once read and on every change).
   const [orgMode, setOrgMode] = useState(false);
+  // Its section: open on a box in that mode, and never shut under the switch in it.
+  const [companyOpen, setCompanyOpen] = useState(false);
+  const onOrgMode = useCallback((on: boolean) => { setOrgMode(on); if (on) setCompanyOpen(true); }, []);
   const { t, locale } = useT();
   const [listing, setListing] = useState<UsersListing | null>(null);
   const [loading, setLoading] = useState(true);
@@ -143,6 +146,8 @@ export default function UsersPanel() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  /** How many were added: the next one's password starts hidden again. */
+  const [created, setCreated] = useState(0);
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<Message | null>(null);
 
@@ -219,6 +224,7 @@ export default function UsersPanel() {
       setUsername("");
       setPassword("");
       setConfirm("");
+      setCreated((n) => n + 1);
     } catch {
       setFormError({ key: "users.errCreateFailed" });
     } finally {
@@ -321,8 +327,8 @@ export default function UsersPanel() {
           <Section title={t("users.addTitle")}>
             <Pad>
               <Field id="users-new-name" label={t("users.username")} value={username} onChange={(e) => { setUsername(e.target.value.trim()); setFormError(null); }} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={32} error={usernameProblem ?? undefined} help={t("users.usernameHint")} />
-              <SecretField id="users-new-password" label={t("users.password")} show={t("login.showPassword")} hide={t("login.hidePassword")} value={password} onChange={(e) => { setPassword(e.target.value); setFormError(null); }} autoComplete="new-password" maxLength={USER_PASSWORD_MAX} error={passwordTooShort ? t("users.errPassword", { min: USER_PASSWORD_MIN }) : undefined} />
-              <SecretField id="users-new-confirm" label={t("users.confirmPassword")} show={t("login.showPassword")} hide={t("login.hidePassword")} value={confirm} onChange={(e) => { setConfirm(e.target.value); setFormError(null); }} autoComplete="new-password" maxLength={USER_PASSWORD_MAX} error={mismatch ? t("users.errMismatch") : undefined} />
+              <SecretField key={`password-${created}`} id="users-new-password" label={t("users.password")} show={t("login.showPassword")} hide={t("login.hidePassword")} value={password} onChange={(e) => { setPassword(e.target.value); setFormError(null); }} autoComplete="new-password" maxLength={USER_PASSWORD_MAX} error={passwordTooShort ? t("users.errPassword", { min: USER_PASSWORD_MIN }) : undefined} />
+              <SecretField key={`confirm-${created}`} id="users-new-confirm" label={t("users.confirmPassword")} show={t("login.showPassword")} hide={t("login.hidePassword")} value={confirm} onChange={(e) => { setConfirm(e.target.value); setFormError(null); }} autoComplete="new-password" maxLength={USER_PASSWORD_MAX} error={mismatch ? t("users.errMismatch") : undefined} />
               {formError && <Note tone="bad">{formError.detail || formError.command ? <MessageBody text={say(formError.key, formError.params)} message={formError} /> : <p>{say(formError.key, formError.params)}</p>}</Note>}
               <Buttons><Button type="submit" kind="main" icon="person_add" busy={creating} disabled={!canCreate}>{creating ? t("users.creating") : t("users.create")}</Button></Buttons>
             </Pad>
@@ -339,12 +345,17 @@ export default function UsersPanel() {
       {listing && <AdminUsersCard roster={JSON.stringify([orgMode, listing.users])} />}
       <OpenClawSharingCard />
       {/* For a box a company or a shared house runs: the staff mode, its tools, the limits, and who did what. */}
-      <Fold bare icon="domain" title={t("set.people.company")} about={t("set.people.companyAbout")} open={orgMode} key={orgMode ? "org" : "home"} buttonTestId="settings-people-company">
+      <Fold bare keep icon="domain" title={t("set.people.company")} about={t("set.people.companyAbout")} open={companyOpen} onToggle={setCompanyOpen} buttonTestId="settings-people-company">
         <div className="set-stack">
-          <OrgModeCard onChange={setOrgMode} />
-          {listing && <StaffMcpCard users={listing.users.map((u) => u.username)} orgMode={orgMode} />}
-          <UserLimitsCard />
-          <AuditLogCard />
+          {/* There while shut too: the page above says what this one has read. */}
+          <OrgModeCard onChange={onOrgMode} />
+          {companyOpen && (
+            <>
+              {listing && <StaffMcpCard users={listing.users.map((u) => u.username)} orgMode={orgMode} />}
+              <UserLimitsCard />
+              <AuditLogCard />
+            </>
+          )}
         </div>
       </Fold>
     </div>

@@ -19,9 +19,10 @@ import { API, PRIME_RADIANT_CHANGED_EVENT, PRODUCT_NAME, type PrimeRadiantStatus
  * window on this desktop makes or changes the vault, so a Memory Shard window
  * that was open before the wiki existed does not keep leaving it out.
  */
-export default function PrimeRadiantShardSource() {
+export default function PrimeRadiantShardSource({ onPages }: { onPages?: (pages: number) => void } = {}) {
   const { t, locale } = useT();
   const [pages, setPages] = useState<number | null>(null);
+  useEffect(() => { onPages?.(pages ?? 0); }, [pages, onPages]);
 
   useEffect(() => {
     let ctl: AbortController | null = null;

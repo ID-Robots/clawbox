@@ -439,7 +439,10 @@ export async function POST(req: Request) {
       // persona, not the deferral flag. Their chat carries it per turn instead
       // (src/lib/user-language.ts).
       if (userLanguage !== undefined) await setUserLanguage(pickerUsername, userLanguage);
-      if (userTheme !== undefined) await setUserPreferences(pickerUsername, { [THEME_KEY]: userTheme });
+      if (userTheme !== undefined && (await setUserPreferences(pickerUsername, { [THEME_KEY]: userTheme })) === "full") {
+        console.error("[preferences] Rejected write: the user already holds the most preferences they may");
+        return NextResponse.json({ error: `each user stores at most ${MAX_USER_PREFERENCES} preferences` }, { status: 400 });
+      }
       return NextResponse.json({ ok: true });
     }
     // When the BOX DEFAULT changes, update the persona files of the harness

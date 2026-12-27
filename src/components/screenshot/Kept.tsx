@@ -55,13 +55,15 @@ export function Pictures({ saved, opening, onOpen, onDelete, onOpenFile, onShowF
   const { t } = useT();
   const { files, failed, notYours, load } = saved;
   const again = <Button small icon="refresh" onClick={() => void load()}>{t("screenshot.tryAgain")}</Button>;
-  if (notYours) return <Section bare title={t("screenshot.recent")}><State icon="lock" title={t("screenshot.notYours")} testId="screenshot-not-yours">{t("screenshot.notYoursHelp")}</State></Section>;
+  // From this device, not from the box: a second user opens one too.
+  const openFile = <Button kind="quiet" small icon="upload_file" busy={opening === ""} onClick={onOpenFile} testId="screenshot-open-image">{t("screenshot.openImage")}</Button>;
+  if (notYours) return <Section bare title={t("screenshot.recent")} action={<div className="ss-heads">{openFile}</div>}><State icon="lock" title={t("screenshot.notYours")} testId="screenshot-not-yours">{t("screenshot.notYoursHelp")}</State></Section>;
   return (
     <Section
       bare title={t("screenshot.recent")} about={files && files.length > 0 ? t("screenshot.keptIn", { folder: SCREENSHOTS_DIR }) : undefined}
       action={(
         <div className="ss-heads">
-          <Button kind="quiet" small icon="upload_file" busy={opening === ""} onClick={onOpenFile} testId="screenshot-open-image">{t("screenshot.openImage")}</Button>
+          {openFile}
           {onShowFolder && <Button kind="quiet" small icon="folder_open" onClick={onShowFolder} testId="screenshot-open-folder">{t("screenshot.showInFiles")}</Button>}
           <Button kind="quiet" small only icon="refresh" onClick={() => void load()} title={t("screenshot.refresh")} aria-label={t("screenshot.refresh")} />
         </div>

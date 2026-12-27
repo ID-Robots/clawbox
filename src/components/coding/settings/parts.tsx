@@ -1,12 +1,23 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Note, Pad, Row, Select, Switch } from "../../kit";
 import type { Place, SettingsState } from "../use-settings";
 
 /** What the box refused, beside the control that asked for it. */
 export function Refused({ s, place }: { s: SettingsState; place: Place }) {
   return s.refused?.place === place ? <Pad><Note tone="bad" testId={`coding-agent-refused-${place}`}>{s.refused.message}</Note></Pad> : null;
+}
+
+/** The fold those controls are in. It opens again for a refusal: it can have been shut while the save was still on its way. */
+export function useRefusedFold(s: SettingsState, place: Place) {
+  const [open, setOpen] = useState(false);
+  const [seen, setSeen] = useState(s.refused);
+  if (seen !== s.refused) {
+    setSeen(s.refused);
+    if (s.refused?.place === place) setOpen(true);
+  }
+  return { open, onToggle: setOpen };
 }
 
 /** One setting that is on or off. Not optimistic: it shows the state the box answered with. */

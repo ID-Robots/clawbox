@@ -239,4 +239,10 @@ describe.each([
     expect(box.ran).toHaveLength(1);
     expect(screen.queryByTestId("chat-away")).toBeNull();
   });
+
+  it("goes on showing the conversation when a provider was saved: nothing restarts here", async () => {
+    await act(async () => { window.dispatchEvent(new CustomEvent("clawbox:primary-ai-configured", { detail: {} })); });
+    await advance(60_000);
+    expect(screen.getByText("Earlier.")).toBeVisible();
+  });
 });

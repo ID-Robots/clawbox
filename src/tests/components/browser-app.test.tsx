@@ -421,6 +421,35 @@ describe("BrowserApp", () => {
     expect(queryByTestId("browser-open-vnc")).toBeNull();
   });
 
+  it("goes on watching the screen that was chosen after a look at the settings", async () => {
+    const fetchMock = stubDevice(READY_STATUS);
+    const real = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => (
+      String(input).includes("/screens/tabs") ? json({ tabs: [] }) : String(input).includes("/screens") ? json({ screens: [{ id: "main", main: true, label: "main", until: null }, { id: "team-1", main: false, label: "team-1", until: null }] }) : real(input, init)));
+    const { findByTestId, getByTestId, findByRole } = render(<BrowserApp />);
+    const picker = await findByRole("combobox");
+    fireEvent.change(picker, { target: { value: "team-1" } });
+    fireEvent.click(getByTestId("browser-open-settings"));
+    fireEvent.click(await findByTestId("browser-settings-back"));
+    expect(await findByRole("combobox")).toHaveValue("team-1");
+  });
+
+  it("says on the settings page too that the box does not answer", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const fetchMock = stubDevice(READY_STATUS);
+      const real = fetchMock.getMockImplementation()!;
+      const { findByTestId, queryByTestId } = render(<BrowserApp />);
+      fireEvent.click(await findByTestId("browser-open-settings"));
+      await findByTestId("browser-settings-back");
+      expect(queryByTestId("browser-no-answer")).toBeNull();
+      fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => (
+        String(input).includes("/setup-api/browser/manage") ? { ...json(null), ok: false, status: 502 } : real(input, init)));
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await findByTestId("browser-no-answer")).toHaveTextContent("browser.errorUnreachable");
+    } finally { vi.useRealTimers(); }
+  });
+
   it("switches to the settings page and back", async () => {
     const { findByTestId, queryByTestId } = render(<BrowserApp />);
 

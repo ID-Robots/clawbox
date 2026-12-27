@@ -559,7 +559,8 @@ const SHOWCASE_CSS = `
 @keyframes wns-lkt{0%,48%{opacity:0;transform:scale(.94)}54%,100%{opacity:1;transform:none}}
 .wns-link .wns-row{display:flex;justify-content:space-between;color:var(--q-ink-3,#8d99ae);margin-top:8px;font-size:.92em}
 .wns-link .wns-row b{display:inline;color:var(--q-ink,#e8edf5);margin:0}
-.wns-link .wns-copy{margin-left:auto;color:#fff;flex:none}
+.wns-link .wns-copy{margin-left:auto;color:var(--q-ink,#fff);flex:none}
+html[data-desk-theme="light"] .wns-urlp{color:#0b6f66;border-color:#0b6f66}
 .wns-url{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .wns-link .wns-cur-2{left:92%;top:80%;opacity:0;animation:wns-lkcur2 7s ease-in-out both}
 @keyframes wns-lkcur2{0%,52%{left:92%;top:80%;opacity:0}54%{opacity:1}70%,100%{left:84.5%;top:49.5%;opacity:1}}

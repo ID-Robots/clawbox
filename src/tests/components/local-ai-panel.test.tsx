@@ -742,6 +742,12 @@ describe("LocalAiPanel", () => {
     expect(screen.queryByText(/localModels\./)).not.toBeInTheDocument();
   });
 
+  it("says what runs a model also when an older server sends no code for it", async () => {
+    stubFetch({ models: [model({ id: "llamacpp", name: "Gemma 4", kind: "llm", runtime: "an old llama.cpp", running: "idle", managedBy: "localAi", detail: "Ready." })] });
+    renderPanel();
+    expect(await screen.findByTestId("local-model-llamacpp")).toHaveTextContent("an old llama.cpp");
+  });
+
   it("navigates to Memory Shard from the standalone page, where no desktop listens for the open-app event", async () => {
     stubFetch({ llmDefault: true });
     const assign = vi.fn();

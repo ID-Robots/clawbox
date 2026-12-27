@@ -24,7 +24,8 @@ export default function Copies({ ck, status, go }: ClawKeepPageProps) {
   useEffect(() => { if (working) bar.current?.scrollIntoView?.({ block: "center" }); }, [working]);
   const total = (copies ?? []).reduce((sum, one) => sum + one.size_bytes, 0);
   const about = copies?.length ? (copies.length === 1 ? t("ck.copies.one", { size: formatBytes(total, locale) }) : t("ck.copies.count", { n: copies.length, size: formatBytes(total, locale) })) : undefined;
-  const save = async (name: string, text: string) => { if (await rename(name, text)) setEditing(null); };
+  // By the time it is done another copy may be the one being named.
+  const save = async (name: string, text: string) => { if (await rename(name, text)) setEditing((now) => (now?.name === name ? null : now)); };
 
   return (
     <>

@@ -12,6 +12,7 @@ export interface Filters {
 }
 
 export const NO_FILTERS: Filters = { type: "", domain: "", verified: "", q: "" };
+const isFiltered = (f: Filters) => !!(f.q || f.type || f.domain || f.verified);
 /** The most the route gives at once. */
 const AT_ONCE = 500;
 
@@ -71,13 +72,19 @@ export function usePages(revision: number, on: boolean) {
     setAdding(true);
     try {
       const answer = await prJson<Answer>(pagesUrl(filters, was.pages.length));
-      if (current.current !== was) return;
       const known = new Set(was.pages.map((p) => p.path));
-      const next = { total: answer.total, pages: [...was.pages, ...answer.pages.filter((p) => !known.has(p.path))] };
+      const fresh = answer.pages.filter((p) => !known.has(p.path));
+      // Pages came in further up: from this place on the box gives only rows that
+      // are here already, now and every next time. Read from the top again.
+      const next = fresh.length === 0 && was.pages.length < answer.total
+        ? await prJson<Answer>(pagesUrl(filters, 0))
+        : { total: answer.total, pages: [...was.pages, ...fresh] };
+      if (current.current !== was) return;
       current.current = next;
       setList(next);
       setError(null);
     } catch (err) {
+      if (current.current !== was) return;
       setError(errorText(err, stableT));
     } finally {
       setAdding(false);
@@ -89,9 +96,11 @@ export function usePages(revision: number, on: boolean) {
     set: (patch: Partial<Filters>) => {
       // The list on screen is the old filters': `more` waits for the first page of the new ones.
       current.current = null;
+      // Nothing found by a search says nothing about the whole wiki.
+      if (!isFiltered({ ...filters, ...patch })) setList((l) => (l?.total === 0 ? null : l));
       setFilters((f) => ({ ...f, ...patch }));
     },
-    filtered: !!(filters.q || filters.type || filters.domain || filters.verified),
+    filtered: isFiltered(filters),
     list, error, more, adding, searched, setSearched,
   };
 }

@@ -119,7 +119,7 @@ export default function Email(props: PageProps) {
               <p className="k-small">{t("settings.emailGuideOther")}</p>
               <Field id="settings-email-address" type="email" label={t("settings.emailAddress")} placeholder="you@gmail.com" spellCheck={false} autoComplete="off" value={mail.emailAddress} onChange={(e) => { mail.setEmailAddress(e.target.value); mail.setEmailMsg(null); }} />
               <SecretField id="settings-email-password" label={t("settings.emailAppPassword")} show={t("login.showPassword")} hide={t("login.hidePassword")} placeholder="abcd efgh ijkl mnop" help={t("settings.emailSecurityNote")} value={mail.emailPassword}
-                onChange={(e) => { mail.setEmailPassword(e.target.value); mail.setEmailMsg(null); }} onKeyDown={(e) => { if (e.key === "Enter") void mail.saveEmail(); }} />
+                onChange={(e) => { mail.setEmailPassword(e.target.value); mail.setEmailMsg(null); }} onKeyDown={(e) => { if (e.key === "Enter" && job === null && !mail.emailSaving) void mail.saveEmail(); }} />
             </Pad>
           </Section>
           {/* ONE choice: "answers senders but may not read them" is not a thing, and two switches would spell it. */}
