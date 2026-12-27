@@ -160,7 +160,7 @@ describe("on a trial ClawBox", () => {
       // The physical twin: the sign-in sentence and its button, as before.
       expect(chatFailureNote(raw, context, physical)).toEqual(chatFailureNote(raw, context));
       expect(chatFailureNote(raw, context, physical).actions).toEqual({ signInClawai: true });
-      expect(chatFailureNote(raw, context, physical).text).toMatch(/Sign in to ClawBox AI again in Settings, under Providers/);
+      expect(chatFailureNote(raw, context, physical).text).toMatch(/Sign in to ClawBox AI again in Settings, under AI/);
     }
   });
 
@@ -170,7 +170,7 @@ describe("on a trial ClawBox", () => {
       expect(chatFailureNote(raw, undefined, trial)).toEqual({ text: TRIAL_CLAWAI_FAILURE_TEXT });
       // Physical: the reconnect / connect sentence that names Settings, as before.
       expect(describeChatFailure(raw, undefined, physical)).toBe(describeChatFailure(raw));
-      expect(describeChatFailure(raw, undefined, physical)).toMatch(/in Settings, under Providers/);
+      expect(describeChatFailure(raw, undefined, physical)).toMatch(/in Settings, under AI/);
     }
   });
 

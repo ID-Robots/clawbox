@@ -334,7 +334,7 @@ describe("gateway-pre-start seeds and tops up CLAWBOX.md", () => {
     // The rule arrived...
     expect(after).toContain(HEADING);
     expect(after).toContain("operator_approval");
-    expect(after).toMatch(/Settings\s*→\s*System/);
+    expect(after).toMatch(/Settings\s*→\s*Restart and reset/);
     // ...the personalization survived, and nothing else was rewritten.
     expect(after).toContain("The printer is on the shelf.");
     expect(after.startsWith(older)).toBe(true);
@@ -1045,13 +1045,11 @@ describe("gateway-pre-start puts the rule where the harness loads it", () => {
     // harness injects; CLAWBOX.md is read only if the agent opens it. So the
     // screens it names are pinned here as hard as they are in the guide's own
     // test, and for a stronger reason. Without these, the rule could be
-    // regressed back to "Settings -> AI" and "Their own control is
-    // Settings -> System" with the whole suite still green, and the box would
-    // ship the exact defect this PR exists to remove.
-    expect(after).toMatch(/Settings -> Providers/);
-    expect(after).not.toMatch(/Settings -> AI\b/);
+    // regressed back to the pages' old names with the whole suite still green.
+    expect(after).toMatch(/Settings -> AI, Voice or Chat apps and email/);
+    expect(after).not.toMatch(/Settings -> Providers/);
     expect(after).toMatch(/power menu in the desktop tray/);
-    expect(after).toMatch(/not Settings -> System/);
+    expect(after).toMatch(/or Settings -> Restart and reset/);
   });
 
   it("appends the rule once, however many times the gateway starts", () => {
@@ -1347,8 +1345,8 @@ describe("gateway-pre-start tells the agent how speech-to-text is turned on", ()
     expect(after).toMatch(/speech-to-text is not available/);
     expect(after).toMatch(/Do not just ask for text/);
     // ...and names both ways to turn it on, in the words Settings uses.
-    expect(after).toMatch(/Settings -> Local AI -> Whisper -> Install/);
-    expect(after).toMatch(/ClawBox AI under Settings -> Providers/);
+    expect(after).toMatch(/Settings -> AI -> AI on this box -> Whisper -> Install/);
+    expect(after).toMatch(/ClawBox AI under Settings -> AI/);
   });
 
   it("appends it once, however many times the gateway starts", () => {
@@ -1700,7 +1698,7 @@ describe("gateway-pre-start tells the agent that OpenClaw is updated through Sys
     // The one way, in the words the desktop uses, ClawBox's own confirmable
     // update tools beside it, and the two it must not take.
     expect(rule).toMatch(/only by a ClawBox update/);
-    expect(rule).toMatch(/Settings -> System Update/);
+    expect(rule).toMatch(/Settings -> Updates/);
     expect(rule).toMatch(/`update_check` and then `update_run` when the owner asks you/);
     expect(rule).toMatch(/not the gateway tool's `update\.run`/);
     expect(rule).toMatch(/not `openclaw update` in a shell/);

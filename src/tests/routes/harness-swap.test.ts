@@ -731,7 +731,7 @@ describe("POST /setup-api/harness/swap — the stream", () => {
 
     const last = out[out.length - 1];
     expect(last).toMatchObject({ code: "still_running" });
-    expect(String(last.error)).toContain("Settings → Harness");
+    expect(String(last.error)).toContain("Settings → Advanced → Engine and permissions");
     expect(last.lockFlipped).toBeUndefined();
     expect(h.applyClawaiToHermes).not.toHaveBeenCalled();
     // The step still reads the file; GET goes on reporting the swap from the unit.

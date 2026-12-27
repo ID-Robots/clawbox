@@ -5100,7 +5100,7 @@ const ANTHROPIC_MISSING =
   "Your Anthropic account is not connected. Open the Coding Agent app → Settings and save an Anthropic API key, or run `claude` in the Terminal app and sign in.";
 
 const CLAWAI_MISSING =
-  "ClawBox AI is not connected. Open Settings → AI Models and sign in to ClawBox AI first.";
+  "ClawBox AI is not connected. Open Settings → AI and sign in to ClawBox AI first.";
 
 /**
  * The same fact on a trial ClawBox (TASK-3379): its ClawBox AI comes with the
@@ -5126,7 +5126,7 @@ async function trialClawaiFailed(): Promise<boolean> {
 
 /** Why an `openai` run cannot start, in the owner's words. */
 const OPENAI_MISSING =
-  "Your OpenAI account is not connected. Open the Coding Agent app → Settings and save an OpenAI API key, or sign in with ChatGPT there. On the OpenClaw edition, a ChatGPT sign-in in Settings → Providers counts too.";
+  "Your OpenAI account is not connected. Open the Coding Agent app → Settings and save an OpenAI API key, or sign in with ChatGPT there. On the OpenClaw edition, a ChatGPT sign-in in Settings → AI counts too.";
 
 const CODEX_MISSING =
   "The Codex CLI that OpenAI runs use is not installed on this ClawBox. Run: sudo bash install.sh --step codex_cli";
@@ -5137,7 +5137,7 @@ const CODEX_MISSING =
  * (sharedChatGPTExpired), and the next start copies the renewed one.
  */
 const OPENAI_SHARED_EXPIRED =
-  "The access token of the ChatGPT sign-in from Settings → Providers ran out while the chat was not using it, and the Coding Agent cannot renew it itself. OpenClaw renews it the next time the chat answers on a ChatGPT model: send the chat one message on a ChatGPT model, then start the run again. If Settings → Providers shows that ChatGPT needs a new sign-in, sign in there instead.";
+  "The access token of the ChatGPT sign-in from Settings → AI ran out while the chat was not using it, and the Coding Agent cannot renew it itself. OpenClaw renews it the next time the chat answers on a ChatGPT model: send the chat one message on a ChatGPT model, then start the run again. If Settings → AI shows that ChatGPT needs a new sign-in, sign in there instead.";
 /** The `code` that refusal carries, and one for want of any OpenAI account, for the queue to tell them from any other `not_ready` (pumpRunQueue). */
 const OPENAI_SHARED_EXPIRED_CODE = "openai_shared_expired";
 
@@ -15874,7 +15874,7 @@ function pausedForAnthropicReset(run: CodingRun): boolean {
 /** The run's error when it ran out of refused-credential retries (MAX_AUTH_RETRIES). */
 function authRetriesSpentError(count: number): string {
   return `Anthropic kept refusing this run's credential: it was carried on ${count} times, on fresh credentials and on other accounts, and was refused each time.`
-    + " Check the accounts in Settings → Providers → Anthropic accounts, sign in again any that need it, then start the run again.";
+    + " Check the accounts in Settings → AI → Claude accounts, sign in again any that need it, then start the run again.";
 }
 
 /** Why a run is being carried on on another account (TASK-1260 adds the last two). */
@@ -16041,14 +16041,14 @@ async function continueOnAnotherAccount(
           : authVerdict === "unknown"
             // Refused in the run, and asking again got no answer — its grant may well be fine.
             ? "Anthropic refused the credential this run was using, and it could not be checked again just now."
-              + " If the account was signed out, sign it in again in Settings → Providers → Anthropic accounts; then start the run again."
+              + " If the account was signed out, sign it in again in Settings → AI → Claude accounts; then start the run again."
             : authVerdict === "ok" || authVerdict === "again"
               // The last one refused is not marked — the card still shows it
               // connected — so "sign it in again" alone would not add up.
               ? "Anthropic refused the credential of every account this run could use — including one it still accepts when asked, which stays connected."
-                + " Check the accounts in Settings → Providers → Anthropic accounts, sign in again any that need it, then start the run again."
+                + " Check the accounts in Settings → AI → Claude accounts, sign in again any that need it, then start the run again."
               : "Anthropic refused the credential of every account this run could use."
-                + " Sign one in again in Settings → Providers → Anthropic accounts, then start the run again.";
+                + " Sign one in again in Settings → AI → Claude accounts, then start the run again.";
       console.error(`[coding-agent] ${run.id}: no Anthropic account left to carry the run on after ${fromId ?? "its account"} (left behind: ${[...exclude].join(", ") || "none"}); it ends failed`);
       finishRun(run, state, exitCode);
       return;
@@ -16416,7 +16416,7 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
         // A copy still there whose token ran out during the run is not a
         // refused sign-in: the same words as at the spawn gate.
         const fix = !runOpenAIKey.has(run.id) && !hasCodexLogin()
-          ? sharedChatGPTExpired() ? OPENAI_SHARED_EXPIRED : "The ChatGPT sign-in from Settings → Providers was refused or has run out: sign in to ChatGPT again in Settings → Providers, or save an OpenAI API key in the Coding Agent app → Settings."
+          ? sharedChatGPTExpired() ? OPENAI_SHARED_EXPIRED : "The ChatGPT sign-in from Settings → AI was refused or has run out: sign in to ChatGPT again in Settings → AI, or save an OpenAI API key in the Coding Agent app → Settings."
           : "Reconnect OpenAI in the Coding Agent app → Settings.";
         run.error = `OpenAI did not accept this ClawBox's credential (${state.codexAuth}). ${fix}`.slice(0, MAX_ERROR_CHARS);
       }
@@ -20658,7 +20658,7 @@ async function assertCanSpawn(team: RunTeam | null = null, provider?: CodingProv
       throw new CodingAgentError(
         "limited",
         `Every Anthropic account on this ClawBox is at its usage limit${waitUntil !== null ? `; the first one is back at ${formatResetClock(waitUntil)} (${new Date(waitUntil).toISOString()})` : ""}.`
-        + " Wait for the limit reset rather than retrying, or connect another account in Settings → Providers.",
+        + " Wait for the limit reset rather than retrying, or connect another account in Settings → AI.",
       );
     }
   }

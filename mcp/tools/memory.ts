@@ -183,7 +183,7 @@ const NEXT: Record<string, { code: ToolErrorCode; next: string }> = {
   not_running: { code: "CONFLICT", next: "No pass is running, so there is nothing to stop." },
   not_found: { code: "NOT_FOUND", next: "That folder is not inside the owner's Files, or is not a folder. Ask the user for its exact place in their Files." },
   hidden: { code: "BAD_ARGUMENT", next: "Hidden folders hold the box's and the apps' own files. Ask the user for the folder their documents are in." },
-  paid_plan_required: { code: "CONFLICT", next: "Memory Shard needs a paid ClawBox AI plan (Pro or Max). The owner changes the plan in Settings → Providers; there is no tool for it." },
+  paid_plan_required: { code: "CONFLICT", next: "Memory Shard needs a paid ClawBox AI plan (Pro or Max). The owner changes the plan in Settings → AI; there is no tool for it." },
   cloud_unavailable: { code: "CONFLICT", next: "Keep the index on this box, or tell the user the cloud embedder needs a ClawBox AI plan and a reachable service." },
   local_not_installed: { code: "CONFLICT", next: `Tell the user to choose "On this box" in Memory Shard's settings (${OPEN_APP}), which downloads the model and moves the index.` },
   local_model_unavailable: { code: "NOT_SUPPORTED_HERE", next: "This box cannot run that model. Do not retry; tell the user why in plain words and keep the model it has." },
@@ -316,7 +316,7 @@ function describeMemoryStatus(s: MemoryStatusBody, searchHint: boolean): Record<
   if (s.enabled === false) {
     guidance.push("Memory Shard is switched OFF. memory_shard_enable turns it on when the user asks for that.");
   } else if (s.planGate && s.planGate.satisfied === false) {
-    guidance.push("Memory Shard needs a paid ClawBox AI plan, which this box does not have. The owner can change the plan in Settings → Providers; there is no tool for it.");
+    guidance.push("Memory Shard needs a paid ClawBox AI plan, which this box does not have. The owner can change the plan in Settings → AI; there is no tool for it.");
   }
   if (running) {
     guidance.push("An indexing pass is running. Tell the user how far it has got; do not check again in a loop — ask again only when they do. memory_shard_reindex_stop stops it if they ask.");

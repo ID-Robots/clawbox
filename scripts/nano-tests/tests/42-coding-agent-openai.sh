@@ -176,7 +176,7 @@ else
   SIGNIN=$(printf "%s\n" "$APP" | sed -n "s/^SIGNIN //p")
   CANCEL=$(printf "%s\n" "$APP" | sed -n "s/^CANCEL //p")
   ERR=$(printf "%s\n" "$APP" | sed -n "s/^APP error //p")
-  [ -n "$ERR" ] && say "not ok - Settings → Coding Agent could not be read: $ERR"
+  [ -n "$ERR" ] && say "not ok - the Coding Agent app → Settings could not be read: $ERR"
   case "$ROW" in
     *"connected=true"*) say "ok - Settings → Coding Agent lists OpenAI, connected ($ROW)" ;;
     *"connected=false"*"connect=enabled"*|*"connected=false"*"connect=disabled"*"not-set-up=\""*) say "ok - Settings → Coding Agent lists OpenAI with its Connect button ($ROW)" ;;
@@ -218,7 +218,7 @@ printf '%s\n' "$results" | grep -q '^not ok - ' && NANO_TEST_FAILED=1
 
 # 5. A run on OpenAI, when the board can make one.
 if [ "$(printf '%s\n' "$out" | sed -n 's/^CONNECTED //p')" != true ]; then
-  skip "no OpenAI credential for coding runs on this board: a run on openai needs an API key or a ChatGPT sign-in in Settings → Coding Agent"
+  skip "no OpenAI credential for coding runs on this board: a run on openai needs an API key or a ChatGPT sign-in in the Coding Agent app → Settings"
   finish
 fi
 API_BODY=$STATUS_BODY

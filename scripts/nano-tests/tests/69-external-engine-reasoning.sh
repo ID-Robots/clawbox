@@ -94,7 +94,7 @@ cleanup() {
     [ "$API_STATUS" = 200 ] || sleep 5
   done
   if [ "$gone" != 1 ]; then
-    note "cleanup: could not confirm that the engine clawext/$MODEL (127.0.0.1:$PORT) is removed; its mock and $DIR are left in place — remove it in Settings → Local AI"
+    note "cleanup: could not confirm that the engine clawext/$MODEL (127.0.0.1:$PORT) is removed; its mock and $DIR are left in place — remove it in Settings → AI → AI on this box"
     return
   fi
   local now

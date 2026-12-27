@@ -430,7 +430,7 @@ describe.skipIf(!canRun)("ensure-local-embeddings.sh", () => {
     expect(reindexes(r.calls)).toEqual([]);
     expect(r.state).toBe("");
     expect(r.stdout).toMatch(/may not fetch it/);
-    expect(r.stdout).toMatch(/Settings → Local AI/);
+    expect(r.stdout).toMatch(/Settings → AI → AI on this box/);
     expect(r.memorySearch).toEqual({});
   });
 
@@ -1165,7 +1165,7 @@ describe.skipIf(!canRun)("install.sh local embeddings post-run check", () => {
     expect(run.steps).toEqual([]);
     expect(run.cliCalls).toBe("");
     expect(run.out).toMatch(/not installed on this box/);
-    expect(run.out).toMatch(/Settings → Local AI/);
+    expect(run.out).toMatch(/Settings → AI → AI on this box/);
     expect(run.out).not.toContain(READY);
   });
 

@@ -7727,7 +7727,7 @@ if record is None:
     # repairs the file: a record this block cannot read is left for a person.
     print("  WARN: the background-job record (data/background-optouts.json) exists but cannot be read;"
           " the OpenClaw 2 background jobs are left exactly as they are and nothing is recorded."
-          " Settings → Harness switches each of them.", file=sys.stderr)
+          " Settings → Advanced → What it does by itself switches each of them.", file=sys.stderr)
     print("")
     raise SystemExit(0)
 seeded, generation = record
@@ -7925,12 +7925,12 @@ SEEDPY
         CLAWBOX_JOBS_SAY="$(printf %s "$CLAWBOX_JOBS_PLAN" | python3 -c 'import json,sys; p=json.load(sys.stdin); print(("on" if p["flipped"] else "") + ("off" if p["quieted"] else "") or "none")' || true)"
         case "$CLAWBOX_JOBS_SAY" in
           on|onoff)
-            echo "  Brought the OpenClaw 2 background jobs ClawBox had switched off back to their defaults — on; Settings → Harness switches any of them off"
+            echo "  Brought the OpenClaw 2 background jobs ClawBox had switched off back to their defaults — on; Settings → Advanced → What it does by itself switches any of them off"
             ;;
         esac
         case "$CLAWBOX_JOBS_SAY" in
           off|onoff)
-            echo "  Single-engine box (CLAWBOX_SINGLE_ENGINE): self-learning's background review and memory dreaming are off by default — every chat shares one AI engine; Settings → Harness switches them on"
+            echo "  Single-engine box (CLAWBOX_SINGLE_ENGINE): self-learning's background review and memory dreaming are off by default — every chat shares one AI engine; Settings → Advanced → What it does by itself switches them on"
             ;;
         esac
         # RECORDED ONLY AFTER THE WRITES LANDED, and merged with what is there:
@@ -11510,7 +11510,7 @@ if [ -d "$CLAWBOX_WORKSPACE" ]; then
     # already present on every box in the field, so anything guarded by it can
     # never be delivered again.
     CLAWBOX_AGENTS_RULE="## System actions on this ClawBox"
-    printf -v CLAWBOX_AGENTS_RULE_TEXT '\n\n%s\n\nRestarting the OpenClaw gateway is not yours to do from a chat turn: the gateway hosts this session, so the restart kills the reply before it lands. It is rarely needed either — saving a setting under Settings -> Providers, Voice or Channels restarts it. Say that, and name the setting.\n\nA device restart or shutdown IS yours when the owner asks in their own words: `system_power`, `confirm: true`, with their reason. Their own control is the power menu in the desktop tray, not Settings -> System.\n\nNever queue an `operator_approval` proposal for any of this. ClawBox renders no approval card, so a queued proposal is shown to nobody; a parked one is answered with `openclaw approvals pending` / `openclaw approvals resolve` from the Terminal app. `CLAWBOX.md` has the long form.\n' "$CLAWBOX_AGENTS_RULE"
+    printf -v CLAWBOX_AGENTS_RULE_TEXT '\n\n%s\n\nRestarting the OpenClaw gateway is not yours to do from a chat turn: the gateway hosts this session, so the restart kills the reply before it lands. It is rarely needed either — saving a setting under Settings -> AI, Voice or Chat apps and email restarts it. Say that, and name the setting.\n\nA device restart or shutdown IS yours when the owner asks in their own words: `system_power`, `confirm: true`, with their reason. Their own control is the power menu in the desktop tray, or Settings -> Restart and reset.\n\nNever queue an `operator_approval` proposal for any of this. ClawBox renders no approval card, so a queued proposal is shown to nobody; a parked one is answered with `openclaw approvals pending` / `openclaw approvals resolve` from the Terminal app. `CLAWBOX.md` has the long form.\n' "$CLAWBOX_AGENTS_RULE"
     clawbox_agents_append "$CLAWBOX_AGENTS_RULE" "$CLAWBOX_AGENTS_RULE_TEXT" \
       "Appended the system-actions rule to AGENTS.md" \
       "could not append the system-actions rule to AGENTS.md"
@@ -11526,7 +11526,7 @@ if [ -d "$CLAWBOX_WORKSPACE" ]; then
     # rules above, rather than inside the system-actions section, which every box
     # in the field already carries (TASK-2902).
     CLAWBOX_AGENTS_UPDATE_RULE="## OpenClaw updates on this ClawBox"
-    printf -v CLAWBOX_AGENTS_UPDATE_RULE_TEXT '\n\n%s\n\nOpenClaw is updated on this ClawBox only by a ClawBox update, which installs the OpenClaw version ClawBox has tested: Settings -> System Update, or `update_check` and then `update_run` when the owner asks you (they confirm it with a button). Never start OpenClaw'"'"'s own updater: not the gateway tool'"'"'s `update.run`, not `openclaw update` in a shell, not even when the owner asks you to update OpenClaw. Offer the ClawBox update instead.\n\nOpenClaw'"'"'s own updater can stall here on a large session store and leave a failed record behind. An `openclaw update status` that says "OpenClaw update failed: abandoned" is such an old record: the box is fine and runs the OpenClaw ClawBox installed. Say so, and do not try to repair it from a chat turn.\n' "$CLAWBOX_AGENTS_UPDATE_RULE"
+    printf -v CLAWBOX_AGENTS_UPDATE_RULE_TEXT '\n\n%s\n\nOpenClaw is updated on this ClawBox only by a ClawBox update, which installs the OpenClaw version ClawBox has tested: Settings -> Updates, or `update_check` and then `update_run` when the owner asks you (they confirm it with a button). Never start OpenClaw'"'"'s own updater: not the gateway tool'"'"'s `update.run`, not `openclaw update` in a shell, not even when the owner asks you to update OpenClaw. Offer the ClawBox update instead.\n\nOpenClaw'"'"'s own updater can stall here on a large session store and leave a failed record behind. An `openclaw update status` that says "OpenClaw update failed: abandoned" is such an old record: the box is fine and runs the OpenClaw ClawBox installed. Say so, and do not try to repair it from a chat turn.\n' "$CLAWBOX_AGENTS_UPDATE_RULE"
     clawbox_agents_append "$CLAWBOX_AGENTS_UPDATE_RULE" "$CLAWBOX_AGENTS_UPDATE_RULE_TEXT" \
       "Appended the OpenClaw-updates rule to AGENTS.md" \
       "could not append the OpenClaw-updates rule to AGENTS.md"
@@ -11541,7 +11541,7 @@ if [ -d "$CLAWBOX_WORKSPACE" ]; then
     # the two ways in, in the words Settings uses. Its own marker, so it lands
     # on every box once, like the rule above.
     CLAWBOX_AGENTS_VOICE_RULE="## Voice notes on this ClawBox"
-    printf -v CLAWBOX_AGENTS_VOICE_RULE_TEXT '\n\n%s\n\nA voice note or audio message that reaches you with no transcript (no `[Audio]` block, or a marker that the audio could not be transcribed) means speech-to-text is not available on this ClawBox right now. Do not just ask for text. Say that voice notes cannot be transcribed here yet, and how the owner turns it on: Settings -> Local AI -> Whisper -> Install (transcribes on the box itself), or connect ClawBox AI under Settings -> Providers for cloud transcription. Then answer anything they also typed, and offer to carry on in text meanwhile.\n' "$CLAWBOX_AGENTS_VOICE_RULE"
+    printf -v CLAWBOX_AGENTS_VOICE_RULE_TEXT '\n\n%s\n\nA voice note or audio message that reaches you with no transcript (no `[Audio]` block, or a marker that the audio could not be transcribed) means speech-to-text is not available on this ClawBox right now. Do not just ask for text. Say that voice notes cannot be transcribed here yet, and how the owner turns it on: Settings -> AI -> AI on this box -> Whisper -> Install (transcribes on the box itself), or connect ClawBox AI under Settings -> AI for cloud transcription. Then answer anything they also typed, and offer to carry on in text meanwhile.\n' "$CLAWBOX_AGENTS_VOICE_RULE"
     clawbox_agents_append "$CLAWBOX_AGENTS_VOICE_RULE" "$CLAWBOX_AGENTS_VOICE_RULE_TEXT" \
       "Appended the voice-notes rule to AGENTS.md" \
       "could not append the voice-notes rule to AGENTS.md"

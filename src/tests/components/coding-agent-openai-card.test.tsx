@@ -145,7 +145,7 @@ describe("the ChatGPT sign-in", () => {
     await waitFor(() => expect(screen.getByTestId("coding-agent-openai-state")).toHaveTextContent(t("codingAgent.openaiViaProviders")));
     await openFolds();
     expect(screen.getByTestId("coding-agent-openai-providers-note")).toHaveTextContent(t("codingAgent.openaiProvidersNote"));
-    expect(t("codingAgent.openaiProvidersNote")).toMatch(/Settings → Providers/);
+    expect(t("codingAgent.openaiProvidersNote")).toMatch(/Settings → AI/);
     // The card's sign-out is for its own sign-in only; the shared one ends in Providers.
     expect(screen.queryByTestId("coding-agent-openai-signout")).toBeNull();
     expect(screen.getByTestId("coding-agent-openai-signin")).toBeInTheDocument();

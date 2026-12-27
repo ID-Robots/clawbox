@@ -685,7 +685,7 @@ export function engineFailure(status: number, rawBody: string): AnthropicError {
   if (status === 429) return anthropicError(429, "rate_limit_error", `The box's engine is busy: ${words}`);
   if (status === 503) return anthropicError(529, "overloaded_error", `The box's engine is overloaded: ${words}`);
   if (status === 401 || status === 403) {
-    return anthropicError(502, "api_error", `The box's engine refused the key the box holds for it (HTTP ${status}). Check the engine in Settings → Local AI.`);
+    return anthropicError(502, "api_error", `The box's engine refused the key the box holds for it (HTTP ${status}). Check the engine in Settings → AI → AI on this box.`);
   }
   if (status === 404) {
     return anthropicError(502, "api_error", `The box's engine has no chat completions endpoint for its model (HTTP 404): ${words}`);

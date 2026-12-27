@@ -69,7 +69,7 @@ const SPECS: readonly StarterSpec[] = [
       { slug: "editions", text: "Every ClawBox ships as one edition: OpenClaw (the standard product), Hermes, or Dual. The edition decides which AI agent runs the box.", source: `${DOCS}/editions/overview` },
       { slug: "desktop-address", text: "The ClawBox desktop opens in a browser at http://clawbox.local.", source: `${DOCS}/quickstart` },
       { slug: "setup-hotspot", text: "On first boot ClawBox hosts an open Wi-Fi network named ClawBox-Setup, and its setup wizard opens at http://clawbox.local.", source: `${DOCS}/quickstart` },
-      { slug: "chat-apps", text: "Telegram, Discord, WhatsApp and email can be linked under Settings → Channels, beside the web chat built into the desktop.", source: `${DOCS}/quickstart` },
+      { slug: "chat-apps", text: "Telegram, Discord, WhatsApp and email can be linked under Settings → Chat apps and email, beside the web chat built into the desktop.", source: `${DOCS}/quickstart` },
     ],
     more: [
       "[[entities/openclaw|OpenClaw]] and [[entities/hermes-agent|Hermes Agent]], the two agents",
@@ -137,7 +137,7 @@ const SPECS: readonly StarterSpec[] = [
     sources: [`${DOCS}/guides/clawbox-ai`, `${DOCS}/quickstart`],
     facts: [
       { slug: "managed-service", text: "ClawBox AI is the managed AI service that ClawBox ships with; it needs no API key and no billing relationship with a model vendor.", source: `${DOCS}/guides/clawbox-ai` },
-      { slug: "connect", text: "A box connects to ClawBox AI under Settings → Providers: the box shows a short code to enter on an authorization page.", source: `${DOCS}/guides/clawbox-ai` },
+      { slug: "connect", text: "A box connects to ClawBox AI under Settings → AI: the box shows a short code to enter on an authorization page.", source: `${DOCS}/guides/clawbox-ai` },
       { slug: "plans", text: "ClawBox AI comes in plans; a plan decides how much use you get and which device features are unlocked.", source: `${DOCS}/guides/clawbox-ai` },
       { slug: "plan-from-account", text: "The plan is read from your ClawBox account, so an upgrade there reaches the box without entering anything again.", source: `${DOCS}/guides/clawbox-ai` },
       { slug: "optional", text: "ClawBox AI is optional: a box can run on your own provider key or subscription, or on the models on the box.", source: `${DOCS}/guides/clawbox-ai` },
@@ -184,7 +184,7 @@ const SPECS: readonly StarterSpec[] = [
       { slug: "troubleshooting", text: "The troubleshooting guide starts from the symptom: each one names the likely cause, then the steps on the ClawBox screen first and over SSH second.", source: `${DOCS}/support/troubleshooting` },
       { slug: "recovery-order", text: "The recovery options run from least to most drastic: reset the password, restart the services, a safe reinstall, and a factory reset.", source: `${DOCS}/support/recovery` },
       { slug: "factory-reset", text: "Only a factory reset erases settings, AI keys, chats and Telegram pairing; the other recovery options keep them.", source: `${DOCS}/support/recovery` },
-      { slug: "update-keeps-data", text: "An update keeps your settings, AI keys, chats and channel tokens; start it from Settings → System Update, or from Telegram.", source: `${DOCS}/support/updating` },
+      { slug: "update-keeps-data", text: "An update keeps your settings, AI keys, chats and channel tokens; start it from Settings → Updates, or from Telegram.", source: `${DOCS}/support/updating` },
       { slug: "owner-updates", text: "Only the owner account can update the box; members of staff cannot.", source: `${DOCS}/support/updating` },
     ],
     more: [

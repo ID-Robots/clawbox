@@ -621,7 +621,7 @@ describe("HarnessPicker swap dialog", () => {
         reload: true,
         notes: [
           "Telegram approvals are per harness — approve your account again",
-          "Sign in to ClawBox AI again in Settings → Providers",
+          "Sign in to ClawBox AI again in Settings → AI",
         ],
       });
       stream.close();

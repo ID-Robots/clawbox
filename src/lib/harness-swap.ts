@@ -109,12 +109,12 @@ const SWAP_JOURNAL_SCAN_LINES = 4000;
  */
 export const SWAP_NOTES = {
   clawaiCarried: "ClawBox AI sign-in carried over",
-  clawaiSignIn: "Sign in to ClawBox AI again in Settings → Providers",
+  clawaiSignIn: "Sign in to ClawBox AI again in Settings → AI",
   telegramApprovals: "Telegram approvals are per harness — approve your account again",
   telegramPending:
-    "The Telegram bot token is saved, but the gateway has not confirmed it yet — check Settings → Channels",
+    "The Telegram bot token is saved, but the gateway has not confirmed it yet — check Settings → Chat apps and email",
   telegramNotCarried:
-    "The Telegram bot token could not be carried over — enter it again in Settings → Channels",
+    "The Telegram bot token could not be carried over — enter it again in Settings → Chat apps and email",
   identityNotSynced:
     "The agent's persona could not be refreshed for OpenClaw — it keeps what its workspace already had",
   memoryFoldersNotCarried:
@@ -122,7 +122,7 @@ export const SWAP_NOTES = {
   hermesGatewayLeft:
     "Hermes' message gateway may still be running — run `hermes gateway uninstall` in the Terminal so it does not fight OpenClaw for the Telegram bot",
   localAiCarried: "Local AI carried over",
-  localAiNotCarried: "Local AI could not be carried over — turn it on again in Settings → Local AI",
+  localAiNotCarried: "Local AI could not be carried over — turn it on again in Settings → AI → AI on this box",
 } as const;
 
 // ── Which way, and for whom ──────────────────────────────────────────────────
@@ -672,14 +672,14 @@ export async function preflightSwap(target: Harness, probes: Partial<SwapProbes>
     return {
       status: 409,
       code: "local_ai_changing",
-      error: "Settings → Local AI is still applying a change. Wait for it to finish before changing the harness.",
+      error: "Settings → AI → AI on this box is still applying a change. Wait for it to finish before changing the harness.",
     };
   }
   if (target === "openclaw" && (await get("local_only_mode")) && (await (await import("@/lib/hermes-local-only")).hermesLocalOnlyOwed())) {
     return {
       status: 409,
       code: "local_only_mode",
-      error: "Turn off Local-only mode in Settings → Local AI before changing the harness. If it shows off already, turn it on and off once more.",
+      error: "Turn off Local-only mode in Settings → AI → AI on this box before changing the harness. If it shows off already, turn it on and off once more.",
     };
   }
 

@@ -103,7 +103,7 @@ export async function POST(request: Request) {
   }
 
   if (readSetupGateFacts().setupComplete) {
-    return refuse(409, "setup_complete", "Setup is already complete. The assistant can be changed in Settings → Harness.");
+    return refuse(409, "setup_complete", "Setup is already complete. The assistant can be changed in Settings → Advanced → Engine and permissions.");
   }
   const choice = readEditionChoice();
   if (!choice.needed) {

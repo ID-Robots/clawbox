@@ -139,7 +139,7 @@ const SET_RULES: ErrorRule[] = [
  * sentence, in the customer's own language, out of it.
  */
 const IMAGE_GEN_UNAVAILABLE =
-  "Picture generation is not available on this ClawBox. It runs on ClawBox AI and this device is not connected to one. Tell the user that in their own language, and that they can connect it in Settings -> AI Providers. Do NOT try to make the picture some other way — not with the terminal, not by writing an SVG or HTML and converting it, not with a Python imaging library. A file made that way cannot be displayed in this chat, so the user would get a broken image instead of an answer.";
+  "Picture generation is not available on this ClawBox. It runs on ClawBox AI and this device is not connected to one. Tell the user that in their own language, and that they can connect it in Settings -> AI. Do NOT try to make the picture some other way — not with the terminal, not by writing an SVG or HTML and converting it, not with a Python imaging library. A file made that way cannot be displayed in this chat, so the user would get a broken image instead of an answer.";
 
 /** One allowance window as GET /setup-api/ai-models/usage answers it (`ClawaiUsageWindow`). */
 interface UsageWindow {
@@ -208,7 +208,7 @@ function windowLine(w: UsageWindow | null | undefined, ofLine: OfLine = countOf)
 /** The answer when the device has no usage to give — an answer, not a fault. */
 const USAGE_UNAVAILABLE: Record<NonNullable<UsageBody["reason"]>, string> = {
   not_connected:
-    "This ClawBox is not linked to ClawBox AI, so there is no allowance to read. The owner links it in Settings → Providers.",
+    "This ClawBox is not linked to ClawBox AI, so there is no allowance to read. The owner links it in Settings → AI.",
   refused:
     "ClawBox AI does not share usage details with this box yet. Tell the user they can see them in their account on clawbox.com.",
   unreachable:
@@ -322,7 +322,7 @@ export function registerAiTools(reg: Registrar, ctx: McpContext): void {
       }));
       const nextReset = isoOrNull(health.nextResetAt);
       if (accounts.length === 0) {
-        return text("No Anthropic account is connected on this box. The owner can connect one in Settings → Providers; until then coding runs use ClawBox AI.");
+        return text("No Anthropic account is connected on this box. The owner can connect one in Settings → AI; until then coding runs use ClawBox AI.");
       }
       // KEY ORDER IS LOAD-BEARING. The output cap truncates from the end, and a
       // full pool with its model weeks outgrows it (TASK-2141): the verdict, the
@@ -335,7 +335,7 @@ export function registerAiTools(reg: Registrar, ctx: McpContext): void {
           ? {
             advice: nextReset
               ? `Every account is at its usage limit. Wait until ${nextReset}: runs that were cut off resume by themselves then. Do not start or retry Anthropic runs before it.`
-              : "No account can answer and none comes back by itself: the owner has to renew or re-authenticate one in Settings → Providers.",
+              : "No account can answer and none comes back by itself: the owner has to renew or re-authenticate one in Settings → AI.",
           }
           : {}),
         // Every Claude consumer on the box — coding runs, the chat, its crons —

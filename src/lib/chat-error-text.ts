@@ -366,7 +366,7 @@ function isHostMemoryLow(raw: string): boolean {
   return /Host memory is too low for another CLI live session|cli_live_session_host_memory/i.test(raw);
 }
 
-const HOST_MEMORY_LOW = "That message did not go through — this box is short of free memory, so the AI model could not be started for it. Nothing is wrong with the provider. While the local AI model is loaded it holds about 2 GB; it stands by on its own after a few minutes without use. Wait a few minutes and send it again, or switch Local AI off in Settings → Local AI.";
+const HOST_MEMORY_LOW = "That message did not go through — this box is short of free memory, so the AI model could not be started for it. Nothing is wrong with the provider. While the local AI model is loaded it holds about 2 GB; it stands by on its own after a few minutes without use. Wait a few minutes and send it again, or switch Local AI off in Settings → AI → AI on this box.";
 
 /**
  * The gateway's own shrug — what it says when it has no copy for the reason a
@@ -402,7 +402,7 @@ export function describeFallbackReply(context: ChatRunFailureContext): string | 
   const because = (() => {
     // Ahead of the quote every other reason gets: the core's line names an npm command.
     if (codexUpdateRequired(context.detail ?? "")) return `${picked} needs a newer Codex than this box runs. ${CODEX_UPDATE_REMEDY}, to get ${picked} back.`;
-    if (isHostMemoryLow(context.detail ?? "")) return `this box was short of free memory to start ${picked}. Wait for the local AI model to stand by, or switch Local AI off in Settings → Local AI, to get ${picked} back.`;
+    if (isHostMemoryLow(context.detail ?? "")) return `this box was short of free memory to start ${picked}. Wait for the local AI model to stand by, or switch Local AI off in Settings → AI → AI on this box, to get ${picked} back.`;
     switch (reason) {
       case "auth":
       case "auth_permanent": {
@@ -411,9 +411,9 @@ export function describeFallbackReply(context: ChatRunFailureContext): string | 
         const missing = missingCredential(context.detail ?? "");
         if (missing) {
           const absent = missing.provider ? providerLabel(missing.provider) : provider;
-          return `this box has no working sign-in for ${absent}. Connect ${absent} again in Settings, under Providers, to get ${picked} back.`;
+          return `this box has no working sign-in for ${absent}. Connect ${absent} again in Settings, under AI, to get ${picked} back.`;
         }
-        return `${provider} did not accept this box's sign-in for ${picked}${quoted}. Reconnect it in Settings, under Providers, to get ${picked} back.`;
+        return `${provider} did not accept this box's sign-in for ${picked}${quoted}. Reconnect it in Settings, under AI, to get ${picked} back.`;
       }
       case "rate_limit":
         return `${provider} is rate-limiting this box for ${picked}. It comes back on its own.`;
@@ -472,7 +472,7 @@ const RATE_LIMIT = "That message did not go through — the AI provider is rate-
  * No status number: "403" tells the customer nothing they can act on, and the
  * one thing they can act on is two taps away.
  */
-const CREDENTIAL_REJECTED = "That message did not go through — the AI provider is not accepting this box's sign-in any more. Reconnect it in Settings, under Providers, and send it again.";
+const CREDENTIAL_REJECTED = "That message did not go through — the AI provider is not accepting this box's sign-in any more. Reconnect it in Settings, under AI, and send it again.";
 
 /**
  * A turn refused because nothing could look at the picture on it (TASK-2261).
@@ -521,7 +521,7 @@ function codexUpdateRequired(raw: string): { model: string } | null {
   return { model: match ? sanitizeErrorMessage(modelLabel(match[1])) ?? "" : "" };
 }
 
-const CODEX_UPDATE_REMEDY = "A ClawBox update brings it: update the box in Settings, under System Update";
+const CODEX_UPDATE_REMEDY = "A ClawBox update brings it: update the box in Settings, under Updates";
 
 function codexUpdateSentence(model: string, fallback: string | undefined): string {
   const named = model || modelLabel(fallback);
@@ -535,7 +535,7 @@ function codexUpdateSentence(model: string, fallback: string | undefined): strin
  * asked — and "send it again" alone is the advice that cannot work. The two
  * things that do: connect the provider, or pick a model the box can reach.
  */
-const NO_SIGN_IN = "That message did not go through — this box has no working sign-in for the provider this chat is set to. Connect it again in Settings, under Providers, or pick another model in the header, then send it again.";
+const NO_SIGN_IN = "That message did not go through — this box has no working sign-in for the provider this chat is set to. Connect it again in Settings, under AI, or pick another model in the header, then send it again.";
 
 /**
  * A trial ClawBox's ClawBox AI connection did not work (TASK-3377): missing, or
@@ -551,7 +551,7 @@ export const TRIAL_CLAWAI_NOT_READY_TEXT = "That message was not sent — ClawBo
 function noSignInSentence(provider: string | undefined): string {
   if (!provider?.trim()) return NO_SIGN_IN;
   const name = providerLabel(provider);
-  return `That message did not go through — this box has no working sign-in for ${name}, the provider this chat is set to. Connect ${name} again in Settings, under Providers, or pick another model in the header, then send it again.`;
+  return `That message did not go through — this box has no working sign-in for ${name}, the provider this chat is set to. Connect ${name} again in Settings, under AI, or pick another model in the header, then send it again.`;
 }
 
 /**
@@ -612,7 +612,7 @@ const ALLOWANCE_EN: Record<string, string> = {
   "chat.allowanceEmbeddings": "That did not go through — this week's ClawBox AI memory indexing allowance is used up.",
   "chat.allowanceFreesUpAt": "It frees up at {time}.",
   "chat.allowanceFreesUpLater": "It frees up as older usage leaves the rolling window.",
-  "chat.allowanceSeeUsage": "Your usage is in Settings, under Providers.",
+  "chat.allowanceSeeUsage": "Your usage is in Settings, under AI.",
   "chat.allowanceGeneric": "That message did not go through — a ClawBox AI usage limit is reached.",
   "chat.allowanceExtraUsage": "To keep going before then, add an extra-usage pack: {url}",
 };
@@ -789,9 +789,9 @@ export function clawaiSignInFailure(raw: unknown, context?: ChatRunFailureContex
  * which is not a name the owner has ever been shown.
  */
 const CLAWAI_SIGN_IN_SENTENCE: Record<ClawaiSignInFailure, string> = {
-  missing: "That message did not go through — this box has no working ClawBox AI sign-in (it expired, was replaced, or was never saved). Sign in to ClawBox AI again in Settings, under Providers, then send it again.",
-  rejected: "That message did not go through — ClawBox AI is not accepting this box's sign-in any more. Sign in to ClawBox AI again in Settings, under Providers, then send it again.",
-  subscription: "That message did not go through — ClawBox AI refused this account: its plan does not cover this right now. Sign in to ClawBox AI again in Settings, under Providers, or check the plan on your ClawBox account, then send it again.",
+  missing: "That message did not go through — this box has no working ClawBox AI sign-in (it expired, was replaced, or was never saved). Sign in to ClawBox AI again in Settings, under AI, then send it again.",
+  rejected: "That message did not go through — ClawBox AI is not accepting this box's sign-in any more. Sign in to ClawBox AI again in Settings, under AI, then send it again.",
+  subscription: "That message did not go through — ClawBox AI refused this account: its plan does not cover this right now. Sign in to ClawBox AI again in Settings, under AI, or check the plan on your ClawBox account, then send it again.",
 };
 
 /**

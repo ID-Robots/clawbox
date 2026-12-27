@@ -274,11 +274,11 @@ function EngineCardView({ engine, locale }: { engine: EngineView; locale: string
         </p></Pad>
       ) : engine.unread === "unbound" ? (
         <Pad><p className="k-small" data-testid="cluster-engine-unbound">
-          {tr("cluster.engineUnbound", "The saved API key does not belong to the saved engine, so it was not sent. Save the engine again under Settings → Local AI → External engine.")}
+          {tr("cluster.engineUnbound", "The saved API key does not belong to the saved engine, so it was not sent. Save the engine again under Settings → AI → AI on this box → AI on another computer of yours.")}
         </p></Pad>
       ) : !engine.configured ? (
         <Pad><p className="k-small" data-testid="cluster-engine-none">
-          {tr("cluster.engineNone", "No AI engine is set up. Add one under Settings → Local AI → External engine.")}
+          {tr("cluster.engineNone", "No AI engine is set up. Add one under Settings → AI → AI on this box → AI on another computer of yours.")}
         </p></Pad>
       ) : (
         <>

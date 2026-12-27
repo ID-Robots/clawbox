@@ -279,7 +279,7 @@ export async function POST(request: Request) {
         : `it is no longer listed in the Skills store, but its files are still on the device, `
           + `so the agent would still load it`;
       const nextStep = left.lockEntry
-        ? `Check Settings -> Skills, and remove it again if it is still there.`
+        ? `Check the Skills app, and remove it again if it is still there.`
         : `The leftover folder has to be deleted on the device.`;
       return NextResponse.json(
         {

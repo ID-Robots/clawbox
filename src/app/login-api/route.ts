@@ -205,7 +205,7 @@ export async function POST(request: Request) {
   if (verdict === "unavailable" && !isTunnelRequest(request.headers)) {
     await padResponseTime(startedAt);
     return NextResponse.json(
-      { error: "This box cannot check other users' passwords yet. Ask the owner to open Settings → System → Users, which shows the one-time repair.", code: "signin_unavailable" },
+      { error: "This box cannot check other users' passwords yet. Ask the owner to open Settings → People, which shows the one-time repair.", code: "signin_unavailable" },
       { status: 503 },
     );
   }

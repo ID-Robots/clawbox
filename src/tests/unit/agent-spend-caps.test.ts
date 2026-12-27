@@ -75,7 +75,7 @@ describe("80% notice", () => {
     await h.settle();
     expect(h.notify).toHaveBeenCalledTimes(1);
     expect(h.notify).toHaveBeenCalledWith(
-      "An agent has used 80% or more of its daily spending cap. Settings → AI Providers → Spend per agent shows which one and how much.",
+      "An agent has used 80% or more of its daily spending cap. Settings → AI → What it costs shows which one and how much.",
     );
     expect(Object.keys(h.notices())).toEqual(["openclaw:main:dailyUsd:2026-12-18:1"]);
   });
@@ -87,8 +87,8 @@ describe("80% notice", () => {
       await h.caps.sweepSpendCaps();
       const sent = h.notify.mock.calls.map((c) => String((c as unknown[])[0]));
       expect(sent).toEqual([
-        "An agent has used 80% or more of its daily spending cap. Settings → AI Providers → Spend per agent shows which one and how much.",
-        "An agent has used 80% or more of its monthly spending cap. Settings → AI Providers → Spend per agent shows which one and how much.",
+        "An agent has used 80% or more of its daily spending cap. Settings → AI → What it costs shows which one and how much.",
+        "An agent has used 80% or more of its monthly spending cap. Settings → AI → What it costs shows which one and how much.",
       ]);
       for (const text of sent) {
         expect(text).not.toContain("main");
@@ -198,7 +198,7 @@ describe("100% refusal", () => {
     const answer = await h.caps.checkSpendGate(ownKeyCall);
     expect(answer.allowed).toBe(false);
     expect(answer.reason).toBe(
-      "This agent has reached its daily spending cap ($1.20 of $1.00), so the model was not asked. The box owner can raise the cap in Settings → AI Providers → Spend per agent.",
+      "This agent has reached its daily spending cap ($1.20 of $1.00), so the model was not asked. The box owner can raise the cap in Settings → AI → What it costs.",
     );
   });
 

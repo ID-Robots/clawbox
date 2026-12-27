@@ -338,7 +338,7 @@ describe.skipIf(!hasPython3)("step_openclaw_install: a core older than the datab
       `Error: This box's OpenClaw data is newer than OpenClaw 2026.10.3: ${agentDb()} is on agent schema 25, `
       + "and OpenClaw 2026.10.3 supports schema 24. An older OpenClaw cannot open data a newer one has written, "
       + "so it was not installed and nothing was changed. Stay on an update branch whose OpenClaw supports agent "
-      + "schema 25 or newer, or choose \"Back up and update anyway\" in Settings > System Update, which backs the data up first.",
+      + "schema 25 or newer, or choose \"Back up and update anyway\" in Settings > Updates, which backs the data up first.",
     );
     expect(liveVersion()).toContain("2026.10.6");
     expect(existsSync(path.join(prefix, ".openclaw-stage"))).toBe(false);

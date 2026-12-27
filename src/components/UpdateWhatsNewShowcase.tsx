@@ -419,7 +419,7 @@ function AlertFrame({ tr }: DemoProps) {
   return (
     <div className="wns-o wns-toast">
       <b>{ICONS.bell} {tr("jobAlerts.notice.failing", "Scheduled job “{name}” failed {count} times in a row.", { name: "Weekly report", count: "2" })}</b>
-      <small>{tr("desktop.toast.openSettings", "Open Settings → {section}", { section: tr("settings.harness", "Harness") })}</small>
+      <small>{tr("desktop.toast.openSettings", "Open Settings → {section}", { section: tr("set.jobs", "What it does by itself") })}</small>
     </div>
   );
 }

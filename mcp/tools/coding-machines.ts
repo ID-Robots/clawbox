@@ -28,7 +28,7 @@ import { MACHINES_OFF_KIND, MACHINES_OFF_NEXT } from "../../src/lib/coding-machi
 
 const MACHINES = "/setup-api/coding-agent/machines";
 
-const SETTINGS_NEXT = "Tell the user they can manage machines in the Coding Agent's settings, under Machines.";
+const SETTINGS_NEXT = "Tell the user they can manage machines in the Coding Agent's settings, under Remote machines.";
 
 /** The routes' refusals, each with the route's own sentence. */
 const MACHINE_RULES: ErrorRule[] = [
@@ -180,7 +180,7 @@ export function registerCodingMachineTools(reg: Registrar, ctx: Pick<McpContext,
   // SSH host's key. The tool stays so a request to add one gets that answer.
   reg.tool(
     "coding_machine_add",
-    "Adding a machine for coding runs (an SSH host or an EC2 configuration) is the owner's alone, in the Coding Agent's settings under Machines. This tool adds nothing; it answers that for the user.",
+    "Adding a machine for coding runs (an SSH host or an EC2 configuration) is the owner's alone, in the Coding Agent's settings under Remote machines. This tool adds nothing; it answers that for the user.",
     {},
     { editions: ["openclaw", "hermes"], readOnly: false },
     async () => {

@@ -1070,7 +1070,7 @@ function describeRun(run: RunPayload, tail: number): string {
       "This failed because the ClawBox's own coding harness could not get a model to answer — a fault in the DEVICE,"
       + " not in the task. Do NOT start another run or resume this one: the box refuses new runs for a while precisely"
       + " because they would fail the same way. Tell the user what the error says and that the fix is in"
-      + " Settings → AI Models on the ClawBox: check ClawBox AI is connected and that their plan covers the model the"
+      + " Settings → AI on the ClawBox: check ClawBox AI is connected and that their plan covers the model the"
       + " harness asks for.",
     );
   } else if (run.status === "failed" && run.resumable && run.sessionId) {

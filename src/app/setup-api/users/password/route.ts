@@ -57,7 +57,7 @@ export async function POST(req: Request) {
   const { username, password } = read.body as { username?: unknown; password?: unknown };
   // The owner's own name first: it may be a reserved name (`clawbox`) the user rule refuses.
   if (username === getSystemUsername()) {
-    return refuse(409, "owner_password", "The owner's password is changed in Settings → System.");
+    return refuse(409, "owner_password", "The owner's password is changed in Settings → Your password.");
   }
   if (typeof username !== "string" || checkUsername(username) !== "ok") return refuse(400, "invalid_username", "That is not a username.");
   if (typeof password !== "string" || password.length < USER_PASSWORD_MIN || password.length > USER_PASSWORD_MAX || !isSafePasswordChars(password)) {

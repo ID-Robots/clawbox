@@ -91,7 +91,7 @@ export const NO_VISION_MODEL_ERROR = "ClawBox AI cannot look at pictures right n
 /** What it says when the box's AI runs on its own engine and that model cannot look at a picture. */
 export const LOCAL_NO_VISION_ERROR = "The model on this box cannot look at pictures";
 /** The same for an External engine the owner saved without image input. */
-export const EXTERNAL_NO_VISION_ERROR = "The External engine is not set to take pictures (Settings → Local AI)";
+export const EXTERNAL_NO_VISION_ERROR = "The External engine is not set to take pictures (Settings → AI → AI on this box)";
 /** The cloud model is not asked: the local-only AI lock went on while a ClawBox AI description was under way. */
 export const LOCKED_CLOUD_ERROR = "Local-only AI is on: pictures are not sent to ClawBox AI's cloud model";
 /** What it says when the local-only AI lock is on and the box has no model of its own. */

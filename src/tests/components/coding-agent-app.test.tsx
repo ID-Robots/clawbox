@@ -667,7 +667,7 @@ describe("CodingAgentApp", () => {
   describe("on a trial ClawBox whose ClawBox AI is still on its way", () => {
     const SIGNED_OUT = {
       ready: false, wrapperInstalled: true, claudeInstalled: true, clawaiConnected: false,
-      problems: ["ClawBox AI is not connected. Open Settings → AI Models and sign in to ClawBox AI first."],
+      problems: ["ClawBox AI is not connected. Open Settings → AI and sign in to ClawBox AI first."],
     };
 
     it("says it is setting up ClawBox AI, and nothing else", async () => {

@@ -606,7 +606,7 @@ describe("a credential refused mid-run that Anthropic still accepts when asked (
     // way out does not pretend they only need signing in again.
     expect(run.error).toBe(
       "Anthropic refused the credential of every account this run could use — including one it still accepts when asked, which stays connected."
-      + " Check the accounts in Settings → Providers → Anthropic accounts, sign in again any that need it, then start the run again.",
+      + " Check the accounts in Settings → AI → Claude accounts, sign in again any that need it, then start the run again.",
     );
     expect((await pool.readAccounts()).map((a) => a.status)).toEqual(["ok", "ok"]);
     expect(renewals()).toBe(2);

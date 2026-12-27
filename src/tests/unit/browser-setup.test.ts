@@ -125,7 +125,7 @@ describe("browser setup state", () => {
    */
   it("keeps the owner's own browser settings, and their comments, when it writes the start page", async () => {
     readFile.mockResolvedValue([
-      "# Written by ClawBox — Settings → Browser. Read by scripts/launch-browser.sh.",
+      "# Written by ClawBox — the Agent Browser app's Settings. Read by scripts/launch-browser.sh.",
       "CLAWBOX_BROWSER_START_URL='https://old.example/'",
       "# my Chrome",
       "CLAWBOX_BROWSER_PROFILE_DIR=~/.config/google-chrome-debug",

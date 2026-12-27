@@ -198,7 +198,7 @@ describe("where a team's runs go (TASK-3655)", () => {
     const err = (await harness().call("coding_settings_set", { worker_machine: "auto" }) as { error: { code: string; message: string; next: string } }).error;
     expect(err.code).toBe("CONFLICT");
     expect(err.message).toContain("Remote machines are off");
-    expect(err.next).toContain("turns on Remote machines in Settings -> Coding Agent");
+    expect(err.next).toContain("turns on Remote machines in the Coding Agent app -> Settings");
   });
 });
 

@@ -104,7 +104,7 @@ switch_runtime() {
       say "not ok - the harness swap to $target did not finish within its budget: $(printf '%s' "$last" | head -c 200)"
       return 1
     fi
-    SWITCHED_BY="the harness swap (Settings -> Harness -> Switch to)"
+    SWITCHED_BY="the harness swap (Settings -> Advanced -> Engine and permissions -> Switch to)"
   fi
   for _ in $(seq 1 36); do
     [ "$(active_runtime)" = "$target" ] && break

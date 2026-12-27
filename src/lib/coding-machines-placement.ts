@@ -44,9 +44,9 @@ export const CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY = "coding_agent_machines_e
 
 /** The refusal kind while the switch is off, and its sentence. */
 export const MACHINES_OFF_KIND = "machines_off";
-export const MACHINES_OFF_REFUSAL = "Remote machines are off on this ClawBox: every coding run works on the box. The owner turns them on in Settings -> Coding Agent.";
+export const MACHINES_OFF_REFUSAL = "Remote machines are off on this ClawBox: every coding run works on the box. The owner turns them on in the Coding Agent app -> Settings.";
 /** The next step the MCP tools give with that refusal. */
-export const MACHINES_OFF_NEXT = "Do not retry it. To use other machines, the user turns on Remote machines in Settings -> Coding Agent; until then leave any machine choice out and every run works on this ClawBox.";
+export const MACHINES_OFF_NEXT = "Do not retry it. To use other machines, the user turns on Remote machines in the Coding Agent app -> Settings; until then leave any machine choice out and every run works on this ClawBox.";
 
 /** The owner's per-role placement in config.json. */
 export const CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY = "coding_agent_role_placement";
@@ -219,7 +219,7 @@ function badPlacement(role: string, raw: unknown): string {
 }
 
 function unknownMachine(role: string, name: string, names: readonly string[]): string {
-  return `${role}: "${name}" is not one of this box's machines (${names.length ? names.join(", ") : "none yet"}). Add it under Machines first, or use local or auto.`;
+  return `${role}: "${name}" is not one of this box's machines (${names.length ? names.join(", ") : "none yet"}). Add it under Remote machines first, or use local or auto.`;
 }
 
 /**

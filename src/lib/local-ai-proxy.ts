@@ -187,7 +187,7 @@ export async function proxyLocalAiRequest(
   if ((provider === "llamacpp" || provider === "ollama") && await externalEngineSelected()) {
     return NextResponse.json(
       {
-        error: "An external AI engine is selected as Local AI, so the on-device model is not started. Remove the engine in Settings → Local AI to use it again.",
+        error: "An external AI engine is selected as Local AI, so the on-device model is not started. Remove the engine in Settings → AI → AI on this box to use it again.",
         code: "external_engine_selected",
       },
       { status: 503 },
