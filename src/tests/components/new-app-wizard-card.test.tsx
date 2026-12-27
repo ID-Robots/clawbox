@@ -9,6 +9,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { planText, selectPlan, setPlan } from "@/tests/helpers/plan-field";
 import NewAppWizardCard, { lastRunLabel, lastRunSummary, PLANNER_DRAFT_KEY } from "@/components/NewAppWizardCard";
 import { translations } from "@/lib/translations";
 import { buildNewAppPrompt, buildResumeProjectPrompt, buildTeamProjectPrompt, CHAT_MESSAGE_EVENT, OPEN_APP_EVENT, PLAN_FIRST_SENTENCE, ultracodeSentence, type OpenAppDetail } from "@/lib/ui-events";
@@ -51,10 +52,13 @@ describe("NewAppWizardCard", () => {
       render(<NewAppWizardCard onClose={() => {}} />);
       fireEvent.change(screen.getByTestId("coding-agent-new-name"), { target: { value: "Shop" } });
       const brief = screen.getByTestId("coding-agent-new-what");
-      fireEvent.change(brief, { target: { value: "An invoice generator" } });
+      setPlan(brief, "An invoice generator");
       fireEvent.keyDown(brief, { key: "Enter" });
+      fireEvent.compositionStart(brief);
       fireEvent.keyDown(brief, { key: "Enter", ctrlKey: true, isComposing: true });
+      fireEvent.compositionEnd(brief);
       expect(heard).toEqual([]);
+      fireEvent.keyDown(brief, { key: "Control", ctrlKey: true });
       fireEvent.keyDown(brief, { key: "Enter", ctrlKey: true });
       expect(heard).toEqual([buildNewAppPrompt({ name: "Shop", description: "An invoice generator" })]);
     } finally {
@@ -84,12 +88,12 @@ describe("NewAppWizardCard", () => {
   it("says the length only near the ceiling, and marks it past the ceiling", () => {
     render(<NewAppWizardCard onClose={() => {}} maxTaskChars={100} />);
     const brief = screen.getByTestId("coding-agent-new-what");
-    fireEvent.change(brief, { target: { value: "a".repeat(89) } });
+    setPlan(brief, "a".repeat(89));
     expect(screen.queryByTestId("coding-agent-planner-count")).toBeNull();
-    fireEvent.change(brief, { target: { value: "a".repeat(90) } });
+    setPlan(brief, "a".repeat(90));
     expect(screen.getByTestId("coding-agent-planner-count")).toHaveTextContent("90 / 100");
     expect(screen.getByTestId("coding-agent-planner-count")).not.toHaveAttribute("data-over");
-    fireEvent.change(brief, { target: { value: "a".repeat(101) } });
+    setPlan(brief, "a".repeat(101));
     expect(screen.getByTestId("coding-agent-planner-count")).toHaveAttribute("data-over");
   });
 });
@@ -119,7 +123,7 @@ describe("NewAppWizardCard — an existing project", () => {
       const select = await screen.findByTestId("coding-agent-new-project");
       await waitFor(() => expect(select).not.toBeDisabled());
       fireEvent.change(select, { target: { value: "/home/clawbox/clawbox/data/code-projects/invoices" } });
-      fireEvent.change(screen.getByTestId("coding-agent-new-next"), { target: { value: "Add a PDF export." } });
+      setPlan(screen.getByTestId("coding-agent-new-next"), "Add a PDF export.");
       fireEvent.click(screen.getByTestId("coding-agent-new-create"));
       expect(heard).toEqual([buildResumeProjectPrompt({
         name: "Invoices", directory: "/home/clawbox/clawbox/data/code-projects/invoices", kind: "codeProject", folder: "invoices",
@@ -146,7 +150,7 @@ describe("NewAppWizardCard — an existing project", () => {
       await waitFor(() => expect(select).not.toBeDisabled());
       expect((select as HTMLSelectElement).value).toBe("/home/clawbox/Projects/shop");
       expect(screen.getByTestId("coding-agent-new-team")).toBeChecked();
-      fireEvent.change(screen.getByTestId("coding-agent-new-next"), { target: { value: "Add invoices with PDF export." } });
+      setPlan(screen.getByTestId("coding-agent-new-next"), "Add invoices with PDF export.");
       fireEvent.click(screen.getByTestId("coding-agent-new-create"));
       expect(heard).toEqual([buildTeamProjectPrompt({
         name: "shop", directory: "/home/clawbox/Projects/shop", kind: "folder", folder: "shop", instructions: "Add invoices with PDF export.",
@@ -276,7 +280,7 @@ describe("NewAppWizardCard — the switches", () => {
     try {
       render(<NewAppWizardCard onClose={() => {}} />);
       fireEvent.change(screen.getByTestId("coding-agent-new-name"), { target: { value: "Shop" } });
-      fireEvent.change(screen.getByTestId("coding-agent-new-what"), { target: { value: "An invoice generator" } });
+      setPlan(screen.getByTestId("coding-agent-new-what"), "An invoice generator");
       const submit = screen.getByTestId("coding-agent-new-create");
       // No i18n provider here: the button reads its key, which is enough to tell the three apart.
       expect(submit.textContent).toContain("newCreate");
@@ -298,7 +302,7 @@ describe("NewAppWizardCard — the switches", () => {
     try {
       const first = render(<NewAppWizardCard onClose={() => {}} />);
       fireEvent.change(screen.getByTestId("coding-agent-new-name"), { target: { value: "Shop" } });
-      fireEvent.change(screen.getByTestId("coding-agent-new-what"), { target: { value: "An invoice generator" } });
+      setPlan(screen.getByTestId("coding-agent-new-what"), "An invoice generator");
       fireEvent.click(screen.getByTestId("coding-agent-new-ultracode"));
       expect(screen.getByTestId("coding-agent-new-ultracode")).toBeChecked();
       fireEvent.click(screen.getByTestId("coding-agent-new-create"));
@@ -313,7 +317,7 @@ describe("NewAppWizardCard — the switches", () => {
       await waitFor(() => expect(select).not.toBeDisabled());
       expect(screen.getByTestId("coding-agent-new-ultracode")).toBeChecked();
       expect(screen.getByTestId("coding-agent-new-team")).toBeChecked();
-      fireEvent.change(screen.getByTestId("coding-agent-new-next"), { target: { value: "Add invoices." } });
+      setPlan(screen.getByTestId("coding-agent-new-next"), "Add invoices.");
       fireEvent.click(screen.getByTestId("coding-agent-new-create"));
       expect(heard[1]).toBe(buildTeamProjectPrompt({ name: "shop", directory: "/home/clawbox/Projects/shop", kind: "folder", folder: "shop", instructions: "Add invoices." }, { ultracode: true }));
       expect(heard[1].endsWith(ultracodeSentence("coding_team_run"))).toBe(true);
@@ -355,59 +359,47 @@ describe("NewAppWizardCard — the switches", () => {
 describe("NewAppWizardCard — the planner", () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-  const brief = () => screen.getByTestId("coding-agent-new-what") as HTMLTextAreaElement;
-  const type = (value: string, caret = value.length) => {
-    fireEvent.change(brief(), { target: { value } });
-    brief().setSelectionRange(caret, caret);
-  };
+  const brief = () => screen.getByTestId("coding-agent-new-what");
+  const type = (value: string, caret = value.length) => setPlan(brief(), value, caret);
 
   it("continues a list on Enter, numbers the next item, and ends the list on an empty one", () => {
     render(<NewAppWizardCard onClose={() => {}} />);
     type("- Login");
     fireEvent.keyDown(brief(), { key: "Enter" });
-    expect(brief().value).toBe("- Login\n- ");
+    expect(planText(brief())).toBe("- Login\n- ");
     type("1. Read");
     fireEvent.keyDown(brief(), { key: "Enter" });
-    expect(brief().value).toBe("1. Read\n2. ");
+    expect(planText(brief())).toBe("1. Read\n2. ");
     type("- [x] Ship");
     fireEvent.keyDown(brief(), { key: "Enter" });
-    expect(brief().value).toBe("- [x] Ship\n- [ ] ");
+    expect(planText(brief())).toBe("- [x] Ship\n- [ ] ");
     type("- a\n- ");
     fireEvent.keyDown(brief(), { key: "Enter" });
-    expect(brief().value).toBe("- a\n");
+    expect(planText(brief())).toBe("- a\n");
   });
 
   it("indents a list item on Tab and takes it back on Shift+Tab", () => {
     render(<NewAppWizardCard onClose={() => {}} />);
     type("- one");
     fireEvent.keyDown(brief(), { key: "Tab" });
-    expect(brief().value).toBe("  - one");
+    expect(planText(brief())).toBe("  - one");
     fireEvent.keyDown(brief(), { key: "Tab", shiftKey: true });
-    expect(brief().value).toBe("- one");
+    expect(planText(brief())).toBe("- one");
   });
 
   it("turns the line into a bullet from the toolbar, and wraps a selection in bold or italics from the keys", () => {
     render(<NewAppWizardCard onClose={() => {}} />);
     type("Export a PDF");
     fireEvent.click(screen.getByTestId("coding-agent-planner-tool-bullet"));
-    expect(brief().value).toBe("- Export a PDF");
+    expect(planText(brief())).toBe("- Export a PDF");
     type("make it fast");
-    brief().setSelectionRange(8, 12);
+    selectPlan(brief(), 8, 12);
     fireEvent.keyDown(brief(), { key: "b", ctrlKey: true });
-    expect(brief().value).toBe("make it **fast**");
+    expect(planText(brief())).toBe("make it **fast**");
     type("make it fast");
-    brief().setSelectionRange(8, 12);
+    selectPlan(brief(), 8, 12);
     fireEvent.keyDown(brief(), { key: "i", ctrlKey: true });
-    expect(brief().value).toBe("make it _fast_");
-  });
-
-  it("previews the brief as Markdown", () => {
-    render(<NewAppWizardCard onClose={() => {}} />);
-    type("## Features\n- Search");
-    fireEvent.click(screen.getByTestId("coding-agent-planner-view-preview"));
-    const preview = screen.getByTestId("coding-agent-planner-preview");
-    expect(preview.querySelector("h2")?.textContent).toBe("Features");
-    expect(brief()).not.toBeVisible();
+    expect(planText(brief())).toBe("make it _fast_");
   });
 
   it("stages a pasted picture, shows it as a thumbnail, names it in the brief, and hands its path to the run", async () => {
@@ -419,9 +411,9 @@ describe("NewAppWizardCard — the planner", () => {
       fireEvent.change(screen.getByTestId("coding-agent-new-name"), { target: { value: "Shop" } });
       type("Like this:");
       const file = new File(["png"], "image.png", { type: "image/png" });
-      fireEvent.paste(brief(), { clipboardData: { files: [file], types: ["Files"] } });
-      expect(brief().value).toBe("Like this: [image 1] ");
-      await waitFor(() => expect(within(screen.getByTestId("coding-agent-planner-images")).getAllByTestId("coding-agent-planner-image")).toHaveLength(1));
+      fireEvent.paste(brief(), { clipboardData: { files: [file], types: ["Files"], getData: () => "" } });
+      expect(planText(brief())).toBe("Like this: [image 1] ");
+      await waitFor(() => expect(within(brief()).getAllByTestId("coding-agent-planner-image")).toHaveLength(1));
       expect(fetchMock).toHaveBeenCalledWith("/setup-api/chat/attachments", expect.objectContaining({ method: "POST" }));
       await waitFor(() => expect(screen.getByTestId("coding-agent-new-create")).not.toBeDisabled());
       fireEvent.click(screen.getByTestId("coding-agent-new-create"));
@@ -434,16 +426,45 @@ describe("NewAppWizardCard — the planner", () => {
     }
   });
 
-  it("takes a removed picture out of the brief and renumbers the rest", async () => {
+  it("takes a removed picture out of the brief, and numbers the rest from 1 in the draft and the message", async () => {
     let n = 0;
     vi.stubGlobal("fetch", vi.fn(async () => { n += 1; return new Response(JSON.stringify({ path: `/m/p${n}.png` }), { status: 200 }); }));
-    render(<NewAppWizardCard onClose={() => {}} />);
-    fireEvent.change(screen.getByTestId("coding-agent-planner-file"), { target: { files: [new File(["a"], "a.png", { type: "image/png" }), new File(["b"], "b.png", { type: "image/png" })] } });
-    expect(brief().value).toBe("[image 1] [image 2] ");
-    await waitFor(() => expect(screen.getAllByTestId("coding-agent-planner-image")).toHaveLength(2));
-    fireEvent.click(screen.getAllByTestId("coding-agent-planner-image-remove")[0]);
-    expect(screen.getAllByTestId("coding-agent-planner-image")).toHaveLength(1);
-    expect(brief().value).toBe("[image 1] ");
+    const { heard, stop } = listenToChat();
+    try {
+      render(<NewAppWizardCard onClose={() => {}} />);
+      fireEvent.change(screen.getByTestId("coding-agent-new-name"), { target: { value: "Shop" } });
+      fireEvent.change(screen.getByTestId("coding-agent-planner-file"), { target: { files: [new File(["a"], "a.png", { type: "image/png" }), new File(["b"], "b.png", { type: "image/png" })] } });
+      await waitFor(() => expect(within(brief()).getAllByTestId("coding-agent-planner-image")).toHaveLength(2));
+      await waitFor(() => expect(screen.getByTestId("coding-agent-new-create")).not.toBeDisabled());
+      fireEvent.click(screen.getAllByTestId("coding-agent-planner-image-remove")[0]);
+      expect(screen.getAllByTestId("coding-agent-planner-image")).toHaveLength(1);
+      window.dispatchEvent(new Event("pagehide"));
+      const saved = JSON.parse(window.localStorage.getItem(PLANNER_DRAFT_KEY) ?? "{}") as { brief?: string; images?: { path: string }[] };
+      expect(saved.brief).toBe("[image 1] ");
+      expect(saved.images?.map((i) => i.path)).toEqual(["/m/p2.png"]);
+      fireEvent.click(screen.getByTestId("coding-agent-new-create"));
+      expect(heard).toEqual([buildNewAppPrompt({ name: "Shop", description: "[image 1]" }, { references: ["/m/p2.png"] })]);
+    } finally {
+      stop();
+    }
+  });
+
+  // TASK-4057: one field that is always the finished page, and an example that is never the plan.
+  it("has no Write and Preview, and never saves or sends the example", () => {
+    const { heard, stop } = listenToChat();
+    try {
+      const first = render(<NewAppWizardCard onClose={() => {}} />);
+      expect(screen.queryAllByRole("button", { name: /viewWrite|viewPreview/ })).toEqual([]);
+      expect(brief().textContent).toContain("codingAgent.newWhatPlaceholder");
+      fireEvent.change(screen.getByTestId("coding-agent-new-name"), { target: { value: "Shop" } });
+      fireEvent.click(screen.getByTestId("coding-agent-new-create"));
+      expect(heard).toEqual([]);
+      expect(screen.getByTestId("coding-agent-new-error").textContent).toBe("codingAgent.newWhatRequired");
+      first.unmount();
+      expect(JSON.parse(window.localStorage.getItem(PLANNER_DRAFT_KEY) ?? "{}").brief).toBe("");
+    } finally {
+      stop();
+    }
   });
 
   it("refuses a file that is not a picture, and drops a picture the box would not stage", async () => {
@@ -454,7 +475,23 @@ describe("NewAppWizardCard — the planner", () => {
     fireEvent.change(screen.getByTestId("coding-agent-planner-file"), { target: { files: [new File(["a"], "a.png", { type: "image/png" })] } });
     await waitFor(() => expect(screen.queryByTestId("coding-agent-planner-image")).toBeNull());
     expect(screen.getByTestId("coding-agent-new-error").textContent).toBe("codingAgent.planner.imageFailed");
-    expect(brief().value).toBe("");
+    expect(planText(brief())).toBe("");
+  });
+
+  it("shows and saves nothing of a failed picture whose place an undo and a redo brought back", async () => {
+    let refuse = () => {};
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { refuse = () => resolve(new Response("{}", { status: 413 })); })));
+    render(<NewAppWizardCard onClose={() => {}} />);
+    type("Like this:");
+    fireEvent.change(screen.getByTestId("coding-agent-planner-file"), { target: { files: [new File(["a"], "a.png", { type: "image/png" })] } });
+    fireEvent.keyDown(brief(), { key: "z", ctrlKey: true });
+    refuse();
+    await waitFor(() => expect(screen.getByTestId("coding-agent-new-error").textContent).toBe("codingAgent.planner.imageFailed"));
+    fireEvent.keyDown(brief(), { key: "y", ctrlKey: true });
+    expect(planText(brief())).toContain("[image 1]");
+    expect(brief().textContent).not.toContain("[image");
+    window.dispatchEvent(new Event("pagehide"));
+    expect(JSON.parse(window.localStorage.getItem(PLANNER_DRAFT_KEY) ?? "{}").brief).not.toContain("[image");
   });
 
   it("refuses a picture too big to stage before it makes a thumbnail or a token", () => {
@@ -465,7 +502,7 @@ describe("NewAppWizardCard — the planner", () => {
     Object.defineProperty(huge, "size", { value: 26 * 1024 * 1024 });
     fireEvent.change(screen.getByTestId("coding-agent-planner-file"), { target: { files: [huge] } });
     expect(screen.queryByTestId("coding-agent-planner-image")).toBeNull();
-    expect(brief().value).toBe("");
+    expect(planText(brief())).toBe("");
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.getByTestId("coding-agent-new-error").textContent).toBe("codingAgent.planner.imageFailed");
     expect(screen.getByTestId("coding-agent-new-create")).not.toBeDisabled();
@@ -488,7 +525,7 @@ describe("NewAppWizardCard — the planner", () => {
     render(<NewAppWizardCard onClose={() => {}} />);
     type("Like this:");
     fireEvent.change(screen.getByTestId("coding-agent-planner-file"), { target: { files: [new File(["a"], "a.png", { type: "image/png" })] } });
-    expect(brief().value).toBe("Like this: [image 1] ");
+    expect(planText(brief())).toBe("Like this: [image 1] ");
     window.dispatchEvent(new Event("pagehide"));
     const saved = JSON.parse(window.localStorage.getItem(PLANNER_DRAFT_KEY) ?? "{}") as { brief?: string; images?: unknown[] };
     expect(saved.brief).toBe("Like this: ");
@@ -530,7 +567,7 @@ describe("NewAppWizardCard — the planner", () => {
 
     render(<NewAppWizardCard onClose={() => {}} />);
     expect((screen.getByTestId("coding-agent-new-name") as HTMLInputElement).value).toBe("Shop");
-    expect(brief().value).toBe("- Customers\n- Invoices");
+    expect(planText(brief())).toBe("- Customers\n- Invoices");
     fireEvent.click(screen.getByTestId("coding-agent-new-create"));
     expect(window.localStorage.getItem(PLANNER_DRAFT_KEY)).toBeNull();
   });
@@ -541,10 +578,10 @@ describe("NewAppWizardCard — the planner", () => {
     type("Something");
     const clear = screen.getByTestId("coding-agent-planner-clear");
     fireEvent.click(clear);
-    expect(brief().value).toBe("Something");
+    expect(planText(brief())).toBe("Something");
     expect(clear.textContent).toBe("codingAgent.planner.clearConfirm");
     fireEvent.click(clear);
-    expect(brief().value).toBe("");
+    expect(planText(brief())).toBe("");
     expect((screen.getByTestId("coding-agent-new-name") as HTMLInputElement).value).toBe("");
   });
 
@@ -556,10 +593,24 @@ describe("NewAppWizardCard — the planner", () => {
     const { heard, stop } = listenToChat();
     try {
       render(<NewAppWizardCard onClose={() => {}} />);
-      expect(brief().value).toBe("## Goal\nLike [image 1]");
+      expect(planText(brief())).toBe("## Goal\nLike [image 1]");
       expect(screen.getAllByTestId("coding-agent-planner-image")).toHaveLength(1);
       fireEvent.click(screen.getByTestId("coding-agent-new-create"));
       expect(heard).toEqual([buildNewAppPrompt({ name: "Shop", description: "## Goal\nLike [image 1]" }, { references: ["/m/a.png"] })]);
+    } finally {
+      stop();
+    }
+  });
+
+  // The previous version kept a picture its text did not name in a strip under the field.
+  it("puts an old draft's picture the text never named at its end, and still sends it", () => {
+    window.localStorage.setItem(PLANNER_DRAFT_KEY, JSON.stringify({ mode: "new", name: "Shop", brief: "A shop", projectDir: "", images: [{ name: "a.png", path: "/m/a.png" }] }));
+    const { heard, stop } = listenToChat();
+    try {
+      render(<NewAppWizardCard onClose={() => {}} />);
+      expect(within(brief()).getAllByTestId("coding-agent-planner-image")).toHaveLength(1);
+      fireEvent.click(screen.getByTestId("coding-agent-new-create"));
+      expect(heard).toEqual([buildNewAppPrompt({ name: "Shop", description: "A shop\n[image 1]" }, { references: ["/m/a.png"] })]);
     } finally {
       stop();
     }
@@ -576,7 +627,7 @@ describe("NewAppWizardCard — the planner", () => {
     type("A shop");
     first.unmount();
     render(<NewAppWizardCard onClose={() => {}} />);
-    expect(brief().value).toBe("A shop");
+    expect(planText(brief())).toBe("A shop");
   });
 
   it("refuses a brief over the run's ceiling and says so", () => {
@@ -597,11 +648,8 @@ describe("NewAppWizardCard — the planner", () => {
 describe("NewAppWizardCard — Clawdle canvases", () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  const brief = () => screen.getByTestId("coding-agent-new-what") as HTMLTextAreaElement;
-  const type = (value: string) => {
-    fireEvent.change(brief(), { target: { value } });
-    brief().setSelectionRange(value.length, value.length);
-  };
+  const brief = () => screen.getByTestId("coding-agent-new-what");
+  const type = (value: string) => setPlan(brief(), value);
   const PNG = () => new Response(new Uint8Array([137, 80, 78, 71]), { status: 200, headers: { "content-type": "image/png" } });
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   const LIST = {
@@ -658,17 +706,17 @@ describe("NewAppWizardCard — Clawdle canvases", () => {
       await within(pick).findByText("Header idea");
       fireEvent.change(pick, { target: { value: "sketch-1" } });
       fireEvent.click(screen.getByTestId("coding-agent-planner-clawdle-attach"));
-      await waitFor(() => expect(brief().value).toBe("First: [image 1] [image 2] "));
+      await waitFor(() => expect(planText(brief())).toBe("First: [image 1] [image 2] "));
       await waitFor(() => expect(screen.getByTestId("coding-agent-new-create")).not.toBeDisabled());
       expect(calls.some((c) => c.url === "/setup-api/clawdle/sketch-1/snapshot")).toBe(true);
       const upload = calls.filter((c) => c.url === "/setup-api/chat/attachments").at(-1);
       expect(((upload?.body as FormData).get("file") as File).name).toBe("clawdle-header-idea.png");
 
-      // The first picture goes: the canvas is [image 1] now.
+      // The first picture goes: the canvas is [image 1] in the message.
       fireEvent.click(screen.getAllByTestId("coding-agent-planner-image-remove")[0]);
-      expect(brief().value).toBe("First: [image 1] ");
       await waitFor(() => expect(screen.queryByText("codingAgent.planner.imageUploading")).toBeNull());
       fireEvent.click(screen.getByTestId("coding-agent-new-create"));
+      expect(heard[0]).toContain("First: [image 1]");
       expect(heard[0]).toContain("- [image 1] /home/clawbox/.openclaw/media/chat/staged-2.png");
     } finally {
       stop();
@@ -680,7 +728,7 @@ describe("NewAppWizardCard — Clawdle canvases", () => {
     render(<NewAppWizardCard onClose={() => {}} />);
     fireEvent.click(screen.getByTestId("coding-agent-planner-tool-clawdle"));
     fireEvent.click(screen.getByTestId("coding-agent-planner-clawdle-attach"));
-    await waitFor(() => expect(brief().value).toBe("[image 1] "));
+    await waitFor(() => expect(planText(brief())).toBe("[image 1] "));
     expect(calls.some((c) => c.url === "/setup-api/clawdle/current/snapshot")).toBe(true);
   });
 
@@ -712,7 +760,7 @@ describe("NewAppWizardCard — Clawdle canvases", () => {
       fireEvent.keyDown(brief(), { key: "Enter", ctrlKey: true });
       expect(heard).toEqual([]);
       arrive(PNG());
-      await waitFor(() => expect(brief().value).toBe("Plan: [image 1] "));
+      await waitFor(() => expect(planText(brief())).toBe("Plan: [image 1] "));
       await waitFor(() => expect(screen.getByTestId("coding-agent-new-create")).not.toBeDisabled());
     } finally {
       stop();
@@ -731,11 +779,21 @@ describe("NewAppWizardCard — Clawdle canvases", () => {
     arrivals[0](PNG());
     await waitFor(() => expect(screen.getAllByTestId("coding-agent-planner-image")).toHaveLength(1));
     // The first is staged (no longer dimmed as uploading); the second is still on its way: Create waits.
-    await waitFor(() => expect(screen.getAllByTestId("coding-agent-planner-image")[0].querySelector(".opacity-40")).toBeNull());
+    await waitFor(() => expect(screen.getAllByTestId("coding-agent-planner-image")[0].querySelector(".pl-wait")).toBeNull());
     expect(create()).toBeDisabled();
     arrivals[1](PNG());
     await waitFor(() => expect(screen.getAllByTestId("coding-agent-planner-image")).toHaveLength(2));
     await waitFor(() => expect(create()).not.toBeDisabled());
+  });
+
+  it("gives two canvases that arrive at once a picture each", async () => {
+    const arrivals: Array<(res: Response) => void> = [];
+    stubBox({ snapshot: () => new Promise<Response>((resolve) => { arrivals.push(resolve); }) });
+    const { rerender } = render(<NewAppWizardCard onClose={() => {}} attachCanvas={{ id: "flow", seq: 1 }} />);
+    rerender(<NewAppWizardCard onClose={() => {}} attachCanvas={{ id: "sketch-1", seq: 2 }} />);
+    await waitFor(() => expect(arrivals).toHaveLength(2));
+    for (const arrive of arrivals) arrive(PNG());
+    await waitFor(() => expect(planText(brief())).toBe("[image 1] [image 2] "));
   });
 
   it("keeps the sketch on offer when the strip filled up while its picture was on its way", async () => {
@@ -767,10 +825,10 @@ describe("NewAppWizardCard — Clawdle canvases", () => {
       await screen.findByTestId("coding-agent-planner-clawdle-offer");
       expect(calls.find((c) => c.url === "/setup-api/clawdle" && c.method === "POST")).toBeDefined();
       expect(opened).toEqual([{ appId: "clawdle", meta: { canvasId: "new-1" } }]);
-      expect(brief().value).toBe("");
+      expect(planText(brief())).toBe("");
 
       fireEvent.click(screen.getByTestId("coding-agent-planner-clawdle-offer-attach"));
-      await waitFor(() => expect(brief().value).toBe("[image 1] "));
+      await waitFor(() => expect(planText(brief())).toBe("[image 1] "));
       expect(calls.some((c) => c.url === "/setup-api/clawdle/new-1/snapshot")).toBe(true);
       await waitFor(() => expect(screen.queryByTestId("coding-agent-planner-clawdle-offer")).toBeNull());
     } finally {
@@ -821,10 +879,10 @@ describe("NewAppWizardCard — Clawdle canvases", () => {
   it("attaches the canvas Clawdle's Use as app idea handed over, once per hand-off", async () => {
     const { calls } = stubBox();
     const { rerender } = render(<NewAppWizardCard onClose={() => {}} attachCanvas={{ id: "flow", seq: 1 }} />);
-    await waitFor(() => expect(brief().value).toBe("[image 1] "));
+    await waitFor(() => expect(planText(brief())).toBe("[image 1] "));
     rerender(<NewAppWizardCard onClose={() => {}} attachCanvas={{ id: "flow", seq: 1 }} />);
     rerender(<NewAppWizardCard onClose={() => {}} attachCanvas={{ id: "flow", seq: 2 }} />);
-    await waitFor(() => expect(brief().value).toBe("[image 1] [image 2] "));
+    await waitFor(() => expect(planText(brief())).toBe("[image 1] [image 2] "));
     expect(calls.filter((c) => c.url === "/setup-api/clawdle/flow/snapshot")).toHaveLength(2);
   });
 });

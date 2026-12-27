@@ -1,3 +1,4 @@
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./helpers/coverage";
 import { installClawboxMocks } from "./helpers/clawbox";
 
@@ -6,10 +7,15 @@ import { installClawboxMocks } from "./helpers/clawbox";
  *
  * The tile closes the icon grid; a press opens the planner as a desktop window
  * of its own — dragged and resized like any other — with the chat still
- * closed. The brief's lists continue on Enter, a pasted picture becomes a
- * thumbnail and an `[image 1]` in the brief, and Create hands one message to
- * the chat, which opens for it.
+ * closed. The brief is one live field: a list continues on Enter, bold is bold
+ * while it is typed, a pasted picture becomes a thumbnail where it was pasted,
+ * and Create hands one message to the chat, which opens for it.
  */
+
+/** The brief as a person sees it, line by line; a list's sign is drawn, so it is in it. */
+const seen = (brief: Locator) => brief.locator(".cm-line").allTextContents();
+/** The Markdown behind it: what the draft keeps (written 400 ms after the last key). */
+const saved = (page: Page) => page.evaluate(() => (JSON.parse(localStorage.getItem("clawbox:create-planner:draft:v1") ?? "{}") as { brief?: string }).brief);
 
 const COMPLETE_SETUP = {
   setup_complete: true,
@@ -74,7 +80,8 @@ test("the + tile opens the Create planner as a window, and Create hands the plan
   await page.keyboard.type("- Customers");
   await page.keyboard.press("Enter");
   await page.keyboard.type("Invoices with PDF export");
-  await expect(brief).toHaveValue("An invoice generator for a small shop that keeps its customers.\n\n- Customers\n- Invoices with PDF export");
+  await expect.poll(() => seen(brief)).toEqual(["An invoice generator for a small shop that keeps its customers.", "", "•Customers", "•Invoices with PDF export"]);
+  await expect.poll(() => saved(page)).toBe("An invoice generator for a small shop that keeps its customers.\n\n- Customers\n- Invoices with PDF export");
 
   // Paste a picture into the brief.
   await brief.evaluate((el) => {
@@ -84,7 +91,7 @@ test("the + tile opens the Create planner as a window, and Create hands the plan
     el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
   });
   await expect(win.getByTestId("coding-agent-planner-image")).toHaveCount(1);
-  await expect(brief).toHaveValue(/\[image 1\] $/);
+  await expect(brief.getByTestId("coding-agent-planner-image")).toHaveCount(1);
   await expect(win.getByTestId("coding-agent-new-create")).toBeEnabled();
 
   await win.screenshot({ path: test.info().outputPath("planner.png") });
@@ -100,4 +107,78 @@ test("the + tile opens the Create planner as a window, and Create hands the plan
   // A long message is folded in its bubble; the paths are under "Show more".
   await chat.getByText("Show more").first().click();
   await expect(chat).toContainText("[image 1] /home/clawbox/.openclaw/media/chat/plan-1.png");
+});
+
+test("the brief is one live field: styled while typed, undone, composed and pasted into, and it sends plain Markdown", async ({ page }) => {
+  await installClawboxMocks(page, { initialSetup: COMPLETE_SETUP });
+  await page.route("**/setup-api/coding-agent/status", (route) =>
+    route.fulfill({ json: { enabled: true, setupComplete: true, maxTaskChars: 4000 } }),
+  );
+  await page.goto("/");
+  await page.getByTestId("desktop-create-app-tile").getByRole("button").click();
+  const win = page.getByTestId("chrome-window-coding-planner");
+  await win.getByTestId("coding-agent-new-name").fill("Каса");
+  const brief = win.getByRole("textbox", { name: "The brief" });
+  await expect(brief).toContainText("Create invoices from a customer list");
+  await brief.click();
+
+  // Real keys, Cyrillic, signs that vanish as soon as they mean something.
+  await page.keyboard.type("## Цел");
+  await expect(brief.locator(".pl-h2")).toHaveText("Цел");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Control+b");
+  await page.keyboard.type("бърза");
+  await expect(brief.locator(".pl-strong")).toHaveText("бърза");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.type(" каса");
+  await expect.poll(() => seen(brief)).toEqual(["Цел", "бърза каса"]);
+  await expect.poll(() => saved(page)).toBe("## Цел\n**бърза** каса");
+
+  // Undo and redo, from the keys.
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => seen(brief)).not.toEqual(["Цел", "бърза каса"]);
+  await page.keyboard.press("Control+y");
+  await expect.poll(() => seen(brief)).toEqual(["Цел", "бърза каса"]);
+
+  // Composed input, as an input method or a phone keyboard writes it.
+  const cdp = await page.context().newCDPSession(page);
+  await page.keyboard.press("Enter");
+  await cdp.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+  await cdp.send("Input.imeSetComposition", { text: "にほん", selectionStart: 3, selectionEnd: 3 });
+  await cdp.send("Input.insertText", { text: "日本" });
+  await expect.poll(() => seen(brief)).toEqual(["Цел", "бърза каса", "日本"]);
+
+  // Composed over a selection that starts in a bold and ends past it: nothing is left over, and it carries on in bold.
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 4; i += 1) await page.keyboard.press("ArrowRight");
+  for (let i = 0; i < 4; i += 1) await page.keyboard.press("Shift+ArrowRight");
+  await cdp.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+  await cdp.send("Input.insertText", { text: "日本" });
+  await expect.poll(() => seen(brief)).toEqual(["Цел", "бърз日本са", "日本"]);
+  await expect.poll(() => saved(page)).toBe("## Цел\n**бърз日本**са\n日本");
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => seen(brief)).toEqual(["Цел", "бърза каса", "日本"]);
+  await page.keyboard.press("Control+End");
+
+  // A web page's HTML: its words, and nothing of its looks or its scripts.
+  await page.keyboard.press("Enter");
+  await brief.evaluate((el) => {
+    const data = new DataTransfer();
+    data.setData("text/html", `<p style="color:red" onclick="window.pwned = 1"><font face="Papyrus">Чиста</font> дума</p><img src="x" onerror="window.pwned = 1"><script>window.pwned = 1</script>`);
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect.poll(() => seen(brief)).toEqual(["Цел", "бърза каса", "日本", "Чиста дума"]);
+  expect(await page.evaluate(() => "pwned" in window)).toBe(false);
+  await expect(brief.locator("font, script, [onclick]")).toHaveCount(0);
+
+  // Closed and opened again: the same text, still finished.
+  await expect.poll(() => saved(page)).toBe("## Цел\n**бърза** каса\n日本\nЧиста дума");
+  await win.getByTestId("coding-agent-new-cancel").click();
+  await page.getByTestId("desktop-create-app-tile").getByRole("button").click();
+  await expect.poll(() => seen(brief)).toEqual(["Цел", "бърза каса", "日本", "Чиста дума"]);
+
+  await win.getByTestId("coding-agent-new-create").click();
+  // The chat draws the Markdown it was sent.
+  await expect(page.getByTestId("chat-popup")).toContainText("Чиста дума");
 });

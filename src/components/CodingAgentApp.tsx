@@ -41,7 +41,6 @@ import { usePlaces, type PageId } from "./coding/use-places";
 import { useOlderRuns } from "./coding/use-project";
 import "./coding/coding.css";
 
-export { NEW_APP_NAME_MAX } from "./NewAppWizardCard";
 export { installedAppId, NOW_IDLE_TICK_MS, NOW_LIVE_TICK_MS } from "./coding/model";
 
 export default function CodingAgentApp({ meta }: { meta?: Record<string, string> } = {}) {

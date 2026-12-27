@@ -1,7 +1,7 @@
 /**
  * The Create planner's pure editing (src/lib/plan-editor.ts): lists that
- * continue and end, indenting, the wraps and the toolbar's bullets, and the
- * `[image N]` tokens that follow the picture strip.
+ * continue and end, indenting, bold and italics, the toolbar's bullets, what
+ * each part of the text is drawn as, and the `[image N]` tokens.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -9,9 +9,12 @@ import {
   imageToken,
   indentLines,
   insertText,
+  placePictures,
+  planMarkup,
   renumberImageTokens,
+  settlePictures,
   toggleBullets,
-  wrapSelection,
+  toggleInline,
 } from "@/lib/plan-editor";
 
 const at = (v: string) => [v, v.length, v.length] as const;
@@ -47,9 +50,25 @@ describe("indentLines", () => {
 });
 
 describe("toolbar", () => {
-  it("wraps a selection, or inserts and selects a placeholder", () => {
-    expect(wrapSelection("a b", 2, 3, "**", "**", "x")).toEqual({ value: "a **b**", selectionStart: 4, selectionEnd: 5 });
-    expect(wrapSelection("", 0, 0, "_", "_", "text")).toEqual({ value: "_text_", selectionStart: 1, selectionEnd: 5 });
+  const bold = (v: string, from: number, to = from) => toggleInline(v, from, to, "**", "x");
+  const italic = (v: string, from: number, to = from) => toggleInline(v, from, to, "_", "x");
+
+  it("makes a selection bold or italic and back again, or inserts and selects a placeholder", () => {
+    expect(bold("a b", 2, 3)).toEqual({ value: "a **b**", selectionStart: 4, selectionEnd: 5 });
+    expect(bold("a **b**", 4, 5)).toEqual({ value: "a b", selectionStart: 2, selectionEnd: 3 });
+    expect(toggleInline("", 0, 0, "_", "text")).toEqual({ value: "_text_", selectionStart: 1, selectionEnd: 5 });
+    // At the end of a bold the same key steps out of it.
+    expect(bold("**b**", 3)).toEqual({ value: "**b**", selectionStart: 5, selectionEnd: 5 });
+  });
+
+  it("styles every line of a selection on its own, past the line's own sign", () => {
+    expect(bold("- a\n- b", 0, 7).value).toBe("- **a**\n- **b**");
+    expect(bold("- **a**\n- **b**", 0, 15).value).toBe("- a\n- b");
+  });
+
+  it("writes italics inside a word with a star, since an underscore is only an underscore there", () => {
+    expect(italic("прекрасно", 0, 4).value).toBe("*прек*расно");
+    expect(italic("a word", 2, 6).value).toBe("a _word_");
   });
 
   it("turns lines into bullets, converts another style, and toggles them back off", () => {
@@ -59,8 +78,43 @@ describe("toolbar", () => {
     expect(toggleBullets("", 0, 0)).toEqual({ value: "- ", selectionStart: 2, selectionEnd: 2 });
   });
 
+  it("keeps the caret on its letter when one line becomes a bullet", () => {
+    expect(toggleBullets("abc", 1, 1)).toEqual({ value: "- abc", selectionStart: 3, selectionEnd: 3 });
+    expect(toggleBullets("- abc", 3, 3)).toEqual({ value: "abc", selectionStart: 1, selectionEnd: 1 });
+  });
+
   it("puts inline text at the caret", () => {
     expect(insertText("ab", 1, 1, "X")).toEqual({ value: "aXb", selectionStart: 2, selectionEnd: 2 });
+  });
+});
+
+describe("planMarkup", () => {
+  /** Each line as `kind:text`, its styled runs as `kind(text)`. */
+  const read = (text: string) => planMarkup(text).map((l) => [`${l.kind}${l.level || ""}:${text.slice(l.body, l.to)}`, ...l.inline.map((m) => `${m.kind}(${text.slice(m.start, m.end)})`)].join(" "));
+
+  it("reads headings, lists, checkboxes, quotes and code", () => {
+    expect(read("# A\n### B\n- c\n  2. d\n- [x] e\n> f\n```\n- g\n```\nh")).toEqual([
+      "heading1:A", "heading3:B", "bullet:c", "number1:d", "check:e", "quote:f", "code:```", "code:- g", "code:```", "text:h",
+    ]);
+    // Not yet a heading or an item: the space is what makes it one.
+    expect(read("#tag\n-5")).toEqual(["text:#tag", "text:-5"]);
+  });
+
+  it("reads bold, italics, one inside the other, code, a link and a picture — in any alphabet", () => {
+    expect(read("**Каса** и _бележка_")).toEqual(["text:**Каса** и _бележка_ strong(Каса) em(бележка)"]);
+    expect(read("***both*** `x` [site](https://a.b) [image 2]")[0]).toContain("strong(*both*) em(both) code(x) link(site) image([image 2])");
+    // A bold being typed holds together at its spaces.
+    expect(read("**two **")[0]).toContain("strong(two )");
+  });
+
+  it("leaves a sum, a file name and an escaped star alone", () => {
+    for (const plain of ["5*3*2", "2**3**2", "snake_case_name", "\\*not\\*", "* ", "**", "a * b * c"]) expect(planMarkup(plain)[0].inline).toEqual([]);
+  });
+
+  it("reads a line of signs without stalling", () => {
+    const start = performance.now();
+    planMarkup(["*", "_", "`", "**a", "[a]("].map((s) => s.repeat(4_000 / s.length)).join("\n"));
+    expect(performance.now() - start).toBeLessThan(1_000);
   });
 });
 
@@ -70,5 +124,17 @@ describe("image tokens", () => {
     expect(renumberImageTokens("See [image 1] and [image 2].\n  - [image 3] x", 2)).toBe("See [image 1] and.\n  - [image 2] x");
     expect(renumberImageTokens("[image 1] [image 2] ", 1)).toBe("[image 1] ");
     expect(renumberImageTokens("[image 1] ", 1)).toBe("");
+  });
+
+  it("leaves only the pictures the text names and the box has, numbered from 1", () => {
+    const [a, b, c] = ["/a", "/b", ""].map((path) => ({ path }));
+    expect(settlePictures("See [image 2] and [image 3] now", [a, b, c])).toEqual({ text: "See [image 1] and now", pictures: [b] });
+    expect(settlePictures("[image 2] [image 1]", [a, b])).toEqual({ text: "[image 2] [image 1]", pictures: [a, b] });
+  });
+
+  it("puts a saved picture the text never named at its end", () => {
+    expect(placePictures("See [image 1]", 2)).toBe("See [image 1]\n[image 2] ");
+    expect(placePictures("", 2)).toBe("[image 1] [image 2] ");
+    expect(placePictures("See [image 1]", 1)).toBe("See [image 1]");
   });
 });

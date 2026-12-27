@@ -1,21 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { useT } from "@/lib/i18n";
 import { taskTitle } from "@/lib/task-title";
-import { renderText } from "@/lib/chat-markdown";
 import { mediaUrl } from "@/lib/chat-media";
 import { CHAT_ATTACHMENT_MAX_BYTES, createPreviewUrl, revokePreviews } from "@/lib/chat-attachments";
-import {
-  continueList,
-  imageToken,
-  indentLines,
-  insertText,
-  renumberImageTokens,
-  toggleBullets,
-  wrapSelection,
-  type EditResult,
-} from "@/lib/plan-editor";
+import { imageToken, insertText, placePictures, settlePictures, toggleBullets } from "@/lib/plan-editor";
 import {
   buildNewAppPrompt,
   buildResumeProjectPrompt,
@@ -27,6 +17,7 @@ import { CLAWDLE_APP_ID, safeCanvasId } from "@/lib/clawdle/model";
 import { CLAWDLE_API } from "@/lib/clawdle/use-clawdle-canvas";
 import { fetchCanvasPng } from "@/lib/clawdle/use-clawdle-chat-cards";
 import { Button, Field, Icon, Segments, Select, Switch } from "./kit";
+import PlanField, { type PlanFieldHandle, type PlanPicture } from "./coding/PlanField";
 import "./coding/planner.css";
 
 /**
@@ -40,14 +31,15 @@ import "./coding/planner.css";
  * over the chat composer; it is now a window of its own (PopoutWindow, drawn
  * by CodingChatCards' NewAppCardSlot) holding:
  *
- * - ONE brief, written in Markdown: lists that continue on Enter and end on
- *   an empty item, Tab / Shift+Tab to indent, Ctrl+B / Ctrl+I, and a Preview
- *   drawn by the chat's own renderer. The toolbar is a list, a picture and a
- *   Clawdle sketch, no more (TASK-4056);
+ * - ONE brief, in one live field that always looks finished and can always be
+ *   typed in (PlanField, TASK-4057): Markdown underneath, its headings, lists,
+ *   bold and italics drawn while they are typed or pasted. The toolbar is a
+ *   list, a picture and a Clawdle sketch, no more (TASK-4056);
  * - PICTURES: pasted, dropped or picked, staged on the box through the chat's
- *   own staging route, drawn as small thumbnails and referred to in the brief
- *   as `[image 1]`; the composed message names their paths and tells the
- *   assistant how a run gets them (`referencesLines` in ui-events);
+ *   own staging route and drawn as small thumbnails in the text where they
+ *   were put. In the text one is `[image 1]`; the composed message names their
+ *   paths and tells the assistant how a run gets them (`referencesLines` in
+ *   ui-events);
  * - three small switches in one row — Coding team, Ultracode, Plan first —
  *   each explained by its tooltip and its accessible name;
  * - a DRAFT kept in this browser as the owner types, so a long plan survives
@@ -88,10 +80,10 @@ function rememberToggle(which: ToggleName, on: boolean): void {
 export const PLANNER_DRAFT_KEY = "clawbox:create-planner:draft:v1";
 
 interface PlannerImage {
-  /** Local key for the strip; never sent. */
+  /** Local key; never sent. */
   key: string;
   name: string;
-  /** The staged copy's absolute path — empty while it is uploading. */
+  /** The staged copy's absolute path — empty while it is uploading, and for good when that failed. */
   path: string;
   /** A local object URL, while this page holds the bytes. */
   previewUrl?: string;
@@ -235,45 +227,6 @@ function stagedNames(files: File[]): string[] {
 let imageKeySeq = 0;
 const nextImageKey = () => `img-${Date.now().toString(36)}-${(imageKeySeq += 1)}`;
 
-/**
- * Apply an edit to the textarea so the browser's own UNDO still works: the
- * changed span is selected and replaced through `insertText`, which records
- * one undo step, and fires the input event React reads. Where the command is
- * missing (jsdom, an old engine) the value is set directly. The caret then
- * goes where the edit says.
- */
-function applyToTextarea(el: HTMLTextAreaElement | null, current: string, edit: EditResult, setValue: (v: string) => void): void {
-  let done = false;
-  if (el && typeof document !== "undefined" && typeof document.execCommand === "function") {
-    let p = 0;
-    const max = Math.min(current.length, edit.value.length);
-    while (p < max && current[p] === edit.value[p]) p += 1;
-    let s = 0;
-    while (s < max - p && current[current.length - 1 - s] === edit.value[edit.value.length - 1 - s]) s += 1;
-    const replacement = edit.value.slice(p, edit.value.length - s);
-    try {
-      el.focus();
-      // A hidden editor (Preview showing) cannot take focus, and the command
-      // types into whatever HAS it — never anything but the editor.
-      if (document.activeElement !== el) throw new Error("editor not focused");
-      el.setSelectionRange(p, current.length - s);
-      done = replacement ? document.execCommand("insertText", false, replacement) : document.execCommand("delete", false);
-      // The command ran but the text is not what it should be: put it right.
-      if (done && el.value !== edit.value) done = false;
-    } catch {
-      done = false;
-    }
-  }
-  if (!done) setValue(edit.value);
-  if (el) {
-    const place = () => {
-      try { el.setSelectionRange(edit.selectionStart, edit.selectionEnd); } catch { /* detached */ }
-    };
-    if (done) place();
-    else requestAnimationFrame(place);
-  }
-}
-
 /** The editor keeps its selection: a mousedown on a button would take the focus first. */
 const keepSelection = (e: ReactMouseEvent) => e.preventDefault();
 
@@ -336,11 +289,15 @@ export default function NewAppWizardCard({
   const [draft] = useState(readDraft);
   const [mode, setMode] = useState<WizardMode>(initialProject ? "existing" : draft?.mode ?? "new");
   const [name, setName] = useState(draft?.name ?? "");
-  const [brief, setBrief] = useState(draft?.brief ?? "");
+  const [brief, setBrief] = useState(() => placePictures(draft?.brief ?? "", draft?.images.length ?? 0));
   const [projectDir, setProjectDir] = useState(initialProject ?? draft?.projectDir ?? "");
+  // Every picture added since the planner opened, the Nth being `[image N]` in
+  // the text: one taken out of the text keeps its place here, so an undo finds
+  // it. What is saved and sent is only what the text names (`settlePictures`).
   const [images, setImages] = useState<PlannerImage[]>(() => (draft?.images ?? []).map((i) => ({ key: nextImageKey(), name: i.name, path: i.path })));
+  /** How many that is, counted at once: two canvases can arrive before a render. */
+  const addedRef = useRef(images.length);
   const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<"write" | "preview">("write");
   const [clearArmed, setClearArmed] = useState(false);
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -353,7 +310,7 @@ export default function NewAppWizardCard({
   const toggleUltracode = (on: boolean) => { setUltracode(on); rememberToggle("ultracode", on); };
   const togglePlanFirst = (on: boolean) => { setPlanFirst(on); rememberToggle("planFirst", on); };
 
-  const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const editorRef = useRef<PlanFieldHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const nameRef = useRef<HTMLInputElement | null>(null);
 
@@ -382,14 +339,9 @@ export default function NewAppWizardCard({
   // The draft, kept as the owner types (debounced), and dropped when there is
   // nothing in it. Uploads in flight are not saved — they have no path yet —
   // and neither are their `[image N]` tokens: a draft restored with a token
-  // and no picture would name something the run never gets. The later
-  // pictures' numbers move down to match what IS saved.
-  const stableImages = images.filter((i) => i.path && !i.uploading).map((i) => ({ name: i.name, path: i.path }));
-  let savedBrief = brief;
-  for (let i = images.length - 1; i >= 0; i -= 1) {
-    if (images[i].uploading || !images[i].path) savedBrief = renumberImageTokens(savedBrief, i + 1);
-  }
-  const draftJson = JSON.stringify({ mode, name, brief: savedBrief, projectDir, images: stableImages });
+  // and no picture would name something the run never gets.
+  const settled = settlePictures(brief, images);
+  const draftJson = JSON.stringify({ mode, name, brief: settled.text, projectDir, images: settled.pictures.map((i) => ({ name: i.name, path: i.path })) });
   // The draft as storage holds it now — what the planner opened with, then
   // every write. A close writes only when what is on screen differs from it.
   const writtenRef = useRef<string>(draftJson);
@@ -427,30 +379,19 @@ export default function NewAppWizardCard({
   // Object URLs pin their Blob until revoked: released when the window goes.
   const imagesRef = useRef(images);
   useEffect(() => { imagesRef.current = images; }, [images]);
+  /** The pictures the text holds now. */
+  const inText = images.filter((_, i) => brief.includes(imageToken(i + 1)));
+  const inTextRef = useRef(inText.length);
+  useEffect(() => { inTextRef.current = inText.length; });
   useEffect(() => () => revokePreviews(imagesRef.current), []);
   // Uploads that land after the window closed must not touch its state.
   const aliveRef = useRef(true);
   useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false; }; }, []);
 
-  const edit = useCallback((fn: (value: string, s: number, e: number) => EditResult | null) => {
-    const el = editorRef.current;
-    const value = el?.value ?? brief;
-    const s = el?.selectionStart ?? value.length;
-    const e = el?.selectionEnd ?? value.length;
-    const result = fn(value, s, e);
-    if (!result) return false;
-    applyToTextarea(el, value, result, (v) => { setBrief(v); setError(null); });
-    return true;
-  }, [brief]);
-
-  const bullets = () => { setView("write"); edit(toggleBullets); };
-  const wrap = (before: string, after: string, placeholderKey: string) => {
-    setView("write");
-    edit((v, s, e) => wrapSelection(v, s, e, before, after, t(placeholderKey)));
-  };
+  const typed = (text: string) => { setBrief(text); setError(null); };
 
   // ── Pictures ──
-  /** Answers whether any of `files` went into the strip. */
+  /** Answers whether any of `files` went into the text. */
   const addImages = (files: File[]): boolean => {
     let pictures = files.filter((f) => typeof f.type === "string" && f.type.startsWith("image/"));
     if (pictures.length === 0) {
@@ -465,7 +406,7 @@ export default function NewAppWizardCard({
       pictures = pictures.filter((f) => f.size <= CHAT_ATTACHMENT_MAX_BYTES);
       if (pictures.length === 0) return false;
     }
-    const room = PLANNER_MAX_IMAGES - images.length;
+    const room = PLANNER_MAX_IMAGES - inText.length;
     if (room <= 0) { setError(t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES })); return false; }
     const taken = pictures.slice(0, room);
     if (pictures.length > room) setError(t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES }));
@@ -474,35 +415,23 @@ export default function NewAppWizardCard({
       { key: nextImageKey(), name, path: "", previewUrl: createPreviewUrl(taken[idx]), uploading: true }
     ));
     // The pictures' tokens go in at the caret now, numbered after the ones
-    // already in the strip, so the brief says where each belongs.
-    const first = images.length + 1;
+    // there were before, so the brief says where each belongs.
+    const first = addedRef.current + 1;
+    addedRef.current += entries.length;
     const tokens = entries.map((_, i) => imageToken(first + i)).join(" ");
-    setView("write");
-    edit((v, s, e) => insertText(v, s, e, (s > 0 && !/\s$/.test(v.slice(0, s)) ? " " : "") + tokens + " "));
+    editorRef.current?.edit((v, s, e) => insertText(v, s, e, (s > 0 && !/\s$/.test(v.slice(0, s)) ? " " : "") + tokens + " "));
     setImages((prev) => [...prev, ...entries]);
     taken.forEach((file, idx) => { void upload(file, entries[idx]); });
     return true;
   };
 
-  const removeImage = (key: string) => {
-    const index = images.findIndex((i) => i.key === key);
-    if (index === -1) return;
-    revokePreviews([images[index]]);
-    setImages((prev) => prev.filter((i) => i.key !== key));
-    setBrief((b) => renumberImageTokens(b, index + 1));
-  };
-
   const upload = async (file: File, entry: PlannerImage) => {
     const fail = () => {
-      if (!aliveRef.current) { revokePreviews([entry]); return; }
-      setError(t("codingAgent.planner.imageFailed", { name: entry.name }));
-      // Taken out of the strip and the brief together, by its place NOW.
-      const index = imagesRef.current.findIndex((i) => i.key === entry.key);
-      if (index !== -1) {
-        setImages((prev) => prev.filter((i) => i.key !== entry.key));
-        setBrief((b) => renumberImageTokens(b, index + 1));
-      }
       revokePreviews([entry]);
+      if (!aliveRef.current) return;
+      setImages((prev) => prev.map((i) => (i.key === entry.key ? { ...i, uploading: false } : i)));
+      editorRef.current?.dropPicture(imagesRef.current.findIndex((i) => i.key === entry.key) + 1);
+      setError(t("codingAgent.planner.imageFailed", { name: entry.name }));
     };
     try {
       const form = new FormData();
@@ -547,7 +476,7 @@ export default function NewAppWizardCard({
   }, [clawdleOpen]);
 
   const attachCanvasPng = useCallback(async (id: string, title: string | null): Promise<boolean> => {
-    if (imagesRef.current.length >= PLANNER_MAX_IMAGES) {
+    if (inTextRef.current >= PLANNER_MAX_IMAGES) {
       setError(t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES }));
       return false;
     }
@@ -556,7 +485,7 @@ export default function NewAppWizardCard({
     try {
       const file = await fetchCanvasPng(id, title);
       if (!aliveRef.current) return false;
-      // False when the strip filled up meanwhile, or the picture is too big: the offer stays.
+      // False when the plan filled up meanwhile, or the picture is too big: the offer stays.
       return addImagesRef.current([file]);
     } catch {
       if (aliveRef.current) setError(t("codingAgent.planner.clawdleFailed"));
@@ -646,44 +575,22 @@ export default function NewAppWizardCard({
     }
   };
 
-  const onPaste = (e: ReactClipboardEvent<HTMLTextAreaElement>) => {
-    const files = Array.from(e.clipboardData?.files ?? []).filter((f) => f.type.startsWith("image/"));
-    if (files.length === 0) return;
-    e.preventDefault();
-    addImages(files);
-  };
-
   const onDrop = (e: ReactDragEvent<HTMLDivElement>) => {
     const files = Array.from(e.dataTransfer?.files ?? []);
     setDragOver(false);
     if (files.length === 0) return;
     e.preventDefault();
+    editorRef.current?.caretAt(e.clientX, e.clientY);
     addImages(files);
   };
 
-  // ── Keys ──
-  const onEditorKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing) return;
-    const mod = e.ctrlKey || e.metaKey;
-    if (mod && e.key === "Enter") { e.preventDefault(); create(); return; }
-    if (mod && !e.shiftKey && !e.altKey && (e.key === "b" || e.key === "B")) { e.preventDefault(); wrap("**", "**", "codingAgent.planner.placeholderBold"); return; }
-    if (mod && !e.shiftKey && !e.altKey && (e.key === "i" || e.key === "I")) { e.preventDefault(); wrap("_", "_", "codingAgent.planner.placeholderItalic"); return; }
-    if (e.key === "Enter" && !e.shiftKey && !mod && !e.altKey) {
-      if (edit((v, s, end) => continueList(v, s, end))) e.preventDefault();
-      return;
-    }
-    if (e.key === "Tab" && !mod && !e.altKey) {
-      if (edit((v, s, end) => indentLines(v, s, end, e.shiftKey))) e.preventDefault();
-    }
-  };
-
   // ── Create ──
-  const references = images.filter((i) => i.path && !i.uploading).map((i) => i.path);
-  // A canvas's picture still being drawn counts too: it is not in the strip until it arrives.
-  const uploading = images.some((i) => i.uploading) || snapshotsPending > 0;
+  const references = settled.pictures.map((i) => i.path);
+  // A canvas's picture still being drawn counts too: it is not in the text until it arrives.
+  const uploading = inText.some((i) => i.uploading) || snapshotsPending > 0;
   const create = () => {
     if (uploading) return setError(t("codingAgent.planner.imageUploading"));
-    const trimmedBrief = brief.trim();
+    const trimmedBrief = settled.text.trim();
     if (trimmedBrief.length > maxTaskChars) return setError(t("codingAgent.newWhatTooLong", { max: maxTaskChars }));
     const opts = { team, ultracode, planFirst, references };
     if (mode === "existing") {
@@ -718,7 +625,9 @@ export default function NewAppWizardCard({
     setClearArmed(false);
     revokePreviews(images);
     setImages([]);
+    addedRef.current = 0;
     setBrief("");
+    editorRef.current?.clear();
     setName("");
     setError(null);
     writeDraft(null);
@@ -735,7 +644,10 @@ export default function NewAppWizardCard({
     return () => clearTimeout(timer);
   }, [clearArmed]);
 
-  const count = brief.trim().length;
+  const pictures = useMemo(() => images.map((i): PlanPicture | null => (i.path || i.uploading
+    ? { src: i.previewUrl ?? (i.path ? mediaUrl(i.path) : undefined), name: i.name, uploading: i.uploading === true, remove: t("codingAgent.planner.imageRemove", { name: i.name }) }
+    : null)), [images, t]);
+  const count = settled.text.trim().length;
   const SWITCHES = [
     { label: t("codingAgent.newTeamSwitch"), help: t("codingAgent.newTeamHint"), on: team, set: toggleTeam, testId: "coding-agent-new-team" },
     { label: t("codingAgent.newUltracodeSwitch"), help: t("codingAgent.newUltracodeHint"), on: ultracode, set: toggleUltracode, testId: "coding-agent-new-ultracode" },
@@ -812,18 +724,9 @@ export default function NewAppWizardCard({
         data-testid="coding-agent-planner-editor"
       >
         <div className="pl-tools" role="toolbar" aria-label={t("codingAgent.planner.toolbar")}>
-          <ToolButton icon="format_list_bulleted" label={t("codingAgent.planner.toolBullet")} onClick={bullets} testId="coding-agent-planner-tool-bullet" />
+          <ToolButton icon="format_list_bulleted" label={t("codingAgent.planner.toolBullet")} onClick={() => { editorRef.current?.edit(toggleBullets); editorRef.current?.focus(); }} testId="coding-agent-planner-tool-bullet" />
           <ToolButton icon="add_photo_alternate" label={t("codingAgent.planner.toolImage")} onClick={() => fileInputRef.current?.click()} testId="coding-agent-planner-tool-image" />
           <ToolButton icon="draw" label={t("codingAgent.planner.toolClawdle")} onClick={() => setClawdleOpen((o) => !o)} testId="coding-agent-planner-tool-clawdle" active={clawdleOpen} />
-          <Segments
-            label={t("codingAgent.planner.viewLabel")}
-            value={view}
-            onPick={setView}
-            options={[
-              { id: "write", label: t("codingAgent.planner.viewWrite"), testId: "coding-agent-planner-view-write" },
-              { id: "preview", label: t("codingAgent.planner.viewPreview"), testId: "coding-agent-planner-view-preview" },
-            ]}
-          />
           <input
             ref={fileInputRef}
             type="file"
@@ -831,7 +734,7 @@ export default function NewAppWizardCard({
             multiple
             hidden
             data-testid="coding-agent-planner-file"
-            onChange={(e) => { addImages(Array.from(e.target.files ?? [])); e.target.value = ""; }}
+            onChange={(e) => { addImages(Array.from(e.target.files ?? [])); e.target.value = ""; editorRef.current?.focus(); }}
           />
         </div>
 
@@ -880,63 +783,22 @@ export default function NewAppWizardCard({
           </div>
         )}
 
-        {/* The brief */}
-        <label className="k-sr" htmlFor="coding-agent-planner-brief">
-          {t(mode === "existing" ? "codingAgent.newNextLabel" : "codingAgent.planner.briefLabel")}
-        </label>
-        <textarea
-          id="coding-agent-planner-brief"
+        <PlanField
           ref={editorRef}
-          value={brief}
-          onChange={(e) => { setBrief(e.target.value); setError(null); }}
-          onKeyDown={onEditorKeyDown}
-          onPaste={onPaste}
-          placeholder={t(mode === "existing" ? "codingAgent.planner.briefPlaceholderExisting" : "codingAgent.planner.briefPlaceholder")}
-          spellCheck
-          // Two ids for the one editor: what a new app should be, and what an
+          text={brief}
+          label={t(mode === "existing" ? "codingAgent.newNextLabel" : "codingAgent.planner.briefLabel")}
+          example={t(mode === "existing" ? "codingAgent.newNextPlaceholder" : "codingAgent.newWhatPlaceholder")}
+          boldText={t("codingAgent.planner.placeholderBold")}
+          italicText={t("codingAgent.planner.placeholderItalic")}
+          pictures={pictures}
+          uploadingLabel={t("codingAgent.planner.imageUploading")}
+          // Two ids for the one field: what a new app should be, and what an
           // existing project's next run should do.
-          data-testid={mode === "existing" ? "coding-agent-new-next" : "coding-agent-new-what"}
-          hidden={view === "preview"}
-          className="pl-text"
+          testId={mode === "existing" ? "coding-agent-new-next" : "coding-agent-new-what"}
+          onChange={typed}
+          onSubmit={create}
+          onPictures={addImages}
         />
-        {view === "preview" && (
-          <div className="pl-text pl-preview" data-testid="coding-agent-planner-preview">
-            {brief.trim() ? renderText(brief, t("chat.table")) : <p>{t("codingAgent.planner.previewEmpty")}</p>}
-          </div>
-        )}
-
-        {/* The pictures */}
-        {images.length > 0 && (
-          <ul className="pl-pictures" data-testid="coding-agent-planner-images">
-            {images.map((img, i) => (
-              <li key={img.key} data-testid="coding-agent-planner-image">
-                <button
-                  type="button"
-                  className="pl-picture"
-                  onMouseDown={keepSelection}
-                  onClick={() => edit((v, s, e) => insertText(v, s, e, imageToken(i + 1)))}
-                  title={t("codingAgent.planner.imageInsert", { n: i + 1 })}
-                  aria-label={t("codingAgent.planner.imageInsert", { n: i + 1 })}
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element -- a staged picture on the box, not a page asset */}
-                  <img src={img.previewUrl ?? (img.path ? mediaUrl(img.path) : undefined)} alt={img.name} draggable={false} className={img.uploading ? "opacity-40" : undefined} />
-                  {img.uploading && <span role="img" aria-label={t("codingAgent.planner.imageUploading")}><Icon name="" spin /></span>}
-                </button>
-                <span className="pl-number">{i + 1}</span>
-                <button
-                  type="button"
-                  className="pl-remove"
-                  onClick={() => removeImage(img.key)}
-                  aria-label={t("codingAgent.planner.imageRemove", { name: img.name })}
-                  title={t("codingAgent.planner.imageRemove", { name: img.name })}
-                  data-testid="coding-agent-planner-image-remove"
-                >
-                  <Icon name="close" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
       </div>
 
       {/* ── How it is built, and how long the brief is once that matters ── */}

@@ -1,17 +1,16 @@
 /**
  * The Create planner's text editing, kept PURE so it is testable without a
- * browser (src/components/NewAppWizardCard.tsx draws it).
+ * browser (src/components/coding/PlanField.tsx draws it).
  *
- * The planner edits Markdown in a plain textarea — what the assistant reads,
- * what the run's whole-goal window renders back, and what a paste from
- * anywhere already is — and these helpers give it the keys of a text editor:
- * a list that continues itself on Enter and ends on an empty item, Tab and
- * Shift+Tab to indent a list, a toolbar that wraps a selection or turns the
- * selected lines into a list.
+ * The planner's text IS Markdown — what the assistant reads, what the run's
+ * whole-goal window renders back, and what a paste from anywhere already is —
+ * while its field always looks like the finished page. These helpers say what
+ * each part of the text is drawn as (`planMarkup`) and give it the keys of a
+ * text editor: a list that continues itself on Enter and ends on an empty
+ * item, Tab and Shift+Tab to indent a list, bold and italics, bullets.
  *
- * Every helper takes the text and the selection and returns the new text and
- * the new selection; the component applies both. Nothing here touches the
- * DOM.
+ * Every edit takes the text and the selection and returns the new text and
+ * the new selection; the field applies both. Nothing here touches the DOM.
  */
 
 export interface EditResult {
@@ -24,6 +23,102 @@ export interface EditResult {
 const LIST_LINE = /^(\s*)([-*+]|\d{1,4}[.)])(\s+)(\[[ xX]\]\s+)?/;
 
 const INDENT = "  ";
+
+// ── The text as it is drawn ──────────────────────────────────────────────────
+
+/** A styled run inside a line. `start`..`end` is what is read; the rest are its signs, which are not drawn. */
+export interface InlineMark {
+  kind: "strong" | "em" | "code" | "link" | "image";
+  from: number;
+  to: number;
+  start: number;
+  end: number;
+}
+
+export interface LineMark {
+  from: number;
+  to: number;
+  kind: "text" | "heading" | "bullet" | "number" | "check" | "quote" | "code";
+  /** A heading's level from 1; a list item's depth from 0. */
+  level: number;
+  /** Where the line's own text starts: past its `## `, `- `, `1. `, `- [ ] ` or `> `. */
+  body: number;
+  /** A number as typed ("1."), a box's content (" " or "x"); empty for the rest. */
+  sign: string;
+  /** Outer runs before the ones inside them. */
+  inline: InlineMark[];
+}
+
+/**
+ * Code, a picture, a link, bold (`**`, `__`) and italics (`*`, `_`). A sign
+ * that opens stands before a letter, never after a backslash; a star between
+ * two digits is a sum (`5*3*2`), and an underscore inside a word is a name
+ * (`snake_case`). A space before the CLOSING sign is allowed, or a bold being
+ * typed would fall apart at every space.
+ */
+const INLINE = new RegExp([
+  /`([^`\n]+)`/u,
+  /\[image \d+\]/u,
+  /\[[^\]\n]+\]\([^)\s]+\)/u,
+  /(?<!\\)(?<!\p{N}(?=\*\*\p{N}))\*\*(?=\S)(?!\*\*)(.+?)\*\*(?!\*)/u,
+  /(?<![\\\p{L}\p{N}_])__(?=[^\s_])(.+?)__(?![\p{L}\p{N}_])/u,
+  /(?<![\\*])(?<!\p{N}(?=\*\p{N}))\*(?=[^\s*])([^*]+)\*(?!\*)/u,
+  /(?<![\\\p{L}\p{N}_])_(?=[^\s_])(.+?)_(?![\p{L}\p{N}_])/u,
+].map((r) => r.source).join("|"), "gu");
+/** A line longer than this is no sentence anyone styles: only its pictures are read. */
+const INLINE_MAX = 5_000;
+
+function inlineMarks(text: string, at: number, out: InlineMark[], picturesOnly = false): void {
+  for (const m of text.matchAll(picturesOnly || text.length > INLINE_MAX ? /\[image \d+\]/g : INLINE)) {
+    const from = at + m.index;
+    const to = from + m[0].length;
+    const [, code, stars, lines, star, line] = m;
+    if (code !== undefined) out.push({ kind: "code", from, to, start: from + 1, end: to - 1 });
+    else if (stars ?? lines) {
+      out.push({ kind: "strong", from, to, start: from + 2, end: to - 2 });
+      inlineMarks(stars ?? lines, from + 2, out);
+    } else if (star ?? line) {
+      out.push({ kind: "em", from, to, start: from + 1, end: to - 1 });
+      inlineMarks(star ?? line, from + 1, out);
+    } else if (m[0].startsWith("[image ")) out.push({ kind: "image", from, to, start: from, end: to });
+    else out.push({ kind: "link", from, to, start: from + 1, end: from + m[0].indexOf("](") });
+  }
+}
+
+/** What every line of the plan is drawn as. */
+export function planMarkup(text: string): LineMark[] {
+  let from = 0;
+  let fence = "";
+  return text.split("\n").map((line) => {
+    const mark: LineMark = { from, to: from + line.length, kind: "text", level: 0, body: from, sign: "", inline: [] };
+    from += line.length + 1;
+    const edge = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence || edge) {
+      mark.kind = "code";
+      if (!fence) fence = edge ?? "";
+      else if (edge?.startsWith(fence)) fence = "";
+      inlineMarks(line, mark.from, mark.inline, true);
+      return mark;
+    }
+    const list = LIST_LINE.exec(line);
+    const heading = list ? null : /^\s{0,3}(#{1,6})\s+/.exec(line);
+    const quote = list || heading ? null : /^\s{0,3}>(?:\s|$)/.exec(line);
+    if (list) {
+      const [, indent, marker, , box] = list;
+      mark.level = Math.min(6, Math.floor(indent.replace(/\t/g, INDENT).length / INDENT.length));
+      mark.kind = box ? "check" : /^\d/.test(marker) ? "number" : "bullet";
+      mark.sign = box ? box[1].toLowerCase() : /^\d/.test(marker) ? marker : "";
+    } else if (heading) {
+      mark.kind = "heading";
+      mark.level = heading[1].length;
+    } else if (quote) mark.kind = "quote";
+    mark.body += (list ?? heading ?? quote)?.[0].length ?? 0;
+    inlineMarks(text.slice(mark.body, mark.to), mark.body, mark.inline);
+    return mark;
+  });
+}
+
+// ── The keys ─────────────────────────────────────────────────────────────────
 
 function lineStartOf(value: string, pos: number): number {
   return value.lastIndexOf("\n", pos - 1) + 1;
@@ -98,15 +193,69 @@ export function indentLines(value: string, selectionStart: number, selectionEnd:
 }
 
 /**
- * Wrap the selection in `before`/`after` (bold, italic). With
- * nothing selected the placeholder is inserted and selected, so typing
- * replaces it.
+ * Ctrl+B and Ctrl+I: `sign` round every line's part of the selection, or off
+ * again when all of it already has it. With nothing selected the placeholder
+ * is inserted and selected, so typing replaces it; at the end of a styled run
+ * the caret steps out of it, so what is typed next is plain.
  */
-export function wrapSelection(value: string, selectionStart: number, selectionEnd: number, before: string, after: string, placeholder: string): EditResult {
-  const selected = value.slice(selectionStart, selectionEnd) || placeholder;
-  const next = value.slice(0, selectionStart) + before + selected + after + value.slice(selectionEnd);
-  const s = selectionStart + before.length;
-  return { value: next, selectionStart: s, selectionEnd: s + selected.length };
+export function toggleInline(value: string, selectionStart: number, selectionEnd: number, sign: "**" | "_", placeholder: string): EditResult {
+  const kind = sign === "**" ? "strong" : "em";
+  const lines = planMarkup(value);
+  // Inside a word an underscore is only an underscore; a star is italics there.
+  const signFor = (from: number, to: number) => (sign === "_" && (/[\p{L}\p{N}_]$/u.test(value.slice(0, from)) || /^[\p{L}\p{N}_]/u.test(value.slice(to))) ? "*" : sign);
+  // Bold and italics nest in each other; a picture, a link or code is styled whole or not at all.
+  const whole = (m: InlineMark) => m.kind !== "strong" && m.kind !== "em";
+  const edits: { from: number; to: number; insert: string }[] = [];
+  const off = (m: InlineMark) => edits.push({ from: m.from, to: m.start, insert: "" }, { from: m.end, to: m.to, insert: "" });
+
+  if (selectionStart === selectionEnd) {
+    const inside = lines.flatMap((l) => l.inline).find((m) => m.kind === kind && m.start <= selectionStart && selectionStart <= m.end);
+    const closed = lines.some((l) => (l.kind === "code" && l.from <= selectionStart && selectionStart <= l.to) || l.inline.some((m) => whole(m) && m.from < selectionStart && selectionStart < m.to));
+    if (closed) return { value, selectionStart, selectionEnd };
+    if (inside && selectionStart === inside.end) return { value, selectionStart: inside.to, selectionEnd: inside.to };
+    if (inside) off(inside);
+    else {
+      const s = signFor(selectionStart, selectionStart);
+      const at = selectionStart + s.length;
+      return { value: value.slice(0, selectionStart) + s + placeholder + s + value.slice(selectionStart), selectionStart: at, selectionEnd: at + placeholder.length };
+    }
+  } else {
+    const parts = lines.flatMap((l) => {
+      let from = Math.max(selectionStart, l.body);
+      let to = Math.min(selectionEnd, l.to);
+      while (from < to && /\s/.test(value[from])) from += 1;
+      while (to > from && /\s/.test(value[to - 1])) to -= 1;
+      if (from >= to || l.kind === "code") return [];
+      // A run half inside the selection is taken whole: its signs and the new ones must not cross.
+      for (const m of l.inline) {
+        if (m.from < to && m.to > from && (whole(m) || from < m.start || to > m.end)) { from = Math.min(from, m.from); to = Math.max(to, m.to); }
+      }
+      const own = l.inline.filter((m) => m.kind === kind && m.from < to && m.to > from);
+      return [{ from, to, own, done: own.some((m) => m.from <= from && m.to >= to) }];
+    });
+    const all = parts.every((p) => p.done);
+    for (const p of parts) {
+      if (all) p.own.forEach(off);
+      else if (!p.done) {
+        const s = signFor(p.from, p.to);
+        edits.push({ from: p.from, to: p.from, insert: s });
+        p.own.forEach(off);
+        edits.push({ from: p.to, to: p.to, insert: s });
+      }
+    }
+  }
+  let next = "";
+  let at = 0;
+  let start = selectionStart;
+  let end = selectionEnd;
+  for (const e of edits) {
+    next += value.slice(at, e.from) + e.insert;
+    at = e.to;
+    const delta = e.insert.length - (e.to - e.from);
+    if (e.from <= selectionStart) start += e.insert ? delta : -Math.min(e.to, selectionStart) + e.from;
+    if (e.from < selectionEnd) end += e.insert ? delta : -Math.min(e.to, selectionEnd) + e.from;
+  }
+  return { value: next + value.slice(at), selectionStart: start, selectionEnd: Math.max(start, end) };
 }
 
 /** What a line already starts with: a heading, a quote, a list item of any kind. */
@@ -133,9 +282,9 @@ export function toggleBullets(value: string, selectionStart: number, selectionEn
   });
   const joined = changed.join("\n");
   const next = value.slice(0, start) + joined + value.slice(end);
-  // A single empty line just turned into a marker: the caret goes after it.
+  // One line, nothing selected: the caret stays on its letter, or after the marker.
   if (selectionStart === selectionEnd && lines.length === 1) {
-    const caret = start + joined.length;
+    const caret = start + Math.max(joined.length - (end - selectionStart), LIST_LINE.exec(joined)?.[0].length ?? 0);
     return { value: next, selectionStart: caret, selectionEnd: caret };
   }
   return { value: next, selectionStart: start, selectionEnd: start + joined.length };
@@ -158,7 +307,7 @@ export function imageToken(n: number): string {
 /**
  * Renumber `[image N]` tokens after picture `removed` (1-based) is taken out:
  * the removed one's tokens go, every later one moves down by one, so the brief
- * and the strip keep naming the same pictures.
+ * and the list of pictures keep naming the same ones.
  */
 export function renumberImageTokens(brief: string, removed: number): string {
   // A removed token takes ONE space with it — the one before it, or, at the
@@ -169,4 +318,42 @@ export function renumberImageTokens(brief: string, removed: number): string {
     if (n === removed) return before ? after : "";
     return n > removed ? before + imageToken(n - 1) + after : whole;
   });
+}
+
+/**
+ * The text and its pictures as they leave the field — for the draft and for
+ * the message. In the field a picture keeps the number it was added with, so
+ * an undo brings it back; here only the ones the text names and the box has
+ * staged are left, numbered from 1 in the order they were added.
+ */
+export function settlePictures<P extends { path: string }>(text: string, pictures: readonly P[]): { text: string; pictures: P[] } {
+  let out = text;
+  const kept: P[] = [];
+  for (let i = pictures.length - 1; i >= 0; i -= 1) {
+    if (pictures[i].path && text.includes(imageToken(i + 1))) kept.unshift(pictures[i]);
+    else out = renumberImageTokens(out, i + 1);
+  }
+  return { text: out, pictures: kept };
+}
+
+/** A saved plan's text with every picture in it: one the text does not name is put at its end. */
+export function placePictures(text: string, count: number): string {
+  const loose = Array.from({ length: count }, (_, i) => imageToken(i + 1)).filter((token) => !text.includes(token));
+  return loose.length === 0 ? text : `${text}${text && !text.endsWith("\n") ? "\n" : ""}${loose.join(" ")} `;
+}
+
+/** A clipboard's HTML as plain words: a line per block, and nothing of its looks, scripts or handlers. */
+export function htmlToText(html: string): string {
+  // Parsed into a document of its own: nothing in it runs or loads.
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("script, style, template, noscript, head").forEach((el) => el.remove());
+  const words = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  while (words.nextNode()) {
+    const node = words.currentNode as Text;
+    // White space in the source is one space, but for a listing's own.
+    node.data = node.parentElement?.closest("pre") ? node.data.replace(/ /g, "\u00a0") : node.data.replace(/\s+/g, " ");
+  }
+  doc.querySelectorAll("br").forEach((el) => el.replaceWith("\n"));
+  doc.querySelectorAll("p, div, li, tr, pre, blockquote, h1, h2, h3, h4, h5, h6").forEach((el) => el.append("\n"));
+  return (doc.body.textContent ?? "").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim().replace(/\u00a0/g, " ");
 }

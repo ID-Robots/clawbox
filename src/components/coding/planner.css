@@ -17,35 +17,43 @@
 .pl-tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 6px 12px; border-bottom: 1px solid var(--k-line); }
 .pl-tools .k-btn { color: var(--k-ink-2); }
 .pl-tools .k-btn:is(:hover, [aria-pressed="true"]) { background: var(--k-over); color: var(--k-ink); }
-.pl-tools > .k-seg { margin-inline-start: auto; }
-.pl-tools > .k-seg > button { min-height: 28px; }
 .pl-strip { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 20px; border-bottom: 1px solid var(--k-line); font-size: 13px; }
 .pl-strip > .k-i { color: var(--k-ink-3); font-size: 18px; }
 .pl-strip > .k-select { width: auto; max-width: 200px; }
 .pl-grow { flex: 1; min-width: 0; color: var(--k-ink-2); }
 .pl-draw { flex: 1 1 320px; min-width: 0; display: flex; align-items: center; gap: 8px; }
 .pl-draw > .k-field { flex: 1; }
-/* The text itself is the page, not a field on it. */
-.pl-text { flex: 1; width: 100%; min-height: 0; padding: 16px 20px; border: 0; background: none; color: var(--k-ink); font-size: 14.5px; line-height: 1.6; resize: none; overflow-y: auto; }
-.pl-text[hidden] { display: none; }
-.pl .pl-text:focus-visible { outline: none; }
-.pl-text::placeholder { color: var(--k-ink-3); opacity: 1; }
-.pl-preview { color: var(--k-ink-2); font-size: 13.5px; overflow-wrap: anywhere; }
-.pl .pl-preview :is(h1, h2, h3) { margin-top: 12px; color: var(--k-ink); font-size: 14px; font-weight: 620; }
-.pl .pl-preview p { margin: 6px 0; }
-.pl-preview a { text-decoration: underline; }
-.pl-preview code { font-family: ui-monospace, "SFMono-Regular", "DejaVu Sans Mono", monospace; font-size: 12.5px; }
-.pl-preview pre { margin: 8px 0; padding: 10px; overflow-x: auto; border-radius: var(--k-r-in); background: var(--k-well); color: var(--k-ink); }
-.pl-pictures { flex: none; display: flex; flex-wrap: wrap; gap: 10px; }
-.pl .pl-pictures { padding: 10px 20px; border-top: 1px solid var(--k-line); }
-.pl-pictures > li { position: relative; }
-.pl-picture { position: relative; display: block; width: 64px; height: 64px; padding: 0; overflow: hidden; border: 0; border-radius: var(--k-r); background: var(--k-well); box-shadow: 0 0 0 1px var(--k-edge); cursor: pointer; }
-.pl-picture > img { width: 100%; height: 100%; object-fit: cover; }
-.pl-picture > span { position: absolute; inset: 0; display: grid; place-items: center; }
+/*
+ * The text itself is the page, not a field on it (PlanField). `.cm-*` are the editor's own parts;
+ * three classes deep, over the looks it brings along.
+ */
+.pl-text { flex: 1 1 0; min-height: 0; }
+.pl .pl-text .cm-editor { height: 100%; outline: none; }
+.pl .pl-text .cm-scroller { overflow-y: auto; font: inherit; font-size: 14.5px; line-height: 1.6; scrollbar-width: thin; scrollbar-color: var(--k-edge) transparent; }
+.pl .pl-text .cm-content { padding: 16px 20px; caret-color: var(--k-ink); outline: none; }
+.pl .pl-text .cm-line { padding: 0; }
+.pl .pl-text .cm-placeholder { color: var(--k-ink-3); }
+.pl .pl-text .pl-h { padding-top: 8px; font-weight: 640; line-height: 1.35; letter-spacing: -0.012em; }
+.pl .pl-text .pl-h1 { font-size: 20px; }
+.pl .pl-text .pl-h2 { font-size: 17px; }
+.pl .pl-text .pl-h3 { font-size: 15px; }
+.pl .pl-text .cm-line:first-child { padding-top: 0; }
+/* A list hangs: its sign stands left of the words, and a second line starts under them. */
+.pl .pl-text .pl-li { padding-inline-start: calc(24px * (var(--pl-depth) + 1)); }
+.pl-sign { display: inline-block; width: 24px; margin-inline-start: -24px; color: var(--k-ink-3); font-variant-numeric: tabular-nums; }
+.pl .pl-text .pl-quote { padding-inline-start: 12px; box-shadow: inset 2px 0 0 var(--k-edge); color: var(--k-ink-2); }
+.pl .pl-text .pl-code { font-family: ui-monospace, "SFMono-Regular", "DejaVu Sans Mono", monospace; font-size: 0.9em; color: var(--k-ink-2); }
+.pl-strong { font-weight: 650; }
+.pl-em { font-style: italic; }
+.pl-link { text-decoration: underline; text-underline-offset: 3px; }
+.pl-dim { color: var(--k-ink-3); }
+/* A picture in the text, small, where it was put. */
+.pl-picture { position: relative; display: inline-block; width: 64px; height: 64px; margin: 6px 4px; border-radius: var(--k-r); background: var(--k-well); box-shadow: 0 0 0 1px var(--k-edge); vertical-align: middle; }
+.pl-picture > img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+.pl-picture[data-uploading] > img { opacity: 0.4; }
+.pl-wait { position: absolute; inset: 0; margin: auto; width: 20px; height: 20px; }
 /* What stands on a picture keeps its own light words, whatever the theme. */
-.pl-number, .pl-remove { position: absolute; background: var(--k-on-picture); color: var(--k-drawn-ink); }
-.pl-number { inset-inline-start: 4px; top: 4px; padding: 0 6px; border-radius: 99px; font-size: 12px; font-weight: 600; line-height: 18px; pointer-events: none; }
-.pl .pl-remove { inset-inline-end: -7px; top: -7px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; color: var(--k-drawn-ink); cursor: pointer; }
+.pl .pl-remove { position: absolute; background: var(--k-on-picture); inset-inline-end: -7px; top: -7px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; color: var(--k-drawn-ink); cursor: pointer; }
 .pl-remove::before { content: ""; position: absolute; inset: -6px; }
 .pl-remove:hover { background: var(--k-ruby); }
 .pl-remove > .k-i { font-size: 14px; }
@@ -70,3 +78,5 @@
   .pl-switches { gap: 8px; }
   .pl-switch { gap: 5px; font-size: 12.5px; }
 }
+/* Smaller letters make a phone zoom in on the field it types in. */
+@media (pointer: coarse) { .pl .pl-text .cm-scroller { font-size: 16px; } }

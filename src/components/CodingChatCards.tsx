@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { useCodingAgentActivity, type CodingAgentActivity, type TeamActivity } from "@/lib/use-coding-agent-activity";
@@ -22,8 +23,17 @@ import { useClawdleChatCards, type ClawdleChatCardsState } from "@/lib/clawdle/u
 import ClawdleChatCard from "./ClawdleChatCard";
 import CodingAgentActivityPill, { type CodingAgentCardLabels } from "./CodingAgentActivityPill";
 import CodingTeamActivityCard, { type CodingTeamCardLabels } from "./CodingTeamActivityCard";
-import NewAppWizardCard, { DEFAULT_MAX_TASK_CHARS } from "./NewAppWizardCard";
 import PopoutWindow from "./PopoutWindow";
+
+/** With the planner's window, not with the desktop: its text field brings an editor along (coding/PlanField.tsx). */
+const NewAppWizardCard = dynamic(() => import("./NewAppWizardCard"), {
+  ssr: false,
+  loading: () => (
+    <div className="h-full flex items-center justify-center opacity-40" aria-busy="true">
+      <span className="material-symbols-rounded animate-spin" style={{ fontSize: 28 }}>progress_activity</span>
+    </div>
+  ),
+});
 
 /**
  * The chat's coding cards — ONE host for the mascot popup (ChatPopup) and the
@@ -646,7 +656,7 @@ export function NewAppCardSlot({ card }: { card: NewAppCardState }) {
           initialProject={card.options.project}
           initialTeam={card.options.team}
           attachCanvas={card.options.canvas}
-          maxTaskChars={card.maxChars ?? DEFAULT_MAX_TASK_CHARS}
+          maxTaskChars={card.maxChars ?? undefined}
           onClose={card.close}
         />
       </div>
