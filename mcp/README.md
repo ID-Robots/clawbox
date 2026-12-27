@@ -460,7 +460,7 @@ mascot for a walk of its own. It is a ring action (`mascot_move`) every open
 desktop hands to its mascot, and the desktop answers over `/setup-api/kv` under
 the two keys in `src/lib/mascot-move.ts`, so the tool says it moved only once a
 desktop did. A hidden mascot, no mascot on the page (docked chat, phone, egg) and
-no desktop open within ten seconds are plain failures. Hiding and showing stays
+no open desktop answering within a few seconds are plain failures. Hiding and showing stays
 `preferences_set` with `ui_mascot_hidden`.
 
 An app `webapp_create` or `code_project_build` puts on the desktop without an

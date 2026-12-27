@@ -438,18 +438,15 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
       const cmd = randomUUID();
       await pushUiAction({ type: "mascot_move", to, cmd });
       // Every open desktop answers for its own mascot, and one that moved is
-      // enough — so a "no" waits one more poll for another desktop's "yes".
-      const started = Date.now();
+      // enough — so a "no" still waits for another desktop's "yes".
+      const until = Date.now() + MASCOT_MOVE_WAIT_MS;
       let refused: MascotRefusal | null = null;
-      let until = started + MASCOT_MOVE_WAIT_MS;
       while (Date.now() < until) {
         await new Promise((r) => setTimeout(r, 400));
         if (await mascotAnswer(MASCOT_DONE_KEY, cmd)) return text(MASCOT_DONE[to]);
         if (refused) continue;
         const why = await mascotAnswer(MASCOT_REFUSED_KEY, cmd);
-        if (!why || why === "done") continue;
-        refused = why;
-        until = Math.min(until, Date.now() + UI_PICKUP_DELAY_MS);
+        if (why && why !== "done") refused = why;
       }
       if (refused) throw new ToolError("CONFLICT", ...MASCOT_REFUSED[refused]);
       throw new ToolError(

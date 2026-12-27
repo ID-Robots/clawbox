@@ -262,7 +262,7 @@ describe("the assistant's ui_mascot_move, on an open desktop (TASK-4068)", () =>
   });
 
   it("leaves one the tool has given up on", async () => {
-    send("left", Date.now() - 11_000);
+    send("left", Date.now() - 6_000);
     render(<ChromeDesktop />);
     await screen.findByTestId("mascot-stub");
     await act(async () => { await new Promise((r) => setTimeout(r, 2500)); });

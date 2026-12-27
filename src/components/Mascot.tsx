@@ -1386,12 +1386,15 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
    *  keyboard, because the shelf hides its own chat button while the mascot is
    *  shown — so a mascot that could only be tapped left a keyboard user with
    *  no way through it at all. */
+  const wakeSleepRef = useRef<(() => void) | null>(null)
+  const resumeNapRef = useRef<(() => void) | null>(null)
   const tapMascot = useCallback(() => {
     // Mid-stroll from the keyboard, the body is where the animation has it.
     syncWalkX()
     // Works even when sleeping.
     if (onTap) onTap(xRef.current)
-    if (isSleepingRef.current) return
+    // The press took the nap's end away (`stateTimeout`): put it back.
+    if (isSleepingRef.current) { resumeNapRef.current?.(); return }
     const sl = sassLinesRef.current; say(sl[Math.floor(Math.random() * sl.length)], 3000)
     // Restart the action loop so mascot doesn't freeze after tap
     if (stateTimeout.current) clearTimeout(stateTimeout.current)
@@ -1493,10 +1496,15 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     kv.remove(SLEEP_KEY)
     say('😤☀️', 2500)
   }, [say])
-  const wakeSleepRef = useRef<(() => void) | null>(null)
+  /** Asleep with its end taken away by a press: it sleeps on to the same moment. */
+  const resumeNap = useCallback(() => {
+    if (stateTimeout.current) clearTimeout(stateTimeout.current)
+    endSleepIn(Math.max(0, (kv.getJSON<number>(SLEEP_KEY) ?? 0) - Date.now()))
+  }, [endSleepIn])
   useEffect(() => {
     wakeSleepRef.current = wakeSleep
-  }, [wakeSleep])
+    resumeNapRef.current = resumeNap
+  }, [wakeSleep, resumeNap])
 
   /**
    * The system took the pointer away mid-press: `pointercancel` (a touch the
@@ -1526,12 +1534,8 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
       dropMascot()
       return
     }
+    if (isSleepingRef.current) { resumeNap(); return }
     if (stateTimeout.current) clearTimeout(stateTimeout.current)
-    if (isSleepingRef.current) {
-      const wakeAt = kv.getJSON<number>(SLEEP_KEY) ?? 0
-      endSleepIn(Math.max(0, wakeAt - Date.now()))
-      return
-    }
     // Held off the ground — caught mid-throw, or standing on an icon. The
     // press stopped the physics and zeroed its velocity, so let it finish the
     // fall from where it was held, the way a release would: re-arming the
@@ -1542,7 +1546,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
       return
     }
     stateTimeout.current = setTimeout(() => doActionRef.current(), 2000)
-  }, [dropMascot, endSleepIn])
+  }, [dropMascot, resumeNap])
 
   // mascotSleep — stops movement, sleeps for 10-15 min (or until dragged)
   const mascotSleep = useCallback(() => {
@@ -1576,6 +1580,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     // for it does with the chat open too.
     if (frozenRef.current && !orderRef.current) return
     if (isSleepingRef.current) return // No random actions while sleeping
+    if (draggingRef.current) return // The owner has it; letting go goes on from there
     // A frenzy owns the crab for its whole 60 s — its own rAF run, its quote
     // cycle, its jumps. `handleNewOrder` cancels the pending `stateTimeout`,
     // but not the mount's own first-action timer, so the ambient loop used to
@@ -1625,6 +1630,8 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
       physicsRAF.current = requestAnimationFrame(physicsLoop)
       return
     }
+    // Still sliding along the ground from a throw: a walk takes over from it.
+    physicsRef.current.active = false
 
     // Where the assistant sent it: an end of the lane, or the middle of the
     // screen — of what a docked chat leaves of it.
@@ -1887,12 +1894,14 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     frozenRef.current = effFrozen
     if (effFrozen) {
       // Stop all movement — stay in place
-      if (stateTimeout.current) clearTimeout(stateTimeout.current)
       orderRef.current = null
       stopFrenzy() // cancel an active frenzy, not just block new ones
-      setState('idle')
       setSpeech('')
-    } else {
+      // A nap goes on, and `stateTimeout` is its end.
+      if (isSleepingRef.current) return
+      if (stateTimeout.current) clearTimeout(stateTimeout.current)
+      setState('idle')
+    } else if (!isSleepingRef.current) {
       // Resume the action loop.
       if (stateTimeout.current) clearTimeout(stateTimeout.current)
       stateTimeout.current = setTimeout(() => doActionRef.current(), 1000)
@@ -1908,7 +1917,8 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
       if (!crabElRef.current) return
       if (draggingRef.current) { detail.answer = 'held'; return }
       detail.answer = 'done'
-      if (firstActionRef.current) clearTimeout(firstActionRef.current)
+      if (detail.to !== 'stop') kv.remove(SLEEP_KEY) // it is up, also after a reload
+      if (firstActionRef.current && !kv.get(SLEEP_KEY)) clearTimeout(firstActionRef.current)
       if (detail.to === 'stop') {
         orderRef.current = null
         // Asleep it stands already, and `stateTimeout` is the end of its nap.

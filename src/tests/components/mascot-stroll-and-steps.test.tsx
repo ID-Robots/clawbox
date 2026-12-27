@@ -473,6 +473,24 @@ describe("a standing mascot is a still picture", () => {
     expect(seen.pictures[0]).toMatch(/>Z</);
   });
 
+  it("sleeps on with the chat opened by a tap, and wakes when its nap ends", async () => {
+    kvState.store.set("clawbox-mascot-sleep", JSON.stringify(Date.now() + 10 * 60_000));
+    const { container, rerender } = await mountPet();
+    advance(500);
+    advance(5000);
+    const asleep = root(container)!.outerHTML;
+    fireEvent.pointerDown(root(container)!, { button: 0, pointerId: 1, clientX: 500, clientY: 740 });
+    fireEvent.pointerUp(root(container)!, { button: 0, pointerId: 1, clientX: 500, clientY: 740 });
+    rerender(<Mascot frozen />);
+    expect(changesOver(container, 25_000).changedAt).toEqual([]);
+    expect(root(container)!.outerHTML).toBe(asleep);
+    rerender(<Mascot />);
+    advance(9 * 60_000);
+    expect(root(container)!.outerHTML).toBe(asleep);
+    advance(40_000);
+    expect(root(container)!.outerHTML).not.toMatch(/>Z</);
+  });
+
   it("strolls about one action in five", async () => {
     let strolls = 0;
     for (let i = 0; i < 100; i++) {
@@ -690,6 +708,32 @@ describe("sent by the assistant", () => {
     vi.spyOn(Math, "random").mockReturnValue(ACTION_SHARE.waddle);
     advance(25_000);
     expect(walkingPicture(container)).toBe(false);
+  });
+
+  it("takes over from a throw that still slides along the ground", async () => {
+    const { container } = await mount();
+    advance(3000);
+    const el = root(container)!;
+    fireEvent.pointerDown(el, { button: 0, pointerId: 1, clientX: 400, clientY: 760 });
+    for (const x of [420, 520, 620]) { advance(20); fireEvent.pointerMove(el, { pointerId: 1, clientX: x, clientY: window.innerHeight - 28 }); }
+    fireEvent.pointerUp(el, { pointerId: 1, clientX: 620, clientY: window.innerHeight - 28 });
+    clock += 16; runFrame(clock);
+    clock += 16; runFrame(clock);
+    expect(order("left")).toBe("done");
+    clock += 16; runFrame(clock);
+    clock += 16; runFrame(clock);
+    // One mover: the walk; the slide's frames are over.
+    expect(liveStroll().cancelled).toBe(false);
+    expect(frames.size).toBe(0);
+  });
+
+  it("does not leave the owner's hand for the page's own first action", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(ACTION_SHARE.waddle);
+    const { container } = await mount();
+    fireEvent.pointerDown(root(container)!, { button: 0, pointerId: 1, clientX: 500, clientY: 740 });
+    const walks = animations.length;
+    advance(2100);
+    expect(animations).toHaveLength(walks);
   });
 
   it("stays clear of a docked chat", async () => {

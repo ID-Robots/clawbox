@@ -11,7 +11,7 @@ vi.mock("../../../mcp/lib/api", () => ({ apiGet, apiPost, apiTry, API_BASE: "htt
 import type { McpContext } from "../../../mcp/lib/context";
 import { captureRegistrar, type CallOutcome } from "../helpers/mcp-registrar";
 import { registerDesktopTools } from "../../../mcp/tools/desktop";
-import { MASCOT_DONE_KEY, MASCOT_REFUSED_KEY } from "@/lib/mascot-move";
+import { MASCOT_DONE_KEY, MASCOT_MOVE_FRESH_MS, MASCOT_REFUSED_KEY } from "@/lib/mascot-move";
 
 const ctx = (edition: "openclaw" | "hermes"): McpContext => ({
   edition, install: edition, appHarness: edition, profile: "full",
@@ -77,7 +77,7 @@ describe("ui_mascot_move", () => {
   }
 
   it("takes one desktop's yes over another's no, whichever came first", async () => {
-    desktops = [{ after: 300, key: MASCOT_REFUSED_KEY, why: "absent" }, { after: 2100, key: MASCOT_DONE_KEY, why: "done" }];
+    desktops = [{ after: 300, key: MASCOT_REFUSED_KEY, why: "absent" }, { after: 5900, key: MASCOT_DONE_KEY, why: "done" }];
     expect((await move("left")).out.isError).toBe(false);
     desktops = [{ after: 300, key: MASCOT_DONE_KEY, why: "done" }, { after: 310, key: MASCOT_REFUSED_KEY, why: "hidden" }];
     expect((await move("left")).out.isError).toBe(false);
@@ -89,7 +89,9 @@ describe("ui_mascot_move", () => {
       const { out, ms } = await move("right");
       expect(out.isError && out.error.message).toMatch(said);
       expect(out.isError && out.error.message).toMatch(/not move|nothing moved/);
-      expect(ms).toBeLessThan(4000);
+      // Not before every desktop that could still move it has had its time.
+      expect(ms).toBeGreaterThanOrEqual(MASCOT_MOVE_FRESH_MS + 1000);
+      expect(ms).toBeLessThan(7500);
     });
   }
 
@@ -97,7 +99,7 @@ describe("ui_mascot_move", () => {
     kv[MASCOT_DONE_KEY] = JSON.stringify({ cmd: "an older move", why: "done" });
     const { out, ms } = await move("stop");
     expect(out.isError && out.error.message).toMatch(/no open desktop answered/);
-    expect(ms).toBeGreaterThanOrEqual(10_000);
-    expect(ms).toBeLessThan(11_000);
+    expect(ms).toBeGreaterThanOrEqual(MASCOT_MOVE_FRESH_MS + 1000);
+    expect(ms).toBeLessThan(7500);
   });
 });
