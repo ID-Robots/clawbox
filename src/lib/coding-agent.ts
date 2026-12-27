@@ -13299,11 +13299,8 @@ export function resumePullRequestWatches(): void {
         if (liveFixTurnFor(run.id)) continue;
         // Nor over a round lost with its output unread: its settle, still
         // pending, would find the loop polling and never reach that guard.
-        // GitHub's auto-merge goes off with it, as the loop's own unread merge
-        // verdict turns it off; the owner's word does not wait for GitHub's answer.
         if (reviewOutputUnread(run)) {
-          trackSettleWork(reconcileAutoMerge(run.id, { refusal: "the rest of a run's output was not read after a restart", outstanding: null, early: false }));
-          settleReview(run, "needs_owner", `${REVIEW_OUTPUT_UNREAD} If GitHub's auto-merge is on for it, it may still merge by itself: check it on GitHub.`);
+          trackSettleWork(settleUnreadReview(run.id));
           continue;
         }
         run.review = { ...run.review, state: "polling", roundStartedAt: Date.now() };

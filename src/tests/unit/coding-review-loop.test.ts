@@ -528,6 +528,25 @@ describe("the review loop's watcher", () => {
     expect(github.mergePullRequest).not.toHaveBeenCalled();
   });
 
+  it("keeps the loop pending on the record until GitHub answered that its auto-merge is off, so a restart in between takes it off again (TASK-3912)", async () => {
+    let answer: (v: unknown) => void = () => {};
+    github.readAutoMergeFacts.mockResolvedValue({ state: "OPEN", draft: false, base: "beta", labels: [], mergeState: "BLOCKED", enabled: true });
+    github.disableAutoMerge.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    await boot({ coding_agent_auto_merge: true });
+    writeWithUnreadRound("working", Date.now() - 10 * 60_000);
+
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(github.disableAutoMerge).toHaveBeenCalled(); });
+    // What the next boot would find: the state it takes up here again.
+    const meanwhile = lib.getRun(RUN_ID)?.review?.state;
+    answer({ ok: true });
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); });
+
+    expect(meanwhile).toBe("working");
+    expect(lib.getRun(RUN_ID)?.pr?.autoMergeAt ?? null).toBeNull();
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+  });
+
   /** The record as its checker's settle left it: the checker's answer was not read after a restart, no pass was due. */
   function writeWithUnreadChecker(over: Record<string, unknown>, checkerUnread = true): void {
     const CHECKER_ID = "run-chkr0003";
@@ -643,7 +662,7 @@ describe("the review loop's watcher", () => {
     expect(github.mergePullRequest).not.toHaveBeenCalled();
   });
 
-  it("turns GitHub's auto-merge it armed off when a restart finds a round passed over unread, and never tells the owner the pull request is safely held", async () => {
+  it("turns GitHub's auto-merge it armed off when a restart finds a round passed over unread, before it goes to the owner", async () => {
     review.readReviewSnapshot.mockResolvedValue(snap());
     github.readAutoMergeFacts.mockResolvedValue({ state: "OPEN", draft: false, base: "beta", labels: [], mergeState: "BLOCKED", enabled: true });
     await boot({ coding_agent_auto_merge: true });
@@ -656,7 +675,8 @@ describe("the review loop's watcher", () => {
     const run = lib.getRun(RUN_ID);
     expect(run?.review?.state).toBe("needs_owner");
     expect(run?.review?.detail).toMatch(/the rest of its output was not read/);
-    expect(run?.review?.detail).toMatch(/auto-merge .*may still merge by itself: check it on GitHub/);
+    // Confirmed off, so nothing is said of it.
+    expect(run?.review?.detail).not.toMatch(/auto-merge/);
     expect(review.readReviewSnapshot).not.toHaveBeenCalled();
     expect(github.mergePullRequest).not.toHaveBeenCalled();
   });
