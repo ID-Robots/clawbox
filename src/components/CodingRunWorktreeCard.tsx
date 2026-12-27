@@ -1,7 +1,7 @@
 "use client";
 
 import { useT } from "@/lib/i18n";
-import { BTN_SECONDARY } from "./coding-agent-ui";
+import { Button, Row, Status } from "./kit";
 import type { MergeHomeBlocker } from "@/lib/coding-run-worktree";
 
 /**
@@ -98,40 +98,14 @@ export default function CodingRunWorktreeCard({
       });
 
   return (
-    <div
-      className="flex items-center gap-2 flex-wrap py-1"
-      data-testid="coding-agent-run-worktree"
-      data-state={merged ? "merged" : pullRequestOpen ? "pull_request" : result?.reason ?? "unknown"}
-      data-on-disk={onDisk || undefined}
+    <Row
+      icon="account_tree" wrap testId="coding-agent-run-worktree"
+      data={{ "data-state": merged ? "merged" : pullRequestOpen ? "pull_request" : result?.reason ?? "unknown", "data-on-disk": onDisk ? "true" : undefined }}
+      label={<>{sentence}{merged && result?.commit && <> <code className="k-mono k-small">{shortSha(result.commit)}</code></>}</>}
+      help={onDisk ? t("codingAgent.worktreeOnDisk") : undefined}
     >
-      <span
-        className={`material-symbols-rounded shrink-0 ${unmerged ? "text-amber-400" : "text-[var(--text-muted)]"}`}
-        style={{ fontSize: 16 }}
-        aria-hidden="true"
-      >
-        account_tree
-      </span>
-      <p className="text-[11px] text-[var(--text-secondary)] break-words flex-1 min-w-[12rem]">
-        {sentence}
-        {merged && result?.commit && (
-          <>
-            {" "}
-            <code className="font-mono text-[10px] text-[var(--text-muted)]">{shortSha(result.commit)}</code>
-          </>
-        )}
-        {onDisk && <> {t("codingAgent.worktreeOnDisk")}</>}
-      </p>
-      {onDisk && (
-        <button
-          type="button"
-          onClick={onRemove}
-          disabled={busy}
-          data-testid={`coding-agent-worktree-remove-${runId}`}
-          className={`${BTN_SECONDARY} ml-auto`}
-        >
-          {t("codingAgent.worktreeRemove")}
-        </button>
-      )}
-    </div>
+      {unmerged && !onDisk && <Status tone="warn">{t("codingAgent.app.notIn")}</Status>}
+      {onDisk && <Button small busy={busy} onClick={onRemove} testId={`coding-agent-worktree-remove-${runId}`}>{t("codingAgent.worktreeRemove")}</Button>}
+    </Row>
   );
 }

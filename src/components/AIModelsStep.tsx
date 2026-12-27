@@ -33,6 +33,9 @@ import { chatgptReferenceProvider } from "@/lib/chatgpt-subscription";
 import { useProviderCatalog } from "@/hooks/useProviderCatalog";
 import { HeaderDropdown, type HeaderDropdownOption } from "./HeaderDropdown";
 import { ButtonSpinner } from "./ButtonSpinner";
+import AIProviderIcon from "./AIProviderIcon";
+import DeviceCodeCard from "./DeviceCodeCard";
+import { Button, ButtonLink, Buttons, Field, InKit, Loading, Note, Row, SecretField, Segments, Status, Steps, Verdict } from "./kit";
 import { ConfiguringOverlay, CONFIGURING_STEP_DELAYS, GENERIC_CONFIGURING_STEP_KEYS } from "./ConfiguringOverlay";
 import ClawboxAiProviderRow from "./ClawboxAiProviderRow";
 import ProviderRadioRow from "./ProviderRadioRow";
@@ -57,7 +60,10 @@ import {
 interface AIModelsStepProps {
   onNext?: () => void;
   embedded?: boolean;
-  onConfigured?: () => void;
+  /** Settings only: the AI is connected, with the box's own word on it. */
+  onConfigured?: (said: { type: "success" | "info"; message: string }) => void;
+  /** Settings only: an AI is chosen (its own page is up) or not (the list is). */
+  onChoosing?: (chosen: boolean) => void;
   providerIds?: string[];
   defaultProviderId?: string;
   currentProviderId?: string | null;
@@ -76,6 +82,8 @@ interface AIModelsStepProps {
   providerSelectionRequest?: number;
   title?: string;
   description?: string;
+  /** Start with every provider to choose from, not only the recommended one: Settings opens this to add another. */
+  startExpanded?: boolean;
   configureScope?: "primary" | "local";
   testId?: string;
 }
@@ -332,6 +340,8 @@ export default function AIModelsStep({
   providerSelectionRequest = 0,
   title,
   description,
+  startExpanded = false,
+  onChoosing,
   configureScope = "primary",
   testId = "setup-step-ai-models",
 }: AIModelsStepProps) {
@@ -398,7 +408,7 @@ export default function AIModelsStep({
   const [authMode, setAuthMode] = useState<AuthMode>(
     () => allowedProviders.find((provider) => provider.id === resolvedDefaultProvider)?.authOptions[0]?.mode ?? "local",
   );
-  const [showMoreProviders, setShowMoreProviders] = useState(false);
+  const [showMoreProviders, setShowMoreProviders] = useState(startExpanded);
   const [availableOAuth, setAvailableOAuth] = useState<string[] | null>(null);
   // Device edition — on a Hermes edition this step doesn't apply (Hermes manages
   // its own providers/models), so we show a short Hermes panel instead.
@@ -580,29 +590,6 @@ export default function AIModelsStep({
       : null;
   }, [statusById]);
 
-  // "Change model" sends the customer to the model picker they already know
-  // rather than growing a second one in the hero. Bumped as a counter, not a
-  // boolean, so pressing it again re-scrolls after they have clicked away.
-  const [focusModelRequest, setFocusModelRequest] = useState(0);
-  // The last request this effect actually landed. The counter never returns to
-  // zero, and the effect has to watch the row/catalog/picker state because the
-  // picker is not in the DOM until all three have settled — so without this,
-  // every later click on ANY provider row would re-run the effect, scroll the
-  // page and steal focus into that provider's model field, long after the one
-  // "Change model" press that asked for it.
-  const handledFocusRequestRef = useRef(0);
-  useEffect(() => {
-    if (!focusModelRequest) return;
-    if (handledFocusRequestRef.current === focusModelRequest) return;
-    // Re-runs as the row switches and its catalog lands, because the picker
-    // does not exist in the DOM until both have happened. The request is only
-    // marked handled once the element is really there, so the retry survives.
-    const el = document.getElementById("ai-provider-model");
-    if (!el) return;
-    handledFocusRequestRef.current = focusModelRequest;
-    el.scrollIntoView({ block: "center", behavior: "smooth" });
-    el.focus();
-  }, [focusModelRequest, selectedProvider, activeCatalog, modelPickerOpen]);
 
   useEffect(() => {
     if (!activeCatalog || !selectedProvider) {
@@ -1312,21 +1299,6 @@ export default function AIModelsStep({
     setShowMoreProviders(false);
     syncProviderSelection(id);
   }, [syncProviderSelection]);
-
-  /**
-   * The hero's one action. It selects the default provider's row (so the row's
-   * own controls, including the model picker, are on screen), forces that
-   * picker open past its one-line summary, and scrolls to it.
-   *
-   * Every step of that is something the customer can already do by hand; the
-   * button just does it in one gesture. Nothing is saved and no default moves.
-   */
-  const changeModel = useCallback(() => {
-    if (!defaultRow) return;
-    selectProvider(defaultRow.id);
-    setModelPickerOpen(true);
-    setFocusModelRequest((n) => n + 1);
-  }, [defaultRow, selectProvider]);
 
   const saveProviderConfig = useCallback(async (payload: Record<string, unknown>) => {
     saveControllerRef.current?.abort();
@@ -2072,7 +2044,7 @@ export default function AIModelsStep({
           onClick={startDeviceAuth}
           className={PRIMARY_ACTION_CLASS}
         >
-          {embedded ? currentDevice.button : selectedConnectLabel}
+          {selectedConnectLabel}
         </button>
       ) : (
         <div>
@@ -2166,7 +2138,7 @@ export default function AIModelsStep({
           onClick={startOAuth}
           className={PRIMARY_ACTION_CLASS}
         >
-          {embedded ? currentOAuth.button : selectedConnectLabel}
+          {selectedConnectLabel}
         </button>
       ) : (
         <div>
@@ -2232,11 +2204,11 @@ export default function AIModelsStep({
     // not is how a non-fatal failure stays invisible. Amber, not green.
     const settled: { type: "success" | "info"; message: string } = saveWarning
       ? { type: "info", message: saveWarning }
-      : { type: "success", message: t("ai.configured") };
+      : { type: "success", message: embedded ? t("set.connect.done", { name: configuringState?.provider === "clawai" ? "ClawBox AI" : PROVIDERS.find((p) => p.id === configuringState?.provider)?.name ?? "AI" }) : t("ai.configured") };
     if (embedded) {
       setConfiguringState(null);
       setStatus(settled);
-      onConfigured?.();
+      onConfigured?.(settled);
     } else if (onNext) {
       // The wizard advances off this step, so nothing rendered here survives
       // the transition. The device-auth card it lands on has no manual
@@ -2271,7 +2243,7 @@ export default function AIModelsStep({
       setConfiguringState(null);
       setStatus(settled);
     }
-  }, [embedded, onNext, onConfigured, saveWarning, t]);
+  }, [embedded, configuringState?.provider, onNext, onConfigured, saveWarning, t]);
 
   useEffect(() => {
     if (!configuringState?.completed) return;
@@ -2307,8 +2279,160 @@ export default function AIModelsStep({
   const shouldShowMoreProviders = providerListCollapsed;
   const resolvedTitle = title ?? t("ai.title");
   const resolvedDescription = description ?? t("ai.description");
-  const Title = embedded ? "h2" : "h1";
-  const embeddedConnectLabel = t("settings.connect");
+
+  /** The other way in to the same AI: whatever the first had begun is dropped. */
+  const pickAuth = (mode: AuthMode) => {
+    if (selected?.id === "clawai") {
+      stopClawaiLogin();
+      resetClawaiLogin();
+    } else {
+      stopPolling();
+      oauthStartControllerRef.current?.abort();
+      tryCloseOAuthWindow(oauthWindowRef);
+      setModelTouched(false);
+      setOauthStarted(false);
+      setOauthUrl(null);
+      setAuthCode("");
+      setDeviceCode(null);
+      setDeviceUrl(null);
+    }
+    setAuthMode(mode);
+    setApiKey("");
+    setShowKey(false);
+    setStatus(null);
+  };
+
+  // Settings: first the list, then the page of the one that was chosen. The
+  // heading of what is on screen takes the focus when that changes.
+  const choosing = !(selectedInList && providerListCollapsed) && baseProviders.length > 1;
+  const stepRef = useRef<HTMLDivElement>(null);
+  const wasChoosing = useRef(choosing);
+  useEffect(() => {
+    if (!embedded || edition === "hermes") return;
+    onChoosing?.(!choosing);
+    if (wasChoosing.current !== choosing) stepRef.current?.focus();
+    wasChoosing.current = choosing;
+  }, [embedded, edition, choosing, onChoosing]);
+
+  /** Settings: how the chosen AI is connected. One orange button at any moment. */
+  const connectInKit = () => {
+    if (!selected || !activeAuth) return null;
+    const isClawai = selected.id === "clawai";
+    const connect = (onClick: () => void, busy: boolean, ready: boolean) => <Buttons><Button kind="main" busy={busy} disabled={!ready} onClick={onClick}>{busy ? t("connecting") : t("settings.connect")}</Button></Buttons>;
+    if (isSubscription) {
+      if (isClawai) return <ClawboxAiDeviceLogin deviceCode={clawaiLogin.deviceCode} verificationUrl={clawaiLogin.verificationUrl} polling={clawaiLogin.polling} busy={saving} onStart={() => { void startClawaiLogin(); }} />;
+      if (selected.id === "xai") return <XaiSignInPanel t={t} startLabel={t("ai.xaiSignInButton")} onSignedIn={() => void saveOAuthToken({})} />;
+      if (useDeviceAuth) {
+        return deviceCode && deviceUrl
+          ? <><DeviceCodeCard code={deviceCode} verificationUrl={deviceUrl} polling={devicePolling && !deviceSaving} onNewCode={startDeviceAuth} />{deviceSaving && <Status tone="busy" live>{t("ai.authorizedConnecting")}</Status>}</>
+          : <><p>{currentDevice.description}</p><Buttons><Button kind="main" onClick={startDeviceAuth}>{currentDevice.button}</Button></Buttons></>;
+      }
+      if (oauthStarted) {
+        return (
+          <>
+            <Steps>{currentOAuth.steps.map((step) => <li key={step}>{step}</li>)}</Steps>
+            <Field id="oauth-auth-code" label={currentOAuth.inputLabel} value={authCode} placeholder={currentOAuth.inputPlaceholder} spellCheck={false} autoComplete="off" onChange={(e) => setAuthCode(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") exchangeCode(); }} />
+            <Buttons>
+              <Button kind="main" busy={exchanging} disabled={!authCode.trim()} onClick={exchangeCode}>{exchanging ? t("connecting") : t("settings.connect")}</Button>
+              {oauthUrl && <ButtonLink kind="quiet" icon="open_in_new" href={oauthUrl}>{t("ai.openAuthPage")}</ButtonLink>}
+              <Button kind="quiet" onClick={startOAuth}>{t("ai.restartAuth")}</Button>
+            </Buttons>
+          </>
+        );
+      }
+      const listed = selectedProvider === "anthropic" && listAccountLabel;
+      return (
+        <>
+          {listed && (
+            <Note live={false} testId="ai-anthropic-use-list-account" action={<Button kind="main" onClick={() => void chatOnListAccount()}>{t("settings.anthropicAccounts.chatFromList", { label: listAccountLabel })}</Button>}>
+              {t("settings.anthropicAccounts.chatFromListHint", { label: listAccountLabel })}
+            </Note>
+          )}
+          <p>{listed ? t("settings.anthropicAccounts.chatFromListOther") : currentOAuth.description}</p>
+          <Buttons><Button kind={listed ? "key" : "main"} onClick={startOAuth}>{currentOAuth.button}</Button></Buttons>
+        </>
+      );
+    }
+    return (
+      <>
+        <SecretField id={isClawai ? "clawai-portal-token" : "ai-api-key"} label={isClawai ? t("set.connect.clawaiKey") : t("set.connect.key", { name: selected.name })} show={t("login.showKey")} hide={t("login.hideKey")} value={apiKey} placeholder={isClawai ? t("ai.pastePortalToken") : activeAuth.placeholder}
+          help={isClawai ? t("set.connect.clawaiKeyHelp") : <>{activeAuth.hint}{selected.id === "xai" && <> {t("ai.xaiReplacesSignIn")}</>}</>}
+          onChange={(e) => { setApiKey(e.target.value); if (status?.type === "error") setStatus(null); }} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void saveModel(); } }} />
+        <Buttons>
+          <Button kind="main" busy={saving} disabled={isClawai && !apiKey.trim()} onClick={saveModel}>{saving ? t("connecting") : t("settings.connect")}</Button>
+          {(isClawai || activeAuth.tokenUrl) && <ButtonLink kind="quiet" icon="open_in_new" href={isClawai ? PORTAL_LOGIN_URL : activeAuth.tokenUrl}>{isClawai ? t("ai.clawboxPortal") : activeAuth.tokenUrlLabel === "Get API Key" ? t("ai.getApiKey") : t("ai.getToken")}</ButtonLink>}
+        </Buttons>
+      </>
+    );
+  };
+
+  /** Settings: which of this AI's models answers. The usual one is already picked, so it is one line until "Change". */
+  const modelInKit = () => {
+    if (!activeCatalog || !selected || selected.id === "clawai") return null;
+    const now = activeCatalog.models.find((option) => option.id === effectiveModelId)?.label || effectiveModelId || activeCatalog.defaultModelId;
+    const open = modelPickerOpen || useCustomModel;
+    return (
+      <>
+        <Row label={t("ai.model")} help={now}><Button small kind="quiet" aria-label={`${t("ai.model")}: ${now}. ${t("ai.modelChange")}`} aria-expanded={open} onClick={() => { setModelPickerOpen(!open); if (open) setUseCustomModel(false); }}>{t("ai.modelChange")}</Button></Row>
+        {open && (
+          <div className="k-pad">
+            {useCustomModel
+              ? <Field id="ai-provider-model" label={t("ai.model")} quiet value={customModelId} spellCheck={false} autoComplete="off" placeholder={selected.id === "openrouter" ? "org/model-id (e.g. mistralai/mistral-large)" : `model-id (e.g. ${activeCatalog.defaultModelId})`} onChange={(e) => { setModelTouched(true); setCustomModelId(e.target.value); }} />
+              : <HeaderDropdown id="ai-provider-model" variant="field" hermes={edition === "hermes"} ariaLabel={t("ai.model")} value={effectiveModelId} options={modelOptions} onChange={(id) => { setModelTouched(true); setSelectedModelId(id); }} />}
+            {hasBlockedModel && !useCustomModel && <p className="k-small">{t("ai.modelSubscriptionNote")}</p>}
+            <p className="k-small">{t(selected.id === "openrouter" ? "ai.modelHelpOpenRouter" : "ai.modelHelp")}</p>
+            {activeCatalog.allowCustom && <Buttons><Button small kind="quiet" onClick={() => { setModelTouched(true); setUseCustomModel((value) => !value); }}>{t(useCustomModel ? "ai.modelCuratedToggle" : "ai.modelCustomToggle")}</Button></Buttons>}
+          </div>
+        )}
+      </>
+    );
+  };
+
+  if (embedded && edition === null) return <div data-testid={testId}><Loading label={t("ai.loadingPanel")} rows={4} /></div>;
+  if (embedded && edition !== "hermes") {
+    const said = status && (status.message === FREE_PLAN_NOT_ACTIVATED_TEXT ? { ...status, message: <>{t(FREE_PLAN_NOT_ACTIVATED_KEY)} <a className="k-link" href={PORTAL_DASHBOARD_URL} target="_blank" rel="noopener noreferrer">{PORTAL_DASHBOARD_URL}</a></> } : status);
+    const nameOf = (id: string) => (id === "clawai" ? "ClawBox AI" : PROVIDERS.find((p) => p.id === id)?.name ?? "AI");
+    return (
+      <InKit value={true}>
+        <div data-testid={testId} ref={stepRef} tabIndex={-1} style={{ outline: "none" }}>
+          {configuringState && (
+            <ConfiguringOverlay provider={configuringState.provider} providerName={nameOf(configuringState.provider)} steps={getStepsForKind(configuringState.kind)} phase={configuringState.phase}
+              detail={configuringState.detail} progressPercent={configuringState.progressPercent} completed={configuringState.completed} taskId={configuringState.taskId} t={t} />
+          )}
+          {/* Hidden, not taken away, while the box connects: a failure comes back to what was typed. */}
+          <div hidden={!!configuringState} className="set-stack">
+            {choosing || !selected ? (
+              <ul className="k-plate" aria-label={t("settings.providers.radioGroupLabel")}>
+                {baseProviders.map((provider) => (
+                  <li key={provider.id}>
+                    {provider.id === "clawai"
+                      ? <ClawboxAiProviderRow radioName="ai-provider" selected={false} onSelect={() => selectProvider("clawai")} statusSlot={rowStatus("clawai")} />
+                      : <ProviderRadioRow radioName="ai-provider" value={provider.id} selected={false} onSelect={() => selectProvider(provider.id)} name={provider.name} description={providerDesc[provider.id] ?? provider.description} statusSlot={rowStatus(provider.id)} />}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="k-plate" data-testid={`ai-connect-${selected.id}`}>
+                <Row wrap mark={<AIProviderIcon provider={selected.id} size={34} />} label={<h3 className="k-say">{nameOf(selected.id)}</h3>} help={selected.id === "clawai" ? undefined : providerDesc[selected.id] ?? selected.description} value={rowStatus(selected.id) ?? undefined}>
+                  {baseProviders.length > 1 && <Button small kind="quiet" onClick={() => setShowMoreProviders(true)}>{t("set.connect.other")}</Button>}
+                </Row>
+                {selected.id === "clawai" && <ClawboxAiPlanPicker tier={clawaiTier} onTierChange={persistClawaiTier} planKnown={clawaiPlanKnown} />}
+                <div className="k-pad set-connect">
+                  {effectiveAuthOptions.length > 1 && (
+                    <Segments label={t("set.connect.how")} value={currentAuthMode} onPick={pickAuth}
+                      options={effectiveAuthOptions.map((opt) => ({ id: opt.mode, label: t(opt.mode === "subscription" ? "set.connect.withAccount" : "set.connect.withKey") }))} />
+                  )}
+                  {connectInKit()}
+                  {said && <div ref={statusRef}><Verdict said={said} /></div>}
+                </div>
+                {modelInKit()}
+              </div>
+            )}
+          </div>
+        </div>
+      </InKit>
+    );
+  }
 
   // Edition resolves asynchronously (see the /harness/active effect above).
   // Until it lands, render a NEUTRAL skeleton rather than the OpenClaw
@@ -2328,7 +2452,7 @@ export default function AIModelsStep({
   // branches use for their selected-provider controls.
   if (edition === null || (wizardScope && wizardEngine === undefined)) {
     return (
-      <div className={`w-full ${embedded ? "" : "max-w-[520px]"}`} data-testid={testId}>
+      <div className="w-full max-w-[520px]" data-testid={testId}>
         <div className="card-surface rounded-[var(--r-3)] p-5 sm:p-8" role="status" aria-busy="true">
           <span className="sr-only">{t("ai.loadingPanel")}</span>
           <div aria-hidden="true" className="animate-pulse">
@@ -2363,7 +2487,7 @@ export default function AIModelsStep({
     return (
       <div className="w-full max-w-[520px]" data-testid={testId}>
         <div className="card-surface rounded-[var(--r-3)] p-5 sm:p-8">
-          <Title className="text-[length:var(--t-6)] leading-[1.15] font-bold font-display mb-2">{resolvedTitle}</Title>
+          <h1 className="text-[length:var(--t-6)] leading-[1.15] font-bold font-display mb-2">{resolvedTitle}</h1>
           <p className="text-[length:var(--t-4)] leading-[1.6] text-[var(--text-secondary)] mb-6">{resolvedDescription}</p>
           <div role="radiogroup" aria-label={t("settings.providers.radioGroupLabel")} className="border border-[var(--border-subtle)] rounded-[var(--r-1)] bg-[var(--bg-deep)]/50 overflow-hidden">
             <div
@@ -2447,6 +2571,8 @@ export default function AIModelsStep({
   if (edition === "hermes" && configureScope !== "local") {
     return <HermesProviderConfig
       embedded={embedded}
+      onChoosing={onChoosing}
+      onConfigured={onConfigured}
       onNext={onNext}
       testId={testId}
       // The wizard's heading and intro, so step 4 reads alike on both editions;
@@ -2460,7 +2586,7 @@ export default function AIModelsStep({
   }
 
   return (
-    <div className={`w-full ${embedded ? "" : "max-w-[520px]"}`} data-testid={testId}>
+    <div className="w-full max-w-[520px]" data-testid={testId}>
       <div className="card-surface rounded-[var(--r-3)] p-5 sm:p-8 relative overflow-hidden">
         {configuringState && (
           <ConfiguringOverlay
@@ -2477,12 +2603,9 @@ export default function AIModelsStep({
         )}
         {/* Hide form content when configuring overlay is shown */}
         <div className={configuringState ? "invisible h-0 overflow-hidden" : ""}>
-        {/* Embedded in Settings this card is one panel among several and the
-            window around it owns the page's h1, so the title drops a level
-            rather than making the document claim two titles. */}
-        <Title className="text-[length:var(--t-6)] leading-[1.15] font-bold font-display mb-2">
+        <h1 className="text-[length:var(--t-6)] leading-[1.15] font-bold font-display mb-2">
           {resolvedTitle}
-        </Title>
+        </h1>
         <p className="text-[length:var(--t-4)] leading-[1.6] text-[var(--text-secondary)] mb-6">
           {resolvedDescription}
         </p>
@@ -2496,19 +2619,6 @@ export default function AIModelsStep({
           <ProviderDefaultHero
             row={defaultRow}
             model={currentModel ?? ""}
-            // "Change model" scrolls to the model picker — which exists only
-            // for a provider this panel has a row AND a catalog for, and only
-            // in Settings (picking a default model is a post-setup concern the
-            // wizard deliberately hides). An action that cannot land anywhere
-            // is worse than no action, so it is simply not offered otherwise.
-            onChangeModel={
-              embedded
-              && baseProviders.some((provider) => provider.id === defaultRow.id)
-              && isCatalogProvider(defaultRow.id)
-              && defaultRow.id !== "clawai"
-                ? changeModel
-                : undefined
-            }
           />
         )}
 
@@ -2620,21 +2730,7 @@ export default function AIModelsStep({
                   <button
                     type="button"
                     key={opt.mode}
-                    onClick={() => {
-                      stopPolling();
-                      oauthStartControllerRef.current?.abort();
-                      tryCloseOAuthWindow(oauthWindowRef);
-                      setAuthMode(opt.mode);
-                      setModelTouched(false);
-                      setApiKey("");
-                      setShowKey(false);
-                      setStatus(null);
-                      setOauthStarted(false);
-                      setOauthUrl(null);
-                      setAuthCode("");
-                      setDeviceCode(null);
-                      setDeviceUrl(null);
-                    }}
+                    onClick={() => pickAuth(opt.mode)}
                     className={`flex-1 min-h-[40px] px-2 rounded-[var(--r-1)] text-[length:var(--t-4)] font-semibold transition-colors duration-[var(--d-2)] ease-[var(--ease-standard)] cursor-pointer border-none ${
                       authMode === opt.mode
                         ? "bg-[var(--fill-3)] text-[var(--text-primary)]"
@@ -2738,14 +2834,7 @@ export default function AIModelsStep({
                   <button
                     type="button"
                     key={opt.mode}
-                    onClick={() => {
-                      stopClawaiLogin();
-                      resetClawaiLogin();
-                      setAuthMode(opt.mode);
-                      setApiKey("");
-                      setShowKey(false);
-                      setStatus(null);
-                    }}
+                    onClick={() => pickAuth(opt.mode)}
                     className={`flex-1 min-h-[40px] px-2 rounded-[var(--r-1)] text-[length:var(--t-4)] font-semibold transition-colors duration-[var(--d-2)] ease-[var(--ease-standard)] cursor-pointer border-none ${
                       authMode === opt.mode
                         ? "bg-[var(--fill-3)] text-[var(--text-primary)]"
@@ -2835,7 +2924,7 @@ export default function AIModelsStep({
                 className={PRIMARY_ACTION_CLASS}
               >
                 {saving && ButtonSpinner}
-                {saving ? (embedded ? t("connecting") : t("ai.configuring")) : embedded ? embeddedConnectLabel : selectedConnectLabel}
+                {saving ? t("ai.configuring") : selectedConnectLabel}
               </button>
             ) : (
               /* Subscription tab drives its own button via the device-auth
@@ -2859,7 +2948,7 @@ export default function AIModelsStep({
                   className={PRIMARY_ACTION_CLASS}
                 >
                   {exchanging && ButtonSpinner}
-                  {exchanging ? t("connecting") : embedded ? embeddedConnectLabel : selectedConnectLabel}
+                  {exchanging ? t("connecting") : selectedConnectLabel}
                 </button>
               )
             )
@@ -2871,17 +2960,17 @@ export default function AIModelsStep({
               className={PRIMARY_ACTION_CLASS}
             >
               {saving && ButtonSpinner}
-              {saving ? t("connecting") : embedded ? embeddedConnectLabel : selectedConnectLabel}
+              {saving ? t("connecting") : selectedConnectLabel}
             </button>
           )}
         </div>
-        {!embedded && backToEngine && (
+        {backToEngine && (
           // With an engine connected the local choice IS the engine: the
           // llama.cpp skip below would install and start the very runtime the
           // engine replaces (and its configure is refused while it is selected).
           <div className="mt-3 text-center">{backToEngine}</div>
         )}
-        {!embedded && !(wizardScope && wizardEngine) && (
+        {!(wizardScope && wizardEngine) && (
           <div className="mt-3 text-center">
             <button
               type="button"

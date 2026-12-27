@@ -124,7 +124,7 @@ function mockStore(opts: {
 
 async function openBrowseTab() {
   render(<HermesSkillsStore />);
-  const tab = await screen.findByTestId("skill-tab-browse");
+  const tab = await screen.findByTestId("hermes-skills-store-nav-browse");
   await act(async () => {
     fireEvent.click(tab);
   });
@@ -151,7 +151,7 @@ async function installFromBrowse(announced = "skills.liveInstallFailed") {
 async function removeFromInstalled(announced = "skills.liveRemoveFailed") {
   render(<HermesSkillsStore />);
   await act(async () => {
-    fireEvent.click(await screen.findByTestId("skill-tab-installed"));
+    fireEvent.click(await screen.findByTestId("hermes-skills-store-nav-installed"));
   });
   const remove = (await screen.findAllByRole("button", { name: bgCopy("skills.remove") }))[0];
   await act(async () => {
@@ -530,8 +530,7 @@ describe("TASK-658: a refusal the owner can undo says so", () => {
     // Amber, not the red failure chrome around a sentence that says the
     // outcome is not known.
     const line = screen.getByText(bgCopy("skills.installUnknownOutcome", { name: "PDF Tools" }));
-    expect(line.className).toContain("text-amber-400");
-    expect(line.className).not.toContain("text-red-400");
+    expect(line.getAttribute("data-tone")).toBe("warn");
   });
 
   it("an unproven removal is not painted as a failure, and re-reads the list it points at", async () => {
@@ -555,7 +554,7 @@ describe("TASK-658: a refusal the owner can undo says so", () => {
     await removeFromInstalled("skills.liveRemoveUnknown");
 
     const line = screen.getByText(bgCopy("skills.uninstallUnknownOutcome", { name: "pdf-tools" }));
-    expect(line.className).toContain("text-amber-400");
+    expect(line.getAttribute("data-tone")).toBe("warn");
     expect(screen.queryByText(bgCopy("skills.uninstallFailed"))).toBeNull();
     await waitFor(() => expect(installedReads).toBeGreaterThan(1));
   });

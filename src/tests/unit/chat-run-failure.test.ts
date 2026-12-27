@@ -531,7 +531,7 @@ describe("a reply another model wrote", () => {
     ledger.observe(fallbackSummary);
     const note = describeFallbackReply(ledger.settle(finalFrame));
     expect(note).toBe(
-      "This reply came from deepseek-v4-flash, not gpt-6-astra: OpenAI did not accept this box's sign-in for gpt-6-astra (“Incorrect API key provided”). Reconnect it in Settings, under Providers, to get gpt-6-astra back.",
+      "This reply came from deepseek-v4-flash, not gpt-6-astra: OpenAI did not accept this box's sign-in for gpt-6-astra (“Incorrect API key provided”). Reconnect it in Settings, under AI, to get gpt-6-astra back.",
     );
     expect(note).not.toMatch(/claw_|765e|platform\.openai\.com|cf-ray|request id/);
   });

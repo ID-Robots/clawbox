@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { copyToClipboard } from "@/lib/clipboard";
+import { Button, ButtonLink, Buttons, Note, Status, useInKit } from "./kit";
 
 /**
  * The xAI (Grok) Subscription tab: a SuperGrok / X Premium sign-in.
@@ -224,6 +225,34 @@ export default function XaiSignInPanel({
       setTimeout(() => { if (mounted.current) setCopied(false); }, 1500);
     }
   }, []);
+
+  const inKit = useInKit();
+  if (inKit) {
+    const stopButton = <Button kind="quiet" onClick={() => void cancel()} disabled={cancelling}>{t("cancel")}</Button>;
+    return (
+      <div className="set-stack" data-testid="xai-sign-in">
+        {state.kind !== "pending" && <><p>{t("ai.xaiSignInDesc")}</p><p className="k-small">{t("ai.xaiReplacesKey")}</p></>}
+        {state.kind === "failed" && <Note tone="bad" title={state.detail}>{state.output && <pre className="k-mono" style={{ whiteSpace: "pre-wrap" }}>{state.output}</pre>}</Note>}
+        {(state.kind === "idle" || state.kind === "failed") && <Buttons><Button kind="main" onClick={() => void start()}>{state.kind === "failed" ? t("ai.getNewCode") : startLabel}</Button></Buttons>}
+        {state.kind === "starting" && <Buttons><Status tone="busy" live>{t("ai.xaiSignInStarting")}</Status>{stopButton}</Buttons>}
+        {state.kind === "pending" && (
+          <>
+            <p>{t(state.userCode ? "set.connect.codeHow" : "ai.xaiSignInNoCode")}</p>
+            {state.userCode && (
+              <div className="set-code">
+                <span className="k-mono" data-testid="xai-user-code">{state.userCode}</span>
+                <Button small kind="quiet" icon={copied ? "check" : "content_copy"} onClick={() => void copyCode(state.userCode!)}>{copied ? t("copied") : t("copy")}</Button>
+              </div>
+            )}
+            <Buttons>{state.verificationUrl && <ButtonLink kind="main" icon="open_in_new" href={state.verificationUrl}>{t("set.connect.openPage")}</ButtonLink>}{stopButton}</Buttons>
+            {cancelFailed && <Note tone="bad">{t("ai.xaiCancelFailed")}</Note>}
+            <p className="k-small"><Status tone="busy">{t("ai.waitingAuth")}</Status> {state.userCode && t("ai.xaiCodeExpires", { minutes: state.expiresInMinutes })}</p>
+            {state.verificationUrl && <p className="k-small k-mono">{state.verificationUrl}</p>}
+          </>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div data-testid="xai-sign-in">

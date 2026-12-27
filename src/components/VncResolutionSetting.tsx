@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
+import { Button, Dialog, Row, Select } from "./kit";
 import { DEFAULT_VNC_RESOLUTION, VNC_RESOLUTIONS, isVncResolution, type VncResolution } from "@/lib/vnc-resolution";
 
 const ENDPOINT = "/setup-api/vnc/resolution";
@@ -24,7 +25,7 @@ async function fetchSavedResolution(): Promise<VncResolution | null> {
   }
 }
 
-/** Settings -> Appearance -> Display: virtual remote-desktop resolution (TASK-1479). */
+/** Agent Browser -> Settings -> The box's screen: how big the virtual one is (TASK-1479). */
 export default function VncResolutionSetting() {
   const { t } = useT();
   const [value, setValue] = useState<VncResolution>(DEFAULT_VNC_RESOLUTION);
@@ -42,10 +43,11 @@ export default function VncResolutionSetting() {
     return () => { unmounted = true; };
   }, []);
 
-  const onChange = async (next: string) => {
-    if (!isVncResolution(next) || next === value) return;
-    // Restarting the virtual display closes every window on it.
-    if (!window.confirm(t("settings.vncResolutionConfirm"))) return;
+  // Restarting the virtual display closes every window on it, so it is asked first.
+  const [asked, setAsked] = useState<VncResolution | null>(null);
+
+  const apply = async (next: VncResolution) => {
+    setAsked(null);
     const op = ++opRef.current;
     const prev = value;
     setValue(next);
@@ -74,29 +76,18 @@ export default function VncResolutionSetting() {
     setStatus("error");
   };
 
+  const says = t(status === "saving" ? "settings.vncResolutionApplying" : status === "error" ? "settings.vncResolutionError" : status === "saved" ? "settings.vncResolutionSaved" : "settings.vncResolutionHint");
   return (
-    <div>
-      <label htmlFor="vnc-resolution" className="block text-[11px] font-medium text-white/35 uppercase tracking-wider mb-2">
-        {t("settings.vncResolution")}
-      </label>
-      <select
-        id="vnc-resolution"
-        value={value}
-        disabled={status === "saving"}
-        onChange={(e) => void onChange(e.target.value)}
-        className="w-full bg-white/[0.04] border border-white/10 rounded-lg px-3 py-2 text-xs text-[var(--text-secondary)] cursor-pointer"
-      >
-        {VNC_RESOLUTIONS.map((r) => (
-          <option key={r} value={r}>{LABELS[r]}</option>
-        ))}
-      </select>
-      <p className="mt-1.5 text-[11px] text-white/35">
-        {status === "saving"
-          ? t("settings.vncResolutionApplying")
-          : status === "error"
-            ? t("settings.vncResolutionError")
-            : t("settings.vncResolutionHint")}
-      </p>
-    </div>
+    <>
+      <Row label={t("settings.vncResolution")} wrap help={<span role="status" className={status === "error" ? "br-why" : undefined}>{says}</span>}>
+        <Select aria-label={t("settings.vncResolution")} value={value} disabled={status === "saving"} onChange={(e) => { if (isVncResolution(e.target.value) && e.target.value !== value) setAsked(e.target.value); }}>
+          {VNC_RESOLUTIONS.map((r) => <option key={r} value={r}>{LABELS[r]}</option>)}
+        </Select>
+      </Row>
+      <Dialog open={asked !== null} onClose={() => setAsked(null)} alert title={t("settings.vncResolutionAsk")} testId="vnc-resolution-ask"
+        actions={<><Button onClick={() => setAsked(null)}>{t("cancel")}</Button><Button kind="main" onClick={() => { if (asked) void apply(asked); }} testId="vnc-resolution-confirm">{t("settings.vncResolutionDo")}</Button></>}>
+        {t("settings.vncResolutionConfirm")}
+      </Dialog>
+    </>
   );
 }

@@ -88,9 +88,9 @@ describe("Settings → System Update", () => {
     render(<SettingsApp ui={defaultUi} />);
     const nav = await screen.findByRole("navigation");
     const entries = Array.from(nav.querySelectorAll("button")).map((b) => b.textContent ?? "");
-    expect(entries.some((e) => e.includes(translations.en["settings.systemUpdate"]))).toBe(true);
+    expect(entries.some((e) => e.includes(translations.en["set.update"]))).toBe(true);
 
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.en["settings.about"]) }));
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.en["set.about"]) }));
     const tile = await screen.findByTestId("settings-about-open-update");
     // The beta toggle left About with the rest of the update.
     expect(screen.queryByText(translations.en["settings.betaChannel"])).toBeNull();
@@ -107,7 +107,7 @@ describe("Settings → System Update", () => {
   });
 
   describe("Linked ClawBoxes (experimental)", () => {
-    const label = translations.en["settings.linkedBoxes"];
+    const label = translations.en["set.linkedBoxes"];
     const navEntries = (nav: HTMLElement) => Array.from(nav.querySelectorAll("button")).map((b) => b.textContent ?? "");
     const flagAsked = () => expect(fetch).toHaveBeenCalledWith(
       "/setup-api/preferences?keys=ui_linked_boxes",
@@ -117,6 +117,7 @@ describe("Settings → System Update", () => {
     it("has no page in the sidebar while the switch is off, and gets it the moment it is switched on", async () => {
       render(<SettingsApp ui={defaultUi} />);
       const nav = await screen.findByRole("navigation");
+      fireEvent.click(screen.getByTestId("settings-nav-more"));
       await waitFor(flagAsked);
       // The answer (off) is read once the fetch's promises have settled: one task.
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
@@ -128,6 +129,7 @@ describe("Settings → System Update", () => {
     it("has its page in the sidebar once the switch is on, and opens it", async () => {
       prefs = { ui_linked_boxes: true };
       render(<SettingsApp ui={defaultUi} />);
+      fireEvent.click(screen.getByTestId("settings-nav-more"));
       fireEvent.click(await screen.findByRole("button", { name: new RegExp(label) }));
       expect(await screen.findByTestId("linked-boxes-panel")).toBeInTheDocument();
     });
@@ -155,6 +157,7 @@ describe("Settings → System Update", () => {
         await openLinkedBoxes();
         await act(async () => { heldSwitch[0](); });
         act(() => { window.dispatchEvent(new CustomEvent(LINKED_BOXES_FLAG_EVENT, { detail: true })); });
+        fireEvent.click(screen.getByTestId("settings-nav-more"));
         await screen.findByRole("button", { name: new RegExp(label) });
         expect(screen.queryByTestId("linked-boxes-panel")).toBeNull();
       });
@@ -163,7 +166,8 @@ describe("Settings → System Update", () => {
     it("is switched on and off in Advanced options, and the sidebar follows", async () => {
       render(<SettingsApp ui={defaultUi} />);
       const nav = await screen.findByRole("navigation");
-      fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.en["settings.systemUpdate"]) }));
+      fireEvent.click(screen.getByTestId("settings-nav-more"));
+      fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.en["set.update"]) }));
       fireEvent.click(await screen.findByRole("button", { name: translations.en["update.advancedOptions"] }));
       const toggle = await screen.findByRole("switch", { name: translations.en["update.linkedBoxesExperimental"] });
       expect(toggle).toHaveAttribute("aria-checked", "false");
@@ -184,7 +188,8 @@ describe("Settings → System Update", () => {
     it("has the Coding Agent skills switch, off by default and saved as its own preference (TASK-3465)", async () => {
       render(<SettingsApp ui={defaultUi} />);
       await screen.findByRole("navigation");
-      fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.en["settings.systemUpdate"]) }));
+      fireEvent.click(screen.getByTestId("settings-nav-more"));
+      fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.en["set.update"]) }));
       fireEvent.click(await screen.findByRole("button", { name: translations.en["update.advancedOptions"] }));
       const toggle = await screen.findByRole("switch", { name: "Coding Agent skills (experimental)" });
       expect(toggle).toHaveAttribute("aria-checked", "false");
@@ -205,7 +210,7 @@ describe("Settings → System Update", () => {
       async function openAdvanced() {
         render(<SettingsApp ui={defaultUi} />);
         await screen.findByRole("navigation");
-        fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.en["settings.systemUpdate"]) }));
+        fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.en["set.update"]) }));
         fireEvent.click(await screen.findByRole("button", { name: translations.en["update.advancedOptions"] }));
         return {
           first: await screen.findByRole("switch", { name: translations.en["update.linkedBoxesExperimental"] }),
@@ -240,7 +245,7 @@ describe("Settings → System Update", () => {
   it("has no ClawKeep security scan switch in Advanced options any more", async () => {
     render(<SettingsApp ui={defaultUi} />);
     await screen.findByRole("navigation");
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.en["settings.systemUpdate"]) }));
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.en["set.update"]) }));
     fireEvent.click(await screen.findByRole("button", { name: translations.en["update.advancedOptions"] }));
     // The two experiments that remain are still there.
     await screen.findByRole("switch", { name: translations.en["update.linkedBoxesExperimental"] });

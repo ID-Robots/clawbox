@@ -32,6 +32,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { openFolds } from "@/tests/helpers/open-folds";
 import { translations } from "@/lib/translations";
 import CodingAgentApp from "@/components/CodingAgentApp";
 
@@ -188,7 +189,8 @@ function stubBox() {
 }
 
 async function openProject() {
-  fireEvent.click(await screen.findByTestId("coding-agent-project-site"));
+  fireEvent.click(await screen.findByTestId("coding-agent-panel-nav-projects"));
+  fireEvent.click(await screen.findByTestId("coding-agent-project-open-site"));
   return screen.findByTestId("coding-agent-project-page");
 }
 
@@ -204,14 +206,18 @@ afterEach(() => {
 });
 
 describe("the Coding Agent app draws no inputs (the 2026-10-30 rule)", () => {
-  it("home: the Now cards, a team's chart and the project rows", async () => {
+  it("Now with a team's chart, the projects, and what is finished", async () => {
     stubBox();
     render(<CodingAgentApp />);
-    await screen.findByTestId("coding-agent-projects");
     // The team at work is a card with the real chart on it, the live run is
     // drawn inside it — the states that once came with a task box.
     await screen.findByTestId(`coding-agent-live-team-${TEAM.id}`);
-    expect(screen.getByTestId("coding-agent-project-site")).toBeInTheDocument();
+    expect(fields()).toEqual([]);
+    fireEvent.click(screen.getByTestId("coding-agent-panel-nav-projects"));
+    expect(await screen.findByTestId("coding-agent-project-site")).toBeInTheDocument();
+    expect(fields()).toEqual([]);
+    fireEvent.click(screen.getByTestId("coding-agent-panel-nav-finished"));
+    await screen.findByTestId(`coding-agent-run-row-${DONE.id}`);
     expect(fields()).toEqual([]);
   });
 
@@ -277,9 +283,9 @@ describe("the Coding Agent app draws no inputs (the 2026-10-30 rule)", () => {
     const proof = within(page).getByTestId("coding-run-proof-pack");
     for (const key of ["finishSteps", "acceptance", "diff", "screens", "custom"]) expect(within(proof).getByTestId(`coding-run-proof-section-${key}`)).toBeInTheDocument();
     expect(within(proof).getByTestId("coding-run-proof-reason-custom")).toHaveTextContent("the project set no proof command");
-    // The Details fold opened too: the run id with its copy button is text and a button.
-    const more = within(page).getByTestId("coding-agent-run-more");
-    fireEvent.click(more.querySelector("summary")!);
+    // The folds opened too: the run id with its copy button is text and a button.
+    await openFolds(page);
+    expect(within(page).getByTestId("coding-agent-run-more")).toHaveTextContent(DONE.id);
     expect(fields()).toEqual([]);
   });
 
@@ -288,8 +294,7 @@ describe("the Coding Agent app draws no inputs (the 2026-10-30 rule)", () => {
     render(<CodingAgentApp />);
     const page = await openProject();
     const fold = within(page).getByTestId("coding-project-proof-pack");
-    (fold as HTMLDetailsElement).open = true;
-    fireEvent(fold, new Event("toggle"));
+    fireEvent.click(within(fold).getByTestId("coding-project-proof-pack-open"));
     // Unfolded and read: what is published and the screenshots are buttons.
     await within(fold).findByTestId("coding-project-proof-publish-summary");
     expect(fields()).toEqual([]);
@@ -308,17 +313,17 @@ describe("the Coding Agent app draws no inputs (the 2026-10-30 rule)", () => {
     const page = await screen.findByTestId("coding-agent-team-page");
     await within(page).findByTestId("coding-team-task-t1");
     expect(within(page).getAllByTestId("coding-team-diagram")).toHaveLength(1);
-    const details = within(page).getByTestId("coding-team-details");
-    fireEvent.click(details.querySelector("summary")!);
+    await openFolds(page);
+    expect(within(page).getByTestId("coding-team-branch")).toBeVisible();
     expect(fields()).toEqual([]);
   });
 
   it("the named exception: Settings keeps its fields, which is also how this file knows it is looking", async () => {
     stubBox();
     render(<CodingAgentApp />);
-    await screen.findByTestId("coding-agent-projects");
-    fireEvent.click(screen.getByTestId("coding-agent-open-settings"));
-    await screen.findByTestId("coding-agent-settings-panel");
+    fireEvent.click(await screen.findByTestId("coding-agent-panel-nav-settings"));
+    await screen.findByTestId("coding-agent-settings-how");
+    await openFolds();
     await waitFor(() => expect(fields().length).toBeGreaterThan(0));
   });
 });

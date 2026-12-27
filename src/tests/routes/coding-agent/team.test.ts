@@ -399,7 +399,7 @@ describe("POST machines", () => {
     for (const machines of ["auto", "worker=build-pc", "everywhere please", { worker: "auto" }]) {
       const res = await POST(req("team", { goal: "Build it", directory: "site", machines }));
       expect(res.status, JSON.stringify(machines)).toBe(409);
-      expect(await res.json()).toMatchObject({ kind: "machines_off", code: "machines_off", error: expect.stringMatching(/Settings -> Coding Agent/) });
+      expect(await res.json()).toMatchObject({ kind: "machines_off", code: "machines_off", error: expect.stringMatching(/Coding Agent app -> Settings/) });
     }
     expect(listMachines).not.toHaveBeenCalled();
     expect(team.startTeam).not.toHaveBeenCalled();

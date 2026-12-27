@@ -8,9 +8,8 @@ import {
   saveBrowserSetup,
   type BrowserAction,
 } from "@/lib/browser-actions";
-import StatusMessage from "./StatusMessage";
 import BrowserDesktopArt from "./BrowserDesktopArt";
-import { BTN_PRIMARY, BTN_SECONDARY, CARD } from "./coding-agent-ui";
+import { Button, Buttons, Note, PageHeader, Working } from "./kit";
 import type { BrowserStatus } from "./BrowserSettingsPanel";
 
 /**
@@ -35,6 +34,7 @@ export default function BrowserSetupWizard({
   harnessLabel,
   onChanged,
   onDone,
+  onSettings,
 }: {
   status: BrowserStatus;
   harnessLabel: string;
@@ -45,6 +45,8 @@ export default function BrowserSetupWizard({
    *  the owner skipped out of does not land them on a home face that opens it
    *  for them a second later. */
   onDone: (opened: boolean) => void;
+  /** The app's settings, which are there before the setup is. */
+  onSettings?: () => void;
 }) {
   const { t } = useT();
   const [step, setStep] = useState<Step>("intro");
@@ -131,108 +133,59 @@ export default function BrowserSetupWizard({
   const totalSteps = alwaysOn ? 2 : 3;
   const stepNumber = step === "chromium" ? 1 : step === "link" ? 2 : totalSteps;
 
-  return (
-    <div
-      className={step === "intro" ? "mt-4 flex-1 flex flex-col" : `${CARD} mt-4`}
-      data-testid="browser-wizard"
-    >
-      {step !== "intro" && (
-        <p className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-          {t("browser.setup.stepOf", { n: stepNumber, total: totalSteps })}
-        </p>
-      )}
+  const refused = error && <Note tone="bad" title={error} />;
 
-      {/* ── The front door: what this is, and one button that starts it. ── */}
-      {step === "intro" && (
-        // No card: it is the first thing in an otherwise empty window, and a
-        // box drawn around a single paragraph reads as a notice rather than a
-        // front door. The BLOCK is centred; the text inside hangs off one left
-        // edge, so the diagram, the heading, the paragraph and the button all
-        // start at the same x.
-        <div className="flex-1 flex flex-col items-center justify-center px-4 pb-8">
-          <div className="w-full max-w-[26rem] text-left">
-            <BrowserDesktopArt className="mb-7" />
-            <h2 className="text-base font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
-              {t("browser.setup.introTitle")}
-            </h2>
-            <p className="mt-2.5 text-xs leading-[1.7] text-[var(--text-secondary)]">
-              {t("browser.setup.introBody", { harness: harnessLabel })}
-            </p>
-            <div className="mt-7 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void start()}
-                disabled={waiting !== null}
-                data-testid="browser-wizard-start"
-                className={BTN_PRIMARY}
-              >
-                <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">rocket_launch</span>
-                {t("browser.setup.start")}
-              </button>
-              {/* Nobody is trapped in a front door: "not now" finishes setup
-                  without touching the device, and the settings page can put
-                  this wizard back whenever it is wanted. */}
-              <button
-                type="button"
-                onClick={() => void finish(false)}
-                disabled={waiting === "finish"}
-                data-testid="browser-wizard-skip"
-                className={BTN_SECONDARY}
-              >
-                {t("browser.setup.notNow")}
-              </button>
-            </div>
-          </div>
+  // ── The front door: what this is, and one button that starts it. ──
+  if (step === "intro") {
+    return (
+      <div className="k-center" data-testid="browser-wizard">
+        <div className="k-intro">
+          <div className="k-art"><BrowserDesktopArt /></div>
+          <PageHeader title={t("browser.setup.introTitle")} about={t("browser.setup.introBody", { harness: harnessLabel })} />
+          {refused}
+          <Buttons>
+            <Button kind="main" onClick={() => void start()} disabled={waiting !== null} busy={waiting === "start"} testId="browser-wizard-start">{t("browser.setup.start")}</Button>
+            {/* Nobody is trapped in a front door: "not now" finishes setup
+                without touching the device, and the settings page can put
+                this wizard back whenever it is wanted. */}
+            <Button onClick={() => void finish(false)} disabled={waiting === "finish"} testId="browser-wizard-skip">{t("browser.setup.notNow")}</Button>
+            {onSettings && <Button kind="quiet" onClick={onSettings} testId="browser-open-settings">{t("browser.openSettings")}</Button>}
+          </Buttons>
         </div>
-      )}
+      </div>
+    );
+  }
 
+  const top = (title: string, about: string) => (
+    <header>
+      <p className="k-small">{t("browser.setup.stepOf", { n: stepNumber, total: totalSteps })}</p>
+      <PageHeader title={title} about={about} />
+    </header>
+  );
+
+  return (
+    <div className="k-form k-wizard" data-testid="browser-wizard">
       {/* ── Step 1: a Chromium a system service can actually start. ── */}
       {step === "chromium" && (
         <>
-          <h2 className="mt-1 text-sm font-semibold text-[var(--text-primary)]">{t("browser.setup.chromiumTitle")}</h2>
-          <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-            {t("browser.setup.chromiumHint")}
-          </p>
-
+          {top(t("browser.setup.chromiumTitle"), t("browser.setup.chromiumHint"))}
           {installed && serviceSafe ? (
-            <p className="mt-3 flex items-center gap-2 text-xs text-emerald-400" data-testid="browser-wizard-chromium-ready">
-              <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">check_circle</span>
-              {status.chromium?.version || t("browser.settings.chromiumInstalled")}
-            </p>
+            <Note tone="good" title={status.chromium?.version || t("browser.settings.chromiumInstalled")} testId="browser-wizard-chromium-ready" />
           ) : (
             <>
-              {installed && (
-                <p className="mt-3 text-[11px] leading-relaxed text-amber-400" role="alert">
-                  {t("browser.errorNotServiceSafe")}
-                </p>
-              )}
-              <button
-                type="button"
-                onClick={() => void act("install-chromium", "install")}
-                disabled={waiting !== null}
-                data-testid="browser-wizard-install"
-                className={`${BTN_PRIMARY} mt-3`}
-              >
-                {waiting === "install" ? t("browser.installing") : t("browser.installChromium")}
-              </button>
-              {waiting === "install" && (
-                <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">{t("browser.setup.installSlow")}</p>
-              )}
+              {installed && <Note tone="warn" title={t("browser.errorNotServiceSafe")} />}
+              {waiting === "install"
+                ? <div className="k-stack"><p className="k-help">{t("browser.setup.installSlow")}</p><Working label={t("browser.installing")} /></div>
+                : null}
+              <Buttons><Button kind={installed ? "key" : "main"} icon="download" onClick={() => void act("install-chromium", "install")} disabled={waiting !== null} busy={waiting === "install"} testId="browser-wizard-install">{waiting === "install" ? t("browser.installing") : t("browser.installChromium")}</Button></Buttons>
             </>
           )}
-
-          <div className="mt-5 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setStep(alwaysOn ? "open" : "link")}
-              // Nothing downstream has meaning without a browser to link or
-              // open, so this is the one step that is a gate.
-              disabled={!installed || waiting !== null}
-              data-testid="browser-wizard-next"
-              className={BTN_PRIMARY}
-            >
-              {t("browser.setup.next")}
-            </button>
+          {refused}
+          <div className="k-foot">
+            <Button kind="quiet" icon="chevron_left" onClick={() => setStep("intro")} disabled={waiting !== null}>{t("browser.back")}</Button>
+            {/* Nothing downstream has meaning without a browser to link or
+                open, so this is the one step that is a gate. */}
+            <Button kind={installed ? "main" : "key"} onClick={() => setStep(alwaysOn ? "open" : "link")} disabled={!installed || waiting !== null} testId="browser-wizard-next">{t("browser.setup.next")}</Button>
           </div>
         </>
       )}
@@ -240,44 +193,17 @@ export default function BrowserSetupWizard({
       {/* ── Step 2: let the agent drive it (switch editions only). ── */}
       {step === "link" && (
         <>
-          <h2 className="mt-1 text-sm font-semibold text-[var(--text-primary)]">{t("browser.setup.linkTitle", { harness: harnessLabel })}</h2>
-          <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-            {t("browser.setup.linkHint", { harness: harnessLabel })}
-          </p>
-
-          {enabled ? (
-            <p className="mt-3 flex items-center gap-2 text-xs text-emerald-400" data-testid="browser-wizard-link-done">
-              <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">check_circle</span>
-              {t("browser.enabledMessage", { harness: harnessLabel })}
-            </p>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void act("enable", "enable")}
-              disabled={waiting !== null}
-              data-testid="browser-wizard-link"
-              className={`${BTN_PRIMARY} mt-3`}
-            >
-              {waiting === "enable" ? t("browser.enabling") : t("browser.enable")}
-            </button>
-          )}
-
-          <div className="mt-5 flex items-center gap-2">
-            <button type="button" onClick={() => setStep("chromium")} disabled={waiting !== null} className={BTN_SECONDARY}>
-              {t("browser.back")}
-            </button>
-            <button
-              type="button"
-              onClick={() => setStep("open")}
-              disabled={waiting !== null}
-              data-testid="browser-wizard-next-open"
-              className={BTN_PRIMARY}
-            >
-              {/* The window opens with or without the link — the link is what
-                  the AGENT needs — so this step is skippable rather than a
-                  gate, and says which of the two it is. */}
-              {enabled ? t("browser.setup.next") : t("browser.setup.skip")}
-            </button>
+          {top(t("browser.setup.linkTitle", { harness: harnessLabel }), t("browser.setup.linkHint", { harness: harnessLabel }))}
+          {enabled
+            ? <Note tone="good" title={t("browser.enabledMessage", { harness: harnessLabel })} testId="browser-wizard-link-done" />
+            : <Buttons><Button kind="main" onClick={() => void act("enable", "enable")} disabled={waiting !== null} busy={waiting === "enable"} testId="browser-wizard-link">{waiting === "enable" ? t("browser.enabling") : t("browser.enable")}</Button></Buttons>}
+          {refused}
+          <div className="k-foot">
+            <Button kind="quiet" icon="chevron_left" onClick={() => setStep("chromium")} disabled={waiting !== null}>{t("browser.back")}</Button>
+            {/* The window opens with or without the link — the link is what
+                the AGENT needs — so this step is skippable rather than a
+                gate, and says which of the two it is. */}
+            <Button kind={enabled ? "main" : "key"} onClick={() => setStep("open")} disabled={waiting !== null} testId="browser-wizard-next-open">{enabled ? t("browser.setup.next") : t("browser.setup.skip")}</Button>
           </div>
         </>
       )}
@@ -285,38 +211,19 @@ export default function BrowserSetupWizard({
       {/* ── Step 3: open it, and land on the screen it opened on. ── */}
       {step === "open" && (
         <>
-          <h2 className="mt-1 text-sm font-semibold text-[var(--text-primary)]">{t("browser.setup.openTitle")}</h2>
-          <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-            {running ? t("browser.setup.openAlready") : t("browser.setup.openHint")}
-          </p>
-
-          <div className="mt-5 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void (running ? finish(true) : openAndFinish())}
-              disabled={waiting !== null}
-              data-testid="browser-wizard-open"
-              className={BTN_PRIMARY}
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">open_in_new</span>
-              {waiting === "open"
-                ? t("browser.opening")
-                : running ? t("browser.setup.finish") : t("browser.openBrowser")}
-            </button>
-            <button
-              type="button"
-              onClick={() => void finish(running)}
-              disabled={waiting !== null}
-              data-testid="browser-wizard-finish"
-              className={BTN_SECONDARY}
-            >
-              {waiting === "finish" ? t("browser.setup.finishing") : t("browser.setup.skipAndFinish")}
-            </button>
+          {top(t("browser.setup.openTitle"), t(running ? "browser.setup.openAlready" : "browser.setup.openHint"))}
+          {refused}
+          <div className="k-foot">
+            <Button kind="quiet" icon="chevron_left" onClick={() => setStep(alwaysOn ? "chromium" : "link")} disabled={waiting !== null}>{t("browser.back")}</Button>
+            <span className="br-last">
+              {!running && <Button onClick={() => void finish(running)} disabled={waiting !== null} testId="browser-wizard-finish">{waiting === "finish" ? t("browser.setup.finishing") : t("browser.setup.skipAndFinish")}</Button>}
+              <Button kind="main" onClick={() => void (running ? finish(true) : openAndFinish())} disabled={waiting !== null} busy={waiting === "open"} testId="browser-wizard-open">
+                {waiting === "open" ? t("browser.opening") : running ? t("browser.setup.finish") : t("browser.openBrowser")}
+              </Button>
+            </span>
           </div>
         </>
       )}
-
-      {error && <StatusMessage type="error" message={error} />}
     </div>
   );
 }

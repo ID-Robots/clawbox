@@ -289,7 +289,7 @@ describe("an OpenAI run", () => {
       const run = await finished((await lib.startRun({ task: "add hello.txt", directory: "site", source: "owner" })).id);
 
       expect(run.status).toBe("failed");
-      expect(run.error).toMatch(/sign in to ChatGPT again in Settings → Providers/);
+      expect(run.error).toMatch(/sign in to ChatGPT again in Settings → AI/);
       const env = handed(run.id, "env");
       expect(env).toContain(`CODEX_HOME=${codexHome()}`);
       expect(env).not.toMatch(/^CODEX_API_KEY=/m);
@@ -300,7 +300,7 @@ describe("an OpenAI run", () => {
       setMode("gone");
       const run = await finished((await lib.startRun({ task: "add hello.txt", directory: "site", source: "owner" })).id);
       expect(run.status).toBe("failed");
-      expect(run.error).toMatch(/sign in to ChatGPT again in Settings → Providers/);
+      expect(run.error).toMatch(/sign in to ChatGPT again in Settings → AI/);
     });
 
     it("says what renews the token, not to sign in again, when it ran out while the run went on", async () => {
@@ -331,7 +331,7 @@ describe("an OpenAI run", () => {
       fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
       fs.writeFileSync(path.join(root, "scripts", "codex-auth-mirror.js"), `require("fs").rmSync(${JSON.stringify(path.join(codexHome(), "auth.json"))}, { force: true });\n`);
 
-      await expect(lib.startRun({ task: "add hello.txt", directory: "site", source: "owner" })).rejects.toThrow(/OpenAI account is not connected.*a ChatGPT sign-in in Settings → Providers counts too/);
+      await expect(lib.startRun({ task: "add hello.txt", directory: "site", source: "owner" })).rejects.toThrow(/OpenAI account is not connected.*a ChatGPT sign-in in Settings → AI counts too/);
       expect(fs.existsSync(path.join(codexHome(), "auth.json"))).toBe(false);
     });
   });

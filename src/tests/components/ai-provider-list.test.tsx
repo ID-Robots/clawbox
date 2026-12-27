@@ -152,11 +152,10 @@ describe("AiProviderList", () => {
     renderList();
     const sw = await screen.findByTestId("ai-provider-switch-clawai");
     expect(sw).toBeDisabled();
-    expect(sw).toHaveAttribute("title", "Make another provider the default first.");
     // Visible on the row too, not only on hover — a phone has no hover — and
     // the switch names it as its description.
-    expect(screen.getByTestId("ai-provider-locked-hint-clawai")).toHaveTextContent("Make another provider the default first.");
-    expect(sw).toHaveAccessibleDescription("Make another provider the default first.");
+    expect(screen.getByTestId("ai-provider-locked-hint-clawai")).toHaveTextContent("To switch this one off, use another one first.");
+    expect(sw).toHaveAccessibleDescription("To switch this one off, use another one first.");
     expect(screen.queryByTestId("ai-provider-locked-hint-openai")).not.toBeInTheDocument();
     fireEvent.click(sw);
     expect(posts).toEqual([]);
@@ -212,10 +211,10 @@ describe("AiProviderList", () => {
   });
 
   it("shows the box's refusal in its own words", async () => {
-    stubFetch(ROWS.map((r) => ({ ...r, isDefault: false })), { refuse: { status: 409, error: "Make another provider the default first." } });
+    stubFetch(ROWS.map((r) => ({ ...r, isDefault: false })), { refuse: { status: 409, error: "To switch this one off, use another one first." } });
     renderList();
     fireEvent.click(await screen.findByTestId("ai-provider-switch-clawai"));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Make another provider the default first.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("To switch this one off, use another one first.");
   });
 
   // Every string on this card used to be hardcoded English, so a German box
@@ -231,7 +230,7 @@ describe("AiProviderList", () => {
     expect(screen.getByTestId("ai-provider-anthropic")).toHaveTextContent(de["settings.providers.switchedOff"]);
     expect(screen.getByTestId("ai-provider-default-clawai")).toHaveTextContent(de["settings.providers.default"]);
     expect(screen.getByTestId("ai-provider-make-default-openai")).toHaveTextContent(de["settings.providers.makeDefault"]);
-    expect(screen.getByTestId("ai-provider-switch-clawai")).toHaveAttribute("title", de["settings.providers.lockedHint"]);
+    expect(screen.getByTestId("ai-provider-switch-clawai")).toHaveAccessibleDescription(de["settings.providers.lockedHint"]);
     expect(screen.getByTestId("ai-provider-switch-openai")).toHaveAccessibleName(
       de["settings.providers.enable"].replace("{name}", "OpenAI"),
     );
@@ -241,6 +240,13 @@ describe("AiProviderList", () => {
     stubFetch(ROWS.map((r) => ({ ...r, state: "disconnected", isDefault: false })), { locale: "fr" });
     renderList();
     expect(await screen.findByText(translations.fr["settings.providers.empty"])).toBeInTheDocument();
+  });
+
+  it("does not call a box that never answered one with nothing connected", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 503 })));
+    renderList();
+    expect(await screen.findByTestId("ai-provider-read-failed", undefined, { timeout: 4_000 })).toHaveTextContent(translations.en["set.noAnswer"]);
+    expect(screen.queryByText(translations.en["settings.providers.empty"])).not.toBeInTheDocument();
   });
 
   // TASK-663. "Nothing is connected yet" and "we have not been able to ask
@@ -348,7 +354,7 @@ describe("AiProviderList", () => {
 
     // The poll that lands mid-outage fails; the one after it must still happen.
     answer = "error";
-    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument(), { timeout: 4_000 });
+    await waitFor(() => expect(screen.getByTestId("ai-provider-read-failed")).toBeInTheDocument(), { timeout: 4_000 });
 
     answer = "good";
     await waitFor(

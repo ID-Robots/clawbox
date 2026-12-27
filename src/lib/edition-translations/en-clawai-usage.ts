@@ -58,7 +58,7 @@ export const clawaiUsageEn: Record<string, string> = {
   "chat.allowanceEmbeddings": "That did not go through — this week's ClawBox AI memory indexing allowance is used up.",
   "chat.allowanceFreesUpAt": "It frees up at {time}.",
   "chat.allowanceFreesUpLater": "It frees up as older usage leaves the rolling window.",
-  "chat.allowanceSeeUsage": "Your usage is in Settings, under Providers.",
+  "chat.allowanceSeeUsage": "Your usage is in Settings, under AI.",
   "chat.allowanceGeneric": "That message did not go through — a ClawBox AI usage limit is reached.",
   "chat.allowanceExtraUsage": "To keep going before then, add an extra-usage pack: {url}",
 };

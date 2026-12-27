@@ -27,7 +27,7 @@ function stubPortalStatus(payload: unknown, ok = true) {
 
 const READY = { tunnel: { installed: true, service: "active", url: "https://lively-crab.trycloudflare.com" } };
 const OFF = { tunnel: { installed: true, service: "inactive", url: null } };
-const SETTINGS = translations.en["remoteControl.title"];
+const SETTINGS = translations.en["set.remote"];
 
 function renderNotice() {
   const navigate = vi.fn();

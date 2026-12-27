@@ -26,7 +26,7 @@ test("store supports searching, viewing details, and installing an app", async (
   await storeWindow.getByText("Weather Deck").click();
 
   await expect(storeWindow.getByText("Forecast cards and travel alerts tuned for the desktop shell.")).toBeVisible();
-  await storeWindow.getByRole("button", { name: "Install" }).click();
+  await storeWindow.getByRole("button", { name: "Install", exact: true }).click();
   await page.getByRole("button", { name: "Install skill" }).click();
 
   await expect(storeWindow.getByText("Installed").first()).toBeVisible();
@@ -45,8 +45,8 @@ test("store supports searching, viewing details, and installing an app", async (
   await icon.dispatchEvent("contextmenu");
   const menu = page.getByTestId("desktop-context-menu");
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole("button", { name: /Open in new tab/i })).toHaveCount(0);
-  await menu.getByRole("button", { name: /Uninstall/i }).click();
+  await expect(menu.getByRole("menuitem", { name: /Open in new tab/i })).toHaveCount(0);
+  await menu.getByRole("menuitem", { name: /Uninstall/i }).click();
 
   const dialog = page.getByRole("dialog", { name: /Uninstall Weather Deck\?/ });
   await expect(dialog).toBeVisible();
@@ -69,7 +69,7 @@ test("an unreachable store shows the error panel, and Retry recovers", async ({ 
   await page.getByTestId("shelf-app-store").click();
   const storeWindow = page.getByTestId("chrome-window-store");
   await expect(storeWindow.getByText("Couldn't reach the ClawBox Store. Check the internet connection and try again.")).toBeVisible();
-  const retry = storeWindow.getByRole("button", { name: "Retry" });
+  const retry = storeWindow.getByRole("button", { name: "Try again" });
   await expect(retry).toBeVisible();
 
   await page.unroute("**/setup-api/apps/store**");
@@ -105,5 +105,5 @@ test("a webapp opened from the desktop never runs in the desktop's origin", asyn
   // A webapp keeps "Open in new tab"; only skills lose it.
   await icon.dispatchEvent("contextmenu");
   const menu = page.getByTestId("desktop-context-menu");
-  await expect(menu.getByRole("button", { name: /Open in new tab/i })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: /Open in new tab/i })).toBeVisible();
 });

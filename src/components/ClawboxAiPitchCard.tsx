@@ -2,6 +2,7 @@
 
 import { useT } from "@/lib/i18n";
 import { PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
+import { Button, ButtonLink, Buttons, Pad, Row, Section } from "./kit";
 
 interface ClawboxAiPitchCardProps {
   /** Put the ClawBox AI sign-in in front of the owner (the device-code handoff
@@ -36,71 +37,18 @@ interface ClawboxAiPitchCardProps {
 export default function ClawboxAiPitchCard({ onConnect, onLocalAi }: ClawboxAiPitchCardProps) {
   const { t } = useT();
   return (
-    <section
-      data-testid="clawai-pitch-card"
-      aria-labelledby="clawai-pitch-title"
-      className="rounded-2xl border border-[var(--coral-bright)]/25 bg-[var(--surface-card)] p-5"
-    >
-      <div className="flex items-start gap-3">
-        <span
-          aria-hidden="true"
-          className="material-symbols-rounded text-[var(--coral-bright)] shrink-0"
-          style={{ fontSize: 22 }}
-        >
-          auto_awesome
-        </span>
-        <div className="min-w-0">
-          <h3 id="clawai-pitch-title" className="text-sm font-semibold text-[var(--text-primary)]">
-            {t("settings.clawaiPitch.title")}
-          </h3>
-          <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
-            {t("settings.clawaiPitch.body")}
-          </p>
-        </div>
-      </div>
-
-      <div className="mt-4 flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          onClick={onConnect}
-          data-testid="clawai-pitch-connect"
-          className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl btn-gradient text-sm font-medium text-white cursor-pointer border-none"
-        >
-          <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 18 }}>link</span>
-          {t("settings.clawaiPitch.connect")}
-        </button>
-        {/* The portal, in a tab of its own: the plans and the payment are the
-            account's, not the box's, and nothing here can show them. */}
-        <a
-          href={PORTAL_DASHBOARD_URL}
-          target="_blank"
-          rel="noreferrer"
-          data-testid="clawai-pitch-plans"
-          className="inline-flex items-center gap-1 text-xs text-[var(--coral-bright)] underline underline-offset-2"
-        >
-          {t("settings.clawaiPitch.plans")}
-          <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 14 }}>open_in_new</span>
-        </a>
-      </div>
-
+    <Section testId="clawai-pitch-card" title={null}>
+      <Pad>
+        <h3 className="k-say">{t("settings.clawaiPitch.title")}</h3>
+        <p>{t("settings.clawaiPitch.body")}</p>
+        <Buttons>
+          <Button kind="main" onClick={onConnect} testId="clawai-pitch-connect">{t("settings.clawaiPitch.connect")}</Button>
+          {/* The portal, in a tab of its own: the plans and the payment are the account's, not the box's. */}
+          <ButtonLink kind="quiet" icon="open_in_new" href={PORTAL_DASHBOARD_URL} testId="clawai-pitch-plans">{t("settings.clawaiPitch.plans")}</ButtonLink>
+        </Buttons>
+      </Pad>
       {/* The other route, stated plainly rather than hidden behind the offer. */}
-      <div className="mt-4 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-3">
-        <p className="text-xs font-medium text-[var(--text-primary)]">
-          {t("settings.clawaiPitch.localTitle")}
-        </p>
-        <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
-          {t("settings.clawaiPitch.localBody")}
-        </p>
-        <button
-          type="button"
-          onClick={onLocalAi}
-          data-testid="clawai-pitch-local"
-          className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-[var(--coral-bright)] bg-transparent border-none p-0 cursor-pointer underline underline-offset-2"
-        >
-          <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 16 }}>memory</span>
-          {t("settings.clawaiPitch.localAction")}
-        </button>
-      </div>
-    </section>
+      <Row onPress={onLocalAi} testId="clawai-pitch-local" icon="memory" label={t("settings.clawaiPitch.localTitle")} help={t("settings.clawaiPitch.localBody")} />
+    </Section>
   );
 }

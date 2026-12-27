@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatAccountReset } from "@/lib/anthropic-chat-swap";
 import { useT } from "@/lib/i18n";
+import { Button, Buttons, Check, Field, Menu, Note, SecretField, Status, Tag, type Tone } from "./kit";
 import { openInKiosk } from "@/lib/kiosk-tabs-client";
 import { notifyProvidersChanged } from "@/lib/ui-events";
 
@@ -137,8 +138,6 @@ type Panel =
 
 /** How often the card re-reads while it is on screen — a limit's state changes on its own clock. */
 const POLL_MS = 30_000;
-/** How long the two-tap Remove stays armed. */
-const CONFIRM_MS = 5_000;
 
 const KIND_KEY: Record<AccountKind, string> = {
   oauth: "settings.anthropicAccounts.kindOauth",
@@ -163,7 +162,6 @@ export default function AnthropicAccountsCard() {
   const [label, setLabel] = useState("");
   const [renaming, setRenaming] = useState<{ id: string; label: string } | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
-  const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Writes started — a read issued before one is dropped, like the Coding Agent's own card. */
   const writes = useRef(0);
 
@@ -189,8 +187,6 @@ export default function AnthropicAccountsCard() {
     const timer = setInterval(() => { void load(); }, POLL_MS);
     return () => clearInterval(timer);
   }, [load]);
-
-  useEffect(() => () => { if (confirmTimer.current) clearTimeout(confirmTimer.current); }, []);
 
   /**
    * The two refusals a re-authentication with the WRONG Claude account earns,
@@ -349,12 +345,6 @@ export default function AnthropicAccountsCard() {
     void act({ action: "reorder", ids }, `move:${ids[to]}`);
   };
 
-  const armRemove = (id: string) => {
-    if (confirmTimer.current) clearTimeout(confirmTimer.current);
-    confirmTimer.current = setTimeout(() => setConfirmRemove(null), CONFIRM_MS);
-    setConfirmRemove(id);
-  };
-
   const now = Date.now();
   const accounts = view?.accounts ?? [];
   const health = view?.health;
@@ -374,14 +364,12 @@ export default function AnthropicAccountsCard() {
         ? { text: t("settings.anthropicAccounts.summaryAllLimited", { time: formatReset(health.nextResetAt, locale, now) }), tone: "amber" as const }
         : { text: t("settings.anthropicAccounts.summaryReady", { ready: health?.healthy ?? 0, total: health?.total ?? 0 }), tone: (health?.healthy ?? 0) > 0 ? "ok" as const : "amber" as const };
 
-  const statusChip = (account: AccountView) => {
-    if (account.status === "limited" && account.limitedUntil) {
-      return { text: t("settings.anthropicAccounts.statusLimited", { time: formatReset(account.limitedUntil, locale, now) }), cls: "text-amber-300 border-amber-400/40 bg-amber-500/[0.08]", icon: "hourglass_top" };
-    }
-    if (account.status === "expired") return { text: t("settings.anthropicAccounts.statusExpired"), cls: "text-red-300 border-red-400/40 bg-red-500/[0.06]", icon: "key_off" };
-    if (account.status === "revoked") return { text: t("settings.anthropicAccounts.statusRevoked"), cls: "text-red-300 border-red-400/40 bg-red-500/[0.06]", icon: "key_off" };
-    if (account.active) return { text: t("settings.anthropicAccounts.statusInUse"), cls: "text-emerald-300 border-emerald-400/40 bg-emerald-500/[0.08]", icon: "bolt" };
-    return { text: t("settings.anthropicAccounts.statusReady"), cls: "text-[var(--text-secondary)] border-white/15", icon: "check" };
+  const statusOf = (account: AccountView): { text: string; tone?: Tone } => {
+    if (account.status === "limited" && account.limitedUntil) return { text: t("settings.anthropicAccounts.statusLimited", { time: formatReset(account.limitedUntil, locale, now) }), tone: "warn" };
+    if (account.status === "expired") return { text: t("settings.anthropicAccounts.statusExpired"), tone: "bad" };
+    if (account.status === "revoked") return { text: t("settings.anthropicAccounts.statusRevoked"), tone: "bad" };
+    if (account.active) return { text: t("settings.anthropicAccounts.statusInUse"), tone: "good" };
+    return { text: t("settings.anthropicAccounts.statusReady") };
   };
 
   /**
@@ -408,15 +396,8 @@ export default function AnthropicAccountsCard() {
     if (usage?.extraUsage?.spendLimitReached) chips.push({ key: "spend", text: t("settings.anthropicAccounts.spendLimitReached"), amber: true });
     if (chips.length === 0) return null;
     return (
-      <span className="flex flex-wrap items-center gap-1 mt-1" data-testid={`anthropic-account-usage-${account.id}`}>
-        {chips.map((chip) => (
-          <span
-            key={chip.key}
-            className={`text-[10px] rounded-full border px-1.5 py-px ${chip.amber ? "text-amber-300 border-amber-400/40" : "text-[var(--text-secondary)] border-white/15"}`}
-          >
-            {chip.text}
-          </span>
-        ))}
+      <span className="k-row-help" data-testid={`anthropic-account-usage-${account.id}`}>
+        {chips.map((chip, i) => <span key={chip.key}>{i > 0 && " · "}<span style={chip.amber ? { color: "var(--k-warn)" } : undefined}>{chip.text}</span></span>)}
       </span>
     );
   };
@@ -428,221 +409,84 @@ export default function AnthropicAccountsCard() {
    * accounts — so a refused key simply vanished from its field with no word
    * on screen.
    */
-  const errorAlert = error ? (
-    <div role="alert" className="rounded-xl border border-red-500/20 bg-red-500/[0.06] px-3 py-2 text-[11px] text-red-300" data-testid="anthropic-accounts-error">
-      {error}
-    </div>
-  ) : null;
+  const errorAlert = error ? <Note tone="bad" testId="anthropic-accounts-error">{error}</Note> : null;
 
-  const iconButton = "inline-flex items-center justify-center w-7 h-7 rounded-lg border border-white/10 text-[var(--text-secondary)] hover:bg-white/5 disabled:opacity-40 disabled:cursor-not-allowed";
-  const field = "w-full min-w-0 rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-base sm:text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--coral-bright)]/60";
-  const primaryButton = "text-xs font-medium px-3 py-2 rounded-lg bg-[var(--coral-bright)] text-white hover:opacity-90 disabled:opacity-50 shrink-0";
-  const secondaryButton = "text-xs px-3 py-2 rounded-lg border border-white/10 text-[var(--text-secondary)] hover:bg-white/5 disabled:opacity-50 shrink-0";
+  const saveName = () => { if (renaming) void act({ action: "rename", id: renaming.id, label: renaming.label }, "rename").then((ok) => { if (ok) setRenaming(null); }); };
+  const off = busy !== null;
 
   return (
-    <div className="@container rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5" data-testid="anthropic-accounts">
-      <div className="flex flex-wrap items-center gap-2 mb-1">
-        <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }} aria-hidden="true">switch_account</span>
-        <h3 className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">
-          {t("settings.anthropicAccounts.title")}
-        </h3>
-        {summary && (
-          <span
-            data-testid="anthropic-accounts-summary"
-            className={`ml-auto text-[10px] font-semibold rounded-full border px-2 py-0.5 ${
-              summary.tone === "amber"
-                ? "text-amber-300 border-amber-400/40"
-                : summary.tone === "ok"
-                  ? "text-emerald-300 border-emerald-400/40"
-                  : "text-[var(--text-muted)] border-white/15"
-            }`}
-          >
-            {summary.text}
-          </span>
-        )}
-      </div>
-      <p className="text-[11px] text-[var(--text-muted)] mb-4 leading-relaxed">
-        {t("settings.anthropicAccounts.intro")}
+    <div className="set-stack" data-testid="anthropic-accounts">
+      <p className="set-account-name">
+        <b className="k-sec-title" role="heading" aria-level={3}>{t("settings.anthropicAccounts.title")}</b>
+        {summary && <span data-testid="anthropic-accounts-summary"><Tag tone={summary.tone === "amber" ? "warn" : summary.tone === "ok" ? "good" : undefined}>{summary.text}</Tag></span>}
       </p>
+      <p className="k-small">{t("settings.anthropicAccounts.intro")}</p>
 
       {view && accounts.length > 0 && (
         health?.allLimited ? (
-          <div role="status" className="mb-3 flex items-start gap-2 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] px-3 py-2 text-[11px] text-amber-200" data-testid="anthropic-accounts-all-limited">
-            <span className="material-symbols-rounded shrink-0" style={{ fontSize: 16 }} aria-hidden="true">hourglass_top</span>
-            <span>
-              {health.nextResetAt
-                ? t("settings.anthropicAccounts.allLimitedBanner", { time: formatReset(health.nextResetAt, locale, now) })
-                : t("settings.anthropicAccounts.noneCanAnswer")}
-            </span>
-          </div>
+          <Note tone="warn" icon="hourglass_top" testId="anthropic-accounts-all-limited">
+            {health.nextResetAt ? t("settings.anthropicAccounts.allLimitedBanner", { time: formatReset(health.nextResetAt, locale, now) }) : t("settings.anthropicAccounts.noneCanAnswer")}
+          </Note>
         ) : activeAccount ? (
-          <p className="mb-3 flex items-start gap-2 text-[11px] text-[var(--text-secondary)]" data-testid="anthropic-accounts-active">
-            <span className="material-symbols-rounded shrink-0 text-emerald-300" style={{ fontSize: 16 }} aria-hidden="true">bolt</span>
-            {/* Where NEW work starts, and — said apart, because it can differ —
-                what the chat is on: the account its order leads with once it
-                runs on these accounts, and a run already under way finishes on
-                the account it started on while that one can answer. */}
-            <span>
-              {t("settings.anthropicAccounts.activeNow", { label: activeAccount.label })}
-              {chatAvailable && (
-                <>
-                  {" "}
-                  <span data-testid="anthropic-accounts-chat">
-                    {view.gateway?.following && view.gateway.label
-                      ? t("settings.anthropicAccounts.activeChatOn", { label: view.gateway.label })
-                      : t("settings.anthropicAccounts.activeChatOwn")}
-                  </span>
-                </>
-              )}
-            </span>
+          // Where NEW work starts and, said apart because it can differ, what the chat is on.
+          <p data-testid="anthropic-accounts-active">
+            {t("settings.anthropicAccounts.activeNow", { label: activeAccount.label })}
+            {chatAvailable && <> <span data-testid="anthropic-accounts-chat">{view.gateway?.following && view.gateway.label ? t("settings.anthropicAccounts.activeChatOn", { label: view.gateway.label }) : t("settings.anthropicAccounts.activeChatOwn")}</span></>}
           </p>
         ) : null
       )}
 
       {offerChat && (
-        <div className="mb-3 rounded-xl border border-white/[0.08] px-3 py-2.5 space-y-2" data-testid="anthropic-accounts-use-for-chat">
-          <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">{t("settings.anthropicAccounts.useForChatHint")}</p>
-          <button
-            type="button"
-            onClick={() => void putChatOnAccounts()}
-            disabled={busy !== null}
-            className="inline-flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg border border-[var(--coral-bright)]/40 text-[var(--coral-bright)] hover:bg-[var(--coral-bright)]/10 disabled:opacity-50"
-            data-testid="anthropic-accounts-use-for-chat-button"
-          >
-            <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">forum</span>
-            {busy === "chat" ? t("settings.anthropicAccounts.useForChatWorking") : t("settings.anthropicAccounts.useForChat")}
-          </button>
+        <div className="set-stack" data-testid="anthropic-accounts-use-for-chat">
+          <p className="k-small">{t("settings.anthropicAccounts.useForChatHint")}</p>
+          <Buttons><Button small busy={busy === "chat"} disabled={off} onClick={() => void putChatOnAccounts()} testId="anthropic-accounts-use-for-chat-button">{t(busy === "chat" ? "settings.anthropicAccounts.useForChatWorking" : "settings.anthropicAccounts.useForChat")}</Button></Buttons>
         </div>
       )}
 
-      {!panel && errorAlert && <div className="mb-3">{errorAlert}</div>}
-      <div role="status" aria-live="polite" className={note ? "mb-3 rounded-xl border border-amber-500/20 bg-amber-500/[0.06] px-3 py-2 text-[11px] text-amber-200" : ""}>
-        {note ?? ""}
-      </div>
+      {!panel && errorAlert}
+      <div role="status" aria-live="polite" className={note ? "k-note" : "k-sr"} data-tone="warn">{note ?? ""}</div>
 
       {!view ? (
-        <p className="text-[11px] text-[var(--text-muted)]" data-testid="anthropic-accounts-loading">
-          {readFailed ? t("settings.anthropicAccounts.loadFailed") : t("settings.anthropicAccounts.loading")}
-        </p>
+        <p className="k-small" data-testid="anthropic-accounts-loading">{t(readFailed ? "settings.anthropicAccounts.loadFailed" : "settings.anthropicAccounts.loading")}</p>
       ) : accounts.length === 0 ? (
-        <p className="rounded-xl border border-white/[0.08] px-3 py-3 text-[11px] text-[var(--text-muted)]" data-testid="anthropic-accounts-empty">
-          {t("settings.anthropicAccounts.empty")}
-        </p>
+        <p data-testid="anthropic-accounts-empty">{t("settings.anthropicAccounts.empty")}</p>
       ) : (
-        <ol className="rounded-xl border border-white/[0.08] overflow-hidden divide-y divide-white/[0.06] list-none p-0 m-0">
+        <ol className="set-order">
           {accounts.map((account, index) => {
-            const chip = statusChip(account);
-            const rowBusy = busy !== null;
-            const isRenaming = renaming?.id === account.id;
+            const status = statusOf(account);
             return (
-              <li key={account.id} className="flex flex-col @md:flex-row @md:items-center gap-2 @md:gap-3 px-3 py-2.5" data-testid={`anthropic-account-${account.id}`}>
-                <span className="flex items-start gap-3 min-w-0 @md:flex-1">
-                  <span
-                    className={`flex items-center justify-center w-7 h-7 mt-0.5 rounded-full shrink-0 text-[11px] font-semibold ${
-                      account.active ? "bg-[var(--coral-bright)] text-white" : "bg-white/[0.06] text-[var(--text-secondary)]"
-                    }`}
-                    aria-hidden="true"
-                  >
-                    {account.priority}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    {isRenaming ? (
-                      <span className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          value={renaming.label}
-                          maxLength={60}
-                          aria-label={t("settings.anthropicAccounts.renameLabel")}
-                          onChange={(e) => setRenaming({ id: account.id, label: e.target.value })}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") void act({ action: "rename", id: account.id, label: renaming.label }, "rename").then((ok) => { if (ok) setRenaming(null); });
-                            if (e.key === "Escape") setRenaming(null);
-                          }}
-                          className={field}
-                          data-testid={`anthropic-account-rename-field-${account.id}`}
-                        />
-                        <button
-                          type="button"
-                          disabled={rowBusy || !renaming.label.trim()}
-                          onClick={() => void act({ action: "rename", id: account.id, label: renaming.label }, "rename").then((ok) => { if (ok) setRenaming(null); })}
-                          className={secondaryButton}
-                        >
-                          {t("settings.anthropicAccounts.renameSave")}
-                        </button>
-                      </span>
-                    ) : (
-                      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="min-w-0 text-sm font-medium text-[var(--text-primary)] break-words" data-testid={`anthropic-account-label-${account.id}`}>
-                          {account.label}
-                        </span>
-                        <span
-                          className={`inline-flex items-center gap-1 text-[10px] font-semibold rounded-full border px-2 py-0.5 ${chip.cls}`}
-                          data-testid={`anthropic-account-status-${account.id}`}
-                        >
-                          <span className="material-symbols-rounded" style={{ fontSize: 12 }} aria-hidden="true">{chip.icon}</span>
-                          {chip.text}
-                        </span>
-                      </span>
-                    )}
-                    <span className="block text-[11px] text-[var(--text-muted)] break-all">
-                      {[account.email, t(KIND_KEY[account.kind])].filter(Boolean).join(" · ")}
+              <li key={account.id} data-testid={`anthropic-account-${account.id}`}>
+                <span className="set-order-at" data-on={account.active ? "" : undefined} aria-hidden="true">{account.priority}</span>
+                <div>
+                  {renaming?.id === account.id ? (
+                    <div className="k-join">
+                      <Field label={t("settings.anthropicAccounts.renameLabel")} quiet value={renaming.label} maxLength={60} autoFocus testId={`anthropic-account-rename-field-${account.id}`}
+                        onChange={(e) => setRenaming({ id: account.id, label: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") saveName(); if (e.key === "Escape") setRenaming(null); }} />
+                      <Button disabled={off || !renaming.label.trim()} onClick={saveName}>{t("settings.anthropicAccounts.renameSave")}</Button>
+                    </div>
+                  ) : (
+                    <span className="set-account-name">
+                      <span className="k-row-label" data-testid={`anthropic-account-label-${account.id}`}>{account.label}</span>
+                      <Status tone={status.tone} testId={`anthropic-account-status-${account.id}`}>{status.text}</Status>
                     </span>
-                    {usageChips(account)}
-                    {account.kind === "login" && (
-                      <span className="block text-[11px] text-[var(--text-muted)] mt-0.5">
-                        {t("settings.anthropicAccounts.loginNote")}
-                      </span>
-                    )}
-                  </span>
-                </span>
-
-                <span className="flex flex-wrap items-center gap-1.5 shrink-0 pl-10 @md:pl-0" data-testid={`anthropic-account-controls-${account.id}`}>
-                  <button type="button" className={iconButton} disabled={rowBusy || index === 0} onClick={() => move(index, -1)} aria-label={t("settings.anthropicAccounts.moveUp")} title={t("settings.anthropicAccounts.moveUp")}>
-                    <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">arrow_upward</span>
-                  </button>
-                  <button type="button" className={iconButton} disabled={rowBusy || index === accounts.length - 1} onClick={() => move(index, 1)} aria-label={t("settings.anthropicAccounts.moveDown")} title={t("settings.anthropicAccounts.moveDown")}>
-                    <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">arrow_downward</span>
-                  </button>
-                  <button type="button" className={iconButton} disabled={rowBusy} onClick={() => setRenaming({ id: account.id, label: account.label })} aria-label={t("settings.anthropicAccounts.rename")} title={t("settings.anthropicAccounts.rename")}>
-                    <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">edit</span>
-                  </button>
-                  {account.kind !== "login" && (
-                    <button
-                      type="button"
-                      className={iconButton}
-                      disabled={rowBusy}
-                      onClick={() => openPanel({ mode: "reauth", method: account.kind === "api_key" ? "key" : "oauth", id: account.id, label: account.label })}
-                      aria-label={t("settings.anthropicAccounts.reauth")}
-                      title={t("settings.anthropicAccounts.reauth")}
-                      data-testid={`anthropic-account-reauth-${account.id}`}
-                    >
-                      <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">key</span>
-                    </button>
                   )}
-                  <button
-                    type="button"
-                    disabled={rowBusy}
-                    onClick={() => {
-                      if (confirmRemove === account.id) {
-                        setConfirmRemove(null);
-                        void act({ action: "remove", id: account.id }, "remove");
-                      } else armRemove(account.id);
-                    }}
-                    onBlur={() => { if (confirmRemove === account.id) setConfirmRemove(null); }}
-                    // The armed button's name is the word it shows, so a screen
-                    // reader hears that the next press removes the account.
-                    aria-label={confirmRemove === account.id ? t("settings.anthropicAccounts.removeConfirm") : t("settings.anthropicAccounts.remove")}
-                    title={confirmRemove === account.id ? t("settings.anthropicAccounts.removeConfirm") : t("settings.anthropicAccounts.remove")}
-                    data-testid={`anthropic-account-remove-${account.id}`}
-                    className={confirmRemove === account.id
-                      ? "text-[11px] px-2.5 h-7 rounded-lg border border-red-400/40 text-red-300 hover:bg-red-400/10"
-                      : iconButton}
-                  >
-                    {confirmRemove === account.id
-                      ? t("settings.anthropicAccounts.removeConfirm")
-                      : <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">delete</span>}
-                  </button>
-                </span>
+                  <span className="k-row-help">{[account.email, t(KIND_KEY[account.kind])].filter(Boolean).join(" · ")}</span>
+                  {usageChips(account)}
+                  {account.kind === "login" && <span className="k-row-help">{t("settings.anthropicAccounts.loginNote")}</span>}
+                  {confirmRemove === account.id && (
+                    <div className="k-btns" style={{ marginTop: 8 }}>
+                      <Button small kind="danger" disabled={off} onClick={() => { setConfirmRemove(null); void act({ action: "remove", id: account.id }, "remove"); }} testId={`anthropic-account-remove-confirm-${account.id}`}>{t("settings.anthropicAccounts.removeNamed", { label: account.label })}</Button>
+                      <Button small kind="quiet" onClick={() => setConfirmRemove(null)}>{t("settings.anthropicAccounts.cancel")}</Button>
+                    </div>
+                  )}
+                </div>
+                <Menu label={t("set.moreFor", { name: account.label })} disabled={off} testId={`anthropic-account-menu-${account.id}`} items={[
+                  ...(index > 0 ? [{ id: "up", icon: "arrow_upward", label: t("settings.anthropicAccounts.moveUp"), testId: `anthropic-account-up-${account.id}`, onPick: () => move(index, -1) }] : []),
+                  ...(index < accounts.length - 1 ? [{ id: "down", icon: "arrow_downward", label: t("settings.anthropicAccounts.moveDown"), testId: `anthropic-account-down-${account.id}`, onPick: () => move(index, 1) }] : []),
+                  { id: "rename", icon: "edit", label: t("settings.anthropicAccounts.rename"), testId: `anthropic-account-rename-${account.id}`, onPick: () => setRenaming({ id: account.id, label: account.label }) },
+                  ...(account.kind !== "login" ? [{ id: "reauth", icon: "key", label: t("settings.anthropicAccounts.reauth"), testId: `anthropic-account-reauth-${account.id}`, onPick: () => openPanel({ mode: "reauth", method: account.kind === "api_key" ? "key" : "oauth", id: account.id, label: account.label }) }] : []),
+                  { id: "remove", icon: "delete", tone: "bad", label: t("settings.anthropicAccounts.remove"), testId: `anthropic-account-remove-${account.id}`, onPick: () => setConfirmRemove(account.id) },
+                ]} />
               </li>
             );
           })}
@@ -650,49 +494,24 @@ export default function AnthropicAccountsCard() {
       )}
 
       {view && accounts.length > 1 && (
-        <label className="mt-3 flex items-start gap-2.5 cursor-pointer select-none" data-testid="anthropic-accounts-return-to-primary">
-          <input
-            type="checkbox"
-            className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--coral-bright)]"
-            checked={view.returnToPrimary === true}
-            disabled={busy !== null}
-            onChange={(e) => void act({ action: "set_return_to_primary", on: e.target.checked }, "preference")}
-          />
-          <span className="min-w-0">
-            <span className="block text-xs text-[var(--text-primary)]">{t("settings.anthropicAccounts.returnToPrimary")}</span>
-            <span className="block text-[11px] text-[var(--text-muted)] leading-relaxed">{t("settings.anthropicAccounts.returnToPrimaryHint")}</span>
-          </span>
-        </label>
+        <div className="set-flush" data-testid="anthropic-accounts-return-to-primary">
+          <Check on={view.returnToPrimary === true} disabled={off} label={t("settings.anthropicAccounts.returnToPrimary")} help={t("settings.anthropicAccounts.returnToPrimaryHint")} onChange={(on) => void act({ action: "set_return_to_primary", on }, "preference")} />
+        </div>
       )}
 
       {lastSwap && (
-        <div className="mt-3 rounded-xl border border-white/[0.08] px-3 py-2.5" data-testid="anthropic-accounts-last-swap">
-          <p className="text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)] mb-1">
-            {t("settings.anthropicAccounts.lastSwapTitle")}
-          </p>
-          <p className="text-xs text-[var(--text-primary)] break-words">
-            <span className="text-[var(--text-muted)]">{formatReset(lastSwap.at, locale, now)}</span>
-            {" · "}
-            {lastSwap.fromLabel ?? t("settings.anthropicAccounts.swapNoAccount")}
-            {" → "}
-            {lastSwap.toLabel ?? t("settings.anthropicAccounts.swapNoAccount")}
-          </p>
-          <p className="text-[11px] text-[var(--text-muted)]">
-            {lastSwap.cause === "limit" && lastSwap.limitedUntil
-              ? t("settings.anthropicAccounts.reasonLimit", { time: formatReset(lastSwap.limitedUntil, locale, now) })
-              : t(CAUSE_KEY[lastSwap.cause] ?? CAUSE_KEY.owner)}
-          </p>
+        <div data-testid="anthropic-accounts-last-swap">
+          <p className="k-row-label">{t("settings.anthropicAccounts.lastSwapTitle")}</p>
+          <p>{formatReset(lastSwap.at, locale, now)} · {lastSwap.fromLabel ?? t("settings.anthropicAccounts.swapNoAccount")} → {lastSwap.toLabel ?? t("settings.anthropicAccounts.swapNoAccount")}</p>
+          <p className="k-small">{lastSwap.cause === "limit" && lastSwap.limitedUntil ? t("settings.anthropicAccounts.reasonLimit", { time: formatReset(lastSwap.limitedUntil, locale, now) }) : t(CAUSE_KEY[lastSwap.cause] ?? CAUSE_KEY.owner)}</p>
           {Object.keys(lastSwap.consumers ?? {}).length > 0 && (
-            <ul className="mt-1.5 space-y-0.5 list-none p-0 m-0">
+            <ul>
               {(["coding", "gateway", "retries"] as const).map((name) => {
                 const outcome = lastSwap.consumers?.[name];
                 if (!outcome) return null;
                 return (
-                  <li key={name} className="flex flex-wrap gap-x-1.5 text-[11px]" data-testid={`anthropic-accounts-swap-${name}`}>
-                    <span className="text-[var(--text-secondary)]">{t(CONSUMER_KEY[name])}:</span>
-                    <span className={outcome.status === "failed" ? "text-red-300" : outcome.status === "ok" ? "text-emerald-300" : "text-[var(--text-muted)]"}>
-                      {t(outcomeKey(outcome), { count: outcome.count ?? 0 })}
-                    </span>
+                  <li key={name} className="k-small" data-testid={`anthropic-accounts-swap-${name}`}>
+                    {t(CONSUMER_KEY[name])}: <span style={outcome.status === "failed" ? { color: "var(--k-bad)" } : outcome.status === "ok" ? { color: "var(--k-good)" } : undefined}>{t(outcomeKey(outcome), { count: outcome.count ?? 0 })}</span>
                   </li>
                 );
               })}
@@ -702,112 +521,37 @@ export default function AnthropicAccountsCard() {
       )}
 
       {panel ? (
-        <div className="mt-3 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3 space-y-3" data-testid="anthropic-accounts-panel">
-          <p className="text-xs font-medium text-[var(--text-primary)]">
-            {panel.mode === "reauth"
-              ? t("settings.anthropicAccounts.reauthTitle", { label: panel.label })
-              : panel.method === "key" ? t("settings.anthropicAccounts.keyTitle") : t("settings.anthropicAccounts.connectTitle")}
-          </p>
-          {panel.mode === "connect" && (
-            <input
-              type="text"
-              value={label}
-              maxLength={60}
-              onChange={(e) => setLabel(e.target.value)}
-              aria-label={t("settings.anthropicAccounts.labelField")}
-              placeholder={t("settings.anthropicAccounts.labelPlaceholder")}
-              className={field}
-              data-testid="anthropic-accounts-label"
-            />
-          )}
+        <div className="set-stack set-inner" data-testid="anthropic-accounts-panel">
+          <p className="k-sec-title">{panel.mode === "reauth" ? t("settings.anthropicAccounts.reauthTitle", { label: panel.label }) : t(panel.method === "key" ? "settings.anthropicAccounts.keyTitle" : "settings.anthropicAccounts.connectTitle")}</p>
+          {panel.mode === "connect" && <Field label={t("settings.anthropicAccounts.labelField")} value={label} maxLength={60} placeholder={t("settings.anthropicAccounts.labelPlaceholder")} onChange={(e) => setLabel(e.target.value)} testId="anthropic-accounts-label" />}
           {panel.method === "oauth" ? (
             <>
-              <div className="space-y-2">
-                {/* Re-authenticating takes the SAME account only (the pool refuses
-                    another one), so "the account you want to add" would send the
-                    owner straight into that refusal. */}
-                <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">{t(panel.mode === "reauth" ? "settings.anthropicAccounts.stepSignInReauth" : "settings.anthropicAccounts.stepSignIn")}</p>
-                <button type="button" onClick={() => void startSignIn()} disabled={busy !== null} className={signInOpened ? secondaryButton : primaryButton} data-testid="anthropic-accounts-signin">
-                  {t("settings.anthropicAccounts.openSignIn")}
-                </button>
-              </div>
-              <div className="space-y-2">
-                <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">{t("settings.anthropicAccounts.stepPaste")}</p>
-                <div className="flex flex-col @sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    autoComplete="off"
-                    spellCheck={false}
-                    value={code}
-                    onChange={(e) => setCode(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter") void finishSignIn(); }}
-                    aria-label={t("settings.anthropicAccounts.codePlaceholder")}
-                    placeholder={t("settings.anthropicAccounts.codePlaceholder")}
-                    className={field}
-                    data-testid="anthropic-accounts-code"
-                  />
-                  <button type="button" onClick={() => void finishSignIn()} disabled={busy !== null || !code.trim()} className={signInOpened ? primaryButton : secondaryButton} data-testid="anthropic-accounts-finish">
-                    {busy === "connect" ? t("settings.anthropicAccounts.connecting") : t("settings.anthropicAccounts.connect")}
-                  </button>
-                </div>
+              {/* Signing in again takes the SAME account only, so "the account you want to add" would send the owner into a refusal. */}
+              <p>{t(panel.mode === "reauth" ? "settings.anthropicAccounts.stepSignInReauth" : "settings.anthropicAccounts.stepSignIn")}</p>
+              <Buttons><Button kind={signInOpened ? "key" : "main"} icon="open_in_new" busy={busy === "signin"} disabled={off} onClick={() => void startSignIn()} testId="anthropic-accounts-signin">{t("settings.anthropicAccounts.openSignIn")}</Button></Buttons>
+              <p>{t("settings.anthropicAccounts.stepPaste")}</p>
+              <div className="k-join">
+                <Field label={t("settings.anthropicAccounts.codePlaceholder")} quiet autoComplete="off" spellCheck={false} value={code} placeholder={t("settings.anthropicAccounts.codePlaceholder")} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void finishSignIn(); }} testId="anthropic-accounts-code" />
+                <Button kind={signInOpened ? "main" : "key"} busy={busy === "connect"} disabled={off || !code.trim()} onClick={() => void finishSignIn()} testId="anthropic-accounts-finish">{t(busy === "connect" ? "settings.anthropicAccounts.connecting" : "settings.anthropicAccounts.connect")}</Button>
               </div>
             </>
           ) : (
-            <div className="flex flex-col @sm:flex-row gap-2">
-              <input
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") void saveKey(); }}
-                aria-label={t("settings.anthropicAccounts.apiKeyLabel")}
-                placeholder={t("settings.anthropicAccounts.apiKeyPlaceholder")}
-                className={field}
-                data-testid="anthropic-accounts-key"
-              />
-              <button type="button" onClick={() => void saveKey()} disabled={busy !== null || !apiKey.trim()} className={primaryButton} data-testid="anthropic-accounts-save-key">
-                {busy === "connect" ? t("settings.anthropicAccounts.connecting") : t("settings.anthropicAccounts.saveKey")}
-              </button>
+            <div className="k-join">
+              <SecretField label={t("settings.anthropicAccounts.apiKeyLabel")} show={t("login.showKey")} hide={t("login.hideKey")} value={apiKey} placeholder={t("settings.anthropicAccounts.apiKeyPlaceholder")} onChange={(e) => setApiKey(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void saveKey(); }} testId="anthropic-accounts-key" />
+              <Button kind="main" busy={busy === "connect"} disabled={off || !apiKey.trim()} onClick={() => void saveKey()} testId="anthropic-accounts-save-key">{t(busy === "connect" ? "settings.anthropicAccounts.connecting" : "settings.anthropicAccounts.saveKey")}</Button>
             </div>
           )}
           {errorAlert}
-          <div className="flex flex-wrap items-center gap-3">
-            {panel.mode === "connect" && (
-              <button
-                type="button"
-                className="text-[11px] text-[var(--coral-bright)] hover:underline"
-                onClick={() => setPanel({ mode: "connect", method: panel.method === "oauth" ? "key" : "oauth" })}
-                data-testid="anthropic-accounts-switch-method"
-              >
-                {panel.method === "oauth" ? t("settings.anthropicAccounts.useApiKey") : t("settings.anthropicAccounts.useSignIn")}
-              </button>
-            )}
-            <button type="button" className="text-[11px] text-[var(--text-muted)] hover:underline ml-auto" onClick={closePanel}>
-              {t("settings.anthropicAccounts.cancel")}
-            </button>
-          </div>
+          <Buttons>
+            {panel.mode === "connect" && <Button small kind="quiet" onClick={() => setPanel({ mode: "connect", method: panel.method === "oauth" ? "key" : "oauth" })} testId="anthropic-accounts-switch-method">{t(panel.method === "oauth" ? "settings.anthropicAccounts.useApiKey" : "settings.anthropicAccounts.useSignIn")}</Button>}
+            <Button small kind="quiet" onClick={closePanel}>{t("settings.anthropicAccounts.cancel")}</Button>
+          </Buttons>
         </div>
-      ) : (
-        view && (
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => openPanel({ mode: "connect", method: "oauth" })}
-              disabled={busy !== null}
-              className="inline-flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg border border-[var(--coral-bright)]/40 text-[var(--coral-bright)] hover:bg-[var(--coral-bright)]/10 disabled:opacity-50"
-              data-testid="anthropic-accounts-connect"
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">add</span>
-              {accounts.length === 0 ? t("settings.anthropicAccounts.connectFirst") : t("settings.anthropicAccounts.connectAnother")}
-            </button>
-            {view.loginAvailable && (
-              <button type="button" onClick={() => void act({ action: "add_login" }, "login")} disabled={busy !== null} className={secondaryButton} data-testid="anthropic-accounts-add-login">
-                {t("settings.anthropicAccounts.addLogin")}
-              </button>
-            )}
-          </div>
-        )
+      ) : view && (
+        <Buttons>
+          <Button small icon="add" disabled={off} onClick={() => openPanel({ mode: "connect", method: "oauth" })} testId="anthropic-accounts-connect">{t(accounts.length === 0 ? "settings.anthropicAccounts.connectFirst" : "settings.anthropicAccounts.connectAnother")}</Button>
+          {view.loginAvailable && <Button small kind="quiet" disabled={off} onClick={() => void act({ action: "add_login" }, "login")} testId="anthropic-accounts-add-login">{t("settings.anthropicAccounts.addLogin")}</Button>}
+        </Buttons>
       )}
     </div>
   );

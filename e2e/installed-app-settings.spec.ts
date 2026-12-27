@@ -33,7 +33,7 @@ test("installed app settings can save configuration and toggle enablement", asyn
   await page.getByTestId("shelf-app-store").click();
   const storeWindow = page.getByTestId("chrome-window-store");
   await storeWindow.getByRole("heading", { name: "Home Assistant" }).click();
-  await storeWindow.getByRole("button", { name: "Install" }).click();
+  await storeWindow.getByRole("button", { name: "Install", exact: true }).click();
   await page.getByRole("button", { name: "Install skill" }).click();
   await expect(storeWindow.getByText("Installed").first()).toBeVisible();
 
@@ -72,6 +72,6 @@ test("installed app settings can save configuration and toggle enablement", asyn
   // No webhook switch: the form offers only what the skill's config writer
   // persists, and HA's inbound webhooks are configured on the HA side.
   await expect(settingsWindow.getByRole("switch", { name: "Enable Webhooks" })).toHaveCount(0);
-  await settingsWindow.getByRole("button", { name: /^Connect$/ }).click({ force: true });
+  await settingsWindow.getByRole("button", { name: /^Save$/ }).click({ force: true });
   await expect(settingsWindow.getByText("Home Assistant URL")).toBeVisible();
 });

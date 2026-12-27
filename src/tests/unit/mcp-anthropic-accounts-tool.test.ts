@@ -214,7 +214,7 @@ describe("anthropic_accounts", () => {
       "refused by Anthropic; the owner must re-authenticate it",
     ]);
     expect(body.advice).toMatch(/none comes back by itself/);
-    expect(body.advice).toMatch(/Settings → Providers/);
+    expect(body.advice).toMatch(/Settings → AI/);
   });
 
   it("answers an empty pool as an answer, not an error", async () => {
@@ -223,7 +223,7 @@ describe("anthropic_accounts", () => {
     expect(out.isError).toBe(false);
     if (out.isError) return;
     expect(out.text).toMatch(/^No Anthropic account is connected on this box\./);
-    expect(out.text).toMatch(/Settings → Providers/);
+    expect(out.text).toMatch(/Settings → AI/);
   });
 
   it("drops a reset time the route did not give rather than inventing one", async () => {

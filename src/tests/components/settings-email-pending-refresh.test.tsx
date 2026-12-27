@@ -130,15 +130,15 @@ describe("the approvals strip", () => {
       delete (window as Window & { __clawboxPendingSettingsSection?: string }).__clawboxPendingSettingsSection;
       vi.useFakeTimers({ shouldAdvanceTime: true });
       render(<SettingsApp ui={ui} />);
-      await waitFor(() => expect(pendingFetches()).toBeGreaterThan(0));
+      await waitFor(() => expect(screen.getByTestId("settings-nav-home")).toBeTruthy());
       const afterMount = pendingFetches();
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(60_000);
       });
 
-      // The one-shot mount fetch is fine and stays. A minute of ticks behind a
-      // panel nobody opened must add nothing.
+      // The list asks for the count alone. A minute of ticks behind a page
+      // nobody opened must add nothing.
       expect(pendingFetches()).toBe(afterMount);
     } finally {
       vi.useRealTimers();

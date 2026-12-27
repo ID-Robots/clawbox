@@ -117,7 +117,7 @@ function stubFetch(catalog: unknown = CATALOG) {
 
 /** Drive the Claude subscription sign-in through to the configure POST. */
 async function completeSubscriptionSignIn() {
-  fireEvent.click(await screen.findByRole("button", { name: /ai\.anthropicConnect|Connect/i }));
+  fireEvent.click(await screen.findByRole("button", { name: /^(ai\.anthropicConnect|Connect with Claude)$/ }));
   const code = await screen.findByLabelText(/ai\.anthropicInputLabel|Authorization/i);
   fireEvent.change(code, { target: { value: "auth-code-123" } });
   fireEvent.keyDown(code, { key: "Enter" });
@@ -143,9 +143,9 @@ async function renderAnthropicSubscription() {
 
 /** Expand the collapsed "Model — <name> — Change" summary, then open the list. */
 async function openModelList() {
-  const summary = await screen.findByRole("button", { name: /^Model/ });
+  const summary = await screen.findByRole("button", { name: /^Model.*Change$/ });
   fireEvent.click(summary);
-  const trigger = await screen.findByRole("button", { name: /^Model:/ });
+  const trigger = await screen.findByRole("button", { name: /^Model:(?!.*Change$)/ });
   fireEvent.click(trigger);
   return screen.getByRole("listbox", { name: "Model" });
 }
@@ -187,7 +187,7 @@ describe("wizard model picker", () => {
     const listbox = await openModelList();
     fireEvent.click(within(listbox).getByRole("option", { name: /Claude Opus 4\.8/ }));
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /^Model:/ }).textContent).toContain("Claude Opus 4.8");
+      expect(screen.getByRole("button", { name: /^Model:(?!.*Change$)/ }).textContent).toContain("Claude Opus 4.8");
     });
   });
 
@@ -199,11 +199,11 @@ describe("wizard model picker", () => {
     await renderAnthropicSubscription();
     // The collapsed summary is the first thing the customer reads, and it is
     // fed by the same derived id the save posts.
-    const summary = await screen.findByRole("button", { name: /^Model/ });
+    const summary = await screen.findByRole("button", { name: /^Model.*Change$/ });
     await waitFor(() => {
-      expect(summary.textContent).toContain("Claude Opus 4.8");
+      expect(summary).toHaveAccessibleName(/Claude Opus 4\.8/);
     });
-    expect(summary.textContent).not.toContain("Mythos");
+    expect(summary).not.toHaveAccessibleName(/Mythos/);
 
     // And the open list agrees.
     const listbox = await openModelList();
@@ -228,7 +228,7 @@ describe("wizard model picker", () => {
     // same rule the picker does.
     stubFetch({ ...CATALOG, defaultModelId: "claude-mythos-5" });
     await renderAnthropicSubscription();
-    fireEvent.click(await screen.findByRole("button", { name: /^Model/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Model.*Change$/ }));
     fireEvent.click(await screen.findByRole("button", { name: /Enter a custom model ID/ }));
     const body = await completeSubscriptionSignIn();
     expect(body.model).not.toBe("claude-mythos-5");

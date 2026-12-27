@@ -141,7 +141,7 @@ describe("Settings → Channels while the box sets a channel up", () => {
     const telegram = within(list).getByTestId("settings-channel-telegram");
     await waitFor(() => expect(telegram).toHaveAttribute("data-state", "configuring"));
     expect(telegram).toHaveTextContent("Saving the Telegram bot and restarting the assistant…");
-    expect(within(list).getByTestId("settings-channel-job-spinner-telegram")).toHaveTextContent("progress_activity");
+    expect(within(list).getByTestId("settings-channel-job-spinner-telegram")).toHaveAttribute("data-tone", "busy");
     // Only that channel.
     expect(within(list).getByTestId("settings-channel-discord")).not.toHaveAttribute("data-state", "configuring");
   });

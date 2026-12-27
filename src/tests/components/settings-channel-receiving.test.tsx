@@ -146,10 +146,8 @@ describe("the Channels hub dot", () => {
     render(<SettingsApp ui={ui} />);
     expect(await settledState("telegram")).toBe("silent");
     const telegramRow = await screen.findByTestId("settings-channel-telegram");
-    // The icon stays lit: a silent channel is still a configured one, and the
-    // hub's "N connected" count still asks `channelConnected`.
-    const icon = telegramRow.querySelector<HTMLElement>(".material-symbols-rounded");
-    expect(icon?.style.color).toBe("var(--coral-bright)");
+    // Amber, "needs you", and never the grey of a channel nobody set up.
+    expect(telegramRow.querySelector(".k-status")).toHaveAttribute("data-tone", "warn");
     expect(telegramRow.textContent).not.toContain("settings.notConfigured");
   });
 });

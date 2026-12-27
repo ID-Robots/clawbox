@@ -33,6 +33,9 @@ const entry = (win: Locator, name: string) => win.locator(`[data-testid="files-e
 
 test("selects many items and downloads, moves and deletes them together", async ({ page }) => {
   await installClawboxMocks(page, {
+    // The line under the listing says a thing for three seconds: capped at the
+    // usual 50 ms it is gone before the test can look.
+    timeoutCapMs: 3_000,
     initialSetup: SETUP,
     files: {
       "": [folder("Documents"), folder("Downloads"), file("notes.txt"), file("todo.txt"), file("draft.md")],
@@ -73,9 +76,9 @@ test("selects many items and downloads, moves and deletes them together", async 
   await expect(picker.getByTestId("files-picker-destination")).toHaveText("~/Documents");
   await picker.getByTestId("files-move-dialog-confirm").click();
   const conflict = page.getByTestId("files-conflict-dialog");
-  await expect(conflict).toContainText("“notes.txt” already exists there.");
+  await expect(conflict).toContainText("“notes.txt” is already there.");
   await conflict.getByTestId("files-conflict-keep-both").click();
-  await expect(win.getByTestId("files-status")).toContainText("Moved 3 item(s) to Documents");
+  await expect(win.getByTestId("files-status")).toContainText("Moved to Documents: 3");
   await expect(entry(win, "notes.txt")).toHaveCount(0);
   await expect(entry(win, "draft.md")).toHaveCount(0);
 
@@ -90,12 +93,15 @@ test("selects many items and downloads, moves and deletes them together", async 
   await win.getByTestId("files-selection-delete").click();
   await expect(page.getByText("Delete 4 items?")).toBeVisible();
   await page.getByRole("button", { name: "Delete", exact: true }).click();
-  await expect(win.getByTestId("files-status")).toContainText("Deleted 4 item(s)");
+  await expect(win.getByTestId("files-status")).toContainText("Deleted: 4");
   await expect(win.getByTestId("files-entry")).toHaveCount(0);
 });
 
 test("drags items onto a folder, and back up onto a breadcrumb", async ({ page }) => {
   await installClawboxMocks(page, {
+    // The line under the listing says a thing for three seconds: capped at the
+    // usual 50 ms it is gone before the test can look.
+    timeoutCapMs: 3_000,
     initialSetup: SETUP,
     files: {
       "": [folder("Archive"), folder("Projects"), file("a.txt"), file("b.txt")],
@@ -114,20 +120,23 @@ test("drags items onto a folder, and back up onto a breadcrumb", async ({ page }
   await entry(win, "a.txt").click();
   await entry(win, "b.txt").click({ modifiers: ["ControlOrMeta"] });
   await entry(win, "b.txt").dragTo(entry(win, "Archive"));
-  await expect(win.getByTestId("files-status")).toContainText("Moved 2 item(s) to Archive");
+  await expect(win.getByTestId("files-status")).toContainText("Moved to Archive: 2");
   await expect(entry(win, "a.txt")).toHaveCount(0);
 
   // In Archive, drag one back onto the Home crumb.
   await entry(win, "Archive").dblclick();
   await expect(entry(win, "a.txt")).toBeVisible();
   await entry(win, "a.txt").dragTo(win.getByTestId("files-breadcrumbs").getByRole("button", { name: "Home" }));
-  await expect(win.getByTestId("files-status")).toContainText("Moved 1 item(s) to Home");
+  await expect(win.getByTestId("files-status")).toContainText("Moved to Home: 1");
   await expect(entry(win, "a.txt")).toHaveCount(0);
   await expect(entry(win, "b.txt")).toBeVisible();
 });
 
 test("uploads into the folder chosen in the upload dialog", async ({ page }) => {
   await installClawboxMocks(page, {
+    // The line under the listing says a thing for three seconds: capped at the
+    // usual 50 ms it is gone before the test can look.
+    timeoutCapMs: 3_000,
     initialSetup: SETUP,
     files: {
       "": [folder("Documents"), folder("Downloads")],
@@ -146,12 +155,12 @@ test("uploads into the folder chosen in the upload dialog", async ({ page }) => 
   await expect(dialog.getByTestId("files-upload-dialog-confirm")).toBeDisabled();
 
   await dialog.getByTestId("files-upload-input").setInputFiles({ name: "report.txt", mimeType: "text/plain", buffer: Buffer.from("quarterly") });
-  await expect(dialog.getByTestId("files-upload-chosen")).toContainText("1 file(s)");
+  await expect(dialog.getByTestId("files-upload-chosen")).toContainText("Chosen: 1");
   await dialog.locator('[data-testid="files-picker-folder"][data-name="Downloads"]').click();
   await expect(dialog.getByTestId("files-picker-destination")).toHaveText("~/Downloads");
   await dialog.getByTestId("files-upload-dialog-confirm").click();
 
-  await expect(win.getByTestId("files-status")).toContainText("Uploaded 1/1 file(s) to Downloads");
+  await expect(win.getByTestId("files-status")).toContainText("Uploaded to Downloads: 1 of 1");
   // Not here — there.
   await expect(entry(win, "report.txt")).toHaveCount(0);
   await entry(win, "Downloads").dblclick();

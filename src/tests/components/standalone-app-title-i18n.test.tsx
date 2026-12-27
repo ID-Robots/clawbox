@@ -37,7 +37,8 @@ describe("/app/<id> title bar", () => {
     render(<StandaloneAppPage />);
     // The locale arrives from a fetch and the catalogue from a dynamic import,
     // so the first paint is still English — wait for the translated title.
-    expect(await screen.findByText("Умения", {}, { timeout: 10000 })).toBeTruthy();
+    // The bar and the app itself both say it.
+    expect((await screen.findAllByText("Умения", {}, { timeout: 10000 })).length).toBeGreaterThan(0);
     expect(screen.queryByText("Hermes Skills")).toBeNull();
   }, 15000);
 });

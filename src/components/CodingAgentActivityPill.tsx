@@ -9,7 +9,8 @@ import { taskTitle } from "@/lib/task-title";
 import { runModelId } from "@/lib/coding-model-names";
 import { notifyCodingRunStarted } from "@/lib/ui-events";
 import { useCardClock } from "@/lib/use-card-clock";
-import RunProgressBar, { RUN_TONE } from "./RunProgressBar";
+import RunProgressBar from "./RunProgressBar";
+import { ChatMark } from "./ChatStates";
 import { RunModelChip } from "./CodingModelChip";
 
 /**
@@ -83,12 +84,29 @@ import { RunModelChip } from "./CodingModelChip";
  * the classes, so a finished card is as still as its outcome.
  */
 
+/**
+ * The card's own tone per status: the chat's palette and its symbols. The app
+ * keeps RUN_TONE (RunProgressBar.tsx), whose hues are drawn on the desktop's
+ * dark ground only; the MEANING of each hue is the same on both.
+ */
+const CARD_TONE: Record<CodingRunStatus, { color: string; icon: string }> = {
+  running: { color: "var(--chat-accent-ink)", icon: "smart_toy" },
+  finishing: { color: "var(--chat-ok-ink)", icon: "fact_check" },
+  completed: { color: "var(--chat-ok-ink)", icon: "check_circle" },
+  failed: { color: "var(--chat-bad-ink)", icon: "error" },
+  gave_up: { color: "var(--chat-wait-ink)", icon: "hourglass_disabled" },
+  paused: { color: "var(--chat-info-ink)", icon: "pause_circle" },
+  queued: { color: "var(--chat-ink-2)", icon: "schedule" },
+  draft: { color: "var(--chat-ink-2)", icon: "edit_note" },
+  stopped: { color: "var(--chat-ink-2)", icon: "stop_circle" },
+};
+
 /** How each kind of step reads at a glance: tools blue, files green, commands mono. */
 const CHIP_TONE: Record<ProgressDescription["kind"], React.CSSProperties> = {
-  tool: { background: "rgba(96,165,250,0.14)", color: "#bfdbfe" },
-  file: { background: "rgba(52,211,153,0.12)", color: "#a7f3d0" },
-  command: { background: "rgba(0,0,0,0.35)", color: "rgba(255,255,255,0.75)", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" },
-  text: { background: "transparent", color: "rgba(255,255,255,0.45)", paddingLeft: 0 },
+  tool: { background: "var(--chat-fill-2)", color: "var(--chat-ink-2)" },
+  file: { background: "var(--chat-fill-2)", color: "var(--chat-ink-2)" },
+  command: { background: "var(--chat-well)", color: "var(--chat-ink-2)", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" },
+  text: { background: "transparent", color: "var(--chat-ink-3)", paddingLeft: 0 },
 };
 
 /** One word per status — every status, so a new one cannot ship unlabelled. */
@@ -206,9 +224,9 @@ const TODOS_SHOWN = 8;
 
 /** How each state of a plan item is marked. */
 const TODO_MARK: Record<CodingTodo["status"], { glyph: string; color: string }> = {
-  completed: { glyph: "✓", color: "rgba(134,239,172,0.55)" },
-  in_progress: { glyph: "●", color: "#fcd34d" },
-  pending: { glyph: "○", color: "rgba(255,255,255,0.35)" },
+  completed: { glyph: "✓", color: "var(--chat-ok-ink)" },
+  in_progress: { glyph: "●", color: "var(--chat-wait-ink)" },
+  pending: { glyph: "○", color: "var(--chat-ink-4)" },
 };
 
 /**
@@ -282,7 +300,7 @@ function StepChip({ step, label, detail, onClick, title }: {
     maxWidth: "100%",
     padding: "1px 7px",
     borderRadius: 6,
-    fontSize: 11,
+    fontSize: 12,
     lineHeight: "16px",
     border: 0,
     font: "inherit",
@@ -457,7 +475,7 @@ function CodingAgentActivityPill(
   // Open and × still on it. The chevron brings the whole card back.
   const compact = settled && !expanded;
 
-  const tone = RUN_TONE[status];
+  const tone = CARD_TONE[status];
   // A run the OWNER started says so, so the assistant is not credited with
   // work the person at the desk kicked off.
   const label = startStep
@@ -545,7 +563,7 @@ function CodingAgentActivityPill(
       <span
         key="pr"
         data-testid="coding-agent-activity-pr"
-        style={{ display: "inline-flex", alignItems: "center", height: 18, padding: "0 7px", borderRadius: 9, fontSize: 11, background: "rgba(255,255,255,0.08)", color: "rgba(255,255,255,0.8)" }}
+        style={{ display: "inline-flex", alignItems: "center", height: 18, padding: "0 7px", borderRadius: 9, fontSize: 12, background: "var(--chat-fill-2)", color: "var(--chat-ink-2)" }}
       >
         {(labels.pr ?? "PR #{n}").replaceAll("{n}", String(run.prNumber))}
       </span>,
@@ -558,7 +576,7 @@ function CodingAgentActivityPill(
     ? (run.errorLine ?? run.summaryLine ?? null)
     : settled ? (run.summaryLine ?? null) : null;
   const bodyLine = needsYou ? (run.refusedLine ?? null) : resultLine;
-  const bodyTone = status === "failed" ? "#fca5a5" : needsYou ? "#fcd34d" : "rgba(255,255,255,0.8)";
+  const bodyTone = status === "failed" ? "var(--chat-bad-ink)" : needsYou ? "var(--chat-wait-ink)" : "var(--chat-ink-2)";
 
   // The expanded panel's counters. Turns only once there are any: the runner
   // learns the count from the final result event, so a live run has 0, and
@@ -593,13 +611,13 @@ function CodingAgentActivityPill(
       style={{
         display: "flex",
         flexDirection: "column",
-        gap: 4,
+        gap: 7,
         padding: compact ? "7px 12px" : "10px 12px",
         borderRadius: 14,
-        background: "rgba(0,0,0,0.35)",
-        border: "1px solid rgba(255,255,255,0.1)",
-        color: "rgba(255,255,255,0.85)",
-        fontSize: 12,
+        background: "var(--chat-raised)",
+        border: "1px solid var(--chat-line)",
+        color: "var(--chat-ink)",
+        fontSize: 13,
         maxWidth: "100%",
         minWidth: 220,
         alignSelf: "stretch",
@@ -616,6 +634,7 @@ function CodingAgentActivityPill(
         <div
           ref={toggleRef}
           data-testid="coding-agent-activity-toggle"
+          className="chat-run-head"
           role="button"
           tabIndex={0}
           aria-expanded={expanded}
@@ -627,39 +646,38 @@ function CodingAgentActivityPill(
           }}
           style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, minWidth: 0, outlineOffset: 2 }}
         >
-          <span
-            aria-hidden="true"
-            className={live ? "coding-agent-pulse" : undefined}
-            style={{ color: tone.color, flexShrink: 0 }}
-          >
-            {tone.glyph}
+          <span aria-hidden="true" data-testid="coding-agent-activity-glyph" style={{ color: tone.color, flexShrink: 0, display: "inline-flex" }}>
+            {live ? <ChatMark working size={18} /> : <span className="material-symbols-rounded" style={{ fontSize: 18 }}>{tone.icon}</span>}
           </span>
-          <span style={{
+          <span className="chat-run-title" style={{
             fontWeight: 600,
-            fontSize: 12.5,
-            color: "rgba(255,255,255,0.9)",
+            fontSize: 14,
+            color: "var(--chat-ink)",
             overflow: "hidden",
             textOverflow: "ellipsis",
             whiteSpace: "nowrap",
             // Compact, the title shares the line with the outcome — and
             // gives way to it: the reason is what the line is for.
             flex: compact ? "0 1 auto" : 1,
-            maxWidth: compact ? "30%" : undefined,
+            maxWidth: compact && resultLine ? "42%" : undefined,
           }}>
             {title}
           </span>
           {compact ? (
             <span
               data-testid="coding-agent-activity-summary"
-              style={{ display: "flex", alignItems: "center", gap: 6, flex: "1 1 0", minWidth: 0, fontSize: 11.5, color: "rgba(255,255,255,0.5)", whiteSpace: "nowrap" }}
+              className="chat-run-outcome"
+              style={{ display: "flex", alignItems: "center", gap: 6, flex: resultLine ? "1 1 0" : "1 0 auto", minWidth: 0, overflow: "hidden", fontSize: 12.5, color: "var(--chat-ink-3)", whiteSpace: "nowrap" }}
             >
-              <span style={{ color: tone.color, flexShrink: 0 }}>{label}</span>
-              <span aria-hidden="true" style={{ flexShrink: 0 }}>·</span>
+              {/* The glyph and its colour already say how it ended; the words are
+                  for whoever hears the card, and for a run with no result to show. */}
+              <span className={resultLine ? "sr-only" : undefined} style={{ color: tone.color, flexShrink: 0 }}>{label}</span>
+              {resultLine ? null : <span aria-hidden="true" style={{ flexShrink: 0 }}>·</span>}
               <span aria-hidden="true" style={{ flexShrink: 0 }}><RunClock from={run.startedAt} to={run.completedAt} ticking={false} /></span>
               {run.prNumber != null ? (
                 <span
                   data-testid="coding-agent-activity-pr"
-                  style={{ display: "inline-flex", alignItems: "center", height: 16, padding: "0 6px", borderRadius: 8, fontSize: 10.5, background: "rgba(255,255,255,0.08)", color: "rgba(255,255,255,0.8)", flexShrink: 0 }}
+                  style={{ display: "inline-flex", alignItems: "center", height: 16, padding: "0 6px", borderRadius: 8, fontSize: 11.5, background: "var(--chat-fill-2)", color: "var(--chat-ink-2)", flexShrink: 0 }}
                 >
                   {(labels.pr ?? "PR #{n}").replaceAll("{n}", String(run.prNumber))}
                 </span>
@@ -683,7 +701,7 @@ function CodingAgentActivityPill(
             // The run waits on the owner: the one chip the card ever wears.
             <span
               data-testid="coding-agent-activity-needs-you"
-              style={{ display: "inline-flex", alignItems: "center", height: 18, padding: "0 7px", borderRadius: 9, fontSize: 11, fontWeight: 600, background: "rgba(252,211,77,0.16)", color: "#fcd34d", flexShrink: 0 }}
+              style={{ display: "inline-flex", alignItems: "center", height: 18, padding: "0 7px", borderRadius: 9, fontSize: 12, fontWeight: 600, background: "var(--chat-wait-tint)", color: "var(--chat-wait-ink)", flexShrink: 0 }}
             >
               {labels.needsYou ?? "Needs you"}
             </span>
@@ -691,7 +709,7 @@ function CodingAgentActivityPill(
           <span
             className="material-symbols-rounded"
             aria-hidden="true"
-            style={{ fontSize: 16, color: "rgba(255,255,255,0.4)", flexShrink: 0 }}
+            style={{ fontSize: 16, color: "var(--chat-ink-3)", flexShrink: 0 }}
           >
             {expanded ? "expand_less" : "expand_more"}
           </span>
@@ -723,9 +741,9 @@ function CodingAgentActivityPill(
               margin: "-6px 0",
               padding: 0,
               background: "transparent",
-              border: "1px solid rgba(52,211,153,0.35)",
+              border: "1px solid var(--chat-line-2)",
               borderRadius: 8,
-              color: "#a7f3d0",
+              color: "var(--chat-ink)",
               cursor: busy ? "progress" : "pointer",
               opacity: busy ? 0.6 : 1,
               font: "inherit",
@@ -758,9 +776,9 @@ function CodingAgentActivityPill(
               minWidth: 32,
               margin: "-6px 0",
               background: "transparent",
-              border: "1px solid rgba(52,211,153,0.35)",
+              border: "1px solid var(--chat-line-2)",
               borderRadius: 8,
-              color: "#a7f3d0",
+              color: "var(--chat-ink)",
               cursor: "pointer",
               font: "inherit",
               fontSize: 12,
@@ -794,7 +812,7 @@ function CodingAgentActivityPill(
               border: 0,
               borderRadius: 8,
               background: "transparent",
-              color: "rgba(255,255,255,0.45)",
+              color: "var(--chat-ink-3)",
               cursor: "pointer",
               font: "inherit",
               flexShrink: 0,
@@ -813,7 +831,7 @@ function CodingAgentActivityPill(
           data-step={startStep ?? undefined}
           aria-live="off"
           title={startLine}
-          style={{ display: "flex", alignItems: "baseline", gap: 6, minWidth: 0, fontSize: 11.5, color: "rgba(255,255,255,0.75)" }}
+          style={{ display: "flex", alignItems: "baseline", gap: 6, minWidth: 0, fontSize: 12.5, color: "var(--chat-ink-2)" }}
         >
           <span aria-hidden="true" className="coding-agent-pulse" style={{ color: TODO_MARK.in_progress.color, flexShrink: 0 }}>
             {TODO_MARK.in_progress.glyph}
@@ -821,13 +839,13 @@ function CodingAgentActivityPill(
           <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{startLine}</span>
           <span
             data-testid="coding-agent-activity-run-id"
-            style={{ marginLeft: "auto", flexShrink: 0, color: "rgba(255,255,255,0.4)", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 10.5 }}
+            style={{ marginLeft: "auto", flexShrink: 0, color: "var(--chat-ink-3)", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 11.5 }}
           >
             {run.id}
           </span>
         </div>
       ) : null}
-      {compact ? null : <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 6, rowGap: 2, color: "rgba(255,255,255,0.5)", fontSize: 11.5 }}>
+      {compact ? null : <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 6, rowGap: 2, color: "var(--chat-ink-3)", fontSize: 12.5 }}>
         {meta.map((part, i) => (
           <span key={i} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             {i > 0 ? <span aria-hidden="true">·</span> : null}
@@ -854,7 +872,7 @@ function CodingAgentActivityPill(
         <div
           data-testid="coding-agent-activity-pause-reason"
           title={pausedWhy}
-          style={{ display: "flex", alignItems: "flex-start", gap: 5, fontSize: 11.5, lineHeight: 1.4, color: "#fcd34d" }}
+          style={{ display: "flex", alignItems: "flex-start", gap: 5, fontSize: 12.5, lineHeight: 1.4, color: "var(--chat-wait-ink)" }}
         >
           <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 14, flexShrink: 0, marginTop: 1 }}>hourglass_top</span>
           <span>{pausedWhy}</span>
@@ -867,7 +885,7 @@ function CodingAgentActivityPill(
         <div
           data-testid="coding-agent-activity-error"
           role="alert"
-          style={{ fontSize: 11.5, lineHeight: 1.4, color: "#fca5a5" }}
+          style={{ fontSize: 12.5, lineHeight: 1.4, color: "var(--chat-bad-ink)" }}
         >
           {controlError}
         </div>
@@ -880,12 +898,12 @@ function CodingAgentActivityPill(
           data-testid="coding-agent-activity-now"
           aria-live="off"
           title={nowLine}
-          style={{ display: "flex", alignItems: "baseline", gap: 6, minWidth: 0, fontSize: 11.5, color: "rgba(255,255,255,0.75)" }}
+          style={{ display: "flex", alignItems: "baseline", gap: 6, minWidth: 0, fontSize: 12.5, color: "var(--chat-ink-2)" }}
         >
           <span aria-hidden="true" className="coding-agent-pulse" style={{ color: TODO_MARK.in_progress.color, flexShrink: 0 }}>
             {TODO_MARK.in_progress.glyph}
           </span>
-          <span style={{ color: "rgba(255,255,255,0.45)", flexShrink: 0 }}>{labels.now ?? "Now"}:</span>
+          <span style={{ color: "var(--chat-ink-3)", flexShrink: 0 }}>{labels.now ?? "Now"}:</span>
           <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{nowLine}</span>
         </div>
       ) : null}
@@ -926,12 +944,12 @@ function CodingAgentActivityPill(
             gap: 6,
             marginTop: 2,
             paddingTop: 6,
-            borderTop: "1px solid rgba(255,255,255,0.06)",
+            borderTop: "1px solid var(--chat-line)",
             cursor: "default",
           }}
         >
           {labels.liveWork ? (
-            <div style={{ fontSize: 10.5, letterSpacing: 0.4, textTransform: "uppercase", color: "rgba(255,255,255,0.4)" }}>
+            <div style={{ fontSize: 11.5, color: "var(--chat-ink-3)" }}>
               {labels.liveWork}
             </div>
           ) : null}
@@ -942,7 +960,7 @@ function CodingAgentActivityPill(
             // run is live; a long list keeps the live item in view and folds
             // the rest into a count.
             <div data-testid="coding-agent-activity-plan" style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-              <div style={{ fontSize: 11, color: "rgba(255,255,255,0.5)" }}>
+              <div style={{ fontSize: 12, color: "var(--chat-ink-3)" }}>
                 {`${labels.plan ?? "Plan"} · ${todosDone}/${todos.length} ${labels.done ?? "done"}`}
               </div>
               <ul
@@ -970,8 +988,8 @@ function CodingAgentActivityPill(
                         alignItems: "baseline",
                         gap: 6,
                         minWidth: 0,
-                        fontSize: 11.5,
-                        color: t.status === "completed" ? "rgba(255,255,255,0.4)" : inProgress ? "rgba(255,255,255,0.9)" : "rgba(255,255,255,0.65)",
+                        fontSize: 12.5,
+                        color: t.status === "completed" ? "var(--chat-ink-3)" : inProgress ? "var(--chat-ink)" : "var(--chat-ink-2)",
                         textDecoration: t.status === "completed" ? "line-through" : "none",
                       }}
                     >
@@ -989,7 +1007,7 @@ function CodingAgentActivityPill(
                 })}
               </ul>
               {todosHidden > 0 ? (
-                <div data-testid="coding-agent-activity-todos-more" style={{ fontSize: 10.5, color: "rgba(255,255,255,0.4)", paddingLeft: 16 }}>
+                <div data-testid="coding-agent-activity-todos-more" style={{ fontSize: 11.5, color: "var(--chat-ink-3)", paddingLeft: 16 }}>
                   {(labels.more ?? "+{n} more").replaceAll("{n}", String(todosHidden))}
                 </div>
               ) : null}
@@ -1019,7 +1037,7 @@ function CodingAgentActivityPill(
           {counters.length > 0 ? (
             <div
               data-testid="coding-agent-activity-counters"
-              style={{ display: "flex", flexWrap: "wrap", columnGap: 6, rowGap: 2, color: "rgba(255,255,255,0.5)", fontSize: 11 }}
+              style={{ display: "flex", flexWrap: "wrap", columnGap: 6, rowGap: 2, color: "var(--chat-ink-3)", fontSize: 12 }}
             >
               {counters.map((c, i) => (
                 <span key={i} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
@@ -1049,7 +1067,7 @@ function CodingAgentActivityPill(
                     src={artifactUrl(run.id, name)}
                     alt={name}
                     loading="lazy"
-                    style={{ height: 64, width: 96, objectFit: "cover", objectPosition: "top", borderRadius: 8, display: "block", border: "1px solid rgba(255,255,255,0.1)" }}
+                    style={{ height: 64, width: 96, objectFit: "cover", objectPosition: "top", borderRadius: 8, display: "block", border: "1px solid var(--chat-line)" }}
                   />
                 </button>
               ))}
@@ -1076,11 +1094,11 @@ function CodingAgentActivityPill(
                 width: 7,
                 height: 7,
                 borderRadius: "50%",
-                background: i < subActive ? "#34d399" : "rgba(52,211,153,0.35)",
+                background: i < subActive ? "var(--chat-accent)" : "var(--chat-fill-3)",
               }}
             />
           ))}
-          {subTotal > 12 ? <span style={{ fontSize: 10.5, color: "rgba(255,255,255,0.5)" }}>+{subTotal - 12}</span> : null}
+          {subTotal > 12 ? <span style={{ fontSize: 11.5, color: "var(--chat-ink-3)" }}>+{subTotal - 12}</span> : null}
         </span>
       ) : null}
     </div>

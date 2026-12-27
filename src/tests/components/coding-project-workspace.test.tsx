@@ -8,6 +8,7 @@
  * stubbed device, with the real English strings so a missing key fails here
  * rather than on screen.
  */
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { translations } from "@/lib/translations";
@@ -130,8 +131,8 @@ describe("the tabs", () => {
     expect(tabs).toEqual(["coding-agent-workspace-runs", "coding-agent-workspace-files", "coding-agent-workspace-changes"]);
     const activity = screen.getByTestId("coding-agent-workspace-runs");
     expect(activity).toHaveAttribute("aria-selected", "true");
-    expect(activity).toHaveTextContent(t("codingAgent.activityTab"));
-    expect(within(activity).getByTestId("coding-agent-workspace-runs-live")).toBeInTheDocument();
+    // Something in it is at work: the tab says so in words, not in a dot.
+    expect(activity).toHaveTextContent(t("codingAgent.app.activityLive"));
     expect(screen.getByTestId("activity-pane").closest("[role=tabpanel]")).not.toHaveAttribute("hidden");
     // No Setup tab, no Runs tab, no Team tab (a team is a row in Activity and
     // a page of its own since 2026-10-30): notes and tools are folds on the page.
@@ -159,7 +160,7 @@ describe("the tabs", () => {
     expect(screen.getByTestId("coding-agent-workspace-runs")).toHaveAttribute("aria-selected", "true");
     rerender(<CodingProjectWorkspace query="projectId=site" live={false} activity={<div />} initialTab="changes" />);
     expect(screen.getByTestId("coding-agent-workspace-changes")).toHaveAttribute("aria-selected", "true");
-    expect(document.getElementById("coding-agent-workspace-pane-changes")).not.toHaveAttribute("hidden");
+    expect(screen.getByTestId("coding-agent-changes").closest("[role=tabpanel]")).not.toHaveAttribute("hidden");
   });
 });
 
@@ -216,20 +217,20 @@ describe("the Files tab", () => {
     const tree = await screen.findByTestId("coding-agent-file-tree");
     const files = screen.getByTestId("coding-agent-files");
     expect(files).toHaveAttribute("data-pane", "tree");
-    // jsdom measures no container: the pane classes say which pane a phone
-    // shows (`hidden` until `@3xl`, where both sit side by side).
-    expect(screen.getByTestId("coding-agent-file-view").className).toContain("hidden @3xl:flex");
-    expect(tree.className).not.toContain("hidden");
+    // jsdom measures no container: `data-second` is what the stylesheet reads
+    // to show one of the two where they do not fit side by side.
+    expect(readFileSync("src/components/coding/coding.css", "utf8")).toContain(".co-panes[data-second] > .co-list, .co-panes:not([data-second]) > .co-view { display: none; }");
+    expect(tree.parentElement).not.toHaveAttribute("data-second");
 
     fireEvent.click(within(tree).getByTestId("coding-agent-tree-README.md"));
     await waitFor(() => expect(files).toHaveAttribute("data-pane", "file"));
-    expect(tree.className).toContain("hidden @3xl:block");
-    expect(screen.getByTestId("coding-agent-file-view").className).not.toContain("hidden");
+    expect(tree.parentElement).toHaveAttribute("data-second");
     const back = screen.getByTestId("coding-agent-file-back");
     expect(back).toHaveAttribute("aria-label", t("codingAgent.filesBack"));
-    expect(back.className).toContain("@3xl:hidden");
+    expect(back.closest(".co-to-list")).not.toBeNull();
     fireEvent.click(back);
     expect(files).toHaveAttribute("data-pane", "tree");
+    expect(tree.parentElement).not.toHaveAttribute("data-second");
     expect(screen.getByTestId("coding-agent-file-view").textContent).toContain(t("codingAgent.pickFile"));
   });
 
@@ -296,7 +297,7 @@ describe("the Changes tab", () => {
     expect(calls.some((u) => u.includes("changes"))).toBe(false);
 
     fireEvent.click(screen.getByTestId("coding-agent-workspace-changes"));
-    const list = screen.getByTestId("coding-agent-change-list");
+    const list = await screen.findByTestId("coding-agent-change-list");
     await within(list).findByTestId("coding-agent-change-a.txt");
     expect(calls).toContain("/setup-api/coding-agent/git?projectId=site&changes=1");
     expect(within(list).getByTestId("coding-agent-change-a.txt").textContent).toContain("+2");
@@ -328,7 +329,7 @@ describe("the Changes tab", () => {
     expect(diff.textContent).not.toContain("diff --git");
     expect(diff.textContent).not.toContain("index 1111111");
     expect(changes).toHaveAttribute("data-pane", "diff");
-    expect(screen.getByTestId("coding-agent-change-list").className).toContain("hidden @3xl:block");
+    expect(screen.getByTestId("coding-agent-change-list").parentElement).toHaveAttribute("data-second");
     fireEvent.click(screen.getByTestId("coding-agent-diff-back"));
     expect(changes).toHaveAttribute("data-pane", "list");
     expect(screen.queryByTestId("coding-agent-diff")).toBeNull();

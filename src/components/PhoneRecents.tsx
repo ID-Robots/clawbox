@@ -407,6 +407,7 @@ export default function PhoneRecents({ open, windows, onSwitch, onClose, onDismi
   return (
     <div
       ref={dialogRef}
+      data-desk-part="recents"
       data-testid="phone-recents"
       role="dialog"
       aria-modal="true"

@@ -157,11 +157,9 @@ describe("AIModelsStep variants", () => {
           testId="providers-test"
         />,
       );
-      // The list opens collapsed onto the selected row; the whole point here is
-      // what the EXPANDED list offers.
-      const showMore = await findByText("Show more providers...").catch(() => null);
-      if (showMore) fireEvent.click(showMore);
-      return getByRole("radiogroup", { name: "AI Provider" }).textContent ?? "";
+      // It opens on the page of the selected one; the whole point here is what the LIST offers.
+      fireEvent.click(await findByText(/^(Choose another|set\.connect\.other)$/));
+      return getByRole("list", { name: "AI Provider" }).textContent ?? "";
     }
 
     it("is still offered, because connecting is the way out", async () => {
@@ -188,7 +186,6 @@ describe("AIModelsStep variants", () => {
   it("renders only Gemma in Local AI mode and defaults to llama.cpp", async () => {
     const { getByRole, getByText, queryByText } = render(
       <AIModelsStep
-        embedded
         providerIds={["llamacpp"]}
         defaultProviderId="llamacpp"
         title="Set Up Local AI"
@@ -261,15 +258,10 @@ describe("AIModelsStep variants", () => {
       expect(fetch).toHaveBeenCalledWith("/setup-api/ai-models/oauth/providers");
     });
 
-    expect(getByText("Connect AI Provider")).toBeInTheDocument();
-    // The list opens on the selected provider; the rest are one tap behind
-    // the same toggle, so reach OpenAI the way a customer does.
-    expect(getByText("ClawBox AI")).toBeInTheDocument();
-    fireEvent.click(getByRole("button", { name: /Show more providers/i }));
-    expect(getByText("OpenAI GPT")).toBeInTheDocument();
-    expect(getByText("Recommended")).toBeInTheDocument();
-    expect(getByText("All-in cloud AI for ClawBox — backups, remote desktop, full support")).toBeInTheDocument();
-    // The plan opens as a summary; the pitch and the feature list sit behind
+    // It opens on the page of the selected AI. The page around it (Settings) has the title.
+    expect(queryByText("Connect AI Provider")).not.toBeInTheDocument();
+    expect(getByRole("heading", { name: "ClawBox AI" })).toBeInTheDocument();
+    // The plan opens as a summary; the plans themselves sit behind
     // its "Change". Nothing here has connected an account, so the summary says
     // where the plan comes from rather than naming the seeded default — that
     // default is "flash", and printing it read as "you are on Pro, €9/month"
@@ -277,7 +269,10 @@ describe("AIModelsStep variants", () => {
     expect(getByText("Plan is taken from your account")).toBeInTheDocument();
     expect(queryByText("Pro plan · €9/month")).not.toBeInTheDocument();
     fireEvent.click(getByRole("button", { name: /^Plan/ }));
-    expect(getByText("Max plan unlocks ClawKeep cloud backups and Remote Desktop for ClawBox owners.")).toBeInTheDocument();
+    // Every plan at once, each with its price and what is in it.
+    expect(getByText(/^Free plan · free forever/)).toBeInTheDocument();
+    expect(getByText(/^Max plan · €49\/month/)).toBeInTheDocument();
+    expect(getByText(/50 GB ClawKeep cloud backups/)).toBeInTheDocument();
     // The legacy "Paste token manually" dialog has been removed — connection
     // is handled exclusively through the portal handoff. Verify nothing in
     // the surface tries to mount a token-paste dialog.
@@ -285,6 +280,11 @@ describe("AIModelsStep variants", () => {
     expect(queryByText(/Paste token manually instead/i)).not.toBeInTheDocument();
     expect(queryByText("llama.cpp Local")).not.toBeInTheDocument();
     expect(queryByText("Ollama Local")).not.toBeInTheDocument();
+    // And the rest are one press away.
+    fireEvent.click(getByRole("button", { name: /^(Choose another|set\.connect\.other)$/ }));
+    expect(getByRole("button", { name: /OpenAI GPT/ })).toBeInTheDocument();
+    expect(getByText("Recommended")).toBeInTheDocument();
+    expect(getByText("All-in cloud AI for ClawBox — backups, remote desktop, full support")).toBeInTheDocument();
   });
 
   it("kicks off the device-auth flow when an external offer is requested", async () => {
@@ -332,7 +332,7 @@ describe("AIModelsStep variants", () => {
     // user copies it and types it on the portal — instead of opening a
     // popup that navigates to a state-stamped URL.
     expect(await findByText("ABCD-1234")).toBeInTheDocument();
-    expect(getByRole("link", { name: /Open authorization page/i })).toHaveAttribute(
+    expect(getByRole("link", { name: /^(Open the sign-in page|set\.connect\.openPage)$/ })).toHaveAttribute(
       "href",
       "https://clawbox.com/portal/connect",
     );
@@ -472,7 +472,7 @@ describe("AIModelsStep variants", () => {
     // The tier pills live behind the plan summary — open it, then pick Max.
     fireEvent.click(getByRole("button", { name: /^Plan/ }));
     fireEvent.click(getByRole("radio", { name: /^Max tier/ }));
-    fireEvent.click(getByRole("button", { name: /Get device code/i }));
+    fireEvent.click(getByRole("button", { name: /^(Sign in|set\.connect\.signIn)$/ }));
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -532,8 +532,8 @@ describe("AIModelsStep variants", () => {
     });
 
     fireEvent.click(getByRole("button", { name: /^Plan/ }));
-    const freeChecked = getByRole("radio", { name: /^Free tier/ }).getAttribute("aria-checked");
-    fireEvent.click(getByRole("button", { name: /Get device code/i }));
+    const freeChecked = (getByRole("radio", { name: /^Free tier/ }) as HTMLInputElement).checked;
+    fireEvent.click(getByRole("button", { name: /^(Sign in|set\.connect\.signIn)$/ }));
 
     let startCall: Parameters<typeof fetch> | undefined;
     await waitFor(() => {
@@ -541,7 +541,7 @@ describe("AIModelsStep variants", () => {
       expect(startCall).toBeDefined();
     });
     expect(JSON.parse(String(startCall![1]!.body)).tier).toBe("free");
-    expect(freeChecked).toBe("true");
+    expect(freeChecked).toBe(true);
   });
 
   it("selects the currently configured provider alias in settings mode", async () => {
@@ -562,7 +562,7 @@ describe("AIModelsStep variants", () => {
     });
 
     await waitFor(() => {
-      expect(getByRole("radio", { name: /OpenAI GPT/i })).toBeChecked();
+      expect(getByRole("heading", { name: "OpenAI GPT" })).toBeInTheDocument();
     });
   });
 
@@ -589,7 +589,7 @@ describe("AIModelsStep variants", () => {
     );
 
     await waitFor(() => {
-      expect(getByRole("radio", { name: /OpenAI GPT/i })).toBeChecked();
+      expect(getByRole("heading", { name: "OpenAI GPT" })).toBeInTheDocument();
     });
 
     // Settle: the seeding effect runs after the provider radio commits, so an
@@ -1042,7 +1042,7 @@ describe("AIModelsStep variants", () => {
       expect(fetch).toHaveBeenCalledWith("/setup-api/ai-models/oauth/providers");
     });
 
-    fireEvent.click(getByRole("button", { name: /Get device code/i }));
+    fireEvent.click(getByRole("button", { name: /^(Sign in|set\.connect\.signIn)$/ }));
 
     expect(await findByText("ABCD-1234")).toBeInTheDocument();
 
@@ -1187,6 +1187,11 @@ describe("AIModelsStep variants", () => {
           expect(stepState(later)).toBe("pending");
         }
       };
+
+      // The rows are on the page before React has run the effect that sets their
+      // timers: on a busy machine the clock below jumped over timers that did
+      // not exist yet, and no row ever moved.
+      await act(async () => {});
 
       // Well past every row timer, with the task still on its first step.
       await act(async () => {

@@ -69,15 +69,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** What can be done with an account stands behind its three dots. */
+async function pick(what: string): Promise<void> {
+  fireEvent.click(await screen.findByTestId(`anthropic-account-menu-${WORK}`));
+  fireEvent.click(await screen.findByTestId(`anthropic-account-${what}-${WORK}`));
+}
+
 /** Re-authenticate "Work Max": sign in, paste a code, Connect. Answers the alert's text. */
 async function reauthenticate(): Promise<string> {
   render(<AnthropicAccountsCard />);
-  fireEvent.click(await screen.findByTestId(`anthropic-account-reauth-${WORK}`));
+  await pick("reauth");
   fireEvent.click(await screen.findByTestId("anthropic-accounts-signin"));
   const code = await screen.findByLabelText(GERMAN["settings.anthropicAccounts.codePlaceholder"]);
   fireEvent.change(code, { target: { value: "code#state" } });
   fireEvent.click(await screen.findByRole("button", { name: GERMAN["settings.anthropicAccounts.connect"] }));
-  return (await screen.findByTestId("anthropic-accounts-error")).textContent ?? "";
+  return (await screen.findByTestId("anthropic-accounts-error")).querySelector("p")?.textContent ?? "";
 }
 
 describe("a re-authentication refused as another Claude account, in German", () => {
@@ -99,20 +105,24 @@ describe("a re-authentication refused as another Claude account, in German", () 
 
   it("tells the owner up front to sign in with the SAME account", async () => {
     render(<AnthropicAccountsCard />);
-    fireEvent.click(await screen.findByTestId(`anthropic-account-reauth-${WORK}`));
+    await pick("reauth");
     expect(await screen.findByText(GERMAN["settings.anthropicAccounts.stepSignInReauth"])).toBeTruthy();
     expect(screen.queryByText(GERMAN["settings.anthropicAccounts.stepSignIn"])).toBeNull();
   });
 });
 
-describe("the Remove button", () => {
-  it("is named for what the next press does once it is armed", async () => {
+describe("Remove", () => {
+  it("asks on the account itself first, naming it, and Cancel takes the question away", async () => {
     render(<AnthropicAccountsCard />);
-    const remove = await screen.findByTestId(`anthropic-account-remove-${WORK}`);
-    expect(remove.getAttribute("aria-label")).toBe(GERMAN["settings.anthropicAccounts.remove"]);
-    fireEvent.click(remove);
-    await waitFor(() => expect(remove.getAttribute("aria-label")).toBe(GERMAN["settings.anthropicAccounts.removeConfirm"]));
-    expect(remove.getAttribute("title")).toBe(GERMAN["settings.anthropicAccounts.removeConfirm"]);
-    expect(remove.textContent).toBe(GERMAN["settings.anthropicAccounts.removeConfirm"]);
+    const posted = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST");
+    await pick("remove");
+    const confirm = await screen.findByTestId(`anthropic-account-remove-confirm-${WORK}`);
+    expect(confirm).toBeTruthy();
+    expect(posted()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: GERMAN["settings.anthropicAccounts.cancel"] }));
+    expect(screen.queryByTestId(`anthropic-account-remove-confirm-${WORK}`)).toBeNull();
+    await pick("remove");
+    fireEvent.click(await screen.findByTestId(`anthropic-account-remove-confirm-${WORK}`));
+    await waitFor(() => expect(posted()).toHaveLength(1));
   });
 });

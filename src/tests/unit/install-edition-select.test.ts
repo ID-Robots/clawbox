@@ -586,7 +586,7 @@ d("step_edition_select is never a free swap", () => {
     expect(r.lock).toBeNull();
     expect(fs.existsSync(openclawBin)).toBe(true);
     expect(fs.existsSync(hermesShim)).toBe(true);
-    expect(r.out).toMatch(/cannot be chosen again here — changing it is Settings → Harness/);
+    expect(r.out).toMatch(/cannot be chosen again here — changing it is Settings → Advanced → Engine and permissions/);
   });
 
   it("refuses the OTHER agent while a cut-short activation is pending", () => {

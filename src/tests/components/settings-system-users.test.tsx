@@ -130,14 +130,13 @@ const sidebar = () => screen.getByRole("navigation", { name: "Settings" });
 /** A sidebar row by its label (its accessible name also carries the icon's ligature and the status line). */
 const navRow = (label: string) =>
   within(sidebar()).queryAllByRole("button").find((b) => within(b).queryByText(label, { exact: true })) ?? null;
-const systemTab = (name: "Device" | "Users") => screen.getByRole("tab", { name });
 const usersRequested = () => calls.filter((c) => c === "GET /setup-api/users").length;
 const statsRequested = () => calls.filter((c) => c.startsWith("GET /setup-api/system/stats")).length;
 
 /** Mounts Settings and waits for the sidebar and the session answer. */
 async function mount() {
   render(<SettingsApp ui={ui} />);
-  await waitFor(() => expect(navRow("Appearance")).not.toBeNull());
+  await waitFor(() => expect(navRow("Look and language")).not.toBeNull());
   await waitFor(() => expect(calls).toContain("GET /setup-api/users/me"));
 }
 
@@ -153,238 +152,140 @@ afterEach(() => {
   delete (window as PendingSlot).__clawboxPendingSettingsSection;
 });
 
-describe("Settings → System → Users", () => {
-  it("has no sidebar row of its own: System's Users tab holds the list, the add-user form and remove", async () => {
-    await mount();
-    expect(navRow("Users")).toBeNull();
-    expect(navRow("System")).not.toBeNull();
+const PEOPLE = () => screen.queryByTestId("settings-users-section");
 
-    fireEvent.click(navRow("System")!);
-    const tabs = await screen.findByRole("tablist", { name: "System" });
-    expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["computerDevice", "groupUsers"]);
-    // System opens on the device's figures, as it always did.
-    expect(systemTab("Device")).toHaveAttribute("aria-selected", "true");
-    expect(await screen.findByRole("tabpanel", { name: "Device" })).toBeInTheDocument();
-    expect(screen.queryByTestId("settings-users-section")).toBeNull();
+describe("Settings → People", () => {
+  it("is a page of its own, with the list, the add form and remove; Health holds none of it", async () => {
+    await mount();
+    fireEvent.click(navRow("Health")!);
+    expect(await screen.findByRole("region", { name: "Health" })).toBeInTheDocument();
+    expect(PEOPLE()).toBeNull();
     expect(usersRequested()).toBe(0);
 
-    fireEvent.click(systemTab("Users"));
-    expect(systemTab("Users")).toHaveAttribute("aria-selected", "true");
-    const panel = await screen.findByRole("tabpanel", { name: "Users" });
-    const users = within(panel).getByTestId("settings-users-section");
-    expect(await within(users).findByTestId("users-row-ivan")).toBeInTheDocument();
-    expect(within(users).getByTestId("users-add-form")).toBeInTheDocument();
-    expect(within(users).getByRole("button", { name: "Remove" })).toBeInTheDocument();
-    expect(screen.queryByRole("tabpanel", { name: "Device" })).toBeNull();
-    // The sidebar still says where the owner is: System.
-    expect(navRow("System")).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("heading", { level: 2, name: "System" })).toBeInTheDocument();
+    fireEvent.click(navRow("People")!);
+    const page = await screen.findByRole("region", { name: "People" });
+    expect(await within(page).findByTestId("users-row-ivan")).toBeInTheDocument();
+    expect(within(page).getByTestId("users-add-form")).toBeInTheDocument();
+    expect(within(page).getByRole("button", { name: "Remove" })).toBeInTheDocument();
+    expect(navRow("People")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { level: 2, name: "People" })).toBeInTheDocument();
   });
 
-  it("polls the device's figures only while their tab is open", async () => {
+  it("polls the box's figures only while a page shows them", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     await mount();
-    fireEvent.click(navRow("System")!);
-    await screen.findByRole("tabpanel", { name: "Device" });
+    fireEvent.click(navRow("Health")!);
+    await screen.findByRole("region", { name: "Health" });
     await waitFor(() => expect(statsRequested()).toBeGreaterThan(0));
 
-    const onDevice = statsRequested();
+    const onHealth = statsRequested();
     act(() => { vi.advanceTimersByTime(3_000); });
-    expect(statsRequested()).toBe(onDevice + 1);
+    expect(statsRequested()).toBe(onHealth + 1);
 
-    fireEvent.click(systemTab("Users"));
+    fireEvent.click(navRow("People")!);
     await screen.findByTestId("settings-users-section");
-    const onUsers = statsRequested();
-    act(() => { vi.advanceTimersByTime(9_000); });
-    expect(statsRequested()).toBe(onUsers);
+    const onPeople = statsRequested();
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(statsRequested()).toBe(onPeople);
 
-    fireEvent.click(systemTab("Device"));
-    await waitFor(() => expect(statsRequested()).toBe(onUsers + 1));
+    fireEvent.click(navRow("Health")!);
+    await waitFor(() => expect(statsRequested()).toBe(onPeople + 1));
   });
 
-  it("on a phone, stops polling the figures once Back shows the list of sections", async () => {
+  it("on a phone, stops polling the figures once Back shows the list of pages", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const width = window.innerWidth;
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 400 });
     try {
       handoffSettingsSection("system");
       render(<SettingsApp ui={ui} />);
-      await screen.findByRole("tabpanel", { name: "Device" });
+      await screen.findByRole("region", { name: "Health" });
       await waitFor(() => expect(statsRequested()).toBeGreaterThan(0));
-      const onDevice = statsRequested();
+      const onHealth = statsRequested();
       act(() => { vi.advanceTimersByTime(3_000); });
-      expect(statsRequested()).toBe(onDevice + 1);
+      expect(statsRequested()).toBe(onHealth + 1);
 
-      // Back to the list: System is still the last section, but nothing of it is drawn.
-      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-      await waitFor(() => expect(screen.queryByRole("tabpanel", { name: "Device" })).toBeNull());
+      // Back to the list: nothing of Health is drawn.
+      fireEvent.click(screen.getByTestId("settings-back"));
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Health" })).toBeNull());
       const onList = statsRequested();
-      act(() => { vi.advanceTimersByTime(9_000); });
+      act(() => { vi.advanceTimersByTime(60_000); });
       expect(statsRequested()).toBe(onList);
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
     }
   });
-
-  /**
-   * The x64 laptop test (2026-11-10): Settings' content column centres only
-   * its DIRECT child divs (`[&>div]:mx-auto [&>div]:w-full`), so each one
-   * carries its own max-width. The switch and the Device panel are
-   * `max-w-xl`; the Users tab's container had none, so it spanned the whole
-   * column and the Users panel inside it sat ~90 px left of the switch. jsdom
-   * draws nothing, so what is pinned is the cause: the three column children
-   * carry one and the same max-width.
-   */
-  it("puts Users in the same centred column as the switch and the Device cards", async () => {
-    await mount();
-    fireEvent.click(navRow("System")!);
-    const tabs = await screen.findByRole("tablist", { name: "System" });
-    const device = await screen.findByRole("tabpanel", { name: "Device" });
-    const maxWidth = (el: Element) => Array.from(el.classList).filter((c) => /^max-w-/.test(c));
-    expect(maxWidth(tabs)).toEqual(["max-w-xl"]);
-    expect(device.parentElement).toBe(tabs.parentElement);
-    expect(maxWidth(device)).toEqual(maxWidth(tabs));
-
-    fireEvent.click(systemTab("Users"));
-    const users = await screen.findByRole("tabpanel", { name: "Users" });
-    // The column's own child, not something nested deeper…
-    expect(users.parentElement).toBe(tabs.parentElement);
-    expect(users.tagName).toBe("DIV");
-    // …held to the switch's width, so it shares its left and right edges.
-    expect(maxWidth(users)).toEqual(maxWidth(tabs));
-    // Nor do the panel and its cards narrow or shift the column again.
-    const section = within(users).getByTestId("settings-users-section");
-    await within(section).findByTestId("users-add-form");
-    for (const el of [section, ...Array.from(section.children)]) {
-      expect(Array.from(el.classList).filter((c) => /^(-?m[lrx]-|max-w-(?!xl$))/.test(c)), el.outerHTML.slice(0, 80)).toEqual([]);
-    }
-  });
-
-  it("moves between the tabs with the arrow keys, Home and End", async () => {
-    await mount();
-    fireEvent.click(navRow("System")!);
-    const tabs = await screen.findByRole("tablist", { name: "System" });
-    // One tab stop: the selected tab.
-    expect(systemTab("Device")).toHaveAttribute("tabindex", "0");
-    expect(systemTab("Users")).toHaveAttribute("tabindex", "-1");
-
-    systemTab("Device").focus();
-    fireEvent.keyDown(tabs, { key: "ArrowRight" });
-    expect(systemTab("Users")).toHaveAttribute("aria-selected", "true");
-    expect(systemTab("Users")).toHaveFocus();
-    expect(await screen.findByTestId("settings-users-section")).toBeInTheDocument();
-
-    fireEvent.keyDown(tabs, { key: "ArrowRight" });
-    expect(systemTab("Device")).toHaveAttribute("aria-selected", "true");
-    expect(systemTab("Device")).toHaveFocus();
-    fireEvent.keyDown(tabs, { key: "ArrowLeft" });
-    expect(systemTab("Users")).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(tabs, { key: "Home" });
-    expect(systemTab("Device")).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(tabs, { key: "End" });
-    expect(systemTab("Users")).toHaveAttribute("aria-selected", "true");
-    expect(systemTab("Users")).toHaveFocus();
-  });
 });
 
-describe("Every old way into Users lands on System → Users", () => {
+describe("Every old way into Users lands on People", () => {
   it("a cold open asked for `users` (the handoff the standalone page's ?section=users makes)", async () => {
     // What /app/settings?section=users does before Settings has mounted.
     handoffSettingsSection("users");
     await mount();
     expect(await screen.findByTestId("settings-users-section")).toBeInTheDocument();
-    expect(systemTab("Users")).toHaveAttribute("aria-selected", "true");
-    expect(navRow("System")).toHaveAttribute("aria-current", "page");
-    expect(navRow("Appearance")).not.toHaveAttribute("aria-current");
+    expect(navRow("People")).toHaveAttribute("aria-current", "page");
+    expect(navRow("Home")).not.toHaveAttribute("aria-current");
     // Taken, so the next cold open is not sent there again.
     expect((window as PendingSlot).__clawboxPendingSettingsSection).toBeUndefined();
   });
 
-  it("a link to `users` while Settings is already open", async () => {
+  it("a link to `users` while Settings is already open, and one to `system` after it", async () => {
     await mount();
-    expect(navRow("Appearance")).toHaveAttribute("aria-current", "page");
+    expect(navRow("Home")).toHaveAttribute("aria-current", "page");
     act(() => dispatchOpenSettingsSection("users"));
     expect(await screen.findByTestId("settings-users-section")).toBeInTheDocument();
-    expect(systemTab("Users")).toHaveAttribute("aria-selected", "true");
-    expect(navRow("System")).toHaveAttribute("aria-current", "page");
-  });
-
-  it("a link to `system`, and the System row, open the device's figures again", async () => {
-    handoffSettingsSection("users");
-    await mount();
-    await screen.findByTestId("settings-users-section");
+    expect(navRow("People")).toHaveAttribute("aria-current", "page");
 
     act(() => dispatchOpenSettingsSection("system"));
-    await waitFor(() => expect(systemTab("Device")).toHaveAttribute("aria-selected", "true"));
-    expect(screen.queryByTestId("settings-users-section")).toBeNull();
-
-    fireEvent.click(systemTab("Users"));
-    await screen.findByTestId("settings-users-section");
-    fireEvent.click(navRow("System")!);
-    await waitFor(() => expect(systemTab("Device")).toHaveAttribute("aria-selected", "true"));
-    expect(screen.queryByTestId("settings-users-section")).toBeNull();
+    await waitFor(() => expect(navRow("Health")).toHaveAttribute("aria-current", "page"));
+    expect(PEOPLE()).toBeNull();
   });
 
-  it("on a phone: no Users row in the list, and the old link opens System → Users", async () => {
+  it("on a phone the old link opens People", async () => {
     const width = window.innerWidth;
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 400 });
     try {
-      const { unmount } = render(<SettingsApp ui={ui} />);
-      await waitFor(() => expect(screen.queryByText("Appearance", { exact: true })).not.toBeNull());
-      expect(screen.queryByText("Users", { exact: true })).toBeNull();
-      expect(screen.getByText("System", { exact: true })).toBeInTheDocument();
-      unmount();
-
       handoffSettingsSection("users");
       render(<SettingsApp ui={ui} />);
       expect(await screen.findByTestId("settings-users-section")).toBeInTheDocument();
-      expect(systemTab("Users")).toHaveAttribute("aria-selected", "true");
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
     }
   });
 });
 
-describe("Users is the owner's", () => {
-  it("anyone else gets System without tabs, and no Users wherever a link asked to go", async () => {
+describe("People is the owner's", () => {
+  it("anyone else has no such page, wherever a link asked to go", async () => {
     me = IVAN;
     handoffSettingsSection("users");
     await mount();
-    // System, on its own page — the figures, no tabs.
-    expect(await screen.findByText("Device", { exact: true })).toBeInTheDocument();
-    expect(navRow("System")).toHaveAttribute("aria-current", "page");
-    expect(navRow("Users")).toBeNull();
-    expect(screen.queryByRole("tablist")).toBeNull();
-    expect(screen.queryByRole("tab")).toBeNull();
-    expect(screen.queryByTestId("settings-users-section")).toBeNull();
+    await waitFor(() => expect(navRow("Look and language")).toHaveAttribute("aria-current", "page"));
+    expect(navRow("People")).toBeNull();
+    expect(PEOPLE()).toBeNull();
 
-    // A live link to Users, from anywhere, changes nothing.
-    fireEvent.click(navRow("Appearance")!);
+    // A live link to Users, from anywhere, shows nothing of it.
+    fireEvent.click(navRow("Health")!);
     act(() => dispatchOpenSettingsSection("users"));
-    await waitFor(() => expect(navRow("System")).toHaveAttribute("aria-current", "page"));
-    expect(await screen.findByText("Device", { exact: true })).toBeInTheDocument();
-    expect(screen.queryByRole("tablist")).toBeNull();
-    expect(screen.queryByTestId("settings-users-section")).toBeNull();
+    await waitFor(() => expect(navRow("Look and language")).toHaveAttribute("aria-current", "page"));
+    expect(PEOPLE()).toBeNull();
     // The list was never even asked for.
     expect(usersRequested()).toBe(0);
   });
 
-  it("a link to Users waits for /users/me rather than drawing the list for someone it is not for", async () => {
+  it("a link to it waits for /users/me rather than drawing the list for someone it is not for", async () => {
     me = "pending";
     handoffSettingsSection("users");
     render(<SettingsApp ui={ui} />);
-    await waitFor(() => expect(navRow("System")).toHaveAttribute("aria-current", "page"));
+    await waitFor(() => expect(navRow("People")).toHaveAttribute("aria-current", "page"));
     expect(screen.getByRole("status", { name: "Loading" })).toBeInTheDocument();
-    expect(screen.queryByTestId("settings-users-section")).toBeNull();
-    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(PEOPLE()).toBeNull();
     expect(usersRequested()).toBe(0);
     expect(statsRequested()).toBe(0);
 
     await waitFor(() => expect(releaseMe).not.toBeNull());
     await act(async () => { releaseMe!(IVAN); });
-    expect(await screen.findByText("Device", { exact: true })).toBeInTheDocument();
-    expect(screen.queryByTestId("settings-users-section")).toBeNull();
-    expect(screen.queryByRole("tablist")).toBeNull();
+    await waitFor(() => expect(navRow("People")).toBeNull());
+    expect(PEOPLE()).toBeNull();
     expect(usersRequested()).toBe(0);
   });
 
@@ -393,10 +294,9 @@ describe("Users is the owner's", () => {
     handoffSettingsSection("users");
     render(<SettingsApp ui={ui} />);
     await waitFor(() => expect(releaseMe).not.toBeNull());
-    expect(screen.queryByTestId("settings-users-section")).toBeNull();
+    expect(PEOPLE()).toBeNull();
     await act(async () => { releaseMe!(OWNER); });
     expect(await screen.findByTestId("settings-users-section")).toBeInTheDocument();
-    expect(systemTab("Users")).toHaveAttribute("aria-selected", "true");
   });
 
   it("a /users/me that cannot be had counts as the owner's, as it does on the desktop", async () => {
@@ -404,6 +304,5 @@ describe("Users is the owner's", () => {
     handoffSettingsSection("users");
     await mount();
     expect(await screen.findByTestId("settings-users-section")).toBeInTheDocument();
-    expect(systemTab("Users")).toHaveAttribute("aria-selected", "true");
   });
 });

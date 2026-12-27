@@ -41,7 +41,7 @@ function stubRoute(rows: Row[], revokeAnswer?: () => Response) {
 /** Rendered, with the English table loaded (the provider loads it after mount). */
 async function renderCard() {
   render(<I18nProvider><AppKeysCard /></I18nProvider>);
-  await screen.findByText("App keys");
+  await screen.findByText("Which apps use it");
 }
 
 afterEach(() => {
@@ -99,6 +99,7 @@ describe("AppKeysCard", () => {
     fireEvent.click(await screen.findByTestId("local-ai-app-key-revoke-notes"));
     fireEvent.click(screen.getByTestId("local-ai-app-key-revoke-confirm-notes"));
     expect((await screen.findByTestId("local-ai-app-keys-failure")).textContent).toContain("Only the box owner");
-    expect(screen.getByTestId("local-ai-app-key-status-notes").textContent).toBe("Active");
+    // Nothing was taken back: the question still stands on the row.
+    expect(screen.getByTestId("local-ai-app-key-revoke-confirm-notes")).toBeTruthy();
   });
 });

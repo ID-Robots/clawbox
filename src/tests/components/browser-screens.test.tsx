@@ -87,7 +87,7 @@ const box = {
 let fetchMock: ReturnType<typeof vi.fn>;
 
 /** The titles of the tabs drawn, without the icon's glyph name. */
-const names = (tabs: HTMLElement[]) => tabs.map((t) => t.querySelector("span.truncate")?.textContent);
+const names = (tabs: HTMLElement[]) => tabs.map((t) => t.querySelector(".br-tab-name")?.textContent);
 
 /** Another answer for the addresses that contain `needle`; null leaves the box's own. */
 function answerWith(needle: string, answer: (url: string) => unknown) {

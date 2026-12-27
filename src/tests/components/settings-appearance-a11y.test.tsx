@@ -66,13 +66,25 @@ describe("Settings → Appearance and Network expose named, stateful controls", 
 
   function openAppearance() {
     render(<SettingsApp ui={ui} />);
-    fireEvent.click(screen.getByRole("button", { name: /settings\.appearance/ }));
+    fireEvent.click(screen.getByRole("button", { name: /set\.look/ }));
   }
 
   it("names the Show Mascot switch after its label and states whether it is on", () => {
     openAppearance();
     const toggle = screen.getByRole("switch", { name: "settings.showMascot" });
     expect(toggle).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("offers dark, white and the device's own first, and says which it is on", () => {
+    openAppearance();
+    const choice = screen.getByRole("group", { name: "settings.theme.label" });
+    expect(Array.from(choice.querySelectorAll("button"), (b) => b.textContent)).toEqual(["settings.theme.dark", "settings.theme.light", "settings.theme.system"]);
+    expect(choice.compareDocumentPosition(screen.getAllByTestId("wallpaper-tile")[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("button", { name: "settings.theme.dark" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "settings.theme.light" }));
+    expect(screen.getByRole("button", { name: "settings.theme.light" })).toHaveAttribute("aria-pressed", "true");
+    expect(document.documentElement.dataset.deskTheme).toBe("light");
+    fireEvent.click(screen.getByRole("button", { name: "settings.theme.dark" }));
   });
 
   it("names the opacity slider", () => {
@@ -89,8 +101,8 @@ describe("Settings → Appearance and Network expose named, stateful controls", 
 
   it("says which fit mode is chosen without reading the icon ligature out", () => {
     openAppearance();
-    expect(screen.getByRole("button", { name: "settings.fill" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "settings.fit" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Settings.fill" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Settings.fit" })).toHaveAttribute("aria-pressed", "false");
   });
 
   // The remote-desktop resolution moved to the Agent Browser's settings, next
@@ -106,7 +118,7 @@ describe("Settings → Appearance and Network expose named, stateful controls", 
 
   it("names the hotspot switch and states whether it is broadcasting", async () => {
     render(<SettingsApp ui={ui} />);
-    fireEvent.click(screen.getByRole("button", { name: /settings\.network/ }));
+    fireEvent.click(screen.getByRole("button", { name: /set\.wifi/ }));
     const toggle = await screen.findByRole("switch", { name: "settings.hotspot" });
     // Read once /users/me has said who is looking (the box's network is the
     // owner's on an organisation box, TASK-2435).

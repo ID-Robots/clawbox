@@ -108,7 +108,7 @@ describe("coding_machine_add", () => {
       const out = await harness().call("coding_machine_add", args);
       expect(out).toMatchObject({ isError: true, error: { code: "CONFLICT", message: expect.stringMatching(/owner's alone/) } });
       const envelope = JSON.stringify((out as { error: unknown }).error);
-      expect(envelope).toMatch(/Do not retry\. .*Coding Agent's settings, under Machines/);
+      expect(envelope).toMatch(/Do not retry\. .*Coding Agent's settings, under Remote machines/);
       expect(envelope).not.toContain(KEY_BODY);
       expect(envelope).not.toContain(AWS_SECRET);
     }
@@ -224,7 +224,7 @@ describe("coding_machine_list, _remove, _test", () => {
     ];
     for (const out of outs) {
       expect(out).toMatchObject({ isError: true, error: { code: "CONFLICT", message: "Remote machines are off on this ClawBox." } });
-      expect((out as { error: { next: string } }).error.next).toMatch(/^Do not retry it\. .*turns on Remote machines in Settings -> Coding Agent/);
+      expect((out as { error: { next: string } }).error.next).toMatch(/^Do not retry it\. .*turns on Remote machines in the Coding Agent app -> Settings/);
     }
   });
 

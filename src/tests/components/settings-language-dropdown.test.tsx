@@ -63,7 +63,7 @@ describe("Settings → Appearance language picker", () => {
 
   function openPicker() {
     render(<SettingsApp ui={defaultUi} />);
-    fireEvent.click(screen.getByRole("button", { name: /settings\.appearance/ }));
+    fireEvent.click(screen.getByRole("button", { name: /set\.look/ }));
     const trigger = screen.getByRole("button", { name: /English/ });
     fireEvent.click(trigger);
     return trigger;
@@ -139,7 +139,7 @@ describe("Settings → Appearance language picker", () => {
 
   it("opens on ArrowDown from the trigger, standing on the language in use", () => {
     render(<SettingsApp ui={defaultUi} />);
-    fireEvent.click(screen.getByRole("button", { name: /settings\.appearance/ }));
+    fireEvent.click(screen.getByRole("button", { name: /set\.look/ }));
     const trigger = screen.getByRole("button", { name: /English/ });
     fireEvent.keyDown(trigger, { key: "ArrowDown" });
     expect(screen.getByRole("listbox")).toBeInTheDocument();

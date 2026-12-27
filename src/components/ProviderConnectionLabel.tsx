@@ -1,6 +1,7 @@
 "use client";
 
 import { useT } from "@/lib/i18n";
+import { Status, useInKit } from "./kit";
 import type { ProviderConnectionState, ProviderCredentialLane } from "@/lib/provider-status";
 
 /**
@@ -86,6 +87,15 @@ export default function ProviderConnectionLabel({
   const style = STATE_STYLES[state];
   // The spinning ring reads as a ring only with a little more room than a dot.
   const checking = state === "checking";
+  const inKit = useInKit();
+  if (inKit) {
+    return (
+      <Status tone={state === "connected" ? "good" : state === "needs-reauth" ? "warn" : checking ? "busy" : undefined} testId={checking ? "provider-state-spinner" : undefined}>
+        {t(style.labelKey)}
+        {lane && <span className="k-small" data-testid={`provider-credential-lane-${lane}`}> · {t(lane === "sign-in" ? "settings.providers.laneSignIn" : "settings.providers.laneApiKey")}</span>}
+      </Status>
+    );
+  }
   return (
     <span
       className={`inline-flex items-center gap-1.5 text-[11px] font-semibold leading-none ${style.text} ${className}`}

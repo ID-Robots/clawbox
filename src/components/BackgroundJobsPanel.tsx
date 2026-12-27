@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { useT } from "@/lib/i18n";
+import { Note, Pad, Row, Section, Switch } from "./kit";
 
 // The route's shape, DECLARED HERE rather than imported from
 // `@/lib/background-jobs`. That module reads the config and therefore drags
@@ -148,94 +149,29 @@ export default function BackgroundJobsPanel() {
   if (!status) return null;
 
   return (
-    <div className="max-w-xl" data-testid="settings-background-jobs">
-      <div className="flex items-center gap-2 mb-1">
-        <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }} aria-hidden="true">
-          bedtime
-        </span>
-        {/* A heading, not a `label`: there is no control for it to name, and a
-            `label` without one is read out as a form label for whatever follows. */}
-        <h3 className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">
-          {t("settings.bgTitle")}
-        </h3>
-      </div>
-      <p className="text-[11px] text-[var(--text-muted)] mb-3 leading-relaxed">{t("settings.bgHelper")}</p>
-
-      {status.degraded && (
-        <p className="text-[11px] text-[var(--amber-ink)] mb-2" data-testid="bg-jobs-degraded">
-          {t("settings.bgDegraded")}
-        </p>
-      )}
-
-      <div className="rounded-xl border border-white/[0.08] overflow-hidden divide-y divide-white/[0.06]">
+    <div data-testid="settings-background-jobs">
+      <Section title={t("settings.bgTitle")} about={t("settings.bgHelper")}>
+        {status.degraded && <Pad><Note tone="warn" live={false} testId="bg-jobs-degraded">{t("settings.bgDegraded")}</Note></Pad>}
         {ROWS.map((row) => {
           const job = status.jobs.find((j) => j.id === row.id);
           if (!job) return null;
           return (
-            <div key={row.id} className="flex items-start gap-3 px-3 py-3" data-testid={`bg-job-${row.id}`}>
-              <span className="flex-1 min-w-0">
-                <span className="block text-sm text-[var(--text-primary)] font-medium">{t(row.labelKey)}</span>
-                <span className="block text-[11px] text-[var(--text-secondary)] leading-relaxed">
-                  {t(row.hintKey)}
-                </span>
-                {status.singleEngine === true && SINGLE_ENGINE_ROWS.has(row.id) && (
-                  <span
-                    className="block text-[11px] text-[var(--text-secondary)] leading-relaxed mt-0.5"
-                    data-testid={`bg-job-single-engine-${row.id}`}
-                  >
-                    {t("settings.bgSingleEngine")}
-                  </span>
-                )}
-                {job.key && (
-                  <span className="block text-[10px] text-[var(--text-muted)] font-mono mt-0.5 break-all">
-                    {job.key}
-                  </span>
-                )}
-                {pending === row.id && (
-                  <span className="block text-[11px] text-[var(--text-secondary)] mt-1" data-testid={`bg-job-pending-${row.id}`}>
-                    {t("settings.bgPending")}
-                  </span>
-                )}
-                {failed === row.id && (
-                  <span className="block text-[11px] text-[var(--amber-ink)] mt-1" data-testid={`bg-job-failed-${row.id}`}>
-                    {t("settings.bgFailed")}
-                  </span>
-                )}
-              </span>
-              {job.supported ? (
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={job.enabled}
-                  aria-label={t(row.labelKey)}
-                  aria-busy={busy === row.id}
-                  // EVERY switch, not only the clicked one: the POST writes the
-                  // key, reads it back and restarts the gateway — seconds on an
-                  // Orin — and each answer replaces the whole status, so a
-                  // second write started meanwhile can land its older answer
-                  // last and leave a switch showing a state the box is not in.
-                  disabled={busy !== null}
-                  data-testid={`bg-job-switch-${row.id}`}
-                  onClick={() => void toggle(row.id, !job.enabled)}
-                  className={`relative shrink-0 w-11 h-6 rounded-full transition-colors disabled:opacity-50 ${job.enabled ? "bg-[var(--coral-bright)]" : "bg-white/15"}`}
-                >
-                  <span
-                    className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all ${job.enabled ? "left-[22px]" : "left-0.5"}`}
-                    aria-hidden="true"
-                  />
-                </button>
-              ) : (
-                <span
-                  className="shrink-0 text-[11px] text-[var(--text-muted)] self-center"
-                  data-testid={`bg-job-unsupported-${row.id}`}
-                >
-                  {t("settings.bgUnsupported")}
-                </span>
-              )}
+            <div key={row.id} data-testid={`bg-job-${row.id}`} title={job.key ?? undefined}>
+              <Row label={t(row.labelKey)} help={t(row.hintKey)}>
+                {/* EVERY switch waits, not only the pressed one: the POST writes the key, reads it back and restarts
+                    the gateway — seconds on an Orin — and each answer replaces the whole status, so a second write
+                    started meanwhile can land its older answer last and leave a switch showing a state the box is not in. */}
+                {job.supported
+                  ? <Switch on={job.enabled} label={t(row.labelKey)} busy={busy === row.id} disabled={busy !== null} testId={`bg-job-switch-${row.id}`} onChange={() => void toggle(row.id, !job.enabled)} />
+                  : <span className="k-small" data-testid={`bg-job-unsupported-${row.id}`}>{t("settings.bgUnsupported")}</span>}
+              </Row>
+              {status.singleEngine === true && SINGLE_ENGINE_ROWS.has(row.id) && <Pad><p className="k-small" data-testid={`bg-job-single-engine-${row.id}`}>{t("settings.bgSingleEngine")}</p></Pad>}
+              {pending === row.id && <Pad><Note tone="warn" testId={`bg-job-pending-${row.id}`}>{t("settings.bgPending")}</Note></Pad>}
+              {failed === row.id && <Pad><Note tone="bad" testId={`bg-job-failed-${row.id}`}>{t("settings.bgFailed")}</Note></Pad>}
             </div>
           );
         })}
-      </div>
+      </Section>
     </div>
   );
 }

@@ -346,9 +346,8 @@ describe("the fade in globals.css", () => {
   });
 
   it("folds the transcript's gap away with the card, so the removal does not jump", () => {
-    const popup = fs.readFileSync(path.join(process.cwd(), "src", "components", "ChatPopup.tsx"), "utf8");
-    const transcript = popup.slice(popup.indexOf('data-testid="chat-transcript"'));
-    const gap = /display: 'flex', flexDirection: 'column', gap: (\d+)/.exec(transcript.slice(0, 600));
+    const chatCss = fs.readFileSync(path.join(process.cwd(), "src", "app", "chat.css"), "utf8");
+    const gap = /\.chat-transcript\s*\{[^}]*flex-direction: column; gap: (\d+)px/.exec(chatCss);
     expect(gap).not.toBeNull();
     const keyframes = /@keyframes coding-agent-autohide\s*\{[\s\S]*?\bto\s*\{([^}]*)\}/.exec(css);
     expect(keyframes).not.toBeNull();

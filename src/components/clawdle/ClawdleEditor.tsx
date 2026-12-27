@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Icon } from "@/components/file-icons";
+import { Button, Icon, Note, State } from "@/components/kit";
 import { TEXT_FONT_FAMILY, bitmapToBlob, createBitmap, renderPage, sharedMeasurer } from "@/components/screenshot/render";
 import { loadCanvasImages, useCanvasImages } from "@/components/clawdle/assets";
 import { useDrawIn } from "@/components/clawdle/draw-in";
@@ -639,13 +639,8 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
   }
 
   return (
-    <div
-      ref={rootRef}
-      tabIndex={-1}
-      onKeyDown={onKeyDown}
-      className="flex h-full min-h-0 flex-col bg-[var(--bg-deep)] text-[var(--text-primary)] outline-none"
-      data-testid="clawdle-editor"
-    >
+    <div className="k-app">
+    <div ref={rootRef} tabIndex={-1} onKeyDown={onKeyDown} className="k cd" data-testid="clawdle-editor">
       <ClawdleToolbar
         tool={tool}
         onTool={chooseTool}
@@ -667,7 +662,7 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
         ref={fileInput}
         type="file"
         accept={PLACEABLE}
-        className="hidden"
+        hidden
         data-testid="clawdle-image-input"
         onChange={(e) => {
           const file = e.target.files?.[0];
@@ -676,26 +671,19 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
         }}
       />
 
-      <div ref={viewportRef} className="relative flex min-h-0 flex-1 overflow-auto bg-[#0b0f17]" data-testid="clawdle-viewport">
+      <div ref={viewportRef} className="cd-ground" data-testid="clawdle-viewport">
         {!doc || !hasDoc ? (
-          <div className="m-auto flex flex-col items-center gap-3 p-6 text-center text-sm text-[var(--text-secondary)]" data-testid="clawdle-placeholder">
-            {canvas.status === "missing" ? (
-              <>
-                <span>{t("clawdle.missing")}</span>
-                {onMissing && (
-                  <button type="button" onClick={onMissing} className="cursor-pointer rounded-lg bg-white/[0.1] px-3 py-1.5 text-sm hover:bg-white/[0.18]">
-                    {t("clawdle.openCurrent")}
-                  </button>
-                )}
-              </>
-            ) : (
-              <span>{t("clawdle.loading")}</span>
-            )}
+          <div className="cd-wait" data-testid="clawdle-placeholder">
+            {canvas.status === "missing"
+              ? <State icon="delete" title={t("clawdle.missing")} action={onMissing && <Button kind="main" onClick={onMissing}>{t("clawdle.openCurrent")}</Button>} />
+              : canvas.status === "reconnecting"
+                ? <State icon="cloud_off" title={t("clawdle.silent")}>{t("clawdle.silentHelp")}</State>
+                : <p role="status"><Icon name="" spin /> {t("clawdle.loading")}</p>}
           </div>
         ) : (
-          <div className="m-auto shrink-0 p-4">
+          <div className="cd-page">
             <div
-              className="relative bg-white shadow-[0_0_0_1px_rgba(255,255,255,0.08),0_12px_40px_rgba(0,0,0,0.5)]"
+              className="cd-paper"
               style={{ width: doc.width * zoom, height: doc.height * zoom }}
             >
               <canvas
@@ -703,7 +691,6 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
                 aria-label={t("clawdle.canvasLabel")}
                 data-testid="clawdle-canvas"
                 data-objects={doc.objects.length}
-                className="block h-full w-full"
                 style={{ touchAction: "none", cursor, backgroundColor: "#ffffff" }}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
@@ -716,13 +703,12 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
               />
               {cropRect && tool === "crop" && (
                 <div
-                  className="pointer-events-none absolute border border-white"
+                  className="cd-crop"
                   style={{
                     left: cropRect.x * zoom,
                     top: cropRect.y * zoom,
                     width: cropRect.width * zoom,
                     height: cropRect.height * zoom,
-                    boxShadow: "0 0 0 100000px rgba(0, 0, 0, 0.55)",
                   }}
                 />
               )}
@@ -747,7 +733,7 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
                     }
                   }}
                   data-testid="clawdle-text-input"
-                  className="absolute resize-none overflow-hidden whitespace-pre rounded-md border border-dashed border-slate-500 outline-none placeholder:text-current placeholder:opacity-50"
+                  className="cd-typing"
                   style={{
                     left: textBox.left,
                     top: textBox.top,
@@ -769,57 +755,27 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
 
         {tool === "crop" && doc && (
           // Over the canvas rather than in a bar of its own, so the page does not shift under the pointer.
-          <div className="absolute left-1/2 top-3 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-sm shadow-lg" data-testid="clawdle-crop-panel">
-            <span className="whitespace-nowrap tabular-nums text-[var(--text-secondary)]">
-              {cropRect && isUsableRegion(cropRect, 4) ? formatSize(cropRect) : t("clawdle.cropHint")}
-            </span>
-            <button
-              type="button"
-              onClick={applyCrop}
-              disabled={!cropRect || !isUsableRegion(cropRect, 4)}
-              className="h-8 cursor-pointer whitespace-nowrap rounded-lg bg-[var(--coral-bright)] px-3 text-sm font-medium text-white hover:brightness-110 disabled:cursor-default disabled:opacity-40"
-              data-testid="clawdle-crop-apply"
-            >
-              {t("clawdle.cropApply")}
-            </button>
-            <button type="button" onClick={() => chooseTool("select")} className="h-8 cursor-pointer rounded-lg bg-white/[0.08] px-3 text-sm hover:bg-white/[0.14]">
-              {t("clawdle.cancel")}
-            </button>
+          <div className="cd-float cd-cut" data-testid="clawdle-crop-panel">
+            <span>{cropRect && isUsableRegion(cropRect, 4) ? formatSize(cropRect) : t("clawdle.cropHint")}</span>
+            <Button kind="main" small onClick={applyCrop} disabled={!cropRect || !isUsableRegion(cropRect, 4)} testId="clawdle-crop-apply">{t("clawdle.cropApply")}</Button>
+            <Button small onClick={() => chooseTool("select")}>{t("clawdle.cancel")}</Button>
           </div>
         )}
 
-        {canvas.status === "reconnecting" && (
-          <div className="absolute right-3 top-3 flex items-center gap-1.5 rounded-full bg-amber-500/20 px-2.5 py-1 text-xs text-amber-100" role="status" data-testid="clawdle-reconnecting">
-            <Icon name="sync" size={14} className="motion-safe:animate-spin" />
-            {t("clawdle.reconnecting")}
-          </div>
+        {canvas.status === "reconnecting" && hasDoc && (
+          <div className="cd-float cd-again" role="status" data-testid="clawdle-reconnecting"><Icon name="sync" spin />{t("clawdle.reconnecting")}</div>
         )}
       </div>
 
       {shownStatus && (
-        <div
-          className={`flex shrink-0 items-center gap-2 border-t px-3 py-2 text-sm ${
-            shownStatus.kind === "error" ? "border-red-500/30 bg-red-500/10 text-red-200" : "border-emerald-500/30 bg-emerald-500/10 text-emerald-100"
-          }`}
-          role={shownStatus.kind === "error" ? "alert" : "status"}
-          data-testid="clawdle-status"
-        >
-          <Icon name={shownStatus.kind === "error" ? "error" : "check_circle"} size={18} className="shrink-0" />
-          <span className="min-w-0 flex-1">{shownStatus.text}</span>
-          <button
-            type="button"
-            onClick={() => {
-              setStatus(null);
-              if (canvas.error) setDismissedError(canvas.error);
-            }}
-            title={t("clawdle.dismiss")}
-            aria-label={t("clawdle.dismiss")}
-            className="shrink-0 cursor-pointer rounded-md p-1 hover:bg-white/[0.08]"
-          >
-            <Icon name="close" size={18} />
-          </button>
+        <div className="cd-said">
+          <Note
+            tone={shownStatus.kind === "error" ? "bad" : "good"} testId="clawdle-status"
+            action={<Button small onClick={() => { setStatus(null); if (canvas.error) setDismissedError(canvas.error); }}>{t("clawdle.dismiss")}</Button>}
+          >{shownStatus.text}</Note>
         </div>
       )}
+    </div>
     </div>
   );
 }

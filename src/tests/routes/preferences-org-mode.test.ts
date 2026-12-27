@@ -149,3 +149,26 @@ describe("removing the user", () => {
     expect(store().prefs_by_user).toBeUndefined();
   });
 });
+
+describe("the theme", () => {
+  it("is each person's own on a home box as on any other, and nobody gets the owner's", async () => {
+    writeStore({ "pref:ui_theme": "light", "pref:wp_id": "aurora" });
+    expect(await read("keys=ui_theme")).toEqual({});
+    expect(await read("all=1")).toEqual({ wp_id: "aurora" });
+    expect((await write({ ui_theme: "system" })).status).toBe(200);
+    expect(store()["pref:ui_theme"]).toBe("light");
+    expect(await read("keys=ui_theme")).toEqual({ ui_theme: "system" });
+    as(OWNER);
+    expect(await read("keys=ui_theme")).toEqual({ ui_theme: "light" });
+    expect((await write({ ui_theme: "dark" })).status).toBe(200);
+    expect(store()["pref:ui_theme"]).toBe("dark");
+    expect((await write({ ui_theme: "sepia" })).status).toBe(400);
+  });
+
+  it("is a member of staff's own on an organisation box", async () => {
+    writeStore({ org_mode: true, "pref:ui_theme": "light" });
+    expect(await read("all=1")).toEqual({});
+    await write({ ui_theme: "light" });
+    expect(await read("all=1")).toEqual({ ui_theme: "light" });
+  });
+});

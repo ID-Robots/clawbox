@@ -95,57 +95,23 @@ afterEach(() => {
 });
 
 describe("provider rows at phone widths", () => {
-  it("does not clip the provider name in the list", async () => {
-    stubFetch();
-    render(<I18nProvider><AiProviderList /></I18nProvider>);
-
-    for (const row of ROWS) {
-      // Found through the row rather than waited for on its own, so a build
-      // without the hook fails on the assertion instead of on a timeout.
-      const li = await screen.findByTestId(`ai-provider-${row.id}`);
-      const name = within(li).queryByTestId(`ai-provider-name-${row.id}`);
-      expect(name, `${row.label} has no name element of its own`).not.toBeNull();
-      expect(name!).toHaveTextContent(row.label);
-      expect(clipsAtEveryWidth(name!), `${row.label} is clipped at every width`).toBe(false);
-      // An unbroken label must still be legible rather than hard-clipped by
-      // the row's `min-w-0`: on Hermes the label is dashboard data.
-      expect(hasClass(name!, "break-words"), `${row.label} must be allowed to break`).toBe(true);
-      // `overflow-wrap: break-word` does not reduce a flex item's min-content
-      // width, so `break-words` without `min-w-0` still overflows the pane.
-      expect(hasClass(name!, "min-w-0"), `${row.label} must be able to shrink`).toBe(true);
-      // Not clipped in a wide pane either: the column keeps room for a name,
-      // and a longer one wraps rather than losing its end.
-      expect(name!.className, `${row.label} is truncated in some pane`).not.toMatch(/(^|\s|:)truncate(\s|$)/);
-      expect(viewportQueries(name!), `${row.label} must not ask the viewport`).toEqual([]);
-    }
-  });
-
-  it("gives the name a column of its own and moves the controls under it when they do not fit beside it", async () => {
+  it("gives the name a column of its own, with what can be done under it and only the switch beside it", async () => {
     stubFetch();
     render(<I18nProvider><AiProviderList /></I18nProvider>);
 
     for (const row of ROWS) {
       const li = await screen.findByTestId(`ai-provider-${row.id}`);
-      expect(hasClass(li, "flex-wrap"), `${row.label}: the row wraps rather than squeezing the name`).toBe(true);
-      expect(viewportQueries(li), `${row.label}: the row must not ask the viewport`).toEqual([]);
-      // The name's column: grows into what the controls leave, and its basis
-      // is what decides when they no longer fit beside it.
+      const name = within(li).getByTestId(`ai-provider-name-${row.id}`);
+      expect(name).toHaveTextContent(row.label);
+      expect(clipsAtEveryWidth(name), `${row.label} is clipped`).toBe(false);
+      // The kit's row label breaks an unbroken word: on Hermes the label is dashboard data.
+      expect(hasClass(name, "k-row-label"), row.label).toBe(true);
       const identity = screen.getByTestId(`ai-provider-identity-${row.id}`);
-      expect(identity).toContainElement(screen.getByTestId(`ai-provider-name-${row.id}`));
-      for (const cls of ["grow", "basis-40", "min-w-0"]) {
-        expect(hasClass(identity, cls), `${row.label}: name column lacks ${cls}`).toBe(true);
-      }
-      // The controls: right-aligned on a line of their own, and wrapping
-      // inside it in a 300 px window rather than being clipped.
-      const controls = screen.getByTestId(`ai-provider-controls-${row.id}`);
-      for (const cls of ["ml-auto", "flex-wrap", "justify-end", "max-w-full"]) {
-        expect(hasClass(controls, cls), `${row.label}: controls lack ${cls}`).toBe(true);
-      }
-      expect(controls).toContainElement(screen.getByTestId(`ai-provider-switch-${row.id}`));
-      expect(controls).toContainElement(screen.getByTestId(`ai-provider-sign-out-${row.id}`));
-      expect(identity).not.toContainElement(controls);
+      expect(identity).toContainElement(name);
+      expect(identity).toContainElement(screen.getByTestId(`ai-provider-controls-${row.id}`));
+      expect(identity).not.toContainElement(screen.getByTestId(`ai-provider-switch-${row.id}`));
+      expect(viewportQueries(li), `${row.label}: the row must not ask the viewport`).toEqual([]);
     }
-    expect(screen.getByTestId("ai-provider-controls-anthropic")).toContainElement(screen.getByTestId("ai-provider-make-default-anthropic"));
   });
 
   it("does not clip the vendor or the model on the hero card", () => {

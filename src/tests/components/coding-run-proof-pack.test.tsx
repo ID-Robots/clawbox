@@ -103,7 +103,7 @@ describe("a settled run's proof pack card", () => {
     expect(checks).toHaveTextContent("no toggle on the page");
     // The diff's totals, files and commits.
     expect(within(card).getByTestId("coding-run-proof-diff-totals")).toHaveTextContent("Files: 2 · Lines: +52 −3 · Commits: 1");
-    expect(within(card).getByTestId("coding-run-proof-diff-files")).toHaveTextContent("index.html+12−3");
+    expect(within(card).getByTestId("coding-run-proof-diff-files")).toHaveTextContent("index.html+12 −3");
     expect(within(card).getByTestId("coding-run-proof-diff-commits")).toHaveTextContent("abc1234 Add a dark mode toggle");
     // The box's screenshots as thumbnails from the run's evidence.
     const shot = within(card).getByTestId("coding-run-proof-shot-proof-screen-1-desktop.png");
@@ -284,10 +284,7 @@ describe("a project's proof pack settings card", () => {
   async function unfold() {
     const card = screen.getByTestId("coding-project-proof-pack");
     expect(fetch).not.toHaveBeenCalled();
-    fireEvent.click(card.querySelector("summary")!);
-    // jsdom does not fire `toggle` on a click: open it the way a browser would.
-    (card as HTMLDetailsElement).open = true;
-    fireEvent(card, new Event("toggle"));
+    fireEvent.click(screen.getByTestId("coding-project-proof-pack-open"));
     await within(card).findByTestId("coding-project-proof-pack-state");
     return card;
   }

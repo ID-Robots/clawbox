@@ -41,7 +41,8 @@ const fetchMock = vi.fn((input: string | URL | undefined) => {
 async function openAbout() {
   render(<SettingsApp ui={ui} />);
   await screen.findByRole("navigation");
-  fireEvent.click(screen.getByRole("button", { name: new RegExp(translations[lang.locale as "en"]["settings.about"]) }));
+  fireEvent.click(screen.getByTestId("settings-nav-more"));
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(translations[lang.locale as "en"]["set.about"]) }));
   await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/setup-api/system/age", expect.anything()));
   await screen.findByText("arm64 linux");
 }

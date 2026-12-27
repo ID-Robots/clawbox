@@ -125,7 +125,7 @@ describe("the decision inbox", () => {
     const onOpenProject = vi.fn();
     render(<CodingDecisionInbox decisions={[entry()]} onOpenRun={onOpenRun} onOpenProject={onOpenProject} />);
     expect(screen.getByTestId("coding-decision-ask")).toHaveTextContent(
-      "Pull request #12 of run run-k3x9q2ab is green and nothing on it is unresolved. Merge it now?",
+      translations.en["codingAgent.decisions.reason.reviewClean"].replace("{prNumber}", "12").replace("{run}", "run-k3x9q2ab"),
     );
     expect(screen.getByTestId("coding-decision-unblocks")).toHaveTextContent(translations.en["codingAgent.decisions.unblocks.reviewClean"]);
     fireEvent.click(screen.getByTestId("coding-decision-open-run"));
@@ -169,7 +169,7 @@ describe("the decision inbox", () => {
     const words = screen.getByTestId("coding-decision-agent-words");
     expect(words).toHaveTextContent(translations.en["codingAgent.decisions.agentWords"]);
     expect(words).toHaveTextContent("Should the dark mode follow the system setting?");
-    expect(screen.getByText("Run run-k3x9q2ab asks you:")).toBeInTheDocument();
+    expect(screen.getByText("Task run-k3x9q2ab asks you:")).toBeInTheDocument();
     // Never worded as the box's own sentence.
     expect(screen.queryByTestId("coding-decision-ask")).toBeNull();
 
@@ -350,7 +350,7 @@ describe("the decision inbox", () => {
     expect(within(desktop).getByTestId("coding-decision-answer")).toHaveTextContent("Answer: Merge now");
     expect(within(desktop).getByTestId("coding-decision-answered-by")).toHaveTextContent("Answered by boxadmin · on the desktop · 3m ago");
     expect(within(telegram).getByTestId("coding-decision-answered-by")).toHaveTextContent("Answered by the owner · in Telegram · 2h ago");
-    expect(within(superseded).getByTestId("coding-decision-superseded")).toHaveTextContent("No longer waiting on you: this decision was overtaken · 3d ago");
+    expect(within(superseded).getByTestId("coding-decision-superseded")).toHaveTextContent("No longer waiting for you: something else settled it · 3d ago");
     // No buttons on a closed entry.
     expect(screen.queryByTestId("coding-decision-choice-mergeNow")).toBeNull();
   });
@@ -405,10 +405,10 @@ describe("the inbox's approval rows", () => {
     // The command whole, line breaks and spacing kept, in monospace.
     const action = within(exec).getByTestId("approval-action");
     expect(action.tagName).toBe("PRE");
-    expect(action.className).toContain("font-mono");
+    expect(action.className).toContain("co-whole");
     expect(action.textContent).toBe("rm -rf ./build &&\n  npm run build   --prod");
     // An e-mail's line is a sentence, not code.
-    expect(within(rows[0]).getByTestId("approval-action").className).not.toContain("font-mono");
+    expect(within(rows[0]).getByTestId("approval-action").className).not.toContain("co-whole");
     // The detail is folded until opened.
     const detail = within(exec).getByTestId("approval-detail");
     expect(detail.tagName).toBe("DETAILS");
@@ -443,14 +443,14 @@ describe("the inbox's approval rows", () => {
       expect(row).not.toHaveTextContent(translations.en["codingAgent.approvals.wants.exec"]);
       const action = within(row).getByTestId("approval-action");
       expect(action.tagName).not.toBe("PRE");
-      expect(action.className).not.toContain("font-mono");
+      expect(action.className).not.toContain("co-whole");
     }
     expect(within(p).getByTestId("approval-action")).toHaveTextContent("Post to the team channel: Send the weekly summary");
     for (const row of [oc, h]) {
       expect(row).toHaveTextContent(translations.en["codingAgent.approvals.wants.exec"]);
       const action = within(row).getByTestId("approval-action");
       expect(action.tagName).toBe("PRE");
-      expect(action.className).toContain("font-mono");
+      expect(action.className).toContain("co-whole");
     }
   });
 

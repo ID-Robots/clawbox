@@ -123,7 +123,7 @@ describe("Settings → Network", () => {
   async function openNetwork() {
     const { container } = render(<SettingsApp ui={ui} />);
     const nav = container.querySelector("nav");
-    const network = [...(nav?.querySelectorAll(":scope > button") ?? [])].find((b) => (b.textContent ?? "").includes("settings.network"));
+    const network = [...(nav?.querySelectorAll("button") ?? [])].find((b) => (b.textContent ?? "").includes("set.wifi"));
     if (!network) throw new Error("Network nav entry did not render");
     fireEvent.click(network);
     const hotspot = await screen.findByRole("switch", { name: "settings.hotspot" });
@@ -211,8 +211,6 @@ describe("Settings → Network", () => {
 
   it("on a trial box, a saved network's new password and Forget open the pop-up and send nothing", async () => {
     trial = true;
-    const confirm = vi.fn(() => true);
-    vi.stubGlobal("confirm", confirm);
     await openNetwork();
     await saveNewPassword();
     expect((await dialog()).dataset.feature).toBe("network");
@@ -223,17 +221,18 @@ describe("Settings → Network", () => {
     expect((await dialog()).dataset.feature).toBe("network");
     await wait(50);
     // Gated before its "are you sure": nothing to confirm for a function that is not here.
-    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "set.wifi.forget" })).toBeNull();
     expect(postedTo("/setup-api/wifi/update")).toEqual([]);
   });
 
   it("on any other box, a saved network's new password and Forget act as before", async () => {
-    vi.stubGlobal("confirm", vi.fn(() => true));
     await openNetwork();
     await saveNewPassword();
     await waitFor(() => expect(postedTo("/setup-api/wifi/update")).toEqual([{ url: "/setup-api/wifi/update", body: { ssid: "HomeNet", password: "new-secret-1", action: "update" } }]));
     await waitFor(() => expect(screen.getByRole("button", { name: "settings.forgetNetworkFor" })).not.toBeDisabled());
     fireEvent.click(screen.getByRole("button", { name: "settings.forgetNetworkFor" }));
+    // Asked in the box's own dialog, not the browser's.
+    fireEvent.click(await screen.findByRole("button", { name: "set.wifi.forget" }));
     await waitFor(() => expect(postedTo("/setup-api/wifi/update")).toContainEqual({ url: "/setup-api/wifi/update", body: { ssid: "HomeNet", action: "forget" } }));
     expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();
   });
@@ -241,13 +240,13 @@ describe("Settings → Network", () => {
   /** The hotspot's name field and the Save beside it. */
   async function hotspotName() {
     const input = await screen.findByPlaceholderText("ClawBox-Setup");
-    return { input, save: within(input.parentElement!).getByRole("button", { name: "settings.save" }) };
+    return { input, save: within(input.closest<HTMLElement>(".k-join")!).getByRole("button", { name: "settings.save" }) };
   }
 
   /** The hotspot's password field and the Save beside it (past the show/hide eye). */
   function hotspotPassword() {
     const input = screen.getByPlaceholderText("••••••••");
-    return { input, save: within(input.parentElement!.parentElement!).getByRole("button", { name: "settings.save" }) };
+    return { input, save: within(input.closest<HTMLElement>(".k-join")!).getByRole("button", { name: "settings.save" }) };
   }
 
   it("on a trial box, saving the hotspot's name or password opens the pop-up and sends nothing", async () => {
@@ -455,7 +454,7 @@ describe("Settings → Local AI", () => {
     await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/local-ai", body: { action: "disable" } }));
     await press("whisper", "disable", false);
     await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/local-models", body: { id: "whisper", enabled: false } }));
-    await press("whisper", "uninstall", false);
+    await press("whisper", "uninstall", true);
     fireEvent.click(await screen.findByRole("button", { name: "localModels.uninstall.confirm" }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([u, init]) => String(u) === "/setup-api/whisper?scope=engine" && init?.method === "DELETE")).toBe(true));
     expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();

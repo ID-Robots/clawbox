@@ -36,6 +36,7 @@ import PetSprite from '@/components/PetSprite'
 import EggMascot from '@/components/EggMascot'
 import { petLayout, widestFreeSpan, PET_BODY_PX, MASCOT_SHELF_Z_INDEX, type PetLayout, type Span } from '@/lib/pet-layout'
 import { pickSpinnerVerb } from '@/lib/spinner-verbs'
+import DeskGlyph, { useDeskMenu } from '@/components/DeskGlyph'
 
 // ── ClawBox Mascot — lazy, sarcastic, scandalous ──
 //
@@ -407,6 +408,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     setHiddenState(next)
   }, [])
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null)
+  const ctxMenuRef = useDeskMenu(ctxMenu)
   const ctxOpenedAt = useRef(0)
 
   // ── Which body this mascot wears ──
@@ -2137,8 +2139,10 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
         // A pet's box is mostly transparent, and at `auto` its 104px square
         // took the click meant for whatever stands behind it — a desktop icon's
         // label, most visibly. Only the drawn art is grabbable; see the hit box
-        // inside the body div. The crab fills its own box, so it keeps `auto`.
-        pointerEvents: pet ? 'none' : 'auto',
+        // inside the body div. The crab's box hangs over the shelf too, and there
+        // it took the clicks on the clock, the battery and the pinned apps: its
+        // picture alone is grabbable.
+        pointerEvents: 'none',
         cursor: 'grab',
         touchAction: 'none',
         // A long touch on the crab's picture must stay the mascot's press: on
@@ -2155,13 +2159,13 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
         // the bubble, the Zs and the floaters, so nothing lays out differently.
         willChange: 'transform',
         filter: isSleeping
-          ? 'drop-shadow(0 0 10px rgba(147,197,253,0.3))'
+          ? 'var(--q-glow-drop, drop-shadow(0 0 10px rgba(147,197,253,0.3)))'
           : frenzy
-            ? 'drop-shadow(0 0 20px rgba(251,191,36,0.8))'
+            ? 'var(--q-glow-drop, drop-shadow(0 0 20px rgba(251,191,36,0.8)))'
             : thinking
-              ? 'drop-shadow(0 0 12px rgba(99,179,237,0.6))'
+              ? 'var(--q-glow-drop, drop-shadow(0 0 12px rgba(99,179,237,0.6)))'
               : powerStance
-                ? 'drop-shadow(0 0 15px rgba(249,115,22,0.6))'
+                ? 'var(--q-glow-drop, drop-shadow(0 0 15px rgba(249,115,22,0.6)))'
                 : 'none',
       }}>
         {/* Body. A pet's box is smaller than the crab's, and everything
@@ -2195,6 +2199,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
             <img src={state === 'sleep' && !thinking ? CRAB_SLEEP_SRC : '/clawbox-crab.png'} alt="" draggable={false} style={{
               position: 'absolute', bottom: CRAB_ART_BOTTOM_PX, left: (CRAB_BODY_PX - CRAB_ART_PX) / 2,
               width: CRAB_ART_PX, height: CRAB_ART_PX, objectFit: 'contain',
+              pointerEvents: 'auto', touchAction: 'none',
             }} />
           )}
           {/* FRENZY MODE — money rain + shockwaves */}
@@ -2258,7 +2263,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
           }}>
             <span style={{
               color: '#ef4444', fontSize: '1.4rem', fontWeight: 900,
-              textShadow: '0 0 8px rgba(239,68,68,0.8), 0 2px 4px rgba(0,0,0,0.5)',
+              textShadow: 'var(--q-glow, 0 0 8px rgba(239,68,68,0.8), 0 2px 4px rgba(0,0,0,0.5))',
               whiteSpace: 'nowrap',
             }}>-{f.dmg} HP</span>
           </div>
@@ -2279,14 +2284,14 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
             menu is what the owner just asked for, so the bubble gives way —
             and comes back when the menu goes, if its timer has not run out. */}
         {speech && !ctxMenu && (() => {
-          const accent = frenzy ? 'rgba(251,191,36,0.95)'
-            : state === 'sass' ? 'rgba(220,38,38,0.9)'
-            : state === 'facepalm' ? 'rgba(100,100,100,0.9)'
-            : 'rgba(249,115,22,0.92)'
+          const accent = frenzy ? 'var(--q-bubble, rgba(251,191,36,0.95))'
+            : state === 'sass' ? 'var(--q-bubble, rgba(220,38,38,0.9))'
+            : state === 'facepalm' ? 'var(--q-bubble, rgba(100,100,100,0.9))'
+            : 'var(--q-bubble, rgba(249,115,22,0.92))'
           const flip = `translateX(-50%) scaleX(${facing === 'left' ? -1 : 1})`
 
           if (pet) {
-            const bg = frenzy ? 'rgba(41,27,3,0.96)' : 'rgba(17,19,26,0.96)'
+            const bg = frenzy ? 'var(--q-bubble, rgba(41,27,3,0.96))' : 'var(--q-bubble, rgba(17,19,26,0.96))'
             const vw = typeof window !== 'undefined' ? stage().w : 0
             return (
               <div ref={bubbleElRef} style={{
@@ -2311,11 +2316,11 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
               }}>
                 <div data-speech="1" style={{
                   background: bg,
-                  color: '#fff',
+                  color: 'var(--q-ink, #fff)',
                   padding: '7px 12px',
                   border: `2px solid ${accent}`,
                   borderRadius: 4,
-                  boxShadow: '0 3px 0 rgba(0,0,0,0.45)',
+                  boxShadow: 'var(--q-glow, 0 3px 0 rgba(0,0,0,0.45))',
                   fontSize: frenzy ? '1rem' : '0.95rem',
                   fontWeight: 600,
                   letterSpacing: '0.2px',
@@ -2351,8 +2356,9 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
             }}>
               <div data-speech="1" style={{
                 background: accent,
-                color: frenzy ? '#000' : '#fff',
+                color: frenzy ? 'var(--q-ink, #000)' : 'var(--q-ink, #fff)',
                 padding: frenzy ? '10px 20px' : '8px 18px',
+                boxShadow: 'var(--q-bubble-ring, none)',
                 borderRadius: 12, fontSize: frenzy ? '1.2rem' : '1.1rem', fontWeight: 700,
                 whiteSpace: 'nowrap',
                 lineHeight: 1.3,
@@ -2382,7 +2388,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
                 fontSize: [14, 18, 24][i],
                 fontWeight: 900,
                 color: 'rgba(147,197,253,0.9)',
-                textShadow: '0 0 8px rgba(147,197,253,0.5)',
+                textShadow: 'var(--q-glow, 0 0 8px rgba(147,197,253,0.5))',
                 animation: `zzz-float 3s ${delay}s ease-out infinite${restPlay}`,
                 left: i * 6,
                 top: -i * 4,
@@ -2405,7 +2411,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
               <div key={i} style={{
                 width: 8, height: 8, borderRadius: '50%',
                 background: 'rgba(99,179,237,0.9)',
-                boxShadow: '0 0 6px rgba(99,179,237,0.5)',
+                boxShadow: 'var(--q-glow, 0 0 6px rgba(99,179,237,0.5))',
                 animation: `think-dot 1.2s ${delay}s ease-in-out infinite`,
               }} />
             ))}
@@ -2415,8 +2421,8 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
             {(!pet || brandCrab) && thinkingVerb && (
               <div data-testid="mascot-thinking-verb" style={{
                 marginLeft: 4, padding: '2px 8px', borderRadius: 999,
-                background: 'rgba(13,17,23,0.85)', border: '1px solid rgba(99,179,237,0.35)',
-                color: 'rgba(191,219,254,0.95)', fontSize: 11, fontWeight: 600,
+                background: 'var(--q-raised, rgba(13,17,23,0.85))', border: '1px solid var(--q-line, rgba(99,179,237,0.35))',
+                color: 'var(--q-ink-2, rgba(191,219,254,0.95))', fontSize: 11, fontWeight: 600,
                 whiteSpace: 'nowrap',
               }}>
                 {thinkingVerb}…
@@ -2433,6 +2439,8 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
           re-run on every step of the animation beneath it. */}
       {ctxMenu && (
         <div
+          ref={ctxMenuRef}
+          data-desk-part="menu"
           data-testid="mascot-context-menu"
           className="fixed z-[99999] min-w-[220px] py-1 bg-[#2d2d2d] rounded-lg shadow-2xl border border-white/10 text-sm text-white/90"
           style={{
@@ -2447,14 +2455,14 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
               onClick={() => { mascotSleep(); setCtxMenu(null) }}
               className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
             >
-              <span className="text-base">💤</span> {tr('mascot.menuSleep', 'Sleep')}
+              <DeskGlyph name="bedtime"><span className="text-base">💤</span></DeskGlyph> {tr('mascot.menuSleep', 'Sleep')}
             </button>
           )}
           <button
             onClick={() => { applyHidden(true); kv.set('clawbox-mascot-hidden', '1'); setCtxMenu(null); window.dispatchEvent(new Event('clawbox-hide-mascot')) }}
             className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3 text-red-400"
           >
-            <span className="text-base">👁️‍🗨️</span> {tr('mascot.menuHide', 'Hide mascot')}
+            <DeskGlyph name="visibility_off"><span className="text-base">👁️‍🗨️</span></DeskGlyph> {tr('mascot.menuHide', 'Hide mascot')}
           </button>
         </div>
       )}

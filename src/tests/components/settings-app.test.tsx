@@ -1,3 +1,5 @@
+import { readFileSync } from "fs";
+import { resolve } from "path";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
@@ -163,7 +165,7 @@ describe("SettingsApp factory reset overlay", () => {
 
     const { container } = render(<SettingsApp ui={defaultUi} />, { container: root });
 
-    fireEvent.click(screen.getByRole("button", { name: /settings\.about$/ }));
+    fireEvent.click(screen.getByTestId("settings-nav-power"));
     fireEvent.click(await screen.findByRole("button", { name: /factoryReset/ }));
 
     const confirmButton = screen.getByRole("button", { name: "settings.reset" });
@@ -196,22 +198,22 @@ describe("SettingsApp factory reset overlay", () => {
     fireEvent.keyDown(progressDialog, { key: "Escape" });
     expect(progressDialog).toBeInTheDocument();
     expect(progressDialog).toHaveFocus();
-    expect(within(overlay).getAllByText("settings.erasingSettings")).toHaveLength(2);
+    expect(within(overlay).getAllByText("settings.erasingSettings")).toHaveLength(1);
     expect(within(overlay).getByText("settings.waitingOnline")).toBeInTheDocument();
     expect(within(overlay).getByText("settings.startingSetup")).toBeInTheDocument();
   });
 
   it("renders custom wallpaper removal beside, not inside, the selection control", async () => {
     render(<SettingsApp ui={{ ...defaultUi, customWallpapers: ["data:image/png;base64,AA=="] }} />);
-    fireEvent.click(screen.getByRole("button", { name: /settings\.appearance/ }));
+    fireEvent.click(screen.getByRole("button", { name: /set\.look/ }));
 
     // Keys, not copy: the two names are `t()`-resolved now (they used to be
     // English template literals) and this suite stubs `t` with identity.
     const select = await screen.findByRole("button", { name: "settings.customWallpaper" });
     const remove = screen.getByRole("button", { name: "settings.removeCustomWallpaper" });
     expect(select).not.toContainElement(remove);
-    expect(remove.className).toContain("opacity-60");
-    expect(remove.className).not.toContain("opacity-0 ");
+    // Always in sight, not only under a pointer: a phone has none.
+    expect(remove).toBeVisible();
   });
 
   it("keeps the dialog up and shows why when the box refuses the reset", async () => {
@@ -227,7 +229,7 @@ describe("SettingsApp factory reset overlay", () => {
 
     render(<SettingsApp ui={defaultUi} />);
 
-    fireEvent.click(screen.getByRole("button", { name: /settings\.about$/ }));
+    fireEvent.click(screen.getByTestId("settings-nav-power"));
     fireEvent.click(await screen.findByRole("button", { name: /factoryReset/ }));
     fireEvent.change(document.getElementById("factory-reset-password")!, { target: { value: "wrong" } });
     fireEvent.change(document.getElementById("factory-reset-confirm")!, { target: { value: "RESET" } });
@@ -249,7 +251,7 @@ describe("SettingsApp factory reset overlay", () => {
     }));
 
     render(<SettingsApp ui={defaultUi} />);
-    fireEvent.click(screen.getByRole("button", { name: /settings\.about$/ }));
+    fireEvent.click(screen.getByTestId("settings-nav-power"));
     fireEvent.click(await screen.findByRole("button", { name: /factoryReset/ }));
     fireEvent.change(document.getElementById("factory-reset-password")!, { target: { value: "hunter2" } });
     fireEvent.change(document.getElementById("factory-reset-confirm")!, { target: { value: "RESET" } });
@@ -287,7 +289,7 @@ describe("SettingsApp factory reset overlay", () => {
       }));
 
       render(<SettingsApp ui={defaultUi} />);
-      fireEvent.click(screen.getByRole("button", { name: /settings\.about$/ }));
+      fireEvent.click(screen.getByTestId("settings-nav-power"));
       fireEvent.click(await screen.findByRole("button", { name: /factoryReset/ }));
       fireEvent.change(document.getElementById("factory-reset-password")!, { target: { value: "hunter2" } });
       fireEvent.change(document.getElementById("factory-reset-confirm")!, { target: { value: "RESET" } });
@@ -325,7 +327,7 @@ describe("SettingsApp factory reset overlay", () => {
   it("closes the reset dialog on Escape and clears what was typed", async () => {
     render(<SettingsApp ui={defaultUi} />);
 
-    fireEvent.click(screen.getByRole("button", { name: /settings\.about$/ }));
+    fireEvent.click(screen.getByTestId("settings-nav-power"));
     const trigger = await screen.findByRole("button", { name: /factoryReset/ });
     trigger.focus();
     fireEvent.click(trigger);
@@ -370,8 +372,8 @@ describe("SettingsApp factory reset overlay", () => {
     const { container } = render(<SettingsApp ui={defaultUi} />);
     const nav = container.querySelector("nav");
     if (!nav) throw new Error("desktop sidebar nav did not render");
-    const channels = [...nav.querySelectorAll(":scope > button")]
-      .find((button) => (button.textContent ?? "").includes("settings.channels"));
+    const channels = [...nav.querySelectorAll("button")]
+      .find((button) => (button.textContent ?? "").includes("set.channels"));
     if (!channels) throw new Error("Messaging Channels nav entry did not render");
     fireEvent.click(channels);
     fireEvent.click(await screen.findByTestId("settings-channel-telegram"));
@@ -394,8 +396,8 @@ describe("SettingsApp factory reset overlay", () => {
     const { container } = render(<SettingsApp ui={defaultUi} />);
     const nav = container.querySelector("nav");
     if (!nav) throw new Error("desktop sidebar nav did not render");
-    const channels = [...nav.querySelectorAll(":scope > button")]
-      .find((button) => (button.textContent ?? "").includes("settings.channels"));
+    const channels = [...nav.querySelectorAll("button")]
+      .find((button) => (button.textContent ?? "").includes("set.channels"));
     if (!channels) throw new Error("Messaging Channels nav entry did not render");
     fireEvent.click(channels);
     fireEvent.click(await screen.findByTestId("settings-channel-telegram"));
@@ -476,14 +478,15 @@ describe("SettingsApp factory reset overlay", () => {
     const { container } = render(<SettingsApp ui={defaultUi} />);
     const nav = container.querySelector("nav");
     if (!nav) throw new Error("desktop sidebar nav did not render");
-    const network = [...nav.querySelectorAll(":scope > button")]
-      .find((button) => (button.textContent ?? "").includes("settings.network"));
+    const network = [...nav.querySelectorAll("button")]
+      .find((button) => (button.textContent ?? "").includes("set.wifi"));
     if (!network) throw new Error("Network nav entry did not render");
     fireEvent.click(network);
 
+    fireEvent.click(await screen.findByTestId("settings-rename"));
     const field = await screen.findByPlaceholderText("clawbox");
     fireEvent.change(field, { target: { value: "newbox" } });
-    const card = field.closest("div.rounded-2xl");
+    const card = field.closest(".k-plate");
     if (!card) throw new Error("Local URL card did not render");
     fireEvent.click(within(card as HTMLElement).getByRole("button", { name: "settings.save" }));
     fireEvent.click(await screen.findByRole("button", { name: "settings.saveAndRestart" }));
@@ -529,8 +532,9 @@ describe("SettingsApp factory reset overlay", () => {
 
     render(<SettingsApp ui={defaultUi} />);
 
-    const providerRadio = await screen.findByRole("radio", { name: /ClawBox AI/i });
-    expect(providerRadio).toBeChecked();
+    // Straight on its own page, with nothing else of the AI page around it.
+    expect(await screen.findByTestId("ai-connect-clawai")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-ai-tabs")).not.toBeInTheDocument();
   });
 
 });
@@ -556,44 +560,35 @@ describe("SettingsApp desktop nav overflow contract", () => {
     const { container } = render(<SettingsApp ui={defaultUi} />);
     const nav = container.querySelector("nav");
     if (!nav) throw new Error("desktop sidebar nav did not render");
-    const row = nav.parentElement;
+    const row = nav.closest(".k-frame");
     if (!row) throw new Error("sidebar has no layout row");
-    const content = nav.nextElementSibling;
-    if (!content) throw new Error("content pane did not render");
+    const side = nav.closest(".k-side");
+    const content = side?.nextElementSibling;
+    if (!side || !content) throw new Error("content pane did not render");
     return { row, nav, content };
   }
 
+  /** The kit's own stylesheet: jsdom lays nothing out, so the rules themselves are what is held. */
+  const css = readFileSync(resolve(process.cwd(), "src/components/kit/kit.css"), "utf8");
+  const rule = (selector: string) => css.split("\n").find((line) => line.startsWith(`${selector} {`)) ?? "";
+
   it("gives the sidebar its own scrollport so a long section list scrolls", () => {
     const { nav } = renderDesktop();
-
-    expect(nav.className).toContain("overflow-y-auto");
-    // Without min-h-0 a flex child refuses to shrink below its content height.
-    expect(nav.className).toContain("min-h-0");
+    expect(nav).toHaveClass("k-nav");
+    // Without min-height 0 a flex child refuses to shrink below its content height.
+    expect(rule(".k-nav")).toMatch(/min-height: 0;.*overflow-y: auto/);
   });
 
   it("clips the layout row so the nav can never paint outside the window", () => {
     const { row } = renderDesktop();
-
-    expect(row.className).toContain("overflow-hidden");
-    expect(row.className).toContain("h-full");
-  });
-
-  it("keeps every section button at full height whatever the item count", () => {
-    const { nav } = renderDesktop();
-    const items = [...nav.querySelectorAll(":scope > button")];
-
-    expect(items.length).toBeGreaterThan(0);
-    for (const item of items) {
-      expect(item.className).toContain("shrink-0");
-    }
+    expect(row).toHaveClass("k-frame");
+    expect(rule(".k-frame")).toMatch(/height: 100%;.*overflow: hidden/);
   });
 
   it("lets the content pane fill its column and scroll independently", () => {
     const { content } = renderDesktop();
-
-    expect(content.className).toContain("flex-1");
-    expect(content.className).toContain("overflow-y-auto");
-    expect(content.className).toContain("min-w-0");
+    expect(content).toHaveClass("k-main");
+    expect(rule(".k-main")).toMatch(/flex: 1; min-width: 0; min-height: 0; overflow-y: auto/);
   });
 });
 
@@ -670,29 +665,17 @@ describe("SettingsApp — the AI section never doubles the provider hero", () =>
     vi.unstubAllGlobals();
   });
 
-  it("hides the Status card on hermes — the hero carries it instead", async () => {
-    stubForEdition("hermes");
+  /** The connect panel is behind one press now; the accounts in use stand over it. */
+  const openConnect = async () => fireEvent.click(await screen.findByTestId("settings-ai-connect"));
+
+  it.each(["hermes", "openclaw"] as const)("says once which AI answers, on %s", async (edition) => {
+    stubForEdition(edition);
     render(<SettingsApp ui={defaultUi} />);
-
-    // The hero is the single source of "what is running" on this edition.
-    expect(await screen.findByTestId("provider-default-hero")).toBeInTheDocument();
-    // And the old Status card, which named the same provider and model right
-    // above it, is gone.
-    await waitFor(() => {
-      expect(screen.queryByText("settings.status")).not.toBeInTheDocument();
-    });
-  });
-
-  it("hides it on openclaw too — the same hero now opens that panel", async () => {
-    stubForEdition("openclaw");
-    render(<SettingsApp ui={defaultUi} />);
-
-    // The OpenClaw panel opens with the hero the Hermes one already had...
-    expect(await screen.findByTestId("provider-default-hero")).toBeInTheDocument();
-    // ...so the card that said the same three things one card higher is gone.
-    await waitFor(() => {
-      expect(screen.queryByText("settings.status")).not.toBeInTheDocument();
-    });
+    await openConnect();
+    // The line at the top of the page says it: the page to connect one does not repeat it.
+    expect(screen.queryByTestId("provider-default-hero")).not.toBeInTheDocument();
+    expect(screen.queryByText("settings.status")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("settings-ai-now")).not.toBeInTheDocument();
   });
 });
 
@@ -718,7 +701,7 @@ describe("SettingsApp messaging channels hub", () => {
   function navButtons(container: HTMLElement): HTMLElement[] {
     const nav = container.querySelector("nav");
     if (!nav) throw new Error("desktop sidebar nav did not render");
-    return [...nav.querySelectorAll(":scope > button")] as HTMLElement[];
+    return [...nav.querySelectorAll("button")] as HTMLElement[];
   }
 
   it("carries one Messaging Channels entry instead of a row per channel", () => {
@@ -727,7 +710,7 @@ describe("SettingsApp messaging channels hub", () => {
 
     // Each row's text carries its label plus an sr-only status line, so these
     // are substring checks rather than exact matches.
-    expect(labels.some((l) => l.includes("settings.channels"))).toBe(true);
+    expect(labels.some((l) => l.includes("set.channels"))).toBe(true);
     for (const gone of ["settings.telegram", "settings.email", "settings.whatsapp", "settings.discord"]) {
       expect(labels.some((l) => l.includes(gone))).toBe(false);
     }
@@ -735,7 +718,7 @@ describe("SettingsApp messaging channels hub", () => {
 
   it("lists every channel on the hub page, each opening its own settings", async () => {
     const { container } = render(<SettingsApp ui={defaultUi} />);
-    const accounts = navButtons(container).find((b) => (b.textContent ?? "").includes("settings.channels"));
+    const accounts = navButtons(container).find((b) => (b.textContent ?? "").includes("set.channels"));
     if (!accounts) throw new Error("Messaging Channels nav entry did not render");
     fireEvent.click(accounts);
 
@@ -757,12 +740,12 @@ describe("SettingsApp messaging channels hub", () => {
   it("keeps the entry lit while a channel pane is open", async () => {
     const { container } = render(<SettingsApp ui={defaultUi} />);
     const accountsButton = () =>
-      navButtons(container).find((b) => (b.textContent ?? "").includes("settings.channels"))!;
+      navButtons(container).find((b) => (b.textContent ?? "").includes("set.channels"))!;
     fireEvent.click(accountsButton());
     fireEvent.click(await screen.findByTestId("settings-channel-discord"));
 
     await waitFor(() => expect(screen.getByTestId("settings-channels-back")).toBeInTheDocument());
-    expect(accountsButton().className).toContain("coral-bright");
+    expect(accountsButton()).toHaveAttribute("aria-current", "page");
   });
 });
 
@@ -791,21 +774,21 @@ describe("SettingsApp providers and Local AI pages", () => {
   function navButtons(container: HTMLElement): HTMLElement[] {
     const nav = container.querySelector("nav");
     if (!nav) throw new Error("desktop sidebar nav did not render");
-    return [...nav.querySelectorAll(":scope > button")] as HTMLElement[];
+    return [...nav.querySelectorAll("button")] as HTMLElement[];
   }
 
-  it("carries Providers and Local AI, and no Local Models or AI Provider rows", () => {
+  it("carries one AI entry for the online AI and the one on the box, and no Local Models or AI Provider rows", () => {
     const { container } = render(<SettingsApp ui={defaultUi} />);
     const labels = navButtons(container).map((b) => b.textContent ?? "");
-    expect(labels.some((l) => l.includes("settings.providers"))).toBe(true);
-    expect(labels.some((l) => l.includes("settings.localAi"))).toBe(true);
+    expect(labels.some((l) => l.includes("set.ai"))).toBe(true);
     expect(labels.some((l) => l.includes("settings.localModels"))).toBe(false);
     expect(labels.some((l) => l.includes("settings.aiProvider"))).toBe(false);
-    // Providers leads the sidebar, with Local AI directly beneath it.
-    expect(labels.findIndex((l) => l.includes("settings.localAi"))).toBe(labels.findIndex((l) => l.includes("settings.providers")) + 1);
+    // The AI on this box is the second tab of the same page.
+    fireEvent.click(navButtons(container).find((b) => (b.textContent ?? "").includes("set.ai"))!);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["set.ai.online", "set.ai.onBox"]);
   });
 
-  it("carries a Harness section holding the harness picker and the background jobs, which System no longer does", async () => {
+  it("keeps the engine and the assistant's own work on pages of their own under Advanced, and off System", async () => {
     // Both used to sit at the top of System, where their switches pushed the
     // device's own figures off the screen (the owner's request, 2026-09-07).
     // The background-jobs panel draws nothing until its status answers, so
@@ -819,18 +802,19 @@ describe("SettingsApp providers and Local AI pages", () => {
           : inner(input, init)
     )));
     const { container } = render(<SettingsApp ui={defaultUi} />);
-    const labels = navButtons(container).map((b) => b.textContent ?? "");
-    // Beside the AI pages: right after Local AI.
-    expect(labels.findIndex((l) => l.includes("settings.harness"))).toBe(labels.findIndex((l) => l.includes("settings.localAi")) + 1);
+    // Rare and technical: shut until asked for.
+    expect(navButtons(container).some((b) => (b.textContent ?? "").includes("set.harness"))).toBe(false);
+    fireEvent.click(screen.getByTestId("settings-nav-more"));
+    expect(navButtons(container).some((b) => (b.textContent ?? "").includes("set.harness"))).toBe(true);
 
     window.dispatchEvent(new CustomEvent("clawbox:open-settings-section", { detail: { section: "harness" } }));
     const page = await screen.findByTestId("settings-harness-page");
     expect(within(page).getByText("settings.harnessTitle")).toBeInTheDocument();
-    expect(await within(page).findByTestId("settings-background-jobs")).toBeInTheDocument();
-    // The assistant's device tools switch sits between the picker and the
-    // background jobs (owner's request, 2026-09-15).
-    const mcp = await within(page).findByTestId("clawbox-mcp-panel");
-    expect(mcp.compareDocumentPosition(within(page).getByTestId("settings-background-jobs")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The assistant's device tools switch stands under the picker (owner's request, 2026-09-15).
+    expect(await within(page).findByTestId("clawbox-mcp-panel")).toBeInTheDocument();
+
+    window.dispatchEvent(new CustomEvent("clawbox:open-settings-section", { detail: { section: "jobs" } }));
+    expect(await screen.findByTestId("settings-background-jobs")).toBeInTheDocument();
 
     window.dispatchEvent(new CustomEvent("clawbox:open-settings-section", { detail: { section: "system" } }));
     await waitFor(() => expect(screen.queryByTestId("settings-harness-page")).toBeNull());
@@ -851,14 +835,12 @@ describe("SettingsApp providers and Local AI pages", () => {
     expect(screen.queryByTestId("coding-agent-settings-panel")).toBeNull();
   });
 
-  it("opens on Appearance, not on the list of AI credentials", async () => {
+  it("opens on Home, not on the list of AI credentials", async () => {
     // Settings used to land on Providers, so the first thing it showed was a
-    // list of AI credentials. Appearance is both the first sidebar row and the
-    // page an owner actually comes here for — wallpaper, mascot, language.
+    // list of AI credentials. Home says how the box is and what waits for the owner.
     const { container } = render(<SettingsApp ui={defaultUi} />);
-    const appearance = navButtons(container).find((b) => (b.textContent ?? "").includes("settings.appearance"));
-    if (!appearance) throw new Error("Appearance nav entry did not render");
-    expect(appearance.className).toContain("coral-bright");
+    expect(within(container.querySelector("nav")!).getByTestId("settings-nav-home")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("settings-home-verdict")).toBeInTheDocument();
     expect(screen.queryByTestId("ai-provider-list")).toBeNull();
   });
 
@@ -868,9 +850,10 @@ describe("SettingsApp providers and Local AI pages", () => {
     // the heading ALONE would be the other half-fix — it would take away the
     // one thing the button already said, which language is on it.
     const { container } = render(<SettingsApp ui={defaultUi} />);
+    fireEvent.click(screen.getByTestId("settings-nav-appearance"));
     const button = container.querySelector<HTMLButtonElement>("#settings-language-button");
     if (!button) throw new Error("the language picker did not render");
-    expect(container.querySelector("label")).not.toHaveTextContent("settings.language");
+    expect([...container.querySelectorAll("label")].some((label) => label.textContent?.includes("settings.language"))).toBe(false);
     expect(button.getAttribute("aria-labelledby")).toBe("settings-language-label settings-language-button");
     expect(container.querySelector("#settings-language-label")?.textContent).toBe("settings.language");
     expect(button.getAttribute("aria-haspopup")).toBe("listbox");
@@ -879,16 +862,14 @@ describe("SettingsApp providers and Local AI pages", () => {
     expect(button.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("shows the provider list on Providers, and the grouped on-device page on Local AI", async () => {
+  it("shows the accounts on AI, and the grouped on-device page on its second tab", async () => {
     const { container } = render(<SettingsApp ui={defaultUi} />);
-    const providers = navButtons(container).find((b) => (b.textContent ?? "").includes("settings.providers"));
+    const providers = navButtons(container).find((b) => (b.textContent ?? "").includes("set.ai"));
     if (!providers) throw new Error("Providers nav entry did not render");
     fireEvent.click(providers);
     expect(await screen.findByTestId("ai-provider-list")).toBeInTheDocument();
 
-    const local = navButtons(container).find((b) => (b.textContent ?? "").includes("settings.localAi"));
-    if (!local) throw new Error("Local AI nav entry did not render");
-    fireEvent.click(local);
+    fireEvent.click(screen.getByTestId("settings-ai-tab-box"));
     // One grouped page for everything on the box (it loads its inventory first).
     expect(await screen.findByTestId("local-ai-loading")).toBeInTheDocument();
     expect(screen.queryByTestId("settings-local-ai-step")).not.toBeInTheDocument();
@@ -898,8 +879,8 @@ describe("SettingsApp providers and Local AI pages", () => {
     const { container } = render(<SettingsApp ui={defaultUi} />);
     window.dispatchEvent(new CustomEvent("clawbox:open-settings-section", { detail: { section: "localModels" } }));
     expect(await screen.findByTestId("local-ai-loading")).toBeInTheDocument();
-    const local = navButtons(container).find((b) => (b.textContent ?? "").includes("settings.localAi"))!;
-    expect(local.className).toContain("coral-bright");
+    expect(navButtons(container).find((b) => (b.textContent ?? "").includes("set.ai"))).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("settings-ai-tab-box")).toHaveAttribute("aria-selected", "true");
   });
 
   // The dispatcher cannot know whether Settings is up, so it always does both:
@@ -914,8 +895,8 @@ describe("SettingsApp providers and Local AI pages", () => {
     pending.__clawboxPendingSettingsSection = "localModels";
     window.dispatchEvent(new CustomEvent("clawbox:open-settings-section", { detail: { section: "localModels" } }));
     expect(await screen.findByTestId("local-ai-loading")).toBeInTheDocument();
-    const local = navButtons(container).find((b) => (b.textContent ?? "").includes("settings.localAi"))!;
-    expect(local.className).toContain("coral-bright");
+    expect(navButtons(container).find((b) => (b.textContent ?? "").includes("set.ai"))).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("settings-ai-tab-box")).toHaveAttribute("aria-selected", "true");
     expect(pending.__clawboxPendingSettingsSection).toBeUndefined();
   });
 
@@ -946,8 +927,8 @@ describe("SettingsApp providers and Local AI pages", () => {
     // The window the saved desktop restored: up, on its default page, so the
     // box's memory-search row is nowhere on screen.
     const { container } = render(<SettingsApp ui={defaultUi} />);
-    const local = navButtons(container).find((b) => (b.textContent ?? "").includes("settings.localAi"))!;
-    expect(local.className).not.toContain("coral-bright");
+    const local = navButtons(container).find((b) => (b.textContent ?? "").includes("set.ai"))!;
+    expect(local).not.toHaveAttribute("aria-current");
     expect(screen.queryByTestId("local-ai-loading")).toBeNull();
     expect(screen.queryByTestId("local-model-embeddings")).toBeNull();
 
@@ -956,7 +937,7 @@ describe("SettingsApp providers and Local AI pages", () => {
     act(() => dispatchOpenSettingsSection("localAi"));
     const row = await screen.findByTestId("local-model-embeddings");
     expect(within(row).getByTestId("local-model-action-embeddings-install")).toBeInTheDocument();
-    expect(local.className).toContain("coral-bright");
+    expect(local).toHaveAttribute("aria-current", "page");
     expect(pending.__clawboxPendingSettingsSection).toBeUndefined();
   });
 });
@@ -991,8 +972,8 @@ describe("SettingsApp Telegram progress streaming — saved but not live yet", (
     const { container } = render(<SettingsApp ui={defaultUi} />);
     const nav = container.querySelector("nav");
     if (!nav) throw new Error("desktop sidebar nav did not render");
-    const accounts = [...nav.querySelectorAll(":scope > button")].find(
-      (b) => (b.textContent ?? "").includes("settings.channels"),
+    const accounts = [...nav.querySelectorAll("button")].find(
+      (b) => (b.textContent ?? "").includes("set.channels"),
     ) as HTMLElement | undefined;
     if (!accounts) throw new Error("Messaging Channels nav entry did not render");
     fireEvent.click(accounts);

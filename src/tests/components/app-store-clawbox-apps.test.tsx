@@ -56,7 +56,7 @@ describe("ClawBox Apps in the Store", () => {
   it("shows the ClawBox Apps tab first, and marks the app", async () => {
     render(<AppStore installedAppIds={[]} onInstall={vi.fn()} onUninstall={vi.fn()} />);
     await screen.findByText("Tinder Clone");
-    const tabs = screen.getAllByRole("button").map((b) => b.textContent?.trim());
+    const tabs = screen.getAllByRole("button").map((b) => b.lastElementChild?.textContent?.trim());
     const clawbox = tabs.indexOf("ClawBox Apps");
     expect(clawbox).toBeGreaterThan(-1);
     expect(clawbox).toBeLessThan(tabs.indexOf("Utilities"));

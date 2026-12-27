@@ -100,7 +100,6 @@ describe("FilesApp — selecting many", () => {
 
   it("does not take Ctrl+A from a text field", async () => {
     await open();
-    fireEvent.click(screen.getByTitle(t("files.search")));
     const input = await screen.findByPlaceholderText(t("files.searchPlaceholder"));
     fireEvent.keyDown(input, { key: "a", ctrlKey: true });
     expect(selectedNames()).toEqual([]);
@@ -277,7 +276,7 @@ describe("FilesApp — upload destination", () => {
     await act(async () => {
       fireEvent.change(within(dialog).getByTestId("files-upload-input"), { target: { files: [file] } });
     });
-    expect(within(dialog).getByTestId("files-upload-chosen")).toHaveTextContent("1 file(s)");
+    expect(within(dialog).getByTestId("files-upload-chosen")).toHaveTextContent(t("files.chosenFiles", { count: 1, size: "" }).replace(/, $/, ""));
     // Somewhere else: Home, via the places row.
     fireEvent.click(within(within(dialog).getByTestId("files-picker-places")).getByText(t("files.documents")));
     await waitFor(() => expect(within(dialog).getByTestId("files-picker-destination")).toHaveTextContent("~/Documents"));

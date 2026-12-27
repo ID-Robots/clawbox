@@ -222,7 +222,7 @@ export const localModelsEn: Record<string, string> = {
   "localModels.external.wizard.continue": "Continue with {model}",
   "localModels.external.wizard.useOther": "Connect a different AI provider instead",
   "localModels.external.wizard.backToEngine": "Use {model} (external engine) instead",
-  "localModels.external.wizard.failed": "{model} could not be made the chat's model. Try again, or check it in Settings → Local AI.",
+  "localModels.external.wizard.failed": "{model} could not be made the chat's model. Try again, or check it in Settings → AI → AI on this box.",
   "localModels.external.error.unreachable": "Could not reach the engine. Check the address and that the server is running and reachable from this box.",
   "localModels.external.error.unauthorized": "The engine refused the API key. Check it — or, if the engine needs no key, tick “Remove the saved key” (or leave the field empty when none is saved).",
   "localModels.external.error.modelNotListed": "The engine does not list this model id.",

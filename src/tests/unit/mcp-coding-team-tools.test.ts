@@ -540,7 +540,7 @@ describe("coding_team_run machines and where each run went", () => {
   it("turns a placement refused while Remote machines are off into CONFLICT that sends the user to Settings -> Coding Agent", async () => {
     apiPost.mockRejectedValueOnce(new ApiError(409, JSON.stringify({ error: "Remote machines are off on this ClawBox.", kind: "machines_off", code: "machines_off" })));
     const route = await refused("coding_team_run", { goal: "g", directory: "invoice", machines: "auto" });
-    expect(route).toMatchObject({ code: "CONFLICT", message: "Remote machines are off on this ClawBox.", next: expect.stringMatching(/turns on Remote machines in Settings -> Coding Agent/) });
+    expect(route).toMatchObject({ code: "CONFLICT", message: "Remote machines are off on this ClawBox.", next: expect.stringMatching(/turns on Remote machines in the Coding Agent app -> Settings/) });
   });
 
   it("tells a coding run whose placement was refused to leave machines out", async () => {

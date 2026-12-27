@@ -134,7 +134,17 @@ export default function SlashCommandMenu({
     window.addEventListener('resize', apply)
     // Capture: the transcript scrolls inside the chat, not on the window.
     window.addEventListener('scroll', apply, true)
+    // The keyboard moves the composer without either of the two: after the
+    // chat has taken its new place in this frame.
+    const view = window.visualViewport
+    let frame = 0
+    const afterView = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(apply) }
+    view?.addEventListener('resize', afterView)
+    view?.addEventListener('scroll', afterView)
     return () => {
+      cancelAnimationFrame(frame)
+      view?.removeEventListener('resize', afterView)
+      view?.removeEventListener('scroll', afterView)
       window.removeEventListener('resize', apply)
       window.removeEventListener('scroll', apply, true)
     }
@@ -162,7 +172,7 @@ export default function SlashCommandMenu({
       // The composer is a drag handle in the mascot chat; a pointer that lands
       // on the menu must not start moving the window behind it.
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation() }}
-      className="header-dropdown-popover slash-command-menu"
+      className="header-dropdown-popover slash-command-menu chat-surface"
       style={{
         position: 'fixed',
         left: coords.left,
