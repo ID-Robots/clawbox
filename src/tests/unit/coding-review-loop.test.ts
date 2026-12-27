@@ -480,11 +480,11 @@ describe("the review loop's watcher", () => {
   });
 
   /** The loop's record with its last round's, whose output was passed over unread after a restart (settleLostRun). */
-  function writeWithUnreadRound(state: string, autoMergeAt: number | null = null): void {
+  function writeWithUnreadRound(state: string, autoMergeAt: number | null = null, fixStatus = "failed"): void {
     const FIX_ID = "run-review0002";
     const loop = record({ state, round: 1 });
     const origin = { ...loop, pr: { ...loop.pr, autoMergeAt }, review: { ...loop.review, fixRunId: FIX_ID } };
-    const fix = { ...record(), id: FIX_ID, status: "failed", pr: null, review: undefined, reviewLoopOf: RUN_ID, reviewRound: 1, outputUnread: true };
+    const fix = { ...record(), id: FIX_ID, status: fixStatus, pr: null, review: undefined, reviewLoopOf: RUN_ID, reviewRound: 1, outputUnread: true };
     fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([origin, fix]));
   }
 
@@ -504,9 +504,30 @@ describe("the review loop's watcher", () => {
 
     const detail = lib.getRun(RUN_ID)?.review?.detail ?? "";
     expect(detail).toMatch(/^The review round was stopped while it was paused, so the pull request is still open\./);
-    if (unread) expect(detail).toMatch(/the rest of its output was not read.*auto-merge is on for it, it may still merge by itself: check it on GitHub\.$/);
+    if (unread) expect(detail).toMatch(/the rest of its output was not read.*auto-merge could not be read: an auto-merge left on would merge it by itself\. Check it on GitHub\.$/);
     else expect(detail).not.toMatch(/auto-merge/);
     expect(github.mergePullRequest).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["turned off", { ok: true }, /still open\.$/],
+    ["not turned off", { ok: false, detail: "GitHub refused: not permitted." }, /could not turn GitHub's auto-merge off, so it may still merge by itself.*GitHub refused: not permitted\.$/],
+  ])("turns GitHub's auto-merge off when a paused review round over unread output is stopped, and says so when it was %s (TASK-3912)", async (_case, off, said) => {
+    github.readAutoMergeFacts.mockResolvedValue({ state: "OPEN", draft: false, base: "beta", labels: [], mergeState: "BLOCKED", enabled: true });
+    github.disableAutoMerge.mockResolvedValue(off);
+    await boot({ coding_agent_auto_merge: true });
+    writeWithUnreadRound("working", Date.now() - 10 * 60_000, "paused");
+
+    lib.stopRun("run-review0002");
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); });
+
+    expect(github.disableAutoMerge).toHaveBeenCalledWith(home, PR_NUMBER);
+    const detail = lib.getRun(RUN_ID)?.review?.detail ?? "";
+    expect(detail).toMatch(/^The review round was stopped while it was paused, so the pull request is still open\. .*the rest of its output was not read/);
+    expect(detail).toMatch(said);
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+  });
+
   /** The record as its checker's settle left it: the checker's answer was not read after a restart, no pass was due. */
   function writeWithUnreadChecker(over: Record<string, unknown>, checkerUnread = true): void {
     const CHECKER_ID = "run-chkr0003";

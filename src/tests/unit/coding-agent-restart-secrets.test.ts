@@ -940,7 +940,10 @@ describe("a web server restart under a builder's draft round", () => {
 });
 
 describe("a web server restart under a live review-loop round", () => {
-  it("takes GitHub's auto-merge back before the loop goes to the owner when the round ends failed for its unread output, and says it may still merge when it would not go off", async () => {
+  it.each([
+    ["ends failed for its unread output", false],
+    ["is stopped while its output is passed over unread (TASK-3912)", true],
+  ])("takes GitHub's auto-merge back before the loop goes to the owner when the round %s, and says it may still merge when it would not go off", async (_case, stop) => {
     await withSecrets(false);
     writeConfig({ coding_agent_inject_secrets: true, coding_agent_auto_merge: true });
     hold("builder", 1);
@@ -961,11 +964,12 @@ describe("a web server restart under a live review-loop round", () => {
 
     await restart({ runs: [origin, { ...round, reviewLoopOf: ORIGIN, reviewRound: 1 }], secrets: "not json" }, started.id);
     expect(lib.getRun(started.id)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+    if (stop) lib.stopRun(started.id);
     await printsThenEnds(started.id, [init("sess-builder"), said(`I put ${STORED} in token.txt`), result("Fixed.")]);
     const done = await settled(started.id);
     await vi.waitFor(() => expect(lib.getRun(ORIGIN)?.review?.state).toBe("needs_owner"), { timeout: 10_000, interval: 20 });
 
-    expect(done.status).toBe("failed");
+    expect(done.status).toBe(stop ? "stopped" : "failed");
     expect(autoMerge.offCalls).toBe(1);
     const detail = lib.getRun(ORIGIN)?.review?.detail;
     expect(detail).toMatch(/the rest of its output was not read/);

@@ -13248,10 +13248,21 @@ function liveFixTurnFor(originId: string): boolean {
   return false;
 }
 
-/** A Stop that ends a loop over unread output (`reviewOutputUnread`) turns off
- *  nothing on GitHub: said, as the loop's own unread settle says it. */
-function unreadAutoMergeNote(origin: CodingRun): string {
-  return reviewOutputUnread(origin) ? ` ${REVIEW_OUTPUT_UNREAD} If GitHub's auto-merge is on for it, it may still merge by itself: check it on GitHub.` : "";
+/**
+ * End a `working` loop over unread output (`reviewOutputUnread`): GitHub's
+ * auto-merge goes off first, as the loop's own unread merge verdict turns it
+ * off, and what could not be turned off or read is said, after `detail`. The
+ * loop stays `working` until GitHub answered, so a restart before that finds it
+ * and does this again (resumePullRequestWatches).
+ */
+async function settleUnreadReview(originId: string, detail: string | null = null): Promise<void> {
+  const autoMerge = await reconcileAutoMerge(originId, { refusal: "the rest of a run's output was not read after a restart", outstanding: null, early: false });
+  const current = loadRuns().find((r) => r.id === originId);
+  if (!current?.review || current.review.state !== "working") return;
+  const said = autoMerge.on === null
+    ? `${REVIEW_OUTPUT_UNREAD} GitHub's auto-merge could not be read: an auto-merge left on would merge it by itself. Check it on GitHub.`
+    : withAutoMergeNote(REVIEW_OUTPUT_UNREAD, autoMerge);
+  settleReview(current, "needs_owner", detail ? `${detail} ${said}` : said);
 }
 
 /** Is the run's acceptance checker one whose answer was passed over unread after
@@ -13888,7 +13899,8 @@ function endReviewLoopFor(finished: CodingRun, detail: string): void {
   if (!finished.reviewLoopOf) return;
   const origin = loadRuns().find((r) => r.id === finished.reviewLoopOf);
   if (!origin?.review || origin.review.state !== "working") return;
-  settleReview(origin, "needs_owner", `${detail}${unreadAutoMergeNote(origin)}`);
+  if (reviewOutputUnread(origin)) trackSettleWork(settleUnreadReview(origin.id, detail));
+  else settleReview(origin, "needs_owner", detail);
 }
 
 /**
@@ -14316,23 +14328,15 @@ async function resumeReviewAfterFix(finished: CodingRun, ended: "stop" | "pause"
   // "opening" through it.
   if (finished.status === "paused") return;
   if (ended !== null) {
-    settleReview(origin, "needs_owner", `The review round was ${ended === "pause" ? "paused" : "stopped"}, so the pull request is still open.${unreadAutoMergeNote(origin)}`);
+    const detail = `The review round was ${ended === "pause" ? "paused" : "stopped"}, so the pull request is still open.`;
+    if (reviewOutputUnread(origin)) await settleUnreadReview(origin.id, detail);
+    else settleReview(origin, "needs_owner", detail);
     return;
   }
   // Output passed over unread after a restart (passOverStream), this round's
   // or the run's it fixes, a round that failed for it too: nothing of it is
-  // pushed, no round follows, and GitHub's auto-merge goes off first, as the
-  // loop's own unread merge verdict turns it off — said when it would not go
-  // off or could not be read.
-  if (finished.outputUnread === true || origin.outputUnread === true) {
-    const autoMerge = await reconcileAutoMerge(origin.id, { refusal: "the rest of a run's output was not read after a restart", outstanding: null, early: false });
-    const current = loadRuns().find((r) => r.id === origin.id);
-    if (!current?.review || current.review.state !== "working") return;
-    settleReview(current, "needs_owner", autoMerge.on === null
-      ? `${REVIEW_OUTPUT_UNREAD} GitHub's auto-merge could not be read: an auto-merge left on would merge it by itself. Check it on GitHub.`
-      : withAutoMergeNote(REVIEW_OUTPUT_UNREAD, autoMerge));
-    return;
-  }
+  // pushed, no round follows, and GitHub's auto-merge goes off first.
+  if (finished.outputUnread === true || origin.outputUnread === true) return settleUnreadReview(origin.id);
   if (finished.status !== "completed") {
     settleReview(origin, "needs_owner", `A review round did not finish (${finished.status}), so the pull request is still open.`);
     return;
