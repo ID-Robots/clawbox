@@ -11765,6 +11765,60 @@ PY_LANG
     unset CLAWBOX_LANG_USER_MD CLAWBOX_LANG_SOUL_MD
   fi
   # --- end clawbox language re-apply ---
+
+  # The Settings pages have new names and places (TASK-3907), and a section that
+  # is already in the file is never appended again: without this, every box in
+  # the field would keep sending its owner to pages that are gone. Only the
+  # sentences ClawBox wrote itself, word for word; the owner's and the agent's
+  # own lines stay, and a box that has the new names is not written to.
+  for CLAWBOX_RENAMED_MD in "$CLAWBOX_GUIDE_DST" "$CLAWBOX_AGENTS_MD"; do
+    [ -f "$CLAWBOX_RENAMED_MD" ] && [ -r "$CLAWBOX_RENAMED_MD" ] || continue
+    python3 - "$CLAWBOX_RENAMED_MD" <<'PY_RENAMED' || echo "  WARNING: could not bring the Settings names in $CLAWBOX_RENAMED_MD up to date" >&2
+import os, shutil, sys
+
+RENAMED = (
+    ("saving a setting under Settings -> Providers, Voice or Channels restarts it",
+     "saving a setting under Settings -> AI, Voice or Chat apps and email restarts it"),
+    ("Their own control is the power menu in the desktop tray, not Settings -> System.",
+     "Their own control is the power menu in the desktop tray, or Settings -> Restart and reset."),
+    ("the OpenClaw version ClawBox has tested: Settings -> System Update, or `update_check`",
+     "the OpenClaw version ClawBox has tested: Settings -> Updates, or `update_check`"),
+    ("how the owner turns it on: Settings -> Local AI -> Whisper -> Install (transcribes on the box itself), "
+     "or connect ClawBox AI under Settings -> Providers for cloud transcription",
+     "how the owner turns it on: Settings -> AI -> AI on this box -> Whisper -> Install (transcribes on the box itself), "
+     "or connect ClawBox AI under Settings -> AI for cloud transcription"),
+    ("when it is saved (Settings → Providers, Voice, Channels).",
+     "when it is saved (Settings → AI, Voice, Chat apps and email)."),
+    ("""is the power menu in the desktop tray. What is NOT on Settings → System is any power button — that
+tab holds the harness picker, the performance mode, the read-only device stats and the system
+password. The update is under Settings → About. The device name is the Local URL card under
+Settings → Network, and saving it reboots the box.""",
+     """is the power menu in the desktop tray, or Settings → Restart and reset. The harness picker is under
+Settings → Advanced → Engine and permissions, the performance mode under Settings → Advanced → Power
+and storage, the read-only device stats under Settings → Health and the system password under
+Settings → Your password. The update is under Settings → Updates. The device name is “Give the box
+another name” under Settings → Internet, and saving it reboots the box."""),
+)
+path = os.path.realpath(sys.argv[1])
+with open(path, "rb") as fh:
+    before = fh.read()
+after = before
+for old, new in RENAMED:
+    after = after.replace(old.encode(), new.encode())
+if after != before:
+    tmp = path + ".clawbox-names.tmp"
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(after)
+        shutil.copymode(path, tmp)
+        os.replace(tmp, path)
+    except OSError as err:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        sys.exit(str(err))
+    print("  Brought the Settings names in %s up to date" % os.path.basename(path))
+PY_RENAMED
+  done
 fi
 # --- end guide seeding ---
 
