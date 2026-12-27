@@ -142,14 +142,61 @@ describe("no call", () => {
     expect(later.answer).toEqual({ ended: false, reason: "no_call" });
   });
 
-  it("is what a page that went away without a word leaves, and that is no confirmed end", async () => {
+  it("is what a page that went away without a word leaves after a minute; until then its end is one nobody confirmed", async () => {
     const page = hold(LAPTOP);
     await pass();
     page.leave();
     await pass(CALL_GRACE_MS + 1);
+    const soon = end();
+    await pass();
+    expect(soon.answer).toEqual({ ended: false, reason: "not_confirmed" });
+    await pass(CALL_JUST_ENDED_MS);
+    const later = end();
+    await pass();
+    expect(later.answer).toEqual({ ended: false, reason: "no_call" });
+  });
+});
+
+describe("a page that went silent", () => {
+  const ask = async (ms = 0) => { const asked = end(); await pass(ms); return asked.answer; };
+
+  it("is not covered by the confirmed end of the call before it, however often the assistant asks", async () => {
+    hold(LAPTOP);
+    await pass();
+    await over(LAPTOP);
+    hold(PHONE);
+    await pass();
+    expect(await ask(CALL_END_WAIT_MS)).toEqual({ ended: false, reason: "not_confirmed" });
+    expect(await ask()).toEqual({ ended: false, reason: "not_confirmed" });
+    await pass(CALL_JUST_ENDED_MS);
+    expect(await ask()).toEqual({ ended: false, reason: "no_call" });
+  });
+
+  it("nor by that of a call on another screen that ended after it", async () => {
+    const phone = hold(PHONE);
+    hold(LAPTOP);
+    await pass();
+    phone.leave();
+    await pass(CALL_GRACE_MS + 1);
+    await over(LAPTOP);
+    expect(await ask()).toEqual({ ended: false, reason: "not_confirmed" });
+  });
+
+  it("is believed when its word comes after all, and is asked again when it comes back", async () => {
+    const lost = hold(LAPTOP);
+    await pass();
+    lost.leave();
+    await pass(CALL_GRACE_MS + 1);
+    const back = hold(LAPTOP);
+    await pass();
     const asked = end();
     await pass();
-    expect(asked.answer).toEqual({ ended: false, reason: "no_call" });
+    expect(back.answer).toEqual({ end: true });
+    await pass(CALL_END_WAIT_MS);
+    expect(asked.answer).toEqual({ ended: false, reason: "not_confirmed" });
+    expect(await ask()).toEqual({ ended: false, reason: "not_confirmed" });
+    await over(LAPTOP);
+    expect(await ask()).toEqual({ ended: true, already: true });
   });
 });
 

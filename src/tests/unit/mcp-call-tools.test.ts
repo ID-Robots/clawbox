@@ -10,6 +10,7 @@ vi.mock("../../../mcp/lib/api", () => ({ apiGet, apiPost, apiTry, API_BASE: "htt
 import type { McpContext } from "../../../mcp/lib/context";
 import { ToolError } from "../../../mcp/lib/errors";
 import { registerDesktopTools } from "../../../mcp/tools/desktop";
+import { CALL_END_WAIT_MS, callOver, endCall, holdCall, resetOpenCalls } from "@/lib/call/open-calls";
 import { captureRegistrar } from "../helpers/mcp-registrar";
 
 function harness(edition: "openclaw" | "hermes" = "openclaw") {
@@ -52,6 +53,27 @@ describe("call_end", () => {
     apiPost.mockResolvedValue({ ended: false, reason });
     const answer = await harness().call("call_end", {});
     expect(answer).toMatchObject({ isError: true, error: { code, message: expect.stringMatching(message), next: expect.stringMatching(/End button/) } });
+  });
+
+  it("does not say the microphone is off because an earlier call's page once did", async () => {
+    vi.useFakeTimers();
+    try {
+      resetOpenCalls();
+      // The box's own answers, not made-up ones.
+      apiPost.mockImplementation(() => endCall());
+      const ask = async (ms = 0) => { const answer = harness().call("call_end", {}); await vi.advanceTimersByTimeAsync(ms); return answer; };
+      void holdCall("call-first-1", "main", new AbortController().signal);
+      callOver("call-first-1");
+      void holdCall("call-second-1", "main", new AbortController().signal);
+      const unconfirmed = { isError: true, error: { code: "TIMEOUT", message: expect.stringMatching(/NOT confirmed as ended/), next: expect.stringMatching(/End button/) } };
+      expect(await ask(CALL_END_WAIT_MS)).toMatchObject(unconfirmed);
+      expect(await ask()).toMatchObject(unconfirmed);
+      callOver("call-second-1");
+      expect(await ask()).toMatchObject({ isError: false, text: expect.stringMatching(/microphone is off/) });
+    } finally {
+      vi.useRealTimers();
+      resetOpenCalls();
+    }
   });
 
   it("has the owner asked after a mere goodbye", async () => {

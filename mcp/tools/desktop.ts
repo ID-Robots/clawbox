@@ -425,7 +425,7 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
     {},
     { editions: ["openclaw", "hermes"], readOnly: false, profile: "core" },
     async () => {
-      const button = "Tell the owner the call is still open and that the red End button on the call closes it.";
+      const button = "Tell the owner that it is not certain the call has ended, and that the red End button on the call closes it.";
       const answer = await apiPost<EndCallAnswer>("/setup-api/call/end", {}, {
         timeoutMs: 15_000,
         onTimeout: { message: "The call was not confirmed as ended.", next: button },
