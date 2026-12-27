@@ -35,7 +35,7 @@ async function toEditorImage(blob: Blob, name: string | null): Promise<EditorIma
  * has saved is never replaced behind the owner's back: the newcomer waits to be
  * asked for, and looking at it puts the unsaved one in the queue, not away.
  */
-export function usePictures(onOpenFailed: () => void) {
+export function usePictures(onOpenFailed: () => void, /** A picture comes up, or the page does again: what was said before is over. */ onShow: () => void) {
   const [current, setCurrentState] = useState<EditorImage | null>(null);
   const currentRef = useRef<EditorImage | null>(null);
   const dirtyRef = useRef(false);
@@ -47,8 +47,9 @@ export function usePictures(onOpenFailed: () => void) {
   const show = useCallback((image: EditorImage | null) => {
     dirtyRef.current = false;
     currentRef.current = image;
+    onShow();
     setCurrentState(image);
-  }, []);
+  }, [onShow]);
 
   const receive = useCallback(
     (image: EditorImage) => {

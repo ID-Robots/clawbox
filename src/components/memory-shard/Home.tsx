@@ -17,12 +17,12 @@ import { useIndex } from "./use-index";
 import type { useSwitch } from "./use-switch";
 
 /** What the index says of itself that only reading everything again puts right. */
-const NEEDS_ALL = new Set(["index_identity_mismatched", "index_identity_missing", "index_keyword_only", "index_rebuild_required", "embedder_unavailable"]);
+const NEEDS_ALL = new Set(["index_identity_mismatched", "index_identity_missing", "index_keyword_only", "index_rebuild_required"]);
 
-interface Said { text: string; tone: "bad" | "info" }
+export interface Said { text: string; tone: "bad" | "info" }
 
 /** How much it knows, a question to try it with, the folders it reads and when it reads them. */
-export default function Home({ initial, askedAt, shard, turn, onSettings }: {
+export default function Home({ initial, askedAt, shard, turn, told, setSaid, onSettings }: {
   /** The status the window already read on the way in, when it recognised one.
    *  The page used to throw that payload away and probe again, which cost the
    *  owner a second CLI-backed read — up to 90s on a cold box — to be shown the
@@ -32,16 +32,20 @@ export default function Home({ initial, askedAt, shard, turn, onSettings }: {
   askedAt: number;
   shard: MemoryShardSettingsState | null;
   turn: ReturnType<typeof useSwitch>;
+  /** What the last press came to. The window's: a save can fail while its settings are open. */
+  told: ReactNode;
+  setSaid: (said: Said | null) => void;
   onSettings: () => void;
 }) {
   const { t, locale } = useT();
-  const [said, setSaid] = useState<Said | null>(null);
-  const say = useCallback((text: string | null, tone: Said["tone"] = "bad") => setSaid(text ? { text, tone } : null), []);
+  const say = useCallback((text: string | null, tone: Said["tone"] = "bad") => setSaid(text ? { text, tone } : null), [setSaid]);
   const index = useIndex(initial, askedAt, say);
   const { status, running, busy } = index;
   const [sure, setSure] = useState(false);
   /** A folder was added or taken away: it is read, or left, at the next look. */
   const [changed, setChanged] = useState(false);
+  /** The pages of the Prime Radiant wiki, which are searched too and are not among the index's files. */
+  const [vault, setVault] = useState(0);
   // Whoever starts the look, this button or the clock, it reads the folders as they are now.
   const [wasRunning, setWasRunning] = useState(running);
   if (running !== wasRunning) {
@@ -87,7 +91,7 @@ export default function Home({ initial, askedAt, shard, turn, onSettings }: {
   // incremental one re-embeds what changed and leaves the rest of the index
   // built for another model. So the page has one main button, and it is the one
   // the sentence above it asks for.
-  const advised = status.indexIdentity === "mismatched" || status.indexIdentity === "missing" || NEEDS_ALL.has(status.errorCode) || run.errorCode === "full_reindex_required";
+  const advised = status.errorCode !== "embedder_unavailable" && (status.indexIdentity === "mismatched" || status.indexIdentity === "missing" || NEEDS_ALL.has(status.errorCode) || run.errorCode === "full_reindex_required");
   const failed = run.status === "failed";
   const waits = busy !== null || running;
   const runFailed = () => (run.errorCode && run.error ? worded("runError", run.errorCode, run.error) : run.error || t("mem.failedHelp"));
@@ -133,6 +137,8 @@ export default function Home({ initial, askedAt, shard, turn, onSettings }: {
       tone: health === "unavailable" ? "bad" : "warn", title: t("mem.needsLook"),
       says: <p data-testid="memory-shard-status-error">{worded("error", status.errorCode, status.error)}</p>,
       actions: advised ? all
+        // The model that reads the words does not answer: no pass can do anything before it does.
+        : status.errorCode === "embedder_unavailable" ? <Button kind="main" icon="settings" onClick={onSettings}>{t("clawkeep.memory.settings.open")}</Button>
         : status.errorCode === "status_unavailable" ? <Button kind="main" icon="refresh" onClick={() => void index.load()}>{t("mem.tryAgain")}</Button>
           : <>{look(t("mem.lookAgain"))}{status.errorCode === "provider_mismatch" && <Button onClick={onSettings}>{t("clawkeep.memory.settings.open")}</Button>}</>,
     };
@@ -152,7 +158,7 @@ export default function Home({ initial, askedAt, shard, turn, onSettings }: {
   // but not what this very pass is there to mend.
   const untold = [
     (paused || (running && !advised)) && status.error ? worded("error", status.errorCode, status.error) : null,
-    paused && !running && failed ? runFailed() : null,
+    (paused || status.error) && !running && failed ? runFailed() : null,
   ].filter((line) => line !== null);
 
   const next = index.schedule?.enabled && !paused ? formatNextRun(status.nextRunAtMs, t) : t("mem.fact.nextNone");
@@ -172,11 +178,11 @@ export default function Home({ initial, askedAt, shard, turn, onSettings }: {
       <Hero tone={hero.tone} title={hero.title} actions={hero.actions} testId="memory-shard-hero">{hero.says}</Hero>
       {turn.error && <Note tone="bad">{turn.error}</Note>}
       {untold.map((line) => <Note key={line} tone="warn" live={false} testId="memory-shard-untold">{line}</Note>)}
-      {said && <Note tone={said.tone === "bad" ? "bad" : undefined} testId="memory-shard-said" action={<Button kind="quiet" small only icon="close" aria-label={t("clawkeep.memory.dismiss")} onClick={() => setSaid(null)} />}>{said.text}</Note>}
+      {told}
       <Facts facts={facts} testId="memory-shard-facts" />
-      {!nothing && <Try on={!paused && status.files > 0} />}
+      {(!nothing || vault > 0) && <Try on={!paused && (status.files > 0 || vault > 0)} />}
       <MemoryShardFolders onChanged={() => { setChanged(true); void index.load(); }}
-        under={<><Row icon="forum" label={t("mem.folders.own")} help={t("mem.folders.ownHelp")} /><PrimeRadiantShardSource /></>}
+        under={<><Row icon="forum" label={t("mem.folders.own")} help={t("mem.folders.ownHelp")} /><PrimeRadiantShardSource onPages={setVault} /></>}
         note={changed && !paused && !waits && <Note icon="schedule" testId="memory-shard-folders-changed" action={<Button small onClick={() => { setChanged(false); void index.startIndex("incremental"); }}>{t("mem.folders.lookNow")}</Button>}>{t("mem.folders.changed")}</Note>} />
       <Timetable index={index} paused={paused} />
       <Details status={status} index={index} paused={paused} advised={advised && !running && !paused} />
