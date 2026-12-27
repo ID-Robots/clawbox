@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "@/lib/i18n";
 import { copyToClipboard } from "@/lib/clipboard";
+import { Button, ButtonLink, Buttons, Status, useInKit } from "./kit";
 
 /**
  * One device-authorisation card, for every RFC 8628 flow on the box.
@@ -70,6 +71,25 @@ export default function DeviceCodeCard({
   }, [code]);
 
   useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
+
+  const inKit = useInKit();
+  if (inKit) {
+    return (
+      <div className="set-stack" data-testid={testId}>
+        <p>{t("set.connect.codeHow")}</p>
+        <div className="set-code">
+          <span className="k-mono" data-testid={`${testId}-value`}>{code}</span>
+          <Button small kind="quiet" icon={copied ? "check" : "content_copy"} testId={`${testId}-copy`} onClick={() => void copy()}>{copied ? t("copied") : t("copy")}</Button>
+        </div>
+        <Buttons>
+          <ButtonLink kind="main" icon="open_in_new" href={verificationUrl} testId={`${testId}-open`}>{t("set.connect.openPage")}</ButtonLink>
+          {onNewCode && <Button kind="quiet" onClick={onNewCode} testId={`${testId}-new`}>{t("ai.getNewCode")}</Button>}
+          {actions}
+        </Buttons>
+        <p className="k-small">{polling && <><Status tone="busy" testId={`${testId}-waiting`}>{t("ai.waitingAuth")}</Status>{" "}</>}{t("ai.codeExpires")}</p>
+      </div>
+    );
+  }
 
   return (
     <div data-testid={testId}>

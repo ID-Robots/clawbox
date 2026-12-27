@@ -29,7 +29,7 @@
  * the open panel is as fresh as the page.
  */
 
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useT } from "@/lib/i18n";
 import { holdsResumableSession, isHeld, isLive } from "@/lib/coding-agent-status";
 import {
@@ -57,13 +57,14 @@ import {
 import type { RunMessage } from "@/lib/coding-run-messages";
 import { CODING_PROVIDERS, CODING_PROVIDER_NAME_KEY, isCodingProvider, type CodingProvider } from "@/lib/coding-provider";
 import { codingModelName, memberModelFields, runModelId } from "@/lib/coding-model-names";
-import CodingModelChip from "./CodingModelChip";
 import type { TeamTaskView, TeamView } from "./CodingTeamPage";
 import { useSteppedFlow } from "@/lib/coding-agent-flow";
 import CodingRunTimeline, { describeStep } from "./CodingRunTimeline";
-import { BTN_DANGER, BTN_QUIET, BTN_SECONDARY, CARD_SURFACE, INSET_SURFACE } from "./coding-agent-ui";
+import { Button, Fold, Icon, Note } from "./kit";
+import "./coding/coding.css";
 import { dispatchOpenChat } from "@/lib/ui-events";
 import { boxNowMs } from "@/lib/box-clock";
+import { saidBy } from "@/lib/failure-words";
 
 /** What the chart and its panel read of a run — the app's own `Run` has all of it. */
 export interface DiagramRun extends GraphRun {
@@ -104,20 +105,20 @@ export const PANEL_STEPS = 10;
 /** How many changed files the panel names before it counts the rest. */
 const PANEL_FILES = 6;
 
-/**
- * Each state's colour, over the app's dark ground: the product's coral for
- * work, the board's own tones for the rest (CodingTeamPage's TEAM_STATUS_TONE).
- * Every one is a 300/400 tint, legible against the near-black window.
- */
+/** Each state's colour, in the theme's own values: the theme's own light for
+ *  work, its good / warn / bad for how it came out. A finished agent nobody
+ *  judged is blue: done, not yet accepted. */
 export const STATE_COLOR: Record<AgentState, string> = {
-  queued: "#9ca3af",
-  working: "var(--coral-bright)",
-  reviewing: "#c4b5fd",
-  accepted: "#34d399",
-  rejected: "#fbbf24",
-  failed: "#f87171",
-  done: "#7dd3fc",
+  queued: "var(--k-ink-3)",
+  working: "var(--k-ring)",
+  reviewing: "var(--k-ring)",
+  accepted: "var(--k-good)",
+  rejected: "var(--k-warn)",
+  failed: "var(--k-bad)",
+  done: "var(--k-blue)",
 };
+/** The arrow from a task to the one that waits for it. */
+const WAITS = "var(--k-ink-2)";
 
 /** …and its icon, so a state never rests on colour alone. */
 export const STATE_ICON: Record<AgentState, string> = {
@@ -324,8 +325,6 @@ interface Props {
   refreshKey?: unknown;
   /** A heading row of the host's, drawn above the chips. */
   header?: ReactNode;
-  /** Inside a card of the host's already: no card of its own. */
-  bare?: boolean;
   /**
    * The figure chips over the chart. Off for the solo run on its own page,
    * whose figure tiles already hold the same numbers; a team chart keeps its
@@ -349,7 +348,7 @@ interface Props {
   className?: string;
 }
 
-export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged, current = null, initialSelected = null, refreshKey, header, bare = false, figures = true, legend = true, compact: forceCompact = false, testId = "coding-agent-diagram", className = "" }: Props) {
+export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged, current = null, initialSelected = null, refreshKey, header, figures = true, legend = true, compact: forceCompact = false, testId = "coding-agent-diagram", className = "" }: Props) {
   const { t } = useT();
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const wrap = useRef<HTMLDivElement>(null);
@@ -373,8 +372,7 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
     () => layoutGraph(graph, compact ? (machines ? GEOMETRY_COMPACT_MACHINE : GEOMETRY_COMPACT) : (machines ? GEOMETRY_MACHINE : GEOMETRY)),
     [graph, compact, machines],
   );
-  // The card's own padding (2rem across) is inside the measured width.
-  const room = width - (bare ? 0 : 32) - PANEL_WIDTH - PANEL_GAP;
+  const room = width - PANEL_WIDTH - PANEL_GAP;
   const sheet = width > 0 && (width < SHEET_BELOW || room < layout.width);
   const has = useCallback((key: string | null): key is string => key !== null && graph.nodes.some((n) => n.key === key), [graph]);
 
@@ -421,40 +419,40 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
   const name = team ? firstLine(team.goal, 60) : source.kind === "run" ? firstLine(source.run.task, 60) : "";
 
   return (
-    <div ref={wrap} className={`${bare ? "" : `${CARD_SURFACE} px-4 py-3`} ${className}`} data-testid={testId} data-shape={graph.shape} data-layout={sheet ? "sheet" : "beside"} data-compact={compact || undefined}>
+    <div ref={wrap} className={`co-diagram ${className}`} data-testid={testId} data-shape={graph.shape} data-layout={sheet ? "sheet" : "beside"} data-compact={compact || undefined}>
       {header}
       {figures && <DiagramFigures source={source} lookup={lookup} />}
       {/* What the colours mean, counted: the chart's own summary, and the words
           a state is never left without. */}
       {legend && (
-        <ul className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-secondary)]" aria-label={t("codingAgent.diagram.legend")} data-testid={`${testId}-legend`}>
+        <ul className="co-legend" aria-label={t("codingAgent.diagram.legend")} data-testid={`${testId}-legend`}>
           {counts.map(({ s, n }) => (
-            <li key={s} className="inline-flex items-center gap-1" data-state={s}>
-              <span className="material-symbols-rounded" style={{ fontSize: 13, color: STATE_COLOR[s] }} aria-hidden="true">{STATE_ICON[s]}</span>
+            <li key={s} data-state={s} style={{ "--co-state": STATE_COLOR[s] } as CSSProperties}>
+              <Icon name={STATE_ICON[s]} />
               <span>{t(`codingAgent.diagram.state.${s}`)}</span>
-              <span className="font-semibold text-[var(--text-primary)]">{n}</span>
+              <b>{n}</b>
             </li>
           ))}
         </ul>
       )}
-      <div className={sheet ? "mt-3 flex flex-col gap-3" : "mt-3 flex items-start gap-4"}>
-        <div className="min-w-0 flex-1 overflow-x-auto overscroll-x-contain pb-1">
+      <div className="co-diagram-body">
+        <div className="co-diagram-room">
           <div
             role="group"
             aria-label={t("codingAgent.diagram.label", { name })}
             aria-describedby={hintId}
-            className="relative mx-auto"
+            className="co-graph"
             style={{ width: layout.width, height: layout.height }}
             data-testid={`${testId}-graph`}
           >
-            <svg ref={svg} width={layout.width} height={layout.height} className="absolute inset-0 overflow-visible" aria-hidden="true" focusable="false">
+            <svg ref={svg} width={layout.width} height={layout.height} aria-hidden="true" focusable="false">
               <defs>
                 <marker id={arrowId} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                  <path d="M0 0 L8 4 L0 8 z" fill="#a78bfa" fillOpacity="0.85" />
+                  <path d="M0 0 L8 4 L0 8 z" fill={WAITS} />
                 </marker>
               </defs>
               {layout.trunks.map((d, i) => (
-                <path key={`trunk${i}`} d={d} fill="none" stroke="var(--text-muted)" strokeOpacity="0.3" strokeWidth="1.4" strokeLinecap="round" />
+                <path key={`trunk${i}`} d={d} fill="none" stroke="var(--k-ink-3)" strokeOpacity="0.45" strokeWidth="1.4" strokeLinecap="round" />
               ))}
               {layout.edges.map((e, i) => {
                 const depends = e.kind === "depends";
@@ -464,8 +462,8 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
                     key={`${e.from}>${e.to}`}
                     d={e.d}
                     fill="none"
-                    stroke={e.active ? "var(--coral-bright)" : depends ? "#a78bfa" : e.kind === "retry" ? "#fbbf24" : "var(--text-muted)"}
-                    strokeOpacity={e.active ? 0.8 : depends ? 0.7 : muted ? 0.55 : 0.45}
+                    stroke={e.active ? STATE_COLOR.working : depends ? WAITS : e.kind === "retry" ? STATE_COLOR.rejected : "var(--k-ink-3)"}
+                    strokeOpacity={e.active ? 0.9 : depends ? 0.8 : muted ? 0.7 : 0.6}
                     strokeWidth={e.active ? 1.6 : 1.4}
                     strokeDasharray={e.active ? "5 6" : depends && e.extra ? "4 4" : muted ? "3 5" : undefined}
                     strokeLinecap="round"
@@ -484,8 +482,8 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
                 return (
                   <g key={l.key}>
                     <title>{final ? t("codingAgent.team.finalReview") : t("codingAgent.diagram.lane", { task: l.taskId ?? "" })}</title>
-                    <rect x={p.x} y={p.y - g.chipHeight / 2} width={g.chipWidth} height={g.chipHeight} rx="6" fill="var(--fill-2)" stroke="var(--border-subtle)" strokeWidth="1.2" />
-                    <text x={p.x + g.chipWidth / 2} y={p.y + 3.5} textAnchor="middle" className="fill-[var(--text-secondary)]" style={{ fontSize: 10, fontWeight: 600, fontFamily: final ? undefined : "var(--font-mono, ui-monospace, monospace)" }}>
+                    <rect x={p.x} y={p.y - g.chipHeight / 2} width={g.chipWidth} height={g.chipHeight} rx="7" fill="var(--k-solid)" stroke="var(--k-edge)" strokeWidth="1.2" />
+                    <text x={p.x + g.chipWidth / 2} y={p.y + 4} textAnchor="middle" data-final={final || undefined}>
                       {final ? "∑" : chipText(l.taskId ?? "")}
                     </text>
                   </g>
@@ -494,7 +492,6 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
             </svg>
             {graph.nodes.map((n) => {
               const p = layout.nodes[n.key];
-              const color = STATE_COLOR[n.state];
               const live = isActiveState(n.state);
               const isOpen = n.key === open;
               const isCurrent = n.key === current;
@@ -503,8 +500,7 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
               const cast = n.runId ? team?.runs?.find((r) => r.id === n.runId) : undefined;
               const modelId = nodeModelId(n, run, cast);
               const modelName = modelId ? codingModelName(modelId) : null;
-              // The machine it was placed on (TASK-3655), on its own line
-              // under the model's — the geometry keeps it (GEOMETRY_MACHINE).
+              // The machine it was placed on (TASK-3655), on its own line under the model's: the geometry keeps it (GEOMETRY_MACHINE).
               const machine = nodeMachine(n, cast);
               const named = [label, fullName(t, n, run), t(`codingAgent.diagram.state.${n.state}`), modelName, machine ? t("codingAgent.diagram.onMachine", { machine }) : null, isCurrent ? t("codingAgent.diagram.name.thisRun") : null].filter(Boolean).join(" — ");
               return (
@@ -520,8 +516,8 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
                   onClick={() => { setFocusKey(n.key); setSelected((s) => (s === n.key ? null : n.key)); }}
                   onKeyDown={(e) => onNodeKey(e, n.key)}
                   onFocus={() => setFocusKey(n.key)}
-                  className="group absolute flex flex-col items-center gap-1.5 rounded-xl outline-none cursor-pointer"
-                  style={{ left: p.x - g.labelWidth / 2, top: p.y - R, width: g.labelWidth }}
+                  className="co-node"
+                  style={{ left: p.x - g.labelWidth / 2, top: p.y - R, width: g.labelWidth, "--co-state": STATE_COLOR[n.state] } as CSSProperties}
                   data-testid="coding-agent-node"
                   data-key={n.key}
                   data-role={n.role}
@@ -533,51 +529,26 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
                   data-current={isCurrent || undefined}
                   data-placeholder={n.placeholder || undefined}
                 >
-                  <span
-                    className={`relative grid place-items-center rounded-full transition-shadow group-hover:brightness-125 group-focus-visible:ring-2 group-focus-visible:ring-[var(--coral-ring)] group-focus-visible:ring-offset-2 group-focus-visible:ring-offset-black ${isOpen ? "ring-2 ring-[var(--coral-ring)] ring-offset-2 ring-offset-black" : ""}`}
-                    style={{
-                      width: R * 2,
-                      height: R * 2,
-                      background: n.state === "working" ? "color-mix(in srgb, var(--coral-bright) 14%, var(--fill-2))" : "var(--fill-2)",
-                      border: `${n.placeholder ? "1.5px dashed" : "1.6px solid"} ${color}`,
-                      opacity: n.placeholder ? 0.75 : 1,
-                    }}
-                  >
+                  <span className="co-node-face" style={{ width: R * 2, height: R * 2 }}>
                     {/* The pulse: a ring that breathes while the agent works. */}
-                    {live && <span className="ct-art-live absolute -inset-[3px] rounded-full border" style={{ borderColor: color, opacity: 0.55 }} aria-hidden="true" />}
-                    {/* This page's own run: a second, dashed ring. */}
-                    {isCurrent && <span className="absolute -inset-[5px] rounded-full border border-dashed border-white/50" aria-hidden="true" />}
-                    <span className="material-symbols-rounded" style={{ fontSize: R, color: n.placeholder ? "var(--text-muted)" : "var(--text-primary)" }} aria-hidden="true">{ROLE_ICON[n.role]}</span>
-                    <span
-                      className="absolute -right-1 -bottom-1 grid place-items-center rounded-full border border-black/60"
-                      style={{ width: 15, height: 15, background: color }}
-                      aria-hidden="true"
-                      data-testid="coding-agent-node-state"
-                    >
-                      <span className="material-symbols-rounded" style={{ fontSize: 11, color: "#0b0b0f", fontWeight: 700 }}>{STATE_ICON[n.state]}</span>
+                    {live && <span className="ct-art-live co-node-pulse" aria-hidden="true" />}
+                    <span className="material-symbols-rounded" style={{ fontSize: R }} aria-hidden="true">{ROLE_ICON[n.role]}</span>
+                    <span className="co-node-state" aria-hidden="true" data-testid="coding-agent-node-state">
+                      <span className="material-symbols-rounded">{STATE_ICON[n.state]}</span>
                     </span>
                   </span>
-                  <span className={`max-w-full truncate text-[10px] leading-3 font-medium ${isOpen ? "text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}`} aria-hidden="true">{label}</span>
+                  <span className="co-node-name" aria-hidden="true">{label}</span>
                   {/* The model it runs on ("Opus 5.5"), in the line the
                       geometry keeps for it (`modelLine`), so a model that
                       becomes known mid-run moves nothing. Named in the
                       button's label already, so hidden from assistive tech. */}
-                  {modelName && (
-                    <span className="-mt-1 flex max-w-full justify-center" aria-hidden="true">
-                      <CodingModelChip label={modelName} title={modelId} size="xs" testId="coding-agent-node-model" />
-                    </span>
-                  )}
-                  {machine && (
-                    <span className="-mt-1 flex max-w-full items-center justify-center gap-0.5 text-[10px] leading-3 text-sky-300/90" title={machine} aria-hidden="true" data-testid="coding-agent-node-machine">
-                      <span className="material-symbols-rounded shrink-0" style={{ fontSize: 11 }}>dns</span>
-                      <span className="truncate font-mono">{machine}</span>
-                    </span>
-                  )}
+                  {modelName && <span className="co-node-model" aria-hidden="true" title={modelId ?? undefined} data-testid="coding-agent-node-model">{modelName}</span>}
+                  {machine && <span className="co-node-model co-node-machine" aria-hidden="true" title={machine} data-testid="coding-agent-node-machine"><Icon name="dns" />{machine}</span>}
                 </button>
               );
             })}
           </div>
-          <p id={hintId} className="sr-only">{t("codingAgent.diagram.hint")}</p>
+          <p id={hintId} className="k-sr">{t("codingAgent.diagram.hint")}</p>
         </div>
         {node && (
           <AgentPanel
@@ -637,19 +608,18 @@ export function DiagramFigures({ source, lookup }: { source: DiagramSource; look
   const { t } = useT();
   // A live run's clock moves between the host's reads.
   const now = useSecondTicker(source.kind === "run" && isLive(source.run.status));
-  const chip = "inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]";
-  const icon = (name: string) => <span className="material-symbols-rounded text-[var(--text-muted)]" style={{ fontSize: 13 }} aria-hidden="true">{name}</span>;
+  const figure = (icon: string, text: ReactNode, id?: string) => <span data-testid={id}><Icon name={icon} />{text}</span>;
   if (source.kind === "run") {
     const run = source.run;
     const helpers = (run.subagents?.length ?? 0) + (run.activeSubagents?.length ?? 0);
     const end = run.completedAt ?? (isLive(run.status) ? now : null);
     return (
-      <div className="mt-1 flex flex-wrap items-center gap-1.5" data-testid="coding-agent-diagram-figures">
-        {turnsKnown(run) && <span className={chip} data-testid="coding-agent-diagram-turns">{icon("swap_vert")}{t("codingAgent.diagram.turns", { n: run.numTurns ?? 0 })}</span>}
-        <span className={chip}>{icon("description")}{t("codingAgent.diagram.files", { n: run.filesTouched?.length ?? 0 })}</span>
-        {(run.tokensUsed ?? 0) > 0 && <span className={chip}>{icon("data_usage")}{t("codingAgent.team.metricTokens", { n: compactCount(run.tokensUsed ?? 0) })}</span>}
-        {end !== null && <span className={chip}>{icon("timer")}{clock(end - run.startedAt)}</span>}
-        {helpers > 0 && <span className={chip}>{icon("support_agent")}{t("codingAgent.diagram.helpers", { n: helpers })}</span>}
+      <div className="co-figures" data-testid="coding-agent-diagram-figures">
+        {turnsKnown(run) && figure("swap_vert", t("codingAgent.diagram.turns", { n: run.numTurns ?? 0 }), "coding-agent-diagram-turns")}
+        {figure("description", t("codingAgent.diagram.files", { n: run.filesTouched?.length ?? 0 }))}
+        {(run.tokensUsed ?? 0) > 0 && figure("data_usage", t("codingAgent.team.metricTokens", { n: compactCount(run.tokensUsed ?? 0) }))}
+        {end !== null && figure("timer", clock(end - run.startedAt))}
+        {helpers > 0 && figure("support_agent", t("codingAgent.diagram.helpers", { n: helpers }))}
       </div>
     );
   }
@@ -664,13 +634,13 @@ export function DiagramFigures({ source, lookup }: { source: DiagramSource; look
   const byProvider = tokensByProvider(team, lookup);
   const providerSplit = byProvider.map(([p, n]) => `${t(CODING_PROVIDER_NAME_KEY[p])} ${compactCount(n)}`).join(" · ");
   return (
-    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid="coding-agent-diagram-figures">
+    <div className="co-figures" data-testid="coding-agent-diagram-figures">
       {p.total > 0 && (
-        <span className="inline-flex items-center gap-2 text-[11px] text-[var(--text-secondary)]" data-testid="coding-agent-diagram-tasks">
-          {icon("task_alt")}
+        <span data-testid="coding-agent-diagram-tasks">
+          <Icon name="task_alt" />
           <span>{t("codingAgent.diagram.tasks", { done: p.done, total: p.total })}</span>
           <span
-            className="flex h-1.5 w-28 overflow-hidden rounded-full bg-white/[0.08]"
+            className="co-parts"
             role="meter"
             aria-label={t("codingAgent.diagram.tasks", { done: p.done, total: p.total })}
             aria-valuemin={0}
@@ -679,32 +649,23 @@ export function DiagramFigures({ source, lookup }: { source: DiagramSource; look
           >
             <span style={{ width: `${(p.accepted / total) * 100}%`, background: STATE_COLOR.accepted }} />
             <span style={{ width: `${((p.done - p.accepted) / total) * 100}%`, background: STATE_COLOR.done }} />
-            <span style={{ width: `${(inProgress / total) * 100}%`, background: STATE_COLOR.working, opacity: 0.8 }} />
+            <span style={{ width: `${(inProgress / total) * 100}%`, background: STATE_COLOR.working }} />
           </span>
         </span>
       )}
+      {wall > 0 && figure("timer", t("codingAgent.team.metricTime", { time: clock(wall) }), "coding-agent-diagram-wall")}
       {tokenSum > 0 && (
-        <span className="inline-flex items-center gap-2 text-[11px] text-[var(--text-secondary)]" title={split} data-testid="coding-agent-diagram-tokens">
-          {icon("data_usage")}
+        <span title={split} data-testid="coding-agent-diagram-tokens">
+          <Icon name="data_usage" />
           <span>{t("codingAgent.team.metricTokens", { n: compactCount(tokenSum) })}</span>
-          <span className="flex h-1.5 w-24 overflow-hidden rounded-full bg-white/[0.08]" role="img" aria-label={split}>
-            <span style={{ width: `${(tokens.planner / tokenSum) * 100}%`, background: "var(--coral-bright)" }} />
-            <span style={{ width: `${(tokens.workers / tokenSum) * 100}%`, background: "#fbbf24" }} />
-            <span style={{ width: `${(tokens.reviewers / tokenSum) * 100}%`, background: STATE_COLOR.reviewing }} />
+          <span className="co-parts" role="img" aria-label={split}>
+            <span style={{ width: `${(tokens.planner / tokenSum) * 100}%`, background: "var(--k-ring)" }} />
+            <span style={{ width: `${(tokens.workers / tokenSum) * 100}%`, background: "var(--k-blue)" }} />
+            <span style={{ width: `${(tokens.reviewers / tokenSum) * 100}%`, background: "var(--k-ink-3)" }} />
           </span>
         </span>
       )}
-      {byProvider.length > 0 && (
-        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-secondary)]" data-testid="coding-agent-diagram-provider-tokens">
-          {icon("account_balance_wallet")}
-          {t("codingAgent.team.tokensByProvider", { split: providerSplit })}
-        </span>
-      )}
-      {wall > 0 && (
-        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-secondary)]" data-testid="coding-agent-diagram-wall">
-          {icon("timer")}{t("codingAgent.team.metricTime", { time: clock(wall) })}
-        </span>
-      )}
+      {byProvider.length > 0 && figure("account_balance_wallet", t("codingAgent.team.tokensByProvider", { split: providerSplit }), "coding-agent-diagram-provider-tokens")}
     </div>
   );
 }
@@ -744,7 +705,6 @@ function AgentPanel({ id, node, team, supplied, parentRun, refreshKey, isCurrent
   const stoppable = run !== null && isHeld(run.status) && run.status !== "draft";
   const now = useSecondTicker(live || (node.role === "helper" && node.state === "working"));
   const task: TeamTaskView | null = node.taskId && team ? team.tasks.find((x) => x.task_id === node.taskId) ?? null : null;
-  const color = STATE_COLOR[node.state];
   const helper = node.helper;
 
   const started = helper?.startedAt ?? run?.startedAt ?? null;
@@ -778,23 +738,22 @@ function AgentPanel({ id, node, team, supplied, parentRun, refreshKey, isCurrent
       }
       onChanged?.();
     } catch (err) {
-      setStopError(err instanceof Error ? err.message : t("codingAgent.diagram.stopFailed"));
+      setStopError(saidBy(err, t("codingAgent.diagram.stopFailed")));
     } finally {
       setStopping(false);
     }
   };
 
-  const label = "text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]";
   // What it is doing now, in a line: its newest step, or what the board says.
   const nowLine = step
-    ? <><span className="material-symbols-rounded shrink-0" style={{ fontSize: 15, color }} aria-hidden="true">{step.icon}</span><span className="min-w-0 break-words">{step.label}{step.detail ? <span className="text-[var(--text-muted)]"> · {step.detail}</span> : null}</span></>
+    ? <><Icon name={step.icon} /><span>{step.label}{step.detail ? <span className="k-help"> · {step.detail}</span> : null}</span></>
     : helper
-      ? <span className="min-w-0 break-words">{helper.description || t("codingAgent.diagram.nothingYet")}</span>
+      ? helper.description || t("codingAgent.diagram.nothingYet")
       : node.placeholder
-        ? <span className="min-w-0 break-words">{t("codingAgent.diagram.notStarted")}</span>
+        ? t("codingAgent.diagram.notStarted")
         : node.role === "planner" && team?.status === "planning"
-          ? <span className="min-w-0 break-words">{t("codingAgent.team.planning")}</span>
-          : <span className="min-w-0 break-words text-[var(--text-muted)]">{loading ? t("codingAgent.diagram.loading") : node.runId && !run ? t("codingAgent.diagram.noRecord") : t("codingAgent.diagram.nothingYet")}</span>;
+          ? t("codingAgent.team.planning")
+          : loading ? t("codingAgent.diagram.loading") : node.runId && !run ? t("codingAgent.diagram.noRecord") : t("codingAgent.diagram.nothingYet");
   const waiting = task && task.status === "pending"
     ? task.depends_on.filter((d) => {
       const dep = team?.tasks.find((x) => x.task_id === d);
@@ -805,6 +764,9 @@ function AgentPanel({ id, node, team, supplied, parentRun, refreshKey, isCurrent
     ? (node.taskId === null ? team?.finalReview ?? null : task && task.reviewRunId === node.runId ? task.review : null)
     : null;
 
+  const says = (name: ReactNode, text: ReactNode, id?: string) => <div data-testid={id}><dt>{name}</dt><dd>{text}</dd></div>;
+  const elapsed = started !== null && ended !== null ? t("codingAgent.diagram.elapsed", { time: clock(ended - started) }) : null;
+
   return (
     <section
       id={id}
@@ -812,140 +774,80 @@ function AgentPanel({ id, node, team, supplied, parentRun, refreshKey, isCurrent
       aria-label={fullName(t, node, run ?? parentRun)}
       onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); onClose(); } }}
       ref={panel}
-      className={sheet
-        ? "rounded-2xl border border-white/[0.1] bg-black/30 px-4 pt-2 pb-3"
-        : `w-[21rem] shrink-0 ${INSET_SURFACE} px-4 py-3`}
+      className="co-agent"
+      style={{ "--co-state": STATE_COLOR[node.state] } as CSSProperties}
       data-testid="coding-agent-node-panel"
       data-key={node.key}
       data-role={node.role}
       data-state={node.state}
       data-sheet={sheet || undefined}
     >
-      {sheet && <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-white/20" aria-hidden="true" />}
-      <div className="flex items-start gap-2">
-        <span className="grid shrink-0 place-items-center rounded-full" style={{ width: 30, height: 30, border: `1.6px solid ${color}`, background: "var(--fill-2)" }} aria-hidden="true">
-          <span className="material-symbols-rounded" style={{ fontSize: 16 }}>{ROLE_ICON[node.role]}</span>
-        </span>
-        <div className="min-w-0 flex-1">
-          <h3 className="text-[13px] font-semibold leading-tight text-[var(--text-primary)] break-words" data-testid="coding-agent-node-panel-title">{fullName(t, node, run ?? parentRun)}</h3>
-          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="inline-flex items-center gap-1 rounded-full border px-1.5 py-px font-semibold" style={{ color, borderColor: `color-mix(in srgb, ${color} 45%, transparent)` }} data-testid="coding-agent-node-panel-state">
-              <span className="material-symbols-rounded" style={{ fontSize: 12 }} aria-hidden="true">{STATE_ICON[node.state]}</span>
-              {t(`codingAgent.diagram.state.${node.state}`)}
-            </span>
-            {started !== null && ended !== null && (
-              <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]" data-testid="coding-agent-node-panel-elapsed">
-                <span className="material-symbols-rounded text-[var(--text-muted)]" style={{ fontSize: 12 }} aria-hidden="true">timer</span>
-                {t("codingAgent.diagram.elapsed", { time: clock(ended - started) })}
-              </span>
-            )}
-            {isCurrent && <span className="text-[var(--text-muted)]">· {t("codingAgent.diagram.name.thisRun")}</span>}
+      <div className="co-agent-head">
+        <span className="co-node-face" aria-hidden="true"><Icon name={ROLE_ICON[node.role]} /></span>
+        <div>
+          <h3 data-testid="coding-agent-node-panel-title">{fullName(t, node, run ?? parentRun)}</h3>
+          <p>
+            <span className="co-agent-state" data-testid="coding-agent-node-panel-state"><Icon name={STATE_ICON[node.state]} />{t(`codingAgent.diagram.state.${node.state}`)}</span>
+            {elapsed && <span data-testid="coding-agent-node-panel-elapsed">{elapsed}</span>}
+            {isCurrent && <span>{t("codingAgent.diagram.name.thisRun")}</span>}
+          </p>
+        </div>
+        <Button kind="quiet" icon="close" small only onClick={onClose} aria-label={t("codingAgent.diagram.close")} data-testid="coding-agent-node-panel-close" />
+      </div>
+
+      <dl>
+        {/* NOW — the one line the owner opened this for. Now, while it works; once
+            it has stopped, the last thing it did — by its run when the panel has
+            it, else by the node's own state, so a finished agent whose record is
+            still loading is not "now". */}
+        <div>
+          <dt data-testid="coding-agent-node-panel-now-label">{t((run ? !isHeld(run.status) : node.state !== "queued" && !isActiveState(node.state)) ? "codingAgent.diagram.lastStep" : "codingAgent.diagram.now")}</dt>
+          <dd className="co-agent-now" aria-live="polite" data-testid="coding-agent-node-panel-now">{nowLine}</dd>
+        </div>
+        {/* Its task, and what came of it. */}
+        {node.role === "planner" && team && says(t("codingAgent.diagram.goal"), <><span className="co-clamp">{team.goal}</span>{team.tasks.length > 0 && <small>{t("codingAgent.diagram.planned", { n: team.tasks.length })}</small>}</>)}
+        {node.role === "run" && run && says(t("codingAgent.diagram.task"), <span className="co-clamp">{run.task}</span>)}
+        {task && says(<>{t("codingAgent.diagram.task")} <span className="k-mono">{task.task_id}</span></>, (
+          <>
+            <span className="co-clamp">{task.task_description}</span>
+            {waiting.length > 0 && <small className="co-warn">{t("codingAgent.team.waitingFor", { ids: waiting.join(", ") })}</small>}
+            {task.hold?.reason && <small className="co-warn">{t("codingAgent.team.held", { task: task.hold.dependency })} — {task.hold.reason}</small>}
+          </>
+        ), "coding-agent-node-panel-task")}
+        {node.role === "worker" && !node.placeholder && task?.result && task.assigned_to === node.runId && says(t("codingAgent.diagram.result"), <span className="co-agent-long">{task.result}</span>, "coding-agent-node-panel-result")}
+        {verdict && (
+          <div data-testid="coding-agent-node-panel-verdict" data-verdict={verdict.verdict}>
+            <dt>{t("codingAgent.diagram.verdict")}</dt>
+            <dd><strong className={verdict.verdict === "accepted" ? "co-good" : "co-bad"}>{t(`codingAgent.team.review.${verdict.verdict}`)}</strong>{verdict.notes && <> — {verdict.notes}</>}</dd>
           </div>
-        </div>
-        <button type="button" onClick={onClose} className={`${BTN_QUIET} !px-1.5`} aria-label={t("codingAgent.diagram.close")} data-testid="coding-agent-node-panel-close">
-          <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">close</span>
-        </button>
-      </div>
-
-      {/* NOW — the one line the owner opened this for. */}
-      <div className="mt-3">
-        {/* Now, while it works; once it has stopped, the last thing it did —
-            by its run when the panel has it, else by the node's own state,
-            so a finished agent whose record is still loading is not "now". */}
-        <p className={label} data-testid="coding-agent-node-panel-now-label">{t((run ? !isHeld(run.status) : node.state !== "queued" && !isActiveState(node.state)) ? "codingAgent.diagram.lastStep" : "codingAgent.diagram.now")}</p>
-        <p className="mt-1 flex items-start gap-1.5 text-[12.5px] leading-snug text-[var(--text-primary)]" aria-live="polite" data-testid="coding-agent-node-panel-now">{nowLine}</p>
-      </div>
-
-      {(run || modelLine || machine) && (
-        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-secondary)]" data-testid="coding-agent-node-panel-figures">
-          {run && turnsKnown(run) && <span className="rounded-full bg-white/[0.05] px-2 py-0.5" data-testid="coding-agent-node-panel-turns">{t("codingAgent.diagram.turns", { n: run.numTurns ?? 0 })}</span>}
-          {run && (run.tokensUsed ?? 0) > 0 && <span className="rounded-full bg-white/[0.05] px-2 py-0.5">{t("codingAgent.team.metricTokens", { n: compactCount(run.tokensUsed ?? 0) })}</span>}
-          {run && <span className="rounded-full bg-white/[0.05] px-2 py-0.5">{t("codingAgent.diagram.files", { n: files.length })}</span>}
-          {modelLine && <span className="rounded-full bg-white/[0.05] px-2 py-0.5 font-mono" data-testid="coding-agent-node-panel-model">{modelLine}</span>}
-          {machine && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.05] px-2 py-0.5" data-testid="coding-agent-node-panel-machine">
-              <span className="material-symbols-rounded text-[var(--text-muted)]" style={{ fontSize: 12 }} aria-hidden="true">dns</span>
-              {t("codingAgent.diagram.onMachine", { machine })}
-            </span>
-          )}
-        </div>
-      )}
-
-      {/* Its task, and what came of it. */}
-      {(task || (node.role === "planner" && team) || (node.role === "run" && run) || helper) && (
-        <div className="mt-3 space-y-2 text-[12px]">
-          {node.role === "planner" && team && (
-            <div>
-              <p className={label}>{t("codingAgent.diagram.goal")}</p>
-              <p className="mt-0.5 break-words text-[var(--text-secondary)] line-clamp-4">{team.goal}</p>
-              {team.tasks.length > 0 && <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">{t("codingAgent.diagram.planned", { n: team.tasks.length })}</p>}
-            </div>
-          )}
-          {node.role === "run" && run && (
-            <div>
-              <p className={label}>{t("codingAgent.diagram.task")}</p>
-              <p className="mt-0.5 break-words text-[var(--text-secondary)] line-clamp-4">{run.task}</p>
-            </div>
-          )}
-          {helper && parentRun && (
-            <p className="text-[11px] text-[var(--text-muted)]">{t("codingAgent.diagram.sentBy", { run: parentRun.id })}</p>
-          )}
-          {task && (
-            <div data-testid="coding-agent-node-panel-task">
-              <p className={label}>{t("codingAgent.diagram.task")} <span className="font-mono normal-case tracking-normal">{task.task_id}</span></p>
-              <p className="mt-0.5 break-words text-[var(--text-secondary)] line-clamp-4">{task.task_description}</p>
-              {waiting.length > 0 && <p className="mt-0.5 text-[11px] text-amber-200/90">{t("codingAgent.team.waitingFor", { ids: waiting.join(", ") })}</p>}
-              {task.hold?.reason && <p className="mt-0.5 text-[11px] text-amber-200/90 break-words">{t("codingAgent.team.held", { task: task.hold.dependency })} — {task.hold.reason}</p>}
-            </div>
-          )}
-          {node.role === "worker" && !node.placeholder && task?.result && task.assigned_to === node.runId && (
-            <div data-testid="coding-agent-node-panel-result">
-              <p className={label}>{t("codingAgent.diagram.result")}</p>
-              <p className="mt-0.5 max-h-24 overflow-y-auto whitespace-pre-wrap break-words text-[11.5px] text-[var(--text-secondary)]">{task.result}</p>
-            </div>
-          )}
-          {verdict && (
-            <div data-testid="coding-agent-node-panel-verdict" data-verdict={verdict.verdict}>
-              <p className={label}>{t("codingAgent.diagram.verdict")}</p>
-              <p className="mt-0.5 text-[11.5px] break-words">
-                <span className={`font-semibold ${verdict.verdict === "accepted" ? "text-emerald-400" : "text-red-300"}`}>{t(`codingAgent.team.review.${verdict.verdict}`)}</span>
-                {verdict.notes && <span className="text-[var(--text-secondary)]"> — {verdict.notes}</span>}
-              </p>
-            </div>
-          )}
-          {node.role === "run" && run && (run.error || run.summary) && (
-            <div>
-              <p className={label}>{t("codingAgent.diagram.result")}</p>
-              <p className={`mt-0.5 max-h-24 overflow-y-auto whitespace-pre-wrap break-words text-[11.5px] ${run.error ? "text-red-300" : "text-[var(--text-secondary)]"}`}>{run.error || run.summary}</p>
-            </div>
-          )}
-        </div>
-      )}
-
-      {files.length > 0 && (
-        <div className="mt-3">
-          <p className={label}>{t("codingAgent.diagram.files", { n: files.length })}</p>
-          <ul className="mt-1 space-y-0.5 font-mono text-[11px] text-[var(--text-secondary)]" data-testid="coding-agent-node-panel-files">
-            {files.slice(0, PANEL_FILES).map((f) => <li key={f} className="truncate" title={f}>{f}</li>)}
-            {files.length > PANEL_FILES && <li className="font-sans text-[var(--text-muted)]">{t("codingAgent.diagram.moreFiles", { n: files.length - PANEL_FILES })}</li>}
+        )}
+        {node.role === "run" && run && (run.error || run.summary) && says(t("codingAgent.diagram.result"), <span className={`co-agent-long${run.error ? " co-bad" : ""}`}>{run.error || run.summary}</span>)}
+        {files.length > 0 && says(t("codingAgent.diagram.files", { n: files.length }), (
+          <ul data-testid="coding-agent-node-panel-files">
+            {files.slice(0, PANEL_FILES).map((f) => <li key={f} className="k-mono co-cut" title={f}>{f}</li>)}
+            {files.length > PANEL_FILES && <li>{t("codingAgent.diagram.moreFiles", { n: files.length - PANEL_FILES })}</li>}
           </ul>
-        </div>
+        ))}
+      </dl>
+
+      {(run || modelLine || machine || (helper && parentRun)) && (
+        <p className="co-agent-figures" data-testid="coding-agent-node-panel-figures">
+          {run && turnsKnown(run) && <span data-testid="coding-agent-node-panel-turns">{t("codingAgent.diagram.turns", { n: run.numTurns ?? 0 })}</span>}
+          {run && (run.tokensUsed ?? 0) > 0 && <span>{t("codingAgent.team.metricTokens", { n: compactCount(run.tokensUsed ?? 0) })}</span>}
+          {run && files.length === 0 && <span>{t("codingAgent.diagram.files", { n: 0 })}</span>}
+          {modelLine && <span data-testid="coding-agent-node-panel-model">{modelLine}</span>}
+          {machine && <span data-testid="coding-agent-node-panel-machine">{t("codingAgent.diagram.onMachine", { machine })}</span>}
+          {helper && parentRun && <span>{t("codingAgent.diagram.sentBy", { run: parentRun.id })}</span>}
+        </p>
       )}
 
-      {recent.length > 0 && (
-        <div className="mt-3">
-          <CodingRunTimeline lines={recent} times={recentTimes} startedAt={run?.startedAt} live={live} embedded folded testId="coding-agent-node-panel-steps" />
-        </div>
-      )}
+      {recent.length > 0 && <CodingRunTimeline lines={recent} times={recentTimes} startedAt={run?.startedAt} live={live} embedded folded testId="coding-agent-node-panel-steps" />}
 
-      {stopError && <p ref={stopErrorRef} className="mt-3 text-[11px] text-red-300 break-words" role="alert" data-testid="coding-agent-node-panel-error">{stopError}</p>}
+      {stopError && <div ref={stopErrorRef}><Note tone="bad" live testId="coding-agent-node-panel-error">{stopError}</Note></div>}
       {/* What you can do from here. */}
-      <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="coding-agent-node-panel-actions">
+      <div className="co-agent-do" data-testid="coding-agent-node-panel-actions">
         {openTarget && openTarget !== current && (
-          <button type="button" className={BTN_SECONDARY} onClick={() => onOpenRun(openTarget)} data-testid="coding-agent-node-panel-open">
-            <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">open_in_new</span>
-            {t("codingAgent.diagram.openRun")}
-          </button>
+          <Button kind="key" small icon="arrow_forward" onClick={() => onOpenRun(openTarget)} testId="coding-agent-node-panel-open">{t("codingAgent.diagram.openRun")}</Button>
         )}
         {/* Steering goes through the chat (2026-10-30): the composer opens
             with "Tell coding run <id>: " and the assistant delivers it with
@@ -954,16 +856,10 @@ function AgentPanel({ id, node, team, supplied, parentRun, refreshKey, isCurrent
             can still take a message, and never for the page's own run, whose
             controls have the same button. */}
         {run && !isCurrent && holdsResumableSession(run.status) && (
-          <button type="button" className={BTN_SECONDARY} onClick={() => dispatchOpenChat({ draft: t("codingAgent.messageDraft", { id: run.id }) })} data-testid="coding-agent-node-panel-message">
-            <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">chat</span>
-            {t("codingAgent.messageInChat")}
-          </button>
+          <Button small icon="chat" onClick={() => dispatchOpenChat({ draft: t("codingAgent.messageDraft", { id: run.id }) })} testId="coding-agent-node-panel-message">{t("codingAgent.messageInChat")}</Button>
         )}
         {stoppable && (
-          <button type="button" className={BTN_DANGER} onClick={() => void stop()} disabled={stopping} data-testid="coding-agent-node-panel-stop">
-            <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">stop_circle</span>
-            {t("codingAgent.stop")}
-          </button>
+          <Button kind="danger" small icon="stop_circle" busy={stopping} onClick={() => void stop()} testId="coding-agent-node-panel-stop">{t("codingAgent.stop")}</Button>
         )}
       </div>
     </section>
@@ -972,19 +868,10 @@ function AgentPanel({ id, node, team, supplied, parentRun, refreshKey, isCurrent
 
 /**
  * The words that used to stand in front of the chart, folded under it: nothing
- * is lost, it is one click away. A native disclosure, so the keyboard, the
- * screen reader and find-in-page all know what it is.
+ * is lost, it is one click away. Kept in the page while it is shut, so
+ * find-in-page and the live region inside still work.
  */
-export function DiagramDetails({ children, testId = "coding-agent-diagram-details", defaultOpen = false, className = "mt-3" }: { children: ReactNode; testId?: string; defaultOpen?: boolean; className?: string }) {
+export function DiagramDetails({ children, testId = "coding-agent-diagram-details", defaultOpen = false }: { children: ReactNode; testId?: string; defaultOpen?: boolean }) {
   const { t } = useT();
-  const [open, setOpen] = useState(defaultOpen);
-  return (
-    <details className={`group ${className}`} open={open} onToggle={(e) => setOpen(e.currentTarget.open)} data-testid={testId}>
-      <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-lg px-1 py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--coral-ring)] [&::-webkit-details-marker]:hidden" data-testid={`${testId}-toggle`}>
-        <span className="material-symbols-rounded transition-transform group-open:rotate-90" style={{ fontSize: 16 }} aria-hidden="true">chevron_right</span>
-        {t("codingAgent.diagram.details")}
-      </summary>
-      <div className="mt-1">{children}</div>
-    </details>
-  );
+  return <Fold title={t("codingAgent.diagram.details")} open={defaultOpen} keep testId={testId} buttonTestId={`${testId}-toggle`}>{children}</Fold>;
 }

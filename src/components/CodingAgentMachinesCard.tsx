@@ -32,9 +32,8 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Reac
 import { useT } from "@/lib/i18n";
 import { DEFAULT_EC2_USER, EC2_DEFAULTS, MAX_MACHINES, type MachineTest, type MachineTestFailure, type MachineView } from "@/lib/coding-machines-shape";
 import type { CloudBudgetStatus, CloudPrices } from "@/lib/coding-machines-budget";
-import { BTN_DANGER, BTN_QUIET, BTN_SECONDARY, CARD, FIELD, INSET_SURFACE } from "./coding-agent-ui";
-import HelpTip from "./HelpTip";
 import { timeAgo } from "./clawkeep-ui";
+import { Bar, Button, Buttons, Field, Fold, Note, Pad, Row, Tag } from "./kit";
 
 const BASE = "/setup-api/coding-agent/machines";
 /** How often the open card reads the budget again: an EC2 instance's spend moves while it runs. */
@@ -172,7 +171,7 @@ interface PriceRow {
   price: string;
 }
 
-export default function CodingAgentMachinesCard({ onMachines, enabled = true, toggle }: { onMachines?: (names: string[]) => void; enabled?: boolean; toggle?: ReactNode }) {
+export default function CodingAgentMachinesCard({ onMachines, enabled = true, toggle, refused }: { onMachines?: (names: string[]) => void; enabled?: boolean; toggle?: ReactNode; /** What the box said to the switch, where it refused. */ refused?: ReactNode }) {
   const { t, locale } = useT();
   const [machines, setMachines] = useState<MachineView[]>([]);
   const [budget, setBudget] = useState<CloudBudgetStatus | null>(null);
@@ -429,369 +428,198 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
 
   if (hidden) return null;
 
-  const head = (
-    <div className="flex items-center gap-1.5 min-w-0">
-      <span className="text-xs font-medium text-[var(--text-secondary)]">{t("codingAgent.machines.title")}</span>
-      <HelpTip text={t("codingAgent.machines.hint")} label={t("codingAgent.machines.title")} testId="coding-agent-machines-help" />
-    </div>
-  );
-  if (!enabled) {
-    return (
-      <div className={CARD} data-testid="coding-agent-machines-card">
-        <div className="flex items-center justify-between gap-3">
-          {head}
-          {toggle}
-        </div>
-        <p className="mt-1.5 text-[11px] text-[var(--text-muted)] leading-relaxed" data-testid="coding-agent-machines-off">{t("codingAgent.machines.off")}</p>
-      </div>
-    );
-  }
-
   const locked = !loaded || busy !== null;
   const full = machines.length >= MAX_MACHINES;
-  const label = "block text-[11px] text-[var(--text-secondary)] mb-0.5";
-  const field = `w-full text-base sm:text-xs ${FIELD}`;
   const capShare = budget && budget.capEur > 0 ? Math.min(1, budget.spentEur / budget.capEur) : budget?.level === "capped" ? 1 : 0;
+  const plain = { spellCheck: false, autoCapitalize: "none", autoCorrect: "off" } as const;
+  const cancel = <Button small kind="quiet" onClick={closeForm} disabled={busy !== null} testId="coding-agent-machine-cancel">{t("codingAgent.machines.cancel")}</Button>;
 
-  return (
-    <div className={CARD} data-testid="coding-agent-machines-card">
-      <div className="flex items-center justify-between gap-3">
-        {head}
-        <div className="flex items-center gap-3 shrink-0">
-          <span className="text-[11px] text-[var(--text-muted)]" data-testid="coding-agent-machines-count">
-            {t("codingAgent.machines.count", { n: machines.length, max: MAX_MACHINES })}
-          </span>
-          {toggle}
-        </div>
+  /** One machine: what it is, where, the pinned key, how its last test went, and what may be done with it. */
+  const machine = (m: MachineView) => {
+    const result = results[m.id];
+    const asking = confirming === m.id;
+    return (
+      <div key={m.id} data-testid="coding-agent-machine-row" data-name={m.name} data-kind={m.kind} data-busy={m.busy || undefined}>
+        <Row
+          icon={m.kind === "ssh" ? "dns" : "cloud"} wrap
+          label={<span className="co-from"><span className="k-mono">{m.name}</span><Tag>{t(m.kind === "ssh" ? "codingAgent.machines.kindSsh" : "codingAgent.machines.kindEc2")}</Tag>{m.busy && <span data-testid="coding-agent-machine-busy"><Tag tone="warn">{t("codingAgent.machines.busy")}</Tag></span>}</span>}
+          help={
+            <>
+              <span className="k-mono co-line2" data-testid="coding-agent-machine-where">{m.kind === "ssh" ? `${m.user}@${m.host}:${m.port}` : `${m.region} · ${m.instanceTypes.join(", ")}`}</span>
+              {m.kind === "ssh" && <span className="co-line2 co-break" data-testid="coding-agent-machine-fingerprint">{t("codingAgent.machines.hostKeyLabel")} <span className="k-mono">{m.fingerprint}</span></span>}
+              {m.kind === "ec2" && <span className="co-line2">{t("codingAgent.machines.ec2Life", { idle: m.idleMinutes, ttl: m.ttlHours })}</span>}
+              <span className={`co-line2${m.lastTest && !m.lastTest.ok ? " co-warn" : ""}`} data-testid="coding-agent-machine-last-test" data-ok={m.lastTest ? String(m.lastTest.ok) : undefined}>
+                {!m.lastTest
+                  ? t("codingAgent.machines.neverTested")
+                  : m.lastTest.ok
+                    ? t("codingAgent.machines.testedOk", { when: timeAgo(m.lastTest.at, t) })
+                    : t("codingAgent.machines.testedFailed", { when: timeAgo(m.lastTest.at, t), reason: machineFailureText(t, m.lastTest, m.kind) })}
+              </span>
+              {!m.hasKey && <span className="co-line2 co-warn" data-testid="coding-agent-machine-no-key">{t("codingAgent.machines.noKey")}</span>}
+            </>
+          }
+        >
+          <Button small onClick={() => void test(m)} busy={busy === `test:${m.id}`} disabled={locked} aria-label={t("codingAgent.machines.testOne", { name: m.name })} testId="coding-agent-machine-test">{busy === `test:${m.id}` ? t("codingAgent.machines.testing") : t("codingAgent.machines.test")}</Button>
+          <Button small kind="quiet" onClick={() => { setConfirming(asking ? null : m.id); setKeptAsk(null); }} disabled={locked} aria-label={t("codingAgent.machines.removeOne", { name: m.name })} aria-expanded={asking} testId="coding-agent-machine-remove">{t("codingAgent.machines.remove")}</Button>
+        </Row>
+        {result && (
+          <Pad><div data-testid="coding-agent-machine-test-result" data-ok={String(result.ok)}><Note tone={result.ok ? "good" : "warn"}>{result.text}</Note></div></Pad>
+        )}
+        {/* Remove asks first: the stored keys go with the machine. */}
+        {asking && (
+          <Pad>
+            <div className="co-fold" data-testid="coding-agent-machine-remove-ask">
+              <p>{t("codingAgent.machines.removeAsk", { name: m.name })}</p>
+              {keptAsk?.id === m.id && <Note tone="bad" testId="coding-agent-machine-remove-kept">{keptAsk.text}</Note>}
+              <Buttons>
+                <Button small kind="danger" onClick={() => void remove(m)} disabled={busy !== null} testId="coding-agent-machine-remove-confirm">{t("codingAgent.machines.removeConfirm")}</Button>
+                <Button small kind="quiet" onClick={() => { setConfirming(null); setKeptAsk(null); }} testId="coding-agent-machine-remove-cancel">{t("codingAgent.machines.cancel")}</Button>
+              </Buttons>
+            </div>
+          </Pad>
+        )}
       </div>
+    );
+  };
 
-      {/* THE LIST: name, kind, where, the pinned fingerprint, the last test, busy. */}
-      {loaded && machines.length === 0 ? (
-        <p className="mt-3 text-[11px] text-[var(--text-muted)] leading-relaxed" data-testid="coding-agent-machines-empty">
-          {t("codingAgent.machines.empty")}
-        </p>
+  /** The host key as the machine presents it: the owner compares it, and only then is anything saved. */
+  const sshForm = (
+    <div className="co-fold" data-testid="coding-agent-machine-ssh-form">
+      <h4 className="co-sub">{t("codingAgent.machines.addSsh")}</h4>
+      <div className="co-grid2">
+        <Field label={t("codingAgent.machines.name")} value={ssh.name} {...plain} placeholder={t("codingAgent.machines.namePlaceholder")} disabled={busy !== null} onChange={(e) => setSsh((s) => ({ ...s, name: e.target.value }))} testId="coding-agent-machine-ssh-name" />
+        <Field label={t("codingAgent.machines.user")} value={ssh.user} {...plain} disabled={busy !== null} onChange={(e) => setSsh((s) => ({ ...s, user: e.target.value }))} testId="coding-agent-machine-ssh-user" />
+        {/* A new host or port is another key: the one read is dropped. */}
+        <Field label={t("codingAgent.machines.host")} value={ssh.host} {...plain} placeholder={t("codingAgent.machines.hostPlaceholder")} disabled={busy !== null} onChange={(e) => { setProbe(null); setSsh((s) => ({ ...s, host: e.target.value })); }} testId="coding-agent-machine-ssh-host" />
+        <Field label={t("codingAgent.machines.port")} type="number" inputMode="numeric" min={1} max={65535} value={ssh.port} placeholder="22" disabled={busy !== null} onChange={(e) => { setProbe(null); setSsh((s) => ({ ...s, port: e.target.value })); }} testId="coding-agent-machine-ssh-port" />
+      </div>
+      <label className="k-field co-wide">
+        <span className="k-field-label">{t("codingAgent.machines.privateKey")}</span>
+        <span className="k-box"><textarea
+          className="k-mono" value={ssh.privateKey} rows={3} {...plain} autoComplete="off" placeholder={t("codingAgent.machines.privateKeyPlaceholder")} disabled={busy !== null} style={MASKED}
+          onChange={(e) => setSsh((s) => ({ ...s, privateKey: e.target.value }))} data-testid="coding-agent-machine-key"
+        /></span>
+      </label>
+      {probe ? (
+        <div className="co-wide" data-testid="coding-agent-machine-probe-result">
+          <Note tone="warn" icon="fingerprint" title={t("codingAgent.machines.probeShown", { host: probe.host, port: probe.port, type: probe.keyType })} action={
+            <>
+              <Button small onClick={() => void confirmSsh()} busy={busy === "saveSsh"} disabled={busy !== null} testId="coding-agent-machine-confirm">{busy === "saveSsh" ? t("codingAgent.machines.saving") : t("codingAgent.machines.confirmSave")}</Button>
+              {cancel}
+            </>
+          }>
+            <p className="k-mono co-break" data-testid="coding-agent-machine-probe-fingerprint">{probe.fingerprint}</p>
+            <p className="k-small">{t("codingAgent.machines.probeHow")}</p>
+          </Note>
+        </div>
       ) : (
-        <ul className="mt-3 space-y-1.5">
-          {machines.map((m) => {
-            const result = results[m.id];
-            const asking = confirming === m.id;
-            return (
-              <li
-                key={m.id}
-                className={`${INSET_SURFACE} px-3 py-2`}
-                data-testid="coding-agent-machine-row"
-                data-name={m.name}
-                data-kind={m.kind}
-                data-busy={m.busy || undefined}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="flex flex-wrap items-center gap-1.5">
-                      <code className="text-[12px] font-mono font-semibold text-[var(--text-primary)] break-all">{m.name}</code>
-                      <span className="rounded-full border border-white/10 px-1.5 py-px text-[10px] text-[var(--text-secondary)]">
-                        {t(m.kind === "ssh" ? "codingAgent.machines.kindSsh" : "codingAgent.machines.kindEc2")}
-                      </span>
-                      {m.busy && (
-                        <span className="rounded-full border border-amber-400/40 px-1.5 py-px text-[10px] text-amber-300" data-testid="coding-agent-machine-busy">
-                          {t("codingAgent.machines.busy")}
-                        </span>
-                      )}
-                    </p>
-                    <p className="mt-0.5 text-[11px] font-mono text-[var(--text-muted)] break-all" data-testid="coding-agent-machine-where">
-                      {m.kind === "ssh" ? `${m.user}@${m.host}:${m.port}` : `${m.region} · ${m.instanceTypes.join(", ")}`}
-                    </p>
-                    {m.kind === "ssh" && (
-                      <p className="mt-0.5 text-[11px] text-[var(--text-muted)] break-all" data-testid="coding-agent-machine-fingerprint">
-                        {t("codingAgent.machines.hostKeyLabel")} <code className="font-mono">{m.fingerprint}</code>
-                      </p>
-                    )}
-                    {m.kind === "ec2" && (
-                      <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                        {t("codingAgent.machines.ec2Life", { idle: m.idleMinutes, ttl: m.ttlHours })}
-                      </p>
-                    )}
-                    <p
-                      className={`mt-0.5 text-[11px] leading-relaxed ${m.lastTest ? (m.lastTest.ok ? "text-emerald-400" : "text-amber-300") : "text-[var(--text-muted)]"}`}
-                      data-testid="coding-agent-machine-last-test"
-                      data-ok={m.lastTest ? String(m.lastTest.ok) : undefined}
-                    >
-                      {!m.lastTest
-                        ? t("codingAgent.machines.neverTested")
-                        : m.lastTest.ok
-                          ? t("codingAgent.machines.testedOk", { when: timeAgo(m.lastTest.at, t) })
-                          : t("codingAgent.machines.testedFailed", { when: timeAgo(m.lastTest.at, t), reason: machineFailureText(t, m.lastTest, m.kind) })}
-                    </p>
-                    {!m.hasKey && (
-                      <p className="mt-0.5 text-[11px] text-amber-300 leading-relaxed" data-testid="coding-agent-machine-no-key">{t("codingAgent.machines.noKey")}</p>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => void test(m)}
-                      disabled={locked}
-                      aria-label={t("codingAgent.machines.testOne", { name: m.name })}
-                      data-testid="coding-agent-machine-test"
-                      className={BTN_SECONDARY}
-                    >
-                      {busy === `test:${m.id}` ? t("codingAgent.machines.testing") : t("codingAgent.machines.test")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { setConfirming(asking ? null : m.id); setKeptAsk(null); }}
-                      disabled={locked}
-                      aria-label={t("codingAgent.machines.removeOne", { name: m.name })}
-                      aria-expanded={asking}
-                      data-testid="coding-agent-machine-remove"
-                      className={BTN_QUIET}
-                    >
-                      {t("codingAgent.machines.remove")}
-                    </button>
-                  </div>
-                </div>
-                {result && (
-                  <p className={`mt-1.5 text-[11px] leading-relaxed break-words ${result.ok ? "text-emerald-400" : "text-amber-300"}`} role="status" data-testid="coding-agent-machine-test-result" data-ok={String(result.ok)}>
-                    {result.text}
-                  </p>
-                )}
-                {/* Remove asks first: the stored keys go with the machine. */}
-                {asking && (
-                  <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="coding-agent-machine-remove-ask">
-                    <p className="w-full text-[11px] text-[var(--text-secondary)]">{t("codingAgent.machines.removeAsk", { name: m.name })}</p>
-                    {keptAsk?.id === m.id && <p className="w-full text-[11px] text-red-300 break-words" role="alert" data-testid="coding-agent-machine-remove-kept">{keptAsk.text}</p>}
-                    <button type="button" onClick={() => void remove(m)} disabled={busy !== null} data-testid="coding-agent-machine-remove-confirm" className={BTN_DANGER}>
-                      {t("codingAgent.machines.removeConfirm")}
-                    </button>
-                    <button type="button" onClick={() => { setConfirming(null); setKeptAsk(null); }} data-testid="coding-agent-machine-remove-cancel" className={BTN_QUIET}>
-                      {t("codingAgent.machines.cancel")}
-                    </button>
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
-      {error && <p className="mt-2 text-[11px] text-red-300 break-words" role="alert" data-testid="coding-agent-machines-error">{error}</p>}
-      {/* The first read failed: the card stays locked (never an empty list), and is read again on the owner's click. */}
-      {error && !loaded && (
-        <button type="button" onClick={() => { setError(null); void load(true); }} data-testid="coding-agent-machines-retry" className={`mt-2 ${BTN_SECONDARY}`}>
-          {t("retry")}
-        </button>
-      )}
-      {notice && <p className="mt-2 text-[11px] text-emerald-400 break-words" role="status" data-testid="coding-agent-machines-notice">{notice}</p>}
-
-      {/* ADDING ONE: an SSH host in two steps, or an EC2 machine. */}
-      {form === null && (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => openForm("ssh")} disabled={locked || full} data-testid="coding-agent-machines-add-ssh" className={BTN_SECONDARY}>
-            <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">dns</span>
-            {t("codingAgent.machines.addSsh")}
-          </button>
-          <button type="button" onClick={() => openForm("ec2")} disabled={locked || full} data-testid="coding-agent-machines-add-ec2" className={BTN_SECONDARY}>
-            <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">cloud</span>
-            {t("codingAgent.machines.addEc2")}
-          </button>
-          {full && <span className="text-[11px] text-[var(--text-muted)]" data-testid="coding-agent-machines-full">{t("codingAgent.machines.full", { max: MAX_MACHINES })}</span>}
-        </div>
-      )}
-
-      {form === "ssh" && (
-        <div className={`${INSET_SURFACE} mt-3 px-3 py-2.5 space-y-2`} data-testid="coding-agent-machine-ssh-form">
-          <p className="text-xs font-medium text-[var(--text-secondary)]">{t("codingAgent.machines.addSsh")}</p>
-          <div>
-            <label htmlFor="coding-agent-machine-ssh-name" className={label}>{t("codingAgent.machines.name")}</label>
-            <input id="coding-agent-machine-ssh-name" type="text" value={ssh.name} spellCheck={false} autoCapitalize="none" autoCorrect="off"
-              placeholder={t("codingAgent.machines.namePlaceholder")} disabled={busy !== null}
-              onChange={(e) => setSsh((s) => ({ ...s, name: e.target.value }))} data-testid="coding-agent-machine-ssh-name" className={field} />
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <div className="flex-1 min-w-[10rem]">
-              <label htmlFor="coding-agent-machine-ssh-host" className={label}>{t("codingAgent.machines.host")}</label>
-              {/* A new host or port is another key: the one read is dropped. */}
-              <input id="coding-agent-machine-ssh-host" type="text" value={ssh.host} spellCheck={false} autoCapitalize="none" autoCorrect="off"
-                placeholder={t("codingAgent.machines.hostPlaceholder")} disabled={busy !== null}
-                onChange={(e) => { setProbe(null); setSsh((s) => ({ ...s, host: e.target.value })); }} data-testid="coding-agent-machine-ssh-host" className={field} />
-            </div>
-            <div className="w-[6.5rem]">
-              <label htmlFor="coding-agent-machine-ssh-port" className={label}>{t("codingAgent.machines.port")}</label>
-              <input id="coding-agent-machine-ssh-port" type="number" inputMode="numeric" min={1} max={65535} value={ssh.port} placeholder="22" disabled={busy !== null}
-                onChange={(e) => { setProbe(null); setSsh((s) => ({ ...s, port: e.target.value })); }} data-testid="coding-agent-machine-ssh-port" className={field} />
-            </div>
-          </div>
-          <div>
-            <label htmlFor="coding-agent-machine-ssh-user" className={label}>{t("codingAgent.machines.user")}</label>
-            <input id="coding-agent-machine-ssh-user" type="text" value={ssh.user} spellCheck={false} autoCapitalize="none" autoCorrect="off" disabled={busy !== null}
-              onChange={(e) => setSsh((s) => ({ ...s, user: e.target.value }))} data-testid="coding-agent-machine-ssh-user" className={field} />
-          </div>
-          <div>
-            <label htmlFor="coding-agent-machine-key" className={label}>{t("codingAgent.machines.privateKey")}</label>
-            <textarea id="coding-agent-machine-key" value={ssh.privateKey} rows={3} spellCheck={false} autoCapitalize="none" autoCorrect="off" autoComplete="off"
-              placeholder={t("codingAgent.machines.privateKeyPlaceholder")} disabled={busy !== null} style={MASKED}
-              onChange={(e) => setSsh((s) => ({ ...s, privateKey: e.target.value }))} data-testid="coding-agent-machine-key" className={`${field} font-mono resize-y`} />
-          </div>
-          {probe ? (
-            <div className="rounded-lg border border-amber-400/30 bg-amber-400/[0.06] px-3 py-2 space-y-1.5" data-testid="coding-agent-machine-probe-result">
-              <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-                {t("codingAgent.machines.probeShown", { host: probe.host, port: probe.port, type: probe.keyType })}
-              </p>
-              <code className="block text-[12px] font-mono text-[var(--text-primary)] break-all" data-testid="coding-agent-machine-probe-fingerprint">{probe.fingerprint}</code>
-              <p className="text-[10px] text-[var(--text-muted)] leading-relaxed">{t("codingAgent.machines.probeHow")}</p>
-              <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                <button type="button" onClick={() => void confirmSsh()} disabled={busy !== null} data-testid="coding-agent-machine-confirm" className={BTN_SECONDARY}>
-                  {busy === "saveSsh" ? t("codingAgent.machines.saving") : t("codingAgent.machines.confirmSave")}
-                </button>
-                <button type="button" onClick={closeForm} disabled={busy !== null} data-testid="coding-agent-machine-cancel" className={BTN_QUIET}>
-                  {t("codingAgent.machines.cancel")}
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={() => void readHostKey()} disabled={busy !== null} data-testid="coding-agent-machine-probe" className={BTN_SECONDARY}>
-                {busy === "probe" ? t("codingAgent.machines.probing") : t("codingAgent.machines.probe")}
-              </button>
-              <button type="button" onClick={closeForm} disabled={busy !== null} data-testid="coding-agent-machine-cancel" className={BTN_QUIET}>
-                {t("codingAgent.machines.cancel")}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {form === "ec2" && (
-        <div className={`${INSET_SURFACE} mt-3 px-3 py-2.5 space-y-2`} data-testid="coding-agent-machine-ec2-form">
-          <p className="text-xs font-medium text-[var(--text-secondary)]">{t("codingAgent.machines.addEc2")}</p>
-          <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">{t("codingAgent.machines.ec2Note")}</p>
-          {([
-            ["name", "codingAgent.machines.name", "codingAgent.machines.namePlaceholder"],
-            ["region", "codingAgent.machines.region", "codingAgent.machines.regionPlaceholder"],
-            ["types", "codingAgent.machines.instanceTypes", "codingAgent.machines.instanceTypesPlaceholder"],
-            ["image", "codingAgent.machines.image", "codingAgent.machines.imagePlaceholder"],
-            ["user", "codingAgent.machines.user", null],
-            ["subnet", "codingAgent.machines.subnet", null],
-            ["securityGroup", "codingAgent.machines.securityGroup", null],
-          ] as const).map(([key, labelKey, placeholderKey]) => (
-            <div key={key}>
-              <label htmlFor={`coding-agent-machine-ec2-${key}`} className={label}>{t(labelKey)}</label>
-              <input id={`coding-agent-machine-ec2-${key}`} type="text" value={ec2[key]} spellCheck={false} autoCapitalize="none" autoCorrect="off"
-                placeholder={placeholderKey ? t(placeholderKey) : undefined} disabled={busy !== null}
-                onChange={(e) => setEc2((s) => ({ ...s, [key]: e.target.value }))} data-testid={`coding-agent-machine-ec2-${key}`} className={field} />
-            </div>
-          ))}
-          <div className="flex flex-wrap gap-2">
-            <div className="flex-1 min-w-[8rem]">
-              <label htmlFor="coding-agent-machine-ec2-idle" className={label}>{t("codingAgent.machines.idleMinutes")}</label>
-              <input id="coding-agent-machine-ec2-idle" type="number" inputMode="numeric" min={5} max={1440} value={ec2.idle} disabled={busy !== null}
-                onChange={(e) => setEc2((s) => ({ ...s, idle: e.target.value }))} data-testid="coding-agent-machine-ec2-idle" className={field} />
-            </div>
-            <div className="flex-1 min-w-[8rem]">
-              <label htmlFor="coding-agent-machine-ec2-ttl" className={label}>{t("codingAgent.machines.ttlHours")}</label>
-              <input id="coding-agent-machine-ec2-ttl" type="number" inputMode="numeric" min={1} max={72} value={ec2.ttl} disabled={busy !== null}
-                onChange={(e) => setEc2((s) => ({ ...s, ttl: e.target.value }))} data-testid="coding-agent-machine-ec2-ttl" className={field} />
-            </div>
-          </div>
-          <div>
-            <label htmlFor="coding-agent-machine-ec2-key-id" className={label}>{t("codingAgent.machines.accessKeyId")}</label>
-            <input id="coding-agent-machine-ec2-key-id" type="text" value={ec2.accessKeyId} spellCheck={false} autoCapitalize="characters" autoCorrect="off" autoComplete="off" disabled={busy !== null}
-              onChange={(e) => setEc2((s) => ({ ...s, accessKeyId: e.target.value }))} data-testid="coding-agent-machine-ec2-key-id" className={`${field} font-mono`} />
-          </div>
-          <div>
-            <label htmlFor="coding-agent-machine-ec2-secret" className={label}>{t("codingAgent.machines.secretAccessKey")}</label>
-            <input id="coding-agent-machine-ec2-secret" type="password" value={ec2.secretAccessKey} spellCheck={false} autoComplete="new-password" disabled={busy !== null}
-              onChange={(e) => setEc2((s) => ({ ...s, secretAccessKey: e.target.value }))} data-testid="coding-agent-machine-ec2-secret" className={`${field} font-mono`} />
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" onClick={() => void saveEc2()} disabled={busy !== null} data-testid="coding-agent-machine-ec2-save" className={BTN_SECONDARY}>
-              {busy === "saveEc2" ? t("codingAgent.machines.saving") : t("codingAgent.machines.saveEc2")}
-            </button>
-            <button type="button" onClick={closeForm} disabled={busy !== null} data-testid="coding-agent-machine-cancel" className={BTN_QUIET}>
-              {t("codingAgent.machines.cancel")}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* THE CLOUD BUDGET: this month against the cap; warned at 80%, nothing
-          new starts at 100%. Only EC2 counts — an SSH host costs nothing. */}
-      {budget && (
-        <div className={`${INSET_SURFACE} mt-4 px-3 py-2.5`} data-testid="coding-agent-machines-budget" data-level={budget.level}>
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-[var(--text-secondary)]">{t("codingAgent.machines.budget.title")}</p>
-            <span className="text-[11px] font-mono text-[var(--text-muted)]">{budget.month}</span>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
-            <span className="rounded-full bg-white/[0.05] px-2 py-0.5" data-testid="coding-agent-machines-budget-spent">{t("codingAgent.machines.budget.spent", { eur: eur(locale, budget.spentEur) })}</span>
-            <span className="rounded-full bg-white/[0.05] px-2 py-0.5" data-testid="coding-agent-machines-budget-left">{t("codingAgent.machines.budget.left", { eur: eur(locale, budget.leftEur) })}</span>
-            <span className="rounded-full bg-white/[0.05] px-2 py-0.5" data-testid="coding-agent-machines-budget-forecast">{t("codingAgent.machines.budget.forecast", { eur: eur(locale, budget.forecastEur) })}</span>
-          </div>
-          <div className="mt-2 h-1.5 rounded-full bg-white/[0.06] overflow-hidden" aria-hidden="true">
-            <div
-              className={`h-full rounded-full ${budget.level === "capped" ? "bg-red-400/80" : budget.level === "warn" ? "bg-amber-400/80" : "bg-emerald-400/70"}`}
-              style={{ width: `${Math.round(capShare * 100)}%` }}
-            />
-          </div>
-          {budget.unreadable ? (
-            <p className="mt-1.5 text-[11px] text-red-300 leading-relaxed" data-testid="coding-agent-machines-budget-unreadable">{t("codingAgent.machines.budget.unreadable")}</p>
-          ) : budget.level === "capped" ? (
-            <p className="mt-1.5 text-[11px] text-red-300 leading-relaxed" data-testid="coding-agent-machines-budget-capped">{t("codingAgent.machines.budget.capped")}</p>
-          ) : budget.level === "warn" ? (
-            <p className="mt-1.5 text-[11px] text-amber-300 leading-relaxed" data-testid="coding-agent-machines-budget-warn">{t("codingAgent.machines.budget.warn")}</p>
-          ) : null}
-          <div className="mt-2 flex items-end gap-2">
-            <div className="flex-1 min-w-0">
-              <label htmlFor="coding-agent-machines-budget-cap" className={label}>{t("codingAgent.machines.budget.cap")}</label>
-              <input id="coding-agent-machines-budget-cap" type="number" inputMode="decimal" min={0} step={1} value={capDraft} disabled={locked}
-                onChange={(e) => setCapDraft(e.target.value)} data-testid="coding-agent-machines-budget-cap" className={field} />
-            </div>
-            <button type="button" onClick={() => void saveCap()} disabled={locked || !capDraft.trim()} data-testid="coding-agent-machines-budget-cap-save" className={BTN_SECONDARY}>
-              {t("codingAgent.machines.budget.save")}
-            </button>
-          </div>
-          <p className="mt-1.5 text-[11px] text-[var(--text-muted)] leading-relaxed" data-testid="coding-agent-machines-budget-ssh-free">{t("codingAgent.machines.budget.sshFree")}</p>
-          {/* The price table: closed, because it is set once — and a type left
-              out of it is never started. */}
-          <details className="mt-2 group" data-testid="coding-agent-machines-prices">
-            <summary className="cursor-pointer text-[11px] text-[var(--text-secondary)] select-none">{t("codingAgent.machines.budget.prices")}</summary>
-            <p className="mt-1.5 text-[11px] text-[var(--text-muted)] leading-relaxed">{t("codingAgent.machines.budget.pricesHint")}</p>
-            <ul className="mt-1.5 space-y-1">
-              {priceRows.map((row, i) => (
-                <li key={i} className="flex items-center gap-1.5" data-testid="coding-agent-machines-price-row">
-                  <input type="text" value={row.type} spellCheck={false} autoCapitalize="none" autoCorrect="off" disabled={locked}
-                    aria-label={t("codingAgent.machines.budget.type")}
-                    onChange={(e) => setPriceRows((rows) => rows.map((r, j) => (j === i ? { ...r, type: e.target.value } : r)))}
-                    data-testid="coding-agent-machines-price-type" className={`flex-1 min-w-0 text-base sm:text-xs font-mono ${FIELD}`} />
-                  <input type="number" inputMode="decimal" min={0} step={0.001} value={row.price} disabled={locked}
-                    aria-label={t("codingAgent.machines.budget.hourPrice")}
-                    onChange={(e) => setPriceRows((rows) => rows.map((r, j) => (j === i ? { ...r, price: e.target.value } : r)))}
-                    data-testid="coding-agent-machines-price-value" className={`w-[6.5rem] text-base sm:text-xs ${FIELD}`} />
-                  <button type="button" onClick={() => setPriceRows((rows) => rows.filter((_, j) => j !== i))} disabled={locked}
-                    aria-label={t("codingAgent.machines.budget.removeType", { type: row.type })}
-                    data-testid="coding-agent-machines-price-remove" className={`${BTN_QUIET} !px-1.5`}>
-                    <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">close</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <button type="button" onClick={() => setPriceRows((rows) => [...rows, { type: "", price: "" }])} disabled={locked}
-              data-testid="coding-agent-machines-price-add" className={`${BTN_QUIET} mt-1`}>
-              <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">add</span>
-              {t("codingAgent.machines.budget.addType")}
-            </button>
-            <div className="mt-1.5 flex flex-wrap items-end gap-2">
-              <div className="flex-1 min-w-[9rem]">
-                <label htmlFor="coding-agent-machines-ebs" className={label}>{t("codingAgent.machines.budget.ebs")}</label>
-                <input id="coding-agent-machines-ebs" type="number" inputMode="decimal" min={0} step={0.001} value={ebsDraft} disabled={locked}
-                  onChange={(e) => setEbsDraft(e.target.value)} data-testid="coding-agent-machines-ebs" className={field} />
-              </div>
-              <button type="button" onClick={() => void savePrices()} disabled={locked || !pricesLoaded} data-testid="coding-agent-machines-prices-save" className={BTN_SECONDARY}>
-                {t("codingAgent.machines.budget.savePrices")}
-              </button>
-            </div>
-          </details>
-        </div>
+        <Buttons>
+          <Button small onClick={() => void readHostKey()} busy={busy === "probe"} disabled={busy !== null} testId="coding-agent-machine-probe">{busy === "probe" ? t("codingAgent.machines.probing") : t("codingAgent.machines.probe")}</Button>
+          {cancel}
+        </Buttons>
       )}
     </div>
+  );
+
+  const ec2Form = (
+    <div className="co-fold" data-testid="coding-agent-machine-ec2-form">
+      <h4 className="co-sub">{t("codingAgent.machines.addEc2")}</h4>
+      <p className="k-small">{t("codingAgent.machines.ec2Note")}</p>
+      <div className="co-grid2">
+        {([
+          ["name", "codingAgent.machines.name", "codingAgent.machines.namePlaceholder"],
+          ["region", "codingAgent.machines.region", "codingAgent.machines.regionPlaceholder"],
+          ["types", "codingAgent.machines.instanceTypes", "codingAgent.machines.instanceTypesPlaceholder"],
+          ["image", "codingAgent.machines.image", "codingAgent.machines.imagePlaceholder"],
+          ["user", "codingAgent.machines.user", null],
+          ["subnet", "codingAgent.machines.subnet", null],
+          ["securityGroup", "codingAgent.machines.securityGroup", null],
+        ] as const).map(([key, labelKey, placeholderKey]) => (
+          <Field key={key} label={t(labelKey)} value={ec2[key]} {...plain} placeholder={placeholderKey ? t(placeholderKey) : undefined} disabled={busy !== null} onChange={(e) => setEc2((s) => ({ ...s, [key]: e.target.value }))} testId={`coding-agent-machine-ec2-${key}`} />
+        ))}
+        <Field label={t("codingAgent.machines.idleMinutes")} type="number" inputMode="numeric" min={5} max={1440} value={ec2.idle} disabled={busy !== null} onChange={(e) => setEc2((s) => ({ ...s, idle: e.target.value }))} testId="coding-agent-machine-ec2-idle" />
+        <Field label={t("codingAgent.machines.ttlHours")} type="number" inputMode="numeric" min={1} max={72} value={ec2.ttl} disabled={busy !== null} onChange={(e) => setEc2((s) => ({ ...s, ttl: e.target.value }))} testId="coding-agent-machine-ec2-ttl" />
+        <Field label={t("codingAgent.machines.accessKeyId")} value={ec2.accessKeyId} {...plain} autoCapitalize="characters" autoComplete="off" disabled={busy !== null} onChange={(e) => setEc2((s) => ({ ...s, accessKeyId: e.target.value }))} testId="coding-agent-machine-ec2-key-id" />
+        <Field label={t("codingAgent.machines.secretAccessKey")} type="password" value={ec2.secretAccessKey} spellCheck={false} autoComplete="new-password" disabled={busy !== null} onChange={(e) => setEc2((s) => ({ ...s, secretAccessKey: e.target.value }))} testId="coding-agent-machine-ec2-secret" />
+      </div>
+      <Buttons>
+        <Button small onClick={() => void saveEc2()} busy={busy === "saveEc2"} disabled={busy !== null} testId="coding-agent-machine-ec2-save">{busy === "saveEc2" ? t("codingAgent.machines.saving") : t("codingAgent.machines.saveEc2")}</Button>
+        {cancel}
+      </Buttons>
+    </div>
+  );
+
+  /** This month against the cap: warned at 80%, nothing new starts at 100%. Only EC2 counts: an SSH host costs nothing. */
+  const money = budget && (
+    <div className="co-add" data-testid="coding-agent-machines-budget" data-level={budget.level}>
+      <h4 className="co-sub">{t("codingAgent.machines.budget.title")} <span className="k-small">{budget.month}</span></h4>
+      <span className="co-figures">
+        <span data-testid="coding-agent-machines-budget-spent">{t("codingAgent.machines.budget.spent", { eur: eur(locale, budget.spentEur) })}</span>
+        <span data-testid="coding-agent-machines-budget-left">{t("codingAgent.machines.budget.left", { eur: eur(locale, budget.leftEur) })}</span>
+        <span data-testid="coding-agent-machines-budget-forecast">{t("codingAgent.machines.budget.forecast", { eur: eur(locale, budget.forecastEur) })}</span>
+      </span>
+      <div className="co-wide"><Bar percent={Math.round(capShare * 100)} tone={budget.level === "capped" ? "bad" : budget.level === "warn" ? "warn" : undefined} /></div>
+      {budget.unreadable ? <Note tone="bad" live={false} testId="coding-agent-machines-budget-unreadable">{t("codingAgent.machines.budget.unreadable")}</Note>
+        : budget.level === "capped" ? <Note tone="bad" live={false} testId="coding-agent-machines-budget-capped">{t("codingAgent.machines.budget.capped")}</Note>
+          : budget.level === "warn" ? <Note tone="warn" live={false} testId="coding-agent-machines-budget-warn">{t("codingAgent.machines.budget.warn")}</Note> : null}
+      <div className="co-grid2">
+        <Field label={t("codingAgent.machines.budget.cap")} type="number" inputMode="decimal" min={0} step={1} value={capDraft} disabled={locked} onChange={(e) => setCapDraft(e.target.value)} testId="coding-agent-machines-budget-cap" />
+        <Buttons><Button onClick={() => void saveCap()} busy={busy === "cap"} disabled={locked || !capDraft.trim()} testId="coding-agent-machines-budget-cap-save">{t("codingAgent.machines.budget.save")}</Button></Buttons>
+      </div>
+      <p className="k-small" data-testid="coding-agent-machines-budget-ssh-free">{t("codingAgent.machines.budget.sshFree")}</p>
+      {/* The price table: shut, because it is set once, and a type left out of it is never started. */}
+      <div className="co-wide">
+        <Fold plain keep title={t("codingAgent.machines.budget.prices")} testId="coding-agent-machines-prices">
+          <div className="co-fold">
+            <p className="k-small">{t("codingAgent.machines.budget.pricesHint")}</p>
+            {priceRows.map((row, i) => (
+              <div key={i} className="co-price" data-testid="coding-agent-machines-price-row">
+                <Field quiet label={t("codingAgent.machines.budget.type")} value={row.type} {...plain} disabled={locked} onChange={(e) => setPriceRows((rows) => rows.map((r, j) => (j === i ? { ...r, type: e.target.value } : r)))} testId="coding-agent-machines-price-type" />
+                <Field quiet label={t("codingAgent.machines.budget.hourPrice")} type="number" inputMode="decimal" min={0} step={0.001} value={row.price} disabled={locked} onChange={(e) => setPriceRows((rows) => rows.map((r, j) => (j === i ? { ...r, price: e.target.value } : r)))} testId="coding-agent-machines-price-value" />
+                <Button kind="quiet" only icon="close" onClick={() => setPriceRows((rows) => rows.filter((_, j) => j !== i))} disabled={locked} aria-label={t("codingAgent.machines.budget.removeType", { type: row.type })} testId="coding-agent-machines-price-remove" />
+              </div>
+            ))}
+            <Button small kind="quiet" icon="add" onClick={() => setPriceRows((rows) => [...rows, { type: "", price: "" }])} disabled={locked} testId="coding-agent-machines-price-add">{t("codingAgent.machines.budget.addType")}</Button>
+            <div className="co-grid2">
+              <Field label={t("codingAgent.machines.budget.ebs")} type="number" inputMode="decimal" min={0} step={0.001} value={ebsDraft} disabled={locked} onChange={(e) => setEbsDraft(e.target.value)} testId="coding-agent-machines-ebs" />
+              <Buttons><Button onClick={() => void savePrices()} busy={busy === "prices"} disabled={locked || !pricesLoaded} testId="coding-agent-machines-prices-save">{t("codingAgent.machines.budget.savePrices")}</Button></Buttons>
+            </div>
+          </div>
+        </Fold>
+      </div>
+    </div>
+  );
+
+  // Kept mounted while shut: the placement selects need the machines' names (`onMachines`).
+  return (
+    <Fold keep icon="dns" title={t("codingAgent.machines.title")} testId="coding-agent-machines-card" buttonTestId="coding-agent-settings-machines"
+      about={enabled ? <span data-testid="coding-agent-machines-count">{t("codingAgent.machines.count", { n: machines.length, max: MAX_MACHINES })}</span> : t("set.off")}>
+      <div className="co-block">
+        <Row label={t("codingAgent.machines.title")} help={enabled ? t("codingAgent.machines.hint") : <span data-testid="coding-agent-machines-off">{t("codingAgent.machines.off")}</span>}>{toggle}</Row>
+        {refused}
+        {enabled && machines.map(machine)}
+        {enabled && (
+          <Pad>
+            <div className="co-fold">
+              {loaded && machines.length === 0 && <p className="k-small" data-testid="coding-agent-machines-empty">{t("codingAgent.machines.empty")}</p>}
+              {/* The first read failed: the card stays locked (never an empty list), and is read again on the owner's click. */}
+              {error && <Note tone="bad" testId="coding-agent-machines-error" action={loaded ? undefined : <Button small icon="refresh" onClick={() => { setError(null); void load(true); }} testId="coding-agent-machines-retry">{t("retry")}</Button>}>{error}</Note>}
+              {notice && <Note tone="good" testId="coding-agent-machines-notice">{notice}</Note>}
+              {/* Adding one: an SSH host in two steps, or an EC2 machine. */}
+              {form === null && (
+                <Buttons>
+                  <Button small icon="dns" onClick={() => openForm("ssh")} disabled={locked || full} testId="coding-agent-machines-add-ssh">{t("codingAgent.machines.addSsh")}</Button>
+                  <Button small icon="cloud" onClick={() => openForm("ec2")} disabled={locked || full} testId="coding-agent-machines-add-ec2">{t("codingAgent.machines.addEc2")}</Button>
+                </Buttons>
+              )}
+              {form === null && full && <p className="k-small" data-testid="coding-agent-machines-full">{t("codingAgent.machines.full", { max: MAX_MACHINES })}</p>}
+              {form === "ssh" && sshForm}
+              {form === "ec2" && ec2Form}
+              {money}
+            </div>
+          </Pad>
+        )}
+      </div>
+    </Fold>
   );
 }

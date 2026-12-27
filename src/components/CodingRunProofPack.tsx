@@ -31,8 +31,8 @@ import {
 } from "@/lib/coding-proof-pack";
 import type { FinishStepOutcome } from "@/lib/coding-finish-steps";
 import { artifactUrl } from "@/lib/use-coding-agent-activity";
-import { CARD_SURFACE, SECTION_LABEL } from "./coding-agent-ui";
 import { finishStepLabel } from "./CodingRunFinishSteps";
+import { Fold, Icon, Note, Pad, Section, Tag, type Tone } from "./kit";
 
 /** What the runs route answers as a settled run's `proofPack`. */
 export type ProofPackView = ProofPack | ProofPackMissing;
@@ -52,19 +52,19 @@ function webUrl(url: string | null | undefined): string | null {
   return typeof url === "string" && /^https?:\/\//i.test(url) ? url : null;
 }
 
-const STATUS_LOOK: Readonly<Record<ProofSectionStatus, { icon: string; tone: string }>> = {
-  present: { icon: "check_circle", tone: "text-emerald-400" },
-  missing: { icon: "error", tone: "text-amber-300/90" },
-  not_applicable: { icon: "remove_circle", tone: "text-[var(--text-muted)]" },
+const STATUS_LOOK: Readonly<Record<ProofSectionStatus, { icon: string; tone?: Tone }>> = {
+  present: { icon: "check_circle", tone: "good" },
+  missing: { icon: "error", tone: "warn" },
+  not_applicable: { icon: "remove_circle" },
 };
 
-const RESULT_LOOK: Readonly<Record<string, { icon: string; tone: string }>> = {
-  pass: { icon: "check_circle", tone: "text-emerald-400" },
-  fail: { icon: "error", tone: "text-red-300" },
-  unverified: { icon: "help", tone: "text-amber-300/90" },
-  not_checked: { icon: "radio_button_unchecked", tone: "text-[var(--text-muted)]" },
-  not_judged: { icon: "help", tone: "text-amber-300/90" },
-  skipped: { icon: "skip_next", tone: "text-[var(--text-muted)]" },
+const RESULT_LOOK: Readonly<Record<string, { icon: string; tone?: Tone }>> = {
+  pass: { icon: "check_circle", tone: "good" },
+  fail: { icon: "cancel", tone: "bad" },
+  unverified: { icon: "help", tone: "warn" },
+  not_checked: { icon: "radio_button_unchecked" },
+  not_judged: { icon: "help", tone: "warn" },
+  skipped: { icon: "skip_next" },
 };
 
 function sectionTitle(key: ProofSectionKey, tr: Tr): string {
@@ -100,12 +100,19 @@ function viewportWord(viewport: string, tr: Tr): string {
   return viewport;
 }
 
-const RESULT_ROW = "flex items-start gap-1.5";
-const ICON_STYLE = { fontSize: 13 } as const;
-
-function ResultIcon({ result }: { result: string }) {
+/** One thing that was checked, and how it came out. */
+function Result({ name, result, says, output, tr }: { name: string; result: string; says?: string | null; output?: string; tr: Tr }) {
   const look = RESULT_LOOK[result] ?? RESULT_LOOK.not_checked;
-  return <span className={`material-symbols-rounded shrink-0 ${look.tone}`} style={ICON_STYLE} aria-hidden="true">{look.icon}</span>;
+  return (
+    <li data-result={result} data-tone={look.tone}>
+      <Icon name={look.icon} />
+      <div>
+        <span><strong>{name}</strong> <span className="co-result">{resultWord(result as ProofCheckResult, tr)}</span></span>
+        {says && <span className="k-small">{says}</span>}
+        {output && <Fold plain keep title={tr("codingAgent.finishStepOutput", "Output")}><pre className="co-out">{output}</pre></Fold>}
+      </div>
+    </li>
+  );
 }
 
 /** What a present section holds, under its title. */
@@ -113,84 +120,41 @@ function SectionBody({ pack, section, tr }: { pack: ProofPack; section: ProofSec
   if (section === "finishSteps") {
     const steps = pack.finishSteps.steps;
     if (steps.length === 0) return null;
-    return (
-      <ul className="mt-1 space-y-1" data-testid="coding-run-proof-finish-steps">
-        {steps.map((step) => (
-          <li key={step.id} className={RESULT_ROW} data-result={step.result}>
-            <ResultIcon result={step.result} />
-            <div className="min-w-0 flex-1">
-              <span className="text-[var(--text-primary)]">{finishStepLabel(step, tr)}</span>{" "}
-              <span className={(RESULT_LOOK[step.result] ?? RESULT_LOOK.not_checked).tone}>{resultWord(step.result, tr)}</span>
-              {step.reason && <p className="text-[var(--text-secondary)] break-words">{step.reason}</p>}
-              {step.output && (
-                <details className="mt-0.5">
-                  <summary className="cursor-pointer select-none text-[var(--text-muted)]">{tr("codingAgent.finishStepOutput", "Output")}</summary>
-                  <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-[var(--text-secondary)]">{step.output}</pre>
-                </details>
-              )}
-            </div>
-          </li>
-        ))}
-      </ul>
-    );
+    return <ul className="co-results co-proof" data-testid="coding-run-proof-finish-steps">{steps.map((step) => <Result key={step.id} name={finishStepLabel(step, tr)} result={step.result} says={step.reason} output={step.output} tr={tr} />)}</ul>;
   }
   if (section === "acceptance") {
     const checks = pack.acceptance.checks;
     if (checks.length === 0) return null;
-    return (
-      <ul className="mt-1 space-y-1" data-testid="coding-run-proof-checks">
-        {checks.map((check) => (
-          <li key={check.id} className={RESULT_ROW} data-result={check.result}>
-            <ResultIcon result={check.result} />
-            <div className="min-w-0 flex-1">
-              <span className="text-[var(--text-primary)] break-words">{check.text}</span>{" "}
-              <span className={(RESULT_LOOK[check.result] ?? RESULT_LOOK.not_checked).tone}>{resultWord(check.result, tr)}</span>
-              {check.evidence && <p className="text-[var(--text-muted)] break-words">{check.evidence}</p>}
-            </div>
-          </li>
-        ))}
-      </ul>
-    );
+    return <ul className="co-results co-proof" data-testid="coding-run-proof-checks">{checks.map((check) => <Result key={check.id} name={check.text} result={check.result} says={check.evidence} tr={tr} />)}</ul>;
   }
   if (section === "diff") {
     const { files, commits, totals, reason } = pack.diff;
     // proofDiff's reason when git could not count the commits and the list is full: the count is a floor.
     const floor = /could not count the run's commits: at least \d/.test(reason ?? "");
     const commitCount = floor ? tr("codingAgent.proof.atLeast", "at least {n}", { n: totals.commits }) : totals.commits;
+    const more = (all: number, shown: number) => all > shown && <li className="co-dim">{tr("codingAgent.proof.more", "and {n} more", { n: all - shown })}</li>;
     return (
-      <div className="mt-1 space-y-1">
-        <p className="text-[var(--text-secondary)]" data-testid="coding-run-proof-diff-totals">
+      <>
+        <span className="k-small" data-testid="coding-run-proof-diff-totals">
           {tr("codingAgent.proof.diffTotals", "Files: {files} · Lines: +{added} −{removed} · Commits: {commits}", { ...totals, commits: commitCount })}
-        </p>
+        </span>
         {files.length > 0 && (
-          <details>
-            <summary className="cursor-pointer select-none text-[var(--text-muted)]">{tr("codingAgent.proof.files", "Files")}</summary>
-            <ul className="mt-1 space-y-0.5 font-mono text-[10px]" data-testid="coding-run-proof-diff-files">
-              {files.map((f) => (
-                <li key={f.path} className="flex gap-2">
-                  <span className="min-w-0 flex-1 break-all text-[var(--text-secondary)]">{f.path}</span>
-                  <span className="shrink-0 text-emerald-400">+{f.added}</span>
-                  <span className="shrink-0 text-red-300">−{f.removed}</span>
-                </li>
-              ))}
-              {totals.files > files.length && <li className="text-[var(--text-muted)]">{tr("codingAgent.proof.more", "and {n} more", { n: totals.files - files.length })}</li>}
+          <Fold plain keep title={tr("codingAgent.proof.files", "Files")}>
+            <ul className="k-log" data-testid="coding-run-proof-diff-files">
+              {files.map((f) => <li key={f.path} className="k-split"><span>{f.path}</span><span className="co-lines"><i className="co-plus">+{f.added}</i> <i className="co-minus">−{f.removed}</i></span></li>)}
+              {more(totals.files, files.length)}
             </ul>
-          </details>
+          </Fold>
         )}
         {commits.length > 0 && (
-          <details>
-            <summary className="cursor-pointer select-none text-[var(--text-muted)]">{tr("codingAgent.proof.commits", "Commits")}</summary>
-            <ul className="mt-1 space-y-0.5 text-[10px]" data-testid="coding-run-proof-diff-commits">
-              {commits.map((c) => (
-                <li key={c.sha} className="break-words text-[var(--text-secondary)]">
-                  <code className="font-mono text-[var(--text-muted)]">{c.sha}</code> {c.subject}
-                </li>
-              ))}
-              {totals.commits > commits.length && <li className="text-[var(--text-muted)]">{tr("codingAgent.proof.more", "and {n} more", { n: totals.commits - commits.length })}</li>}
+          <Fold plain keep title={tr("codingAgent.proof.commits", "Commits")}>
+            <ul className="k-log" data-testid="coding-run-proof-diff-commits">
+              {commits.map((c) => <li key={c.sha}><code className="co-dim">{c.sha}</code> {c.subject}</li>)}
+              {more(totals.commits, commits.length)}
             </ul>
-          </details>
+          </Fold>
         )}
-      </div>
+      </>
     );
   }
   if (section === "custom") {
@@ -199,28 +163,17 @@ function SectionBody({ pack, section, tr }: { pack: ProofPack; section: ProofSec
       : custom.exitCode === 0 ? tr("codingAgent.proof.checkPass", "Passed")
         : tr("codingAgent.proof.exitCode", "Exit code {code}", { code: custom.exitCode ?? "?" });
     return (
-      <div className="mt-1 space-y-1" data-testid="coding-run-proof-custom">
-        {custom.command && <code className="block font-mono text-[var(--text-muted)] break-all">{custom.command}</code>}
-        <p className="text-[var(--text-secondary)]">
-          <span className={custom.exitCode === 0 && !custom.timedOut ? "text-emerald-400" : "text-amber-300/90"} data-testid="coding-run-proof-custom-outcome">{outcome}</span>
-          {custom.durationMs >= 500 && <span className="text-[var(--text-muted)]">{" · "}{tr("codingAgent.finishStepSeconds", "{seconds} s", { seconds: Math.round(custom.durationMs / 1000) })}</span>}
+      <div className="co-fold" data-testid="coding-run-proof-custom">
+        {custom.command && <code className="k-mono k-small">{custom.command}</code>}
+        <p className="k-small">
+          <span className={custom.exitCode === 0 && !custom.timedOut ? undefined : "co-warn"} data-testid="coding-run-proof-custom-outcome">{outcome}</span>
+          {custom.durationMs >= 500 && <> · {tr("codingAgent.finishStepSeconds", "{seconds} s", { seconds: Math.round(custom.durationMs / 1000) })}</>}
         </p>
-        {custom.output && (
-          <details open>
-            <summary className="cursor-pointer select-none text-[var(--text-muted)]">{tr("codingAgent.finishStepOutput", "Output")}</summary>
-            <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-[var(--text-secondary)]" data-testid="coding-run-proof-custom-output">{custom.output}</pre>
-          </details>
-        )}
+        {custom.output && <pre className="co-out" aria-label={tr("codingAgent.finishStepOutput", "Output")} data-testid="coding-run-proof-custom-output">{custom.output}</pre>}
         {custom.files.length > 0 && (
           <div>
-            <p className="text-[var(--text-muted)]">{tr("codingAgent.proof.attached", "Attached files")}</p>
-            <ul className="flex flex-wrap gap-x-3 gap-y-0.5">
-              {custom.files.map((name) => (
-                <li key={name}>
-                  <a href={artifactUrl(pack.runId, name)} target="_blank" rel="noopener noreferrer" className="font-mono text-[var(--coral-bright)] hover:underline break-all">{name}</a>
-                </li>
-              ))}
-            </ul>
+            <p className="k-small">{tr("codingAgent.proof.attached", "Attached files")}</p>
+            <ul className="co-names">{custom.files.map((name) => <li key={name}><a href={artifactUrl(pack.runId, name)} target="_blank" rel="noopener noreferrer" className="k-link k-mono">{name}</a></li>)}</ul>
           </div>
         )}
       </div>
@@ -234,16 +187,16 @@ function Shots({ pack, tr }: { pack: ProofPack; tr: Tr }) {
   const shots = pack.screens.shots;
   if (shots.length === 0) return null;
   return (
-    <ul className="mt-1.5 grid grid-cols-2 gap-2 @md:grid-cols-3" data-testid="coding-run-proof-shots">
+    <ul className="co-shots" data-testid="coding-run-proof-shots">
       {shots.map((shot) => {
         const caption = `${shot.page} · ${viewportWord(shot.viewport, tr)}`;
         return (
-          <li key={shot.name} className="min-w-0">
-            <a href={artifactUrl(pack.runId, shot.name)} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-md border border-white/[0.07] hover:border-[var(--coral-bright)]">
+          <li key={shot.name}>
+            <a href={artifactUrl(pack.runId, shot.name)} target="_blank" rel="noopener noreferrer">
               {/* eslint-disable-next-line @next/next/no-img-element -- a run's evidence file, served by the box's artifacts route */}
-              <img src={artifactUrl(pack.runId, shot.name)} alt={caption} loading="lazy" className="w-full h-24 object-cover object-top" data-testid={`coding-run-proof-shot-${shot.name}`} />
+              <img src={artifactUrl(pack.runId, shot.name)} alt={caption} loading="lazy" data-testid={`coding-run-proof-shot-${shot.name}`} />
             </a>
-            <span className="mt-0.5 block truncate text-[10px] text-[var(--text-muted)]">{caption}</span>
+            <span className="k-small">{caption}</span>
           </li>
         );
       })}
@@ -303,65 +256,49 @@ export default function CodingRunProofPack({ runId, pack }: { runId: string; pac
 
   if (!view) return null;
 
+  const title = tr("codingAgent.proof.title", "Proof pack");
   if (!isPack(view)) {
     return (
-      <div className={`mt-3 ${CARD_SURFACE} px-4 py-3`} data-testid="coding-run-proof-pack" data-state="none">
-        <p className={SECTION_LABEL}>{tr("codingAgent.proof.title", "Proof pack")}</p>
-        <p className="mt-1.5 text-xs text-amber-300/90">{tr("codingAgent.proof.none", "No proof pack for this run")}</p>
-        {view.reason && <p className="mt-0.5 text-[11px] text-[var(--text-secondary)] break-words" data-testid="coding-run-proof-pack-none-reason">{view.reason}</p>}
+      <div data-testid="coding-run-proof-pack" data-state="none">
+        <Section title={title}>
+          <Pad>
+            <p>{tr("codingAgent.proof.none", "No proof pack for this run")}</p>
+            {view.reason && <p className="k-small" data-testid="coding-run-proof-pack-none-reason">{view.reason}</p>}
+          </Pad>
+        </Section>
       </div>
     );
   }
 
   const prUrl = webUrl(view.pr?.url);
   return (
-    <div className={`mt-3 ${CARD_SURFACE} px-4 py-3`} data-testid="coding-run-proof-pack" data-state={view.complete ? "complete" : "pending"}>
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <p className={SECTION_LABEL}>{tr("codingAgent.proof.title", "Proof pack")}</p>
-        <a
-          href={artifactUrl(runId, PROOF_PACK_MD_FILE)}
-          target="_blank"
-          rel="noopener noreferrer"
-          data-testid="coding-run-proof-pack-md"
-          className="text-[11px] text-[var(--coral-bright)] hover:underline"
-        >
-          {tr("codingAgent.proof.openMarkdown", "Open {file}", { file: PROOF_PACK_MD_FILE })}
-        </a>
-        {view.pr && prUrl && (
-          <a href={prUrl} target="_blank" rel="noopener noreferrer" data-testid="coding-run-proof-pack-pr" className="text-[11px] text-[var(--coral-bright)] hover:underline">
-            {tr("codingAgent.proof.pullRequest", "Pull request #{number}", { number: view.pr.number })}
-          </a>
-        )}
-      </div>
-      {!view.complete && (
-        <div className="mt-1.5 text-[11px]" data-testid="coding-run-proof-pack-pending">
-          <p className="text-amber-300/90">{tr("codingAgent.proof.pending", "Not complete yet")}</p>
-          {view.reason && <p className="text-[var(--text-secondary)] break-words">{view.reason}</p>}
-        </div>
-      )}
-      <ul className="mt-2 space-y-2.5" data-testid="coding-run-proof-sections">
-        {PROOF_SECTIONS.map((key) => {
-          const section = view[key];
-          const look = STATUS_LOOK[section.status] ?? STATUS_LOOK.missing;
-          const reason = section.reason || (section.status === "present" ? null : tr("codingAgent.proof.noReason", "No reason was recorded."));
-          return (
-            <li key={key} className="text-[11px]" data-testid={`coding-run-proof-section-${key}`} data-status={section.status}>
-              <div className="flex items-start gap-1.5">
-                <span className={`material-symbols-rounded shrink-0 ${look.tone}`} style={{ fontSize: 14 }} aria-hidden="true">{look.icon}</span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-baseline gap-x-2">
-                    <span className="font-medium text-[var(--text-primary)]">{sectionTitle(key, tr)}</span>
-                    <span className={look.tone}>{statusWord(section.status, tr)}</span>
-                  </div>
-                  {reason && <p className="text-[var(--text-secondary)] break-words" data-testid={`coding-run-proof-reason-${key}`}>{reason}</p>}
+    <div data-testid="coding-run-proof-pack" data-state={view.complete ? "complete" : "pending"}>
+      <Section title={title} action={(
+        <span className="co-refs">
+          <a className="k-link" href={artifactUrl(runId, PROOF_PACK_MD_FILE)} target="_blank" rel="noopener noreferrer" data-testid="coding-run-proof-pack-md">{tr("codingAgent.proof.openMarkdown", "Open {file}", { file: PROOF_PACK_MD_FILE })}</a>
+          {view.pr && prUrl && <a className="k-link" href={prUrl} target="_blank" rel="noopener noreferrer" data-testid="coding-run-proof-pack-pr">{tr("codingAgent.proof.pullRequest", "Pull request #{number}", { number: view.pr.number })}</a>}
+        </span>
+      )}>
+        {!view.complete && <Pad><Note tone="warn" live={false} title={tr("codingAgent.proof.pending", "Not complete yet")} testId="coding-run-proof-pack-pending">{view.reason || undefined}</Note></Pad>}
+        <ul className="co-results" data-testid="coding-run-proof-sections">
+          {PROOF_SECTIONS.map((key) => {
+            const section = view[key];
+            const look = STATUS_LOOK[section.status] ?? STATUS_LOOK.missing;
+            const reason = section.reason || (section.status === "present" ? null : tr("codingAgent.proof.noReason", "No reason was recorded."));
+            return (
+              <li key={key} data-testid={`coding-run-proof-section-${key}`} data-status={section.status} data-tone={look.tone}>
+                <Icon name={look.icon} />
+                <div>
+                  <span><strong>{sectionTitle(key, tr)}</strong> {section.status === "present" ? <span className="k-sr">{statusWord(section.status, tr)}</span> : <Tag tone={section.status === "missing" ? "warn" : undefined}>{statusWord(section.status, tr)}</Tag>}</span>
+                  {reason && <span className="k-small" data-testid={`coding-run-proof-reason-${key}`}>{reason}</span>}
                   {section.status === "present" && <SectionBody pack={view} section={key} tr={tr} />}
                   {key === "screens" && <Shots pack={view} tr={tr} />}
                 </div>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+              </li>
+            );
+          })}
+        </ul>
+      </Section>
     </div>
   );
 }

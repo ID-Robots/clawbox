@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { useT } from "@/lib/i18n";
+import { Button, Buttons, Note, Pad, Section } from "./kit";
 
 // Settings → System → Users: the box's audit log — sign-ins and administrator
 // actions, newest first (src/lib/audit-log.ts). The owner alone reads it: the
@@ -123,58 +124,26 @@ export default function AuditLogCard() {
   };
 
   return (
-    <div className="rounded-xl border border-white/10 p-4 space-y-3" data-testid="audit-log">
-      <div className="flex items-start gap-3">
-        <span className="flex-1 min-w-0">
-          <h4 className="text-sm font-semibold text-white">{t("users.audit.title")}</h4>
-          <p className="text-xs text-white/60 mt-1 leading-relaxed">{t("users.audit.hint")}</p>
-        </span>
-        <button
-          type="button"
-          onClick={() => void load(limit)}
-          disabled={loading}
-          data-testid="audit-log-refresh"
-          className="shrink-0 px-3 h-8 rounded-lg text-xs text-white bg-white/10 hover:bg-white/15 cursor-pointer disabled:opacity-50"
-        >
-          {t("users.audit.refresh")}
-        </button>
-      </div>
-      {failed && <p className="text-[11px] text-[var(--amber-ink)]" role="alert" data-testid="audit-log-failed">{t("users.audit.failed")}</p>}
-      {entries && entries.length === 0 && <p className="text-[11px] text-white/45" data-testid="audit-log-empty">{t("users.audit.empty")}</p>}
+    <Section testId="audit-log" title={t("users.audit.title")} about={t("users.audit.hint")} action={<Button small kind="quiet" icon="refresh" disabled={loading} onClick={() => void load(limit)} testId="audit-log-refresh">{t("users.audit.refresh")}</Button>}>
+      {failed && <Pad><Note tone="warn" testId="audit-log-failed">{t("users.audit.failed")}</Note></Pad>}
+      {entries && entries.length === 0 && <Pad testId="audit-log-empty"><p className="k-small">{t("users.audit.empty")}</p></Pad>}
       {entries && entries.length > 0 && (
-        <ul className="max-h-96 overflow-y-auto divide-y divide-white/5 -mx-1" data-testid="audit-log-entries">
+        <ul className="set-log" data-testid="audit-log-entries">
           {entries.map((e, i) => {
             const extra = detail(e);
             return (
-              <li key={`${e.ts}-${i}`} className="px-1 py-1.5 text-xs" data-testid="audit-log-entry" data-event={e.event}>
-                <div className="flex items-baseline gap-2">
-                  <span className={`flex-1 min-w-0 ${kindOf(e) === "login_failed" ? "text-[var(--amber-ink)]" : "text-white/85"}`}>
-                    {EVENTS.has(e.event) ? t(`users.audit.event.${camel(e.event)}`) : e.event}
-                    {e.target ? <span className="text-white/60"> · {e.target}</span> : null}
-                    {extra ? <span className="text-white/45"> · {extra}</span> : null}
-                  </span>
-                  <time className="shrink-0 text-[11px] text-white/40" dateTime={e.ts}>{when(e.ts)}</time>
+              <li key={`${e.ts}-${i}`} data-testid="audit-log-entry" data-event={e.event} data-tone={kindOf(e) === "login_failed" ? "warn" : undefined}>
+                <div>
+                  <span className="k-row-label">{EVENTS.has(e.event) ? t(`users.audit.event.${camel(e.event)}`) : e.event}{e.target ? ` · ${e.target}` : null}{extra ? ` · ${extra}` : null}</span>
+                  <span className="k-row-help">{e.actor ?? t("users.audit.nobody")}{e.ip ? ` · ${t("users.audit.from", { address: e.ip })}` : ""}</span>
                 </div>
-                <div className="text-[11px] text-white/45">
-                  {e.actor ?? t("users.audit.nobody")}
-                  {e.ip ? ` · ${t("users.audit.from", { address: e.ip })}` : ""}
-                </div>
+                <time className="k-small" dateTime={e.ts}>{when(e.ts)}</time>
               </li>
             );
           })}
         </ul>
       )}
-      {more && limit < MAX && (
-        <button
-          type="button"
-          onClick={() => setLimit((n) => Math.min(MAX, n + PAGE * 2))}
-          disabled={loading}
-          data-testid="audit-log-more"
-          className="px-3 h-8 rounded-lg text-xs text-white bg-white/10 hover:bg-white/15 cursor-pointer disabled:opacity-50"
-        >
-          {t("users.audit.more")}
-        </button>
-      )}
-    </div>
+      {more && limit < MAX && <Pad><Buttons><Button small disabled={loading} onClick={() => setLimit((n) => Math.min(MAX, n + PAGE * 2))} testId="audit-log-more">{t("users.audit.more")}</Button></Buttons></Pad>}
+    </Section>
   );
 }

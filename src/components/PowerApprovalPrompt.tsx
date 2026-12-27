@@ -104,7 +104,7 @@ const PowerApprovalPrompt = memo(function PowerApprovalPrompt() {
   };
   if (!prompt && !error) return null;
   return <section role="alertdialog" aria-modal="false" aria-labelledby="power-approval-title"
-    className="fixed bottom-20 right-5 max-w-sm rounded-xl border border-white/20 bg-[var(--bg-elevated)] p-5 text-white shadow-xl"
+    className="look-plain fixed bottom-20 right-5 max-w-sm rounded-xl border border-white/20 bg-[var(--bg-elevated)] p-5 text-white shadow-xl"
     style={{ zIndex: DESKTOP_LAYERS.notice }}>
     <h2 id="power-approval-title" className="font-semibold">{t("chat.approval.title")}</h2>
     {prompt && <p className="mt-2 text-lg">{t(prompt.action === "restart" ? "tray.restart" : prompt.action === "update" ? "settings.systemUpdate" : prompt.action === "coding_handoff" ? "chat.approval.handoff" : "tray.shutDown")}</p>}
@@ -114,12 +114,12 @@ const PowerApprovalPrompt = memo(function PowerApprovalPrompt() {
     {!prompt && error && <button onClick={() => setError(false)} className="rounded-lg border border-white/20 px-3 py-2">{t("window.close")}</button>}
     {prompt?.action === "coding_handoff" && <div className="flex flex-wrap gap-3">
       <button ref={denyButton} disabled={busy} onClick={() => void decide(false)} className="rounded-lg border border-white/20 px-3 py-2">{t("chat.approval.handoffNo")}</button>
-      <button disabled={busy} onClick={() => void decide(true, "local")} className="rounded-lg bg-emerald-700 px-3 py-2">{t("chat.approval.handoffLocal")}</button>
-      <button disabled={busy} onClick={() => void decide(true, "cloud")} className="rounded-lg bg-red-600 px-3 py-2">{t("chat.approval.handoffCloud")}</button>
+      <button disabled={busy} onClick={() => void decide(true, "local")} className="rounded-lg bg-emerald-700 px-3 py-2 text-white">{t("chat.approval.handoffLocal")}</button>
+      <button disabled={busy} onClick={() => void decide(true, "cloud")} className="rounded-lg bg-red-600 px-3 py-2 text-white">{t("chat.approval.handoffCloud")}</button>
     </div>}
     {prompt && prompt.action !== "coding_handoff" && <div className="flex gap-3">
       <button ref={denyButton} disabled={busy || !prompt} onClick={() => void decide(false)} className="rounded-lg border border-white/20 px-3 py-2">{t("chat.approval.deny")}</button>
-      <button disabled={busy || !prompt} onClick={() => void decide(true)} className="rounded-lg bg-red-600 px-3 py-2">{t("chat.approval.allowOnce")}</button>
+      <button disabled={busy || !prompt} onClick={() => void decide(true)} className="rounded-lg bg-red-600 px-3 py-2 text-white">{t("chat.approval.allowOnce")}</button>
     </div>}
   </section>;
 });

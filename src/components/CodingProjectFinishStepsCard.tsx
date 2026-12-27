@@ -17,7 +17,7 @@ import { useCallback, useRef, useState } from "react";
 import { useTr } from "@/lib/i18n-floor";
 import { SECRET_SCOPE_RE } from "@/lib/project-secrets-shape";
 import { MAX_FINISH_STEP_COMMAND_CHARS, MAX_FINISH_STEP_NAME_CHARS, type FinishStepPlan } from "@/lib/coding-finish-steps";
-import { BTN_QUIET, BTN_SECONDARY, FIELD, INSET_SURFACE } from "./coding-agent-ui";
+import { Button, Buttons, Check, Field, Fold, Note, Status } from "./kit";
 import { finishStepLabel } from "./CodingRunFinishSteps";
 
 interface View {
@@ -28,7 +28,6 @@ interface View {
 }
 
 const SETTINGS = "/setup-api/coding-agent/settings";
-const INPUT = `${FIELD} w-full font-mono text-[11px]`;
 
 export default function CodingProjectFinishStepsCard({ project }: { project: string }) {
   const tr = useTr();
@@ -36,6 +35,7 @@ export default function CodingProjectFinishStepsCard({ project }: { project: str
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hidden, setHidden] = useState(false);
+  const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<{ id: string; command: string } | null>(null);
   const [adding, setAdding] = useState({ name: "", command: "" });
   // A read that started for another project must not paint over this one.
@@ -117,155 +117,66 @@ export default function CodingProjectFinishStepsCard({ project }: { project: str
 
   if (!SECRET_SCOPE_RE.test(project) || hidden) return null;
   const enabled = view?.steps.filter((s) => s.enabled).length ?? 0;
+  const count = view && (!view.on
+    ? tr("codingAgent.projectFinishStepsOff", "off")
+    : view.steps.length === 0 ? tr("codingAgent.projectFinishStepsNoneShort", "none detected") : tr("codingAgent.projectFinishStepsCount", "{n} on", { n: enabled }));
 
   return (
-    <details
-      className={`mt-2 ${INSET_SURFACE} px-3 py-1.5 text-[11px]`}
-      data-testid="coding-project-finish-steps"
-      onToggle={(e) => { if ((e.currentTarget as HTMLDetailsElement).open && !view) void load(); }}
+    <Fold
+      icon="checklist" title={tr("codingAgent.projectFinishStepsTitle", "Finish steps")} testId="coding-project-finish-steps" buttonTestId="coding-project-finish-steps-open"
+      about={count ? <span data-testid="coding-project-finish-steps-count">{count}</span> : tr("codingAgent.app.checksAbout", "What the box checks by itself after a task")}
+      open={open} onToggle={(next) => { setOpen(next); if (next && !view) void load(); }}
     >
-      <summary className="cursor-pointer select-none flex items-center gap-2 text-[var(--text-muted)]">
-        <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">checklist</span>
-        <span className="text-[var(--text-secondary)]">{tr("codingAgent.projectFinishStepsTitle", "Finish steps")}</span>
-        {view && (
-          <span data-testid="coding-project-finish-steps-count">
-            {!view.on
-              ? tr("codingAgent.projectFinishStepsOff", "off")
-              : view.steps.length === 0
-                ? tr("codingAgent.projectFinishStepsNoneShort", "none detected")
-                : tr("codingAgent.projectFinishStepsCount", "{n} on", { n: enabled })}
-          </span>
-        )}
-      </summary>
-      <div className="mt-2 space-y-2">
-        <p className="text-[var(--text-muted)] leading-relaxed">
-          {tr(
-            "codingAgent.projectFinishStepsHint",
-            "Checks the box runs itself after a run says it is done. A failing step goes back to the run once; if it still fails, the run waits for you. A tool this box does not have is skipped.",
-          )}
-        </p>
-        {view && !view.on && (
-          <p className="text-amber-300" data-testid="coding-project-finish-steps-off-everywhere">
-            {tr("codingAgent.projectFinishStepsOffEverywhere", "Finish steps are switched off for every project in the Coding Agent's Settings.")}
-          </p>
-        )}
-        {!view && !error && <p className="text-[var(--text-muted)]">…</p>}
-        {!view && error && (
-          <button type="button" onClick={() => void load()} data-testid="coding-project-finish-steps-retry" className={BTN_SECONDARY}>
-            <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">refresh</span>
-            {tr("retry", "Retry")}
-          </button>
-        )}
-        {view && view.steps.length === 0 && (
-          <p className="text-[var(--text-muted)] italic" data-testid="coding-project-finish-steps-none">
-            {tr("codingAgent.projectFinishStepsNone", "Nothing detected in this project. Add a step of your own below.")}
-          </p>
-        )}
+      <div className="co-fold">
+        <p className="k-small">{tr("codingAgent.projectFinishStepsHint", "Checks the box runs itself after a run says it is done.")}</p>
+        {view && !view.on && <Note tone="warn" live={false} testId="coding-project-finish-steps-off-everywhere">{tr("codingAgent.projectFinishStepsOffEverywhere", "Finish steps are switched off for every project in the Coding Agent's Settings.")}</Note>}
+        {!view && !error && <Status tone="busy">{tr("codingAgent.app.reading", "Reading…")}</Status>}
+        {view && view.steps.length === 0 && <p className="k-small" data-testid="coding-project-finish-steps-none">{tr("codingAgent.projectFinishStepsNone", "Nothing detected in this project. Add a step of your own below.")}</p>}
         {view && view.steps.length > 0 && (
-          <ul className="space-y-1.5" data-testid="coding-project-finish-steps-list">
+          <ul className="co-checks" data-testid="coding-project-finish-steps-list">
             {view.steps.map((step) => {
               const label = finishStepLabel(step, tr);
               return (
                 <li key={step.id} data-testid={`coding-project-finish-step-${step.id}`}>
-                  <div className="flex items-start gap-2">
-                    <input
-                      type="checkbox"
-                      checked={step.enabled}
-                      disabled={busy}
-                      onChange={(e) => void save({ steps: { [step.id]: { off: !e.target.checked } } })}
-                      aria-label={tr("codingAgent.projectFinishStepsRun", "Run {name}", { name: label })}
-                      data-testid={`coding-project-finish-step-toggle-${step.id}`}
-                      className="mt-0.5 accent-[var(--coral-bright)]"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <span className="text-[var(--text-primary)]">{label}</span>
-                      {step.source !== "detected" && (
-                        <span className="text-[var(--text-muted)]"> · {step.source === "custom" ? tr("codingAgent.projectFinishStepsCustom", "your step") : tr("codingAgent.projectFinishStepsBuiltin", "built in")}</span>
-                      )}
-                      {editing?.id === step.id ? (
-                        <div className="mt-1 space-y-1">
-                          <input
-                            value={editing.command}
-                            maxLength={MAX_FINISH_STEP_COMMAND_CHARS}
-                            onChange={(e) => setEditing({ id: step.id, command: e.target.value })}
-                            aria-label={tr("codingAgent.projectFinishStepsCommand", "Command")}
-                            data-testid="coding-project-finish-step-command-input"
-                            className={INPUT}
-                          />
-                          <div className="flex gap-1.5">
-                            <button type="button" disabled={busy} onClick={() => void saveEdit()} data-testid="coding-project-finish-step-save" className={BTN_SECONDARY}>
-                              {tr("codingAgent.projectFinishStepsSave", "Save")}
-                            </button>
-                            <button type="button" onClick={() => setEditing(null)} className={BTN_QUIET}>
-                              {tr("codingAgent.projectFinishStepsCancel", "Cancel")}
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <code className="block font-mono text-[var(--text-muted)] break-all">{step.command}</code>
-                      )}
-                      {step.detectedCommand && (
-                        <span className="block text-[var(--text-muted)]">{tr("codingAgent.projectFinishStepsDetectedAs", "Detected: {command}", { command: step.detectedCommand })}</span>
-                      )}
-                      {step.source !== "builtin" && editing?.id !== step.id && (
-                        <div className="mt-0.5 flex flex-wrap gap-x-3">
-                          <button type="button" disabled={busy} onClick={() => setEditing({ id: step.id, command: step.command })} data-testid={`coding-project-finish-step-edit-${step.id}`} className="text-[var(--coral-bright)] hover:underline disabled:opacity-50">
-                            {tr("codingAgent.projectFinishStepsEdit", "Edit command")}
-                          </button>
-                          {step.detectedCommand && (
-                            <button type="button" disabled={busy} onClick={() => void save({ steps: { [step.id]: { command: null } } })} data-testid={`coding-project-finish-step-reset-${step.id}`} className="text-[var(--coral-bright)] hover:underline disabled:opacity-50">
-                              {tr("codingAgent.projectFinishStepsReset", "Use the detected command")}
-                            </button>
-                          )}
-                          {step.source === "custom" && (
-                            <button type="button" disabled={busy} onClick={() => void save({ custom: customList((s) => (s.id === step.id ? null : s)) })} data-testid={`coding-project-finish-step-remove-${step.id}`} className="text-red-300 hover:underline disabled:opacity-50">
-                              {tr("codingAgent.projectFinishStepsRemove", "Remove")}
-                            </button>
-                          )}
-                        </div>
-                      )}
+                  <Check
+                    on={step.enabled} disabled={busy} onChange={(on) => void save({ steps: { [step.id]: { off: !on } } })} testId={`coding-project-finish-step-toggle-${step.id}`}
+                    label={<><span className="k-sr">{tr("codingAgent.projectFinishStepsRun", "Run {name}", { name: label })}</span><span aria-hidden="true">{label}</span></>}
+                    help={<>
+                      {step.source !== "detected" && <>{step.source === "custom" ? tr("codingAgent.projectFinishStepsCustom", "your step") : tr("codingAgent.projectFinishStepsBuiltin", "built in")} · </>}
+                      <code className="k-mono">{step.command}</code>
+                      {step.detectedCommand && <span className="co-line2">{tr("codingAgent.projectFinishStepsDetectedAs", "Detected: {command}", { command: step.detectedCommand })}</span>}
+                    </>}
+                  />
+                  {editing?.id === step.id ? (
+                    <div className="co-edit">
+                      <Field quiet label={tr("codingAgent.projectFinishStepsCommand", "Command")} value={editing.command} maxLength={MAX_FINISH_STEP_COMMAND_CHARS} onChange={(e) => setEditing({ id: step.id, command: e.target.value })} testId="coding-project-finish-step-command-input" />
+                      <Buttons>
+                        <Button small busy={busy} onClick={() => void saveEdit()} testId="coding-project-finish-step-save">{tr("codingAgent.projectFinishStepsSave", "Save")}</Button>
+                        <Button small kind="quiet" onClick={() => setEditing(null)}>{tr("codingAgent.projectFinishStepsCancel", "Cancel")}</Button>
+                      </Buttons>
                     </div>
-                  </div>
+                  ) : step.source !== "builtin" && (
+                    <div className="co-refs co-edit">
+                      <Button small kind="quiet" icon="edit" disabled={busy} onClick={() => setEditing({ id: step.id, command: step.command })} testId={`coding-project-finish-step-edit-${step.id}`}>{tr("codingAgent.projectFinishStepsEdit", "Edit command")}</Button>
+                      {step.detectedCommand && <Button small kind="quiet" icon="undo" disabled={busy} onClick={() => void save({ steps: { [step.id]: { command: null } } })} testId={`coding-project-finish-step-reset-${step.id}`}>{tr("codingAgent.projectFinishStepsReset", "Use the detected command")}</Button>}
+                      {step.source === "custom" && <Button small kind="quiet" icon="close" disabled={busy} onClick={() => void save({ custom: customList((s) => (s.id === step.id ? null : s)) })} testId={`coding-project-finish-step-remove-${step.id}`}>{tr("codingAgent.projectFinishStepsRemove", "Remove")}</Button>}
+                    </div>
+                  )}
                 </li>
               );
             })}
           </ul>
         )}
         {view && custom.length < view.maxCustom && (
-          <div className="space-y-1 pt-1" data-testid="coding-project-finish-steps-add">
-            <p className="text-[var(--text-secondary)]">{tr("codingAgent.projectFinishStepsAddTitle", "Add a step of your own")}</p>
-            <input
-              value={adding.name}
-              maxLength={MAX_FINISH_STEP_NAME_CHARS}
-              onChange={(e) => setAdding((a) => ({ ...a, name: e.target.value }))}
-              placeholder={tr("codingAgent.projectFinishStepsName", "Name")}
-              aria-label={tr("codingAgent.projectFinishStepsName", "Name")}
-              data-testid="coding-project-finish-steps-add-name"
-              className={INPUT.replace("font-mono ", "")}
-            />
-            <input
-              value={adding.command}
-              maxLength={MAX_FINISH_STEP_COMMAND_CHARS}
-              onChange={(e) => setAdding((a) => ({ ...a, command: e.target.value }))}
-              placeholder={tr("codingAgent.projectFinishStepsCommand", "Command")}
-              aria-label={tr("codingAgent.projectFinishStepsCommand", "Command")}
-              data-testid="coding-project-finish-steps-add-command"
-              className={INPUT}
-            />
-            <button
-              type="button"
-              disabled={busy || !adding.name.trim() || !adding.command.trim()}
-              onClick={() => void add()}
-              data-testid="coding-project-finish-steps-add-button"
-              className={BTN_SECONDARY}
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">add</span>
-              {tr("codingAgent.projectFinishStepsAdd", "Add step")}
-            </button>
-          </div>
+          <form className="co-add" data-testid="coding-project-finish-steps-add" onSubmit={(e) => { e.preventDefault(); void add(); }}>
+            <strong>{tr("codingAgent.projectFinishStepsAddTitle", "Add a step of your own")}</strong>
+            <Field label={tr("codingAgent.projectFinishStepsName", "Name")} value={adding.name} maxLength={MAX_FINISH_STEP_NAME_CHARS} onChange={(e) => setAdding((x) => ({ ...x, name: e.target.value }))} testId="coding-project-finish-steps-add-name" />
+            <Field label={tr("codingAgent.projectFinishStepsCommand", "Command")} value={adding.command} maxLength={MAX_FINISH_STEP_COMMAND_CHARS} onChange={(e) => setAdding((x) => ({ ...x, command: e.target.value }))} testId="coding-project-finish-steps-add-command" />
+            <Button type="submit" small icon="add" busy={busy} disabled={!adding.name.trim() || !adding.command.trim()} testId="coding-project-finish-steps-add-button">{tr("codingAgent.projectFinishStepsAdd", "Add step")}</Button>
+          </form>
         )}
-        {error && view && <p className="text-red-300" role="alert" data-testid="coding-project-finish-steps-error">{error}</p>}
+        {error && <Note tone="bad" title={error} testId="coding-project-finish-steps-error" action={!view && <Button small icon="refresh" onClick={() => void load()} testId="coding-project-finish-steps-retry">{tr("retry", "Retry")}</Button>} />}
       </div>
-    </details>
+    </Fold>
   );
 }

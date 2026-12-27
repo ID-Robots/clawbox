@@ -5,6 +5,7 @@ import { useT } from "@/lib/i18n";
 import { localAiFirst, type CloudProvidersView } from "@/lib/cloud-providers";
 import { notifyProvidersChanged } from "@/lib/ui-events";
 import { CloudRecommendContext } from "./cloud-recommend-context";
+import { Button, Fold, InKit, Note, Pad, Row, Section, Switch, Tag, useInKit } from "./kit";
 
 // Settings → AI providers and the setup wizard's AI step on a box whose AI is
 // the owner's own (TASK-2497; the rule is src/lib/cloud-providers.ts):
@@ -64,6 +65,16 @@ function localChoiceName(view: CloudProvidersView): string | null {
 function LocalChoiceCard({ view, onOpenLocalAi }: { view: CloudProvidersView; onOpenLocalAi?: () => void }) {
   const { t } = useT();
   const name = localChoiceName(view);
+  if (useInKit()) {
+    return (
+      <Section testId="cloud-providers-local-choice">
+        <Row icon={view.externalEngine ? "lan" : "memory"} label={name ?? t("cloudProviders.localAi")} help={name ? t(view.externalEngine ? "cloudProviders.externalEngineHint" : "cloudProviders.localModelHint") : t("cloudProviders.noLocalAi")} wrap>
+          {name && <><Tag>{t("cloudProviders.default")}</Tag><Tag tone="good">{t("recommended")}</Tag></>}
+          {onOpenLocalAi && <Button small kind={name ? "quiet" : "main"} onClick={onOpenLocalAi} testId="cloud-providers-open-local-ai">{t("cloudProviders.openLocalAi")}</Button>}
+        </Row>
+      </Section>
+    );
+  }
   return (
     <div
       className="rounded-xl border border-[var(--coral-bright)]/40 bg-[var(--coral-tint)]/30 p-4"
@@ -141,41 +152,12 @@ function HideCloudSwitch({ view, onChange }: { view: CloudProvidersView; onChang
   }
 
   return (
-    <div className="rounded-xl border border-white/10 p-4" data-testid="cloud-providers-hide">
-      <div className="flex items-start gap-3">
-        <span className="flex-1 min-w-0">
-          <span className="block text-sm font-semibold text-[var(--text-primary)]">{t("cloudProviders.hideTitle")}</span>
-          <span className="block text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">{t("cloudProviders.hideHint")}</span>
-          {view.setting === "auto" && view.autoHidden && (
-            <span className="block text-[11px] text-[var(--text-muted)] mt-1 leading-relaxed" data-testid="cloud-providers-auto">
-              {t("cloudProviders.autoOn")}
-            </span>
-          )}
-          {failed !== null && (
-            <span className="block text-[11px] text-[var(--amber-ink)] mt-1" role="alert" data-testid="cloud-providers-failed">
-              {t("cloudProviders.failed")}
-              {failed ? ` ${failed}` : ""}
-            </span>
-          )}
-        </span>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={view.hidden}
-          aria-label={t("cloudProviders.hideTitle")}
-          aria-busy={busy}
-          disabled={busy}
-          data-testid="cloud-providers-hide-switch"
-          onClick={() => void toggle(!view.hidden)}
-          className={`relative shrink-0 w-11 h-6 rounded-full transition-colors cursor-pointer disabled:opacity-50 ${view.hidden ? "bg-[var(--coral-bright)]" : "bg-white/15"}`}
-        >
-          <span
-            className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all ${view.hidden ? "left-[22px]" : "left-0.5"}`}
-            aria-hidden="true"
-          />
-        </button>
-      </div>
-    </div>
+    <Section testId="cloud-providers-hide">
+      <Row label={t("cloudProviders.hideTitle")} help={<>{t("cloudProviders.hideHint")}{view.setting === "auto" && view.autoHidden && <span style={{ display: "block" }} data-testid="cloud-providers-auto">{t("cloudProviders.autoOn")}</span>}</>}>
+        <Switch on={view.hidden} label={t("cloudProviders.hideTitle")} busy={busy} testId="cloud-providers-hide-switch" onChange={(hide) => void toggle(hide)} />
+      </Row>
+      {failed !== null && <Pad><Note tone="bad" testId="cloud-providers-failed">{t("cloudProviders.failed")}{failed ? ` ${failed}` : ""}</Note></Pad>}
+    </Section>
   );
 }
 
@@ -191,7 +173,10 @@ export function CloudProvidersSettings({
   openRequest = 0,
   openRequestSeen = 0,
   onOpenRequestSeen,
+  only = false,
 }: {
+  /** Somebody is connecting an AI: nothing but `children` stands on the page (unless the cloud ones are hidden). */
+  only?: boolean;
   children: ReactNode;
   pitch?: ReactNode;
   onOpenLocalAi?: () => void;
@@ -226,40 +211,22 @@ export function CloudProvidersSettings({
   // page as the owner set it, without it.
   const hideSwitch = view.canChange === false ? null : <HideCloudSwitch view={view} onChange={onChange} />;
   if (!view.hidden && !localAiFirst(view)) {
-    return <>{pitch}{children}{hideSwitch}</>;
+    return <>{!only && pitch}{children}{!only && hideSwitch}</>;
   }
+  if (only && !view.hidden) return <CloudRecommendContext.Provider value={false}>{children}</CloudRecommendContext.Provider>;
   return (
-    <>
+    <InKit value={true}>
       <LocalChoiceCard view={view} onOpenLocalAi={onOpenLocalAi} />
       {view.hidden ? (
-        <p className="text-xs text-[var(--text-muted)] leading-relaxed" data-testid="cloud-providers-hidden-note">
-          {t("cloudProviders.hiddenNote")}
-        </p>
+        <p className="k-small" data-testid="cloud-providers-hidden-note">{t("cloudProviders.hiddenNote")}</p>
       ) : (
-        <div className="rounded-xl border border-white/10" data-testid="cloud-providers-optional">
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls="cloud-providers-optional-body"
-            onClick={() => setOpen((v) => !v)}
-            className="w-full flex items-center gap-2 px-4 py-3 bg-transparent border-none cursor-pointer text-left"
-            data-testid="cloud-providers-optional-toggle"
-          >
-            <span className="material-symbols-rounded text-[var(--text-muted)]" style={{ fontSize: 20 }} aria-hidden="true">
-              {open ? "expand_less" : "expand_more"}
-            </span>
-            <span className="text-sm font-medium text-[var(--text-primary)]">{t("cloudProviders.optionalSection")}</span>
-          </button>
-          {/* Mounted only while open: the cards poll the box and the portal. */}
-          {open && (
-            <div id="cloud-providers-optional-body" className="px-4 pb-4 space-y-5">
-              <CloudRecommendContext.Provider value={false}>{children}</CloudRecommendContext.Provider>
-            </div>
-          )}
-        </div>
+        // In the page only while open: what is in it asks the box and the portal.
+        <Fold title={t("cloudProviders.optionalSection")} open={open} onToggle={setOpen} testId="cloud-providers-optional" buttonTestId="cloud-providers-optional-toggle" panelId="cloud-providers-optional-body">
+          <div className="k-pad set-stack"><CloudRecommendContext.Provider value={false}>{children}</CloudRecommendContext.Provider></div>
+        </Fold>
       )}
       {hideSwitch}
-    </>
+    </InKit>
   );
 }
 

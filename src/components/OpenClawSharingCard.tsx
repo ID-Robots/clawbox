@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { useT } from "@/lib/i18n";
+import { Note, Pad, Row, Section, Switch } from "./kit";
 
 // The route's shape, declared here rather than imported, like PathGuardPanel:
 // a client component stays a fetch away from the server graph behind it.
@@ -71,42 +72,15 @@ export default function OpenClawSharingCard() {
   if (!status || !status.canChange || !status.available) return null;
 
   return (
-    <div className="rounded-xl border border-white/10 p-4" data-testid="openclaw-sharing">
-      <div className="flex items-start gap-3">
-        <span className="flex-1 min-w-0">
-          <h4 className="text-sm font-semibold text-white">{t("users.shareOpenclaw.title")}</h4>
-          <p className="text-xs text-white/60 mt-1 leading-relaxed">{t("users.shareOpenclaw.hint")}</p>
-          <span
-            className={`block text-xs font-medium mt-2 ${status.shared ? "text-[var(--amber-ink)]" : "text-white/70"}`}
-            data-testid="openclaw-sharing-state"
-          >
-            {t(status.shared ? "users.shareOpenclaw.on" : "users.shareOpenclaw.off")}
-          </span>
-          <span className="block text-[11px] text-white/45 mt-1 leading-relaxed">{t("users.shareOpenclaw.applies")}</span>
-          {failed !== null && (
-            <span className="block text-[11px] text-[var(--amber-ink)] mt-1" role="alert" data-testid="openclaw-sharing-failed">
-              {t("users.shareOpenclaw.failed")}
-              {failed ? ` ${failed}` : ""}
-            </span>
-          )}
-        </span>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={status.shared}
-          aria-label={t("users.shareOpenclaw.title")}
-          aria-busy={busy}
-          disabled={busy}
-          data-testid="openclaw-sharing-switch"
-          onClick={() => void toggle(!status.shared)}
-          className={`relative shrink-0 w-11 h-6 rounded-full transition-colors disabled:opacity-50 ${status.shared ? "bg-[var(--coral-bright)]" : "bg-white/15"}`}
-        >
-          <span
-            className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all ${status.shared ? "left-[22px]" : "left-0.5"}`}
-            aria-hidden="true"
-          />
-        </button>
-      </div>
-    </div>
+    <Section testId="openclaw-sharing">
+      <Row label={t("users.shareOpenclaw.title")} help={t("users.shareOpenclaw.hint")}>
+        <Switch on={status.shared} label={t("users.shareOpenclaw.title")} busy={busy} testId="openclaw-sharing-switch" onChange={(shared) => void toggle(shared)} />
+      </Row>
+      <Pad>
+        <p className="k-small" data-testid="openclaw-sharing-state">{t(status.shared ? "users.shareOpenclaw.on" : "users.shareOpenclaw.off")}</p>
+        <p className="k-small">{t("users.shareOpenclaw.applies")}</p>
+        {failed !== null && <Note tone="bad" testId="openclaw-sharing-failed">{t("users.shareOpenclaw.failed")}{failed ? ` ${failed}` : ""}</Note>}
+      </Pad>
+    </Section>
   );
 }

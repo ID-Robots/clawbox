@@ -2,6 +2,7 @@
 
 import { useCallback, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Button, ButtonLink, Dialog, useInKit } from "@/components/kit";
 import { useT } from "@/lib/i18n";
 import { useModalDialog } from "@/hooks/useModalDialog";
 import { CLAWBOX_BUY_URL } from "@/lib/trial-banner";
@@ -29,7 +30,24 @@ const WHY_KEYS: Record<RealClawBoxOnlyFeature, string> = {
   device: "desktop.trial.onlyRealDevice",
 };
 
-export function RealClawBoxOnlyDialog({ feature, onClose }: { feature: RealClawBoxOnlyFeature; onClose: () => void }) {
+interface RealOnlyProps { feature: RealClawBoxOnlyFeature; onClose: () => void }
+
+export function RealClawBoxOnlyDialog(props: RealOnlyProps) {
+  return useInKit() ? <InSettings {...props} /> : <OnDesktop {...props} />;
+}
+
+function InSettings({ feature, onClose }: RealOnlyProps) {
+  const { t } = useT();
+  const whyId = useId();
+  return (
+    <Dialog open over onClose={onClose} testId="real-clawbox-only-dialog" describedBy={whyId} data={{ "data-feature": feature }} title={t("desktop.trial.onlyRealTitle")}
+      actions={<><Button onClick={onClose} testId="real-clawbox-only-close">{t("desktop.trial.close")}</Button><ButtonLink kind="main" href={CLAWBOX_BUY_URL} testId="real-clawbox-only-buy">{t("desktop.trial.getClawBox")}</ButtonLink></>}>
+      <p id={whyId}>{t(WHY_KEYS[feature])}</p>
+    </Dialog>
+  );
+}
+
+function OnDesktop({ feature, onClose }: RealOnlyProps) {
   const { t } = useT();
   const panelRef = useModalDialog<HTMLDivElement>({ onClose });
   const titleId = useId();

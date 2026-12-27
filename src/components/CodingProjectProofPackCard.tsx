@@ -28,7 +28,7 @@ import {
   type ProofPublishMode,
 } from "@/lib/coding-proof-pack";
 import { MAX_FINISH_STEP_COMMAND_CHARS } from "@/lib/coding-finish-steps";
-import { BTN_QUIET, BTN_SECONDARY, FIELD, INSET_SURFACE, SEGMENTED_TRACK, SEGMENT_OFF, SEGMENT_ON } from "./coding-agent-ui";
+import { Button, Buttons, Field, Fold, Note, Segments, Status } from "./kit";
 
 interface View {
   publish: ProofPublishMode;
@@ -41,7 +41,6 @@ interface View {
 }
 
 const SETTINGS = "/setup-api/coding-agent/settings";
-const INPUT = `${FIELD} w-full font-mono text-[11px]`;
 
 function num(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
@@ -53,6 +52,7 @@ export default function CodingProjectProofPackCard({ project, kind }: { project:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hidden, setHidden] = useState(false);
+  const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<{ command: string; timeout: string } | null>(null);
   // A read that started for another project must not paint over this one.
   const scope = useRef(0);
@@ -132,156 +132,67 @@ export default function CodingProjectProofPackCard({ project, kind }: { project:
     : mode === "detailed" ? tr("codingAgent.projectProof.publishDetailed", "Detailed")
       : tr("codingAgent.projectProof.publishNone", "Nothing");
 
+  const screensWord = (on: boolean) => on ? tr("codingAgent.projectProof.on", "On") : tr("codingAgent.projectProof.off", "Off");
   return (
-    <details
-      className={`mt-2 ${INSET_SURFACE} px-3 py-1.5 text-[11px]`}
-      data-testid="coding-project-proof-pack"
-      onToggle={(e) => { if ((e.currentTarget as HTMLDetailsElement).open && !view) void load(); }}
+    <Fold
+      icon="verified" title={tr("codingAgent.projectProof.title", "Proof pack")} testId="coding-project-proof-pack" buttonTestId="coding-project-proof-pack-open"
+      about={view ? <span data-testid="coding-project-proof-pack-state">{publishWord(view.publish)}{" · "}{view.screens ? tr("codingAgent.projectProof.screensOn", "screenshots on") : tr("codingAgent.projectProof.screensOff", "screenshots off")}</span> : undefined}
+      open={open} onToggle={(next) => { setOpen(next); if (next && !view) void load(); }}
     >
-      <summary className="cursor-pointer select-none flex items-center gap-2 text-[var(--text-muted)]">
-        <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">verified</span>
-        <span className="text-[var(--text-secondary)]">{tr("codingAgent.projectProof.title", "Proof pack")}</span>
-        {view && (
-          <span data-testid="coding-project-proof-pack-state">
-            {publishWord(view.publish)}
-            {" · "}
-            {view.screens ? tr("codingAgent.projectProof.screensOn", "screenshots on") : tr("codingAgent.projectProof.screensOff", "screenshots off")}
-          </span>
-        )}
-      </summary>
-      <div className="mt-2 space-y-2.5">
-        <p className="text-[var(--text-muted)] leading-relaxed">
+      <div className="co-fold">
+        <p className="k-small">
           {tr(
             "codingAgent.projectProof.hint",
             "What the box keeps of every finished run here, on the run's page: the finish steps' and acceptance checks' results, the diff, screenshots of the pages it changed and your own proof command's output.",
           )}
         </p>
-        {!view && !error && <p className="text-[var(--text-muted)]">…</p>}
-        {!view && error && (
-          <button type="button" onClick={() => void load()} data-testid="coding-project-proof-pack-retry" className={BTN_SECONDARY}>
-            <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">refresh</span>
-            {tr("retry", "Retry")}
-          </button>
-        )}
+        {!view && !error && <Status tone="busy">{tr("codingAgent.app.reading", "Reading…")}</Status>}
+        {!view && error && <Note tone="bad" testId="coding-project-proof-pack-error" action={<Button small icon="refresh" onClick={() => void load()} testId="coding-project-proof-pack-retry">{tr("retry", "Retry")}</Button>}>{error}</Note>}
         {view && (
           <>
-            <div className="space-y-1">
-              <p className="text-[var(--text-secondary)]">{tr("codingAgent.projectProof.publishLabel", "On pull requests")}</p>
-              <div className={SEGMENTED_TRACK} role="group" aria-label={tr("codingAgent.projectProof.publishLabel", "On pull requests")}>
-                {PROOF_PUBLISH_MODES.map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    disabled={busy}
-                    aria-pressed={view.publish === mode}
-                    onClick={() => { if (view.publish !== mode) void save({ publish: mode }); }}
-                    data-testid={`coding-project-proof-publish-${mode}`}
-                    className={view.publish === mode ? SEGMENT_ON : SEGMENT_OFF}
-                  >
-                    {publishWord(mode)}
-                  </button>
-                ))}
-              </div>
-              <p className="text-[var(--text-muted)] leading-relaxed">
+            <div className="co-answer">
+              <strong>{tr("codingAgent.projectProof.publishLabel", "On pull requests")}</strong>
+              <Segments label={tr("codingAgent.projectProof.publishLabel", "On pull requests")} value={view.publish} disabled={busy} onPick={(mode) => { if (view.publish !== mode) void save({ publish: mode }); }}
+                options={PROOF_PUBLISH_MODES.map((mode) => ({ id: mode, label: publishWord(mode), testId: `coding-project-proof-publish-${mode}` }))} />
+              <p className="k-small">
                 {tr(
                   "codingAgent.projectProof.publishHint",
                   "Only the public-safe part is ever published: no local paths, host names, tokens or raw logs. The default is the safe summary.",
                 )}
               </p>
             </div>
-            <div className="space-y-1">
-              <p className="text-[var(--text-secondary)]">{tr("codingAgent.projectProof.screensLabel", "Screenshots")}</p>
-              <div className={SEGMENTED_TRACK} role="group" aria-label={tr("codingAgent.projectProof.screensLabel", "Screenshots")}>
-                {[true, false].map((on) => (
-                  <button
-                    key={String(on)}
-                    type="button"
-                    disabled={busy}
-                    aria-pressed={view.screens === on}
-                    onClick={() => { if (view.screens !== on) void save({ screens: on }); }}
-                    data-testid={`coding-project-proof-screens-${on ? "on" : "off"}`}
-                    className={view.screens === on ? SEGMENT_ON : SEGMENT_OFF}
-                  >
-                    {on ? tr("codingAgent.projectProof.on", "On") : tr("codingAgent.projectProof.off", "Off")}
-                  </button>
-                ))}
-              </div>
-              <p className="text-[var(--text-muted)] leading-relaxed">
-                {tr("codingAgent.projectProof.screensHint", "The box serves the project and photographs the pages a run's changes touched, when it can; when it cannot, the pack says why.")}
-              </p>
+            <div className="co-answer">
+              <strong>{tr("codingAgent.projectProof.screensLabel", "Screenshots")}</strong>
+              <Segments label={tr("codingAgent.projectProof.screensLabel", "Screenshots")} value={view.screens ? "on" : "off"} disabled={busy} onPick={(id) => { if (view.screens !== (id === "on")) void save({ screens: id === "on" }); }}
+                options={(["on", "off"] as const).map((id) => ({ id, label: screensWord(id === "on"), testId: `coding-project-proof-screens-${id}` }))} />
+              <p className="k-small">{tr("codingAgent.projectProof.screensHint", "The box serves the project and photographs the pages a run's changes touched, when it can; when it cannot, the pack says why.")}</p>
             </div>
-            <div className="space-y-1" data-testid="coding-project-proof-command">
-              <div className="flex items-center gap-2">
-                <p className="text-[var(--text-secondary)]">{tr("codingAgent.projectProof.commandLabel", "Custom proof command")}</p>
-                {!editing && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => setEditing({ command: view.command ?? "", timeout: String(view.timeoutSec) })}
-                    data-testid="coding-project-proof-command-change"
-                    className={`${BTN_QUIET} ml-auto`}
-                  >
-                    {tr("codingAgent.projectProof.change", "Change")}
-                  </button>
-                )}
-              </div>
+            <div className="co-answer" data-testid="coding-project-proof-command">
+              <strong>{tr("codingAgent.projectProof.commandLabel", "Custom proof command")}</strong>
               {!editing && (
                 <>
                   {view.command
-                    ? <code className="block font-mono text-[var(--text-primary)] break-all" data-testid="coding-project-proof-command-text">{view.command}</code>
-                    : <p className="text-[var(--text-muted)] italic" data-testid="coding-project-proof-command-none">{tr("codingAgent.projectProof.noCommand", "None")}</p>}
-                  <p className="text-[var(--text-muted)]" data-testid="coding-project-proof-timeout">
-                    {tr("codingAgent.projectProof.timeLimit", "Time limit: {seconds} s", { seconds: view.timeoutSec })}
-                  </p>
+                    ? <code className="k-mono" data-testid="coding-project-proof-command-text">{view.command}</code>
+                    : <p className="k-small" data-testid="coding-project-proof-command-none">{tr("codingAgent.projectProof.noCommand", "None")}</p>}
+                  <p className="k-small" data-testid="coding-project-proof-timeout">{tr("codingAgent.projectProof.timeLimit", "Time limit: {seconds} s", { seconds: view.timeoutSec })}</p>
+                  <Button small icon="edit" disabled={busy} onClick={() => setEditing({ command: view.command ?? "", timeout: String(view.timeoutSec) })} testId="coding-project-proof-command-change">{tr("codingAgent.projectProof.change", "Change")}</Button>
                 </>
               )}
               {editing && (
-                <div className="space-y-1.5">
-                  <input
-                    value={editing.command}
-                    maxLength={view.maxCommandChars}
-                    onChange={(e) => setEditing({ ...editing, command: e.target.value })}
-                    placeholder={tr("codingAgent.projectProof.commandField", "Command")}
-                    aria-label={tr("codingAgent.projectProof.commandField", "Command")}
-                    data-testid="coding-project-proof-command-input"
-                    className={INPUT}
+                <>
+                  <Field label={tr("codingAgent.projectProof.commandField", "Command")} value={editing.command} maxLength={view.maxCommandChars} onChange={(e) => setEditing({ ...editing, command: e.target.value })} testId="coding-project-proof-command-input" />
+                  <Field
+                    label={tr("codingAgent.projectProof.timeoutField", "Time limit in seconds ({min}–{max})", { min: view.minTimeoutSec, max: view.maxTimeoutSec })}
+                    type="number" inputMode="numeric" min={view.minTimeoutSec} max={view.maxTimeoutSec} step={1} value={editing.timeout} onChange={(e) => setEditing({ ...editing, timeout: e.target.value })} testId="coding-project-proof-timeout-input"
                   />
-                  <label className="block text-[var(--text-muted)]">
-                    {tr("codingAgent.projectProof.timeoutField", "Time limit in seconds ({min}–{max})", { min: view.minTimeoutSec, max: view.maxTimeoutSec })}
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      min={view.minTimeoutSec}
-                      max={view.maxTimeoutSec}
-                      step={1}
-                      value={editing.timeout}
-                      onChange={(e) => setEditing({ ...editing, timeout: e.target.value })}
-                      data-testid="coding-project-proof-timeout-input"
-                      className={`${INPUT} mt-0.5 max-w-[8rem]`}
-                    />
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    <button type="button" disabled={busy} onClick={() => void saveEdit()} data-testid="coding-project-proof-command-save" className={BTN_SECONDARY}>
-                      {tr("codingAgent.projectProof.save", "Save")}
-                    </button>
-                    <button type="button" onClick={() => setEditing(null)} data-testid="coding-project-proof-command-cancel" className={BTN_QUIET}>
-                      {tr("codingAgent.projectProof.cancel", "Cancel")}
-                    </button>
-                    {view.command && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void save({ command: null }).then((ok) => { if (ok) setEditing(null); })}
-                        data-testid="coding-project-proof-command-remove"
-                        className="text-red-300 hover:underline disabled:opacity-50"
-                      >
-                        {tr("codingAgent.projectProof.remove", "Remove command")}
-                      </button>
-                    )}
-                  </div>
-                </div>
+                  <Buttons>
+                    <Button small busy={busy} onClick={() => void saveEdit()} testId="coding-project-proof-command-save">{tr("codingAgent.projectProof.save", "Save")}</Button>
+                    <Button small kind="quiet" onClick={() => setEditing(null)} testId="coding-project-proof-command-cancel">{tr("codingAgent.projectProof.cancel", "Cancel")}</Button>
+                    {view.command && <Button small kind="quiet" tone="bad" disabled={busy} onClick={() => void save({ command: null }).then((ok) => { if (ok) setEditing(null); })} testId="coding-project-proof-command-remove">{tr("codingAgent.projectProof.remove", "Remove command")}</Button>}
+                  </Buttons>
+                </>
               )}
-              <p className="text-[var(--text-muted)] leading-relaxed">
+              <p className="k-small">
                 {tr(
                   "codingAgent.projectProof.commandHint",
                   "Runs once in the run's folder after the run is over, in the finish steps' sandbox, within its time limit. Files it writes to $CLAWBOX_PROOF_DIR are attached to the pack. It never fails the run.",
@@ -290,8 +201,8 @@ export default function CodingProjectProofPackCard({ project, kind }: { project:
             </div>
           </>
         )}
-        {error && view && <p className="text-red-300" role="alert" data-testid="coding-project-proof-pack-error">{error}</p>}
+        {error && view && <Note tone="bad" testId="coding-project-proof-pack-error">{error}</Note>}
       </div>
-    </details>
+    </Fold>
   );
 }
