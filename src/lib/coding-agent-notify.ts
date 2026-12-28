@@ -768,10 +768,10 @@ async function notifyOriginChat(run: CodingRun, help = false): Promise<boolean> 
   try {
     if (!CHAT_NOTICE_STATUSES.has(run.status)) return false;
     const ending = help ? `gave_up@${run.capWake?.at ?? run.completedAt ?? 0}` : endingOf(run);
-    const harness = await getActiveHarness();
-    if (help && kvGet(`${CHAT_NOTICE_KEY_PREFIX}${run.id}`) === null) recordRunChatOrigin(run.id, { harness, key: null, at: Date.now() });
+    if (help && kvGet(`${CHAT_NOTICE_KEY_PREFIX}${run.id}`) === null) recordRunChatOrigin(run.id, { harness: await getActiveHarness(), key: null, at: Date.now() });
     const claimed = claimChatNotice(run.id, ending);
     if (!claimed) return false;
+    const harness = await getActiveHarness();
     const origin = help && claimed.harness !== harness ? { ...claimed, harness, key: null } : claimed;
     if (harness !== origin.harness) {
       console.info(`[coding-agent] ${run.id} was asked for from a ${origin.harness} chat and the box now runs ${harness}; chat notice not sent`);
