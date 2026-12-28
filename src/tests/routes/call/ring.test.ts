@@ -184,13 +184,13 @@ describe("what comes of it", () => {
   });
 
   it("does not say the text is in the chat when it is not, and puts it there once the gateway is back", async () => {
-    inject.mockRejectedValueOnce(new Unavailable("starting"));
+    inject.mockRejectedValueOnce(new Unavailable("starting")).mockRejectedValueOnce(new Unavailable("starting"));
     await reply(await ringId(), "later");
     await pass();
     expect(await state()).toMatchObject({ last: { inChat: false } });
     // Nobody has a page open.
-    await pass(61_000);
-    expect(inject).toHaveBeenCalledTimes(2);
+    await pass(130_000);
+    expect(inject).toHaveBeenCalledTimes(3);
     expect(await state()).toMatchObject({ last: { inChat: true } });
   });
 
