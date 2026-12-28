@@ -118,16 +118,43 @@ export class Scrollback {
 }
 
 /**
- * The line at a shell's prompt: words stand there unsent; the next key is text,
- * whatever it does otherwise.
- *
- * @typedef {{ words: boolean, literal: boolean }} Prompt
+ * What bash runs before each prompt of its own, and never before the `> ` of an
+ * unfinished command or while anything runs, a builtin such as `read` too: it
+ * prints the mark a terminal knows as the start of a prompt, which shows nothing.
  */
+export const PROMPT_COMMAND = String.raw`printf '\033]133;A\007'`;
+const PROMPT_MARK = "\x1b]133;A\x07";
+/** What bash prints as it takes a line, one typed ahead too (the end of bracketed paste). */
+const LINE_TAKEN = "\x1b[?2004l";
+
+/**
+ * The line at a shell's prompt: words stand there unsent; the next key is text,
+ * whatever it does otherwise; a line was sent and the shell has not been back at
+ * its prompt since; the end of its output, for a mark that comes in two pieces.
+ *
+ * @typedef {{ words: boolean, literal: boolean, sent: boolean, tail: string }} Prompt
+ */
+
+/**
+ * The prompt after more output. A shell that gives no mark (zsh, one whose own
+ * settings replace PROMPT_COMMAND) is not known to be back once a line was sent.
+ *
+ * @param {Prompt} prompt
+ * @param {string} data
+ * @returns {Prompt}
+ */
+function shownAfter(prompt, data) {
+  const text = prompt.tail + data;
+  const mark = text.lastIndexOf(PROMPT_MARK);
+  const taken = text.lastIndexOf(LINE_TAKEN);
+  return { ...prompt, sent: mark === taken ? prompt.sent : taken > mark, tail: text.slice(1 - PROMPT_MARK.length) };
+}
 
 /**
  * The prompt after one more piece of input (TASK-4062): closing the window would
  * lose its words. Kept here because the shell, and the words in it, outlive the
- * page that typed them. Only Enter and Ctrl+C count as emptying it. Everything
+ * page that typed them. Only Enter and Ctrl+C count as emptying it, and what they
+ * sent may be half a command (`shownAfter`). Everything
  * else may leave words behind, so this says yes too often rather than once too
  * seldom.
  *
@@ -135,9 +162,9 @@ export class Scrollback {
  * @param {string} data
  * @returns {Prompt}
  */
-export function unsentAfter({ words, literal }, data) {
+export function unsentAfter({ words, literal, sent, tail }, data) {
   // The line ends inside a bracketed paste send nothing.
-  if (data.includes("\x1b[200~")) return { words: true, literal: false };
+  if (data.includes("\x1b[200~")) return { words: true, literal: false, sent, tail };
   for (const key of data) {
     if (literal) {
       words = true;
@@ -146,9 +173,12 @@ export function unsentAfter({ words, literal }, data) {
       // Ctrl+V and Ctrl+Q quote the next key, and Alt sends its key after an
       // Escape: that Enter or Ctrl+C is not one. It may be in the next message.
       literal = true;
-    } else words = key !== "\r" && key !== "\x03";
+    } else {
+      words = key !== "\r" && key !== "\x03";
+      if (!words) sent = true;
+    }
   }
-  return { words, literal };
+  return { words, literal, sent, tail };
 }
 
 /**
@@ -290,7 +320,7 @@ export function createSessionRegistry(opts = {}) {
         claimed: false,
         clients: new Set(),
         scrollback: new Scrollback(scrollbackChars),
-        prompt: { words: false, literal: false },
+        prompt: { words: false, literal: false, sent: false, tail: "" },
         inputs: 0,
         exited: null,
         createdAt: now(),
@@ -300,6 +330,7 @@ export function createSessionRegistry(opts = {}) {
       sessions.set(session.id, session);
       pty.onData((data) => {
         if (!ephemeral) session.scrollback.append(data);
+        session.prompt = shownAfter(session.prompt, data);
         broadcast(session, { type: "output", data });
       });
       pty.onExit(({ exitCode }) => {
@@ -452,7 +483,7 @@ export function handleConnection(registry, ws, { owner, params, spawn, log = () 
       if (!session || String(session.inputs) !== inputs || session.prompt.words) return false;
       if (session.exited) return true;
       const { taker, jobs } = foreground(session.pty);
-      return taker === "shell" && !jobs;
+      return taker === "shell" && !jobs && !session.prompt.sent;
     });
     if (idle) {
       for (const { session } of asked) {
@@ -548,7 +579,7 @@ export function handleConnection(registry, ws, { owner, params, spawn, log = () 
         // asker's, handed back so it can tell its answers apart.
         const id = Number.isSafeInteger(msg.id) ? msg.id : null;
         const { taker, name, jobs } = foreground(session.pty);
-        client.send(JSON.stringify({ type: "foreground", id, taker, name, jobs, unsent: session.prompt.words, inputs: session.inputs }));
+        client.send(JSON.stringify({ type: "foreground", id, taker, name, jobs: jobs || session.prompt.sent || undefined, unsent: session.prompt.words, inputs: session.inputs }));
       }
     } catch (err) {
       // A write to a PTY that is exiting under us.

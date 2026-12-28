@@ -53,7 +53,7 @@ export interface DeskControls {
   minimizeWindow: (id: string) => void;
   closeWindow: (id: string) => void;
   /** Returns the ask's number, for `askDone`. */
-  askWindow: (id: string, to: WindowAsk["to"], at?: WindowAsk["at"]) => number;
+  askWindow: (id: string, to: WindowAsk["to"], at?: WindowAsk["at"], sized?: boolean) => number;
   chat: { open: boolean; zIndex: number; control: ChatControl | null; show: () => void; close: () => void };
   /** Chat tabs in windows of their own. */
   chatWindows: { session: string; title: string; zIndex: number; control: ChatControl | null }[];
@@ -540,9 +540,9 @@ async function frontWindow(win: DeskWindow, read: () => DeskControls): Promise<s
   return `${win.title} is in front.`;
 }
 
-async function ask(win: DeskWindow, to: WindowAsk["to"], at: WindowAsk["at"], read: () => DeskControls): Promise<string> {
+async function ask(win: DeskWindow, to: WindowAsk["to"], at: WindowAsk["at"], read: () => DeskControls, sized = false): Promise<string> {
   read().showWindow(win.id);
-  const n = read().askWindow(win.id, to, at);
+  const n = read().askWindow(win.id, to, at, sized);
   if (!await until(() => { const now = again(read, win.id); return !!now && !now.minimized && now.askDone === n; })) throw new Refusal("not_possible", `${win.title} did not move.`);
   return windowNow(again(read, win.id) ?? win);
 }
@@ -585,7 +585,7 @@ async function placeWindow(win: DeskWindow, command: DesktopCommand, read: () =>
   // All of it on the monitor, not only its title bar.
   const x = Math.max(room.x, Math.min(corner.x, room.x + room.width - size.width));
   const y = Math.max(room.y, Math.min(corner.y, room.y + room.height - size.height));
-  return ask(win, { x, y, ...size }, undefined, read);
+  return ask(win, { x, y, ...size }, undefined, read, !!command.size);
 }
 
 async function minimize(win: DeskWindow, read: () => DeskControls): Promise<string> {

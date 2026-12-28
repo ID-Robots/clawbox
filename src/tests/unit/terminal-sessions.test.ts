@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 /**
  * Terminal sessions that outlive the page (TASK-1306, scripts/terminal-sessions.mjs):
  * a shell keeps running when its socket goes, a later socket reattaches by id
@@ -11,6 +13,7 @@ import {
   createSessionRegistry,
   envInt,
   handleConnection,
+  PROMPT_COMMAND,
 } from "../../../scripts/terminal-sessions.mjs";
 
 class FakePty {
@@ -402,6 +405,17 @@ describe("the `foreground` question", () => {
   });
 });
 
+/** What bash prints: before its own prompt, and as it takes a line. */
+const MARK = "\x1b]133;A\x07";
+const TAKEN = "\x1b[?2004l";
+
+it("asks bash for that mark, the owner's and another user's alike", () => {
+  const printed = (command: string) => execFileSync("bash", ["-c", command], { encoding: "utf8" });
+  expect(printed(PROMPT_COMMAND)).toBe(MARK);
+  const helper = readFileSync("config/clawbox-user-helper.sh", "utf8").match(/^ {4}(PROMPT_COMMAND=.*) \\$/m)![1];
+  expect(printed(`${helper}; printf %s "$PROMPT_COMMAND"`)).toBe(PROMPT_COMMAND);
+});
+
 // TASK-4062: the assistant's close. Whatever its page was told before, the box
 // has the last word, on all of the window's sessions at once.
 describe("ending a window's sessions only while they are idle (end-idle=)", () => {
@@ -441,6 +455,7 @@ describe("ending a window's sessions only while they are idle (end-idle=)", () =
   it("ends all of them, one that has exited or is gone with the rest", () => {
     const { registry, ptys, ask, ids, told, type } = twoTabs();
     type(0, "ls\r");
+    ptys[0].emit(`ls\r\n${TAKEN}\rnotes.txt\r\n${MARK}\x1b[?2004h$ `);
     const ws = ask(`end-idle=${told()}`);
     expect(ws.types()).toEqual(["ended"]);
     expect(ws.closed).toBe(true);
@@ -451,6 +466,32 @@ describe("ending a window's sessions only while they are idle (end-idle=)", () =
     next.ptys[0].exit(0);
     expect(next.ask(`end-idle=${next.ids[0]}:,${ids[0]}:,${next.told().split(",")[1]}`).types()).toEqual(["ended"]);
     expect(next.registry.list()).toEqual([]);
+  });
+
+  // Enter empties the line, not the shell: it may wait for the rest of a command, or run a builtin nobody sees as a process.
+  it.each([
+    ["the shell has not been back at its prompt since a line was sent", ["echo 'draft\r"], [`${TAKEN}\r\x1b[?2004h> `], "busy"],
+    ["a line typed ahead was taken after the prompt", ["sleep 1\recho 'x\r"], [`${TAKEN}\r${MARK}\x1b[?2004h$ echo 'x\r\n${TAKEN}\r> `], "busy"],
+    ["the shell gives no mark at all", ["ls\r"], ["notes.txt\r\n% "], "busy"],
+    ["the unfinished command was dropped with Ctrl+C", ["echo 'draft\r", "\x03"], [`${TAKEN}\r> `, `^C${TAKEN}\r\r\n${MARK}$ `], "ended"],
+    ["the mark came in two pieces", ["ls\r"], [`${TAKEN}\r${MARK.slice(0, 5)}`, `${MARK.slice(5)}$ `], "ended"],
+  ])("when %s", (_when, typed, shown, answer) => {
+    const { ptys, ask, told, type } = twoTabs();
+    typed.forEach((data, i) => { type(0, data); ptys[0].emit(shown[i] ?? ""); });
+    shown.slice(typed.length).forEach((data) => ptys[0].emit(data));
+    const ws = ask(`end-idle=${told()}`);
+    expect(ws.types()).toEqual([answer]);
+    expect(ptys.map((pty) => pty.killed)).toEqual([answer === "ended", answer === "ended"]);
+  });
+
+  it("tells the page too that something may still run after a line was sent", () => {
+    const { ptys, ask, ids, type } = twoTabs();
+    const jobs = () => { const ws = ask(`session=${ids[0]}`); ws.message({ type: "foreground", id: 1 }); ws.close(); return ws.sent.at(-1)!.jobs; };
+    expect(jobs()).toBeUndefined();
+    type(0, "read -r answer\r");
+    expect(jobs()).toBe(true);
+    ptys[0].emit(MARK);
+    expect(jobs()).toBeUndefined();
   });
 
   it("ends nothing for a request that names no session, or something else beside one", () => {

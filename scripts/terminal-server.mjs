@@ -70,6 +70,7 @@ import {
   DEFAULT_MAX_DETACHED_PER_USER,
   DEFAULT_SCROLLBACK_CHARS,
   OWNER_KEY,
+  PROMPT_COMMAND,
   createSessionRegistry,
   envInt,
   handleConnection,
@@ -271,6 +272,7 @@ function spawnShell(asUser, requested) {
       PATH: process.env.PATH || "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       LANG: lang,
       POWERLEVEL9K_INSTANT_PROMPT: "quiet",
+      PROMPT_COMMAND,
       // The web server that starts this has no DISPLAY, so the shell has none
       // and xdg-open exits 3. scripts/terminal-display-env.mjs finds the one
       // the owner's Remote Desktop is on, or adds nothing at all.

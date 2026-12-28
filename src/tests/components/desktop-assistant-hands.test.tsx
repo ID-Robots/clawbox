@@ -6,6 +6,7 @@ import { ARRANGE_ACTIONS, type DesktopAction, type DesktopCommand, type DesktopL
 import { runDesktopCommand, type DeskControls } from "@/lib/desktop-hands";
 import { ANSWER_WAIT_MS, askDesktop, holdLine, resetDesktopLines, type LineHello } from "@/lib/desktop-line";
 import { setDeskScreens } from "@/lib/desktop-screens";
+import * as kv from "@/lib/client-kv";
 import { snapshotDesktop, type DesktopState } from "@/lib/desktop-state";
 import { resetMobileBackForTests } from "@/lib/mobile-back";
 import { FRAME_WORDS_REQUEST, FRAME_WORDS_RESULT } from "@/lib/screenshot/frame-capture";
@@ -479,6 +480,17 @@ describe("windows, from the assistant", () => {
     expect(await did({ action: "minimize_all" })).toBe("4 windows are minimized.");
     expect((await look()).windows.every((one) => one.state === "minimized")).toBe(true);
     expect(await did({ action: "minimize_all" })).toBe("No window was open on the desktop.");
+  });
+
+  it("remembers a size it was asked for, not a column of an arrangement", async () => {
+    await desktop();
+    await did({ action: "open", target: "files" });
+    await did({ action: "window_place", target: "files", size: "700x500" });
+    const kept = () => kv.getJSON("clawbox-winsize-files");
+    expect(kept()).toEqual({ width: 700, height: 500 });
+    await did({ action: "side_by_side", target: "files,settings,terminal" });
+    expect(box(win("files")).width).toBeLessThan(600);
+    expect(kept()).toEqual({ width: 700, height: 500 });
   });
 
   it("arranges the app of that name, not a window whose title only has the name in it; that one is the last resort", async () => {

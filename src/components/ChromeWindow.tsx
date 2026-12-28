@@ -86,6 +86,8 @@ export interface WindowAsk {
   to: "maximized" | "restored" | Exclude<SnapZone, null> | WindowRect;
   /** A point on the monitor meant; without one, the monitor the window is on. */
   at?: { x: number; y: number };
+  /** The size was asked for, not only what an arrangement came to: remembered for the app, as one dragged is. */
+  sized?: boolean;
 }
 
 export interface WindowMode {
@@ -773,8 +775,7 @@ function ChromeWindow({
     } else {
       const fitted = fitPlacedWindow(ask.to);
       next = { ...fitted, ...clampWindowPosition({ ...ask.to, ...fitted }) };
-      // A size asked for is remembered for the app, as one dragged is.
-      if (appId && (fitted.width !== free.width || fitted.height !== free.height)) kv.setJSON(`clawbox-winsize-${appId}`, fitted);
+      if (ask.sized && appId && (fitted.width !== free.width || fitted.height !== free.height)) kv.setJSON(`clawbox-winsize-${appId}`, fitted);
     }
     const full = ask.to === "maximized";
     if (full || zone) prevSizeRef.current = free;

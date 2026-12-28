@@ -4381,9 +4381,9 @@ function ChromeDesktopInner() {
       },
       minimizeWindow,
       closeWindow,
-      askWindow: (id, to, at) => {
+      askWindow: (id, to, at, sized) => {
         const n = ++windowAskRef.current;
-        setOpenWindows((prev) => prev.map((w) => (w.id === id ? { ...w, ask: { n, to, at } } : w)));
+        setOpenWindows((prev) => prev.map((w) => (w.id === id ? { ...w, ask: { n, to, at, sized } } : w)));
         return n;
       },
       chat: {

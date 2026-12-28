@@ -34,7 +34,7 @@ const heldAnswers: (() => void)[] = [];
 let foregroundAsked = 0;
 /** What the box knows of each shell's prompt: it outlives the page. */
 const prompts = new Map<string, ReturnType<typeof unsentAfter>>();
-const EMPTY = { words: false, literal: false };
+const EMPTY = { words: false, literal: false, sent: false, tail: "" };
 const SAVED = "/home/clawbox/.cache/clawbox/terminal-paste/paste-20261011-193355-1a2b3c4d.png";
 
 interface FakeTerm {
