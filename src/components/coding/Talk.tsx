@@ -13,7 +13,7 @@ import { dispatchChatMessage } from "@/lib/ui-events";
 import CodingAgentDiagram, { AgentsMark, type DiagramSource } from "../CodingAgentDiagram";
 import { isTeamActive, type TeamView } from "../CodingTeamPage";
 import { Button, Buttons, Icon, Menu, Pad, Select, State, Tag } from "../kit";
-import { aboutJob, askedAbout, changeDesk, deskOf, isBig, isQuestion, newKey, turnsOf, useDesk, type Desk, type Plan, type Said as Spoken, type Turn, type Way } from "./desk";
+import { aboutJob, askedAbout, changeDesk, deskOf, isBig, isQuestion, newKey, planBack, turnsOf, useDesk, type Desk, type Plan, type Said as Spoken, type Turn, type Way } from "./desk";
 import { itemOfDecision, type Groups, type Item, type Work } from "./groups";
 import type { Project, Run } from "./model";
 import { tokens } from "./model";
@@ -134,7 +134,7 @@ function PassOn({ app, project, question }: { app: App; project: Project; questi
   return (
     <Buttons>
       {app.ask && <Button small icon="chat" onClick={() => dispatchChatMessage(buildProjectQuestionPrompt({ name: project.name, directory: project.directory }, question))} testId="coding-talk-ask-chat">{t("codingAgent.app.askChat")}</Button>}
-      <Button small kind="quiet" icon="smart_toy" onClick={() => changeDesk(project.directory, { plan: { text: question, pictures: [], as: "run" }, at: null })} testId="coding-talk-ask-agent">{t("codingAgent.app.askAgent")}</Button>
+      <Button small kind="quiet" icon="smart_toy" onClick={() => changeDesk(project.directory, (desk) => ({ ...planBack(desk), plan: { text: question, pictures: [], as: "run" }, at: null }))} testId="coding-talk-ask-agent">{t("codingAgent.app.askAgent")}</Button>
     </Buttons>
   );
 }
@@ -182,7 +182,7 @@ function PlanCard({ app, project, plan }: { app: App; project: Project; plan: Pl
   const board = { id: "plan", goal: plan.text, projectId: null, directory: project.directory, status: "queued", plannerRunId: null, tasks: [], log: [], alerts: 0, error: null, createdAt: 0, updatedAt: 0 } satisfies TeamView;
   const source: DiagramSource = team ? { kind: "team", team: board } : { kind: "run", run };
   const shape = shapeOf(source), before = ahead(app, project, plan.as);
-  const drop = () => changeDesk(project.directory, (desk) => ({ plan: null, ...(desk.text.trim() ? {} : { text: plan.text, pictures: plan.pictures, way: null }) }));
+  const drop = () => changeDesk(project.directory, (desk) => ({ ...planBack(desk), plan: null }));
   const start = async () => { setBusy(true); changeDesk(project.directory, { plan: null }); await begin(app, t, project, plan); };
   return (
     <section className="k-plate co-plan-card" aria-label={t("codingAgent.app.plan")} data-testid="coding-plan" data-as={plan.as}>
@@ -279,7 +279,7 @@ function Write({ app, project, here, groups, desk }: { app: App; project: Projec
 
   const clear = () => changeDesk(id, { text: "", pictures: [], way: null, at: null });
   const add = async (files: File[]) => { setTrouble(null); setTrouble(await addPictures(t, id, files)); };
-  const plan = () => { if (words && !stuck && starts) { changeDesk(id, { plan: { text: words, pictures, as: way === "team" || big ? "team" : "run" }, text: "", pictures: [], way: null, at: null }); } };
+  const plan = () => { if (words && !stuck && starts) { changeDesk(id, (was) => ({ text: "", pictures: [], way: null, at: null, ...planBack({ plan: was.plan, text: "", pictures: [] }), plan: { text: words, pictures, as: way === "team" || big ? "team" : "run" } })); } };
   const send = async () => {
     if (!words || stuck || busy) return;
     setTrouble(null);

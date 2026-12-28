@@ -33,6 +33,9 @@ export function changeDesk(id: string, to: Partial<Desk> | ((desk: Desk) => Part
   desks.set(id, { ...now, ...(typeof to === "function" ? to(now) : to) });
   for (const tell of heard) tell();
 }
+/** What a plan held, back in the box before what is written there: a plan gives way to another, or to none, and its words and pictures are nowhere else. */
+export const planBack = ({ plan, text, pictures }: Pick<Desk, "plan" | "text" | "pictures">): Partial<Desk> =>
+  (plan ? { text: [plan.text, text.trim()].filter(Boolean).join("\n\n"), pictures: [...plan.pictures, ...pictures], way: null } : {});
 export function clearDesks(): void { desks.clear(); for (const tell of heard) tell(); }
 const listen = (tell: () => void) => { heard.add(tell); return () => { heard.delete(tell); }; };
 export const useDesk = (id: string): Desk => useSyncExternalStore(listen, () => deskOf(id), () => EMPTY);

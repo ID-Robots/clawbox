@@ -188,6 +188,49 @@ describe("the message box: what is said there starts over the route that was alw
     expect(posted("run")).toEqual([]);
   });
 
+  it("loses no word of a plan that waits: another plan, a question passed on and Not now put what it held back in the box", async () => {
+    stubBox();
+    render(<CodingAgentApp />);
+    await open();
+    const first = "- Let people comment\n- Mail the owner", second = "- Count the visits\n- Draw them";
+    fireEvent.change(screen.getByTestId("coding-write-file"), { target: { files: [new File(["x"], "plan.png", { type: "image/png" })] } });
+    await waitFor(() => expect(within(screen.getByTestId("coding-write-pictures")).getByRole("listitem")).not.toHaveAttribute("aria-busy"));
+    write(first);
+    send();
+    expect(await screen.findByTestId("coding-plan")).toHaveTextContent("Mail the owner");
+    expect(screen.queryByTestId("coding-write-pictures")).toBeNull();
+    // Another one takes its place: the first is in the box again, its picture too.
+    write(second);
+    fireEvent.click(screen.getByTestId("coding-write-plan"));
+    expect(screen.getByTestId("coding-plan")).toHaveTextContent("Count the visits");
+    expect(box$()).toHaveValue(first);
+    expect(within(screen.getByTestId("coding-write-pictures")).getAllByRole("listitem")).toHaveLength(1);
+    // Not now, with something in the box: both are there.
+    fireEvent.click(screen.getByTestId("coding-plan-drop"));
+    expect(screen.queryByTestId("coding-plan")).toBeNull();
+    expect(box$()).toHaveValue(`${second}\n\n${first}`);
+    expect(within(screen.getByTestId("coding-write-pictures")).getAllByRole("listitem")).toHaveLength(1);
+    expect([...posted("run"), ...posted("team")]).toEqual([]);
+  });
+
+  it("puts a waiting plan back in the box when an agent is sent to find an answer instead", async () => {
+    stubBox();
+    render(<CodingAgentApp />);
+    await open();
+    write("Why is the header blue?");
+    send();
+    await talk().findByText(t("codingAgent.app.answerUnknown"));
+    const big = "- Let people comment\n- Mail the owner";
+    write(big);
+    send();
+    await screen.findByTestId("coding-plan");
+    write("Half a");
+    fireEvent.click(screen.getByTestId("coding-talk-ask-agent"));
+    expect(screen.getByTestId("coding-plan")).toHaveTextContent("Why is the header blue?");
+    expect(box$()).toHaveValue(`${big}\n\nHalf a`);
+    expect(posts).toEqual([]);
+  });
+
   it("gives a word to the run at work, chosen by hand or by its name, and starts nothing new", async () => {
     stubBox({ runs: [LIVE] });
     render(<CodingAgentApp />);
