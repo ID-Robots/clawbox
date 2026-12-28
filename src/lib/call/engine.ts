@@ -120,7 +120,7 @@ export const SPOKEN_TURN_NOTE = "[Said aloud by the owner in a voice call that i
  * another conversation, and this one has to know what the owner is answering.
  */
 export const spokenTurnFacts = (rangAbout?: string) => ({ ...SPOKEN_TURN_FACTS, ...(rangAbout ? { youRangTheOwnerAbout: fact(rangAbout) } : {}) });
-export const spokenTurnNote = (rangAbout?: string) => (rangAbout ? `${SPOKEN_TURN_NOTE}\n\n[You rang the owner, they answered, and you opened the call with: ${JSON.stringify(rangAbout)}]` : SPOKEN_TURN_NOTE);
+export const spokenTurnNote = (rangAbout?: string) => (rangAbout ? `${SPOKEN_TURN_NOTE}\n\n[You rang the owner, they answered, and you opened the call with: ${JSON.stringify(rangAbout)}. Asked what the call is about, answer from that line at once, without looking anything up first: while you work the owner cannot be heard.]` : SPOKEN_TURN_NOTE);
 /** At most 128 characters once quoted, or OpenClaw cuts it in the middle. */
 function fact(text: string): string {
   let kept = text;
