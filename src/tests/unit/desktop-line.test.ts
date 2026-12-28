@@ -77,6 +77,20 @@ describe("the desktops of this box", () => {
     await expect(again).resolves.toBeNull();
   });
 
+  it("does not call a desktop closed that is still busy with what it was asked", async () => {
+    const page = open(null, "desk-one");
+    const slow = askDesktop(null, { action: "grid" });
+    const handed = await page;
+    await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS);
+    await expect(slow).resolves.toEqual({ heard: false, reason: "no_answer" });
+    await vi.advanceTimersByTimeAsync(LINE_GRACE_MS + 1);
+    const next = askDesktop(null, { action: "look" });
+    const after = await open(null, "desk-one", { done: { id: handed!.id, result: did("Four windows.") } });
+    expect(after).toMatchObject({ command: { action: "look" } });
+    void open(null, "desk-one", { done: { id: after!.id, result: did("") } });
+    await expect(next).resolves.toMatchObject({ heard: true });
+  });
+
   it("hands a command again to a page that dropped the request it went out on", async () => {
     const page = open(null, "desk-one");
     const asked = askDesktop(null, { action: "chat_open" });

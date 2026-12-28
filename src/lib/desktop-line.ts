@@ -56,6 +56,8 @@ interface Desk extends DesktopSeen {
   asked: Waiting[];
   /** Answers the request the page is waiting on. */
   hand: ((command: HandedCommand | null) => void) | null;
+  /** It took a command and has not come back since: at work, not closed. */
+  working: boolean;
 }
 
 const key: unique symbol = Symbol.for("clawbox.desktop-line");
@@ -70,7 +72,7 @@ export function resetDesktopLines(): void {
 }
 
 function isOpen(desk: Desk): boolean {
-  return desk.hand !== null || desk.asked.length > 0 || Date.now() - desk.seenAt <= (desk.hidden ? HIDDEN_GRACE_MS : LINE_GRACE_MS);
+  return desk.hand !== null || desk.asked.length > 0 || Date.now() - desk.seenAt <= (desk.hidden || desk.working ? HIDDEN_GRACE_MS : LINE_GRACE_MS);
 }
 
 function openDesks(): Desk[] {
@@ -90,12 +92,12 @@ export function holdLine(user: string | null, hello: LineHello, signal: AbortSig
   if (desk && desk.user !== user) return Promise.resolve(null);
   if (!desk) {
     if (count >= MAX_DESKS) return Promise.resolve(null);
-    desk = { user, name: "", phone: false, hidden: false, usedAt: 0, seenAt: 0, asked: [], hand: null };
+    desk = { user, name: "", phone: false, hidden: false, usedAt: 0, seenAt: 0, asked: [], hand: null, working: false };
     book.desks.set(hello.desk, desk);
   }
   const mine = desk;
   const now = Date.now();
-  Object.assign(mine, { name: hello.name, phone: hello.phone, hidden: hello.hidden, usedAt: now - Math.max(0, hello.idleMs), seenAt: now });
+  Object.assign(mine, { name: hello.name, phone: hello.phone, hidden: hello.hidden, usedAt: now - Math.max(0, hello.idleMs), seenAt: now, working: false });
   if (hello.done) {
     const at = mine.asked.findIndex((waiting: Waiting) => waiting.id === hello.done?.id);
     if (at >= 0) mine.asked.splice(at, 1)[0].answer(hello.done.result);
@@ -104,7 +106,10 @@ export function holdLine(user: string | null, hello: LineHello, signal: AbortSig
   mine.hand?.(null);
   if (signal.aborted) return Promise.resolve(null);
   // Handed again when the page never heard it: it went out on a request the page had just given up.
-  if (mine.asked[0]) return Promise.resolve({ id: mine.asked[0].id, command: mine.asked[0].command });
+  if (mine.asked[0]) {
+    mine.working = true;
+    return Promise.resolve({ id: mine.asked[0].id, command: mine.asked[0].command });
+  }
   if (mine.hidden) return Promise.resolve(null);
   return new Promise((resolve) => {
     const hand = (command: HandedCommand | null) => {
@@ -112,6 +117,7 @@ export function holdLine(user: string | null, hello: LineHello, signal: AbortSig
       signal.removeEventListener("abort", gone);
       if (mine.hand === hand) mine.hand = null;
       mine.seenAt = Date.now();
+      mine.working = command !== null;
       resolve(command);
     };
     const gone = () => hand(null);
