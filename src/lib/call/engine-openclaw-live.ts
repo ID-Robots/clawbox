@@ -62,8 +62,13 @@ export function liveErrorCode(message: string, status?: number): CallErrorCode {
   return "network";
 }
 
-/** A line that was lost or not there yet, a 5xx, a gateway that is starting. A 4xx behind the gateway's 502 is a refusal. */
-const PASSING = /^(?:|timeout|peer|(?:no )?gateway|session\.closed|offer 5\d\d(?: \(5\d\d\))?)$|not connected|disconnect|connection (?:lost|closed)|request timeout|during gateway startup|warming|initializing|transport failed/i;
+/**
+ * A line that was lost or not there yet, a 5xx, a gateway on its way down or up:
+ * it says "session closed" to a call as it stops, and "not configured" for a few
+ * seconds after its start, before it has read the sign-in (measured on
+ * 2026.12.6). A 4xx behind the gateway's 502 is a refusal.
+ */
+const PASSING = /^(?:|timeout|peer|(?:no )?gateway|session\.closed|offer 5\d\d(?: \(5\d\d\))?)$|not connected|disconnected|session closed|request timeout|during gateway|gateway (?:starting|restarting|draining|shutting down)|warming|initializing|transport failed|voice provider "openai" is not configured/i;
 /** A failure that may be over in a moment. Whatever else the gateway or the provider said no to (a sign-in, a limit) is final. */
 export function liveMayRecover({ code, detail = "" }: { code: CallErrorCode; detail?: string }): boolean {
   return code === "network" && PASSING.test(detail);

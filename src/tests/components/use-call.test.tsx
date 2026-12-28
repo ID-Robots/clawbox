@@ -446,6 +446,8 @@ describe("on Automatic, a live call that does not connect", () => {
   it.each<[string, string, string]>([
     ["a sign-in the gateway cannot use", "The selected ChatGPT OAuth profile is missing its account id", "error"],
     ["a gateway that is still starting", "talk.client.create unavailable during gateway startup", "connecting"],
+    ["a gateway that is stopping", "Error: Realtime voice session closed", "connecting"],
+    ["a gateway that has not read the sign-in yet", 'Error: Realtime voice provider "openai" is not configured', "connecting"],
     ["a line that is not back yet", "Not connected", "connecting"],
   ])("goes by what the gateway says to the call itself: %s", async (_why, said, phase) => {
     const call = rig();
