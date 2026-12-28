@@ -51,6 +51,7 @@ import {
   forgetRunChatOrigin,
   GATEWAY_RETRY_DELAYS_MS,
   recordRunChatOrigin,
+  tellHermesDesktop,
 } from "@/lib/coding-agent-notify";
 import { kvGet, kvGetAll } from "@/lib/kv-store";
 import { noteDelegatedStep, tickDelegatedStepOnCard } from "@/lib/coding-run-progress-card";
@@ -634,6 +635,20 @@ describe("the notice, on Hermes", () => {
     await announceCodingAgent(run({ id: "run-second01" }));
     expect(error).toHaveBeenCalledWith(expect.stringContaining("run-second01 was not told"), expect.stringContaining("The assistant could not answer."));
     info.mockRestore();
+    error.mockRestore();
+  });
+
+  it("a turn that did not arrive, whose question cannot be put to the owner either, is logged and rejects nowhere (TASK-4088)", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: "no" }), { status: 502 }));
+    tellHermesDesktop("Stripe or PayPal?", "run-k3x9q2ab's message", () => { throw new Error("nothing left to ask"); });
+    await vi.waitFor(() => expect(error).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    process.off("unhandledRejection", unhandled);
+    expect(unhandled).not.toHaveBeenCalled();
+    expect(error.mock.calls.map((call) => call.join(" ")).join("\n")).toContain("nothing left to ask");
     error.mockRestore();
   });
 

@@ -14249,14 +14249,17 @@ export function noteAssistantAsked(runId: string, text: string, told: boolean): 
 /**
  * Hand what a run waits on the assistant for to the OWNER, as their card: the
  * questions it asked (those `due`), else its cap stop, `question` being what the
- * assistant wants decided. The assistant may still help; the run is not held. Throws
+ * assistant wants decided. At its cap that question goes first, and what the
+ * run asked before stays the assistant's to answer. The assistant may still help; the run is not held. Throws
  * when there is nothing to hand over, or the card could not be written.
  */
 export function askOwner(runId: string, question = "", due: (a: AssistantAsk) => boolean = () => true): CodingRun {
   const run = loadRuns().find((r) => r.id === runId);
   if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
   const unwritten = () => new CodingAgentError("not_ready", "The owner's decision inbox could not be written just now. Try once more in a minute.");
-  const asks = run.asks?.filter(due);
+  const stop = run.fixRounds?.stop;
+  const atCap = !!stop && !stop.ownerLeft && capStopIsAssistants(run);
+  const asks = question && atCap ? [] : run.asks?.filter(due);
   if (asks?.length) {
     const left = asks.filter((a) => openDecision(askDecision(run, a.text)) === null);
     run.asks = run.asks!.filter((a) => !asks.includes(a) || left.includes(a));
@@ -14264,8 +14267,7 @@ export function askOwner(runId: string, question = "", due: (a: AssistantAsk) =>
     if (left.length) throw unwritten();
     return cloneRun(run);
   }
-  const stop = run.fixRounds?.stop;
-  if (!stop || stop.ownerLeft || !capStopIsAssistants(run)) throw new CodingAgentError("invalid", `Run ${runId} waits on nothing the owner could be asked about.`);
+  if (!stop || !atCap) throw new CodingAgentError("invalid", `Run ${runId} waits on nothing the owner could be asked about.`);
   const before = run.helpRounds;
   run.helpRounds = addHelpRound(before, { at: Date.now(), open: stop.openPoint, guidance: redactForRun(runId, question), outcome: "owner" });
   // One card per change: this one says more than an alert that is already open.
@@ -14277,6 +14279,20 @@ export function askOwner(runId: string, question = "", due: (a: AssistantAsk) =>
   if (run.capWake) run.capWake = { ...run.capWake, owner: true };
   persist(true);
   return cloneRun(run);
+}
+
+/**
+ * What a run asked goes to the owner after the turn that carried it did not
+ * reach the assistant. Answered meanwhile, there is nothing left to ask. Never
+ * throws: what could not be written stays on the run, for the sweep to ask.
+ */
+export function askOwnerUndelivered(runId: string): void {
+  if (!loadRuns().find((r) => r.id === runId)?.asks?.length) return;
+  try {
+    askOwner(runId);
+  } catch (err) {
+    console.error(`[coding-agent] the owner could not be asked about ${runId}:`, err instanceof Error ? err.message : err);
+  }
 }
 
 function askDecision(run: CodingRun, text: string): OpenDecisionInput {
@@ -14291,7 +14307,8 @@ export const ASSISTANT_ANSWER_MS = 60 * 60_000;
 /**
  * What waits on the assistant never waits silently: a stop or a question it
  * did not act on in ASSISTANT_ANSWER_MS goes to the owner too, and at boot one
- * whose turn the restart cut off. A run nobody could tell any more is let go.
+ * whose turn the restart cut off. A run nobody could tell any more, or whose
+ * change is merged, is let go.
  */
 function askOwnerWhereUnanswered(boot = false): void {
   void import("@/lib/coding-team")
@@ -14309,7 +14326,7 @@ function askOwnerWhereUnanswered(boot = false): void {
       }
       const due = (a: AssistantAsk) => late(a.at) || (boot && !a.told);
       if (run.asks?.some(due)) {
-        if (runCanBeTold(run)) askOwner(run.id, "", due);
+        if (runCanBeTold(run) && run.pr?.phase !== "merged") askOwner(run.id, "", due);
         else {
           run.asks = [];
           persist(true);
@@ -20157,6 +20174,11 @@ export function stopRun(id: string): CodingRun {
   // OWNER's (cancelQueuedRun, behind the owner gate of the stop route).
   if (run.status === "queued") {
     throw new CodingAgentError("invalid", "That run is queued and has not started. Only the owner can cancel a queued run, from the Coding Agent app.");
+  }
+  // Stopped, it waits for no answer any more.
+  if (run.asks?.length) {
+    run.asks = [];
+    persist(true);
   }
   if (run.status === "paused") {
     // No process to signal — the pause already ended it. Stopping a paused

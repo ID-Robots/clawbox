@@ -94,7 +94,7 @@ export interface RunReportDeps {
   openDecision?: (input: OpenDecisionInput) => unknown;
   /** The assistant has the question: keep it on the run until it is answered (coding-agent.ts `noteAssistantAsked`). `sent` false: its turn is still on its way. */
   asked?: (runId: string, text: string, sent: boolean) => void;
-  /** The background turn that carried it did not arrive: the owner is asked (coding-agent.ts `askOwner`). */
+  /** The background turn that carried it did not arrive: the owner is asked (coding-agent.ts `askOwnerUndelivered`). */
   askOwner?: (runId: string) => unknown;
   /**
    * How many messages the owner or the assistant has sent the run so far

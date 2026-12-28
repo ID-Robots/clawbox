@@ -909,6 +909,19 @@ describe("the assistant helps a team its cap stopped (TASK-4088)", () => {
     expect(openEntries()).toEqual([]);
   });
 
+  it("helping never merges: a red pull request helped to green, or handed over, is left for the owner", async () => {
+    outcomes = [{ summary: PLAN }];
+    for (let n = 0; n < 4; n++) github.readPullRequest.mockResolvedValueOnce(RED);
+    github.readPullRequest.mockResolvedValue(GREEN);
+    const id = await start("Build it and open a PR");
+    expect((await askedAgain(id, 1)).pr).toMatchObject({ phase: "failed", merge: false });
+    await team.helpTeam(id, "Is the old browser still needed?", true);
+    await team.helpTeam(id, "The import is wrong.", false);
+    await until(() => settled(id) && team.getTeam(id)?.pr?.phase === "green", "the green pull request");
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+    expect(openEntries()).toEqual([expect.objectContaining({ kind: "merge", reason: "teamPrGreen" })]);
+  });
+
   it("never helps a team the owner stopped or took back", async () => {
     runner.getFixRoundsFor.mockResolvedValue(1);
     holdOpen.add("t1");

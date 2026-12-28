@@ -852,7 +852,10 @@ export async function deliverRunReport(runId: string, notice: { message: string;
 function tellHermesChat(key: string | null, notice: { message: string; display: string }, what: string, lost?: () => void): void {
   void sendHermesChatNotice(key ?? DESKTOP_TRANSCRIPT_KEY, notice).catch((err: unknown) => {
     console.error(`[coding-agent] ${what} did not reach the chat:`, err instanceof Error ? err.message : err);
-    lost?.();
+    // Nobody awaits this: what `lost` throws is said here, never an unhandled rejection.
+    try { lost?.(); } catch (failed) {
+      console.error(`[coding-agent] ${what} could not be put to the owner:`, failed instanceof Error ? failed.message : failed);
+    }
   });
 }
 

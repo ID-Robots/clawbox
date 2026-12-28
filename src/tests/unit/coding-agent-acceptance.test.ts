@@ -1986,6 +1986,36 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     expect((await entries()).map((e) => e.status)).toEqual(["closed"]);
   });
 
+  it("at the cap the assistant's own question goes to the owner, not one the run asked before, which stays its to answer (TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    lib.noteAssistantAsked(id, "Which colour?", true);
+    expect((await help(id, { askOwner: true, message: "Is /health still wanted?" })).status).toBe(200);
+    expect(await entries()).toEqual([expect.objectContaining({ reason: "fixRoundsOut", status: "open", tried: ["Is /health still wanted?"] })]);
+    expect(lib.getRun(id)).toMatchObject({ helpRounds: [{ guidance: "Is /health still wanted?", outcome: "owner" }], asks: [{ text: "Which colour?" }] });
+    // Stopped, it waits for no answer any more.
+    lib.stopRun(id);
+    expect(lib.getRun(id)?.asks ?? []).toEqual([]);
+  });
+
+  it("a question whose turn did not arrive goes to the owner unless it was answered meanwhile, and one that cannot be written stays on the run (TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    // Answered: nothing left to ask, and the cap stop is not asked in its place.
+    lib.askOwnerUndelivered(id);
+    expect(await entries()).toEqual([]);
+    lib.noteAssistantAsked(id, "Which colour?", false);
+    const file = path.join(root, "data", "coding-decisions.json");
+    fs.mkdirSync(file, { recursive: true });
+    lib.askOwnerUndelivered(id);
+    expect(lib.getRun(id)?.asks).toMatchObject([{ text: "Which colour?" }]);
+    fs.rmSync(file, { recursive: true });
+    lib.askOwnerUndelivered(id);
+    expect(await entries()).toEqual([expect.objectContaining({ reason: "runQuestion", ask: "Which colour?" })]);
+  });
+
   it.each([
     ["said there is nothing to fix", "The checker reads the wrong file; there is nothing to fix.", "assistant"],
     ["said a check cannot be met", "c2 cannot be met: this box has no network.", "assistant"],

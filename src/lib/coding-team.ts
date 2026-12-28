@@ -93,7 +93,7 @@ import {
   getTeamsPerProject,
   harnessStateDir,
   ASSISTANT_ANSWER_MS,
-  askOwner,
+  askOwnerUndelivered,
   closeStaleDecisions,
   isCodingAgentEnabled,
   listRuns,
@@ -2240,7 +2240,7 @@ export async function sendTeamMessage(input: TeamMessageInput): Promise<TeamMess
       }
     } else if (target === "owner_agent") {
       revisionBefore = runMessageRevision(fromRunId);
-      const posted = await postToOwnerAgent(teamId, sender, fromRunId, text, () => { lost = true; askOwner(fromRunId); });
+      const posted = await postToOwnerAgent(teamId, sender, fromRunId, text, () => { lost = true; askOwnerUndelivered(fromRunId); });
       if (posted.ok) sessionKey = posted.sessionKey;
       else undelivered = posted;
     }
@@ -2284,7 +2284,7 @@ export async function sendTeamMessage(input: TeamMessageInput): Promise<TeamMess
     delivered = false;
   } else if (waits) {
     noteAssistantAsked(fromRunId, text, !!sessionKey);
-    if (lost) askOwner(fromRunId);
+    if (lost) askOwnerUndelivered(fromRunId);
   }
 
   // …and on the sender's own feed, so its page shows what it said.

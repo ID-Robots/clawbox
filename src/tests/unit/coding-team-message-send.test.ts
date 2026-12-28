@@ -39,7 +39,7 @@ const runner = vi.hoisted(() => ({
   queueRunMessage: vi.fn(),
   noteTeamMessageSent: vi.fn(),
   noteAssistantAsked: vi.fn(),
-  askOwner: vi.fn(),
+  askOwnerUndelivered: vi.fn(),
   teamRoleModelMap: vi.fn(),
 }));
 vi.mock("@/lib/coding-agent", async (importOriginal) => {
@@ -222,9 +222,9 @@ describe("when the box cannot hand it on", () => {
     expect(gateway.gatewayWsChatSendMain).not.toHaveBeenCalled();
     expect(messagesOf(id).at(-1)?.payload).toEqual({ from: planner, to: "owner_agent", text: "Stripe or PayPal?" });
     expect(runner.noteAssistantAsked).toHaveBeenCalledWith(planner, "Stripe or PayPal?", false);
-    expect(runner.askOwner).not.toHaveBeenCalled();
+    expect(runner.askOwnerUndelivered).not.toHaveBeenCalled();
     (tellHermesDesktop.mock.calls[0] as unknown as [string, string, () => void])[2]();
-    expect(runner.askOwner).toHaveBeenCalledWith(planner);
+    expect(runner.askOwnerUndelivered).toHaveBeenCalledWith(planner);
   });
 
   it("asks the owner when there is no gateway session to post into: one inbox entry, recorded as undelivered (TASK-4088)", async () => {

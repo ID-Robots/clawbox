@@ -427,6 +427,21 @@ describe("a review loop that ends waiting on the owner", () => {
     await import("@/lib/coding-team");
   });
 
+  it("a question left on a run whose pull request is merged is over: the owner is not asked it an hour later (TASK-4088)", async () => {
+    await boot();
+    const rec = record() as Record<string, unknown>;
+    rec.pr = { ...(rec.pr as Record<string, unknown>), phase: "merged" };
+    rec.review = { ...(rec.review as Record<string, unknown>), state: "merged" };
+    rec.sessionId = "sess";
+    rec.asks = [{ text: "Which colour?", at: Date.now() - 61 * 60_000, told: true }];
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([rec]));
+    expect(lib.getRun(RUN_ID)?.asks).toHaveLength(1);
+    lib.watchStaleDecisions();
+    expect(open()).toEqual([]);
+    expect(lib.getRun(RUN_ID)?.asks ?? []).toEqual([]);
+    await import("@/lib/coding-team");
+  });
+
   it("a finish step's stop after the loop ENDED is answered by resuming the run, not by re-arming the loop (TASK-3449)", async () => {
     await boot();
     const rec = record({ round: 1, maxRounds: 2 }) as Record<string, unknown>;
