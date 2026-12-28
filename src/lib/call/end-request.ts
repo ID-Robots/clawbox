@@ -116,8 +116,9 @@ const NOT_RE = /(?<!\p{L})(?:don't|do not|not|never|не|недей|недейт
 
 /** Words that ask, however they are put, for the end of this call: not "close the window", and not "don't end the call". */
 export function speaksOfEndingCall(words: string): boolean {
-  const said = bare(words.normalize("NFC").toLowerCase().replace(LEADING_NO_RE, "").replace(/[’‘ʼ]/g, "'"));
-  return ENDING_RE.test(said) && CALL_RE.test(said) && !NOT_RE.test(said);
+  // One clause has to say it all: the "don't" of "I don't need anything else, you can disconnect us" belongs to another.
+  return words.normalize("NFC").toLowerCase().replace(/[’‘ʼ]/g, "'").split(/[.!?…,;:。！？、，；：\n]+/u).map(bare)
+    .some((clause) => ENDING_RE.test(clause) && CALL_RE.test(clause) && !NOT_RE.test(clause));
 }
 
 /**

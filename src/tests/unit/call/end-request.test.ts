@@ -64,6 +64,11 @@ describe("speaksOfEndingCall", () => {
     }
   });
 
+  it("hears it beside a sentence with a no about something else", () => {
+    for (const line of ["I don't need anything else. You can disconnect us now.", "No, I don't need anything else, please hang up.", "Не ми трябва друго, затвори разговора."]) expect(speaksOfEndingCall(line), line).toBe(true);
+    for (const line of ["I need nothing else. Don't end the call.", "Close the window, not the call."]) expect(speaksOfEndingCall(line), line).toBe(false);
+  });
+
   it("does not take a no for it, in any language", () => {
     for (const line of ["No, don't end the call.", "Do not hang up.", "Не затваряй разговора.", "Leg nicht auf.", "No cuelgue.", "Ne raccroche pas.", "Non riattaccare.", "Hang niet op.", "Lägg inte på.", "電話を切らないで。", "不要挂断电话。"]) {
       expect(speaksOfEndingCall(line), line).toBe(false);
