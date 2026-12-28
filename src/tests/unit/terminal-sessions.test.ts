@@ -16,6 +16,9 @@ import {
   PROMPT_COMMAND,
 } from "../../../scripts/terminal-sessions.mjs";
 
+// Starts a real bash, see test-timeout-hygiene.test.ts.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
 class FakePty {
   static next = 1000;
   pid = FakePty.next++;
