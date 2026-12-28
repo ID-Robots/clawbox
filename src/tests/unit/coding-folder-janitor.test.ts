@@ -269,6 +269,24 @@ describe("what is removed", () => {
     expect(plan.entries.map((e) => [path.basename(e.path), e.action])).toEqual([["alpha-copy-2", "trash"]]);
   });
 
+  it("never takes the owner's second checkout for a copy once the runs it knew it by moved to the older history (TASK-4084)", async () => {
+    const alpha = makeRepo("alpha", { remote: true });
+    // Named after its twin and left on a run branch: only its runs say it is a project of its own.
+    const second = path.join(projects, "alpha-two");
+    fs.cpSync(alpha, second, { recursive: true });
+    git(second, "checkout", "-q", "-b", "clawbox/team-abcd1234");
+    git(second, "push", "-q", "-u", "origin", "clawbox/team-abcd1234");
+    age(second, 30);
+    const tree = path.join(second, ".clawbox", "worktrees", "run-made1234");
+    const run = { id: "run-made1234", status: "gave_up", directory: tree, worktree: { path: tree, branch: "clawbox/run-made1234", base: "master", project: second, removed: true } };
+    stores.runs = [run];
+    expect((await janitor.planJanitorPass()).entries).toEqual([]);
+    const { writeOlderRun } = await import("@/lib/coding-run-history");
+    expect(writeOlderRun({ ...run, startedAt: 1 })).toBe(true);
+    stores.runs = [];
+    expect((await janitor.planJanitorPass()).entries).toEqual([]);
+  });
+
   it("prunes a worktree whose folder is already gone", async () => {
     const alpha = makeRepo("alpha");
     const gone = path.join(tmp, "tmpdir", "alpha-gone");

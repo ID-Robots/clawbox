@@ -7482,7 +7482,7 @@ export function getRun(id: string): CodingRun | null {
   const run = loadRuns().find((r) => r.id === id);
   if (run) return cloneRun(run);
   // An older run a history mode kept past the live thirty: its own file, read
-  // on demand. Settled by construction — nothing held ever leaves the list.
+  // on demand. Settled by construction — nothing at work ever leaves the list.
   const older = readOlderRun(id);
   return older ? cloneRun(older) : null;
 }
@@ -7505,6 +7505,27 @@ function readOlderRun(id: string): CodingRun | null {
   if (!RUN_ID_RE.test(id) || !hasOlderRuns()) return null;
   const raw = readOlderRunRecord(id);
   return isCodingRun(raw) && raw.id === id ? normalizeRun(raw) : null;
+}
+
+/**
+ * An older run that GAVE UP, back at the head of the live list: everything that
+ * carries a run on reads and writes its record there. The runs file holds it
+ * before its older file goes, so nothing in between can lose it; a runs file
+ * that could not be written refuses the resume and leaves it where it was.
+ */
+function recallOlderRun(id: string): void {
+  const list = loadRuns();
+  if (list.some((r) => r.id === id)) return;
+  const run = readOlderRun(id);
+  if (run?.status !== "gave_up") return;
+  list.unshift(run);
+  try {
+    writeAll(list);
+  } catch (err) {
+    list.splice(list.indexOf(run), 1);
+    throw err;
+  }
+  removeOlderRun(id);
 }
 
 /**
@@ -7644,8 +7665,9 @@ export function clearFinishedRuns(): number {
   const resumed = resumedByQueue(list);
   for (const r of list) (heldOn(r) || isPrPending(r.pr) || resumed.has(r.id) ? keep : dropped).push(r);
   // The older runs "keep everything" kept are finished runs of this same list,
-  // so the owner's Clear takes them too.
-  const older = hasOlderRuns() ? olderRunIndex() : [];
+  // so the owner's Clear takes them too — but for one that gave up and can
+  // still be resumed, which it leaves alone in this list as well.
+  const older = hasOlderRuns() ? olderRunIndex().filter((e) => !olderRunResumable(e)) : [];
   const removed = dropped.length + older.length;
   if (removed === 0) return 0;
   for (const r of dropped) dropRun(r);
@@ -18718,6 +18740,7 @@ async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.wo
  * would be a different, unrecoverable act behind the same word.
  */
 export async function removeRunWorktreeFor(id: string): Promise<CodingRun> {
+  recallOlderRun(id);
   const run = loadRuns().find((r) => r.id === id);
   if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
   const wt = run.worktree;
@@ -18845,6 +18868,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
   // automatic review pass nor a review-loop turn: those are started BY that
   // settle, and waiting on it from inside would wait on itself.
   if (resumeRunId && input.reviewOf == null && input.reviewLoopOf == null && !(await waitForRunSettled(resumeRunId))) throw stillSettlingError();
+  if (resumeRunId) recallOlderRun(resumeRunId);
   const previous = resumeRunId ? loadRuns().find((r) => r.id === resumeRunId) ?? null : null;
 
   // WHICH ACCOUNT THIS RUN WILL USE, worked out before the spawn gate rather
@@ -19679,25 +19703,54 @@ function retainRuns(list: CodingRun[], policy: HistoryPolicy): void {
   // A standard box never asks the disk anything — its trim is the one it
   // always had.
   const low = policy.mode !== "standard" && isDiskLow(diskSpace());
+  // Whether a leaving run is MOVED to the older history rather than deleted.
+  const moves = !low && keepsOlderRuns(policy);
   // A queued continuation starts from its original's record: it stays until the
   // continuation has started or been canceled, however long the queue (TASK-4006).
-  const resumed = resumedByQueue(list);
+  const stays = resumedByQueue(list);
+  // Where they move, the count is of SETTLED runs alone: what is held stands
+  // beside the newest thirty, a run the owner is asked about included, and
+  // never pushes them out (TASK-4084).
+  if (moves) {
+    const asked = new Set(listDecisions({ status: "open", limit: 1_000 }).map((e) => e.runId));
+    for (const run of list) if (asked.has(run.id) || heldOn(run, true) || isPrPending(run.pr)) stays.add(run.id);
+  }
   // Queued runs, and the originals they resume, are left out of the count: any
   // number may wait now, and they must not push the finished history out of
   // the list (TASK-4006).
-  let kept = list.filter((run) => run.status !== "queued" && !resumed.has(run.id)).length;
+  let kept = list.filter((run) => run.status !== "queued" && !stays.has(run.id)).length;
+  let moved = false;
   while (kept > MAX_RUNS_KEPT) {
-    const idx = findLastFinished(list, resumed);
+    const idx = findLastFinished(list, stays, moves);
     if (idx < 0) break;
     const [leaving] = list.splice(idx, 1);
     kept -= 1;
-    if (!low && keepsOlderRuns(policy) && writeOlderRun(leaving as unknown as HistoryRecord)) continue;
+    if (moves && writeOlderRun(leaving as unknown as HistoryRecord, false)) {
+      moved = true;
+      continue;
+    }
+    // One that can still be resumed is never deleted over a failed write: it stays, and the next run tries again.
+    if (moves && heldOn(leaving)) {
+      list.splice(idx, 0, leaving);
+      stays.add(leaving.id);
+      continue;
+    }
     dropRun(leaving);
+  }
+  if (moved) {
+    olderRunIndex();
+    invalidateUsage();
   }
   if (low || keepsOlderRuns(policy) || !hasOlderRuns()) return;
   // Under standard, the older runs a "keep everything" spell kept all go — the
-  // settings card said the next run would take them.
-  for (const entry of olderRunIndex()) dropOlderRun(entry);
+  // settings card said the next run would take them — but for one that gave up
+  // and can still be resumed, which standard keeps in the live list too.
+  for (const entry of olderRunIndex()) if (!olderRunResumable(entry)) dropOlderRun(entry);
+}
+
+/** Whether an older run is one `heldOn` would keep on the live list: it gave up, and its folder is there to resume into. */
+function olderRunResumable(entry: OlderRunEntry): boolean {
+  return entry.status === "gave_up" && folderPresent(entry.directory);
 }
 
 /**
@@ -19752,8 +19805,15 @@ function folderPresent(directory: string): boolean {
  * the owner's box named folders that no longer existed, 2026-10-29). A LIVE
  * run is kept whatever its folder says: the record is the only handle on the
  * process. Only the folder's ABSENCE answers no — see folderPresent.
+ *
+ * `moves`: a leaving run is moved to the older history, not deleted
+ * (retainRuns). One that gave up is then history like any finished run — its
+ * session, evidence and copy stay, and a resume takes it back
+ * (recallOlderRun) — unless its settle or a resume is under way, a process it started is
+ * still there to be ended, or the assistant is still to be told of its cap
+ * stop. Kept for good they filled the live list: 277 of 282 records (TASK-4084).
  */
-function heldOn(r: CodingRun): boolean {
+function heldOn(r: CodingRun, moves = false): boolean {
   // A run whose finish steps are running is not history either: its record reads `finishing` meanwhile.
   if (runsInFinishSteps.has(r.id)) return true;
   // …nor one whose proof pack is still to be written at its settle (finishRun
@@ -19769,12 +19829,13 @@ function heldOn(r: CodingRun): boolean {
   // …nor a queued one, whatever its folder says: its turn settles it, with the
   // reason, and gives back what it claimed (TASK-4006).
   if (r.status === "queued") return true;
+  if (moves && r.status === "gave_up") return settleChains.has(r.id) || store.transitions.has(r.id) || r.leftover === true || (!!r.capWake && !r.capWake.told);
   return holdsResumableSession(r.status) && (isLive(r.status) || folderPresent(r.directory));
 }
 
 /** The oldest run that is history — see heldOn for what is not, and
  *  isPrPending for the run that has settled but is still being watched. */
-function findLastFinished(list: CodingRun[], keep: ReadonlySet<string> = new Set()): number {
+function findLastFinished(list: CodingRun[], keep: ReadonlySet<string> = new Set(), moves = false): number {
   for (let i = list.length - 1; i >= 0; i -= 1) {
     if (keep.has(list[i].id)) continue;
     // `heldOn`, not `isHeld`: a run that GAVE UP is settled, but its session is
@@ -19782,7 +19843,7 @@ function findLastFinished(list: CodingRun[], keep: ReadonlySet<string> = new Set
     // run would take that session and its evidence folder with it — unasked,
     // and past the rail's newest dozen, invisibly. Unless its folder is gone,
     // in which case nothing can resume it and it is history like any other.
-    if (!heldOn(list[i]) && !isPrPending(list[i].pr)) return i;
+    if (!heldOn(list[i], moves) && !isPrPending(list[i].pr)) return i;
   }
   return -1;
 }
@@ -20014,6 +20075,7 @@ export function runMessageRevision(runId: string): number {
  * `fromAssistant`: the box's own assistant sent it, not a person signed in.
  */
 export function queueRunMessage(id: string, text: unknown, opts: { fromTeammate?: boolean; answersDecision?: boolean; fromAssistant?: boolean } = {}): { run: CodingRun; delivered: boolean; delivery: RunMessageDelivery; messageId: string } {
+  recallOlderRun(id);
   const run = loadRuns().find((r) => r.id === id);
   if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
   if (!holdsResumableSession(run.status)) {
@@ -20139,7 +20201,8 @@ function singleFlight(id: string, transition: () => Promise<CodingRun>): Promise
  * where the transcript left off. Runs through the same gates a start does —
  * the owner's switch, readiness, the capability drop, one run at a time.
  */
-export function resumeRun(id: string, opts: { automatic?: boolean; acceptanceFix?: AcceptanceFixRound; answerer?: string } = {}): Promise<CodingRun> {
+export async function resumeRun(id: string, opts: { automatic?: boolean; acceptanceFix?: AcceptanceFixRound; answerer?: string } = {}): Promise<CodingRun> {
+  recallOlderRun(id);
   const resume = () => singleFlight(id, () => resumeRunOnce(id, opts.automatic === true, opts.acceptanceFix ?? null, opts.answerer));
   // One more round on a cap stop the assistant was asked about.
   const asked = loadRuns().find((r) => r.id === id && r.capWake);
@@ -20624,6 +20687,7 @@ function refuseDuplicateStart(input: StartRunInput): Promise<void> | void {
  * Every other refusal (the switch, readiness, a bad folder) is still a refusal.
  */
 export async function startOrQueueRun(input: StartRunInput): Promise<{ run: CodingRun; queued: boolean }> {
+  if (typeof input.resumeRunId === "string") recallOlderRun(input.resumeRunId.trim());
   const duplicate = refuseDuplicateStart(input);
   // ANNOUNCED before the first await: the runs list shows this start from
   // the moment the request arrived (src/lib/coding-start-phase.ts), under the
