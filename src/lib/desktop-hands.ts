@@ -739,7 +739,7 @@ async function arrange(command: DesktopCommand, read: () => DeskControls): Promi
   const snaps = rest ? undefined : zones[count];
   const { width, height } = cell(0, rest ?? (withChat ? workArea(screen, chatWidth + edgeGap()) : undefined));
   if (!snaps && (width < MIN_WINDOW_WIDTH || height < MIN_WINDOW_HEIGHT)) {
-    throw new Refusal("not_possible", `${count} windows do not fit ${withChat ? "beside the chat" : "on this monitor"}, so nothing was arranged.`);
+    throw new Refusal("not_possible", `${count === 1 ? "One window does" : `${count} windows do`} not fit ${withChat ? "beside the chat" : "on this monitor"}, so nothing was arranged.`);
   }
   let chatSaid = "";
   if (withChat) {

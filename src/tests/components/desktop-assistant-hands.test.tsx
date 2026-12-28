@@ -304,8 +304,8 @@ describe("the chat, from the assistant", () => {
     await did({ action: "chat_place", place: "left", monitor: 1 });
     await did({ action: "open", target: "files" });
     const was = await look();
-    for (const target of ["chat, files", "files, settings, chat"]) {
-      expect(await refused({ action: "side_by_side", target, monitor: 2 })).toMatchObject({ code: "not_possible", message: expect.stringContaining("beside the chat, so nothing was arranged") });
+    for (const [target, what] of [["chat, files", "One window does"], ["files, settings, chat", "2 windows do"]]) {
+      expect(await refused({ action: "side_by_side", target, monitor: 2 })).toMatchObject({ code: "not_possible", message: `${what} not fit beside the chat, so nothing was arranged.` });
       expect(await look()).toEqual(was);
     }
   });
