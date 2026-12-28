@@ -15182,6 +15182,7 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
         files: origin.filesTouched.filter(ownFile),
         reviewFiles,
         diff,
+        base: origin.headAtStart,
         askOutside: true,
         place: checkout
           ? { folder: checkout.path, checkout: { branch: checkout.branch, project: checkout.project } }

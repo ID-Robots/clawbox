@@ -26,6 +26,7 @@ import {
   acceptanceMinFilesFrom,
   acceptanceNudge,
   acceptanceOpenPoint,
+  CHECKER_BRIEF,
   checkerTask,
   cloneRunAcceptance,
   failedChecks,
@@ -262,6 +263,34 @@ describe("what the builder and the checker are told", () => {
     expect(inCopy).toContain("Nothing you write here is kept.");
     // A team's checker is not asked for changes outside its task's list.
     expect(inCopy).not.toContain('"outside"');
+  });
+
+  it("asks for unverified, with the proof, only for a failure SHOWN not to be the run's: every other one stays fail (TASK-4084)", () => {
+    const of = (place: Parameters<typeof checkerTask>[0]["place"], base: string | null) => checkerTask({ runId: "run-abcd1234", task: "t", checks: checks().slice(0, 1), files: [], place, base });
+    const checkout = { folder: "/p/.clawbox/worktrees/check-1", checkout: { branch: "clawbox/run-abcd1234", project: "/p" } };
+    const task = of(checkout, "abc1234");
+    const rule = task.split("\n\n").find((part) => part.startsWith("One exception to your brief:"));
+    expect(rule).toBeDefined();
+    // The two cases, and the proof each asks for.
+    expect(rule).toContain('is "unverified", not "fail", only when you have SHOWN that the run\'s change is not the cause');
+    expect(rule).toContain("the same command gives the same errors on the commit the run started from, abc1234 (git checkout --detach abc1234 in your folder, run it, then git checkout -)");
+    expect(rule).toContain("a package the run's change did not bring in is missing from the linked node_modules, or a tool refuses it because it is a link out of your folder");
+    expect(rule).toContain("Put that proof in the evidence: the command, the commit and the errors on both sides, or the package and what shows it.");
+    // …and nothing else is excused.
+    expect(rule).toContain('A failure the run\'s change causes or adds to, or whose cause you did not establish, is "fail"');
+    expect(rule).toContain("an error in a file the run did not touch is no proof by itself");
+    // A page the run was to add fails the same way before it: work not done is never excused.
+    expect(rule).toContain("So is anything the run was asked to add, change or fix that is still missing or broken, whatever the code before it shows.");
+    // A copy has no git of its own: the commit is in the run's folder.
+    expect(of({ folder: "/q", checkout: null, copyOf: "/p" }, "abc1234")).toContain("abc1234 (mkdir start-commit && git -C '/p' archive abc1234 | tar -x -C start-commit in your folder, and run it there)");
+    // With no such commit named (a team's task), only the linked install can be shown.
+    const noBase = of(checkout, null);
+    expect(noBase).not.toMatch(/the commit/);
+    expect(noBase).toContain("missing from the linked node_modules");
+    // Read-only in place it can run nothing: every check that needs a run is unverified already.
+    expect(of({ folder: "/p", checkout: null }, "abc1234")).not.toContain("One exception to your brief");
+    // The brief itself keeps its words: a team's checker is known by them, and fail stays its rule.
+    expect(CHECKER_BRIEF).toContain("fail when the evidence shows the check does not hold; unverified only when the evidence could not be gathered at all, saying why.");
   });
 
   it("shows the checker the FINAL diff — the review pass's files marked — and asks for the changes no check covers (TASK-3515)", () => {

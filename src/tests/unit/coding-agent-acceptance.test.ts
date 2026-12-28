@@ -1449,6 +1449,21 @@ describe("a list the caller GAVE", () => {
   });
 });
 
+describe("a failure the run did not cause (TASK-4084)", () => {
+  it("the checker is told the commit the run started from, to show it on, though the run left no diff", async () => {
+    initGitRepo(projectDir);
+    const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: projectDir, encoding: "utf-8" }).trim();
+    checkerAnswers(1, { c1: "unverified", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const run = await settledForGood(started.id);
+    expect(base.startsWith(run.headAtStart!)).toBe(true);
+    expect(checkerTurns()[0].stdin).toContain(`on the commit the run started from, ${run.headAtStart} (git checkout --detach ${run.headAtStart} in your folder`);
+    // Unverified with its proof fails nothing: no fix round, no giving up.
+    expect(run).toMatchObject({ status: "completed", acceptance: { state: "passed", fixRounds: 0 } });
+    expect(builderTurns()).toHaveLength(1);
+  });
+});
+
 describe("the review pass's changes (TASK-3515)", () => {
   it("are in what the checker is shown — the final diff, its files marked — and a change it finds outside the list is flagged on the record", async () => {
     initGitRepo(projectDir);
