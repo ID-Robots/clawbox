@@ -443,15 +443,17 @@ describe("on Automatic, a live call that does not connect", () => {
     expect(call.opened()).toBe(1);
   });
 
-  it.each<[string, string, string]>([
+  it.each<[string, string, string, boolean?]>([
+    ["not now", "Gateway request entry is closed: code=UNAVAILABLE", "connecting", true],
+    ["a limit, whatever it says of trying again", "rate limit exceeded for talk.client.create; retry after 40s", "error", true],
     ["a sign-in the gateway cannot use", "The selected ChatGPT OAuth profile is missing its account id", "error"],
-    ["a gateway that is still starting", "talk.client.create unavailable during gateway startup", "connecting"],
+    ["a gateway that is still starting", "talk.client.create unavailable during gateway startup", "connecting", true],
     ["a gateway that is stopping", "Error: Realtime voice session closed", "connecting"],
     ["a gateway that has not read the sign-in yet", 'Error: Realtime voice provider "openai" is not configured', "connecting"],
     ["a line that is not back yet", "Not connected", "connecting"],
-  ])("goes by what the gateway says to the call itself: %s", async (_why, said, phase) => {
+  ])("goes by what the gateway says to the call itself: %s", async (_why, said, phase, retryable) => {
     const call = rig();
-    call.gateway.request.mockRejectedValueOnce(new Error(said));
+    call.gateway.request.mockRejectedValueOnce(Object.assign(new Error(said), { retryable }));
     await call.press();
     expect(call.result.current.state.phase).toBe(phase);
     expect(liveTracks()).toHaveLength(phase === "error" ? 0 : 1);

@@ -62,16 +62,17 @@ export function liveErrorCode(message: string, status?: number): CallErrorCode {
   return "network";
 }
 
+/** Our own words for a line that was lost or not there yet, and a 5xx. A 4xx behind the gateway's 502 is a refusal. */
+const PASSING = /^(?:timeout|peer|gateway|no gateway|session\.closed|offer 5\d\d(?: \(5\d\d\))?)$/;
 /**
- * A line that was lost or not there yet, a 5xx, a gateway on its way down or up:
- * it says "session closed" to a call as it stops, and "not configured" for a few
- * seconds after its start, before it has read the sign-in (measured on
- * 2026.12.6). A 4xx behind the gateway's 502 is a refusal.
+ * What it says without its `retryable` flag. On its way down or up (measured on
+ * 2026.12.6): "session closed" to a call as it stops, and "not configured" for
+ * a few seconds after its start, before it has read the sign-in.
  */
-const PASSING = /^(?:|timeout|peer|(?:no )?gateway|session\.closed|offer 5\d\d(?: \(5\d\d\))?)$|not connected|disconnected|session closed|request timeout|during gateway|gateway (?:starting|restarting|draining|shutting down)|warming|initializing|transport failed|voice provider "openai" is not configured/i;
+const PASSING_SAID = /not connected|disconnected|session closed|request timeout|transport failed|provider "openai" is not configured/i;
 /** A failure that may be over in a moment. Whatever else the gateway or the provider said no to (a sign-in, a limit) is final. */
-export function liveMayRecover({ code, detail = "" }: { code: CallErrorCode; detail?: string }): boolean {
-  return code === "network" && PASSING.test(detail);
+export function liveMayRecover({ code, detail }: { code: CallErrorCode; detail?: string }): boolean {
+  return code === "network" && (!detail || PASSING.test(detail) || PASSING_SAID.test(detail));
 }
 
 export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngine {
@@ -284,7 +285,9 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
       }));
     } catch (err) {
       const message = err instanceof Error ? err.message : "";
-      throw new CallError(liveErrorCode(message), message || undefined);
+      // `retryable` is the gateway's own word for "not now", except for a limit.
+      const notNow = (err as { retryable?: unknown } | null)?.retryable === true && !/limit/i.test(message);
+      throw new CallError(liveErrorCode(message), notNow ? "gateway" : message || undefined);
     }
     voiceSessionId = words(created.voiceSessionId) || null;
     // Hung up while the gateway was still answering: `stop` had no id to close.
