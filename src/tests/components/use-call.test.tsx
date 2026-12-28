@@ -538,18 +538,23 @@ describe("asked to end the call", () => {
     expect(liveTracks()).toHaveLength(0);
   });
 
-  it("by a request in other words, though a bye follows it; not by one made long before the bye", async () => {
+  it("by a request in other words, though a bye follows it; not by another order before the bye, or by one made long ago", async () => {
     const rig = lined();
     await rig.press();
     const said = (role: "user" | "assistant", transcript: string) => act(() => peers[0].event({ type: "turn.done", turn: { role, transcript } }));
     const asked = () => { let ends: boolean | undefined; act(() => { ends = rig.box.end(); }); return ends; };
     said("user", "Close the window, please.");
     said("assistant", "Done.");
-    await pass(31_000);
     said("user", "Bye, mum!");
     expect(asked()).toBe(false);
     said("assistant", "Shall I end the call?");
-    said("user", "Not yet. How is the weather?");
+    said("user", "Not yet. How do I end a call on my phone?");
+    said("assistant", "With the red button.");
+    await pass(31_000);
+    said("user", "Bye, dad!");
+    expect(asked()).toBe(false);
+    said("assistant", "Shall I end the call?");
+    said("user", "No. How is the weather?");
     said("assistant", "Sunny.");
     said("user", "You may go ahead and disconnect us.");
     said("assistant", "Disconnecting now.");
@@ -558,6 +563,17 @@ describe("asked to end the call", () => {
     expect(asked()).toBe(true);
     await pass(CALL_GOODBYE_MS + 100);
     expect(liveTracks()).toHaveLength(0);
+  });
+
+  it("by a plain yes to the assistant's own question after a goodbye", async () => {
+    const rig = lined();
+    await rig.press();
+    act(() => {
+      for (const [role, transcript] of [["user", "Bye, mum!"], ["assistant", "Shall I end the call?"], ["user", "Yes."]]) peers[0].event({ type: "turn.done", turn: { role, transcript } });
+    });
+    let ends: boolean | undefined;
+    act(() => { ends = rig.box.end(); });
+    expect(ends).toBe(true);
   });
 
   it("does not take the request back when a goodbye is heard on the way out", async () => {
