@@ -736,7 +736,7 @@ describe("step_hermes_install — behaviour, driven against a fake HOME", () => 
       // The dashboard unit goes to a file of the sandbox, never to /etc.
       `SRC_DIR=${JSON.stringify(REPO)}`,
       'export CLAWBOX_HERMES_DASHBOARD_UNIT="$1/dashboard.service"',
-      'install_root_file() { cp "$1" "$2"; }',
+      'install_root_file() { cp "$1" "$2"; echo "install_root_file $2" >> "$SYSTEMCTL_LOG"; }',
       '. "$1/fn.sh"',
       // Merged, because the warnings that matter here are all on stderr.
       "step_hermes_install 2>&1",
@@ -1265,8 +1265,10 @@ describe("step_hermes_install — behaviour, driven against a fake HOME", () => 
     expect(fs.readFileSync(unit, "utf8")).toBe(
       readFileSync(path.join(REPO, "config/clawbox-hermes-dashboard.service"), "utf-8"),
     );
+    const installed = r.systemctl.indexOf(`install_root_file ${unit}`);
     const reload = r.systemctl.indexOf("daemon-reload");
-    expect(reload).toBeGreaterThanOrEqual(0);
+    expect(installed).toBeGreaterThanOrEqual(0);
+    expect(reload).toBeGreaterThan(installed);
     expect(reload).toBeLessThan(r.systemctl.indexOf("try-restart clawbox-hermes-dashboard.service"));
   });
 
