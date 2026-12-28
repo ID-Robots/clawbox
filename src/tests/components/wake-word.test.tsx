@@ -34,10 +34,11 @@ let opening: ((mic: FakeWakeMic) => Promise<void>) | null;
 vi.mock("@/lib/call/wake-mic", () => ({
   openWakeMic: async (lost: () => void) => {
     if (openFails) throw openFails;
-    // As the browser does it: `resume` stays without an answer until the sound starts, and in a press it starts at once.
+    // As the browser does it: `resume` stays without an answer until the sound starts, and in a press it starts at once. A finger has pressed when it is lifted.
     let asked: (() => void)[] = [];
     let pressed = !waiting;
-    window.addEventListener("pointerdown", () => { pressed = true; }, { capture: true, once: true });
+    window.addEventListener("pointerdown", (event) => { if (event.pointerType !== "touch") pressed = true; }, { capture: true });
+    window.addEventListener("pointerup", () => { pressed = true; }, { capture: true });
     const start = () => { for (const done of asked) done(); asked = []; };
     const resume = () => new Promise<void>((done) => { asked.push(done); if (pressed) start(); });
     const mic: FakeWakeMic = { chunks: { onmessage: null }, waiting, resume, live: true, stop: () => { mic.live = false; }, lost, start };
@@ -349,6 +350,20 @@ describe("the wake phrase", () => {
     expect(callMics).toHaveLength(0);
   });
 
+  it("said again while the last refusal is still on screen, asks again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(navigator.mediaDevices, "getUserMedia").mockRejectedValueOnce(new DOMException("no", "NotAllowedError"));
+    render(<Desktop />);
+    act(() => switchWakeWord(true));
+    (await listening()).hear();
+    await screen.findByTestId("call-error");
+    await act(async () => { await vi.advanceTimersByTimeAsync(WAKE_COOLDOWN_MS + 1_000); });
+    expect(screen.queryByTestId("call-error")).not.toBeNull();
+    (await listening(2)).hear();
+    await inCall();
+    expect(engineStarts).toHaveBeenCalledTimes(1);
+  });
+
   it("one tap on the sign stops it, for good", async () => {
     render(<Desktop />);
     act(() => switchWakeWord(true));
@@ -383,6 +398,35 @@ describe("the wake phrase", () => {
     await waitFor(() => expect(screen.getByTestId("wake-word-sign").textContent).toContain("Click anywhere"));
     fireEvent.pointerDown(document.body);
     await waitFor(() => expect(screen.getByTestId("wake-word-sign").textContent).toContain("Listening for"));
+  });
+
+  it("takes a tap with a finger, on the sign too, as that press", async () => {
+    waiting = true;
+    render(<Desktop />);
+    act(() => switchWakeWord(true));
+    await waitFor(() => expect(screen.getByTestId("wake-word-sign").dataset.state).toBe("press"));
+    const sign = screen.getByTestId("wake-word-sign");
+    fireEvent.pointerDown(sign, { pointerType: "touch" });
+    await act(async () => {});
+    expect(sign.dataset.state).toBe("press");
+    fireEvent.pointerUp(sign, { pointerType: "touch" });
+    await waitFor(() => expect(sign.dataset.state).toBe("listening"));
+    fireEvent.click(sign);
+    expect(wakeMics[0].live).toBe(true);
+    expect(sign.dataset.state).toBe("listening");
+  });
+
+  it("listens as soon as the browser allows a microphone it had refused", async () => {
+    const permission = new EventTarget();
+    Object.defineProperty(navigator, "permissions", { value: { query: async () => permission }, configurable: true });
+    openFails = new DOMException("no", "NotAllowedError");
+    render(<Desktop />);
+    act(() => switchWakeWord(true));
+    await waitFor(() => expect(screen.getByTestId("wake-word-sign").dataset.state).toBe("denied"));
+    openFails = null;
+    await act(async () => { permission.dispatchEvent(new Event("change")); });
+    await listening();
+    Reflect.deleteProperty(navigator, "permissions");
   });
 
   it("follows a sound that starts late without a press", async () => {

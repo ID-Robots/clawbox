@@ -70,6 +70,9 @@ export function micTrouble(err: unknown): Extract<WakeListening, "denied" | "no_
   return name === "NotAllowedError" || name === "NotReadableError" || name === "SecurityError" ? "denied" : "failed";
 }
 
+/** What lets sound through: with a finger it is the lifting that counts. */
+const PRESSES = ["pointerdown", "pointerup", "keydown"] as const;
+
 /** From the models to the phrase, or to `signal`. The microphone is the last thing opened and the first closed. */
 async function listenOnce(signal: AbortSignal, heard: (pcm: ArrayBuffer) => void): Promise<void> {
   setWakePage({ listening: "starting" });
@@ -87,8 +90,7 @@ async function listenOnce(signal: AbortSignal, heard: (pcm: ArrayBuffer) => void
       over = true;
       mic?.stop();
       worker.terminate();
-      window.removeEventListener("pointerdown", onPress);
-      window.removeEventListener("keydown", onPress);
+      for (const press of PRESSES) window.removeEventListener(press, onPress);
       setWakePage({ listening });
       done();
     };
@@ -107,8 +109,7 @@ async function listenOnce(signal: AbortSignal, heard: (pcm: ArrayBuffer) => void
         send({ t: "listen", chunks: opened.chunks, check: status.check }, [opened.chunks]);
         setWakePage({ listening: opened.waiting ? "press" : "listening" });
         if (!opened.waiting) return;
-        window.addEventListener("pointerdown", onPress);
-        window.addEventListener("keydown", onPress);
+        for (const press of PRESSES) window.addEventListener(press, onPress);
         // On a slow device the sound may start late, without a press.
         onPress();
       } catch (err) {

@@ -77,6 +77,12 @@ export default function WakeWord() {
       const timer = setTimeout(retry, RETRY_MS);
       return () => clearTimeout(timer);
     }
+    if (listening === "denied") {
+      const over = new AbortController();
+      // Allowed in the browser after all. One that does not tell needs the switch, or a reload.
+      navigator.permissions?.query({ name: "microphone" }).then((allowed) => allowed.addEventListener("change", retry, { signal: over.signal }), () => {});
+      return () => over.abort();
+    }
     if (listening !== "no_mic") return;
     navigator.mediaDevices.addEventListener("devicechange", retry);
     return () => navigator.mediaDevices.removeEventListener("devicechange", retry);
