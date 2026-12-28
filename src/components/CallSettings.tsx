@@ -3,6 +3,7 @@
 import { useState, useSyncExternalStore } from "react";
 import { CALL_ENGINE_NAMES } from "@/components/CallEndedCard";
 import { CALL_ERROR_TEXTS } from "@/components/CallParts";
+import CallRingSettings from "@/components/CallRingSettings";
 import { Note, Pad, Row, Section, Select, Status } from "@/components/kit";
 import { useCallReadiness } from "@/hooks/useCallReadiness";
 import { CALL_VOICES } from "@/lib/call/engine";
@@ -17,7 +18,7 @@ const readInsecure = () => readCaptureAvailability() === "insecure";
 /**
  * Settings → Voice → Calls: which engine a call uses and which voice a live
  * one has, with what would happen right now underneath — or why there is no
- * Call button in the chat. The owner's alone, like the button.
+ * Call button in the chat. The owner's alone; every user's calls follow it.
  */
 export default function CallSettings() {
   const tr = useTr();
@@ -99,6 +100,7 @@ export default function CallSettings() {
         {insecure && <p data-testid="call-insecure" className="k-small">{tr(...CALL_ERROR_TEXTS.insecure)}</p>}
         {unsaved && <Note tone="bad">{tr("call.settings.saveFailed", "That could not be saved. Try again.")}</Note>}
       </Pad>
+      <CallRingSettings />
     </Section>
   );
 }

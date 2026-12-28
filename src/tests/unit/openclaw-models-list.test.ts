@@ -5,12 +5,12 @@ import {
   CLI_STDERR_OUTCOMES_REVERSED,
   CLI_STDOUT,
   GATEWAY_ANSWER,
-} from "../fixtures/openclaw-models-list-2026.12.6";
+} from "../fixtures/openclaw-models-list-2026.12.22";
 
 /**
  * The gateway's `models.list` answer, projected to exactly what the pinned
  * `openclaw models list --json` prints for it — the CLI sends that same request
- * to a running gateway and maps the rows with `toCliModelRow` and `modelKey`.
+ * to a running gateway and maps the rows itself.
  * The catalogue reads the projection with the parser it already uses for the
  * CLI's stdout, so every rule here is the CLI's, not one of ClawBox's.
  */
@@ -31,15 +31,12 @@ describe("cliJsonFromModelsList", () => {
     expect(only({ models: [row()] }).tags).toEqual([]);
   });
 
-  it("builds the key the way the core's modelKey does", () => {
+  it("builds the key the way the core's buildModelCatalogRef does", () => {
+    // Each expected key is what 2026.12.22's own code printed for the row.
     expect(only({ models: [row()] }).key).toBe("anthropic/claude-x");
-    // An id that already carries its provider keeps one prefix (compared lowercase, trimmed).
-    expect(only({ models: [{ provider: " OpenAI ", id: "openai/gpt-x" }] }).key).toBe("openai/gpt-x");
-    expect(only({ models: [{ provider: "", id: "gpt-x" }] }).key).toBe("gpt-x");
-    expect(only({ models: [{ provider: "openai", id: " " }] }).key).toBe("openai");
-    // 2026.12.2: never for ollama, whose model names may start with "ollama/" themselves.
-    expect(only({ models: [{ provider: "ollama", id: "ollama/qwen3:8b" }] }).key).toBe("ollama/ollama/qwen3:8b");
-    expect(only({ models: [{ provider: " Ollama ", id: "qwen3:8b" }] }).key).toBe("Ollama/qwen3:8b");
+    expect(only({ models: [{ provider: " OpenAI ", id: "openai/gpt-x" }] }).key).toBe("openai/openai/gpt-x");
+    expect(only({ models: [{ provider: "openrouter", id: "openrouter/auto" }] }).key).toBe("openrouter/openrouter/auto");
+    expect(only({ models: [{ provider: " Ollama ", id: "qwen3:8b" }] }).key).toBe("ollama/qwen3:8b");
   });
 
   it("prints null for what the gateway did not say, and contextTokens only when it did", () => {
@@ -125,8 +122,19 @@ describe("cliDiagnosticFromModelsList", () => {
       ],
     })).toBe([
       "Model discovery authentication was rejected for anthropic (profile anthropic:work). Open Models in the Control UI to check sign-in and catalog access, then run openclaw models list --refresh.",
-      "Model discovery is unavailable for xai. Run openclaw models list --refresh; if it still fails, check the provider in Models in the Control UI.",
+      "Model discovery is unavailable for xai. Check provider credentials and models.providers.xai.baseUrl on the selected Gateway, then run openclaw models list --refresh.",
     ].join("\n"));
+  });
+
+  // 2026.12.22: only for a refresh, between the outcome sentences and the refresh warning.
+  it("says a refresh that did not finish may be incomplete", () => {
+    const payload = { models: [], pendingProviders: ["anthropic", "xai"], refreshFailed: true };
+    const failed = "Model discovery could not refresh all providers. Showing the available published model list.";
+    expect(cliDiagnosticFromModelsList(payload, true)).toBe([
+      "Model discovery did not finish for anthropic, xai. This list may be incomplete. Run openclaw models list again in a moment.",
+      failed,
+    ].join("\n"));
+    expect(cliDiagnosticFromModelsList(payload)).toBe(failed);
   });
 
   // 2026.11.12: one list in the outcomes' order, the refresh warning after it.
@@ -136,7 +144,7 @@ describe("cliDiagnosticFromModelsList", () => {
       refreshFailed: true,
       providerOutcomes: [{ provider: "xai", status: "unavailable" }],
     })).toBe([
-      "Model discovery is unavailable for xai. Run openclaw models list --refresh; if it still fails, check the provider in Models in the Control UI.",
+      "Model discovery is unavailable for xai. Check provider credentials and models.providers.xai.baseUrl on the selected Gateway, then run openclaw models list --refresh.",
       "Model discovery could not refresh all providers. Showing the available published model list.",
     ].join("\n"));
   });
@@ -153,7 +161,7 @@ describe("cliDiagnosticFromModelsList", () => {
     };
     expect(cliDiagnosticFromModelsList(payload)).toBe([
       "Configured model \"ollama/qwen3:8b\" is not present in the provider's last successful server catalog. Pull or download it on that server, or fix the configured model name; then run openclaw models list --refresh. The model remains selectable.",
-      "Model discovery is unavailable for xai. Run openclaw models list --refresh; if it still fails, check the provider in Models in the Control UI.",
+      "Model discovery is unavailable for xai. Check provider credentials and models.providers.xai.baseUrl on the selected Gateway, then run openclaw models list --refresh.",
     ].join("\n"));
     expect(cliJsonFromModelsList(payload).providerOutcomes).toEqual([
       { provider: "ollama", status: "ready", unlistedConfiguredModelIds: ["qwen3:8b"] },

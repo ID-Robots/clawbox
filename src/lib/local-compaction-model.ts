@@ -33,6 +33,12 @@
  * src/lib/local-tool-search.ts hooks into. local-ai/exclusive (Local-only)
  * never arms and takes ClawBox's value out: the owner's "nothing goes to the
  * cloud" outranks a faster summary, and its long chats get the new-chat offer.
+ *
+ * OpenClaw 2026.12.9 RETIRED the key: compaction always runs on the session's
+ * own model, a config that still holds it is invalid until `openclaw doctor
+ * --fix` has removed it, and a write of it is refused, the primary in the same
+ * batch with it. Nothing is armed there: a long chat moved onto the box gets
+ * the new-chat offer (src/lib/chat-local-fit.ts), as with no cloud model.
  */
 
 import { isCloudAiLocked } from "@/lib/ai-cloud-lock";
@@ -81,8 +87,8 @@ export function cloudCompactionModel(config: OpenClawConfig | null, previousPrim
  * the box — in the SAME batch as the primary, so a refused batch leaves both
  * as they were — or nothing: a cloud primary, an unreadable config (`null`:
  * absence cannot be proven), a compaction model already set (the owner's or
- * ours), no cloud model to name, or a core older than 2026.10, whose strict
- * schema could refuse the key and the switch with it.
+ * ours), no cloud model to name, or a core older than 2026.10 or from 2026.12.9
+ * on, whose strict schema refuses the key and the switch with it.
  */
 export async function localCompactionModelArmOps(
   config: OpenClawConfig | null,
@@ -97,7 +103,7 @@ export async function localCompactionModelArmOps(
   // a cloud model either, so nothing is armed — the long chat gets the
   // new-chat offer, as under Local-only mode.
   if (await isCloudAiLocked()) return [];
-  if (!(await installedOpenclawCoreAtLeast(2026, 10))) return [];
+  if (!(await installedOpenclawCoreAtLeast(2026, 10)) || (await installedOpenclawCoreAtLeast(2026, 12, 9))) return [];
   return [[COMPACTION_MODEL_PATH, cloud]];
 }
 

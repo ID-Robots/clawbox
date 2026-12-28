@@ -10,7 +10,7 @@ export default function Voice({ titleId, state: { t }, sessionUser }: PageProps)
     <>
       <PageHeader id={titleId} title={t("set.voice")} about={t("set.voice.about")} />
       <VoiceOutputPanel active />
-      {/* The owner's alone, like the Call button in the chat. */}
+      {/* The owner's alone: every user's calls follow it. */}
       {sessionUser?.isOwner === true && <CallSettings />}
     </>
   );

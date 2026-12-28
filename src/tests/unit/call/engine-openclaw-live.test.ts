@@ -1,3 +1,4 @@
+import { createRequire } from "module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CallEvent } from "@/lib/call/engine";
 import { createOpenclawLiveEngine, LIVE_GOODBYE_LEAD_MS, LIVE_LEVEL_POLL_MS, LIVE_SPEAKING_HOLD_MS, liveErrorCode } from "@/lib/call/engine-openclaw-live";
@@ -8,7 +9,7 @@ import { FakeGatewaySocket, FakeMic, FakePeer, fakeTalkGateway } from "@/tests/h
 
 const KEY = "agent:main:main";
 
-function rig(options: { answers?: (() => Response)[] } = {}) {
+function rig(options: { answers?: (() => Response)[]; sessionKey?: string } = {}) {
   const socket = new FakeGatewaySocket();
   const gateway = fakeTalkGateway();
   const peers: FakePeer[] = [];
@@ -28,8 +29,9 @@ function rig(options: { answers?: (() => Response)[] } = {}) {
     fetch: doFetch as unknown as typeof fetch,
   });
   const mic = new FakeMic();
-  const start = () => engine.start({
-    sessionKey: KEY, mic: mic as unknown as MediaStream, output: output as unknown as HTMLAudioElement, signal: abort.signal, on: (event) => events.push(event),
+  const start = (opening?: string, openingInChat?: boolean) => engine.start({
+    opening, openingInChat,
+    sessionKey: options.sessionKey ?? KEY, mic: mic as unknown as MediaStream, output: output as unknown as HTMLAudioElement, signal: abort.signal, on: (event) => events.push(event),
   });
   const states = () => events.flatMap((event) => (event.t === "state" ? [event.s] : []));
   const said = () => events.flatMap((event) => (event.t === "transcript" ? [`${event.role}: ${event.text}`] : []));
@@ -58,11 +60,56 @@ describe("opening the line", () => {
     expect(call.states()).toEqual(["listening"]);
   });
 
+  it("asks for nothing that a user's relay would leave out or refuse (TASK-4077)", async () => {
+    const relay = createRequire(import.meta.url)("../../../../scripts/gateway-user-relay.js") as {
+      createRelayState(username: string): unknown;
+      filterClientFrame(state: unknown, frame: unknown): { toGateway?: { params: unknown } };
+      filterGatewayFrame(state: unknown, frame: unknown): unknown;
+    };
+    const state = relay.createRelayState("alice");
+    const call = rig({ sessionKey: "agent:main:clawbox-user-alice" });
+    const answer = call.gateway.request.getMockImplementation()!;
+    let id = 0;
+    call.gateway.request.mockImplementation(async (method, params) => {
+      const frame = { type: "req", id: `r${++id}`, method, params };
+      expect(relay.filterClientFrame(state, frame).toGateway, method).toEqual(frame);
+      const payload = await answer(method, params);
+      relay.filterGatewayFrame(state, { type: "res", id: frame.id, ok: true, payload });
+      return payload;
+    });
+    await call.start();
+    call.peers[0].event({ type: "turn.done", turn: { role: "user", transcript: "hello" } });
+    await call.engine.stop("hangup");
+    expect(call.gateway.calls.map(({ method }) => method)).toEqual(["talk.client.create", "talk.client.transcript", "talk.client.close"]);
+  });
+
   it("leaves the first word to the owner", async () => {
     const call = rig();
     await call.start();
     expect(call.events).toContainEqual({ t: "greeting", spoken: false });
     expect(call.gateway.of("talk.client.say")).toEqual([]);
+    expect(call.gateway.of("talk.client.transcript")).toEqual([]);
+  });
+
+  it("files what the assistant rang about as the first line of this conversation, for the agent behind the voice", async () => {
+    const call = rig();
+    await call.start("The backup has failed twice.");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(call.gateway.of("talk.client.transcript")).toMatchObject([{ sessionKey: KEY, voiceSessionId: "vs-1", role: "assistant", text: "The backup has failed twice." }]);
+    // A write that fails is no reason to end the call.
+    const refused = rig();
+    refused.gateway.request.mockImplementation(async (method: string) => {
+      if (method === "talk.client.transcript") throw new Error("refused");
+      return { voiceSessionId: "vs-1", clientSecret: "ek" };
+    });
+    await refused.start("The backup has failed twice.");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(refused.events.filter((event) => event.t === "error")).toEqual([]);
+    // In the main one the box has put it.
+    const main = rig();
+    await main.start("The backup has failed twice.", true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(main.gateway.of("talk.client.transcript")).toEqual([]);
   });
 
   it("sends the secret to this ClawBox and nowhere else", async () => {
@@ -76,6 +123,7 @@ describe("opening the line", () => {
     ['OpenAI "gpt-live-1.1-codex" requires ChatGPT sign-in', undefined, "chatgpt_required"],
     ["Too many active or closing realtime Talk voice sessions", undefined, "busy"],
     ["ChatGPT authentication failed", undefined, "auth_failed"],
+    ["You have reached your chat limit on this ClawBox: 2 messages a minute. Try again in 42 seconds.", undefined, "chat_limit"],
     ["", 401, "auth_failed"],
     ["", 429, "busy"],
     ["something else", 502, "network"],
