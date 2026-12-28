@@ -63,13 +63,12 @@ export async function GET(request: Request) {
   return NextResponse.json({ decisions: owner ? decisions : decisions.map(withoutTypedText), canAnswer });
 }
 
-/** What each entry's run or team is called, by its id: the Approvals app has no list of them to look it up in. */
+/** What each entry's run and team are called, by id: the Approvals app has no list of them to look them up in. */
 function namesOf(decisions: readonly DecisionEntry[]): Record<string, WorkName> {
-  return Object.fromEntries(decisions.flatMap((d) => {
-    const work = d.runId ? getRun(d.runId) : d.teamId ? loadBoard(d.teamId) : null;
+  return Object.fromEntries(decisions.flatMap((d) => ([[d.runId, d.runId && getRun(d.runId)], [d.teamId, d.teamId && loadBoard(d.teamId)]] as const).flatMap(([id, work]) => {
     const title = work ? workTitle(work, 80) : "";
-    return title ? [[(d.runId ?? d.teamId)!, { title, subtitle: work?.subtitle }]] : [];
-  }));
+    return id && work && title ? [[id, { title, subtitle: work.subtitle }]] : [];
+  })));
 }
 
 /** The owner, or a user on the owner's list as it stands now (settings/decision-answerers). */

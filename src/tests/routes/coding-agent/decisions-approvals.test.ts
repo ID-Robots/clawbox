@@ -163,6 +163,15 @@ describe("listing the approvals", () => {
     expect(body.names).toEqual({ "run-named001": { title: "Login remembers you", subtitle: "Nobody types a password" }, "run-older001": { title: "Fix the login page" } });
   });
 
+  it("says what both are called where a question is a run's and its team's (TASK-4089)", async () => {
+    const entry = { id: "dec-open0001", key: "ask:x", kind: "question", reason: "question", params: {}, runId: "run-worker001", teamId: "team-shop0001", taskId: "t1", projectId: null, ask: "Which one?", unblocks: "", askedBy: "agent", choices: [{ id: "leave", label: "Leave it" }], freeText: true, status: "open", createdAt: NOW, closedAt: null, closedBy: null, note: null, answer: null, applied: null, applyError: null };
+    fs.writeFileSync(path.join(session.root, "data", "coding-decisions.json"), JSON.stringify([entry]));
+    vi.mocked((await import("@/lib/coding-agent")).getRun).mockImplementation(() => ({ task: "Build the basket" }) as never);
+    vi.mocked((await import("@/lib/coding-team-board")).loadBoard).mockImplementation(() => ({ title: "The shop opens", subtitle: "People can buy", goal: "TASK-1" }) as never);
+    const body = await (await get("?approvals=1", "cookie")).json();
+    expect(body.names).toEqual({ "run-worker001": { title: "Build the basket" }, "team-shop0001": { title: "The shop opens", subtitle: "People can buy" } });
+  });
+
   it("names a source that could not be read, and still lists the rest", async () => {
     vi.mocked(mail.adapter.list).mockRejectedValueOnce(new Error("store unreadable"));
     const body = await (await get("?approvals=1", "cookie")).json();

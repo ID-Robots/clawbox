@@ -52,6 +52,11 @@ describe("readableTitle, for a brief nobody named", () => {
     ["Merge commit a03209764 into the release", "Merge into the release"],
     ["# Paginate the inventory API\n\nDetails", "Paginate the inventory API"],
     ["Merge fix/login-page and feat/task-12 first", "Merge and first"],
+    ["TASK-12: Let people sign in", "Let people sign in"],
+    ["Let people sign in (TASK-12)", "Let people sign in"],
+    ["TASK-9: Turn the lights on.", "Turn the lights on."],
+    ["Fix the header for TASK-9.", "Fix the header"],
+    ["Move the header into fix/new-header, TASK-9", "Move the header"],
     ["TASK-9: ログイン画面を直す", "ログイン画面を直す"],
   ])("takes the numbers off and the first line that says something: %j", (brief, title) => {
     expect(readableTitle(brief, 120)).toBe(title);

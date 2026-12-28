@@ -57,7 +57,7 @@ const REFS = [
   "\\b(?:tip|commit|sha)\\s+[0-9a-f]{7,40}\\b(?:\\s+or\\s+newer)?",
   "(?<![\\w#-])(?=[0-9]*[a-f])(?=[a-f]*[0-9])[0-9a-f]{7,40}(?![\\w-])",
 ].join("|");
-const ONE_REF = new RegExp(REFS, "i"), EVERY_REF = new RegExp(REFS, "gi");
+const ONE_REF = new RegExp(REFS, "i"), EVERY_REF = new RegExp(REFS, "gi"), LAST_REF = new RegExp(`(?:${REFS})[^\\p{L}\\p{N}]*$`, "iu");
 /** Another tracker's key (`ABC-123: …`), only where it opens the line: anywhere else it may be `UTF-16`. */
 const OPENING_KEY = /^[[(]?[A-Z][A-Z0-9]{1,9}-\d+[\])]?\s*(?:[:,–—|]|-\s)\s*/;
 
@@ -65,17 +65,18 @@ const OPENING_KEY = /^[[(]?[A-Z][A-Z0-9]{1,9}-\d+[\])]?\s*(?:[:,–—|]|-\s)\s*
 function withoutRefs(line: string): string {
   const opened = line.replace(OPENING_KEY, "");
   if (opened === line && !ONE_REF.test(line)) return line;
-  return opened
+  const bare = opened
     // A bracket holding one goes whole: "(tip a03209764 or newer, after …".
-    .replace(/\s*[([][^()[\]]*(?:[)\]]|$)/g, (group) => (ONE_REF.test(group) || /^\s*\((?:public|private)\)$/i.test(group) ? "" : group))
+    .replace(/\s*[([][^()[\]]*(?:[)\]]|$)/g, (group) => (ONE_REF.test(group) || /^\s*\((?:public|private)\)$/i.test(group) ? "" : group));
+  const kept = bare
     .replace(EVERY_REF, "")
     .replace(/(^|[,;])\s*owner:?\s+[\p{L}.-]+\s*(?=[,;.]|$)/giu, "$1")
     .replace(/\s+/g, " ")
     .replace(/\s+([,;:.!?])/g, "$1")
     .replace(/[,;:](?=[,;:.])/g, "")
-    .replace(/^[\s,;:.|/&+–—-]+|[\s,;:|/&+–—-]+$/g, "")
-    .replace(/\s+(?:on|in|for|of|to|from|at|with|and|by|onto|into|against)\.?$/i, "")
-    .trim();
+    .replace(/^[\s,;:.|/&+–—-]+|[\s,;:|/&+–—-]+$/g, "");
+  // The word that led to one, only where one closed the line: "Let people sign in" keeps its own.
+  return (LAST_REF.test(bare) ? kept.replace(/\s+(?:on|in|for|of|to|from|at|with|and|by|onto|into|against)\.?$/i, "") : kept).trim();
 }
 
 /** Text without the marks that turn its direction, which would show it reordered. */
