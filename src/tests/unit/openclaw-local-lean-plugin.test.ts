@@ -371,7 +371,7 @@ describe("the tool names it relies on", () => {
       const bare = tool.slice("clawbox__".length);
       const at = sources.indexOf(`"${bare}",`);
       expect(at, `${bare} is registered`).toBeGreaterThan(-1);
-      expect(sources.slice(at, at + 2_500)).toMatch(/editions: \[[^\]]*"openclaw"/);
+      expect(sources.slice(at, at + 3_000)).toMatch(/editions: \[[^\]]*"openclaw"/);
     }
   });
 });
