@@ -78,8 +78,9 @@ vi.mock("@/lib/coding-pr", async (importOriginal) => ({
  * systemd, as far as this file needs it: a run started here is a plain child
  * (no host scope), and the scope of a run the last server left is up until
  * the test ends it — which is how the run's end reaches the reattach watch.
+ * A checker's cleanup waits on `scopes.hold` when a test sets it.
  */
-const scopes = vi.hoisted(() => ({ active: new Set<string>() }));
+const scopes = vi.hoisted(() => ({ active: new Set<string>(), hold: null as null | Promise<void> }));
 vi.mock("@/lib/coding-run-unit", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-run-unit")>()),
   probeSystemdRun: async () => ({ available: false, path: null, detail: "no scopes in this test" }),
@@ -87,6 +88,7 @@ vi.mock("@/lib/coding-run-unit", async (importOriginal) => ({
   findRunScopeUnit: async () => null,
   stopUnit: async (unit: string) => {
     scopes.active.delete(unit);
+    await scopes.hold;
     return true;
   },
   unitGone: async (unit: string) => !scopes.active.has(unit),
@@ -339,6 +341,7 @@ afterEach(async () => {
   }
   await lib._resetCodingAgentStateForTests();
   scopes.active.clear();
+  scopes.hold = null;
   commit.hold = null;
   commit.sha = null;
   mcpPlan.hold = null;
@@ -1075,6 +1078,51 @@ describe("a web server restart under a live checker", () => {
     expect(lib.getRun(checkerId) === null).toBe(clears);
     expect(done.acceptance?.state).toBe("unchecked");
     expect(done.status).toBe("completed");
+    expect(done.pr?.number).toBe(7);
+    expect(done.pr?.reviewOk).toBe(false);
+  });
+
+  it("keeps the merge hold when the owner clears the history while the unread checker is cleaned up and the web server restarts before that ends (TASK-3912)", async () => {
+    await withSecrets(false);
+    writeConfig({ coding_agent_inject_secrets: true, coding_agent_auto_pr: true });
+    commit.sha = "abc1234";
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([
+      init("sess-builder"),
+      { type: "assistant", message: { content: [{ type: "tool_use", id: "w-1", name: "Write", input: { file_path: path.join(root, "data", "code-projects", "site", "index.html") } }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "w-1", content: "ok" }] } },
+      result("Done."),
+    ]));
+    hold("checker", 1);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const { checkerId, left } = await checkerLive(started.id);
+    // A checkout of its own on the record: its settle waits for the checker's cleanup before it is put away.
+    const project = path.join(root, "data", "code-projects", "site");
+    const checkout = { project, path: path.join(project, ".clawbox", "worktrees", `check-${started.id}-1`) };
+    const runs = left.runs.map((r) => (r.id === started.id ? { ...r, acceptance: { ...(r.acceptance as object), checkout } } : r));
+    let release = () => {};
+
+    await restart({ runs, secrets: "not json" }, checkerId);
+    scopes.hold = new Promise<void>((done) => { release = done; });
+    await printsThenEnds(checkerId, [init("sess-checker-1"), result(verdict("ran it"))]);
+    await vi.waitFor(() => expect(lib.getRun(checkerId)).toMatchObject({ status: "failed", outputUnread: true }), { timeout: 10_000, interval: 20 });
+    await vi.waitFor(() => {
+      lib.clearFinishedRuns();
+      expect(lib.getRun(checkerId)).toBeNull();
+    }, { timeout: 10_000, interval: 20 });
+    expect(lib.getRun(started.id)?.acceptance?.state).toBe("checking");
+    const cleared = fs.readFileSync(runsFile(), "utf-8");
+    expect(cleared).not.toContain(`"id":"${checkerId}"`);
+
+    release();
+    await lib._resetCodingAgentStateForTests();
+    fs.writeFileSync(runsFile(), cleared);
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    const done = await settled(started.id);
+
+    expect(done.acceptance?.state).toBe("unchecked");
     expect(done.pr?.number).toBe(7);
     expect(done.pr?.reviewOk).toBe(false);
   });

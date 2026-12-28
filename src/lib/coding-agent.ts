@@ -15307,6 +15307,12 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
   // onto it — the pull request, the deliverable gate, the notice, a fix round.
   acceptanceDeciding.add(origin.id);
   try {
+    // On the run's own record before the first wait: the owner's Clear may take
+    // the checker's meanwhile, and a restart would then find neither.
+    if (checker.outputUnread) {
+      a.checkerUnread = true;
+      persist(true);
+    }
     // Not while anything the checker started may still stand in it: its group
     // and its scope confirmed gone first, or the folder stays, said on the
     // checker's record (whose folder it is).
@@ -15318,7 +15324,6 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
     a.checkout = null;
     a.chain = null;
     a.checkerRunId = checker.id;
-    if (checker.outputUnread) a.checkerUnread = true;
     const answer = ended === "stop"
       ? { ok: false as const, reason: "the checker was stopped before it answered" }
       // Nor one whose output was passed over unread (reviewAndShip): no fix round
