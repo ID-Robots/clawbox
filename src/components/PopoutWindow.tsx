@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import ChromeWindow from "./ChromeWindow";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
@@ -30,7 +30,15 @@ import { DESKTOP_LAYERS } from "@/lib/window-snap";
  * back to where it was when the window opened. A key the content has already
  * handled (`preventDefault`, e.g. a menu inside closing itself) is left alone.
  * On a phone it opens maximized, the way every window is drawn there.
+ *
+ * Beside a docked chat it opens centred in the free part of the desktop,
+ * narrower when it does not fit there, and stays centred as the chat docks,
+ * closes, changes sides or width — until the owner moves or resizes it
+ * (`DockedChatInsets`, ChromeWindow's `centred`).
  */
+
+/** The strip a docked chat takes from each side of the desktop: told by the desktop, 0 where there is none. */
+export const DockedChatInsets = createContext({ left: 0, right: 0 });
 
 /** The pop-outs open now, back to front. */
 let stack: string[] = [];
@@ -101,6 +109,7 @@ export default function PopoutWindow({ title, appId, defaultWidth = 760, default
   const id = useId();
   const order = useSyncExternalStore(subscribe, snapshot, snapshot);
   const [phone] = useState(isPhoneWidth);
+  const chat = useContext(DockedChatInsets);
 
   const contentRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
@@ -166,6 +175,9 @@ export default function PopoutWindow({ title, appId, defaultWidth = 760, default
       onClose={onClose}
       onFocus={focus}
       initialMaximized={phone}
+      leftInset={chat.left}
+      rightInset={chat.right}
+      centred
     >
       {/* A NON-modal dialog: named, focusable, nothing behind it made inert. */}
       <div

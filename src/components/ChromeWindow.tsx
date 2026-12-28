@@ -53,6 +53,8 @@ interface ChromeWindowProps {
   rightInset?: number;
   /** The strip a chat docked to the LEFT takes, as `rightInset` is the right-hand one's. */
   leftInset?: number;
+  /** Keeps the window centred in the free desktop, at the size it opened with, until the owner moves or resizes it (PopoutWindow). */
+  centred?: boolean;
   /** Bumped by the desktop when something asks for this window maximized; each new value maximizes. */
   maximizeSignal?: number;
   /**
@@ -96,18 +98,22 @@ function getInitialPosition(width: number, height: number, rInset = 0, lInset = 
   if (typeof window === "undefined") return { x: 100, y: 50 };
   // Centred on the MAIN monitor's work area — the viewport with one screen:
   // the strip between the kiosk bar (0 without one) and the shelf.
-  const area = workArea(mainScreen(), rInset, lInset);
+  const screen = mainScreen();
+  const area = workArea(screen, rInset, lInset);
   const maxWidth = area.width;
   const top = area.y;
   const maxHeight = area.height;
   const centredX = Math.max(20, (maxWidth - width) / 2);
+  // Beside a docked chat the 20px floor alone could still put the right end
+  // of a strip-wide window — where its controls live — under the panel, so
+  // the window ends DESKTOP_GAP before the chat's edge, the margin the
+  // desktop's floating surfaces keep from each other.
+  const x = area.x + (rInset > 0 || lInset > 0 ? Math.min(centredX, Math.max(DESKTOP_GAP, maxWidth - DESKTOP_GAP - width)) : centredX);
   return {
-    // Beside a docked chat the 20px floor alone could still put the right end
-    // of a strip-wide window — where its controls live — under the panel, so
-    // the window ends DESKTOP_GAP before the chat's edge, the margin the
-    // desktop's floating surfaces keep from each other.
-    x: devicePx(area.x + (rInset > 0 || lInset > 0 ? Math.min(centredX, Math.max(DESKTOP_GAP, maxWidth - DESKTOP_GAP - width)) : centredX)),
-    y: devicePx(top + Math.max(20, (maxHeight - height) / 2)),
+    // Never past the screen: a window as wide as the free part, or wider than
+    // what a very wide chat leaves, gives up its margin first.
+    x: devicePx(Math.max(screen.x, Math.min(x, screen.x + screen.width - width))),
+    y: devicePx(top + Math.min(Math.max(20, (maxHeight - height) / 2), Math.max(0, maxHeight - height))),
   };
 }
 
@@ -143,6 +149,7 @@ function ChromeWindow({
   minimized = false,
   rightInset = 0,
   leftInset = 0,
+  centred = false,
   maximizeSignal,
   initialMaximized = false,
   initialSnapped = null,
@@ -232,6 +239,10 @@ function ChromeWindow({
   const prevMinimizedRef = useRef(minimized);
   const rightInsetRef = useRef(rightInset);
   const leftInsetRef = useRef(leftInset);
+  // The size a `centred` window opened with, fitted again each time the free
+  // desktop changes; null from the owner's first move or resize of it on.
+  const [openedWith] = useState(() => (centred ? initialSize || getSavedSize(appId, defaultWidth, defaultHeight) : null));
+  const centredSizeRef = useRef(openedWith);
   // Read through refs by the pointer listeners, so a desktop that hands a
   // fresh callback on every render does not tear down and re-add the four
   // window listeners each time (they are installed once per window).
@@ -455,6 +466,9 @@ function ChromeWindow({
           newY = Math.max(devicePx(desktopTop(), true), r.startPosY + dh);
         }
 
+        // Like a drag: a press or a shake that moved no edge leaves it centred.
+        if (newW !== r.startW || newH !== r.startH || newX !== r.startPosX || newY !== r.startPosY) centredSizeRef.current = null;
+
         // Direct DOM update — no React re-render during resize
         if (el) {
           el.style.left = newX + "px";
@@ -509,6 +523,7 @@ function ChromeWindow({
       if (el && (drag.moved || offsetX !== 0 || offsetY !== 0)) {
         if (!drag.moved) {
           drag.moved = true;
+          centredSizeRef.current = null;
           el.style.willChange = "transform";
         }
         el.style.translate = `${offsetX}px ${offsetY}px`;
@@ -754,6 +769,13 @@ function ChromeWindow({
         // The desktop's shape is external state this window synchronises to.
         setPosition((p) => (p.x === rect.x && p.y === rect.y ? p : { x: rect.x, y: rect.y }));
         setSize((s) => (s.width === rect.width && s.height === rect.height ? s : { width: rect.width, height: rect.height }));
+        return;
+      }
+      if (centredSizeRef.current) {
+        const fitted = fitWindowSize(centredSizeRef.current, rightInset, undefined, leftInset);
+        const at = getInitialPosition(fitted.width, fitted.height, rightInset, leftInset);
+        setSize((s) => (s.width === fitted.width && s.height === fitted.height ? s : fitted));
+        setPosition((p) => (p.x === at.x && p.y === at.y ? p : at));
         return;
       }
       // FIT, then place. `clampWindowPosition` keeps whatever dimensions it is
