@@ -30,6 +30,7 @@ import {
   type TurnRequest,
   type TurnResult,
 } from "./transport";
+import { SPOKEN_TURN_FACTS } from "@/lib/call/engine";
 import { isOfficeDocumentName, isSpreadsheetName, officeTextPath } from "@/lib/office-documents";
 
 /**
@@ -570,6 +571,7 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
         deliver: false,
         idempotencyKey: req.idempotencyKey,
         ...(req.ownRun ? { queueMode: "followup" } : {}),
+        ...(req.callerSpeaks ? { workContext: { page: "voice call", detail: { ...SPOKEN_TURN_FACTS } } } : {}),
       });
     } catch (err) {
       throw gatewayError(err);

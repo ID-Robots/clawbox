@@ -1,42 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { useT } from "@/lib/i18n";
 import { taskTitle } from "@/lib/task-title";
-import { renderText } from "@/lib/chat-markdown";
 import { mediaUrl } from "@/lib/chat-media";
 import { CHAT_ATTACHMENT_MAX_BYTES, createPreviewUrl, revokePreviews } from "@/lib/chat-attachments";
-import {
-  continueList,
-  imageToken,
-  indentLines,
-  insertBlock,
-  insertText,
-  planChecks,
-  planScore,
-  PLAN_SECTIONS,
-  renumberImageTokens,
-  toggleLineStyle,
-  wrapSelection,
-  type EditResult,
-  type LineStyle,
-  type PlanChecks,
-  type PlanSection,
-} from "@/lib/plan-editor";
+import { imageToken, insertPictures, namedPictures, placePictures, settlePictures, toggleBullets } from "@/lib/plan-editor";
 import {
   buildNewAppPrompt,
   buildResumeProjectPrompt,
   buildTeamProjectPrompt,
-  DEFAULT_NEW_APP_TEMPLATE,
-  NEW_APP_TEMPLATES,
   dispatchChatMessage,
   dispatchOpenApp,
-  type NewAppTemplate,
 } from "@/lib/ui-events";
 import { CLAWDLE_APP_ID, safeCanvasId } from "@/lib/clawdle/model";
 import { CLAWDLE_API } from "@/lib/clawdle/use-clawdle-canvas";
 import { fetchCanvasPng } from "@/lib/clawdle/use-clawdle-chat-cards";
-import { Bar, Button, Field, Icon, Row, Section, Segments, Select, Switch } from "./kit";
+import { Button, Field, Icon, Segments, Select, Switch } from "./kit";
+import PlanField, { type PlanFieldHandle, type PlanPicture } from "./coding/PlanField";
 import "./coding/planner.css";
 
 /**
@@ -50,19 +31,17 @@ import "./coding/planner.css";
  * over the chat composer; it is now a window of its own (PopoutWindow, drawn
  * by CodingChatCards' NewAppCardSlot) holding:
  *
- * - ONE brief, written in Markdown in an editor with a toolbar — heading,
- *   bold, italic, bulleted / numbered / check lists, quote, code — lists that
- *   continue on Enter and end on an empty item, Tab / Shift+Tab to indent,
- *   Ctrl+B / Ctrl+I, and a Preview drawn by the chat's own renderer;
- * - planning SECTIONS the toolbar inserts (Goal, Features, Screens and
- *   layout, Data, Done when, Constraints) and a PLAN CHECK beside the brief
- *   that says what a strong brief still lacks — a nudge, never a gate;
+ * - ONE brief, in one live field that always looks finished and can always be
+ *   typed in (PlanField, TASK-4057): Markdown underneath, its headings, lists,
+ *   bold and italics drawn while they are typed or pasted. The toolbar is a
+ *   list, a picture and a Clawdle sketch, no more (TASK-4056);
  * - PICTURES: pasted, dropped or picked, staged on the box through the chat's
- *   own staging route, drawn as small thumbnails and referred to in the brief
- *   as `[image 1]`; the composed message names their paths and tells the
- *   assistant how a run gets them (`referencesLines` in ui-events);
- * - the switches — Run as a coding team, Ultracode, and Show me the plan
- *   first — and the starter for a new app;
+ *   own staging route and drawn as small thumbnails in the text where they
+ *   were put. In the text one is `[image 1]`; the composed message names their
+ *   paths and tells the assistant how a run gets them (`referencesLines` in
+ *   ui-events);
+ * - three small switches in one row — Coding team, Ultracode, Plan first —
+ *   each explained by its tooltip and its accessible name;
  * - a DRAFT kept in this browser as the owner types, so a long plan survives
  *   a closed window, a refresh or a stray Escape; Create clears it.
  *
@@ -101,10 +80,10 @@ function rememberToggle(which: ToggleName, on: boolean): void {
 export const PLANNER_DRAFT_KEY = "clawbox:create-planner:draft:v1";
 
 interface PlannerImage {
-  /** Local key for the strip; never sent. */
+  /** Local key; never sent. */
   key: string;
   name: string;
-  /** The staged copy's absolute path — empty while it is uploading. */
+  /** The staged copy's absolute path — empty while it is uploading, and for good when that failed. */
   path: string;
   /** A local object URL, while this page holds the bytes. */
   previewUrl?: string;
@@ -115,8 +94,6 @@ interface PlannerDraft {
   mode: WizardMode;
   name: string;
   brief: string;
-  template: NewAppTemplate;
-  stack: string;
   projectDir: string;
   images: { name: string; path: string }[];
 }
@@ -131,8 +108,6 @@ function readDraft(): PlannerDraft | null {
       mode: d.mode === "existing" ? "existing" : "new",
       name: typeof d.name === "string" ? d.name : "",
       brief: typeof d.brief === "string" ? d.brief : "",
-      template: NEW_APP_TEMPLATES.includes(d.template as NewAppTemplate) ? (d.template as NewAppTemplate) : DEFAULT_NEW_APP_TEMPLATE,
-      stack: typeof d.stack === "string" ? d.stack : "",
       projectDir: typeof d.projectDir === "string" ? d.projectDir : "",
       images: Array.isArray(d.images)
         ? d.images.filter((i): i is { name: string; path: string } => !!i && typeof i.name === "string" && typeof i.path === "string" && !!i.path)
@@ -152,9 +127,9 @@ function writeDraft(draft: PlannerDraft | null): void {
   }
 }
 
-/** Nothing worth keeping: no name, no brief, no stack, no pictures. */
-function draftIsEmpty(d: Pick<PlannerDraft, "name" | "brief" | "stack" | "images">): boolean {
-  return !d.name.trim() && !d.brief.trim() && !d.stack.trim() && d.images.length === 0;
+/** Nothing worth keeping: no name, no brief, no pictures. */
+function draftIsEmpty(d: Pick<PlannerDraft, "name" | "brief" | "images">): boolean {
+  return !d.name.trim() && !d.brief.trim() && d.images.length === 0;
 }
 
 /**
@@ -177,36 +152,8 @@ export const DEFAULT_MAX_TASK_CHARS = 4_000;
 /** Pictures one plan may carry. */
 export const PLANNER_MAX_IMAGES = 12;
 
-/** The select's option label per starter — the order and default live in ui-events. */
-const NEW_APP_TEMPLATE_LABEL: Record<NewAppTemplate, string> = {
-  nextjs: "codingAgent.newTemplateNextjs",
-  react: "codingAgent.newTemplateReact",
-  app: "codingAgent.newTemplateApp",
-  blank: "codingAgent.newTemplateBlank",
-};
-
-/** Each section's heading key; the heading is inserted in the owner's language. */
-const SECTION_KEY: Record<PlanSection, string> = {
-  goal: "codingAgent.planner.sectionGoal",
-  features: "codingAgent.planner.sectionFeatures",
-  screens: "codingAgent.planner.sectionScreens",
-  data: "codingAgent.planner.sectionData",
-  done: "codingAgent.planner.sectionDone",
-  constraints: "codingAgent.planner.sectionConstraints",
-};
-
-/** What a section starts with under its heading: a list for the list-shaped ones, a checklist for "done when". */
-const SECTION_START: Record<PlanSection, string> = {
-  goal: "",
-  features: "- ",
-  screens: "- ",
-  data: "- ",
-  done: "- [ ] ",
-  constraints: "- ",
-};
-
-/** English words a "done when" heading may start with, beside the owner's own language. */
-const DONE_HEADINGS_EN = ["done when", "acceptance", "definition of done", "success"];
+/** The length is said only from here on: this share of the ceiling. */
+const COUNT_FROM = 0.9;
 
 /** A native select clips its option at the edge with nothing to say so; an ellipsis at least reads as a cut. */
 const SELECT = "k-select overflow-hidden text-ellipsis whitespace-nowrap";
@@ -280,45 +227,6 @@ function stagedNames(files: File[]): string[] {
 let imageKeySeq = 0;
 const nextImageKey = () => `img-${Date.now().toString(36)}-${(imageKeySeq += 1)}`;
 
-/**
- * Apply an edit to the textarea so the browser's own UNDO still works: the
- * changed span is selected and replaced through `insertText`, which records
- * one undo step, and fires the input event React reads. Where the command is
- * missing (jsdom, an old engine) the value is set directly. The caret then
- * goes where the edit says.
- */
-function applyToTextarea(el: HTMLTextAreaElement | null, current: string, edit: EditResult, setValue: (v: string) => void): void {
-  let done = false;
-  if (el && typeof document !== "undefined" && typeof document.execCommand === "function") {
-    let p = 0;
-    const max = Math.min(current.length, edit.value.length);
-    while (p < max && current[p] === edit.value[p]) p += 1;
-    let s = 0;
-    while (s < max - p && current[current.length - 1 - s] === edit.value[edit.value.length - 1 - s]) s += 1;
-    const replacement = edit.value.slice(p, edit.value.length - s);
-    try {
-      el.focus();
-      // A hidden editor (Preview showing) cannot take focus, and the command
-      // types into whatever HAS it — never anything but the editor.
-      if (document.activeElement !== el) throw new Error("editor not focused");
-      el.setSelectionRange(p, current.length - s);
-      done = replacement ? document.execCommand("insertText", false, replacement) : document.execCommand("delete", false);
-      // The command ran but the text is not what it should be: put it right.
-      if (done && el.value !== edit.value) done = false;
-    } catch {
-      done = false;
-    }
-  }
-  if (!done) setValue(edit.value);
-  if (el) {
-    const place = () => {
-      try { el.setSelectionRange(edit.selectionStart, edit.selectionEnd); } catch { /* detached */ }
-    };
-    if (done) place();
-    else requestAnimationFrame(place);
-  }
-}
-
 /** The editor keeps its selection: a mousedown on a button would take the focus first. */
 const keepSelection = (e: ReactMouseEvent) => e.preventDefault();
 
@@ -381,14 +289,15 @@ export default function NewAppWizardCard({
   const [draft] = useState(readDraft);
   const [mode, setMode] = useState<WizardMode>(initialProject ? "existing" : draft?.mode ?? "new");
   const [name, setName] = useState(draft?.name ?? "");
-  const [brief, setBrief] = useState(draft?.brief ?? "");
-  const [template, setTemplate] = useState<NewAppTemplate>(draft?.template ?? DEFAULT_NEW_APP_TEMPLATE);
-  const [stack, setStack] = useState(draft?.stack ?? "");
+  const [brief, setBrief] = useState(() => placePictures(draft?.brief ?? "", draft?.images.length ?? 0));
   const [projectDir, setProjectDir] = useState(initialProject ?? draft?.projectDir ?? "");
+  // Every picture added since the planner opened, the Nth being `[image N]` in
+  // the text: one taken out of the text keeps its place here, so an undo finds
+  // it. What is saved and sent is only what the text names (`settlePictures`).
   const [images, setImages] = useState<PlannerImage[]>(() => (draft?.images ?? []).map((i) => ({ key: nextImageKey(), name: i.name, path: i.path })));
+  /** How many that is, counted at once: two canvases can arrive before a render. */
+  const addedRef = useRef(images.length);
   const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<"write" | "preview">("write");
-  const [sectionsOpen, setSectionsOpen] = useState(false);
   const [clearArmed, setClearArmed] = useState(false);
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -401,7 +310,7 @@ export default function NewAppWizardCard({
   const toggleUltracode = (on: boolean) => { setUltracode(on); rememberToggle("ultracode", on); };
   const togglePlanFirst = (on: boolean) => { setPlanFirst(on); rememberToggle("planFirst", on); };
 
-  const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const editorRef = useRef<PlanFieldHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const nameRef = useRef<HTMLInputElement | null>(null);
 
@@ -430,14 +339,9 @@ export default function NewAppWizardCard({
   // The draft, kept as the owner types (debounced), and dropped when there is
   // nothing in it. Uploads in flight are not saved — they have no path yet —
   // and neither are their `[image N]` tokens: a draft restored with a token
-  // and no picture would name something the run never gets. The later
-  // pictures' numbers move down to match what IS saved.
-  const stableImages = images.filter((i) => i.path && !i.uploading).map((i) => ({ name: i.name, path: i.path }));
-  let savedBrief = brief;
-  for (let i = images.length - 1; i >= 0; i -= 1) {
-    if (images[i].uploading || !images[i].path) savedBrief = renumberImageTokens(savedBrief, i + 1);
-  }
-  const draftJson = JSON.stringify({ mode, name, brief: savedBrief, template, stack, projectDir, images: stableImages });
+  // and no picture would name something the run never gets.
+  const settled = settlePictures(brief, images);
+  const draftJson = JSON.stringify({ mode, name, brief: settled.text, projectDir, images: settled.pictures.map((i) => ({ name: i.name, path: i.path })) });
   // The draft as storage holds it now — what the planner opened with, then
   // every write. A close writes only when what is on screen differs from it.
   const writtenRef = useRef<string>(draftJson);
@@ -475,35 +379,20 @@ export default function NewAppWizardCard({
   // Object URLs pin their Blob until revoked: released when the window goes.
   const imagesRef = useRef(images);
   useEffect(() => { imagesRef.current = images; }, [images]);
+  /** The pictures the text holds now. */
+  const named = namedPictures(brief);
+  const inText = images.filter((_, i) => named.has(i + 1));
+  const inTextRef = useRef(inText.length);
+  useEffect(() => { inTextRef.current = inText.length; });
   useEffect(() => () => revokePreviews(imagesRef.current), []);
   // Uploads that land after the window closed must not touch its state.
   const aliveRef = useRef(true);
   useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false; }; }, []);
 
-  const edit = useCallback((fn: (value: string, s: number, e: number) => EditResult | null) => {
-    const el = editorRef.current;
-    const value = el?.value ?? brief;
-    const s = el?.selectionStart ?? value.length;
-    const e = el?.selectionEnd ?? value.length;
-    const result = fn(value, s, e);
-    if (!result) return false;
-    applyToTextarea(el, value, result, (v) => { setBrief(v); setError(null); });
-    return true;
-  }, [brief]);
-
-  const lineStyle = (style: LineStyle) => { setView("write"); edit((v, s, e) => toggleLineStyle(v, s, e, style)); };
-  const wrap = (before: string, after: string, placeholderKey: string) => {
-    setView("write");
-    edit((v, s, e) => wrapSelection(v, s, e, before, after, t(placeholderKey)));
-  };
-  const addSection = (section: PlanSection) => {
-    setSectionsOpen(false);
-    setView("write");
-    edit((v, s, e) => insertBlock(v, s, e, `## ${t(SECTION_KEY[section])}\n${SECTION_START[section]}`));
-  };
+  const typed = (text: string) => { setBrief(text); setError(null); };
 
   // ── Pictures ──
-  /** Answers whether any of `files` went into the strip. */
+  /** Answers whether any of `files` went into the text. */
   const addImages = (files: File[]): boolean => {
     let pictures = files.filter((f) => typeof f.type === "string" && f.type.startsWith("image/"));
     if (pictures.length === 0) {
@@ -518,44 +407,33 @@ export default function NewAppWizardCard({
       pictures = pictures.filter((f) => f.size <= CHAT_ATTACHMENT_MAX_BYTES);
       if (pictures.length === 0) return false;
     }
-    const room = PLANNER_MAX_IMAGES - images.length;
+    const room = PLANNER_MAX_IMAGES - inText.length;
     if (room <= 0) { setError(t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES })); return false; }
     const taken = pictures.slice(0, room);
-    if (pictures.length > room) setError(t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES }));
-    else if (tooBig.length === 0) setError(null);
     const entries: PlannerImage[] = stagedNames(taken).map((name, idx) => (
       { key: nextImageKey(), name, path: "", previewUrl: createPreviewUrl(taken[idx]), uploading: true }
     ));
     // The pictures' tokens go in at the caret now, numbered after the ones
-    // already in the strip, so the brief says where each belongs.
-    const first = images.length + 1;
+    // there were before, so the brief says where each belongs.
+    const first = addedRef.current + 1;
+    addedRef.current += entries.length;
     const tokens = entries.map((_, i) => imageToken(first + i)).join(" ");
-    setView("write");
-    edit((v, s, e) => insertText(v, s, e, (s > 0 && !/\s$/.test(v.slice(0, s)) ? " " : "") + tokens + " "));
+    editorRef.current?.edit((v, s, e) => insertPictures(v, s, e, tokens));
+    // Said after the edit, which clears the last error like any typing.
+    if (pictures.length > room) setError(t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES }));
+    else if (tooBig.length > 0) setError(t("codingAgent.planner.imageFailed", { name: tooBig[0].name || "image" }));
     setImages((prev) => [...prev, ...entries]);
     taken.forEach((file, idx) => { void upload(file, entries[idx]); });
     return true;
   };
 
-  const removeImage = (key: string) => {
-    const index = images.findIndex((i) => i.key === key);
-    if (index === -1) return;
-    revokePreviews([images[index]]);
-    setImages((prev) => prev.filter((i) => i.key !== key));
-    setBrief((b) => renumberImageTokens(b, index + 1));
-  };
-
   const upload = async (file: File, entry: PlannerImage) => {
     const fail = () => {
-      if (!aliveRef.current) { revokePreviews([entry]); return; }
-      setError(t("codingAgent.planner.imageFailed", { name: entry.name }));
-      // Taken out of the strip and the brief together, by its place NOW.
-      const index = imagesRef.current.findIndex((i) => i.key === entry.key);
-      if (index !== -1) {
-        setImages((prev) => prev.filter((i) => i.key !== entry.key));
-        setBrief((b) => renumberImageTokens(b, index + 1));
-      }
       revokePreviews([entry]);
+      if (!aliveRef.current) return;
+      setImages((prev) => prev.map((i) => (i.key === entry.key ? { ...i, uploading: false } : i)));
+      editorRef.current?.dropPicture(imagesRef.current.findIndex((i) => i.key === entry.key) + 1);
+      setError(t("codingAgent.planner.imageFailed", { name: entry.name }));
     };
     try {
       const form = new FormData();
@@ -600,7 +478,7 @@ export default function NewAppWizardCard({
   }, [clawdleOpen]);
 
   const attachCanvasPng = useCallback(async (id: string, title: string | null): Promise<boolean> => {
-    if (imagesRef.current.length >= PLANNER_MAX_IMAGES) {
+    if (inTextRef.current >= PLANNER_MAX_IMAGES) {
       setError(t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES }));
       return false;
     }
@@ -609,7 +487,7 @@ export default function NewAppWizardCard({
     try {
       const file = await fetchCanvasPng(id, title);
       if (!aliveRef.current) return false;
-      // False when the strip filled up meanwhile, or the picture is too big: the offer stays.
+      // False when the plan filled up meanwhile, or the picture is too big: the offer stays.
       return addImagesRef.current([file]);
     } catch {
       if (aliveRef.current) setError(t("codingAgent.planner.clawdleFailed"));
@@ -699,54 +577,24 @@ export default function NewAppWizardCard({
     }
   };
 
-  const onPaste = (e: ReactClipboardEvent<HTMLTextAreaElement>) => {
-    const files = Array.from(e.clipboardData?.files ?? []).filter((f) => f.type.startsWith("image/"));
-    if (files.length === 0) return;
-    e.preventDefault();
-    addImages(files);
-  };
-
   const onDrop = (e: ReactDragEvent<HTMLDivElement>) => {
     const files = Array.from(e.dataTransfer?.files ?? []);
     setDragOver(false);
     if (files.length === 0) return;
     e.preventDefault();
+    editorRef.current?.caretAt(e.clientX, e.clientY);
     addImages(files);
   };
 
-  // ── Keys ──
-  const onEditorKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing) return;
-    const mod = e.ctrlKey || e.metaKey;
-    if (mod && e.key === "Enter") { e.preventDefault(); create(); return; }
-    if (mod && !e.shiftKey && !e.altKey && (e.key === "b" || e.key === "B")) { e.preventDefault(); wrap("**", "**", "codingAgent.planner.placeholderBold"); return; }
-    if (mod && !e.shiftKey && !e.altKey && (e.key === "i" || e.key === "I")) { e.preventDefault(); wrap("_", "_", "codingAgent.planner.placeholderItalic"); return; }
-    if (e.key === "Enter" && !e.shiftKey && !mod && !e.altKey) {
-      if (edit((v, s, end) => continueList(v, s, end))) e.preventDefault();
-      return;
-    }
-    if (e.key === "Tab" && !mod && !e.altKey) {
-      if (edit((v, s, end) => indentLines(v, s, end, e.shiftKey))) e.preventDefault();
-    }
-  };
-
-  // ── The plan check ──
-  const checks: PlanChecks = planChecks(brief, images.length, [t(SECTION_KEY.done), ...DONE_HEADINGS_EN]);
-  const score = planScore(checks);
-  const CHECK_ROWS: { id: keyof PlanChecks; label: string; section: PlanSection | null }[] = [
-    { id: "goal", label: t("codingAgent.planner.checkGoal"), section: "goal" },
-    { id: "features", label: t("codingAgent.planner.checkFeatures"), section: "features" },
-    { id: "done", label: t("codingAgent.planner.checkDone"), section: "done" },
-    { id: "references", label: t("codingAgent.planner.checkReferences"), section: null },
-  ];
-
   // ── Create ──
-  const references = images.filter((i) => i.path && !i.uploading).map((i) => i.path);
-  // A canvas's picture still being drawn counts too: it is not in the strip until it arrives.
-  const uploading = images.some((i) => i.uploading) || snapshotsPending > 0;
+  const references = settled.pictures.map((i) => i.path);
+  // A canvas's picture still being drawn counts too: it is not in the text until it arrives.
+  const uploading = inText.some((i) => i.uploading) || snapshotsPending > 0;
   const create = () => {
     if (uploading) return setError(t("codingAgent.planner.imageUploading"));
-    const trimmedBrief = brief.trim();
+    // One taken out keeps its number, so typing its token again can pass the limit.
+    if (references.length > PLANNER_MAX_IMAGES) return setError(t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES }));
+    const trimmedBrief = settled.text.trim();
     if (trimmedBrief.length > maxTaskChars) return setError(t("codingAgent.newWhatTooLong", { max: maxTaskChars }));
     const opts = { team, ultracode, planFirst, references };
     if (mode === "existing") {
@@ -766,7 +614,7 @@ export default function NewAppWizardCard({
       if (!trimmedName) { nameRef.current?.focus(); return setError(t("codingAgent.newNameRequired")); }
       if (trimmedName.length > NEW_APP_NAME_MAX) return setError(t("codingAgent.newNameTooLong", { max: NEW_APP_NAME_MAX }));
       if (!trimmedBrief) return setError(t("codingAgent.newWhatRequired"));
-      dispatchChatMessage(buildNewAppPrompt({ name: trimmedName, description: trimmedBrief, template, stack }, opts));
+      dispatchChatMessage(buildNewAppPrompt({ name: trimmedName, description: trimmedBrief }, opts));
     }
     setError(null);
     // Handed over: the draft has done its job.
@@ -781,9 +629,10 @@ export default function NewAppWizardCard({
     setClearArmed(false);
     revokePreviews(images);
     setImages([]);
+    addedRef.current = 0;
     setBrief("");
+    editorRef.current?.clear();
     setName("");
-    setStack("");
     setError(null);
     writeDraft(null);
     // Storage holds no draft now: the same text typed again must be written.
@@ -791,17 +640,6 @@ export default function NewAppWizardCard({
     setSavedAt(null);
     editorRef.current?.focus();
   };
-  // The sections menu closes on a press anywhere outside it.
-  const sectionsRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (!sectionsOpen) return;
-    const onDown = (e: PointerEvent) => {
-      if (sectionsRef.current && e.target instanceof Node && sectionsRef.current.contains(e.target)) return;
-      setSectionsOpen(false);
-    };
-    document.addEventListener("pointerdown", onDown, true);
-    return () => document.removeEventListener("pointerdown", onDown, true);
-  }, [sectionsOpen]);
 
   // An armed Clear disarms itself.
   useEffect(() => {
@@ -810,18 +648,22 @@ export default function NewAppWizardCard({
     return () => clearTimeout(timer);
   }, [clearArmed]);
 
-  const count = brief.trim().length;
-  const over = count > maxTaskChars;
+  const pictures = useMemo(() => images.map((i): PlanPicture | null => (i.path || i.uploading
+    ? { src: i.previewUrl ?? (i.path ? mediaUrl(i.path) : undefined), name: i.name, uploading: i.uploading === true, remove: t("codingAgent.planner.imageRemove", { name: i.name }) }
+    : null)), [images, t]);
+  const count = settled.text.trim().length;
+  const SWITCHES = [
+    { label: t("codingAgent.newTeamSwitch"), help: t("codingAgent.newTeamHint"), on: team, set: toggleTeam, testId: "coding-agent-new-team" },
+    { label: t("codingAgent.newUltracodeSwitch"), help: t("codingAgent.newUltracodeHint"), on: ultracode, set: toggleUltracode, testId: "coding-agent-new-ultracode" },
+    { label: t("codingAgent.planner.planFirstSwitch"), help: t("codingAgent.planner.planFirstHint"), on: planFirst, set: togglePlanFirst, testId: "coding-agent-new-plan-first" },
+  ];
 
   return (
     <form onSubmit={(e) => { e.preventDefault(); create(); }} className="k pl" data-testid="coding-agent-new-card">
       {/* ── Head: the mode, then the name or the project ── */}
       <div className="pl-head">
         <div className="pl-title">
-          <div>
-            <p className="pl-kicker">{t("codingAgent.planner.kicker")}</p>
-            <p className="k-sec-title">{t(mode === "existing" ? "codingAgent.newModeExisting" : "codingAgent.newTitle")}</p>
-          </div>
+          <p className="k-sec-title">{t(mode === "existing" ? "codingAgent.newModeExisting" : "codingAgent.newTitle")}</p>
           <Segments
             label={t("codingAgent.newTitle")}
             value={mode}
@@ -876,238 +718,117 @@ export default function NewAppWizardCard({
         )}
       </div>
 
-      {/* ── Body: the editor, and the plan's side panel ── */}
-      <div className="pl-body">
-        <div
-          className="pl-editor"
-          data-drop={dragOver ? "" : undefined}
-          onDragOver={(e) => { if (Array.from(e.dataTransfer?.types ?? []).includes("Files")) { e.preventDefault(); setDragOver(true); } }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={onDrop}
-          data-testid="coding-agent-planner-editor"
-        >
-          <div className="pl-tools" role="toolbar" aria-label={t("codingAgent.planner.toolbar")}>
-            <ToolButton icon="title" label={t("codingAgent.planner.toolHeading")} onClick={() => lineStyle("heading")} testId="coding-agent-planner-tool-heading" />
-            <ToolButton icon="format_bold" label={t("codingAgent.planner.toolBold")} onClick={() => wrap("**", "**", "codingAgent.planner.placeholderBold")} testId="coding-agent-planner-tool-bold" />
-            <ToolButton icon="format_italic" label={t("codingAgent.planner.toolItalic")} onClick={() => wrap("_", "_", "codingAgent.planner.placeholderItalic")} testId="coding-agent-planner-tool-italic" />
-            <i aria-hidden="true" />
-            <ToolButton icon="format_list_bulleted" label={t("codingAgent.planner.toolBullet")} onClick={() => lineStyle("bullet")} testId="coding-agent-planner-tool-bullet" />
-            <ToolButton icon="format_list_numbered" label={t("codingAgent.planner.toolNumber")} onClick={() => lineStyle("number")} testId="coding-agent-planner-tool-number" />
-            <ToolButton icon="checklist" label={t("codingAgent.planner.toolCheck")} onClick={() => lineStyle("check")} testId="coding-agent-planner-tool-check" />
-            <ToolButton icon="format_quote" label={t("codingAgent.planner.toolQuote")} onClick={() => lineStyle("quote")} testId="coding-agent-planner-tool-quote" />
-            <ToolButton icon="code" label={t("codingAgent.planner.toolCode")} onClick={() => wrap("`", "`", "codingAgent.planner.placeholderCode")} testId="coding-agent-planner-tool-code" />
-            <i aria-hidden="true" />
-            <ToolButton icon="add_photo_alternate" label={t("codingAgent.planner.toolImage")} onClick={() => fileInputRef.current?.click()} testId="coding-agent-planner-tool-image" />
-            <ToolButton icon="draw" label={t("codingAgent.planner.toolClawdle")} onClick={() => setClawdleOpen((o) => !o)} testId="coding-agent-planner-tool-clawdle" active={clawdleOpen} />
-            <div className="pl-sections" ref={sectionsRef}>
-              <Button kind="quiet" small icon="playlist_add" onMouseDown={keepSelection} onClick={() => setSectionsOpen((o) => !o)} aria-expanded={sectionsOpen} aria-haspopup="menu" testId="coding-agent-planner-sections">
-                {t("codingAgent.planner.toolSection")}
-              </Button>
-              {sectionsOpen && (
-                <div
-                  role="menu"
-                  className="k-pop"
-                  // Handled here: `preventDefault` tells the window not to close on the same key.
-                  onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setSectionsOpen(false); } }}
-                  data-testid="coding-agent-planner-sections-menu"
-                >
-                  {PLAN_SECTIONS.map((s) => (
-                    <button key={s} type="button" role="menuitem" onMouseDown={keepSelection} onClick={() => addSection(s)} data-testid={`coding-agent-planner-section-${s}`}>{t(SECTION_KEY[s])}</button>
-                  ))}
-                </div>
-              )}
-            </div>
-            <Segments
-              label={t("codingAgent.planner.viewLabel")}
-              value={view}
-              onPick={setView}
-              options={[
-                { id: "write", label: t("codingAgent.planner.viewWrite"), testId: "coding-agent-planner-view-write" },
-                { id: "preview", label: t("codingAgent.planner.viewPreview"), testId: "coding-agent-planner-view-preview" },
-              ]}
-            />
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              multiple
-              hidden
-              data-testid="coding-agent-planner-file"
-              onChange={(e) => { addImages(Array.from(e.target.files ?? [])); e.target.value = ""; }}
-            />
-          </div>
-
-          {/* Clawdle: attach a canvas, sketch on a new one, generate into one */}
-          {clawdleOpen && (
-            <div role="group" aria-label={t("codingAgent.planner.toolClawdle")} className="pl-strip" data-testid="coding-agent-planner-clawdle">
-              <Select
-                value={canvasPick}
-                onChange={(e) => setCanvasPick(e.target.value)}
-                aria-label={t("codingAgent.planner.clawdlePick")}
-                title={t("codingAgent.planner.clawdlePick")}
-                testId="coding-agent-planner-clawdle-canvas"
-              >
-                <option value="current">{t("codingAgent.planner.clawdleCurrent")}</option>
-                {canvases?.map((c) => (
-                  <option key={c.id} value={c.id}>{c.title || c.id}</option>
-                ))}
-              </Select>
-              <Button small icon="add_photo_alternate" onMouseDown={keepSelection} onClick={attachPicked} disabled={clawdleBusy !== null} testId="coding-agent-planner-clawdle-attach">{t("codingAgent.planner.clawdleAttach")}</Button>
-              <Button small icon="draw" onMouseDown={keepSelection} onClick={() => void openSketch()} disabled={clawdleBusy !== null} testId="coding-agent-planner-clawdle-new">{t("codingAgent.planner.clawdleNew")}</Button>
-              {/* Its own line when the row is tight, so the prompt is never cut short. */}
-              <div className="pl-draw">
-                <Field
-                  type="text"
-                  value={genPrompt}
-                  onChange={(e) => setGenPrompt(e.target.value)}
-                  // Enter generates; it must not submit the planner's form (Create).
-                  onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void generateIntoCanvas(); } }}
-                  maxLength={2000}
-                  placeholder={t("codingAgent.planner.clawdlePrompt")}
-                  aria-label={t("codingAgent.planner.clawdlePrompt")}
-                  testId="coding-agent-planner-clawdle-prompt"
-                />
-                <Button small icon="auto_awesome" onMouseDown={keepSelection} onClick={() => void generateIntoCanvas()} disabled={clawdleBusy !== null || !genPrompt.trim()} testId="coding-agent-planner-clawdle-generate">
-                  {t(clawdleBusy === "generate" ? "codingAgent.planner.clawdleGenerating" : "codingAgent.planner.clawdleGenerate")}
-                </Button>
-              </div>
-            </div>
-          )}
-          {sketch && (
-            <div className="pl-strip" data-testid="coding-agent-planner-clawdle-offer">
-              <Icon name="draw" />
-              <span className="pl-grow">{t("codingAgent.planner.clawdleOffer")}</span>
-              <Button small icon="add_photo_alternate" onMouseDown={keepSelection} onClick={() => void attachSketch()} disabled={clawdleBusy !== null} testId="coding-agent-planner-clawdle-offer-attach">{t("codingAgent.planner.clawdleOfferAttach")}</Button>
-              <Button kind="quiet" small only icon="close" onClick={() => setSketch(null)} aria-label={t("clawdle.dismiss")} title={t("clawdle.dismiss")} testId="coding-agent-planner-clawdle-offer-dismiss" />
-            </div>
-          )}
-
-          {/* The brief */}
-          <label className="k-sr" htmlFor="coding-agent-planner-brief">
-            {t(mode === "existing" ? "codingAgent.newNextLabel" : "codingAgent.planner.briefLabel")}
-          </label>
-          <textarea
-            id="coding-agent-planner-brief"
-            ref={editorRef}
-            value={brief}
-            onChange={(e) => { setBrief(e.target.value); setError(null); }}
-            onKeyDown={onEditorKeyDown}
-            onPaste={onPaste}
-            placeholder={t(mode === "existing" ? "codingAgent.planner.briefPlaceholderExisting" : "codingAgent.planner.briefPlaceholder")}
-            spellCheck
-            // Two ids for the one editor: what a new app should be, and what an
-            // existing project's next run should do.
-            data-testid={mode === "existing" ? "coding-agent-new-next" : "coding-agent-new-what"}
-            hidden={view === "preview"}
-            className="pl-text"
+      {/* ── The editor ── */}
+      <div
+        className="pl-editor"
+        data-drop={dragOver ? "" : undefined}
+        onDragOver={(e) => { if (Array.from(e.dataTransfer?.types ?? []).includes("Files")) { e.preventDefault(); setDragOver(true); } }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={onDrop}
+        data-testid="coding-agent-planner-editor"
+      >
+        <div className="pl-tools" role="toolbar" aria-label={t("codingAgent.planner.toolbar")}>
+          <ToolButton icon="format_list_bulleted" label={t("codingAgent.planner.toolBullet")} onClick={() => { editorRef.current?.edit(toggleBullets); editorRef.current?.focus(); }} testId="coding-agent-planner-tool-bullet" />
+          <ToolButton icon="add_photo_alternate" label={t("codingAgent.planner.toolImage")} onClick={() => fileInputRef.current?.click()} testId="coding-agent-planner-tool-image" />
+          <ToolButton icon="draw" label={t("codingAgent.planner.toolClawdle")} onClick={() => setClawdleOpen((o) => !o)} testId="coding-agent-planner-tool-clawdle" active={clawdleOpen} />
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            data-testid="coding-agent-planner-file"
+            onChange={(e) => { addImages(Array.from(e.target.files ?? [])); e.target.value = ""; editorRef.current?.focus(); }}
           />
-          {view === "preview" && (
-            <div className="pl-text pl-preview" data-testid="coding-agent-planner-preview">
-              {brief.trim() ? renderText(brief, t("chat.table")) : <p>{t("codingAgent.planner.previewEmpty")}</p>}
-            </div>
-          )}
-
-          {/* The pictures */}
-          {images.length > 0 && (
-            <ul className="pl-pictures" data-testid="coding-agent-planner-images">
-              {images.map((img, i) => (
-                <li key={img.key} data-testid="coding-agent-planner-image">
-                  <button
-                    type="button"
-                    className="pl-picture"
-                    onMouseDown={keepSelection}
-                    onClick={() => edit((v, s, e) => insertText(v, s, e, imageToken(i + 1)))}
-                    title={t("codingAgent.planner.imageInsert", { n: i + 1 })}
-                    aria-label={t("codingAgent.planner.imageInsert", { n: i + 1 })}
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element -- a staged picture on the box, not a page asset */}
-                    <img src={img.previewUrl ?? (img.path ? mediaUrl(img.path) : undefined)} alt={img.name} draggable={false} className={img.uploading ? "opacity-40" : undefined} />
-                    {img.uploading && <span role="img" aria-label={t("codingAgent.planner.imageUploading")}><Icon name="" spin /></span>}
-                  </button>
-                  <span className="pl-number">{i + 1}</span>
-                  <button
-                    type="button"
-                    className="pl-remove"
-                    onClick={() => removeImage(img.key)}
-                    aria-label={t("codingAgent.planner.imageRemove", { name: img.name })}
-                    title={t("codingAgent.planner.imageRemove", { name: img.name })}
-                    data-testid="coding-agent-planner-image-remove"
-                  >
-                    <Icon name="close" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          <div className="pl-line k-small">
-            <span>{t("codingAgent.planner.imagesHint")}</span>
-            <span data-testid="coding-agent-planner-count">
-              <span data-over={over ? "" : undefined}>{count.toLocaleString()}</span> / {maxTaskChars.toLocaleString()}
-            </span>
-          </div>
         </div>
 
-        {/* ── Side panel: the plan check and the starter (new app only), the switches ── */}
-        <aside className="pl-side">
-          {mode === "new" && (
-            <Section bare title={t("codingAgent.planner.checksTitle")} action={<span className="k-small" data-testid="coding-agent-planner-score">{score}/3</span>} testId="coding-agent-planner-checks">
-              <Bar percent={(score / 3) * 100} />
-              <ul className="pl-checks">
-                {CHECK_ROWS.map((row) => {
-                  const ok = checks[row.id];
-                  const act = row.section
-                    ? () => addSection(row.section as PlanSection)
-                    : () => fileInputRef.current?.click();
-                  return (
-                    <li key={row.id}>
-                      <button type="button" onClick={ok ? undefined : act} disabled={ok} data-testid={`coding-agent-planner-check-${row.id}`} data-ok={ok ? "true" : "false"}>
-                        <Icon name={ok ? "check_circle" : "radio_button_unchecked"} />
-                        <span>{row.label}</span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-              <p className="k-small">{t("codingAgent.planner.checksHint")}</p>
-            </Section>
-          )}
-
-          {mode === "new" && (
-            <div className="pl-fields">
-              <div className="k-field">
-                <label htmlFor={`${ids}-template`} className="k-field-label">{t("codingAgent.newTemplateLabel")}</label>
-                <select id={`${ids}-template`} value={template} onChange={(e) => setTemplate(e.target.value as NewAppTemplate)} data-testid="coding-agent-new-template" className={SELECT}>
-                  {NEW_APP_TEMPLATES.map((tpl) => (
-                    <option key={tpl} value={tpl}>
-                      {t(NEW_APP_TEMPLATE_LABEL[tpl])}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <Field type="text" label={t("codingAgent.newStackLabel")} value={stack} onChange={(e) => setStack(e.target.value)} maxLength={100} placeholder={t("codingAgent.newStackPlaceholder")} testId="coding-agent-new-stack" />
+        {/* Clawdle: attach a canvas, sketch on a new one, generate into one */}
+        {clawdleOpen && (
+          <div role="group" aria-label={t("codingAgent.planner.toolClawdle")} className="pl-strip" data-testid="coding-agent-planner-clawdle">
+            <Select
+              value={canvasPick}
+              onChange={(e) => setCanvasPick(e.target.value)}
+              aria-label={t("codingAgent.planner.clawdlePick")}
+              title={t("codingAgent.planner.clawdlePick")}
+              testId="coding-agent-planner-clawdle-canvas"
+            >
+              <option value="current">{t("codingAgent.planner.clawdleCurrent")}</option>
+              {canvases?.map((c) => (
+                <option key={c.id} value={c.id}>{c.title || c.id}</option>
+              ))}
+            </Select>
+            <Button small icon="add_photo_alternate" onMouseDown={keepSelection} onClick={attachPicked} disabled={clawdleBusy !== null} testId="coding-agent-planner-clawdle-attach">{t("codingAgent.planner.clawdleAttach")}</Button>
+            <Button small icon="draw" onMouseDown={keepSelection} onClick={() => void openSketch()} disabled={clawdleBusy !== null} testId="coding-agent-planner-clawdle-new">{t("codingAgent.planner.clawdleNew")}</Button>
+            {/* Its own line when the row is tight, so the prompt is never cut short. */}
+            <div className="pl-draw">
+              <Field
+                type="text"
+                value={genPrompt}
+                onChange={(e) => setGenPrompt(e.target.value)}
+                // Enter generates; it must not submit the planner's form (Create).
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void generateIntoCanvas(); } }}
+                maxLength={2000}
+                placeholder={t("codingAgent.planner.clawdlePrompt")}
+                aria-label={t("codingAgent.planner.clawdlePrompt")}
+                testId="coding-agent-planner-clawdle-prompt"
+              />
+              <Button small icon="auto_awesome" onMouseDown={keepSelection} onClick={() => void generateIntoCanvas()} disabled={clawdleBusy !== null || !genPrompt.trim()} testId="coding-agent-planner-clawdle-generate">
+                {t(clawdleBusy === "generate" ? "codingAgent.planner.clawdleGenerating" : "codingAgent.planner.clawdleGenerate")}
+              </Button>
             </div>
-          )}
+          </div>
+        )}
+        {sketch && (
+          <div className="pl-strip" data-testid="coding-agent-planner-clawdle-offer">
+            <Icon name="draw" />
+            <span className="pl-grow">{t("codingAgent.planner.clawdleOffer")}</span>
+            <Button small icon="add_photo_alternate" onMouseDown={keepSelection} onClick={() => void attachSketch()} disabled={clawdleBusy !== null} testId="coding-agent-planner-clawdle-offer-attach">{t("codingAgent.planner.clawdleOfferAttach")}</Button>
+            <Button kind="quiet" small only icon="close" onClick={() => setSketch(null)} aria-label={t("clawdle.dismiss")} title={t("clawdle.dismiss")} testId="coding-agent-planner-clawdle-offer-dismiss" />
+          </div>
+        )}
 
-          <Section title={t("codingAgent.planner.howTitle")} testId="coding-agent-new-toggles">
-            <Row label={t("codingAgent.newTeamSwitch")} help={t("codingAgent.newTeamHint")}><Switch on={team} onChange={toggleTeam} label={t("codingAgent.newTeamSwitch")} testId="coding-agent-new-team" /></Row>
-            <Row label={t("codingAgent.newUltracodeSwitch")} help={t("codingAgent.newUltracodeHint")}><Switch on={ultracode} onChange={toggleUltracode} label={t("codingAgent.newUltracodeSwitch")} testId="coding-agent-new-ultracode" /></Row>
-            <Row label={t("codingAgent.planner.planFirstSwitch")} help={t("codingAgent.planner.planFirstHint")}><Switch on={planFirst} onChange={togglePlanFirst} label={t("codingAgent.planner.planFirstSwitch")} testId="coding-agent-new-plan-first" /></Row>
-          </Section>
-        </aside>
+        <PlanField
+          ref={editorRef}
+          text={brief}
+          label={t(mode === "existing" ? "codingAgent.newNextLabel" : "codingAgent.planner.briefLabel")}
+          example={t(mode === "existing" ? "codingAgent.newNextPlaceholder" : "codingAgent.newWhatPlaceholder")}
+          boldText={t("codingAgent.planner.placeholderBold")}
+          italicText={t("codingAgent.planner.placeholderItalic")}
+          pictures={pictures}
+          uploadingLabel={t("codingAgent.planner.imageUploading")}
+          // Two ids for the one field: what a new app should be, and what an
+          // existing project's next run should do.
+          testId={mode === "existing" ? "coding-agent-new-next" : "coding-agent-new-what"}
+          onChange={typed}
+          onSubmit={create}
+          onPictures={addImages}
+        />
+      </div>
+
+      {/* ── How it is built, and how long the brief is once that matters ── */}
+      <div className="pl-line">
+        <div className="pl-switches" role="group" aria-label={t("codingAgent.planner.howTitle")} data-testid="coding-agent-new-toggles">
+          {SWITCHES.map((one) => (
+            <label key={one.testId} className="pl-switch" title={one.help}>
+              <Switch on={one.on} onChange={one.set} label={`${one.label}. ${one.help}`} testId={one.testId} />
+              <span aria-hidden="true">{one.label}</span>
+            </label>
+          ))}
+        </div>
+        {count >= maxTaskChars * COUNT_FROM && (
+          <span className="k-small" data-over={count > maxTaskChars ? "" : undefined} data-testid="coding-agent-planner-count">{count.toLocaleString()} / {maxTaskChars.toLocaleString()}</span>
+        )}
       </div>
 
       {/* ── Foot: what went wrong, the draft, the buttons ── */}
       <div className="pl-foot">
         {error ? (
           <p className="k-small" data-bad="" role="alert" data-testid="coding-agent-new-error">{error}</p>
-        ) : savedAt ? (
-          <p className="k-small" data-testid="coding-agent-planner-saved"><Icon name="cloud_done" />{t("codingAgent.planner.draftSaved")}</p>
         ) : (
-          <p className="k-small pl-hint">{t("codingAgent.planner.shortcutHint")}</p>
+          <p className="k-small" data-testid={savedAt ? "coding-agent-planner-saved" : undefined}>{savedAt !== null && <><Icon name="cloud_done" />{t("codingAgent.planner.draftSaved")}</>}</p>
         )}
-        <Button onClick={clearAll} tone={clearArmed ? "bad" : undefined} testId="coding-agent-planner-clear">{t(clearArmed ? "codingAgent.planner.clearConfirm" : "codingAgent.planner.clear")}</Button>
-        <Button onClick={onClose} testId="coding-agent-new-cancel">{t("cancel")}</Button>
+        <Button kind="quiet" onClick={clearAll} tone={clearArmed ? "bad" : undefined} testId="coding-agent-planner-clear">{t(clearArmed ? "codingAgent.planner.clearConfirm" : "codingAgent.planner.clear")}</Button>
+        <Button kind="quiet" onClick={onClose} testId="coding-agent-new-cancel">{t("cancel")}</Button>
         <Button type="submit" kind="main" disabled={uploading} testId="coding-agent-new-create">
           {t(planFirst ? "codingAgent.planner.askForPlan" : team ? "codingAgent.newStartTeam" : mode === "existing" ? "codingAgent.newContinue" : "codingAgent.newCreate")}
         </Button>

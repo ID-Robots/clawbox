@@ -36,7 +36,7 @@ of them kept failing.
     `monitor` for any), `ui_desktop_state` and `ui_desktop_arrange` (the user's desktop seen and
     moved: chat, windows, icons, bar; desktop.md, "The assistant's hands"), `ui_open_card` (`new_app`: the chat's Create card, an
     `open_card` ring action `page.tsx` opens the chat for), `ui_list_apps`,
-    `ui_notify`, `ui_mascot_move` (left, right, middle, stop: a `mascot_move`
+    `ui_notify`, `call_end` (ends the owner's voice call, see [voice.md](voice.md)), `ui_mascot_move` (left, right, middle, stop: a `mascot_move`
     ring action; the desktop's answer comes back on the ring as `mascot_moved`,
     `src/lib/mascot-move.ts`), `app_uninstall`, `webapp_create`, `webapp_update`,
     `code_project_init/list/build/delete`, `browser_open/navigate/screenshot/close`,

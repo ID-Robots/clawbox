@@ -42,7 +42,7 @@ import WebappFrame from "@/components/WebappFrame";
 import ChatPopup, { type ChatControl, type RoleTabInstall } from "@/components/ChatPopup";
 import { runDesktopCommand, type DeskControls } from "@/lib/desktop-hands";
 import { useDesktopLine } from "@/hooks/useDesktopLine";
-import { onPopoutPress } from "@/components/PopoutWindow";
+import { DockedChatInsets, onPopoutPress } from "@/components/PopoutWindow";
 import { noticeLayerZIndex, PHONE_WINDOW_LAYER } from "@/lib/notice-layer";
 
 /** How long a coding run's finish card stays on the desktop before it hides itself. */
@@ -2040,6 +2040,8 @@ function ChromeDesktopInner() {
   // Reserved on the side the chat is docked to (TASK-3648).
   const chatRightInset = chatDockSide === "left" ? 0 : chatPanelInset;
   const chatLeftInset = chatDockSide === "left" ? chatPanelInset : 0;
+  // The pop-out windows' share of the same: they are opened by the chat and the apps, not from here.
+  const popoutInsets = useMemo(() => ({ left: chatLeftInset, right: chatRightInset }), [chatLeftInset, chatRightInset]);
   // The new look (TASK-3907) leaves the desktop to a docked chat: the mascot is away while the chat stands in
   // its strip, and until the saved layout says whether it does. A docked chat that is closed holds no strip.
   const mascotAway = newLook && (!prefsRead || (chatOpen && chatPanelInset > 0));
@@ -4667,6 +4669,7 @@ function ChromeDesktopInner() {
   }
 
   return (
+    <DockedChatInsets value={popoutInsets}>
     <div
       ref={desktopRootRef}
       data-testid="desktop-root"
@@ -5837,6 +5840,7 @@ function ChromeDesktopInner() {
       })()}
 
     </div>
+    </DockedChatInsets>
   );
 }
 
