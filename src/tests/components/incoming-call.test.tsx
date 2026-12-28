@@ -44,7 +44,9 @@ beforeEach(() => {
   doFetch.mockReset().mockImplementation(async (url: string, init?: RequestInit) => {
     if (url.includes("/call/readiness")) return Response.json({ engine: "simple", reason: null, pending: false, preference: "auto", voice: "cove", available: { "openclaw-live": false, simple: true }, liveSupported: true, assistantName: "Nova" });
     if (url.endsWith("/ring/reply")) {
-      replies.push(JSON.parse(String(init?.body)));
+      const { by, ...said } = JSON.parse(String(init?.body));
+      expect(by).toMatch(/./);
+      replies.push(said);
       box.ring = null;
       return Response.json(box.replyStatus === 200 ? { about: RING.about } : { code: "ring_over" }, { status: box.replyStatus });
     }
@@ -163,6 +165,43 @@ describe("when it is not to be answered any more", () => {
     await pass();
     expect(screen.getByRole("alertdialog").dataset.stage).toBe("ringing");
     expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it("an Answer whose yes was lost is taken back when the ring goes without a call", async () => {
+    await mountChat({ ready: true });
+    doFetch.mockRejectedValueOnce(new TypeError("offline"));
+    fireEvent.click(screen.getByTestId("ring-answer"));
+    await pass();
+    expect(replies).toEqual([]);
+    // The box had it: nothing rings there any more.
+    box.ring = null;
+    await pass(RING_POLL_MS);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(replies).toEqual([{ id: RING.id, reply: "failed" }]);
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it("and also when the ring had gone before the answer was known to be lost", async () => {
+    await mountChat({ ready: true });
+    let lose!: (why: Error) => void;
+    doFetch.mockImplementationOnce(() => new Promise((_, reject) => { lose = reject; }));
+    fireEvent.click(screen.getByTestId("ring-answer"));
+    box.ring = null;
+    await pass(RING_POLL_MS);
+    expect(replies, "the box may still say yes").toEqual([]);
+    await act(async () => { lose(new DOMException("late", "TimeoutError")); });
+    expect(replies).toEqual([{ id: RING.id, reply: "failed" }]);
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it("asks on at the same pace after a request that failed", async () => {
+    box.ring = null;
+    await mountChat();
+    doFetch.mockRejectedValueOnce(new TypeError("offline"));
+    await pass(RING_POLL_MS);
+    box.ring = RING;
+    await pass(RING_POLL_MS);
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
   });
 
   it("says so when the chat never came up after Answer", async () => {

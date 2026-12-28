@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { IncomingRing, RingReply } from "@/lib/call/ring-rules";
 import { createCallTones } from "@/lib/call/tones";
+import { uuid } from "@/lib/chat-history-cache";
 import { CALL_SETTINGS_CHANGED_EVENT } from "@/lib/ui-events";
 
 /**
@@ -19,8 +20,10 @@ export const RING_IDLE_POLL_MS = 60_000;
 /** A request the box never answers must not stop the asking, or the buttons. */
 const PATIENCE_MS = 8_000;
 
+/** Which page answered: the box tells this one's second try, and its "failed", from another screen's. */
+const PAGE = uuid();
 const post = (id: string, reply: RingReply) => fetch(`${RING_PATH}/reply`, {
-  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, reply }), signal: AbortSignal.timeout(PATIENCE_MS), keepalive: true,
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, reply, by: PAGE }), signal: AbortSignal.timeout(PATIENCE_MS), keepalive: true,
 });
 /** The owner had pressed Answer, and there was no call after all: the assistant must not hear that there was. */
 export const ringNotOpened = (id: string): void => { void post(id, "failed").catch(() => { /* the box says "answered", which was pressed */ }); };
@@ -47,8 +50,11 @@ export function useIncomingCall({ enabled, onAnswered, onOver }: {
   useEffect(() => { handlers.current = { onAnswered, onOver }; });
 
   const shown = useRef<string | null>(null);
+  /** Answer was pressed for this ring, and the box's word on it was lost. */
+  const unheard = useRef<string | null>(null);
   const show = useCallback((next: IncomingRing | null) => {
     const ended = shown.current !== null && shown.current !== next?.id;
+    if (ended && shown.current === unheard.current) ringNotOpened(unheard.current!);
     shown.current = next?.id ?? null;
     setRing((prev) => (prev?.id === next?.id ? prev : next));
     if (ended) handlers.current.onOver();
@@ -58,15 +64,16 @@ export function useIncomingCall({ enabled, onAnswered, onOver }: {
     if (!enabled) return;
     let gone = false;
     let timer: ReturnType<typeof setTimeout>;
+    // Kept when a request fails: a slower pace could sleep through a whole ring.
+    let every = RING_IDLE_POLL_MS;
     const ask = async () => {
       clearTimeout(timer);
-      let every = RING_IDLE_POLL_MS;
       const before = settled.current;
       try {
         const res = await fetch(RING_PATH, { cache: "no-store", signal: AbortSignal.timeout(PATIENCE_MS) });
         const said = res.ok ? ((await res.json()) as { enabled?: unknown; ring?: IncomingRing | null }) : null;
         if (gone) return;
-        if (said?.enabled === true) every = RING_POLL_MS;
+        if (said) every = said.enabled === true ? RING_POLL_MS : RING_IDLE_POLL_MS;
         if (said && before === settled.current) show(said.ring ?? null);
       } catch { /* the box is busy: asked again */ }
       clearTimeout(timer);
@@ -100,6 +107,7 @@ export function useIncomingCall({ enabled, onAnswered, onOver }: {
   const reply = useCallback(async (said: RingReply) => {
     if (!id || busy) return;
     setBusy(true);
+    unheard.current = null;
     let status = 0;
     let about = "";
     try {
@@ -108,7 +116,13 @@ export function useIncomingCall({ enabled, onAnswered, onOver }: {
       if (res.ok) about = ((await res.json()) as { about: string }).about;
     } catch { /* not taken: it goes on ringing, and can be pressed again */ }
     setBusy(false);
-    if (status !== 200 && status !== 409) return;
+    if (status !== 200 && status !== 409) {
+      if (said !== "answer") return;
+      // Gone from the screen while the box was asked: nothing is left to press again.
+      if (shown.current === id) unheard.current = id;
+      else ringNotOpened(id);
+      return;
+    }
     settled.current++;
     shown.current = null;
     setRing(null);

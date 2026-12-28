@@ -50,6 +50,8 @@ interface Ring {
   at: number;
   outcome: RingOutcome | null;
   overAt: number | null;
+  /** The page whose Answer counted: it alone may ask again, or take it back. */
+  by?: string;
   /** `null`: due; `false`: on its way, or not known to have arrived, and never sent again. */
   inChat: boolean | null;
 }
@@ -173,10 +175,13 @@ export async function currentRing(): Promise<IncomingRing | null> {
 const OUTCOME: Record<RingReply, RingOutcome> = { answer: "answered", later: "later", decline: "declined", failed: "not_opened" };
 
 /** What the owner pressed. The first screen counts; null when it had stopped ringing by then. */
-export async function settleRing(id: string, reply: RingReply): Promise<{ about: string } | null> {
+export async function settleRing(id: string, reply: RingReply, by: string): Promise<{ about: string } | null> {
   const ring = await update(id, (held) => {
-    const allowed = reply === "failed" ? held.outcome === "answered" : !isOver(held);
-    return allowed ? { ...held, outcome: OUTCOME[reply], overAt: Date.now() } : null;
+    const its = held.outcome === "answered" && held.by === by;
+    // The same page's Answer again: it did not hear the box's yes to the first.
+    if (its && reply === "answer") return held;
+    const allowed = reply === "failed" ? its : !isOver(held);
+    return allowed ? { ...held, outcome: OUTCOME[reply], overAt: Date.now(), by } : null;
   });
   if (!ring) return null;
   void tellInChat(ring);

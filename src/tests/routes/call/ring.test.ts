@@ -34,8 +34,8 @@ const ring = async (over: Partial<typeof BACKUP> = {}, authorization = "Bearer a
   return { status: res.status, ...(await res.json()) };
 };
 const ringing = async () => (await (await RINGING(page("ring"))).json()).ring as { id: string; about: string; name: string } | null;
-const reply = async (id: string, said: string) => {
-  const res = await REPLY(page("ring/reply", { id, reply: said }));
+const reply = async (id: string, said: string, by = "page-1") => {
+  const res = await REPLY(page("ring/reply", { id, reply: said, by }));
   return { status: res.status, ...(await res.json()) };
 };
 const state = async () => (await STATE(new Request(url("state"), { headers: { authorization: "Bearer assistant" } }))).json();
@@ -136,7 +136,18 @@ describe("what comes of it", () => {
     expect(inject.mock.calls).toEqual([["chat.inject", null, { message: BACKUP.about }]]);
     expect(await state()).toMatchObject({ state: "none", last: { about: BACKUP.about, outcome, inChat: true } });
     // The other screen, a moment later: there is no call left to open.
-    expect(await reply(id, "answer")).toMatchObject({ status: 409, code: "ring_over" });
+    expect(await reply(id, "answer", "page-2")).toMatchObject({ status: 409, code: "ring_over" });
+  });
+
+  it("a page that did not hear the yes to its Answer may ask again; another page can neither answer nor take it back", async () => {
+    const id = await ringId();
+    await reply(id, "answer");
+    await pass();
+    for (const said of ["answer", "failed"]) expect(await reply(id, said, "page-2")).toMatchObject({ status: 409 });
+    expect(await reply(id, "answer")).toEqual({ status: 200, about: BACKUP.about });
+    await pass();
+    expect(await state()).toMatchObject({ last: { outcome: "answered" } });
+    expect(inject).toHaveBeenCalledTimes(1);
   });
 
   it("an Answer whose call could not be opened is not told as answered, and only an Answer can be taken back", async () => {
