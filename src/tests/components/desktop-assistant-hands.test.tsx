@@ -477,6 +477,20 @@ describe("windows, from the assistant", () => {
     expect(await did({ action: "minimize_all" })).toBe("No window was open on the desktop.");
   });
 
+  it("arranges the app of that name, not a window whose title only has the name in it; that one is the last resort", async () => {
+    prefs = { installed_apps: ["mine"], installed_meta: { mine: { name: "My Files", color: "#f97316", iconUrl: "", webappUrl: "/setup-api/webapps?app=mine" } } };
+    await desktop();
+    await did({ action: "open", target: "installed-mine" });
+    await did({ action: "side_by_side", target: "files, settings" });
+    expect(win("files")).toHaveAttribute("data-snapped", "left");
+    expect(win("settings")).toHaveAttribute("data-snapped", "right");
+    expect(win("installed-mine")).not.toHaveAttribute("data-snapped", "left");
+
+    await did({ action: "side_by_side", target: "settings, my fi" });
+    expect(win("settings")).toHaveAttribute("data-snapped", "left");
+    expect(win("installed-mine")).toHaveAttribute("data-snapped", "right");
+  });
+
   it("leaves the chat where it is when the windows do not fit beside it", async () => {
     await desktop();
     for (let i = 0; i < 5; i++) await did({ action: "window_new", target: "files" });

@@ -270,12 +270,12 @@ async function look(desk: DeskControls): Promise<DesktopLook> {
 
 const front = (desk: DeskControls) => desk.windows.filter((win) => !win.minimized).sort((a, b) => b.zIndex - a.zIndex);
 
-function matchWindow(desk: DeskControls, target: string): DeskWindow | null {
+function matchWindow(desk: DeskControls, target: string, exact = false): DeskWindow | null {
   const by = (test: (win: DeskWindow) => boolean) => desk.windows.filter(test).sort((a, b) => Number(a.minimized) - Number(b.minimized) || b.zIndex - a.zIndex)[0];
   return by((win) => win.id === target)
     ?? by((win) => same(win.appId, target) || same(win.appId, `installed-${target}`))
     ?? by((win) => same(win.title, target))
-    ?? by((win) => win.title.toLowerCase().includes(target.trim().toLowerCase()))
+    ?? (exact ? undefined : by((win) => win.title.toLowerCase().includes(target.trim().toLowerCase())))
     ?? null;
 }
 
@@ -695,8 +695,10 @@ async function arrange(command: DesktopCommand, read: () => DeskControls): Promi
   // the first of them opens.
   const planned = new Map<string, DeskWindow | DeskControls["apps"][number]>();
   for (const name of names.filter((one) => !CHAT_WORDS.test(one))) {
-    const known = matchWindow(read(), name);
-    const app = known ? null : matchApp(read(), name);
+    // "files" is the Files app, also when only a window called My Files is open.
+    const exact = matchWindow(read(), name, true);
+    const app = exact ? null : matchApp(read(), name);
+    const known = exact ?? (app ? null : matchWindow(read(), name));
     if (known) planned.set(`window ${known.id}`, known);
     else if (!app) throw new Refusal("not_found", `There is no window or app "${title(name)}" on this desktop, so nothing was arranged.`);
     else if (app.kind !== "window") throw new Refusal("not_possible", `${app.name} opens outside the desktop, so it cannot stand beside a window. Nothing was arranged.`);
