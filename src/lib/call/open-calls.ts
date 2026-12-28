@@ -68,7 +68,7 @@ export function holdCall(callId: string, sessionKey: string, signal: AbortSignal
   const up = openCalls().length;
   let call = book.open.get(callId);
   // Also a request that arrives after its call's last word: a page's two requests may overtake each other.
-  if (signal.aborted || (!call && (up >= MAX_OPEN || book.over.has(callId)))) return Promise.resolve({ end: false });
+  if (signal.aborted || (!call && (up >= MAX_OPEN || Date.now() - (book.over.get(callId) ?? -Infinity) <= CALL_JUST_ENDED_MS))) return Promise.resolve({ end: false });
   if (!call) book.open.set(callId, call = { sessionKey, seenAt: Date.now(), answer: null, endAsked: false, onWord: new Set<(ended: boolean) => void>() });
   // The same page asking again: its earlier request is one nobody reads.
   call.answer?.(false);

@@ -189,6 +189,12 @@ describe("a call that is over", () => {
     const none = end();
     await pass();
     expect(none.answer).toEqual({ ended: true, already: true });
+    // For a minute, with no other call ending meanwhile.
+    await pass(CALL_JUST_ENDED_MS + 1);
+    const known = hold(LAPTOP);
+    await pass();
+    expect(known.answer).toBeUndefined();
+    await over(LAPTOP);
     const next = hold(PHONE);
     await pass();
     const asked = end();

@@ -103,6 +103,21 @@ const ENDING_RE = new RegExp(
   "u",
 );
 
+/** What such a word has to be about to mean this call, or the words that mean it by themselves. */
+const CALL_RE = new RegExp(
+  "(?<!\\p{L})(?:calls?|conversation|phone|line|hang|disconnect|разговор|обаждане|повикване|телефон|слушалка|връзка|линия"
+  + "|anruf|gespräch|telefon|unterhaltung|verbindung|leitung|auf(?:legen|gelegt)|leg(?:e|en)?(?: \\p{L}+){0,3} auf$|trenn|llamada|conversaci|teléfono|comunicaci|cuelg|colg|desconect"
+  + "|l'appel|cet appel|téléphon|communication|raccroch|déconnect|chiamata|conversazione|comunicazione|riagg|riatt"
+  + "|gesprek|oproep|verbinding|ophang|opgehang|samtal|koppl|lägga? på(?!\\p{L})|luren)|電話|通話|会話|切|电话|通话|对话|對話|挂|掛",
+  "u",
+);
+
+/** Words that ask, however they are put, for the end of this call: not "close the window". */
+export function speaksOfEndingCall(words: string): boolean {
+  const said = bare(words.normalize("NFC").toLowerCase().replace(/[’‘ʼ]/g, "'"));
+  return ENDING_RE.test(said) && CALL_RE.test(said);
+}
+
 /**
  * "OK, Mum, bye-bye, see you tomorrow": a goodbye, perhaps to somebody in the
  * room, with no word about ending anything. An assistant that takes it for a

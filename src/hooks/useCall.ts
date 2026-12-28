@@ -26,7 +26,7 @@ import {
 } from "@/lib/call/engine";
 import { createOpenclawLiveEngine } from "@/lib/call/engine-openclaw-live";
 import { createSimpleCallEngine } from "@/lib/call/engine-simple";
-import { asksToEndCall, saysOnlyGoodbye } from "@/lib/call/end-request";
+import { asksToEndCall, saysOnlyGoodbye, speaksOfEndingCall } from "@/lib/call/end-request";
 import { createCallTones, type CallTones } from "@/lib/call/tones";
 import type { EndedCall } from "@/lib/call/ended-call";
 import { uuid } from "@/lib/chat-history-cache";
@@ -181,7 +181,8 @@ function onlySaidGoodbye({ lines, askedBackAt }: LiveCall): boolean {
     && !lines.slice(askedBackAt, from).some((line) => line.role === "user");
   const [before, beforeTo] = lastOwnerTurn(lines, from);
   const justBefore = lines.slice(before, beforeTo).filter((line) => lines[to - 1].at - line.at <= REQUEST_STANDS_MS);
-  return !isAnswer && saysOnlyGoodbye([...justBefore, ...lines.slice(from, to)].map((line) => line.text).join(" "));
+  const words = (said: EndedCall["lines"]) => said.map((line) => line.text).join(" ");
+  return !isAnswer && !speaksOfEndingCall(words(justBefore)) && saysOnlyGoodbye(words(lines.slice(from, to)));
 }
 
 /** From where to where the owner spoke last, before line `end`. */

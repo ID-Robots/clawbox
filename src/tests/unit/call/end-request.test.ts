@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asksToEndCall, saysOnlyGoodbye } from "@/lib/call/end-request";
+import { asksToEndCall, saysOnlyGoodbye, speaksOfEndingCall } from "@/lib/call/end-request";
 
 /** "Close the call" in the owner's finished sentence: the request itself, in every language of the interface, and nothing near it. */
 
@@ -54,6 +54,20 @@ describe("asksToEndCall", () => {
     for (const word of ["bye ", "ok ", "thank you ", "好好的好了", "моля те "]) asksToEndCall(`${word.repeat(400).slice(0, 150)}x`);
     // A rule that tries every way through the line takes minutes; a slow machine does not.
     expect(performance.now() - from).toBeLessThan(5_000);
+  });
+});
+
+describe("speaksOfEndingCall", () => {
+  it("hears the end of the call in any wording and language", () => {
+    for (const line of [...Object.values(REQUESTS).flat(), ...Object.values(MORE).flat(), "We are done here, you may go ahead and disconnect us.", "Tschüss, trenn die Verbindung.", "Adiós, corta la comunicación.", "Doei, verbreek de verbinding.", "Koppla ner samtalet."]) {
+      expect(speaksOfEndingCall(line), line).toBe(true);
+    }
+  });
+
+  it("does not take the end of something else for it", () => {
+    for (const line of ["", "Close the window, please.", "Stop the music.", "Finish the report.", "Затвори прозореца.", "Schließ das Fenster.", "Leg das Buch auf den Tisch.", "Close the window for us.", "Stäng dörren på vinden.", "Cierra la ventana.", "Ferme la fenêtre.", "Chiudi la finestra.", "Sluit het raam.", "Stäng fönstret.", "关闭窗户。", "Thanks.", "Bye, mum!"]) {
+      expect(speaksOfEndingCall(line), line).toBe(false);
+    }
   });
 });
 
