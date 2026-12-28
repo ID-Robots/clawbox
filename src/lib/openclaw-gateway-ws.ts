@@ -235,7 +235,9 @@ export async function gatewayWsActiveSessions(
 /**
  * The sessions whose run was STOPPED within the last minute. The gateway calls
  * such a run over at once (`hasActiveRun`), while a tool call of it can still
- * be on its way here (src/lib/desktop-asker.ts). Rejects as {@link gatewayWsCall} does.
+ * be on its way here (src/lib/desktop-asker.ts). A new turn's start clears the
+ * mark: a call later than a whole further turn of that person's is not known here.
+ * Rejects as {@link gatewayWsCall} does.
  */
 export async function gatewayWsStoppedSessions(options: GatewayWsCallOptions = {}): Promise<string[]> {
   const payload = await callAfterHello("sessions.list", () => ({ activeMinutes: 1, rowMode: "compact", limit: 50 }), options);
