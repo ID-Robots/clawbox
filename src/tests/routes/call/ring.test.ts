@@ -119,6 +119,25 @@ describe("whether the assistant may ring", () => {
     expect(await state()).toEqual({ state: "running" });
   });
 
+  it("does not ring while the call that was just answered is still opening", async () => {
+    allow({ perDay: 5 });
+    await ring();
+    const { id } = (await ringing())!;
+    await reply(id, "answer");
+    const other = { topic: "disk", about: "The disk is full." };
+    expect(await ring(other)).toMatchObject({ reason: "in_call" });
+    // No call after all.
+    await reply(id, "failed");
+    expect(await ring(other)).toMatchObject({ ringing: true });
+    const next = (await ringing())!;
+    await reply(next.id, "answer");
+    // That one came up, and was over soon.
+    await pass(1_000);
+    void holdCall("call-laptop-1", "main", new AbortController().signal);
+    callOver("call-laptop-1");
+    expect(await ring({ topic: "shop", about: "The shop has its first order." })).toMatchObject({ ringing: true });
+  });
+
   it("two asked for at once ring once", async () => {
     allow();
     const both = await Promise.all([ring(), ring({ topic: "disk", about: "The disk is full." })]);
@@ -191,6 +210,15 @@ describe("what comes of it", () => {
     // Nobody has a page open.
     await pass(130_000);
     expect(inject).toHaveBeenCalledTimes(3);
+    expect(await state()).toMatchObject({ last: { inChat: true } });
+  });
+
+  it("tries again when nothing was sent, because the box did not know where to", async () => {
+    const id = await ringId();
+    harness.mockRejectedValueOnce(new Error("busy"));
+    await reply(id, "later");
+    await pass(61_000);
+    expect(inject).toHaveBeenCalledTimes(1);
     expect(await state()).toMatchObject({ last: { inChat: true } });
   });
 

@@ -223,6 +223,21 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     if (!isCallLive(phase)) ringNotOpened(openingRing.current);
     openingRing.current = null;
   }, [phase]);
+  const unplaced = useRef<string | null>(null);
+  useEffect(() => { unplaced.current = answered && !answered.failed ? answered.id : null; }, [answered]);
+  // The page goes between Answer and the call: there will be none.
+  useEffect(() => {
+    const gone = () => {
+      const id = unplaced.current ?? openingRing.current;
+      unplaced.current = null;
+      openingRing.current = null;
+      if (!id) return;
+      ringNotOpened(id);
+      setAnswered(null);
+    };
+    window.addEventListener("pagehide", gone);
+    return () => { window.removeEventListener("pagehide", gone); gone(); };
+  }, []);
   const endIn = useCallback((key: string, keepCards = false) => {
     hangUpIn(key);
     if (!keepCards) setEnded((prev) => prev.filter((one) => one.sessionKey !== key));

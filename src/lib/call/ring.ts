@@ -40,6 +40,8 @@ export const RING_REPEAT_MS = 7 * 24 * 60 * 60_000;
 /** A gateway that was away when the text was due gets it later, but not after a day. */
 const CHAT_LATE_MS = 24 * 60 * 60_000;
 const CHAT_RETRY_MS = 60_000;
+/** From Answer until the page says its call is up: 20 s for its chat to open, 20 s for the call to connect. */
+const OPENING_MS = 40_000;
 
 interface Ring {
   id: string;
@@ -89,8 +91,11 @@ function update(id: string, change: (ring: Ring) => Ring | null): Promise<Ring |
 
 /** Into the owner's main conversation, as the assistant's own line. Null: nobody took it, try again. */
 async function putInChat(text: string): Promise<boolean | null> {
+  let harness: Awaited<ReturnType<typeof getActiveHarness>>;
+  // Nothing was sent yet.
+  try { harness = await getActiveHarness(); } catch { return null; }
   try {
-    if ((await getActiveHarness()) === "hermes") return await appendTranscript({ role: "assistant", text, timestamp: Date.now() });
+    if (harness === "hermes") return await appendTranscript({ role: "assistant", text, timestamp: Date.now() });
     await gatewayWsSessionCall("chat.inject", null, { message: text });
     return true;
   } catch (err) {
@@ -144,7 +149,8 @@ async function check({ about, topic, kind }: Asked): Promise<{ log: Ring[]; reas
   if (log.some((ring) => !isOver(ring))) return no("ringing");
   if (log.some((ring) => sameThing(ring.topic, topic) || sameThing(ring.about, about))) return no("repeat");
   if (log.filter((ring) => sameDay(ring.at, now)).length >= settings.perDay) return no("limit");
-  if (callIsUp()) return no("in_call");
+  const answered = log.findLast((ring) => ring.outcome === "answered")?.overAt ?? 0;
+  if (callIsUp() || (now - answered < OPENING_MS && (lastCallOverAt() ?? 0) < answered)) return no("in_call");
   return { log, reason: null };
 }
 
