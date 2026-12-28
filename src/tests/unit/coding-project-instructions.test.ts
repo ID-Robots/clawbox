@@ -311,29 +311,47 @@ describe("the store", () => {
     expect(await kept()).toEqual(["", "For the app."]);
   });
 
-  it("gives a new project none of a deleted one's when the store did not take the removal, and takes it away with the next look", async () => {
-    await store.setProjectInstructions(folder("shop"), "Of the old one.");
-    const configStore = await import("@/lib/config-store");
-    const file = path.join(root, "data", "config.json"), text = fs.readFileSync(file, "utf8");
-    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
-    fs.writeFileSync(file, "{ not json");
-    await store.deleteProjectInstructions(folder("shop"));
-    expect(quiet).toHaveBeenCalled();
-    quiet.mockRestore();
-    fs.writeFileSync(file, text);
-    expect(config().coding_agent_project_instructions).toEqual({ "folder:shop": "Of the old one." });
-    expect(store.instructionsForRun({ directory: path.join(projects, "shop") })).toBe("");
-    // The box restarts before the settings could be written again.
+  /** The box restarts: nothing is left but the files. */
+  async function restart(): Promise<void> {
     const kept = (globalThis as unknown as Record<symbol, Map<string, unknown>>)[Symbol.for("clawbox.process-store")];
     expect([...kept.keys()].filter((key) => key.startsWith("project-instructions:owed-removals") && kept.delete(key))).not.toHaveLength(0);
     vi.resetModules();
     store = await import("@/lib/project-instructions");
-    expect(store.instructionsForRun({ directory: path.join(projects, "shop") })).toBe("");
+  }
+
+  it("gives a new project none of a deleted one's over a restart, when the store did not take the removal", async () => {
+    const { deleteProject } = await import("@/lib/coding-project-delete");
+    const shop = makeProject("shop"), file = path.join(root, "data", "config.json"), of = () => store.instructionsForRun({ directory: shop });
+    await store.setProjectInstructions(folder("shop"), "Of the old one.");
+    const configStore = await import("@/lib/config-store");
+    const full = vi.spyOn(configStore, "set").mockRejectedValue(new Error("no space left on device")), quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    await deleteProject({ folder: "shop", kind: "folder", confirm: "shop", force: true });
+    full.mockRestore();
+    quiet.mockRestore();
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).coding_agent_project_instructions).toEqual({ "folder:shop": "Of the old one." });
+    await restart();
+    makeProject("shop");
+    expect(of()).toBe("");
+    // The next look takes it away for good.
     expect(await store.readProjectInstructions(folder("shop"))).toBe("");
+    expect("coding_agent_project_instructions" in config()).toBe(false);
     expect(fs.existsSync(path.join(root, "data", "project-instructions-owed.json"))).toBe(false);
-    expect((await configStore.getKnown("coding_agent_project_instructions")).value).toBeUndefined();
     await store.setProjectInstructions(folder("shop"), "Of the new one.");
-    expect(store.instructionsForRun({ directory: path.join(projects, "shop") })).toBe("Of the new one.");
+    expect(of()).toBe("Of the new one.");
+  });
+
+  it("knows a removal that a restart cut off after the move, and leaves a project that was not moved its own", async () => {
+    const shop = makeProject("shop"), of = () => store.instructionsForRun({ directory: shop });
+    await store.setProjectInstructions(folder("shop"), "Of the old one.");
+    store.markProjectInstructionsRemoved(folder("shop"), shop);
+    await restart();
+    // The restart came before the move, or the move failed: the same folder is there.
+    expect(of()).toBe("Of the old one.");
+    fs.renameSync(shop, path.join(base, "trashed"));
+    await restart();
+    makeProject("shop");
+    expect(of()).toBe("");
+    expect(await store.readProjectInstructions(folder("shop"))).toBe("");
   });
 
   it("keeps both of two changes made at the same moment", async () => {

@@ -53,14 +53,29 @@ const NAMES_ONE = "A project is named by its kind, folder or codeProject, and it
 
 const tidy = (text: string) => text.replace(/\r\n?/g, "\n").trim();
 
-/** The entries of deleted projects that could not be taken away yet: nobody reads them, and the next write leaves them out. In a file of its own beside the settings, for a restart in between. */
+/**
+ * The folders of removed projects whose entry may still be stored, by key:
+ * written down before the folder goes, in a file of its own beside the settings,
+ * so that a restart in between loses nothing. While that very folder is there
+ * (it could not be moved) the entry is its own; else nobody reads it, and the
+ * next write leaves it out.
+ */
 const OWED_FILE = path.join(DATA_DIR, "project-instructions-owed.json");
+interface Owed { directory: string; instance: string }
 const owed = () => processStore(`project-instructions:owed-removals:${DATA_DIR}`, () => {
-  try { return new Set<string>(JSON.parse(fs.readFileSync(OWED_FILE, "utf8"))); } catch { return new Set<string>(); }
+  try { return new Map(Object.entries(JSON.parse(fs.readFileSync(OWED_FILE, "utf8")) as Record<string, Owed>)); } catch { return new Map<string, Owed>(); }
 });
+/** Which folder stands there, as `folderInstance` (coding-proof-pack-run.ts) tells them apart. */
+function instanceAt(directory: string): string {
+  try {
+    const stat = fs.statSync(directory);
+    return stat.isDirectory() ? String(stat.birthtimeMs || stat.ino) : "";
+  } catch { return ""; }
+}
+const isGone = (key: string): boolean => { const was = owed().get(key); return was !== undefined && instanceAt(was.directory) !== was.instance; };
 function keepOwed(): void {
   try {
-    if (owed().size > 0) fs.writeFileSync(OWED_FILE, JSON.stringify([...owed()]));
+    if (owed().size > 0) fs.writeFileSync(OWED_FILE, JSON.stringify(Object.fromEntries(owed())));
     else fs.rmSync(OWED_FILE, { force: true });
   } catch (err) {
     console.error("[project-instructions] what a deleted project left could not be written down:", err instanceof Error ? err.message : err);
@@ -74,7 +89,7 @@ function storedMap(value: unknown): Record<string, string> {
   for (const [key, text] of Object.entries(value as Record<string, unknown>)) {
     // Cut as well as refused at the save: a hand-edited file must not fill a prompt.
     const kept = SECRET_SCOPE_RE.test(/^(?:code|folder):(.+)$/.exec(key)?.[1] ?? "") && typeof text === "string" ? tidy(text).slice(0, MAX_PROJECT_INSTRUCTIONS_CHARS) : "";
-    if (kept && !owed().has(key)) out[key] = kept;
+    if (kept && !isGone(key)) out[key] = kept;
   }
   return out;
 }
@@ -95,7 +110,7 @@ function change(edit: (map: Record<string, string>) => void): Promise<void> {
   const next = chain.then(async () => {
     const { value, known } = await getKnown(PROJECT_INSTRUCTIONS_KEY);
     if (!known) throw new ProjectInstructionsError("store_unreadable", "This ClawBox could not read its settings file, so nothing was changed.");
-    const map = storedMap(value), before = JSON.stringify(map), late = [...owed()];
+    const map = storedMap(value), before = JSON.stringify(map), late = [...owed().keys()].filter(isGone);
     edit(map);
     if (JSON.stringify(map) !== before || late.some((key) => key in Object(value))) await set(PROJECT_INSTRUCTIONS_KEY, Object.keys(map).length > 0 ? map : undefined);
     for (const key of late) owed().delete(key);
@@ -119,12 +134,17 @@ export async function setProjectInstructions(project: { kind: unknown; name: unk
   return text;
 }
 
-/** A deleted project's instructions go with it, the way its secrets do. Never throws: where the store does not take it, a new project of that name still has none of them. */
+/** Before a project's folder goes: whatever becomes of the rest, a new project of that name has none of its instructions. Never throws: a removal is not held back by it. */
+export function markProjectInstructionsRemoved(project: NamedProject, directory: string): void {
+  if (!isProject(project)) return;
+  owed().set(keyOf(project), { directory, instance: instanceAt(directory) });
+  keepOwed();
+}
+
+/** A deleted project's instructions go with it, the way its secrets do. Never throws: `markProjectInstructionsRemoved` holds where the store does not take it. */
 export async function deleteProjectInstructions(project: NamedProject): Promise<void> {
   if (!isProject(project)) return;
-  owed().add(keyOf(project));
-  keepOwed();
-  await change(() => {}).catch((err) => {
+  await change((map) => { delete map[keyOf(project)]; }).catch((err) => {
     console.error("[project-instructions] a deleted project's instructions could not be removed:", err instanceof Error ? err.message : err);
   });
 }

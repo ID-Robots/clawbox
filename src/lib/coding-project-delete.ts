@@ -85,7 +85,7 @@ import { deleteProjectMcpAllowlist } from "@/lib/project-mcp-servers";
 import { deleteProjectFinishSteps } from "@/lib/coding-finish-steps-run";
 import { deleteProjectProofPack, folderInstance, markProjectProofPackRemoved, type ProofProject } from "@/lib/coding-proof-pack-run";
 import { deleteProjectFolders } from "@/lib/project-folders";
-import { deleteProjectInstructions } from "@/lib/project-instructions";
+import { deleteProjectInstructions, markProjectInstructionsRemoved } from "@/lib/project-instructions";
 
 // ─── What may go wrong ───────────────────────────────────────────────────────
 
@@ -1148,6 +1148,8 @@ export async function deleteProject(input: {
     assertNobodyWorkingIn(target);
 
     const runsKept = listRuns().filter((run) => belongsToProject(run, target)).length;
+    // Its instructions are kept by name too: written down the same way, before the move.
+    markProjectInstructionsRemoved({ kind: target.kind, name: target.folder }, target.real);
     const { trashPath, trashName } = await moveProjectToTrash(target.real, target.root, deletedAt);
 
     // ONLY AFTER THE MOVE LANDED. The link and the secrets are the folder's
