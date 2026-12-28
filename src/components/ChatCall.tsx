@@ -17,6 +17,7 @@ import { readCaptureAvailability } from "@/lib/chat-voice-input";
 import type { ChatMessage } from "@/lib/chat-history-cache";
 import type { HarnessAdapter, TurnRequest } from "@/lib/harness/transport";
 import { useTr } from "@/lib/i18n-floor";
+import { useWakePage } from "@/lib/call/wake-listen";
 import { CALL_REQUEST_EVENT, CALL_REQUEST_MS } from "@/lib/ui-events";
 
 /**
@@ -95,6 +96,8 @@ export interface ChatCall {
    * a call ever was placed in it: what it asked for may still be running.
    */
   hangUpIn: (sessionKey: string, keepCards?: boolean) => boolean;
+  /** The owner went to another conversation: a wake phrase that still waits was said to the one before. */
+  dropRequest: () => void;
   view: React.ReactNode;
   /** The cards of the calls that ended after message `index` and before the next; -1 for before them all. */
   cardsAfter: (index: number) => React.ReactNode;
@@ -255,16 +258,22 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     window.addEventListener(CALL_REQUEST_EVENT, onRequest);
     return () => window.removeEventListener(CALL_REQUEST_EVENT, onRequest);
   }, [answersRequests]);
-  // Closing the chat takes back what was still waiting for it.
-  useEffect(() => (open ? () => setRequestedAt(null) : undefined), [open]);
+  const dropRequest = useCallback(() => setRequestedAt(null), []);
+  // Closing the chat takes back what was still waiting for it, and so does switching the wake phrase off.
+  useEffect(() => (open ? dropRequest : undefined), [open, dropRequest]);
+  const { on: wakes } = useWakePage();
+  useEffect(() => (wakes ? dropRequest : undefined), [wakes, dropRequest]);
   const decided = ready && Boolean(readiness && (readiness.engine || !readiness.pending));
+  /** As the call itself would find it now: a timer may still know the answer from before. */
+  const decidedRef = useRef(decided);
+  useLayoutEffect(() => { decidedRef.current = decided; });
   useEffect(() => {
     if (requestedAt === null) return;
     const until = requestedAt + CALL_REQUEST_MS;
     const timer = setTimeout(() => {
       setRequestedAt(null);
       // A computer that slept in between wakes up with the request long over: no microphone then.
-      if (!decided || Date.now() <= until) startCall();
+      if (!decidedRef.current || Date.now() <= until) startCall();
     }, decided ? 0 : Math.max(0, until - Date.now()));
     return () => clearTimeout(timer);
   }, [requestedAt, decided, startCall]);
@@ -286,6 +295,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     label,
     start: startCall,
     hangUpIn: endIn,
+    dropRequest,
     view: (
       <>
         {phone ? <CallScreen call={call} name={called} /> : <CallCard call={call} name={called} />}

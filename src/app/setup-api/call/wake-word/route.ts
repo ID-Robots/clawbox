@@ -44,6 +44,7 @@ const status = async () => NextResponse.json(await readWakeStatus(), { headers: 
 const outcome = (code: string) =>
   code === "added" || code === "saved"
     ? status()
+    : code === "deleted" ? refuse("The recordings were deleted after this one began.", code, 409)
     : refuse(code === "not_installed" ? "There is no wake phrase on this ClawBox." : "That is not a recording this ClawBox can use.", code, code === "not_installed" ? 404 : 400);
 
 /**
@@ -60,21 +61,24 @@ export async function GET(request: Request) {
     if (!model && sample === null) return status();
     const bytes = model ? await readWakeModel(model) : await readWakeSample(sample!);
     if (!bytes) return refuse("Not found", "not_found", 404);
-    // The page asks for a model by its version, so the browser may keep it: unless the files changed since.
-    const cache = model && query.get("v") === (await readWakeStatus()).version ? "private, max-age=2592000, immutable" : "no-store";
+    // The page asks for all three by one version: a set that changed meanwhile would be a mixed one, and it asks again.
+    const version = model && query.get("v");
+    if (version && version !== (await readWakeStatus()).version) return refuse("The wake phrase was changed.", "changed", 409);
+    const cache = version ? "private, max-age=2592000, immutable" : "no-store";
     return new Response(new Uint8Array(bytes), { headers: { "Content-Type": "application/octet-stream", "Cache-Control": cache } });
   });
 }
 
-/** POST ?kind=phrase|other, 16-bit mono sound at 16 kHz → one more recording. */
+/** POST ?kind=phrase|other&voice=<of the status when it began>, 16-bit mono sound at 16 kHz → one more recording. */
 export async function POST(request: Request) {
   const refused = await closedTo(request);
   if (refused) return refused;
-  const kind = new URL(request.url).searchParams.get("kind");
+  const query = new URL(request.url).searchParams;
+  const kind = query.get("kind");
   if (kind !== "phrase" && kind !== "other") return refuse("Unknown kind of recording.", "bad_request", 400);
   return answer("save a recording", async () => {
     const pcm = await readBody(request, WAKE_SAMPLE_MAX_BYTES);
-    return pcm ? outcome(await addWakeSample(kind, pcm)) : refuse("The recording is too long.", "too_large", 413);
+    return pcm ? outcome(await addWakeSample(kind, pcm, query.get("voice"))) : refuse("The recording is too long.", "too_large", 413);
   });
 }
 

@@ -23,6 +23,9 @@ const root = () => join(box.data, "wake-word");
 const voice = () => join(root(), "voice", "hey_mycroft_v0.1");
 const call = (handler: (request: Request) => Promise<Response>, method: string, query = "", body?: BodyInit, headers: Record<string, string> = {}) =>
   handler(new Request(`https://box.example/setup-api/call/wake-word${query}`, { method, body, headers: { host: "box.example", origin: "https://box.example", ...headers } }));
+/** A recording as Settings sends it: made for what the box holds now, or for `voice`. */
+const record = async (kind: string, pcm: BodyInit = sound(), voice?: string) =>
+  call(POST, "POST", `?kind=${kind}&voice=${voice ?? (await (await call(GET, "GET")).json()).voice}`, pcm);
 const sound = (seconds = 3) => new Uint8Array(seconds * 32_000).fill(7);
 const CHECK = { weights: Array(WAKE_FEATURES).fill(0.5), bias: -1, threshold: 0.7 };
 
@@ -54,12 +57,12 @@ describe("the models", () => {
     for (const which of ["mel", "embedding", "word"]) expect(await (await call(GET, "GET", `?model=${which}`)).text()).toBe(which);
   });
 
-  it("may be kept by the browser only as the version they are", async () => {
+  it("may be kept by the browser as the version they are, and are not mixed with another one", async () => {
     const { version } = await (await call(GET, "GET")).json();
     const cached = async () => (await call(GET, "GET", `?model=word&v=${encodeURIComponent(version)}`)).headers.get("cache-control");
     expect(await cached()).toContain("immutable");
     writeFileSync(join(root(), "word", "hey_mycroft_v0.1.onnx"), "another word");
-    expect(await cached()).toBe("no-store");
+    expect((await call(GET, "GET", `?model=mel&v=${encodeURIComponent(version)}`)).status).toBe(409);
   });
 
   it.each(["melspectrogram.onnx", "embedding_model.onnx", "word"])("without %s there is no wake phrase", async (missing) => {
@@ -68,7 +71,7 @@ describe("the models", () => {
   });
 
   it("another word file is another phrase, with no recordings of its own yet", async () => {
-    await call(POST, "POST", "?kind=phrase", sound());
+    await record("phrase", sound());
     rmSync(join(root(), "word", "hey_mycroft_v0.1.onnx"));
     writeFileSync(join(root(), "word", "hey_mikey.onnx"), "word");
     expect(await (await call(GET, "GET")).json()).toMatchObject({ phrase: "Hey Mikey", samples: [] });
@@ -82,7 +85,7 @@ describe("the models", () => {
   it("and a name that would lead out of the folder is none", async () => {
     rmSync(join(root(), "word", "hey_mycroft_v0.1.onnx"));
     for (const name of ["..onnx", "...onnx"]) writeFileSync(join(root(), "word", name), "word");
-    expect((await call(POST, "POST", "?kind=phrase", sound())).status).not.toBe(200);
+    expect((await record("phrase", sound())).status).not.toBe(200);
     expect(readdirSync(root()).sort()).toEqual(["embedding_model.onnx", "melspectrogram.onnx", "word"]);
   });
 });
@@ -90,8 +93,8 @@ describe("the models", () => {
 describe("the owner's recordings", () => {
   it("are kept for them alone, trained from, and gone with everything learned from them", async () => {
     const pcm = sound();
-    const added = await (await call(POST, "POST", "?kind=phrase", pcm)).json();
-    const { samples } = await (await call(POST, "POST", "?kind=other", sound(10))).json();
+    const added = await (await record("phrase", pcm)).json();
+    const { samples } = await (await record("other", sound(10))).json();
     const trained = JSON.stringify({ ...CHECK, samples: samples.map((one: { id: string }) => one.id) });
     expect(added.samples).toEqual([{ id: expect.stringMatching(/^phrase-\d+$/), kind: "phrase" }]);
     const back = await call(GET, "GET", `?sample=${added.samples[0].id}`);
@@ -110,9 +113,9 @@ describe("the owner's recordings", () => {
   });
 
   it("a training from deleted recordings is not saved, new recordings or not", async () => {
-    const { samples } = await (await call(POST, "POST", "?kind=phrase", sound())).json();
+    const { samples } = await (await record("phrase", sound())).json();
     await call(DELETE, "DELETE");
-    const { samples: anew } = await (await call(POST, "POST", "?kind=phrase", sound())).json();
+    const { samples: anew } = await (await record("phrase", sound())).json();
     const save = (from: { id: string }[]) => call(PUT, "PUT", "", JSON.stringify({ ...CHECK, samples: from.map((one) => one.id) }));
     expect((await save([...samples, ...anew])).status).toBe(400);
     expect((await save([])).status).toBe(400);
@@ -121,8 +124,18 @@ describe("the owner's recordings", () => {
     expect((await save(anew)).status).toBe(200);
   });
 
+  it("a recording that began before the delete is not taken after it", async () => {
+    const { voice: before } = await (await record("phrase")).json();
+    expect((await record("phrase", sound(), before)).status).toBe(200);
+    await call(DELETE, "DELETE");
+    expect((await record("phrase", sound(), before)).status).toBe(409);
+    expect((await call(POST, "POST", "?kind=phrase", sound())).status).toBe(409);
+    expect(readdirSync(root())).not.toContain("voice");
+    expect((await record("phrase")).status).toBe(200);
+  });
+
   it("two browsers at once: every recording and every training is whole, and the limit holds", async () => {
-    const answers = await Promise.all(Array.from({ length: WAKE_SAMPLES_MAX + 5 }, () => call(POST, "POST", "?kind=phrase", sound(1))));
+    const answers = await Promise.all(Array.from({ length: WAKE_SAMPLES_MAX + 5 }, () => record("phrase", sound(1))));
     expect(answers.every((one) => one.status === 200)).toBe(true);
     const { samples } = await (await call(GET, "GET")).json();
     expect(samples).toHaveLength(WAKE_SAMPLES_MAX);
@@ -134,13 +147,13 @@ describe("the owner's recordings", () => {
   });
 
   it("are limited in length and number: the oldest makes room", async () => {
-    expect((await call(POST, "POST", "?kind=phrase", new Uint8Array(WAKE_SAMPLE_MAX_BYTES + 2))).status).toBe(413);
-    expect((await call(POST, "POST", "?kind=phrase", new Uint8Array(100))).status).toBe(400);
-    expect((await call(POST, "POST", "?kind=phrase", new Uint8Array(40_001))).status).toBe(400);
-    expect((await call(POST, "POST", "?kind=secret", sound())).status).toBe(400);
-    const first = (await (await call(POST, "POST", "?kind=phrase", sound(1))).json()).samples[0].id;
+    expect((await record("phrase", new Uint8Array(WAKE_SAMPLE_MAX_BYTES + 2))).status).toBe(413);
+    expect((await record("phrase", new Uint8Array(100))).status).toBe(400);
+    expect((await record("phrase", new Uint8Array(40_001))).status).toBe(400);
+    expect((await record("secret", sound())).status).toBe(400);
+    const first = (await (await record("phrase", sound(1))).json()).samples[0].id;
     let last = { samples: [] as { id: string }[] };
-    for (let i = 0; i < WAKE_SAMPLES_MAX; i += 1) last = await (await call(POST, "POST", "?kind=phrase", sound(1))).json();
+    for (let i = 0; i < WAKE_SAMPLES_MAX; i += 1) last = await (await record("phrase", sound(1))).json();
     expect(last.samples).toHaveLength(WAKE_SAMPLES_MAX);
     expect(last.samples.map((one) => one.id)).not.toContain(first);
   });

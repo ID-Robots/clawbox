@@ -22,6 +22,9 @@ const TALKS = 4;
 
 const ROUTE = "/setup-api/call/wake-word";
 
+/** `voice`: which recordings the box held when this one began. Deleted since, it is not taken. */
+const addSample = (kind: WakeSampleKind, pcm: ArrayBuffer, voice: string) => send(`?kind=${kind}&voice=${encodeURIComponent(voice)}`, "POST", pcm);
+
 async function send(query: string, method: string, body?: BodyInit): Promise<WakeStatus> {
   const res = await fetch(`${ROUTE}${query}`, { method, body });
   if (!res.ok) throw new Error(String(res.status));
@@ -59,6 +62,8 @@ async function record(count: number, chunks: number, signal: AbortSignal, onPiec
       };
     });
   } finally {
+    // What the microphone had already sent is still delivered after the stop.
+    mic.chunks.onmessage = null;
     mic.stop();
   }
   return pieces;
@@ -149,11 +154,12 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
   };
   const add = (kind: WakeSampleKind, pieces: number) => change(async (signal) => {
     setDoing({ t: "ready" });
+    const { voice } = await readWakeWord();
     const chunks = kind === "phrase" ? PHRASE_CHUNKS : TALK_CHUNKS;
     const recorded = await record(pieces, chunks, signal, (at) => setDoing(kind === "phrase" ? { t: "phrase", at: at + 1, of: pieces } : { t: "talk", at: at + 1 }));
     let latest: WakeStatus | null = null;
     // Shown one by one: if the next one fails, these are on the box all the same.
-    for (const pcm of recorded) setStatus(latest = await send(`?kind=${kind}`, "POST", pcm));
+    for (const pcm of recorded) setStatus(latest = await addSample(kind, pcm, voice));
     return latest;
   });
 
@@ -198,7 +204,7 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
             <Button small icon="mic" disabled={busy} testId="wake-word-record-talk" onClick={() => void add("other", TALKS)}>{tr("call.wake.recordTalk", "Record ordinary talk")}</Button>
             {heard && (
               <Button small disabled={busy} testId="wake-word-mistake" onClick={() => void change(async () => {
-                const changed = await send("?kind=other", "POST", heard);
+                const changed = await addSample("other", heard, (await readWakeWord()).voice);
                 setWakePage({ heard: null });
                 return changed;
               })}>{tr("call.wake.mistake", "The last start was a mistake")}</Button>

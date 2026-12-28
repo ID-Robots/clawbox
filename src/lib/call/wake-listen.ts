@@ -56,8 +56,8 @@ export function switchWakeWord(on: boolean): void {
   setWakePage({ on });
 }
 
-export async function readWakeWord(): Promise<WakeStatus> {
-  const res = await fetch("/setup-api/call/wake-word", { cache: "no-store" });
+export async function readWakeWord(signal?: AbortSignal): Promise<WakeStatus> {
+  const res = await fetch("/setup-api/call/wake-word", { cache: "no-store", signal });
   if (!res.ok) throw new Error(String(res.status));
   return (await res.json()) as WakeStatus;
 }
@@ -76,7 +76,8 @@ const PRESSES = ["pointerdown", "pointerup", "keydown"] as const;
 /** From the models to the phrase, or to `signal`. The microphone is the last thing opened and the first closed. */
 async function listenOnce(signal: AbortSignal, heard: (pcm: ArrayBuffer) => void): Promise<void> {
   setWakePage({ listening: "starting" });
-  const status = await readWakeWord();
+  // Given up with the listening: the wait for it would keep the lock from the next one.
+  const status = await readWakeWord(signal);
   if (signal.aborted) return;
   if (!status.phrase) { setWakePage({ listening: "off" }); return; }
   setWakePage({ phrase: status.phrase });

@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CallSettings from "@/components/CallSettings";
 import { useChatCall } from "@/components/ChatCall";
@@ -115,6 +116,10 @@ const READY: CallReadiness = {
 const CHECK = { weights: [1], bias: 0, threshold: 0.7 };
 let readiness: Partial<CallReadiness>;
 let status: WakeStatus;
+/** What the box takes its time for, before it says which phrase it has. */
+let statusRead: ((signal?: AbortSignal | null) => Promise<void>) | null;
+/** What the chat hands to the popup around it. */
+let chatCall: ReturnType<typeof useChatCall>;
 let trained: typeof CHECK | null;
 let callMics: FakeMic[];
 const asked: { method: string; path: string }[] = [];
@@ -131,7 +136,8 @@ beforeEach(() => {
   opening = null;
   readiness = {};
   trained = CHECK;
-  status = { phrase: "Hey Mycroft", version: "1", samples: [], check: null };
+  status = { phrase: "Hey Mycroft", version: "1", voice: "v1", samples: [], check: null };
+  statusRead = null;
   asked.length = 0;
   window.localStorage.clear();
   setWakePage({ on: false, listening: "off", heard: null });
@@ -148,6 +154,7 @@ beforeEach(() => {
     asked.push({ method, path: url });
     if (url.includes("/call/readiness")) return Response.json({ ...READY, ...readiness });
     if (url.includes("?sample=")) return new Response(new Uint8Array(8));
+    if (method === "GET") await statusRead?.(init?.signal);
     const kind = /kind=(phrase|other)/.exec(url)?.[1] as "phrase" | "other" | undefined;
     if (method === "POST" && (uploads -= 1) < 0) return new Response(null, { status: 500 });
     if (method === "POST" && kind) status = { ...status, samples: [...status.samples, { id: `${kind}-${status.samples.length + 1}`, kind }] };
@@ -166,6 +173,7 @@ function Desktop({ ready = true, open = true }: { ready?: boolean; open?: boolea
     isOwner: true, ready, activeKey: "main", messages: [], adapter: {} as HarnessAdapter, answersRequests: true, open,
     sessionKey: () => "main", socket: () => null, request: async () => ({}), reload: () => {}, scrollToBottom: () => {},
   });
+  useEffect(() => { chatCall = call; });
   return <><WakeWord />{call.view}</>;
 }
 const listening = async (n = 1) => {
@@ -291,6 +299,43 @@ describe("the wake phrase", () => {
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     expect(wakeMics).toHaveLength(2);
     expect(engineStarts).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, () => void]>([
+    ["switching the wake phrase off", () => switchWakeWord(false)],
+    ["going to another conversation", () => chatCall.dropRequest()],
+  ])("%s takes back a call that was still waiting for the chat", async (_, change) => {
+    const view = render(<Desktop ready={false} />);
+    act(() => switchWakeWord(true));
+    (await listening()).hear();
+    await act(async () => {});
+    act(change);
+    view.rerender(<Desktop />);
+    await waitFor(() => expect(asked.some((one) => one.path.includes("readiness"))).toBe(true));
+    await act(() => new Promise((done) => setTimeout(done, 50)));
+    expect(screen.queryByTestId("call-card")).toBeNull();
+    expect(callMics).toHaveLength(0);
+  });
+
+  it("a phrase switched off in the middle of a call leaves the call alone", async () => {
+    render(<Desktop />);
+    act(() => switchWakeWord(true));
+    (await listening()).hear();
+    await inCall();
+    act(() => switchWakeWord(false));
+    await inCall();
+    expect(isCallLineTaken()).toBe(true);
+  });
+
+  it("switched off while the box has not said which phrase, holds nobody up who listens next", async () => {
+    statusRead = (signal) => new Promise((_, refuse) => { signal?.addEventListener("abort", () => refuse(new DOMException("gone", "AbortError"))); });
+    render(<Desktop />);
+    act(() => switchWakeWord(true));
+    await waitFor(() => expect(wakeRequests()).toHaveLength(1));
+    act(() => switchWakeWord(false));
+    statusRead = null;
+    act(() => switchWakeWord(true));
+    await listening();
   });
 
   it("closing the chat takes back a call that was still waiting for it", async () => {
@@ -480,7 +525,7 @@ describe("the wake phrase", () => {
 
 describe("Settings → Voice → Calls → the wake phrase", () => {
   it("is not there on a box without the models", async () => {
-    status = { phrase: null, version: "", samples: [], check: null };
+    status = { phrase: null, version: "", voice: "v1", samples: [], check: null };
     render(<CallSettings />);
     await waitFor(() => expect(wakeRequests()).toHaveLength(1));
     await act(async () => {});
@@ -511,10 +556,14 @@ describe("Settings → Voice → Calls → the wake phrase", () => {
     await waitFor(() => expect(chunks.onmessage).not.toBeNull());
     act(() => { for (let i = 0; i < 26; i += 1) chunks.onmessage!({ data: new Float32Array(WAKE_CHUNK) }); });
     expect(screen.getByTestId("wake-word-doing").textContent).toBe("Say “Hey Mycroft” now (1 of 10)");
-    act(() => { for (let i = 0; i < 380; i += 1) chunks.onmessage?.({ data: new Float32Array(WAKE_CHUNK) }); });
+    const { onmessage } = chunks;
+    act(() => { for (let i = 0; i < 380; i += 1) onmessage!({ data: new Float32Array(WAKE_CHUNK) }); });
+    // Sent by the microphone before the stop, delivered after it.
+    await waitFor(() => expect(wakeMics[1].live).toBe(false));
+    expect(chunks.onmessage).toBeNull();
     await waitFor(() => expect(screen.getByTestId("wake-word-samples").textContent).toContain("Trained: 10 recordings"));
     expect(wakeMics[1].live).toBe(false);
-    expect(asked.filter((one) => one.method === "POST")).toHaveLength(10);
+    expect(asked.filter((one) => one.method === "POST").map((one) => one.path)).toEqual(Array(10).fill("/setup-api/call/wake-word?kind=phrase&voice=v1"));
     // The box is told what it was trained from.
     expect((status.check as unknown as { samples: string[] }).samples).toEqual(status.samples.map((one) => one.id));
     // Listening starts anew, with what was learned.
