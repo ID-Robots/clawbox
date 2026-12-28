@@ -131,6 +131,12 @@ describe("the gate", () => {
     expect(startRun).toHaveBeenCalledWith(expect.objectContaining({ source: "agent", projectId: "site" }));
   });
 
+  it("hands on the title and subtitle that were sent, and never refuses a run over them (TASK-4089)", async () => {
+    await POST(req({ auth: "bearer", body: { task: "TASK-12: login", projectId: "site", title: "Login remembers you", subtitle: "So nobody types a password" } }));
+    expect(startRun).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Login remembers you", subtitle: "So nobody types a password" }));
+    expect((await POST(req({ auth: "bearer", body: { task: "TASK-12: login", projectId: "site", title: { a: 1 } } }))).status).toBe(202);
+  });
+
   it("labels a run started from the owner's browser as the owner's", async () => {
     const res = await POST(req({ auth: "cookie" }));
     expect(res.status).toBe(202);

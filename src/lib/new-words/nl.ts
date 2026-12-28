@@ -773,6 +773,7 @@ export const nl: Record<string, string> = {
   "codingAgent.app.heldAbout": "Ze wachten op je: ga verder of laat ze.",
   "codingAgent.app.left": "nog ongeveer {time}",
   "codingAgent.app.team": "Team",
+  "codingAgent.untitled": "Een codeertaak",
   "codingAgent.app.parts": "{done} van {total} delen klaar",
   "codingAgent.app.files": "bestanden gewijzigd: {n}",
   "codingAgent.app.denied": "geweigerd: {n}",

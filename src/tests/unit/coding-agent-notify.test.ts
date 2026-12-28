@@ -183,6 +183,13 @@ describe("the text", () => {
     }
   });
 
+  it("carries the run's own title, in quotes beside the id, and nothing of the brief where it has none (TASK-4089)", () => {
+    for (const status of ["completed", "failed", "stopped"] as const) {
+      expect(buildAnnouncement(run({ status, title: 'Login "remembers" you' }))).toContain(`"Login 'remembers' you" (run-k3x9q2ab)`);
+      expect(buildAnnouncement(run({ status }))).not.toContain('" (run-');
+    }
+  });
+
   it("mentions denied actions so a quietly incomplete run is not read as a clean one", () => {
     expect(buildAnnouncement(run({ permissionDenials: 3 }))).toMatch(/3 actions were not allowed/);
     expect(buildAnnouncement(run({ permissionDenials: 1 }))).toMatch(/1 action was not allowed/);

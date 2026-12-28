@@ -9,6 +9,7 @@ import { verifyAssistantMcpBearer } from "@/lib/mcp-token";
 import { personSession } from "@/lib/owner-session";
 import { ownerOnlyResponse, requireSession } from "@/lib/route-auth";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { workTitle, type WorkName } from "@/lib/task-title";
 import type { SessionIdentity } from "@/lib/session-identity";
 
 export const dynamic = "force-dynamic";
@@ -57,9 +58,18 @@ export async function GET(request: Request) {
   const canAnswer = person !== null && await personMayAnswer(person);
   if (person && person.isOwner && params.get("approvals") === "1") {
     const { approvals, failed } = await listApprovals(person);
-    return NextResponse.json({ decisions, approvals, approvalsFailed: failed, canAnswer });
+    return NextResponse.json({ decisions, names: namesOf(decisions), approvals, approvalsFailed: failed, canAnswer });
   }
   return NextResponse.json({ decisions: owner ? decisions : decisions.map(withoutTypedText), canAnswer });
+}
+
+/** What each entry's run or team is called, by its id: the Approvals app has no list of them to look it up in. */
+function namesOf(decisions: readonly DecisionEntry[]): Record<string, WorkName> {
+  return Object.fromEntries(decisions.flatMap((d) => {
+    const work = d.runId ? getRun(d.runId) : d.teamId ? loadBoard(d.teamId) : null;
+    const title = work ? workTitle(work, 80) : "";
+    return title ? [[(d.runId ?? d.teamId)!, { title, subtitle: work?.subtitle }]] : [];
+  }));
 }
 
 /** The owner, or a user on the owner's list as it stands now (settings/decision-answerers). */

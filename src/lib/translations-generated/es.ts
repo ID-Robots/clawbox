@@ -3047,6 +3047,7 @@ const table: Record<string, string> = {
   "codingAgent.toggleFailed": "No se pudo cambiar la configuración del agente de código.",
   "codingAgent.tokensWord": "tokens",
   "codingAgent.uncommitted": "Cambios sin confirmar",
+  "codingAgent.untitled": "Una tarea de código",
   "codingAgent.viewPr": "Ver PR #{n}",
   "codingAgent.whatChanged": "Qué cambió",
   "codingAgent.wizardBack": "Atrás",

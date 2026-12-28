@@ -11,6 +11,7 @@ import { findChatOrigin } from "@/lib/coding-agent-notify";
 import { chatOriginKey, withoutChatOrigin } from "@/lib/chat-tabs";
 import { pushPendingAction } from "@/lib/pending-actions";
 import { getTeam, listTeams, startTeam, waitForTeam } from "@/lib/coding-team";
+import { givenWorkName } from "@/lib/coding-work-name";
 import { hasOwnerSession, hasPersonSession } from "@/lib/owner-session";
 import { isMcpRunBearer } from "@/lib/mcp-token";
 import { requireSession } from "@/lib/route-auth";
@@ -161,6 +162,8 @@ export async function POST(request: Request) {
   try {
     const team = await startTeam({
       goal,
+      title: body.title,
+      subtitle: body.subtitle,
       projectId,
       directory,
       source,
@@ -199,7 +202,7 @@ export async function POST(request: Request) {
     // `starting` carries the refusal for a while (src/lib/coding-run-starts.ts),
     // and the desktops re-read at once, so the chat shows WHY no team began.
     const startId = `start-${randomBytes(4).toString("hex")}`;
-    failCodingStart(startId, err instanceof Error ? err.message : "Could not start the team", { kind: "team", task: goal, projectId, directory, source, originSessionKey });
+    failCodingStart(startId, err instanceof Error ? err.message : "Could not start the team", { kind: "team", task: goal, ...givenWorkName(body), projectId, directory, source, originSessionKey });
     void pushPendingAction({ type: "coding_team", phase: "failed", teamId: startId }, `coding-team-failed:${startId}`).catch((noticeErr: unknown) => {
       console.error("[coding-agent/team] desktop notice failed:", noticeErr instanceof Error ? noticeErr.message : noticeErr);
     });

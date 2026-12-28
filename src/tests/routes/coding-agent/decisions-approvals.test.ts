@@ -153,6 +153,16 @@ describe("listing the approvals", () => {
     expect(vi.mocked(exec.adapter.list).mock.calls[0][0]).toMatchObject({ isOwner: true });
   });
 
+  it("says what the run of each question is called, for an app that has no list of runs (TASK-4089)", async () => {
+    const entry = { key: "review:x", kind: "merge", reason: "reviewClean", params: {}, teamId: null, taskId: null, projectId: null, ask: "Merge it?", unblocks: "", askedBy: "box", choices: [{ id: "leave", label: "Leave it" }], freeText: false, status: "open", createdAt: 1, closedAt: null, closedReason: null, answer: null, outcome: null, effect: "reviewLoop" };
+    fs.writeFileSync(path.join(session.root, "data", "coding-decisions.json"), JSON.stringify([{ ...entry, id: "dec-open0001", runId: "run-named001" }, { ...entry, id: "dec-open0002", key: "review:y", runId: "run-older001" }, { ...entry, id: "dec-open0003", key: "review:z", runId: "run-gone0001" }]));
+    const runs: Record<string, unknown> = { "run-named001": { title: "Login remembers you", subtitle: "Nobody types a password", task: "TASK-1" }, "run-older001": { task: "TASK-2, repo acme/shop\nFix the login page" } };
+    vi.mocked((await import("@/lib/coding-agent")).getRun).mockImplementation((id) => (runs[id] ?? null) as never);
+    const body = await (await get("?approvals=1", "cookie")).json();
+    expect(body.decisions).toHaveLength(3);
+    expect(body.names).toEqual({ "run-named001": { title: "Login remembers you", subtitle: "Nobody types a password" }, "run-older001": { title: "Fix the login page" } });
+  });
+
   it("names a source that could not be read, and still lists the rest", async () => {
     vi.mocked(mail.adapter.list).mockRejectedValueOnce(new Error("store unreadable"));
     const body = await (await get("?approvals=1", "cookie")).json();

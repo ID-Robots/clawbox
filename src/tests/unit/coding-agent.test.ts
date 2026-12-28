@@ -21,6 +21,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { saveEnv } from "@/tests/helpers/env";
+import { askOwnName } from "@/lib/coding-work-name";
 import { decodeHarnessStdin, readFirstTurn } from "@/tests/helpers/fake-harness";
 import { RUNNER_STEP } from "@/lib/coding-agent-progress";
 
@@ -494,7 +495,7 @@ describe("a run", () => {
     // handed none is what stops it hunting for a picture on the disk.
     expect(stdinText()).toBe(
       "Add a dark mode toggle\n\n[ClawBox harness: this folder contains: index.html, project.json"
-      + ` no files were given to this run (${path.join(root, "data", "coding-agent-inputs", run.id)} is where any would be).]`,
+      + ` no files were given to this run (${path.join(root, "data", "coding-agent-inputs", run.id)} is where any would be). ${askOwnName()}]`,
     );
 
     const env = Object.fromEntries(

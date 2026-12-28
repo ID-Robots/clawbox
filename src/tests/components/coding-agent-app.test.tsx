@@ -4541,3 +4541,87 @@ describe("what a read that failed says, and what stays in reach", () => {
     expect(tabs[0].id).not.toBe(tabs[1].id);
   });
 });
+
+describe("what a task is called (TASK-4089)", () => {
+  const BRIEF = "TASK-4078, repo ID-Robots/clawbox, base origin/beta (tip a03209764 or newer)";
+  const NAMED = { ...RUN, task: `${BRIEF}\n\nMake the login page remember people.`, title: "Login remembers you", subtitle: "So nobody types a password every morning", acceptanceOf: null, reviewLoopOf: null };
+  const row = (id = RUN.id) => screen.findByTestId(`coding-agent-live-run-${id}`);
+
+  it("is its title and subtitle, on Now and on its page, where the whole brief stays one press away", async () => {
+    stubFetch({ enabled: true, readiness: READY }, [NAMED], { projects: [SITE_PROJECT] });
+    render(<CodingAgentApp />);
+    const line = await row();
+    expect(line).toHaveTextContent("Login remembers you");
+    expect(line).toHaveTextContent("So nobody types a password every morning");
+    expect(line).not.toHaveTextContent(/TASK-4078|ID-Robots|a03209764/);
+    fireEvent.click(screen.getByTestId(`coding-agent-live-open-run-${RUN.id}`));
+    const page = await screen.findByTestId("coding-agent-run-page");
+    expect(within(page).getByTestId("coding-agent-run-title").textContent).toBe("Login remembers you");
+    expect(within(page).getByTestId("coding-agent-run-subtitle").textContent).toBe("So nobody types a password every morning");
+    fireEvent.click(within(page).getByTestId("coding-agent-run-task-open"));
+    expect(await screen.findByTestId("coding-agent-task-dialog-body")).toHaveTextContent(BRIEF);
+  });
+
+  it.each([
+    ["only names a card, a repo and a commit", BRIEF, t("codingAgent.untitled")],
+    ["goes on after them", `${BRIEF}\n\nMake the login page remember people.`, "Make the login page remember people."],
+  ])("is readable, and never nothing, for a run without a title whose brief %s", async (_what, task, title) => {
+    stubFetch({ enabled: true, readiness: READY }, [{ ...RUN, task }], { projects: [SITE_PROJECT] });
+    render(<CodingAgentApp />);
+    const open = within(await row()).getByTestId(`coding-agent-live-open-run-${RUN.id}`);
+    expect(open.textContent).toBe(title);
+    fireEvent.click(open);
+    const page = await screen.findByTestId("coding-agent-run-page");
+    expect(within(page).getByTestId("coding-agent-run-title").textContent).toBe(title);
+    expect(within(page).getByTestId("coding-agent-run-task-open")).toBeInTheDocument();
+  });
+
+  it("is found in the history by its title, its subtitle and its card number", async () => {
+    const others = Array.from({ length: 7 }, (_, i) => ({ ...RUN, id: `run-other00${i}`, task: `Something else ${i}` }));
+    stubFetch({ enabled: true, readiness: READY }, [NAMED, ...others], { projects: [SITE_PROJECT] });
+    render(<CodingAgentApp />);
+    await toPage("finished");
+    const box = await screen.findByTestId("coding-agent-find");
+    for (const word of ["TASK-4078", "remembers", "every morning"]) {
+      fireEvent.change(box.matches("input") ? box : within(box).getByRole("searchbox"), { target: { value: word } });
+      await waitFor(() => expect(screen.getByTestId("coding-agent-runs").querySelectorAll("[data-run-id]")).toHaveLength(1));
+      expect(screen.getByTestId(`coding-agent-run-row-${RUN.id}`)).toHaveTextContent("Login remembers you");
+    }
+  });
+
+  it("is what a question about it says, in quotes, with the subtitle under it", async () => {
+    const box = {
+      id: "dec-open0001", key: "review:x", kind: "merge", reason: "reviewClean", params: { prNumber: 12, round: 1, maxRounds: 3 }, runId: RUN.id, teamId: null, taskId: null, projectId: "site",
+      ask: `The pull request #12 of run ${RUN.id} is green.`, unblocks: "", askedBy: "box", choices: [{ id: "mergeNow", label: "Merge now", recommended: true }], freeText: false,
+      status: "open", createdAt: Date.now() - 60_000, closedAt: null, closedReason: null, answer: null, outcome: null, effect: "reviewLoop",
+    };
+    const asked = { ...box, id: "dec-open0002", key: "question:x", kind: "question", reason: "runQuestion", params: {}, ask: "Which colour?", askedBy: "agent", choices: [{ id: "reply", label: "Reply", recommended: true }], freeText: true };
+    stubFetch({ enabled: true, readiness: READY }, [NAMED], { projects: [SITE_PROJECT], decisions: [box, asked] });
+    render(<CodingAgentApp />);
+    const inbox = await screen.findByTestId("coding-decision-inbox");
+    await waitFor(() => expect(within(inbox).getByTestId("coding-decision-ask")).toHaveTextContent("“Login remembers you”"));
+    expect(inbox).toHaveTextContent("“Login remembers you” asks:");
+    expect(within(inbox).getAllByTestId("coding-decision-about").map((x) => x.textContent)).toEqual(["So nobody types a password every morning", "So nobody types a password every morning"]);
+    expect(inbox).not.toHaveTextContent(/TASK-4078|run-k3x9q2ab/);
+  });
+
+  it("is a team's too, on its line and on its page", async () => {
+    const team = {
+      id: "team-live000001", goal: `${BRIEF}\n\nBuild the shop`, title: "People can order online", subtitle: "Until now they had to call", projectId: "site", directory: SITE_PROJECT.directory, source: "agent", status: "done",
+      plannerRunId: null, branch: null, base: null, runs: [], agents: { planner: 1, workers: 1, reviewers: 0, total: 2 }, tasks: [], log: [], alerts: 0, error: null, shape: null, repoMap: null, singleRun: false, dynamic: false,
+      finalReview: null, pr: null, createdAt: RUN.startedAt, updatedAt: RUN.startedAt, finishedAt: RUN.startedAt,
+    };
+    stubFetch({ enabled: true, readiness: READY }, [], { projects: [SITE_PROJECT] });
+    const real = globalThis.fetch as typeof fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => (input.toString().startsWith("/setup-api/coding-agent/team") ? json(input.toString().includes("?id=") ? { team } : { teams: [team] }) : real(input, init))));
+    render(<CodingAgentApp />);
+    const line = await screen.findByTestId(`coding-agent-live-team-${team.id}`);
+    expect(line).toHaveTextContent("People can order online");
+    expect(line).toHaveTextContent("Until now they had to call");
+    fireEvent.click(screen.getByTestId(`coding-agent-live-open-team-${team.id}`));
+    expect((await screen.findByTestId("coding-team-goal")).textContent).toBe("People can order online");
+    expect(screen.getByTestId("coding-team-subtitle").textContent).toBe("Until now they had to call");
+    fireEvent.click(screen.getByTestId("coding-team-goal-open"));
+    expect(await screen.findByTestId("coding-agent-task-dialog-body")).toHaveTextContent(BRIEF);
+  });
+});

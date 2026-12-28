@@ -773,6 +773,7 @@ export const sv: Record<string, string> = {
   "codingAgent.app.heldAbout": "De väntar på dig: fortsätt eller låt dem vara.",
   "codingAgent.app.left": "ungefär {time} kvar",
   "codingAgent.app.team": "Team",
+  "codingAgent.untitled": "En kodningsuppgift",
   "codingAgent.app.parts": "{done} av {total} delar klara",
   "codingAgent.app.files": "ändrade filer: {n}",
   "codingAgent.app.denied": "nekade: {n}",

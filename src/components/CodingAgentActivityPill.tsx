@@ -5,7 +5,7 @@ import { artifactUrl, type CodingAgentActivity, type CodingTodo } from "@/lib/us
 import type { CodingRunStatus } from "@/lib/coding-agent-status";
 import type { RunCardStartStep } from "@/lib/coding-start-phase";
 import { describeProgressLine, estimateRunProgress, type ProgressDescription, type ProgressLabelKey } from "@/lib/coding-agent-progress";
-import { taskTitle } from "@/lib/task-title";
+import { taskTitle, workTitle } from "@/lib/task-title";
 import { runModelId } from "@/lib/coding-model-names";
 import { notifyCodingRunStarted } from "@/lib/ui-events";
 import { useCardClock } from "@/lib/use-card-clock";
@@ -487,7 +487,7 @@ function CodingAgentActivityPill(
         : status === "queued" ? (labels.queued ?? labels.draft)
           : status === "finishing" ? (labels.finishing ?? labels.completed) : labels[status];
   const startLine = startStep ? (labels.startSteps?.[startStep] ?? START_STEP_FALLBACK[startStep]) : null;
-  const title = firstLine(run.task) || run.projectId || label;
+  const title = workTitle(run, 64) || run.projectId || label;
 
   // Tolerate a record from before these fields existed (or a test's stub).
   const subTotal = run.subagentsTotal ?? 0;
@@ -822,6 +822,7 @@ function CodingAgentActivityPill(
           </button>
         ) : null}
       </div>
+      {expanded && run.subtitle ? <div data-testid="coding-agent-activity-subtitle" style={{ color: "var(--chat-ink-2)", fontSize: 12.5, overflowWrap: "anywhere" }}>{run.subtitle}</div> : null}
       {live && !startStep && <LiveRunProgressBar status={status} startedAt={run.startedAt} todos={todos} color={tone.color} timeLeft={labels.timeLeft} />}
       {startLine ? (
         // Which step of the start it is on, and the id the run goes by —

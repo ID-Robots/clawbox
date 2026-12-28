@@ -343,6 +343,7 @@ export default function RunPage({ app, run }: { app: App; run: Run }) {
             : <span data-testid={`coding-agent-pr-${run.id}`}><Tag tone={pr.tone}>{pr.says}</Tag></span>)}
         </div>
         <h2 className="k-title co-clamp" data-testid="coding-agent-run-title">{title}</h2>
+        {run.subtitle && !own && <p className="co-about" data-testid="coding-agent-run-subtitle">{run.subtitle}</p>}
         <p className="k-small">
           {project && <><button type="button" className="k-link co-plainlink" onClick={() => p.showProject(project.directory)} data-testid="coding-agent-crumb-project">{project.name}</button> · </>}
           {t(run.source === "owner" ? "codingAgent.startedByOwner" : "codingAgent.startedByAgent")} · {timeAgo(run.startedAt, t)}

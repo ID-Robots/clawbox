@@ -23,6 +23,9 @@ import type { TeamView } from "../CodingTeamPage";
 export interface Run {
   id: string;
   task: string;
+  /** What it is called, and one line about it (task-title.ts `workTitle`). Absent: the title is read out of `task`. */
+  title?: string;
+  subtitle?: string;
   directory: string;
   projectId: string | null;
   source: "agent" | "owner";
@@ -174,7 +177,7 @@ export interface Project {
   onDesktop: boolean;
   /** The project's own icon, once the box has drawn one; null while it has not. */
   iconUrl?: string | null;
-  latestRun: Pick<Run, "id" | "status" | "task" | "startedAt" | "completedAt"> | null;
+  latestRun: Pick<Run, "id" | "status" | "task" | "title" | "startedAt" | "completedAt"> | null;
   /** The project's clawbox.json, when it is a ClawBox app (src/lib/clawbox-manifest.ts). */
   app?: { name: string; description: string | null; kind: string | null; port: number | null } | null;
 }

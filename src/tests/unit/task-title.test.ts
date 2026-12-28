@@ -7,7 +7,7 @@
  * copies of a first-line function, none of which knew Markdown.
  */
 import { describe, expect, it } from "vitest";
-import { taskTitle } from "@/lib/task-title";
+import { namedId, readableTitle, readOwnName, readWorkName, taskTitle, workTitle } from "@/lib/task-title";
 
 describe("taskTitle", () => {
   it("takes the first non-empty line", () => {
@@ -39,5 +39,62 @@ describe("taskTitle", () => {
     expect(taskTitle("\n \n", 80)).toBe("");
     expect(taskTitle("# ", 80)).toBe("");
     expect(taskTitle(undefined as unknown as string, 80)).toBe("");
+  });
+});
+
+describe("readableTitle, for a brief nobody named", () => {
+  it.each([
+    ["TASK-4078, repo ID-Robots/clawbox, base origin/beta (tip a03209764 or newer, after #1840).\nGOAL (owner): a call rings once", "a call rings once"],
+    ["Card TASK-4089, repo ID-Robots/clawbox (PUBLIC), base origin/beta, owner Sam.\n\nMake names easy", "Make names easy"],
+    ["TASK-4084, TASK-4085: a coding run no longer gives up", "a coding run no longer gives up"],
+    ["Fix the login page (TASK-12) in repo ID-Robots/clawbox", "Fix the login page"],
+    ["ABC-123: fix the header", "fix the header"],
+    ["Merge commit a03209764 into the release", "Merge into the release"],
+    ["# Paginate the inventory API\n\nDetails", "Paginate the inventory API"],
+    ["TASK-9: ログイン画面を直す", "ログイン画面を直す"],
+  ])("takes the numbers off and the first line that says something: %j", (brief, title) => {
+    expect(readableTitle(brief, 120)).toBe(title);
+  });
+
+  it.each(["Switch every file to UTF-8", "Update docs/agents/coding-agent.md and/or src/lib", "Use base colors and the main menu", "Color #a03209ff on the button", "Fix the target src/app/page.tsx"])("leaves a brief that only looks like one alone: %j", (brief) => {
+    expect(readableTitle(brief, 120)).toBe(brief);
+  });
+
+  it("says nothing where the brief has no words, for the caller's own", () => {
+    expect(readableTitle("TASK-4078, repo ID-Robots/clawbox, base origin/beta (tip a03209764 or newer)", 120)).toBe("");
+    expect(workTitle({ task: "" }, 120)).toBe("");
+  });
+
+  it("stays quick on a brief that is one long line", () => {
+    const from = performance.now();
+    readableTitle(`${"TASK-1, repo a/b, (".repeat(4_000)}\n${"a ".repeat(20_000)}`, 120);
+    expect(performance.now() - from).toBeLessThan(500);
+  });
+});
+
+describe("a name that was written", () => {
+  it("is the title, over anything in the brief", () => {
+    expect(workTitle({ title: "Calls ring once", task: "TASK-1: something" }, 120)).toBe("Calls ring once");
+    expect(workTitle({ goal: "TASK-1: build the shop" }, 120)).toBe("build the shop");
+  });
+
+  it("is one bounded line of plain text, and what is no text is left out", () => {
+    // No mark that turns the direction, in a title read out of a brief either.
+    expect(readableTitle("Calls \u202ering\u2066 once", 80)).toBe("Calls ring once");
+    expect(readWorkName({ title: " **Calls**\nring \u202eonce ", subtitle: `${"long ".repeat(80)}` })).toEqual({ title: "Calls ring once", subtitle: expect.stringMatching(/^long .*…$/) });
+    expect(readWorkName({ title: "x".repeat(300) }).title).toHaveLength(80);
+    expect(readWorkName({ title: { a: 1 }, subtitle: null })).toEqual({});
+    expect(readWorkName(null)).toEqual({});
+  });
+
+  it("is read off the two lines a run opens with, and only there", () => {
+    expect(readOwnName("Title: Calls ring once\nSubtitle: Never twice\n\nLooking.")).toEqual({ name: { title: "Calls ring once", subtitle: "Never twice" }, rest: "Looking." });
+    expect(readOwnName("**Title:** Calls ring once\nLooking.")).toEqual({ name: { title: "Calls ring once" }, rest: "Looking." });
+    expect(readOwnName("I set the page's\nTitle: Shop")).toBeNull();
+  });
+
+  it("is quoted beside the id in a sentence of the box's", () => {
+    expect(namedId("run-ab12", 'The "big" one')).toBe("\"The 'big' one\" (run-ab12)");
+    expect(namedId("run-ab12", undefined)).toBe("run-ab12");
   });
 });

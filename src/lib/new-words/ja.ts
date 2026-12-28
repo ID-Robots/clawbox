@@ -773,6 +773,7 @@ export const ja: Record<string, string> = {
   "codingAgent.app.heldAbout": "あなたを待っています。続けるか、そのままにするかを選べます。",
   "codingAgent.app.left": "残り約{time}",
   "codingAgent.app.team": "チーム",
+  "codingAgent.untitled": "コーディングのタスク",
   "codingAgent.app.parts": "{total}件中{done}件が完了",
   "codingAgent.app.files": "変更したファイル：{n}",
   "codingAgent.app.denied": "拒否：{n}",

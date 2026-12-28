@@ -5,7 +5,7 @@ import type { TeamActivity } from "@/lib/use-coding-agent-activity";
 import type { TeamStatus } from "@/lib/coding-team-status";
 import type { TeamStartStep } from "@/lib/coding-start-phase";
 import { isSettledTeamStatus } from "@/lib/coding-team-status";
-import { taskTitle } from "@/lib/task-title";
+import { workTitle } from "@/lib/task-title";
 import { teamModelsLabel } from "@/lib/coding-model-names";
 import { useCardClock } from "@/lib/use-card-clock";
 import CodingModelChip from "./CodingModelChip";
@@ -153,7 +153,7 @@ function CodingTeamActivityCard(
   const startStep = live ? (team.startStep ?? null) : null;
   const startLine = startStep ? (labels.startSteps?.[startStep] ?? START_STEP_FALLBACK[startStep]) : null;
   const statusColor = STATUS_TONE[team.status];
-  const title = taskTitle(team.goal, TITLE_CHARS) || team.projectId || statusWord;
+  const title = workTitle(team, TITLE_CHARS) || team.projectId || statusWord;
   const took = <TeamClock from={team.startedAt} to={team.finishedAt} settled={settled} />;
   const total = team.tasksTotal;
   const done = team.tasksDone;
@@ -310,6 +310,7 @@ function CodingTeamActivityCard(
         ) : null}
       </div>
 
+      {expanded && team.subtitle ? <div data-testid="coding-team-activity-subtitle" style={{ color: "var(--chat-ink-2)", fontSize: 12.5, overflowWrap: "anywhere" }}>{team.subtitle}</div> : null}
       <div
         data-testid="coding-team-activity-phase"
         style={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 6, rowGap: 2, color: "var(--chat-ink-3)", fontSize: 12.5 }}

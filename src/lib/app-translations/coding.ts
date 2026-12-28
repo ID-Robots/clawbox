@@ -34,6 +34,7 @@ export const codingWords = words({
   "codingAgent.app.heldAbout": ["They wait for you: go on, or leave them.", "Чакат вас: продължете ги или ги оставете."],
   "codingAgent.app.left": ["about {time} left", "още около {time}"],
   "codingAgent.app.team": ["Team", "Екип"],
+  "codingAgent.untitled": ["A coding task", "Задача за кодиране"],
   "codingAgent.app.parts": ["{done} of {total} parts done", "{done} от {total} части готови"],
   "codingAgent.app.files": ["files changed: {n}", "променени файлове: {n}"],
   "codingAgent.app.denied": ["refused: {n}", "отказани: {n}"],

@@ -1,13 +1,12 @@
 "use client";
 
 import { useT } from "@/lib/i18n";
-import { taskTitle } from "@/lib/task-title";
 import { CLAUDE_REPAIR_REASON_KEY } from "./settings-types";
 import CodingAgentLiveAgents from "../CodingAgentLiveAgents";
 import CodingDecisionInbox from "../CodingDecisionInbox";
 import { Button, Note, PageHeader, Section } from "../kit";
 import { runBelongsTo, teamBelongsTo, type AppStatus, type Run } from "./model";
-import { isBoxOwn, RunDo, RunLine, runTitle, TeamDo, type App } from "./parts";
+import { isBoxOwn, RunDo, RunLine, runTitle, TeamDo, workName, type App } from "./parts";
 
 /** What stands between the box and a run, when something does: one line, and the one thing to do about it. */
 function Readiness({ status, app }: { status: AppStatus; app: App }) {
@@ -75,7 +74,7 @@ export default function Now({ app }: { app: App }) {
       <CodingDecisionInbox
         quiet decisions={c.decisions} readState={c.decisionsRead} canAnswer={c.canAnswer} onRefused={c.answerRefused} onRetry={() => { void c.readDecisions(); }} focusId={p.focusDecisionId}
         onAnswered={(entry) => c.setDecisions((prev) => prev.map((d) => (d.id === entry.id ? entry : d)))} onOpenRun={p.showRun} onOpenTeam={p.showTeam} onOpenProject={p.showProjectById}
-        names={{ run: nameOf, team: (id) => { const team = c.teams.find((x) => x.id === id); return team ? taskTitle(team.goal, 80) : null; }, project: (id) => c.projects.find((x) => x.folder === id)?.name }}
+        names={{ run: nameOf, team: (id) => { const team = c.teams.find((x) => x.id === id); return team ? workName(t, team, 80) : null; }, about: (e) => (all.find((r) => r.id === e.runId) ?? c.teams.find((x) => x.id === e.teamId))?.subtitle, project: (id) => c.projects.find((x) => x.folder === id)?.name }}
       >
       <CodingAgentLiveAgents
         // What the box started itself about a finished run is work while it goes on, but never "the last thing that finished".

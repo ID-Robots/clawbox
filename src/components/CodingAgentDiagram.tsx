@@ -65,9 +65,10 @@ import "./coding/coding.css";
 import { dispatchOpenChat } from "@/lib/ui-events";
 import { boxNowMs } from "@/lib/box-clock";
 import { saidBy } from "@/lib/failure-words";
+import { workTitle, type WorkName } from "@/lib/task-title";
 
 /** What the chart and its panel read of a run — the app's own `Run` has all of it. */
-export interface DiagramRun extends GraphRun {
+export interface DiagramRun extends GraphRun, WorkName {
   task: string;
   source?: "agent" | "owner";
   startedAt: number;
@@ -223,17 +224,17 @@ function shortLabel(t: Translate, n: AgentNode): string {
 }
 
 /** A node's full name — its button's name and its panel's title. */
-export function fullName(t: Translate, n: AgentNode, run?: Pick<DiagramRun, "task"> | null): string {
+export function fullName(t: Translate, n: AgentNode, run?: Pick<DiagramRun, "task" | "title"> | null): string {
   const task = n.taskId ?? "";
   switch (n.role) {
     case "planner": return t("codingAgent.team.rolePlanner");
     case "lead": return t("codingAgent.team.roleLead", { task });
     case "reviewer":
-      if (n.taskId === null) return n.lane >= 0 ? t("codingAgent.team.finalReview") : t("codingAgent.diagram.name.review", { task: run?.task ? firstLine(run.task) : "" });
+      if (n.taskId === null) return n.lane >= 0 ? t("codingAgent.team.finalReview") : t("codingAgent.diagram.name.review", { task: run?.task ? workTitle(run, 80) : "" });
       return n.attempt > 1
         ? t("codingAgent.diagram.name.attempt", { name: t("codingAgent.team.roleReviewer", { task }), n: n.attempt })
         : t("codingAgent.team.roleReviewer", { task });
-    case "run": return t("codingAgent.diagram.name.run", { task: run?.task ? firstLine(run.task) : "" });
+    case "run": return t("codingAgent.diagram.name.run", { task: run?.task ? workTitle(run, 80) : "" });
     case "helper": return t("codingAgent.diagram.name.helper", { type: n.helper?.type ?? "" });
     default:
       if (n.placeholder) return t("codingAgent.diagram.name.next", { task });
@@ -259,11 +260,6 @@ export function nodeModelId(n: AgentNode, run: Pick<DiagramRun, "model" | "model
 export function nodeMachine(n: AgentNode, cast: { machine?: string | null } | undefined): string | null {
   if (n.placeholder || n.role === "helper") return null;
   return typeof cast?.machine === "string" && cast.machine ? cast.machine : null;
-}
-
-function firstLine(text: string, max = 80): string {
-  const line = text.split("\n").find((l) => l.trim()) ?? "";
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line.trim();
 }
 
 
@@ -416,7 +412,7 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
   const node = open ? graph.nodes.find((n) => n.key === open) ?? null : null;
   const team = source.kind === "team" ? source.team : null;
   const counts = AGENT_STATES.map((s) => ({ s, n: graph.nodes.filter((x) => x.state === s).length })).filter((x) => x.n > 0);
-  const name = team ? firstLine(team.goal, 60) : source.kind === "run" ? firstLine(source.run.task, 60) : "";
+  const name = team ? workTitle(team, 60) : source.kind === "run" ? workTitle(source.run, 60) : "";
 
   return (
     <div ref={wrap} className={`co-diagram ${className}`} data-testid={testId} data-shape={graph.shape} data-layout={sheet ? "sheet" : "beside"} data-compact={compact || undefined}>

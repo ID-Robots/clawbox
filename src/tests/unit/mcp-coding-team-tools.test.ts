@@ -107,6 +107,18 @@ describe("registration", () => {
 });
 
 describe("coding_team_run", () => {
+  it("hands on the title and subtitle and shows them back beside the goal (TASK-4089)", async () => {
+    const NAMED = { title: "People can order online", subtitle: "Until now they had to call" };
+    apiPost.mockResolvedValue({ started: true, team: { ...TEAM, ...NAMED } });
+    const out = await harness().call("coding_team_run", { goal: "TASK-12: shop", directory: "invoice", ...NAMED });
+    expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/team", { goal: "TASK-12: shop", directory: "invoice", ...NAMED }, expect.anything());
+    expect(out.isError ? null : out.result.structuredContent).toMatchObject({ title: NAMED.title });
+    apiGet.mockResolvedValue({ team: { ...TEAM, ...NAMED } });
+    expect(await ok("coding_team_status", { team_id: TEAM.id })).toContain('Title: "People can order online" ("Until now they had to call")');
+    const shape = harness().get("coding_team_run").shape as Record<string, { description?: string }>;
+    expect(shape.title.description).toMatch(/no card, repo, branch or commit ids/);
+  });
+
   it("posts the goal and the folder, and tells the assistant to stop and check later", async () => {
     apiPost.mockResolvedValue({ started: true, team: { ...TEAM, status: "planning", tasks: [] } });
     const text = await ok("coding_team_run", { goal: "Build the invoice app", directory: "invoice" });

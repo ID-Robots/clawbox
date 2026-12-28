@@ -773,6 +773,7 @@ export const zh: Record<string, string> = {
   "codingAgent.app.heldAbout": "它们在等你：可以继续，也可以不管。",
   "codingAgent.app.left": "还剩大约 {time}",
   "codingAgent.app.team": "团队",
+  "codingAgent.untitled": "编码任务",
   "codingAgent.app.parts": "已完成 {done}/{total} 个部分",
   "codingAgent.app.files": "更改的文件：{n}",
   "codingAgent.app.denied": "被拒绝：{n}",

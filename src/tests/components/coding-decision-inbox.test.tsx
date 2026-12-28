@@ -564,6 +564,14 @@ describe("the inbox's approval rows", () => {
     expect(screen.queryByTestId("approval-already")).toBeNull();
   });
 
+  it("calls a question's run by its name, in quotes, with its subtitle under it (TASK-4089)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({ decisions: [entry()], names: { "run-k3x9q2ab": { title: "Login remembers you", subtitle: "Nobody types a password" } }, approvals: [], approvalsFailed: [] })));
+    render(<ApprovalsApp />);
+    expect(await screen.findByTestId("coding-decision-ask")).toHaveTextContent("“Login remembers you”");
+    expect(screen.getByTestId("coding-decision-about").textContent).toBe("Nobody types a password");
+    expect(screen.getByTestId("coding-decision-inbox")).not.toHaveTextContent("run-k3x9q2ab");
+  });
+
   it.each([
     ["issued before the answer", false],
     ["that could not reach its source", true],

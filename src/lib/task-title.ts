@@ -26,3 +26,117 @@ export function taskTitle(text: string, max: number): string {
   if (max < 1) return "";
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 }
+
+// ── What a run or a team is called where a person reads it (TASK-4089) ──
+//
+// A run and a team carry a TITLE and a SUBTITLE of their own: written by the
+// assistant that asked for the work, else by the run in its first words. Both
+// are model text: one line, bounded, quoted wherever a sentence of the box's
+// holds one. Commit subjects and pull request titles stay `taskTitle`.
+
+/** Asked for "about 60" and "about 120"; what is a little longer is kept, past these it is cut. */
+export const MAX_TITLE_CHARS = 80;
+export const MAX_SUBTITLE_CHARS = 160;
+
+export interface WorkName { title?: string; subtitle?: string }
+
+const cut = (line: string, max: number): string =>
+  max < 1 ? "" : line.length > max ? `${line.slice(0, max - 1).replace(/[\ud800-\udbff]$/, "").trimEnd()}…` : line;
+
+const CARD = "(?:TASK|CARD|TICKET|ISSUE|BUG|STORY|EPIC)-\\d+";
+const JOINED = "\\s*(?:,|/|&|\\+|\\band\\b)\\s*";
+/** Card numbers, addresses, and repository, branch and commit names. A word that only looks like one (`UTF-8`, `src/lib`, `and/or`) is not. */
+const REFS = [
+  `(?:\\b(?:card|task|ticket|issue)\\s+)?\\b${CARD}(?:${JOINED}${CARD})*\\b`,
+  "https?://\\S+",
+  "\\b(?:in|on|of|for|from)?\\s*\\b(?:the\\s+)?repo(?:sitory)?\\s*[:=]?\\s*[\\w.-]+/[\\w.-]+",
+  "\\b(?:(?:base|target)\\s+branch|base|branch)\\s*[:=]?\\s*(?:[\\w.-]+/[\\w./-]+|(?:main|master|beta|develop)(?=\\s*(?:[,;.()]|$)))",
+  "\\borigin/[\\w./-]+",
+  "\\b(?:feat|feature|fix|bugfix|hotfix|chore)/[\\w./-]+",
+  "\\b(?:tip|commit|sha)\\s+[0-9a-f]{7,40}\\b(?:\\s+or\\s+newer)?",
+  "(?<![\\w#-])(?=[0-9]*[a-f])(?=[a-f]*[0-9])[0-9a-f]{7,40}(?![\\w-])",
+].join("|");
+const ONE_REF = new RegExp(REFS, "i"), EVERY_REF = new RegExp(REFS, "gi");
+/** Another tracker's key (`ABC-123: …`), only where it opens the line: anywhere else it may be `UTF-16`. */
+const OPENING_KEY = /^[[(]?[A-Z][A-Z0-9]{1,9}-\d+[\])]?\s*(?:[:,–—|]|-\s)\s*/;
+
+/** A line without what only a tracker or git reads, and without the crumbs taking it out leaves. */
+function withoutRefs(line: string): string {
+  const opened = line.replace(OPENING_KEY, "");
+  if (opened === line && !ONE_REF.test(line)) return line;
+  return opened
+    // A bracket holding one goes whole: "(tip a03209764 or newer, after …".
+    .replace(/\s*[([][^()[\]]*(?:[)\]]|$)/g, (group) => (ONE_REF.test(group) || /^\s*\((?:public|private)\)$/i.test(group) ? "" : group))
+    .replace(EVERY_REF, "")
+    .replace(/(^|[,;])\s*owner:?\s+[\p{L}.-]+\s*(?=[,;.]|$)/giu, "$1")
+    .replace(/\s+/g, " ")
+    .replace(/\s+([,;:.!?])/g, "$1")
+    .replace(/[,;:](?=[,;:.])/g, "")
+    .replace(/^[\s,;:.|/&+–—-]+|[\s,;:|/&+–—-]+$/g, "")
+    .replace(/\s+(?:on|in|for|of|to|from|at|with|and|by|onto|into|against)\.?$/i, "")
+    .trim();
+}
+
+/** Text without the marks that turn its direction, which would show it reordered. */
+const noMarks = (text: string): string => text.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "");
+
+/** One line of any text without its Markdown, the quotes round it and the braces a translated sentence's slots are written in. A line is read only so far: a brief may be one of thousands of characters. */
+const plainLine = (raw: string): string =>
+  taskTitle(noMarks(raw.slice(0, 2_000)).replace(/[\p{Cc}\s]+/gu, " ").replace(/^ ?(?:[-*+•>]|\d+[.)]) /, ""), 2_000).replace(/\*\*|[`{}]/g, "");
+const unquoted = (line: string): string => line.replace(/^["“„«]([^"“”„«»]*)["”“»]$/, "$1").trim();
+
+/** Two words, or a few characters of a script that writes none apart. */
+const saysSomething = (line: string): boolean =>
+  (line.match(/\p{L}{2,}/gu) ?? []).length > 1 || /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]{4}/u.test(line);
+
+/** A brief's own label for the line: "GOAL (owner): …". */
+const LABEL = /^(?:goal|task|title|цел|задача)(?:\s*\([^)]*\))?(?:\s*[:：]\s*|\s+[–—-]\s+|$)/i;
+
+/**
+ * A title read out of a brief nobody named: its first line that says
+ * something once card numbers, repository, branch and commit names are off.
+ * "" when no line has a word left, and the caller has its own word for that.
+ */
+export function readableTitle(text: string, max: number): string {
+  let spare = "";
+  for (const raw of (text ?? "").split("\n")) {
+    const line = unquoted(withoutRefs(withoutRefs(plainLine(raw)).replace(LABEL, "")));
+    if (saysSomething(line)) return cut(line, max);
+    if (!spare && /[\p{L}\p{N}]/u.test(line)) spare = line;
+  }
+  return cut(spare, max);
+}
+
+/** What a run or a team is called: its own title, else one read out of its brief; "" when neither has a word. */
+export function workTitle(work: { title?: string | null; task?: string | null; goal?: string | null }, max: number): string {
+  return work.title ? cut(work.title, max) : readableTitle(work.task ?? work.goal ?? "", max);
+}
+
+/** One line of model text as a title: no control or direction marks, no markup, no refs; "" for none. */
+function nameLine(raw: unknown, max: number, redact: (text: string) => string): string {
+  if (typeof raw !== "string") return "";
+  // Before the redaction: a mark inside a key would hide it.
+  return cut(withoutRefs(unquoted(plainLine(redact(noMarks(raw))))), max);
+}
+
+/**
+ * A title and a subtitle as they are kept: from a caller, a plan or the disk.
+ * Never a reason to refuse the work: what is not text, or says nothing once
+ * cleaned, is left out. A subtitle alone is kept; the title then comes from the brief.
+ */
+export function readWorkName(raw: { title?: unknown; subtitle?: unknown } | null | undefined, redact: (text: string) => string = (text) => text): WorkName {
+  const title = nameLine(raw?.title, MAX_TITLE_CHARS, redact), subtitle = nameLine(raw?.subtitle, MAX_SUBTITLE_CHARS, redact);
+  return { ...(title ? { title } : {}), ...(subtitle && subtitle !== title ? { subtitle } : {}) };
+}
+
+/** The two lines a run names itself with (coding-work-name.ts asks for them), at the start of what it says, and the rest of it; null when it does not. */
+export function readOwnName(text: string, redact?: (text: string) => string): { name: WorkName; rest: string } | null {
+  const said = /^\s*(?:\*\*|#+ )?Title:(?:\*\*)?[ \t]*(\S[^\n]*)(?:\n\s*(?:\*\*|#+ )?Subtitle:(?:\*\*)?[ \t]*([^\n]*))?/i.exec(text);
+  const name = said ? readWorkName({ title: said[1], subtitle: said[2] }, redact) : {};
+  return said && name.title ? { name, rest: text.slice(said[0].length).trim() } : null;
+}
+
+/** An id as a fixed sentence of the box's names it: with the work's own title before it, in quotes, where it has one. */
+export function namedId(id: string, title: string | null | undefined): string {
+  return title ? `"${title.replace(/"/g, "'")}" (${id})` : id;
+}

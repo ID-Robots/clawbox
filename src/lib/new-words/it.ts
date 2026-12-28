@@ -773,6 +773,7 @@ export const it: Record<string, string> = {
   "codingAgent.app.heldAbout": "Aspettano te: continua oppure lasciali.",
   "codingAgent.app.left": "mancano circa {time}",
   "codingAgent.app.team": "Team",
+  "codingAgent.untitled": "Un’attività di codice",
   "codingAgent.app.parts": "{done} di {total} parti fatte",
   "codingAgent.app.files": "file modificati: {n}",
   "codingAgent.app.denied": "rifiutati: {n}",

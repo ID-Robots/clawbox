@@ -41,6 +41,9 @@ vi.mock("@/lib/telegram-bot-identity", () => ({ readActiveTelegramBot }));
 const notifyOwnerPhones = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/web-push", () => ({ notifyOwnerPhones }));
 
+const getRun = vi.hoisted(() => vi.fn<(id: string) => { title?: string; task?: string } | null>(() => null));
+vi.mock("@/lib/coding-agent", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-agent")>()), getRun }));
+
 import { announceDecision, decisionChatMessage } from "@/lib/coding-decision-notify";
 import { fixRoundsOutDecision, normalizeOpenDecision, reviewDecision, runQuestionDecision, teamFixRoundsOutDecision } from "@/lib/coding-decision-state";
 
@@ -222,6 +225,33 @@ describe("the owner's switch for the Coding Agent's Telegram notices", () => {
     await announceDecision(entry(), SECRET);
     expect(sent).toHaveLength(0);
     expect(pushPendingAction).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("an entry about a run that has a title (TASK-4089)", () => {
+  afterEach(() => { getRun.mockReset().mockReturnValue(null); });
+
+  it("names it by that title, in quotes beside its id, on the desktop and in Telegram, whoever asks", async () => {
+    getRun.mockReturnValue({ title: "Login remembers you", task: "TASK-12: DO-NOT-LEAK" });
+    const sent = stubTelegram();
+    await announceDecision(entry(), SECRET);
+    await announceDecision(entry(runQuestionDecision({ runId: "run-k3x9q2ab", projectId: "site", text: SECRET_QUESTION })));
+    const told = [...sent.map((s) => s.body.text), ...(pushPendingAction.mock.calls as unknown as Array<[{ message: string; title: string }]>).map(([n]) => { expect(n.title).toBe("Login remembers you"); return n.message; })];
+    expect(told).toHaveLength(4);
+    for (const text of told) {
+      expect(text).toContain('run "Login remembers you" (run-k3x9q2ab)');
+      expect(text).not.toContain("DO-NOT-LEAK");
+    }
+  });
+
+  it("names it by its id alone when it has none, never by its brief, and when the record cannot be read", async () => {
+    getRun.mockReturnValueOnce({ task: "TASK-12: DO-NOT-LEAK" });
+    const sent = stubTelegram();
+    await announceDecision(entry(), SECRET);
+    getRun.mockImplementation(() => { throw new Error("no store"); });
+    await announceDecision(entry(), SECRET);
+    for (const s of sent) expect(s.body.text).toContain("of run run-k3x9q2ab is green");
+    expect(sent).toHaveLength(2);
   });
 });
 

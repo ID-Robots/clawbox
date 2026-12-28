@@ -41,6 +41,7 @@ import { randomBytes } from "crypto";
 import { DATA_DIR } from "@/lib/config-store";
 import { parseRunAcceptance, type RunAcceptance } from "@/lib/coding-acceptance";
 import { readInputPaths } from "@/lib/coding-run-inputs";
+import { readWorkName, type WorkName } from "@/lib/task-title";
 import {
   MAX_TEAM_MESSAGE_CHARS,
   MAX_TEAM_MESSAGES_PER_RUN,
@@ -529,6 +530,9 @@ export interface UndeliveredNote {
 export interface TeamBoard {
   id: string;
   goal: string;
+  /** What the team is called where a person reads it, and one line about it, as CodingRun.title. */
+  title?: string;
+  subtitle?: string;
   projectId: string | null;
   directory: string;
   /** The folder project the team started in, as CodingRun.folderProject says it for a run (its folder's path): what its pull request's proof blocks are published under. Absent for a code project, a folder in no project, and a board from before. */
@@ -821,6 +825,7 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
   const board: TeamBoard = {
     id: b.id,
     goal: b.goal,
+    ...readWorkName(b),
     projectId: typeof b.projectId === "string" ? b.projectId : null,
     directory: b.directory,
     ...(typeof b.folderProject === "string" && path.isAbsolute(b.folderProject) ? { folderProject: b.folderProject } : {}),
@@ -1093,7 +1098,7 @@ export const MAX_HOLD_REASON_CHARS = 600;
 
 // ─── Mutations (every one role-checked and logged) ───────────────────────────
 
-export function createBoard(input: { goal: string; projectId: string | null; directory: string; folderProject?: string; projectInstance?: string; source: TeamSource; originSessionKey?: string | null; dynamic?: boolean; effort?: CodingEffort | null; placement?: Partial<RolePlacement> | null; ownerPlacement?: boolean; fixRoundCap?: number; inputs?: readonly string[] }, actor: Actor): TeamBoard {
+export function createBoard(input: WorkName & { goal: string; projectId: string | null; directory: string; folderProject?: string; projectInstance?: string; source: TeamSource; originSessionKey?: string | null; dynamic?: boolean; effort?: CodingEffort | null; placement?: Partial<RolePlacement> | null; ownerPlacement?: boolean; fixRoundCap?: number; inputs?: readonly string[] }, actor: Actor): TeamBoard {
   if (actor.kind !== "owner" && actor.kind !== "system") {
     throw new BoardAccessError(actor, "create", `Only the owner starts a team; ${describeActor(actor)} may not.`);
   }
@@ -1104,6 +1109,7 @@ export function createBoard(input: { goal: string; projectId: string | null; dir
   const board: TeamBoard = {
     id: newTeamId(),
     goal,
+    ...readWorkName(input),
     projectId: input.projectId,
     directory: input.directory,
     ...(input.folderProject ? { folderProject: input.folderProject } : {}),

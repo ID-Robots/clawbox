@@ -23,6 +23,7 @@ import {
 } from "@/lib/coding-decision-state";
 import { timeAgo } from "./clawkeep-ui";
 import { Button, Buttons, Fold, Icon, Note, Section, Tag } from "./kit";
+import { readWorkName } from "@/lib/task-title";
 
 /**
  * The decision inbox (src/lib/coding-decisions.ts) — everything a Coding
@@ -268,7 +269,7 @@ export interface CodingDecisionInboxProps {
   /** A row was answered — here, or elsewhere first (`already`): the caller re-reads. */
   onApprovalAnswered?: (row: ApprovalRow, result: { choice: ApprovalChoice; already: boolean }) => void;
   /** What a run, a team and a project are called, where the app still has them: a person is asked about a name, not an id. */
-  names?: { run?: (id: string) => string | null | undefined; team?: (id: string) => string | null | undefined; project?: (id: string) => string | null | undefined };
+  names?: { run?: (id: string) => string | null | undefined; team?: (id: string) => string | null | undefined; project?: (id: string) => string | null | undefined; /** The subtitle of the run or team an entry is about. */ about?: (entry: Pick<DecisionEntry, "runId" | "teamId">) => string | undefined };
   /** On a page of its own things: nothing is drawn while nothing waits and nothing was asked. */
   quiet?: boolean;
   /** What stands between the open questions and the ones already answered. */
@@ -404,15 +405,17 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
   };
 
   /** What is asked: the box's sentence, or the run's own words marked as such. */
+  const about = (entry: DecisionEntry) => { const says = names?.about?.(entry); return says && <span className="co-about co-why" data-testid="coding-decision-about">{says}</span>; };
   const asked = (entry: DecisionEntry) => entry.askedBy === "agent" ? (
     <>
-      <strong>{entry.runId ? names?.run?.(entry.runId) ? t("codingAgent.app.taskAsks", { task: names.run(entry.runId)! }) : t("codingAgent.decisions.agentAsksRun", { run: entry.runId }) : t("codingAgent.decisions.agentAsks")}</strong>
+      <strong>{entry.runId ? names?.run?.(entry.runId) ? t("codingAgent.app.taskAsks", { task: t("codingAgent.app.quoted", { name: names.run(entry.runId)! }) }) : t("codingAgent.decisions.agentAsksRun", { run: entry.runId }) : t("codingAgent.decisions.agentAsks")}</strong>
+      {about(entry)}
       <blockquote className="co-words" data-testid="coding-decision-agent-words">
         <span className="k-small">{t("codingAgent.decisions.agentWords")}</span>
         <span>{entry.ask}</span>
       </blockquote>
     </>
-  ) : <strong data-testid="coding-decision-ask">{decisionAskText(t, named(entry), entry.ask)}</strong>;
+  ) : <><strong data-testid="coding-decision-ask">{decisionAskText(t, named(entry), entry.ask)}</strong>{about(entry)}</>;
 
   const whoAnswered = (entry: DecisionEntry) => {
     const a = entry.answer;
@@ -596,6 +599,8 @@ export interface DecisionNoticeView {
   runId: string | null;
   teamId: string | null;
   projectId: string | null;
+  /** The run's or team's own title, where it has one. */
+  title?: string;
   askedBy: "box" | "agent";
   choices: DecisionChoice[];
   /** The box's own English line, for a reason this catalogue cannot word. */
@@ -614,6 +619,7 @@ export function readDecisionNotice(action: Record<string, unknown>): DecisionNot
     runId: ref(action.runId),
     teamId: ref(action.teamId),
     projectId: ref(action.projectId),
+    title: readWorkName(action).title,
     askedBy: action.askedBy === "agent" ? "agent" : "box",
     choices: cleanDecisionChoices(action.choices),
     message: typeof action.message === "string" ? action.message.slice(0, 600) : "",
@@ -658,9 +664,11 @@ export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss, ca
   const inFlight = useRef(false);
   const agent = notice.askedBy === "agent";
   const choices = agent || !canAnswer ? [] : notice.choices.filter((c) => c.id !== "reply");
+  // Called by its title, in quotes, where it has one; its id stays under the line.
+  const name = notice.title && t("codingAgent.app.quoted", { name: notice.title });
   const line = agent
-    ? (notice.runId ? t("codingAgent.decisions.noticeAgentRun", { run: notice.runId }) : t("codingAgent.decisions.noticeAgent"))
-    : decisionAskText(t, notice, notice.message);
+    ? (notice.runId ? t("codingAgent.decisions.noticeAgentRun", { run: name || notice.runId }) : t("codingAgent.decisions.noticeAgent"))
+    : decisionAskText(t, name ? { ...notice, params: { ...notice.params, [notice.runId ? "run" : "team"]: name } } : notice, notice.message);
 
   const choose = async (choice: DecisionChoice) => {
     if (inFlight.current) return;

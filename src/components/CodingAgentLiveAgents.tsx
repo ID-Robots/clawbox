@@ -24,13 +24,13 @@ import { isLive, type CodingRunStatus } from "@/lib/coding-agent-status";
 import { runModelId } from "@/lib/coding-model-names";
 import { runRecordStartStep, teamStartStep, type CodingStartView, type RunCardStartStep, type TeamStartStep } from "@/lib/coding-start-phase";
 import { taskProgress } from "@/lib/coding-agent-graph";
-import { taskTitle } from "@/lib/task-title";
 import { estimateRunProgress } from "@/lib/coding-agent-progress";
 import CodingAgentDiagram, { type DiagramRun } from "./CodingAgentDiagram";
 import { describeStep } from "./CodingRunTimeline";
 import { isTeamActive, type TeamView } from "./CodingTeamPage";
 import { Button, Fold, Section, State, Status } from "./kit";
-import { Job, ModelName, RunStatus, statusKey, TeamStatus, teamModelIds } from "./coding/parts";
+import { isBoxOwn, Job, ModelName, RunStatus, statusKey, TeamStatus, teamModelIds, workName } from "./coding/parts";
+import { workTitle } from "@/lib/task-title";
 import { aboutLeft, spell } from "./coding/model";
 
 /** A run as home reads it: the diagram's run, the team it belongs to, its place in the queue. */
@@ -152,7 +152,7 @@ export default function CodingAgentLiveAgents({ runs, teams, starts = [], now, o
     const p = taskProgress(team), active = isTeamActive(team.status), step = teamStartStep(team), where = whereTeam?.(team);
     return (
       <Job
-        key={team.id} icon="groups" title={taskTitle(team.goal, 120)} testId={`coding-agent-live-team-${team.id}`} openId={`coding-agent-live-open-team-${team.id}`}
+        key={team.id} icon="groups" title={workName(t, team)} sub={team.subtitle} testId={`coding-agent-live-team-${team.id}`} openId={`coding-agent-live-open-team-${team.id}`}
         data={{ "data-kind": "team", ...(active ? { "data-shape": "team" } : { "data-plain": "true" }), "data-queued": team.status === "queued" ? "true" : undefined }}
         status={<TeamStatus team={team} testId={`coding-agent-live-status-${team.id}`} />}
         says={step ? stepLine(`coding-agent-live-team-step-${team.id}`, teamStepWord[step], team.id, team.createdAt) : (
@@ -172,7 +172,7 @@ export default function CodingAgentLiveAgents({ runs, teams, starts = [], now, o
     const far = isLive(run.status) && now !== undefined ? estimateRunProgress(run, now) : null;
     return (
       <Job
-        key={run.id} icon="smart_toy" title={runTitle?.(run) ?? taskTitle(run.task, 120)} testId={`coding-agent-live-run-${run.id}`} openId={`coding-agent-live-open-run-${run.id}`}
+        key={run.id} icon="smart_toy" title={runTitle?.(run) ?? workName(t, run)} sub={isBoxOwn(run as Parameters<typeof isBoxOwn>[0]) ? undefined : run.subtitle} testId={`coding-agent-live-run-${run.id}`} openId={`coding-agent-live-open-run-${run.id}`}
         data={{ "data-kind": "run", ...(helpers ? { "data-shape": "run" } : { "data-plain": "true" }), "data-queued": run.status === "queued" ? "true" : undefined }}
         status={<RunStatus run={run as Parameters<typeof RunStatus>[0]["run"]} testId={`coding-agent-live-status-${run.id}`} />}
         says={startStep ? stepLine(`coding-agent-live-run-step-${run.id}`, runStepWord[startStep], run.id, run.startedAt) : (
@@ -192,7 +192,7 @@ export default function CodingAgentLiveAgents({ runs, teams, starts = [], now, o
     const failed = start.failedAt !== null;
     return (
       <Job
-        key={`start-${start.id}`} icon={start.kind === "team" ? "groups" : "smart_toy"} title={taskTitle(start.task, 120) || start.projectId || start.id} testId={`coding-agent-live-start-${start.id}`}
+        key={`start-${start.id}`} icon={start.kind === "team" ? "groups" : "smart_toy"} title={workTitle(start, 120) || start.projectId || start.id} sub={start.subtitle} testId={`coding-agent-live-start-${start.id}`}
         data={{ "data-kind": start.kind, "data-step": failed ? "failed" : start.step }}
         status={<Status tone={failed ? "bad" : "busy"}>{t(failed ? "codingAgent.start.failed" : "codingAgent.start.starting")}</Status>}
         says={failed ? <span className="co-bad" data-testid={`coding-agent-live-start-error-${start.id}`}>{start.error}</span> : stepLine(`coding-agent-live-start-step-${start.id}`, runStepWord[start.step], start.id, start.requestedAt)}

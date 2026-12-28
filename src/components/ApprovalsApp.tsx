@@ -5,6 +5,7 @@ import { useT } from "@/lib/i18n";
 import { APPROVAL_SOURCES, type ApprovalRow, type ApprovalSource, type DecisionEntry } from "@/lib/coding-decision-state";
 import { samePlainData } from "@/lib/same-plain-data";
 import { dispatchOpenApp, dispatchOpenCodingRun, dispatchOpenCodingTeam, notifyCodingDecisionChanged, onCodingDecisionChanged } from "@/lib/ui-events";
+import { readWorkName, type WorkName } from "@/lib/task-title";
 import CodingDecisionInbox, { DECISIONS_ROUTE, readApprovalList, readApprovalSources, readClock, readDecisionList } from "./CodingDecisionInbox";
 import { OnePage, PageHeader } from "./kit";
 import "./coding/coding.css";
@@ -29,6 +30,8 @@ export const APPROVALS_POLL_MS = 30_000;
 
 interface ApprovalsView {
   decisions: DecisionEntry[];
+  /** What a run or a team is called, by its id. */
+  names: Record<string, WorkName | undefined>;
   /** Null when the route sent none: not the owner's session. */
   approvals: ApprovalRow[] | null;
   approvalsFailed: ApprovalSource[];
@@ -39,10 +42,11 @@ async function readApprovalsView(status: "open" | "all"): Promise<ApprovalsView 
   try {
     const res = await fetch(`${DECISIONS_ROUTE}?status=${status}&approvals=1`, { cache: "no-store" });
     if (!res.ok) return null;
-    const data = await res.json().catch(() => null) as { decisions?: unknown; approvals?: unknown; approvalsFailed?: unknown } | null;
+    const data = await res.json().catch(() => null) as { decisions?: unknown; names?: unknown; approvals?: unknown; approvalsFailed?: unknown } | null;
     if (!data || !Array.isArray(data.decisions)) return null;
     return {
       decisions: readDecisionList(data.decisions),
+      names: Object.fromEntries(Object.entries(data.names ?? {}).map(([id, name]) => [id, readWorkName(name)])),
       approvals: Array.isArray(data.approvals) ? readApprovalList(data.approvals) : null,
       approvalsFailed: readApprovalSources(data.approvalsFailed),
     };
@@ -124,7 +128,7 @@ export function ApprovalsBadge({ count }: { count: number }) {
 
 export default function ApprovalsApp() {
   const { t } = useT();
-  const [view, setView] = useState<ApprovalsView>({ decisions: [], approvals: null, approvalsFailed: [] });
+  const [view, setView] = useState<ApprovalsView>({ decisions: [], names: {}, approvals: null, approvalsFailed: [] });
   const [readAt, setReadAt] = useState(0);
   const [readState, setReadState] = useState<"pending" | "ok" | "failed">("pending");
   // Reads applied in the order they were ISSUED: an older read landing after a
@@ -151,6 +155,7 @@ export default function ApprovalsApp() {
       <PageHeader title={t("app.approvals")} about={t("codingAgent.approvals.subtitle")} />
       <CodingDecisionInbox
         decisions={view.decisions}
+        names={{ run: (id) => view.names[id]?.title, team: (id) => view.names[id]?.title, about: (e) => view.names[e.runId ?? e.teamId ?? ""]?.subtitle }}
         readState={readState}
         onRetry={() => { void read(); }}
         onAnswered={(entry) => {

@@ -13,6 +13,7 @@
 .co-name button.co-open:focus-visible { outline: none; }
 .co-line:has(.co-open:focus-visible) { outline: 2px solid var(--k-ring); outline-offset: -3px; border-radius: var(--k-r-box); }
 .co-about { color: var(--k-ink-2); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.co-why { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .co-warn { color: var(--k-warn); }
 .co-bad { color: var(--k-bad); }
 .co-far { display: flex; align-items: center; gap: 10px; color: var(--k-ink-2); font-size: 12px; margin-top: 3px; }

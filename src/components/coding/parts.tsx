@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { estimateRunProgress } from "@/lib/coding-agent-progress";
 import { isLive, type CodingRunStatus } from "@/lib/coding-agent-status";
 import { useT } from "@/lib/i18n";
-import { taskTitle } from "@/lib/task-title";
+import { workTitle } from "@/lib/task-title";
 import { timeAgo } from "../clawkeep-ui";
 import { describeStep } from "../CodingRunTimeline";
 import { isTeamActive, type TeamView } from "../CodingTeamPage";
@@ -51,13 +51,16 @@ export function TeamStatus({ team, testId }: { team: TeamView; testId?: string }
 /** A run the box started by itself about another run: its second look, its checks, an answer to a review. */
 export const isBoxOwn = (run: Pick<Run, "reviewOf" | "acceptanceOf" | "reviewLoopOf">) => Boolean(run.reviewOf || run.acceptanceOf || run.reviewLoopOf);
 
-/** What a run is called: the first line of its task, or, for one the box started itself, what it does about which. */
+/** What a run or a team is called: its own title, or one read out of its brief; never nothing. */
+export const workName = (t: Translate, work: Parameters<typeof workTitle>[0], max = 120): string => workTitle(work, max) || t("codingAgent.untitled");
+
+/** What a run is called: its name, or, for one the box started itself, what it does about which. */
 export function runTitle(t: Translate, run: Run, runs: readonly Run[], max = 120): string {
-  const about = (id: string) => { const of = runs.find((r) => r.id === id); return of ? taskTitle(of.task, 80) : id; };
+  const about = (id: string) => { const of = runs.find((r) => r.id === id); return of ? workName(t, of, 80) : id; };
   if (run.reviewOf) return t("codingAgent.app.secondLook", { task: about(run.reviewOf) });
   if (run.acceptanceOf) return t("codingAgent.app.checking", { task: about(run.acceptanceOf) });
   if (run.reviewLoopOf) return t("codingAgent.app.answering", { task: about(run.reviewLoopOf) });
-  return taskTitle(run.task, max);
+  return workName(t, run, max);
 }
 
 /** Its pull request, in a word: what GitHub waits for, or that it waits for you. */
@@ -81,8 +84,8 @@ export function teamCount(team: TeamView): { done: number; total: number } {
 // ── One line of a list ──
 
 /** A run or a team as one line: what it is, how it stands, and the one thing to do to it. The whole line opens it. */
-export function Job({ icon, mark, title, tag, status, says, far, left, action, onOpen, testId, openId, data, children }: {
-  icon?: string; /** In place of the icon: a project's picture. */ mark?: ReactNode; title: string; tag?: ReactNode; status: ReactNode; says?: ReactNode; /** 0–100, where there is something honest to draw. */ far?: number | null; left?: string | null; action?: ReactNode; onOpen?: () => void; testId?: string; openId?: string; data?: Record<`data-${string}`, string | undefined>; children?: ReactNode;
+export function Job({ icon, mark, title, sub, tag, status, says, far, left, action, onOpen, testId, openId, data, children }: {
+  icon?: string; /** In place of the icon: a project's picture. */ mark?: ReactNode; title: string; /** One line about it: a run's or a team's subtitle. */ sub?: string; tag?: ReactNode; status: ReactNode; says?: ReactNode; /** 0–100, where there is something honest to draw. */ far?: number | null; left?: string | null; action?: ReactNode; onOpen?: () => void; testId?: string; openId?: string; data?: Record<`data-${string}`, string | undefined>; children?: ReactNode;
 }) {
   return (
     <li className="co-job" data-testid={testId} {...data}>
@@ -90,6 +93,7 @@ export function Job({ icon, mark, title, tag, status, says, far, left, action, o
         {mark ?? (icon && <Icon name={icon} />)}
         <div className="co-says">
           <span className="co-name">{onOpen ? <button type="button" className="co-open" onClick={onOpen} title={title} data-testid={openId}>{title}</button> : <span className="co-open">{title}</span>}{tag && <> {tag}</>}</span>
+          {sub && <span className="co-about co-why">{sub}</span>}
           {says && <span className="co-about">{says}</span>}
           {typeof far === "number" && <span className="co-far"><span aria-hidden="true"><i style={{ width: `${Math.round(far)}%` }} /></span>{left && <small>{left}</small>}</span>}
         </div>
@@ -120,9 +124,9 @@ export function teamModelIds(team: TeamView, runOf: (id: string) => Pick<Run, "i
 }
 
 /** The one thing a line offers for its run: out of the queue, stop, or on again. */
-export function RunDo({ run, a, busy }: { run: Pick<Run, "id" | "status" | "task">; a: Pick<Actions, "cancel" | "stop" | "resume" | "start">; busy: boolean }) {
+export function RunDo({ run, a, busy }: { run: Pick<Run, "id" | "status" | "task" | "title">; a: Pick<Actions, "cancel" | "stop" | "resume" | "start">; busy: boolean }) {
   const { t } = useT();
-  const task = taskTitle(run.task, 60);
+  const task = workName(t, run, 60);
   switch (run.status) {
     case "queued": return <Button small busy={busy} onClick={() => void a.cancel(run.id)} testId={`coding-agent-cancel-queued-${run.id}`} aria-label={t("codingAgent.app.cancelNamed", { task })}>{t("codingAgent.cancelQueued")}</Button>;
     case "running": return <Button small icon="stop_circle" busy={busy} onClick={() => void a.stop(run.id)} testId={`coding-agent-stop-${run.id}`} aria-label={t("codingAgent.app.stopNamed", { task })}>{t("codingAgent.stop")}</Button>;
@@ -135,7 +139,7 @@ export function TeamDo({ team, stop, busy }: { team: TeamView; stop: (id: string
   const { t } = useT();
   const active = isTeamActive(team.status);
   if (!active && team.status !== "queued") return null;
-  return <Button small icon={active ? "stop_circle" : undefined} busy={busy} onClick={() => stop(team.id)} testId={`coding-team-row-stop-${team.id}`} aria-label={t(active ? "codingAgent.app.stopNamed" : "codingAgent.app.cancelNamed", { task: taskTitle(team.goal, 60) })}>{t(active ? "codingAgent.stop" : "codingAgent.cancelQueued")}</Button>;
+  return <Button small icon={active ? "stop_circle" : undefined} busy={busy} onClick={() => stop(team.id)} testId={`coding-team-row-stop-${team.id}`} aria-label={t(active ? "codingAgent.app.stopNamed" : "codingAgent.app.cancelNamed", { task: workName(t, team, 60) })}>{t(active ? "codingAgent.stop" : "codingAgent.cancelQueued")}</Button>;
 }
 
 /** A run as a line of a list. */
@@ -149,7 +153,7 @@ export function RunLine({ app, run, project }: { app: App; run: Run; /** Name th
   const files = run.filesTouched?.length ?? 0;
   return (
     <Job
-      icon={isBoxOwn(run) ? "fact_check" : "smart_toy"} title={runTitle(t, run, [...c.runs, ...app.older.older])}
+      icon={isBoxOwn(run) ? "fact_check" : "smart_toy"} title={runTitle(t, run, [...c.runs, ...app.older.older])} sub={isBoxOwn(run) ? undefined : run.subtitle}
       testId={`coding-agent-run-row-${run.id}`} openId={`coding-agent-details-${run.id}`} data={{ "data-run-id": run.id, "data-status": run.status }}
       tag={pr && <Tag tone={pr.tone}>{pr.says}</Tag>}
       status={<RunStatus run={run} testId={`coding-agent-status-${run.id}`} />}
@@ -177,7 +181,7 @@ export function TeamLine({ app, team, project }: { app: App; team: TeamView; pro
   const wall = team.metrics?.wallMs ?? 0, over = !isTeamActive(team.status) && team.status !== "queued";
   return (
     <Job
-      icon="groups" title={taskTitle(team.goal, 120)} testId={`coding-team-row-${team.id}`} openId={`coding-team-row-open-${team.id}`} data={{ "data-team-id": team.id, "data-status": team.status }}
+      icon="groups" title={workName(t, team)} sub={team.subtitle} testId={`coding-team-row-${team.id}`} openId={`coding-team-row-open-${team.id}`} data={{ "data-team-id": team.id, "data-status": team.status }}
       tag={team.pr && <Tag>{t("codingAgent.viewPr", { n: team.pr.number })}</Tag>}
       status={<TeamStatus team={team} testId={`coding-team-row-status-${team.id}`} />}
       says={

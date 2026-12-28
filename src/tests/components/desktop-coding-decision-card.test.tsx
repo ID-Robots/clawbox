@@ -269,6 +269,15 @@ describe("the desktop's decision card", () => {
     expect(within(card).getByTestId("coding-decision-notice-choice-leave")).not.toBeDisabled();
   });
 
+  it("calls the run by its own title, in quotes, over its id (TASK-4089)", async () => {
+    render(<ChromeDesktop />);
+    await desktopDrawn();
+    ring = [notice("opened", { title: "Login remembers you" })];
+    const card = await screen.findByTestId("coding-decision-notice", {}, { timeout: 6_000 });
+    expect(within(card).getByTestId("coding-decision-notice-line")).toHaveTextContent("Pull request #12 of task “Login remembers you” passed every check");
+    expect(card).toHaveTextContent("run-k3x9q2ab");
+  });
+
   it("for a question the run asked: the fixed line and Open only, never the run's words; Open hands off to the inbox", async () => {
     render(<ChromeDesktop />);
     await desktopDrawn();
