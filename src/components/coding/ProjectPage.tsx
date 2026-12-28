@@ -42,7 +42,7 @@ interface Props {
 export default function ProjectPage({ app, project, work, opened, back, narrow }: Props) {
   const { t } = useT();
   const { c, a, p, ask } = app;
-  const root = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null), base = useId();
   const pane = useRef<HTMLDivElement>(null);
   const here = workOf(work, project), groups = groupWork(here, work, c.now);
   const team = groups.working.teams.find((x) => isTeamActive(x.status)) ?? null, live = here.runs.some((r) => isLive(r.status));
@@ -111,10 +111,10 @@ export default function ProjectPage({ app, project, work, opened, back, narrow }
             </div>
           )}
           <div className="co-pane-in co-beside" hidden={opened !== null}>
-            <Tabs label={t("codingAgent.app.project")} base="coding-pane" value={p.tab} onPick={p.showTab} tabs={[{ id: "overview", label: overview, testId: "coding-pane-overview" }, { id: "context", label: t("codingAgent.app.context"), testId: "coding-pane-context" }]} />
-            <div {...tabPanel("coding-pane", "overview")} hidden={p.tab !== "overview"}><Overview app={app} project={project} groups={groups} elsewhere={new Set(asks.map((d) => d.id))} /></div>
+            <Tabs label={t("codingAgent.app.project")} base={base} value={p.tab} onPick={p.showTab} tabs={[{ id: "overview", label: overview, testId: "coding-pane-overview" }, { id: "context", label: t("codingAgent.app.context"), testId: "coding-pane-context" }]} />
+            <div {...tabPanel(base, "overview")} hidden={p.tab !== "overview"}><Overview app={app} project={project} groups={groups} elsewhere={new Set(asks.map((d) => d.id))} /></div>
             {contextSeen && (
-              <div {...tabPanel("coding-pane", "context")} hidden={p.tab !== "context"}>
+              <div {...tabPanel(base, "context")} hidden={p.tab !== "context"}>
                 {p.files && !opened && <Folder app={app} project={project} live={live} back={narrow ? null : back} />}
                 <div hidden={p.files !== null}>
                   <ProjectContext

@@ -888,7 +888,7 @@ function AgentPanel({ id, node, title, team, supplied, listed, parentRun, refres
           ? t("codingAgent.team.planning")
           : loading ? t("codingAgent.diagram.loading") : node.runId && !run ? t("codingAgent.diagram.noRecord") : t("codingAgent.diagram.nothingYet");
   const waiting = task && task.status === "pending"
-    ? task.depends_on.filter((d) => {
+    ? (task.depends_on ?? []).filter((d) => {
       const dep = team?.tasks?.find((x) => x.task_id === d);
       return !dep || (dep.status !== "retired" && !(dep.status === "complete" && dep.review?.verdict === "accepted"));
     })

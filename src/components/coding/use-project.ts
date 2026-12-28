@@ -106,6 +106,7 @@ export function useOlderRuns(t: (key: string) => string, { loading, runs, openRu
       setBusy(false);
     }
   };
-  return { older, paged, busy, gone, unread, again: () => { setUnread(null); setTries((n) => n + 1); }, showOlder, forget: () => setHeld({ older: [], paged: {} }) };
+  // A run can be on both lists for a while: the recent list's record is the live one.
+  return { older: older.filter((o) => !runs.some((r) => r.id === o.id)), paged, busy, gone, unread, again: () => { setUnread(null); setTries((n) => n + 1); }, showOlder, forget: () => setHeld({ older: [], paged: {} }) };
 }
 export type OlderRuns = ReturnType<typeof useOlderRuns>;

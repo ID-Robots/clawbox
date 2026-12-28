@@ -14,7 +14,7 @@ import CodingAgentDiagram, { AgentsMark, type DiagramSource } from "../CodingAge
 import { isTeamActive, type TeamView } from "../CodingTeamPage";
 import { Button, Buttons, Icon, Menu, Pad, Select, State, Tag } from "../kit";
 import { aboutJob, askedAbout, changeDesk, deskOf, isBig, isQuestion, newKey, planBack, turnsOf, useDesk, type Desk, type Plan, type Said as Spoken, type Turn, type Way } from "./desk";
-import { itemOfDecision, type Groups, type Item, type Work } from "./groups";
+import { itemOfDecision, teamOfRun, type Groups, type Item, type Work } from "./groups";
 import type { Project, Run } from "./model";
 import { tokens } from "./model";
 import { isBoxOwn, Job, RunStatus, runTitle, shapeName, TeamStatus, type App } from "./parts";
@@ -39,7 +39,7 @@ export default function Talk({ app, project, here, groups, hidden, onOpen }: { a
   const log = useRef<HTMLDivElement>(null);
   const all = [...app.c.runs, ...app.older.older];
   const items: Item[] = [
-    ...here.runs.filter((run) => !isBoxOwn(run) && !run.team).map((run): Item => ({ kind: "run", id: run.id, run })),
+    ...here.runs.filter((run) => !isBoxOwn(run) && !run.team && !teamOfRun(run, here.teams)).map((run): Item => ({ kind: "run", id: run.id, run })),
     ...here.teams.map((team): Item => ({ kind: "team", id: team.id, team })),
   ];
   const turns = turnsOf(items, desk.said, (run, team) => (team ? memberTitle(t, team, run) : runTitle(t, run, all, 80)), here.runs);
@@ -166,7 +166,7 @@ async function begin(app: App, t: ReturnType<typeof useT>["t"], project: Project
     const { says, said } = err as Trouble, now = Date.now();
     changeDesk(id, (desk) => ({
       at: null, said: [...desk.said, { key: words, at: now, who: "you", text: plan.text }, { key: `${words}-box`, at: now, who: "box", bad: true, text: said && said !== says ? `${says} ${t("codingAgent.app.boxSaid", { said })}` : says }],
-      ...(desk.text.trim() || desk.pictures.length ? {} : { text: plan.text, pictures: plan.pictures, way: plan.as }),
+      ...planBack({ ...desk, plan }), ...(desk.text.trim() || desk.pictures.length ? {} : { way: plan.as }),
     }));
   }
 }
@@ -244,12 +244,9 @@ function Write({ app, project, here, groups, desk }: { app: App; project: Projec
   const words = text.trim();
 
   // Whom a word can go to: a run at work or paused, of the ones the box still lists (it reads nothing for an older one), and whoever works in a team now.
-  const solo = here.runs.filter((run) => c.runs.some((r) => r.id === run.id) && (run.status === "running" || run.status === "paused") && !run.team && !isBoxOwn(run));
-  const teams = here.teams.filter((team) => isTeamActive(team.status));
-  const jobs = [
-    ...solo.map((run) => ({ run, name: runTitle(t, run, c.runs, 60) })),
-    ...teams.flatMap((team) => membersAtWork(team, c.runs).map((run) => ({ run, name: memberTitle(t, team, run) }))),
-  ];
+  const members = here.teams.filter((team) => isTeamActive(team.status)).flatMap((team) => membersAtWork(team, c.runs).map((run) => ({ run, name: memberTitle(t, team, run) })));
+  const solo = here.runs.filter((run) => c.runs.some((r) => r.id === run.id) && (run.status === "running" || run.status === "paused") && !run.team && !isBoxOwn(run) && !members.some((one) => one.run.id === run.id));
+  const jobs = [...solo.map((run) => ({ run, name: runTitle(t, run, c.runs, 60) })), ...members];
   const chosen = desk.way?.startsWith("tell:") && !jobs.some((job) => `tell:${job.run.id}` === desk.way) ? null : desk.way;
   const about = pictures.length === 0 && words ? aboutJob(words, solo, project.name) : null;
   const way: Way = chosen ?? (words && isQuestion(words) && pictures.length === 0 ? "ask" : about ? `tell:${about.id}` : "run");

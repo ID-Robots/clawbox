@@ -246,6 +246,20 @@ describe("the message box: what is said there starts over the route that was alw
     expect(posts).toEqual([]);
   });
 
+  it("gives a refused start back with its picture when more was written meanwhile", async () => {
+    stubBox({ refuse: { url: "/setup-api/coding-agent/run", body: { error: "The disk is full." }, status: 507 } });
+    render(<CodingAgentApp />);
+    await open();
+    fireEvent.change(screen.getByTestId("coding-write-file"), { target: { files: [new File(["x"], "plan.png", { type: "image/png" })] } });
+    await waitFor(() => expect(within(screen.getByTestId("coding-write-pictures")).getByRole("listitem")).not.toHaveAttribute("aria-busy"));
+    write("Build this page");
+    send();
+    write("And a map");
+    await talk().findByText(/The disk is full\./);
+    expect(box$()).toHaveValue("Build this page\n\nAnd a map");
+    expect(within(screen.getByTestId("coding-write-pictures")).getAllByRole("listitem")).toHaveLength(1);
+  });
+
   it("gives a word to the run at work, chosen by hand or by its name, and starts nothing new", async () => {
     stubBox({ runs: [LIVE] });
     render(<CodingAgentApp />);
@@ -388,6 +402,18 @@ describe("the message box: what is said there starts over the route that was alw
     expect(talk().getByTestId(`coding-talk-item-${TEAM.id}`)).toBeInTheDocument();
     expect(talk().queryByTestId(`coding-talk-item-${WORKER.id}`)).toBeNull();
     expect(talk().getAllByTestId(/^coding-talk-item-/)).toHaveLength(1);
+  });
+
+  it("draws a team of one agent as one job, with what its agent was told", async () => {
+    // One task runs as an ordinary run: the team names it, the run says nothing of a team.
+    const ONE = { ...LIVE, id: "run-only0001", task: "The grid of the planner", source: "agent", messages: [{ id: "msg-own", at: NOW - 40_000, text: "Weeks start on Monday", deliveredAt: NOW }] };
+    stubBox({ runs: [ONE], teams: [{ ...TEAM, singleRun: true, tasks: [{ ...TEAM.tasks[0], assigned_to: ONE.id }], runs: [{ id: ONE.id, role: "worker", taskId: "t1" }] }] });
+    render(<CodingAgentApp />);
+    await open();
+    expect(await talk().findAllByTestId(/^coding-talk-item-/)).toHaveLength(1);
+    expect(talk().getByTestId(`coding-talk-item-${TEAM.id}`)).toBeInTheDocument();
+    expect(talk().getByText("Weeks start on Monday")).toBeInTheDocument();
+    expect([...screen.getByTestId("coding-write-way").querySelectorAll("option")].filter((one) => one.value === `tell:${ONE.id}`)).toHaveLength(1);
   });
 
   it("starts nothing while the agent is off or not ready, and says so before Send is pressed", async () => {
@@ -621,6 +647,19 @@ describe("an opened row: everything about it, in the same pane", () => {
     expect(screen.getByTestId("coding-tell-text")).toHaveValue("One more");
   });
 
+  it("lists what the owner told a member, not what another member wrote to it", async () => {
+    const WORKER = { ...LIVE, id: "run-work0001", team: { id: TEAM.id, role: "worker", taskId: "t1" }, messages: [
+      { id: "msg-mate", at: NOW - 40_000, text: "[from reviewer run-abcd1234] The grid is off by one.", deliveredAt: NOW }, { id: "msg-own", at: NOW - 30_000, text: "Weeks start on Monday", deliveredAt: NOW },
+    ] };
+    stubBox({ runs: [WORKER], teams: [{ ...TEAM, tasks: [{ ...TEAM.tasks[0], assigned_to: WORKER.id }], runs: [{ id: WORKER.id, role: "worker", taskId: "t1" }] }] });
+    render(<CodingAgentApp />);
+    await open();
+    fireEvent.click(await screen.findByTestId(`coding-agent-live-open-team-${TEAM.id}`));
+    const told = within(await screen.findByTestId("coding-tell-told"));
+    expect(told.getAllByRole("listitem")).toHaveLength(1);
+    expect(told.getByText("Weeks start on Monday")).toBeInTheDocument();
+  });
+
   it("goes on from a finished run the box still lists, and offers a new task in the project over an older one, which it cannot go on from", async () => {
     const OLD = { ...RUN, id: "run-olde0001", task: "Paint the old gate", sessionId: "sess-old", status: "failed", resumable: true, startedAt: NOW - 90 * HOUR, completedAt: NOW - 89 * HOUR, ci: { prNumber: 7, checks: ["unit"], tests: [], files: [], excerpt: "", unread: [], attempt: 0, fixRunId: null } };
     const LISTED = { ...OLD, id: "run-list0001", task: "Paint the new gate" };
@@ -719,6 +758,29 @@ describe("an opened row: everything about it, in the same pane", () => {
     await waitFor(() => expect(screen.queryByTestId("coding-agent-show-older")).toBeNull());
     fireEvent.click(screen.getByTestId("coding-pane-context"));
     expect(await screen.findAllByTestId(`coding-project-made-${RUN.id}`)).toHaveLength(1);
+  });
+
+  it("draws a second look once when it is among the older ones too", async () => {
+    const LOOK = { ...RUN, id: "run-look0001", task: "Look at the toggle", source: "box", reviewOf: RUN.id };
+    stubBox({ runs: [RUN, LOOK], older: [RUN, LOOK] });
+    render(<CodingAgentApp />);
+    await open();
+    await openDone();
+    fireEvent.click(await screen.findByTestId("coding-agent-show-older"));
+    await waitFor(() => expect(screen.queryByTestId("coding-agent-show-older")).toBeNull());
+    fireEvent.click(await screen.findByTestId(`coding-agent-details-${RUN.id}`));
+    const page = await screen.findByTestId("coding-agent-run-page");
+    await waitFor(() => expect(page.querySelector(`[data-testid="coding-agent-node"][data-key="${LOOK.id}"]`)).not.toBeNull());
+    expect(page.querySelectorAll(`[data-testid="coding-agent-node"][data-key="${LOOK.id}"]`)).toHaveLength(1);
+  });
+
+  it("gives the pane's tabs of two windows ids of their own", async () => {
+    stubBox();
+    render(<><CodingAgentApp /><CodingAgentApp /></>);
+    await waitFor(() => expect(screen.getAllByTestId("coding-agent-project-open-site")).toHaveLength(2));
+    for (const one of screen.getAllByTestId("coding-agent-project-open-site")) fireEvent.click(one);
+    const tabs = await waitFor(() => { const both = screen.getAllByTestId("coding-pane-overview"); expect(both).toHaveLength(2); return both; });
+    expect(tabs[0].id).not.toBe(tabs[1].id);
   });
 
   it("shows the result, leads to the pull request and to exactly its own diff, and Back leads to the task again", async () => {

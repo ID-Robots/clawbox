@@ -37,14 +37,14 @@ export default function Projects({ app, work, removed, onSeen, finished, onFinis
   const [all, setAll] = useState(false);
   const [find, setFind] = useState("");
   const rows = c.projects.map((project) => {
-    const here = workOf(work, project), n = countOf(groupWork(here, work, c.now));
+    const here = workOf(work, project), n = countOf(groupWork(here, work, c.now), work.teams);
     const live = project.latestRun?.status === "running" || here.runs.some((r) => isLive(r.status)) || here.teams.some((x) => isTeamActive(x.status));
     return { project, n, live };
     // What waits for you first, then what is at work, then the box's own order (newest change, then name): the sort is stable.
   }).sort((a, b) => Number(b.n.waiting > 0) - Number(a.n.waiting > 0) || Number(b.live) - Number(a.live));
   const word = find.trim().toLocaleLowerCase();
   const found = word ? rows.filter(({ project: x }) => `${x.name} ${x.folder}`.toLocaleLowerCase().includes(word)) : rows;
-  const loose = groupWork(workOf(work, null), work, c.now), k = countOf(loose), any = work.runs.length + work.teams.length > 0;
+  const loose = groupWork(workOf(work, null), work, c.now), k = countOf(loose, work.teams), any = work.runs.length + work.teams.length > 0;
   return (
     <>
       <Standing app={app} />

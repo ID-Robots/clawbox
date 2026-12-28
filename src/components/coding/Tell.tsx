@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { holdsResumableSession } from "@/lib/coding-agent-status";
-import { MAX_QUEUED_RUN_MESSAGES, MAX_RUN_MESSAGE_CHARS, RUN_MESSAGE_REFUSAL_KEYS, type RunMessageDelivery, type RunMessageRefusal } from "@/lib/coding-run-messages";
+import { MAX_QUEUED_RUN_MESSAGES, MAX_RUN_MESSAGE_CHARS, RUN_MESSAGE_REFUSAL_KEYS, teammateOf, type RunMessageDelivery, type RunMessageRefusal } from "@/lib/coding-run-messages";
 import { useT } from "@/lib/i18n";
 import { taskTitle } from "@/lib/task-title";
 import type { TeamView } from "../CodingTeamPage";
@@ -77,7 +77,8 @@ export default function Tell({ app, run, team }: { app: App; run?: Run; /** A te
     }
   };
   const label = t(tells ? "codingAgent.app.tellIt" : older ? "codingAgent.app.talkEmpty" : "codingAgent.app.askChange");
-  const told = (to.messages ?? []).filter((m) => m.from !== "box").slice(-5);
+  // What one member wrote to another was not said here (`turnsOf`).
+  const told = (to.messages ?? []).filter((m) => m.from !== "box" && !teammateOf(m.text)).slice(-5);
   return (
     <div className="co-tell" data-testid="coding-tell">
       <form onSubmit={(e) => { e.preventDefault(); void send(); }}>

@@ -45,7 +45,7 @@ export default function Overview({ app, project, groups, elsewhere }: { app: App
   const work = { runs: [...c.runs, ...older.older], teams: c.teams, projects: c.projects };
   const { waiting, answered, ready, working, done } = groups;
   const line = (item: Item) => (item.kind === "run" ? <RunLine key={item.id} app={app} run={item.run} project={!project} /> : <TeamLine key={item.id} app={app} team={item.team} project={!project} />);
-  const n = countOf(groups), alone = n.waiting + n.ready + n.working === 0;
+  const n = countOf(groups, c.teams), alone = n.waiting + n.ready + n.working === 0;
   const history = project && <History app={app} find project={project.directory} runs={done.runs} teams={done.teams} />;
   return (
     <div className="co-page" data-testid="coding-overview">

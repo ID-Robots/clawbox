@@ -66,6 +66,9 @@ describe("groupWork: one place for each", () => {
     const g = groups({ runs: [run("run-a"), run("run-look", { reviewOf: "run-a" } as never), run("run-m", { team: { id: "team-a", role: "worker", taskId: "t1" } as never })], teams: [team("team-a", { status: "failed" as never })] });
     expect(ids(g.done.runs)).toEqual(["run-a", "run-look", "run-m"]);
     expect(countOf(g).done).toBe(2);
+    // A team of one agent names its run, and the run says nothing of it: one job.
+    const one = [team("team-b", { status: "failed" as never, runs: [{ id: "run-b", role: "worker", taskId: "t1" }] as never })];
+    expect(countOf(groups({ runs: [run("run-b")], teams: one }), one).done).toBe(1);
   });
 
   it("files a question by what it is about: a member's under its team, a cleared run's under the project it names, a stranger's nowhere", () => {

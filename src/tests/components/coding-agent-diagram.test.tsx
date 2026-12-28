@@ -303,6 +303,12 @@ describe("the panel: what an agent is doing now", () => {
     expect(within(panel).queryByTestId("coding-agent-node-panel-open")).toBeNull();
   });
 
+  it("opens a waiting task of an older record that does not say what it waits for", () => {
+    renderTeam({ source: { kind: "team", team: { ...TEAM, tasks: TEAM.tasks.map(({ depends_on, ...task }) => (task.task_id === "t3" ? task : { ...task, depends_on })) as TeamView["tasks"] } } });
+    fireEvent.click(node("task:t3"));
+    expect(screen.getByTestId("coding-agent-node-panel")).toHaveTextContent("Export to PDF");
+  });
+
   it("follows the arrow keys while open, closes on Escape and hands focus back", () => {
     renderTeam();
     fireEvent.click(node("run-work0001"));

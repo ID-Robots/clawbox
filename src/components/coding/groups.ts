@@ -108,10 +108,10 @@ export function groupWork(here: Work, all: Work, now: number): Groups {
   return out;
 }
 
-/** How many of a group's lines are work of its own, for the number beside its name. */
-export const countOf = (groups: Groups) => ({
+/** How many of a group's lines are work of its own, for the number beside its name. A team of one agent names its run, the run not its team. */
+export const countOf = (groups: Groups, teams: readonly TeamView[] = []) => ({
   waiting: groups.waiting.length,
   ready: groups.ready.length,
   working: groups.working.runs.length + groups.working.teams.length + groups.working.starts.length,
-  done: groups.done.teams.length + groups.done.runs.filter((run) => !isBoxOwn(run) && !run.team).length,
+  done: groups.done.teams.length + groups.done.runs.filter((run) => !isBoxOwn(run) && !run.team && !teamOfRun(run, teams)).length,
 });
