@@ -5034,7 +5034,8 @@ async function settle(team: LiveTeam, runId: string): Promise<CodingRun | null> 
         heldSince = null;
         continue;
       }
-      heldSince ??= Date.now();
+      // A round waiting for a free slot (TASK-4084) waits on the box, not on a person: not counted.
+      heldSince = run.queued?.round ? Date.now() : heldSince ?? Date.now();
       // An allowance pause is the box's to end, at the reset upstream named
       // (`resumeRunsWaitingForAnthropic`): the budget counts from that reset,
       // not from the pause. Counted from the pause, a reset past the hour

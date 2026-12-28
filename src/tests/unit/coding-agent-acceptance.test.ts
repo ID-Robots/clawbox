@@ -1463,6 +1463,21 @@ describe("a list the caller GAVE", () => {
   });
 });
 
+describe("a failure the run did not cause (TASK-4084)", () => {
+  it("the checker is told the commit the run started from, to show it on, though the run left no diff", async () => {
+    initGitRepo(projectDir);
+    const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: projectDir, encoding: "utf-8" }).trim();
+    checkerAnswers(1, { c1: "unverified", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const run = await settledForGood(started.id);
+    expect(base.startsWith(run.headAtStart!)).toBe(true);
+    expect(checkerTurns()[0].stdin).toContain(`on the commit the run started from, ${run.headAtStart} (git checkout --detach ${run.headAtStart} in your folder`);
+    // Unverified with its proof fails nothing: no fix round, no giving up.
+    expect(run).toMatchObject({ status: "completed", acceptance: { state: "passed", fixRounds: 0 } });
+    expect(builderTurns()).toHaveLength(1);
+  });
+});
+
 describe("the review pass's changes (TASK-3515)", () => {
   it("are in what the checker is shown — the final diff, its files marked — and a change it finds outside the list is flagged on the record", async () => {
     initGitRepo(projectDir);
@@ -1872,6 +1887,274 @@ describe("the fix-round cap (TASK-3448) over the checker's fix round", () => {
     const progress = run.progress.join("\n");
     expect(progress).toContain("Fix round 1 of 3 (checker)");
     expect(progress).not.toContain("Fix round 2 of 3 (checker)");
+  });
+});
+
+/**
+ * The box is full when a run's round is to start (TASK-4084): the run's own
+ * slot went to a queued run while its checker looked. The round waits in the
+ * queue, ahead of every new run, instead of ending the run gave_up.
+ */
+describe("a round no slot is free for (TASK-4084)", () => {
+  const gate = () => path.join(base, "release-other");
+  const open = () => fs.writeFileSync(gate(), "");
+  /** Any turn of the run on "other" holds its slot until `open`. */
+  const HOLD = () => `if [[ "$PWD" == *"/other"* ]]; then for i in $(seq 1 600); do [ -f ${JSON.stringify(gate())} ] && break; sleep 0.05; done; fi\n`;
+  const other = (task: string) => ({ task, projectId: "other", source: "owner" as const });
+
+  afterEach(() => { try { open(); } catch { /* the folder is already gone */ } });
+
+  /**
+   * A box with ONE slot: the run on "site" works, a second run queues behind
+   * it and has the slot by the time the checker answers `verdict` — so the
+   * fix round is refused. Answers once the round waits.
+   */
+  async function waitingRound(cap = 2, config: Record<string, unknown> = {}): Promise<{ run: Run; holder: Run }> {
+    writeConfig({ coding_agent_max_parallel_runs: 1, coding_agent_review_rounds: cap, ...config });
+    makeProject("other");
+    builderWrites(1, ["a.js"]);
+    builderDoes(2, HOLD());
+    holdChecker(1);
+    checkerAnswers(1, { c1: "pass", c2: "fail" });
+    checkerAnswers(2, { c1: "pass", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const holder = (await lib.startOrQueueRun(other("hold the slot"))).run;
+    expect(holder.status).toBe("queued");
+    await vi.waitFor(() => expect(builderTurns()).toHaveLength(2), { timeout: 20_000, interval: 20 });
+    expect(lib.getRun(holder.id)?.status).toBe("running");
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance?.state).toBe("checking"), { timeout: 20_000, interval: 20 });
+    releaseChecker(1);
+    await vi.waitFor(() => expect(["queued", "gave_up"]).toContain(lib.getRun(started.id)?.status), { timeout: 20_000, interval: 20 });
+    // The decision applied to the end: the checker's settle is over.
+    expect(await lib.waitForRunSettled(lib.getRun(started.id)!.acceptance!.checkerRunId!, 20_000)).toBe(true);
+    return { run: lib.getRun(started.id)!, holder };
+  }
+
+  /** The web server restarts while run `id` waits; the run that held the slot is gone with it. Then the boot sweep. */
+  async function restartWaiting(id: string): Promise<void> {
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    const left = JSON.parse(fs.readFileSync(runsFile, "utf-8")) as { id: string; acceptanceOf?: string | null }[];
+    open();
+    await lib._resetCodingAgentStateForTests();
+    // What was on disk while it waited is what the next server finds.
+    fs.writeFileSync(runsFile, JSON.stringify(left.filter((r) => r.id === id || r.acceptanceOf === id)));
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    announceCodingAgent.mockClear();
+    await lib.reconcileAfterRestart();
+  }
+
+  it("waits, saying so, and starts when a slot frees, ahead of a queued new run — counted once", async () => {
+    const { run, holder } = await waitingRound();
+    // Neither an ending nor a notice: it waits for a slot, first in line.
+    expect(run).toMatchObject({ status: "queued", error: null, queued: { position: 1, round: true }, acceptance: { state: "failed", fixRounds: 0, note: null } });
+    expect(run.progress.at(-1)).toBe("Queued — number 1 in line for a slot");
+    expect(noticesOf(run.id)).toHaveLength(0);
+    // It holds its folder, and is no history.
+    expect(lib.runChainOpen(run.id)).toBe(true);
+    await expect(lib.startRun({ task: "in the same folder", projectId: "site", source: "owner" })).rejects.toThrow();
+    lib.clearFinishedRuns();
+    expect(lib.getRun(run.id)?.status).toBe("queued");
+    // A run asked for since stands behind it.
+    const later = (await lib.startOrQueueRun(other("a new run"))).run;
+    expect(lib.queuePosition(run.id)).toBe(1);
+    expect(lib.queuePosition(later.id)).toBe(2);
+    // The box is still full: another look changes nothing, however often.
+    await lib.pumpRunQueue();
+    await lib.pumpRunQueue();
+    expect(lib.getRun(run.id)?.progress.filter((p) => p.startsWith("Queued"))).toHaveLength(1);
+
+    open();
+    await vi.waitFor(() => expect(lib.getRun(run.id)?.acceptance?.state).toBe("passed"), { timeout: 30_000, interval: 20 });
+    const done = await settledForGood(run.id);
+    await vi.waitFor(() => expect(lib.getRun(later.id)?.status).toBe("completed"), { timeout: 20_000, interval: 50 });
+    expect(done.status).toBe("completed");
+    expect(done.queued).toBeNull();
+    expect(done.fixRounds).toMatchObject({ used: 1, max: 2, bySource: { checker: 1 }, stop: null });
+    expect(done.progress.filter((p) => p === "Fix round 1 of 2 (checker)")).toHaveLength(1);
+    expect(noticesOf(done.id)).toHaveLength(1);
+    // The builder, the run that held the slot, the fix round in the builder's session, and only then the new run.
+    const order = builderTurns();
+    expect(order).toHaveLength(4);
+    expect(order[2].argv).toContain("--resume sess-builder");
+    expect(order[2].stdin).toContain("(fix round 1 of 2)");
+    expect(order[2].stdin).toContain("c2");
+    expect(order[3].cwd).toContain("other");
+    expect(lib.getRun(holder.id)?.status).toBe("completed");
+  });
+
+  it("a restart during the wait carries on with it: started once, not counted again", async () => {
+    const { run } = await waitingRound();
+    const turnsBefore = turns().length;
+    await restartWaiting(run.id);
+    // Still waiting: the boot sweep neither decides it again nor drops it.
+    expect(lib.getRun(run.id)).toMatchObject({ status: "queued", queued: { position: 1 }, fixRounds: { used: 1 } });
+    await lib.pumpRunQueue();
+    await vi.waitFor(() => expect(lib.getRun(run.id)?.acceptance?.state).toBe("passed"), { timeout: 30_000, interval: 20 });
+    const done = await settledForGood(run.id);
+    expect(done).toMatchObject({ status: "completed", fixRounds: { used: 1, max: 2, bySource: { checker: 1 }, stop: null }, acceptance: { fixRounds: 1 } });
+    expect(turns().slice(turnsBefore).map((t) => t.checker)).toEqual([false, true]);
+    expect(turns()[turnsBefore].stdin).toContain("(fix round 1 of 2)");
+    expect(noticesOf(done.id)).toHaveLength(1);
+  });
+
+  it("the owner's Stop ends the wait: stopped, and no round starts when the slot frees", async () => {
+    const { run, holder } = await waitingRound();
+    const stopped = await lib.cancelQueuedRun(run.id);
+    expect(stopped).toMatchObject({ id: run.id, status: "stopped", queued: null, error: "Stopped." });
+    expect(lib.queuePosition(run.id)).toBeNull();
+    open();
+    await vi.waitFor(() => expect(lib.getRun(holder.id)?.status).toBe("completed"), { timeout: 20_000, interval: 20 });
+    await lib.pumpRunQueue();
+    expect(await lib.waitForRunSettled(run.id, 20_000)).toBe(true);
+    expect(lib.runChainOpen(run.id)).toBe(false);
+    expect(lib.getRun(run.id)?.status).toBe("stopped");
+    // The builder's turn and the holder's: no fix round.
+    expect(builderTurns()).toHaveLength(2);
+  });
+
+  it("a round refused for something else at its turn ends as before: gave_up, given back", async () => {
+    const { run } = await waitingRound();
+    fs.rmSync(projectDir, { recursive: true, force: true });
+    open();
+    await vi.waitFor(() => expect(lib.getRun(run.id)?.status).toBe("gave_up"), { timeout: 20_000, interval: 20 });
+    const done = await settledForGood(run.id);
+    expect(done.acceptance?.note).toContain("The fix round could not start");
+    expect(done.queued).toBeNull();
+    expect(done.fixRounds ?? null).toBeNull();
+    expect(done.progress).not.toContain("Fix round 1 of 2 (checker)");
+    expect(noticesOf(done.id)).toHaveLength(1);
+  });
+
+  it("a team waits a waiting round out: the run is home only once it is over", async () => {
+    const { run } = await waitingRound();
+    let home: Run | null = null;
+    const waiting = lib.waitForRunHome(run.id, 60_000).then((r) => { home = r; });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(home).toBeNull();
+    open();
+    await waiting;
+    expect(home).toMatchObject({ status: "completed", acceptance: { state: "passed" } });
+  });
+
+  it("keeps the copy a waiting round will work in, and its list as it was checked", async () => {
+    fs.writeFileSync(path.join(projectDir, "keep.txt"), "x\n");
+    initGitRepo(projectDir);
+    const { run } = await waitingRound();
+    expect(run.worktree?.removed).toBe(false);
+    await expect(lib.removeRunWorktreeFor(run.id)).rejects.toThrow(/still working/);
+    expect(fs.existsSync(run.worktree!.path)).toBe(true);
+    expect(() => lib.setRunAcceptance(run.id, GIVEN, "owner")).toThrow(/can no longer be changed/);
+    open();
+    expect((await settledForGood(run.id)).status).toBe("completed");
+  });
+
+  it("a draft round waits the same way, across a restart, and the list it then writes is checked", async () => {
+    writeConfig({ coding_agent_max_parallel_runs: 1 });
+    makeProject("other");
+    // The builder's settle asks for the list; the queued run has the slot by then.
+    builderWrites(1, ["a.js", "b.js", "c.js"]);
+    builderDoes(2, HOLD());
+    builderDrafts(3, { checks: DRAFT });
+    checkerAnswers(1, { c1: "pass", c2: "pass", c3: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    await lib.startOrQueueRun(other("hold the slot"));
+    await vi.waitFor(() => {
+      const run = lib.getRun(started.id);
+      expect(run?.status === "queued" || run?.acceptance?.state === "unchecked").toBe(true);
+    }, { timeout: 20_000, interval: 20 });
+    await vi.waitFor(() => expect(builderTurns()).toHaveLength(2), { timeout: 20_000, interval: 20 });
+    const waiting = lib.getRun(started.id)!;
+    expect(waiting).toMatchObject({ status: "queued", queued: { position: 1 }, acceptance: { state: "drafting", drafts: 0, draftTurn: "pending" } });
+    expect(noticesOf(waiting.id)).toHaveLength(0);
+    expect(() => lib.setRunAcceptance(waiting.id, GIVEN, "owner")).toThrow(/can no longer be changed/);
+
+    await restartWaiting(started.id);
+    expect(lib.getRun(started.id)).toMatchObject({ status: "queued", acceptance: { state: "drafting", draftTurn: "pending" } });
+    await lib.pumpRunQueue();
+    const run = await settledForGood(started.id);
+    expect(run).toMatchObject({ status: "completed", acceptance: { state: "passed", drafts: 1, rounds: 1 } });
+    expect(noticesOf(run.id)).toHaveLength(1);
+  });
+
+  /** A fix round that waits, of a run whose work holds a secret the owner took away since. */
+  async function waitingWithSecret(token: string): Promise<Run> {
+    const secrets = await import("@/lib/project-secrets");
+    secrets._resetSecretKeyCacheForTests();
+    await secrets.setSecret({ name: "DEPLOY_TOKEN", value: token, scope: "site", inject: true });
+    builderDoes(1, `printf "%s\\n" "$DEPLOY_TOKEN" > token.txt; rm -f ${JSON.stringify(path.join(root, "data", "secrets.json"))}\n`);
+    // The fix round quotes what the work's file holds.
+    fs.writeFileSync(path.join(base, "builder-3.jsonl"), stream([init("sess-builder"), result(`token.txt holds ${token}.`)]));
+    const { run } = await waitingRound(2, { coding_agent_inject_secrets: true });
+    expect(run.status).toBe("queued");
+    expect(fs.readFileSync(path.join(projectDir, "token.txt"), "utf-8")).toContain(token);
+    return run;
+  }
+
+  it("a fix round that waited still masks a secret the owner took away meanwhile", async () => {
+    const TOKEN = "builder-secret-0123456789abcdef";
+    const { id } = await waitingWithSecret(TOKEN);
+    open();
+    await vi.waitFor(() => expect(lib.getRun(id)?.acceptance?.state).toBe("passed"), { timeout: 30_000, interval: 20 });
+    const run = await settledForGood(id);
+    expect(run.status).toBe("completed");
+    expect(JSON.stringify(run)).toContain("token.txt holds <secret:DEPLOY_TOKEN>");
+    expect(JSON.stringify(run)).not.toContain(TOKEN);
+  });
+
+  it("a fix round that waited across a restart never prints a secret the box can no longer mask: not started, gave_up", async () => {
+    const TOKEN = "builder-secret-0123456789abcdef";
+    const { id } = await waitingWithSecret(TOKEN);
+    const before = builderTurns().length;
+    await restartWaiting(id);
+    await lib.pumpRunQueue();
+    const run = await settledForGood(id);
+    expect(run.status).toBe("gave_up");
+    expect(run.acceptance?.note).toContain("DEPLOY_TOKEN");
+    expect(builderTurns()).toHaveLength(before);
+    expect(JSON.stringify(run)).not.toContain(TOKEN);
+  });
+
+  it("a draft round that waited across a restart never prints a secret the box can no longer mask: not asked, not checked", async () => {
+    const TOKEN = "builder-secret-0123456789abcdef";
+    writeConfig({ coding_agent_max_parallel_runs: 1, coding_agent_inject_secrets: true });
+    makeProject("other");
+    const secrets = await import("@/lib/project-secrets");
+    secrets._resetSecretKeyCacheForTests();
+    await secrets.setSecret({ name: "DEPLOY_TOKEN", value: TOKEN, scope: "site", inject: true });
+    // The work had it, and the owner took it away since: only the last server's memory could mask it.
+    builderWrites(1, ["a.js", "b.js", "c.js"]);
+    builderDoes(1, `printf "%s\\n" "$DEPLOY_TOKEN" > token.txt; rm -f ${JSON.stringify(path.join(root, "data", "secrets.json"))}\n`);
+    builderDoes(2, HOLD());
+    fs.writeFileSync(path.join(base, "builder-3.jsonl"), stream([init("sess-builder"), result(`token.txt holds ${TOKEN}.`)]));
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    await lib.startOrQueueRun(other("hold the slot"));
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("queued"), { timeout: 20_000, interval: 20 });
+    await vi.waitFor(() => expect(builderTurns()).toHaveLength(2), { timeout: 20_000, interval: 20 });
+    expect(fs.readFileSync(path.join(projectDir, "token.txt"), "utf-8")).toContain(TOKEN);
+    await restartWaiting(started.id);
+    await lib.pumpRunQueue();
+    const run = await settledForGood(started.id);
+    expect(run).toMatchObject({ status: "completed", acceptance: { state: "unchecked", drafts: 0 } });
+    expect(run.acceptance?.note).toContain("DEPLOY_TOKEN");
+    expect(builderTurns()).toHaveLength(2);
+    expect(JSON.stringify(run)).not.toContain(TOKEN);
+  });
+
+  it("the owner's Stop of a waiting draft round leaves the run stopped, not checked", async () => {
+    writeConfig({ coding_agent_max_parallel_runs: 1 });
+    makeProject("other");
+    builderWrites(1, ["a.js", "b.js", "c.js"]);
+    builderDoes(2, HOLD());
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    await lib.startOrQueueRun(other("hold the slot"));
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("queued"), { timeout: 20_000, interval: 20 });
+    expect(await lib.cancelQueuedRun(started.id)).toMatchObject({ status: "stopped" });
+    expect(lib.getRun(started.id)?.acceptance?.state).toBe("unchecked");
+    open();
+    expect(await lib.waitForRunSettled(started.id, 20_000)).toBe(true);
+    expect(lib.runChainOpen(started.id)).toBe(false);
   });
 });
 
