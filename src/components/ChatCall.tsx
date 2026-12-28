@@ -137,6 +137,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
       try {
         const now = await askCallReadiness(sessionKey, { signal: stop.signal });
         if (!now) return null;
+        if (now.limit) return { refused: "chat_limit", detail: now.limit };
         if (!now.engine && now.reason) return { refused: now.reason };
         // Still asking its gateway: an engine chosen by name is the one to try.
         const engine = now.engine ?? (now.preference === "auto" ? undefined : now.preference);

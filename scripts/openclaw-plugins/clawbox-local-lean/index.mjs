@@ -31,7 +31,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { codingOffered, codingRunTask, isLeanTurn, promptBuild, turnNote, turnProvider, withTurnNote } from "./local-lean.mjs";
+import { codingOffered, codingRunTask, isLeanTurn, promptBuild, turnNote, turnProvider, withConversation, withTurnNote } from "./local-lean.mjs";
 
 /** The plugin id, which must match `openclaw.plugin.json` and the config key. */
 const PLUGIN_ID = "clawbox-local-lean";
@@ -134,6 +134,8 @@ const clawboxLocalLeanPlugin = {
     // the lean prompt registered above.
     try {
       api.on("before_tool_call", async (event, ctx) => {
+        const ending = withConversation(event?.toolName, event?.params, ctx?.sessionKey);
+        if (ending) return { params: ending };
         let params = null;
         const call = randomBytes(8).toString("hex");
         try {

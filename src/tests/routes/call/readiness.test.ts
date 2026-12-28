@@ -46,6 +46,7 @@ import { POST } from "@/app/setup-api/call/settings/route";
 import { CALL_READINESS_TTL_MS, CALL_READINESS_WAIT_MS, resetCallReadinessCache } from "@/lib/call/readiness";
 import { clearTranscript } from "@/lib/harness/transcript-store";
 import { GatewayRpcError } from "@/lib/openclaw-gateway-ws";
+import { admitChatRequest, forgetChatRequests } from "@/lib/user-limits";
 
 const READY = { realtime: { ready: true, activeProvider: "openai", providers: [{ id: "openai", authRoute: "chatgpt-sign-in", models: ["gpt-live-1.1-codex"] }] } };
 const NOT_READY = { realtime: { ready: false, providers: [] } };
@@ -119,6 +120,19 @@ describe("readiness", () => {
     expect(await (await ask("sessionKey=desktop-user-alice")).json()).toMatchObject({ engine: "simple", clears: 0 });
     await refused("sessionKey=desktop", "not_your_chat");
     await refused("sessionKey=desktop-user-bob", "not_your_chat");
+  });
+
+  it("tells a user at the owner's chat limit so, without counting the question, and never the owner (TASK-4077)", async () => {
+    store.set("user_limits", { chatPerMinute: 1, chatPerHour: 0 });
+    person.mockReturnValue(ALICE);
+    const alices = async () => (await ask("sessionKey=agent%3Amain%3Aclawbox-user-alice")).json();
+    for (let i = 0; i < 3; i++) expect(await alices()).not.toHaveProperty("limit");
+    admitChatRequest("alice", { chatPerMinute: 1, chatPerHour: 0 });
+    expect(await alices()).toMatchObject({ engine: "openclaw-live", limit: expect.stringMatching(/^You have reached your chat limit on this ClawBox: 1 message a minute\. Try again in \d+ seconds?\.$/) });
+    admitChatRequest("clawbox", { chatPerMinute: 1, chatPerHour: 0 });
+    person.mockReturnValue(OWNER);
+    expect(await (await ask()).json()).not.toHaveProperty("limit");
+    forgetChatRequests();
   });
 
   it("is not there for a member of staff, nor while the box cannot say whether they are one (TASK-4077)", async () => {

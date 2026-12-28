@@ -48,6 +48,7 @@ describe("call_end", () => {
   it.each([
     ["no_call", "NOT_FOUND", /No call was ended/],
     ["several_calls", "CONFLICT", /No call was ended/],
+    ["asker_unknown", "CONFLICT", /No call was ended/],
     ["not_confirmed", "TIMEOUT", /NOT confirmed as ended/],
   ])("fails honestly on %s and names the End button", async (reason, code, message) => {
     apiPost.mockResolvedValue({ ended: false, reason });
@@ -60,15 +61,15 @@ describe("call_end", () => {
     try {
       resetOpenCalls();
       // The box's own answers, not made-up ones.
-      apiPost.mockImplementation(() => endCall());
+      apiPost.mockImplementation(() => endCall(null));
       const ask = async (ms = 0) => { const answer = harness().call("call_end", {}); await vi.advanceTimersByTimeAsync(ms); return answer; };
-      void holdCall("call-first-1", "main", new AbortController().signal);
-      callOver("call-first-1");
-      void holdCall("call-second-1", "main", new AbortController().signal);
+      void holdCall("call-first-1", "main", null, new AbortController().signal);
+      callOver("call-first-1", null);
+      void holdCall("call-second-1", "main", null, new AbortController().signal);
       const unconfirmed = { isError: true, error: { code: "TIMEOUT", message: expect.stringMatching(/NOT confirmed as ended/), next: expect.stringMatching(/End button/) } };
       expect(await ask(CALL_END_WAIT_MS)).toMatchObject(unconfirmed);
       expect(await ask()).toMatchObject(unconfirmed);
-      callOver("call-second-1");
+      callOver("call-second-1", null);
       expect(await ask()).toMatchObject({ isError: false, text: expect.stringMatching(/microphone is off/) });
     } finally {
       vi.useRealTimers();
@@ -76,9 +77,15 @@ describe("call_end", () => {
     }
   });
 
-  it("has the owner asked after a mere goodbye", async () => {
+  it("passes on the conversation the box's plugin named (TASK-4077)", async () => {
+    apiPost.mockResolvedValue({ ended: true, already: false });
+    await harness().call("call_end", { conversation: "agent:main:clawbox-user-alice" });
+    expect(apiPost).toHaveBeenCalledWith("/setup-api/call/end", { conversation: "agent:main:clawbox-user-alice" }, expect.anything());
+  });
+
+  it("has the user asked after a mere goodbye", async () => {
     apiPost.mockResolvedValue({ ended: false, reason: "only_goodbye" });
-    expect(await harness().call("call_end", {})).toMatchObject({ isError: true, error: { code: "CONFLICT", message: expect.stringMatching(/stays open/), next: expect.stringMatching(/Ask the owner/) } });
+    expect(await harness().call("call_end", {})).toMatchObject({ isError: true, error: { code: "CONFLICT", message: expect.stringMatching(/stays open/), next: expect.stringMatching(/Ask the user/) } });
   });
 
   it("fails the same way when the box does not answer", async () => {

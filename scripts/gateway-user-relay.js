@@ -38,8 +38,9 @@
 //     work it asks for runs with the rights of the user's typed messages. Only
 //     what the call page sends is passed on, never a voice session id to take
 //     over; the id the gateway answers with belongs to this socket, and only
-//     it may write to that call, close it or hear its `talk.event`s. A member
-//     of staff has no calls.
+//     it may write to that call, close it or hear its `talk.event`s. What is
+//     asked in it counts toward the user's chat limits like a typed message
+//     (`admitAsked`). A member of staff has no calls.
 //   * An agent role's agent (`clawbox-role-<id>`, TASK-3711) is the owner's
 //     alone: a key on it, or a request that names it, is refused.
 //   * A user's socket declares RELAY_SCOPES, never `operator.admin` — unless
@@ -154,6 +155,9 @@ const LIVE_CALL = Object.freeze({
 
 /** What the page sends about a call that is up. */
 const CALL_FIELDS = Object.freeze(["sessionKey", "voiceSessionId", "entryId", "role", "text", "timestamp"]);
+
+/** How the gateway names a run it starts by itself for what was asked in a live call. */
+const CALL_RUN_PREFIX = "talk-realtime-consult-";
 
 /**
  * Requests the chat sends without a session key. `approval.resolve` and
@@ -277,7 +281,7 @@ function createRelayState(username, options = {}) {
     // Whether that agent is configured with the staff policy right now.
     staffReady: typeof options.staffReady === "function" ? options.staffReady : () => false,
     // The owner's chat limits for this user (scripts/user-limits.js): asked
-    // once per turn the user starts; null counts nothing.
+    // once per turn the user starts, with `peek` for a new call; null counts nothing.
     admitChat: typeof options.admitChat === "function" ? options.admitChat : null,
     connectId: null,
     connected: false,
@@ -354,7 +358,8 @@ function staffRequest(state, method, params) {
  * it heard nothing about again under the same key, on a new socket (TASK-3965):
  * it is the same message, counted once, and its /new must not clear what the
  * conversation holds by then. A reset forgets the counted keys, as the gateway
- * does, and so does a deleted conversation.
+ * does, and so does a deleted conversation. And of its live calls: the verdict
+ * on each run, and the half of a question still `unpaired` (`admitAsked`).
  */
 const MAX_SENT_CONVERSATIONS = 200;
 const MAX_SENT_KEYS = 100;
@@ -366,7 +371,7 @@ function sentIn(sessionKey) {
     // The oldest goes, but never one whose reset still runs: its page may yet ask for it again.
     const spent = sentLately.size >= MAX_SENT_CONVERSATIONS && [...sentLately].find(([, old]) => old.running.size === 0);
     if (spent) sentLately.delete(spent[0]);
-    sent = { counted: new Set(), resets: new Set(), running: new Map() };
+    sent = { counted: new Set(), resets: new Set(), running: new Map(), callRuns: new Map(), unpaired: null };
     sentLately.set(sessionKey, sent);
   }
   return sent;
@@ -391,6 +396,57 @@ function noteReset(sessionKey, sendKey, counted) {
   if (!sendKey) return;
   if (counted) sent.counted.add(`reset ${sendKey}`);
   remember(sent.resets, sendKey);
+}
+
+/**
+ * A question of a live call, counted like a typed message: the refusal past the
+ * limit, else null. It is seen twice, in either order: as the finished `line`
+ * the page files, and, when the voice hands it to the assistant, as the `run`
+ * the gateway starts for it, which no request of the page's asks for. So one is
+ * not counted when it completes a counted one of the other kind. What the voice
+ * answers by itself, or adds to a run that is going, has a line alone; a page
+ * that files nothing is held to the limit by its runs.
+ */
+function admitAsked(state, sent, kind) {
+  if (sent.unpaired && sent.unpaired !== kind) {
+    sent.unpaired = null;
+    return null;
+  }
+  const verdict = state.admitChat();
+  const refused = !!verdict && verdict.ok === false;
+  sent.unpaired = refused ? null : kind;
+  return refused ? verdict : null;
+}
+
+/**
+ * The gateway has started a run for a question past the limit: it is stopped,
+ * this socket's calls in the conversation are closed, and their page is told
+ * why in the words a typed message is refused with. Null for any other frame.
+ */
+function overLimitCallRun(state, frame) {
+  const payload = isRecord(frame.payload) ? frame.payload : {};
+  const { runId, sessionKey } = payload;
+  if (!state.admitChat || frame.event !== "agent" || typeof runId !== "string" || !runId.startsWith(CALL_RUN_PREFIX)) return null;
+  if (payload.stream !== "lifecycle" || payload.data?.phase !== "start") return null;
+  // One verdict a run, whichever of the user's sockets hears of it first.
+  const sent = sentIn(sessionKey);
+  if (!sent.callRuns.has(runId)) {
+    if (sent.callRuns.size >= MAX_SENT_KEYS) sent.callRuns.delete(sent.callRuns.keys().next().value);
+    sent.callRuns.set(runId, admitAsked(state, sent, "run"));
+  }
+  const verdict = sent.callRuns.get(runId);
+  if (!verdict) return null;
+  const request = (method, params) => ({ type: "req", id: `relay-${crypto.randomUUID()}`, method, params });
+  const toGateway = [request("chat.abort", { sessionKey, runId })];
+  const toClient = [];
+  for (const [voiceSessionId, key] of state.calls) {
+    if (key !== sessionKey) continue;
+    toGateway.push(request("talk.client.close", { sessionKey, voiceSessionId }));
+    for (const talkEvent of [{ type: "session.error", payload: { message: chatLimitSentence(verdict) } }, { type: "session.closed", payload: {} }]) {
+      toClient.push({ type: "event", event: "talk.event", payload: { voiceSessionId, talkEvent } });
+    }
+  }
+  return { toGateway, toClient };
 }
 
 function isRecord(value) {
@@ -504,6 +560,8 @@ function filterClientFrame(state, frame) {
       return { toGateway: { type: "req", id, method, params: refreshParams } };
     }
     if (method === "talk.client.create") {
+      const verdict = state.admitChat?.({ peek: true });
+      if (verdict && verdict.ok === false) return { toClient: chatLimitFrame(id, verdict) };
       const callParams = { sessionKey: params.sessionKey, ...LIVE_CALL };
       if (typeof params.voice === "string" && /^[a-z]{1,32}$/.test(params.voice)) callParams.voice = params.voice;
       state.pending.set(id, method);
@@ -513,6 +571,16 @@ function filterClientFrame(state, frame) {
     if (method === "talk.client.transcript" || method === "talk.client.close") {
       if (state.calls.get(params.voiceSessionId) !== params.sessionKey) {
         return { toClient: refusalFrame(id, "That call belongs to someone else on this ClawBox.") };
+      }
+      if (method === "talk.client.transcript" && state.admitChat && params.role === "user" && typeof params.text === "string" && params.text.trim()) {
+        // Filed again under the same entry it is the same line, as for the gateway.
+        const sent = sentIn(params.sessionKey);
+        const lineKey = typeof params.entryId === "string" && params.entryId.length <= 128 ? `call ${params.voiceSessionId} ${params.entryId}` : "";
+        if (!lineKey || !sent.counted.has(lineKey)) {
+          const verdict = admitAsked(state, sent, "line");
+          if (verdict) return { toClient: chatLimitFrame(id, verdict) };
+          if (lineKey) remember(sent.counted, lineKey);
+        }
       }
       const callParams = {};
       for (const field of CALL_FIELDS) if (params[field] !== undefined) callParams[field] = params[field];
@@ -612,7 +680,7 @@ function userHello(state, payload) {
   return out;
 }
 
-/** What to do with one frame from the gateway: `{ toClient }` or `{}` to drop it. */
+/** What to do with one frame from the gateway: `{ toClient }`, `{}` to drop it, or `{ overLimit }` with what goes each way instead. */
 function filterGatewayFrame(state, frame) {
   if (!isRecord(frame)) return {};
   if (frame.type === "res" && typeof frame.id === "string") {
@@ -649,6 +717,8 @@ function filterGatewayFrame(state, frame) {
   if (!fields) return {};
   const mine = fields.some((field) => mayUseKey(state, payload[field]));
   if (!mine) return {};
+  const overLimit = overLimitCallRun(state, frame);
+  if (overLimit) return { overLimit };
   if (frame.event === "question.requested" && typeof payload.id === "string") state.questions.add(payload.id);
   return { toClient: frame };
 }
@@ -975,6 +1045,10 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
     }
     const out = filterGatewayFrame(state, frame);
     if (out.toClient) sendClient(out.toClient);
+    if (out.overLimit) {
+      out.overLimit.toGateway.forEach(sendGateway);
+      out.overLimit.toClient.forEach(sendClient);
+    }
   });
   upstream.on("close", (code, reason) => closeBoth(code, reason ? String(reason) : undefined));
   upstream.on("error", (err) => {

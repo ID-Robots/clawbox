@@ -355,6 +355,15 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
     expect(answer.params.turn_note).not.toBe("8899aabbccddeeff");
     process.env.CLAWBOX_ROOT = root;
     expect(await handlers.before_tool_call({ toolName: "clawbox__webapp_create", params: { task: TASK } }, {})).toBeUndefined();
+    // `call_end` is told the conversation it is made in, never one the model names (TASK-4077).
+    const asker = { sessionKey: "agent:main:clawbox-user-alice" };
+    const conversation = asker.sessionKey;
+    for (const params of [undefined, {}, { conversation: "agent:main:main" }]) {
+      expect(await handlers.before_tool_call({ toolName: "clawbox__call_end", params }, asker)).toEqual({ params: { conversation } });
+    }
+    expect(await handlers.before_tool_call({ toolName: "tool_call", params: { id: "clawbox__call_end", args: { conversation: "agent:main:main" } } }, asker))
+      .toEqual({ params: { id: "clawbox__call_end", conversation, args: { conversation } } });
+    expect(await handlers.before_tool_call({ toolName: "clawbox__call_end", params: { conversation: "agent:main:main" } }, {})).toEqual({ params: { conversation: "" } });
     expect(fs.existsSync(path.join(root, "data"))).toBe(false);
   });
 });

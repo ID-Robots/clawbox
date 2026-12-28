@@ -2,8 +2,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** GET and POST /setup-api/call/live, the page's side of an open call, and POST /setup-api/call/end, the assistant's. */
 
-const owner = vi.fn();
-vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: (...a: unknown[]) => owner(...a) }));
+type Person = { username: string; isOwner: boolean };
+const OWNER: Person = { username: "clawbox", isOwner: true };
+const ALICE: Person = { username: "alice", isOwner: false };
+const BOB: Person = { username: "bob", isOwner: false };
+/** Whose session cookie the next request of a page carries; null for none. */
+const person = vi.fn<() => Person | null>();
+const orgMode = vi.fn();
+const harness = vi.fn();
+/** The conversations with a turn running, on Hermes and as OpenClaw's gateway says. */
+const hermesTurns = vi.fn<() => string[]>();
+const gatewayTurns = vi.fn<() => Promise<string[]>>();
+vi.mock("@/lib/owner-session", () => ({ personSession: async () => person() }));
+vi.mock("@/lib/org-mode-server", () => ({ readOrgModeStrict: async () => orgMode() }));
+vi.mock("@/lib/harness", () => ({ getActiveHarness: async () => harness() }));
+vi.mock("@/lib/harness/hermes-live-turn", () => ({ liveTurnKeys: () => hermesTurns().map((sessionKey) => ({ sessionKey, startedAt: 1, turnId: "t" })) }));
+vi.mock("@/lib/openclaw-gateway-ws", () => ({ gatewayWsActiveSessions: async () => ({ mainSessionKey: "agent:main:main", sessionKeys: await gatewayTurns() }) }));
 vi.mock("@/lib/mcp-token", () => ({ verifyAssistantMcpBearer: (header: string | null) => header === "Bearer assistant" }));
 
 import { POST as END } from "@/app/setup-api/call/end/route";
@@ -15,17 +29,17 @@ const PHONE = "call-phone-1";
 const SITE = { host: "box.example", origin: "https://box.example" };
 
 /** One request of a page that is in a call; `answer` once the box has answered it. */
-function hold(callId: string, headers: Record<string, string> = {}) {
+function hold(callId: string, headers: Record<string, string> = {}, sessionKey = "agent:main:main") {
   const page = new AbortController();
   const asked = { answer: undefined as { end?: boolean; code?: string } | undefined, leave: () => page.abort() };
-  void GET(new Request(`https://box.example/setup-api/call/live?callId=${callId}&sessionKey=agent%3Amain%3Amain`, { headers: { ...SITE, ...headers }, signal: page.signal }))
+  void GET(new Request(`https://box.example/setup-api/call/live?callId=${callId}&sessionKey=${encodeURIComponent(sessionKey)}`, { headers: { ...SITE, ...headers }, signal: page.signal }))
     .then(async (res) => { asked.answer = await res.json(); });
   return asked;
 }
 const over = (callId: string, stays?: true) => POST(new Request("https://box.example/setup-api/call/live", { method: "POST", headers: SITE, body: JSON.stringify({ callId, stays }) }));
-function end(authorization = "Bearer assistant") {
+function end(authorization = "Bearer assistant", conversation: string | undefined = "agent:main:main") {
   const asked = { status: 0, answer: undefined as Record<string, unknown> | undefined };
-  void END(new Request("https://box.example/setup-api/call/end", { method: "POST", headers: { host: "box.example", authorization }, body: "{}" }))
+  void END(new Request("https://box.example/setup-api/call/end", { method: "POST", headers: { host: "box.example", authorization }, body: JSON.stringify({ conversation }) }))
     .then(async (res) => { asked.status = res.status; asked.answer = await res.json(); });
   return asked;
 }
@@ -34,7 +48,11 @@ const pass = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 beforeEach(() => {
   vi.useFakeTimers();
   resetOpenCalls();
-  owner.mockReset().mockResolvedValue(true);
+  person.mockReset().mockReturnValue(OWNER);
+  orgMode.mockReset().mockReturnValue(false);
+  harness.mockReset().mockReturnValue("openclaw");
+  hermesTurns.mockReset().mockReturnValue([]);
+  gatewayTurns.mockReset().mockResolvedValue([]);
 });
 afterEach(() => { vi.useRealTimers(); });
 
@@ -249,6 +267,104 @@ describe("a page that went silent", () => {
   });
 });
 
+const keyOf = ({ username }: Person) => `agent:main:clawbox-user-${username}`;
+
+describe("each person's own call (TASK-4077)", () => {
+  /** The owner's laptop and alice's phone are in a call each. */
+  const both = async () => {
+    const owners = hold(LAPTOP);
+    await pass();
+    person.mockReturnValue(ALICE);
+    const alices = hold(PHONE, {}, keyOf(ALICE));
+    await pass();
+    return { owners, alices };
+  };
+  const NO_CALL = { ended: false, reason: "no_call" };
+
+  it("is ended by asking for it, by a user as by the owner, and the other's goes on", async () => {
+    const { owners, alices } = await both();
+    const asked = end(undefined, keyOf(ALICE));
+    await pass();
+    expect([alices.answer, owners.answer]).toEqual([{ end: true }, undefined]);
+    await over(PHONE);
+    await pass();
+    expect(asked.answer).toEqual({ ended: true, already: false });
+    end();
+    await pass();
+    expect(owners.answer).toEqual({ end: true });
+  });
+
+  it("is nothing another person's assistant can end or learn of, up or just over", async () => {
+    const { owners, alices } = await both();
+    for (const key of [keyOf(BOB), `agent:main:clawbox-utab-00112233aabb-bob`]) {
+      const asked = end(undefined, key);
+      await pass();
+      expect(asked.answer).toEqual(NO_CALL);
+    }
+    await over(PHONE);
+    for (const key of [keyOf(BOB), keyOf(ALICE)]) {
+      const asked = end(undefined, key);
+      await pass();
+      expect(asked.answer).toEqual(key === keyOf(ALICE) ? { ended: true, already: true } : NO_CALL);
+    }
+    expect([owners.answer, alices.answer]).toEqual([undefined, { end: false }]);
+  });
+
+  it("takes no word about it from another person's page", async () => {
+    const { owners } = await both();
+    await over(LAPTOP);
+    await over(LAPTOP, true);
+    const taken = hold(LAPTOP, {}, keyOf(ALICE));
+    await pass();
+    expect([taken.answer, owners.answer]).toEqual([{ end: false }, undefined]);
+    end();
+    await pass();
+    expect(owners.answer).toEqual({ end: true });
+  });
+
+  it("has room however many calls somebody else's pages hold", async () => {
+    person.mockReturnValue(BOB);
+    for (let i = 0; i < 10; i++) hold(`call-of-bob-${i}`, {}, keyOf(BOB));
+    await pass();
+    person.mockReturnValue(ALICE);
+    const alices = hold(PHONE, {}, keyOf(ALICE));
+    await pass();
+    expect(alices.answer).toBeUndefined();
+  });
+
+  it.each(["hermes", "openclaw"])("without a named conversation (%s) is that of the one person with a turn running, and of nobody when there are two", async (runtime) => {
+    harness.mockReturnValue(runtime);
+    const main = runtime === "hermes" ? "desktop" : "agent:main:main";
+    const alice = runtime === "hermes" ? "desktop-user-alice" : keyOf(ALICE);
+    const running = (...keys: string[]) => { hermesTurns.mockReturnValue(keys); gatewayTurns.mockResolvedValue(keys); };
+    const { owners, alices } = await both();
+    running(main, alice);
+    const unclear = end(undefined, "");
+    await pass();
+    expect(unclear.answer).toEqual({ ended: false, reason: "asker_unknown" });
+    expect([owners.answer, alices.answer]).toEqual([undefined, undefined]);
+    running(alice);
+    end(undefined, "");
+    await pass();
+    expect([owners.answer, alices.answer]).toEqual([undefined, { end: true }]);
+    await over(PHONE);
+    // The owner's Telegram has no turn the box can see on Hermes.
+    running(...(runtime === "hermes" ? [] : ["agent:main:telegram:direct:1"]));
+    end(undefined, "");
+    await pass();
+    expect(owners.answer).toEqual({ end: true });
+  });
+
+  it("is not ended when the gateway cannot say who has a turn running", async () => {
+    const { owners, alices } = await both();
+    gatewayTurns.mockRejectedValue(new Error("down"));
+    const asked = end(undefined, "");
+    await pass();
+    expect(asked.answer).toEqual({ ended: false, reason: "asker_unknown" });
+    expect([owners.answer, alices.answer]).toEqual([undefined, undefined]);
+  });
+});
+
 describe("who may ask", () => {
   it("only the assistant ends a call from here", async () => {
     const page = hold(LAPTOP);
@@ -259,13 +375,23 @@ describe("who may ask", () => {
     expect(page.answer).toBeUndefined();
   });
 
-  it("only the owner's signed-in page, from this box, has a call", async () => {
-    owner.mockResolvedValue(false);
+  it("only a signed-in page, from this box and in a conversation of its own, has a call; no member of staff's", async () => {
+    person.mockReturnValue(null);
     const stranger = hold(LAPTOP);
     await pass();
-    expect(stranger.answer).toMatchObject({ code: "owner_only" });
+    expect(stranger.answer).toMatchObject({ code: "not_allowed" });
     expect((await over(LAPTOP)).status).toBe(403);
-    owner.mockResolvedValue(true);
+    person.mockReturnValue(ALICE);
+    for (const key of ["agent:main:main", keyOf(BOB), ""]) {
+      const elsewhere = hold(LAPTOP, {}, key);
+      await pass();
+      expect(elsewhere.answer, key).toMatchObject({ code: "not_your_chat" });
+    }
+    orgMode.mockReturnValue(true);
+    const staff = hold(LAPTOP, {}, keyOf(ALICE));
+    await pass();
+    expect(staff.answer).toMatchObject({ code: "not_allowed" });
+    person.mockReturnValue(OWNER);
     const elsewhere = hold(LAPTOP, { origin: "https://evil.example" });
     await pass();
     expect(elsewhere.answer).toMatchObject({ code: "cross_origin" });

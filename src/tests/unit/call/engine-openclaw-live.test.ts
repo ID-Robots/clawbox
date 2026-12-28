@@ -100,6 +100,7 @@ describe("opening the line", () => {
     ['OpenAI "gpt-live-1.1-codex" requires ChatGPT sign-in', undefined, "chatgpt_required"],
     ["Too many active or closing realtime Talk voice sessions", undefined, "busy"],
     ["ChatGPT authentication failed", undefined, "auth_failed"],
+    ["You have reached your chat limit on this ClawBox: 2 messages a minute. Try again in 42 seconds.", undefined, "chat_limit"],
     ["", 401, "auth_failed"],
     ["", 429, "busy"],
     ["something else", 502, "network"],

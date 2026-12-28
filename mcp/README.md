@@ -455,12 +455,12 @@ to a coding team — and the request arrives as their next message; use it when
 the user wants a new app or a change and has not said the details, instead of
 asking several questions.
 
-`call_end` ends the owner's open voice call (TASK-4049). It posts to
+`call_end` ends the open voice call of the person who asks for it, never another's (TASK-4049, TASK-4077). It posts to
 `/setup-api/call/end`, which asks the one page holding the call and waits up to
 8 s for that page's word that its microphone is off: only then does the tool say
-the call has ended. No call, calls on two screens, or no word from the page is an
+the call has ended. No call, calls on two screens, nobody certain to have asked, or no word from the page is an
 error that names the call's End button. After nothing but a goodbye the page
-keeps its call, and the error has the assistant ask the owner.
+keeps its call, and the error has the assistant ask the user.
 
 `ui_mascot_move({ to: "left" | "right" | "middle" | "stop" })` sends the desktop
 mascot for a walk of its own. It is a ring action (`mascot_move`) every open

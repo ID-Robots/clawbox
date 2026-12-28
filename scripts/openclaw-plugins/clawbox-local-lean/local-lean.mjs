@@ -332,6 +332,22 @@ export function withTurnNote(toolName, params, call) {
   return { ...params, [TURN_NOTE_PARAM]: call, ...(nested ? { args: { ...params.args, [TURN_NOTE_PARAM]: call } } : {}) };
 }
 
+/** The tool that ends a voice call, as the ClawBox MCP server names it. */
+const CALL_END_TOOL = /(?:^|__)call_end$/;
+
+/**
+ * A call to `call_end` with the conversation it is made in, set like the run
+ * tool's note over whatever the model wrote there; null for any other call.
+ * The box ends only that person's own voice call (TASK-4077).
+ */
+export function withConversation(toolName, params, sessionKey) {
+  const call = params && typeof params === "object" ? params : {};
+  if (!CALL_END_TOOL.test(String(toolName)) && !CALL_END_TOOL.test(String(call.id))) return null;
+  const conversation = typeof sessionKey === "string" ? sessionKey : "";
+  const nested = call.args && typeof call.args === "object" && !Array.isArray(call.args);
+  return { ...call, conversation, ...(nested ? { args: { ...call.args, conversation } } : {}) };
+}
+
 /**
  * The note the box's run route reads to tell which model made the call
  * (`takeTurnNote` in src/lib/local-handoff.ts): the file name is the
