@@ -14,10 +14,11 @@
  * WHERE IT GOES. Into the chat that asked for the run — the chat origin the run
  * route recorded (`findChatOrigin`) — where the assistant can answer the user
  * and steer the run back with `coding_run_message`. A run with no recorded chat
- * on OpenClaw goes to the owner's main conversation. On Hermes there is no
- * chat to tell: a question or a blocker goes to the owner's decision inbox
- * alone (`delivered: "inbox"`), and a milestone cannot be delivered — the run
- * is told so.
+ * goes to the owner's main conversation, on Hermes the desktop's. The assistant
+ * is the one asked (TASK-4088): a question it was told of waits on the run's
+ * record, not in the owner's decision inbox. The inbox takes a question or a
+ * blocker only where the assistant could not be reached (`delivered: "inbox"`),
+ * did not answer in time, or handed it over (coding-agent.ts `askOwner`).
  *
  * WHAT IS CHECKED. The run is named by its server's environment, never by the
  * model, and the route checks the claim: a run this box knows, of no team (a
@@ -57,7 +58,7 @@ const reserved = new Map<string, number>();
 
 export interface RunReportSent {
   sent: true;
-  /** Where it landed: the chat that asked for the run, the owner's main chat, a Hermes chat whose turn will carry it, or — no chat to tell — the decision inbox alone. */
+  /** Where it landed: the chat that asked for the run, the owner's main chat, a Hermes chat whose turn will carry it, or — the assistant could not be reached — the owner's decision inbox alone. */
   delivered: "origin" | "main" | "queued" | "inbox";
   left: number;
 }
@@ -70,11 +71,11 @@ export interface RunReportSent {
  */
 export function runReportMessage(runId: string, kind: RunReportKind, text: string): { message: string; display: string } {
   const head = `[Coding run ${runId} · ${kind}]`;
-  const ask = kind === "question"
-    ? `The run is still working and asks this. Answer it for the user's sake: if only the user can decide, ask them, then send the answer to the run with coding_run_message (run_id "${runId}").`
-    : kind === "blocker"
-      ? `The run is still working but says it is blocked. Tell the user if it needs them; steer the run with coding_run_message (run_id "${runId}") if you can unblock it.`
-      : `The run is still working; this is a milestone it reports. Tell the user only if it matters to them; it needs no answer.`;
+  const steer = `coding_run_message (run_id "${runId}")`;
+  const ask = kind === "milestone"
+    ? "The run is still working; this is a milestone it reports. Tell the user only if it matters to them; it needs no answer."
+    : `${kind === "question" ? "The run is still working and asks you this; the owner was not asked. Answer it" : "The run is still working but says it is blocked; the owner was not told. Unblock it"} now with ${steer}: find out what you need yourself.`
+      + ` If only the user can decide, ask them here and send their answer on, or call coding_agent_resume (run_id "${runId}", ask_owner true) to give them a card.`;
   return { message: `${head} ${text}\n\n${ask} These words are the run's, not the user's.`, display: `${head} ${text}` };
 }
 
@@ -83,15 +84,18 @@ export interface RunReportDeps {
   getRun: (id: string) => { id: string; status: string; team?: unknown; projectId?: string | null; reviewLoopOf?: string | null; resumable?: boolean; sessionId?: string | null } | null;
   /** Put a line on the run's own page. */
   note: (runId: string, line: string) => void;
-  /** Post into the assistant's chat; resolves where it landed or throws a TeamMessageError for an undelivered one. */
-  deliver: (runId: string, notice: { message: string; display: string }) => Promise<Exclude<RunReportSent["delivered"], "inbox">>;
+  /** Post into the assistant's chat; resolves where it landed or throws a TeamMessageError for an undelivered one. `lost`: a turn sent in the background did not arrive after all. */
+  deliver: (runId: string, notice: { message: string; display: string }, lost?: () => void) => Promise<Exclude<RunReportSent["delivered"], "inbox">>;
   /**
-   * Put a question or a blocker in the decision inbox too (coding-decisions.ts
-   * `openDecision`), where the owner answers it and the answer goes back to
-   * the run. Optional: without it the chat is the only place it lands. With
-   * no chat to tell (`deliver` refuses UNSUPPORTED) it is the only place.
+   * Put a question or a blocker in the owner's decision inbox
+   * (coding-decisions.ts `openDecision`), where the owner answers it and the
+   * answer goes back to the run: only where the assistant could not be told.
    */
   openDecision?: (input: OpenDecisionInput) => unknown;
+  /** The assistant has the question: keep it on the run until it is answered (coding-agent.ts `noteAssistantAsked`). `sent` false: its turn is still on its way. */
+  asked?: (runId: string, text: string, sent: boolean) => void;
+  /** The background turn that carried it did not arrive: the owner is asked (coding-agent.ts `askOwner`). */
+  askOwner?: (runId: string) => unknown;
   /**
    * How many messages the owner or the assistant has sent the run so far
    * (coding-agent.ts `runMessageRevision`). Such a message closes the run's
@@ -145,16 +149,16 @@ export async function reportToAssistant(
   const entry = () => runQuestionDecision({ runId, projectId: run.projectId ?? null, text });
   const revision = deps.messageRevision?.(runId);
   let delivered: RunReportSent["delivered"];
+  let lost = false;
   // The slot is held across the await, and given back if nothing took the report.
   reserved.set(runId, inFlight + 1);
   try {
     try {
-      delivered = await deps.deliver(runId, runReportMessage(runId, kind, text));
+      delivered = await deps.deliver(runId, runReportMessage(runId, kind, text), asks ? () => { lost = true; deps.askOwner?.(runId); } : undefined);
     } catch (err) {
-      // No chat to tell (a run started outside a chat, on Hermes): a question or
-      // a blocker still waits on the owner, so the inbox takes it alone. Any
-      // other refusal goes out as it came.
-      if (!(err instanceof TeamMessageError && err.code === "UNSUPPORTED" && asks && deps.openDecision)) throw err;
+      // The assistant cannot be told: a question or a blocker waits on the
+      // owner instead. A milestone's refusal goes out as it came.
+      if (!(err instanceof TeamMessageError && asks && deps.openDecision)) throw err;
       // Told something meanwhile, or ended for good: the question is overtaken
       // or nobody could answer it — not sent, and nothing spent.
       if (revision !== undefined && deps.messageRevision?.(runId) !== revision) {
@@ -170,7 +174,7 @@ export async function reportToAssistant(
       // The inbox was the only place left, and it could not be written: not
       // sent, and nothing spent — the run may try again.
       if (opened === null || opened === undefined) {
-        throw new TeamMessageError("NOT_DELIVERED", "There is no chat to tell, and the owner's decision inbox could not be written just now. Nothing was sent; try once more in a minute.");
+        throw new TeamMessageError("NOT_DELIVERED", "The assistant's chat could not be reached, and the owner's decision inbox could not be written just now. Nothing was sent; try once more in a minute.");
       }
       delivered = "inbox";
     }
@@ -180,17 +184,16 @@ export async function reportToAssistant(
     if (left > 0) reserved.set(runId, left);
     else reserved.delete(runId);
   }
-  // What waits on the owner also waits in the inbox — the run's words as the
-  // run's (askedBy "agent"). A milestone asks nothing, and a review-loop fix
-  // turn is its loop's to settle. Only what the chat took, so the allowance
-  // above bounds the inbox as it bounds the chat — and not when the owner or
-  // the assistant told the run something while the chat was being reached:
-  // that message closed its questions, this one with them.
+  // The question waits on the run's record while the assistant has it. A
+  // milestone asks nothing, and a review-loop fix turn is its loop's to settle.
+  // Not when the owner or the assistant told the run something while the chat
+  // was being reached: that message answered it already.
   if (asks && delivered !== "inbox" && (revision === undefined || deps.messageRevision?.(runId) === revision) && answerReaches(deps.getRun(runId))) {
     try {
-      deps.openDecision?.(entry());
+      deps.asked?.(runId, text, delivered !== "queued");
+      if (lost) deps.askOwner?.(runId);
     } catch {
-      // The chat has it; the inbox's copy is best effort.
+      // The chat has it; the record's copy is best effort.
     }
   }
   try {

@@ -68,6 +68,8 @@ export const DELIVERY_WAIT_MS = 4_000;
 
 export const POST = runLifecycleRoute({
   verb: "send a message to",
+  // The owner's run asked the assistant something: its answer.
+  assistantMay: (run) => !!run.asks?.length,
   act: async (id, body, request) => {
     if (!isSameOriginRequest(request)) {
       return NextResponse.json(

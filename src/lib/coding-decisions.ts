@@ -342,7 +342,7 @@ export async function answerDecision(
  * `runId`, `teamId`, `key`; `reasons` narrows further. Answers what it
  * closed. Never throws.
  */
-export function supersedeDecisions(match: { runId?: string; teamId?: string; key?: string; reasons?: readonly string[] }): DecisionEntry[] {
+export function supersedeDecisions(match: { runId?: string; teamId?: string; key?: string; reasons?: readonly string[]; keepAlert?: boolean }): DecisionEntry[] {
   if (!match || (!match.runId && !match.teamId && !match.key)) return [];
   try {
     const closed = mutate((list) => {
@@ -361,6 +361,8 @@ export function supersedeDecisions(match: { runId?: string; teamId?: string; key
         if (match.teamId && e.teamId !== match.teamId) continue;
         if (match.key && e.key !== match.key) continue;
         if (match.reasons && !match.reasons.includes(e.reason)) continue;
+        // The alert after several rounds of the assistant's help, while it helps on (coding-decision-state.ts withHelp).
+        if (match.keepAlert && e.params.help) continue;
         if (inFlight) {
           e.closedReason = "superseded";
           marked = true;

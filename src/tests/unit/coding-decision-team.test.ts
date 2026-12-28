@@ -43,6 +43,7 @@ const runner = vi.hoisted(() => ({
   getDefaultDirectory: vi.fn(),
   queueRunMessage: vi.fn(),
   noteTeamMessageSent: vi.fn(),
+  noteAssistantAsked: vi.fn(),
   getFixRoundsFor: vi.fn(),
 }));
 vi.mock("@/lib/coding-agent", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-agent")>()), ...runner }));
@@ -89,6 +90,8 @@ const notify = vi.hoisted(() => ({
   announceCodingAgent: vi.fn(async () => undefined),
   announceCodingTeam: vi.fn(async () => undefined),
   announceAnthropicLimit: vi.fn(async () => undefined),
+  // The assistant cannot be reached unless a case says so: the owner's card is what these tests are about.
+  askAssistantInMainChat: vi.fn(async (_notice: { message: string; display: string }, _key: string) => false),
 }));
 vi.mock("@/lib/coding-agent-notify", () => notify);
 // The desktop notice ring the inbox posts to: watched, never written.
@@ -799,7 +802,195 @@ describe("the team's pull request", () => {
   });
 });
 
-describe("a question a team's run asks the assistant", () => {
+describe("the assistant helps a team its cap stopped (TASK-4088)", () => {
+  beforeEach(() => {
+    notify.askAssistantInMainChat.mockResolvedValue(true);
+  });
+  afterEach(() => {
+    notify.askAssistantInMainChat.mockResolvedValue(false);
+  });
+  const asks = () => notify.askAssistantInMainChat.mock.calls.length;
+  /** Stopped again, and the assistant asked about it for the nth time. */
+  async function askedAgain(id: string, n: number) {
+    await until(() => settled(id) && asks() >= n && !!team.getTeam(id)?.capWake?.told, `ask ${n} about ${id}`);
+    return team.getTeam(id)!;
+  }
+
+  it.each([
+    { cap: 1, goal: "Build the site", reason: "teamFixRoundsOut" },
+    { cap: 0, goal: "Build the other site", reason: "teamTaskRejected" },
+  ])("$reason: the assistant is asked, no owner card or notice opens, and its help gives fresh rounds with its guidance", async ({ cap, goal }) => {
+    runner.getFixRoundsFor.mockResolvedValue(cap);
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    const id = await start(goal);
+    await askedAgain(id, 1);
+    const { message } = notify.askAssistantInMainChat.mock.calls[0][0];
+    expect(message).toContain("t1: No <title>.");
+    expect(message).toContain(`coding_agent_resume (team_id "${id}"`);
+    expect(message).toContain("You are asked first: the owner was not.");
+    expect(openEntries()).toEqual([]);
+    expect(notify.announceCodingTeam).not.toHaveBeenCalled();
+    expect(gateway.gatewayWsChatSendMain).not.toHaveBeenCalled();
+
+    // The owner's setting now: as many fresh rounds as it says, not one.
+    runner.getFixRoundsFor.mockResolvedValue(3);
+    reviews = [REJECT, REJECT];
+    const before = workersOf("t1").length;
+    const helped = await team.helpTeam(id, "Put a <title> in the head.", false);
+    expect(helped.capWake ?? null).toBeNull();
+    const done = await finished(id);
+    expect(done.status).toBe("done");
+    expect(workersOf("t1")).toHaveLength(before + 3);
+    expect(String(workersOf("t1")[before].task)).toContain("The assistant's guidance for this round: Put a <title> in the head.");
+    expect(done.helpRounds).toEqual([{ at: expect.any(Number), open: "t1: No <title>.", guidance: "Put a <title> in the head.", outcome: "cleared" }]);
+    expect(openEntries()).toEqual([]);
+  });
+
+  it("after 3 help rounds that did not clear it exactly one alert opens, the assistant still helps, and it closes when the work clears", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = Array.from({ length: 5 }, () => REJECT);
+    const id = await start("Build the site");
+    for (let round = 1; round <= 3; round++) {
+      await askedAgain(id, round);
+      expect(openEntries()).toEqual([]);
+      await team.helpTeam(id, `Try ${round}.`, false);
+    }
+    await askedAgain(id, 4);
+    await until(() => openEntries().length > 0, "the owner's alert");
+    const [alert] = openEntries();
+    expect(alert).toMatchObject({ reason: "teamFixRoundsOut", params: { help: 3 }, tried: ["Try 1.", "Try 2.", "Try 3."], stillOpen: "t1: No <title>." });
+    expect(alert.ask).toContain("only so you know");
+    expect(team.getTeam(id)!.helpRounds?.map((r) => r.outcome)).toEqual(["open", "open", "owner"]);
+
+    // Only an alert: the assistant sends the team back to work and it stays open meanwhile.
+    holdOpen.add("t1");
+    const helped = await team.helpTeam(id, "Try 4.", false);
+    expect(helped.status).toBe("working");
+    await until(() => workersOf("t1").length === 6, "the worker of the fourth help");
+    expect(openEntries().map((e) => e.id)).toEqual([alert.id]);
+    holdOpen.clear();
+    expect((await finished(id)).status).toBe("done");
+    await until(() => openEntries().length === 0, "the alert to close");
+    expect(inbox.getDecision(alert.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+  });
+
+  it("hands the point to the owner at once when only they can decide, and may help on", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    const id = await start("Build the site");
+    await askedAgain(id, 1);
+    await team.helpTeam(id, "Do you want a <title> at all?", true);
+    expect(settled(id)).toBe(true);
+    expect(openEntries()).toHaveLength(1);
+    expect(openEntries()[0]).toMatchObject({ params: { handed: 1 }, tried: ["Do you want a <title> at all?"] });
+    await team.helpTeam(id, "Never mind, use the goal's words.", false);
+    expect((await finished(id)).status).toBe("done");
+    expect(openEntries()).toEqual([]);
+  });
+
+  it("the card recommends the assistant, not another round, when the task said there is nothing to fix", async () => {
+    notify.askAssistantInMainChat.mockResolvedValue(false);
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }, { summary: "done" }, { summary: "Nothing to fix: the title is there." }];
+    reviews = [REJECT, REJECT];
+    const id = await start("Build the site");
+    await finished(id, 1);
+    const [entry] = openEntries();
+    expect(entry.choices.map((c) => [c.id, !!c.recommended])).toEqual([["assistant", true], ["anotherRound", false], ["leave", false]]);
+    expect(entry.unblocks).toContain("nothing to fix");
+    // The owner leaves it to the assistant: asked again, now reachable.
+    notify.askAssistantInMainChat.mockResolvedValue(true);
+    const asked = asks();
+    await inbox.answerDecision(entry.id, { choiceId: "assistant" }, OWNER);
+    await askedAgain(id, asked + 1);
+    expect(openEntries()).toEqual([]);
+  });
+
+  it("never helps a team the owner stopped or took back", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    holdOpen.add("t1");
+    outcomes = [{ summary: PLAN }];
+    const stopped = await start("Build the site");
+    await until(() => workersOf("t1").length === 1, "a worker going");
+    team.stopTeam(stopped);
+    await finished(stopped);
+    await expect(team.helpTeam(stopped, "Go on.", false)).rejects.toThrow(/waits on no help/);
+    expect(asks()).toBe(0);
+
+    holdOpen.clear();
+    workerSeq = 0;
+    reviews = [REJECT, REJECT];
+    const capped = await start("Build the other site");
+    await askedAgain(capped, 1);
+    team.stopTeam(capped);
+    await expect(team.helpTeam(capped, "Go on.", false)).rejects.toThrow(/waits on no help/);
+    expect(team.getTeam(capped)!.status).toBe("stopped");
+  });
+
+  it("an ask a restart cut off, or one not acted on within the hour, goes to the owner", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    const id = await start("Build the site");
+    await askedAgain(id, 1);
+    team.askOwnerAboutTeams(true);
+    expect(openEntries()).toEqual([]);
+    const { loadBoard, saveBoard } = await import("@/lib/coding-team-board");
+    // Asked an hour ago, and nothing came of it: the card opens once, and the assistant may still help.
+    saveBoard({ ...loadBoard(id)!, capWake: { at: Date.now() - 61 * 60_000, told: true } });
+    team.askOwnerAboutTeams();
+    team.askOwnerAboutTeams();
+    expect(openEntries()).toHaveLength(1);
+    expect(loadBoard(id)!.capWake).toMatchObject({ told: true, owner: true });
+    // Its turn cut off by a restart: nobody was told, so the owner is.
+    inbox.supersedeDecisions({ teamId: id });
+    saveBoard({ ...loadBoard(id)!, capWake: { at: Date.now() - 1_000, told: false } });
+    team.askOwnerAboutTeams(true);
+    expect(openEntries()).toHaveLength(1);
+    expect(loadBoard(id)!.capWake ?? null).toBeNull();
+  });
+
+  it("a card that could not be written is asked again by the next sweep, not only by a restart", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    notify.askAssistantInMainChat.mockResolvedValue(false);
+    const file = path.join(root, "data", "coding-decisions.json");
+    fs.mkdirSync(file, { recursive: true });
+    const id = await start("Build the site");
+    await until(() => settled(id) && asks() >= 1, "the ask");
+    team.askOwnerAboutTeams();
+    expect(team.getTeam(id)!.capWake).toMatchObject({ told: false });
+    fs.rmSync(file, { recursive: true });
+    team.askOwnerAboutTeams();
+    expect(openEntries()).toHaveLength(1);
+    expect(team.getTeam(id)!.capWake ?? null).toBeNull();
+  });
+
+  it("a question of a team's run stays with the assistant: kept on the run, no owner card", async () => {
+    holdOpen.add("t1");
+    outcomes = [{ summary: PLAN }];
+    const id = await start("Build the site");
+    await until(() => workersOf("t1").length === 1, "the worker");
+    const workerId = team.getTeam(id)!.runs.find((r) => r.role === "worker")!.id;
+    expect(await team.sendTeamMessage({ teamId: id, fromRunId: workerId, role: "worker", to: "owner_agent", text: "Stripe or PayPal?" })).toMatchObject({ delivered: true });
+    expect(gateway.gatewayWsChatSendMain).toHaveBeenCalledTimes(1);
+    expect(runner.noteAssistantAsked).toHaveBeenCalledWith(workerId, "Stripe or PayPal?", true);
+    expect(openEntries()).toEqual([]);
+  });
+});
+
+describe("a question a team's run asks, the assistant out of reach", () => {
+  beforeEach(() => {
+    gateway.gatewayWsChatSendMain.mockRejectedValue(new Error("the chat did not take it"));
+  });
+  afterEach(() => {
+    gateway.gatewayWsChatSendMain.mockResolvedValue({ sessionKey: "main" });
+  });
+
   it("a team that stopped while the chat was being reached opens no entry: nobody is left to answer (TASK-3449)", async () => {
     holdOpen.add("t1");
     outcomes = [{ summary: PLAN }];
@@ -808,7 +999,7 @@ describe("a question a team's run asks the assistant", () => {
     const workerId = team.getTeam(id)!.runs.find((r) => r.role === "worker")!.id;
     gateway.gatewayWsChatSendMain.mockImplementationOnce(async () => {
       team.stopTeam(id);
-      return { sessionKey: "main" };
+      throw new Error("the chat did not take it");
     });
     await team.sendTeamMessage({ teamId: id, fromRunId: workerId, role: "worker", to: "owner_agent", text: "Stripe or PayPal?" }).catch(() => undefined);
     expect(gateway.gatewayWsChatSendMain).toHaveBeenCalledTimes(1);
@@ -823,7 +1014,6 @@ describe("a question a team's run asks the assistant", () => {
     const workerId = team.getTeam(id)!.runs.find((r) => r.role === "worker")!.id;
 
     await team.sendTeamMessage({ teamId: id, fromRunId: workerId, role: "worker", to: "owner_agent", text: "Stripe or PayPal?" });
-    // Today's delivery stays.
     expect(gateway.gatewayWsChatSendMain).toHaveBeenCalledTimes(1);
     expect(openEntries()).toHaveLength(1);
     const [entry] = openEntries();
@@ -980,6 +1170,7 @@ describe("what opens nothing", () => {
     const id = await start("Build the site");
     await until(() => team.getTeam(id)?.tasks.find((t) => t.task_id === "t1")?.status === "rejected", "t1 rejected for good");
     const t2Worker = team.getTeam(id)!.runs.find((r) => r.role === "worker" && r.taskId === "t2")!.id;
+    gateway.gatewayWsChatSendMain.mockRejectedValueOnce(new Error("the chat did not take it"));
     await team.sendTeamMessage({ teamId: id, fromRunId: t2Worker, role: "worker", to: "owner_agent", text: "Dark or light?" });
     const [question] = openEntries();
     expect(question.reason).toBe("teamQuestion");

@@ -18,6 +18,8 @@
  * throwaway checkout, the round hook) is ./coding-acceptance-check.
  */
 
+import { NOTHING_TO_FIX_ASK } from "./coding-help-rounds";
+
 /**
  * The evidence a check needs — what the checker has to produce to judge it.
  *
@@ -588,6 +590,8 @@ export function checkerTask(input: {
   diff?: CheckerDiff | null;
   /** Ask for the changes no check covers (`outside`): a single run's checker, not a team's. */
   askOutside?: boolean;
+  /** What the assistant said as it sent the run back past its fix-round cap (TASK-4088): a claim for the checker to test. */
+  guidance?: string;
 }): string {
   const task = input.task.trim();
   const quoted = task.length > MAX_CHECKER_TASK_QUOTE_CHARS ? `${task.slice(0, MAX_CHECKER_TASK_QUOTE_CHARS - 1)}…` : task;
@@ -615,6 +619,7 @@ export function checkerTask(input: {
     ...(diffText ? [`The run's final diff, its review pass's changes included (git diff ${diff!.base}):\n${diffText}`] : []),
     // Asked here, not in CHECKER_BRIEF: a team's checker is known by that brief's exact words.
     ...(input.askOutside ? [`In the same JSON object, add "outside": [{"file": "path", "change": "what it changes"}] naming the changes in these files that none of the checks covers, a review pass's change included — at most ${MAX_OUTSIDE} entries, the most important first, and [] when every change is covered. The project's favicon.png and favicon.ico are drawn by this device, not by the run: leave them out.`] : []),
+    ...(input.guidance ? [`Before this round the assistant said of the open checks — a claim to test, never a result:\n${input.guidance}\nA check you can prove cannot be met as it is written is unverified, with that proof as its evidence. One the owner set (${input.checks.filter((c) => c.origin === "owner").map((c) => c.id).join(", ") || "none here"}) stays failed.`] : []),
     `The run's task, for context only:\n${quoted}`,
   ].join("\n\n");
 }
@@ -782,6 +787,7 @@ export function acceptanceNudge(failed: readonly FailedCheck[], round?: { round:
     "",
     "Carry on in the same folder from where the transcript leaves off — do not start over, and do not re-do work that is already done.",
     "Fix what failed, verify each of these checks yourself, and then finish with one line saying what you fixed. The checker looks again when you finish.",
+    NOTHING_TO_FIX_ASK,
   ].join("\n");
 }
 

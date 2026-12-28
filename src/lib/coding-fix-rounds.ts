@@ -70,6 +70,8 @@ export interface FixCapStop {
   /** A team's task the stop is about, or null on a run. */
   taskId: string | null;
   at: number;
+  /** The owner kept it ("Leave it to me", or Stop): the assistant goes on with it only on the user's word. */
+  ownerLeft?: boolean;
 }
 
 /** One change's count, as its record carries it. */
@@ -154,13 +156,13 @@ export function fixCapStop(input: { source: FixRoundSource; rounds: number; max:
 }
 
 /**
- * A cap stop the ASSISTANT decides on, not the owner (TASK-3924): a single run
- * it started, stopped over its checker's findings. That run ends `gave_up`, so
- * `coding_agent_resume` gives it one more round. Not the review loop's stop:
- * its run is `completed` and cannot be resumed; only its inbox entry can.
+ * A cap stop the ASSISTANT is asked about before the owner (TASK-3924,
+ * TASK-4088), whoever started the run: a single run stopped over its checker's
+ * findings, or by its review loop. A team's run is its team's to ask about.
  */
-export function capStopIsAssistants(run: { source?: string; team?: unknown; fixRounds?: FixRounds | null }): boolean {
-  return run.source === "agent" && !run.team && run.fixRounds?.stop?.source === "checker";
+export function capStopIsAssistants(run: { team?: unknown; fixRounds?: FixRounds | null }): boolean {
+  const source = run.fixRounds?.stop?.source;
+  return !run.team && (source === "checker" || source === "review_loop");
 }
 
 /** A stored stop, or null. Strict, for the reason parseReviewLoop is: the record is read back on every boot. */
@@ -175,6 +177,7 @@ export function parseFixCapStop(raw: unknown): FixCapStop | null {
     openPoint: typeof v.openPoint === "string" ? v.openPoint.slice(0, 300) : "",
     taskId: typeof v.taskId === "string" && v.taskId ? v.taskId.slice(0, 64) : null,
     at: typeof v.at === "number" && Number.isFinite(v.at) ? v.at : 0,
+    ...(v.ownerLeft === true ? { ownerLeft: true } : {}),
   };
 }
 

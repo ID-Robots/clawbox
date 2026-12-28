@@ -398,9 +398,33 @@ describe("a review loop that ends waiting on the owner", () => {
     expect((await lib.recordFixRound(RUN_ID, { source, openPoint: "Lint failed on SECRET_WORDS" })).action).toBe("stop");
     expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner");
     const [entry] = open();
-    expect(open()).toHaveLength(1);
+    // A checker's stop is the assistant's to be asked about, as the run ends (TASK-4088).
+    expect(open()).toHaveLength(source === "checker" ? 0 : 1);
+    if (source === "checker") return;
     expect(entry).toMatchObject({ kind: "capped", reason: "fixRoundsOut", effect: "resumeRun", params: { round: 2, maxRounds: 2 } });
     expect(`${entry.ask} ${entry.unblocks}`).not.toContain("SECRET_WORDS");
+  });
+
+  it("the loop's cap card that could not be written is not taken for asked: the next sweep asks again (TASK-4088)", async () => {
+    await boot();
+    const rec = record({ round: 2, maxRounds: 2 }) as Record<string, unknown>;
+    rec.review = { ...(rec.review as Record<string, unknown>), state: "needs_owner" };
+    rec.fixRounds = { used: 2, max: 2, bySource: { review_loop: 2 }, stop: { source: "review_loop", rounds: 2, max: 2, openPoint: "a finding", taskId: null, at: Date.now() } };
+    rec.capWake = { at: Date.now(), told: false };
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([rec]));
+    const file = path.join(root, "data", "coding-decisions.json");
+    fs.mkdirSync(file, { recursive: true });
+    const timers = vi.spyOn(globalThis, "setInterval");
+    lib.watchStaleDecisions();
+    const sweep = timers.mock.calls.find(([, ms]) => ms === 10 * 60_000)![0] as () => void;
+    timers.mockRestore();
+    expect(lib.getRun(RUN_ID)?.capWake).toMatchObject({ told: false });
+    fs.rmSync(file, { recursive: true });
+    sweep();
+    expect(open()).toEqual([expect.objectContaining({ reason: "reviewRoundsOut", runId: RUN_ID })]);
+    expect(lib.getRun(RUN_ID)?.capWake ?? null).toBeNull();
+    // The sweep's look at the teams is over before the module is dropped.
+    await import("@/lib/coding-team");
   });
 
   it("a finish step's stop after the loop ENDED is answered by resuming the run, not by re-arming the loop (TASK-3449)", async () => {
@@ -1329,9 +1353,10 @@ describe("a run that gives up, and what then", () => {
 });
 
 describe("a run's question to the assistant", () => {
-  it("opens question / runQuestion with the run's words, asked by the agent — never for a milestone, a team or a review-loop turn", async () => {
+  it("the assistant out of reach: opens question / runQuestion with the run's words, asked by the agent — never for a milestone, a team or a review-loop turn", async () => {
     await boot();
     const { reportToAssistant, _resetRunReportsForTests } = await import("@/lib/coding-run-report");
+    const { TeamMessageError } = await import("@/lib/coding-team-messages");
     _resetRunReportsForTests();
     const runs: Record<string, { id: string; status: string; projectId: string | null; team?: unknown; reviewLoopOf?: string | null }> = {
       "run-ab12cd34": { id: "run-ab12cd34", status: "running", projectId: "shop" },
@@ -1341,16 +1366,16 @@ describe("a run's question to the assistant", () => {
     const deps = {
       getRun: (id: string) => runs[id] ?? null,
       note: () => {},
-      deliver: vi.fn(async () => "origin" as const),
+      deliver: vi.fn(async (): Promise<"origin"> => { throw new TeamMessageError("NO_SESSION", "no chat"); }),
       openDecision: store.openDecision,
     };
 
     await reportToAssistant({ runId: "run-ab12cd34", kind: "question", text: "Merge into beta or keep a draft?" }, deps);
-    await reportToAssistant({ runId: "run-ab12cd34", kind: "milestone", text: "Board matrix 7/7 passed." }, deps);
-    await reportToAssistant({ runId: "run-fixx0001", kind: "blocker", text: "Stuck." }, deps);
+    await expect(reportToAssistant({ runId: "run-ab12cd34", kind: "milestone", text: "Board matrix 7/7 passed." }, deps)).rejects.toMatchObject({ code: "NO_SESSION" });
+    await expect(reportToAssistant({ runId: "run-fixx0001", kind: "blocker", text: "Stuck." }, deps)).rejects.toMatchObject({ code: "NO_SESSION" });
     await expect(reportToAssistant({ runId: "run-team0001", kind: "question", text: "x" }, deps)).rejects.toMatchObject({ code: "FORBIDDEN" });
 
-    // The chat delivery is unchanged.
+    // The assistant is always tried first.
     expect(deps.deliver).toHaveBeenCalledTimes(3);
     const entries = open();
     expect(entries).toHaveLength(1);

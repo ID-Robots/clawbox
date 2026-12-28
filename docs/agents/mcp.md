@@ -63,7 +63,10 @@ of them kept failing.
     with `decision_id` and `choice` (and `message` as a typed reply) POSTs
     `coding-agent/decisions` with `userAsked: true`, only when the user asked for
     exactly that answer in this conversation, and an entry answered before
-    comes back as who answered it, where and when),
+    comes back as who answered it, where and when; for a run or `team_id` the
+    box asked the assistant to help at its fix-round cap it gives fresh fix
+    rounds with `message` as guidance, or with `ask_owner` puts the point before
+    the owner — "The assistant's help" in [coding-agent.md](coding-agent.md)),
     `coding_project_status`, `coding_project_import`
     (the app's Import panel as a tool since 2026-10-30: a GitHub repository
     or a folder on the box into the project folder; `POST

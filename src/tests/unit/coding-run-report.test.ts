@@ -122,11 +122,15 @@ describe("a run with no chat to tell (TASK-3449)", () => {
     await expect(reportToAssistant({ runId: RUN, kind: "question", text: "x" }, deps().d)).resolves.toMatchObject({ left: MAX_TEAM_MESSAGES_PER_RUN - 1 });
   });
 
-  it.each(["NO_SESSION", "NOT_DELIVERED"] as const)("leaves %s as it was: refused, nothing in the inbox", async (code) => {
-    const openDecision = vi.fn();
-    const { d } = deps({ deliver: async () => { throw new TeamMessageError(code, "not delivered"); }, openDecision });
-    await expect(reportToAssistant({ runId: RUN, kind: "question", text: "x" }, d)).rejects.toMatchObject({ code });
+  it.each(["NO_SESSION", "NOT_DELIVERED"] as const)("%s: the assistant cannot be told, so the question opens the owner's decision; a milestone stays refused (TASK-4088)", async (code) => {
+    const openDecision = vi.fn(() => ({ id: "dec-abcd1234" }));
+    const asked = vi.fn();
+    const { d } = deps({ deliver: async () => { throw new TeamMessageError(code, "not delivered"); }, openDecision, asked });
+    await expect(reportToAssistant({ runId: RUN, kind: "milestone", text: "x" }, d)).rejects.toMatchObject({ code });
     expect(openDecision).not.toHaveBeenCalled();
+    await expect(reportToAssistant({ runId: RUN, kind: "question", text: "x" }, d)).resolves.toMatchObject({ delivered: "inbox" });
+    expect(openDecision).toHaveBeenCalledTimes(1);
+    expect(asked).not.toHaveBeenCalled();
   });
 
   it("holds an allowance slot while a report is on its way: reports sent at once never pass the cap together", async () => {
@@ -148,35 +152,35 @@ describe("a run with no chat to tell (TASK-3449)", () => {
     await expect(reportToAssistant({ runId: RUN, kind: "milestone", text: "x" }, deps().d)).resolves.toMatchObject({ left: MAX_TEAM_MESSAGES_PER_RUN - 1 });
   });
 
-  it("does not open the inbox copy of a question the owner or the assistant answered while the chat was being reached", async () => {
+  it("does not keep a question the owner or the assistant answered while the chat was being reached", async () => {
     let revision = 4;
-    const openDecision = vi.fn(() => ({ id: "dec-abcd1234" }));
-    const answered = deps({ openDecision, messageRevision: () => revision, deliver: async () => { revision += 1; return "origin" as const; } });
+    const asked = vi.fn();
+    const answered = deps({ asked, messageRevision: () => revision, deliver: async () => { revision += 1; return "origin" as const; } });
     await expect(reportToAssistant({ runId: RUN, kind: "question", text: "Which port?" }, answered.d)).resolves.toMatchObject({ delivered: "origin" });
-    expect(openDecision).not.toHaveBeenCalled();
-    // Nobody spoke meanwhile: the copy is opened as before.
-    const quiet = deps({ openDecision, messageRevision: () => revision });
+    expect(asked).not.toHaveBeenCalled();
+    // Nobody spoke meanwhile: it is kept until someone answers.
+    const quiet = deps({ asked, messageRevision: () => revision });
     await reportToAssistant({ runId: RUN, kind: "question", text: "Which port?" }, quiet.d);
-    expect(openDecision).toHaveBeenCalledTimes(1);
+    expect(asked).toHaveBeenCalledTimes(1);
   });
 
-  it("opens no inbox copy for a run that ended for good while the chat was being reached: nobody could answer it", async () => {
+  it("keeps no question of a run that ended for good while the chat was being reached: nobody could answer it", async () => {
     const run: { id: string; status: string; resumable?: boolean; sessionId?: string | null } = { id: RUN, status: "running" };
-    const openDecision = vi.fn(() => ({ id: "dec-abcd1234" }));
-    const ending = deps({ openDecision, deliver: async () => { run.status = "failed"; run.resumable = false; run.sessionId = null; return "origin" as const; } }, run);
+    const asked = vi.fn();
+    const ending = deps({ asked, deliver: async () => { run.status = "failed"; run.resumable = false; run.sessionId = null; return "origin" as const; } }, run);
     await expect(reportToAssistant({ runId: RUN, kind: "question", text: "Which port?" }, ending.d)).resolves.toMatchObject({ delivered: "origin" });
-    expect(openDecision).not.toHaveBeenCalled();
+    expect(asked).not.toHaveBeenCalled();
     // A run that completed with its session (not marked resumable) still gets it: a follow-up continues it.
     const completed = { id: RUN, status: "running" } as { id: string; status: string; resumable?: boolean; sessionId?: string | null };
-    const done = deps({ openDecision, deliver: async () => { completed.status = "completed"; completed.resumable = false; completed.sessionId = "s"; return "origin" as const; } }, completed);
+    const done = deps({ asked, deliver: async () => { completed.status = "completed"; completed.resumable = false; completed.sessionId = "s"; return "origin" as const; } }, completed);
     await reportToAssistant({ runId: RUN, kind: "question", text: "Which colour?" }, done.d);
-    expect(openDecision).toHaveBeenCalledTimes(1);
-    openDecision.mockClear();
+    expect(asked).toHaveBeenCalledTimes(1);
+    asked.mockClear();
     // One that ended with a session a follow-up can resume still gets it.
     const resumable = { id: RUN, status: "running" } as { id: string; status: string; resumable?: boolean; sessionId?: string | null };
-    const later = deps({ openDecision, deliver: async () => { resumable.status = "completed"; resumable.resumable = true; resumable.sessionId = "s"; return "origin" as const; } }, resumable);
+    const later = deps({ asked, deliver: async () => { resumable.status = "completed"; resumable.resumable = true; resumable.sessionId = "s"; return "origin" as const; } }, resumable);
     await reportToAssistant({ runId: RUN, kind: "question", text: "Which port?" }, later.d);
-    expect(openDecision).toHaveBeenCalledTimes(1);
+    expect(asked).toHaveBeenCalledTimes(1);
   });
 
   it("on the inbox-only path too: a run told something meanwhile, or ended for good, gets no entry and spends nothing", async () => {
@@ -191,10 +195,24 @@ describe("a run with no chat to tell (TASK-3449)", () => {
     await expect(reportToAssistant({ runId: RUN, kind: "question", text: "x" }, deps().d)).resolves.toMatchObject({ left: MAX_TEAM_MESSAGES_PER_RUN - 1 });
   });
 
-  it("a delivered question still opens exactly one entry", async () => {
+  it.each(["question", "blocker"] as const)("a delivered %s stays with the assistant: kept on the run, no owner decision (TASK-4088)", async (kind) => {
     const openDecision = vi.fn(() => ({ id: "dec-abcd1234" }));
-    const { d } = deps({ openDecision });
-    await expect(reportToAssistant({ runId: RUN, kind: "question", text: "Which port?" }, d)).resolves.toMatchObject({ delivered: "origin" });
-    expect(openDecision).toHaveBeenCalledTimes(1);
+    const asked = vi.fn();
+    const { d } = deps({ openDecision, asked });
+    await expect(reportToAssistant({ runId: RUN, kind, text: "Which port?" }, d)).resolves.toMatchObject({ delivered: "origin" });
+    expect(asked).toHaveBeenCalledWith(RUN, "Which port?", true);
+    expect(openDecision).not.toHaveBeenCalled();
+  });
+
+  it("a turn sent in the background that did not arrive after all: the owner is asked then (TASK-4088)", async () => {
+    const asked = vi.fn();
+    const askOwner = vi.fn();
+    let lost: (() => void) | undefined;
+    const { d } = deps({ asked, askOwner, deliver: async (_id, _notice, onLost) => { lost = onLost; return "queued" as const; } });
+    await reportToAssistant({ runId: RUN, kind: "question", text: "Which port?" }, d);
+    expect(asked).toHaveBeenCalledWith(RUN, "Which port?", false);
+    expect(askOwner).not.toHaveBeenCalled();
+    lost!();
+    expect(askOwner).toHaveBeenCalledWith(RUN);
   });
 });
