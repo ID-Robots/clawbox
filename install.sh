@@ -6799,10 +6799,19 @@ step_hermes_install() {
     # settle inside the restart serialises the first seconds of it, and serving
     # deleted code for five more minutes is the worse trade.
     #
-    # Before the restart: the dashboard unit on disk is still the previous
-    # build's until step_hermes_edition installs ours, and a v1.0.0 dashboard
-    # with `dashboard.sessions` unset relays chats to the gateway and may start
-    # one beside hermes-gateway.service (config/clawbox-hermes-dashboard.service).
+    # Our dashboard unit first, when one is installed: `--step hermes_install`
+    # alone never reaches step_hermes_edition, and the previous build's unit
+    # sets dashboard.sessions while it holds the lock Hermes takes itself since
+    # v1.1, so after re-minted credentials the setting would stay lost.
+    local dash_unit="${CLAWBOX_HERMES_DASHBOARD_UNIT:-/etc/systemd/system/clawbox-hermes-dashboard.service}"
+    if [ -f "$dash_unit" ]; then
+      { install_root_file "$SRC_DIR/config/clawbox-hermes-dashboard.service" "$dash_unit" 0644 \
+        && systemctl daemon-reload; } \
+        || echo "  Warning: could not update clawbox-hermes-dashboard.service; the hermes_edition step installs it" >&2
+    fi
+    # Before the restart as well: a dashboard with `dashboard.sessions` unset
+    # relays chats to the gateway and may start one beside
+    # hermes-gateway.service (config/clawbox-hermes-dashboard.service).
     # Under the writers' shared lock, as in that unit: the previous dashboard
     # is still running here. The 30 s bound is on the wait for the lock only,
     # never on the write; a lock that stays busy leaves the write to the unit.

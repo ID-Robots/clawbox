@@ -733,6 +733,10 @@ describe("step_hermes_install — behaviour, driven against a fake HOME", () => 
       // install-hermes-gateway-refresh.test.ts drives it.
       "sed -n '/^hermes_gateway_refresh_after_install() {/,/^}/p' \"$4\" >> \"$1/fn.sh\"",
       "sed -n '/^step_hermes_install() {/,/^}/p' \"$4\" >> \"$1/fn.sh\"",
+      // The dashboard unit goes to a file of the sandbox, never to /etc.
+      `SRC_DIR=${JSON.stringify(REPO)}`,
+      'export CLAWBOX_HERMES_DASHBOARD_UNIT="$1/dashboard.service"',
+      'install_root_file() { cp "$1" "$2"; }',
       '. "$1/fn.sh"',
       // Merged, because the warnings that matter here are all on stderr.
       "step_hermes_install 2>&1",
@@ -1245,6 +1249,36 @@ describe("step_hermes_install — behaviour, driven against a fake HOME", () => 
     expect(HERMES_CODE).toMatch(
       /flock -w 30 "\$CLAWBOX_HOME\/\.hermes\/config\.yaml\.clawbox\.lock"\s+"\$CLAWBOX_HOME\/\.local\/bin\/hermes" config set dashboard\.sessions legacy/,
     );
+  });
+
+  it("a pinned upgrade puts this build's dashboard unit in place before restarting it", () => {
+    // The step alone never reaches step_hermes_edition, and the old unit holds
+    // the lock Hermes v1.1 takes itself, so it cannot set dashboard.sessions.
+    giveShim();
+    giveAgent({ venv: true, head: OTHER_COMMIT });
+    const unit = path.join(tmp, "dashboard.service");
+    fs.writeFileSync(unit, "ExecStartPre=-/usr/bin/flock -w 30 /home/clawbox/.hermes/config.yaml.lock hermes\n");
+
+    const r = run({ ...UP });
+
+    expect(r.code).toBe(0);
+    expect(fs.readFileSync(unit, "utf8")).toBe(
+      readFileSync(path.join(REPO, "config/clawbox-hermes-dashboard.service"), "utf-8"),
+    );
+    const reload = r.systemctl.indexOf("daemon-reload");
+    expect(reload).toBeGreaterThanOrEqual(0);
+    expect(reload).toBeLessThan(r.systemctl.indexOf("try-restart clawbox-hermes-dashboard.service"));
+  });
+
+  it("a box without the dashboard unit gets none from this step", () => {
+    giveShim();
+    giveAgent({ venv: true, head: OTHER_COMMIT });
+
+    const r = run({ ...UP, dashState: "inactive", proxyState: "inactive" });
+
+    expect(r.code).toBe(0);
+    expect(exists(path.join(tmp, "dashboard.service"))).toBe(false);
+    expect(r.systemctl).not.toContain("daemon-reload");
   });
 
   it("a dashboard.sessions write that fails warns and still restarts the dashboard", () => {
