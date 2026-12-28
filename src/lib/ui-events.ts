@@ -445,60 +445,26 @@ export function dispatchChatAttachment(file: ChatAttachDetail): void {
   window.dispatchEvent(new CustomEvent<ChatAttachDetail>(CHAT_ATTACH_EVENT, { detail }));
 }
 
-/** The starter a new app is scaffolded from — initProject's two templates. */
-/** The wizard's starters, in the order the select shows them; "nextjs" is the default. */
-export type NewAppTemplate = "nextjs" | "react" | "app" | "blank";
-export const NEW_APP_TEMPLATES: readonly NewAppTemplate[] = ["nextjs", "react", "app", "blank"];
-export const DEFAULT_NEW_APP_TEMPLATE: NewAppTemplate = "nextjs";
-
 /**
- * What "scaffold it" means per starter. The two static ones are code projects
- * (initProject's templates, built into one HTML file on the desktop). The two
- * framework starters are real git folders under the owner's project folder,
- * served from a port — the desktop registers them as web apps pointing at
- * that address, since a Next.js or Vite build cannot be inlined into one file.
- */
-/**
- * Every template scaffolds into a NEW GIT FOLDER UNDER THE OWNER'S PROJECT
- * FOLDER — never as a "code project".
+ * The scaffold step of a new app. No starter is named (TASK-4056): the
+ * assistant picks the one that fits the description, or the stack it names.
  *
- * A code project lives at data/code-projects/<id>, which is inside ClawBox's
- * own checkout. Three things went wrong there, all visible on the project page:
- * `git` in that folder resolves to ClawBox's repository, so the project showed
- * the PRODUCT's branch, its 1600 commits and its remote as if they were the
- * app's; the Back up button would have pushed the product; and the work was in
- * a directory the owner never browses. The two single-file templates keep their
- * simple shape — one HTML file, or an HTML/CSS/JS trio — they just get a folder
- * of their own like everything else.
+ * Always a NEW GIT FOLDER UNDER THE OWNER'S PROJECT FOLDER — never a "code
+ * project". A code project lives at data/code-projects/<id>, which is inside
+ * ClawBox's own checkout. Three things went wrong there, all visible on the
+ * project page: `git` in that folder resolves to ClawBox's repository, so the
+ * project showed the PRODUCT's branch, its 1600 commits and its remote as if
+ * they were the app's; the Back up button would have pushed the product; and
+ * the work was in a directory the owner never browses. An app with a server or
+ * a build is served from a port, and the desktop registers it as a web app
+ * pointing at that address, since such a build cannot be inlined into one file.
  */
-const SCAFFOLD_SENTENCE: Record<NewAppTemplate, string> = {
-  nextjs: "Scaffold it as a Next.js full-stack app (App Router, TypeScript, Bun) in a new git folder under my project folder, build it with the coding agent, run it on a free local port under the base path /apps/<folder> (basePath in next.config), write a clawbox.json at the root naming the app, that port and the command that starts the server (\"start\") so the box can start it, serve it at /apps/<folder>/ and put it on my desktop, verify it in the browser, and give it an icon.",
-  react: "Scaffold it as a React app (Vite, TypeScript, Bun) in a new git folder under my project folder, build it with the coding agent, serve its production build on a free local port under the base path /apps/<folder> (base in vite.config), write a clawbox.json at the root naming the app, that port and the command that starts the server (\"start\") so the box can start it, serve it at /apps/<folder>/ and put it on my desktop, verify it in the browser, and give it an icon.",
-  app: "Scaffold it as a small HTML/CSS/JS app in a new git folder under my project folder — not as a code project under ClawBox's own data directory — build it with the coding agent, verify it in the browser, and put it on my desktop with an icon.",
-  blank: "Scaffold it as a single-page HTML app in a new git folder under my project folder — not as a code project under ClawBox's own data directory — build it with the coding agent, verify it in the browser, and put it on my desktop with an icon.",
-};
+const SCAFFOLD_SENTENCE =
+  "Pick the starter that fits this description (the stack it names, if it names one) and scaffold it in a new git folder under my project folder, not as a code project under ClawBox's own data directory. Build it with the coding agent. If it has a server or a build step, run it on a free local port under the base path /apps/<folder> (set in the framework's own config), write a clawbox.json at the root naming the app, that port and the command that starts the server (\"start\") so the box can start it, and serve it at /apps/<folder>/. Verify it in the browser, put it on my desktop and give it an icon.";
 
 export interface NewAppRequest {
   name: string;
   description: string;
-  template: NewAppTemplate;
-  /**
-   * The owner's own stack, in their words ("Vue", "Svelte", "plain JS"), free
-   * text. Empty or missing leaves the message exactly as the starter writes it.
-   */
-  stack?: string;
-}
-
-/**
- * The line a typed stack adds after the scaffold sentence: the stack replaces
- * the starter's framework, everything else that sentence asks for stays, and
- * the assistant passes it on to the coding agent. Empty for no stack.
- */
-function stackLines(stack: string | undefined): string[] {
-  const text = (stack ?? "").replace(/\s+/gu, " ").trim();
-  if (!text) return [];
-  const one = text.replace(/[.\s]+$/u, "") || text;
-  return [`Build it with this stack: ${one}. Where the step above names a different framework or language, use this stack instead; keep everything else that step asks for, and name the stack in the task you give the coding agent.`];
 }
 
 /**
@@ -591,17 +557,15 @@ const NEW_APP_TEAM_SENTENCE =
  *
  * English on purpose, like buildFixErrorPrompt: it is addressed to the
  * assistant, not shown as UI copy, and it names the steps the assistant has
- * tools for — code_project_init, coding_agent_run, the browser, the desktop
- * — so the request lands as a plan rather than a wish. The template is named
- * the way code_project_init's argument is spelled.
+ * tools for — coding_agent_run, the browser, the desktop — so the request
+ * lands as a plan rather than a wish.
  */
 export function buildNewAppPrompt(req: NewAppRequest, opts: PromptOptions = {}): string {
   const name = req.name.trim();
   const tool = opts.team ? "coding_team_run" : "coding_agent_run";
   return [
     ...briefLines(`Create a new ClawBox app called "${name}"`, req.description),
-    SCAFFOLD_SENTENCE[req.template],
-    ...stackLines(req.stack),
+    SCAFFOLD_SENTENCE,
     // With the team toggle on the scaffold is still the assistant's; the
     // build itself goes to a team in the folder it made.
     ...(opts.team ? [NEW_APP_TEAM_SENTENCE] : []),
