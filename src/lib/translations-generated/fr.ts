@@ -5009,6 +5009,7 @@ const table: Record<string, string> = {
   "set.health.memory": "La mémoire est presque pleine",
   "set.health.memoryAbout": "C'est la cause habituelle d'une box lente. Fermez ce que vous n'utilisez pas ou redémarrez-la.",
   "set.health.memoryName": "Mémoire",
+  "set.health.noDisk": "Le disque n'a pas pu être lu",
   "set.health.processor": "Processeur",
   "set.health.running": "En marche depuis",
   "set.health.swap": "Mémoire de réserve sur le disque",

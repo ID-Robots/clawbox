@@ -38,12 +38,12 @@ export default function Health({ titleId, state, go, canGo }: PageProps) {
   const { memory, cpu } = stats;
   const free = (percent: number, amount: string) => `${percent}% · ${t("settings.freeAmount", { amount })}`;
   // The one reason worth saying, the most pressing first.
-  const why = memory.usedPercent >= 90 ? "memory" : (disk?.usePercent ?? 0) >= 90 ? "disk" : heat !== null && heat > 80 ? "heat" : cpu.usage >= 85 ? "cpu" : "calm";
+  const why = memory.usedPercent >= 90 ? "memory" : (disk?.usePercent ?? 0) >= 90 ? "disk" : heat !== null && heat > 80 ? "heat" : cpu.usage >= 85 ? "cpu" : disk ? "calm" : "noDisk";
   return (
     <>
       {top}
       {statsFailed && <Note tone="warn">{t("set.noAnswerHint")}</Note>}
-      <Note tone={why === "calm" ? "good" : "warn"} live={false} title={t(`set.health.${why}`)} testId="settings-health-verdict" action={why === "calm" ? undefined : <Buttons><FixButton warning={why} state={state} small />{why !== "disk" && why !== "heat" && canGo("power") && <Button small icon="restart_alt" onClick={() => go("power")}>{t("set.power.restart")}</Button>}</Buttons>}>{t(`set.health.${why}About`)}</Note>
+      <Note tone={why === "calm" ? "good" : "warn"} live={false} title={t(`set.health.${why}`)} testId="settings-health-verdict" action={why === "calm" || why === "noDisk" ? undefined : <Buttons><FixButton warning={why} state={state} small />{why !== "disk" && why !== "heat" && canGo("power") && <Button small icon="restart_alt" onClick={() => go("power")}>{t("set.power.restart")}</Button>}</Buttons>}>{why !== "noDisk" && t(`set.health.${why}About`)}</Note>
 
       <Section testId="settings-resources" title={t("settings.resources")}>
         <Meter name={t("set.health.processor")} percent={cpu.usage} shown={`${cpu.usage}%`} color={barColor(cpu.usage)} note={<>{cpu.cores} {t("settings.cores")} · {t("settings.load")} {cpu.loadAvg.map((one) => formatLoad(one, locale)).join(" · ")}</>} aside={cpu.model} />
@@ -52,6 +52,7 @@ export default function Health({ titleId, state, go, canGo }: PageProps) {
         {stats.gpu != null && <Meter name={t("set.health.graphics")} percent={stats.gpu.usage} shown={`${stats.gpu.usage}%`} color={barColor(stats.gpu.usage)} />}
         {heat !== null && <Meter testId="settings-resource-temperature" name={t("set.health.heatName")} percent={heat} shown={`${localeFixed(heat, 1, locale)}°C`} color={temperatureColor(heat)} note={t(heat > 80 ? "settings.critical" : heat > 60 ? "settings.warm" : "settings.normal")} />}
         {disks.map((one) => <Meter key={one.mountpoint} testId="settings-resource-storage" name={<>{t("set.health.disk1")} <span className="k-mono">{one.mountpoint}</span></>} percent={one.usePercent} shown={`${diskFigure(one.used, locale)} / ${diskFigure(one.size, locale)}`} color={barColor(one.usePercent)} note={free(one.usePercent, diskFigure(one.avail, locale))} />)}
+        {!disk && <Row testId="settings-resource-no-disk" label={t("set.health.noDisk")} />}
         <Row label={t("set.health.running")} value={durationWords(stats.overview.uptime, locale)} />
       </Section>
 

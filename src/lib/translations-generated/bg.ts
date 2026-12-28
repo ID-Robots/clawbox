@@ -5009,6 +5009,7 @@ const table: Record<string, string> = {
   "set.health.memory": "Паметта е почти пълна",
   "set.health.memoryAbout": "Това е обичайната причина кутията да е бавна. Затворете излишното или я рестартирайте.",
   "set.health.memoryName": "Памет",
+  "set.health.noDisk": "Дискът не можа да бъде прочетен",
   "set.health.processor": "Процесор",
   "set.health.running": "Работи от",
   "set.health.swap": "Резервна памет на диска",

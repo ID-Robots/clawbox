@@ -171,6 +171,16 @@ describe("Settings → System → Device: Resources", () => {
     expect(panel.textContent ?? "").not.toMatch(/Heat|°C/);
   });
 
+  it("says the disk could not be read, and claims no room, when the box sent no disk", async () => {
+    stats = { ...BASE_STATS, storage: [] };
+    const panel = await openDevice();
+    const resources = within(panel).getByTestId("settings-resources");
+    expect(within(resources).getByText("The disk could not be read")).toBeInTheDocument();
+    expect(within(resources).queryByTestId("settings-resource-storage")).toBeNull();
+    expect(within(panel).getByTestId("settings-health-verdict")).toHaveAttribute("data-tone", "warn");
+    expect(panel).not.toHaveTextContent(/Your box is calm|Plenty of room/);
+  });
+
   it("has no GPU row when the box reads no GPU figure (gpu: null), not a 0% bar", async () => {
     // TASK-2900: the route answers `gpu: null` where neither the Jetson node nor
     // nvidia-smi has a figure.

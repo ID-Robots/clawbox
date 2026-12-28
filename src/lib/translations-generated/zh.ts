@@ -5009,6 +5009,7 @@ const table: Record<string, string> = {
   "set.health.memory": "内存快满了",
   "set.health.memoryAbout": "这是设备变慢最常见的原因。关闭不用的内容，或重启设备。",
   "set.health.memoryName": "内存",
+  "set.health.noDisk": "无法读取磁盘",
   "set.health.processor": "处理器",
   "set.health.running": "已运行",
   "set.health.swap": "磁盘上的备用内存",
