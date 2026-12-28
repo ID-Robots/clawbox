@@ -1390,8 +1390,8 @@ OPENCLAW_VERSION="2026.12.6"
 # Bump the default in a PR, ship it through beta -> main, and the fleet
 # follows on its next update.
 #
-# Current pin: upstream tag v1.0.0 == "Hermes Agent v1.0.0".
-HERMES_PIN_COMMIT="${HERMES_PIN_COMMIT:-2e0157dd930767521e3f9ed1a7f61a7b59a0576d}"
+# Current pin: upstream tag v1.1.2 == "Hermes Agent v1.1.2".
+HERMES_PIN_COMMIT="${HERMES_PIN_COMMIT:-d8778557d325ba4ad5c7da02ec9717c7e7b72e66}"
 
 # WHO OWNS THE GATEWAY SERVICE, said to the core rather than left for it to
 # guess. ClawBox supervises the gateway itself, as the SYSTEM unit
