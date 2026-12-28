@@ -14212,7 +14212,7 @@ async function helpCappedRunOnce(runId: string, guidance: string): Promise<Codin
     }
     const resume = () => resumeRun(runId, { answerer: ASSISTANT });
     const resumed = await (run.capWake ? resume() : launchOrPutBack(run, resume));
-    if (ownerLeftSince(loadRuns().find((r) => r.id === runId), stop)) throw ownerKeptError(runId);
+    if (resumed.status !== "running" && ownerLeftSince(loadRuns().find((r) => r.id === runId), stop)) throw ownerKeptError(runId);
     return resumed;
   } catch (err) {
     const current = loadRuns().find((r) => r.id === runId);
