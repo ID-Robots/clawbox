@@ -340,6 +340,8 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
       if (signal.aborted) return;
       if (said) {
         emit({ t: "transcript", role: "user", text: said, final: true });
+        // Those words ended the call (`goodbye`, below): they are no question for the assistant.
+        if (signal.aborted) return;
         emit({ t: "state", s: "working" });
         const answer = await askAssistant(said, signal);
         if (signal.aborted) return;
@@ -365,6 +367,21 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
         }
       }
     }
+  };
+
+  /** The assistant's own first words, when it was the one that rang. The owner may talk over them. */
+  const sayOpening = async (words: string) => {
+    ears = "busy";
+    const mine = new AbortController();
+    exchange = mine;
+    emit({ t: "transcript", role: "assistant", text: words, final: true });
+    emit({ t: "state", s: "working" });
+    try {
+      await speak(speechTextFor(words), mine.signal);
+    } catch { /* not heard, but on the screen: the owner speaks first after all */ }
+    if (exchange !== mine) return;
+    exchange = null;
+    if (!mine.signal.aborted) listen();
   };
 
   const onLevel = (rms: number, at: number) => {
@@ -409,7 +426,8 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
         throw new CallError("mic_lost", err instanceof Error ? err.message : undefined);
       }
       listen();
-      emit({ t: "greeting", spoken: false });
+      emit({ t: "greeting", spoken: Boolean(startOptions.opening) });
+      if (startOptions.opening) void sayOpening(startOptions.opening);
     },
     setMuted(on) {
       muted = on;
@@ -424,6 +442,19 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
       cutShort();
     },
     outputLevel: () => loudness,
+    async goodbye(words) {
+      if (stopped || !call) return;
+      // As an interruption: what was asked for goes on in the chat, only the wait for it is over.
+      exchange?.abort();
+      const mine = new AbortController();
+      exchange = mine;
+      ears = "busy";
+      const clip = await fetchSpeech(words, mine.signal);
+      if (!clip || mine.signal.aborted) return;
+      emit({ t: "transcript", role: "assistant", text: words, final: true });
+      emit({ t: "state", s: "speaking" });
+      await media.play(call.output, clip, mine.signal, (level) => { loudness = level; });
+    },
     async stop() {
       if (stopped) return;
       stopped = true;

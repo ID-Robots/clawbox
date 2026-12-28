@@ -90,7 +90,7 @@ import {
 import { describeChatSwap, reportAnthropicChatFailure, TurnLedger } from '@/lib/anthropic-chat-swap'
 import { modelFallbackNotice, ModelFallbackWatch, openProvidersSettings, reportModelFallback, type ModelFallbackSignal } from '@/lib/model-fallback-chat'
 import { RunFailureLedger, withFailureNote } from '@/lib/chat-run-failure'
-import { NEW_APP_EVENT, CHAT_MESSAGE_EVENT, FIX_ERROR_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT, VOICE_SETTINGS_CHANGED_EVENT, buildFixErrorPrompt, dispatchOpenSettingsSection, onProvidersChanged, type ChatAttachDetail, type ChatMessageDetail, type FixErrorContext, type OpenChatDetail } from '@/lib/ui-events'
+import { NEW_APP_EVENT, CHAT_MESSAGE_EVENT, FIX_ERROR_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT, VOICE_SETTINGS_CHANGED_EVENT, buildFixErrorPrompt, dispatchOpenChat, dispatchOpenSettingsSection, onProvidersChanged, type ChatAttachDetail, type ChatMessageDetail, type FixErrorContext, type OpenChatDetail } from '@/lib/ui-events'
 import { speechTextFor } from '@/lib/speech-text'
 import { sameSpokenWords, shortSpeechTextFor, shortSpeechTextFromStream } from '@/lib/short-speech-text'
 import { SKILL_CHANGE_EVENT, buildSkillChangeMessage, type SkillChangeEvent } from '@/lib/skill-change-message'
@@ -112,7 +112,7 @@ import { extractText, type GatewayLink } from '@/lib/harness/openclaw-gateway-ad
 import { advanceChatStream, createChatStreamCursor } from '@/lib/chat-stream-message'
 import { chatKeyUser, defaultTranscriptKeyFor } from '@/lib/chat-scope'
 import { useSessionUser } from '@/lib/use-session-user'
-import { CallButton, useChatCall } from '@/components/ChatCall'
+import { CallButton, mayCallFrom, useChatCall } from '@/components/ChatCall'
 import { isCallLineTaken, watchCallLine } from '@/lib/call/call-state'
 import { CHAT_TABS_ROUTE, chatOriginKey, cleanTabLabel, conversationToFollow, isChatTabKey, nextTabSeq, parseActiveRecord, parseTabList, sortTabs, tabLabelFromText, tabRoleAgentId, type ChatActiveRecord, type ChatTabRecord } from '@/lib/chat-tabs'
 import { isRoleAgentId, OPEN_AGENT_ROLE_CHAT_EVENT, roleAgentId, type OpenAgentRoleChatDetail } from '@/lib/agent-roles'
@@ -7897,17 +7897,20 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // the model is the whole box's, and another user's first desktop load moving
   // it moved the owner's chat with it (the server refuses them as well —
   // src/lib/non-owner-scope.ts). An answer that could not be had is not one.
-  const ownerConfirmed = useSessionUser()?.isOwner === true
+  const viewer = useSessionUser()
+  const ownerConfirmed = viewer?.isOwner === true
   // "Call your assistant" (ChatCall.tsx): the button, the call's own view and
   // the cards calls leave behind. The call reads the socket by itself, before
   // the filters above drop what belongs to another tab.
   const chatCall = useChatCall({
+    mayCall: mayCallFrom(viewer, chatUser),
     isOwner: ownerConfirmed && chatUser === null,
     ready: isOpen && harnessLoaded && status === 'connected',
     activeKey: activeTabKey ?? mainSessionKey,
     messages,
     adapter,
     sessionKey: () => sessionKeyRef.current,
+    isMain: (key) => key === mainSessionKeyRef.current,
     socket: () => wsRef.current,
     request: wsRequest,
     reload: () => { void loadHistory() },
@@ -7917,6 +7920,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       model: hermesModelRef.current,
       ...(hermesReasoningKnownRef.current ? { reasoning: hermesReasoningRef.current } : {}),
     }),
+    openToAnswer: pinned ? undefined : dispatchOpenChat,
   })
   useEffect(() => { hangUpInRef.current = chatCall.hangUpIn }, [chatCall.hangUpIn])
   const flashModelAttemptRef = useRef<string | null>(null)

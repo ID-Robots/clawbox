@@ -27,6 +27,7 @@ import {
   MAX_THREAD_BODY_CHARS,
   buildReviewFeedback,
 } from "@/lib/coding-review-state";
+import { parseRunAcceptance } from "@/lib/coding-acceptance";
 import { readFirstTurn } from "@/tests/helpers/fake-harness";
 
 // The same ceiling the other coding-agent suites carry: the awaited reset in
@@ -479,11 +480,11 @@ describe("the review loop's watcher", () => {
   });
 
   /** The loop's record with its last round's, whose output was passed over unread after a restart (settleLostRun). */
-  function writeWithUnreadRound(state: string, autoMergeAt: number | null = null): void {
+  function writeWithUnreadRound(state: string, autoMergeAt: number | null = null, fixStatus = "failed"): void {
     const FIX_ID = "run-review0002";
     const loop = record({ state, round: 1 });
     const origin = { ...loop, pr: { ...loop.pr, autoMergeAt }, review: { ...loop.review, fixRunId: FIX_ID } };
-    const fix = { ...record(), id: FIX_ID, status: "failed", pr: null, review: undefined, reviewLoopOf: RUN_ID, reviewRound: 1, outputUnread: true };
+    const fix = { ...record(), id: FIX_ID, status: fixStatus, pr: null, review: undefined, reviewLoopOf: RUN_ID, reviewRound: 1, outputUnread: true };
     fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([origin, fix]));
   }
 
@@ -503,9 +504,141 @@ describe("the review loop's watcher", () => {
 
     const detail = lib.getRun(RUN_ID)?.review?.detail ?? "";
     expect(detail).toMatch(/^The review round was stopped while it was paused, so the pull request is still open\./);
-    if (unread) expect(detail).toMatch(/the rest of its output was not read.*auto-merge is on for it, it may still merge by itself: check it on GitHub\.$/);
+    if (unread) expect(detail).toMatch(/the rest of its output was not read.*auto-merge could not be read: an auto-merge left on would merge it by itself\. Check it on GitHub\.$/);
     else expect(detail).not.toMatch(/auto-merge/);
     expect(github.mergePullRequest).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["turned off", { ok: true }, /still open\.$/],
+    ["not turned off", { ok: false, detail: "GitHub refused: not permitted." }, /could not turn GitHub's auto-merge off, so it may still merge by itself.*GitHub refused: not permitted\.$/],
+  ])("turns GitHub's auto-merge off when a paused review round over unread output is stopped, and says so when it was %s (TASK-3912)", async (_case, off, said) => {
+    github.readAutoMergeFacts.mockResolvedValue({ state: "OPEN", draft: false, base: "beta", labels: [], mergeState: "BLOCKED", enabled: true });
+    github.disableAutoMerge.mockResolvedValue(off);
+    await boot({ coding_agent_auto_merge: true });
+    writeWithUnreadRound("working", Date.now() - 10 * 60_000, "paused");
+
+    lib.stopRun("run-review0002");
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); });
+
+    expect(github.disableAutoMerge).toHaveBeenCalledWith(home, PR_NUMBER);
+    const detail = lib.getRun(RUN_ID)?.review?.detail ?? "";
+    expect(detail).toMatch(/^The review round was stopped while it was paused, so the pull request is still open\. .*the rest of its output was not read/);
+    expect(detail).toMatch(said);
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+  });
+
+  it("keeps the loop pending on the record until GitHub answered that its auto-merge is off, so a restart in between takes it off again (TASK-3912)", async () => {
+    let answer: (v: unknown) => void = () => {};
+    github.readAutoMergeFacts.mockResolvedValue({ state: "OPEN", draft: false, base: "beta", labels: [], mergeState: "BLOCKED", enabled: true });
+    github.disableAutoMerge.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    await boot({ coding_agent_auto_merge: true });
+    writeWithUnreadRound("working", Date.now() - 10 * 60_000);
+
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(github.disableAutoMerge).toHaveBeenCalled(); });
+    // What the next boot would find: the state it takes up here again.
+    const meanwhile = lib.getRun(RUN_ID)?.review?.state;
+    const saved = JSON.parse(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf8")) as { id: string; review?: { state: string } }[];
+    answer({ ok: true });
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); });
+
+    expect(meanwhile).toBe("working");
+    expect(saved.find((r) => r.id === RUN_ID)?.review?.state).toBe("working");
+    expect(lib.getRun(RUN_ID)?.pr?.autoMergeAt ?? null).toBeNull();
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+  });
+
+  it("does not poll on after a restart from a stopped round over unread output whose record the owner cleared before GitHub answered (TASK-3912)", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap());
+    let answer: (v: unknown) => void = () => {};
+    github.readAutoMergeFacts.mockResolvedValue({ state: "OPEN", draft: false, base: "beta", labels: [], mergeState: "BLOCKED", enabled: true });
+    github.disableAutoMerge.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    github.disableAutoMerge.mockResolvedValue({ ok: true });
+    await boot({ coding_agent_auto_merge: true });
+    writeWithUnreadRound("working", Date.now() - 10 * 60_000, "paused");
+    lib.stopRun("run-review0002");
+    await vi.waitFor(() => { expect(github.disableAutoMerge).toHaveBeenCalled(); });
+    await vi.waitFor(() => { expect(lib.clearFinishedRuns()).toBe(1); });
+
+    // The server dies here: the next one has only the file.
+    const file = path.join(root, "data", "coding-agent-runs.json");
+    const left = fs.readFileSync(file, "utf8");
+    answer({ ok: true });
+    await lib._resetCodingAgentStateForTests();
+    fs.writeFileSync(file, left);
+    // Forgotten again: the drain above read the file back in.
+    await lib._resetCodingAgentStateForTests();
+    await boot({ coding_agent_auto_merge: true });
+    expect(lib.getRun("run-review0002")).toBeNull();
+    expect(lib.getRun(RUN_ID)?.review?.state).toBe("working");
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(["needs_owner", "merged"]).toContain(lib.getRun(RUN_ID)?.review?.state); });
+
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+    expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner");
+    expect(lib.getRun(RUN_ID)?.review?.detail).toMatch(/the rest of its output was not read/);
+    expect(lib.getRun(RUN_ID)?.review?.outputUnread).toBeUndefined();
+  });
+
+  /** The record as its checker's settle left it: the checker's answer was not read after a restart, no pass was due. */
+  function writeWithUnreadChecker(over: Record<string, unknown>, checkerUnread = true): void {
+    const CHECKER_ID = "run-chkr0003";
+    const loop = record({ roundStartedAt: Date.now() - 10 * 60_000 });
+    const acceptance = { minFiles: 3, given: true, checks: [], results: [], state: "unchecked", note: null, rounds: 1, fixRounds: 0, checkerRunId: CHECKER_ID, ...(checkerUnread ? { checkerUnread: true } : {}), checkedAt: null, chain: null, checkout: null };
+    const origin = { ...loop, acceptance, ...over, pr: { ...loop.pr, autoMergeAt: Date.now() - 5 * 60_000, ...(over.pr as object | undefined) } };
+    // The loader takes the record's acceptance only whole: dropped, the test would show nothing.
+    expect(parseRunAcceptance(acceptance)).not.toBeNull();
+    const checker = { ...record(), id: CHECKER_ID, status: "failed", pr: null, review: undefined, acceptanceOf: RUN_ID, ...(checkerUnread ? { outputUnread: true } : {}) };
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([origin, checker]));
+  }
+
+  it.each([
+    ["", false],
+    [", also once the owner cleared the checker from the history", true],
+  ])("does not merge a run whose acceptance checker's answer was not read after a restart: green, it goes to the owner with the reason and GitHub's auto-merge goes off%s (TASK-3912)", async (_case, clears) => {
+    review.readReviewSnapshot.mockResolvedValue(snap());
+    github.readAutoMergeFacts.mockResolvedValue({ state: "OPEN", draft: false, base: "beta", labels: [], mergeState: "BLOCKED", enabled: true });
+    await boot({ coding_agent_auto_merge: true });
+    writeWithUnreadChecker({});
+    if (clears) expect(lib.clearFinishedRuns()).toBe(1);
+
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(["needs_owner", "merged"]).toContain(lib.getRun(RUN_ID)?.review?.state); });
+
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+    expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner");
+    expect(lib.getRun(RUN_ID)?.review?.detail).toMatch(/the rest of its output was not read/);
+    expect(github.disableAutoMerge).toHaveBeenCalledWith(home, PR_NUMBER);
+  });
+
+  it("still merges a run whose acceptance checker gave no answer for another reason than a restart (TASK-3912)", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap());
+    await boot({ coding_agent_auto_merge: true });
+    writeWithUnreadChecker({}, false);
+
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("merged"); });
+  });
+
+  it("does not let the checks-only watcher merge a run whose acceptance checker's answer was not read after a restart (TASK-3912)", async () => {
+    vi.useFakeTimers();
+    try {
+      github.readPullRequest.mockResolvedValue({ state: "OPEN", mergeable: "MERGEABLE", checks: { total: 1, passed: 1, failed: 0, pending: 0 }, noChecks: false });
+      github.readAutoMergeFacts.mockResolvedValue({ state: "OPEN", draft: false, base: "beta", labels: [], mergeState: "BLOCKED", enabled: true });
+      await boot({ coding_agent_review_rounds: 0 });
+      writeWithUnreadChecker({ review: null, pr: { phase: "waiting", startedAt: Date.now() - 5 * 60_000 } });
+
+      lib.resumePullRequestWatches();
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+
+      expect(github.mergePullRequest).not.toHaveBeenCalled();
+      expect(github.disableAutoMerge).toHaveBeenCalledWith(home, PR_NUMBER);
+      expect(lib.getRun(RUN_ID)?.pr?.phase).toBe("blocked");
+      expect(lib.getRun(RUN_ID)?.pr?.detail).toMatch(/the rest of its output was not read/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not poll on after a restart from a round whose output was passed over unread: green and mergeable, the loop goes to the owner and the pull request stays open", async () => {
@@ -567,7 +700,7 @@ describe("the review loop's watcher", () => {
     expect(github.mergePullRequest).not.toHaveBeenCalled();
   });
 
-  it("turns GitHub's auto-merge it armed off when a restart finds a round passed over unread, and never tells the owner the pull request is safely held", async () => {
+  it("turns GitHub's auto-merge it armed off when a restart finds a round passed over unread, before it goes to the owner", async () => {
     review.readReviewSnapshot.mockResolvedValue(snap());
     github.readAutoMergeFacts.mockResolvedValue({ state: "OPEN", draft: false, base: "beta", labels: [], mergeState: "BLOCKED", enabled: true });
     await boot({ coding_agent_auto_merge: true });
@@ -580,7 +713,8 @@ describe("the review loop's watcher", () => {
     const run = lib.getRun(RUN_ID);
     expect(run?.review?.state).toBe("needs_owner");
     expect(run?.review?.detail).toMatch(/the rest of its output was not read/);
-    expect(run?.review?.detail).toMatch(/auto-merge .*may still merge by itself: check it on GitHub/);
+    // Confirmed off, so nothing is said of it.
+    expect(run?.review?.detail).not.toMatch(/auto-merge/);
     expect(review.readReviewSnapshot).not.toHaveBeenCalled();
     expect(github.mergePullRequest).not.toHaveBeenCalled();
   });
@@ -693,6 +827,36 @@ describe("the review loop's watcher", () => {
 
       expect(github.disableAutoMerge).toHaveBeenCalledWith(home, PR_NUMBER);
       expect(github.mergePullRequest).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("tells the owner to check GitHub's auto-merge when the review loop gives up on a pull request it cannot read, its output read too (TASK-3912)", async () => {
+    review.readReviewSnapshot.mockResolvedValue({ error: "gh: could not resolve host" });
+    await boot();
+    writeRecord({ roundStartedAt: Date.now() - 61 * 60_000 });
+
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); });
+
+    expect(lib.getRun(RUN_ID)?.review?.detail).toBe("Gave up waiting: the pull request could not be read from GitHub. It may still be open. If GitHub's auto-merge is on for it, it may still merge by itself: check it on GitHub. gh: could not resolve host");
+  });
+
+  it("tells the owner to check GitHub's auto-merge when the checks-only watcher never read the pull request, its output read too (TASK-3912)", async () => {
+    vi.useFakeTimers();
+    try {
+      github.readPullRequest.mockResolvedValue({ error: "gh: could not resolve host" });
+      await boot({ coding_agent_review_rounds: 0 });
+      const rec = record();
+      const pr = { ...rec.pr, phase: "waiting", startedAt: Date.now() - 24 * 60 * 60_000 };
+      fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([{ ...rec, review: null, pr }]));
+
+      lib.resumePullRequestWatches();
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+
+      expect(lib.getRun(RUN_ID)?.pr?.phase).toBe("blocked");
+      expect(lib.getRun(RUN_ID)?.pr?.detail).toBe("Gave up waiting: the pull request could not be read from GitHub. It may still be open. If GitHub's auto-merge is on for it, it may still merge by itself: check it on GitHub. gh: could not resolve host");
     } finally {
       vi.useRealTimers();
     }

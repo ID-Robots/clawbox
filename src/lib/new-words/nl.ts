@@ -201,6 +201,7 @@ export const nl: Record<string, string> = {
   "set.health.memoryAbout": "Dit is de gebruikelijke reden van een trage box. Sluit wat je niet gebruikt of start hem opnieuw.",
   "set.health.disk": "De schijf is bijna vol",
   "set.health.diskAbout": "Verwijder in Bestanden grote bestanden die je niet meer nodig hebt.",
+  "set.health.noDisk": "De schijf kon niet worden gelezen",
   "set.health.heat": "De box is heet",
   "set.health.heatAbout": "Hij gaat langzamer om af te koelen. Geef hem lucht: niets erop en ruimte eromheen.",
   "set.health.processor": "Processor",

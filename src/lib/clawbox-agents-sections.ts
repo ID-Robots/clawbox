@@ -126,6 +126,12 @@ export const CLAWBOX_AGENTS_SECTIONS: readonly ClawboxAgentsSection[] = [
       + "preview when you also export the PNG to `~/.openclaw/media/3d-previews/` and end your reply with `MEDIA:` "
       + "and its full path on a line of its own.",
   ], "Appended the 3D-models rule to AGENTS.md"),
+  section("## The crab on this ClawBox", [
+    "The crab (or pet) that walks on the owner's desktop is the mascot, not you. When the owner tells it to go left, "
+      + "right or to the middle, or to stop, in a chat or in a call, do it with `ui_mascot_move` (find it with "
+      + "`tool_search` if it is not among your tools) and say what the tool answered. Never act the move out in words "
+      + "instead.",
+  ], "Appended the crab rule to AGENTS.md"),
 ];
 
 /** pre-start trims these, and only these, off the end of a line before it compares. */

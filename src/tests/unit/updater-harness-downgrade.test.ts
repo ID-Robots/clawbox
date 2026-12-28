@@ -412,6 +412,19 @@ describe("Settings update branch: checkBranchHarnessDowngrade", () => {
     }]);
   });
 
+  it("refuses main's 2026.12.6 on the agent schema alone: 2026.12.22 left the state database where it was", async () => {
+    box({ checkoutPin: "2026.12.22", targetPin: "2026.12.6", installed: "2026.12.22", agentSchema: 48, stateSchema: 42 });
+
+    const detail = await updater.checkBranchHarnessDowngrade("main");
+
+    expect(detail?.downgrades).toEqual([{
+      harness: "openclaw",
+      installed: "2026.12.22",
+      target: "2026.12.6",
+      schema: { database: "agent", label: expect.any(String), onDisk: 48, supported: 45 },
+    }]);
+  });
+
   it("answers null for a branch that pins the same or a newer core", async () => {
     box({ targetPin: "2026.10.6", installed: "2026.10.6", agentSchema: 25 });
     expect(await updater.checkBranchHarnessDowngrade("beta")).toBeNull();

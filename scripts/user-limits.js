@@ -132,14 +132,16 @@ function chatStore() {
  * May `username` start one more chat turn now? Admitted turns are counted, a
  * refused one is not — waiting the time it names is enough. Sliding windows,
  * so there is no edge at the top of the minute to burst across. The owner is
- * never asked: callers skip it.
+ * never asked: callers skip it. With `peek` nothing is counted: a voice call is
+ * placed only while there is room for a question in it (TASK-4077).
  *
  * @param {string} username
  * @param {Pick<UserLimits, "chatPerMinute" | "chatPerHour">} limits
  * @param {number} [now]
+ * @param {boolean} [peek]
  * @returns {ChatVerdict}
  */
-function admitChatRequest(username, limits, now = Date.now()) {
+function admitChatRequest(username, limits, now = Date.now(), peek = false) {
   const perMinute = limits && Number.isInteger(limits.chatPerMinute) && limits.chatPerMinute > 0 ? limits.chatPerMinute : 0;
   const perHour = limits && Number.isInteger(limits.chatPerHour) && limits.chatPerHour > 0 ? limits.chatPerHour : 0;
   if (!perMinute && !perHour) return { ok: true };
@@ -159,6 +161,7 @@ function admitChatRequest(username, limits, now = Date.now()) {
     const frees = times[times.length - perHour] + HOUR_MS;
     return { ok: false, window: "hour", limit: perHour, retryAfterSeconds: Math.max(1, Math.ceil((frees - now) / 1000)) };
   }
+  if (peek) return { ok: true };
   times.push(now);
   // Never more than either window can refuse on.
   const cap = Math.max(perMinute, perHour);

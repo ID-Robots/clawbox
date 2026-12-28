@@ -1,17 +1,20 @@
 /**
- * The two sounds of a voice call: a short rising pair when it is dialled, a
- * falling one when it is over. Drawn in the browser, quiet, and never waited
+ * The sounds of a voice call: a short rising pair when it is dialled, a
+ * falling one when it is over, and the ring of one that comes in. Drawn in the browser, quiet, and never waited
  * for: a page that cannot play them places and ends calls just the same.
  */
 
 /** The notes, in Hz, one after another. */
-export const CALL_TONES = { dial: [440, 587], end: [392, 294] } as const;
+export const CALL_TONES = { dial: [440, 587], end: [392, 294], ring: [587, 740, 587, 740] } as const;
+const RING_EVERY_MS = 2_500;
 const NOTE_S = 0.12;
 const FADE_S = 0.015;
 const LOUDNESS = 0.05;
 
 export interface CallTones {
   dial(): void;
+  /** Rings until the returned function is called, which gives the sound output back. */
+  ring(): () => void;
   /** The engine is about to listen: whatever still sounds stops, so it hears the owner alone. */
   hush(): void;
   /** After this there is nothing left to play, and the sound output is given back. */
@@ -53,6 +56,19 @@ export function createCallTones(): CallTones {
   });
   return {
     dial: () => play(CALL_TONES.dial),
+    ring() {
+      play(CALL_TONES.ring);
+      const again = setInterval(() => {
+        // Not allowed to sound yet: one ring waits for that, not all of them at once.
+        if (context?.state === "suspended") void context.resume().catch(() => {});
+        else play(CALL_TONES.ring);
+      }, RING_EVERY_MS);
+      return () => {
+        clearInterval(again);
+        void context?.close().catch(() => {});
+        context = null;
+      };
+    },
     hush,
     end() {
       hush();

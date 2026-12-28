@@ -201,6 +201,7 @@ export const es: Record<string, string> = {
   "set.health.memoryAbout": "Es el motivo habitual de una caja lenta. Cierra lo que no uses o reiníciala.",
   "set.health.disk": "El disco está casi lleno",
   "set.health.diskAbout": "Borra en Archivos los archivos grandes que ya no necesites.",
+  "set.health.noDisk": "No se pudo leer el disco",
   "set.health.heat": "La caja está caliente",
   "set.health.heatAbout": "Va más despacio para enfriarse. Dale aire: nada encima y espacio alrededor.",
   "set.health.processor": "Procesador",
