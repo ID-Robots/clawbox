@@ -21,12 +21,14 @@ const TALK_CHUNKS = Math.round((8 * WAKE_RATE) / WAKE_CHUNK);
 const TALKS = 4;
 
 const ROUTE = "/setup-api/call/wake-word";
+const SAVE_MS = 30_000;
 
 /** `voice`: which recordings the box held when this one began. Deleted since, it is not taken. */
 const addSample = (kind: WakeSampleKind, pcm: ArrayBuffer, voice: string) => send(`?kind=${kind}&voice=${encodeURIComponent(voice)}`, "POST", pcm);
 
 async function send(query: string, method: string, body?: BodyInit): Promise<WakeStatus> {
-  const res = await fetch(`${ROUTE}${query}`, { method, body });
+  // The page's one line is held meanwhile: a box that never answers must not keep it.
+  const res = await fetch(`${ROUTE}${query}`, { method, body, signal: AbortSignal.timeout(SAVE_MS) });
   if (!res.ok) throw new Error(String(res.status));
   return (await res.json()) as WakeStatus;
 }
@@ -159,6 +161,8 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
     if (!held || signal.aborted) return null;
     const chunks = kind === "phrase" ? PHRASE_CHUNKS : TALK_CHUNKS;
     const recorded = await record(pieces, chunks, signal, (at) => setDoing(kind === "phrase" ? { t: "phrase", at: at + 1, of: pieces } : { t: "talk", at: at + 1 }));
+    // From here on there is nothing left to stop.
+    if (recorded.length) setDoing({ t: "training" });
     let latest: WakeStatus | null = null;
     // Shown one by one: if the next one fails, these are on the box all the same.
     for (const pcm of recorded) setStatus(latest = await addSample(kind, pcm, held.voice));

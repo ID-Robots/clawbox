@@ -600,6 +600,24 @@ describe("Settings → Voice → Calls → the wake phrase", () => {
     expect(screen.getByTestId("wake-word-delete")).toBeTruthy();
   });
 
+  it("offers no Stop while the recordings are being saved, and gives up on a box that does not answer", async () => {
+    const patience = vi.spyOn(AbortSignal, "timeout");
+    const fetched = globalThis.fetch;
+    let giveUp = () => {};
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => init?.method === "POST" ? new Promise((_, refuse) => { giveUp = () => refuse(new DOMException("late", "TimeoutError")); }) : fetched(url, init));
+    render(<CallSettings />);
+    fireEvent.click(await screen.findByTestId("wake-word-record"));
+    await waitFor(() => expect(wakeMics[0]?.chunks.onmessage).toBeTruthy());
+    expect(screen.getByText("Stop")).toBeTruthy();
+    act(() => { for (let i = 0; i < 410; i += 1) wakeMics[0].chunks.onmessage?.({ data: new Float32Array(WAKE_CHUNK) }); });
+    await waitFor(() => expect(screen.queryByText("Stop")).toBeNull());
+    expect(screen.getByTestId("wake-word-doing")).toBeTruthy();
+    expect(patience).toHaveBeenCalledWith(30_000);
+    giveUp();
+    expect((await screen.findByTestId("wake-word-said")).textContent).toContain("could not be saved");
+    expect(isCallLineTaken()).toBe(false);
+  });
+
   it.each<[string, (mic: FakeWakeMic) => Promise<void>]>([
     ["Stop", async () => { fireEvent.click(await screen.findByText("Stop")); }],
     ["an unplugged microphone", async (mic) => { mic.lost(); }],
