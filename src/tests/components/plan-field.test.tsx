@@ -168,6 +168,25 @@ describe("PlanField — the keys keep every style whole", () => {
     expect(planText(field())).toBe("");
   });
 
+  it("takes a huge paste with a loose backtick into a bold without stalling", () => {
+    render(<Harness text="**ab**" />);
+    selectPlan(field(), 3);
+    const words = "`" + "x".repeat(100_000);
+    const started = performance.now();
+    paste({ "text/plain": words });
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(planText(field())).toBe(`**a${words}b**`);
+  });
+
+  it("takes a list of thousands of lines into a bold without stalling, every item styled", () => {
+    render(<Harness text="**ab**" />);
+    selectPlan(field(), 3);
+    const started = performance.now();
+    paste({ "text/plain": `\n${"- x\n".repeat(5_000)}` });
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(planText(field())).toBe(`**a**\n${"- **x**\n".repeat(5_000)}**b**`);
+  });
+
   it("splits a bold in two on Enter, and starts a plain line at its end", () => {
     render(<Harness />);
     at("**one two**", 6);

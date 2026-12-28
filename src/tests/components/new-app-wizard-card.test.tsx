@@ -438,6 +438,8 @@ describe("NewAppWizardCard — the planner", () => {
       expect(planText(brief())).toBe("Run `ab` [image 1] ");
       expect(within(brief()).getAllByTestId("coding-agent-planner-image")).toHaveLength(1);
       await waitFor(() => expect(screen.getByTestId("coding-agent-new-create")).not.toBeDisabled());
+      window.dispatchEvent(new Event("pagehide"));
+      expect(JSON.parse(window.localStorage.getItem(PLANNER_DRAFT_KEY) ?? "{}")).toMatchObject({ brief: "Run `ab` [image 1] ", images: [{ path: "/m/p.png" }] });
       fireEvent.click(screen.getByTestId("coding-agent-new-create"));
       expect(heard).toEqual([buildNewAppPrompt({ name: "Shop", description: "Run `ab` [image 1]" }, { references: ["/m/p.png"] })]);
     } finally {

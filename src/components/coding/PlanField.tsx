@@ -2,7 +2,7 @@
 
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { deleteCharBackward, deleteCharForward, deleteGroupBackward, deleteGroupForward, history, historyKeymap, standardKeymap } from "@codemirror/commands";
-import { ChangeSet, Compartment, EditorSelection, EditorState, StateEffect, StateField, Transaction, type ChangeSpec, type Range, type Text } from "@codemirror/state";
+import { ChangeSet, Compartment, EditorSelection, EditorState, StateEffect, StateField, Transaction, type Range, type Text } from "@codemirror/state";
 import { Decoration, EditorView, keymap, placeholder, WidgetType, type Command, type DecorationSet } from "@codemirror/view";
 import { continueList, htmlToText, imageToken, indentLines, insertText, planMarkup, toggleInline, type EditResult, type LineMark } from "@/lib/plan-editor";
 
@@ -207,6 +207,8 @@ const drawn = StateField.define<Drawn>({
 
 const WORD = /[\p{L}\p{N}_]/u;
 
+interface Mend { from: number; to?: number; insert?: string }
+
 /**
  * After a person's own edit: the changes that keep every run of bold, italics
  * or code it touched a run, since they cannot see the signs to do it. Half of
@@ -219,7 +221,7 @@ const WORD = /[\p{L}\p{N}_]/u;
  * — so a sign only ever goes in AFTER what is typed: one put in before it would
  * move the letters an input method or a phone's keyboard is still composing.
  */
-function mend(tr: Transaction): { changes: ChangeSpec[]; reopened: number } {
+function mend(tr: Transaction): { changes: Mend[]; reopened: number } {
   const was = tr.startState.doc;
   const doc = tr.newDoc;
   const map = (pos: number, side: number) => tr.changes.mapPos(pos, side);
@@ -228,7 +230,7 @@ function mend(tr: Transaction): { changes: ChangeSpec[]; reopened: number } {
     return b - a === to - from && doc.sliceString(a, b) === was.sliceString(from, to);
   };
   // Inner runs close before outer ones and open after them.
-  const cuts: ChangeSpec[] = [], closes: ChangeSpec[] = [], opens: ChangeSpec[] = [];
+  const cuts: Mend[] = [], closes: Mend[] = [], opens: Mend[] = [];
   let lo = Infinity, hi = -1, typedTo = -1, reopened = -1;
   tr.changes.iterChangedRanges((from, to, _, end) => { lo = Math.min(lo, from); hi = Math.max(hi, to); if (tr.isUserEvent("input.type")) typedTo = end; });
 
@@ -251,7 +253,7 @@ function mend(tr: Transaction): { changes: ChangeSpec[]; reopened: number } {
       const cutOpen = () => cuts.push({ from: openAt, to: openAt + open.length });
       const cutClose = () => cuts.push({ from: closeAt, to: closeAt + close.length });
       // A sign can be all there is to read: `*` in code, or a run this edit left as it was.
-      const words = run.kind === "code" || inner === was.sliceString(run.start, run.end) ? inner : inner.replace(/`[^`\n]*[^`\s][^`\n]*`/g, "x").replace(/[*_`]/g, "");
+      const words = run.kind === "code" || inner === was.sliceString(run.start, run.end) ? inner : inner.replace(/`(?=[^`\n]*[^`\s])[^`\n]*`/g, "x").replace(/[*_`]/g, "");
       if (!words.trim()) {
         if (opened) cutOpen();
         if (closed) cutClose();
@@ -295,7 +297,8 @@ function mend(tr: Transaction): { changes: ChangeSpec[]; reopened: number } {
       }
     }
   }
-  return { changes: [...cuts, ...closes, ...opens], reopened };
+  // In the order of the text: out of it, each change is worked into all the others.
+  return { changes: [...cuts, ...closes, ...opens].sort((a, b) => a.from - b.from), reopened };
 }
 
 /** The filters run last to first: the text is mended, then the caret put past a line's sign. */
