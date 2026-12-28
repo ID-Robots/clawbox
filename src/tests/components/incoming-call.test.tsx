@@ -6,6 +6,7 @@ import { RING_IDLE_POLL_MS, RING_POLL_MS } from "@/hooks/useIncomingCall";
 import type { CallEngine, CallStartOptions } from "@/lib/call/engine";
 import type { SimpleCallOptions } from "@/lib/call/engine-simple";
 import { DEFAULT_RING_SETTINGS } from "@/lib/call/ring-rules";
+import { CALL_SETTINGS_CHANGED_EVENT } from "@/lib/ui-events";
 import type { HarnessAdapter } from "@/lib/harness/transport";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
 import { FakeMic } from "@/tests/helpers/fake-call";
@@ -257,13 +258,53 @@ describe("when it is not to be answered any more", () => {
     expect(screen.getByTestId("ring-about").textContent).toBe("The disk is full.");
   });
 
-  it("waits for no answer of the box's for ever", async () => {
+  it("an older question answered late does not bring a ring back", async () => {
     await mountChat();
+    let late!: (answer: Response) => void;
+    doFetch.mockImplementationOnce(() => new Promise((resolve) => { late = resolve; }));
+    await pass(RING_POLL_MS);
+    box.ring = null;
+    act(() => { window.dispatchEvent(new Event(CALL_SETTINGS_CHANGED_EVENT)); });
+    await pass();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await act(async () => { late(Response.json({ enabled: true, ring: RING })); });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("opens the call with the line on the screen when the box's yes arrives without its text", async () => {
+    await mountChat({ ready: true });
+    doFetch.mockResolvedValueOnce(new Response("<", { status: 200 }));
+    fireEvent.click(screen.getByTestId("ring-answer"));
+    await pass();
+    expect(started?.opening).toBe(RING.about);
+  });
+
+  it("waits for no answer of the box's for ever", async () => {
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const stop = new AbortController();
+      setTimeout(() => stop.abort(new DOMException("late", "TimeoutError")), ms);
+      return stop.signal;
+    });
+    await mountChat({ ready: true });
+    const silent = (_url: string, init?: RequestInit) => new Promise<Response>((_, reject) => { init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)); });
+    doFetch.mockImplementationOnce(silent);
+    fireEvent.click(screen.getByTestId("ring-answer"));
+    await pass();
+    // Pressed again while the box is asked: nothing.
     fireEvent.click(screen.getByTestId("ring-later"));
     await pass();
-    const own = doFetch.mock.calls.filter(([url]) => String(url).includes("/call/ring"));
-    expect(own.length).toBeGreaterThan(1);
-    for (const [, init] of own) expect((init as RequestInit).signal).toBeInstanceOf(AbortSignal);
+    expect(replies).toEqual([]);
+    await pass(10_000);
+    expect(getUserMedia).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("ring-later"));
+    await pass();
+    expect(replies).toEqual([{ id: RING.id, reply: "later" }]);
+    // The question what is ringing, too.
+    const before = asked();
+    doFetch.mockImplementationOnce(silent);
+    await pass(RING_POLL_MS + 10_000 + RING_POLL_MS);
+    expect(asked()).toBeGreaterThan(before + 1);
+    vi.mocked(AbortSignal.timeout).mockRestore();
   });
 });
 

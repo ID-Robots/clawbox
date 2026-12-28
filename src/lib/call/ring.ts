@@ -52,7 +52,7 @@ interface Ring {
   overAt: number | null;
   /** The page whose Answer counted: it alone may ask again, or take it back. */
   by?: string;
-  /** `null`: due; `false`: on its way, or not known to have arrived, and never sent again. */
+  /** `null`: due; `false`: on its way, or not known to have arrived, and never sent again: rather no line than the same one twice. */
   inChat: boolean | null;
 }
 
@@ -107,6 +107,8 @@ async function tellInChat(ring: Ring): Promise<void> {
     if (!(await update(ring.id, (held) => (held.inChat === null ? { ...held, inChat: false } : null)))) return;
     const inChat = await putInChat(ring.about);
     if (inChat !== false) await update(ring.id, (held) => ({ ...held, inChat }));
+    // Also with no page open to ask; `settledLog` gives up after a day.
+    if (inChat === null) setTimeout(() => void settledLog().catch(() => { /* the next reader does it */ }), CHAT_RETRY_MS + 250).unref?.();
   } catch { /* the config store said no */ }
 }
 

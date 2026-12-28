@@ -9,7 +9,7 @@ import { DESKTOP_LAYERS } from "@/lib/window-snap";
 
 /**
  * The assistant is ringing the owner: a card at the top of the desktop, the
- * whole screen on a phone. It never takes the focus and no key answers it, so
+ * whole screen on a phone. It never takes the focus, no key of somebody typing answers it, so
  * somebody typing cannot open their microphone by accident. It stands over the
  * notice cards: on a phone they would cover who is calling.
  *

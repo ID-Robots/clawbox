@@ -22,6 +22,7 @@ import { GET as RINGING, POST as RING } from "@/app/setup-api/call/ring/route";
 import { GET as SETTINGS, POST as SAVE } from "@/app/setup-api/call/ring/settings/route";
 import { GET as STATE } from "@/app/setup-api/call/state/route";
 import { callOver, holdCall, resetOpenCalls } from "@/lib/call/open-calls";
+import { spokenTurnFacts } from "@/lib/call/engine";
 import { RING_MS } from "@/lib/call/ring";
 import { DEFAULT_RING_SETTINGS, inQuietHours, type RingSettings } from "@/lib/call/ring-rules";
 
@@ -187,9 +188,8 @@ describe("what comes of it", () => {
     await reply(await ringId(), "later");
     await pass();
     expect(await state()).toMatchObject({ last: { inChat: false } });
+    // Nobody has a page open.
     await pass(61_000);
-    await ringing();
-    await pass();
     expect(inject).toHaveBeenCalledTimes(2);
     expect(await state()).toMatchObject({ last: { inChat: true } });
   });
@@ -229,6 +229,14 @@ describe("whose it is", () => {
     expect(await ring({ kind: "advert" })).toMatchObject({ status: 400 });
     await ring({ about: "The backup\nhas failed." });
     expect(await ringing()).toMatchObject({ about: "The backup has failed." });
+  });
+
+  it("a line full of quotation marks reaches the assistant whole", async () => {
+    allow();
+    await ring({ about: `${'"a\\"'.repeat(28)} failed.` });
+    const { about } = (await ringing())!;
+    expect(about).toMatch(/ failed\.$/);
+    expect(spokenTurnFacts(about)).toMatchObject({ youRangTheOwnerAbout: about });
   });
 
   it("stores settings as they were sent, or not at all", async () => {

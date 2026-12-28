@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 const NO_STORE = { "Cache-Control": "no-store" };
 const refuse = (error: string, code: string, status: number) => NextResponse.json({ error, code }, { status, headers: NO_STORE });
 /** One line, whatever was sent. */
-const line = (value: unknown) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "");
+const line = (value: unknown) => (typeof value === "string" ? value.replace(/[\s\p{Cc}]+/gu, " ").trim() : "");
 
 /** GET /setup-api/call/ring → what is ringing now, for the owner's own pages. `enabled`: whether anything may, so a page knows how often to ask. */
 export async function GET(request: Request) {
@@ -29,7 +29,8 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   if (!verifyAssistantMcpBearer(request.headers.get("authorization"))) return refuse("Only this ClawBox's assistant can ring from here.", "assistant_only", 403);
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-  const about = line(body?.about);
+  // Quoted for the assistant later, in 128 characters: what quoting makes longer would cost the line its end.
+  const about = line(body?.about).replace(/"/g, "'").replace(/\\/g, "/");
   const topic = line(body?.topic);
   if (!about || about.length > RING_REASON_MAX || !topic || topic.length > RING_REASON_MAX || !isRingKind(body?.kind)) return refuse("Invalid ring.", "bad_request", 400);
   return NextResponse.json(await ringOwner({ about, topic, kind: body.kind }), { headers: NO_STORE });

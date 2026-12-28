@@ -66,16 +66,20 @@ export function useIncomingCall({ enabled, onAnswered, onOver }: {
     let timer: ReturnType<typeof setTimeout>;
     // Kept when a request fails: a slower pace could sleep through a whole ring.
     let every = RING_IDLE_POLL_MS;
+    let latest = 0;
     const ask = async () => {
       clearTimeout(timer);
+      const turn = ++latest;
       const before = settled.current;
       try {
         const res = await fetch(RING_PATH, { cache: "no-store", signal: AbortSignal.timeout(PATIENCE_MS) });
         const said = res.ok ? ((await res.json()) as { enabled?: unknown; ring?: IncomingRing | null }) : null;
-        if (gone) return;
+        // A changed setting asks at once: the answer to the question before it is old.
+        if (gone || turn !== latest) return;
         if (said) every = said.enabled === true ? RING_POLL_MS : RING_IDLE_POLL_MS;
         if (said && before === settled.current) show(said.ring ?? null);
       } catch { /* the box is busy: asked again */ }
+      if (turn !== latest) return;
       clearTimeout(timer);
       if (!gone) timer = setTimeout(() => void ask(), every);
     };
@@ -109,7 +113,7 @@ export function useIncomingCall({ enabled, onAnswered, onOver }: {
     setBusy(true);
     unheard.current = null;
     let status = 0;
-    let about = "";
+    let about = ring?.about ?? "";
     try {
       const res = await post(id, said);
       status = res.status;
@@ -128,7 +132,7 @@ export function useIncomingCall({ enabled, onAnswered, onOver }: {
     setRing(null);
     if (status === 200 && said === "answer") handlers.current.onAnswered({ id, about });
     else handlers.current.onOver();
-  }, [id, busy]);
+  }, [id, busy, ring]);
 
   return { ring, busy, reply: (said) => void reply(said) };
 }
