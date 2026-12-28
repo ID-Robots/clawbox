@@ -165,17 +165,29 @@ interface LiveCall {
   cleanups: (() => void)[];
 }
 
+/** For this long after a request to end the call a "bye" is part of it: an assistant's turn may take that long. */
+const REQUEST_STANDS_MS = 30_000;
+
 /**
  * Whether the owner's last words are a goodbye and nothing more, whatever the
  * assistant has said since. Not when they are the first since the page said so
- * (`askedBackAt`): "yes, bye" is the answer to "shall I end the call?".
+ * (`askedBackAt`): "yes, bye" is the answer to "shall I end the call?". And not
+ * when what they said just before asks for the end: "you may disconnect us",
+ * "disconnecting now", "bye!".
  */
 function onlySaidGoodbye({ lines, askedBackAt }: LiveCall): boolean {
-  const to = lines.findLastIndex((line) => line.role === "user") + 1;
-  const from = lines.slice(0, to).findLastIndex((line) => line.role !== "user") + 1;
+  const [from, to] = lastOwnerTurn(lines, lines.length);
   const isAnswer = askedBackAt !== null && from >= askedBackAt
     && !lines.slice(askedBackAt, from).some((line) => line.role === "user");
-  return !isAnswer && saysOnlyGoodbye(lines.slice(from, to).map((line) => line.text).join(" "));
+  const [before, beforeTo] = lastOwnerTurn(lines, from);
+  const justBefore = lines.slice(before, beforeTo).filter((line) => lines[to - 1].at - line.at <= REQUEST_STANDS_MS);
+  return !isAnswer && saysOnlyGoodbye([...justBefore, ...lines.slice(from, to)].map((line) => line.text).join(" "));
+}
+
+/** From where to where the owner spoke last, before line `end`. */
+function lastOwnerTurn(lines: EndedCall["lines"], end: number): [from: number, to: number] {
+  const to = lines.slice(0, end).findLastIndex((line) => line.role === "user") + 1;
+  return [lines.slice(0, to).findLastIndex((line) => line.role !== "user") + 1, to];
 }
 
 export function useCall(options: UseCallOptions): CallControls {
@@ -328,7 +340,7 @@ export function useCall(options: UseCallOptions): CallControls {
     };
 
     const letGo = host.holdLine?.({ callId: uuid(), sessionKey: call.sessionKey }, () => {
-      if (!mine()) return true;
+      if (!mine() || call.leaving) return true;
       if (onlySaidGoodbye(call)) {
         call.askedBackAt = call.lines.length;
         return false;

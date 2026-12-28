@@ -14,13 +14,13 @@ const RETRY_MS = 1_500;
  */
 export function holdCallLine(call: { callId: string; sessionKey: string }, onEndAsked: () => boolean): () => void {
   const over = new AbortController();
-  // `keepalive`: a page that is closing still gets its word out.
+  // `keepalive`: a page that is closing still gets its word out. Resolves to whether the box took it.
   const tell = (stays: boolean) => Promise.resolve(fetch(LIVE_PATH, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ callId: call.callId, ...(stays ? { stays } : {}) }),
     keepalive: true,
-  })).catch(() => { /* the box notices by itself a few seconds later */ });
+  })).then((res) => res.ok).catch(() => false); // the box notices by itself a few seconds later
   void (async () => {
     while (!over.signal.aborted) {
       const askedAt = Date.now();
@@ -30,10 +30,9 @@ export function holdCallLine(call: { callId: string; sessionKey: string }, onEnd
         if (over.signal.aborted) return;
         if (said?.end === true) {
           if (onEndAsked()) return;
-          await tell(true);
-          continue;
-        }
-        if (said && Date.now() - askedAt >= RETRY_MS) continue;
+          // Not taken: the box would ask for the end again at once, and again.
+          if (await tell(true)) continue;
+        } else if (said && Date.now() - askedAt >= RETRY_MS) continue;
       } catch { /* the box is busy, or the call is over */ }
       await new Promise((resolve) => { setTimeout(resolve, RETRY_MS); });
     }

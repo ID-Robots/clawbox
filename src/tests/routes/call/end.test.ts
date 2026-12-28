@@ -67,6 +67,24 @@ describe("ending the call that is up", () => {
     expect(asked.answer).toEqual({ ended: true, already: false });
   });
 
+  it("still reaches the page for a second request when the first has run out of time", async () => {
+    const lost = hold(LAPTOP);
+    await pass();
+    lost.leave();
+    await pass();
+    const first = end();
+    await pass(6_000);
+    const second = end();
+    await pass(CALL_END_WAIT_MS - 6_000);
+    expect(first.answer).toEqual({ ended: false, reason: "not_confirmed" });
+    const back = hold(LAPTOP);
+    await pass();
+    expect(back.answer).toEqual({ end: true });
+    await over(LAPTOP);
+    await pass();
+    expect(second.answer).toEqual({ ended: true, already: false });
+  });
+
   it("does not claim an end the page never confirmed, and does not end the call behind the owner's back later", async () => {
     hold(LAPTOP);
     await pass();
@@ -154,6 +172,31 @@ describe("no call", () => {
     const later = end();
     await pass();
     expect(later.answer).toEqual({ ended: false, reason: "no_call" });
+  });
+});
+
+describe("a call that is over", () => {
+  it("is not brought back by a request of its page that arrives late, whether the box knew of it or not", async () => {
+    hold(LAPTOP);
+    await pass();
+    await over(LAPTOP);
+    await over("call-tablet-1");
+    for (const callId of [LAPTOP, "call-tablet-1"]) {
+      const late = hold(callId);
+      await pass();
+      expect(late.answer).toEqual({ end: false });
+    }
+    const none = end();
+    await pass();
+    expect(none.answer).toEqual({ ended: true, already: true });
+    const next = hold(PHONE);
+    await pass();
+    const asked = end();
+    await pass();
+    expect(next.answer).toEqual({ end: true });
+    await over(PHONE);
+    await pass();
+    expect(asked.answer).toEqual({ ended: true, already: false });
   });
 });
 
