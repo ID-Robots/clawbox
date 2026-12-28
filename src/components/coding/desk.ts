@@ -123,7 +123,7 @@ export function askedAbout(text: string): Asked | null {
   if (text.trim().split(/\s+/).length > 9 || WHY.test(text) || TO_DO.test(text)) return null;
   if (/\b(tokens?|spen[dt]|costs?)\b|(?:^|\P{L})(?:токен|похарч|струва)/iu.test(text)) return "tokens";
   if (/\bwait(s|ing)?\b|\bneeds?\b.*\bme\b|\bdecide\b|(?:^|\P{L})(?:чака|от мен(?!\p{L})|реш[аи])/iu.test(text)) return "waits";
-  if (/\b(working|running|doing|progress|status|going)\b|(?:^|\P{L})(?:(?:работ|прав)(?:и|иш|ите|ят)(?!\p{L})|върви|докъде|напредва)/iu.test(text)) return "works";
+  if (/\b(working|running|doing|progress|status|going|what\s+works)\b|(?:^|\P{L})(?:(?:работ|прав)(?:и|иш|ите|ят)(?!\p{L})|върви|докъде|напредва)/iu.test(text)) return "works";
   if (/\b(ready|review|finished|done)\b|(?:^|\P{L})(?:готов|завърш|свърш|преглед)/iu.test(text)) return "ready";
   return null;
 }
