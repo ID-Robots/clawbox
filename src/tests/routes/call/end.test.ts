@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** GET and POST /setup-api/call/live, the page's side of an open call, and POST /setup-api/call/end, the assistant's. */
@@ -37,7 +38,9 @@ function hold(callId: string, headers: Record<string, string> = {}, sessionKey =
   return asked;
 }
 const over = (callId: string, stays?: true) => POST(new Request("https://box.example/setup-api/call/live", { method: "POST", headers: SITE, body: JSON.stringify({ callId, stays }) }));
-function end(authorization = "Bearer assistant", conversation: string | undefined = "agent:main:main") {
+/** A conversation as OpenClaw's plugin names it. */
+const named = (key: string) => `${crypto.createHmac("sha256", "assistant").update(`call_end ${key}`).digest("hex")} ${key}`;
+function end(authorization = "Bearer assistant", conversation = named("agent:main:main")) {
   const asked = { status: 0, answer: undefined as Record<string, unknown> | undefined };
   void END(new Request("https://box.example/setup-api/call/end", { method: "POST", headers: { host: "box.example", authorization }, body: JSON.stringify({ conversation }) }))
     .then(async (res) => { asked.status = res.status; asked.answer = await res.json(); });
@@ -283,7 +286,7 @@ describe("each person's own call (TASK-4077)", () => {
 
   it("is ended by asking for it, by a user as by the owner, and the other's goes on", async () => {
     const { owners, alices } = await both();
-    const asked = end(undefined, keyOf(ALICE));
+    const asked = end(undefined, named(keyOf(ALICE)));
     await pass();
     expect([alices.answer, owners.answer]).toEqual([{ end: true }, undefined]);
     await over(PHONE);
@@ -297,13 +300,13 @@ describe("each person's own call (TASK-4077)", () => {
   it("is nothing another person's assistant can end or learn of, up or just over", async () => {
     const { owners, alices } = await both();
     for (const key of [keyOf(BOB), `agent:main:clawbox-utab-00112233aabb-bob`]) {
-      const asked = end(undefined, key);
+      const asked = end(undefined, named(key));
       await pass();
       expect(asked.answer).toEqual(NO_CALL);
     }
     await over(PHONE);
     for (const key of [keyOf(BOB), keyOf(ALICE)]) {
-      const asked = end(undefined, key);
+      const asked = end(undefined, named(key));
       await pass();
       expect(asked.answer).toEqual(key === keyOf(ALICE) ? { ended: true, already: true } : NO_CALL);
     }
@@ -332,6 +335,20 @@ describe("each person's own call (TASK-4077)", () => {
     expect(alices.answer).toBeUndefined();
   });
 
+  it.each(["hermes", "openclaw"])("is not ended by naming its conversation, which a model may write (%s)", async (runtime) => {
+    harness.mockReturnValue(runtime);
+    const { owners, alices } = await both();
+    hermesTurns.mockReturnValue(["desktop-user-bob"]);
+    gatewayTurns.mockResolvedValue([keyOf(BOB)]);
+    const bobs = named(keyOf(BOB)).split(" ")[0];
+    for (const forged of [keyOf(ALICE), "desktop-user-alice", "desktop", "agent:main:main", `${bobs} ${keyOf(ALICE)}`, `${"0".repeat(64)} agent:main:main`]) {
+      const asked = end(undefined, forged);
+      await pass();
+      expect(asked.answer, forged).toEqual(NO_CALL);
+    }
+    expect([owners.answer, alices.answer]).toEqual([undefined, undefined]);
+  });
+
   it.each(["hermes", "openclaw"])("without a named conversation (%s) is that of the one person with a turn running, and of nobody when there are two", async (runtime) => {
     harness.mockReturnValue(runtime);
     const main = runtime === "hermes" ? "desktop" : "agent:main:main";
@@ -355,12 +372,14 @@ describe("each person's own call (TASK-4077)", () => {
     expect(owners.answer).toEqual({ end: true });
   });
 
-  it("is not ended when the gateway cannot say who has a turn running", async () => {
+  it("is not ended when the gateway cannot say who has a turn running, or names nobody", async () => {
     const { owners, alices } = await both();
-    gatewayTurns.mockRejectedValue(new Error("down"));
-    const asked = end(undefined, "");
-    await pass();
-    expect(asked.answer).toEqual({ ended: false, reason: "asker_unknown" });
+    gatewayTurns.mockRejectedValueOnce(new Error("down")).mockResolvedValueOnce([]);
+    for (let i = 0; i < 2; i++) {
+      const asked = end(undefined, "");
+      await pass();
+      expect(asked.answer).toEqual({ ended: false, reason: "asker_unknown" });
+    }
     expect([owners.answer, alices.answer]).toEqual([undefined, undefined]);
   });
 });

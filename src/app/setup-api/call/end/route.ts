@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { endCall, type EndCallAnswer } from "@/lib/call/open-calls";
 import { chatKeyUser } from "@/lib/chat-scope";
@@ -14,21 +15,35 @@ const NO_STORE = { "Cache-Control": "no-store" };
 const ACTIVE_SESSIONS_MS = 2_500;
 
 /**
+ * The conversation OpenClaw's plugin named (`signedConversation` in
+ * clawbox-local-lean), proven with the assistant's bearer; null for a name
+ * without that proof, which only the model can have written.
+ */
+function provenConversation(named: unknown, bearer: string): string | null {
+  const [, mark, key] = (typeof named === "string" && /^([0-9a-f]{64}) (.+)$/.exec(named)) || [];
+  if (!mark) return null;
+  const due = crypto.createHmac("sha256", bearer).update(`call_end ${key}`).digest();
+  return crypto.timingSafeEqual(Buffer.from(mark, "hex"), due) ? key : null;
+}
+
+/**
  * Whose assistant asks: a ClawBox user's name, null for the owner, undefined
  * when that is not certain. On OpenClaw the box's plugin names the conversation
- * the tool was called in, over anything the model wrote there. Hermes calls
- * tools without a session, so there, and where the plugin did not run, it is
- * whoever has a turn running: the asking one always is. The owner's channels
- * have none that Hermes' live turns show.
+ * the tool was called in. Hermes calls tools without a session, so there, and
+ * where the plugin did not run, it is whoever has a turn running: the asking
+ * one always is. Only the owner's channels on Hermes have none that shows.
  */
-async function askerOf(conversation: unknown): Promise<string | null | undefined> {
-  if (typeof conversation === "string" && conversation) return chatKeyUser(conversation);
+async function askerOf(named: unknown, bearer: string): Promise<string | null | undefined> {
+  const conversation = provenConversation(named, bearer);
+  if (conversation) return chatKeyUser(conversation);
   try {
-    const keys = (await getActiveHarness()) === "hermes"
+    const hermes = (await getActiveHarness()) === "hermes";
+    const keys = hermes
       ? liveTurnKeys().map((turn) => turn.sessionKey)
       : (await gatewayWsActiveSessions({ timeoutMs: ACTIVE_SESSIONS_MS })).sessionKeys;
     const people = [...new Set(keys.map(chatKeyUser))];
-    return people.length > 1 ? undefined : people[0] ?? null;
+    if (people.length === 1) return people[0];
+    return people.length === 0 && hermes ? null : undefined;
   } catch {
     return undefined;
   }
@@ -43,11 +58,12 @@ async function askerOf(conversation: unknown): Promise<string | null | undefined
  * ever ended: with nobody certain to have asked, none is.
  */
 export async function POST(request: Request) {
-  if (!verifyAssistantMcpBearer(request.headers.get("authorization"))) {
+  const authorization = request.headers.get("authorization") ?? "";
+  if (!verifyAssistantMcpBearer(authorization)) {
     return NextResponse.json({ error: "Only this ClawBox's assistant can end a call from here.", code: "assistant_only" }, { status: 403, headers: NO_STORE });
   }
   const body = (await request.json().catch(() => null)) as { conversation?: unknown } | null;
-  const user = await askerOf(body?.conversation);
+  const user = await askerOf(body?.conversation, authorization.replace(/^Bearer\s+/i, "").trim());
   const answer: EndCallAnswer = user === undefined ? { ended: false, reason: "asker_unknown" } : await endCall(user);
   return NextResponse.json(answer, { headers: NO_STORE });
 }
