@@ -420,6 +420,7 @@ import {
   reviewDecision,
   reviewDecisionKey,
   type DecisionEntry,
+  type KnownDecisionReason,
   type ReviewDecisionReason,
 } from "@/lib/coding-decision-state";
 import { listDecisions, openDecision, supersedeDecisions, supersedeUnactionable } from "@/lib/coding-decisions";
@@ -15501,6 +15502,7 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
       a.state = "passed";
       pushProgress(origin, RUNNER_STEP.acceptancePassed(results.filter((r) => r.result === "pass").length, results.length));
       persist(true);
+      supersedeDecisions({ runId: origin.id, reasons: SETTLED_BY_GOOD_WORK });
       await continueAcceptanceChain(finished, review, deliverable && deliverable.kind !== "pr" ? origin.deliverableCheck : null);
       return;
     }
@@ -15698,6 +15700,14 @@ export function setRunAcceptance(id: string, raw: unknown, source: CodingRunSour
 }
 
 /**
+ * A run's own inbox entries that nobody needs to answer once its checks passed
+ * or it was accepted as it is (TASK-4087): its questions, its stop at the
+ * fix-round cap, its "try again?". Never a review loop's: a merge is still to
+ * be decided.
+ */
+const SETTLED_BY_GOOD_WORK = ["runQuestion", "fixRoundsOut", "deliverableMissing", "finishStepsFailed"] as const satisfies readonly KnownDecisionReason[];
+
+/**
  * Take a run that GAVE UP on its acceptance checks as it is (TASK-4087): the
  * owner's word, or the assistant's with what it checked itself — who may say
  * it for which run is the route's. It ends `completed` with the mark, and its
@@ -15728,6 +15738,7 @@ export function acceptRun(id: string, by: AcceptedAsIs["by"], rawReason: unknown
   run.capWake = null;
   pushProgress(run, RUNNER_STEP.acceptedAsIs(by));
   persist(true);
+  supersedeDecisions({ runId: run.id, reasons: SETTLED_BY_GOOD_WORK });
   console.error(`[coding-agent] ${run.id} accepted as it is by the ${by}, its acceptance checks still failing`);
   return cloneRun(run);
 }

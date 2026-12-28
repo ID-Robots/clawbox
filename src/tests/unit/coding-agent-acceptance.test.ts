@@ -1870,6 +1870,53 @@ describe("accepting a run that gave up on its checks, as it is (TASK-4087)", () 
   });
 });
 
+describe("the inbox entries of a run that is good after all (TASK-4087)", () => {
+  /** What the run asked, what its pull request waits for, and another run's question. */
+  async function ask(id: string): Promise<void> {
+    const { openDecision } = await import("@/lib/coding-decisions");
+    const { reviewDecision, runQuestionDecision } = await import("@/lib/coding-decision-state");
+    openDecision(runQuestionDecision({ runId: id, projectId: "site", text: "Is a 404 right here?" }));
+    openDecision(runQuestionDecision({ runId: "run-other001", projectId: "site", text: "Blue or green?" }));
+    openDecision(reviewDecision({ runId: id, projectId: "site", reason: "reviewHeld", prNumber: 7, base: "main", round: 1, maxRounds: 2 }));
+  }
+  /** Every entry, as `<whose>:<reason>:<how it stands>`. */
+  const inbox = async (id: string) => (await import("@/lib/coding-decisions")).listDecisions({ status: "all" })
+    .map((e) => `${e.runId === id ? "its" : "other"}:${e.reason}:${e.status === "open" ? "open" : e.closedReason}`).sort();
+
+  it("close when its checks pass — its question, nobody else's, and never the merge that is still to decide", async () => {
+    holdChecker(1);
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const { id } = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await vi.waitFor(() => expect(lib.getRun(id)?.acceptance?.checkerRunId).toBeTruthy(), { timeout: 20_000, interval: 10 });
+    await ask(id);
+    releaseChecker(1);
+    expect(await settledForGood(id)).toMatchObject({ status: "completed", acceptance: { state: "passed" } });
+    expect(await inbox(id)).toEqual(["its:reviewHeld:open", "its:runQuestion:superseded", "other:runQuestion:open"]);
+  });
+
+  it("stay when its checks fail, and close when it is accepted: its question and its \"try again?\", never the merge", async () => {
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    checkerAnswers(2, { c1: "pass", c2: "pass" });
+    const { id } = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN, deliverable: { kind: "paths", paths: ["app.js"] } });
+    expect(await settledForGood(id)).toMatchObject({ status: "gave_up" });
+    await ask(id);
+    expect(await inbox(id)).toEqual(["its:deliverableMissing:open", "its:reviewHeld:open", "its:runQuestion:open", "other:runQuestion:open"]);
+    lib.acceptRun(id, "owner", null);
+    expect(await inbox(id)).toEqual(["its:deliverableMissing:superseded", "its:reviewHeld:open", "its:runQuestion:superseded", "other:runQuestion:open"]);
+  });
+
+  it("the stop at the fix-round cap closes when the run is accepted", async () => {
+    writeConfig({ coding_agent_review_rounds: 1 });
+    checkerAnswers(1, { c1: "pass", c2: "fail" });
+    checkerAnswers(2, { c1: "pass", c2: "fail" });
+    const { id } = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await settledForGood(id);
+    expect(await inbox(id)).toEqual(["its:fixRoundsOut:open"]);
+    lib.acceptRun(id, "owner", null);
+    expect(await inbox(id)).toEqual(["its:fixRoundsOut:superseded"]);
+  });
+});
+
 describe("with the project's finish steps (coding-finish-steps.ts)", () => {
   // Passes once the run has written fixed.txt in its folder.
   const FIXED = { id: "custom-fixed", name: "Fixed file", command: "test -f fixed.txt || { echo 'fixed.txt is missing' >&2; exit 1; }", phase: "build" as const, source: "custom" as const, tool: null, enabled: true, detectedCommand: null };
