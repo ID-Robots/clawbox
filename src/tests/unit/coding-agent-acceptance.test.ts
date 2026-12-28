@@ -2027,6 +2027,26 @@ describe("a round no slot is free for (TASK-4084)", () => {
     expect(noticesOf(done.id)).toHaveLength(1);
   });
 
+  it("\"Leave it to me\" said while the assistant's help waits for a slot stays said when that round cannot start (TASK-4088)", async () => {
+    const { run } = await waitingRound();
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    // The same wait, of a run the assistant is helping past its cap.
+    const before = { used: 1, max: 2, bySource: { checker: 1 }, stop: null };
+    fs.writeFileSync(runsFile, JSON.stringify((JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Run[]).map((r) => (r.id !== run.id ? r : {
+      ...r,
+      fixRounds: { used: 2, max: 2, bySource: { checker: 2 }, stop: null },
+      helpRounds: [{ at: 5, open: "c2", guidance: "Mount /health.", outcome: "working" }],
+      queued: { ...r.queued, start: { kind: "round", round: { round: 2, max: 2 }, roundsBefore: before } },
+    }))));
+    await restartWaiting(run.id);
+    lib.leaveCapToOwner(run.id);
+    expect(lib.getRun(run.id)?.fixRounds?.ownerLeft).toBe(true);
+    fs.rmSync(projectDir, { recursive: true, force: true });
+    await lib.pumpRunQueue();
+    const done = await settledForGood(run.id);
+    expect(done).toMatchObject({ status: "gave_up", fixRounds: { ...before, ownerLeft: true } });
+  });
+
   it("a team waits a waiting round out: the run is home only once it is over", async () => {
     const { run } = await waitingRound();
     let home: Run | null = null;
@@ -2319,10 +2339,10 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
   it("the assistant's answer reaches a run that ended its turn while it waited, once; the owner's run is not its to carry on (TASK-4088)", async () => {
     const { POST } = await import("@/app/setup-api/coding-agent/message/route");
     const { ensureMcpRunTokenFile } = await import("@/lib/mcp-token");
-    const answer = (runId: string, bearer = process.env.CLAWBOX_MCP_TOKEN) => POST(new Request("http://127.0.0.1/setup-api/coding-agent/message", {
+    const answer = (runId: string, bearer = process.env.CLAWBOX_MCP_TOKEN, text = "Blue.") => POST(new Request("http://127.0.0.1/setup-api/coding-agent/message", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${bearer}` },
-      body: JSON.stringify({ runId, text: "Blue." }),
+      body: JSON.stringify({ runId, text }),
     }));
     const asked = async (source: "agent" | "owner") => {
       const { id } = await lib.startRun({ task: "build", projectId: "site", source });
@@ -2340,6 +2360,21 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     const next = lib.listRuns().filter((r) => r.resumedFrom === id);
     expect(next).toEqual([expect.objectContaining({ source: "agent", task: expect.stringContaining("Answer to your question, from the assistant:\n\nBlue.") })]);
     await settledForGood(next[0].id);
+
+    // As long as a message may be, it still goes; a start that fails for now is not "not yours to carry on".
+    const long = await asked("agent");
+    const switched = fs.readFileSync(path.join(root, "data", "config.json"), "utf-8");
+    writeConfig({ coding_agent_enabled: false });
+    const failed = await answer(long);
+    expect(failed.ok).toBe(false);
+    expect((await failed.json()).code).not.toBe("answer_refused");
+    expect(lib.getRun(long)?.asks).toMatchObject([{ text: "Which colour?" }]);
+    fs.writeFileSync(path.join(root, "data", "config.json"), switched);
+    const most = "b".repeat(4_000);
+    expect((await answer(long, undefined, most)).status).toBe(200);
+    const [follow] = lib.listRuns().filter((r) => r.resumedFrom === long);
+    expect(follow.task).toBe(most);
+    await settledForGood(follow.id);
 
     const owners = await asked("owner");
     const refused = await answer(owners);

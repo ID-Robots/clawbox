@@ -3373,6 +3373,14 @@ describe("the words", () => {
     expect(text.length).toBeLessThanOrEqual(TEAM_TASK_CHARS);
     expect(text).toContain(`A previous attempt was rejected: ${notes}`);
     for (const c of checks) expect(text).toContain(`- ${c.id} (test): ${c.text}`);
+    // The assistant's guidance at its longest as well (TASK-4088): still inside the limit, all of these whole.
+    const guidance = `${"h".repeat(3_980)} END-OF-GUIDANCE`;
+    const helped = team.workerTask({ ...board, helpRounds: [{ at: 1, open: "c1", guidance, outcome: "working" }] }, task, "/home/clawbox/Projects/site/.clawbox/worktrees/t1-1");
+    expect(helped.length).toBeLessThanOrEqual(TEAM_TASK_CHARS);
+    expect(helped).toContain(`The assistant's guidance for this round: ${guidance}`);
+    expect(helped).toContain(`A previous attempt was rejected: ${notes}`);
+    for (const c of checks) expect(helped).toContain(`- ${c.id} (test): ${c.text}`);
+    expect(helped).toContain("d".repeat(MAX_TASK_DESCRIPTION_CHARS / 2));
   });
 
   it("names files outside a task's hint, folders included, and nothing when there is no hint", () => {

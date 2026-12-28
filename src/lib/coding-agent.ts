@@ -7284,6 +7284,8 @@ function reattach(run: CodingRun, tools: SpawnTools, readable: boolean): void {
   else passOverStream(run, state);
   // What its hook handed over while no server was watching.
   collectInboxReceipts(run, state);
+  // …and what was said before this server had it back: queued for a next start that is not coming.
+  if (state.midTurn) postQueuedToInbox(run, state);
   installExitHook();
   let settled = false;
   const settle = () => {
@@ -14203,6 +14205,7 @@ export async function helpCappedRun(runId: string, guidance: string): Promise<Co
   if (capHelpStarting.has(runId)) throw new CodingAgentError("busy", `Run ${runId} is already going back to work on your help.`);
   capHelpStarting.add(runId);
   try {
+    recallOlderRun(runId);
     return await helpCappedRunOnce(runId, guidance);
   } finally {
     capHelpStarting.delete(runId);
@@ -14350,17 +14353,25 @@ export async function answerEndedRun(runId: string, text: unknown): Promise<Deci
   const run = loadRuns().find((r) => r.id === runId);
   const asks = run?.asks;
   if (!run || !asks?.length || holdsResumableSession(run.status) || !askStands(run)) return null;
-  const message = `Answer to your question, from the assistant:\n\n${normalizeRunMessage(text)}`;
+  const said = normalizeRunMessage(text);
+  const framed = `Answer to your question, from the assistant:\n\n${said}`;
+  // As long as a message may be, it goes without the frame: a turn's task is no longer than that.
+  const message = framed.length > MAX_TASK_CHARS ? said : framed;
   // Off first: a second answer meanwhile starts no second turn.
   run.asks = [];
   persist(true);
-  const told = await tellRun(runId, message, true).catch((err: unknown): DecisionEffectResult => ({ ok: false, detail: err instanceof Error ? err.message : String(err) }));
-  if (told.ok) supersedeDecisions({ runId, reasons: ["runQuestion", "teamQuestion"] });
-  else {
-    const now = loadRuns().find((r) => r.id === runId);
-    if (now) now.asks = [...asks, ...(now.asks ?? [])].slice(-MAX_ASKS);
-    persist(true);
+  let told: DecisionEffectResult | null = null;
+  try {
+    // One that throws could not start just now: its own error, never "not yours to carry on".
+    told = await tellRun(runId, message, true);
+  } finally {
+    if (!told?.ok) {
+      const now = loadRuns().find((r) => r.id === runId);
+      if (now) now.asks = [...asks, ...(now.asks ?? [])].slice(-MAX_ASKS);
+      persist(true);
+    }
   }
+  if (told.ok) supersedeDecisions({ runId, reasons: ["runQuestion", "teamQuestion"] });
   return told;
 }
 
@@ -15966,7 +15977,8 @@ async function fixRoundRefused(origin: CodingRun, finished: CodingRun, failed: R
   a.note = acceptanceNote(`The fix round could not start: ${err instanceof Error ? err.message : String(err)}`);
   if (roundsBefore !== undefined && origin.fixRounds) {
     const at = origin.progress.lastIndexOf(RUNNER_STEP.fixRound(origin.fixRounds.used, origin.fixRounds.max, "checker"));
-    origin.fixRounds = roundsBefore;
+    // "Leave it to me" said while the round waited for a slot stays said.
+    origin.fixRounds = roundsBefore && origin.fixRounds.ownerLeft ? { ...roundsBefore, ownerLeft: true } : roundsBefore;
     if (at >= 0) {
       origin.progress.splice(at, 1);
       origin.progressAt.splice(at, 1);
@@ -20296,8 +20308,8 @@ function folderPresent(directory: string): boolean {
  * (retainRuns). One that gave up is then history like any finished run — its
  * session, evidence and copy stay, and a resume takes it back
  * (recallOlderRun) — unless its settle or a resume is under way, a process it started is
- * still there to be ended, or the assistant is still to be told of its cap
- * stop. Kept for good they filled the live list: 277 of 282 records (TASK-4084).
+ * still there to be ended, or it waits on the assistant (waitsOnAssistant).
+ * Kept for good they filled the live list: 277 of 282 records (TASK-4084).
  */
 function heldOn(r: CodingRun, moves = false): boolean {
   // A run whose finish steps are running is not history either: its record reads `finishing` meanwhile.
@@ -20315,8 +20327,13 @@ function heldOn(r: CodingRun, moves = false): boolean {
   // …nor a queued one, whatever its folder says: its turn settles it, with the
   // reason, and gives back what it claimed (TASK-4006).
   if (r.status === "queued") return true;
-  if (moves && r.status === "gave_up") return settleChains.has(r.id) || store.transitions.has(r.id) || r.leftover === true || (!!r.capWake && !r.capWake.told);
+  if (moves && r.status === "gave_up") return settleChains.has(r.id) || store.transitions.has(r.id) || r.leftover === true || waitsOnAssistant(r);
   return holdsResumableSession(r.status) && (isLive(r.status) || folderPresent(r.directory));
+}
+
+/** Whether a gave-up run still waits on the assistant alone: the sweep that asks the owner when nothing comes (askOwnerWhereUnanswered) reads the live list only. */
+function waitsOnAssistant(r: CodingRun): boolean {
+  return (!!r.capWake && !r.capWake.told) || ((!!(r.capWake && !r.capWake.owner) || !!r.asks?.length) && !runFolderGone(r));
 }
 
 /** The oldest run that is history — see heldOn for what is not, and

@@ -310,6 +310,35 @@ describe("runs that gave up (TASK-4084)", () => {
     expect(history.olderRunIndex().map((e) => e.id)).toEqual(ids.slice(30, 36));
   });
 
+  it("stay listed while they wait on the assistant alone, so the owner is still asked when nothing comes (TASK-4088)", async () => {
+    writeConfig(everything);
+    const at = Date.now();
+    const ids = seedGaveUp(0, 34, (n) => (
+      n === 34 ? { capWake: { at, told: true } }
+        : n === 33 ? { asks: [{ text: "Which branch?", at, told: true }] }
+          // The owner has their card already: nothing waits on the assistant alone.
+          : n === 32 ? { capWake: { at, told: true, owner: true } }
+            // Its folder is gone: there is nothing left to help with.
+            : n === 31 ? { capWake: { at, told: true }, directory: path.join(base, "gone"), worktree: null }
+              : {}));
+    const made = await draft();
+    expect(listed()).toEqual([made.id, ...ids.slice(0, 30), ids[33], ids[34]]);
+    expect(history.olderRunIndex().map((e) => e.id)).toEqual(ids.slice(30, 33));
+  });
+
+  it("the assistant's help reaches a moved one that stopped at its cap: fresh fix rounds, as on the live list (TASK-4088)", async () => {
+    readyDevice();
+    writeConfig({ ...ready, ...everything, coding_agent_review_rounds: 2 });
+    const stop = { source: "checker", rounds: 2, max: 2, openPoint: "GET /health answers 200", at: 5 };
+    const ids = seedLive(0, 34, { status: "gave_up", resumable: true, fixRounds: { used: 2, max: 2, bySource: { checker: 2 }, stop } });
+    await draft();
+    expect(fs.existsSync(olderFile(ids[34]))).toBe(true);
+    const helped = await lib.helpCappedRun(ids[34], "Mount /health.");
+    expect(helped).toMatchObject({ id: ids[34], status: "running", fixRounds: { used: 1, max: 2, stop: null } });
+    expect(helped.helpRounds).toMatchObject([{ guidance: "Mount /health.", open: "GET /health answers 200." }]);
+    await lib.waitForRun(ids[34], 15_000);
+  });
+
   it("one that could not be written to the older history stays listed, with everything it has", async () => {
     writeConfig(everything);
     const ids = seedGaveUp(0, 31);
