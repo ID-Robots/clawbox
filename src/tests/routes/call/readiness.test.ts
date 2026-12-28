@@ -328,14 +328,14 @@ describe("readiness", () => {
     const tell = (body: unknown, origin = "https://box.example") => POST_WHY(new Request("https://box.example/setup-api/call/readiness", {
       method: "POST", headers: { host: "box.example", origin }, body: JSON.stringify(body),
     }));
-    expect((await tell({ why: "connection", detail: "offer 502 (503)" })).status).toBe(200);
+    expect((await tell({ why: "connection", detail: "offer 502" })).status).toBe(200);
     expect((await tell({ why: "connection", detail: "session agent:main:main ek_secret" })).status).toBe(200);
     expect((await tell({ why: "ek_secret" })).status).toBe(400);
     expect((await tell({ why: "connection" }, "https://evil.example")).status).toBe(403);
     owner.mockResolvedValue(false);
     expect((await tell({ why: "connection" })).status).toBe(403);
     const line = "[setup-api/call] Automatic placed a simple call, live is supported here: connection";
-    expect(warn.mock.calls).toEqual([[`${line} (offer 502 (503))`], [line]]);
+    expect(warn.mock.calls).toEqual([[`${line} (offer 502)`], [line]]);
     warn.mockRestore();
   });
 

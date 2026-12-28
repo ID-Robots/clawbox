@@ -431,7 +431,7 @@ describe("on Automatic, a live call that does not connect", () => {
     ["an engine chosen by name", refused(502), { automatic: undefined }, "network"],
     ["a refused sign-in", refused(403, "ChatGPT authentication failed"), {}, "auth_failed"],
     ["a used-up limit", refused(429), {}, "busy"],
-    ["a used-up limit behind the gateway's 502", refused(502, "GPT-Live call creation failed (429)"), {}, "network"],
+    ["whatever the provider refused: the gateway has one answer for it all", refused(502, "OpenAI GPT-Live transport failed"), {}, "network"],
     ["live calls switched off on another page", refused(409, '{"code":"engine_off"}'), {}, "no_engine"],
   ])("ends at once for %s", async (_why, answer, now, code) => {
     answerOffer = answer;
@@ -459,6 +459,18 @@ describe("on Automatic, a live call that does not connect", () => {
     expect(liveTracks()).toHaveLength(phase === "error" ? 0 : 1);
     await pass(1_000);
     expect(call.opened()).toBe(phase === "error" ? 0 : 1);
+  });
+
+  it("ends at once when the gateway says so before the offer is answered", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const call = rig();
+    await call.press();
+    const say = (type: string, message?: string) => call.socket.frame("talk.event", { voiceSessionId: "vs-1", talkEvent: { type, payload: { message } } });
+    act(() => { say("session.error", "OpenAI GPT-Live transport failed"); say("session.closed"); });
+    expect(liveTracks()).toHaveLength(0);
+    expect(call.result.current.failure?.code).toBe("network");
+    await pass(CALL_CONNECT_TIMEOUT_MS);
+    expect([call.opened(), call.leftOpen()]).toEqual([1, 0]);
   });
 
   it("hung up between two tries: no call, microphone or session comes after it", async () => {
