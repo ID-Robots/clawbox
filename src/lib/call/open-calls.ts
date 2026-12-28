@@ -69,6 +69,7 @@ function openCalls(user: string | null): OpenCall[] {
 
 /** Whether that person has a call up. */
 export const hasOpenCall = (user: string | null): boolean => openCalls(user).length > 0;
+export const lastCallOverAt = (user: string | null): number | null => book.overAt.get(user) ?? null;
 
 /** The page's word that its call is up. Resolves when the call should end, or after `waitMs` for the page to ask again. */
 export function holdCall(callId: string, sessionKey: string, user: string | null, signal: AbortSignal, waitMs = CALL_HOLD_MS): Promise<{ end: boolean }> {

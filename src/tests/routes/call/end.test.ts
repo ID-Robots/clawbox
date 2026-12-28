@@ -37,7 +37,7 @@ function hold(callId: string, headers: Record<string, string> = {}, sessionKey =
     .then(async (res) => { asked.answer = await res.json(); });
   return asked;
 }
-const over = (callId: string, stays?: true) => POST(new Request("https://box.example/setup-api/call/live", { method: "POST", headers: SITE, body: JSON.stringify({ callId, stays }) }));
+const over = (callId: string, stays?: unknown) => POST(new Request("https://box.example/setup-api/call/live", { method: "POST", headers: SITE, body: JSON.stringify({ callId, stays }) }));
 /** A conversation as OpenClaw's plugin names it. */
 const named = (key: string) => `${crypto.createHmac("sha256", "assistant").update(`call_end ${key}`).digest("hex")} ${key}`;
 function end(authorization = "Bearer assistant", conversation = named("agent:main:main")) {
@@ -72,6 +72,16 @@ describe("ending the call that is up", () => {
     await over(LAPTOP);
     await pass();
     expect(asked.answer).toEqual({ ended: true, already: false });
+  });
+
+  it("takes nothing but the page's plain word for the end", async () => {
+    hold(LAPTOP);
+    await pass();
+    const asked = end();
+    await pass();
+    for (const stays of ["true", false, null, 1]) expect((await over(LAPTOP, stays)).status).toBe(400);
+    await pass();
+    expect(asked.answer).toBeUndefined();
   });
 
   it("reaches a page that is between two requests with its next one", async () => {

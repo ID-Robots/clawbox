@@ -510,6 +510,13 @@ export async function register() {
     console.error('[instrumentation] Could not load ClawKeep scheduler:', err instanceof Error ? err.message : err)
   }
   try {
+    // What the assistant rang about before a restart may still be due in the owner's chat.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require('./lib/call/ring').armRingsLeftBehind()
+  } catch (err) {
+    console.error('[instrumentation] Could not look for calls left behind:', err instanceof Error ? err.message : err)
+  }
+  try {
     // Old chat transcripts. Age is the only thing left to bound here -- the
     // per-conversation caps already decide how big any ONE of them gets, so
     // what accumulates is stale ones. Boot is the right moment because these

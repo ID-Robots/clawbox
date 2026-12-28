@@ -53,6 +53,8 @@ export async function POST(request: Request) {
   if (principal instanceof NextResponse) return principal;
   const body = (await request.json().catch(() => null)) as { callId?: unknown; stays?: unknown } | null;
   if (typeof body?.callId !== "string" || !CALL_ID_RE.test(body.callId)) return badRequest();
+  // Anything but a plain yes must not pass for "it is over, the microphone is off".
+  if (body.stays !== undefined && body.stays !== true) return badRequest();
   if (body.stays === true) callStays(body.callId, userOf(principal));
   else callOver(body.callId, userOf(principal));
   return NextResponse.json({ ok: true }, { headers: NO_STORE });

@@ -75,7 +75,7 @@ function mountChat(overrides: Partial<ChatCallOptions> = {}, messages: ChatMessa
   const request = async (method: string, params: unknown) => (method === "chat.history" ? { messages: chat.history } : gateway.request(method, params));
   function Chat({ activeKey }: { activeKey: string }) {
     const call = useChatCall({
-      mayCall: true, ready: true, activeKey, messages, adapter: {} as HarnessAdapter,
+      mayCall: true, isOwner: true, ready: true, activeKey, messages, adapter: {} as HarnessAdapter,
       sessionKey: () => chat.active, socket: () => socket as unknown as WebSocket, request, reload: () => {}, scrollToBottom: () => {}, ...overrides,
     });
     return (

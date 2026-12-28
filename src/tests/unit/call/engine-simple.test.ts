@@ -66,7 +66,7 @@ function rig({ gateway = false }: { gateway?: boolean } = {}) {
   };
   return {
     engine, events, turns, recordings, played, requests, settledTurns, socket, mic, hear, flush,
-    start: () => engine.start({ sessionKey: KEY, mic: mic as unknown as MediaStream, output: {} as HTMLAudioElement, signal: new AbortController().signal, on: (event) => events.push(event) }),
+    start: (opening?: string) => engine.start({ opening, sessionKey: KEY, mic: mic as unknown as MediaStream, output: {} as HTMLAudioElement, signal: new AbortController().signal, on: (event) => events.push(event) }),
     /** The owner says something, whole: 1 s of voice and the pause after it. */
     say: async (text: string) => { heard.push(text); await hear(QUIET, 1_200); await hear(LOUD, 1_000); await hear(QUIET, 800); },
     answerWith: (next: typeof reply) => { reply = next; },
@@ -319,6 +319,42 @@ it("cuts an answer where a voice would breathe, short ones together", () => {
   ]);
   expect(spokenSentences("")).toEqual([]);
   expect(spokenSentences("One line\nand another")).toEqual(["One line and another"]);
+});
+
+describe("a call the assistant rang for", () => {
+  it("opens with what it was about, listens to nobody meanwhile, and then hears the owner", async () => {
+    const call = rig();
+    await call.start("The backup has failed twice.");
+    await call.flush();
+    expect(call.events).toContainEqual({ t: "greeting", spoken: true });
+    expect(call.spoken()).toMatchObject([{ text: "The backup has failed twice.", purpose: "call" }]);
+    expect(call.said()).toEqual(["assistant: The backup has failed twice."]);
+    expect(call.states()).toEqual(["listening", "working", "speaking"]);
+    call.played[0].end();
+    await call.flush();
+    expect(call.states().at(-1)).toBe("listening");
+    expect(call.turns).toEqual([]);
+    await call.say("What do I do?");
+    expect(call.turns.map(({ text }) => text)).toEqual(["What do I do?"]);
+  });
+
+  it("lets the owner talk over it", async () => {
+    const call = rig();
+    await call.start("The backup has failed twice.");
+    await call.flush();
+    await call.say("I know. Try it again.");
+    expect(call.played[0].stopped).toBe(true);
+    expect(call.turns.map(({ text }) => text)).toEqual(["I know. Try it again."]);
+  });
+
+  it("listens all the same when the voice cannot say it", async () => {
+    const call = rig();
+    call.failWith(503);
+    await call.start("The backup has failed twice.");
+    await call.flush();
+    expect(call.states().at(-1)).toBe("listening");
+    expect(call.events.some((event) => event.t === "error")).toBe(false);
+  });
 });
 
 describe("the goodbye", () => {

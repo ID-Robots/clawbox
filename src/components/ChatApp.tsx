@@ -215,6 +215,8 @@ const COMPOSER_OPTIONS_ID = 'chatapp-composer-options'
 
 /** The coding cards' poll here: no desktop ring tells this page of a run, so it keeps the slow idle beat (TASK-3060). */
 const CHAT_APP_CARD_OPTIONS = { idlePoll: true } as const
+/** The assistant's call is answered in this chat, which is the page itself: there is nothing to open. */
+const alreadyOpen = () => {}
 
 function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhoneChromeHiddenChange, replySuggestions }: ChatAppProps) {
   const { t, locale } = useT()
@@ -2231,15 +2233,19 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // a live connection this page is always on the person's own main thread.
   const chatCall = useChatCall({
     mayCall: mayCallFrom(viewer, chatUser),
+    isOwner: viewer?.isOwner === true && chatUser === null,
     ready: harnessLoaded && status === 'connected',
     activeKey: caps.hasLiveConnection ? boundSessionKey : defaultTranscriptKeyFor(chatUser ? { username: chatUser, isOwner: false } : null),
     messages,
     adapter,
     sessionKey: () => sessionKeyRef.current,
+    // This page shows no other.
+    isMain: () => true,
     socket: () => wsRef.current,
     request: wsRequest,
     reload: () => { void loadHistory() },
     scrollToBottom,
+    openToAnswer: alreadyOpen,
   })
 
   // Bring the transport up, GATED ON THE HARNESS RESOLVING. Connecting before

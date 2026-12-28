@@ -332,18 +332,18 @@ export function withTurnNote(toolName, params, call) {
   return { ...params, [TURN_NOTE_PARAM]: call, ...(nested ? { args: { ...params.args, [TURN_NOTE_PARAM]: call } } : {}) };
 }
 
-/** The tool that ends a voice call, as the ClawBox MCP server names it. */
-const CALL_END_TOOL = /(?:^|__)call_end$/;
+/** The tools about voice calls, as the ClawBox MCP server names them. */
+const CALL_TOOL = /(?:^|__)call_(?:end|ring|state)$/;
 
 /**
- * A call to `call_end` with the conversation it is made in, set like the run
+ * A call to one of them with the conversation it is made in, set like the run
  * tool's note over whatever the model wrote there; null for any other call.
- * The box ends only that person's own voice call (TASK-4077), and believes the
- * name only with what `sign` puts before it: a model can write any name.
+ * The box ends only that person's own voice call, and rings and tells of rings
+ * for the owner alone (TASK-4077); it believes the name only with what `sign` puts before it: a model can write any name.
  */
 export function withConversation(toolName, params, sessionKey, sign) {
   const call = params && typeof params === "object" ? params : {};
-  if (!CALL_END_TOOL.test(String(toolName)) && !CALL_END_TOOL.test(String(call.id))) return null;
+  if (!CALL_TOOL.test(String(toolName)) && !CALL_TOOL.test(String(call.id))) return null;
   const conversation = typeof sessionKey === "string" && sessionKey ? sign(sessionKey) : "";
   const nested = call.args && typeof call.args === "object" && !Array.isArray(call.args);
   return { ...call, conversation, ...(nested ? { args: { ...call.args, conversation } } : {}) };
