@@ -102,9 +102,9 @@ async function signInStands(): Promise<boolean> {
     const providers = Array.isArray(status.providers) ? (status.providers as { provider?: string; profiles?: { type?: string; status?: string }[] }[]) : [];
     return providers.some((one) => one.provider === CALL_LIVE_PROVIDER
       && one.profiles?.some((profile) => profile.type === "oauth" && (profile.status === "ok" || profile.status === "expiring")));
-  } catch {
-    // Not up far enough to say: neither was the catalog.
-    return true;
+  } catch (err) {
+    // Not up far enough to say: neither was the catalog. Any other refusal is there to stay.
+    return !(err instanceof GatewayRpcError) || err.code === "UNAVAILABLE";
   }
 }
 

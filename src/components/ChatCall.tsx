@@ -140,7 +140,8 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
         known = now ?? held;
         if (!known) return null;
         // Automatic, about to place a simple call for a reason that may pass: the box is asked again first.
-        const again = liveMayReturn(known.liveMissing) && (known.engine ?? onButton) !== "openclaw-live";
+        // Or about to refuse the call: a box without a simple engine has nothing else to offer.
+        const again = liveMayReturn(known.liveMissing) && (known.engine ?? (known.reason ? null : onButton)) !== "openclaw-live";
         if (!again || Date.now() + CALL_LIVE_AGAIN_EVERY_MS >= until) break;
         await new Promise((resolve) => { setTimeout(resolve, CALL_LIVE_AGAIN_EVERY_MS); });
         if (signal.aborted) return null;

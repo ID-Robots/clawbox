@@ -309,6 +309,10 @@ describe("readiness", () => {
     vi.setSystemTime(Date.now() + 30_000);
     await ask();
     expect(asked("talk.catalog")).toHaveLength(2);
+    // A gateway that does not know the question will not know it in a second either.
+    resetCallReadinessCache();
+    authStatus = () => { throw new GatewayRpcError("unknown method: models.authStatus", "INVALID_REQUEST"); };
+    expect(await (await ask()).json()).toMatchObject({ engine: "simple", liveMissing: "no_chatgpt" });
   });
 
   it("names the local-only lock, and says nothing for Hermes or an engine chosen by name", async () => {

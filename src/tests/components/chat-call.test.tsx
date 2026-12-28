@@ -509,6 +509,21 @@ describe("on Automatic, a live check that said no at the press", () => {
     expect(told()).toEqual(lines);
   });
 
+  it("is asked again on a box without a simple engine too, and the call is refused only when it never recovers", async () => {
+    const none = { engine: null, reason: "no_engine" as const, available: { "openclaw-live": false, simple: false }, liveMissing: "gateway_unreachable" as const };
+    const chat = await press(none, {});
+    expect(screen.getByTestId("call-card").dataset.phase).toBe("connecting");
+    readiness = {};
+    await pass(1_000);
+    expect(status()).toBe("Say hello");
+    expect(chat.gateway.of("talk.client.create")).toHaveLength(1);
+    cleanup();
+    await press(none, {});
+    await pass(10_000);
+    expect(screen.getByTestId("call-card").dataset.phase).toBe("error");
+    expect(told()).toEqual([]);
+  });
+
   it("that the box did not answer at all goes by what the button knew: asked again, then live", async () => {
     await press(null, { ...SIMPLE, liveMissing: "no_chatgpt" });
     expect(status()).toBe("Listening");
