@@ -6807,7 +6807,7 @@ step_hermes_install() {
     # is still running here. The 30 s bound is on the wait for the lock only,
     # never on the write; a lock that stays busy leaves the write to the unit.
     runuser -u "$CLAWBOX_USER" -- env HOME="$CLAWBOX_HOME" \
-      flock -w 30 "$CLAWBOX_HOME/.hermes/config.yaml.lock" \
+      flock -w 30 "$CLAWBOX_HOME/.hermes/config.yaml.clawbox.lock" \
       "$CLAWBOX_HOME/.local/bin/hermes" config set dashboard.sessions legacy >/dev/null 2>&1 \
       || echo "  Warning: could not set dashboard.sessions to legacy; the dashboard unit sets it on its next start" >&2
     hermes_dashboard_restart_after_install
