@@ -22,7 +22,7 @@ function hold(callId: string, headers: Record<string, string> = {}) {
     .then(async (res) => { asked.answer = await res.json(); });
   return asked;
 }
-const over = (callId: string, stays?: true) => POST(new Request("https://box.example/setup-api/call/live", { method: "POST", headers: SITE, body: JSON.stringify({ callId, stays }) }));
+const over = (callId: string, stays?: unknown) => POST(new Request("https://box.example/setup-api/call/live", { method: "POST", headers: SITE, body: JSON.stringify({ callId, stays }) }));
 function end(authorization = "Bearer assistant") {
   const asked = { status: 0, answer: undefined as Record<string, unknown> | undefined };
   void END(new Request("https://box.example/setup-api/call/end", { method: "POST", headers: { host: "box.example", authorization }, body: "{}" }))
@@ -51,6 +51,16 @@ describe("ending the call that is up", () => {
     await over(LAPTOP);
     await pass();
     expect(asked.answer).toEqual({ ended: true, already: false });
+  });
+
+  it("takes nothing but the page's plain word for the end", async () => {
+    hold(LAPTOP);
+    await pass();
+    const asked = end();
+    await pass();
+    for (const stays of ["true", false, null, 1]) expect((await over(LAPTOP, stays)).status).toBe(400);
+    await pass();
+    expect(asked.answer).toBeUndefined();
   });
 
   it("reaches a page that is between two requests with its next one", async () => {

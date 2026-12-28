@@ -65,6 +65,8 @@ export interface CallHost {
    * when the call goes on.
    */
   holdLine?(call: { callId: string; sessionKey: string }, onEndAsked: () => boolean): () => void;
+  /** Whether it is the owner's main conversation, where the box itself puts what the assistant rang about. */
+  isMain?(sessionKey: string): boolean;
   /** A turn the call sent has settled in `sessionKey`. */
   onTurnSettled?(sessionKey: string): void;
   onEnded(call: EndedCall): void;
@@ -98,8 +100,11 @@ export interface CallControls {
   sayHello: boolean;
   /** The last failure, until the owner closes it or calls again: 1.5 s is no time to read a sentence. */
   failure: { code: CallErrorCode; detail?: string } | null;
+  /** What the assistant rang about, while the call it was answered with is up. */
+  about: string | null;
   dismissFailure(): void;
-  start(): void;
+  /** `about`: the owner has answered a call of the assistant's, which was about this. */
+  start(about?: string): void;
   hangUp(): void;
   /** That conversation is being deleted: a call placed in it ends, any other goes on. */
   hangUpIn(sessionKey: string): void;
@@ -199,6 +204,7 @@ export function useCall(options: UseCallOptions): CallControls {
   const [fullDuplex, setFullDuplex] = useState(true);
   const [sayHello, setSayHello] = useState(false);
   const [failure, setFailure] = useState<CallControls["failure"]>(null);
+  const [about, setAbout] = useState<string | null>(null);
   const callRef = useRef<LiveCall | null>(null);
   const phaseRef = useRef(state.phase);
   const optionsRef = useRef(options);
@@ -211,6 +217,7 @@ export function useCall(options: UseCallOptions): CallControls {
     const call = callRef.current;
     if (!call) return;
     callRef.current = null;
+    setAbout(null);
     // The order is the contract: the microphone, the line, the sound, and only
     // then the goodbye to the gateway, which `stop` sends and nothing waits for.
     for (const track of call.mic?.getTracks() ?? []) track.stop();
@@ -270,7 +277,7 @@ export function useCall(options: UseCallOptions): CallControls {
     dispatch({ type: "fail", at, code });
   }, []);
 
-  const start = useCallback(() => {
+  const start = useCallback((rangAbout?: string) => {
     if (callRef.current || phaseRef.current !== "idle") return;
     const { allowed, engine: engineId, reason, host, voice, createEngine } = optionsRef.current;
     if (!allowed) return;
@@ -280,6 +287,7 @@ export function useCall(options: UseCallOptions): CallControls {
     if (typeof navigator.mediaDevices?.getUserMedia !== "function") { refuse("mic_denied"); return; }
     const line = claimCallLine();
     if (!line) { refuse("busy"); return; }
+    setAbout(rangAbout ?? null);
 
     const startedAt = Date.now();
     const output = new Audio();
@@ -392,16 +400,23 @@ export function useCall(options: UseCallOptions): CallControls {
           call.cleanups.push(() => socket.removeEventListener("close", onLost));
         }
         const gateway = socket ? gatewayFromSocket(socket, (method, params) => host.request(method, params)) : null;
+        let untold = rangAbout;
         const built = (createEngine ?? defaultEngine)(call.engineId, {
           gateway,
           voice: now?.voice ?? voice,
           host: {
             ...host,
-            sendTurn: (turn) => host.sendTurn({ ...turn, clears: now?.clears }).catch((err: unknown) => {
-              // Another window or device cleared the conversation: THIS call is over, not one placed since.
-              if (err instanceof HarnessError && err.code === "cleared") stopIf({ reason: "hangup" });
-              throw err;
-            }),
+            sendTurn: (turn) => {
+              const first = untold ? { rangAbout: untold } : {};
+              untold = undefined;
+              return host.sendTurn({ ...turn, clears: now?.clears, ...first }).catch((err: unknown) => {
+                // Not told after all: the next turn says it.
+                untold ??= first.rangAbout;
+                // Another window or device cleared the conversation: THIS call is over, not one placed since.
+                if (err instanceof HarnessError && err.code === "cleared") stopIf({ reason: "hangup" });
+                throw err;
+              });
+            },
           },
         });
         call.engine = built;
@@ -413,6 +428,8 @@ export function useCall(options: UseCallOptions): CallControls {
           mic,
           output,
           signal: call.abort.signal,
+          opening: rangAbout,
+          openingInChat: host.isMain?.(call.sessionKey),
           on: (event) => {
             // The engine says "listening" a moment before `start` resolves;
             // the phases leave `connecting` through `ready` alone.
@@ -494,9 +511,9 @@ export function useCall(options: UseCallOptions): CallControls {
 
   return useMemo(
     () => ({
-      state, engine, fullDuplex, sayHello, failure,
+      state, engine, fullDuplex, sayHello, failure, about,
       dismissFailure, start, hangUp, hangUpIn, toggleMute, setMinimised, interrupt, outputLevel, output,
     }),
-    [state, engine, fullDuplex, sayHello, failure, dismissFailure, start, hangUp, hangUpIn, toggleMute, setMinimised, interrupt, outputLevel, output],
+    [state, engine, fullDuplex, sayHello, failure, about, dismissFailure, start, hangUp, hangUpIn, toggleMute, setMinimised, interrupt, outputLevel, output],
   );
 }

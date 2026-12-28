@@ -169,10 +169,10 @@ describe("a turn whose answer the page speaks itself", () => {
   it("says so to the box, and no other turn does", async () => {
     const { adapter, calls } = makeAdapter(() => json({ text: "ok", sessionId: SESSION }));
     await adapter.sendTurn({ text: "typed", attachments: [], idempotencyKey: "turn-1" });
-    await adapter.sendTurn({ text: "said in a call", attachments: [], idempotencyKey: "turn-2", callerSpeaks: true });
+    await adapter.sendTurn({ text: "said in a call", attachments: [], idempotencyKey: "turn-2", callerSpeaks: true, rangAbout: "The backup has failed." });
     const [typed, said] = calls.filter((c) => c.method === "POST").map((c) => c.body);
     expect(typed).not.toHaveProperty("callerSpeaks");
-    expect(said).toMatchObject({ callerSpeaks: true });
+    expect(said).toMatchObject({ callerSpeaks: true, rangAbout: "The backup has failed." });
   });
 });
 

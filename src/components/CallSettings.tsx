@@ -3,6 +3,7 @@
 import { useState, useSyncExternalStore } from "react";
 import { CALL_ENGINE_NAMES } from "@/components/CallEndedCard";
 import { CALL_ERROR_TEXTS } from "@/components/CallParts";
+import CallRingSettings from "@/components/CallRingSettings";
 import WakeWordSettings from "@/components/WakeWordSettings";
 import { Note, Pad, Row, Section, Select, Status } from "@/components/kit";
 import { useCallReadiness } from "@/hooks/useCallReadiness";
@@ -100,6 +101,7 @@ export default function CallSettings() {
         {insecure && <p data-testid="call-insecure" className="k-small">{tr(...CALL_ERROR_TEXTS.insecure)}</p>}
         {unsaved && <Note tone="bad">{tr("call.settings.saveFailed", "That could not be saved. Try again.")}</Note>}
       </Pad>
+      <CallRingSettings />
       <WakeWordSettings insecure={insecure} />
     </Section>
   );
