@@ -16,6 +16,7 @@ import type { ChatControl } from "@/components/ChatPopup";
 import type { WindowAsk } from "@/components/ChromeWindow";
 import { deskScreens, screenAt, screenForRect, type DeskRect, type DeskScreen } from "@/lib/desktop-screens";
 import { parsePlace, parseSize, type Box, type DesktopCommand, type DesktopLook, type DesktopResult, type Place, type RefusalCode } from "@/lib/desktop-command";
+import { endIdleTerminalSessions } from "@/lib/terminal-sessions";
 import { unsavedIn } from "@/lib/unsaved-work";
 import { edgeGap, getSnapRect, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, workArea, type SnapZone } from "@/lib/window-snap";
 
@@ -36,7 +37,7 @@ export interface DeskWindow {
   /** The last `askWindow` the window has carried out. */
   askDone?: number;
   /** A Terminal's tabs, each a session on the box that ends with the window. */
-  terminal?: { tabs: unknown[] };
+  terminal?: { tabs: { session?: string }[] };
 }
 
 export interface DeskControls {
@@ -478,6 +479,8 @@ function windowNow(win: DeskWindow): string {
   return `${win.title} stands ${rect ? shown(rect) : "on the desktop"}${where}.`;
 }
 
+const stillRuns = (win: DeskWindow) => new Refusal("unsaved", `Something may still be running in ${win.title}, and it would end with the window, so it was not closed. The user closes it themselves.`);
+
 /**
  * Refuses when putting the window away would lose something of the owner's. A
  * Terminal may be minimized: its shell is a session on the box that goes on,
@@ -495,9 +498,7 @@ async function mayPutAway(win: DeskWindow, closing: boolean): Promise<void> {
   if (holds === "unseen") {
     throw new Refusal("unsaved", `The user has been in ${win.title}, and whether something in there is unsaved cannot be seen from the desktop, so it was not ${closing ? "closed" : "minimized"}. The user puts the window away themselves.`);
   }
-  if (holds === "program" && closing) {
-    throw new Refusal("unsaved", `Something may still be running in ${win.title}, and it would end with the window, so it was not closed. The user closes it themselves.`);
-  }
+  if (holds === "program" && closing) throw stillRuns(win);
   if (holds === "prompt" && closing) {
     throw new Refusal("unsaved", `${win.title} may hold words typed at its prompt and not sent, and they would be lost with the window, so it was not closed. The user sends or clears them, or closes it themselves.`);
   }
@@ -617,6 +618,17 @@ async function close(win: DeskWindow, read: () => DeskControls): Promise<string>
     return "That chat window is closed. Its tab is still in the chat.";
   }
   await mayPutAway(win, true);
+  // A Terminal's shells end before its window goes, by the box's own check: another device may be typing in them.
+  const sessions = () => (again(read, win.id)?.terminal?.tabs ?? []).map((tab) => tab.session);
+  const asked = sessions();
+  if (asked.length > 0) {
+    const ended = await endIdleTerminalSessions(asked);
+    if (ended === null) throw new Refusal("not_possible", `The box did not say whether the shells in ${win.title} were ended, so its window was left open. Whether they still run is not known.`);
+    if (!ended) throw stillRuns(win);
+    if (sessions().some((session) => !asked.includes(session))) {
+      throw new Refusal("not_possible", `A new tab was opened in ${win.title} meanwhile, so its window was left open. The shells it had were idle and have ended.`);
+    }
+  }
   read().closeWindow(win.id);
   if (!await until(() => !again(read, win.id))) throw new Refusal("not_possible", `${win.title} did not close.`);
   return `${win.title} is closed.`;

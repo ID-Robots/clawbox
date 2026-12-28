@@ -38,6 +38,11 @@
  *   `end=<id>`          — the owner closed the window or the tab by hand: the
  *                         shell is killed and the session forgotten
  *                         (`{ type: "ended" }`, or `gone` for an unknown id).
+ *   `end-idle=<id>:<n>,…` — the assistant closes a window (TASK-4062): all its
+ *                         sessions end together, or none. `n` is the `inputs` of
+ *                         the `foreground` answer the page went by: one more
+ *                         since, or anything in front but a shell at an empty
+ *                         prompt, and it is `{ type: "busy" }`.
  *
  * A session another page is still attached to keeps both: output goes to every
  * attached client, input comes from any of them.
@@ -173,6 +178,7 @@ export function unsentAfter({ words, literal }, data) {
  * @property {Set<SessionClient>} clients
  * @property {Scrollback} scrollback
  * @property {Prompt} prompt                       after every client's input
+ * @property {number} inputs                       how many inputs the shell was sent, by any client
  * @property {{ code: number } | null} exited
  * @property {number} createdAt
  * @property {number | null} detachedAt
@@ -285,6 +291,7 @@ export function createSessionRegistry(opts = {}) {
         clients: new Set(),
         scrollback: new Scrollback(scrollbackChars),
         prompt: { words: false, literal: false },
+        inputs: 0,
         exited: null,
         createdAt: now(),
         detachedAt: null,
@@ -428,6 +435,28 @@ export function handleConnection(registry, ws, { owner, params, spawn, log = () 
     return;
   }
 
+  const endIdle = params.get("end-idle");
+  if (endIdle !== null) {
+    const asked = endIdle.split(",").flatMap((one) => {
+      const [id, inputs] = one.split(":");
+      const session = SESSION_ID_RE.test(id) ? registry.get(id, owner) : null;
+      // One that is gone or has ended has nothing to lose.
+      return session ? [{ session, inputs }] : [];
+    });
+    // Nothing is awaited from here to the last kill: no input can come between.
+    const idle = asked.every(({ session, inputs }) => session.exited
+      || (String(session.inputs) === inputs && !session.prompt.words && foreground(session.pty).taker === "shell"));
+    if (idle) {
+      for (const { session } of asked) {
+        log(`[terminal-server] Session ${session.id} closed by the assistant, idle — ending it`);
+        registry.end(session);
+      }
+    }
+    sendTo(ws, { type: idle ? "ended" : "busy" });
+    closeQuietly(ws);
+    return;
+  }
+
   const requested = params.get("session");
   /** @type {Session} */
   let session;
@@ -493,6 +522,7 @@ export function handleConnection(registry, ws, { owner, params, spawn, log = () 
       if (msg?.type === "input" && typeof msg.data === "string") {
         // `reply`: the terminal answering the shell by itself, nobody's typing.
         if (msg.reply !== true) session.prompt = unsentAfter(session.prompt, msg.data);
+        session.inputs++;
         session.pty.write(msg.data);
       } else if (msg?.type === "resize") {
         const cols = Number(msg.cols);
@@ -509,7 +539,7 @@ export function handleConnection(registry, ws, { owner, params, spawn, log = () 
         // asker's, handed back so it can tell its answers apart.
         const id = Number.isSafeInteger(msg.id) ? msg.id : null;
         const { taker, name } = foreground(session.pty);
-        client.send(JSON.stringify({ type: "foreground", id, taker, name, unsent: session.prompt.words }));
+        client.send(JSON.stringify({ type: "foreground", id, taker, name, unsent: session.prompt.words, inputs: session.inputs }));
       }
     } catch (err) {
       // A write to a PTY that is exiting under us.

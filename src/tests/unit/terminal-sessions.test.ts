@@ -319,7 +319,7 @@ describe("the `foreground` question", () => {
     const { connect, ptys, asked } = connectWith({ taker: "claude", name: "claude" });
     const ws = connect("session=new");
     ws.message({ type: "foreground", id: 7 });
-    expect(ws.sent.at(-1)).toEqual({ type: "foreground", id: 7, taker: "claude", name: "claude", unsent: false });
+    expect(ws.sent.at(-1)).toEqual({ type: "foreground", id: 7, taker: "claude", name: "claude", unsent: false, inputs: 0 });
     expect(asked).toEqual([ptys[0]]);
     expect(ptys[0].written).toEqual([]);
   });
@@ -328,7 +328,7 @@ describe("the `foreground` question", () => {
     const { connect } = connectWith({ taker: null, name: "vi" });
     const ws = connect("session=new");
     ws.message({ type: "foreground", id: 1 });
-    expect(ws.sent.at(-1)).toEqual({ type: "foreground", id: 1, taker: null, name: "vi", unsent: false });
+    expect(ws.sent.at(-1)).toEqual({ type: "foreground", id: 1, taker: null, name: "vi", unsent: false, inputs: 0 });
   });
 
   it("answers only the socket that asked", () => {
@@ -398,6 +398,84 @@ describe("the `foreground` question", () => {
     const { connect } = setup();
     const ws = connect("session=new");
     ws.message({ type: "foreground", id: 3 });
-    expect(ws.sent.at(-1)).toEqual({ type: "foreground", id: 3, taker: null, name: null, unsent: false });
+    expect(ws.sent.at(-1)).toEqual({ type: "foreground", id: 3, taker: null, name: null, unsent: false, inputs: 0 });
+  });
+});
+
+// TASK-4062: the assistant's close. Whatever its page was told before, the box
+// has the last word, on all of the window's sessions at once.
+describe("ending a window's sessions only while they are idle (end-idle=)", () => {
+  let front: { taker: "claude" | "shell" | null; name: string | null };
+  function twoTabs() {
+    const { registry, ptys, connect } = setup();
+    front = { taker: "shell", name: "bash" };
+    const ask = (query: string, owner = OWNER_KEY) => {
+      const ws = new FakeSocket();
+      handleConnection(registry, ws, {
+        owner, params: new URLSearchParams(query), foreground: () => front,
+        spawn: () => { throw new Error("no shell is started for this"); },
+      });
+      return ws;
+    };
+    const ids = [0, 1].map(() => {
+      const tab = connect("session=new");
+      tab.message({ type: "resize", cols: 80, rows: 24 });
+      return startedId(tab);
+    });
+    /** What the page was told of each, as it hands it back. */
+    const told = () => ids.map((id) => {
+      const ws = ask(`session=${id}`);
+      ws.message({ type: "foreground", id: 1 });
+      const { inputs } = ws.sent.at(-1)!;
+      ws.close();
+      return `${id}:${inputs}`;
+    }).join(",");
+    const type = (i: number, data: string) => {
+      const ws = ask(`session=${ids[i]}`);
+      ws.message({ type: "input", data });
+      ws.close();
+    };
+    return { registry, ptys, ask, ids, told, type };
+  }
+
+  it("ends all of them, one that has exited or is gone with the rest", () => {
+    const { registry, ptys, ask, ids, told, type } = twoTabs();
+    type(0, "ls\r");
+    const ws = ask(`end-idle=${told()}`);
+    expect(ws.types()).toEqual(["ended"]);
+    expect(ws.closed).toBe(true);
+    expect(ptys.map((pty) => pty.killed)).toEqual([true, true]);
+    expect(registry.list()).toEqual([]);
+
+    const next = twoTabs();
+    next.ptys[0].exit(0);
+    expect(next.ask(`end-idle=${next.ids[0]}:,${ids[0]}:0,${next.told().split(",")[1]}`).types()).toEqual(["ended"]);
+    expect(next.registry.list()).toEqual([]);
+  });
+
+  it.each([
+    ["a line was sent in one of them since", (box) => box.type(0, "vim notes\r")],
+    ["a key was pressed in one of them since", (box) => box.type(1, "\x03")],
+    ["words stand at a prompt", (box) => box.type(1, "half a comm"), "now"],
+    ["a program is in front", () => { front = { taker: null, name: "vi" }; }],
+    ["the page does not know how many inputs there were", () => {}, "unknown"],
+  ] as [string, (box: ReturnType<typeof twoTabs>) => void, ("now" | "unknown")?][])("ends none of them when %s", (_why, meanwhile, count) => {
+    const box = twoTabs();
+    let told = box.told();
+    meanwhile(box);
+    if (count === "now") told = box.told();
+    if (count === "unknown") told = box.ids.map((id) => `${id}:`).join(",");
+    expect(box.ask(`end-idle=${told}`).types()).toEqual(["busy"]);
+    expect(box.ptys.map((pty) => pty.killed)).toEqual([false, false]);
+    expect(box.registry.list()).toHaveLength(2);
+    // By hand it ends all the same.
+    expect(box.ask(`end=${box.ids[0]}`).types()).toEqual(["ended"]);
+    expect(box.ptys.map((pty) => pty.killed)).toEqual([true, false]);
+  });
+
+  it("does not reach another user's session", () => {
+    const { ptys, ask, told } = twoTabs();
+    expect(ask(`end-idle=${told()}`, "maria").types()).toEqual(["ended"]);
+    expect(ptys.map((pty) => pty.killed)).toEqual([false, false]);
   });
 });

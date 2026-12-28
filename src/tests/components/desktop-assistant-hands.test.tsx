@@ -10,6 +10,7 @@ import { snapshotDesktop, type DesktopState } from "@/lib/desktop-state";
 import { resetMobileBackForTests } from "@/lib/mobile-back";
 import { FRAME_WORDS_REQUEST, FRAME_WORDS_RESULT } from "@/lib/screenshot/frame-capture";
 import { _resetSessionUserForTest } from "@/lib/use-session-user";
+import { OWNER_KEY, createSessionRegistry, handleConnection } from "../../../scripts/terminal-sessions.mjs";
 
 // TASK-4062: what the assistant asks of a desktop, end to end on the page. The
 // desktop, its windows, the chat and the line (both ends of it) are the real
@@ -20,6 +21,30 @@ vi.mock("@/components/Mascot", () => ({ default: () => null }));
 vi.mock("@/components/TimezoneAdopter", () => ({ default: () => null }));
 vi.mock("@/components/SettingsApp", () => ({ default: () => <label>Name<input type="text" data-testid="settings-name" /></label> }));
 vi.mock("@/components/FilesApp", () => ({ default: () => <textarea data-testid="files-text" /> }));
+
+/** Every xterm drawn: jsdom has no canvas for the real one. */
+const terms: { type: (data: string) => void }[] = [];
+vi.mock("@xterm/xterm", () => ({
+  Terminal: class {
+    cols = 80;
+    rows = 24;
+    options = {};
+    modes = { bracketedPasteMode: false };
+    constructor() {
+      let typed: ((data: string) => void) | null = null;
+      terms.push({ type: (data) => typed?.(data) });
+      const nothing = () => {};
+      Object.assign(this, {
+        onData: (fn: (data: string) => void) => { typed = fn; return { dispose: nothing }; }, onBell: () => ({ dispose: nothing }), getSelection: () => "",
+        ...Object.fromEntries(["loadAddon", "open", "focus", "write", "writeln", "dispose", "clear", "reset", "refresh", "attachCustomKeyEventHandler"].map((name) => [name, nothing])),
+      });
+    }
+  },
+}));
+vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
+vi.mock("@xterm/addon-web-links", () => ({ WebLinksAddon: class {} }));
+vi.mock("@xterm/addon-unicode11", () => ({ Unicode11Addon: class {} }));
+vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 
 // Mounts the whole desktop shell per case — see test-timeout-hygiene.test.ts.
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -45,7 +70,7 @@ class FakeGatewayWs {
   onopen: (() => void) | null = null;
   constructor(public url: string) {
     sockets.push(String(url));
-    setTimeout(() => this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "test-nonce" } }), 0);
+    if (!String(url).includes("/terminal-ws")) setTimeout(() => this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "test-nonce" } }), 0);
   }
   send(raw: string) {
     const frame = JSON.parse(raw) as { type: string; id: string; method: string };
@@ -468,6 +493,119 @@ describe("a minimized window, from the assistant", () => {
     expect((await look()).windows.map((one) => one.app)).toEqual(["terminal", "files"]);
     expect(sockets.filter((url) => url.includes(`end=${session}`))).toEqual([]);
     expect(await did({ action: "window_close", target: "files" })).toMatch(/ is closed\.$/);
+  });
+});
+
+// The page, its Terminal and the box's terminal server (scripts/terminal-sessions.mjs)
+// are the real ones; the shells and the network between them are not.
+describe("a Terminal with two tabs, from the assistant", () => {
+  const ids = ["11111111-2222-4333-8444-555555555555", "22222222-2222-4333-8444-555555555555"];
+  let killed: string[];
+  /** Run once, when the box is asked about the second tab / to end them. */
+  let onAsk: (() => void) | null;
+  let onEnd: (() => void) | null;
+  /** How long the box takes over the end. */
+  let endMs: number;
+  let silent: boolean;
+  let registry: ReturnType<typeof createSessionRegistry>;
+
+  const front = (pty: { pid?: number }) => {
+    if (pty.pid === 1) { const run = onAsk; onAsk = null; run?.(); }
+    return { taker: "shell" as const, name: "bash" };
+  };
+  type Side = Parameters<typeof handleConnection>[1];
+  const serve = (ws: Side, params: string) => handleConnection(registry, ws, {
+    owner: OWNER_KEY, params: new URLSearchParams(params), foreground: front, spawn: () => { throw new Error("no new shell"); },
+  });
+  /** The same shell, open on a second device. */
+  const elsewhere = (id: string, data: string) => {
+    let hear: (raw: string) => void = () => {};
+    serve({ readyState: 1, send: () => {}, close: () => {}, on: (event, fn) => { if (event === "message") hear = fn; } }, `session=${id}`);
+    hear(JSON.stringify({ type: "input", data }));
+  };
+  const here = (data: string) => terms[0].type(data);
+
+  beforeEach(async () => {
+    killed = [];
+    onAsk = onEnd = null;
+    endMs = 0;
+    silent = false;
+    terms.length = 0;
+    const names = [...ids];
+    registry = createSessionRegistry({ newId: () => names.shift()! });
+    for (const [pid, id] of ids.entries()) registry.create({ owner: OWNER_KEY, pty: { pid, write: () => {}, resize: () => {}, kill: () => { killed.push(id); }, onData: () => {}, onExit: () => {} } });
+    vi.stubGlobal("WebSocket", class extends FakeGatewayWs {
+      private hear: ((raw: string) => void) | undefined;
+      constructor(url: string) {
+        super(url);
+        if (!url.includes("/terminal-ws")) return;
+        const { search } = new URL(url);
+        setTimeout(() => {
+          if (search.includes("end-idle=")) {
+            if (silent) { this.onclose?.(); return; }
+            onEnd?.();
+          }
+          serve({
+            readyState: 1,
+            // The second tab is the slower one to hear back.
+            send: (text) => { setTimeout(() => this.onmessage?.({ data: text } as MessageEvent), search.includes("end-idle=") ? endMs : search.includes(ids[1]) && text.includes("foreground") ? 80 : 0); },
+            close: () => {},
+            on: (event, fn) => { if (event === "message") this.hear = fn; },
+          }, search);
+          this.onopen?.();
+        }, 0);
+      }
+      send(raw: string) {
+        if (this.url.includes("/terminal-ws")) this.hear?.(raw);
+        else super.send(raw);
+      }
+    });
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    saved = snapshotDesktop([
+      { id: "terminal-1", appId: "terminal", zIndex: 100, minimized: false, terminal: { tabs: ids.map((session, i) => ({ id: i + 1, session })), activeId: 1, nextId: 3 } },
+    ], { savedAt: 1 });
+    await desktop();
+    await waitFor(() => expect(sockets.filter((url) => url.includes("?session="))).toHaveLength(2));
+    await waitFor(async () => expect((await look()).windows[0].holds).toBeUndefined());
+  });
+
+  it.each([
+    ["typed here into the first while the second is still asked", () => { onAsk = () => { setTimeout(() => here("vim notes\r"), 30); }; }],
+    ["typed on another device into the first while the second is still asked", () => { onAsk = () => elsewhere(ids[0], "vim notes\r"); }],
+    ["typed on another device after both have answered", () => { onEnd = () => elsewhere(ids[1], "half a comm"); }],
+  ])("is not closed over what was %s: no shell ends, until it is closed by hand", async (_when, meanwhile) => {
+    meanwhile();
+    expect(await refused({ action: "window_close", target: "terminal" })).toMatchObject({ code: "unsaved", message: expect.stringContaining("not closed") });
+    expect(killed).toEqual([]);
+    expect(win("terminal")).toBeVisible();
+    // The person's own X asks nothing and ends both, whatever is in them.
+    fireEvent.click(within(win("terminal")!).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(killed).toEqual(ids));
+    expect(win("terminal")).toBeNull();
+  });
+
+  it("closes when both are idle, and ends both shells in one request before the window goes", async () => {
+    let open: boolean | null = null;
+    onEnd = () => { open = win("terminal") !== null; };
+    expect(await did({ action: "window_close", target: "terminal" })).toMatch(/ is closed\.$/);
+    expect(open).toBe(true);
+    expect(killed).toEqual(ids);
+    expect(sockets.filter((url) => url.includes("end-idle="))).toHaveLength(1);
+  });
+
+  it("stays for a tab opened while the box ends the others, and says so", async () => {
+    onEnd = () => { fireEvent.click(screen.getByTestId("terminal-tab-new")); };
+    endMs = 100;
+    expect(await refused({ action: "window_close", target: "terminal" })).toMatchObject({ code: "not_possible", message: expect.stringContaining("A new tab was opened in Terminal meanwhile") });
+    expect(killed).toEqual(ids);
+    expect(win("terminal")).toBeVisible();
+  });
+
+  it("stays, and is not called closed, when the box does not answer", async () => {
+    silent = true;
+    expect(await refused({ action: "window_close", target: "terminal" })).toMatchObject({ code: "not_possible", message: expect.stringMatching(/left open\. Whether they still run is not known/) });
+    expect(killed).toEqual([]);
+    expect(win("terminal")).toBeVisible();
   });
 });
 
