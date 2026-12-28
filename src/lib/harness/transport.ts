@@ -287,7 +287,8 @@ export interface TurnRequest {
   /**
    * The page speaks the answer itself, as a voice call does. A box that speaks
    * replies on its own (Hermes) makes no clip for it: the page would wait for
-   * that one before it could start its own.
+   * that one before it could start its own. The assistant is told that the
+   * turn was spoken in an open call (`SPOKEN_TURN_FACTS`).
    */
   readonly callerSpeaks?: boolean;
   /**

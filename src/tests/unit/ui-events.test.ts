@@ -5,8 +5,7 @@
  *
  * CHAT_MESSAGE_EVENT is what the Coding Agent's New wizard ends in: it must
  * carry the text under `detail.text`, the shape ChatPopup reads, and the
- * prompt it carries must be the one sentence the wizard promised — with the
- * template named the way code_project_init spells it.
+ * prompt it carries must be the one sentence the wizard promised.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -58,14 +57,21 @@ describe("dispatchChatMessage", () => {
 
 describe("buildNewAppPrompt", () => {
   it("composes the one message the wizard hands to the chat", () => {
-    expect(buildNewAppPrompt({ name: "Pomodoro timer", description: "A 25/5 timer with a sound", template: "app" })).toBe(
+    expect(buildNewAppPrompt({ name: "Pomodoro timer", description: "A 25/5 timer with a sound" })).toBe(
       'Create a new ClawBox app called "Pomodoro timer": A 25/5 timer with a sound.\n'
-      + 'Scaffold it as a small HTML/CSS/JS app in a new git folder under my project folder — not as a code project under ClawBox\'s own data directory — build it with the coding agent, verify it in the browser, and put it on my desktop with an icon.',
+      + 'Pick the starter that fits this description (the stack it names, if it names one) and scaffold it in a new git folder under my project folder, not as a code project under ClawBox\'s own data directory. Build it with the coding agent. If it has a server or a build step, run it on a free local port under the base path /apps/<folder> (set in the framework\'s own config), write a clawbox.json at the root naming the app, that port and the command that starts the server ("start") so the box can start it, and serve it at /apps/<folder>/. Verify it in the browser, put it on my desktop and give it an icon.',
     );
   });
 
-  it("asks for a folder under the project folder, and ends the description once", () => {
-    const text = buildNewAppPrompt({ name: "  Notes ", description: "Keep short notes.  ", template: "blank" });
+  it("names no starter: the assistant picks the one that fits, and still scaffolds", () => {
+    const text = buildNewAppPrompt({ name: "x", description: "y" });
+    expect(text).not.toMatch(/next\.?js|react|vite|bun|html|template/iu);
+    expect(text).toContain("Pick the starter that fits this description");
+    expect(text).toMatch(/scaffold it in a new git folder/u);
+  });
+
+  it("asks for a folder under the project folder, never a code project, and ends the description once", () => {
+    const text = buildNewAppPrompt({ name: "  Notes ", description: "Keep short notes.  " });
     expect(text).toContain('called "Notes": Keep short notes.\n');
     expect(text).not.toContain("notes..");
     // NOT a code project: those live at data/code-projects/<id>, inside
@@ -73,25 +79,16 @@ describe("buildNewAppPrompt", () => {
     // repository, and the project page showed ClawBox's branch, its commit
     // count and its remote as if they belonged to the new app.
     expect(text).toContain("new git folder under my project folder");
-    expect(text).not.toContain('from the "blank" template');
-  });
-
-  it("keeps every template out of ClawBox's own data directory", () => {
-    for (const template of ["nextjs", "react", "app", "blank"] as const) {
-      const text = buildNewAppPrompt({ name: "x", description: "y", template });
-      expect(text, template).toContain("new git folder under my project folder");
-      // The negative half of the name, asserted as such: no template may point
-      // the assistant at data/code-projects, and the only code project a
-      // prompt may mention is the one it tells the assistant NOT to make —
-      // `code_project_init` or "as a code project" would be a regression.
-      expect(text, template).not.toContain("data/code-projects");
-      expect(text.replace(/not as a code project/gu, ""), template).not.toMatch(/code[ _-]project/iu);
-    }
+    // The negative half of the name, asserted as such: the only code project
+    // the prompt may mention is the one it tells the assistant NOT to make —
+    // `code_project_init` or "as a code project" would be a regression.
+    expect(text).not.toContain("data/code-projects");
+    expect(text.replace(/not as a code project/gu, "")).not.toMatch(/code[ _-]project/iu);
   });
 
   it("is a different prompt from a fix-error one — it asks for a build, not an investigation", () => {
     const fix = buildFixErrorPrompt({ source: "Files", message: "EACCES" });
-    const build = buildNewAppPrompt({ name: "x", description: "y", template: "app" });
+    const build = buildNewAppPrompt({ name: "x", description: "y" });
     expect(fix).toContain("logs_tail");
     expect(build).not.toContain("logs_tail");
     expect(build).toContain("coding agent");
@@ -273,23 +270,23 @@ describe("the prompt builders' toggles", () => {
 
   it("say nothing about a team or ultracode when both are off", () => {
     for (const text of [
-      buildNewAppPrompt({ name: "x", description: "y", template: "app" }),
-      buildNewAppPrompt({ name: "x", description: "y", template: "app" }, {}),
+      buildNewAppPrompt({ name: "x", description: "y" }),
+      buildNewAppPrompt({ name: "x", description: "y" }, {}),
       buildResumeProjectPrompt({ ...project, latestRun: null }),
       buildTeamProjectPrompt(project),
     ]) {
       expect(text).not.toMatch(/ultracode/i);
       expect(text).not.toContain("highest effort");
     }
-    expect(buildNewAppPrompt({ name: "x", description: "y", template: "app" })).not.toContain("coding_team_run");
-    expect(buildNewAppPrompt({ name: "x", description: "y", template: "app" }, { team: false, ultracode: false }))
-      .toBe(buildNewAppPrompt({ name: "x", description: "y", template: "app" }));
+    expect(buildNewAppPrompt({ name: "x", description: "y" })).not.toContain("coding_team_run");
+    expect(buildNewAppPrompt({ name: "x", description: "y" }, { team: false, ultracode: false }))
+      .toBe(buildNewAppPrompt({ name: "x", description: "y" }));
   });
 
   it("send a NEW app's build to a coding team in the scaffolded folder, with the description as the goal", () => {
-    const text = buildNewAppPrompt({ name: "Shop", description: "An invoice generator", template: "nextjs" }, { team: true });
+    const text = buildNewAppPrompt({ name: "Shop", description: "An invoice generator" }, { team: true });
     // The scaffold sentence stays whole; the team line follows it.
-    expect(text.split("\n")[1]).toBe(buildNewAppPrompt({ name: "Shop", description: "An invoice generator", template: "nextjs" }).split("\n")[1]);
+    expect(text.split("\n")[1]).toBe(buildNewAppPrompt({ name: "Shop", description: "An invoice generator" }).split("\n")[1]);
     expect(text).toContain("coding TEAM");
     expect(text).toContain("coding_team_run");
     expect(text).toContain("the description above as the goal");
@@ -305,8 +302,8 @@ describe("the prompt builders' toggles", () => {
     expect(run).toContain("the highest effort on this one");
     expect(run).toContain("coding_agent_run");
     expect(team).toContain("coding_team_run");
-    expect(buildNewAppPrompt({ name: "x", description: "y", template: "app" }, { ultracode: true }).endsWith(`\n${run}`)).toBe(true);
-    expect(buildNewAppPrompt({ name: "x", description: "y", template: "app" }, { team: true, ultracode: true }).endsWith(`\n${team}`)).toBe(true);
+    expect(buildNewAppPrompt({ name: "x", description: "y" }, { ultracode: true }).endsWith(`\n${run}`)).toBe(true);
+    expect(buildNewAppPrompt({ name: "x", description: "y" }, { team: true, ultracode: true }).endsWith(`\n${team}`)).toBe(true);
     expect(buildResumeProjectPrompt({ ...project, latestRun: null }, { ultracode: true }).endsWith(`\n${run}`)).toBe(true);
     // A code project's resume keeps its rebuild line BEFORE the effort sentence: the sentence is always last.
     const code = buildResumeProjectPrompt({ ...project, kind: "codeProject", latestRun: null }, { ultracode: true });

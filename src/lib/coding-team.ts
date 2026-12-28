@@ -1803,11 +1803,10 @@ async function closeOrphanedTeam(board: TeamBoard, sweep: { stopRequested: boole
         // branch for the owner to judge, never merged by guess.
         kept.push(task.branch);
       }
-      if (run?.outputUnread === true && !brought.ok) {
-        // Its record may name none of what it wrote (finishWorker): what could
-        // not be committed, or not brought onto its branch, is in this folder
-        // alone, so the folder stays.
-        leftInPlace.push(`${task.worktree} (${runId}, ${harvested.ok ? `not on ${task.branch}` : "not committed"}: ${firstLine(brought.detail, 200)})`);
+      if (!brought.ok) {
+        // What could not be committed, or not brought onto its branch, is in
+        // this folder alone, so the folder stays, whatever became of its run.
+        leftInPlace.push(`${task.worktree} (${runId ?? "the worker"}, ${harvested.ok ? `not on ${task.branch}` : "not committed"}: ${firstLine(brought.detail, 200)})`);
         continue;
       }
       await removeWorktree(board.directory, task.worktree);

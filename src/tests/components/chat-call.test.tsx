@@ -502,6 +502,25 @@ describe("the conversation during a call", () => {
   });
 });
 
+describe("the end the assistant was asked for", () => {
+  it("closes the call on the page that holds it: microphone off, the box told, the ended card in the chat", async () => {
+    let end!: () => void;
+    const others = doFetch.getMockImplementation()!;
+    doFetch.mockImplementation(async (url: URL | string, init?: RequestInit) => {
+      if (!String(url).startsWith("/setup-api/call/live")) return others(url, init);
+      if (init?.method === "POST") { posted.push(["over", mics[0].tracks[0].readyState]); return Response.json({ ok: true }); }
+      return new Promise((resolve) => { end = () => resolve(Response.json({ end: true })); });
+    });
+    const chat = mountChat();
+    await chat.call();
+    expect(mics[0].tracks[0].readyState).toBe("live");
+    await act(async () => { end(); });
+    await waitFor(() => expect(screen.getByTestId("log").textContent).toContain("Call ended"), { timeout: 5_000 });
+    expect(mics[0].tracks[0].readyState).toBe("ended");
+    expect(posted).toEqual([["over", "ended"]]);
+  });
+});
+
 describe("the call that was", () => {
   const typed: ChatMessage[] = [{ role: "user", text: "typed before", timestamp: Date.now() - 60_000 }];
 

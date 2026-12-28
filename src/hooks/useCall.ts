@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
   CALL_CONNECT_TIMEOUT_MS,
+  CALL_GOODBYE_MS,
   CALL_MAX_MS,
   CALL_SETTLE_MS,
   callReducer,
@@ -25,6 +26,7 @@ import {
 } from "@/lib/call/engine";
 import { createOpenclawLiveEngine } from "@/lib/call/engine-openclaw-live";
 import { createSimpleCallEngine } from "@/lib/call/engine-simple";
+import { asksToEndCall, saysOnlyGoodbye, speaksOfEndingCall } from "@/lib/call/end-request";
 import { createCallTones, type CallTones } from "@/lib/call/tones";
 import type { EndedCall } from "@/lib/call/ended-call";
 import { uuid } from "@/lib/chat-history-cache";
@@ -57,6 +59,12 @@ export interface CallHost {
    * engine on the button is tried.
    */
   engineNow?(sessionKey: string): Promise<{ engine?: CallEngineId; voice: CallVoice; clears?: number } | { refused: CallErrorCode } | null>;
+  /**
+   * Lets the box know that this call is up, until the returned function says
+   * that it is over. `onEndAsked`: the assistant was asked to end it; false
+   * when the call goes on.
+   */
+  holdLine?(call: { callId: string; sessionKey: string }, onEndAsked: () => boolean): () => void;
   /** A turn the call sent has settled in `sessionKey`. */
   onTurnSettled?(sessionKey: string): void;
   onEnded(call: EndedCall): void;
@@ -67,6 +75,8 @@ export interface UseCallOptions {
   allowed: boolean;
   engine: CallEngineId | null;
   voice: CallVoice;
+  /** What an engine that speaks given words says when the owner asked for the end. */
+  goodbye?: string;
   host: CallHost;
   /** Test seam. */
   createEngine?: (id: CallEngineId, parts: EngineParts) => CallEngine;
@@ -147,8 +157,38 @@ interface LiveCall {
   startedAt: number;
   /** It got as far as listening: only then is there a call to put a card up for. */
   connected: boolean;
+  /** The owner asked for the end: they are heard no more, and only the goodbye is waited for. */
+  leaving: boolean;
+  /** How many lines there were when an end was refused because the owner had only said goodbye. */
+  askedBackAt: number | null;
   lines: EndedCall["lines"];
   cleanups: (() => void)[];
+}
+
+/** For this long after a request to end the call a "bye" is part of it: an assistant's turn may take that long. */
+const REQUEST_STANDS_MS = 30_000;
+
+/**
+ * Whether the owner's last words are a goodbye and nothing more, whatever the
+ * assistant has said since. Not when they are the first since the page said so
+ * (`askedBackAt`): "yes, bye" is the answer to "shall I end the call?". And not
+ * when what they said just before asks for the end: "you may disconnect us",
+ * "disconnecting now", "bye!".
+ */
+function onlySaidGoodbye({ lines, askedBackAt }: LiveCall): boolean {
+  const [from, to] = lastOwnerTurn(lines, lines.length);
+  const isAnswer = askedBackAt !== null && from >= askedBackAt
+    && !lines.slice(askedBackAt, from).some((line) => line.role === "user");
+  const [before, beforeTo] = lastOwnerTurn(lines, from);
+  const justBefore = lines.slice(before, beforeTo).filter((line) => lines[to - 1].at - line.at <= REQUEST_STANDS_MS);
+  const words = (said: EndedCall["lines"]) => said.map((line) => line.text).join(" ");
+  return !isAnswer && !speaksOfEndingCall(words(justBefore)) && saysOnlyGoodbye(words(lines.slice(from, to)));
+}
+
+/** From where to where the owner spoke last, before line `end`. */
+function lastOwnerTurn(lines: EndedCall["lines"], end: number): [from: number, to: number] {
+  const to = lines.slice(0, end).findLastIndex((line) => line.role === "user") + 1;
+  return [lines.slice(0, to).findLastIndex((line) => line.role !== "user") + 1, to];
 }
 
 export function useCall(options: UseCallOptions): CallControls {
@@ -202,6 +242,24 @@ export function useCall(options: UseCallOptions): CallControls {
     call.tones.end();
   }, []);
 
+  /** The owner asked in words for the end: a short goodbye, and then the one way out. */
+  const leave = useCallback(() => {
+    const call = callRef.current;
+    if (!call || call.leaving) return;
+    if (!call.connected || !call.engine?.goodbye) { finish({ reason: "hangup" }); return; }
+    call.leaving = true;
+    for (const track of call.mic?.getAudioTracks() ?? []) track.enabled = false;
+    call.engine.setMuted(true);
+    let timer: ReturnType<typeof setTimeout>;
+    const patience = new Promise<void>((resolve) => { timer = setTimeout(resolve, CALL_GOODBYE_MS); });
+    void Promise.race([call.engine.goodbye(optionsRef.current.goodbye ?? ""), patience])
+      .catch(() => { /* a goodbye that could not be said holds nothing up */ })
+      .then(() => {
+        clearTimeout(timer);
+        if (callRef.current === call) finish({ reason: "hangup" });
+      });
+  }, [finish]);
+
   /** A press on Call that cannot even begin: the reason, and no line held. */
   const refuse = useCallback((code: CallErrorCode) => {
     const at = Date.now();
@@ -236,6 +294,8 @@ export function useCall(options: UseCallOptions): CallControls {
       muted: false,
       startedAt,
       connected: false,
+      leaving: false,
+      askedBackAt: null,
       lines: [],
       cleanups: [],
     };
@@ -270,6 +330,8 @@ export function useCall(options: UseCallOptions): CallControls {
         case "transcript":
           setSayHello(false);
           if (event.final) call.lines.push({ role: event.role, text: event.text, at: Date.now() });
+          // Here, and not only through the assistant's tool: an agent's turn takes far longer than the voice's "closing it now".
+          if (event.final && event.role === "user" && asksToEndCall(event.text)) leave();
           return;
         case "greeting": setSayHello(!event.spoken); return;
         case "error": finish({ code: event.code, detail: event.detail }); return;
@@ -278,6 +340,16 @@ export function useCall(options: UseCallOptions): CallControls {
       }
     };
 
+    const letGo = host.holdLine?.({ callId: uuid(), sessionKey: call.sessionKey }, () => {
+      if (!mine() || call.leaving) return true;
+      if (onlySaidGoodbye(call)) {
+        call.askedBackAt = call.lines.length;
+        return false;
+      }
+      leave();
+      return true;
+    });
+    if (letGo) call.cleanups.push(letGo);
     const asked = host.engineNow?.(call.sessionKey).catch(() => null) ?? null;
     void (async () => {
       let mic: MediaStream;
@@ -362,14 +434,14 @@ export function useCall(options: UseCallOptions): CallControls {
     })();
     // The microphone is already asked for: the sound holds nothing up.
     if (mine()) call.tones.dial();
-  }, [finish, refuse]);
+  }, [finish, leave, refuse]);
 
   const hangUp = useCallback(() => finish({ reason: "hangup" }), [finish]);
   const hangUpIn = useCallback((sessionKey: string) => { if (callRef.current?.sessionKey === sessionKey) hangUp(); }, [hangUp]);
 
   const toggleMute = useCallback(() => {
     const call = callRef.current;
-    if (!call) return;
+    if (!call || call.leaving) return;
     call.muted = !call.muted;
     for (const track of call.mic?.getAudioTracks() ?? []) track.enabled = !call.muted;
     call.engine?.setMuted(call.muted);

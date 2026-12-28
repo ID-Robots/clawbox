@@ -320,3 +320,46 @@ it("cuts an answer where a voice would breathe, short ones together", () => {
   expect(spokenSentences("")).toEqual([]);
   expect(spokenSentences("One line\nand another")).toEqual(["One line and another"]);
 });
+
+describe("the goodbye", () => {
+  it("speaks it instead of asking the assistant, when the words themselves ended the call", async () => {
+    const call = rig();
+    await call.start();
+    // What the shell does as it hears the sentence.
+    const emit = call.events.push.bind(call.events);
+    let goodbye: Promise<void> | undefined;
+    call.events.push = (event) => {
+      if (event.t === "transcript" && event.role === "user") goodbye = call.engine.goodbye!("Goodbye!");
+      return emit(event);
+    };
+    await call.say("Close the call.");
+    expect(call.turns).toEqual([]);
+    expect(call.spoken()).toMatchObject([{ text: "Goodbye!", purpose: "call" }]);
+    expect(call.said()).toEqual(["user: Close the call.", "assistant: Goodbye!"]);
+    expect(call.states().at(-1)).toBe("speaking");
+    call.played[0].end();
+    await expect(goodbye).resolves.toBeUndefined();
+  });
+
+  it("leaves the turn that asked for the end to the chat, and never speaks its answer", async () => {
+    const call = rig();
+    let answer!: (answer: CallTurnAnswer) => void;
+    call.answerWith(() => new Promise((resolve) => { answer = resolve; }));
+    await call.start();
+    await call.say("That will be all, you may close this.");
+    void call.engine.goodbye!("Goodbye!");
+    await call.flush();
+    answer({ acknowledged: false, text: "The call has ended." });
+    await call.flush();
+    expect(call.settledTurns).toEqual([KEY]);
+    expect(call.spoken().map(({ text }) => text)).toEqual(["Goodbye!"]);
+  });
+
+  it("is over at once when the voice cannot say it", async () => {
+    const call = rig();
+    await call.start();
+    call.failWith(503);
+    await expect(call.engine.goodbye!("Goodbye!")).resolves.toBeUndefined();
+    expect(call.played).toHaveLength(0);
+  });
+});

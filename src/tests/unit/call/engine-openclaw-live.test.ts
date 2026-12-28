@@ -1,7 +1,7 @@
 import { createRequire } from "module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CallEvent } from "@/lib/call/engine";
-import { createOpenclawLiveEngine, LIVE_LEVEL_POLL_MS, LIVE_SPEAKING_HOLD_MS, liveErrorCode } from "@/lib/call/engine-openclaw-live";
+import { createOpenclawLiveEngine, LIVE_GOODBYE_LEAD_MS, LIVE_LEVEL_POLL_MS, LIVE_SPEAKING_HOLD_MS, liveErrorCode } from "@/lib/call/engine-openclaw-live";
 import { gatewayFromSocket } from "@/hooks/useCall";
 import { FakeGatewaySocket, FakeMic, FakePeer, fakeTalkGateway } from "@/tests/helpers/fake-call";
 
@@ -278,5 +278,30 @@ describe("stopping", () => {
     expect(call.gateway.of("talk.client.close")).toHaveLength(1);
     // The microphone is the shell's.
     expect(call.mic.tracks[0].readyState).toBe("live");
+  });
+});
+
+describe("the goodbye", () => {
+  it("lets the voice finish what it says to the request, and no longer", async () => {
+    const call = rig();
+    await call.start();
+    let over = false;
+    void call.engine.goodbye!("").then(() => { over = true; });
+    await vi.advanceTimersByTimeAsync(600);
+    call.peers[0].level = 0.2;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(over).toBe(false);
+    call.peers[0].level = 0;
+    await vi.advanceTimersByTimeAsync(LIVE_SPEAKING_HOLD_MS + 3 * LIVE_LEVEL_POLL_MS);
+    expect(over).toBe(true);
+  });
+
+  it("does not wait for a voice that says nothing", async () => {
+    const call = rig();
+    await call.start();
+    let over = false;
+    void call.engine.goodbye!("").then(() => { over = true; });
+    await vi.advanceTimersByTimeAsync(LIVE_GOODBYE_LEAD_MS + LIVE_LEVEL_POLL_MS);
+    expect(over).toBe(true);
   });
 });

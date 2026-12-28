@@ -201,6 +201,7 @@ export const zh: Record<string, string> = {
   "set.health.memoryAbout": "这是设备变慢最常见的原因。关闭不用的内容，或重启设备。",
   "set.health.disk": "磁盘快满了",
   "set.health.diskAbout": "在“文件”中删除不再需要的大文件。",
+  "set.health.noDisk": "无法读取磁盘",
   "set.health.heat": "设备很热",
   "set.health.heatAbout": "它会放慢速度来降温。请保持通风：上面不要放东西，四周留出空间。",
   "set.health.processor": "处理器",
