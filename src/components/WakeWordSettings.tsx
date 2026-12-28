@@ -152,7 +152,8 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
     const chunks = kind === "phrase" ? PHRASE_CHUNKS : TALK_CHUNKS;
     const recorded = await record(pieces, chunks, signal, (at) => setDoing(kind === "phrase" ? { t: "phrase", at: at + 1, of: pieces } : { t: "talk", at: at + 1 }));
     let latest: WakeStatus | null = null;
-    for (const pcm of recorded) latest = await send(`?kind=${kind}`, "POST", pcm);
+    // Shown one by one: if the next one fails, these are on the box all the same.
+    for (const pcm of recorded) setStatus(latest = await send(`?kind=${kind}`, "POST", pcm));
     return latest;
   });
 

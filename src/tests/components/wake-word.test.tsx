@@ -23,16 +23,24 @@ vi.mock("@/lib/call/engine-simple", () => ({
   }),
 }));
 
-interface FakeWakeMic { chunks: { onmessage: ((event: { data: Float32Array }) => void) | null }; waiting: boolean; resume: () => Promise<void>; stop: () => void; live: boolean; lost: () => void }
+interface FakeWakeMic { chunks: { onmessage: ((event: { data: Float32Array }) => void) | null }; waiting: boolean; resume: () => Promise<void>; stop: () => void; live: boolean; lost: () => void; /** The sound starts: every `resume` so far is answered. */ start: () => void }
 let wakeMics: FakeWakeMic[];
 let openFails: Error | null;
 let waiting: boolean;
+/** So many uploads arrive; the next one does not. */
+let uploads: number;
 /** What happens while the microphone is still opening. */
 let opening: ((mic: FakeWakeMic) => Promise<void>) | null;
 vi.mock("@/lib/call/wake-mic", () => ({
   openWakeMic: async (lost: () => void) => {
     if (openFails) throw openFails;
-    const mic: FakeWakeMic = { chunks: { onmessage: null }, waiting, resume: async () => {}, live: true, stop: () => { mic.live = false; }, lost };
+    // As the browser does it: `resume` stays without an answer until the sound starts, and in a press it starts at once.
+    let asked: (() => void)[] = [];
+    let pressed = !waiting;
+    window.addEventListener("pointerdown", () => { pressed = true; }, { capture: true, once: true });
+    const start = () => { for (const done of asked) done(); asked = []; };
+    const resume = () => new Promise<void>((done) => { asked.push(done); if (pressed) start(); });
+    const mic: FakeWakeMic = { chunks: { onmessage: null }, waiting, resume, live: true, stop: () => { mic.live = false; }, lost, start };
     wakeMics.push(mic);
     await opening?.(mic);
     return mic;
@@ -118,6 +126,7 @@ beforeEach(() => {
   callMics = [];
   openFails = null;
   waiting = false;
+  uploads = Infinity;
   opening = null;
   readiness = {};
   trained = CHECK;
@@ -139,6 +148,7 @@ beforeEach(() => {
     if (url.includes("/call/readiness")) return Response.json({ ...READY, ...readiness });
     if (url.includes("?sample=")) return new Response(new Uint8Array(8));
     const kind = /kind=(phrase|other)/.exec(url)?.[1] as "phrase" | "other" | undefined;
+    if (method === "POST" && (uploads -= 1) < 0) return new Response(null, { status: 500 });
     if (method === "POST" && kind) status = { ...status, samples: [...status.samples, { id: `${kind}-${status.samples.length + 1}`, kind }] };
     if (method === "PUT") status = { ...status, check: JSON.parse(String(init?.body)) };
     if (method === "DELETE") status = { ...status, samples: [], check: null };
@@ -375,6 +385,26 @@ describe("the wake phrase", () => {
     await waitFor(() => expect(screen.getByTestId("wake-word-sign").textContent).toContain("Listening for"));
   });
 
+  it("follows a sound that starts late without a press", async () => {
+    waiting = true;
+    render(<Desktop />);
+    act(() => switchWakeWord(true));
+    await waitFor(() => expect(screen.getByTestId("wake-word-sign").dataset.state).toBe("press"));
+    await act(async () => wakeMics[0].start());
+    expect(screen.getByTestId("wake-word-sign").textContent).toContain("Listening for");
+  });
+
+  it("tries again for a microphone that another program holds", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    openFails = new DOMException("busy", "NotReadableError");
+    render(<Desktop />);
+    act(() => switchWakeWord(true));
+    await waitFor(() => expect(screen.getByTestId("wake-word-sign").textContent).toContain("tries again in a minute"));
+    openFails = null;
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    await listening();
+  });
+
   it("that press may be on the sign itself: it starts the listening, and only the next one stops it", async () => {
     waiting = true;
     render(<Desktop />);
@@ -446,6 +476,17 @@ describe("Settings → Voice → Calls → the wake phrase", () => {
     // Listening starts anew, with what was learned.
     const worker = await listening(3);
     await waitFor(() => expect(worker.asked.at(-1)).toMatchObject({ t: "listen", check: CHECK }));
+  });
+
+  it("shows, and can delete, the recordings that arrived when a later one did not", async () => {
+    uploads = 3;
+    render(<CallSettings />);
+    fireEvent.click(await screen.findByTestId("wake-word-record"));
+    await waitFor(() => expect(wakeMics[0]?.chunks.onmessage).toBeTruthy());
+    act(() => { for (let i = 0; i < 410; i += 1) wakeMics[0].chunks.onmessage?.({ data: new Float32Array(WAKE_CHUNK) }); });
+    expect((await screen.findByTestId("wake-word-said")).textContent).toContain("could not be saved");
+    expect(screen.getByTestId("wake-word-samples").textContent).toContain("3 recordings of the phrase");
+    expect(screen.getByTestId("wake-word-delete")).toBeTruthy();
   });
 
   it.each<[string, (mic: FakeWakeMic) => Promise<void>]>([

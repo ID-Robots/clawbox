@@ -92,7 +92,7 @@ async function listenOnce(signal: AbortSignal, heard: (pcm: ArrayBuffer) => void
       setWakePage({ listening });
       done();
     };
-    const onPress = () => { void mic?.resume().then(() => { if (!over) setWakePage({ listening: "listening" }); }); };
+    const onPress = () => { void mic?.resume().then(() => { if (!over) setWakePage({ listening: "listening" }); }, () => {}); };
     signal.addEventListener("abort", () => end("off"), { once: true });
     worker.onerror = () => end("failed");
     worker.onmessage = async ({ data }: MessageEvent<WakeWorkerAnswer>) => {
@@ -109,8 +109,11 @@ async function listenOnce(signal: AbortSignal, heard: (pcm: ArrayBuffer) => void
         if (!opened.waiting) return;
         window.addEventListener("pointerdown", onPress);
         window.addEventListener("keydown", onPress);
+        // On a slow device the sound may start late, without a press.
+        onPress();
       } catch (err) {
-        end(micTrouble(err));
+        // Held by another program: free again later, so it is tried again.
+        end(err instanceof DOMException && err.name === "NotReadableError" ? "failed" : micTrouble(err));
       }
     };
     send({ t: "load", version: status.version });
