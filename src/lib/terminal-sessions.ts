@@ -62,6 +62,11 @@ export function noteIdleSession(id: string | null, inputs: unknown): void {
   if (id && typeof inputs === "number") idleAt.set(id, inputs);
 }
 
+/** A close goes by its own check alone: a shell that has ended gets no new count, and keeps no old one. */
+export function forgetIdleSessions(): void {
+  idleAt.clear();
+}
+
 /**
  * End every session of a window the ASSISTANT closes, or none (TASK-4062): the
  * box ends them in one step, and only when no input reached any of them since it

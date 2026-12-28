@@ -437,21 +437,24 @@ export function handleConnection(registry, ws, { owner, params, spawn, log = () 
 
   const endIdle = params.get("end-idle");
   if (endIdle !== null) {
-    const asked = endIdle.split(",").flatMap((one) => {
+    const asked = endIdle.split(",").map((one) => {
       const [id, inputs] = one.split(":");
-      const session = SESSION_ID_RE.test(id) ? registry.get(id, owner) : null;
-      // One that is gone or has ended has nothing to lose.
-      return session ? [{ session, inputs }] : [];
+      return { session: SESSION_ID_RE.test(id) ? registry.get(id, owner) : null, inputs };
     });
     // Nothing is awaited from here to the last kill: no input can come between.
     const idle = asked.every(({ session, inputs }) => {
+      // The page has no count for one it saw ended or gone: nothing to lose. One
+      // it saw idle, and that ended since, is held to its count like the rest:
+      // `exit` from another device is input too.
+      if (!inputs && (!session || session.exited)) return true;
+      if (!session || String(session.inputs) !== inputs || session.prompt.words) return false;
       if (session.exited) return true;
-      if (String(session.inputs) !== inputs || session.prompt.words) return false;
       const { taker, jobs } = foreground(session.pty);
       return taker === "shell" && !jobs;
     });
     if (idle) {
       for (const { session } of asked) {
+        if (!session) continue;
         log(`[terminal-server] Session ${session.id} closed by the assistant, idle — ending it`);
         registry.end(session);
       }

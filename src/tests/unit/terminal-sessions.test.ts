@@ -449,7 +449,7 @@ describe("ending a window's sessions only while they are idle (end-idle=)", () =
 
     const next = twoTabs();
     next.ptys[0].exit(0);
-    expect(next.ask(`end-idle=${next.ids[0]}:,${ids[0]}:0,${next.told().split(",")[1]}`).types()).toEqual(["ended"]);
+    expect(next.ask(`end-idle=${next.ids[0]}:,${ids[0]}:,${next.told().split(",")[1]}`).types()).toEqual(["ended"]);
     expect(next.registry.list()).toEqual([]);
   });
 
@@ -474,9 +474,21 @@ describe("ending a window's sessions only while they are idle (end-idle=)", () =
     expect(box.ptys.map((pty) => pty.killed)).toEqual([true, false]);
   });
 
+  it.each([
+    ["was sent `exit` since and has ended", (box) => { box.type(0, "exit\r"); box.ptys[0].exit(0); }],
+    ["is not there any more", (box) => { box.ask(`end=${box.ids[0]}`); }],
+  ] as [string, (box: ReturnType<typeof twoTabs>) => void][])("leaves the other one alone when one that was idle %s", (_why, meanwhile) => {
+    const box = twoTabs();
+    const asked = box.told();
+    meanwhile(box);
+    expect(box.ask(`end-idle=${asked}`).types()).toEqual(["busy"]);
+    expect(box.ptys[1].killed).toBe(false);
+    expect(box.registry.get(box.ids[1], OWNER_KEY)).not.toBeNull();
+  });
+
   it("does not reach another user's session", () => {
     const { ptys, ask, told } = twoTabs();
-    expect(ask(`end-idle=${told()}`, "maria").types()).toEqual(["ended"]);
+    expect(ask(`end-idle=${told()}`, "maria").types()).toEqual(["busy"]);
     expect(ptys.map((pty) => pty.killed)).toEqual([false, false]);
   });
 });

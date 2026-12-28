@@ -588,6 +588,8 @@ describe("a minimized window, from the assistant", () => {
 describe("a Terminal with two tabs, from the assistant", () => {
   const ids = ["11111111-2222-4333-8444-555555555555", "22222222-2222-4333-8444-555555555555"];
   let killed: string[];
+  /** Ends the shell of a tab, as `exit` in it does. */
+  let exits: ((e: { exitCode: number }) => void)[];
   /** Run once, when the box is asked about the second tab / to end them. */
   let onAsk: (() => void) | null;
   let onEnd: (() => void) | null;
@@ -616,13 +618,14 @@ describe("a Terminal with two tabs, from the assistant", () => {
 
   beforeEach(async () => {
     killed = [];
+    exits = [];
     onAsk = onEnd = null;
     endMs = 0;
     silent = jobs = false;
     terms.length = 0;
     const names = [...ids];
     registry = createSessionRegistry({ newId: () => names.shift()! });
-    for (const [pid, id] of ids.entries()) registry.create({ owner: OWNER_KEY, pty: { pid, write: () => {}, resize: () => {}, kill: () => { killed.push(id); }, onData: () => {}, onExit: () => {} } });
+    for (const [pid, id] of ids.entries()) registry.create({ owner: OWNER_KEY, pty: { pid, write: () => {}, resize: () => {}, kill: () => { killed.push(id); }, onData: () => {}, onExit: (fn) => { exits[pid] = fn; } } });
     vi.stubGlobal("WebSocket", class extends FakeGatewayWs {
       private hear: ((raw: string) => void) | undefined;
       constructor(url: string) {
@@ -681,6 +684,15 @@ describe("a Terminal with two tabs, from the assistant", () => {
     fireEvent.click(within(win("terminal")!).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(killed).toEqual(ids));
     expect(win("terminal")).toBeNull();
+  });
+
+  it("leaves the other shell alone when `exit` was sent to one on another device after both have answered; asked again, it closes", async () => {
+    onEnd = () => { onEnd = null; elsewhere(ids[0], "exit\r"); exits[0]({ exitCode: 0 }); };
+    expect(await refused({ action: "window_close", target: "terminal" })).toMatchObject({ code: "unsaved", message: expect.stringContaining("not closed") });
+    expect(killed).toEqual([]);
+    expect(win("terminal")).toBeVisible();
+    expect(await did({ action: "window_close", target: "terminal" })).toMatch(/ is closed\.$/);
+    expect(killed).toEqual([ids[1]]);
   });
 
   it("closes when both are idle, and ends both shells in one request before the window goes", async () => {

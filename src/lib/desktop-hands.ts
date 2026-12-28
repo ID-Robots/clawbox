@@ -16,7 +16,7 @@ import type { ChatControl } from "@/components/ChatPopup";
 import type { WindowAsk } from "@/components/ChromeWindow";
 import { deskScreens, screenAt, screenForRect, type DeskRect, type DeskScreen } from "@/lib/desktop-screens";
 import { parsePlace, parseSize, type Box, type DesktopCommand, type DesktopLook, type DesktopResult, type Place, type RefusalCode } from "@/lib/desktop-command";
-import { endIdleTerminalSessions } from "@/lib/terminal-sessions";
+import { endIdleTerminalSessions, forgetIdleSessions } from "@/lib/terminal-sessions";
 import { unsavedIn } from "@/lib/unsaved-work";
 import { edgeGap, getSnapRect, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, workArea, type SnapZone } from "@/lib/window-snap";
 
@@ -624,6 +624,7 @@ async function close(win: DeskWindow, read: () => DeskControls): Promise<string>
     if (!await until(() => !read().chatWindows.some((one) => one.session === chat.session))) throw new Refusal("not_possible", "That chat window did not close.");
     return "That chat window is closed. Its tab is still in the chat.";
   }
+  forgetIdleSessions();
   await mayPutAway(win, true);
   // A Terminal's shells end before its window goes, by the box's own check: another device may be typing in them.
   const sessions = () => (again(read, win.id)?.terminal?.tabs ?? []).map((tab) => tab.session);
