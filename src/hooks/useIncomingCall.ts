@@ -88,6 +88,15 @@ export function useIncomingCall({ enabled, onAnswered, onOver }: {
   // Silent on a page nobody has touched yet: the browser allows no sound there.
   useEffect(() => (id ? createCallTones().ring() : undefined), [id]);
 
+  const leftMs = useRef(0);
+  useEffect(() => { leftMs.current = ring?.leftMs ?? 0; }, [ring]);
+  // A page that lost the box hears of no end: the ring is over there by now.
+  useEffect(() => {
+    if (!id) return;
+    const timer = setTimeout(() => show(null), leftMs.current);
+    return () => clearTimeout(timer);
+  }, [id, show]);
+
   const reply = useCallback(async (said: RingReply) => {
     if (!id || busy) return;
     setBusy(true);

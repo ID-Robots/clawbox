@@ -21,7 +21,7 @@ vi.mock("@/lib/call/engine-simple", () => ({
   },
 }));
 
-const RING = { id: "ring-1", about: "The backup has failed twice.", name: "Nova" };
+const RING = { id: "ring-1", about: "The backup has failed twice.", name: "Nova", leftMs: 60_000 };
 let phone = false;
 let box: { enabled: boolean; ring: typeof RING | null; replyStatus: number };
 const replies: unknown[] = [];
@@ -143,6 +143,16 @@ describe("when it is not to be answered any more", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
     await pass(2_000);
     expect(chat.reload).toHaveBeenCalledTimes(1);
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it("stops when its time is up, though the box cannot be reached any more", async () => {
+    await mountChat();
+    doFetch.mockRejectedValue(new TypeError("offline"));
+    await pass(RING.leftMs - 1_000);
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    await pass(1_000);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(getUserMedia).not.toHaveBeenCalled();
   });
 

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { store, owner, harness, inject, append, readiness, Unavailable } = vi.hoisted(() => ({
   store: new Map<string, unknown>(), owner: vi.fn(), harness: vi.fn(), inject: vi.fn(), append: vi.fn(), readiness: vi.fn(),
-  Unavailable: class extends Error {},
+  Unavailable: class extends Error { constructor(message: string, readonly requestSent = false) { super(message); } },
 }));
 vi.mock("@/lib/config-store", () => ({
   get: async (key: string) => structuredClone(store.get(key)),
@@ -185,6 +185,7 @@ describe("what comes of it", () => {
 
   it.each([
     ["the gateway may have taken it", () => inject.mockRejectedValue(new Error("timeout"))],
+    ["the line was lost after it was sent", () => inject.mockRejectedValue(new Unavailable("closed", true))],
     ["the box was stopped before it heard", () => inject.mockReturnValue(new Promise(() => {}))],
   ])("never writes it twice when %s", async (_why, arrange) => {
     arrange();

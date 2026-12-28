@@ -28,7 +28,8 @@ function rig(options: { answers?: (() => Response)[] } = {}) {
     fetch: doFetch as unknown as typeof fetch,
   });
   const mic = new FakeMic();
-  const start = () => engine.start({
+  const start = (opening?: string) => engine.start({
+    opening,
     sessionKey: KEY, mic: mic as unknown as MediaStream, output: output as unknown as HTMLAudioElement, signal: abort.signal, on: (event) => events.push(event),
   });
   const states = () => events.flatMap((event) => (event.t === "state" ? [event.s] : []));
@@ -63,6 +64,14 @@ describe("opening the line", () => {
     await call.start();
     expect(call.events).toContainEqual({ t: "greeting", spoken: false });
     expect(call.gateway.of("talk.client.say")).toEqual([]);
+    expect(call.gateway.of("talk.client.transcript")).toEqual([]);
+  });
+
+  it("files what the assistant rang about as the first line of this conversation, for the agent behind the voice", async () => {
+    const call = rig();
+    await call.start("The backup has failed twice.");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(call.gateway.of("talk.client.transcript")).toMatchObject([{ sessionKey: KEY, voiceSessionId: "vs-1", role: "assistant", text: "The backup has failed twice." }]);
   });
 
   it("sends the secret to this ClawBox and nowhere else", async () => {

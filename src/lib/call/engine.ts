@@ -45,7 +45,8 @@ export interface CallStartOptions {
   on: (event: CallEvent) => void;
   /**
    * What the assistant rang about: an engine that speaks given words opens the
-   * call with it. GPT-Live cannot: there the owner speaks first and reads it.
+   * call with it. GPT-Live cannot: there the owner speaks first and reads it,
+   * and it is filed as the call's first line for the agent.
    */
   opening?: string;
 }

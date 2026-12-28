@@ -328,6 +328,8 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     await pc.setRemoteDescription({ type: "answer", sdp: await answer.text() });
     await opened;
     assertRunning();
+    // The voice cannot open with it, but the agent behind it reads this conversation, which may not be the one that rang.
+    if (call.opening) file("assistant", call.opening);
     watchLevel(pc);
   };
 

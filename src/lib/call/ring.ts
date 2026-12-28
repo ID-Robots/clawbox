@@ -93,7 +93,7 @@ async function putInChat(text: string): Promise<boolean | null> {
     return true;
   } catch (err) {
     // Any other failure may have come after the line was written: a second try could write it twice.
-    return err instanceof GatewayWsUnavailableError ? null : false;
+    return err instanceof GatewayWsUnavailableError && !err.requestSent ? null : false;
   }
 }
 
@@ -167,7 +167,7 @@ export async function ringOwner(asked: Asked): Promise<RingAnswer> {
 /** What a page of the owner's shows now. */
 export async function currentRing(): Promise<IncomingRing | null> {
   const ring = (await settledLog()).find((one) => !isOver(one));
-  return ring ? { id: ring.id, about: ring.about, name: ring.name } : null;
+  return ring ? { id: ring.id, about: ring.about, name: ring.name, leftMs: ring.at + RING_MS - Date.now() } : null;
 }
 
 const OUTCOME: Record<RingReply, RingOutcome> = { answer: "answered", later: "later", decline: "declined", failed: "not_opened" };

@@ -97,4 +97,6 @@ export interface IncomingRing {
   id: string;
   about: string;
   name: string | null;
+  /** For how long it still rings: the page stops by itself then, also when it no longer reaches the box. */
+  leftMs: number;
 }
