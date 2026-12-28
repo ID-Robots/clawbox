@@ -58,6 +58,7 @@ import path from "./runtime-path";
 import { CONFIG_ROOT, DATA_DIR, get as configGet, set as configSet } from "./config-store";
 import { finishStepsRunning, getDefaultDirectory, listRuns, markRunWorktreesRemoved, onRunSettled, projectDirectoryOf, type CodingRun } from "./coding-agent";
 import { isHeld, type CodingRunStatus } from "./coding-agent-status";
+import { olderRunIndex } from "./coding-run-history";
 import { listBoards } from "./coding-team-board";
 import { isSettledTeamStatus } from "./coding-team-status";
 import { gitIn, isGeneratedArtifact, withDirLock } from "./coding-team-worktree";
@@ -331,6 +332,12 @@ function knownProjectDirs(): Set<string> {
   for (const run of safeRuns()) {
     if (run.worktree?.project) known.add(path.resolve(run.worktree.project));
     const tree = typeof run.directory === "string" ? worktreeProject(projectDirectoryOf(run)) : null;
+    if (tree) known.add(path.resolve(tree));
+  }
+  // The runs moved to the older history count the same: a project none of whose runs is still listed is no copy for it.
+  for (const e of olderRunIndex()) {
+    if (e.project && e.project !== e.directory) known.add(path.resolve(e.project));
+    const tree = worktreeProject(e.project || e.directory);
     if (tree) known.add(path.resolve(tree));
   }
   for (const board of safeBoards()) if (board.directory) known.add(path.resolve(board.directory));
