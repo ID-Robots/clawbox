@@ -68,12 +68,16 @@ export async function readRingSettings(): Promise<RingSettings> {
 }
 
 export async function writeRingSettings(settings: RingSettings): Promise<void> {
-  await set(CALL_RING_KEY, settings);
-  if (settings.enabled) return;
-  // Switched off while it rings: that one is over too, on every screen and for good.
-  const open = (await readLog()).find((ring) => !isOver(ring));
-  if (open) await update(open.id, (ring) => (ring.outcome === null ? { ...ring, outcome: "missed", overAt: Date.now() } : null));
-  await settledLog();
+  // In the lock a ring is placed under: one asked for at this moment is placed before, and ended here, or refused after.
+  await mine.lock(async () => {
+    await set(CALL_RING_KEY, settings);
+    if (settings.enabled) return;
+    // Switched off while it rings: that one is over too, on every screen and for good.
+    const log = await readLog();
+    if (log.some((ring) => !isOver(ring))) await set(CALL_RING_LOG_KEY, log.map((ring): Ring => (isOver(ring) ? ring : { ...ring, outcome: "missed", overAt: Date.now() })));
+  });
+  // The setting is saved, whatever comes of the text.
+  void settledLog().catch(() => { /* the next reader does it */ });
 }
 
 async function readLog(): Promise<Ring[]> {

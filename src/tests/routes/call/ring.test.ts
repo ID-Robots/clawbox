@@ -166,6 +166,15 @@ describe("whether the assistant may ring", () => {
     expect(await state()).toMatchObject({ state: "missed", last: { inChat: true } });
   });
 
+  it.each([0, 1, 2, 3, 4, 5, 6, 8, 10, 14])("nothing rings once calls are off, also when it was asked for in that moment (%i)", async (steps) => {
+    allow();
+    const asked = ring();
+    for (let i = 0; i < steps; i++) await Promise.resolve();
+    await SAVE(page("ring/settings", { ...DEFAULT_RING_SETTINGS, enabled: false }));
+    await asked;
+    expect(await ringing()).toBeNull();
+  });
+
   it("two asked for at once ring once", async () => {
     allow();
     const both = await Promise.all([ring(), ring({ topic: "disk", about: "The disk is full." })]);
