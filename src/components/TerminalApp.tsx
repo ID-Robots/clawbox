@@ -423,7 +423,7 @@ const FOREGROUND_REUSE_MS = 500;
 const TERMINAL_REPLY_RE = /^(?:\x1b\[[?>=]?[\d;]*(?:c|R|n|\$y)|\x1b\[[IO]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)$/;
 
 /** What the box says of this shell. No answer about the words counts as words. */
-interface Foreground { taker: PictureTaker; unsent: boolean; inputs?: unknown }
+interface Foreground { taker: PictureTaker; unsent: boolean; inputs?: unknown; jobs?: unknown }
 const NOT_ANSWERED: Foreground = { taker: null, unsent: true };
 
 /** How long a multi-line `pasteCommand` waits, from the shell's first output, for it to turn bracketed paste on. */
@@ -642,13 +642,13 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
     inFlight: { asked: Promise<Foreground>; generation: number } | null;
     last: { front: Foreground; at: number; generation: number } | null;
   }>({ nextId: 1, waiting: new Map(), inFlight: null, last: null });
-  const answerForeground = useCallback((id: unknown, taker: unknown, unsent: unknown, inputs: unknown) => {
+  const answerForeground = useCallback((id: unknown, taker: unknown, unsent: unknown, inputs: unknown, jobs: unknown) => {
     const state = foregroundRef.current;
     if (typeof id !== "number") return;
     const resolve = state.waiting.get(id);
     if (!resolve) return;
     state.waiting.delete(id);
-    resolve({ taker: asPictureTaker(taker), unsent: unsent !== false, inputs });
+    resolve({ taker: asPictureTaker(taker), unsent: unsent !== false, inputs, jobs });
   }, []);
   const askForeground = useCallback((anew = false): Promise<Foreground> => {
     const state = foregroundRef.current;
@@ -677,17 +677,17 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
     return asked;
   }, []);
   // The same answer says whether closing this window would end something: a
-  // shell at an empty prompt has nothing in it, a shell that has ended neither.
-  // Asked anew each time: another device may have typed into the same shell, and
-  // nothing here has counted that. The box counts it: what comes after this
+  // shell at an empty prompt, with no job behind it, has nothing in it, a shell
+  // that has ended neither. Asked anew each time: another device may have typed
+  // into the same shell, and nothing here has counted that. The box counts it: what comes after this
   // answer keeps it from ending the shell (endIdleTerminalSessions).
   useUnsavedGuard(containerRef, async () => {
     if (statusRef.current === "exited" || statusRef.current === "gone") return null;
     const generation = inputGenerationRef.current;
     const session = sessionRef.current;
     // Anything sent while the question was out may have started something since.
-    const { taker, unsent, inputs } = await askForeground(true);
-    if (taker !== "shell" || inputGenerationRef.current !== generation) return "program";
+    const { taker, unsent, inputs, jobs } = await askForeground(true);
+    if (taker !== "shell" || jobs || inputGenerationRef.current !== generation) return "program";
     if (unsent) return "prompt";
     noteIdleSession(session, inputs);
     return null;
@@ -1238,7 +1238,7 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
             ws.send(JSON.stringify({ type: "input", data: `${pending}\r` }));
           }
         } else if (msg.type === "foreground") {
-          answerForeground(msg.id, msg.taker, msg.unsent, msg.inputs);
+          answerForeground(msg.id, msg.taker, msg.unsent, msg.inputs, msg.jobs);
         } else if (msg.type === "attached") {
           // Back on the session this terminal was showing: its scrollback
           // follows as one replay, so the screen starts from nothing rather

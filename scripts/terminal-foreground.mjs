@@ -27,6 +27,10 @@
  * for this: it is the group LEADER's argv[0], and where that process has
  * exited it answers the name of the shell the PTY was started with.
  *
+ * `jobs` beside it is for whoever wants to end the shell: at its prompt it may
+ * still have a job in the background, or one suspended with Ctrl+Z, and that
+ * job goes with it. It changes nothing for a picture.
+ *
  * Plain ESM with `/proc` as a parameter, so the rule is tested on a fake tree.
  * Linux only — the box. Anywhere else there is no `/proc` and the answer is no.
  */
@@ -56,7 +60,7 @@ export function programName(arg) {
  * rest is read from after the LAST `)`.
  *
  * @param {string} text
- * @returns {{ state: string, pgrp: number, tpgid: number } | null}
+ * @returns {{ state: string, pgrp: number, session: number, tpgid: number } | null}
  */
 export function parseProcStat(text) {
   const close = text.lastIndexOf(")");
@@ -64,9 +68,10 @@ export function parseProcStat(text) {
   // state ppid pgrp session tty_nr tpgid …
   const rest = text.slice(close + 1).trim().split(/\s+/);
   const pgrp = Number(rest[2]);
+  const session = Number(rest[3]);
   const tpgid = Number(rest[5]);
   if (!rest[0] || !Number.isInteger(pgrp) || !Number.isInteger(tpgid)) return null;
-  return { state: rest[0], pgrp, tpgid };
+  return { state: rest[0], pgrp, session, tpgid };
 }
 
 /**
@@ -87,7 +92,7 @@ export function takerOf(argv) {
 /**
  * @param {{ pid?: number }} pty      the PTY; `pid` is the shell it started
  * @param {string} [procRoot]
- * @returns {{ taker: PictureTaker, name: string | null }}
+ * @returns {{ taker: PictureTaker, name: string | null, jobs?: true }}
  */
 export function foregroundTaker(pty, procRoot = "/proc") {
   const none = { taker: /** @type {PictureTaker} */ (null), name: null };
@@ -102,6 +107,7 @@ export function foregroundTaker(pty, procRoot = "/proc") {
 
     /** @type {string[]} */
     const readers = [];
+    let jobs = false;
     for (const entry of fs.readdirSync(procRoot)) {
       if (!/^\d+$/.test(entry)) continue;
       let stat;
@@ -112,7 +118,11 @@ export function foregroundTaker(pty, procRoot = "/proc") {
       }
       // A zombie reads nothing: a pipeline's first command that has finished
       // and not yet been collected.
-      if (!stat || stat.pgrp !== shell.tpgid || stat.state === "Z") continue;
+      if (!stat || stat.state === "Z") continue;
+      if (stat.pgrp !== shell.tpgid) {
+        if (stat.session === shell.session && entry !== String(shellPid)) jobs = true;
+        continue;
+      }
       let stdin;
       try {
         stdin = fs.readlinkSync(`${procRoot}/${entry}/fd/0`);
@@ -128,7 +138,7 @@ export function foregroundTaker(pty, procRoot = "/proc") {
     const argv = fs.readFileSync(`${procRoot}/${readers[0]}/cmdline`, "utf8").split("\0").filter((arg, i) => i === 0 || arg !== "");
     const name = programName(argv[0]) || null;
     if (!name) return none;
-    return { taker: takerOf(argv), name };
+    return { taker: takerOf(argv), name, ...(jobs ? { jobs } : {}) };
   } catch {
     return none;
   }

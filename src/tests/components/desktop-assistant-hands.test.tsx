@@ -594,11 +594,13 @@ describe("a Terminal with two tabs, from the assistant", () => {
   /** How long the box takes over the end. */
   let endMs: number;
   let silent: boolean;
+  /** The first tab's shell has a job in the background. */
+  let jobs: boolean;
   let registry: ReturnType<typeof createSessionRegistry>;
 
   const front = (pty: { pid?: number }) => {
     if (pty.pid === 1) { const run = onAsk; onAsk = null; run?.(); }
-    return { taker: "shell" as const, name: "bash" };
+    return { taker: "shell" as const, name: "bash", ...(jobs && pty.pid === 0 ? { jobs: true as const } : {}) };
   };
   type Side = Parameters<typeof handleConnection>[1];
   const serve = (ws: Side, params: string) => handleConnection(registry, ws, {
@@ -616,7 +618,7 @@ describe("a Terminal with two tabs, from the assistant", () => {
     killed = [];
     onAsk = onEnd = null;
     endMs = 0;
-    silent = false;
+    silent = jobs = false;
     terms.length = 0;
     const names = [...ids];
     registry = createSessionRegistry({ newId: () => names.shift()! });
@@ -654,6 +656,16 @@ describe("a Terminal with two tabs, from the assistant", () => {
     await desktop();
     await waitFor(() => expect(sockets.filter((url) => url.includes("?session="))).toHaveLength(2));
     await waitFor(async () => expect((await look()).windows[0].holds).toBeUndefined());
+  });
+
+  it("is not closed over a job in the background or suspended, and nothing is asked to end", async () => {
+    jobs = true;
+    expect(await refused({ action: "window_close", target: "terminal" })).toMatchObject({ code: "unsaved", message: expect.stringContaining("still be running in Terminal") });
+    expect(sockets.filter((url) => url.includes("end-idle="))).toEqual([]);
+    expect(killed).toEqual([]);
+    jobs = false;
+    expect(await did({ action: "window_close", target: "terminal" })).toMatch(/ is closed\.$/);
+    expect(killed).toEqual(ids);
   });
 
   it.each([

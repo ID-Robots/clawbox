@@ -41,8 +41,8 @@
  *   `end-idle=<id>:<n>,…` — the assistant closes a window (TASK-4062): all its
  *                         sessions end together, or none. `n` is the `inputs` of
  *                         the `foreground` answer the page went by: one more
- *                         since, or anything in front but a shell at an empty
- *                         prompt, and it is `{ type: "busy" }`.
+ *                         since, or anything but a shell at an empty prompt
+ *                         with no job behind it, and it is `{ type: "busy" }`.
  *
  * A session another page is still attached to keeps both: output goes to every
  * attached client, input comes from any of them.
@@ -419,7 +419,7 @@ function closeQuietly(ws) {
  *   params: URLSearchParams,
  *   spawn: (params: URLSearchParams) => { pty: PtyLike, info: Record<string, unknown> },
  *   log?: (line: string) => void,
- *   foreground?: (pty: PtyLike) => { taker: "claude" | "shell" | null, name: string | null },
+ *   foreground?: (pty: PtyLike) => { taker: "claude" | "shell" | null, name: string | null, jobs?: true },
  * }} ctx
  */
 export function handleConnection(registry, ws, { owner, params, spawn, log = () => {}, foreground = foregroundTaker }) {
@@ -444,8 +444,12 @@ export function handleConnection(registry, ws, { owner, params, spawn, log = () 
       return session ? [{ session, inputs }] : [];
     });
     // Nothing is awaited from here to the last kill: no input can come between.
-    const idle = asked.every(({ session, inputs }) => session.exited
-      || (String(session.inputs) === inputs && !session.prompt.words && foreground(session.pty).taker === "shell"));
+    const idle = asked.every(({ session, inputs }) => {
+      if (session.exited) return true;
+      if (String(session.inputs) !== inputs || session.prompt.words) return false;
+      const { taker, jobs } = foreground(session.pty);
+      return taker === "shell" && !jobs;
+    });
     if (idle) {
       for (const { session } of asked) {
         log(`[terminal-server] Session ${session.id} closed by the assistant, idle — ending it`);
@@ -538,8 +542,8 @@ export function handleConnection(registry, ws, { owner, params, spawn, log = () 
         // A question, not input: nothing reaches the PTY. The id is the
         // asker's, handed back so it can tell its answers apart.
         const id = Number.isSafeInteger(msg.id) ? msg.id : null;
-        const { taker, name } = foreground(session.pty);
-        client.send(JSON.stringify({ type: "foreground", id, taker, name, unsent: session.prompt.words, inputs: session.inputs }));
+        const { taker, name, jobs } = foreground(session.pty);
+        client.send(JSON.stringify({ type: "foreground", id, taker, name, jobs, unsent: session.prompt.words, inputs: session.inputs }));
       }
     } catch (err) {
       // A write to a PTY that is exiting under us.

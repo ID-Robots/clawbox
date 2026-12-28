@@ -405,7 +405,7 @@ describe("the `foreground` question", () => {
 // TASK-4062: the assistant's close. Whatever its page was told before, the box
 // has the last word, on all of the window's sessions at once.
 describe("ending a window's sessions only while they are idle (end-idle=)", () => {
-  let front: { taker: "claude" | "shell" | null; name: string | null };
+  let front: { taker: "claude" | "shell" | null; name: string | null; jobs?: true };
   function twoTabs() {
     const { registry, ptys, connect } = setup();
     front = { taker: "shell", name: "bash" };
@@ -458,6 +458,7 @@ describe("ending a window's sessions only while they are idle (end-idle=)", () =
     ["a key was pressed in one of them since", (box) => box.type(1, "\x03")],
     ["words stand at a prompt", (box) => box.type(1, "half a comm"), "now"],
     ["a program is in front", () => { front = { taker: null, name: "vi" }; }],
+    ["a job stands in the background or suspended", () => { front = { taker: "shell", name: "bash", jobs: true }; }],
     ["the page does not know how many inputs there were", () => {}, "unknown"],
   ] as [string, (box: ReturnType<typeof twoTabs>) => void, ("now" | "unknown")?][])("ends none of them when %s", (_why, meanwhile, count) => {
     const box = twoTabs();
