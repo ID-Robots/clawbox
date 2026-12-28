@@ -250,7 +250,9 @@ function mend(tr: Transaction): { changes: ChangeSpec[]; reopened: number } {
       const inner = doc.sliceString(start, Math.max(start, end));
       const cutOpen = () => cuts.push({ from: openAt, to: openAt + open.length });
       const cutClose = () => cuts.push({ from: closeAt, to: closeAt + close.length });
-      if (!inner.replace(/[*_`]/g, "").trim()) {
+      // A sign can be all there is to read: `*` in code, or a run this edit left as it was.
+      const words = run.kind === "code" || inner === was.sliceString(run.start, run.end) ? inner : inner.replace(/`[^`\n]*[^`\s][^`\n]*`/g, "x").replace(/[*_`]/g, "");
+      if (!words.trim()) {
         if (opened) cutOpen();
         if (closed) cutClose();
         continue;

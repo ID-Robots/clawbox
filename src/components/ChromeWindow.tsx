@@ -437,7 +437,6 @@ function ChromeWindow({
       const el = windowRef.current;
 
       if (resizeRef.current.isResizing) {
-        centredSizeRef.current = null;
         const r = resizeRef.current;
         // A step of whole device pixels (`devicePx`), and minimums on them
         // too: every edge it moves stays on them, and the opposite edge stays
@@ -466,6 +465,9 @@ function ChromeWindow({
           // the lattice, so a top held there is on it too.
           newY = Math.max(devicePx(desktopTop(), true), r.startPosY + dh);
         }
+
+        // Like a drag: a press or a shake that moved no edge leaves it centred.
+        if (newW !== r.startW || newH !== r.startH || newX !== r.startPosX || newY !== r.startPosY) centredSizeRef.current = null;
 
         // Direct DOM update — no React re-render during resize
         if (el) {

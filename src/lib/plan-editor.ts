@@ -311,6 +311,21 @@ function pictureTokens(text: string): { from: number; to: number; n: number }[] 
   return planMarkup(text).flatMap((l) => l.inline).filter((m) => m.kind === "image").map(({ from, to }) => ({ from, to, n: Number(text.slice(from + 7, to - 1)) }));
 }
 
+/**
+ * Pictures added where the caret is. One inside `code` puts them after it, and
+ * one between two loose backticks at the end of its line: there their tokens
+ * would be words, and the pictures would be neither drawn nor sent.
+ */
+export function insertPictures(value: string, selectionStart: number, selectionEnd: number, tokens: string): EditResult {
+  const put = (from: number, to: number) => insertText(value, from, to, (from > 0 && !/\s$/.test(value.slice(0, from)) ? " " : "") + tokens + " ");
+  const code = planMarkup(value).flatMap((l) => l.inline).find((m) => m.kind === "code" && m.from < selectionStart && selectionStart < m.to);
+  const next = code ? put(code.to, code.to) : put(selectionStart, selectionEnd);
+  const last = next.selectionStart - 1;
+  if (pictureTokens(next.value).some((p) => p.to === last)) return next;
+  const end = lineEndOf(value, selectionEnd);
+  return put(end, end);
+}
+
 /** The numbers of the pictures the text names. */
 export function namedPictures(text: string): Set<number> {
   return new Set(pictureTokens(text).map((p) => p.n));

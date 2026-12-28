@@ -8,6 +8,7 @@ import {
   continueList,
   imageToken,
   indentLines,
+  insertPictures,
   insertText,
   placePictures,
   planMarkup,
@@ -143,6 +144,16 @@ describe("image tokens", () => {
     expect(settlePictures("[image 7]", [a])).toEqual({ text: "[image 7]", pictures: [] });
     expect(settlePictures("[image 02] and [image 7]", [a, b])).toEqual({ text: "[image 1] and [image 7]", pictures: [b] });
     expect(settlePictures("`[image 1]` [image 2]", [a, b])).toEqual({ text: "`[image 1]` [image 1]", pictures: [b] });
+  });
+
+  it("puts an added picture past the code the caret is in, where it is a picture", () => {
+    const put = (text: string, from: number, to = from) => insertPictures(text, from, to, "[image 1] [image 2]").value;
+    expect(put("see it", 3)).toBe("see [image 1] [image 2]  it");
+    expect(put("see it", 4, 6)).toBe("see [image 1] [image 2] ");
+    expect(put("run `ab` now", 6)).toBe("run `ab` [image 1] [image 2]  now");
+    expect(put("run `ab` now `c`", 6, 12)).toBe("run `ab` [image 1] [image 2]  now `c`");
+    expect(put("a `` b\nnext", 3)).toBe("a `` b [image 1] [image 2] \nnext");
+    expect(put("```\na\n```", 5)).toBe("```\na [image 1] [image 2] \n```");
   });
 
   it("puts a saved picture the text never named at its end", () => {

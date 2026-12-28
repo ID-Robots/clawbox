@@ -240,6 +240,13 @@ describe("PopoutWindow — beside a docked chat", () => {
     expect(box()).toEqual(moved);
   });
 
+  it("still follows the chat after a press on an edge that resized nothing", () => {
+    const { rerender } = render(desk(0, 0));
+    drag(screen.getByTestId("chrome-window-planner").querySelector<HTMLElement>(".cursor-se-resize")!, 0, 0);
+    rerender(desk(0, 500));
+    expect(box()).toMatchObject({ left: (W - 500 - 760) / 2, width: 760 });
+  });
+
   it("leaves a window the owner resized as it is", () => {
     const { rerender } = render(desk(0, 0));
     const corner = screen.getByTestId("chrome-window-planner").querySelector<HTMLElement>(".cursor-se-resize");

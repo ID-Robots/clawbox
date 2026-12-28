@@ -426,6 +426,25 @@ describe("NewAppWizardCard — the planner", () => {
     }
   });
 
+  it("keeps a picture added with the caret inside code: drawn, saved and sent", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ path: "/m/p.png" }), { status: 200 })));
+    const { heard, stop } = listenToChat();
+    try {
+      render(<NewAppWizardCard onClose={() => {}} />);
+      fireEvent.change(screen.getByTestId("coding-agent-new-name"), { target: { value: "Shop" } });
+      type("Run `ab`");
+      selectPlan(brief(), 6);
+      fireEvent.paste(brief(), { clipboardData: { files: [new File(["a"], "a.png", { type: "image/png" })], types: ["Files"], getData: () => "" } });
+      expect(planText(brief())).toBe("Run `ab` [image 1] ");
+      expect(within(brief()).getAllByTestId("coding-agent-planner-image")).toHaveLength(1);
+      await waitFor(() => expect(screen.getByTestId("coding-agent-new-create")).not.toBeDisabled());
+      fireEvent.click(screen.getByTestId("coding-agent-new-create"));
+      expect(heard).toEqual([buildNewAppPrompt({ name: "Shop", description: "Run `ab` [image 1]" }, { references: ["/m/p.png"] })]);
+    } finally {
+      stop();
+    }
+  });
+
   it("takes a removed picture out of the brief, and numbers the rest from 1 in the draft and the message", async () => {
     let n = 0;
     vi.stubGlobal("fetch", vi.fn(async () => { n += 1; return new Response(JSON.stringify({ path: `/m/p${n}.png` }), { status: 200 }); }));

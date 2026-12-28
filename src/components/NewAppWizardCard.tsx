@@ -5,7 +5,7 @@ import { useT } from "@/lib/i18n";
 import { taskTitle } from "@/lib/task-title";
 import { mediaUrl } from "@/lib/chat-media";
 import { CHAT_ATTACHMENT_MAX_BYTES, createPreviewUrl, revokePreviews } from "@/lib/chat-attachments";
-import { imageToken, insertText, namedPictures, placePictures, settlePictures, toggleBullets } from "@/lib/plan-editor";
+import { imageToken, insertPictures, namedPictures, placePictures, settlePictures, toggleBullets } from "@/lib/plan-editor";
 import {
   buildNewAppPrompt,
   buildResumeProjectPrompt,
@@ -418,7 +418,7 @@ export default function NewAppWizardCard({
     const first = addedRef.current + 1;
     addedRef.current += entries.length;
     const tokens = entries.map((_, i) => imageToken(first + i)).join(" ");
-    editorRef.current?.edit((v, s, e) => insertText(v, s, e, (s > 0 && !/\s$/.test(v.slice(0, s)) ? " " : "") + tokens + " "));
+    editorRef.current?.edit((v, s, e) => insertPictures(v, s, e, tokens));
     // Said after the edit, which clears the last error like any typing.
     if (pictures.length > room) setError(t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES }));
     else if (tooBig.length > 0) setError(t("codingAgent.planner.imageFailed", { name: tooBig[0].name || "image" }));

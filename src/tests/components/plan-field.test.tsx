@@ -146,6 +146,28 @@ describe("PlanField — the keys keep every style whole", () => {
     expect(planText(field())).toBe("");
   });
 
+  it("keeps a star or an underscore that is all a code holds", () => {
+    render(<Harness />);
+    for (const text of ["`*`", "`_`", "**`*`**", "_`_`_ and `*`"]) {
+      at(text, text.length);
+      typePlan(field(), " x");
+      expect(planText(field())).toBe(`${text} x`);
+    }
+    at("`a`", 1, 2);
+    typePlan(field(), "*");
+    expect(planText(field())).toBe("`*`");
+    at("**`a`**", 3, 4);
+    typePlan(field(), "*");
+    expect(planText(field())).toBe("**`*`**");
+    // Really empty: every sign goes, one kind inside another too.
+    at("**_x_**", 4);
+    key("Backspace");
+    expect(planText(field())).toBe("");
+    at("**`x`**", 4);
+    key("Backspace");
+    expect(planText(field())).toBe("");
+  });
+
   it("splits a bold in two on Enter, and starts a plain line at its end", () => {
     render(<Harness />);
     at("**one two**", 6);
