@@ -175,9 +175,9 @@ describe("Settings → System → Device: Resources", () => {
     stats = { ...BASE_STATS, storage: [] };
     const panel = await openDevice();
     const resources = within(panel).getByTestId("settings-resources");
-    expect(within(resources).getByText("The disk could not be read")).toBeInTheDocument();
+    expect(resources).toContainElement(within(panel).getByText("The disk could not be read"));
     expect(within(resources).queryByTestId("settings-resource-storage")).toBeNull();
-    expect(within(panel).getByTestId("settings-health-verdict")).toHaveAttribute("data-tone", "warn");
+    expect(within(panel).queryByTestId("settings-health-verdict")).toBeNull();
     expect(panel).not.toHaveTextContent(/Your box is calm|Plenty of room/);
   });
 

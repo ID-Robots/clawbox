@@ -43,7 +43,7 @@ export default function Health({ titleId, state, go, canGo }: PageProps) {
     <>
       {top}
       {statsFailed && <Note tone="warn">{t("set.noAnswerHint")}</Note>}
-      <Note tone={why === "calm" ? "good" : "warn"} live={false} title={t(`set.health.${why}`)} testId="settings-health-verdict" action={why === "calm" || why === "noDisk" ? undefined : <Buttons><FixButton warning={why} state={state} small />{why !== "disk" && why !== "heat" && canGo("power") && <Button small icon="restart_alt" onClick={() => go("power")}>{t("set.power.restart")}</Button>}</Buttons>}>{why !== "noDisk" && t(`set.health.${why}About`)}</Note>
+      {why !== "noDisk" && <Note tone={why === "calm" ? "good" : "warn"} live={false} title={t(`set.health.${why}`)} testId="settings-health-verdict" action={why === "calm" ? undefined : <Buttons><FixButton warning={why} state={state} small />{why !== "disk" && why !== "heat" && canGo("power") && <Button small icon="restart_alt" onClick={() => go("power")}>{t("set.power.restart")}</Button>}</Buttons>}>{t(`set.health.${why}About`)}</Note>}
 
       <Section testId="settings-resources" title={t("settings.resources")}>
         <Meter name={t("set.health.processor")} percent={cpu.usage} shown={`${cpu.usage}%`} color={barColor(cpu.usage)} note={<>{cpu.cores} {t("settings.cores")} · {t("settings.load")} {cpu.loadAvg.map((one) => formatLoad(one, locale)).join(" · ")}</>} aside={cpu.model} />
