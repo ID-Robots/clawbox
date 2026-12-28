@@ -313,6 +313,7 @@ describe("what the builder and the checker are told", () => {
     expect(rule).toContain("So is anything the run was asked to add, change or fix that is still missing or broken, whatever the code before it shows.");
     // A copy has no git of its own: the commit is in the run's folder.
     expect(of({ folder: "/q", checkout: null, copyOf: "/p" }, "abc1234")).toContain("abc1234 (mkdir start-commit && git -C '/p' archive abc1234 | tar -x -C start-commit in your folder, and run it there)");
+    expect(of({ folder: "/q", checkout: null, copyOf: "/p/Bob's site" }, "abc1234")).toContain("git -C '/p/Bob'\\''s site' archive abc1234");
     // With no such commit named (a team's task), only the linked install can be shown.
     const noBase = of(checkout, null);
     expect(noBase).not.toMatch(/the commit/);

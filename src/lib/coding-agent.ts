@@ -9396,13 +9396,13 @@ function auditUnstartedSpawn(runId: string): void {
  * changed or removed since, a checker's builder whose record is gone), or are
  * handed again and not shown to be what was held: then
  * nothing is put back, so a later try asks again. Only for a PAUSED run (or a
- * draft round that waited for a slot, which keeps them the same way), and
+ * round that waited for a slot, which keeps them the same way), and
  * only for the names this server does not keep: the run it paused itself
  * keeps them all (the settle of its pause sets them), so a resume with no
  * restart in between reads nothing, whatever the store says now.
  */
 async function keepSecretsAfterRestart(run: CodingRun, handed: Pick<ResolvedRunSecrets, "env" | "scopes">): Promise<string[]> {
-  if (run.status !== "paused" && !(waitsForSlot(run) && run.acceptance?.state === "drafting")) return [];
+  if (run.status !== "paused" && !waitsForSlot(run)) return [];
   const of = typeof run.acceptanceOf === "string" ? run.acceptanceOf : null;
   const builder = of ? loadRuns().find((r) => r.id === of) : run.acceptance && run.acceptanceOf === null ? run : undefined;
   if (!builder && of && !acceptanceScrub.has(of)) return [`(its builder ${of})`];
@@ -15512,7 +15512,7 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
     a.state = "failed";
     pushProgress(origin, RUNNER_STEP.acceptanceFailed(failed.length, results.length));
     persist(true);
-    await decideFailedChecks(origin, finished, failed, afterRestart);
+    await decideFailedChecks(origin, finished, failed, afterRestart, builderValues);
   } catch (err) {
     console.error(`[coding-agent] ${origin.id}: acceptance verdict failed:`, err instanceof Error ? err.message : err);
     // Never left "checking": the run is told nothing was decided, and the
@@ -15537,8 +15537,9 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
  * counted again (checkerRoundCounted). Held in `acceptanceDeciding` by the caller.
  * `afterRestart`: the boot sweep applies it, so the secret values the run's
  * settle carried went with the last server, as a reattached run's did.
+ * `builderValues`: what the builder held, kept again for a round that waits for a slot.
  */
-async function decideFailedChecks(origin: CodingRun, finished: CodingRun, failed: ReturnType<typeof failedChecks>, afterRestart = false): Promise<void> {
+async function decideFailedChecks(origin: CodingRun, finished: CodingRun, failed: ReturnType<typeof failedChecks>, afterRestart = false, builderValues: readonly RunSecret[] = []): Promise<void> {
   const a = origin.acceptance!;
   const deliverable = origin.deliverable;
   const openPoint = acceptanceOpenPoint(failed);
@@ -15571,6 +15572,8 @@ async function decideFailedChecks(origin: CodingRun, finished: CodingRun, failed
     } catch (err) {
       // No free slot is not the run's failure: the round, charged once, waits for one.
       if (err instanceof SlotsFullError) {
+        // The owner may change or remove a secret during the wait, and the work may still quote the old value.
+        if (builderValues.length > 0) acceptanceScrub.set(origin.id, builderValues);
         waitForSlot(origin, { round, ...(roundsBefore !== undefined ? { roundsBefore } : {}) });
         return;
       }
@@ -15592,6 +15595,7 @@ async function decideFailedChecks(origin: CodingRun, finished: CodingRun, failed
  */
 async function fixRoundRefused(origin: CodingRun, finished: CodingRun, failed: ReturnType<typeof failedChecks>, roundsBefore: FixRounds | null | undefined, err: unknown): Promise<void> {
   const a = origin.acceptance!;
+  acceptanceScrub.delete(origin.id);
   a.note = acceptanceNote(`The fix round could not start: ${err instanceof Error ? err.message : String(err)}`);
   if (roundsBefore !== undefined && origin.fixRounds) {
     const at = origin.progress.lastIndexOf(RUNNER_STEP.fixRound(origin.fixRounds.used, origin.fixRounds.max, "checker"));

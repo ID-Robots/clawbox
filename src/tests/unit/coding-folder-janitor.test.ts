@@ -326,6 +326,21 @@ describe("what is kept, and why", () => {
     return entry;
   }
 
+  it("keeps the unfinished work of a run that gave up, its record moved to the older history or not (TASK-4084)", async () => {
+    const alpha = makeRepo("alpha", { remote: true });
+    const tree = path.join(alpha, ".clawbox", "worktrees", "run-left1234");
+    git(alpha, "worktree", "add", "-q", "-b", "clawbox/run-left1234", tree);
+    fs.writeFileSync(path.join(tree, "half-done.txt"), "x\n");
+    age(tree, 30);
+    const run = { id: "run-left1234", status: "gave_up", directory: tree, worktree: { path: tree, branch: "clawbox/run-left1234", base: "master", project: alpha, removed: false } };
+    stores.runs = [run];
+    expect(await keptFor(tree)).toMatchObject({ action: "keep", reason: "dirty" });
+    const { writeOlderRun } = await import("@/lib/coding-run-history");
+    expect(writeOlderRun({ ...run, startedAt: 1 })).toBe(true);
+    stores.runs = [];
+    expect(await keptFor(tree)).toMatchObject({ action: "keep", reason: "dirty" });
+  });
+
   it("keeps a dirty worktree — untracked files count", async () => {
     const alpha = makeRepo("alpha");
     const wt = path.join(projects, "alpha-dirty");
