@@ -215,6 +215,26 @@ describe("the chat, from the assistant", () => {
     }
   });
 
+  it("fits a desktop lower than its smallest size, and says it moved", async () => {
+    await desktop();
+    screenSize(W, 300);
+    await did({ action: "chat_place", place: "middle" });
+    expect(box(chat()).height).toBeLessThanOrEqual(240);
+  });
+
+  it("brings the chat over from the other monitor to stand beside the windows", async () => {
+    await desktop();
+    screenSize(3200, H);
+    act(() => setDeskScreens([
+      { id: "a", label: "Left", main: true, x: 0, y: 0, width: 1600, height: H },
+      { id: "b", label: "Right", main: false, x: 1600, y: 0, width: 1600, height: H },
+    ]));
+    await did({ action: "chat_place", place: "middle", monitor: 2 });
+    await did({ action: "side_by_side", target: "chat, files, settings" });
+    expect((await look()).chat).toMatchObject({ place: "pinned left", monitor: 1 });
+    expect(box(win("files")).x).toBeGreaterThanOrEqual(box(chat()).width);
+  });
+
   it("names a chat window the same whichever others close, and not by its session", async () => {
     await desktop();
     for (let i = 0; i < 2; i++) {

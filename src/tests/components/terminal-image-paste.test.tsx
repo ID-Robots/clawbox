@@ -189,6 +189,15 @@ describe("what closing this Terminal would end", () => {
     await expect(held()).resolves.toBeNull();
   });
 
+  it("lets go of words the window's own first command took along", async () => {
+    const { term, held } = await shell({ initialCommand: "uptime" });
+    term.type("ls; ");
+    await expect(held()).resolves.toBe("prompt");
+    act(() => { sockets[0].onmessage?.({ data: JSON.stringify({ type: "output", data: "$ " }) }); });
+    expect(inputs().at(-1)).toBe("uptime\r");
+    await expect(held()).resolves.toBeNull();
+  });
+
   it("still knows of them after the window was minimized and brought back", async () => {
     const session = "11111111-2222-4333-8444-555555555555";
     const first = await shell({ persist: true, session });

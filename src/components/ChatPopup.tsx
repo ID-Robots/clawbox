@@ -8679,7 +8679,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
         const now = standing()
         const width = Math.max(MIN_CHAT_WIDTH, Math.min(asked?.width ?? size.w, room.width))
         // Clear of the monitor's edges, and never more than a placed chat is drawn (PLACED_MAX_HEIGHT).
-        const height = Math.max(MIN_CHAT_HEIGHT, Math.min(asked?.height ?? size.h, room.height - 2 * VIEWPORT_MARGIN, window.innerHeight - PLACED_SPARE_PX))
+        const height = Math.min(Math.max(MIN_CHAT_HEIGHT, asked?.height ?? size.h), room.height - 2 * VIEWPORT_MARGIN, window.innerHeight - PLACED_SPARE_PX)
         if (panelMode) {
           widthBeforeUndockRef.current = panelWidth
           setPanelWidth(null)

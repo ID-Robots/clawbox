@@ -720,7 +720,9 @@ async function arrange(command: DesktopCommand, read: () => DeskControls): Promi
       await showChat(read);
       chatSaid = "The chat stands beside them.";
     } else {
-      chatSaid = await placeChat({ action: "chat_place", place: CHAT_WORDS.test(names[0]) ? "left" : "right" }, read);
+      // Beside them: from another monitor it comes to theirs, where its room was kept.
+      const beside = screen.main ? { monitor: monitorOf(screen) } : {};
+      chatSaid = await placeChat({ action: "chat_place", place: CHAT_WORDS.test(names[0]) ? "left" : "right", ...beside }, read);
     }
   }
   const wins: DeskWindow[] = [];

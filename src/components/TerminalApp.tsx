@@ -1239,7 +1239,8 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
           const pending = pendingCommandRef.current;
           if (pending && ws.readyState === WebSocket.OPEN) {
             pendingCommandRef.current = null;
-            inputGenerationRef.current += 1;
+            // Its Enter sends what was typed before it too.
+            noteInput(`${pending}\r`);
             ws.send(JSON.stringify({ type: "input", data: `${pending}\r` }));
           }
         } else if (msg.type === "foreground") {
