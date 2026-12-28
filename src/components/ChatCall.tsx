@@ -182,7 +182,12 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
   const decided = ready && Boolean(readiness && (readiness.engine || !readiness.pending));
   useEffect(() => {
     if (requestedAt === null) return;
-    const timer = setTimeout(() => { setRequestedAt(null); startCall(); }, decided ? 0 : Math.max(0, requestedAt + CALL_REQUEST_MS - Date.now()));
+    const until = requestedAt + CALL_REQUEST_MS;
+    const timer = setTimeout(() => {
+      setRequestedAt(null);
+      // A computer that slept in between wakes up with the request long over: no microphone then.
+      if (!decided || Date.now() <= until) startCall();
+    }, decided ? 0 : Math.max(0, until - Date.now()));
     return () => clearTimeout(timer);
   }, [requestedAt, decided, startCall]);
 

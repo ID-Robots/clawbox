@@ -86,14 +86,16 @@ export default function WakeWord() {
   const said = trouble ?? (listening === "press"
     ? tr("call.wake.press", "Click anywhere, and ClawBox listens for “{phrase}”", { phrase })
     : tr("call.wake.listening", "Listening for “{phrase}”", { phrase }));
+  // Waiting for a press, a tap on the sign starts the listening, so the sign does not offer to stop it.
+  const stop = listening === "press" ? null : tr("call.wake.stop", "Stop listening");
   return (
     <button
       type="button"
       onPointerDown={onPress}
       onKeyDown={onPress}
       onClick={() => { if (!starts.current) switchWakeWord(false); starts.current = false; }}
-      title={tr("call.wake.stop", "Stop listening")}
-      aria-label={`${said}. ${tr("call.wake.stop", "Stop listening")}`}
+      title={stop ?? undefined}
+      aria-label={stop ? `${said}. ${stop}` : said}
       data-testid="wake-word-sign"
       data-state={listening}
       // Above the shelf; on a phone, where the composer is there, at the top.
@@ -102,7 +104,7 @@ export default function WakeWord() {
     >
       <span className="material-symbols-rounded" aria-hidden="true" style={GLYPH}>{trouble ? "mic_off" : "mic"}</span>
       <span style={{ minWidth: 0 }}>{said}</span>
-      <span className="material-symbols-rounded" aria-hidden="true" style={GLYPH}>close</span>
+      {stop && <span className="material-symbols-rounded" aria-hidden="true" style={GLYPH}>close</span>}
     </button>
   );
 }

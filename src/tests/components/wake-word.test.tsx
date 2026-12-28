@@ -297,6 +297,25 @@ describe("the wake phrase", () => {
     expect(callMics).toHaveLength(0);
   });
 
+  it("does not call when the chat is there only after the request ran out, as on a computer that slept", async () => {
+    const view = render(<Desktop />);
+    await waitFor(() => expect(asked.some((one) => one.path.includes("readiness"))).toBe(true));
+    await act(async () => {});
+    view.rerender(<Desktop ready={false} />);
+    act(() => switchWakeWord(true));
+    const worker = await listening();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    worker.hear();
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    // The clock goes on, the timers do not.
+    vi.setSystemTime(Date.now() + 10 * CALL_REQUEST_MS);
+    view.rerender(<Desktop />);
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(engineStarts).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("call-card")).toBeNull();
+    expect(callMics).toHaveLength(0);
+  });
+
   it("does not call on the strength of an answer from before the chat lost its connection", async () => {
     const view = render(<Desktop />);
     await waitFor(() => expect(asked.some((one) => one.path.includes("readiness"))).toBe(true));
@@ -361,10 +380,13 @@ describe("the wake phrase", () => {
     render(<Desktop />);
     act(() => switchWakeWord(true));
     await waitFor(() => expect(screen.getByTestId("wake-word-sign").dataset.state).toBe("press"));
+    expect(screen.getByTestId("wake-word-sign").getAttribute("aria-label")).not.toContain("Stop listening");
+    expect(screen.getByTestId("wake-word-sign").title).toBe("");
     const press = () => { fireEvent.pointerDown(screen.getByTestId("wake-word-sign")); fireEvent.click(screen.getByTestId("wake-word-sign")); };
     press();
     await waitFor(() => expect(screen.getByTestId("wake-word-sign").dataset.state).toBe("listening"));
     expect(wakeMics[0].live).toBe(true);
+    expect(screen.getByTestId("wake-word-sign").getAttribute("aria-label")).toContain("Stop listening");
     press();
     expect(screen.queryByTestId("wake-word-sign")).toBeNull();
     expect(wakeMics[0].live).toBe(false);
