@@ -353,10 +353,12 @@ export interface ChatControl {
     tabs: { title: string; shown: boolean }[]
   }
   element: () => HTMLElement | null
+  /** The width it would be pinned at. */
+  dockWidth: () => number
   /** Returns the width it will have. */
   dock: (side: 'left' | 'right', width?: number) => number
-  /** Floating; `at` is handed the size it will have. Without `at` it stays where it is. Returns where it will stand. */
-  float: (at: ((size: { width: number; height: number }) => { x: number; y: number }) | null, size?: { width: number; height: number }) => { x: number; y: number; width: number }
+  /** Floating, no bigger than `room`; `at` is handed the size it will have. Without `at` it stays where it is. Returns where it will stand. */
+  float: (at: ((size: { width: number; height: number }) => { x: number; y: number }) | null, size: { width: number; height: number } | undefined, room: { width: number; height: number }) => { x: number; y: number; width: number; height: number }
   /** False: no session to open one with, as when the chat is not connected. */
   newTab: () => Promise<boolean>
   /** By its place in the strip, from 0. */
@@ -928,7 +930,8 @@ const VIEWPORT_MARGIN = 8
 
 // The floating popup's height budget once it has been placed (dragged,
 // resized or snapped) rather than anchored above the mascot.
-const PLACED_MAX_HEIGHT = 'calc(100vh - 60px)'
+const PLACED_SPARE_PX = 60
+const PLACED_MAX_HEIGHT = `calc(100vh - ${PLACED_SPARE_PX}px)`
 /** Less of the screen covered than this is a browser's own bar, not a keyboard. */
 const KEYBOARD_MIN_PX = 100
 
@@ -8659,21 +8662,24 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
         ? { x: el.offsetLeft, y: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight }
         : { x: pos?.x ?? 0, y: pos?.y ?? 0, width: drawnPanelWidth ?? size.w, height: size.h }
     }
+    const widthDocked = (width?: number) => Math.max(MIN_CHAT_WIDTH, Math.min(width ?? panelWidth ?? dockedBeforeCloseRef.current ?? widthBeforeUndockRef.current ?? DEFAULT_PANEL_WIDTH, dockedChatMaxWidth()))
     controlRef.current = {
       element: () => popupRef.current,
       look: () => ({ docked: panelMode ? dockSide : null, rect: standing(), tabs: strip.map(({ key, title }) => ({ title, shown: key === shownKey })) }),
+      dockWidth: () => tablet ? tabletPanelWidth ?? 0 : dockedChatWidth(widthDocked(), deskScreens !== null),
       dock: (side, width) => {
-        const next = Math.max(MIN_CHAT_WIDTH, Math.min(width ?? panelWidth ?? widthBeforeUndockRef.current ?? DEFAULT_PANEL_WIDTH, dockedChatMaxWidth()))
+        const next = widthDocked(width)
         onDockSideChange?.(side)
         setPanelWidth(next)
         onPanelModeChange?.(next)
         setPos(null)
         return dockedChatWidth(next, deskScreens !== null)
       },
-      float: (at, asked) => {
+      float: (at, asked, room) => {
         const now = standing()
-        const width = Math.max(MIN_CHAT_WIDTH, asked?.width ?? size.w)
-        const height = Math.max(MIN_CHAT_HEIGHT, asked?.height ?? size.h)
+        const width = Math.max(MIN_CHAT_WIDTH, Math.min(asked?.width ?? size.w, room.width))
+        // Clear of the monitor's edges, and never more than a placed chat is drawn (PLACED_MAX_HEIGHT).
+        const height = Math.max(MIN_CHAT_HEIGHT, Math.min(asked?.height ?? size.h, room.height - 2 * VIEWPORT_MARGIN, window.innerHeight - PLACED_SPARE_PX))
         if (panelMode) {
           widthBeforeUndockRef.current = panelWidth
           setPanelWidth(null)
@@ -8686,7 +8692,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
         setPos(stands)
         setSize({ w: width, h: height })
         if (asked && !pinned) try { window.localStorage?.setItem(SIZE_STORAGE_KEY, JSON.stringify({ w: width, h: height })) } catch { /* localStorage unavailable */ }
-        return { ...stands, width }
+        return { ...stands, width, height }
       },
       newTab: async () => status === 'connected' && (await newTab()) !== null,
       showTab: async (index) => {

@@ -44,6 +44,7 @@ class FakeGatewayWs {
   onerror: (() => void) | null = null;
   onopen: (() => void) | null = null;
   constructor(public url: string) {
+    sockets.push(String(url));
     setTimeout(() => this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "test-nonce" } }), 0);
   }
   send(raw: string) {
@@ -61,6 +62,8 @@ class FakeGatewayWs {
 let saved: DesktopState | null = null;
 let prefs: Record<string, unknown> = {};
 let lines: LineHello[] = [];
+/** Every socket the page opened: a Terminal's session is ended through one of its own. */
+let sockets: string[] = [];
 
 function screenSize(width: number, height: number) {
   Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
@@ -77,6 +80,7 @@ beforeEach(() => {
   saved = null;
   prefs = { desktop_apps: ["settings", "files", "terminal", "calculator"] };
   lines = [];
+  sockets = [];
   screenSize(W, H);
   Element.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal("WebSocket", FakeGatewayWs);
@@ -184,6 +188,46 @@ describe("the chat, from the assistant", () => {
     await waitFor(() => expect(chat()).toBeNull());
     expect((await look()).chat).toMatchObject({ open: false });
     expect(await did({ action: "chat_close" })).toBe("The chat was already closed.");
+  });
+
+  it("says the height and the place it then has, when only they change", async () => {
+    await desktop();
+    await did({ action: "chat_place", place: "550,100", size: "500x600" });
+    expect(await did({ action: "chat_place", size: "500x700" })).toBe("The chat floats, 500x700 at 550,100.");
+    expect(await did({ action: "chat_place", place: "550,20" })).toBe("The chat floats, 500x700 at 550,20.");
+    // Taller than a placed chat is ever drawn (its CSS limit): the size it has, not the one asked for.
+    expect(await did({ action: "chat_place", size: "500x2000" })).toBe(`The chat floats, 500x${H - SHELF - 16} at 550,20.`);
+  });
+
+  it("fits a monitor lower than it is tall, pinned before or not", async () => {
+    await desktop();
+    screenSize(3200, H);
+    act(() => setDeskScreens([
+      { id: "a", label: "Left", main: true, x: 0, y: 0, width: 1600, height: H },
+      { id: "b", label: "Right", main: false, x: 1600, y: 0, width: 1600, height: 600 },
+    ]));
+    for (const place of ["middle", "left"]) {
+      await did({ action: "chat_place", place, monitor: 1 });
+      expect(await did({ action: "chat_place", monitor: 2 })).toContain("on monitor 2");
+      const at = box(chat());
+      expect(at.y).toBeGreaterThanOrEqual(0);
+      expect(at.y + at.height).toBeLessThanOrEqual(600);
+    }
+  });
+
+  it("names a chat window the same whichever others close, and not by its session", async () => {
+    await desktop();
+    for (let i = 0; i < 2; i++) {
+      await did({ action: "chat_new_tab" });
+      fireEvent.click(screen.getByTestId("chat-open-in-window"));
+    }
+    const ids = async () => (await look()).windows.filter((one) => one.app === "chat").map((one) => one.id);
+    const [first, second] = await ids();
+    expect(second).toMatch(/^chat-window-[0-9a-z]{1,7}$/);
+    await did({ action: "window_close", target: first });
+    expect(await ids()).toEqual([second]);
+    expect(await refused({ action: "window_close", target: first })).toMatchObject({ code: "not_found" });
+    expect(await did({ action: "window_place", target: second, place: "middle" })).toMatch(/^That chat window stands/);
   });
 
   it("comes back pinned when it was pinned, and says so", async () => {
@@ -301,6 +345,20 @@ describe("windows, from the assistant", () => {
     expect(await did({ action: "minimize_all" })).toBe("No window was open on the desktop.");
   });
 
+  it("leaves the chat where it is when the windows do not fit beside it", async () => {
+    await desktop();
+    for (let i = 0; i < 5; i++) await did({ action: "window_new", target: "files" });
+    const five = (await look()).windows.map((one) => one.id).join(", ");
+    for (const open of [false, true]) {
+      if (open) await did({ action: "chat_place", place: "middle" });
+      const was = await look();
+      expect(await refused({ action: "side_by_side", target: `chat, ${five}` })).toMatchObject({ code: "not_possible", message: expect.stringContaining("nothing was arranged") });
+      expect(await look()).toEqual(was);
+    }
+    // Without the chat there is room for them.
+    await did({ action: "side_by_side", target: five });
+  });
+
   it("opens nothing when it then has to refuse, and gives a new window the size asked for", async () => {
     await desktop();
     expect(await refused({ action: "side_by_side", target: "files, no-such-app" })).toMatchObject({ code: "not_found", message: expect.stringContaining("nothing was arranged") });
@@ -375,6 +433,41 @@ describe("windows, from the assistant", () => {
 
     fireEvent.input(screen.getByTestId("files-text"), { target: { value: "" } });
     expect(await did({ action: "window_close", target: "files" })).toMatch(/ is closed\.$/);
+  });
+});
+
+describe("a minimized window, from the assistant", () => {
+  const session = "11111111-2222-4333-8444-555555555555";
+  it("is not closed over a Terminal's sessions, and says to bring it back first; another app's is", async () => {
+    saved = snapshotDesktop([
+      { id: "terminal-1", appId: "terminal", zIndex: 100, minimized: true, terminal: { tabs: [{ id: 1, session }], activeId: 1, nextId: 2 } },
+      { id: "files-1", appId: "files", zIndex: 101, minimized: true },
+    ], { savedAt: 1 });
+    await desktop();
+    expect(await refused({ action: "window_close", target: "terminal" })).toMatchObject({ code: "not_possible", message: expect.stringMatching(/not closed\. Bring it back first/) });
+    expect((await look()).windows.map((one) => one.app)).toEqual(["terminal", "files"]);
+    expect(sockets.filter((url) => url.includes(`end=${session}`))).toEqual([]);
+    expect(await did({ action: "window_close", target: "files" })).toMatch(/ is closed\.$/);
+  });
+});
+
+describe("a desktop that goes to the background", () => {
+  let state: () => DocumentVisibilityState = () => "visible";
+  beforeEach(() => { Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state() }); });
+  afterEach(() => { state = () => "visible"; Reflect.deleteProperty(document, "visibilityState"); });
+
+  it("moves nothing for a command that reaches it there, and says so", async () => {
+    await desktop();
+    // Hidden between the box's hand-over and the page's reading of it.
+    state = () => "hidden";
+    expect(await refused({ action: "open", target: "files" })).toMatchObject({ code: "in_background", message: expect.stringContaining("nothing was moved") });
+    expect(win("files")).toBeNull();
+  });
+
+  it("answers a command it had begun with what became of it", async () => {
+    await desktop();
+    state = () => (win("files") ? "hidden" : "visible");
+    expect(await did({ action: "open", target: "files" })).toMatch(/is open and in front\.$/);
   });
 });
 
@@ -462,7 +555,7 @@ describe("a refusal", () => {
     await did({ action: "window_new", target: "files" });
     await did({ action: "chat_close" });
 
-    const windows = ["files", "chat", "chat-window-1"];
+    const windows = ["files", "chat", (await look()).windows.find((one) => one.app === "chat")!.id];
     const targets: Partial<Record<DesktopAction, string[]>> = {
       open: ["settings", "chat"], chat_tab: ["1"], window_front: windows, window_place: windows, window_minimize: windows, window_maximize: windows,
       window_restore: windows, window_close: windows, window_new: ["files"], side_by_side: ["files, settings", "chat, files"], grid: ["files, settings"],
@@ -569,6 +662,12 @@ describe("a phone, asked by the assistant", () => {
     // The words in it are the owner's there too.
     fireEvent.input(screen.getByTestId("files-text"), { target: { value: "half a letter" } });
     expect(await refused({ action: "window_close", target: "files" })).toMatchObject({ code: "unsaved" });
+    // Another home page puts every open app away, this one's words with it.
+    expect(await refused({ action: "page", target: "1" })).toMatchObject({ code: "unsaved", message: expect.stringContaining("not minimized") });
+    expect(screen.getByTestId("files-text")).toHaveValue("half a letter");
+    fireEvent.input(screen.getByTestId("files-text"), { target: { value: "" } });
+    expect(await did({ action: "page", target: "1" })).toMatch(/^The home screen shows page 1/);
+    await waitFor(async () => expect((await look()).windows.map((one) => one.state)).toEqual(["minimized", "minimized"]));
     await did({ action: "window_front", target: "settings" });
     expect(await did({ action: "window_close", target: "settings" })).toMatch(/ is closed\.$/);
     expect(await did({ action: "chat_open" })).toBe("The chat is open and fills the phone's screen.");

@@ -17,7 +17,7 @@ import type { WindowAsk } from "@/components/ChromeWindow";
 import { deskScreens, screenAt, screenForRect, type DeskRect, type DeskScreen } from "@/lib/desktop-screens";
 import { parsePlace, parseSize, type Box, type DesktopCommand, type DesktopLook, type DesktopResult, type Place, type RefusalCode } from "@/lib/desktop-command";
 import { unsavedIn } from "@/lib/unsaved-work";
-import { getSnapRect, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, workArea, type SnapZone } from "@/lib/window-snap";
+import { edgeGap, getSnapRect, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, workArea, type SnapZone } from "@/lib/window-snap";
 
 export interface DeskWindow {
   id: string;
@@ -35,6 +35,8 @@ export interface DeskWindow {
   restore?: DeskRect;
   /** The last `askWindow` the window has carried out. */
   askDone?: number;
+  /** A Terminal's tabs, each a session on the box that ends with the window. */
+  terminal?: { tabs: unknown[] };
 }
 
 export interface DeskControls {
@@ -123,7 +125,7 @@ function windowElement(id: string): HTMLElement | null {
   return all.find((el) => el.dataset.phoneWindow === id) ?? all.find((el) => el.dataset.windowId === id) ?? null;
 }
 
-const HOLDS = { text: "unsaved text", unseen: "maybe unsaved text", program: "a running program" } as const;
+const HOLDS = { text: "unsaved text", unseen: "maybe unsaved text", program: "a running program", prompt: "words typed at the prompt" } as const;
 
 const CHAT_WORDS = /^(the )?(main )?(chat|assistant|clawbox)( window)?$/i;
 
@@ -208,7 +210,12 @@ const rectOf = (win: DeskWindow): DeskRect | null => {
 
 const stateOf = (win: DeskWindow) => (win.minimized ? "minimized" : win.maximized ? "maximized" : win.snapped ? "snapped" : "normal") as DesktopLook["windows"][number]["state"];
 const whole = (rect: DeskRect) => ({ x: px(rect.x), y: px(rect.y), width: px(rect.width), height: px(rect.height) });
-const chatWindowId = (index: number) => `chat-window-${index + 1}`;
+/** Its session's own (FNV-1a), so it names the same window whichever others open or close. A digest: the key itself stays here. */
+const chatWindowId = (session: string) => {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < session.length; i++) hash = Math.imul(hash ^ session.charCodeAt(i), 0x01000193);
+  return `chat-window-${(hash >>> 0).toString(36)}`;
+};
 
 /** The layer of what is in front. A pinned chat stands beside the windows, not over them. */
 function topLayer(desk: DeskControls): number {
@@ -244,9 +251,9 @@ async function look(desk: DeskControls): Promise<DesktopLook> {
           ...(holds ? { holds: HOLDS[holds] } : {}),
         };
       })),
-      ...desk.chatWindows.map((win, i) => {
+      ...desk.chatWindows.map((win) => {
         const rect = win.control?.look().rect;
-        return { id: chatWindowId(i), app: "chat", title: title(win.title), state: "normal" as const, ...(win.zIndex === top ? { front: true as const } : {}), ...(rect ? { monitor: monitorOf(rect), ...whole(rect) } : {}) };
+        return { id: chatWindowId(win.session), app: "chat", title: title(win.title), state: "normal" as const, ...(win.zIndex === top ? { front: true as const } : {}), ...(rect ? { monitor: monitorOf(rect), ...whole(rect) } : {}) };
       }),
     ],
     icons: desk.icons.map((icon) => ({ app: icon.appId, name: title(icon.name), column: icon.col + 1, row: icon.row + 1 })),
@@ -276,8 +283,7 @@ function findWindow(desk: DeskControls, target: string | undefined): DeskWindow 
     if (!first) throw new Refusal("not_found", "No window is open on the desktop.");
     return first;
   }
-  const tab = /^chat-window-(\d+)$/.exec(target);
-  const entry = tab && desk.chatWindows[Number(tab[1]) - 1];
+  const entry = desk.chatWindows.find((one) => chatWindowId(one.session) === target);
   if (entry) return { id: target, appId: "chat", title: entry.title, zIndex: entry.zIndex, minimized: false };
   const win = matchWindow(desk, target);
   if (win) return win;
@@ -417,23 +423,22 @@ async function standChat(chat: () => ChatControl | null, place: Place | null, mo
   const free = pins ? workArea(screen) : room;
   const asked = sizeSaid(size, rect, free);
   const side = place && "word" in place && (place.word === "left" || place.word === "right") ? place.word : !place && !monitor ? now.docked : null;
-  const there = (width: number, x?: number) => {
+  const there = (docked: "left" | "right" | null, at: Partial<DeskRect>) => {
     const stands = chat()?.look();
-    return !!stands?.rect && stands.docked === (x === undefined ? side : null) && near(stands.rect.width, width) && (x === undefined || near(stands.rect.x, x));
+    return !!stands?.rect && stands.docked === docked && (Object.keys(at) as (keyof DeskRect)[]).every((edge) => near(stands.rect![edge], at[edge]!));
   };
   if (side && pins && screen.main) {
     const width = hands.dock(side, asked?.width);
-    if (!await until(() => there(width))) throw new Refusal("not_possible", "The chat did not dock.");
+    if (!await until(() => there(side, { width }))) throw new Refusal("not_possible", "The chat did not dock.");
     return;
   }
   const half = side ? getSnapRect(side, 0, centre(screen)) : null;
   const wanted = asked ?? (half ? { width: half.width, height: half.height } : undefined);
-  const box = wanted && { width: Math.min(wanted.width, free.width), height: Math.min(wanted.height, free.height) };
   const spot = place ?? (monitor ? { word: "middle" as const } : null);
   // Out of its strip, a chat that was pinned stands in the middle, not half under the edge.
   const goes = spot ?? (now.docked ? { word: "middle" as const } : null);
-  const spotted = hands.float(goes ? (final) => cornerAt(goes, final, free, monitor) : null, box);
-  if (!await until(() => there(spotted.width, spotted.x))) throw new Refusal("not_possible", "The chat did not move.");
+  const spotted = hands.float(goes ? (final) => cornerAt(goes, final, free, monitor) : null, wanted, free);
+  if (!await until(() => there(null, spotted))) throw new Refusal("not_possible", "The chat did not move.");
 }
 
 async function newChatTab(read: () => DeskControls): Promise<string> {
@@ -461,10 +466,7 @@ async function showChatTab(command: DesktopCommand, read: () => DeskControls): P
 
 // ── Windows ────────────────────────────────────────────────────────────────
 
-const chatWindowOf = (desk: DeskControls, win: DeskWindow) => {
-  const tab = win.appId === "chat" ? /^chat-window-(\d+)$/.exec(win.id) : null;
-  return tab ? desk.chatWindows[Number(tab[1]) - 1] ?? null : null;
-};
+const chatWindowOf = (desk: DeskControls, win: DeskWindow) => (win.appId === "chat" ? desk.chatWindows.find((one) => chatWindowId(one.session) === win.id) ?? null : null);
 const again = (read: () => DeskControls, id: string) => read().windows.find((win) => win.id === id);
 
 function windowNow(win: DeskWindow): string {
@@ -482,6 +484,10 @@ function windowNow(win: DeskWindow): string {
  * and only closing the window ends it.
  */
 async function mayPutAway(win: DeskWindow, closing: boolean): Promise<void> {
+  // Off the page, a Terminal cannot be asked, and its sessions go on.
+  if (win.minimized && closing && win.terminal?.tabs.length) {
+    throw new Refusal("not_possible", `${win.title} is minimized, and what runs in it cannot be seen until it is back on the desktop, so it was not closed. Bring it back first with window_restore, then ask again.`);
+  }
   const holds = win.minimized ? null : await unsavedIn(windowElement(win.id));
   if (holds === "text") {
     throw new Refusal("unsaved", `${win.title} holds text that may not be saved, so it was not ${closing ? "closed" : "minimized"}. The user saves it, or puts the window away themselves.`);
@@ -491,6 +497,9 @@ async function mayPutAway(win: DeskWindow, closing: boolean): Promise<void> {
   }
   if (holds === "program" && closing) {
     throw new Refusal("unsaved", `Something may still be running in ${win.title}, and it would end with the window, so it was not closed. The user closes it themselves.`);
+  }
+  if (holds === "prompt" && closing) {
+    throw new Refusal("unsaved", `${win.title} may hold words typed at its prompt and not sent, and they would be lost with the window, so it was not closed. The user sends or clears them, or closes it themselves.`);
   }
 }
 
@@ -691,8 +700,7 @@ async function arrange(command: DesktopCommand, read: () => DeskControls): Promi
     3: pair ? undefined : ["left", "top-right", "bottom-right"],
     4: pair ? undefined : ["top-left", "top-right", "bottom-left", "bottom-right"],
   };
-  const cell = (i: number): DeskRect => {
-    const room = roomOn(read(), screen);
+  const cell = (i: number, room = roomOn(read(), screen)): DeskRect => {
     return {
       x: room.x + (i % columns) * (room.width / columns),
       y: room.y + Math.floor(i / columns) * (room.height / rows),
@@ -700,8 +708,12 @@ async function arrange(command: DesktopCommand, read: () => DeskControls): Promi
       height: room.height / rows,
     };
   };
-  const fits = () => !!zones[count] || (cell(0).width >= MIN_WINDOW_WIDTH && cell(0).height >= MIN_WINDOW_HEIGHT);
-  if (!fits()) throw new Refusal("not_possible", `${count} windows do not fit on this monitor, so nothing was arranged.`);
+  // The room there will be: the chat takes its strip only once nothing can be refused any more.
+  if (withChat) await until(() => read().chat.control !== null);
+  const { width, height } = cell(0, withChat && screen.main ? workArea(screen, control(read()).dockWidth() + edgeGap()) : undefined);
+  if (!zones[count] && (width < MIN_WINDOW_WIDTH || height < MIN_WINDOW_HEIGHT)) {
+    throw new Refusal("not_possible", `${count} windows do not fit ${withChat ? "beside the chat" : "on this monitor"}, so nothing was arranged.`);
+  }
   let chatSaid = "";
   if (withChat) {
     if (read().layout === "tablet") {
@@ -710,7 +722,6 @@ async function arrange(command: DesktopCommand, read: () => DeskControls): Promi
     } else {
       chatSaid = await placeChat({ action: "chat_place", place: CHAT_WORDS.test(names[0]) ? "left" : "right" }, read);
     }
-    if (!fits()) throw new Refusal("not_possible", `${chatSaid} ${count} windows do not fit beside it, so they were left as they were.`);
   }
   const wins: DeskWindow[] = [];
   for (const one of planned.values()) {
@@ -812,6 +823,8 @@ async function page(command: DesktopCommand, read: () => DeskControls): Promise<
   if (!pages) throw new Refusal("not_possible", "Only a phone's home screen has pages. All icons are on screen here.");
   const n = /^\d{1,2}$/.test(command.target ?? "") ? Number(command.target) : command.target === "next" ? pages.at + 2 : command.target === "previous" ? pages.at : 0;
   if (n < 1 || n > pages.of) throw new Refusal("not_found", `The home screen has ${pages.of === 1 ? "one page" : `${pages.of} pages`}, and shows page ${pages.at + 1}.`);
+  // Going home minimizes what is open, and an app's words leave the page with it.
+  for (const win of front(read())) await mayPutAway(win, false);
   pages.show(n - 1);
   if (!await until(() => read().pages?.at === n - 1)) throw new Refusal("not_possible", "The home page did not change.");
   return `The home screen shows page ${n} of ${pages.of}.`;

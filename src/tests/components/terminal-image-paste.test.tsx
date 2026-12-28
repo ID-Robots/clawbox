@@ -19,7 +19,7 @@ import { unsavedIn } from "@/lib/unsaved-work";
 
 interface Frame { type: string; data?: string }
 const sent: Frame[] = [];
-const sockets: { readyState: number; onmessage: ((ev: { data: string }) => void) | null }[] = [];
+const sockets: { readyState: number; onopen: (() => void) | null; onmessage: ((ev: { data: string }) => void) | null }[] = [];
 const CTRL_V = "\x16";
 /**
  * The box's answer to "may a picture go to what is in front?" — decided there,
@@ -38,6 +38,8 @@ interface FakeTerm {
   modes: { bracketedPasteMode: boolean };
   press: (ev: Partial<KeyboardEvent>) => boolean | undefined;
   prevented: number;
+  /** What xterm hands on when keys are typed or text is pasted. */
+  type: (data: string) => void;
 }
 const terms: FakeTerm[] = [];
 let bracketed = true;
@@ -46,12 +48,14 @@ vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     constructor(options: Record<string, unknown>) {
       let handler: ((ev: KeyboardEvent) => boolean) | null = null;
+      let typed: ((data: string) => void) | null = null;
       const term = {
         cols: 80, rows: 24, options: { ...options }, prevented: 0,
         get modes() { return { bracketedPasteMode: bracketed }; },
         loadAddon: () => {}, open: () => {}, focus: () => {}, write: () => {}, writeln: () => {}, dispose: () => {},
         clear: () => {}, getSelection: () => "", paste: vi.fn(),
-        onData: () => ({ dispose: () => {} }),
+        onData: (fn: (data: string) => void) => { typed = fn; return { dispose: () => {} }; },
+        type: (data: string) => typed?.(data),
         onBell: () => ({ dispose: () => {} }),
         attachCustomKeyEventHandler: (fn: (ev: KeyboardEvent) => boolean) => { handler = fn; },
         press: (ev: Partial<KeyboardEvent>) => handler?.({ type: "keydown", preventDefault: () => { term.prevented++; }, ...ev } as KeyboardEvent),
@@ -138,7 +142,7 @@ beforeEach(() => {
         if (holdForeground) heldAnswers.push(reply);
         else queueMicrotask(reply);
       },
-      close() {}, onopen: null, onmessage: null as ((ev: { data: string }) => void) | null, onclose: null, onerror: null,
+      close() {}, onopen: null as (() => void) | null, onmessage: null as ((ev: { data: string }) => void) | null, onclose: null, onerror: null,
     };
     sockets.push(socket);
     return socket;
@@ -159,6 +163,61 @@ describe("what closing this Terminal would end", () => {
     foreground = taker;
     await mount();
     await expect(unsavedIn(document.body)).resolves.toBe(said);
+  });
+
+  /** A shell at its prompt, connected. */
+  async function shell(props: React.ComponentProps<typeof TerminalApp> = {}) {
+    foreground = "shell";
+    const view = render(<TerminalApp {...props} />);
+    await waitFor(() => expect(terms.length).toBe(1));
+    await waitFor(() => expect(sockets.length).toBe(1));
+    act(() => { sockets[0].onopen?.(); });
+    return { term: terms[0], view, held: () => unsavedIn(document.body) };
+  }
+
+  it("holds words typed or pasted at the prompt until they are sent or cleared", async () => {
+    const { term, held } = await shell();
+    await expect(held()).resolves.toBeNull();
+    for (const [words, gone] of [["rm -r old", "\r"], ["ls", "\x15"], ["ls", "\x03"], [asPaste("one\rtwo"), "\r"], ["first\rsecond", "\r"]]) {
+      term.type(words);
+      await expect(held()).resolves.toBe("prompt");
+      term.type(gone);
+      await expect(held()).resolves.toBeNull();
+    }
+    // xterm's own answer to a query is nobody's typing.
+    term.type("\x1b[?1;2c");
+    await expect(held()).resolves.toBeNull();
+  });
+
+  it("still knows of them after the window was minimized and brought back", async () => {
+    const session = "11111111-2222-4333-8444-555555555555";
+    const first = await shell({ persist: true, session });
+    first.term.type("half a comm");
+    first.view.unmount();
+    terms.length = sockets.length = 0;
+    const back = await shell({ persist: true, session });
+    await expect(back.held()).resolves.toBe("prompt");
+    back.term.type("\x15");
+    await expect(back.held()).resolves.toBeNull();
+  });
+
+  it("asks anew when something was sent since the question that is still out", async () => {
+    const { term, held } = await shell();
+    holdForeground = true;
+    const before = held();
+    // Enter starts an editor; the first question was about the prompt before it.
+    term.type("vim\r");
+    foreground = null;
+    const after = held();
+    expect(foregroundAsked).toBe(2);
+    // The old answer leaves the new question out: the next one shares it.
+    act(() => heldAnswers.shift()!());
+    await expect(before).resolves.toBe("program");
+    const third = held();
+    expect(foregroundAsked).toBe(2);
+    releaseForeground();
+    await expect(after).resolves.toBe("program");
+    await expect(third).resolves.toBe("program");
   });
 });
 

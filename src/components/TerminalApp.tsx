@@ -421,6 +421,9 @@ const FOREGROUND_REUSE_MS = 500;
  */
 const TERMINAL_REPLY_RE = /^(?:\x1b\[[?>=]?[\d;]*(?:c|R|n|\$y)|\x1b\[[IO]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)$/;
 
+/** The device sessions with words at their prompt. Kept past the component: a minimized window's Terminal leaves the page, its shell and the words do not. */
+const unsentSessions = new Set<string>();
+
 /** How long a multi-line `pasteCommand` waits, from the shell's first output, for it to turn bracketed paste on. */
 export const PASTE_MODE_WAIT_MS = 10_000;
 
@@ -578,14 +581,30 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
   // prompt's own key — so it is not counted, which is what lets a held Ctrl+V
   // ask the box once rather than once per repeat.
   const inputGenerationRef = useRef(0);
+  // Words typed or pasted and not sent with Enter, nor cleared with Ctrl+C or
+  // Ctrl+U: closing the window would lose them (TASK-4062). What else empties a
+  // line is not known here, so it may say yes too often.
+  const unsentRef = useRef(false);
+  const setUnsent = useCallback((unsent: boolean) => {
+    unsentRef.current = unsent;
+    if (!sessionRef.current) return;
+    if (unsent) unsentSessions.add(sessionRef.current);
+    else unsentSessions.delete(sessionRef.current);
+  }, []);
+  const noteInput = useCallback((data: string) => {
+    inputGenerationRef.current += 1;
+    // The line ends inside a bracketed paste send nothing.
+    const line = data.includes("\x1b[200~") ? data : data.slice(Math.max(...["\r", "\x03", "\x15"].map((key) => data.lastIndexOf(key))) + 1);
+    setUnsent(line !== "");
+  }, [setUnsent]);
   /** Bytes for the shell, as a key press would send them. A closed socket drops them. */
   const sendToShell = useCallback((data: string) => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     dropPendingPaste();
-    if (data !== CTRL_V) inputGenerationRef.current += 1;
+    if (data !== CTRL_V) noteInput(data);
     ws.send(JSON.stringify({ type: "input", data }));
-  }, [dropPendingPaste]);
+  }, [dropPendingPaste, noteInput]);
 
   // A plain Ctrl+V the browser has been let have (see the key handler): the
   // shell is owed its ^V unless the paste event that follows carries a picture
@@ -633,7 +652,7 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
   const foregroundRef = useRef<{
     nextId: number;
     waiting: Map<number, (taker: PictureTaker) => void>;
-    inFlight: Promise<PictureTaker> | null;
+    inFlight: { asked: Promise<PictureTaker>; generation: number } | null;
     last: { taker: PictureTaker; at: number; generation: number } | null;
   }>({ nextId: 1, waiting: new Map(), inFlight: null, last: null });
   const answerForeground = useCallback((id: unknown, taker: unknown) => {
@@ -650,7 +669,7 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
     if (state.last && state.last.generation === generation && performance.now() - state.last.at < FOREGROUND_REUSE_MS) {
       return Promise.resolve(state.last.taker);
     }
-    if (state.inFlight) return state.inFlight;
+    if (state.inFlight?.generation === generation) return state.inFlight.asked;
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.resolve(null);
     const id = state.nextId++;
@@ -660,21 +679,25 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
       const timer = setTimeout(() => { state.waiting.delete(id); resolve(null); }, FOREGROUND_WAIT_MS);
       state.waiting.set(id, (taker) => { clearTimeout(timer); resolve(taker); });
     }).then((taker) => {
-      state.inFlight = null;
+      if (state.inFlight?.asked === asked) state.inFlight = null;
       // Filed under what had been typed when it was ASKED: input sent while
       // the question was out makes it a miss for whoever asks next.
       state.last = { taker, at: performance.now(), generation };
       return taker;
     });
-    state.inFlight = asked;
+    state.inFlight = { asked, generation };
     ws.send(JSON.stringify({ type: "foreground", id }));
     return asked;
   }, []);
   // The same answer says whether closing this window would end something: a
-  // shell at its prompt has nothing in it, a shell that has ended neither.
-  useUnsavedGuard(containerRef, async () => (
-    statusRef.current === "exited" || statusRef.current === "gone" || (await askForeground()) === "shell" ? null : "program"
-  ));
+  // shell at an empty prompt has nothing in it, a shell that has ended neither.
+  useUnsavedGuard(containerRef, async () => {
+    if (statusRef.current === "exited" || statusRef.current === "gone") return null;
+    const generation = inputGenerationRef.current;
+    // Anything sent while the question was out may have started something since.
+    if ((await askForeground()) !== "shell" || inputGenerationRef.current !== generation) return "program";
+    return unsentRef.current || unsentSessions.has(sessionRef.current ?? "") ? "prompt" : null;
+  });
 
   /** A picture paste is on its way to the box: a second one waits its turn by not starting. */
   const pasteBusyRef = useRef(false);
@@ -1178,7 +1201,7 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
       pendingPasteRef.current = null;
       if (pasteTimerRef.current) clearTimeout(pasteTimerRef.current);
       pasteTimerRef.current = null;
-      inputGenerationRef.current += 1;
+      noteInput(runIt ? "\r" : text);
       ws.send(JSON.stringify({ type: "input", data: oneLine ? text : bracketedPaste(text) }));
       // A Run's Enter, on its own: the paste is the shell's line, then it runs.
       if (runIt) ws.send(JSON.stringify({ type: "input", data: "\r" }));
@@ -1200,8 +1223,8 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
       inputDisposableRef.current = term.onData((data: string) => {
         if (ws.readyState === WebSocket.OPEN) {
           // xterm's own answers to the shell's queries come this way too: not typing.
-          if (!TERMINAL_REPLY_RE.test(data)) dropPendingPaste();
-          inputGenerationRef.current += 1;
+          if (TERMINAL_REPLY_RE.test(data)) inputGenerationRef.current += 1;
+          else { dropPendingPaste(); noteInput(data); }
           ws.send(JSON.stringify({ type: "input", data }));
         }
       });
@@ -1239,6 +1262,7 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
           // refresh says the same again rather than opening one silently.
           pendingCommandRef.current = null;
           pendingPasteRef.current = null;
+          setUnsent(false);
           sessionRef.current = null;
           term.writeln(`\r\n\x1b[33m${trRef.current("terminal.sessionGone", "This terminal's session no longer exists on the box — it ended when the box restarted or after it was left unattended. Press Enter or Reconnect to start a new shell")}\x1b[0m`);
           updateStatus("gone");
@@ -1258,6 +1282,7 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
         } else if (msg.type === "exit") {
           // The next Enter starts a new session; the tab keeps naming this one
           // until then, so a refresh still shows how it ended.
+          setUnsent(false);
           sessionRef.current = null;
           term.writeln(`\r\n\x1b[33m[Process exited with code ${msg.code}]\x1b[0m`);
           term.writeln(`\x1b[2m${trRef.current("terminal.shellEnded", "The shell ended — press Enter or Reconnect to start a new one")}\x1b[0m`);
@@ -1299,7 +1324,7 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
         }
       }
     };
-  }, [wsUrl, updateStatus, releaseAfterFailedConnect, wireTerminal, ensureWebgl, snapCells, copyAndTell, armCtrlV, flushCtrlV, answerForeground, dropPendingPaste]);
+  }, [wsUrl, updateStatus, releaseAfterFailedConnect, wireTerminal, ensureWebgl, snapCells, copyAndTell, armCtrlV, flushCtrlV, answerForeground, dropPendingPaste, noteInput, setUnsent]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1586,11 +1611,11 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
       if (data) {
         e.preventDefault();
         dropPendingPaste();
-        inputGenerationRef.current += 1;
+        noteInput(data);
         ws.send(JSON.stringify({ type: "input", data }));
       }
     }
-  }, [dropPendingPaste]);
+  }, [dropPendingPaste, noteInput]);
 
   const theme = terminalThemeFor(settings.theme);
   const colors = theme.colors;

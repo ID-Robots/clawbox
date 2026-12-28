@@ -47,6 +47,8 @@ export type RefusalCode =
   /** Closing would lose the owner's words. */
   | "unsaved"
   | "bad_request"
+  /** The page went to a background tab before it could do it. */
+  | "in_background"
   /** It is there, and this desktop cannot do that to it. */
   | "not_possible";
 
@@ -76,7 +78,7 @@ export interface DesktopLook {
     monitor?: number;
     x?: number; y?: number; width?: number; height?: number;
     /** What closing it would lose. */
-    holds?: "unsaved text" | "maybe unsaved text" | "a running program";
+    holds?: "unsaved text" | "maybe unsaved text" | "a running program" | "words typed at the prompt";
   }[];
   icons: { app: string; name: string; column: number; row: number }[];
   bar: string[];
