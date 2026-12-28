@@ -23,7 +23,8 @@
  *            /?session=new | /?session=<id> | /?end=<id> — a shell that
  *            outlives the page, reattached by id (TASK-1306)
  *   Client → Server:
- *     { type: "input", data: string }       — raw keyboard input
+ *     { type: "input", data: string, reply? } — raw keyboard input; `reply`:
+ *                                             the terminal's own answer
  *     { type: "resize", cols: N, rows: N }  — terminal resize event
  *   Server → Client:
  *     { type: "started", session?, shell, cwd, shellRefused?, cwdRefused? }

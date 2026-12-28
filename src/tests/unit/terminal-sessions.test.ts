@@ -319,7 +319,7 @@ describe("the `foreground` question", () => {
     const { connect, ptys, asked } = connectWith({ taker: "claude", name: "claude" });
     const ws = connect("session=new");
     ws.message({ type: "foreground", id: 7 });
-    expect(ws.sent.at(-1)).toEqual({ type: "foreground", id: 7, taker: "claude", name: "claude" });
+    expect(ws.sent.at(-1)).toEqual({ type: "foreground", id: 7, taker: "claude", name: "claude", unsent: false });
     expect(asked).toEqual([ptys[0]]);
     expect(ptys[0].written).toEqual([]);
   });
@@ -328,7 +328,7 @@ describe("the `foreground` question", () => {
     const { connect } = connectWith({ taker: null, name: "vi" });
     const ws = connect("session=new");
     ws.message({ type: "foreground", id: 1 });
-    expect(ws.sent.at(-1)).toEqual({ type: "foreground", id: 1, taker: null, name: "vi" });
+    expect(ws.sent.at(-1)).toEqual({ type: "foreground", id: 1, taker: null, name: "vi", unsent: false });
   });
 
   it("answers only the socket that asked", () => {
@@ -338,6 +338,33 @@ describe("the `foreground` question", () => {
     second.message({ type: "foreground", id: 1 });
     expect(second.sent.at(-1)).toMatchObject({ type: "foreground", id: 1 });
     expect(first.types()).not.toContain("foreground");
+  });
+
+  // TASK-4062: the words outlive the page, so it is the box that knows of them.
+  it("says whether words stand at the prompt, whoever typed them and whatever page asks", () => {
+    const { connect, ptys } = connectWith({ taker: "shell", name: "bash" });
+    const first = connect("session=new");
+    const id = startedId(first);
+    const unsent = (ws: FakeSocket) => { ws.message({ type: "foreground", id: 1 }); return ws.sent.at(-1)!.unsent; };
+    const type = (ws: FakeSocket, data: string) => ws.message({ type: "input", data });
+    expect(unsent(first)).toBe(false);
+    type(first, "half a comm");
+    // The page is loaded again, or another device shows the same shell.
+    first.close();
+    const second = connect(`session=${id}`);
+    expect(unsent(second)).toBe(true);
+    const third = connect(`session=${id}`);
+    type(third, "\x15");
+    expect(unsent(second)).toBe(false);
+    // Ctrl+U takes only what stands before the cursor.
+    for (const key of ["ls", "\x01", "\x15"]) type(second, key);
+    expect(unsent(third)).toBe(true);
+    type(second, "\x03");
+    // The terminal's own answer to a query, and a ^V, are no words.
+    second.message({ type: "input", data: "\x1b[?1;2c", reply: true });
+    type(second, "\x16");
+    expect(unsent(second)).toBe(false);
+    expect(ptys[0].written.slice(-2)).toEqual(["\x1b[?1;2c", "\x16"]);
   });
 
   it("hands back no id it was not given as a number", () => {
@@ -353,6 +380,6 @@ describe("the `foreground` question", () => {
     const { connect } = setup();
     const ws = connect("session=new");
     ws.message({ type: "foreground", id: 3 });
-    expect(ws.sent.at(-1)).toEqual({ type: "foreground", id: 3, taker: null, name: null });
+    expect(ws.sent.at(-1)).toEqual({ type: "foreground", id: 3, taker: null, name: null, unsent: false });
   });
 });

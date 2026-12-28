@@ -4,6 +4,7 @@ import TerminalApp from "@/components/TerminalApp";
 import { resetTerminalSettingsStoreForTests } from "@/lib/terminal-settings";
 import { TERMINAL_PASTE_MAX_BYTES, TERMINAL_PASTE_ROUTE } from "@/lib/terminal-paste";
 import { unsavedIn } from "@/lib/unsaved-work";
+import { unsentAfter } from "../../../scripts/terminal-sessions.mjs";
 
 /**
  * Pasting a PICTURE into the Terminal.
@@ -17,7 +18,7 @@ import { unsavedIn } from "@/lib/unsaved-work";
  * nano accept pastes exactly as a prompt does, and Ctrl+V is their key.
  */
 
-interface Frame { type: string; data?: string }
+interface Frame { type: string; data?: string; reply?: boolean }
 const sent: Frame[] = [];
 const sockets: { readyState: number; onopen: (() => void) | null; onmessage: ((ev: { data: string }) => void) | null }[] = [];
 const CTRL_V = "\x16";
@@ -31,6 +32,8 @@ let foreground: "claude" | "shell" | null | undefined = "claude";
 let holdForeground = false;
 const heldAnswers: (() => void)[] = [];
 let foregroundAsked = 0;
+/** What the box knows of each shell's prompt: it outlives the page. */
+const prompts = new Map<string, ReturnType<typeof unsentAfter>>();
 const SAVED = "/home/clawbox/.cache/clawbox/terminal-paste/paste-20261011-193355-1a2b3c4d.png";
 
 interface FakeTerm {
@@ -118,6 +121,7 @@ beforeEach(() => {
   holdForeground = false;
   heldAnswers.length = 0;
   foregroundAsked = 0;
+  prompts.clear();
   answer = async () => new Response(JSON.stringify({ ok: true, path: SAVED }), { status: 201 });
   resetTerminalSettingsStoreForTests();
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
@@ -127,18 +131,21 @@ beforeEach(() => {
     }
     return new Response("{}");
   }));
-  const WebSocketStub = function () {
+  const WebSocketStub = function (url: string | URL) {
+    const shell = new URL(String(url), "ws://box").searchParams.get("session") ?? "";
     const socket = {
       readyState: 1,
       send: (raw: string) => {
         const frame = JSON.parse(raw) as Frame & { id?: number };
         sent.push(frame);
+        if (frame.type === "input" && !frame.reply) prompts.set(shell, unsentAfter(prompts.get(shell) ?? null, frame.data ?? ""));
         // The PTY server's side of the `foreground` question.
         if (frame.type !== "foreground") return;
         foregroundAsked++;
         if (foreground === undefined) return;
         const taker = foreground;
-        const reply = () => socket.onmessage?.({ data: JSON.stringify({ type: "foreground", id: frame.id, taker, name: "x" }) });
+        const unsent = Boolean(prompts.get(shell));
+        const reply = () => socket.onmessage?.({ data: JSON.stringify({ type: "foreground", id: frame.id, taker, name: "x", unsent }) });
         if (holdForeground) heldAnswers.push(reply);
         else queueMicrotask(reply);
       },
@@ -223,6 +230,27 @@ describe("what closing this Terminal would end", () => {
     await expect(back.held()).resolves.toBe("prompt");
     back.term.type("\x15");
     await expect(back.held()).resolves.toBeNull();
+  });
+
+  it("still knows of them after the page was loaded again", async () => {
+    const session = "11111111-2222-4333-8444-777777777777";
+    const first = await shell({ persist: true, session });
+    first.term.type("half a comm");
+    first.view.unmount();
+    terms.length = sockets.length = 0;
+    // A new page: every module of it begins anew, the shell on the box does not.
+    vi.resetModules();
+    const [{ render: renderAnew }, { default: Anew }, { unsavedIn: unsavedAnew }] = await Promise.all([
+      import("@/tests/helpers/test-utils"), import("@/components/TerminalApp"), import("@/lib/unsaved-work"),
+    ]);
+    const view = renderAnew(<Anew persist session={session} />);
+    await waitFor(() => expect(sockets.length).toBe(1));
+    sockets[0].onopen?.();
+    sockets[0].onmessage?.({ data: JSON.stringify({ type: "attached", session }) });
+    await expect(unsavedAnew(document.body)).resolves.toBe("prompt");
+    terms[0].type("\x03");
+    await expect(unsavedAnew(document.body)).resolves.toBeNull();
+    view.unmount();
   });
 
   it("asks anew when something was sent since the question that is still out", async () => {
