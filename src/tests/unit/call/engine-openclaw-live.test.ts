@@ -72,6 +72,15 @@ describe("opening the line", () => {
     await call.start("The backup has failed twice.");
     await vi.advanceTimersByTimeAsync(0);
     expect(call.gateway.of("talk.client.transcript")).toMatchObject([{ sessionKey: KEY, voiceSessionId: "vs-1", role: "assistant", text: "The backup has failed twice." }]);
+    // A write that fails is no reason to end the call.
+    const refused = rig();
+    refused.gateway.request.mockImplementation(async (method: string) => {
+      if (method === "talk.client.transcript") throw new Error("refused");
+      return { voiceSessionId: "vs-1", clientSecret: "ek" };
+    });
+    await refused.start("The backup has failed twice.");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(refused.events.filter((event) => event.t === "error")).toEqual([]);
     // In the main one the box has put it.
     const main = rig();
     await main.start("The backup has failed twice.", true);

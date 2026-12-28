@@ -121,7 +121,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
   };
 
   /** The gateway hears nothing of this call unless the page files it. */
-  const file = (role: "user" | "assistant", text: string) => {
+  const file = (role: "user" | "assistant", text: string, onFail = () => fail("network", "transcript")) => {
     if (!call) return;
     const params = {
       sessionKey: call.sessionKey,
@@ -135,7 +135,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
       try {
         await gateway.request("talk.client.transcript", params);
       } catch {
-        fail("network", "transcript");
+        onFail();
       }
     });
   };
@@ -329,7 +329,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     await opened;
     assertRunning();
     // The voice cannot open with it, but the agent behind it reads this conversation, which may not be the one that rang.
-    if (call.opening && !call.openingInChat) file("assistant", call.opening);
+    if (call.opening && !call.openingInChat) file("assistant", call.opening, () => { /* the owner reads it on the screen: no reason to end the call */ });
     watchLevel(pc);
   };
 

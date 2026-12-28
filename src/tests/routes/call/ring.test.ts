@@ -138,6 +138,19 @@ describe("whether the assistant may ring", () => {
     expect(await ring({ topic: "shop", about: "The shop has its first order." })).toMatchObject({ ringing: true });
   });
 
+  it("stops ringing when the owner starts a call, and no other screen can answer into that one", async () => {
+    allow();
+    await ring();
+    const { id } = (await ringing())!;
+    void holdCall("call-laptop-1", "main", new AbortController().signal);
+    expect(await reply(id, "answer")).toMatchObject({ status: 409 });
+    expect(await ringing()).toBeNull();
+    await pass();
+    expect(inject).toHaveBeenCalledTimes(1);
+    callOver("call-laptop-1");
+    expect(await state()).toMatchObject({ last: { outcome: "missed", inChat: true } });
+  });
+
   it("two asked for at once ring once", async () => {
     allow();
     const both = await Promise.all([ring(), ring({ topic: "disk", about: "The disk is full." })]);

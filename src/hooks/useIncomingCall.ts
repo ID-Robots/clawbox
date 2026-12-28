@@ -52,6 +52,8 @@ export function useIncomingCall({ enabled, onAnswered, onOver }: {
   const shown = useRef<string | null>(null);
   /** Answer was pressed for this ring, and the box's word on it was lost. */
   const unheard = useRef<string | null>(null);
+  /** The ring whose Answer is on its way to the box. */
+  const asking = useRef<string | null>(null);
   const show = useCallback((next: IncomingRing | null) => {
     const ended = shown.current !== null && shown.current !== next?.id;
     if (ended && shown.current === unheard.current) ringNotOpened(unheard.current!);
@@ -86,11 +88,20 @@ export function useIncomingCall({ enabled, onAnswered, onOver }: {
     const now = () => void ask();
     now();
     window.addEventListener(CALL_SETTINGS_CHANGED_EVENT, now);
+    // The page goes, and an Answer of its own may stand at the box: there will be no call.
+    const takeBack = () => {
+      const id = asking.current ?? unheard.current;
+      asking.current = null;
+      unheard.current = null;
+      if (id) ringNotOpened(id);
+    };
+    window.addEventListener("pagehide", takeBack);
     return () => {
       gone = true;
       clearTimeout(timer);
       window.removeEventListener(CALL_SETTINGS_CHANGED_EVENT, now);
-      if (shown.current && shown.current === unheard.current) ringNotOpened(shown.current);
+      window.removeEventListener("pagehide", takeBack);
+      takeBack();
       shown.current = null;
       setRing(null);
     };
@@ -114,6 +125,7 @@ export function useIncomingCall({ enabled, onAnswered, onOver }: {
     setBusy(true);
     const wasUnheard = unheard.current === id;
     unheard.current = null;
+    if (said === "answer") asking.current = id;
     let status = 0;
     let about = ring?.about ?? "";
     try {
@@ -122,6 +134,12 @@ export function useIncomingCall({ enabled, onAnswered, onOver }: {
       if (res.ok) about = ((await res.json()) as { about: string }).about;
     } catch { /* not taken: it goes on ringing, and can be pressed again */ }
     setBusy(false);
+    if (said === "answer" && asking.current !== id) {
+      // The page has gone meanwhile. Said again, in case the box heard "failed" before the Answer.
+      if (status === 200) ringNotOpened(id);
+      return;
+    }
+    asking.current = null;
     if (status !== 200 && status !== 409) {
       if (said !== "answer" && !wasUnheard) return;
       // Gone from the screen while the box was asked: nothing is left to press again.

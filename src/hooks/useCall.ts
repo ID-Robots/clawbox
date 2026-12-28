@@ -215,6 +215,7 @@ export function useCall(options: UseCallOptions): CallControls {
     const call = callRef.current;
     if (!call) return;
     callRef.current = null;
+    setAbout(null);
     // The order is the contract: the microphone, the line, the sound, and only
     // then the goodbye to the gateway, which `stop` sends and nothing waits for.
     for (const track of call.mic?.getTracks() ?? []) track.stop();
@@ -279,12 +280,12 @@ export function useCall(options: UseCallOptions): CallControls {
     const { allowed, engine: engineId, host, voice, createEngine } = optionsRef.current;
     if (!allowed) return;
     setFailure(null);
-    setAbout(rangAbout ?? null);
     if (readCaptureAvailability() === "insecure") { refuse("insecure"); return; }
     if (!engineId) { refuse("no_engine"); return; }
     if (typeof navigator.mediaDevices?.getUserMedia !== "function") { refuse("mic_denied"); return; }
     const line = claimCallLine();
     if (!line) { refuse("busy"); return; }
+    setAbout(rangAbout ?? null);
 
     const startedAt = Date.now();
     const output = new Audio();

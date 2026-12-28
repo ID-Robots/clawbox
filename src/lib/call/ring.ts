@@ -118,15 +118,16 @@ async function tellInChat(ring: Ring): Promise<void> {
 }
 
 /**
- * The rings, with one nobody answered in time marked as missed. The timer set
+ * The rings, with one nobody answered in time marked as missed, also when the
+ * owner has started a call meanwhile: it must not ring into that. The timer set
  * by the ring asks for this, and so does every reader: a box restarted in the
  * middle of a ring has no timer.
  */
 async function settledLog(): Promise<Ring[]> {
   let log = await readLog();
-  const late = log.find((ring) => ring.outcome === null && isOver(ring));
+  const late = log.find((ring) => ring.outcome === null && (isOver(ring) || callIsUp()));
   if (late) {
-    await update(late.id, (ring) => (ring.outcome === null ? { ...ring, outcome: "missed", overAt: ring.at + RING_MS } : null));
+    await update(late.id, (ring) => (ring.outcome === null ? { ...ring, outcome: "missed", overAt: Math.min(ring.at + RING_MS, Date.now()) } : null));
     log = await readLog();
   }
   for (const ring of log) if (ring.outcome !== null && Date.now() - ring.at < CHAT_LATE_MS) void tellInChat(ring);
@@ -188,7 +189,7 @@ export async function settleRing(id: string, reply: RingReply, by: string): Prom
     const its = held.outcome === "answered" && held.by === by;
     // The same page's Answer again: it did not hear the box's yes to the first.
     if (its && reply === "answer") return held;
-    const allowed = reply === "failed" ? its : !isOver(held);
+    const allowed = reply === "failed" ? its : !isOver(held) && !(reply === "answer" && callIsUp());
     return allowed ? { ...held, outcome: OUTCOME[reply], overAt: Date.now(), by } : null;
   });
   if (!ring) return null;

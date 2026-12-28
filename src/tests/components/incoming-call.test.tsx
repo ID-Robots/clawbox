@@ -197,6 +197,23 @@ describe("when it is not to be answered any more", () => {
     expect(replies).toEqual([{ id: RING.id, reply: "answer" }, { id: RING.id, reply: "failed" }]);
   });
 
+  it.each([
+    ["goes", (chat: Awaited<ReturnType<typeof mountChat>>) => { chat.leave(); }],
+    ["is hidden for good", () => { window.dispatchEvent(new Event("pagehide")); }],
+  ])("the box hears that there was no call when the page %s while its Answer is on the way", async (_how, leave) => {
+    const chat = await mountChat({ ready: true });
+    let yes!: (answer: Response) => void;
+    doFetch.mockImplementationOnce(() => new Promise((resolve) => { yes = resolve; }));
+    fireEvent.click(screen.getByTestId("ring-answer"));
+    await pass();
+    await act(async () => { leave(chat); });
+    expect(replies).toEqual([{ id: RING.id, reply: "failed" }]);
+    // The Answer was heard after that.
+    await act(async () => { yes(Response.json({ about: RING.about })); });
+    expect(replies).toEqual([{ id: RING.id, reply: "failed" }, { id: RING.id, reply: "failed" }]);
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
   it("an Answer whose yes was lost is taken back when the ring goes without a call", async () => {
     await mountChat({ ready: true });
     doFetch.mockRejectedValueOnce(new TypeError("offline"));
