@@ -23,7 +23,7 @@ import { followsNewestModel, newestModelId, rankNewestFirst } from "@/lib/provid
 import { readUnavailableModelIds } from "@/lib/provider-model-availability";
 import { isOpenclawMaintenanceRefusal, withOpenclawMaintenanceRetry } from "@/lib/openclaw-maintenance";
 import { GatewayRpcError, GatewayWsCallTimeoutError, gatewayWsCall } from "@/lib/openclaw-gateway-ws";
-import { cliDiagnosticFromModelsList, cliJsonFromModelsList, modelsListRequest, pendingProvidersOf } from "@/lib/openclaw-models-list";
+import { cliDiagnosticFromModelsList, cliJsonFromModelsList, modelsListRequest } from "@/lib/openclaw-models-list";
 import { TEGRA_RELEASE } from "@/lib/ollama-size-cap";
 import { gatewayRestartInFlight } from "@/lib/gateway-restart-tracker";
 
@@ -1198,7 +1198,7 @@ interface CatalogFetchResult {
   emptyIsAnswer: boolean;
   /** The running gateway answered over the socket (no CLI ran). Names the source in the log. */
   fromGateway?: true;
-  /** The gateway answered before this provider's discovery was done: the list may lack models. */
+  /** Answered before the discovery was done (from 2026.12.22, socket and CLI alike): the list may lack models. */
   incomplete?: true;
 }
 
@@ -1277,11 +1277,14 @@ function toFetchResult(
   // to fail the test rather than pass it.
   const noRowsAtAll = Array.isArray(parsed.models) && rows.length === 0 && parsed.count === 0;
   const noRoutableRows = rows.length > 0 && availableRows === 0;
+  // The core's own line for it, on stderr ahead of the JSON. No answer about what the box can run.
+  const incomplete = /^Model discovery did not finish/m.test(stderr);
   const emptyIsAnswer = models.length === 0
+    && !incomplete
     && parsed.ok !== false
     && !refusal
     && (noRowsAtAll || noRoutableRows);
-  return { models, diagnostic, emptyIsAnswer };
+  return { models, diagnostic, emptyIsAnswer, ...(incomplete ? { incomplete } : {}) };
 }
 
 /**
@@ -1354,12 +1357,9 @@ async function fetchOpenclawCatalogViaGateway(provider: string, timeoutMs: numbe
     );
     return fetchOpenclawCatalogOnce(provider, timeoutMs);
   }
-  const refresh = request.params.refresh === true;
   return {
-    ...toFetchResult(provider, cliJsonFromModelsList(payload) as OpenclawListResponse, cliDiagnosticFromModelsList(payload, refresh)),
+    ...toFetchResult(provider, cliJsonFromModelsList(payload) as OpenclawListResponse, cliDiagnosticFromModelsList(payload, request.params.refresh === true)),
     fromGateway: true,
-    // An unfinished discovery is no answer about what the box can run, so no zero is recorded from it.
-    ...(refresh && pendingProvidersOf(payload).length ? { emptyIsAnswer: false, incomplete: true as const } : {}),
   };
 }
 
@@ -1811,7 +1811,8 @@ export function refreshInBackground(
       const surfaceIds = await surface;
       if (surfaceIds) await publish(models, surfaceIds);
       // Served, but asked again after the backoff instead of standing as fresh for hours.
-      if (incomplete) markStale();
+      // An answer `publish` discarded records nothing: its replacement must start at once.
+      if (incomplete && forkSeq >= currentSeq(provider)) markStale();
     })
     .catch((err: unknown) => {
       console.error(`[catalog] refresh failed for ${provider}:`, err instanceof Error ? err.message : err);

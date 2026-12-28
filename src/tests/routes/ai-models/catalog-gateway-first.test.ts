@@ -367,6 +367,22 @@ describe("catalog — an enumeration with no change pending asks the running gat
     expect(gatewayCall).toHaveBeenCalledTimes(1);
     expect(recordedCount("xai")).toBeUndefined();
   });
+
+  it.each([
+    ["Model discovery did not finish for xai. This list may be incomplete. Run openclaw models list again in a moment.", undefined],
+    ["a warning about something else", 0],
+  ])("reads the CLI's own word for it: %s", async (stderr, recorded) => {
+    jetson(false);
+    const held = heldChild({ count: 0, models: [] });
+    spawnMock.mockImplementation(() => held.child);
+    route.refreshInBackground("xai");
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalled());
+    held.child.stderr.emit("data", Buffer.from(`${stderr}\n`));
+    held.release();
+    await settle();
+
+    expect(recordedCount("xai")).toBe(recorded);
+  });
 });
 
 describe("catalog — a counted provider change is answered by the CLI, never by the socket", () => {
@@ -422,6 +438,20 @@ describe("catalog — a counted provider change is answered by the CLI, never by
     await vi.waitFor(() => expect(cachedIds("openai")).toEqual(["gpt-5.4", "gpt-5.5", "gpt-5.6-sol"]), { timeout: 4000, interval: 25 });
     await settle();
     expect(gatewayCall).not.toHaveBeenCalled();
+  });
+
+  it("an unfinished answer from before the change does not hold back the change's own", async () => {
+    let answer: (payload: unknown) => void = () => {};
+    gatewayCall.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    cliAnswers(XAI);
+    route.refreshInBackground("xai");
+    await vi.waitFor(() => expect(gatewayCall).toHaveBeenCalledTimes(1));
+    route.notifyProviderSetChanged("xai");
+    answer({ models: gatewayRows(XAI).slice(0, 1), pendingProviders: ["xai"] });
+
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1), { timeout: 4000, interval: 25 });
+    await published("xai");
+    expect(cachedIds("xai")).toEqual(["grok-4.6", "grok-4.7"]);
   });
 
   it("keeps asking the CLI after the change's fork was refused, until a post-change answer is published", async () => {
