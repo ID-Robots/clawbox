@@ -1500,7 +1500,7 @@ describe("CodingAgentApp", () => {
       stubFetch({ enabled: true, readiness: READY }, [waiting], { projects: [SITE_PROJECT] });
       render(<CodingAgentApp />);
       await openRuns();
-      fireEvent.click(await screen.findByTestId("coding-agent-details-run-waiting1"));
+      await openRow("run-waiting1");
       const page = await screen.findByTestId("coding-agent-run-page");
       expect(within(page).getByTestId("coding-agent-stat-steps").textContent).toContain("12 / 200");
     });
