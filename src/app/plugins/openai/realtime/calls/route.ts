@@ -71,8 +71,9 @@ export async function POST(request: NextRequest) {
       : refuse("The call offer did not arrive.", "bad_offer", 400);
   }
   if (!offer.trim()) return refuse("The call offer is empty.", "bad_offer", 400);
-  // Asked again: the mode can have gone on while the offer was arriving.
+  // Asked again: the mode can have gone on, or the caller's right to call gone, while the offer was arriving.
   if (await isCloudAiLocked()) return refuse(CLOUD_AI_LOCKED_MESSAGE, CLOUD_AI_LOCKED_CODE, 409);
+  if (!(await callPrincipalOf(request))) return refuse("Calls are not available to you on this ClawBox.", "not_allowed", 403);
 
   const answer = await proxyGatewayRequest(
     new NextRequest(new URL(CALL_OFFER_PATH, request.url), {

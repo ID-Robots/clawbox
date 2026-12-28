@@ -210,6 +210,27 @@ describe("a live call on the relay (TASK-4077)", () => {
     expect(admit.asked.count).toBe(4);
   });
 
+  it.each([["both lines first", "llrr"], ["both runs first", "rrll"]])("counts two questions asked close together twice, %s", (_order, seen) => {
+    const admit = counter(2);
+    const state = inCall(admit);
+    [...seen].forEach((kind, i) => expect(kind === "l" ? line(state).toGateway : run(state, consult(i)).toClient).toBeDefined());
+    expect(admit.asked.count).toBe(2);
+  });
+
+  it("lets a line no run followed pay for no question a minute later", () => {
+    vi.useFakeTimers();
+    try {
+      const admit = counter(100);
+      const state = inCall(admit);
+      line(state);
+      vi.advanceTimersByTime(60_000);
+      run(state, consult(1));
+      expect(admit.asked.count).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("counts neither the assistant's words nor a line or a run seen twice, on whichever of the user's sockets", () => {
     const admit = counter(100);
     const state = inCall(admit);

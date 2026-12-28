@@ -177,6 +177,9 @@ describe("the offer that is refused", () => {
       orgMode.mockReturnValue(org);
       await refused(offer(secretFor(ALICES)), 403, "not_allowed");
     }
+    // Made one while the offer was still arriving.
+    orgMode.mockReturnValue(true).mockReturnValueOnce(false);
+    await refused(offer(secretFor(ALICES)), 403, "not_allowed");
   });
 
   it("from another site's page", async () => {

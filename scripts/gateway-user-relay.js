@@ -359,10 +359,12 @@ function staffRequest(state, method, params) {
  * it is the same message, counted once, and its /new must not clear what the
  * conversation holds by then. A reset forgets the counted keys, as the gateway
  * does, and so does a deleted conversation. And of its live calls: the verdict
- * on each run, and the half of a question still `unpaired` (`admitAsked`).
+ * on each run, and the halves of questions still `unpaired` (`admitAsked`).
  */
 const MAX_SENT_CONVERSATIONS = 200;
 const MAX_SENT_KEYS = 100;
+/** The line and the run of one question come within seconds of each other; one left alone longer pays for no later question. */
+const PAIR_MS = 60_000;
 const sentLately = new Map();
 
 function sentIn(sessionKey) {
@@ -371,7 +373,7 @@ function sentIn(sessionKey) {
     // The oldest goes, but never one whose reset still runs: its page may yet ask for it again.
     const spent = sentLately.size >= MAX_SENT_CONVERSATIONS && [...sentLately].find(([, old]) => old.running.size === 0);
     if (spent) sentLately.delete(spent[0]);
-    sent = { counted: new Set(), resets: new Set(), running: new Map(), callRuns: new Map(), unpaired: null };
+    sent = { counted: new Set(), resets: new Set(), running: new Map(), callRuns: new Map(), unpaired: [] };
     sentLately.set(sessionKey, sent);
   }
   return sent;
@@ -403,19 +405,27 @@ function noteReset(sessionKey, sendKey, counted) {
  * limit, else null. It is seen twice, in either order: as the finished `line`
  * the page files, and, when the voice hands it to the assistant, as the `run`
  * the gateway starts for it, which no request of the page's asks for. So one is
- * not counted when it completes a counted one of the other kind. What the voice
- * answers by itself, or adds to a run that is going, has a line alone; a page
- * that files nothing is held to the limit by its runs.
+ * not counted when it completes a counted one of the other kind, each of which
+ * is completed once. What the voice answers by itself, or adds to a run that is
+ * going, has a line alone; a page that files nothing is held to the limit by its
+ * runs.
  */
 function admitAsked(state, sent, kind) {
-  if (sent.unpaired && sent.unpaired !== kind) {
-    sent.unpaired = null;
+  const now = Date.now();
+  sent.unpaired = sent.unpaired.filter((half) => now - half.at < PAIR_MS);
+  // Those waiting are all of one kind: one of the other completes the oldest.
+  if (sent.unpaired.length > 0 && sent.unpaired[0].kind !== kind) {
+    sent.unpaired.shift();
     return null;
   }
   const verdict = state.admitChat();
-  const refused = !!verdict && verdict.ok === false;
-  sent.unpaired = refused ? null : kind;
-  return refused ? verdict : null;
+  if (verdict && verdict.ok === false) {
+    sent.unpaired = [];
+    return verdict;
+  }
+  if (sent.unpaired.length >= MAX_SENT_KEYS) sent.unpaired.shift();
+  sent.unpaired.push({ kind, at: now });
+  return null;
 }
 
 /**
