@@ -2604,10 +2604,16 @@ export interface RunCi extends CiFailure {
  * What a QUEUED run is started with when its turn comes: the caller's own
  * request as the run route took it (`new`), or the owner's Start on a draft
  * (`draft`, which is the record itself). Kept as asked and validated again at
- * the start, by the one reader every start goes through.
+ * the start, by the one reader every start goes through. `round`: not a start
+ * at all — a run that worked already, whose acceptance round waits for a free
+ * slot (waitForSlot).
  */
 export interface QueuedStart {
-  kind: "new" | "draft";
+  kind: "new" | "draft" | "round";
+  /** A `round`'s number and the most there can be; absent on a draft round, whose record counts them. */
+  round?: { round: number; max: number };
+  /** The fix-round count before a `round` was charged, to give back if it cannot start; absent when it charged nothing. */
+  roundsBefore?: FixRounds | null;
   /** A Fix CI continuation — see StartRunInput.fixCi. */
   fixCi?: boolean;
   task?: string;
@@ -2632,6 +2638,8 @@ export interface RunQueueEntry {
   start?: QueuedStart;
   /** 1-based, worked out when a clone is made — never stored. */
   position?: number;
+  /** On a clone: a run that worked already, its next round waiting for a slot (waitForSlot). */
+  round?: boolean;
 }
 
 /**
@@ -6109,8 +6117,17 @@ function parseQueueEntry(raw: unknown): RunQueueEntry {
   const e = raw && typeof raw === "object" ? raw as { at?: unknown; start?: unknown } : {};
   const start = e.start && typeof e.start === "object" ? e.start as Record<string, unknown> : {};
   const text = (v: unknown) => (typeof v === "string" ? v : null);
+  const at = typeof e.at === "number" && Number.isFinite(e.at) ? e.at : 0;
+  if (start.kind === "round") {
+    const r = (start.round ?? {}) as { round?: unknown; max?: unknown };
+    return { at, start: {
+      kind: "round",
+      ...(typeof r.round === "number" && typeof r.max === "number" ? { round: { round: r.round, max: r.max } } : {}),
+      ...(start.roundsBefore !== undefined ? { roundsBefore: parseFixRounds(start.roundsBefore) } : {}),
+    } };
+  }
   return {
-    at: typeof e.at === "number" && Number.isFinite(e.at) ? e.at : 0,
+    at,
     start: {
       kind: start.kind === "new" ? "new" : "draft",
       ...(typeof start.task === "string" ? { task: start.task } : {}),
@@ -6847,7 +6864,8 @@ export async function reconcileAfterRestart(): Promise<number> {
     // Paused holding secret values: they went with the last server, and its
     // Resume is handed only what resolves now — so its pack is built without
     // the proof command and screenshots, as a lost run's. One that held none keeps them.
-    if (run.status === "paused" && run.pausedWithSecrets) proofAfterRestart.add(run.id);
+    // A round waiting for a slot likewise: what its settle carried is gone.
+    if ((run.status === "paused" && run.pausedWithSecrets) || waitsForSlot(run)) proofAfterRestart.add(run.id);
     // Its finish steps were running when the web server went (TASK-3760):
     // the run completed, the steps not run yet are not judged, and it is
     // parked the way a Stop parks it — nothing is pushed or merged on a
@@ -7480,7 +7498,7 @@ function cloneRun(run: CodingRun, positions?: ReadonlyMap<string, number>): Codi
     experience: run.experience ? { ...run.experience, ruleIds: [...run.experience.ruleIds] } : null,
     // Where it stands, never what it asked for: the request (inputs, an
     // experience block) is the runner's to start it with, not a reader's.
-    queued: run.queued ? { at: run.queued.at, position: (positions ? positions.get(run.id) : queuePosition(run.id)) ?? undefined } : null,
+    queued: run.queued ? { at: run.queued.at, position: (positions ? positions.get(run.id) : queuePosition(run.id)) ?? undefined, ...(waitsForSlot(run) ? { round: true } : {}) } : null,
     ci: run.ci ? { ...run.ci, checks: [...run.ci.checks], tests: [...run.ci.tests], files: [...run.ci.files], unread: [...run.ci.unread] } : null,
     ciFixOf: run.ciFixOf ? { ...run.ciFixOf } : null,
     // Nested, for `pr`'s reason: a route holding a clone must not be able to
@@ -7498,7 +7516,7 @@ export function getRun(id: string): CodingRun | null {
   const run = loadRuns().find((r) => r.id === id);
   if (run) return cloneRun(run);
   // An older run a history mode kept past the live thirty: its own file, read
-  // on demand. Settled by construction — nothing held ever leaves the list.
+  // on demand. Settled by construction — nothing at work ever leaves the list.
   const older = readOlderRun(id);
   return older ? cloneRun(older) : null;
 }
@@ -7521,6 +7539,27 @@ function readOlderRun(id: string): CodingRun | null {
   if (!RUN_ID_RE.test(id) || !hasOlderRuns()) return null;
   const raw = readOlderRunRecord(id);
   return isCodingRun(raw) && raw.id === id ? normalizeRun(raw) : null;
+}
+
+/**
+ * An older run that GAVE UP, back at the head of the live list: everything that
+ * carries a run on reads and writes its record there. The runs file holds it
+ * before its older file goes, so nothing in between can lose it; a runs file
+ * that could not be written refuses the resume and leaves it where it was.
+ */
+function recallOlderRun(id: string): void {
+  const list = loadRuns();
+  if (list.some((r) => r.id === id)) return;
+  const run = readOlderRun(id);
+  if (run?.status !== "gave_up") return;
+  list.unshift(run);
+  try {
+    writeAll(list);
+  } catch (err) {
+    list.splice(list.indexOf(run), 1);
+    throw err;
+  }
+  removeOlderRun(id);
 }
 
 /**
@@ -7700,8 +7739,9 @@ export function clearFinishedRuns(): number {
   const resumed = resumedByQueue(list);
   for (const r of list) (heldOn(r) || isPrPending(r.pr) || resumed.has(r.id) ? keep : dropped).push(r);
   // The older runs "keep everything" kept are finished runs of this same list,
-  // so the owner's Clear takes them too.
-  const older = hasOlderRuns() ? olderRunIndex() : [];
+  // so the owner's Clear takes them too — but for one that gave up and can
+  // still be resumed, which it leaves alone in this list as well.
+  const older = hasOlderRuns() ? olderRunIndex().filter((e) => !olderRunResumable(e)) : [];
   const removed = dropped.length + older.length;
   if (removed === 0) return 0;
   for (const r of dropped) dropRun(r);
@@ -9412,13 +9452,14 @@ function auditUnstartedSpawn(runId: string): void {
  * Answers the names that cannot be had back for certain (a one-run secret, one
  * changed or removed since, a checker's builder whose record is gone), or are
  * handed again and not shown to be what was held: then
- * nothing is put back, so a later try asks again. Only for a PAUSED run, and
+ * nothing is put back, so a later try asks again. Only for a PAUSED run (or a
+ * round that waited for a slot, which keeps them the same way), and
  * only for the names this server does not keep: the run it paused itself
  * keeps them all (the settle of its pause sets them), so a resume with no
  * restart in between reads nothing, whatever the store says now.
  */
 async function keepSecretsAfterRestart(run: CodingRun, handed: Pick<ResolvedRunSecrets, "env" | "scopes">): Promise<string[]> {
-  if (run.status !== "paused") return [];
+  if (run.status !== "paused" && !waitsForSlot(run)) return [];
   const of = typeof run.acceptanceOf === "string" ? run.acceptanceOf : null;
   const builder = of ? loadRuns().find((r) => r.id === of) : run.acceptance && run.acceptanceOf === null ? run : undefined;
   if (!builder && of && !acceptanceScrub.has(of)) return [`(its builder ${of})`];
@@ -9468,7 +9509,7 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   const lost = await keepSecretsAfterRestart(run, resolved);
   if (lost.length > 0) {
     trackSettleWork(releaseRunSecretNames(run.id, resolved.claimed));
-    throw new CodingAgentError("invalid", `Not resumed: the box no longer keeps what hides the secret values this run or its builder held (${lost.join(", ")}), as after a web server restart, and they cannot be read back for certain (a one-run secret, or one changed or removed since), so what it prints could reach its record in plain text. It stays paused; Stop ends ${typeof run.acceptanceOf === "string" ? "the check" : "the run"}.`);
+    throw new CodingAgentError("invalid", `Not resumed: the box no longer keeps what hides the secret values this run or its builder held (${lost.join(", ")}), as after a web server restart, and they cannot be read back for certain (a one-run secret, or one changed or removed since), so what it prints could reach its record in plain text.${run.status === "paused" ? ` It stays paused; Stop ends ${typeof run.acceptanceOf === "string" ? "the check" : "the run"}.` : ""}`);
   }
   runSecretEnv.set(run.id, resolved.env);
   runSecretScopes.set(run.id, resolved.scopes);
@@ -15201,6 +15242,7 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
         files: origin.filesTouched.filter(ownFile),
         reviewFiles,
         diff,
+        base: origin.headAtStart,
         askOutside: true,
         place: checkout
           ? { folder: checkout.path, checkout: { branch: checkout.branch, project: checkout.project } }
@@ -15267,18 +15309,13 @@ async function checkerDiff(origin: CodingRun, checkout: { project: string; branc
  * refused. After the settle whose chain this is has ended: the resume waits
  * for that settle (`resumeRunOnce`), and the settle is the caller's. Held in
  * `acceptanceDeciding` meanwhile, so the run's chain reads open and the trim
- * and the owner's Clear leave it be. A round that cannot start leaves the run
+ * and the owner's Clear leave it be. With no free slot it waits for one
+ * (waitForSlot); a round that cannot start for anything else leaves the run
  * not checked, and the chain goes on as it always did.
  */
 function startDraftRound(origin: CodingRun, finished: CodingRun, review: "skipped" | "refused"): void {
   const a = origin.acceptance!;
-  const round = { round: a.drafts + 1, max: MAX_DRAFT_ROUNDS };
-  const nudge = acceptanceDraftNudge({
-    draftFile: acceptanceDraftPath(artifactsDir(origin.id)),
-    files: origin.filesTouched.length,
-    refused: a.note,
-    ...round,
-  });
+  const fix = draftRoundOf(origin);
   // The chain the draft round's settle goes on with (reviewAndShip) — on the
   // record with the ask, so a restart before the resume starts finds it
   // (reconcileAcceptanceChecks).
@@ -15288,28 +15325,96 @@ function startDraftRound(origin: CodingRun, finished: CodingRun, review: "skippe
   acceptanceDeciding.add(origin.id);
   trackSettleWork((async () => {
     try {
-      await resumeRun(origin.id, { acceptanceFix: { nudge, round, draft: true } });
+      await resumeRun(origin.id, { acceptanceFix: fix });
     } catch (err) {
-      console.error(`[coding-agent] ${origin.id}: the draft round could not start:`, err instanceof Error ? err.message : err);
-      const now = loadRuns().find((r) => r.id === origin.id);
-      // Refused before the flip (`completed`), or its spawn threw after it
-      // (spawnOrSettle wrote `failed`): either way only the ASK failed — the
-      // run's work was done, so it stands completed, not checked.
-      const spawnFailed = now?.status === "failed" && now.acceptance?.draftTurn === "running";
-      if (now?.acceptance && (now.status === "completed" || spawnFailed) && now.acceptance.state === "drafting") {
-        if (spawnFailed) {
-          now.status = "completed";
-          now.error = null;
-        }
-        now.acceptance.draftTurn = null;
-        acceptanceScrub.delete(now.id);
-        markAcceptanceUnchecked(now, now.acceptance, `it could not be asked for its acceptance checks: ${err instanceof Error ? err.message : String(err)}`);
-        await continueAcceptanceChain(loadRuns().find((r) => r.id === finished.id) ?? now, review);
-      }
+      if (err instanceof SlotsFullError) waitForSlot(origin, {});
+      else await draftRoundRefused(origin.id, finished.id, review, err);
     } finally {
       acceptanceDeciding.delete(origin.id);
     }
   })());
+}
+
+/** The draft round a run is due: the ask, with why its last list was refused. */
+function draftRoundOf(origin: CodingRun): AcceptanceFixRound {
+  const round = { round: origin.acceptance!.drafts + 1, max: MAX_DRAFT_ROUNDS };
+  const nudge = acceptanceDraftNudge({
+    draftFile: acceptanceDraftPath(artifactsDir(origin.id)),
+    files: origin.filesTouched.length,
+    refused: origin.acceptance!.note,
+    ...round,
+  });
+  return { nudge, round, draft: true };
+}
+
+/** A draft round that could not start: the run is not checked, and its chain goes on. */
+async function draftRoundRefused(originId: string, finishedId: string, review: "skipped" | "refused", err: unknown): Promise<void> {
+  console.error(`[coding-agent] ${originId}: the draft round could not start:`, err instanceof Error ? err.message : err);
+  const now = loadRuns().find((r) => r.id === originId);
+  // Refused before the flip (`completed`), or its spawn threw after it
+  // (spawnOrSettle wrote `failed`): either way only the ASK failed — the
+  // run's work was done, so it stands completed, not checked.
+  const spawnFailed = now?.status === "failed" && now.acceptance?.draftTurn === "running";
+  if (now?.acceptance && (now.status === "completed" || spawnFailed) && now.acceptance.state === "drafting") {
+    if (spawnFailed) {
+      now.status = "completed";
+      now.error = null;
+    }
+    now.acceptance.draftTurn = null;
+    acceptanceScrub.delete(now.id);
+    markAcceptanceUnchecked(now, now.acceptance, `it could not be asked for its acceptance checks: ${err instanceof Error ? err.message : String(err)}`);
+    await continueAcceptanceChain(loadRuns().find((r) => r.id === finishedId) ?? now, review);
+  }
+}
+
+/**
+ * A round of a run's acceptance chain found every slot taken (TASK-4084): its
+ * own went to a queued run while its checker looked. The run itself waits in
+ * the queue, ahead of every new run (queuedRuns), and the queue starts the
+ * round when a slot frees (startWaitingRound). On disk, so a restart finds it
+ * waiting; it holds no slot; its folder and copy stay its own (runChainOpen);
+ * it has not ended, so no notice goes out, and the owner's Stop ends the wait.
+ */
+function waitForSlot(run: CodingRun, start: Omit<QueuedStart, "kind">): void {
+  run.status = "queued";
+  run.queued = { at: Date.now(), start: { kind: "round", ...start } };
+  pushProgress(run, RUNNER_STEP.queued(queuePosition(run.id) ?? 1));
+  persist(true);
+  console.error(`[coding-agent] ${run.id}: its next round waits for a free slot`);
+  // Room may have come free since the refusal.
+  void pumpRunQueue();
+}
+
+/** Whether a queued run is one whose acceptance round waits for a slot (waitForSlot), not a run still to start. */
+function waitsForSlot(run: Pick<CodingRun, "status" | "queued"> | undefined): boolean {
+  return run?.status === "queued" && run.queued?.start?.kind === "round";
+}
+
+/**
+ * The turn of a round that waited for a slot, by the queue. Still no slot, or
+ * stopped meanwhile: nothing changes. Refused for anything else, it ends as a
+ * round refused at once does — beside the queue, which goes on.
+ */
+async function startWaitingRound(run: CodingRun, start: QueuedStart): Promise<CodingRun> {
+  const a = run.acceptance;
+  if (!a) throw new CodingAgentError("invalid", "It is no longer held to acceptance checks.");
+  const draft = a.state === "drafting";
+  const failed = failedChecks(a, run.deliverable ? describeDeliverable(run.deliverable) : null);
+  const round = start.round ?? { round: a.fixRounds + 1, max: ACCEPTANCE_FIX_ROUNDS };
+  try {
+    return await resumeRunOnce(run.id, false, draft ? draftRoundOf(run) : { nudge: acceptanceNudge(failed, round), round });
+  } catch (err) {
+    if (err instanceof SlotsFullError || run.status === "stopped") throw err;
+    const finished = loadRuns().find((r) => r.id === a.chain?.runId) ?? run;
+    acceptanceDeciding.add(run.id);
+    if (run.status === "queued") run.status = "completed";
+    run.queued = null;
+    const ended = draft
+      ? draftRoundRefused(run.id, finished.id, a.chain?.review ?? "skipped", err)
+      : fixRoundRefused(run, finished, failed, start.roundsBefore, err);
+    trackSettleWork(ended.finally(() => acceptanceDeciding.delete(run.id)), run.id);
+    return cloneRun(run);
+  }
 }
 
 /** The chain as it always went on: the pull request, the deliverable gate, the copies. */
@@ -15453,7 +15558,7 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
     a.state = "failed";
     pushProgress(origin, RUNNER_STEP.acceptanceFailed(failed.length, results.length));
     persist(true);
-    await decideFailedChecks(origin, finished, failed, afterRestart);
+    await decideFailedChecks(origin, finished, failed, afterRestart, builderValues);
   } catch (err) {
     console.error(`[coding-agent] ${origin.id}: acceptance verdict failed:`, err instanceof Error ? err.message : err);
     // Never left "checking": the run is told nothing was decided, and the
@@ -15478,8 +15583,9 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
  * counted again (checkerRoundCounted). Held in `acceptanceDeciding` by the caller.
  * `afterRestart`: the boot sweep applies it, so the secret values the run's
  * settle carried went with the last server, as a reattached run's did.
+ * `builderValues`: what the builder held, kept again for a round that waits for a slot.
  */
-async function decideFailedChecks(origin: CodingRun, finished: CodingRun, failed: ReturnType<typeof failedChecks>, afterRestart = false): Promise<void> {
+async function decideFailedChecks(origin: CodingRun, finished: CodingRun, failed: ReturnType<typeof failedChecks>, afterRestart = false, builderValues: readonly RunSecret[] = []): Promise<void> {
   const a = origin.acceptance!;
   const deliverable = origin.deliverable;
   const openPoint = acceptanceOpenPoint(failed);
@@ -15488,8 +15594,8 @@ async function decideFailedChecks(origin: CodingRun, finished: CodingRun, failed
   const decision = counted
     ?? (await askAcceptanceRound(origin.id, openPoint))
     ?? (await recordFixRound(origin.id, { source: "checker", openPoint }).catch(() => null));
-  // The count this round charged, given back if the round cannot start (as settleFinishSteps does).
-  const charged = !counted && decision?.action === "fix" && origin.fixRounds !== beforeCharge ? origin.fixRounds : undefined;
+  // The count before this round's charge, given back if the round cannot start (as settleFinishSteps does).
+  const roundsBefore = !counted && decision?.action === "fix" && origin.fixRounds !== beforeCharge ? beforeCharge ?? null : undefined;
   const round = decision?.action === "fix"
     ? { round: decision.round, max: decision.max }
     : decision?.action === "stop"
@@ -15510,25 +15616,43 @@ async function decideFailedChecks(origin: CodingRun, finished: CodingRun, failed
       await resumeRun(origin.id, { acceptanceFix: { nudge: acceptanceNudge(failed, round), round } });
       return;
     } catch (err) {
+      // No free slot is not the run's failure: the round, charged once, waits for one.
+      if (err instanceof SlotsFullError) {
+        // The owner may change or remove a secret during the wait, and the work may still quote the old value.
+        if (builderValues.length > 0) acceptanceScrub.set(origin.id, builderValues);
+        waitForSlot(origin, { round, ...(roundsBefore !== undefined ? { roundsBefore } : {}) });
+        return;
+      }
       // Not handed back: it ends here, as it would have without the restart —
       // unless a child of it is running all the same, whose settle stays lost.
       if (afterRestart && !live.has(origin.id)) proofAfterRestart.delete(origin.id);
-      // The round could not be handed back (no slot, the folder gone): the
-      // run ends here, resumable, as when the rounds are spent — and the
-      // cap's count goes back to what it was, its line off the timeline.
-      a.note = acceptanceNote(`The fix round could not start: ${err instanceof Error ? err.message : String(err)}`);
-      if (charged && origin.fixRounds === charged) {
-        origin.fixRounds = beforeCharge;
-        const at = origin.progress.lastIndexOf(RUNNER_STEP.fixRound(charged.used, charged.max, "checker"));
-        if (at >= 0) {
-          origin.progress.splice(at, 1);
-          origin.progressAt.splice(at, 1);
-        }
-        persist(true);
-      }
+      await fixRoundRefused(origin, finished, failed, roundsBefore, err);
+      return;
     }
   }
   await giveUpOnChecks(origin, finished, failed, decision?.action === "stop" ? (decision.detail || null) : a.note);
+}
+
+/**
+ * The round could not be handed back (the folder gone, the account signed
+ * out): the run ends here, resumable, as when the rounds are spent — and the
+ * cap's count goes back to what it was (`roundsBefore`; undefined when this
+ * round charged nothing), its line off the timeline.
+ */
+async function fixRoundRefused(origin: CodingRun, finished: CodingRun, failed: ReturnType<typeof failedChecks>, roundsBefore: FixRounds | null | undefined, err: unknown): Promise<void> {
+  const a = origin.acceptance!;
+  acceptanceScrub.delete(origin.id);
+  a.note = acceptanceNote(`The fix round could not start: ${err instanceof Error ? err.message : String(err)}`);
+  if (roundsBefore !== undefined && origin.fixRounds) {
+    const at = origin.progress.lastIndexOf(RUNNER_STEP.fixRound(origin.fixRounds.used, origin.fixRounds.max, "checker"));
+    origin.fixRounds = roundsBefore;
+    if (at >= 0) {
+      origin.progress.splice(at, 1);
+      origin.progressAt.splice(at, 1);
+    }
+    persist(true);
+  }
+  await giveUpOnChecks(origin, finished, failed, a.note);
 }
 
 /**
@@ -15727,8 +15851,9 @@ export function finishStepsRunning(runId: string): boolean {
 export function runChainOpen(runId: string): boolean {
   // A draft round on its way to the builder's session counts too (startDraftRound).
   if (settleChains.has(runId) || store.unannounced.has(runId) || runsInFinishSteps.has(runId) || acceptanceDeciding.has(runId)) return true;
-  // Its checker is still to answer — working, or paused and waiting on the owner.
-  if (loadRuns().find((r) => r.id === runId)?.acceptance?.state === "checking") return true;
+  // Its checker is still to answer — working, or paused and waiting on the owner — or its next round waits for a slot.
+  const own = loadRuns().find((r) => r.id === runId);
+  if (own?.acceptance?.state === "checking" || waitsForSlot(own)) return true;
   // A paused review pass or checker counts: its Resume carries the chain on (the
   // review pass to the checker), and only the owner's Stop ends it.
   return loadRuns().some((r) => (r.reviewOf === runId || r.acceptanceOf === runId) && (isLive(r.status) || r.status === "paused" || settleChains.has(r.id)));
@@ -15949,14 +16074,16 @@ export async function waitForRunHome(runId: string, timeoutMs: number = RUN_SETT
       while (isLive(pass.status) && left() > 0) await waitForRun(pass.id, Math.min(left(), 60_000));
       id = pass.id;
     }
+    const waiting = () => waitsForSlot(loadRuns().find((r) => r.id === runId));
     const a = loadRuns().find((r) => r.id === runId)?.acceptance;
     // A draft round handed to the builder's own session (startDraftRound) and
     // not started yet: the record still reads completed while the hand-off —
     // the resume's slot, folder and secrets — holds the chain open. Waited for
     // until it has started, or could not and carried the chain on; then looked
     // at again. Taken as over, a team's single run was judged still landing.
-    if (a?.draftTurn === "pending" && acceptanceDeciding.has(runId) && left() > 0) {
-      while (acceptanceDeciding.has(runId) && left() > 0) await wait(Math.min(left(), 100));
+    // So is a round that waits for a free slot (waitForSlot).
+    if (((a?.draftTurn === "pending" && acceptanceDeciding.has(runId)) || waiting()) && left() > 0) {
+      while ((acceptanceDeciding.has(runId) || waiting()) && left() > 0) await wait(Math.min(left(), 100));
       continue;
     }
     if (!a || (a.state !== "checking" && a.state !== "fixing") || left() <= 0) {
@@ -18779,12 +18906,14 @@ async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.wo
  * would be a different, unrecoverable act behind the same word.
  */
 export async function removeRunWorktreeFor(id: string): Promise<CodingRun> {
+  recallOlderRun(id);
   const run = loadRuns().find((r) => r.id === id);
   if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
   const wt = run.worktree;
   if (!wt) throw new CodingAgentError("invalid", "That run worked in the project folder itself, so there is no copy to remove.");
   // Its finish steps running count too: they work in this copy (TASK-3760).
-  if (isLive(run.status) || runsInFinishSteps.has(run.id) || liveRunsIn(wt.path).length > 0) {
+  // …and a round that waits for a slot will (waitForSlot).
+  if (isLive(run.status) || runsInFinishSteps.has(run.id) || waitsForSlot(run) || liveRunsIn(wt.path).length > 0) {
     throw new CodingAgentError("busy", "A run is still working in that copy of the project. Stop it first.");
   }
   if (!wt.removed) {
@@ -18906,6 +19035,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
   // automatic review pass nor a review-loop turn: those are started BY that
   // settle, and waiting on it from inside would wait on itself.
   if (resumeRunId && input.reviewOf == null && input.reviewLoopOf == null && !(await waitForRunSettled(resumeRunId))) throw stillSettlingError();
+  if (resumeRunId) recallOlderRun(resumeRunId);
   const previous = resumeRunId ? loadRuns().find((r) => r.id === resumeRunId) ?? null : null;
 
   // WHICH ACCOUNT THIS RUN WILL USE, worked out before the spawn gate rather
@@ -19740,25 +19870,54 @@ function retainRuns(list: CodingRun[], policy: HistoryPolicy): void {
   // A standard box never asks the disk anything — its trim is the one it
   // always had.
   const low = policy.mode !== "standard" && isDiskLow(diskSpace());
+  // Whether a leaving run is MOVED to the older history rather than deleted.
+  const moves = !low && keepsOlderRuns(policy);
   // A queued continuation starts from its original's record: it stays until the
   // continuation has started or been canceled, however long the queue (TASK-4006).
-  const resumed = resumedByQueue(list);
+  const stays = resumedByQueue(list);
+  // Where they move, the count is of SETTLED runs alone: what is held stands
+  // beside the newest thirty, a run the owner is asked about included, and
+  // never pushes them out (TASK-4084).
+  if (moves) {
+    const asked = new Set(listDecisions({ status: "open", limit: 1_000 }).map((e) => e.runId));
+    for (const run of list) if (asked.has(run.id) || heldOn(run, true) || isPrPending(run.pr)) stays.add(run.id);
+  }
   // Queued runs, and the originals they resume, are left out of the count: any
   // number may wait now, and they must not push the finished history out of
   // the list (TASK-4006).
-  let kept = list.filter((run) => run.status !== "queued" && !resumed.has(run.id)).length;
+  let kept = list.filter((run) => run.status !== "queued" && !stays.has(run.id)).length;
+  let moved = false;
   while (kept > MAX_RUNS_KEPT) {
-    const idx = findLastFinished(list, resumed);
+    const idx = findLastFinished(list, stays, moves);
     if (idx < 0) break;
     const [leaving] = list.splice(idx, 1);
     kept -= 1;
-    if (!low && keepsOlderRuns(policy) && writeOlderRun(leaving as unknown as HistoryRecord)) continue;
+    if (moves && writeOlderRun(leaving as unknown as HistoryRecord, false)) {
+      moved = true;
+      continue;
+    }
+    // One that can still be resumed is never deleted over a failed write: it stays, and the next run tries again.
+    if (moves && heldOn(leaving)) {
+      list.splice(idx, 0, leaving);
+      stays.add(leaving.id);
+      continue;
+    }
     dropRun(leaving);
+  }
+  if (moved) {
+    olderRunIndex();
+    invalidateUsage();
   }
   if (low || keepsOlderRuns(policy) || !hasOlderRuns()) return;
   // Under standard, the older runs a "keep everything" spell kept all go — the
-  // settings card said the next run would take them.
-  for (const entry of olderRunIndex()) dropOlderRun(entry);
+  // settings card said the next run would take them — but for one that gave up
+  // and can still be resumed, which standard keeps in the live list too.
+  for (const entry of olderRunIndex()) if (!olderRunResumable(entry)) dropOlderRun(entry);
+}
+
+/** Whether an older run is one `heldOn` would keep on the live list: it gave up, and its folder is there to resume into. */
+function olderRunResumable(entry: OlderRunEntry): boolean {
+  return entry.status === "gave_up" && folderPresent(entry.directory);
 }
 
 /**
@@ -19813,8 +19972,15 @@ function folderPresent(directory: string): boolean {
  * the owner's box named folders that no longer existed, 2026-10-29). A LIVE
  * run is kept whatever its folder says: the record is the only handle on the
  * process. Only the folder's ABSENCE answers no — see folderPresent.
+ *
+ * `moves`: a leaving run is moved to the older history, not deleted
+ * (retainRuns). One that gave up is then history like any finished run — its
+ * session, evidence and copy stay, and a resume takes it back
+ * (recallOlderRun) — unless its settle or a resume is under way, a process it started is
+ * still there to be ended, or the assistant is still to be told of its cap
+ * stop. Kept for good they filled the live list: 277 of 282 records (TASK-4084).
  */
-function heldOn(r: CodingRun): boolean {
+function heldOn(r: CodingRun, moves = false): boolean {
   // A run whose finish steps are running is not history either: its record reads `finishing` meanwhile.
   if (runsInFinishSteps.has(r.id)) return true;
   // …nor one whose proof pack is still to be written at its settle (finishRun
@@ -19830,12 +19996,13 @@ function heldOn(r: CodingRun): boolean {
   // …nor a queued one, whatever its folder says: its turn settles it, with the
   // reason, and gives back what it claimed (TASK-4006).
   if (r.status === "queued") return true;
+  if (moves && r.status === "gave_up") return settleChains.has(r.id) || store.transitions.has(r.id) || r.leftover === true || (!!r.capWake && !r.capWake.told);
   return holdsResumableSession(r.status) && (isLive(r.status) || folderPresent(r.directory));
 }
 
 /** The oldest run that is history — see heldOn for what is not, and
  *  isPrPending for the run that has settled but is still being watched. */
-function findLastFinished(list: CodingRun[], keep: ReadonlySet<string> = new Set()): number {
+function findLastFinished(list: CodingRun[], keep: ReadonlySet<string> = new Set(), moves = false): number {
   for (let i = list.length - 1; i >= 0; i -= 1) {
     if (keep.has(list[i].id)) continue;
     // `heldOn`, not `isHeld`: a run that GAVE UP is settled, but its session is
@@ -19843,7 +20010,7 @@ function findLastFinished(list: CodingRun[], keep: ReadonlySet<string> = new Set
     // run would take that session and its evidence folder with it — unasked,
     // and past the rail's newest dozen, invisibly. Unless its folder is gone,
     // in which case nothing can resume it and it is history like any other.
-    if (!heldOn(list[i]) && !isPrPending(list[i].pr)) return i;
+    if (!heldOn(list[i], moves) && !isPrPending(list[i].pr)) return i;
   }
   return -1;
 }
@@ -19933,13 +20100,15 @@ export function stopRun(id: string): CodingRun {
   if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
   // A queued run has no process to stop; taking it out of the queue is the
   // OWNER's (cancelQueuedRun, behind the owner gate of the stop route).
-  if (run.status === "queued") {
+  if (run.status === "queued" && !waitsForSlot(run)) {
     throw new CodingAgentError("invalid", "That run is queued and has not started. Only the owner can cancel a queued run, from the Coding Agent app.");
   }
-  if (run.status === "paused") {
-    // No process to signal — the pause already ended it. Stopping a paused
-    // run is the owner closing the book on it.
+  if (run.status === "paused" || waitsForSlot(run)) {
+    // No process to signal — the pause already ended it, or its next round
+    // still waits for a slot (waitForSlot). Stopping such a run is the owner
+    // closing the book on it.
     run.status = "stopped";
+    run.queued = null;
     run.error = "Stopped.";
     run.completedAt = run.completedAt ?? Date.now();
     // The book is closed on the pause, so its reason describes nothing now.
@@ -19983,8 +20152,8 @@ export function stopRun(id: string): CodingRun {
     // A paused acceptance checker held its run's chain the same way: the Stop
     // is its answer — not checked — and the chain goes on.
     if (run.acceptanceOf !== null) trackSettleWork(settleAcceptanceChecker(run, "stop"), run.id);
-    // A paused draft round (startDraftRound) is a run whose list will now never be checked.
-    if (run.acceptance?.state === "drafting" && run.acceptance.drafts > 0) markAcceptanceUnchecked(run, run.acceptance, "the run was stopped first");
+    // A paused draft round (startDraftRound), or one that waited for a slot, is a run whose list will now never be checked.
+    if (run.acceptance?.state === "drafting" && (run.acceptance.drafts > 0 || run.acceptance.draftTurn === "pending")) markAcceptanceUnchecked(run, run.acceptance, "the run was stopped first");
     // Its chain ends here: the values kept over the pause go (acceptanceScrub).
     acceptanceScrub.delete(run.id);
     // The pause told the chat nothing (it is not an ending); this is one.
@@ -20075,6 +20244,7 @@ export function runMessageRevision(runId: string): number {
  * `fromAssistant`: the box's own assistant sent it, not a person signed in.
  */
 export function queueRunMessage(id: string, text: unknown, opts: { fromTeammate?: boolean; answersDecision?: boolean; fromAssistant?: boolean } = {}): { run: CodingRun; delivered: boolean; delivery: RunMessageDelivery; messageId: string } {
+  recallOlderRun(id);
   const run = loadRuns().find((r) => r.id === id);
   if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
   if (!holdsResumableSession(run.status)) {
@@ -20200,7 +20370,8 @@ function singleFlight(id: string, transition: () => Promise<CodingRun>): Promise
  * where the transcript left off. Runs through the same gates a start does —
  * the owner's switch, readiness, the capability drop, one run at a time.
  */
-export function resumeRun(id: string, opts: { automatic?: boolean; acceptanceFix?: AcceptanceFixRound; answerer?: string } = {}): Promise<CodingRun> {
+export async function resumeRun(id: string, opts: { automatic?: boolean; acceptanceFix?: AcceptanceFixRound; answerer?: string } = {}): Promise<CodingRun> {
+  recallOlderRun(id);
   const resume = () => singleFlight(id, () => resumeRunOnce(id, opts.automatic === true, opts.acceptanceFix ?? null, opts.answerer));
   // One more round on a cap stop the assistant was asked about.
   const asked = loadRuns().find((r) => r.id === id && r.capWake);
@@ -20221,9 +20392,9 @@ interface AcceptanceFixRound {
   draft?: boolean;
 }
 
-/** The statuses `resumeRun` takes on in place (and, for the box's own acceptance round, a completed one). */
+/** The statuses `resumeRun` takes on in place (and, for the box's own acceptance round, a completed one, or one whose round waited in the queue). */
 function resumableInPlace(status: CodingRunStatus, acceptanceRound: boolean): boolean {
-  return status === "paused" || status === "gave_up" || (acceptanceRound && status === "completed");
+  return status === "paused" || status === "gave_up" || (acceptanceRound && (status === "completed" || status === "queued"));
 }
 
 /**
@@ -20382,6 +20553,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     // elapsed clock and the ETA speak of effort, not of the night in between.
     if (run.completedAt !== null) run.startedAt += Math.max(0, Date.now() - run.completedAt);
     run.status = "running";
+    run.queued = null;
     run.completedAt = null;
     run.error = null;
     run.exitCode = null;
@@ -20624,9 +20796,9 @@ async function hasQueuedRunsThatCanStart(): Promise<boolean> {
     && (!locked || r.provider === undefined || providersUnderLock(true).includes(r.provider)));
 }
 
-/** The queued runs in the order they start in: the order they were asked for. */
+/** The queued runs in the order they start in: a round of a run already under way first (waitForSlot), then the order they were asked for. */
 function queuedRuns(): CodingRun[] {
-  return loadRuns().filter((r) => r.status === "queued").sort((a, b) => (a.queued?.at ?? 0) - (b.queued?.at ?? 0));
+  return loadRuns().filter((r) => r.status === "queued").sort((a, b) => Number(waitsForSlot(b)) - Number(waitsForSlot(a)) || (a.queued?.at ?? 0) - (b.queued?.at ?? 0));
 }
 
 /** A queued run's place in line, 1 being next; null for anything not queued. */
@@ -20685,6 +20857,7 @@ function refuseDuplicateStart(input: StartRunInput): Promise<void> | void {
  * Every other refusal (the switch, readiness, a bad folder) is still a refusal.
  */
 export async function startOrQueueRun(input: StartRunInput): Promise<{ run: CodingRun; queued: boolean }> {
+  if (typeof input.resumeRunId === "string") recallOlderRun(input.resumeRunId.trim());
   const duplicate = refuseDuplicateStart(input);
   // ANNOUNCED before the first await: the runs list shows this start from
   // the moment the request arrived (src/lib/coding-start-phase.ts), under the
@@ -20874,6 +21047,7 @@ function startQueuedRun(id: string): Promise<CodingRun> {
     // Straight to the draft's own start, not through startDraftRun: this IS
     // the transition for the id, and asking for it again would wait on itself.
     if (!start || start.kind === "draft") return startDraftRunOnce(id);
+    if (start.kind === "round") return startWaitingRound(run, start);
     return startRun({
       task: start.task ?? run.task,
       projectId: start.projectId ?? null,
@@ -20995,6 +21169,8 @@ function failQueuedRun(id: string, err: unknown): void {
  * for first: then it is running, and Stop is the way to end it.
  */
 export async function cancelQueuedRun(id: string): Promise<CodingRun> {
+  // A round that waits for a slot is a run that worked: its Stop, at once.
+  if (waitsForSlot(loadRuns().find((r) => r.id === id))) return stopRun(id);
   const inFlight = transitions.get(id);
   if (inFlight) await inFlight.catch(() => undefined);
   const run = loadRuns().find((r) => r.id === id);

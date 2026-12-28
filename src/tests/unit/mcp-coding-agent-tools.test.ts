@@ -1297,6 +1297,17 @@ describe("a run beyond the box's limit: queued, not refused", () => {
     if (out.isError) return;
     expect(out.text).toMatch(/Run run-k3x9q2ab: queued \(not started\) — number 3 in line for a slot/);
   });
+
+  it("never says a run whose next round waits for a slot has not started (TASK-4084)", async () => {
+    apiGet.mockResolvedValue({ run: { ...RUN, status: "queued", queued: { at: 1, position: 1, round: true } } });
+    for (const [tool, says] of [["coding_agent_status", /queued \(its work so far is kept; its next round waits for a free slot\) — number 1 in line/], ["coding_agent_stop", /is queued for its next round/]] as const) {
+      const out = await harness().call(tool, { run_id: "run-k3x9q2ab" });
+      expect(out.isError).toBe(false);
+      if (out.isError) return;
+      expect(out.text).toMatch(says);
+      expect(out.text).not.toMatch(/not started/);
+    }
+  });
 });
 
 describe("a run whose pull request's CI failed", () => {
