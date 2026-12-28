@@ -10,6 +10,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { Profiler } from "react";
 import { translations } from "@/lib/translations";
 import CodingAgentApp from "@/components/CodingAgentApp";
 import Tell from "@/components/coding/Tell";
@@ -1010,6 +1011,24 @@ describe("on a phone: the conversation, and the overview one tap away", () => {
     act(() => { window.dispatchEvent(new CustomEvent(OPEN_CODING_RUN_EVENT, { detail: { runId: LIVE.id } })); });
     expect(await screen.findByTestId("coding-agent-run-page")).toHaveAttribute("data-run-id", LIVE.id);
     expect(screen.getByTestId("coding-pane")).not.toHaveAttribute("hidden");
+  });
+});
+
+describe("where the talk was scrolled to", () => {
+  it("is kept for the next look, and drawn by nobody while it is scrolled", async () => {
+    stubBox({ runs: [RUN] });
+    const sized = (el: HTMLElement) => { Object.defineProperties(el, { scrollHeight: { value: 2000, configurable: true }, clientHeight: { value: 400, configurable: true } }); return el; };
+    const drawn = vi.fn();
+    render(<Profiler id="app" onRender={drawn}><CodingAgentApp /></Profiler>);
+    await open();
+    const log = sized(screen.getByTestId("coding-talk-log"));
+    await talk().findByTestId(`coding-talk-item-${RUN.id}`);
+    drawn.mockClear();
+    for (const to of [300, 280, 260]) { log.scrollTop = to; fireEvent.scroll(log); }
+    expect(drawn).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("coding-agent-panel-back"));
+    await open();
+    expect(screen.getByTestId("coding-talk-log").scrollTop).toBe(260);
   });
 });
 

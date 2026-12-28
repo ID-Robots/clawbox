@@ -33,6 +33,8 @@ export function changeDesk(id: string, to: Partial<Desk> | ((desk: Desk) => Part
   desks.set(id, { ...now, ...(typeof to === "function" ? to(now) : to) });
   for (const tell of heard) tell();
 }
+/** Kept for the next look only: nothing drawn says it, and it changes at every step of a scroll. */
+export function keepPlace(id: string, at: number | null): void { desks.set(id, { ...deskOf(id), at }); }
 /** What a plan held, back in the box before what is written there: a plan gives way to another, or to none, and its words and pictures are nowhere else. */
 export const planBack = ({ plan, text, pictures }: Pick<Desk, "plan" | "text" | "pictures">): Partial<Desk> =>
   (plan ? { text: [plan.text, text.trim()].filter(Boolean).join("\n\n"), pictures: [...plan.pictures, ...pictures], way: null } : {});

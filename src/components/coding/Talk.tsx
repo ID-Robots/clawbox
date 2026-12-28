@@ -13,7 +13,7 @@ import { dispatchChatMessage } from "@/lib/ui-events";
 import CodingAgentDiagram, { AgentsMark, type DiagramSource } from "../CodingAgentDiagram";
 import { isTeamActive, type TeamView } from "../CodingTeamPage";
 import { Button, Buttons, Icon, Menu, Pad, Select, State, Tag } from "../kit";
-import { aboutJob, askedAbout, changeDesk, deskOf, isBig, isQuestion, newKey, planBack, turnsOf, useDesk, type Desk, type Plan, type Said as Spoken, type Turn, type Way } from "./desk";
+import { aboutJob, askedAbout, changeDesk, deskOf, isBig, isQuestion, keepPlace, newKey, planBack, turnsOf, useDesk, type Desk, type Plan, type Said as Spoken, type Turn, type Way } from "./desk";
 import { itemOfDecision, teamOfRun, type Groups, type Item, type Work } from "./groups";
 import type { Project, Run } from "./model";
 import { tokens } from "./model";
@@ -55,7 +55,7 @@ export default function Talk({ app, project, here, groups, hidden, onOpen }: { a
   }
 
   // Open on the newest, and with it while it is in sight; left somewhere else, that is where it opens again.
-  const at = desk.at, last = turns[turns.length - 1]?.key, plan = desk.plan !== null;
+  const last = turns[turns.length - 1]?.key, plan = desk.plan !== null;
   useLayoutEffect(() => {
     const el = log.current;
     if (!el || hidden) return;
@@ -71,7 +71,7 @@ export default function Talk({ app, project, here, groups, hidden, onOpen }: { a
     const el = log.current;
     if (!el || hidden || el.clientHeight === 0) return;
     const to = el.scrollHeight - el.scrollTop - el.clientHeight < 40 ? null : el.scrollTop;
-    if (to !== at) changeDesk(project.directory, { at: to });
+    keepPlace(project.directory, to);
   };
 
   return (
