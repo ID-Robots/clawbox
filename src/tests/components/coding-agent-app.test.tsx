@@ -1858,7 +1858,7 @@ describe("CodingAgentApp", () => {
       expect(figures).not.toContain("deepseek");
       const details = screen.getByTestId("coding-agent-run-more").textContent ?? "";
       expect(details).toContain("caea00d");
-      expect(details).toContain("deepseek-v4-flash[1m] + deepseek-v4-flash");
+      expect(details).toMatch(/deepseek-v4-flash\[1m\].*deepseek-v4-flash/);
       // The helpers are nodes of the chart, so nothing repeats them as a
       // breakdown nobody could act on.
       expect(details).not.toContain("2× explorer");
@@ -3035,6 +3035,17 @@ describe("CodingAgentApp — the run page's honesty", () => {
     expect(model).toHaveTextContent("deepseek-v4-flash[1m]");
     // …and what it thought is a line of its own, whole, needing no hover.
     expect(within(details).getByText(t("codingAgent.thinking", { n: 28_854 }))).toBeInTheDocument();
+  });
+
+  it("names the run's own model first and a helper's as a helper's", async () => {
+    const run = { ...RUN, model: "claude-opus-5-6", requestedModel: "claude-opus-5-6", modelsUsed: ["claude-haiku-5-5", "claude-opus-5-6"], subagentsTotal: 1 };
+    stubFetch({ enabled: true, readiness: READY }, [run], { projects: [SITE_PROJECT] });
+    render(<CodingAgentApp />);
+    await openRuns();
+    fireEvent.click(await screen.findByTestId("coding-agent-details-run-k3x9q2ab"));
+    const models = await screen.findByTestId("coding-agent-stat-models");
+    expect(models.querySelector(".k-mono")).toHaveTextContent(/^claude-opus-5-6$/);
+    expect(within(models).getByTestId("coding-agent-stat-other-models")).toHaveTextContent(`${t("codingAgent.statHelpers")}: claude-haiku-5-5`);
   });
 
   it("does not tick a run that did not finish", async () => {
