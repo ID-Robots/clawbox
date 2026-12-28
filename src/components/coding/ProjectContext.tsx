@@ -182,11 +182,11 @@ export function noteBlocks(notes: string): NoteBlock[] {
   });
   return out;
 }
-/** The same note in a newer reading of the file: of several with the same words, the one that was pressed, counted from the top. None when one of them was taken away meanwhile: the rest are to stay. */
+/** The same note in a newer reading of the file: of several with the same words, the one that was pressed, counted from the top. None when there are more or fewer of them by now: which one was pressed is not known then, and it is pressed again. */
 function again(block: NoteBlock, shown: NoteBlock[], now: NoteBlock[]): NoteBlock | undefined {
   const alike = (blocks: NoteBlock[]) => blocks.filter((b) => b.text === block.text);
   const same = alike(now), were = alike(shown);
-  return same.length < were.length ? undefined : same[were.filter((b) => b.from < block.from).length];
+  return same.length !== were.length ? undefined : same[were.filter((b) => b.from < block.from).length];
 }
 /** The words of a note without its bullet, and without the indent all that is under it shares: what is deeper, in code, stays deeper. */
 export function wordsOf({ text }: Pick<NoteBlock, "text">): string {

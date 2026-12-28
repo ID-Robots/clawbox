@@ -323,7 +323,14 @@ describe("the store", () => {
     fs.writeFileSync(file, text);
     expect(config().coding_agent_project_instructions).toEqual({ "folder:shop": "Of the old one." });
     expect(store.instructionsForRun({ directory: path.join(projects, "shop") })).toBe("");
+    // The box restarts before the settings could be written again.
+    const kept = (globalThis as unknown as Record<symbol, Map<string, unknown>>)[Symbol.for("clawbox.process-store")];
+    expect([...kept.keys()].filter((key) => key.startsWith("project-instructions:owed-removals") && kept.delete(key))).not.toHaveLength(0);
+    vi.resetModules();
+    store = await import("@/lib/project-instructions");
+    expect(store.instructionsForRun({ directory: path.join(projects, "shop") })).toBe("");
     expect(await store.readProjectInstructions(folder("shop"))).toBe("");
+    expect(fs.existsSync(path.join(root, "data", "project-instructions-owed.json"))).toBe(false);
     expect((await configStore.getKnown("coding_agent_project_instructions")).value).toBeUndefined();
     await store.setProjectInstructions(folder("shop"), "Of the new one.");
     expect(store.instructionsForRun({ directory: path.join(projects, "shop") })).toBe("Of the new one.");

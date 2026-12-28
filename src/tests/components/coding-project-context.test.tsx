@@ -258,6 +258,20 @@ describe("what it remembers", () => {
     expect(box.notes).toBe("- Keep");
   });
 
+  it("takes none of two that say the same when a third came before them, and the pressed one once it is pressed again", async () => {
+    box.notes = "- Same\n- Mark\n- Same";
+    draw();
+    await screen.findByTestId("coding-run-notes-body");
+    fireEvent.click(screen.getAllByTestId("coding-run-note-remove")[2]);
+    box.notes = "- Same\n- New\n- Same\n- Mark\n- Same";
+    fireEvent.click(screen.getByTestId("coding-run-note-remove-yes"));
+    await waitFor(() => expect(screen.getAllByTestId("coding-run-note")).toHaveLength(5));
+    expect(writes()).toEqual([]);
+    fireEvent.click(screen.getAllByTestId("coding-run-note-remove")[4]);
+    fireEvent.click(screen.getByTestId("coding-run-note-remove-yes"));
+    await waitFor(() => expect(box.notes).toBe("- Same\n- New\n- Same\n- Mark"));
+  });
+
   it("shows code under a bullet with its own indents, without the bullet's", () => {
     expect(wordsOf({ text: "- Run:\n  ```py\n  if ready:\n      run()\n\n  done()\n  ```" })).toBe("Run:\n```py\nif ready:\n    run()\n\ndone()\n```");
     expect(wordsOf({ text: "- One\n  two" })).toBe("One\ntwo");

@@ -53,8 +53,19 @@ const NAMES_ONE = "A project is named by its kind, folder or codeProject, and it
 
 const tidy = (text: string) => text.replace(/\r\n?/g, "\n").trim();
 
-/** The entries of deleted projects that could not be taken away yet: nobody reads them, and the next write leaves them out. */
-const owed = () => processStore(`project-instructions:owed-removals:${DATA_DIR}`, () => new Set<string>());
+/** The entries of deleted projects that could not be taken away yet: nobody reads them, and the next write leaves them out. In a file of its own beside the settings, for a restart in between. */
+const OWED_FILE = path.join(DATA_DIR, "project-instructions-owed.json");
+const owed = () => processStore(`project-instructions:owed-removals:${DATA_DIR}`, () => {
+  try { return new Set<string>(JSON.parse(fs.readFileSync(OWED_FILE, "utf8"))); } catch { return new Set<string>(); }
+});
+function keepOwed(): void {
+  try {
+    if (owed().size > 0) fs.writeFileSync(OWED_FILE, JSON.stringify([...owed()]));
+    else fs.rmSync(OWED_FILE, { force: true });
+  } catch (err) {
+    console.error("[project-instructions] what a deleted project left could not be written down:", err instanceof Error ? err.message : err);
+  }
+}
 
 /** The stored map, as far as it is one. */
 function storedMap(value: unknown): Record<string, string> {
@@ -88,6 +99,7 @@ function change(edit: (map: Record<string, string>) => void): Promise<void> {
     edit(map);
     if (JSON.stringify(map) !== before || late.some((key) => key in Object(value))) await set(PROJECT_INSTRUCTIONS_KEY, Object.keys(map).length > 0 ? map : undefined);
     for (const key of late) owed().delete(key);
+    if (late.length > 0) keepOwed();
   });
   chain = next.catch(() => undefined);
   return next;
@@ -111,6 +123,7 @@ export async function setProjectInstructions(project: { kind: unknown; name: unk
 export async function deleteProjectInstructions(project: NamedProject): Promise<void> {
   if (!isProject(project)) return;
   owed().add(keyOf(project));
+  keepOwed();
   await change(() => {}).catch((err) => {
     console.error("[project-instructions] a deleted project's instructions could not be removed:", err instanceof Error ? err.message : err);
   });
