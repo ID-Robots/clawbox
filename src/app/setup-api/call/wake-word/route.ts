@@ -44,7 +44,7 @@ const status = async () => NextResponse.json(await readWakeStatus(), { headers: 
 const outcome = (code: string) =>
   code === "added" || code === "saved"
     ? status()
-    : code === "deleted" ? refuse("The recordings were deleted after this one began.", code, 409)
+    : code === "deleted" ? refuse("The recordings were deleted, or the phrase changed, after this one began.", code, 409)
     : refuse(code === "not_installed" ? "There is no wake phrase on this ClawBox." : "That is not a recording this ClawBox can use.", code, code === "not_installed" ? 404 : 400);
 
 /**

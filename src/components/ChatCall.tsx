@@ -252,13 +252,15 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
 
   // The wake phrase is a press on Call, made once this chat is there to take it.
   const [requestedAt, setRequestedAt] = useState<number | null>(null);
+  /** Taken back at once: the timer of a request may fire before React has cleared it. */
+  const waits = useRef(false);
   useEffect(() => {
     if (!answersRequests) return;
-    const onRequest = () => setRequestedAt((at) => at ?? Date.now());
+    const onRequest = () => { waits.current = true; setRequestedAt((at) => at ?? Date.now()); };
     window.addEventListener(CALL_REQUEST_EVENT, onRequest);
     return () => window.removeEventListener(CALL_REQUEST_EVENT, onRequest);
   }, [answersRequests]);
-  const dropRequest = useCallback(() => setRequestedAt(null), []);
+  const dropRequest = useCallback(() => { waits.current = false; setRequestedAt(null); }, []);
   // Closing the chat takes back what was still waiting for it, and so does switching the wake phrase off.
   useEffect(() => (open ? dropRequest : undefined), [open, dropRequest]);
   const { on: wakes } = useWakePage();
@@ -271,12 +273,13 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     if (requestedAt === null) return;
     const until = requestedAt + CALL_REQUEST_MS;
     const timer = setTimeout(() => {
-      setRequestedAt(null);
+      if (!waits.current) return;
+      dropRequest();
       // A computer that slept in between wakes up with the request long over: no microphone then.
       if (!decidedRef.current || Date.now() <= until) startCall();
     }, decided ? 0 : Math.max(0, until - Date.now()));
     return () => clearTimeout(timer);
-  }, [requestedAt, decided, startCall]);
+  }, [requestedAt, decided, startCall, dropRequest]);
 
   const endIn = useCallback((key: string, keepCards = false) => {
     hangUpIn(key);

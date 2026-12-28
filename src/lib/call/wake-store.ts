@@ -37,7 +37,7 @@ export interface WakeStatus {
   phrase: string | null;
   /** Changes with the files, so a browser may keep them until then. */
   version: string;
-  /** Another one after every delete: a recording made before it is not taken after it. */
+  /** Another one after every delete and for every phrase: a recording made before that is not taken after it. */
   voice: string;
   samples: { id: string; kind: WakeSampleKind }[];
   check: WakeCheck | null;
@@ -88,7 +88,8 @@ async function listSamples(dir: string): Promise<WakeStatus["samples"]> {
 }
 
 /** A restart of the box counts as a delete, too: that recording is made again. */
-let voice = randomUUID();
+let deletion = randomUUID();
+const voiceOf = (word: string | null) => `${deletion}.${word ?? ""}`;
 
 export async function readWakeStatus(): Promise<WakeStatus> {
   const word = await wordFile();
@@ -97,12 +98,12 @@ export async function readWakeStatus(): Promise<WakeStatus> {
     return file ? fs.stat(untraced(file)).catch(() => null) : null;
   }));
   const dir = await voiceDir();
-  if (!word || !dir || stats.some((stat) => !stat?.isFile())) return { phrase: null, version: "", voice, samples: [], check: null };
+  if (!word || !dir || stats.some((stat) => !stat?.isFile())) return { phrase: null, version: "", voice: voiceOf(word), samples: [], check: null };
   const check = await fs.readFile(path.join(dir, "check.json"), "utf8").then((text) => parseWakeCheck(JSON.parse(text), WAKE_FEATURES)).catch(() => null);
   return {
     phrase: wakePhraseOf(word),
     version: stats.map((stat) => `${stat!.size}-${Math.round(stat!.mtimeMs)}`).join("."),
-    voice,
+    voice: voiceOf(word),
     samples: await listSamples(dir),
     check,
   };
@@ -125,7 +126,7 @@ async function writePrivate(dir: string, name: string, data: Uint8Array | string
 }
 
 export const addWakeSample = (kind: WakeSampleKind, pcm: Uint8Array, madeFor: string | null) => inTurn(async (): Promise<"added" | "bad_sample" | "deleted" | "not_installed"> => {
-  if (madeFor !== voice) return "deleted";
+  if (madeFor !== voiceOf(await wordFile())) return "deleted";
   if (pcm.byteLength < WAKE_SAMPLE_MIN_BYTES || pcm.byteLength > WAKE_SAMPLE_MAX_BYTES || pcm.byteLength % 2) return "bad_sample";
   const dir = await voiceDir();
   if (!dir) return "not_installed";
@@ -157,6 +158,6 @@ export const writeWakeCheck = (value: unknown) => inTurn(async (): Promise<"save
 
 /** Every recording and everything learned from them, of every phrase there ever was. */
 export const deleteWakeVoice = () => inTurn(async () => {
-  voice = randomUUID();
+  deletion = randomUUID();
   await fs.rm(VOICE, { recursive: true, force: true });
 });

@@ -134,6 +134,14 @@ describe("the owner's recordings", () => {
     expect((await record("phrase")).status).toBe(200);
   });
 
+  it("a recording made for one phrase is not taken for another", async () => {
+    const { voice: before } = await (await record("phrase")).json();
+    rmSync(join(root(), "word", "hey_mycroft_v0.1.onnx"));
+    writeFileSync(join(root(), "word", "hey_mikey.onnx"), "word");
+    expect((await record("phrase", sound(), before)).status).toBe(409);
+    expect(await (await record("phrase")).json()).toMatchObject({ phrase: "Hey Mikey", samples: [{ kind: "phrase" }] });
+  });
+
   it("two browsers at once: every recording and every training is whole, and the limit holds", async () => {
     const answers = await Promise.all(Array.from({ length: WAKE_SAMPLES_MAX + 5 }, () => record("phrase", sound(1))));
     expect(answers.every((one) => one.status === 200)).toBe(true);

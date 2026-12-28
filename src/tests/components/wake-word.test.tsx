@@ -318,6 +318,23 @@ describe("the wake phrase", () => {
     expect(callMics).toHaveLength(0);
   });
 
+  it("taken back in the moment its time is up, it opens no microphone", async () => {
+    const view = render(<Desktop />);
+    await waitFor(() => expect(asked.some((one) => one.path.includes("readiness"))).toBe(true));
+    view.rerender(<Desktop ready={false} />);
+    act(() => switchWakeWord(true));
+    const worker = await listening();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    worker.hear();
+    // Not in `act`: the timer fires before React has drawn that it was taken back.
+    chatCall.dropRequest();
+    vi.advanceTimersByTime(CALL_REQUEST_MS + 100);
+    await act(async () => {});
+    expect(screen.queryByTestId("call-error")).toBeNull();
+    expect(screen.queryByTestId("call-card")).toBeNull();
+    expect(callMics).toHaveLength(0);
+  });
+
   it("a phrase switched off in the middle of a call leaves the call alone", async () => {
     render(<Desktop />);
     act(() => switchWakeWord(true));
