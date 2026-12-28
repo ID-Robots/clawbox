@@ -85,6 +85,7 @@ function stubBox(over: Partial<typeof box> = {}) {
         maxParallelRuns: 3, teamsAtOnce: 2, teamsPerProject: "single", defaultDirectory: "/srv/projects", setupComplete: true, effort: "high", effortLevels: ["low", "high"], reviewPass: false, ...box.status,
       });
     }
+    if (path === "runs" && url.includes("?id=")) { const id = new URL(url, "http://box").searchParams.get("id"), one = [...box.runs, ...box.older].find((r) => r.id === id); return one ? json({ run: one }) : json({ error: "no such run" }, 404); }
     if (path === "runs") return url.includes("history=1") ? json({ runs: box.older, total: box.older.length, offset: 0 }) : json({ runs: box.runs });
     if (path === "history") return box.tokens ? json(box.tokens) : json({ error: "no" }, 500);
     if (path === "team") { const id = new URL(url, "http://box").searchParams.get("id"); const one = box.teams.find((x) => x.id === id); return id ? (one ? json({ team: one }) : json({ error: "no such team" }, 404)) : json({ teams: box.teams }); }
@@ -300,6 +301,47 @@ describe("the message box: what is said there starts over the route that was alw
     send();
     expect(await talk().findByText(t("codingAgent.app.tokensNone"))).toBeInTheDocument();
     expect(posts).toEqual([]);
+  });
+
+  it("offers a word to a paused task the box still lists, not to an older one: picked by hand or named in the words", async () => {
+    const HELD = { ...LIVE, id: "run-held0001", task: "Paint the garden fence", status: "paused" }, GONE = { ...LIVE, id: "run-gone0001", task: "Polish the wooden stairs", status: "paused", startedAt: NOW - 90 * HOUR };
+    stubBox({ runs: [HELD, RUN], older: [GONE] });
+    render(<CodingAgentApp />);
+    await open();
+    await openDone();
+    fireEvent.click(await screen.findByTestId("coding-agent-show-older"));
+    await screen.findByTestId(`coding-agent-live-run-${GONE.id}`);
+    const picker = screen.getByTestId("coding-write-way") as HTMLSelectElement;
+    const ways = () => within(picker).getAllByRole("option").map((option) => (option as HTMLOptionElement).value);
+    expect(ways()).toContain(`tell:${HELD.id}`);
+    expect(ways()).not.toContain(`tell:${GONE.id}`);
+    write("The garden should be green");
+    expect(picker).toHaveValue(`tell:${HELD.id}`);
+    write("The stairs should be darker");
+    expect(picker).toHaveValue("run");
+    send();
+    await waitFor(() => expect(posted("run")).toEqual([{ task: "The stairs should be darker", projectId: "site" }]));
+    expect(posted("message")).toEqual([]);
+  });
+
+  it("takes back a word meant for a task that became an older one meanwhile", async () => {
+    const HELD = { ...LIVE, id: "run-held0001", task: "Paint the garden fence", status: "paused" };
+    stubBox({ runs: [HELD, RUN] });
+    const { unmount } = render(<CodingAgentApp />);
+    await open();
+    write("Make it blue");
+    way(`tell:${HELD.id}`);
+    expect(screen.getByTestId("coding-write-way")).toHaveValue(`tell:${HELD.id}`);
+    unmount();
+    box.runs = [RUN];
+    box.older = [HELD];
+    render(<CodingAgentApp />);
+    await open();
+    await openDone();
+    fireEvent.click(await screen.findByTestId("coding-agent-show-older"));
+    await screen.findByTestId(`coding-agent-live-run-${HELD.id}`);
+    expect(box$()).toHaveValue("Make it blue");
+    expect(screen.getByTestId("coding-write-way")).toHaveValue("run");
   });
 
   it("keeps what a team was told under its team, once, over a reload, and nothing the members or the box wrote", async () => {
@@ -616,6 +658,42 @@ describe("an opened row: everything about it, in the same pane", () => {
     fireEvent.click(screen.getByTestId("coding-tell-send"));
     await waitFor(() => expect(posted("run")).toEqual([{ task: "A gate for the garden", projectId: "site" }]));
     expect(posted("message")).toEqual([]);
+  });
+
+  it("offers no message, no Stop and no Resume for an older agent in a chart or after a permission", async () => {
+    const agent = (id: string) => document.querySelector(`[data-testid="coding-agent-node"][data-key="${id}"]`) as HTMLButtonElement;
+    const LOOK = { ...RUN, id: "run-look0001", task: "Look at the gate", source: "box", reviewOf: "run-olde0001", status: "paused", completedAt: null, denials: [{ text: "Read: notes", rule: "Read(//srv/notes/**)", refusal: null }], permissionDenials: 1 };
+    const OLD = { ...RUN, id: "run-olde0001", task: "Paint the old gate", startedAt: NOW - 90 * HOUR, completedAt: NOW - 89 * HOUR };
+    const PART = { ...LOOK, id: "run-part0001", reviewOf: null, team: { id: TEAM.id, role: "worker", taskId: "t1" }, denials: [], permissionDenials: 0 };
+    stubBox({ runs: [RUN], older: [OLD, LOOK], teams: [{ ...TEAM, status: "stopped", tasks: [{ ...TEAM.tasks[0], assigned_to: PART.id }], runs: [{ id: PART.id, role: "worker", taskId: "t1" }] }] });
+    render(<CodingAgentApp />);
+    await open();
+    await openDone();
+    fireEvent.click(await screen.findByTestId("coding-agent-show-older"));
+    fireEvent.click(await screen.findByTestId(`coding-agent-details-${OLD.id}`));
+    await waitFor(() => expect(agent(LOOK.id)).not.toBeNull());
+    fireEvent.click(agent(LOOK.id));
+    const panel = within(await screen.findByTestId("coding-agent-node-panel"));
+    expect(panel.queryByTestId("coding-agent-node-panel-message")).toBeNull();
+    expect(panel.queryByTestId("coding-agent-node-panel-stop")).toBeNull();
+
+    // Its own page: a permission is saved for the next task, and this one is not resumed.
+    fireEvent.click(panel.getByTestId("coding-agent-node-panel-open"));
+    fireEvent.click(await screen.findByTestId(`coding-agent-allow-${LOOK.id}-0`));
+    fireEvent.click(await screen.findByTestId(`coding-agent-allow-save-${LOOK.id}-0`));
+    await screen.findByTestId("coding-agent-allow-saved");
+    expect(screen.queryByTestId(`coding-agent-allow-resume-${LOOK.id}`)).toBeNull();
+
+    // A team's member the box finds among the older ones, by its id.
+    box.older = [PART];
+    fireEvent.click(screen.getByTestId("coding-pane-back"));
+    fireEvent.click(await screen.findByTestId(`coding-team-row-open-${TEAM.id}`));
+    await waitFor(() => expect(agent(PART.id)).not.toBeNull());
+    fireEvent.click(agent(PART.id));
+    const part = within(await screen.findByTestId("coding-agent-node-panel"));
+    await part.findByTestId("coding-agent-node-panel-figures");
+    expect(part.queryByTestId("coding-agent-node-panel-message")).toBeNull();
+    expect(part.queryByTestId("coding-agent-node-panel-stop")).toBeNull();
   });
 
   it("lists what a run made once in the Context when it is among the older ones too", async () => {

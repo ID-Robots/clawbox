@@ -607,7 +607,7 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
 
       {/* Every agent that worked here, in the state it is in; one of them pressed says what it is doing now. */}
       <Section title={t("codingAgent.app.whoDoesWhat")}>
-        <div className="co-chart"><CodingAgentDiagram source={{ kind: "team", team }} runOf={runOf} onOpenRun={onOpenRun} onChanged={onChanged} refreshKey={refreshKey ?? team.updatedAt} testId="coding-team-diagram" /></div>
+        <div className="co-chart"><CodingAgentDiagram source={{ kind: "team", team }} runOf={runOf} listed={runs} onOpenRun={onOpenRun} onChanged={onChanged} refreshKey={refreshKey ?? team.updatedAt} testId="coding-team-diagram" /></div>
       </Section>
 
       {/* The tasks in the chart's own order, a dependency's depth as an indent. "Waits for t2" is words, never arrows. */}
