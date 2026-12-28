@@ -15,6 +15,8 @@ export default function PerProject({ projects, start, onDelete }: { projects: re
   const [directory, setDirectory] = useState(start);
   const project = projects.find((p) => p.directory === directory) ?? projects[0];
   if (!project) return null;
+  // Kept from now on: the list is in the order of the last change, and what is pressed here must not land on whichever is first by then.
+  if (project.directory !== directory) setDirectory(project.directory);
   // Both are kept under a scope's letters (src/lib/project-secrets-shape.ts): a folder named otherwise has neither.
   const named = SECRET_SCOPE_RE.test(project.folder);
   return (

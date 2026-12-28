@@ -12,6 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { translations } from "@/lib/translations";
 import CodingAgentApp from "@/components/CodingAgentApp";
+import Tell from "@/components/coding/Tell";
+import PerProject from "@/components/coding/settings/PerProject";
 import { clearDesks } from "@/components/coding/desk";
 import { NEW_APP_EVENT, OPEN_CODING_RUN_EVENT } from "@/lib/ui-events";
 
@@ -162,6 +164,15 @@ describe("the message box: what is said there starts over the route that was alw
     expect(screen.queryByTestId("coding-write-pictures")).toBeNull();
     expect(fireEvent.paste(box$(), { clipboardData: { files, getData: () => "" } })).toBe(false);
     expect(await screen.findByTestId("coding-write-pictures")).toBeInTheDocument();
+  });
+
+  it("says that a file which is no picture was left out, also where a picture came with it", async () => {
+    stubBox();
+    render(<CodingAgentApp />);
+    await open();
+    fireEvent.change(screen.getByTestId("coding-write-file"), { target: { files: [new File(["x"], "map.png", { type: "image/png" }), new File(["x"], "plan.pdf", { type: "application/pdf" })] } });
+    expect(await screen.findByText(t("codingAgent.planner.imageOnly"))).toBeInTheDocument();
+    expect(within(screen.getByTestId("coding-write-pictures")).getAllByRole("listitem")).toHaveLength(1);
   });
 
   it("starts a team where a team is chosen", async () => {
@@ -689,6 +700,44 @@ describe("an opened row: everything about it, in the same pane", () => {
     expect(told.getByText("Weeks start on Monday")).toBeInTheDocument();
   });
 
+  it("keeps a word begun for one member from going to another once that one is done: who gets it is asked first", async () => {
+    const member = (n: number) => ({ ...LIVE, id: `run-work000${n}`, task: `Part ${n}`, team: { id: TEAM.id, role: "worker", taskId: `t${n}` } });
+    const first = member(1), second = member(2), third = member(3), tell = vi.fn(async () => ({ delivery: "after_tool_call" }));
+    const at = (runs: Json[]) => <Tell app={{ c: { runs, projects: [SITE], status: null }, a: { tell }, p: {} } as unknown as Parameters<typeof Tell>[0]["app"]} team={TEAM as unknown as Parameters<typeof Tell>[0]["team"]} />;
+    const text = () => screen.getByTestId("coding-tell-text"), who = () => screen.getByTestId("coding-tell-who");
+    const { rerender, unmount } = render(at([first, second, third]));
+    fireEvent.change(who(), { target: { value: second.id } });
+    fireEvent.change(text(), { target: { value: "Weeks start on Monday" } });
+    rerender(at([first, third]));
+    expect(who()).toHaveValue("");
+    expect(screen.getByTestId("coding-tell-said")).toHaveTextContent(t("codingAgent.app.tellWho"));
+    expect(screen.getByTestId("coding-tell-send")).toBeDisabled();
+    fireEvent.keyDown(text(), { key: "Enter" });
+    expect(tell).not.toHaveBeenCalled();
+    // The same after a look elsewhere, and with one member left.
+    unmount();
+    render(at([third]));
+    expect(text()).toHaveValue("Weeks start on Monday");
+    expect(who()).toHaveValue("");
+    fireEvent.change(who(), { target: { value: third.id } });
+    fireEvent.keyDown(text(), { key: "Enter" });
+    await waitFor(() => expect(tell.mock.calls).toEqual([[third.id, "Weeks start on Monday"]]));
+    await waitFor(() => expect(text()).toHaveValue(""));
+  });
+
+  it("asks who gets a word begun for the member that was offered, too", () => {
+    const first = { ...LIVE, id: "run-work0001", team: { id: TEAM.id, role: "worker", taskId: "t1" } }, second = { ...first, id: "run-work0002" };
+    const at = (runs: Json[]) => <Tell app={{ c: { runs, projects: [SITE], status: null }, a: {}, p: {} } as unknown as Parameters<typeof Tell>[0]["app"]} team={TEAM as unknown as Parameters<typeof Tell>[0]["team"]} />;
+    const { rerender } = render(at([first, second]));
+    fireEvent.change(screen.getByTestId("coding-tell-text"), { target: { value: "Weeks start on Monday" } });
+    rerender(at([second]));
+    expect(screen.getByTestId("coding-tell-send")).toBeDisabled();
+    // Nothing written, nothing to misdirect: the next word is for who is there.
+    fireEvent.change(screen.getByTestId("coding-tell-text"), { target: { value: "" } });
+    fireEvent.change(screen.getByTestId("coding-tell-text"), { target: { value: "Weeks" } });
+    expect(screen.getByTestId("coding-tell-send")).toBeEnabled();
+  });
+
   it("goes on from a finished run the box still lists, and offers a new task in the project over an older one, which it cannot go on from", async () => {
     const OLD = { ...RUN, id: "run-olde0001", task: "Paint the old gate", sessionId: "sess-old", status: "failed", resumable: true, startedAt: NOW - 90 * HOUR, completedAt: NOW - 89 * HOUR, ci: { prNumber: 7, checks: ["unit"], tests: [], files: [], excerpt: "", unread: [], attempt: 0, fixRunId: null } };
     const LISTED = { ...OLD, id: "run-list0001", task: "Paint the new gate" };
@@ -961,5 +1010,21 @@ describe("on a phone: the conversation, and the overview one tap away", () => {
     act(() => { window.dispatchEvent(new CustomEvent(OPEN_CODING_RUN_EVENT, { detail: { runId: LIVE.id } })); });
     expect(await screen.findByTestId("coding-agent-run-page")).toHaveAttribute("data-run-id", LIVE.id);
     expect(screen.getByTestId("coding-pane")).not.toHaveAttribute("hidden");
+  });
+});
+
+describe("the settings of one project", () => {
+  it("stay on the project they show when another one moves to the top of the list", () => {
+    stubBox();
+    const at = (projects: Json[]) => <PerProject projects={projects as unknown as Parameters<typeof PerProject>[0]["projects"]} start={null} onDelete={() => {}} />;
+    const { rerender } = render(at([]));
+    rerender(at([SITE, SHOP]));
+    expect(screen.getByTestId("coding-agent-settings-project-pick")).toHaveValue(SITE.directory);
+    rerender(at([SHOP, SITE]));
+    expect(screen.getByTestId("coding-agent-settings-project-pick")).toHaveValue(SITE.directory);
+    expect(screen.getByTestId("coding-agent-delete-site")).toBeInTheDocument();
+    // Gone: the first of those there are.
+    rerender(at([SHOP]));
+    expect(screen.getByTestId("coding-agent-settings-project-pick")).toHaveValue(SHOP.directory);
   });
 });

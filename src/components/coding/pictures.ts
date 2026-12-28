@@ -12,7 +12,8 @@ export async function addPictures(t: Translate, desk: string, files: readonly Fi
   const fit = pictures.filter((file) => file.size <= CHAT_ATTACHMENT_MAX_BYTES);
   const taken = fit.slice(0, Math.max(0, PLANNER_MAX_IMAGES - deskOf(desk).pictures.length));
   let trouble = fit.length < pictures.length ? t("codingAgent.planner.imageFailed", { name: pictures.find((file) => !fit.includes(file))?.name || "image" })
-    : taken.length < fit.length ? t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES }) : null;
+    : taken.length < fit.length ? t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES })
+    : pictures.length < files.length ? t("codingAgent.planner.imageOnly") : null;
   const names = stagedNames(taken);
   const added: Picture[] = taken.map((file, i) => ({ key: newKey("picture"), name: names[i], path: "", previewUrl: createPreviewUrl(file) }));
   changeDesk(desk, (now) => ({ pictures: [...now.pictures, ...added] }));

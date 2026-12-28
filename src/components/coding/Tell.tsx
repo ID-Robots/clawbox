@@ -42,10 +42,12 @@ export default function Tell({ app, run, team }: { app: App; run?: Run; /** A te
   const { t } = useT();
   const { c, a } = app;
   const members = team ? membersAtWork(team, c.runs) : [];
-  const [picked, setPicked] = useState<string | null>(null);
-  const to = run ?? members.find((r) => r.id === picked) ?? members[0];
   const id = `tell:${run?.id ?? team?.id}`;
-  const { text } = useDesk(id);
+  const { text, way } = useDesk(id);
+  const picked = members.find((r) => way === `tell:${r.id}`);
+  const to = run ?? picked ?? members[0];
+  // Begun for a member that is done by now: the words are kept, and go to nobody else before somebody is chosen.
+  const lost = way !== null && !run && !picked && text.trim() !== "";
   const [said, setSaid] = useState<{ says: string; bad?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   if (!to) return null;
@@ -58,7 +60,7 @@ export default function Tell({ app, run, team }: { app: App; run?: Run; /** A te
   const words = text.trim(), over = words.length - (tells ? MAX_RUN_MESSAGE_CHARS : c.status?.maxTaskChars ?? Infinity);
   const off = !tells && c.status !== null && (!c.status.enabled || c.status.readiness?.ready === false);
   const send = async () => {
-    if (!words || over > 0 || busy || off) return;
+    if (!words || over > 0 || busy || off || lost) return;
     setBusy(true);
     setSaid(null);
     try {
@@ -83,20 +85,21 @@ export default function Tell({ app, run, team }: { app: App; run?: Run; /** A te
   return (
     <div className="co-tell" data-testid="coding-tell">
       <form onSubmit={(e) => { e.preventDefault(); void send(); }}>
-        {members.length > 1 && (
-          <Select aria-label={t("codingAgent.app.tellWho")} value={to.id} onChange={(e) => setPicked(e.target.value)} testId="coding-tell-who">
+        {(members.length > 1 || lost) && (
+          <Select aria-label={t("codingAgent.app.tellWho")} value={lost ? "" : to.id} onChange={(e) => changeDesk(id, { way: `tell:${e.target.value}` })} testId="coding-tell-who">
+            {lost && <option value="" disabled>{t("codingAgent.app.tellWho")}</option>}
             {members.map((r) => <option key={r.id} value={r.id}>{memberName(t, team!, r)}</option>)}
           </Select>
         )}
         <div className="k-box">
           <textarea
-            rows={1} value={text} aria-label={label} placeholder={label} data-testid="coding-tell-text" onChange={(e) => { setSaid(null); changeDesk(id, { text: e.target.value }); }}
+            rows={1} value={text} aria-label={label} placeholder={label} data-testid="coding-tell-text" onChange={(e) => { setSaid(null); changeDesk(id, { text: e.target.value, ...(team && !lost ? { way: `tell:${to.id}` } : {}) }); }}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
           />
-          <Button type="submit" kind="quiet" only icon="arrow_upward" aria-label={t("codingAgent.app.send")} busy={busy} disabled={!words || over > 0 || off} testId="coding-tell-send" />
+          <Button type="submit" kind="quiet" only icon="arrow_upward" aria-label={t("codingAgent.app.send")} busy={busy} disabled={!words || over > 0 || off || lost} testId="coding-tell-send" />
         </div>
-        <p className="k-help" role="status" data-bad={said?.bad || over > 0 ? "" : undefined} data-testid="coding-tell-said">
-          {over > 0 ? t("codingAgent.app.instructionsOver", { n: over }) : said?.says ?? (tells ? team ? t("codingAgent.app.tellGoesTo", { task: memberName(t, team, to) }) : "" : t(off ? "codingAgent.app.sayOff" : older ? "codingAgent.app.askOlderAbout" : "codingAgent.app.askChangeAbout"))}
+        <p className="k-help" role="status" data-bad={said?.bad || over > 0 || lost ? "" : undefined} data-testid="coding-tell-said">
+          {over > 0 ? t("codingAgent.app.instructionsOver", { n: over }) : said?.says ?? (lost ? t("codingAgent.app.tellWho") : tells ? team ? t("codingAgent.app.tellGoesTo", { task: memberName(t, team, to) }) : "" : t(off ? "codingAgent.app.sayOff" : older ? "codingAgent.app.askOlderAbout" : "codingAgent.app.askChangeAbout"))}
         </p>
       </form>
       {told.length > 0 && (

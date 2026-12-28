@@ -7,7 +7,7 @@ import { isSameOriginRequest } from "@/lib/same-origin";
 
 export const dynamic = "force-dynamic";
 
-/** A PUT body is the notes and a project name: far below this, whatever the notes' bytes. */
+/** A PUT body is the notes, the notes they were made on and a project name: below this, whatever the notes' bytes. */
 const MAX_BODY_BYTES = 64 * 1024;
 
 /**

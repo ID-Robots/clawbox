@@ -100,6 +100,16 @@ describe("the owner's edit and clear", () => {
     expect((await route.PUT(req("PUT", { body: { directory: "site", notes: "- x", was: 7 } }))).status).toBe(400);
   });
 
+  it("takes full notes sent with the full notes they were made on, whatever their characters weigh", async () => {
+    for (const letter of ["я", "网", "\u0001"]) {
+      const was = `a${letter.repeat(3998)}b`, notes = `c${letter.repeat(3998)}d`;
+      fs.mkdirSync(path.dirname(notesFile()), { recursive: true });
+      fs.writeFileSync(notesFile(), was);
+      const res = await route.PUT(req("PUT", { body: { directory: `/${"d".repeat(4000)}`, notes, was } }));
+      expect([letter, res.status, (await res.json()).notes === notes]).toEqual([letter, 200, true]);
+    }
+  });
+
   it("refuses notes over the cap, and notes holding a credential, with the reason", async () => {
     const long = await route.PUT(req("PUT", { body: { directory: "site", notes: "x".repeat(4001) } }));
     expect(long.status).toBe(400);
