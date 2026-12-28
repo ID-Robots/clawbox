@@ -116,16 +116,16 @@ export type RemoteCredential =
 /**
  * The environment block of one remote run — what scripts/claude-ds exports for
  * the same provider: `ANTHROPIC_API_KEY` | `CLAUDE_CODE_OAUTH_TOKEN` | the proxy
- * base and `ANTHROPIC_AUTH_TOKEN`, the model slots, the effort pin (ultracode
- * travels as the `--effort` flag), and `pass` — the run's commit identity and
- * the owner's injected secrets, as the box's own environment carried them. The
- * box's values are set last, so nothing in `pass` stands in for them.
+ * base and `ANTHROPIC_AUTH_TOKEN`, the model slots, and `pass` — the run's
+ * commit identity and the owner's injected secrets, as the box's own
+ * environment carried them. No effort: it travels as the `--effort` flag, as a
+ * pin here would beat a helper's own. The box's values are set last, so nothing
+ * in `pass` stands in for them.
  */
 export function remoteRunEnv(input: {
   credential: RemoteCredential;
   model: string;
   smallModel?: string | null;
-  effort?: string | null;
   pass?: Record<string, string> | null;
 }): Record<string, string> {
   const env: Record<string, string> = {};
@@ -133,7 +133,6 @@ export function remoteRunEnv(input: {
   env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
   env.NO_COLOR = "1";
   env.TERM = "dumb";
-  if (input.effort && input.effort !== "ultracode") env.CLAUDE_CODE_EFFORT_LEVEL = input.effort;
   env.ANTHROPIC_MODEL = input.model;
   const c = input.credential;
   if (c.kind === "api_key") env.ANTHROPIC_API_KEY = c.secret;

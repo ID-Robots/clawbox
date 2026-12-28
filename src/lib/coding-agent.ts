@@ -1529,12 +1529,17 @@ export const SUBAGENT_DEFINITIONS = {
       + "obvious omissions. Use proactively over changes nothing else will "
       + "review; it never edits.",
     prompt:
-      "You review changes already made. Read only — never edit. Report only "
-      + "defects you can point at in the code, each with a file, a line and "
-      + "what goes wrong. If the change looks correct, say so in one line "
-      + "rather than inventing something to say.",
+      "You give one last, quick review of changes already made. Read only — "
+      + "never edit. Read the named files once, check the named risks, then "
+      + "answer: do not trace every path or prove that correct code is "
+      + "correct. Report at most five defects, the most serious first, each "
+      + "with a file, a line and what goes wrong in one or two sentences. If "
+      + "nothing is wrong, say so in one line and stop.",
     tools: ["Read", "Grep", "Glob"],
     model: "deepseek-v4-flash",
+    // Without it the reviewer thinks at the run's own effort. Measured with
+    // the prompt above and the short request — see leanHelpersBrief.
+    effort: "medium",
   },
   /**
    * The agent a workflow's `agent()` runs when the script names no agentType.
@@ -1630,12 +1635,19 @@ const SHELL_HELPERS: ReadonlySet<string> = new Set(["tester", "workflow-subagent
  * git now (READ_ONLY_GIT_RULES), and that is the one road to git a reading run
  * has: its helpers stay Bash-less. The two no-Bash decoys (`general-purpose`, `claude`)
  * stay: they exist to catch a name the brief cannot stop a model from typing.
+ *
+ * A helper with no effort of its own is given the run's fixed level: one on
+ * another model than the run's (`haiku`) does not inherit `--effort`, and fell
+ * to medium once the env pin was gone. Ultracode was never pinned: unchanged.
  */
-export function subagentDefinitionsFor(provider: CodingProvider, opts: { readOnly?: boolean } = {}): Record<string, unknown> {
+export function subagentDefinitionsFor(provider: CodingProvider, opts: { readOnly?: boolean; effort?: CodingEffort } = {}): Record<string, unknown> {
   const model = HELPER_MODEL[provider] ?? HELPER_MODEL[DEFAULT_CODING_PROVIDER];
-  const definitions = opts.readOnly
-    ? Object.fromEntries(Object.entries(SUBAGENT_DEFINITIONS).filter(([name]) => !SHELL_HELPERS.has(name)))
-    : SUBAGENT_DEFINITIONS;
+  const fixed = opts.effort && opts.effort !== ULTRACODE_EFFORT ? { effort: opts.effort } : {};
+  const definitions = Object.fromEntries(
+    Object.entries(SUBAGENT_DEFINITIONS)
+      .filter(([name]) => !opts.readOnly || !SHELL_HELPERS.has(name))
+      .map(([name, def]) => [name, { ...fixed, ...def }]),
+  );
   if (model === HELPER_MODEL["clawbox-ai"]) return definitions;
   return Object.fromEntries(
     Object.entries(definitions).map(([name, def]) => [name, { ...def, model }]),
@@ -8023,7 +8035,10 @@ export function leanHelpersBrief(reviewedSeparately: boolean): string {
       // "large" changes only, quality fell 0.65 of a point on the judge's
       // ten — id reuse after a delete, a missing viewport tag, a circular
       // import, all what one cheap last look catches. So: once, always.
-      : "When the work is done and your own checks pass, send the reviewer exactly once, handing it the changed files, the task's requirements and the edge cases to check instead of letting it re-read the project; fix what it finds, then finish.",
+      // And short (TASK-3937): four recorded reviews replayed with this
+      // request, the reviewer's prompt and its medium effort took 444 s
+      // instead of 1079 s, and found 48 of 48 planted defects (24 of 24 before).
+      : "When the work is done and your own checks pass, send the reviewer exactly once, with a request of at most 100 words: the changed files, where the requirements are, and at most three risks your own checks could not cover. Do not ask it to check everything. Fix what it finds, then finish.",
     "Helpers never edit.",
   ].join(" ");
 }
@@ -9031,11 +9046,11 @@ export function buildRunArgs(given: RunArgsOptions): string[] {
   // (src/lib/coding-run-messages.ts). Only valid alongside `-p` and
   // `--output-format stream-json`, both of which are above.
   if (opts.streamInput) args.push("--input-format", "stream-json");
-  // Ultracode travels as a flag, the fixed levels through the wrapper's env
-  // pin (see EFFORT_LEVELS). The wrapper would add the flag itself from the
-  // owner's stored setting, but a run records the effort it STARTED with, and
-  // a resume after the owner changed the setting must keep it.
-  if (opts.effort === ULTRACODE_EFFORT) args.push("--effort", ULTRACODE_EFFORT);
+  // Every level travels as a flag, which makes the wrapper drop its env pin:
+  // CLAUDE_CODE_EFFORT_LEVEL beats a helper's own effort (the reviewer's) and
+  // blocks ultracode. A run records the effort it STARTED with, and a resume
+  // after the owner changed the setting must keep it.
+  if (opts.effort) args.push("--effort", opts.effort);
   if (opts.resumeSessionId) args.push("--resume", opts.resumeSessionId);
   if (opts.run) {
     // Exactly one MCP server — ours, in its browser-only profile. Strict, so
@@ -9074,7 +9089,7 @@ export function buildRunArgs(given: RunArgsOptions): string[] {
   // Per provider: the helper models named in the definitions are the cheap
   // tier of the account that answers, and the two accounts do not share a
   // model name between them (see HELPER_MODEL).
-  args.push("--agents", JSON.stringify(subagentDefinitionsFor(opts.provider ?? DEFAULT_CODING_PROVIDER, { readOnly: opts.readOnly === true })));
+  args.push("--agents", JSON.stringify(subagentDefinitionsFor(opts.provider ?? DEFAULT_CODING_PROVIDER, { readOnly: opts.readOnly === true, effort: opts.effort })));
   {
     // "Bash(*)" — allow EVERY command — rather than withholding the lists.
     // Withholding grants nothing: in headless -p mode the allow-list is what
@@ -17922,7 +17937,6 @@ function remoteRunEnvBlock(run: CodingRun, runEnv: Record<string, string>, crede
     credential: travel,
     model: runEnv.CLAUDE_DS_MODEL || defaultModelForProvider(run.provider) || ECONOMY_MODELS["clawbox-ai"],
     smallModel: runEnv.CLAUDE_DS_SMALL_MODEL || ECONOMY_MODELS["clawbox-ai"],
-    effort: runEnv.CLAUDE_DS_EFFORT ?? null,
     pass,
   }));
 }

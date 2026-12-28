@@ -84,13 +84,13 @@ describe("the brief", () => {
     expect(PLAIN_BRIEF).not.toContain("Delegate instead of doing everything in one thread");
     expect(PLAIN_BRIEF).toMatch(/Run the project's tests and builds yourself in your shell — cheaper than a helper/);
     expect(PLAIN_BRIEF).toMatch(/explorer only for a codebase too large to read directly, handing it the paths and the question/);
-    expect(PLAIN_BRIEF).toMatch(/send the reviewer exactly once, handing it the changed files, the task.s requirements and the edge cases/);
+    expect(PLAIN_BRIEF).toMatch(/send the reviewer exactly once, with a request of at most 100 words: the changed files, where the requirements are, and at most three risks/);
   });
 
   it("does not send the reviewer at all when a separate review reads the diff", () => {
     const prompt = systemPrompt(buildRunArgs({ effort: "xhigh", run: RUN, reviewedSeparately: true }));
     expect(prompt).toContain(leanHelpersBrief(true));
-    expect(prompt).toMatch(/Do not send the reviewer/);
+    expect(leanHelpersBrief(true)).toBe("Run the project's tests and builds yourself in your shell — cheaper than a helper. Use the explorer only for a codebase too large to read directly, handing it the paths and the question. Do not send the reviewer: a separate review on this device reads your diff. Helpers never edit.");
     expect(prompt).not.toMatch(/reviewer exactly once/);
   });
 
