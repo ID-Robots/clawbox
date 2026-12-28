@@ -2,7 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /** GET /setup-api/call/readiness and POST /setup-api/call/settings. */
 
-const owner = vi.fn();
+type Person = { username: string; isOwner: boolean };
+const OWNER: Person = { username: "clawbox", isOwner: true };
+const ALICE: Person = { username: "alice", isOwner: false };
+/** Whose session cookie the request carries; null for none. */
+const person = vi.fn<() => Person | null>();
 const harness = vi.fn();
 const token = vi.fn();
 const hermesSpeaks = vi.fn();
@@ -14,7 +18,7 @@ const store = new Map<string, unknown>();
 /** The config store cannot be read or written right now. */
 let storeFails: "read" | "write" | null = null;
 
-vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: (...a: unknown[]) => owner(...a) }));
+vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: async () => person()?.isOwner === true, personSession: async () => person() }));
 vi.mock("@/lib/harness", () => ({ getActiveHarness: async () => harness() }));
 vi.mock("@/lib/harness/credentials", () => ({ hasClawaiToken: async () => token() }));
 vi.mock("@/lib/stt-local", () => ({ localSttInstalled: async () => ({ installed: whisper(), detail: "" }) }));
@@ -33,6 +37,7 @@ vi.mock("@/lib/openclaw-gateway-ws", async (importOriginal) => ({
 vi.mock("@/lib/config-store", () => ({
   DATA_DIR: "/tmp/clawbox-readiness-test",
   get: async (key: string) => { if (storeFails === "read") throw new Error("EIO"); return store.get(key); },
+  getKnown: async (key: string) => ({ value: store.get(key), known: storeFails !== "read" }),
   set: async (key: string, value: unknown) => { if (storeFails === "write") throw new Error("ENOSPC"); store.set(key, value); },
 }));
 
@@ -61,7 +66,7 @@ beforeEach(() => {
   resetCallReadinessCache();
   store.clear();
   storeFails = null;
-  owner.mockResolvedValue(true);
+  person.mockReturnValue(OWNER);
   harness.mockReturnValue("openclaw");
   token.mockReturnValue(true);
   whisper.mockReturnValue(false);
@@ -76,12 +81,59 @@ beforeEach(() => {
 });
 
 describe("readiness", () => {
-  it("is the owner's alone, and this box's own page's", async () => {
-    owner.mockResolvedValue(false);
-    expect((await ask()).status).toBe(403);
-    owner.mockResolvedValue(true);
-    expect((await ask(undefined, { origin: "https://evil.example" })).status).toBe(403);
+  /** What a refused question answers; the gateway is never asked for one. */
+  const refused = async (query: string, code: string, headers?: Record<string, string>) => {
+    gateway.mockClear();
+    const res = await ask(query, headers);
+    expect([res.status, (await res.json()).code, res.headers.get("cache-control")], query).toEqual([403, code, "no-store"]);
     expect(gateway).not.toHaveBeenCalled();
+  };
+
+  it("is a signed-in person's, and this box's own page's", async () => {
+    await refused("sessionKey=agent%3Amain%3Amain", "cross_origin", { origin: "https://evil.example" });
+    person.mockReturnValue(null);
+    await refused("sessionKey=agent%3Amain%3Amain", "not_allowed");
+    await refused("sessionKey=agent%3Amain%3Aclawbox-user-alice", "not_allowed");
+  });
+
+  it("answers a user for their own conversations, by the owner's settings, and for nobody else's (TASK-4077)", async () => {
+    person.mockReturnValue(ALICE);
+    store.set("call_voice", "juniper");
+    for (const key of ["agent:main:clawbox-user-alice", "agent:main:clawbox-utab-0123456789ab-alice"]) {
+      expect(await (await ask(`sessionKey=${encodeURIComponent(key)}`)).json()).toMatchObject({ engine: "openclaw-live", voice: "juniper" });
+      expect(asked("talk.catalog").at(-1)![1]).toMatchObject({ sessionKey: key });
+    }
+    for (const key of ["agent:main:main", "agent:main:clawbox-user-bob", "desktop", "main", ""]) {
+      await refused(`sessionKey=${encodeURIComponent(key)}`, "not_your_chat");
+    }
+    await refused("", "not_your_chat");
+    // The owner's own, with none named (Settings → Voice), and not a user's.
+    person.mockReturnValue(OWNER);
+    expect((await ask("")).status).toBe(200);
+    await refused("sessionKey=agent%3Amain%3Aclawbox-user-alice", "not_your_chat");
+  });
+
+  it("answers a user on Hermes for their own transcript (TASK-4077)", async () => {
+    harness.mockReturnValue("hermes");
+    person.mockReturnValue(ALICE);
+    expect(await (await ask("sessionKey=desktop-user-alice")).json()).toMatchObject({ engine: "simple", clears: 0 });
+    await refused("sessionKey=desktop", "not_your_chat");
+    await refused("sessionKey=desktop-user-bob", "not_your_chat");
+  });
+
+  it("is not there for a member of staff, nor while the box cannot say whether they are one (TASK-4077)", async () => {
+    const own = "sessionKey=agent%3Amain%3Aclawbox-user-alice";
+    person.mockReturnValue(ALICE);
+    store.set("org_mode", true);
+    await refused(own, "not_allowed");
+    store.delete("org_mode");
+    storeFails = "read";
+    await refused(own, "not_allowed");
+    storeFails = null;
+    // The owner calls on an organisation box as before.
+    store.set("org_mode", true);
+    person.mockReturnValue(OWNER);
+    expect((await ask()).status).toBe(200);
   });
 
   it("offers the live call with ChatGPT signed in, the assistant's name and the chosen voice", async () => {
@@ -281,9 +333,11 @@ describe("settings", () => {
   });
 
   it("is the owner's alone, and this box's own page's", async () => {
-    owner.mockResolvedValue(false);
-    expect((await save({ engine: "simple" })).status).toBe(403);
-    owner.mockResolvedValue(true);
+    for (const who of [null, ALICE]) {
+      person.mockReturnValue(who);
+      expect((await save({ engine: "simple" })).status).toBe(403);
+    }
+    person.mockReturnValue(OWNER);
     expect((await save({ engine: "simple" }, { origin: "https://evil.example" })).status).toBe(403);
     expect(store.size).toBe(0);
   });

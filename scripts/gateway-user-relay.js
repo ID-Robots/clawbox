@@ -32,6 +32,14 @@
 //     the user was shown) pass as they are; everything else is refused with
 //     the gateway's own error frame shape, so the chat reports it like any
 //     other refusal.
+//   * A live voice call (`talk.client.create`, `.transcript`, `.close`,
+//     TASK-4077) is a request on the user's own session like any other, under
+//     the same RELAY_SCOPES (`operator.write` is enough for all three), so the
+//     work it asks for runs with the rights of the user's typed messages. Only
+//     what the call page sends is passed on, never a voice session id to take
+//     over; the id the gateway answers with belongs to this socket, and only
+//     it may write to that call, close it or hear its `talk.event`s. A member
+//     of staff has no calls.
 //   * An agent role's agent (`clawbox-role-<id>`, TASK-3711) is the owner's
 //     alone: a key on it, or a request that names it, is refused.
 //   * A user's socket declares RELAY_SCOPES, never `operator.admin` — unless
@@ -93,7 +101,7 @@
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
-const { agentIdOfKey, openclawUserMainKey, userMayUseKey } = require("./chat-scope.js");
+const { agentIdOfKey, noteCallSecret, openclawUserMainKey, userMayUseKey } = require("./chat-scope.js");
 const { historyClaims, replyMediaPaths } = require("./chat-reply-media.js");
 const { chatLimitSentence } = require("./user-limits.js");
 const {
@@ -129,7 +137,23 @@ const KEYED_METHODS = Object.freeze({
   "sessions.delete": "key",
   "sessions.messages.subscribe": "key",
   "sessions.messages.unsubscribe": "key",
+  "talk.client.create": "sessionKey",
+  "talk.client.transcript": "sessionKey",
+  "talk.client.close": "sessionKey",
 });
+
+/** What a call is set up with beside its session and voice: the constants of src/lib/call/engine.ts and its live engine. */
+const LIVE_CALL = Object.freeze({
+  provider: "openai",
+  model: "gpt-live-1.1-codex",
+  mode: "realtime",
+  transport: "webrtc",
+  brain: "agent-consult",
+  capabilities: Object.freeze(["voice-transcript"]),
+});
+
+/** What the page sends about a call that is up. */
+const CALL_FIELDS = Object.freeze(["sessionKey", "voiceSessionId", "entryId", "role", "text", "timestamp"]);
 
 /**
  * Requests the chat sends without a session key. `approval.resolve` and
@@ -263,6 +287,10 @@ function createRelayState(username, options = {}) {
     // sessionKey → when this socket last sent a turn on it (TASK-2516: the
     // files a reply names are a member's only if written during their turn).
     turnStarts: new Map(),
+    // Live calls: the session of each one being set up, by request id, and of
+    // each this socket set up, by the gateway's voice session id.
+    callsAsked: new Map(),
+    calls: new Map(),
   };
 }
 
@@ -286,6 +314,7 @@ const STAFF_PATCH_FIELDS = Object.freeze(["thinkingLevel", "reasoningLevel", "la
  * `{ refuse }` with the sentence they read. Called after the key check.
  */
 function staffRequest(state, method, params) {
+  if (method.startsWith("talk.")) return { refuse: `"${method}" is not available to this ClawBox user's chat.` };
   if (params.agentId !== undefined && (typeof params.agentId !== "string" || params.agentId.toLowerCase() !== state.staffAgent)) {
     return { refuse: "That assistant belongs to someone else on this ClawBox." };
   }
@@ -474,6 +503,22 @@ function filterClientFrame(state, frame) {
       state.pending.set(id, method);
       return { toGateway: { type: "req", id, method, params: refreshParams } };
     }
+    if (method === "talk.client.create") {
+      const callParams = { sessionKey: params.sessionKey, ...LIVE_CALL };
+      if (typeof params.voice === "string" && /^[a-z]{1,32}$/.test(params.voice)) callParams.voice = params.voice;
+      state.pending.set(id, method);
+      state.callsAsked.set(id, params.sessionKey);
+      return { toGateway: { type: "req", id, method, params: callParams } };
+    }
+    if (method === "talk.client.transcript" || method === "talk.client.close") {
+      if (state.calls.get(params.voiceSessionId) !== params.sessionKey) {
+        return { toClient: refusalFrame(id, "That call belongs to someone else on this ClawBox.") };
+      }
+      const callParams = {};
+      for (const field of CALL_FIELDS) if (params[field] !== undefined) callParams[field] = params[field];
+      state.pending.set(id, method);
+      return { toGateway: { type: "req", id, method, params: callParams } };
+    }
   } else if (!KEYLESS_METHODS.has(method)) {
     return { toClient: refusalFrame(id, `"${method}" is not available to this ClawBox user's chat.`) };
   }
@@ -528,6 +573,18 @@ function userQuestions(state, payload) {
   return { ...payload, questions };
 }
 
+/** A call the gateway set up: its id is this socket's from now on, and its secret this conversation's. */
+function noteCall(state, frame) {
+  const sessionKey = state.callsAsked.get(frame.id);
+  state.callsAsked.delete(frame.id);
+  const { voiceSessionId, clientSecret } = isRecord(frame.payload) ? frame.payload : {};
+  if (!frame.ok || typeof voiceSessionId !== "string" || !voiceSessionId) return;
+  // Bounded, as the turns are: a socket keeps the latest few.
+  if (state.calls.size >= 64) state.calls.delete(state.calls.keys().next().value);
+  state.calls.set(voiceSessionId, sessionKey);
+  if (typeof clientSecret === "string" && clientSecret) noteCallSecret(clientSecret, sessionKey);
+}
+
 /**
  * The hello as a user's chat is given it: the gateway's protocol, server,
  * features and policy, and a snapshot that carries ONLY the session defaults —
@@ -575,6 +632,7 @@ function filterGatewayFrame(state, frame) {
     if (method === "commands.list" && frame.ok && state.staffAgent) {
       return { toClient: { ...frame, payload: staffCommands(frame.payload) } };
     }
+    if (method === "talk.client.create") noteCall(state, frame);
     return { toClient: frame };
   }
   // A type test, written as a refusal: harness-contract reads `.event === "<literal>"`
@@ -586,6 +644,7 @@ function filterGatewayFrame(state, frame) {
     // `{id, status, answers}` and no key: the id is the filter.
     return typeof payload.id === "string" && state.questions.has(payload.id) ? { toClient: frame } : {};
   }
+  if (frame.event === "talk.event") return state.calls.has(payload.voiceSessionId) ? { toClient: frame } : {};
   const fields = KEYED_EVENTS[frame.event];
   if (!fields) return {};
   const mine = fields.some((field) => mayUseKey(state, payload[field]));

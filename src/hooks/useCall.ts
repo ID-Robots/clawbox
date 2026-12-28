@@ -63,7 +63,7 @@ export interface CallHost {
 }
 
 export interface UseCallOptions {
-  /** The owner's session, and nothing else: false ends a call that is up. */
+  /** The session of the person whose chat this is: false ends a call that is up. */
   allowed: boolean;
   engine: CallEngineId | null;
   voice: CallVoice;
@@ -385,7 +385,7 @@ export function useCall(options: UseCallOptions): CallControls {
     dispatch({ type: "settle" });
   }, []);
 
-  // The owner signed out, or somebody else signed in: their call is over.
+  // The caller signed out, or somebody else signed in: their call is over.
   useEffect(() => {
     // At once and not a render later: their microphone is still open.
     // eslint-disable-next-line react-hooks/set-state-in-effect

@@ -2,12 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { boundedBody } from "@/lib/bounded-body";
 import { CALL_OFFER_PATH } from "@/lib/call/engine";
 import { readCallSettings } from "@/lib/call/settings";
+import { mayUseChatKey } from "@/lib/chat-scope";
+import { callPrincipalOf } from "@/lib/chat-scope-server";
 import { proxyGatewayRequest } from "@/lib/gateway-proxy";
 import { getActiveHarness } from "@/lib/harness";
 import { CLOUD_AI_LOCKED_CODE, CLOUD_AI_LOCKED_MESSAGE, isCloudAiLocked } from "@/lib/ai-cloud-lock";
 import { openclawIsAbsent } from "@/lib/openclaw-config";
-import { hasOwnerSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { callSecretKey } from "../../../../../../scripts/chat-scope.js";
 
 export const dynamic = "force-dynamic";
 
@@ -30,11 +32,17 @@ function refuse(error: string, code: string, status: number, headers: Record<str
  * those, and the gateway answers a request with client attribution 403. And it
  * is not handed over as it came: the gateway gets a fresh request holding the
  * offer, its content type and the one-use secret `talk.client.create` gave the
- * page — never the owner's ClawBox cookie.
+ * page — never the caller's ClawBox cookie.
+ *
+ * The secret is what names the conversation: a user's was made over their own
+ * relayed socket, which noted whose it is (scripts/chat-scope.js), and one
+ * made for anybody else's is refused. The owner's are not relayed, so one the
+ * box knows nothing of is theirs alone.
  */
 export async function POST(request: NextRequest) {
   if (openclawIsAbsent() || (await getActiveHarness()) !== "openclaw") return refuse("Not found", "not_found", 404);
-  if (!(await hasOwnerSession(request))) return refuse("Only the owner can call the assistant.", "owner_only", 403);
+  const principal = await callPrincipalOf(request);
+  if (!principal) return refuse("Calls are not available to you on this ClawBox.", "not_allowed", 403);
   if (!isSameOriginRequest(request)) return refuse("Calls only work from this ClawBox's own pages.", "cross_origin", 403);
   // The last door before a microphone reaches the provider: a page that has not
   // heard of the owner's choice yet must not take it past that choice.
@@ -45,6 +53,10 @@ export async function POST(request: NextRequest) {
   if (type !== "application/sdp") return refuse("A call offer has to be SDP.", "bad_type", 415);
   const authorization = request.headers.get("authorization") ?? "";
   if (!/^Bearer \S+$/i.test(authorization)) return refuse("The call was not set up.", "no_secret", 401);
+  const sessionKey = callSecretKey(authorization.slice("Bearer ".length));
+  if (sessionKey === null ? !principal.isOwner : !mayUseChatKey(principal, sessionKey)) {
+    return refuse("That call belongs to someone else on this ClawBox.", "not_your_chat", 403);
+  }
 
   if (Number(request.headers.get("content-length") ?? 0) > MAX_OFFER_BYTES) return refuse("The call offer is too large.", "too_large", 413);
   if (!request.body) return refuse("The call offer is empty.", "bad_offer", 400);

@@ -13,6 +13,8 @@ import { readCaptureAvailability } from "@/lib/chat-voice-input";
 import type { ChatMessage } from "@/lib/chat-history-cache";
 import type { HarnessAdapter, TurnRequest } from "@/lib/harness/transport";
 import { useTr } from "@/lib/i18n-floor";
+import { isOrgMember } from "@/lib/org-mode";
+import type { SessionUser } from "@/lib/use-session-user";
 
 /**
  * "Call your assistant", as a chat uses it: a button for its composer, the view
@@ -38,9 +40,19 @@ const noSubscription = () => () => {};
 /** The microphone exists here at all: https, or the box's own screen. Never changes while the page lives. */
 const readCanCall = () => readCaptureAvailability() === "ok";
 
+/**
+ * Whether the person signed in may call from the chat of `chatUser` (null for
+ * the owner's): anyone in their own, but no member of staff. Nobody before the
+ * box has said who is there. The server decides again (`callPrincipalOf`).
+ */
+export function mayCallFrom(viewer: SessionUser | null | undefined, chatUser: string | null): boolean {
+  if (!viewer || isOrgMember(viewer)) return false;
+  return chatUser === (viewer.isOwner ? null : viewer.username);
+}
+
 export interface ChatCallOptions {
-  /** The box's owner, confirmed. Nobody else has a call button. */
-  isOwner: boolean;
+  /** `mayCallFrom`: without it there is no call button. */
+  mayCall: boolean;
   /** The chat knows its harness and is on screen. */
   ready: boolean;
   /** The conversation on screen, for the button; the call itself reads `host.sessionKey()`. */
@@ -94,11 +106,11 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
   const tr = useTr();
   const optionsRef = useRef(options);
   useLayoutEffect(() => { optionsRef.current = options; });
-  const { isOwner, ready, activeKey, messages } = options;
+  const { mayCall, ready, activeKey, messages } = options;
 
   const canCall = useSyncExternalStore(noSubscription, readCanCall, () => false);
   const phone = useSyncExternalStore(subscribePhone, readPhone, () => false);
-  const readiness = useCallReadiness({ enabled: isOwner && ready && canCall, sessionKey: activeKey });
+  const readiness = useCallReadiness({ enabled: mayCall && ready && canCall, sessionKey: activeKey });
   /** With the name the call was placed to: another tab may belong to another assistant. */
   const [ended, setEnded] = useState<(EndedCall & { name: string })[]>([]);
   const [called, setCalled] = useState("ClawBox");
@@ -139,7 +151,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
   }), []);
 
   const call = useCall({
-    allowed: isOwner,
+    allowed: mayCall,
     engine: readiness?.engine ?? null,
     voice: readiness?.voice ?? DEFAULT_CALL_VOICE,
     host,
@@ -172,7 +184,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
   const label = tr("call.start", "Call {name}", { name });
 
   return {
-    available: isOwner && ready && canCall && Boolean(readiness?.engine),
+    available: mayCall && ready && canCall && Boolean(readiness?.engine),
     busy: call.state.phase !== "idle",
     label,
     start: startCall,

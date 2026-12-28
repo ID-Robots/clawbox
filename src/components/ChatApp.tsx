@@ -7,7 +7,7 @@ import Link from 'next/link'
 import { buildDeviceConnectParams } from '@/lib/gateway-device-identity'
 import * as kv from '@/lib/client-kv'
 import { useSettledSessionUser } from '@/lib/use-session-user'
-import { CallButton, useChatCall } from '@/components/ChatCall'
+import { CallButton, mayCallFrom, useChatCall } from '@/components/ChatCall'
 import { chatFailureNote, describeChatFailure, describeFallbackReply, EMPTY_RUN_TEXT, TRIAL_CLAWAI_NOT_READY_TEXT } from '@/lib/chat-error-text'
 import { TrialClawaiNotReadyError, waitForTrialClawai } from '@/lib/trial-client'
 import {
@@ -2228,11 +2228,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   }, [away, retryAhead])
 
   // "Call your assistant" (ChatCall.tsx), as the desktop's chat has it. Without
-  // a live connection this page is always on the box's own main thread.
+  // a live connection this page is always on the person's own main thread.
   const chatCall = useChatCall({
-    isOwner: viewer?.isOwner === true && chatUser === null,
+    mayCall: mayCallFrom(viewer, chatUser),
     ready: harnessLoaded && status === 'connected',
-    activeKey: caps.hasLiveConnection ? boundSessionKey : defaultTranscriptKeyFor(null),
+    activeKey: caps.hasLiveConnection ? boundSessionKey : defaultTranscriptKeyFor(chatUser ? { username: chatUser, isOwner: false } : null),
     messages,
     adapter,
     sessionKey: () => sessionKeyRef.current,

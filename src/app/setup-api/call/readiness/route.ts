@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { hasOwnerSession } from "@/lib/owner-session";
+import { mayUseChatKey } from "@/lib/chat-scope";
+import { callPrincipalOf } from "@/lib/chat-scope-server";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { readCallReadiness } from "@/lib/call/readiness";
 
@@ -12,13 +13,14 @@ const SESSION_KEY_MAX = 512;
 /**
  * GET /setup-api/call/readiness?sessionKey=&fresh= → which engine a voice call
  * would use on this box, or why there is none. `fresh=1` after a sign-in or a
- * sign-out, which makes the kept answer wrong at once. The owner's browser
- * only: calls are the owner's (src/lib/call/engine.ts), and so is what is
- * signed in here.
+ * sign-out, which makes the kept answer wrong at once. For a signed-in person
+ * and a conversation of their own (`callPrincipalOf`); only the owner may name
+ * none, as Settings → Voice does.
  */
 export async function GET(request: Request) {
-  if (!(await hasOwnerSession(request))) {
-    return NextResponse.json({ error: "Only the owner can call the assistant.", code: "owner_only" }, { status: 403, headers: NO_STORE });
+  const principal = await callPrincipalOf(request);
+  if (!principal) {
+    return NextResponse.json({ error: "Calls are not available to you on this ClawBox.", code: "not_allowed" }, { status: 403, headers: NO_STORE });
   }
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "Calls only work from this ClawBox's own pages.", code: "cross_origin" }, { status: 403, headers: NO_STORE });
@@ -27,6 +29,9 @@ export async function GET(request: Request) {
   const sessionKey = (query.get("sessionKey") ?? "").trim();
   if (sessionKey.length > SESSION_KEY_MAX) {
     return NextResponse.json({ error: "Invalid conversation.", code: "bad_request" }, { status: 400, headers: NO_STORE });
+  }
+  if (!mayUseChatKey(principal, sessionKey) && !(principal.isOwner && !sessionKey)) {
+    return NextResponse.json({ error: "That conversation belongs to someone else on this ClawBox.", code: "not_your_chat" }, { status: 403, headers: NO_STORE });
   }
   try {
     return NextResponse.json(await readCallReadiness(sessionKey, { fresh: query.get("fresh") === "1" }), { headers: NO_STORE });
