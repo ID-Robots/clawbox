@@ -2444,8 +2444,9 @@ function ChromeDesktopInner() {
   // exactly the order the user sees.
   useEffect(() => {
     if (allIconIds.length === 0) return;
-    setIconPositions((prev) => (layoutsEqual(prev, storedIconLayout) ? prev : storedIconLayout));
-  }, [storedIconLayout, allIconIds.length]);
+    // Only the order it was made from: an icon moved since keeps its new place.
+    setIconPositions((prev) => (prev !== iconPositions || layoutsEqual(prev, storedIconLayout) ? prev : storedIconLayout));
+  }, [storedIconLayout, iconPositions, allIconIds.length]);
 
   // The "+" tile after the last icon (create an app): the owner's desktop
   // only — the Create planner composes a message for the owner's assistant.

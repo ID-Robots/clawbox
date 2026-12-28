@@ -518,7 +518,14 @@ describe("icons, the bar and the menu, from the assistant", () => {
     expect(await order()).toContain(last);
     expect(await did({ action: "icon_add", target: last })).toContain("already had an icon");
 
-    await did({ action: "icon_move", target: last, place: "top left" });
+    // At once: the order the page settles for an icon put back must not undo
+    // the move. Whether the two meet is a matter of a few ms, so more than once.
+    for (let round = 0; round < 12; round++) {
+      await did({ action: "icon_remove", target: last });
+      await did({ action: "icon_add", target: last });
+      expect(await did({ action: "icon_move", target: last, place: "top left" })).toContain("column 1, row 1");
+      expect((await order())[0]).toBe(last);
+    }
     expect(await did({ action: "icons_arrange" })).toBe("The icons stand in their original order.");
     expect(await order()).toEqual(before);
 
