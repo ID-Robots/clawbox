@@ -176,6 +176,34 @@ describe("clawdle_open", () => {
     expect(error).toMatchObject({ code: "NOT_FOUND", message: expect.stringContaining("nothing was moved") });
   });
 
+  // Recorded first, a refusal took the live card out of the chat and showed the canvas nowhere.
+  it.each([
+    ["refused", { ok: false, code: "no_desktop", message: "No ClawBox desktop of this user is open right now, so nothing was moved." }],
+    ["unconfirmed", { ok: false, code: "no_answer", message: "The desktop did not answer in time, so whether it changed is not known." }],
+  ])("leaves the canvas recorded where it was last shown when the window is %s", async (_what, answered) => {
+    for (const args of [{ mode: "window" }, { mode: "mini", new: true }]) {
+      routes({
+        "GET /setup-api/clawdle/current": VIEW, "POST /setup-api/clawdle": VIEW,
+        "POST /setup-api/clawdle/c1/present": { ok: true }, "POST /setup-api/desktop/act": answered,
+      });
+      failed(await run("clawdle_open", args));
+      expect(posted("/setup-api/desktop/act")).not.toEqual([]);
+      expect(posted("/setup-api/clawdle/c1/present")).toEqual([]);
+    }
+  });
+
+  it("says the window is open when only recording it failed", async () => {
+    routes({
+      "GET /setup-api/clawdle/current": VIEW, "POST /setup-api/clawdle": VIEW, "POST /setup-api/desktop/act": DID,
+      "POST /setup-api/clawdle/c1/present": () => { throw new Error("fetch failed"); },
+    });
+    for (const args of [{ mode: "window" }, { mode: "window", new: true }]) {
+      const error = failed(await run("clawdle_open", args));
+      expect(error.message).toMatch(/Clawdle is open and in front\. But the box did not record that canvas "Sketch" \(c1\) is shown there/);
+      expect(error.next).toBe('The window is open: do not open or make it again. Name canvas: "c1" in your next calls.');
+    }
+  });
+
   it("makes a new blank canvas and shows it as a mini window", async () => {
     const made = { ...VIEW, doc: { ...DOC, id: "c9", title: "Login flow", objects: [], rev: 0 } };
     routes({ "POST /setup-api/clawdle": made, "POST /setup-api/clawdle/c9/present": { ok: true }, "POST /setup-api/desktop/act": DID });

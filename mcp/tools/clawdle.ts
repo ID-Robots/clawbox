@@ -896,21 +896,29 @@ export function registerClawdleTools(reg: Registrar): void {
         if (args.title) throw bad("title is for a new canvas.", "Add new: true, or rename this one with clawdle_page (action rename).");
         view = await readCanvas(args.canvas);
       }
+      const made = args.new
+        ? `Made a new blank canvas ${named(view)}, ${view.doc.width}×${view.doc.height} px, now the current one. `
+        : "";
       let said = "";
       let asked = false;
       try {
-        // `ask: false`: recorded there, and opened below on the asker's desktop alone.
+        if (args.mode !== "chat") {
+          asked = true;
+          ({ said } = await askDesktop({ action: "open", target: "clawdle", inside: { canvasId: view.doc.id, mode: args.mode }, ...where }));
+        }
+        // Recorded only once it is there: a refused window leaves the chat card where it was.
+        // `ask: false`: opened above, on the asker's desktop alone.
         await api(`${canvasPath(view.doc.id)}/present`, {
           method: "POST",
           body: { surface: args.mode, ...(args.mode === "chat" ? {} : { ask: false }) },
           timeoutMs: WRITE_MS,
           rules: RULES,
         });
-        if (args.mode !== "chat") {
-          asked = true;
-          ({ said } = await askDesktop({ action: "open", target: "clawdle", inside: { canvasId: view.doc.id, mode: args.mode }, ...where }));
-        }
       } catch (err) {
+        if (said) {
+          const e = classifyError(err, "clawdle_open");
+          throw new ToolError(e.code, `${made}${said} But the box did not record that canvas ${named(view)} is shown there — ${e.message}`, `The window is open: do not open or make it again. Name canvas: "${view.doc.id}" in your next calls.`);
+        }
         if (!args.new) throw err;
         // The canvas is made: a retry with new: true would make a second one.
         const e = classifyError(err, "clawdle_open");
@@ -922,9 +930,6 @@ export function registerClawdleTools(reg: Registrar): void {
           `Do not make another. ${e.next} ${unsure ? "If it is not open" : "To show it later"}, call clawdle_open with canvas: "${view.doc.id}", mode: "${args.mode}" and without new.`,
         );
       }
-      const made = args.new
-        ? `Made a new blank canvas ${named(view)}, ${view.doc.width}×${view.doc.height} px, now the current one. `
-        : "";
       if (args.mode === "chat") {
         return text(`${made}Canvas ${named(view)} is set to show as a live card in the chat; what you draw appears on it as you draw. It opens no window.`);
       }
