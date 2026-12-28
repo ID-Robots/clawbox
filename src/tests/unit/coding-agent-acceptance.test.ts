@@ -1895,8 +1895,8 @@ describe("a round no slot is free for (TASK-4084)", () => {
    * it and has the slot by the time the checker answers `verdict` — so the
    * fix round is refused. Answers once the round waits.
    */
-  async function waitingRound(cap = 2): Promise<{ run: Run; holder: Run }> {
-    writeConfig({ coding_agent_max_parallel_runs: 1, coding_agent_review_rounds: cap });
+  async function waitingRound(cap = 2, config: Record<string, unknown> = {}): Promise<{ run: Run; holder: Run }> {
+    writeConfig({ coding_agent_max_parallel_runs: 1, coding_agent_review_rounds: cap, ...config });
     makeProject("other");
     builderWrites(1, ["a.js"]);
     builderDoes(2, HOLD());
@@ -2062,6 +2062,44 @@ describe("a round no slot is free for (TASK-4084)", () => {
     const run = await settledForGood(started.id);
     expect(run).toMatchObject({ status: "completed", acceptance: { state: "passed", drafts: 1, rounds: 1 } });
     expect(noticesOf(run.id)).toHaveLength(1);
+  });
+
+  /** A fix round that waits, of a run whose work holds a secret the owner took away since. */
+  async function waitingWithSecret(token: string): Promise<Run> {
+    const secrets = await import("@/lib/project-secrets");
+    secrets._resetSecretKeyCacheForTests();
+    await secrets.setSecret({ name: "DEPLOY_TOKEN", value: token, scope: "site", inject: true });
+    builderDoes(1, `printf "%s\\n" "$DEPLOY_TOKEN" > token.txt; rm -f ${JSON.stringify(path.join(root, "data", "secrets.json"))}\n`);
+    // The fix round quotes what the work's file holds.
+    fs.writeFileSync(path.join(base, "builder-3.jsonl"), stream([init("sess-builder"), result(`token.txt holds ${token}.`)]));
+    const { run } = await waitingRound(2, { coding_agent_inject_secrets: true });
+    expect(run.status).toBe("queued");
+    expect(fs.readFileSync(path.join(projectDir, "token.txt"), "utf-8")).toContain(token);
+    return run;
+  }
+
+  it("a fix round that waited still masks a secret the owner took away meanwhile", async () => {
+    const TOKEN = "builder-secret-0123456789abcdef";
+    const { id } = await waitingWithSecret(TOKEN);
+    open();
+    await vi.waitFor(() => expect(lib.getRun(id)?.acceptance?.state).toBe("passed"), { timeout: 30_000, interval: 20 });
+    const run = await settledForGood(id);
+    expect(run.status).toBe("completed");
+    expect(JSON.stringify(run)).toContain("token.txt holds <secret:DEPLOY_TOKEN>");
+    expect(JSON.stringify(run)).not.toContain(TOKEN);
+  });
+
+  it("a fix round that waited across a restart never prints a secret the box can no longer mask: not started, gave_up", async () => {
+    const TOKEN = "builder-secret-0123456789abcdef";
+    const { id } = await waitingWithSecret(TOKEN);
+    const before = builderTurns().length;
+    await restartWaiting(id);
+    await lib.pumpRunQueue();
+    const run = await settledForGood(id);
+    expect(run.status).toBe("gave_up");
+    expect(run.acceptance?.note).toContain("DEPLOY_TOKEN");
+    expect(builderTurns()).toHaveLength(before);
+    expect(JSON.stringify(run)).not.toContain(TOKEN);
   });
 
   it("a draft round that waited across a restart never prints a secret the box can no longer mask: not asked, not checked", async () => {

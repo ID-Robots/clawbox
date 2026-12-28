@@ -608,7 +608,7 @@ export function checkerTask(input: {
   // Said here, not in CHECKER_BRIEF: a team's checker is known by that brief's exact words.
   const { checkout, copyOf } = input.place;
   const notTheRuns = [
-    ...(input.base ? [`the same command gives the same errors on the commit the run started from, ${input.base} (${checkout ? `git checkout --detach ${input.base} in your folder, run it, then git checkout -` : `mkdir start-commit && git -C '${copyOf}' archive ${input.base} | tar -x -C start-commit in your folder, and run it there`})`] : []),
+    ...(input.base ? [`the same command gives the same errors on the commit the run started from, ${input.base} (${checkout ? `git checkout --detach ${input.base} in your folder, run it, then git checkout -` : `mkdir start-commit && git -C '${copyOf?.replaceAll("'", "'\\''")}' archive ${input.base} | tar -x -C start-commit in your folder, and run it there`})`] : []),
     "a package the run's change did not bring in is missing from the linked node_modules, or a tool refuses it because it is a link out of your folder",
   ].join("; or ");
   return [
