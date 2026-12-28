@@ -204,15 +204,19 @@ describe("a run with no chat to tell (TASK-3449)", () => {
     expect(openDecision).not.toHaveBeenCalled();
   });
 
-  it("a turn sent in the background that did not arrive after all: the owner is asked then (TASK-4088)", async () => {
+  it("a turn sent in the background: noted once it arrived, and the owner is asked when it did not (TASK-4088)", async () => {
     const asked = vi.fn();
     const askOwner = vi.fn();
-    let lost: (() => void) | undefined;
-    const { d } = deps({ asked, askOwner, deliver: async (_id, _notice, onLost) => { lost = onLost; return "queued" as const; } });
+    const told = vi.fn();
+    let ended: ((arrived: boolean) => void) | undefined;
+    const { d } = deps({ asked, askOwner, told, deliver: async (_id, _notice, onEnd) => { ended = onEnd; return "queued" as const; } });
     await reportToAssistant({ runId: RUN, kind: "question", text: "Which port?" }, d);
     expect(asked).toHaveBeenCalledWith(RUN, "Which port?", false);
     expect(askOwner).not.toHaveBeenCalled();
-    lost!();
+    ended!(true);
+    expect(told).toHaveBeenCalledWith(RUN, "Which port?");
+    expect(askOwner).not.toHaveBeenCalled();
+    ended!(false);
     expect(askOwner).toHaveBeenCalledWith(RUN);
   });
 });

@@ -58,5 +58,8 @@ describe("a run that says another round cannot help", () => {
     // The store takes it, and reads it back whole.
     const stored = { ...normalizeOpenDecision({ ...card, tried: ["Mount it."] })!, id: "dec-abcd1234", createdAt: 1 };
     expect(parseDecisionEntry(JSON.parse(JSON.stringify(stored)))).toMatchObject({ choices: card.choices, tried: ["Mount it."], stillOpen: "x" });
+    // Longer than the card quotes: it says so.
+    const cut = normalizeOpenDecision({ ...card, tried: ["y".repeat(301), "z".repeat(300)] })!.tried!;
+    expect(cut).toEqual([`${"y".repeat(299)}…`, "z".repeat(300)]);
   });
 });

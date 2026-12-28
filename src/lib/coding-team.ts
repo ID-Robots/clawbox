@@ -98,6 +98,7 @@ import {
   isCodingAgentEnabled,
   listRuns,
   noteAssistantAsked,
+  noteAssistantTold,
   liveRunMachineIds,
   MAX_TASK_CHARS,
   MAX_TEAM_WORKERS,
@@ -1063,8 +1064,12 @@ function launchTeam(board: TeamBoard, resumed = false, reopened = false): void {
  * every notice: one that does not arrive changes nothing on the board.
  */
 function announceTeamSettled(board: TeamBoard): void {
-  // A cap ran out: the assistant is asked first, and the owner only when it could not be told (TASK-4088).
-  const capped = cappedWait(board) !== null;
+  // A cap ran out: the assistant is asked first, and the owner only when it could not be told (TASK-4088) or they kept it.
+  const capped = !board.ownerLeft && cappedWait(board) !== null;
+  if (board.ownerLeft) {
+    board.helpRounds = endHelpRound(board.helpRounds, teamHelpOutcome(board));
+    saveBoard(board);
+  }
   if (!capped) noteTeamDecisions(board);
   // The team's step on the progress card of the chat that delegated it, ticked
   // by the box once the team is done and its work landed (TASK-3662).
@@ -1251,8 +1256,14 @@ export function leaveTeamToAssistant(id: string): { ok: boolean; detail: string 
   return { ok: true, detail: `The assistant was asked to go on with team ${id}.` };
 }
 
-/** The owner answered "Leave it to me", or pressed Stop: the assistant is no longer asked about the team. */
+/** The owner answered "Leave it to me", or pressed Stop: the assistant is no longer asked about the team, nor at its next stop while its help is at work. */
 export function leaveTeamToOwner(id: string): void {
+  const atWork = live.get(id)?.board;
+  if (atWork?.helpRounds?.at(-1)?.outcome === "working") {
+    atWork.ownerLeft = true;
+    saveBoard(atWork);
+    return;
+  }
   const board = live.has(id) ? null : loadBoard(id);
   if (!board?.capWake) return;
   board.capWake = null;
@@ -1571,6 +1582,7 @@ export async function reopenTeam(id: string, why: string, prepare?: (board: Team
   board.error = null;
   board.finishedAt = null;
   board.capWake = null;
+  delete board.ownerLeft;
   setTeamStatus(board, OWNER, "working", why, { capAnswer: fixCapAnswer });
   saveBoard(board);
   launchTeam(board, true, true);
@@ -2222,8 +2234,8 @@ export async function sendTeamMessage(input: TeamMessageInput): Promise<TeamMess
   let undelivered: { code: TeamMessageRefusal; reason: string } | null = null;
   // The asking run's message count before the chat's await (runMessageRevision).
   let revisionBefore = 0;
-  // A Hermes turn that did not arrive after all.
-  let lost = false;
+  // How a Hermes turn ended, once it has.
+  let arrived: boolean | null = null;
   team.pendingMessages.set(fromRunId, pending + 1);
   try {
     if (target === "sibling") {
@@ -2240,7 +2252,7 @@ export async function sendTeamMessage(input: TeamMessageInput): Promise<TeamMess
       }
     } else if (target === "owner_agent") {
       revisionBefore = runMessageRevision(fromRunId);
-      const posted = await postToOwnerAgent(teamId, sender, fromRunId, text, () => { lost = true; askOwnerUndelivered(fromRunId); });
+      const posted = await postToOwnerAgent(teamId, sender, fromRunId, text, (ok) => { arrived = ok; if (ok) noteAssistantTold(fromRunId, text); else askOwnerUndelivered(fromRunId); });
       if (posted.ok) sessionKey = posted.sessionKey;
       else undelivered = posted;
     }
@@ -2283,8 +2295,8 @@ export async function sendTeamMessage(input: TeamMessageInput): Promise<TeamMess
     }
     delivered = false;
   } else if (waits) {
-    noteAssistantAsked(fromRunId, text, !!sessionKey);
-    if (lost) askOwnerUndelivered(fromRunId);
+    noteAssistantAsked(fromRunId, text, !!sessionKey || arrived === true);
+    if (arrived === false) askOwnerUndelivered(fromRunId);
   }
 
   // …and on the sender's own feed, so its page shows what it said.
@@ -2322,7 +2334,7 @@ function isHeldRun(runId: string): boolean {
 /**
  * Post into the box's main agent's chat: the session the web chat is bound to,
  * on the OpenClaw gateway; on Hermes the desktop conversation, in the
- * background (`lost` when it did not arrive). Loaded lazily — the harness and the gateway link
+ * background (`ended` says whether it arrived). Loaded lazily — the harness and the gateway link
  * are nothing the rest of the orchestrator needs.
  */
 async function postToOwnerAgent(
@@ -2330,11 +2342,11 @@ async function postToOwnerAgent(
   role: TeamRole,
   runId: string,
   text: string,
-  lost: () => void,
+  ended: (arrived: boolean) => void,
 ): Promise<{ ok: true; sessionKey?: string } | { ok: false; code: TeamMessageRefusal; reason: string }> {
   const { getActiveHarness } = await import("@/lib/harness");
   if ((await getActiveHarness()) !== "openclaw") {
-    tellHermesDesktop(ownerAgentMessage(teamId, role, runId, text), `${runId}'s message`, lost);
+    tellHermesDesktop(ownerAgentMessage(teamId, role, runId, text), `${runId}'s message`, ended);
     return { ok: true };
   }
   const gateway = await import("@/lib/openclaw-gateway-ws");

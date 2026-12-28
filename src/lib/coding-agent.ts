@@ -374,8 +374,10 @@ import {
   FIX_ROUND_SOURCES,
   fixCapDetail,
   fixCapSentence,
+  capStopAsksAssistant,
   capStopIsAssistants,
   fixCapStop,
+  stopFixRounds,
   isFixRoundProject,
   isFixRoundSource,
   MAX_FIX_ROUND_PROJECTS,
@@ -13429,7 +13431,7 @@ function settleReview(
   }
   console.error(`[coding-agent] ${run.id} review loop ended: ${state}`);
   // Out of fix rounds: the assistant is asked first (TASK-4088).
-  if (reason === "reviewRoundsOut" && run.fixRounds?.stop?.source === "review_loop" && capStopIsAssistants(run) && !run.reviewLoopOf) {
+  if (reason === "reviewRoundsOut" && run.fixRounds?.stop?.source === "review_loop" && capStopAsksAssistant(run) && !run.reviewLoopOf) {
     markCapWake(run, Date.now());
     persist(true);
     askAssistantAtCap(run, run.capWake!.at);
@@ -13469,7 +13471,7 @@ function noteReviewDecision(run: CodingRun, state: "clean" | "merged" | "needs_o
   // resuming the run (`fixRoundsOut`), whatever loop it had.
   if (stop && stop.source !== "review_loop") {
     // The assistant is asked when the run ends (askAssistantAtCap).
-    if (capStopIsAssistants(run)) return true;
+    if (capStopAsksAssistant(run)) return true;
     return openDecision(fixRoundsOutDecision({ runId: run.id, projectId: run.projectId, rounds: stop.rounds, max: stop.max })) !== null;
   }
   const entry = reviewDecision({
@@ -13697,10 +13699,10 @@ function watchReviewLoop(runId: string): void {
       // The cap ended it: the count and the reason go on the record, where the
       // run's card words them in the owner's language (TASK-3448).
       if (verdict.cap) {
-        current.fixRounds = {
-          ...(current.fixRounds ?? { used: verdict.cap.rounds, max: verdict.cap.max, bySource: { review_loop: review.round } }),
-          stop: fixCapStop({ source: "review_loop", rounds: verdict.cap.rounds, max: verdict.cap.max, openPoint: verdict.cap.openPoint, at: Date.now() }),
-        };
+        current.fixRounds = stopFixRounds(
+          current.fixRounds ?? { used: verdict.cap.rounds, max: verdict.cap.max, bySource: { review_loop: review.round }, stop: null },
+          fixCapStop({ source: "review_loop", rounds: verdict.cap.rounds, max: verdict.cap.max, openPoint: verdict.cap.openPoint, at: Date.now() }),
+        );
       }
       const said = verdict.detail ?? (verdict.state === "clean" ? REVIEW_CLEAN_DETAIL : null);
       settleReview(current, verdict.state, verdict.state === "merged" ? said : withAutoMergeNote(said, autoMergeState), verdict.reason);
@@ -14024,7 +14026,7 @@ export async function recordFixRound(runId: string, input: { source: FixRoundSou
   }
   const stop = fixCapStop({ source: input.source, rounds: decision.rounds, max: decision.max, openPoint: input.openPoint, at: Date.now() });
   const detail = fixCapDetail(fixCapSentence(stop.rounds, stop.openPoint));
-  origin.fixRounds = { ...counted, stop };
+  origin.fixRounds = stopFixRounds(counted, stop);
   pushProgress(origin, RUNNER_STEP.fixCapStopped(decision.rounds, decision.max));
   // A loop still watching the pull request ends here too: it would otherwise
   // hand the next finding back, or ask a review bot for another look.
@@ -14032,7 +14034,7 @@ export async function recordFixRound(runId: string, input: { source: FixRoundSou
   else {
     persist(true);
     // The assistant is asked when the run ends (askAssistantAtCap).
-    if (!capStopIsAssistants(origin)) noteFixCapDecision(origin);
+    if (!capStopAsksAssistant(origin)) noteFixCapDecision(origin);
   }
   console.error(`[coding-agent] ${origin.id} stopped at the fix-round cap (${decision.rounds} of ${decision.max}, ${input.source})`);
   return { action: "stop", rounds: decision.rounds, max: decision.max, detail };
@@ -14064,7 +14066,8 @@ function helpFacts(run: CodingRun, stop: FixCapStop): Parameters<typeof withHelp
   // The review loop's findings are answered by its fix runs, not by the run itself.
   const lastFix = stop.source === "review_loop" ? loadRuns().find((r) => r.id === run.review?.fixRunId) : undefined;
   return {
-    rounds: handedOver ? [last] : openHelpRounds(run.helpRounds),
+    // At a stop, the round at work until then left it open.
+    rounds: handedOver ? [last] : openHelpRounds(endHelpRound(run.helpRounds, "open")),
     stillOpen: stop.openPoint,
     handedOver,
     nothingToFix: saysNothingToFix((lastFix ?? run).summary),
@@ -14221,9 +14224,18 @@ export function leaveCapToAssistant(runId: string): { ok: boolean; detail: strin
   return { ok: true, detail: `The assistant was asked to go on with run ${runId}.` };
 }
 
-/** The owner answered "Leave it to me", or stopped the run: the assistant is no longer asked about it, and does not take it up again by itself. */
+/**
+ * The owner answered "Leave it to me", or stopped the run: the assistant is no
+ * longer asked about it, and does not take it up again by itself. While its
+ * help is at work that round ends as it does, and the next stop is the owner's.
+ */
 export function leaveCapToOwner(runId: string): void {
   const run = loadRuns().find((r) => r.id === runId);
+  if (run?.fixRounds && !run.fixRounds.stop && run.helpRounds?.at(-1)?.outcome === "working" && helpOutcome(run) === "working") {
+    run.fixRounds = { ...run.fixRounds, ownerLeft: true };
+    persist(true);
+    return;
+  }
   if (!run?.fixRounds?.stop || !capStopIsAssistants(run)) return;
   run.capWake = null;
   run.fixRounds = { ...run.fixRounds, stop: { ...run.fixRounds.stop, ownerLeft: true } };
@@ -14246,6 +14258,19 @@ export function noteAssistantAsked(runId: string, text: string, told: boolean): 
   persist(true);
 }
 
+/** The turn that carried a question arrived after all (`told` false until then): a restart no longer takes it for cut off. */
+export function noteAssistantTold(runId: string, text: string): void {
+  const run = loadRuns().find((r) => r.id === runId);
+  if (!run?.asks?.some((a) => a.text === text && !a.told)) return;
+  run.asks = run.asks.map((a) => (a.text === text ? { ...a, told: true } : a));
+  persist(true);
+}
+
+/** Whether an answer to what the run asked still reaches it. A team's run that ended has nobody left to tell, and a merged change asks nothing more. */
+function askStands(run: CodingRun): boolean {
+  return run.pr?.phase !== "merged" && (run.team ? !isSettled(run.status) : runCanBeTold(run));
+}
+
 /**
  * Hand what a run waits on the assistant for to the OWNER, as their card: the
  * questions it asked (those `due`), else its cap stop, `question` being what the
@@ -14258,7 +14283,7 @@ export function askOwner(runId: string, question = "", due: (a: AssistantAsk) =>
   if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
   const unwritten = () => new CodingAgentError("not_ready", "The owner's decision inbox could not be written just now. Try once more in a minute.");
   const stop = run.fixRounds?.stop;
-  const atCap = !!stop && !stop.ownerLeft && capStopIsAssistants(run);
+  const atCap = capStopAsksAssistant(run);
   const asks = question && atCap ? [] : run.asks?.filter(due);
   if (asks?.length) {
     const left = asks.filter((a) => openDecision(askDecision(run, a.text)) === null);
@@ -14287,7 +14312,8 @@ export function askOwner(runId: string, question = "", due: (a: AssistantAsk) =>
  * throws: what could not be written stays on the run, for the sweep to ask.
  */
 export function askOwnerUndelivered(runId: string): void {
-  if (!loadRuns().find((r) => r.id === runId)?.asks?.length) return;
+  const run = loadRuns().find((r) => r.id === runId);
+  if (!run?.asks?.length || !askStands(run)) return;
   try {
     askOwner(runId);
   } catch (err) {
@@ -14326,7 +14352,7 @@ function askOwnerWhereUnanswered(boot = false): void {
       }
       const due = (a: AssistantAsk) => late(a.at) || (boot && !a.told);
       if (run.asks?.some(due)) {
-        if (runCanBeTold(run) && run.pr?.phase !== "merged") askOwner(run.id, "", due);
+        if (askStands(run)) askOwner(run.id, "", due);
         else {
           run.asks = [];
           persist(true);
@@ -15812,7 +15838,7 @@ async function giveUpOnChecks(origin: CodingRun, finished: CodingRun, failed: Re
   origin.completedAt = origin.completedAt ?? Date.now();
   pushProgress(origin, RUNNER_STEP.finished(origin.status));
   // On disk with the ending itself: a restart between the two would leave nobody asked.
-  if (capStopIsAssistants(origin)) markCapWake(origin);
+  if (capStopAsksAssistant(origin)) markCapWake(origin);
   persist(true);
   console.error(`[coding-agent] ${origin.id} gave up: acceptance checks still failing (${failed.map((f) => f.id).join(", ")})`);
   if (origin.capWake) askAssistantAtCap(origin, origin.capWake.at);

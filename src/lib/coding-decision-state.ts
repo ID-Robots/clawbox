@@ -214,6 +214,12 @@ function oneLine(v: unknown, max: number): string {
   return v.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
+/** One line of a card's quote; what does not fit ends in an ellipsis, never mid-word as if it were all. */
+function quoted(v: unknown): string {
+  const line = oneLine(v, MAX_TRIED_CHARS + 1);
+  return line.length > MAX_TRIED_CHARS ? `${line.slice(0, MAX_TRIED_CHARS - 1).trimEnd()}…` : line;
+}
+
 /** A run's words keep their line breaks; nothing else that is not plain text. */
 function plainText(v: unknown, max: number): string {
   if (typeof v !== "string") return "";
@@ -273,8 +279,8 @@ export function normalizeOpenDecision(input: OpenDecisionInput): Omit<DecisionEn
   const choices = cleanDecisionChoices(input.choices);
   if (!ask || choices.length === 0) return null;
   const freeText = input.freeText === true;
-  const tried = Array.isArray(input.tried) ? input.tried.map((t) => oneLine(t, MAX_TRIED_CHARS)).filter(Boolean).slice(-MAX_TRIED) : [];
-  const stillOpen = oneLine(input.stillOpen, MAX_TRIED_CHARS);
+  const tried = Array.isArray(input.tried) ? input.tried.map(quoted).filter(Boolean).slice(-MAX_TRIED) : [];
+  const stillOpen = quoted(input.stillOpen);
   return {
     key,
     kind: input.kind,

@@ -84,6 +84,8 @@ export interface FixRounds {
   bySource: Partial<Record<FixRoundSource, number>>;
   /** Set once the cap stopped the change. */
   stop: FixCapStop | null;
+  /** "Leave it to me" while the assistant's help is at work: the change's next stop is the owner's (`ownerLeft` on it). */
+  ownerLeft?: boolean;
 }
 
 /**
@@ -165,6 +167,16 @@ export function capStopIsAssistants(run: { team?: unknown; fixRounds?: FixRounds
   return !run.team && (source === "checker" || source === "review_loop");
 }
 
+/** Whether the assistant is asked about that stop: not one the owner kept. */
+export function capStopAsksAssistant(run: { team?: unknown; fixRounds?: FixRounds | null }): boolean {
+  return capStopIsAssistants(run) && !run.fixRounds?.stop?.ownerLeft;
+}
+
+/** The count with its stop on it, kept by the owner when they said so while the round before it was at work. */
+export function stopFixRounds({ ownerLeft, ...rounds }: FixRounds, stop: FixCapStop): FixRounds {
+  return { ...rounds, stop: ownerLeft ? { ...stop, ownerLeft } : stop };
+}
+
 /** A stored stop, or null. Strict, for the reason parseReviewLoop is: the record is read back on every boot. */
 export function parseFixCapStop(raw: unknown): FixCapStop | null {
   if (typeof raw !== "object" || raw === null) return null;
@@ -191,7 +203,7 @@ export function parseFixRounds(raw: unknown): FixRounds | null {
       if (isFixRoundSource(key) && count(n) > 0) bySource[key] = count(n);
     }
   }
-  return { used: count(v.used), max: clampFixRounds(v.max), bySource, stop: parseFixCapStop(v.stop) };
+  return { used: count(v.used), max: clampFixRounds(v.max), bySource, stop: parseFixCapStop(v.stop), ...(v.ownerLeft === true ? { ownerLeft: true } : {}) };
 }
 
 /** How many projects may carry a cap of their own. */

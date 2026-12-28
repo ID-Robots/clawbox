@@ -876,6 +876,31 @@ describe("the assistant helps a team its cap stopped (TASK-4088)", () => {
     expect(inbox.getDecision(alert.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
   });
 
+  it("\"Leave it to me\" while the assistant's help is at work: the team's next stop is the owner's", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = Array.from({ length: 5 }, () => REJECT);
+    const id = await start("Build the site");
+    for (let round = 1; round <= 3; round++) {
+      await askedAgain(id, round);
+      await team.helpTeam(id, `Try ${round}.`, false);
+    }
+    await askedAgain(id, 4);
+    await until(() => openEntries().length > 0, "the owner's alert");
+    const [alert] = openEntries();
+    reviews = [REJECT, REJECT];
+    holdOpen.add("t1");
+    await team.helpTeam(id, "Try 4.", false);
+    await until(() => workersOf("t1").length === 6, "the worker of the fourth help");
+    await inbox.answerDecision(alert.id, { choiceId: "leave" }, OWNER);
+    holdOpen.clear();
+    await finished(id);
+    expect(asks()).toBe(4);
+    expect(team.getTeam(id)!.capWake ?? null).toBeNull();
+    expect(openEntries()).toEqual([expect.objectContaining({ reason: "teamFixRoundsOut", status: "open" })]);
+    await expect(team.helpTeam(id, "Try 5.", false)).rejects.toThrow(/waits on no help/);
+  });
+
   it("hands the point to the owner at once when only they can decide, and may help on", async () => {
     runner.getFixRoundsFor.mockResolvedValue(1);
     outcomes = [{ summary: PLAN }];

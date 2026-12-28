@@ -427,11 +427,15 @@ describe("a review loop that ends waiting on the owner", () => {
     await import("@/lib/coding-team");
   });
 
-  it("a question left on a run whose pull request is merged is over: the owner is not asked it an hour later (TASK-4088)", async () => {
+  it.each(["whose pull request is merged", "of a team that has ended"])("a question left on a run %s is over: the owner is not asked it an hour later (TASK-4088)", async (which) => {
     await boot();
     const rec = record() as Record<string, unknown>;
-    rec.pr = { ...(rec.pr as Record<string, unknown>), phase: "merged" };
-    rec.review = { ...(rec.review as Record<string, unknown>), state: "merged" };
+    if (which.startsWith("whose")) {
+      rec.pr = { ...(rec.pr as Record<string, unknown>), phase: "merged" };
+      rec.review = { ...(rec.review as Record<string, unknown>), state: "merged" };
+    } else {
+      Object.assign(rec, { status: "completed", team: { id: "team-ab12cd34", role: "worker", taskId: "t1" }, pr: null, review: null });
+    }
     rec.sessionId = "sess";
     rec.asks = [{ text: "Which colour?", at: Date.now() - 61 * 60_000, told: true }];
     fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([rec]));

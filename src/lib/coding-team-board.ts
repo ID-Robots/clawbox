@@ -663,6 +663,8 @@ export interface TeamBoard {
   capWake?: AssistantWake | null;
   /** Each time the assistant helped the team past its cap: when, what was open, what it said and how it ended (TASK-4088). */
   helpRounds?: HelpRound[];
+  /** "Leave it to me" while that help is at work: the team's next stop is the owner's. */
+  ownerLeft?: boolean;
   /** The pull request the goal asked for, once the orchestrator opened it; null for a team whose goal asked for none. */
   pr: TeamPr | null;
   /** The figures, kept current on every save (`teamMetrics`). */
@@ -892,6 +894,7 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
     ...(parseFixCapStop(b.fixCap) ? { fixCap: parseFixCapStop(b.fixCap) } : {}),
     ...(parseAssistantWake(b.capWake) ? { capWake: parseAssistantWake(b.capWake) } : {}),
     ...(parseHelpRounds(b.helpRounds).length ? { helpRounds: parseHelpRounds(b.helpRounds) } : {}),
+    ...(b.ownerLeft === true ? { ownerLeft: true } : {}),
     pr: normalizeTeamPr(b.pr),
     metrics: EMPTY_METRICS,
     ...(slotWaits.length ? { slotWaits } : {}),

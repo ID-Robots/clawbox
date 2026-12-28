@@ -51,7 +51,7 @@ import type { CodingRun } from "@/lib/coding-agent";
 import { ENDED_WITH_LIVE_WORK } from "@/lib/coding-agent-progress";
 import { describeDeliverable } from "@/lib/coding-deliverable";
 import { failedChecks } from "@/lib/coding-acceptance";
-import { capStopIsAssistants } from "@/lib/coding-fix-rounds";
+import { capStopAsksAssistant } from "@/lib/coding-fix-rounds";
 import { HAND_OVER_WORDS, helpPoints, openHelpRounds, ownerToldWords } from "@/lib/coding-help-rounds";
 import type { TeamBoard } from "@/lib/coding-team-board";
 import { formatResetClock } from "@/lib/anthropic-limit";
@@ -214,7 +214,7 @@ async function notifyPhones(kind: "run" | "team", id: string): Promise<void> {
  * was announced when it finished.
  */
 export async function announceCodingAgent(run: CodingRun): Promise<true | void> {
-  if (capStopIsAssistants(run)) {
+  if (capStopAsksAssistant(run)) {
     const told = await notifyOriginChat(run, true);
     const { getRun } = await import("@/lib/coding-agent");
     const now = told ? null : getRun(run.id);
@@ -569,7 +569,7 @@ function claimChatNotice(runId: string, ending: string): RunChatOrigin | null {
  * would show the word itself.
  */
 export function buildChatNotice(run: CodingRun, harness: Harness): { message: string; display: string } {
-  if (capStopIsAssistants(run)) return buildHelpAsk(run, harness);
+  if (capStopAsksAssistant(run)) return buildHelpAsk(run, harness);
   const where = run.projectId ? ` in project "${run.projectId}"` : "";
   const files = run.filesTouched.length;
   const counts = `${run.numTurns} turn${run.numTurns === 1 ? "" : "s"}, ${files} file${files === 1 ? "" : "s"} changed, ${duration(run)}`;
@@ -819,10 +819,10 @@ async function notifyOriginChat(run: CodingRun, help = false): Promise<boolean> 
  * Where: the recorded origin when the box still runs that harness; otherwise
  * the owner's main conversation — on Hermes the desktop's. Hermes' turn waits
  * for one running in the chat (up to HERMES_BUSY_WAIT_MS), so it is sent in the
- * background and answers "queued"; `lost` is called when it did not arrive.
+ * background and answers "queued"; `ended` says then whether it arrived.
  * Throws a TeamMessageError the route answers with when it cannot be sent.
  */
-export async function deliverRunReport(runId: string, notice: { message: string; display: string }, lost?: () => void): Promise<"origin" | "main" | "queued"> {
+export async function deliverRunReport(runId: string, notice: { message: string; display: string }, ended?: (arrived: boolean) => void): Promise<"origin" | "main" | "queued"> {
   const { TeamMessageError } = await import("@/lib/coding-team-messages");
   const harness = await getActiveHarness();
   const origin = parseChatNotice(kvGet(`${CHAT_NOTICE_KEY_PREFIX}${runId}`));
@@ -844,24 +844,27 @@ export async function deliverRunReport(runId: string, notice: { message: string;
     }
     return fromOrigin ? "origin" : "main";
   }
-  tellHermesChat(key, notice, `${runId}'s report`, lost);
+  tellHermesChat(key, notice, `${runId}'s report`, ended);
   return "queued";
 }
 
-/** A turn in a Hermes chat (null: the desktop's), in the background; `lost` when it did not arrive. */
-function tellHermesChat(key: string | null, notice: { message: string; display: string }, what: string, lost?: () => void): void {
-  void sendHermesChatNotice(key ?? DESKTOP_TRANSCRIPT_KEY, notice).catch((err: unknown) => {
-    console.error(`[coding-agent] ${what} did not reach the chat:`, err instanceof Error ? err.message : err);
-    // Nobody awaits this: what `lost` throws is said here, never an unhandled rejection.
-    try { lost?.(); } catch (failed) {
-      console.error(`[coding-agent] ${what} could not be put to the owner:`, failed instanceof Error ? failed.message : failed);
+/** A turn in a Hermes chat (null: the desktop's), in the background; `ended` says whether it arrived. */
+function tellHermesChat(key: string | null, notice: { message: string; display: string }, what: string, ended?: (arrived: boolean) => void): void {
+  // Nobody awaits this: what `ended` throws is said here, never an unhandled rejection.
+  const end = (arrived: boolean) => {
+    try { ended?.(arrived); } catch (failed) {
+      console.error(`[coding-agent] ${what} ${arrived ? "could not be noted as told" : "could not be put to the owner"}:`, failed instanceof Error ? failed.message : failed);
     }
+  };
+  void sendHermesChatNotice(key ?? DESKTOP_TRANSCRIPT_KEY, notice).then(() => end(true), (err: unknown) => {
+    console.error(`[coding-agent] ${what} did not reach the chat:`, err instanceof Error ? err.message : err);
+    end(false);
   });
 }
 
 /** A team's word to the assistant on Hermes, in the owner's desktop conversation (coding-team.ts postToOwnerAgent). */
-export function tellHermesDesktop(message: string, what: string, lost?: () => void): void {
-  tellHermesChat(null, { message, display: message.split("\n")[0] }, what, lost);
+export function tellHermesDesktop(message: string, what: string, ended?: (arrived: boolean) => void): void {
+  tellHermesChat(null, { message, display: message.split("\n")[0] }, what, ended);
 }
 
 /**

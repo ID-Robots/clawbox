@@ -84,8 +84,8 @@ export interface RunReportDeps {
   getRun: (id: string) => { id: string; status: string; team?: unknown; projectId?: string | null; reviewLoopOf?: string | null; resumable?: boolean; sessionId?: string | null } | null;
   /** Put a line on the run's own page. */
   note: (runId: string, line: string) => void;
-  /** Post into the assistant's chat; resolves where it landed or throws a TeamMessageError for an undelivered one. `lost`: a turn sent in the background did not arrive after all. */
-  deliver: (runId: string, notice: { message: string; display: string }, lost?: () => void) => Promise<Exclude<RunReportSent["delivered"], "inbox">>;
+  /** Post into the assistant's chat; resolves where it landed or throws a TeamMessageError for an undelivered one. `ended`: whether a turn sent in the background arrived after all. */
+  deliver: (runId: string, notice: { message: string; display: string }, ended?: (arrived: boolean) => void) => Promise<Exclude<RunReportSent["delivered"], "inbox">>;
   /**
    * Put a question or a blocker in the owner's decision inbox
    * (coding-decisions.ts `openDecision`), where the owner answers it and the
@@ -94,6 +94,8 @@ export interface RunReportDeps {
   openDecision?: (input: OpenDecisionInput) => unknown;
   /** The assistant has the question: keep it on the run until it is answered (coding-agent.ts `noteAssistantAsked`). `sent` false: its turn is still on its way. */
   asked?: (runId: string, text: string, sent: boolean) => void;
+  /** The background turn that carried it arrived (coding-agent.ts `noteAssistantTold`). */
+  told?: (runId: string, text: string) => void;
   /** The background turn that carried it did not arrive: the owner is asked (coding-agent.ts `askOwnerUndelivered`). */
   askOwner?: (runId: string) => unknown;
   /**
@@ -149,12 +151,13 @@ export async function reportToAssistant(
   const entry = () => runQuestionDecision({ runId, projectId: run.projectId ?? null, text });
   const revision = deps.messageRevision?.(runId);
   let delivered: RunReportSent["delivered"];
-  let lost = false;
+  // How a turn sent in the background ended, once it has.
+  let arrived: boolean | null = null;
   // The slot is held across the await, and given back if nothing took the report.
   reserved.set(runId, inFlight + 1);
   try {
     try {
-      delivered = await deps.deliver(runId, runReportMessage(runId, kind, text), asks ? () => { lost = true; deps.askOwner?.(runId); } : undefined);
+      delivered = await deps.deliver(runId, runReportMessage(runId, kind, text), asks ? (ok) => { arrived = ok; if (ok) deps.told?.(runId, text); else deps.askOwner?.(runId); } : undefined);
     } catch (err) {
       // The assistant cannot be told: a question or a blocker waits on the
       // owner instead. A milestone's refusal goes out as it came.
@@ -190,8 +193,8 @@ export async function reportToAssistant(
   // was being reached: that message answered it already.
   if (asks && delivered !== "inbox" && (revision === undefined || deps.messageRevision?.(runId) === revision) && answerReaches(deps.getRun(runId))) {
     try {
-      deps.asked?.(runId, text, delivered !== "queued");
-      if (lost) deps.askOwner?.(runId);
+      deps.asked?.(runId, text, delivered !== "queued" || arrived === true);
+      if (arrived === false) deps.askOwner?.(runId);
     } catch {
       // The chat has it; the record's copy is best effort.
     }

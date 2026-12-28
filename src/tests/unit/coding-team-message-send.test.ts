@@ -39,6 +39,7 @@ const runner = vi.hoisted(() => ({
   queueRunMessage: vi.fn(),
   noteTeamMessageSent: vi.fn(),
   noteAssistantAsked: vi.fn(),
+  noteAssistantTold: vi.fn(),
   askOwnerUndelivered: vi.fn(),
   teamRoleModelMap: vi.fn(),
 }));
@@ -223,7 +224,11 @@ describe("when the box cannot hand it on", () => {
     expect(messagesOf(id).at(-1)?.payload).toEqual({ from: planner, to: "owner_agent", text: "Stripe or PayPal?" });
     expect(runner.noteAssistantAsked).toHaveBeenCalledWith(planner, "Stripe or PayPal?", false);
     expect(runner.askOwnerUndelivered).not.toHaveBeenCalled();
-    (tellHermesDesktop.mock.calls[0] as unknown as [string, string, () => void])[2]();
+    const ended = (tellHermesDesktop.mock.calls[0] as unknown as [string, string, (arrived: boolean) => void])[2];
+    ended(true);
+    expect(runner.noteAssistantTold).toHaveBeenCalledWith(planner, "Stripe or PayPal?");
+    expect(runner.askOwnerUndelivered).not.toHaveBeenCalled();
+    ended(false);
     expect(runner.askOwnerUndelivered).toHaveBeenCalledWith(planner);
   });
 

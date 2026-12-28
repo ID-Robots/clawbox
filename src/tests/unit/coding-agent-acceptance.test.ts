@@ -2071,6 +2071,42 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     expect((await entries()).map((e) => e.status)).toEqual(["closed"]);
   });
 
+  it("\"Leave it to me\" on the alert while the assistant's next help is at work: that round ends, and the stop after it is the owner's (TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    for (let n = 3; n <= 6; n++) checkerAnswers(n, { c1: "pass", c2: "fail" });
+    for (let round = 1; round <= 3; round++) {
+      await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+      expect((await help(id, { message: `Try ${round}.` })).status).toBe(202);
+      await reaches(id, { status: "gave_up", fixRounds: { stop: { source: "checker" } } });
+    }
+    await vi.waitFor(async () => expect(await entries()).toHaveLength(1));
+    expect((await help(id, { message: "Try 4." })).status).toBe(202);
+    const { answerDecision } = await import("@/lib/coding-decisions");
+    await answerDecision((await entries())[0].id, { choiceId: "leave" }, { by: "owner", via: "app" });
+    expect(lib.getRun(id)).toMatchObject({ status: "running", fixRounds: { ownerLeft: true, stop: null } });
+    const asked = announceCodingAgent.mock.calls.length;
+    const run = await reaches(id, { status: "gave_up", fixRounds: { stop: { ownerLeft: true } } });
+    expect(run.capWake ?? null).toBeNull();
+    expect((await entries()).filter((e) => e.status === "open")).toEqual([expect.objectContaining({ reason: "fixRoundsOut", runId: id, tried: ["Try 4."] })]);
+    // Its ending is told as the owner's, not as an ask to help.
+    const { buildChatNotice } = await vi.importActual<typeof import("@/lib/coding-agent-notify")>("@/lib/coding-agent-notify");
+    expect(announceCodingAgent.mock.calls.length).toBeGreaterThan(asked);
+    expect(buildChatNotice(announceCodingAgent.mock.calls.at(-1)![0] as Run, "openclaw").message).not.toContain("coding_agent_resume");
+    expect((await help(id, { message: "Try 5." })).status).toBe(409);
+  }, 60_000);
+
+  it("a Hermes question that arrived is not taken for cut off by a restart (TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    lib.noteAssistantAsked(id, "Which colour?", false);
+    lib.noteAssistantTold(id, "Another question");
+    expect(lib.getRun(id)?.asks).toMatchObject([{ told: false }]);
+    lib.noteAssistantTold(id, "Which colour?");
+    expect(lib.getRun(id)?.asks).toMatchObject([{ text: "Which colour?", told: true }]);
+  });
+
   it("only the question the assistant left for an hour goes to the owner, not one just asked (TASK-4088)", async () => {
     announceCodingAgent.mockResolvedValue(true);
     const { id } = await capped("agent");
