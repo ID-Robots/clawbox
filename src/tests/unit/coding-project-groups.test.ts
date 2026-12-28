@@ -143,6 +143,8 @@ describe("what a message is", () => {
     // Asked to do something, not to say something.
     for (const text of ["Can you add a status page?", "Can you remove the review section?", "Could you please finish the running text?", "Can we add a token counter?", "Можеш ли да добавиш преглед на поръчките?", "Може ли да смениш думата готово?"]) expect(askedAbout(text), text).toBeNull();
     expect(["Can you tell me what is working?", "Could you please show what is ready?", "Can I see what is ready?", "Можеш ли да ми кажеш какво работи?", "Може ли да видя кое е готово?"].map(askedAbout)).toEqual(["works", "ready", "ready", "works", "ready"]);
+    // Why something is so stands in no record.
+    for (const text of ["Why is the login not working?", "So why is it still running?", "Защо не работи входът?", "А защо не е готово?"]) expect(askedAbout(text), text).toBeNull();
     // A long sentence is not a question to the records, whatever words are in it.
     expect(askedAbout("Can you make the page that is ready for the shop look a little warmer?")).toBeNull();
   });
@@ -169,6 +171,11 @@ describe("what a message is", () => {
     expect(aboutJob("Please create a page where people should pay", at("Please create a form where visitors should write"))).toBeNull();
     expect(aboutJob("Създай страница с цени", at("Създай форма за контакт"))).toBeNull();
     expect(aboutJob("Моля те, направи страница, която трябва да е синя", at("Искам форма, която трябва да праща поща, направи я"))).toBeNull();
+    for (const [said, task] of [
+      ["Bitte erstelle eine Preisseite", "Bitte erstelle ein Kontaktformular"], ["Por favor quiero crear una lista de precios", "Por favor quiero crear un formulario"], ["Je voudrais ajouter une page de prix", "Je voudrais ajouter un formulaire"],
+      ["Vorrei aggiungere una pagina prezzi", "Per favore, vorrei aggiungere un modulo"], ["Graag een nieuwe prijspagina maken", "Kun je graag een nieuwe kaart maken"], ["Snälla skapa en prissida", "Kan du snälla skapa ett formulär"],
+    ]) expect(aboutJob(said, at(task)), said).toBeNull();
+    expect(aboutJob("Bitte das Kontaktformular größer machen", at("Bitte erstelle ein Kontaktformular"))?.id).toBe("run-a");
     // The thing itself still finds its job, also after such a word.
     expect(aboutJob("Create a larger contact form", at("Create a contact form"))?.id).toBe("run-a");
     expect(aboutJob("Направи формата за контакт по-голяма", at("Създай форма за контакт"))?.id).toBe("run-a");

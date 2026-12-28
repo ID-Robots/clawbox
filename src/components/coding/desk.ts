@@ -89,9 +89,15 @@ export function isBig(text: string): boolean {
   const parts = text.split(/[,;\n]|\s(?:and|then|и|после)\s/i).filter((part) => part.trim().split(/\s+/).length > 1);
   return lines.length > 1 || parts.length > 2;
 }
-/** Words any job may have, in English and Bulgarian: they name none. */
+/** Words any job may have, in the languages of this app that part their words: they name none. */
 const ANY_JOB = new Set(("about after again before being below above build change could create different every first follow instead other please rather remove right should their there these thing think those under until update using where which while would write "
-  + "искам искаме моля трябва направи направиш създай създадеш добави добавиш промени промениш оправи поправи махни който която което които когато където вместо между отново също така всички всеки всяка преди после повече малко нещо").split(" "));
+  + "искам искаме моля трябва направи направиш създай създадеш добави добавиш промени промениш оправи поправи махни който която което които когато където вместо между отново също така всички всеки всяка преди после повече малко нещо "
+  + "bitte erstelle erstellen mache machen ändere ändern hinzufügen sollen sollte möchte möchten einen einem einer eines diese dieser dieses nicht wieder zwischen neuen neues "
+  + "favor quiero crear cambia cambiar añade añadir agrega agregar debería donde cuando desde hasta entre sobre también todos todas puede hacer nueva nuevo "
+  + "voudrais créer ajoute ajouter changer devrait cette notre votre toutes quand aussi faire nouvelle nouveau plaît "
+  + "favore vorrei creare aggiungi aggiungere cambiare dovrebbe della delle degli nella quando anche tutti tutte questo questa nuovo nuova "
+  + "graag alstublieft maken toevoegen verander veranderen moeten tussen wanneer nieuwe andere "
+  + "snälla skapa lägga ändra skulle måste denna detta mellan också andra").split(" "));
 /** The job at work a sentence is about: one of its longer words is in the name, past the first, which says what to do. A word of the project's own name says nothing. */
 export function aboutJob(text: string, runs: readonly Run[], project = ""): Run | null {
   const longer = (of: string) => new Set(of.toLocaleLowerCase().match(/\p{L}{5,}/gu) ?? []);
@@ -101,11 +107,13 @@ export function aboutJob(text: string, runs: readonly Run[], project = ""): Run 
 }
 
 export type Asked = "tokens" | "waits" | "works" | "ready";
+/** Why something is so: no record says it. */
+const WHY = /(?:^|\P{L})(?:why|защо)(?!\p{L})/iu;
 /** "Can you add …?": something to do, unless it is to tell or to show. */
 const TO_DO = /^\s*(?:please\s+)?(?:can|could|would|will)\s+(?:you|we|i)\s+(?!(?:please\s+)?(?:tell|show|say|list|see)\b)|^\s*(?:моля\s+)?(?:може|можеш|можете|можем|би|бихте)\s+ли\s+(?!(?:да\s+)?(?:ми\s+)?(?:каж|покаж|изброи|видя))/i;
 /** What a short question asks of the records, in English or Bulgarian; null when they hold no answer to it. */
 export function askedAbout(text: string): Asked | null {
-  if (text.trim().split(/\s+/).length > 9 || TO_DO.test(text)) return null;
+  if (text.trim().split(/\s+/).length > 9 || WHY.test(text) || TO_DO.test(text)) return null;
   if (/\b(tokens?|spen[dt]|costs?)\b|(?:^|\P{L})(?:токен|похарч|струва)/iu.test(text)) return "tokens";
   if (/\bwait(s|ing)?\b|\bneeds?\b.*\bme\b|\bdecide\b|(?:^|\P{L})(?:чака|от мен(?!\p{L})|реш[аи])/iu.test(text)) return "waits";
   if (/\b(working|running|doing|progress|status|going)\b|(?:^|\P{L})(?:(?:работ|прав)(?:и|иш|ите|ят)(?!\p{L})|върви|докъде|напредва)/iu.test(text)) return "works";
