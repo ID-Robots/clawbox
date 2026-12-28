@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import ChromeDesktop from "@/app/page";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { ARRANGE_ACTIONS, type DesktopAction, type DesktopCommand, type DesktopLook } from "@/lib/desktop-command";
@@ -76,7 +76,7 @@ class FakeGatewayWs {
     const frame = JSON.parse(raw) as { type: string; id: string; method: string };
     if (frame.type !== "req") return;
     const payload = frame.method === "connect" ? { snapshot: { sessionDefaults: { mainSessionKey: "agent:main:main" } } } : { messages: [] };
-    setTimeout(() => this.emit({ type: "res", id: frame.id, ok: true, payload }), 0);
+    setTimeout(() => this.emit({ type: "res", id: frame.id, ok: true, payload }), frame.method === "connect" ? connectMs : 0);
   }
   close() { this.readyState = FakeGatewayWs.CLOSED; }
   addEventListener() {}
@@ -87,6 +87,8 @@ class FakeGatewayWs {
 let saved: DesktopState | null = null;
 let prefs: Record<string, unknown> = {};
 let lines: LineHello[] = [];
+/** How long the gateway takes to let the chat in. */
+let connectMs = 0;
 /** Every socket the page opened: a Terminal's session is ended through one of its own. */
 let sockets: string[] = [];
 
@@ -106,6 +108,7 @@ beforeEach(() => {
   prefs = { desktop_apps: ["settings", "files", "terminal", "calculator"] };
   lines = [];
   sockets = [];
+  connectMs = 0;
   screenSize(W, H);
   Element.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal("WebSocket", FakeGatewayWs);
@@ -340,6 +343,43 @@ describe("the chat, from the assistant", () => {
     await did({ action: "chat_tab", target: tabs[1].title });
     expect((await look()).chat.tabs[1].shown).toBe(true);
     expect(await refused({ action: "chat_tab", target: "7" })).toMatchObject({ code: "not_found" });
+  });
+});
+
+describe("a chat that is closed and not connected yet, from the assistant", () => {
+  it("opens and shows the tab asked for once it is connected; one that is not there is refused at once", async () => {
+    await desktop();
+    await did({ action: "chat_new_tab" });
+    await did({ action: "chat_close" });
+    // The page is loaded again: the tabs are known, the chat has yet to connect.
+    cleanup();
+    resetDesktopLines();
+    lines = [];
+    connectMs = 1_000;
+    await desktop();
+    expect((await look()).chat).toMatchObject({ open: false, tabs: [{ tab: 1 }, { tab: 2, shown: true }] });
+    expect(await refused({ action: "chat_tab", target: "7" })).toMatchObject({ code: "not_found" });
+    expect(await did({ action: "chat_tab", target: "1" })).toBe("The chat shows tab 1 of 2.");
+    expect((await look()).chat).toMatchObject({ open: true, tabs: [{ tab: 1, shown: true }, { tab: 2 }] });
+  });
+});
+
+describe("a chat's tabs that change while it connects", () => {
+  it("shows the one that was named, wherever it then stands", async () => {
+    let tabs = ["ClawBox", "Trip", "Taxes"];
+    const tried: string[] = [];
+    const control = {
+      look: () => ({ docked: null, rect: { x: 0, y: 0, width: 400, height: 500 }, tabs: tabs.map((name) => ({ title: name, shown: false })) }),
+      showTab: async (index: number) => {
+        tried.push(tabs[index]);
+        if (tried.length > 1) return true;
+        tabs = ["ClawBox", "Taxes"];
+        return false;
+      },
+    };
+    const desk = { layout: "desktop", backSettled: () => true, chat: { open: true, zIndex: 1, control, show: () => {}, close: () => {} } } as unknown as DeskControls;
+    expect(await runDesktopCommand({ action: "chat_tab", target: "Taxes" }, () => desk)).toEqual({ ok: true, did: "The chat shows tab 2 of 2." });
+    expect(tried).toEqual(["Taxes", "Taxes"]);
   });
 });
 

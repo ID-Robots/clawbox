@@ -455,16 +455,21 @@ async function newChatTab(read: () => DeskControls): Promise<string> {
 
 async function showChatTab(command: DesktopCommand, read: () => DeskControls): Promise<string> {
   if (command.target === undefined) throw new Refusal("bad_request", "Say which chat tab, by its number or title.");
-  const { tabs } = control(read()).look();
   const wanted = command.target.replace(/^(chat )?tab /i, "");
   const n = /^\d{1,3}$/.test(wanted) ? Number(wanted) - 1 : -1;
-  const at = tabs[n] ? n : [
-    tabs.findIndex((tab) => same(tab.title, wanted)),
-    tabs.findIndex((tab) => tab.title.toLowerCase().includes(wanted.trim().toLowerCase())),
-  ].find((index) => index >= 0) ?? -1;
-  if (at < 0) throw new Refusal("not_found", `The chat has no tab "${title(command.target)}". It has ${tabs.length === 1 ? "one tab" : `${tabs.length} tabs`}.`);
-  if (!await control(read()).showTab(at)) throw new Refusal("not_possible", "The chat is not connected, so it could not change tabs.");
-  return `The chat shows tab ${at + 1} of ${tabs.length}.`;
+  const end = Date.now() + CHAT_READY_MS;
+  // Looked up at each try: the list may change while the chat connects.
+  for (;;) {
+    const { tabs } = control(read()).look();
+    const at = tabs[n] ? n : [
+      tabs.findIndex((tab) => same(tab.title, wanted)),
+      tabs.findIndex((tab) => tab.title.toLowerCase().includes(wanted.trim().toLowerCase())),
+    ].find((index) => index >= 0) ?? -1;
+    if (at < 0) throw new Refusal("not_found", `The chat has no tab "${title(command.target)}". It has ${tabs.length === 1 ? "one tab" : `${tabs.length} tabs`}.`);
+    if (await control(read()).showTab(at)) return `The chat shows tab ${at + 1} of ${tabs.length}.`;
+    if (Date.now() >= end) throw new Refusal("not_possible", "The chat is not connected, so it could not change tabs.");
+    await pause(250);
+  }
 }
 
 // ── Windows ────────────────────────────────────────────────────────────────
