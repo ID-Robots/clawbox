@@ -201,6 +201,7 @@ export const nl: Record<string, string> = {
   "set.health.memoryAbout": "Dit is de gebruikelijke reden van een trage box. Sluit wat je niet gebruikt of start hem opnieuw.",
   "set.health.disk": "De schijf is bijna vol",
   "set.health.diskAbout": "Verwijder in Bestanden grote bestanden die je niet meer nodig hebt.",
+  "set.health.noDisk": "De schijf kon niet worden gelezen",
   "set.health.heat": "De box is heet",
   "set.health.heatAbout": "Hij gaat langzamer om af te koelen. Geef hem lucht: niets erop en ruimte eromheen.",
   "set.health.processor": "Processor",
@@ -923,4 +924,9 @@ export const nl: Record<string, string> = {
   "codingAgent.stepEndedLeftovers": "Heeft beëindigd wat het nog had draaien",
   "codingAgent.stepOwnerEndedLeftovers": "Je hebt beëindigd wat het nog had draaien",
   "codingAgent.stepDropped": "{count} eerdere stappen zijn niet bewaard",
+  "inApp.accountNotActive": "Dit ClawBox AI-account is nog niet actief en kan op deze box niet worden gebruikt.",
+  "inApp.planEnded": "ClawKeep cloudback-ups en Remote Desktop zijn vergrendeld, maar je ClawBox blijft werken met het lokale model.",
+  "inApp.backupNoSpace": "Je ClawKeep-ruimte is vol. Verwijder een paar kopieën om ruimte te maken.",
+  "inApp.backupNoRoomFor": "Deze back-up heeft {needed} nodig, maar van je {quota} is nog maar {free} vrij, dus er is niets verstuurd. Kopieën boven het aantal dat je bewaart, zijn mogelijk verwijderd om ruimte te maken; de nieuwste en beveiligde kopieën blijven. Verwijder kopieën die je niet meer nodig hebt en probeer het opnieuw.",
+  "inApp.backupTooLarge": "Deze back-up is {needed}, meer dan er in je hele abonnement past ({quota}). Er is niets verstuurd en je eerdere kopieën zijn ongewijzigd. Kopieën verwijderen helpt hier niet.",
 };

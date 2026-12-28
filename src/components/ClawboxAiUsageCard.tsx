@@ -18,6 +18,7 @@ import {
   type ClawaiUsageWindow,
 } from "@/lib/clawai-usage";
 import { PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
+import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
 import { Bar, ButtonLink, Buttons, Note, Tag } from "./kit";
 
 /**
@@ -64,6 +65,8 @@ function Meter({ name, percent, over, value, back, testId, big }: { name: string
 
 export default function ClawboxAiUsageCard() {
   const { t, locale } = useT();
+  // The Android app shows what is used and what is left, never where to get more (src/lib/clawbox-app.ts).
+  const inApp = useInClawBoxApp();
   const [response, setResponse] = useState<UsageResponse | null>(null);
 
   useEffect(() => {
@@ -96,7 +99,7 @@ export default function ClawboxAiUsageCard() {
       <div className="set-stack" data-testid="clawai-usage-card">
         <CardHeader title={t("clawaiUsage.title")} plan={null} planLabel={null} />
         <p data-testid="clawai-usage-unavailable">{refused ? t("clawaiUsage.refused") : t("clawaiUsage.unreachable")}</p>
-        {refused && <Buttons><ButtonLink small icon="open_in_new" href={PORTAL_DASHBOARD_URL}>{t("clawaiUsage.openPortal")}</ButtonLink></Buttons>}
+        {refused && !inApp && <Buttons><ButtonLink small icon="open_in_new" href={PORTAL_DASHBOARD_URL}>{t("clawaiUsage.openPortal")}</ButtonLink></Buttons>}
       </div>
     );
   }
@@ -173,16 +176,16 @@ export default function ClawboxAiUsageCard() {
             </dl>
           )}
           <p className="k-small">{t("clawaiUsage.creditsHint")}</p>
-          <Buttons><ButtonLink small icon="open_in_new" href={PORTAL_CREDITS_URL} testId="clawai-usage-top-up">{t("clawaiUsage.topUp")}</ButtonLink></Buttons>
+          {!inApp && <Buttons><ButtonLink small icon="open_in_new" href={PORTAL_CREDITS_URL} testId="clawai-usage-top-up">{t("clawaiUsage.topUp")}</ButtonLink></Buttons>}
         </section>
       )}
-      {isFree && (
+      {isFree && !inApp && (
         <section className="set-stack" data-testid="clawai-usage-upgrade">
           <p>{t("clawaiUsage.upgradeHint")}</p>
           <Buttons><ButtonLink small icon="open_in_new" href={PORTAL_PLANS_URL}>{t("clawaiUsage.upgrade")}</ButtonLink></Buttons>
         </section>
       )}
-      {offersYearlyBilling(usage) && <Buttons><ButtonLink small kind="quiet" icon="savings" href={PORTAL_PLANS_URL} testId="clawai-usage-yearly-offer">{t("clawaiUsage.yearlyOffer", { percent: YEARLY_SAVINGS_PCT })}</ButtonLink></Buttons>}
+      {offersYearlyBilling(usage) && !inApp && <Buttons><ButtonLink small kind="quiet" icon="savings" href={PORTAL_PLANS_URL} testId="clawai-usage-yearly-offer">{t("clawaiUsage.yearlyOffer", { percent: YEARLY_SAVINGS_PCT })}</ButtonLink></Buttons>}
     </div>
   );
 }

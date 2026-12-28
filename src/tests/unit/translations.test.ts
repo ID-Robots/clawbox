@@ -175,6 +175,8 @@ describe("translations", () => {
         "primeRadiant",
         // Clawdle, the shared scratchpad canvas (TASK-2881).
         "clawdle",
+        // What the box says inside our Android app in place of an offer.
+        "inApp",
       ]);
 
       for (const key of Object.keys(translations.en)) {

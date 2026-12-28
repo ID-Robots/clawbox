@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef } from "react";
 import { useT } from "@/lib/i18n";
 import { useKioskBarInset } from "@/lib/kiosk-bar-inset";
 import { CLAWBOX_BUY_URL, setTrialBannerInset } from "@/lib/trial-banner";
+import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
 
 /**
@@ -20,6 +21,7 @@ import { DESKTOP_LAYERS } from "@/lib/window-snap";
  */
 export default function TrialBanner() {
   const { t } = useT();
+  const inApp = useInClawBoxApp();
   const kioskTop = useKioskBarInset();
   const ref = useRef<HTMLDivElement>(null);
 
@@ -56,7 +58,7 @@ export default function TrialBanner() {
       }}
     >
       <span>{t("desktop.trial.bannerText")}</span>
-      <a
+      {!inApp && <a
         href={CLAWBOX_BUY_URL}
         target="_blank"
         rel="noopener noreferrer"
@@ -64,7 +66,7 @@ export default function TrialBanner() {
         className="shrink-0 rounded-md bg-white px-2.5 py-0.5 text-[12px] font-semibold text-[var(--coral-dark)] hover:bg-orange-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
       >
         {t("desktop.trial.bannerBuy")}
-      </a>
+      </a>}
     </div>
   );
 }

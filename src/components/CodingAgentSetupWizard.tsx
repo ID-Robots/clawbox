@@ -12,6 +12,7 @@ import { isPaidPlan } from "@/lib/paid-plan-gate";
 import { browserErrorText, runBrowserAction } from "@/lib/browser-actions";
 import { useClawboxLogin } from "@/lib/use-clawbox-login";
 import { saidBy } from "@/lib/failure-words";
+import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
 import type { AgentStatus, GitHubState } from "./coding/settings-types";
 import { devicePollSeconds } from "./coding/use-settings";
 import "./coding/coding.css";
@@ -46,6 +47,7 @@ export default function CodingAgentSetupWizard({
   onDone: () => void;
 }) {
   const { t } = useT();
+  const inApp = useInClawBoxApp();
   // The paid-plan gate (owner's decision, 2026-09-14). Polled rather than read
   // off `status`, so an owner who subscribes in another tab is let through
   // without reopening the window; the server refuses the same three states in
@@ -419,7 +421,7 @@ export default function CodingAgentSetupWizard({
             </Row>
           </Section>
           {/* What thinking costs: the default is what it starts at. No choice here — one fewer first decision; Settings has it. */}
-          <p className="k-small" data-testid="coding-agent-wizard-cost">{t("codingAgent.wizardEffortCost")}</p>
+          <p className="k-small" data-testid="coding-agent-wizard-cost">{t(inApp ? "codingAgent.app.effortAbout" : "codingAgent.wizardEffortCost")}</p>
           {picking && (
             // The pre-filled folder may not exist yet; the picker opens at the root in that case rather than answering 404.
             <CodingAgentFolderPicker initialDir={folder.trim() || null} onPick={(path) => { setFolder(path); setPicking(false); }} onClose={() => setPicking(false)} testId="coding-agent-wizard-picker" />

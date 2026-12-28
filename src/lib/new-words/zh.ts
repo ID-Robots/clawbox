@@ -201,6 +201,7 @@ export const zh: Record<string, string> = {
   "set.health.memoryAbout": "这是设备变慢最常见的原因。关闭不用的内容，或重启设备。",
   "set.health.disk": "磁盘快满了",
   "set.health.diskAbout": "在“文件”中删除不再需要的大文件。",
+  "set.health.noDisk": "无法读取磁盘",
   "set.health.heat": "设备很热",
   "set.health.heatAbout": "它会放慢速度来降温。请保持通风：上面不要放东西，四周留出空间。",
   "set.health.processor": "处理器",
@@ -923,4 +924,9 @@ export const zh: Record<string, string> = {
   "codingAgent.stepEndedLeftovers": "已结束它遗留的运行内容",
   "codingAgent.stepOwnerEndedLeftovers": "你结束了它遗留的运行内容",
   "codingAgent.stepDropped": "之前的 {count} 个步骤未保留",
+  "inApp.accountNotActive": "此 ClawBox AI 账户尚未激活，因此无法在这台 box 上使用。",
+  "inApp.planEnded": "ClawKeep 云备份和 Remote Desktop 已锁定，但您的 ClawBox 仍可使用本地模型工作。",
+  "inApp.backupNoSpace": "您的 ClawKeep 空间已满。请删除一些副本以腾出空间。",
+  "inApp.backupNoRoomFor": "本次备份需要 {needed}，但您的 {quota} 中仅剩 {free} 可用，因此未发送任何内容。超出保留数量的副本可能已被删除以腾出空间；最新的副本和受保护的副本会保留。请删除不再需要的副本，然后重试。",
+  "inApp.backupTooLarge": "本次备份大小为 {needed}，超过了您整个套餐的容量（{quota}）。未发送任何内容，之前的副本保持不变。在这种情况下，删除副本没有帮助。",
 };
