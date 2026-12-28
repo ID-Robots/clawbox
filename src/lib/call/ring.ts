@@ -69,6 +69,11 @@ export async function readRingSettings(): Promise<RingSettings> {
 
 export async function writeRingSettings(settings: RingSettings): Promise<void> {
   await set(CALL_RING_KEY, settings);
+  if (settings.enabled) return;
+  // Switched off while it rings: that one is over too, on every screen and for good.
+  const open = (await readLog()).find((ring) => !isOver(ring));
+  if (open) await update(open.id, (ring) => (ring.outcome === null ? { ...ring, outcome: "missed", overAt: Date.now() } : null));
+  await settledLog();
 }
 
 async function readLog(): Promise<Ring[]> {

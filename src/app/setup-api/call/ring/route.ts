@@ -17,8 +17,7 @@ export async function GET(request: Request) {
   if (!(await hasOwnerSession(request))) return refuse("The assistant only rings the owner.", "owner_only", 403);
   if (!isSameOriginRequest(request)) return refuse("Calls only work from this ClawBox's own pages.", "cross_origin", 403);
   const [ring, { enabled }] = await Promise.all([currentRing(), readRingSettings()]);
-  // Switched off while it rings: that one stops too, and is missed when its time is up.
-  return NextResponse.json({ enabled, ring: enabled ? ring : null }, { headers: NO_STORE });
+  return NextResponse.json({ enabled, ring }, { headers: NO_STORE });
 }
 
 /**

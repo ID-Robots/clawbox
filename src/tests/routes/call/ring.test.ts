@@ -151,14 +151,19 @@ describe("whether the assistant may ring", () => {
     expect(await state()).toMatchObject({ last: { outcome: "missed", inChat: true } });
   });
 
-  it("stops on every screen when the owner switches calls off while it rings, and the text still reaches the chat", async () => {
+  it("ends for good when the owner switches calls off while it rings, and the text still reaches the chat", async () => {
     allow();
     await ring();
-    expect(await ringing()).not.toBeNull();
-    allow({ enabled: false });
+    const { id } = (await ringing())!;
+    const save = (enabled: boolean) => SAVE(page("ring/settings", { ...DEFAULT_RING_SETTINGS, enabled }));
+    expect((await save(false)).status).toBe(200);
+    // Another screen still shows it.
+    expect(await reply(id, "answer")).toMatchObject({ status: 409 });
+    await save(true);
     expect(await ringing()).toBeNull();
-    await pass(RING_MS + 1_000);
+    await pass();
     expect(inject).toHaveBeenCalledTimes(1);
+    expect(await state()).toMatchObject({ state: "missed", last: { inChat: true } });
   });
 
   it("two asked for at once ring once", async () => {
