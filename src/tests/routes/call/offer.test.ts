@@ -7,12 +7,21 @@ import { NextRequest } from "next/server";
  * is what leaves the box: only the offer, its type and the one-use secret.
  */
 
-const owner = vi.fn();
+type Person = { username: string; isOwner: boolean };
+const OWNER: Person = { username: "clawbox", isOwner: true };
+const ALICE: Person = { username: "alice", isOwner: false };
+/** Whose session cookie the request carries; null for none. */
+const person = vi.fn<() => Person | null>();
+const orgMode = vi.fn<() => boolean | null>();
 const absent = vi.fn();
 const harness = vi.fn();
 vi.mock("@/lib/owner-session", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/owner-session")>()),
-  hasOwnerSession: (...args: unknown[]) => owner(...args),
+  personSession: async () => person(),
+}));
+vi.mock("@/lib/org-mode-server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/org-mode-server")>()),
+  readOrgModeStrict: async () => orgMode(),
 }));
 vi.mock("@/lib/openclaw-config", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/openclaw-config")>()),
@@ -32,6 +41,7 @@ vi.mock("@/lib/ai-cloud-lock", async (importOriginal) => ({
 vi.mock("@/lib/call/settings", () => ({ readCallSettings: () => settings() }));
 
 import * as route from "@/app/plugins/openai/realtime/calls/route";
+import { noteCallSecret } from "../../../../scripts/chat-scope.js";
 
 const SECRET = "ek_one_use_secret";
 const OFFER = "v=0\r\no=- 1 2 IN IP4 192.0.2.7\r\ns=private-sdp\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
@@ -59,7 +69,8 @@ function offer({ headers = {}, body = OFFER, drop = [] }: { headers?: Record<str
 }
 
 beforeEach(() => {
-  owner.mockResolvedValue(true);
+  person.mockReturnValue(OWNER);
+  orgMode.mockReturnValue(false);
   absent.mockReturnValue(false);
   harness.mockReturnValue("openclaw");
   settings.mockResolvedValue({ preference: "auto", voice: "cove" });
@@ -110,6 +121,24 @@ describe("the offer that goes through", () => {
   });
 });
 
+/** A secret the relay handed out for a call in `sessionKey`, as an offer carries it. */
+function secretFor(sessionKey: string) {
+  const secret = `ek_for_${sessionKey}`;
+  noteCallSecret(secret, sessionKey);
+  return { headers: { authorization: `Bearer ${secret}` } };
+}
+const ALICES = "agent:main:clawbox-user-alice";
+
+it("a user's offer goes through with the secret of their own conversation, and carries nothing of theirs but that (TASK-4077)", async () => {
+  person.mockReturnValue(ALICE);
+  for (const key of [ALICES, "agent:main:clawbox-utab-0123456789ab-alice"]) {
+    expect((await route.POST(offer(secretFor(key)))).status).toBe(201);
+    const headers = new Headers(upstream!.init.headers);
+    expect(headers.get("authorization")).toBe(`Bearer ek_for_${key}`);
+    expect(headers.get("cookie")).toBeNull();
+  }
+});
+
 describe("the offer that is refused", () => {
   const refused = async (request: NextRequest, status: number, code: string) => {
     const res = await route.POST(request);
@@ -119,9 +148,38 @@ describe("the offer that is refused", () => {
     expect(fetch).not.toHaveBeenCalled();
   };
 
-  it("from anyone but the owner", async () => {
-    owner.mockResolvedValue(false);
-    await refused(offer(), 403, "owner_only");
+  it("from nobody signed in, a call of their own or not", async () => {
+    person.mockReturnValue(null);
+    await refused(offer(), 403, "not_allowed");
+    await refused(offer(secretFor(ALICES)), 403, "not_allowed");
+  });
+
+  it("from a user, for a conversation that is not theirs or a call the relay knows nothing of (TASK-4077)", async () => {
+    person.mockReturnValue(ALICE);
+    await refused(offer(), 403, "not_your_chat");
+    await refused(offer(secretFor("agent:main:clawbox-user-bob")), 403, "not_your_chat");
+    await refused(offer(secretFor("agent:main:main")), 403, "not_your_chat");
+    person.mockReturnValue(OWNER);
+    await refused(offer(secretFor(ALICES)), 403, "not_your_chat");
+  });
+
+  it("with a user's secret from longer ago than the gateway takes one (TASK-4077)", async () => {
+    person.mockReturnValue(ALICE);
+    const old = offer(secretFor(ALICES));
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2 * 60_000 + 1_000);
+    await refused(old, 403, "not_your_chat");
+    vi.mocked(Date.now).mockRestore();
+  });
+
+  it("from a member of staff, and while the box cannot say whether they are one (TASK-4077)", async () => {
+    person.mockReturnValue(ALICE);
+    for (const org of [true, null]) {
+      orgMode.mockReturnValue(org);
+      await refused(offer(secretFor(ALICES)), 403, "not_allowed");
+    }
+    // Made one while the offer was still arriving.
+    orgMode.mockReturnValue(true).mockReturnValueOnce(false);
+    await refused(offer(secretFor(ALICES)), 403, "not_allowed");
   });
 
   it("from another site's page", async () => {
@@ -132,6 +190,8 @@ describe("the offer that is refused", () => {
   it.each(["simple", "clawbox-ai-live"])("while the owner has calls set to %s, whatever the page still believes", async (preference) => {
     settings.mockResolvedValue({ preference, voice: "cove" });
     await refused(offer(), 409, "engine_off");
+    person.mockReturnValue(ALICE);
+    await refused(offer(secretFor(ALICES)), 409, "engine_off");
   });
 
   it("under the local-only AI lock: the microphone would go to a cloud model (TASK-4000)", async () => {
@@ -190,9 +250,9 @@ it("never writes the secret or the SDP to the log, whatever happens", async () =
   await route.POST(offer());
   answer = () => { throw new Error(`connect failed for ${SECRET}`); };
   expect((await route.POST(offer())).status).toBe(502);
-  owner.mockResolvedValue(false);
+  person.mockReturnValue(null);
   await route.POST(offer());
-  owner.mockResolvedValue(true);
+  person.mockReturnValue(OWNER);
   await route.POST(offer({ body: `${OFFER}${"a".repeat(70_000)}` }));
   await route.POST(offer({ headers: { "content-type": "text/plain" } }));
   const text = JSON.stringify(logged);

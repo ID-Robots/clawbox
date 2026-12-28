@@ -5,6 +5,7 @@ import CrabWaitMark from "@/components/CrabWaitMark";
 import type { CallControls } from "@/hooks/useCall";
 import { callDurationMs, formatCallTimer, isCallLive, type CallState } from "@/lib/call/call-state";
 import type { CallErrorCode } from "@/lib/call/engine";
+import { userChatLimitSentence } from "@/lib/chat-error-text";
 import { CLAWBOX_CRAB_DATA_URI } from "@/lib/clawbox-crab-inline";
 import { useT } from "@/lib/i18n";
 import { useTr } from "@/lib/i18n-floor";
@@ -20,7 +21,7 @@ export interface CallViewProps {
 export const END_RED = "#dc2626";
 
 /** The codes the engines speak, as the catalogue's camelCase keys, with the English beside them. */
-const CALL_ERROR_TEXTS: Record<CallErrorCode, readonly [key: string, english: string]> = {
+const CALL_ERROR_TEXTS: Record<Exclude<CallErrorCode, "chat_limit">, readonly [key: string, english: string]> = {
   insecure: ["call.error.insecure", "Calls need a secure page. Open ClawBox through Remote Access (https) to call."],
   mic_denied: ["call.error.micDenied", "ClawBox can't use your microphone. Allow it in the browser and try again."],
   mic_lost: ["call.error.micLost", "The microphone was disconnected, so the call ended."],
@@ -42,6 +43,8 @@ export function useCallErrorText(): (code: CallErrorCode, detail?: string | null
   const tr = useTr();
   const { locale } = useT();
   return (code, detail) => {
+    // The very sentence a typed message past the limit is refused with.
+    if (code === "chat_limit") return userChatLimitSentence(detail) ?? "";
     const [key, english] = CALL_ERROR_TEXTS[code];
     if (code !== "limit") return tr(key, english);
     const at = new Date(detail ?? "");

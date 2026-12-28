@@ -30,6 +30,7 @@ import { createSimpleCallEngine } from "@/lib/call/engine-simple";
 import { asksToEndCall, saysOnlyGoodbye, speaksOfEndingCall } from "@/lib/call/end-request";
 import { createCallTones, type CallTones } from "@/lib/call/tones";
 import type { EndedCall } from "@/lib/call/ended-call";
+import { userChatLimitSentence } from "@/lib/chat-error-text";
 import { uuid } from "@/lib/chat-history-cache";
 import { readCaptureAvailability } from "@/lib/chat-voice-input";
 import { HarnessError } from "@/lib/harness/transport";
@@ -77,7 +78,7 @@ export interface CallHost {
 }
 
 export interface UseCallOptions {
-  /** The owner's session, and nothing else: false ends a call that is up. */
+  /** The session of the person whose chat this is: false ends a call that is up. */
   allowed: boolean;
   engine: CallEngineId | null;
   voice: CallVoice;
@@ -353,7 +354,10 @@ export function useCall(options: UseCallOptions): CallControls {
           if (event.final && event.role === "user" && asksToEndCall(event.text)) leave();
           return;
         case "greeting": setSayHello(!event.spoken); return;
-        case "error": finish({ code: event.code, detail: event.detail }); return;
+        case "error":
+          // "End the call" may itself be one sentence too many: the call still ends as it was asked to.
+          finish(call.leaving && event.code === "chat_limit" ? { reason: "hangup" } : { code: event.code, detail: event.detail });
+          return;
         case "closed": finish({ reason: "closed" }); return;
         case "left": setSecondsLeft(event.seconds); return;
         case "usage": return;
@@ -431,6 +435,8 @@ export function useCall(options: UseCallOptions): CallControls {
                 untold ??= first.rangAbout;
                 // Another window or device cleared the conversation: THIS call is over, not one placed since.
                 if (err instanceof HarnessError && err.code === "cleared") stopIf({ reason: "hangup", cleared: true });
+                const limit = userChatLimitSentence(err instanceof Error ? err.message : "");
+                if (limit) stopIf({ code: "chat_limit", detail: limit });
                 throw err;
               });
             },
@@ -496,7 +502,7 @@ export function useCall(options: UseCallOptions): CallControls {
     dispatch({ type: "settle" });
   }, []);
 
-  // The owner signed out, or somebody else signed in: their call is over.
+  // The caller signed out, or somebody else signed in: their call is over.
   useEffect(() => {
     // At once and not a render later: their microphone is still open.
     // eslint-disable-next-line react-hooks/set-state-in-effect

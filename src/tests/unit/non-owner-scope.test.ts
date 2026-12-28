@@ -222,6 +222,16 @@ describe("nonOwnerVerdict — what stays the owner's", () => {
     }
   });
 
+  it("the gateway's own /plugins — while a user's call may leave its offer at ClawBox's route there, as typed (TASK-4077)", () => {
+    const OFFER = "/plugins/openai/realtime/calls";
+    expect(verdict(OFFER, "POST")).toBe("allow");
+    for (const [method, path] of [
+      ["GET", OFFER], ["PUT", OFFER], ["POST", `${OFFER}/`], ["POST", `${OFFER}/x`], ["POST", "/Plugins/openai/realtime/calls"],
+      ["POST", "/plugins/openai/realtime/call%73"], ["POST", "/plugins/openai/realtime"], ["POST", "/plugins/other/calls"],
+    ]) expect(verdict(path, method), `${method} ${path}`).toBe("deny");
+    expect(nonOwnerVerdict({ pathname: OFFER, method: "POST", searchParams: new URLSearchParams(), intent: "fetch", username: "alice", orgMode: true })).toBe("deny");
+  });
+
   it("the owner's chat media — while a user's own chat reaches the pictures sent to THEM", () => {
     const own = `/api/chat/media/outgoing/${encodeURIComponent("agent:main:clawbox-user-alice")}/1b2c/full`;
     const tab = `/api/chat/media/outgoing/${encodeURIComponent("agent:main:clawbox-utab-0123456789ab-alice")}/1b2c/full`;

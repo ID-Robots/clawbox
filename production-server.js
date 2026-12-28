@@ -489,8 +489,8 @@ function relayUserChatUpgrade(req, socket, head, url, identity) {
         return now.orgMode === orgMode && isChatAdmin(now, identity.username) === admin;
       },
       // Each turn the user starts is counted against the owner's chat limits
-      // for them, read fresh per turn (scripts/user-limits.js).
-      admitChat: () => admitChatRequest(identity.username, readSessionConfig().userLimits),
+      // for them, read fresh per turn (scripts/user-limits.js); `peek` only asks.
+      admitChat: ({ peek = false } = {}) => admitChatRequest(identity.username, readSessionConfig().userLimits, Date.now(), peek),
       onReplyMedia: staffAgent ? (claim) => recordStaffReplyMedia(identity.username, claim) : null,
       connectUpstream: () => new WebSocket(`ws://127.0.0.1:${GATEWAY_PORT}${url}`, {
         // Port-less to satisfy the gateway's strict origin allowlist, as the

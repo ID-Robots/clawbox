@@ -18,11 +18,24 @@ import { personSession } from "@/lib/owner-session";
 import { getSystemUsername } from "@/lib/auth";
 import { chatKeyUser, defaultTranscriptKeyFor, mayUseChatKey, type ChatPrincipal } from "@/lib/chat-scope";
 import { transcriptKeyIsSafe } from "@/lib/harness/transcript-key";
+import { readOrgModeStrict } from "@/lib/org-mode-server";
 
 /** The person a chat request speaks for; the owner for the agent's bearer (and for no session, which middleware already refused). */
 export async function chatPrincipalOf(request: Request): Promise<ChatPrincipal> {
   const person = await personSession(request);
   return person ?? { username: getSystemUsername(), isOwner: true };
+}
+
+/**
+ * Who may call the assistant (src/lib/call/), in the conversations
+ * `mayUseChatKey` gives them: every signed-in person. Null for no session, for
+ * the agent's bearer, and for a member of staff: an organisation box has no
+ * calls but the owner's, and one whose switch cannot be read counts as one.
+ */
+export async function callPrincipalOf(request: Request): Promise<ChatPrincipal | null> {
+  const person = await personSession(request);
+  if (!person || person.isOwner) return person;
+  return (await readOrgModeStrict()) === false ? person : null;
 }
 
 export type TranscriptKeyVerdict =

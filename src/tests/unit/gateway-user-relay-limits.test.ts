@@ -1,5 +1,5 @@
 import { createRequire } from "module";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * TASK-2446 — the user-chat relay (scripts/gateway-user-relay.js) holds every
@@ -19,12 +19,16 @@ const relay = requireCjs("../../../scripts/gateway-user-relay.js") as {
     toClient?: Record<string, unknown> & { ok?: boolean; error?: { code: string; message: string; retryAfterMs?: number } };
     reset?: Record<string, unknown>;
   };
+  filterGatewayFrame(state: unknown, frame: unknown): {
+    toClient?: Record<string, unknown>;
+    overLimit?: { toGateway: { method: string; params: Record<string, unknown> }[]; toClient: Record<string, unknown>[] };
+  };
 };
 const limits = requireCjs("../../../scripts/user-limits.js") as typeof import("../../../scripts/user-limits.js");
 
 const ALICE_MAIN = "agent:main:clawbox-user-alice";
 
-function stateWith(admitChat: (() => unknown) | null) {
+function stateWith(admitChat: ((how?: { peek?: boolean }) => unknown) | null) {
   const state = relay.createRelayState("alice", admitChat ? { admitChat } : {});
   state.connected = true;
   state.connectId = "c1";
@@ -147,5 +151,137 @@ describe("chat limits on the relay", () => {
     const bob = relay.createRelayState("bob", { admitChat: () => limits.admitChatRequest("bob", { chatPerMinute: 2, chatPerHour: 0 }) });
     bob.connected = true;
     expect(relay.filterClientFrame(bob, send("b1", "hi", "agent:main:clawbox-user-bob")).toGateway).toBeDefined();
+  });
+});
+
+describe("a live call on the relay (TASK-4077)", () => {
+  // A conversation of its own per test: what was asked in one is remembered beside it.
+  let n = 0;
+  let key = "";
+  beforeEach(() => { key = `agent:main:clawbox-utab-${(++n).toString(16).padStart(12, "0")}-alice`; });
+  const SENTENCE = "You have reached your chat limit on this ClawBox: 2 messages a minute. Try again in 42 seconds.";
+  const OVER = { ok: false, window: "minute", limit: 2, retryAfterSeconds: 42 };
+  /** Admits `room` questions, as the box's counter does; a mere look (`peek`) uses none up. */
+  function counter(room: number) {
+    const asked = { count: 0 };
+    return Object.assign((how: { peek?: boolean } = {}) => {
+      if (asked.count >= room) return OVER;
+      if (!how.peek) asked.count += 1;
+      return { ok: true };
+    }, { asked });
+  }
+  const create = (id: string) => ({ type: "req", id, method: "talk.client.create", params: { sessionKey: key } });
+  /** `alice`'s socket with the call `voiceSessionId` up. */
+  function inCall(admitChat: ((how?: { peek?: boolean }) => unknown) | null, voiceSessionId = "vs-1") {
+    const state = stateWith(admitChat);
+    expect(relay.filterClientFrame(state, create("c-1")).toGateway).toBeDefined();
+    relay.filterGatewayFrame(state, { type: "res", id: "c-1", ok: true, payload: { voiceSessionId, clientSecret: `ek-${key}` } });
+    return state;
+  }
+  let entry = 0;
+  const line = (state: unknown, { role = "user", entryId = `e${++entry}`, voiceSessionId = "vs-1" } = {}) =>
+    relay.filterClientFrame(state, { type: "req", id: `l-${entryId}`, method: "talk.client.transcript", params: { sessionKey: key, voiceSessionId, entryId, role, text: "what is on today?", timestamp: 1 } });
+  const run = (state: unknown, runId: string, phase = "start") =>
+    relay.filterGatewayFrame(state, { type: "event", event: "agent", payload: { runId, sessionKey: key, stream: "lifecycle", data: { phase } } });
+  const consult = (id: number) => `talk-realtime-consult-${id}`;
+
+  it("is refused at the limit with the answer a typed message gets, and the gateway hears nothing", () => {
+    const out = relay.filterClientFrame(stateWith(counter(0)), create("c-9"));
+    expect(out.toGateway).toBeUndefined();
+    expect(out.toClient).toEqual({ type: "res", id: "c-9", ok: false, error: { code: "RATE_LIMITED", message: SENTENCE, retryAfterMs: 42_000 } });
+  });
+
+  it("is placed below it, and placing it counts nothing", () => {
+    const admit = counter(1);
+    inCall(admit);
+    expect(admit.asked.count).toBe(0);
+  });
+
+  it("counts a question once, whichever of its line and its run is seen first", () => {
+    const admit = counter(100);
+    const state = inCall(admit);
+    line(state); run(state, consult(1)); run(state, consult(1), "end");
+    expect(admit.asked.count).toBe(1);
+    run(state, consult(2)); line(state);
+    expect(admit.asked.count).toBe(2);
+    // Answered by the voice itself, or added to a run that is going: no run of its own.
+    line(state);
+    run(state, consult(3)); line(state);
+    expect(admit.asked.count).toBe(4);
+  });
+
+  it.each([["both lines first", "llrr"], ["both runs first", "rrll"]])("counts two questions asked close together twice, %s", (_order, seen) => {
+    const admit = counter(2);
+    const state = inCall(admit);
+    [...seen].forEach((kind, i) => expect(kind === "l" ? line(state).toGateway : run(state, consult(i)).toClient).toBeDefined());
+    expect(admit.asked.count).toBe(2);
+  });
+
+  it("lets a line no run followed pay for no question a minute later", () => {
+    vi.useFakeTimers();
+    try {
+      const admit = counter(100);
+      const state = inCall(admit);
+      line(state);
+      vi.advanceTimersByTime(60_000);
+      run(state, consult(1));
+      expect(admit.asked.count).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts neither the assistant's words nor a line or a run seen twice, on whichever of the user's sockets", () => {
+    const admit = counter(100);
+    const state = inCall(admit);
+    const otherTab = stateWith(admit);
+    line(state, { role: "assistant" });
+    expect(admit.asked.count).toBe(0);
+    line(state, { entryId: "same" }); line(state, { entryId: "same" });
+    for (const socket of [state, otherTab, state]) run(socket, consult(1));
+    expect(admit.asked.count).toBe(1);
+  });
+
+  it("shares the count with typed messages", () => {
+    const state = inCall(({ peek = false }: { peek?: boolean } = {}) => limits.admitChatRequest("alice", { chatPerMinute: 2, chatPerHour: 0 }, Date.now(), peek));
+    expect(relay.filterClientFrame(state, send("typed", "hello", key)).toGateway).toBeDefined();
+    expect(line(state).toGateway).toBeDefined();
+    expect(relay.filterClientFrame(state, send("third", "hello", key)).toClient?.error?.code).toBe("RATE_LIMITED");
+    expect(line(state).toClient?.error?.code).toBe("RATE_LIMITED");
+  });
+
+  it("that is up when the limit is reached has its next question refused, and the run of it stopped", () => {
+    const state = inCall(counter(2));
+    // One of the two was small talk: its line stands alone and pays for no later run.
+    line(state); run(state, consult(1)); line(state);
+    expect(line(state).toClient).toMatchObject({ ok: false, error: { code: "RATE_LIMITED", message: SENTENCE } });
+    expect(run(state, consult(2)).overLimit).toBeDefined();
+  });
+
+  it("is held to the limit by its runs when its page files nothing: stopped, closed, and the page told why", () => {
+    const state = inCall(counter(1));
+    expect(run(state, consult(1)).toClient).toBeDefined();
+    const { overLimit, toClient } = run(state, consult(2));
+    expect(toClient).toBeUndefined();
+    expect(overLimit!.toGateway).toEqual([
+      { type: "req", id: expect.any(String), method: "chat.abort", params: { sessionKey: key, runId: consult(2) } },
+      { type: "req", id: expect.any(String), method: "talk.client.close", params: { sessionKey: key, voiceSessionId: "vs-1" } },
+    ]);
+    expect(overLimit!.toClient.map((frame) => frame.payload)).toEqual([
+      { voiceSessionId: "vs-1", talkEvent: { type: "session.error", payload: { message: SENTENCE } } },
+      { voiceSessionId: "vs-1", talkEvent: { type: "session.closed", payload: {} } },
+    ]);
+    // The answers to the relay's own two requests are nobody's.
+    expect(relay.filterGatewayFrame(state, { type: "res", id: (overLimit!.toGateway[0] as unknown as { id: string }).id, ok: true, payload: {} })).toEqual({});
+  });
+
+  it("leaves every other run alone, and counts nothing on a relay given no limits", () => {
+    const admit = counter(0);
+    const event = { type: "event", event: "agent", payload: { runId: "k-typed", sessionKey: key, stream: "lifecycle", data: { phase: "start" } } };
+    expect(relay.filterGatewayFrame(stateWith(admit), event)).toEqual({ toClient: event });
+    const theirs = { ...event, payload: { ...event.payload, runId: consult(1), sessionKey: "agent:main:main" } };
+    expect(relay.filterGatewayFrame(stateWith(admit), theirs)).toEqual({});
+    const state = inCall(null);
+    for (let i = 0; i < 50; i++) expect([line(state).toGateway, run(state, consult(i)).toClient]).not.toContain(undefined);
   });
 });

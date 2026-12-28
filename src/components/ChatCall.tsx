@@ -18,6 +18,8 @@ import type { ChatMessage } from "@/lib/chat-history-cache";
 import type { HarnessAdapter, TurnRequest } from "@/lib/harness/transport";
 import { useTr } from "@/lib/i18n-floor";
 import { CALL_SETTINGS_CHANGED_EVENT } from "@/lib/ui-events";
+import { isOrgMember } from "@/lib/org-mode";
+import type { SessionUser } from "@/lib/use-session-user";
 
 /**
  * "Call your assistant", as a chat uses it: a button for its composer, the view
@@ -49,8 +51,20 @@ const noSubscription = () => () => {};
 /** The microphone exists here at all: https, or the box's own screen. Never changes while the page lives. */
 const readCanCall = () => readCaptureAvailability() === "ok";
 
+/**
+ * Whether the person signed in may call from the chat of `chatUser` (null for
+ * the owner's): anyone in their own, but no member of staff. Nobody before the
+ * box has said who is there. The server decides again (`callPrincipalOf`).
+ */
+export function mayCallFrom(viewer: SessionUser | null | undefined, chatUser: string | null): boolean {
+  if (!viewer || isOrgMember(viewer)) return false;
+  return chatUser === (viewer.isOwner ? null : viewer.username);
+}
+
 export interface ChatCallOptions {
-  /** The box's owner, confirmed. Nobody else has a call button. */
+  /** `mayCallFrom`: without it there is no call button. */
+  mayCall: boolean;
+  /** The box's owner, confirmed, in their own chat: the assistant rings nobody else. */
   isOwner: boolean;
   /** The chat knows its harness and is on screen. */
   ready: boolean;
@@ -115,11 +129,11 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
   const minutesLeft = useMinutesLeft();
   const optionsRef = useRef(options);
   useLayoutEffect(() => { optionsRef.current = options; });
-  const { isOwner, ready, activeKey, messages } = options;
+  const { mayCall, isOwner, ready, activeKey, messages } = options;
 
   const canCall = useSyncExternalStore(noSubscription, readCanCall, () => false);
   const phone = useSyncExternalStore(subscribePhone, readPhone, () => false);
-  const readiness = useCallReadiness({ enabled: isOwner && ready && canCall, sessionKey: activeKey });
+  const readiness = useCallReadiness({ enabled: mayCall && ready && canCall, sessionKey: activeKey });
   /** With the name the call was placed to: another tab may belong to another assistant. */
   const [ended, setEnded] = useState<(EndedCall & { name: string })[]>([]);
   const [called, setCalled] = useState("ClawBox");
@@ -148,6 +162,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
         const describing = socket() ? request("sessions.describe", { key: sessionKey }).catch(() => null) : null;
         const now = await askCallReadiness(sessionKey, { signal: stop.signal });
         if (!now) return null;
+        if (now.limit) return { refused: "chat_limit", detail: now.limit };
         const { clawboxAi } = now;
         if (!now.engine && now.reason) return { refused: now.reason, detail: clawboxAi?.resetsAt ?? undefined };
         // Still asking its gateway: an engine chosen by name is the one to try.
@@ -169,7 +184,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
   }), []);
 
   const call = useCall({
-    allowed: isOwner,
+    allowed: mayCall,
     engine: readiness?.engine ?? null,
     voice: readiness?.voice ?? DEFAULT_CALL_VOICE,
     goodbye: tr("call.goodbye", "Goodbye!"),
@@ -212,7 +227,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
   // What is left on the screen of an earlier call must not hide the buttons of this one.
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { if (isStale) setAnswered(null); }, [isStale]);
-  const canPlace = isOwner && ready && canCall && Boolean(readiness?.engine) && call.state.phase === "idle";
+  const canPlace = mayCall && ready && canCall && Boolean(readiness?.engine) && call.state.phase === "idle";
   useEffect(() => {
     if (!answered || answered.failed) return;
     if (canPlace) {
@@ -262,7 +277,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
   const left = readiness?.engine === "clawbox-ai-live" ? readiness.clawboxAi?.nextCallSeconds : undefined;
 
   return {
-    available: isOwner && ready && canCall && Boolean(readiness?.engine),
+    available: mayCall && ready && canCall && Boolean(readiness?.engine),
     busy: call.state.phase !== "idle",
     label,
     title: left === undefined ? label : `${label} · ${minutesLeft(left)}`,

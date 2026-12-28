@@ -69,7 +69,7 @@ export const sameThing = (a: string, b: string): boolean => {
   return bare(a) === bare(b);
 };
 
-export type RingRefusal = "off" | "kind_off" | "quiet" | "ringing" | "repeat" | "limit" | "in_call" | "no_engine";
+export type RingRefusal = "off" | "kind_off" | "quiet" | "ringing" | "repeat" | "limit" | "in_call" | "no_engine" | "not_owner";
 export type RingAnswer = { ringing: true; seconds: number } | { ringing: false; reason: RingRefusal };
 
 /** `later` and `decline` put the text in the chat and nothing more. `failed` is the page's, after an `answer`: the call could not be opened. */
@@ -82,7 +82,9 @@ export type CallState =
   | { state: "running" }
   | { state: "ringing"; about: string }
   | { state: "missed"; last: LastRing }
-  | { state: "none"; last?: LastRing };
+  | { state: "none"; last?: LastRing }
+  /** Not certain who asks: nothing is said of anybody's calls. */
+  | { state: "asker_unknown" };
 export interface LastRing {
   about: string;
   /** `answered`: the owner pressed Answer. `not_opened`: they did, and the call could not be opened. */
