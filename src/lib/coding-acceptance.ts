@@ -449,7 +449,8 @@ export function cloneRunAcceptance(a: RunAcceptance): RunAcceptance {
 
 /** Whether the list may still be edited: before the checker first looks at it. */
 export function acceptanceEditable(a: RunAcceptance): boolean {
-  return a.state === "drafting" || a.state === "ready";
+  // Not while the run is on its way to be asked for its list (its draft round waiting for a slot included).
+  return (a.state === "drafting" || a.state === "ready") && a.draftTurn !== "pending";
 }
 
 /** The owner's size off a stored config value: absent or out of range is the default. */

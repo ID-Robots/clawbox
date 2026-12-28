@@ -228,7 +228,8 @@ export default function RunPage({ app, run }: { app: App; run: Run }) {
   // Its project folder has been removed. The record is kept, so the page has to say so rather than draw a run that belongs nowhere.
   const gone = missingProjectOf(run, c.projects, c.projectsDir);
   const working = isLive(run.status) || run.status === "queued", live = isLive(run.status), settled = isSettled(run.status);
-  const started = run.status !== "draft" && run.status !== "queued";
+  // A queued run whose next round waits for a free slot worked already.
+  const started = run.status !== "draft" && (run.status !== "queued" || run.queued?.round === true);
   // A run that did not finish on its own: the reason goes first. A finished run's refusals fold away.
   const badly = !working && run.status !== "completed" && run.status !== "draft";
   const title = runTitle(t, run, all, 160), own = run.reviewOf || run.acceptanceOf || run.reviewLoopOf;

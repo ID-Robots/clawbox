@@ -1433,6 +1433,16 @@ describe("CodingAgentApp", () => {
       await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/coding-agent/stop", body: { runId: "run-queued01" } }));
     });
 
+    it("a queued run whose next round waits for a slot keeps the steps it did on its page (TASK-4084)", async () => {
+      const waiting = { ...RUN, id: "run-waiting1", status: "queued", numTurns: 12, maxTurns: 200, queued: { at: Date.now(), position: 1, round: true } };
+      stubFetch({ enabled: true, readiness: READY }, [waiting], { projects: [SITE_PROJECT] });
+      render(<CodingAgentApp />);
+      await openRuns();
+      fireEvent.click(await screen.findByTestId("coding-agent-details-run-waiting1"));
+      const page = await screen.findByTestId("coding-agent-run-page");
+      expect(within(page).getByTestId("coding-agent-stat-steps").textContent).toContain("12 / 200");
+    });
+
     it("tells the desktop when it starts a drafted run, so an open chat looks for it", async () => {
       const draft = { ...RUN, id: "run-draft001", status: "draft", completedAt: null, summary: null };
       stubFetch({ enabled: true, readiness: READY }, [draft], { projects: [SITE_PROJECT] });

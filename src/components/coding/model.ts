@@ -28,7 +28,7 @@ export interface Run {
   source: "agent" | "owner";
   status: CodingRunStatus;
   /** A QUEUED run's place: since when, and its 1-based position in line. Absent from an older server. */
-  queued?: { at: number; position?: number } | null;
+  queued?: { at: number; position?: number; round?: boolean } | null;
   /** Its pull request's FAILED CI, read — what the Fix CI card offers from. Absent from an older server. */
   ci?: RunCiView | null;
   startedAt: number;
