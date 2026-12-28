@@ -383,6 +383,14 @@ const erase = (forward: boolean, run: Command): Command => (view) => {
   return run(view);
 };
 
+/** A line break right before the first word of a heading, quote or item goes above it: behind its sign, the words would lose their look. */
+function lineAbove(view: EditorView, at: number): boolean {
+  const line = markup(view.state.doc)[view.state.doc.lineAt(at).number - 1];
+  if (at !== line.body || line.body === line.from || line.to === line.body) return false;
+  view.dispatch({ changes: { from: line.from, insert: "\n" }, scrollIntoView: true, userEvent: "input" });
+  return true;
+}
+
 /** Enter: the list goes on, or ends on an empty item; at the edge of a bold the new line is a plain one. */
 const newLine: Command = (view) => {
   const { state } = view;
@@ -393,11 +401,14 @@ const newLine: Command = (view) => {
   const outward = past(state, true, ["closes"]);
   const at = outward !== state.selection.main.head ? outward : past(state, false, ["opens"]);
   const value = state.doc.toString();
-  apply(view, continueList(value, at, at) ?? insertText(value, at, at, "\n"), "input");
+  const list = continueList(value, at, at);
+  if (!list && lineAbove(view, at)) return true;
+  apply(view, list ?? insertText(value, at, at, "\n"), "input");
   return true;
 };
 
 const plainLine: Command = (view) => {
+  if (view.state.selection.main.empty && lineAbove(view, past(view.state, false, ["opens"]))) return true;
   view.dispatch(view.state.replaceSelection("\n"), { scrollIntoView: true, userEvent: "input" });
   return true;
 };

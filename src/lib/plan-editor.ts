@@ -379,6 +379,7 @@ export function htmlToText(html: string): string {
     node.data = node.parentElement?.closest("pre") ? node.data.replace(/ /g, "\u00a0") : node.data.replace(/\s+/g, " ");
   }
   doc.querySelectorAll("br").forEach((el) => el.replaceWith("\n"));
+  doc.querySelectorAll("td, th").forEach((el) => el.append(" "));
   doc.querySelectorAll("p, div, li, tr, pre, blockquote, h1, h2, h3, h4, h5, h6").forEach((el) => el.append("\n"));
   return (doc.body.textContent ?? "").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim().replace(/\u00a0/g, " ");
 }

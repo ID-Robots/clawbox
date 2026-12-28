@@ -85,6 +85,12 @@ describe("PlanField — the clipboard", () => {
     expect(field().innerHTML).not.toMatch(/pwned|Papyrus|red/);
   });
 
+  it("keeps the cells of a pasted table apart", () => {
+    render(<Harness />);
+    paste({ "text/html": "<table><tr><th>Name</th><th>Price</th></tr><tr><td>Box</td><td>5</td></tr></table>" });
+    expect(planText(field())).toBe("Name Price\nBox 5");
+  });
+
   it("takes the clipboard's own plain words when it has both", () => {
     render(<Harness />);
     paste({ "text/plain": "- plain", "text/html": "<b style='color:red'>styled</b>" });
@@ -196,6 +202,15 @@ describe("PlanField — the keys keep every style whole", () => {
     at("**one**", 5);
     key("Enter");
     expect(planText(field())).toBe("**one**\n");
+  });
+
+  it.each([["## Goal", 3, {}], ["> **said**", 4, {}], ["- one", 2, { shiftKey: true }], ["## Goal", 3, { shiftKey: true }]])("moves %j down whole on a new line before its first word", (line, caret, init) => {
+    render(<Harness />);
+    at(line, caret);
+    key("Enter", init);
+    expect(planText(field())).toBe(`\n${line}`);
+    typePlan(field(), "x");
+    expect(planText(field())).toBe(`\n${line.slice(0, caret)}x${line.slice(caret)}`);
   });
 
   it("types on in the same style on the new line of a split run", () => {
