@@ -344,7 +344,7 @@ describe("each person's own call (TASK-4077)", () => {
     for (const forged of [keyOf(ALICE), "desktop-user-alice", "desktop", "agent:main:main", `${bobs} ${keyOf(ALICE)}`, `${"0".repeat(64)} agent:main:main`]) {
       const asked = end(undefined, forged);
       await pass();
-      expect(asked.answer, forged).toEqual(NO_CALL);
+      expect(asked.answer, forged).toEqual(runtime === "hermes" ? { ended: false, reason: "asker_unknown" } : NO_CALL);
     }
     expect([owners.answer, alices.answer]).toEqual([undefined, undefined]);
   });
@@ -360,16 +360,28 @@ describe("each person's own call (TASK-4077)", () => {
     await pass();
     expect(unclear.answer).toEqual({ ended: false, reason: "asker_unknown" });
     expect([owners.answer, alices.answer]).toEqual([undefined, undefined]);
-    running(alice);
-    end(undefined, "");
-    await pass();
-    expect([owners.answer, alices.answer]).toEqual([undefined, { end: true }]);
-    await over(PHONE);
     // The owner's Telegram has no turn the box can see on Hermes.
     running(...(runtime === "hermes" ? [] : ["agent:main:telegram:direct:1"]));
     end(undefined, "");
     await pass();
-    expect(owners.answer).toEqual({ end: true });
+    expect([owners.answer, alices.answer]).toEqual([{ end: true }, undefined]);
+    person.mockReturnValue(OWNER);
+    await over(LAPTOP);
+    person.mockReturnValue(ALICE);
+    running(alice);
+    end(undefined, "");
+    await pass();
+    expect(alices.answer).toEqual({ end: true });
+  });
+
+  it("on Hermes is not ended on a user's turn alone while the owner is in a call too, who may be the one asking from Telegram", async () => {
+    harness.mockReturnValue("hermes");
+    const { owners, alices } = await both();
+    hermesTurns.mockReturnValue(["desktop-user-alice"]);
+    const asked = end(undefined, "");
+    await pass();
+    expect(asked.answer).toEqual({ ended: false, reason: "asker_unknown" });
+    expect([owners.answer, alices.answer]).toEqual([undefined, undefined]);
   });
 
   it("is not ended when the gateway cannot say who has a turn running, or names nobody", async () => {

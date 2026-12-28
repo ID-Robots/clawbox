@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
-import { endCall, type EndCallAnswer } from "@/lib/call/open-calls";
+import { endCall, hasOpenCall, type EndCallAnswer } from "@/lib/call/open-calls";
 import { chatKeyUser } from "@/lib/chat-scope";
 import { getActiveHarness } from "@/lib/harness";
 import { liveTurnKeys } from "@/lib/harness/hermes-live-turn";
@@ -31,7 +31,8 @@ function provenConversation(named: unknown, bearer: string): string | null {
  * when that is not certain. On OpenClaw the box's plugin names the conversation
  * the tool was called in. Hermes calls tools without a session, so there, and
  * where the plugin did not run, it is whoever has a turn running: the asking
- * one always is. Only the owner's channels on Hermes have none that shows.
+ * one always is. Only the owner's channels on Hermes have none that shows: with
+ * a call of the owner's up, a user's turn there may not be the one that asks.
  */
 async function askerOf(named: unknown, bearer: string): Promise<string | null | undefined> {
   const conversation = provenConversation(named, bearer);
@@ -42,7 +43,7 @@ async function askerOf(named: unknown, bearer: string): Promise<string | null | 
       ? liveTurnKeys().map((turn) => turn.sessionKey)
       : (await gatewayWsActiveSessions({ timeoutMs: ACTIVE_SESSIONS_MS })).sessionKeys;
     const people = [...new Set(keys.map(chatKeyUser))];
-    if (people.length === 1) return people[0];
+    if (people.length === 1) return hermes && people[0] !== null && hasOpenCall(null) ? undefined : people[0];
     return people.length === 0 && hermes ? null : undefined;
   } catch {
     return undefined;
