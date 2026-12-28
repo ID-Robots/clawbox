@@ -25,6 +25,8 @@ const REFUSED_MS = 30_000;
 /** Of several desktops the one used last is asked, so a page says so again when the last word is older than this. */
 const USED_AGAIN_MS = 5_000;
 
+const IN_BACKGROUND: DesktopResult = { ok: false, code: "in_background", message: "The ClawBox desktop went to a browser tab in the background, so nothing was moved." };
+
 export function useDesktopLine({ on, describe, run }: {
   on: boolean;
   /** What this desktop is, in words for the assistant. */
@@ -80,7 +82,8 @@ export function useDesktopLine({ on, describe, run }: {
           // The box hands a command again when it has not heard back: it is done once.
           if (ran?.id !== handed.id) {
             request = null;
-            ran = { id: handed.id, result: await latest.current.run(handed.command) };
+            // The tab may have gone to the background since the box handed it over.
+            ran = { id: handed.id, result: away() ? IN_BACKGROUND : await latest.current.run(handed.command) };
           }
           done = ran;
           return 0;
