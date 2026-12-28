@@ -20,6 +20,7 @@ export async function POST(request: Request) {
   if (!(await hasOwnerSession(request))) return answer({ error: "Only the owner can end the call.", code: "owner_only" }, 403);
   if (!isSameOriginRequest(request)) return answer({ error: "Calls only work from this ClawBox's own pages.", code: "cross_origin" }, 403);
   const read = await readJsonObject(request, 1024);
+  if (!read.ok && read.reason === "too_long") return answer({ error: "The request is too large.", code: "too_large" }, 413);
   const id = read.ok ? read.body.id : null;
   if (!isClawboxAiCallId(id)) return answer({ error: "Invalid call.", code: "bad_request" }, 400);
   const status = await endClawboxAiCall(id);

@@ -10,11 +10,16 @@ const OFFER = "v=0\r\no=- 1 2 IN IP4 192.0.2.7\r\ns=private-sdp\r\nm=audio 9 UDP
 const owner = vi.fn();
 const token = vi.fn();
 const store = new Map<string, unknown>();
+/** A test makes one read of the lock slow. */
+const lockRead = vi.fn(async () => {});
 vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: async () => owner() }));
 vi.mock("@/lib/harness/credentials", () => ({ resolveClawaiEntitlementToken: async () => token() }));
 vi.mock("@/lib/config-store", () => ({
   get: async (key: string) => store.get(key),
-  getKnown: async (key: string) => ({ value: store.get(key), known: true }),
+  getKnown: async (key: string) => {
+    if (key === "ai_cloud_lock") await lockRead();
+    return { value: store.get(key), known: true };
+  },
   set: async (key: string, value: unknown) => { store.set(key, value); },
 }));
 
@@ -59,6 +64,7 @@ beforeEach(() => {
   vi.stubEnv("CLAWBOX_AI_PROXY_URL", `${LIVE_BASE}/`);
   resetClawboxAiLive();
   store.clear();
+  lockRead.mockClear();
   said.length = 0;
   owner.mockReturnValue(true);
   token.mockReturnValue(TOKEN);
@@ -216,6 +222,19 @@ describe("a start", () => {
     expect(service.starts).toHaveLength(1);
   });
 
+  it("does not go out on top of one that was lost while the lock was being read", async () => {
+    let read = () => {};
+    lockRead.mockImplementationOnce(async () => {}).mockImplementationOnce(() => new Promise<void>((resolve) => { read = resolve; }));
+    const slow = start();
+    await pass(0);
+    expect(lockRead).toHaveBeenCalledTimes(2);
+    loseAnswers();
+    expect((await start()).status).toBe(503);
+    read();
+    expect((await (await slow).json()).code).toBe("try_later");
+    expect(service.starts).toHaveLength(1);
+  });
+
   it("goes on being looked for while the service has a call it cannot name yet", async () => {
     service.before = (method) => (method === "POST" ? new Promise(() => {}) : undefined);
     const state = service.state.bind(service);
@@ -336,6 +355,7 @@ describe("an end", () => {
 
   it("takes no address for an id", async () => {
     for (const id of ["../sessions", "lc_1/end?x", "", 7, null]) expect((await end(id)).status).toBe(400);
+    expect((await end("a".repeat(2_000))).status).toBe(413);
     expect((await state("..%2Fx")).status).toBe(400);
     expect(service.requests).toEqual([]);
   });

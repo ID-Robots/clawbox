@@ -263,10 +263,11 @@ export async function startClawboxAiCall(offer: string, gone: AbortSignal): Prom
   if (mine.lostStart) await Promise.race([mine.lostStart, sleep(LOST_START_WAIT_MS)]);
   const token = await boxToken();
   if (!token) return { ok: false, code: "clawai_sign_in" };
-  if (gone.aborted) return { ok: false, code: "try_later" };
-  if (mine.lostStart) return { ok: false, code: "try_later" };
   // Again, after those waits: under the lock not even the offer goes out.
   if (await isCloudAiLocked()) return { ok: false, code: "no_engine" };
+  // Nothing is waited for from here on: another start could go wrong meanwhile.
+  if (gone.aborted) return { ok: false, code: "try_later" };
+  if (mine.lostStart) return { ok: false, code: "try_later" };
   if (mine.starting) return { ok: false, code: "call_active" };
   mine.starting = true;
   let answer: Awaited<ReturnType<typeof ask>> | null;
