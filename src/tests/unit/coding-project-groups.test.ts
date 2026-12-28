@@ -54,6 +54,19 @@ describe("groupWork: one place for each", () => {
     expect(is({ finishSteps: { verdict: "passed" } as never, reviewOf: "run-b" } as never)).toBe(false);
   });
 
+  it("calls a team's work ready by the same rule: over, not merged, not turned down, not older than a week", () => {
+    const is = (more: Record<string, unknown>) => groups({ teams: [team("team-a", more as never)] }).ready.length === 1;
+    expect(is({ status: "done" })).toBe(true);
+    expect(is({ status: "done", finalReview: { verdict: "accepted" } })).toBe(true);
+    expect(is({ status: "done", finalReview: { verdict: "rejected" } })).toBe(false);
+    expect(is({ status: "done", pr: { phase: "merged", number: 7 } })).toBe(false);
+    expect(is({ status: "done", updatedAt: NOW - REVIEW_MS })).toBe(false);
+    // A team that did not finish: only its open pull request is there to look at.
+    expect(is({ status: "failed", pr: { phase: "left_open", number: 7 } })).toBe(true);
+    expect(is({ status: "failed", pr: { phase: "failed", number: 7 } })).toBe(false);
+    expect(is({ status: "failed" })).toBe(false);
+  });
+
   it("keeps everything unfinished under Working, a team's members only in their team", () => {
     const g = groups({
       runs: [run("run-live", { status: "running" }), run("run-queue", { status: "queued" }), run("run-held", { status: "paused" }), run("run-draft", { status: "draft" }), run("run-member", { status: "running", team: { id: "team-a", role: "worker", taskId: "t1" } as never })],
