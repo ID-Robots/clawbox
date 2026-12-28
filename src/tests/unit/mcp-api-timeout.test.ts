@@ -166,6 +166,8 @@ describe("a desktop command nobody heard back about", () => {
   it.each([
     ["no answer in time", async () => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); }, "TIMEOUT"],
     ["an answer that cannot be read", async () => new Response("<html>", { status: 200 }), "ENDPOINT_DOWN"],
+    ["a server error", async () => new Response(JSON.stringify({ error: "Internal error" }), { status: 500 }), "ENDPOINT_DOWN"],
+    ["a server error from in between", async () => new Response("<html>", { status: 502 }), "ENDPOINT_DOWN"],
   ])("%s: says it is not known, and to look before trying again", async (_what, answer, code) => {
     globalThis.fetch = vi.fn(answer) as unknown as typeof fetch;
     const { askDesktop } = await import("../../../mcp/lib/desktop");

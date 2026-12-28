@@ -6,7 +6,7 @@
 // answer is that page's own word (src/lib/desktop-line.ts, desktop-hands.ts).
 
 import { apiPost } from "./api";
-import { ToolError, type ToolErrorCode } from "./errors";
+import { ToolError, type ErrorRule, type ToolErrorCode } from "./errors";
 import { zEnumOf, zOptText, zReqInt } from "./schema";
 import { OPEN_STATES, parsePlace, type ActAnswer, type DesktopCommand, type DesktopLook } from "../../src/lib/desktop-command";
 
@@ -16,6 +16,9 @@ const ACT_TIMEOUT_MS = 15_000;
 const LOOK_FIRST = "Call ui_desktop_state to see how the desktop stands before you try again.";
 /** What is known of a command nobody heard back about: nothing. A retry could do it twice. */
 const NOT_KNOWN = { message: "The desktop's answer did not arrive, so whether it changed is not known.", next: LOOK_FIRST };
+
+/** A server error is no better: the desktop may have moved before the box failed. */
+const FAILED: ErrorRule[] = [500, 502, 503, 504].map((status) => ({ status, code: "ENDPOINT_DOWN", ...NOT_KNOWN }));
 
 const REFUSED: Record<Extract<ActAnswer, { ok: false }>["code"], [ToolErrorCode, string]> = {
   no_desktop: ["NOT_FOUND", "Tell the user to open ClawBox on a screen and ask again. Do not retry before that."],
@@ -39,7 +42,7 @@ export interface DesktopDid {
 
 /** The desktop's answer, or a ToolError with why nothing (or nothing known) happened. */
 export async function askDesktop(command: DesktopCommand): Promise<DesktopDid> {
-  const answer = await apiPost<ActAnswer>("/setup-api/desktop/act", { ...command }, { timeoutMs: ACT_TIMEOUT_MS, onTimeout: NOT_KNOWN, onUnreadable: NOT_KNOWN });
+  const answer = await apiPost<ActAnswer>("/setup-api/desktop/act", { ...command }, { timeoutMs: ACT_TIMEOUT_MS, onTimeout: NOT_KNOWN, onUnreadable: NOT_KNOWN, rules: FAILED });
   if (!answer.ok) {
     const [code, next] = REFUSED[answer.code] ?? REFUSED.not_possible;
     const others = "others" in answer && answer.others.length > 0 ? ` That was on ${answer.desktop}, the desktop used last; also open: ${answer.others.join(", ")}.` : "";
