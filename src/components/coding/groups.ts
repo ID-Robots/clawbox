@@ -62,7 +62,8 @@ export const REVIEW_MS = 7 * 24 * 60 * 60 * 1000;
 
 function runReady(run: Run, now: number): boolean {
   if (!isSettled(run.status) || isBoxOwn(run) || now - (run.completedAt ?? run.startedAt) >= REVIEW_MS || run.pr?.phase === "merged") return false;
-  if (run.pr && run.pr.phase !== "failed") return true;
+  // Without a number none was opened: "blocked" is also a run whose checks failed, or that committed nothing.
+  if (run.pr?.number && run.pr.phase !== "failed") return true;
   if (run.status !== "completed") return false;
   // On its branch and not in the project; else in it, and past the checks it had to pass.
   return run.worktree?.result?.kind === "unmerged" || run.acceptance?.state === "passed" || run.finishSteps?.verdict === "passed";

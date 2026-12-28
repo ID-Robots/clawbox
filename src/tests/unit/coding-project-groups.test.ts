@@ -22,7 +22,7 @@ const ids = (items: readonly { id: string }[]) => items.map((x) => x.id);
 
 describe("groupWork: one place for each", () => {
   it("takes what a question is about out of every other group, and gives it back once it is answered", () => {
-    const r = run("run-a", { pr: { phase: "open" } as never });
+    const r = run("run-a", { pr: { phase: "waiting", number: 7 } as never });
     const open = groups({ runs: [r], decisions: [asked("dec-a", { runId: "run-a" })] });
     expect(ids(open.waiting)).toEqual(["dec-a"]);
     expect(countOf(open)).toEqual({ waiting: 1, ready: 0, working: 0, done: 0 });
@@ -34,12 +34,17 @@ describe("groupWork: one place for each", () => {
 
   it("calls finished work ready only while there is something to look at: not merged, not failed, not older than a week", () => {
     const is = (more: Partial<Run>) => groups({ runs: [run("run-a", more)] }).ready.length === 1;
-    expect(is({ pr: { phase: "open" } as never })).toBe(true);
+    expect(is({ pr: { phase: "waiting", number: 7 } as never })).toBe(true);
     expect(is({ worktree: { result: { kind: "unmerged" } } as never })).toBe(true);
     expect(is({ acceptance: { state: "passed" } as never })).toBe(true);
     expect(is({ finishSteps: { verdict: "passed" } as never })).toBe(true);
     // A failed run whose pull request is open still has something to look at.
-    expect(is({ status: "failed", pr: { phase: "open" } as never })).toBe(true);
+    expect(is({ status: "failed", pr: { phase: "waiting", number: 7 } as never })).toBe(true);
+    expect(is({ status: "failed", pr: { phase: "blocked", number: 7 } as never })).toBe(true);
+    // None was ever opened: its checks failed, or it committed nothing.
+    expect(is({ status: "gave_up", pr: { phase: "blocked", number: null } as never })).toBe(false);
+    expect(is({ pr: { phase: "blocked", number: null } as never })).toBe(false);
+    expect(is({ pr: { phase: "opening", number: null } as never, acceptance: { state: "passed" } as never })).toBe(true);
     expect(is({})).toBe(false);
     expect(is({ status: "failed" })).toBe(false);
     expect(is({ pr: { phase: "merged" } as never })).toBe(false);
