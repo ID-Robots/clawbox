@@ -406,3 +406,47 @@ it("a pause inside a sentence does not break it in two", async () => {
     ["user", "Thank you."],
   ]);
 });
+
+describe("the wish to end the call", () => {
+  const finished = () => events.flatMap((event) => (event.t === "transcript" && event.final ? [[event.role, event.text]] : []));
+
+  it("is told the shell as one finished sentence, once the owner has stopped", async () => {
+    const { connect, engine } = setup();
+    await connect();
+    heard("Close", 1000);
+    await pass(600);
+    heard(" the call.", 1600);
+    await pass(900);
+    expect(finished()).toEqual([]);
+    await pass(200);
+    expect(finished()).toEqual([["user", "Close the call."]]);
+    heard(" Bye", 5000);
+    void engine.stop("hangup");
+    await pass(5_000);
+    expect(finished()).toHaveLength(1);
+  });
+
+  it("is no turn for the assistant when the voice hands it over, before the hang-up or after it", async () => {
+    const { connect, engine } = setup();
+    await connect();
+    heard("Close the call, please.", 1000);
+    delegation("d1");
+    await pass(700);
+    expect(finished()).toEqual([["user", "Close the call, please."]]);
+    heard("Hang up.", 9000);
+    delegation("d2");
+    void engine.stop("hangup");
+    await pass(5_000);
+    expect(turns).toEqual([]);
+    expect(sentOnLine).toEqual([{ type: "session.close" }]);
+  });
+
+  it("in any other words is the assistant's, which has a tool for it", async () => {
+    const { connect } = setup();
+    await connect();
+    heard("I think you may disconnect us now.", 1000);
+    delegation("d1");
+    await pass(1_500);
+    expect(turns.map((turn) => turn.text)).toEqual(["I think you may disconnect us now."]);
+  });
+});

@@ -67,6 +67,12 @@ export interface CallEngine {
   /** How loud the assistant is right now, 0 to 1: the crab moves with it. */
   outputLevel(): number;
   /**
+   * The owner has asked for the end: let a short goodbye be heard. `words` is
+   * for an engine that speaks what it is given. Resolves when it has been
+   * said, or when there will be none; the shell does not wait for long.
+   */
+  goodbye?(words: string): Promise<void>;
+  /**
    * Idempotent. Everything the ENGINE opened is closed before this returns;
    * the promise only covers the goodbye to the other side. Never touches the
    * microphone or the audio element: those are the shell's. `cleared`: the
@@ -97,6 +103,20 @@ export interface CallTurn {
   /** `CallReadiness.clears` when this call was placed. The shell adds it. */
   clears?: number;
 }
+
+/**
+ * What the assistant has to know about a turn that was spoken in a call. Without
+ * it "you may disconnect us" is a chat message like any other, and the answer
+ * was "Disconnecting now" with nothing done (both runtimes, on a board).
+ * OpenClaw takes facts beside the message (`workContext`, at most 128 characters
+ * each, never shown in the chat); Hermes has one prompt and gets them ahead of it.
+ */
+export const SPOKEN_TURN_FACTS = {
+  spoken: "The owner said this aloud in a voice call that is open now. The answer is read out to them.",
+  ending: "Only if the owner asks you to end the call: use the tool call_end (tool_search finds it) first, words do not close it.",
+  goodbye: "A bye is not such a request, it may be meant for somebody in the room: the call stays open. If unsure, ask the owner.",
+} as const;
+export const SPOKEN_TURN_NOTE = "[Said aloud by the owner in a voice call that is open now; the answer is read out. Only if the owner asks you to end the call: use the call_end tool first, words do not close it. A bye is not such a request, it may be meant for somebody in the room: the call stays open. If unsure, ask the owner.]";
 
 /** `acknowledged`: the turn was only accepted; its answer comes over the gateway socket. */
 export type CallTurnAnswer = { acknowledged: true } | { acknowledged: false; text: string };

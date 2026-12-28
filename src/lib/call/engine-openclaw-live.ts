@@ -33,6 +33,8 @@ export const LIVE_SPEAKING_LEVEL = 0.01;
 export const LIVE_LEVEL_POLL_MS = 50;
 /** Quiet for this long is the end of what it said, not a breath. */
 export const LIVE_SPEAKING_HOLD_MS = 400;
+/** Asked to end the call, the voice answers by itself; it has this long to begin. */
+export const LIVE_GOODBYE_LEAD_MS = 1_200;
 /** A provider error does not end a session; one this close to the end explains it. */
 const ERROR_EXPLAINS_MS = 5_000;
 /** How long the goodbye waits for transcript lines still on their way. */
@@ -58,6 +60,20 @@ export function liveErrorCode(message: string, status?: number): CallErrorCode {
   if (/too many/i.test(message) || status === 429) return "busy";
   if (/authentication|unauthori[sz]ed|forbidden/i.test(message) || status === 401 || status === 403) return "auth_failed";
   return "network";
+}
+
+/** The goodbye of a voice whose words the page cannot choose: only waited for, to their end. */
+export function voiceFinished(speaking: () => boolean, stopped: () => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    const since = Date.now();
+    let spoke = false;
+    const timer = setInterval(() => {
+      if (speaking() && !stopped()) { spoke = true; return; }
+      if (!stopped() && !spoke && Date.now() - since < LIVE_GOODBYE_LEAD_MS) return;
+      clearInterval(timer);
+      resolve();
+    }, LIVE_LEVEL_POLL_MS);
+  });
 }
 
 export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngine {
@@ -344,6 +360,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     setMuted() { /* the shell switches the track off, and that is all the provider needs */ },
     interrupt() { /* the provider hears the owner talk over it */ },
     outputLevel: () => (speaking ? loudness : 0),
+    goodbye: () => voiceFinished(() => speaking, () => stopped),
     stop() {
       if (stopping) return stopping;
       stopped = true;

@@ -201,6 +201,7 @@ export const ja: Record<string, string> = {
   "set.health.memoryAbout": "ボックスが遅いときの一番多い原因です。使っていないものを閉じるか、再起動してください。",
   "set.health.disk": "ディスクがほぼいっぱいです",
   "set.health.diskAbout": "「ファイル」で、不要になった大きなファイルを削除してください。",
+  "set.health.noDisk": "ディスクを読み取れませんでした",
   "set.health.heat": "ボックスが熱くなっています",
   "set.health.heatAbout": "冷ますために速度を落としています。風通しをよくしてください。上に物を置かず、周りを空けてください。",
   "set.health.processor": "プロセッサー",

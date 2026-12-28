@@ -10,7 +10,8 @@ import {
   type CallEvent,
   type CallStartOptions,
 } from "./engine";
-import { LIVE_LEVEL_POLL_MS, LIVE_SPEAKING_HOLD_MS, LIVE_SPEAKING_LEVEL } from "./engine-openclaw-live";
+import { asksToEndCall } from "./end-request";
+import { LIVE_LEVEL_POLL_MS, LIVE_SPEAKING_HOLD_MS, LIVE_SPEAKING_LEVEL, voiceFinished } from "./engine-openclaw-live";
 import { askAssistant, withDeadline, type SimpleCallOptions } from "./engine-simple";
 import type { ClawboxAiLive } from "./pick";
 
@@ -110,11 +111,13 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
 
   const runs: Run[] = [];
   let ownerHeardAt = 0;
+  /** Runs out when the owner has said nothing more: the provider sends pieces and never says which one is the last. */
+  let finishedTimer: ReturnType<typeof setTimeout> | null = null;
   /** One turn per delegation, however often it is announced, and one at a time. */
   const taken = new Set<string>();
   let turns: Promise<void> = Promise.resolve();
   /** Each takes its own words as it is announced, however long the turn before it runs. */
-  let words: Promise<string> = Promise.resolve("");
+  let words: Promise<string | null> = Promise.resolve("");
   let waiting = 0;
 
   let live = false;
@@ -158,23 +161,34 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
       last.endMs = endMs;
     } else runs.push({ role, text, at: Date.now(), endMs, sent: 0 });
     emit({ t: "transcript", role, text, final: false });
+    if (role !== "user") return;
+    if (finishedTimer) clearTimeout(finishedTimer);
+    finishedTimer = setTimeout(() => ownerFinished(runs.findLast((run) => run.role === "user")?.text ?? ""), NEW_STRETCH_MS);
   };
 
-  /** What the owner has said since the last request; behind a short one, as a quote, what the voice had said to them. */
-  const takeRequest = (): string => {
+  /** The shell listens for the request to end the call in what is finished. */
+  const ownerFinished = (text: string) => emit({ t: "transcript", role: "user", text: text.trim(), final: true });
+
+  /**
+   * What the owner has said since the last request; behind a short one, as a
+   * quote, what the voice had said to them. Null when it was the wish to end
+   * the call: that is the shell's, and no turn for the assistant.
+   */
+  const takeRequest = (): string | null => {
     const parts = runs.map((run) => {
       const text = run.text.slice(run.sent).replace(/\s+/g, " ").trim();
       run.sent = run.text.length;
       return { role: run.role, text };
     }).filter((part) => part.text);
     const owner = parts.filter((part) => part.role === "user").map((part) => part.text).join(" ");
+    if (asksToEndCall(owner)) { ownerFinished(owner); return null; }
     if (owner.length > NEEDS_CONTEXT_CHARS || !owner) return owner;
     const before = parts.slice(0, parts.findLastIndex((part) => part.role === "user")).filter((part) => part.role === "assistant").at(-1)?.text;
     if (!before) return owner;
     return `> ${before.length > CONTEXT_CHARS ? `…${before.slice(-CONTEXT_CHARS).trimStart()}` : before}\n\n${owner}`;
   };
 
-  const request = async (announcedAt: number): Promise<string> => {
+  const request = async (announcedAt: number): Promise<string | null> => {
     const from = Date.now();
     const unsent = () => runs.some((run) => run.role === "user" && run.text.slice(run.sent).trim());
     for (;;) {
@@ -193,8 +207,8 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     } catch { /* the line has just gone: its own event says so, and the answer is in the chat */ }
   };
 
-  const answer = async (delegationId: string, asked: string) => {
-    if (!call || cleared) return;
+  const answer = async (delegationId: string, asked: string | null) => {
+    if (!call || cleared || asked === null) return;
     // Also for an owner who has hung up since: the voice has already said that it
     // is being done. Nobody waits then, and the answer is in the chat.
     if (!asked) { say(delegationId, NOT_HEARD); return; }
@@ -295,7 +309,8 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   const releaseLine = () => {
     if (levelTimer) clearInterval(levelTimer);
     if (stateTimer) clearInterval(stateTimer);
-    levelTimer = stateTimer = null;
+    if (finishedTimer) clearTimeout(finishedTimer);
+    levelTimer = stateTimer = finishedTimer = null;
     const dc = channel;
     const pc = peer;
     channel = null;
@@ -406,6 +421,7 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     setMuted() { /* the shell switches the track off, and that is all the provider needs */ },
     interrupt() { /* the provider hears the owner talk over it */ },
     outputLevel: () => (speaking ? loudness : 0),
+    goodbye: () => voiceFinished(() => speaking, () => stopped),
     heard: () => runs.map(({ role, text, at }) => ({ role, text: text.trim(), at })).filter((line) => line.text),
     stop(reason) {
       if (stopping) return stopping;

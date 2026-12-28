@@ -11883,6 +11883,15 @@ sys.stdout.write("\n\n" + r["heading"] + "\n\n" + "\n\n".join(r["paragraphs"]) +
     clawbox_agents_append "$CLAWBOX_AGENTS_3D_RULE" "$CLAWBOX_AGENTS_3D_RULE_TEXT" \
       "Appended the 3D-models rule to AGENTS.md" \
       "could not append the 3D-models rule to AGENTS.md"
+
+    # THE CRAB IS NOT THE AGENT (TASK-4068). Told "Crab, go to the right", the
+    # agent looked for a crab in its files, found none, and played one ("scuttles
+    # sideways") without the tool in about one turn in six. Its own marker.
+    CLAWBOX_AGENTS_CRAB_RULE="## The crab on this ClawBox"
+    printf -v CLAWBOX_AGENTS_CRAB_RULE_TEXT '\n\n%s\n\nThe crab (or pet) that walks on the owner'\''s desktop is the mascot, not you. When the owner tells it to go left, right or to the middle, or to stop, in a chat or in a call, do it with `ui_mascot_move` (find it with `tool_search` if it is not among your tools) and say what the tool answered. Never act the move out in words instead.\n' "$CLAWBOX_AGENTS_CRAB_RULE"
+    clawbox_agents_append "$CLAWBOX_AGENTS_CRAB_RULE" "$CLAWBOX_AGENTS_CRAB_RULE_TEXT" \
+      "Appended the crab rule to AGENTS.md" \
+      "could not append the crab rule to AGENTS.md"
   fi
 
   # --- clawbox language re-apply ---
