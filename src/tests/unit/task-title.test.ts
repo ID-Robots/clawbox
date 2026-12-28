@@ -7,7 +7,7 @@
  * copies of a first-line function, none of which knew Markdown.
  */
 import { describe, expect, it } from "vitest";
-import { namedId, readableTitle, readOwnName, readWorkName, taskTitle, workTitle } from "@/lib/task-title";
+import { namedId, namedRun, readableTitle, readOwnName, readWorkName, taskTitle, workTitle } from "@/lib/task-title";
 
 describe("taskTitle", () => {
   it("takes the first non-empty line", () => {
@@ -95,6 +95,19 @@ describe("a name that was written", () => {
     expect(readWorkName({ title: "x".repeat(300) }).title).toHaveLength(80);
     expect(readWorkName({ title: { a: 1 }, subtitle: null })).toEqual({});
     expect(readWorkName(null)).toEqual({});
+  });
+
+  it.each(["GPT-5: faster answers", "COVID-19: opening hours are right", "RTX-4090 - the page names it"])("keeps the name it opens with, which only a brief's tracker key looks like: %j", (title) => {
+    expect(readWorkName({ title })).toEqual({ title });
+  });
+
+  it("is that of the run a check or a second look is about, never the box's instructions", () => {
+    const origin = { task: "TASK-1: build the shop", title: "The shop opens" }, find = (id: string) => (id === "run-a" ? origin : null);
+    for (const about of ["reviewOf", "acceptanceOf", "reviewLoopOf"]) {
+      expect(namedRun({ task: "Automatic review pass.", [about]: "run-a" }, find)).toBe(origin);
+      expect(workTitle(namedRun({ task: "Automatic review pass.", [about]: "run-gone" }, find), 80)).toBe("");
+    }
+    expect(namedRun(origin, find)).toBe(origin);
   });
 
   it("is read off the two lines a run opens with, and only there", () => {

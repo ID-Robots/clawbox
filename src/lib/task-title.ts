@@ -62,12 +62,12 @@ const REFS = [
   "(?<![\\w#-])(?=[0-9]*[a-f])(?=[a-f]*[0-9])[0-9a-f]{7,40}(?![\\w-])",
 ].join("|");
 const ONE_REF = new RegExp(REFS), EVERY_REF = new RegExp(REFS, "g"), LAST_REF = new RegExp(`(?:${REFS})[^\\p{L}\\p{N}]*$`, "u");
-/** Another tracker's key (`ABC-123: …`), only where it opens the line: anywhere else it may be `UTF-16`. */
+/** Another tracker's key (`ABC-123: …`), only where it opens a BRIEF's line: anywhere else it may be `UTF-16`, and in a title somebody wrote `GPT-5: …` is a word of it. */
 const OPENING_KEY = /^[[(]?(?!(?:UTF|ISO|SHA|RFC)-)[A-Z][A-Z0-9]{1,9}-\d+[\])]?\s*(?:[:,–—|]|-\s)\s*/;
 
 /** A line without what only a tracker or git reads, and without the crumbs taking it out leaves. */
-function withoutRefs(line: string): string {
-  const opened = line.replace(OPENING_KEY, "");
+function withoutRefs(line: string, brief = false): string {
+  const opened = brief ? line.replace(OPENING_KEY, "") : line;
   if (opened === line && !ONE_REF.test(line)) return line;
   const bare = opened
     // A bracket holding one goes whole: "(tip a03209764 or newer, after …".
@@ -106,7 +106,7 @@ const LABEL = /^(?:goal|task|title|цел|задача)(?:\s*\([^)]*\))?(?:\s*[:
 export function readableTitle(text: string, max: number): string {
   let spare = "";
   for (const raw of (text ?? "").split("\n")) {
-    const line = unquoted(withoutRefs(withoutRefs(plainLine(raw)).replace(LABEL, "")));
+    const line = unquoted(withoutRefs(withoutRefs(plainLine(raw), true).replace(LABEL, ""), true));
     if (saysSomething(line)) return cut(line, max);
     if (!spare && /[\p{L}\p{N}]/u.test(line)) spare = line;
   }
@@ -116,6 +116,18 @@ export function readableTitle(text: string, max: number): string {
 /** What a run or a team is called: its own title, else one read out of its brief; "" when neither has a word. */
 export function workTitle(work: { title?: string | null; task?: string | null; goal?: string | null }, max: number): string {
   return work.title ? cut(work.title, max) : readableTitle(work.task ?? work.goal ?? "", max);
+}
+
+interface AboutRun { title?: string | null; task?: string | null; subtitle?: string; reviewOf?: string | null; acceptanceOf?: string | null; reviewLoopOf?: string | null }
+
+/**
+ * What a run goes by: itself, or, for one the box started about another (its
+ * second look, its checks, an answer to a review), that other: its own task is
+ * the box's instructions, nobody's words. Where that one is gone, only a title.
+ */
+export function namedRun(run: AboutRun, find: (id: string) => AboutRun | null | undefined): AboutRun {
+  const about = run.reviewOf ?? run.acceptanceOf ?? run.reviewLoopOf;
+  return about ? find(about) ?? { title: run.title, subtitle: run.subtitle } : run;
 }
 
 /** One line of model text as a title: no control or direction marks, no markup, no refs; "" for none. */

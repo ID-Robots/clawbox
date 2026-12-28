@@ -37,7 +37,7 @@ import { hermesStepText } from "@/lib/harness/hermes-live-step";
 import { transcriptKeyIsSafe } from "@/lib/harness/transcript-key";
 import type { WatchedJob } from "@/lib/job-alerts-sources";
 import { staffAgentId } from "@/lib/org-staff-policy";
-import { workTitle } from "@/lib/task-title";
+import { namedRun, workTitle } from "@/lib/task-title";
 
 export type ActivityKind = "chat" | "job" | "coding" | "automation";
 
@@ -238,7 +238,7 @@ export function hermesTurnRows(turns: readonly HermesTurn[], opts: { viewer: Cha
 
 // ── Coding runs and teams ────────────────────────────────────────────────────
 
-export type RunLike = Pick<CodingRun, "id" | "task" | "title" | "status" | "startedAt" | "model" | "requestedModel" | "provider" | "todos" | "progress" | "team">;
+export type RunLike = Pick<CodingRun, "id" | "task" | "title" | "status" | "startedAt" | "model" | "requestedModel" | "provider" | "todos" | "progress" | "team"> & Partial<Pick<CodingRun, "reviewOf" | "acceptanceOf" | "reviewLoopOf">>;
 export type TeamLike = Pick<TeamView, "id" | "goal" | "title" | "status" | "createdAt" | "tasks">;
 
 const LIVE_RUN_STATUSES: ReadonlySet<string> = new Set(["running", "paused", "queued"]);
@@ -275,7 +275,7 @@ export function codingRows(runs: readonly RunLike[] | null, teams: readonly Team
       kind: "coding",
       runtime,
       agent: runAgent(run),
-      title: line(workTitle(run, MAX_TEXT)),
+      title: line(workTitle(namedRun(run, (id) => runs?.find((r) => r.id === id)), MAX_TEXT)),
       state,
       step: state === "running" ? runStep(run) : null,
       startedAt: epochMs(run.startedAt),

@@ -9,7 +9,7 @@ import { verifyAssistantMcpBearer } from "@/lib/mcp-token";
 import { personSession } from "@/lib/owner-session";
 import { ownerOnlyResponse, requireSession } from "@/lib/route-auth";
 import { isSameOriginRequest } from "@/lib/same-origin";
-import { workTitle, type WorkName } from "@/lib/task-title";
+import { namedRun, workTitle, type WorkName } from "@/lib/task-title";
 import type { SessionIdentity } from "@/lib/session-identity";
 
 export const dynamic = "force-dynamic";
@@ -65,7 +65,8 @@ export async function GET(request: Request) {
 
 /** What each entry's run and team are called, by id: the Approvals app has no list of them to look them up in. */
 function namesOf(decisions: readonly DecisionEntry[]): Record<string, WorkName> {
-  return Object.fromEntries(decisions.flatMap((d) => ([[d.runId, d.runId && getRun(d.runId)], [d.teamId, d.teamId && loadBoard(d.teamId)]] as const).flatMap(([id, work]) => {
+  const runOf = (id: string) => { const run = getRun(id); return run && namedRun(run, getRun); };
+  return Object.fromEntries(decisions.flatMap((d) => ([[d.runId, d.runId && runOf(d.runId)], [d.teamId, d.teamId && loadBoard(d.teamId)]] as const).flatMap(([id, work]) => {
     const title = work ? workTitle(work, 80) : "";
     return id && work && title ? [[id, { title, subtitle: work.subtitle }]] : [];
   })));

@@ -182,6 +182,9 @@ describe("coding_agent_run", () => {
     const shape = harness().get("coding_agent_run").shape as Record<string, { description?: string }>;
     expect(shape.title.description).toMatch(/what changes for them\. Plain words, their language; no card, repo, branch or commit ids/);
     expect(shape.subtitle.description).toMatch(/why, or what it is about/);
+    // Cut, never refused, whatever its length: the start is the work.
+    const read = (harness().get("coding_agent_run").shape as Record<string, { parse: (value: unknown) => unknown }>);
+    expect([read.title.parse("x".repeat(5_000)), read.subtitle.parse("y".repeat(5_000)), read.title.parse("")]).toEqual(["x".repeat(200), "y".repeat(300), ""]);
   });
 
   it("sends the call's note id the runtime set as turnNote, and nothing when there is none (TASK-3660 round 6)", async () => {

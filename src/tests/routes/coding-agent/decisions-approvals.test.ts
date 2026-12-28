@@ -163,6 +163,15 @@ describe("listing the approvals", () => {
     expect(body.names).toEqual({ "run-named001": { title: "Login remembers you", subtitle: "Nobody types a password" }, "run-older001": { title: "Fix the login page" } });
   });
 
+  it("calls a check's question by the run it checks, never by the box's instructions (TASK-4089)", async () => {
+    const entry = { id: "dec-open0001", key: "ask:x", kind: "question", reason: "question", params: {}, runId: "run-checker01", teamId: null, taskId: null, projectId: null, ask: "Which one?", unblocks: "", askedBy: "agent", choices: [{ id: "leave", label: "Leave it" }], freeText: true, status: "open", createdAt: NOW, closedAt: null, closedBy: null, note: null, answer: null, applied: null, applyError: null };
+    fs.writeFileSync(path.join(session.root, "data", "coding-decisions.json"), JSON.stringify([entry]));
+    const runs: Record<string, unknown> = { "run-checker01": { task: "Check the work of another run.", acceptanceOf: "run-named001" }, "run-named001": { title: "Login remembers you", subtitle: "Nobody types a password", task: "TASK-1" } };
+    vi.mocked((await import("@/lib/coding-agent")).getRun).mockImplementation((id) => (runs[id] ?? null) as never);
+    const body = await (await get("?approvals=1", "cookie")).json();
+    expect(body.names).toEqual({ "run-checker01": { title: "Login remembers you", subtitle: "Nobody types a password" } });
+  });
+
   it("says what both are called where a question is a run's and its team's (TASK-4089)", async () => {
     const entry = { id: "dec-open0001", key: "ask:x", kind: "question", reason: "question", params: {}, runId: "run-worker001", teamId: "team-shop0001", taskId: "t1", projectId: null, ask: "Which one?", unblocks: "", askedBy: "agent", choices: [{ id: "leave", label: "Leave it" }], freeText: true, status: "open", createdAt: NOW, closedAt: null, closedBy: null, note: null, answer: null, applied: null, applyError: null };
     fs.writeFileSync(path.join(session.root, "data", "coding-decisions.json"), JSON.stringify([entry]));

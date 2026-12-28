@@ -117,6 +117,9 @@ describe("coding_team_run", () => {
     expect(await ok("coding_team_status", { team_id: TEAM.id })).toContain('Title: "People can order online" ("Until now they had to call")');
     const shape = harness().get("coding_team_run").shape as Record<string, { description?: string }>;
     expect(shape.title.description).toMatch(/no card, repo, branch or commit ids/);
+    // Cut, never refused, whatever its length: the start is the work.
+    const read = (harness().get("coding_team_run").shape as Record<string, { parse: (value: unknown) => unknown }>);
+    expect([read.title.parse("x".repeat(5_000)), read.subtitle.parse("y".repeat(5_000)), read.title.parse("")]).toEqual(["x".repeat(200), "y".repeat(300), ""]);
   });
 
   it("posts the goal and the folder, and tells the assistant to stop and check later", async () => {

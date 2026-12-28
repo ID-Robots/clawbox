@@ -262,6 +262,8 @@ describe("coding runs and teams", () => {
   it("calls each by its own title, and by readable words of the brief where it has none (TASK-4089)", () => {
     const rows = codingRows([run({ title: "Login remembers you" }), run({ id: "run-b", task: "TASK-12: fix the login page" })], [team({ title: "People can order online" })], "openclaw");
     expect(rows.map((r) => r.title)).toEqual(["Login remembers you", "fix the login page", "People can order online"]);
+    // A check the box started goes by the run it is about, not by the box's instructions.
+    expect(codingRows([run({ status: "completed", title: "Login remembers you" }), run({ id: "run-c", task: "Check the work of another run.", acceptanceOf: run().id })], [], "openclaw").map((r) => r.title)).toEqual(["Login remembers you"]);
     // Nothing left to read: the app's own word for its kind, not the card and the repository.
     expect(codingRows([run({ task: "TASK-12, repo acme/shop, base origin/main" })], [], "openclaw")[0].title).toBeNull();
   });

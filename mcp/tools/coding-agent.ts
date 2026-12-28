@@ -26,7 +26,7 @@ import { apiGet, apiPost, apiTry } from "../lib/api";
 import { ApiError, classifyError, redact, ToolError, type ErrorRule, type ToolErrorCode } from "../lib/errors";
 import { json, LIST_MAX_CHARS, text, type Ed, type Registrar } from "../lib/register";
 import { z } from "zod";
-import { zBool, zEnumOf, zInt, zOptText, zText, type Shape } from "../lib/schema";
+import { zBool, zCutText, zEnumOf, zInt, zOptText, zText, type Shape } from "../lib/schema";
 import type { McpContext } from "../lib/context";
 // Pure TypeScript, no Node imports — the one status union every consumer
 // derives from, so this payload cannot fall behind the server's record.
@@ -1827,8 +1827,8 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
     "Use for any request to build or fix an app, site, script or tool bigger than one page; don't code it yourself or start servers. A coding session (Codex on openai) works in the background in one folder (project_id or directory); the task must stand alone. Returns a run id at once: say it is running, then STOP; no coding_agent_status until asked. Do not start a second run.",
     {
       task: zText(MAX_TASK_CHARS, "What to build or change, with enough detail to work unattended. Name the files or features involved."),
-      title: zOptText(200, TITLE_DESCRIPTION),
-      subtitle: zOptText(300, SUBTITLE_DESCRIPTION),
+      title: zCutText(200, TITLE_DESCRIPTION),
+      subtitle: zCutText(300, SUBTITLE_DESCRIPTION),
       project_id: zOptText(64, "A code project id from code_project_list, or a multi-folder project from coding_project_folders. Give this OR directory."),
       directory: zOptText(512, "A folder inside the owner's project folder to work in (its name, or its absolute path), when it is not a code project."),
       resume_run_id: zOptText(40, "A finished run's id, e.g. \"run-k3x9q2ab\", to continue that session with this task."),
@@ -3071,8 +3071,8 @@ export function registerCodingTeamTools(reg: Registrar, ctx: Pick<McpContext, "c
     "Hand a LARGER goal with several INDEPENDENT parts to a coding team: a planner splits it, workers do the tasks, a reviewer checks each. Prefer ONE coding_agent_run (cheaper) for one focused change or parts that edit mostly the same files; a one-task plan runs as one run anyway. Workers commit in ONE folder, never open a PR or merge: the box does if the goal asks. Follow it with coding_team_status.",
     {
       goal: zText(MAX_GOAL_CHARS, "What to build or change, as a whole: the outcome and its constraints (a PR or not), not a task list."),
-      title: zOptText(200, TITLE_DESCRIPTION),
-      subtitle: zOptText(300, SUBTITLE_DESCRIPTION),
+      title: zCutText(200, TITLE_DESCRIPTION),
+      subtitle: zCutText(300, SUBTITLE_DESCRIPTION),
       project_id: zOptText(64, "A code project id from code_project_list. Give this OR directory."),
       directory: zOptText(512, "A folder inside the owner's project folder to work in (its name, or its absolute path), when it is not a code project."),
       effort: zEnumOf(OFFERED_EFFORT_LEVELS, TEAM_EFFORT_PARAM_DESCRIPTION).optional(),
