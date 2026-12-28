@@ -39,14 +39,15 @@ interface OpenCall {
 }
 
 const key: unique symbol = Symbol.for("clawbox.open-calls");
-const runtime = globalThis as typeof globalThis & { [key]?: { open: Map<string, OpenCall>; overAt: number | null } };
-// One book for every route's bundle of this module.
-const book = runtime[key] ??= { open: new Map(), overAt: null };
+const runtime = globalThis as typeof globalThis & { [key]?: { open: Map<string, OpenCall>; over: Map<string, number>; overAt: number | null } };
+// One book for every route's bundle of this module. `over`: when each call of the last minute ended.
+const book = runtime[key] ??= { open: new Map(), over: new Map(), overAt: null };
 
 /** Test seam. */
 export function resetOpenCalls(): void {
   for (const call of book.open.values()) call.answer?.(false);
   book.open.clear();
+  book.over.clear();
   book.overAt = null;
 }
 
@@ -69,7 +70,8 @@ export const lastCallOverAt = (): number | null => book.overAt;
 export function holdCall(callId: string, sessionKey: string, signal: AbortSignal, waitMs = CALL_HOLD_MS): Promise<{ end: boolean }> {
   const up = openCalls().length;
   let call = book.open.get(callId);
-  if (signal.aborted || (!call && up >= MAX_OPEN)) return Promise.resolve({ end: false });
+  // Also a request that arrives after its call's last word: a page's two requests may overtake each other.
+  if (signal.aborted || (!call && (up >= MAX_OPEN || book.over.has(callId)))) return Promise.resolve({ end: false });
   if (!call) book.open.set(callId, call = { sessionKey, seenAt: Date.now(), answer: null, endAsked: false, onWord: new Set<(ended: boolean) => void>() });
   // The same page asking again: its earlier request is one nobody reads.
   call.answer?.(false);
@@ -92,6 +94,8 @@ export function holdCall(callId: string, sessionKey: string, signal: AbortSignal
 
 /** The page's word that its call is over: the microphone is off. */
 export function callOver(callId: string): void {
+  for (const [id, at] of book.over) if (Date.now() - at > CALL_JUST_ENDED_MS) book.over.delete(id);
+  book.over.set(callId, Date.now());
   const call = book.open.get(callId);
   if (!call) return;
   book.open.delete(callId);
@@ -132,7 +136,7 @@ export async function endCall(waitMs = CALL_END_WAIT_MS): Promise<EndCallAnswer>
   });
   if (ended) return { ended: true, already: false };
   if (ended === false) return { ended: false, reason: "only_goodbye" };
-  // The assistant now says it did not work: a page that comes back later must not make that untrue.
-  call.endAsked = false;
+  // The assistant now says it did not work: a page that comes back later must not make that untrue. Unless it has asked again meanwhile, and still waits.
+  if (call.onWord.size === 0) call.endAsked = false;
   return { ended: false, reason: "not_confirmed" };
 }

@@ -1943,8 +1943,8 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
   }
   const documentLines = await hermesDocumentPrompt(documentPaths);
 
+  const spokenNote = body.callerSpeaks === true ? spokenTurnNote(typeof body.rangAbout === "string" ? body.rangAbout.slice(0, RING_REASON_MAX) : undefined) : "";
   const promptWithImages = [
-    body.callerSpeaks === true ? spokenTurnNote(typeof body.rangAbout === "string" ? body.rangAbout.slice(0, RING_REASON_MAX) : undefined) : "",
     documentLines,
     extraImages.length ? `${safeMessage}\n\n${extraImages.join("\n")}` : safeMessage,
   ].filter(Boolean).join("\n\n");
@@ -2163,6 +2163,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
       try {
         return await openDashboardTurn({
           text: promptWithImages,
+          ...(spokenNote ? { note: spokenNote } : {}),
           ...(rawModel ? { model: rawModel } : {}),
           ...(wantsProvider ? { provider: rawProvider } : {}),
           ...(reportedUserDefined === undefined ? {} : { providerIsUserDefined: reportedUserDefined }),
@@ -2244,7 +2245,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
 
     // The CLI's argv is built here, beside its one use, rather than before the
     // dashboard is tried: only the fallback reads it.
-    const args = ["chat", "-q", promptWithImages, "-Q"];
+    const args = ["chat", "-q", spokenNote ? `${spokenNote}\n\n${promptWithImages}` : promptWithImages, "-Q"];
     // A member of staff's turn runs on their own profile here too: the CLI's
     // global `--profile`, ahead of the subcommand, where Hermes reads it before
     // anything else (hermes_cli/main.py).

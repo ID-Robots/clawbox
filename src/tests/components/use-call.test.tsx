@@ -538,6 +538,45 @@ describe("asked to end the call", () => {
     expect(liveTracks()).toHaveLength(0);
   });
 
+  it("by a request in other words, though a bye follows it; not by one made long before the bye", async () => {
+    const rig = lined();
+    await rig.press();
+    const said = (role: "user" | "assistant", transcript: string) => act(() => peers[0].event({ type: "turn.done", turn: { role, transcript } }));
+    const asked = () => { let ends: boolean | undefined; act(() => { ends = rig.box.end(); }); return ends; };
+    said("user", "Close the window, please.");
+    said("assistant", "Done.");
+    await pass(31_000);
+    said("user", "Bye, mum!");
+    expect(asked()).toBe(false);
+    said("assistant", "Shall I end the call?");
+    said("user", "Not yet. How is the weather?");
+    said("assistant", "Sunny.");
+    said("user", "You may go ahead and disconnect us.");
+    said("assistant", "Disconnecting now.");
+    await pass(5_000);
+    said("user", "Bye!");
+    expect(asked()).toBe(true);
+    await pass(CALL_GOODBYE_MS + 100);
+    expect(liveTracks()).toHaveLength(0);
+  });
+
+  it("does not take the request back when a goodbye is heard on the way out", async () => {
+    const rig = lined();
+    await rig.press();
+    act(() => {
+      peers[0].event({ type: "turn.done", turn: { role: "user", transcript: "Close the call." } });
+      peers[0].event({ type: "turn.done", turn: { role: "assistant", transcript: "Closing it now." } });
+      peers[0].event({ type: "turn.done", turn: { role: "user", transcript: "Thanks." } });
+      peers[0].event({ type: "turn.done", turn: { role: "assistant", transcript: "Sure." } });
+      peers[0].event({ type: "turn.done", turn: { role: "user", transcript: "Bye, mum!" } });
+    });
+    let ends: boolean | undefined;
+    act(() => { ends = rig.box.end(); });
+    expect(ends).toBe(true);
+    await pass(CALL_GOODBYE_MS + 100);
+    expect(rig.result.current.state.phase).toBe("ended");
+  });
+
   it("while still connecting: at once", async () => {
     autoConnect = false;
     const rig = lined();

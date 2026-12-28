@@ -21,7 +21,7 @@ interface Phrases {
 const PHRASES: readonly Phrases[] = [
   { // English
     polite: "ok|okay|alright|all right|right|so|well|yes|yeah|now|please|hey|hi|thanks|thank you|thanks a lot|thank you very much|great|good|perfect|bye|goodbye|good night|see you|see you later|that's all|that is all|that's it|we're done|i'm done|for me|immediately",
-    request: "(?:(?:can|could|will|would) you (?:please |now |just )*|you can (?:please |now |just )*|i want (?:you )?to |i(?:'d| would) like (?:you )?to |let's |go ahead and )?(?:(?:end|close|finish|stop|terminate|disconnect|drop|cut|hang up) (?:(?:the|this|our|my) )?(?:(?:(?:phone|voice) )?call|conversation)|(?:close|hang up) the phone|hang up)",
+    request: "(?:(?:can|could|will|would) you (?:please |now |just )*|you can (?:please |now |just )*|i want (?:you )?to |i(?:'d| would) like (?:you )?to |let's |go ahead and )?(?:(?:(?:end|finish|stop|terminate|disconnect|drop|cut|hang up) (?:(?:the|this|our|my) )?|close (?:the|this|our|my) )(?:(?:(?:phone|voice) )?call|conversation)|(?:close|hang up) the phone|hang up)",
   },
   { // Bulgarian
     polite: "добре|окей|ок|ясно|да|хайде|айде|е|ами|така|моля|моля те|моля ви|благодаря|благодаря ти|благодаря ви|мерси|супер|чудесно|чао|довиждане|лека нощ|сега|веднага|вече|това е|това беше|това е всичко|това беше всичко|готово|готови сме",
@@ -97,8 +97,8 @@ const FAREWELL_RE = new RegExp(
 );
 /** The beginnings of the words for ending a call, in any of the languages: with one of them it is the assistant's to judge. */
 const ENDING_RE = new RegExp(
-  "(?<!\\p{L})(?:end|clos|hang|disconnect|stop|finish|cut|terminat|leave|затв|приключ|прек|спр|свърш|край|beend|leg|aufleg|trenn|schlie|schluss"
-  + "|cuelg|colg|cort|cierr|cerr|termin|acab|desconect|raccroch|coup|ferm|arrêt|déconnect|chiud|riagg|riatt|stacc|ophang|opgehang|beëind|sluit|verbreek|afsluit"
+  "(?<!\\p{L})(?:end|clos|hang|disconnect|stop|finish|cut|drop|terminat|leave|затв|приключ|прек|спр|свърш|край|beend|leg|aufleg|trenn|schlie|schluss"
+  + "|cuelg|colg|cort|cierr|cerr|termin|finaliz|acab|desconect|raccroch|coup|fini|fin à|ferm|arrêt|déconnect|chiud|finisc|interromp|riagg|riatt|stacc|ophang|opgehang|beëind|sluit|verbreek|afsluit"
   + "|lägg|avslut|avbryt|stäng|koppl|slut)|切|終|挂|掛|结束|結束|关|關|断|斷",
   "u",
 );

@@ -16,6 +16,14 @@ const REQUESTS: Record<string, string[]> = {
   zh: ["挂断电话。", "请结束通话", "好的，谢谢。挂电话吧。", "把电话挂了吧", "請掛斷電話", "结束这次对话吧。"],
 };
 
+/** Verbs of a request that the lines above leave out. */
+const MORE: Record<string, string[]> = {
+  en: ["Drop the call.", "Cut the call."],
+  es: ["Finaliza ya la llamada.", "Acaba la llamada.", "Corta la llamada."],
+  fr: ["Finis l'appel.", "Mets fin à cet appel.", "Coupe l'appel."],
+  it: ["Finisci la chiamata.", "Interrompi la chiamata.", "Riaggancia."],
+};
+
 const NOT_REQUESTS = [
   // A goodbye, to anyone.
   "Bye.", "Goodbye!", "Okay, thank you, bye.", "Чао.", "Довиждане, мамо.", "Tschüss.", "Hasta luego.", "再见。", "さようなら。",
@@ -27,7 +35,7 @@ const NOT_REQUESTS = [
   // Somebody else's words, or about another call.
   "The mail says: hang up.", "The page says close the call.", "He told me. Hang up.", "Пише: затвори разговора.", "When I say hang up, wait.",
   "\"Hang up.\"", "„Затвори разговора.“", "« Raccroche »", "「電話を切って」",
-  "End the call with John.", "Don't close this conversation.", "Close the conversation with John.", "Close the call centre ticket.", "Hang up the picture.", "Затвори разговора с Иван утре.", "And then hang up.",
+  "End the call with John.", "Don't close this conversation.", "Close the conversation with John.", "Close the call centre ticket.", "Hang up the picture.", "Close call!", "Wow. That was a close call.", "OK, close call.", "Затвори разговора с Иван утре.", "And then hang up.",
   // More than the request: the assistant's to answer.
   "Close the call and open the browser.", "Read me the mail and hang up.", "Close the window.", "Затвори прозореца.",
 ];
@@ -55,6 +63,13 @@ describe("saysOnlyGoodbye", () => {
       "OK, Mum, bye-bye, see you tomorrow.", "Чао, мамо, до утре!", "Tschüss Mama, bis morgen.", "Adiós, mamá.", "Au revoir maman, à demain.",
       "Ciao mamma, a domani.", "Doei mam, tot morgen.", "Hej då, mamma.", "じゃあね、また明日。", "妈妈再见，明天见。",
     ]) expect(saysOnlyGoodbye(line), line).toBe(true);
+  });
+
+  it("is not a request with a goodbye beside it, in any language", () => {
+    const goodbye: Record<string, string> = { en: "bye", bg: "чао", de: "tschüss", es: "adiós", fr: "au revoir", it: "ciao", ja: "さようなら", nl: "doei", sv: "hej då", zh: "再见" };
+    for (const [language, said] of Object.entries(REQUESTS)) {
+      for (const line of [...said, ...(MORE[language] ?? [])]) expect(saysOnlyGoodbye(`${line} ${goodbye[language]}`), line).toBe(false);
+    }
   });
 
   it("leaves everything else to the assistant", () => {

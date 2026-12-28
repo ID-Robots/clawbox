@@ -50,6 +50,24 @@ describe("holdCallLine", () => {
     expect(answers).toHaveLength(2);
   });
 
+  it("does not hammer a box that did not take its word that the call goes on", async () => {
+    const hold = doFetch.getMockImplementation()!;
+    const taken: (Response | Error)[] = [new Response("", { status: 502 }), new Error("offline")];
+    doFetch.mockImplementation((url: string, init?: RequestInit) => {
+      const answer = init?.method === "POST" ? taken.shift() : undefined;
+      return answer instanceof Error ? Promise.reject(answer) : answer ? Promise.resolve(answer) : hold(url, init);
+    });
+    holdCallLine(CALL, () => false);
+    for (const asked of [1, 2]) {
+      await pass(20_000);
+      answers[asked - 1](Response.json({ end: true }));
+      await pass(100);
+      expect(answers).toHaveLength(asked);
+      await pass(1_500);
+      expect(answers).toHaveLength(asked + 1);
+    }
+  });
+
   it("holds through a box that fails or answers at once, without hammering it", async () => {
     const end = vi.fn(() => true);
     holdCallLine(CALL, end);
