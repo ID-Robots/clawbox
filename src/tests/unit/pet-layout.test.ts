@@ -3,7 +3,7 @@
 // the pet is allowed to walk on.
 
 import { describe, expect, it } from "vitest";
-import {
+import { eyesClip,
   PET_BODY_PX,
   petFrameMs,
   petFrameTransforms,
@@ -128,21 +128,23 @@ describe("a sleeping pet", () => {
   const WAITING = CODEX_STATE_ROWS.indexOf("waiting");
   const w = 96;
 
-  it("steps only the pack's sleep frames, on the sleep row", () => {
+  it("holds the first of the pack's sleep frames, on the sleep row", () => {
     const layout = petLayout(CRAB, { state: "sleep", facing: "right" });
     expect(layout.rowIndex).toBe(WAITING);
     expect(layout.frames).toBe(6);
-    expect(layout.sequence).toEqual([0, 1, 2]);
-    const frames = petFrameTransforms(layout);
-    expect(frames).toEqual(["translate(0px, 15px)", `translate(${-w}px, 15px)`, `translate(${-2 * w}px, 15px)`]);
-    expect(frames.join()).not.toContain(`translate(${-3 * w}px`);
+    expect(petFrameTransforms(layout)).toEqual(["translate(0px, 15px)"]);
+    expect(petFrameTransforms(petLayout({ ...CRAB, sleepFrames: [2, 1] }, { state: "sleep", facing: "right" }))).toEqual([`translate(${-2 * w}px, 15px)`]);
   });
 
-  it("spreads the row's loop over the frames it sleeps on", () => {
-    const layout = petLayout(CRAB, { state: "sleep", facing: "right" });
-    // Three of six frames at the row's own rate would fidget twice as fast as
-    // the pet breathes awake; a sleep loop keeps the loop's length instead.
-    expect(petFrameMs(layout)).toBe(Math.round(1100 / 3));
+  it("holds a standing pet on one frame, and shuts only our own crab's eyes", () => {
+    const brand = { ...CRAB, brand: true };
+    const standing = petLayout(brand, { state: "idle", facing: "right" });
+    expect(standing.sequence).toEqual([0]);
+    expect(standing.blink?.frame).toBe(3);
+    expect(eyesClip(standing.blink!.eyes, 0.5)).toBe('path("M30 50h15v14h-15zM51 50h15v14h-15z")');
+    expect(petLayout(PET, { state: "idle", facing: "right" })).toMatchObject({ sequence: [0], blink: undefined });
+    expect(petLayout(brand, { state: "waddle", facing: "right" }).blink).toBeUndefined();
+    expect(petLayout(brand, { state: "idle", thinking: true, facing: "right" }).blink).toBeUndefined();
   });
 
   it("holds the row's first frame when the pack declares none", () => {
@@ -161,7 +163,7 @@ describe("a sleeping pet", () => {
   });
 
   it("wakes onto the whole row of whatever comes next", () => {
-    expect(petLayout(CRAB, { state: "idle", facing: "right" }).sequence).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(petLayout(CRAB, { state: "waddle", facing: "right" }).sequence).toEqual([0, 1, 2, 3, 4, 5]);
     // `sass` shares the sleep row, awake: it keeps every frame, blink included.
     const sass = petLayout(CRAB, { state: "sass", facing: "right" });
     expect(sass.rowIndex).toBe(WAITING);

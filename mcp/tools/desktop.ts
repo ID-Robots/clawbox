@@ -6,6 +6,7 @@
 // Hermes' per-server circuit breaker and takes EVERY ClawBox tool offline.
 // STORE_EDITION_RULE below is what turns that 404 into "stop".
 
+import { randomUUID } from "node:crypto";
 import { apiGet, apiPost, CLAWBOX_ROOT } from "../lib/api";
 import { ApiError, ToolError, type ErrorRule } from "../lib/errors";
 import { fitRows } from "../lib/guard";
@@ -13,10 +14,35 @@ import { json, LIST_MAX_CHARS, text, type Registrar } from "../lib/register";
 import { INSTALLED_APP_ID_RE, zBool, zConfirm, zEnumOf, zInstalledAppId, zInt, zOptText, zSlug, zText } from "../lib/schema";
 import { builtInApps, desktopChromeAvailable, openedAppNotice, UNKNOWN_HARNESS_NOTE, type McpContext } from "../lib/context";
 import { HARNESS_ONLY_APP_IDS, isInstalledAppVisible } from "../../src/lib/desktop-app-editions";
+import { MASCOT_ANSWER, MASCOT_MOVE_WAIT_MS, MASCOT_MOVES, type MascotMove, type MascotRefusal } from "../../src/lib/mascot-move";
 import type { InstalledHermesSkill } from "../../src/lib/hermes-skills";
 import { appStyleById, appStyleLabel, DEFAULT_APP_STYLE_ID, resolveAppStyleId, unknownAppStyleMessage } from "../../src/lib/app-styles";
 
 const UI_PICKUP_DELAY_MS = 2_500;
+
+/** What the tool says when the mascot went, and when no desktop could move it. */
+const MASCOT_DONE: Record<MascotMove, string> = {
+  left: "The mascot is on its way to the left end of the desktop.",
+  right: "The mascot is on its way to the right end of the desktop.",
+  middle: "The mascot is on its way to the middle of the desktop.",
+  stop: "The mascot stopped and stands still.",
+};
+const MASCOT_REFUSED: Record<MascotRefusal, [message: string, next: string]> = {
+  hidden: ["The mascot is hidden on this desktop, so it did not move.", "Tell the user. It is shown again in Settings, Appearance (the setting ui_mascot_hidden)."],
+  absent: ["There is no mascot on the open desktop right now, so nothing moved: a docked chat takes its place, a page narrower than 768 px (an upright phone) does not show one, and an egg has not hatched yet.", "Tell the user; do not retry."],
+  held: ["The user is holding the mascot right now, so it did not move.", "Tell the user; try again when they ask."],
+};
+
+/** What the open desktops answered to move `cmd` so far. */
+async function mascotAnswers(cmd: string): Promise<Array<MascotRefusal | "done">> {
+  const body = await apiGet<{ value?: unknown }>("/setup-api/kv", { query: { key: "ui:pending-actions" }, timeoutMs: 5_000 }).catch(() => null);
+  try {
+    const ring = JSON.parse(String(body?.value)) as Array<{ type?: unknown; cmd?: unknown; why: MascotRefusal | "done" }>;
+    return ring.filter((a) => a.type === MASCOT_ANSWER && a.cmd === cmd).map((a) => a.why);
+  } catch {
+    return [];
+  }
+}
 
 /** The `style` argument of the app-making tools (src/lib/app-styles.ts). */
 const zAppStyle = (omitted: string) =>
@@ -400,6 +426,34 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
     async ({ message }: { message: string }) => {
       await pushUiAction({ type: "notify", message });
       return text("Notification shown on the desktop.");
+    },
+  );
+
+  reg.tool(
+    "ui_mascot_move",
+    "Move the desktop mascot (the crab or pet): walk to the left end, the right end or the middle, or stop. Works in a voice call too. To hide or show it, use preferences_set with ui_mascot_hidden.",
+    { to: zEnumOf(MASCOT_MOVES, "left, right, middle, or stop.") },
+    { editions: ["openclaw", "hermes"], readOnly: false, profile: "core" },
+    async ({ to }: { to: MascotMove }) => {
+      const cmd = randomUUID();
+      await pushUiAction({ type: "mascot_move", to, cmd });
+      // Every open desktop answers for its own mascot, and one that moved is
+      // enough — so a "no" still waits for another desktop's "yes".
+      const until = Date.now() + MASCOT_MOVE_WAIT_MS;
+      let refused: MascotRefusal | null = null;
+      while (Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 400));
+        for (const why of await mascotAnswers(cmd)) {
+          if (why === "done") return text(MASCOT_DONE[to]);
+          refused ??= why;
+        }
+      }
+      if (refused) throw new ToolError("CONFLICT", ...MASCOT_REFUSED[refused]);
+      throw new ToolError(
+        "NOT_FOUND",
+        "No open desktop answered, so it is not known whether the mascot moved. The ClawBox desktop is probably not open anywhere, or only in a background tab.",
+        "Tell the user it could not be confirmed. If the desktop is not open, they can open it; try again when they ask.",
+      );
     },
   );
 
