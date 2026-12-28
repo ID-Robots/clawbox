@@ -201,6 +201,8 @@ export async function readClawboxAiLive({ fresh = false, maxAgeMs = Infinity, wa
   const patience = service.live ? waitMs : firstWaitMs;
   const wait = service.since + patience - Date.now();
   if (wait > 0) await Promise.race([loading, sleep(wait)]);
+  // Nothing else can call there: what it had not the last time is still being asked.
+  if (service.loading && !service.live && patience > 0) return null;
   return service.answered ? service.live : null;
 }
 
@@ -263,6 +265,8 @@ export async function startClawboxAiCall(offer: string, gone: AbortSignal): Prom
   if (!token) return { ok: false, code: "clawai_sign_in" };
   if (gone.aborted) return { ok: false, code: "try_later" };
   if (mine.lostStart) return { ok: false, code: "try_later" };
+  // Again, after those waits: under the lock not even the offer goes out.
+  if (await isCloudAiLocked()) return { ok: false, code: "no_engine" };
   if (mine.starting) return { ok: false, code: "call_active" };
   mine.starting = true;
   let answer: Awaited<ReturnType<typeof ask>> | null;

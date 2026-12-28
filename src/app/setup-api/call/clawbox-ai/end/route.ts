@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { readJsonObject } from "@/lib/bounded-json";
 import { endClawboxAiCall, isClawboxAiCallId } from "@/lib/call/clawbox-ai-live";
 import { hasOwnerSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
@@ -18,8 +19,9 @@ function answer(body: object, status: number) {
 export async function POST(request: Request) {
   if (!(await hasOwnerSession(request))) return answer({ error: "Only the owner can end the call.", code: "owner_only" }, 403);
   if (!isSameOriginRequest(request)) return answer({ error: "Calls only work from this ClawBox's own pages.", code: "cross_origin" }, 403);
-  const body = (await request.json().catch(() => null)) as { id?: unknown } | null;
-  if (!isClawboxAiCallId(body?.id)) return answer({ error: "Invalid call.", code: "bad_request" }, 400);
-  const status = await endClawboxAiCall(body.id);
+  const read = await readJsonObject(request, 1024);
+  const id = read.ok ? read.body.id : null;
+  if (!isClawboxAiCallId(id)) return answer({ error: "Invalid call.", code: "bad_request" }, 400);
+  const status = await endClawboxAiCall(id);
   return answer({ status }, status === "ended" ? 200 : 202);
 }

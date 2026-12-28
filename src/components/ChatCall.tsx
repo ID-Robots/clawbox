@@ -13,6 +13,7 @@ import { readCaptureAvailability } from "@/lib/chat-voice-input";
 import type { ChatMessage } from "@/lib/chat-history-cache";
 import type { HarnessAdapter, TurnRequest } from "@/lib/harness/transport";
 import { useTr } from "@/lib/i18n-floor";
+import { CALL_SETTINGS_CHANGED_EVENT } from "@/lib/ui-events";
 
 /**
  * "Call your assistant", as a chat uses it: a button for its composer, the view
@@ -140,6 +141,8 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
       setEnded((prev) => [...prev, { ...call, name: calledRef.current }]);
       if (optionsRef.current.sessionKey() === call.sessionKey) optionsRef.current.scrollToBottom();
     },
+    // Its minutes are fewer now, on every button and in Settings.
+    onClosed: (engine) => { if (engine === "clawbox-ai-live") window.dispatchEvent(new Event(CALL_SETTINGS_CHANGED_EVENT)); },
   }), []);
 
   const call = useCall({

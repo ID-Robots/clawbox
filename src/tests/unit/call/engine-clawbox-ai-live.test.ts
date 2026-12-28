@@ -191,6 +191,15 @@ describe("the end", () => {
   });
 });
 
+it("hangs up by itself once the box is local-only", async () => {
+  const { connect } = setup();
+  stateAnswer = () => left(5); // near its end: not what is said then
+  await connect();
+  stateAnswer = () => Response.json({ live: null, locked: true });
+  await pass(15_000);
+  expect(events.at(-1)).toEqual({ t: "closed" });
+});
+
 describe("a delegation", () => {
   it("is one turn in the call's own chat, in the owner's words, and its answer is spoken back", async () => {
     const { connect, settled } = setup();

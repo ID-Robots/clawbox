@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import {
   CallCrab,
   CallCrabButton,
+  CallLastMinute,
   CallMotion,
   CallRoundButton,
   CallTimer,
@@ -111,6 +112,7 @@ export default function CallScreen({ call, name }: CallViewProps) {
     return createPortal(
       <div key="bar" data-testid="call-bar" role="region" aria-label={tr("call.with", "Call with {name}", { name })} style={BAR}>
         <CallMotion />
+        <CallLastMinute call={call} />
         <button ref={restoreRef} type="button" onClick={() => call.setMinimised(false)} aria-label={tr("call.restore", "Back to the call")} className="call-focus" data-testid="call-restore"
           style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 10, minHeight: 44, padding: 0, border: "none", background: "none", color: "inherit", textAlign: "left", cursor: "pointer" }}>
           <CallCrab call={call} size={36} />
@@ -151,6 +153,7 @@ export default function CallScreen({ call, name }: CallViewProps) {
       }}
     >
       <CallMotion />
+      <CallLastMinute call={call} />
       {/* Three soft lights in the box's own colours, drifting under the call.
           Gradients that fade by themselves, moved by transform alone: no blur
           filter, which a small GPU pays for on every frame. */}

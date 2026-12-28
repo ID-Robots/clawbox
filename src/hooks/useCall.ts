@@ -61,6 +61,8 @@ export interface CallHost {
   /** A turn the call sent has settled in `sessionKey`. */
   onTurnSettled?(sessionKey: string): void;
   onEnded(call: EndedCall): void;
+  /** The other side has heard that the call is over. */
+  onClosed?(engine: CallEngineId): void;
 }
 
 export interface UseCallOptions {
@@ -173,7 +175,7 @@ export function useCall(options: UseCallOptions): CallControls {
     // then the goodbye to the gateway, which `stop` sends and nothing waits for.
     for (const track of call.mic?.getTracks() ?? []) track.stop();
     const failed = "code" in how;
-    void call.engine?.stop(failed ? "error" : how.cleared ? "cleared" : how.reason === "pagehide" ? "pagehide" : "hangup").catch(() => {});
+    void call.engine?.stop(failed ? "error" : how.cleared ? "cleared" : how.reason === "pagehide" ? "pagehide" : "hangup").catch(() => {}).then(() => optionsRef.current.host.onClosed?.(call.engineId));
     call.abort.abort();
     for (const cleanup of call.cleanups) cleanup();
     call.output.pause();

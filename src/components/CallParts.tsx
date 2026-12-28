@@ -69,6 +69,16 @@ export function useCallTimeLeft({ state, secondsLeft }: Pick<CallControls, "stat
   return secondsLeft === null || !isCallLive(state.phase) ? null : minutesLeft(secondsLeft);
 }
 
+/** Said to who cannot see it, once: that the last minute has begun. */
+export function CallLastMinute({ call }: { call: Pick<CallControls, "state" | "secondsLeft"> }) {
+  const timeLeft = useCallTimeLeft(call);
+  return (
+    <span aria-live="polite" data-testid="call-last-minute" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clipPath: "inset(50%)" }}>
+      {call.secondsLeft !== null && call.secondsLeft < 60 ? timeLeft : null}
+    </span>
+  );
+}
+
 /** What the call is doing, in a word or two. */
 export function useCallStatus({ state, sayHello }: Pick<CallControls, "state" | "sayHello">): string {
   const tr = useTr();

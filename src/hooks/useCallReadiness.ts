@@ -62,8 +62,8 @@ export function useCallReadiness({ enabled, sessionKey }: { enabled: boolean; se
           : answer;
         return { key: sessionKey, readiness };
       });
-      // ClawBox AI had not answered yet: what it has may still change the engine, or the minutes shown.
-      if ((!answer || answer.pending || answer.clawboxAi === null) && ++tries < PENDING_TRIES) retry = setTimeout(() => void load(false), PENDING_RETRY_MS);
+      // ClawBox AI had not answered yet, or still has a call open: what it has may still change the engine, or the minutes shown.
+      if ((!answer || answer.pending || answer.clawboxAi === null || answer.clawboxAi?.reason === "call_active") && ++tries < PENDING_TRIES) retry = setTimeout(() => void load(false), PENDING_RETRY_MS);
     };
     void load(false);
     const reread = () => { tries = 0; void load(true); };

@@ -59,7 +59,9 @@ export default function CallSettings() {
 
   const engineName = (id: CallEnginePreference) =>
     id === "auto" ? tr("call.engine.auto", "Automatic") : tr(...CALL_ENGINE_NAMES[id]);
-  const engine = picked.engine ?? readiness?.preference ?? "auto";
+  const saved = picked.engine ?? readiness?.preference ?? "auto";
+  // Kept for later under the local-only lock, but no choice there: calls are simple ones.
+  const engine = readiness?.locked && saved === "clawbox-ai-live" ? "simple" : saved;
   const clawboxAi = readiness?.clawboxAi;
   // GPT-Live is OpenClaw's: on Hermes the choice would be one that can never work.
   // Calls through ClawBox AI are a choice while the service has one to give, or once they are the owner's.

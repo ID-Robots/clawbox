@@ -105,6 +105,8 @@ export interface CallReadiness {
   available: { "openclaw-live": boolean; simple: boolean };
   /** Whether live calls through ChatGPT can exist here at all: OpenClaw only. */
   liveSupported: boolean;
+  /** Under the local-only lock: calls are simple ones, whatever the choice. */
+  locked?: boolean;
   /** Live calls through ClawBox AI, on a box whose service has them; null while it is being asked. */
   clawboxAi?: ClawboxAiLive | null;
   /** The assistant's own name, or null when it has none. */

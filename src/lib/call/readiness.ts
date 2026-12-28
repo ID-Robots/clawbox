@@ -193,6 +193,7 @@ export async function readCallReadiness(
     voice: settings.voice,
     available: { "openclaw-live": live === "ready", simple: canTranscribe && speaks },
     liveSupported,
+    ...(locked ? { locked } : {}),
     ...(clawboxAi === undefined ? {} : { clawboxAi }),
     assistantName: facts?.assistantName ?? null,
     ...(harness === "hermes" ? { clears: transcriptClears(sessionKey) } : {}),

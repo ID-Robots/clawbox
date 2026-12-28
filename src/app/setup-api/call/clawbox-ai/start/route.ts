@@ -16,6 +16,7 @@ const STATUS: Partial<Record<CallErrorCode, number>> = {
   limit: 429,
   limit_reached: 429,
   call_active: 409,
+  no_engine: 409,
   clawai_sign_in: 403,
   email_unconfirmed: 403,
 };

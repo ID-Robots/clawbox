@@ -1,7 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import CallCard from "@/components/CallCard";
 import CallSettings from "@/components/CallSettings";
 import { CallButton, placeEndedCalls, useChatCall, type ChatCallOptions } from "@/components/ChatCall";
+import type { CallControls } from "@/hooks/useCall";
+import { IDLE_CALL } from "@/lib/call/call-state";
 import type { CallReadiness } from "@/lib/call/pick";
 import { callLinesFromHistory, type EndedCall } from "@/lib/call/ended-call";
 import type { CallEngine } from "@/lib/call/engine";
@@ -263,11 +266,14 @@ describe.each([["phone", true], ["desktop", false]])("a live call through ClawBo
     await act(async () => { connect?.(); });
     await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Say hello"));
     await waitFor(() => expect(screen.getByTestId("call-time-left").textContent).toBe("12 min left"));
+    expect(screen.getByTestId("call-last-minute").textContent).toBe("");
+    readiness = { ...LIVE, clawboxAi: { ...LIVE.clawboxAi!, planSeconds: 700, nextCallSeconds: 700 } };
     fireEvent.click(screen.getByTestId("call-end"));
     expect(screen.queryByTestId("call-time-left")).toBeNull();
     await waitFor(() => expect(sent.filter((path) => path === "end")).toHaveLength(1));
     expect(sent.filter((path) => path === "start")).toHaveLength(1);
     expect((await screen.findByTestId("call-ended-card")).textContent).toContain("Live call (ClawBox AI)");
+    await waitFor(() => expect(screen.getByTestId("chat-call").title).toBe("Call Nova · 11 min left"));
   });
 
   it("says so in the last minute", async () => {
@@ -275,6 +281,7 @@ describe.each([["phone", true], ["desktop", false]])("a live call through ClawBo
     const chat = mountChat();
     await chat.call();
     await waitFor(() => expect(screen.getByTestId("call-time-left").textContent).toBe("Less than a minute left"));
+    expect(screen.getByTestId("call-last-minute").textContent).toBe("Less than a minute left");
   });
 
   it.each([
@@ -385,6 +392,26 @@ describe("the desktop card, dragged", () => {
     const card = screen.getByTestId("call-card");
     expect([card.style.left, card.style.top]).toEqual(["100px", top]);
   });
+});
+
+it("the desktop card stays in the window when the line with the minutes makes it taller", async () => {
+  vi.stubGlobal("innerWidth", 1000);
+  vi.stubGlobal("innerHeight", 800);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(300);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return this.querySelector('[data-testid="call-time-left"]') ? 220 : 200; });
+  const call: CallControls = {
+    state: { ...IDLE_CALL, phase: "listening" }, engine: "clawbox-ai-live", fullDuplex: true, sayHello: false, secondsLeft: null, failure: null,
+    dismissFailure() {}, start() {}, hangUp() {}, hangUpIn() {}, toggleMute() {}, setMinimised() {}, interrupt() {}, outputLevel: () => 0, output: () => null,
+  };
+  const { rerender } = render(<CallCard call={call} name="Nova" />);
+  const card = screen.getByTestId("call-card");
+  fireEvent.pointerDown(card, { button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+  fireEvent.pointerMove(card, { pointerId: 1, clientX: 100, clientY: 790 });
+  fireEvent.pointerUp(card, { pointerId: 1 });
+  expect(card.style.top).toBe("600px");
+  rerender(<CallCard call={{ ...call, secondsLeft: 700 }} name="Nova" />);
+  expect(card.style.top).toBe("580px");
+  vi.restoreAllMocks();
 });
 
 describe("the phone's buttons", () => {
@@ -729,6 +756,15 @@ describe("Settings → Voice → Calls", () => {
       expect(values()).toEqual(["auto", "openclaw-live", "simple"]);
       today.unmount();
     }
+  });
+
+  it("does not show a saved ClawBox AI choice as one while the box is local-only", async () => {
+    readiness = { engine: "simple", preference: "clawbox-ai-live", locked: true };
+    render(<CallSettings />);
+    await waitFor(() => expect(screen.getByTestId("call-readiness").textContent).toContain("Simple call"));
+    const select = screen.getByTestId("call-engine") as HTMLSelectElement;
+    expect([select.value, [...select.options].map((option) => option.value)]).toEqual(["simple", ["auto", "openclaw-live", "simple"]]);
+    expect(document.body.textContent).not.toContain("ClawBox AI");
   });
 
   it("does not offer the live call where it can never work", async () => {

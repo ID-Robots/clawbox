@@ -203,6 +203,19 @@ describe("a start", () => {
     expect(service.ends).toEqual([]);
   });
 
+  it("that waited for a lost one does not go out once the owner has turned the local-only lock on", async () => {
+    const back = loseAnswers();
+    expect((await start()).status).toBe(503);
+    const again = start();
+    await pass(1_000);
+    store.set("ai_cloud_lock", true);
+    back();
+    await pass(5_000);
+    const res = await again;
+    expect([res.status, (await res.json()).code]).toEqual([409, "no_engine"]);
+    expect(service.starts).toHaveLength(1);
+  });
+
   it("goes on being looked for while the service has a call it cannot name yet", async () => {
     service.before = (method) => (method === "POST" ? new Promise(() => {}) : undefined);
     const state = service.state.bind(service);
@@ -306,6 +319,7 @@ describe("an end", () => {
     const id = await open();
     await state(id);
     store.set("ai_cloud_lock", true);
+    expect(await (await state(id)).json()).toEqual({ live: null, locked: true }); // the page hangs up on it
     await pass(5_000);
     expect(service.call).toBeNull();
   });

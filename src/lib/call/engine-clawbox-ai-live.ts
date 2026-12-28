@@ -272,8 +272,9 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
       try {
         const res = await doFetch(`${CLAWBOX_AI_CALL_PATH}/state?call=${encodeURIComponent(id)}`, { cache: "no-store", signal: limit.signal });
         if (!res.ok) throw new Error(String(res.status));
-        const state = ((await res.json()) as { live?: ClawboxAiLive | null }).live;
+        const { live: state, locked } = (await res.json()) as { live?: ClawboxAiLive | null; locked?: boolean };
         reachedAt = Date.now();
+        if (locked) { left = null; closedByProvider(); return; }
         if (state?.call?.id === id) {
           running = true;
           left = state.call.capped ? null : { seconds: state.call.secondsLeft, at: reachedAt };
@@ -421,6 +422,6 @@ const START_CODES: readonly CallErrorCode[] = ["limit", "limit_reached", "call_a
 
 /** The box's own words for a refused start; its other codes are the page's own doing, or the owner's other choice. */
 function startErrorCode(code: unknown): CallErrorCode {
-  if (code === "engine_off" || code === "cloud_ai_locked") return "no_engine";
+  if (code === "engine_off" || code === "cloud_ai_locked" || code === "no_engine") return "no_engine";
   return START_CODES.find((known) => known === code) ?? "try_later";
 }

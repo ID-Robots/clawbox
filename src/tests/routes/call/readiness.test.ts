@@ -328,6 +328,14 @@ describe("live calls through ClawBox AI", () => {
     expect(await (await ask("sessionKey=agent%3Amain%3Amain&fresh=1")).json()).toMatchObject({ engine: "clawbox-ai-live" });
   });
 
+  it("are still being asked for, not absent, while a service that was in trouble takes longer than the wait", async () => {
+    store.set("call_engine", "clawbox-ai-live");
+    service.before = () => { throw new Error("down"); };
+    expect(await settled()).toMatchObject({ engine: null, reason: "try_later" });
+    service.before = () => new Promise((resolve) => { setTimeout(resolve, 1_200); });
+    expect(await (await ask("sessionKey=agent%3Amain%3Amain&fresh=1")).json()).toMatchObject({ engine: null, reason: null, pending: true, clawboxAi: null });
+  });
+
   it("keep the owner's choice, and say why it cannot be used", async () => {
     store.set("call_engine", "clawbox-ai-live");
     expect(await settled()).toMatchObject({ engine: "clawbox-ai-live" }); // also with ChatGPT ready
