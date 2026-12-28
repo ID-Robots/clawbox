@@ -15173,6 +15173,10 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
   a.chain = { runId: finished.id, review: verdict };
   a.checkout = checkout ? { path: checkout.path, project: checkout.project } : copy ? { path: copy, project: origin.directory } : null;
   persist(true);
+  // The files the run was given (TASK-4087), its record's and any its folder
+  // holds since: the checker's own staging copies each, and one that is gone by
+  // now is said in the checker's first turn (runInputsNote).
+  const given = [...new Set([...(origin.inputs?.files ?? []), ...listRunInputs(origin.id)].map((f) => f.name))];
   try {
     const checker = await startRun({
       task: checkerTask({
@@ -15184,10 +15188,12 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
         diff,
         base: origin.headAtStart,
         askOutside: true,
+        given: { files: given, refused: (origin.inputs?.refused ?? []).map((r) => r.name) },
         place: checkout
           ? { folder: checkout.path, checkout: { branch: checkout.branch, project: checkout.project } }
           : copy ? { folder: copy, checkout: null, copyOf: origin.directory } : { folder: origin.directory, checkout: null },
       }),
+      ...(given.length ? { inputs: given.map((name) => path.join(runInputsDir(origin.id), name)) } : {}),
       directory: checkout?.path ?? copy ?? origin.directory,
       // In the run's own folder it only reads: no shell that could write there.
       ...(checkout || copy ? {} : { readOnly: true }),

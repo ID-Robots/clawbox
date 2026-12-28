@@ -3994,7 +3994,7 @@ async function reviewIn(
     const here = (text: string) => toFolderPaths(text, board.directory, shell?.folder ?? board.directory);
     const checks = listed.map((c) => ({ ...c, text: here(c.text) }));
     const review = () => checker
-      ? checkerTask({ runId: opts.workerRunId ?? task.task_id, task: here(task.task_description), checks, files: work.files, place: { folder: checker.folder, checkout: checker.shell ? { branch: checker.shell.branch, project: checker.shell.project } : null } })
+      ? checkerTask({ runId: opts.workerRunId ?? task.task_id, task: here(task.task_description), checks, files: work.files, given: { files: inputNames(board.inputs ?? []), refused: [] }, place: { folder: checker.folder, checkout: checker.shell ? { branch: checker.shell.branch, project: checker.shell.project } : null } })
       : reviewerTask({ taskId: task.task_id, description: here(task.task_description), files: work.files, strayed: work.strayed, report: here(work.report), goal: board.goal, checkout: shell, ...(checks.length ? { checks } : {}) });
     const asked = (base: string) => (checks.length ? withReviewChecks(base, shell !== null) : base);
     const brief = checker

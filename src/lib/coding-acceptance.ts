@@ -65,7 +65,7 @@ export const MAX_CHECK_TEXT_CHARS = 300;
 export const MAX_EVIDENCE_CHARS = 600;
 /** A note on the record (why it was not checked, the round hook's detail). */
 export const MAX_ACCEPTANCE_NOTE_CHARS = 300;
-/** How much of the run's own task the checker is quoted, for context. */
+/** How much of the run's own task the checker is quoted; the files it was given are read whole (`given`). */
 export const MAX_CHECKER_TASK_QUOTE_CHARS = 4_000;
 /** How many changed files the checker is told about by name; the rest are counted. */
 export const MAX_CHECKER_FILES = 40;
@@ -591,6 +591,8 @@ export function checkerTask(input: {
   base?: string | null;
   /** Ask for the changes no check covers (`outside`): a single run's checker, not a team's. */
   askOutside?: boolean;
+  /** The files the run was given (TASK-4087), by the names they have in the checker's own inputs folder, and those the run itself was refused. */
+  given?: { files: readonly string[]; refused: readonly string[] };
 }): string {
   const task = input.task.trim();
   const quoted = task.length > MAX_CHECKER_TASK_QUOTE_CHARS ? `${task.slice(0, MAX_CHECKER_TASK_QUOTE_CHARS - 1)}…` : task;
@@ -611,6 +613,7 @@ export function checkerTask(input: {
     ...(input.base ? [`the same command gives the same errors on the commit the run started from, ${input.base} (${checkout ? `git checkout --detach ${input.base} in your folder, run it, then git checkout -` : `mkdir start-commit && git -C '${copyOf}' archive ${input.base} | tar -x -C start-commit in your folder, and run it there`})`] : []),
     "a package the run's change did not bring in is missing from the linked node_modules, or a tool refuses it because it is a link out of your folder",
   ].join("; or ");
+  const given = input.given ?? { files: [], refused: [] };
   return [
     `Acceptance check of ${input.runId}. Check each of these against the finished work and answer with the JSON object your brief describes:`,
     listLines(input.checks),
@@ -625,7 +628,9 @@ export function checkerTask(input: {
     ...(diffText ? [`The run's final diff, its review pass's changes included (git diff ${diff!.base}):\n${diffText}`] : []),
     // Asked here, not in CHECKER_BRIEF: a team's checker is known by that brief's exact words.
     ...(input.askOutside ? [`In the same JSON object, add "outside": [{"file": "path", "change": "what it changes"}] naming the changes in these files that none of the checks covers, a review pass's change included — at most ${MAX_OUTSIDE} entries, the most important first, and [] when every change is covered. The project's favicon.png and favicon.ico are drawn by this device, not by the run: leave them out.`] : []),
-    `The run's task, for context only:\n${quoted}`,
+    ...(given.files.length ? [`The run was given these files: ${given.files.join(", ")}. They are in your $CLAWBOX_RUN_INPUTS_DIR: read them before you judge — with the task below they are the statement of the work. One that is not there is no fault of the run: say so in the evidence.`] : []),
+    ...(given.refused.length ? [`The device could not hand the run ${given.refused.join(", ")}: what only that file says is no fault of the run either.`] : []),
+    `The run's task${quoted === task ? "" : `, its first ${MAX_CHECKER_TASK_QUOTE_CHARS} characters`}:\n${quoted}`,
   ].join("\n\n");
 }
 

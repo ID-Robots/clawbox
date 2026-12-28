@@ -1449,6 +1449,37 @@ describe("a list the caller GAVE", () => {
   });
 });
 
+describe("the files the run was given (TASK-4087)", () => {
+  /** The checker's turn `n` lists its inputs folder, and prints what is in it. */
+  const checkerReadsInputs = (n: number) => fs.writeFileSync(path.join(base, `checker-${n}.sh`), `(cd "$CLAWBOX_RUN_INPUTS_DIR" && for f in *; do echo "$f=$(cat "$f")"; done) > ${JSON.stringify(path.join(base, `checker-${n}.inputs`))}\n`);
+  const readBy = (n: number) => fs.readFileSync(path.join(base, `checker-${n}.inputs`), "utf-8").trim().split("\n");
+
+  it("are its checker's too, in every round, and it is told to read them; one that cannot be handed over is said, and fails nothing", async () => {
+    const shared = path.join(root, "data", "coding-agent-inputs", "shared");
+    fs.mkdirSync(shared, { recursive: true });
+    fs.writeFileSync(path.join(shared, "BRIEF.md"), "the whole brief");
+    fs.writeFileSync(path.join(shared, "rules.md"), "the rules");
+    for (const n of [1, 2]) checkerReadsInputs(n);
+    checkerAnswers(1, { c1: "pass", c2: "fail" });
+    checkerAnswers(2, { c1: "pass", c2: "pass" });
+    // Gone from the run's own folder before the second look.
+    builderDoes(2, 'rm "$CLAWBOX_RUN_INPUTS_DIR/rules.md"\n');
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "agent", acceptance: GIVEN, inputs: ["BRIEF.md", "rules.md", "never-there.png"].map((f) => path.join(shared, f)) });
+    const run = await settledForGood(started.id);
+
+    expect(run).toMatchObject({ status: "completed", acceptance: { state: "passed", rounds: 2 } });
+    const [first, second] = checkerTurns();
+    expect(readBy(1)).toEqual(["BRIEF.md=the whole brief", "rules.md=the rules"]);
+    expect(first.stdin).toContain("The run was given these files: BRIEF.md, rules.md.");
+    expect(first.stdin).toContain("They are in your $CLAWBOX_RUN_INPUTS_DIR: read them before you judge");
+    // What the run itself was never handed is no gap in its work.
+    expect(first.stdin).toContain("The device could not hand the run never-there.png");
+    expect(readBy(2)).toEqual(["BRIEF.md=the whole brief"]);
+    expect(second.stdin).toContain("The run was given these files: BRIEF.md, rules.md.");
+    expect(second.stdin).toContain("the device could not hand over rules.md (not_a_file)");
+  });
+});
+
 describe("a failure the run did not cause (TASK-4084)", () => {
   it("the checker is told the commit the run started from, to show it on, though the run left no diff", async () => {
     initGitRepo(projectDir);
@@ -2582,6 +2613,18 @@ describe("a check a restart cut in two", () => {
     expect(run.fixRounds).toMatchObject({ used: 1, max: 2, bySource: { checker: 1 }, stop: null });
     expect(run.acceptance).toMatchObject({ state: "passed", fixRounds: 1 });
     expect(run.progress.filter((p) => /^Fix round \d+ of 2 \(checker\)$/.test(p))).toEqual(["Fix round 1 of 2 (checker)"]);
+  });
+
+  it("hands the run's given files to the checker that looks again after the restart (TASK-4087)", async () => {
+    const id = await restartAtFailedVerdict(2, (r) => {
+      const dir = path.join(root, "data", "coding-agent-inputs", r.id as string);
+      fs.writeFileSync(path.join(dir, "BRIEF.md"), "the whole brief");
+      return { ...r, inputs: { ...(r.inputs as object), files: [{ name: "BRIEF.md", bytes: 15 }] } };
+    });
+    await vi.waitFor(() => expect(lib.getRun(id)?.acceptance?.state).toBe("passed"), { timeout: 30_000, interval: 20 });
+    const run = await settledForGood(id);
+    expect(lib.getRun(run.acceptance!.checkerRunId!)?.inputs?.files).toEqual([{ name: "BRIEF.md", bytes: 15 }]);
+    expect(checkerTurns()[1].stdin).toContain("The run was given these files: BRIEF.md.");
   });
 
   it("never counts a round twice: one the cap counted before the restart is the round handed back", async () => {

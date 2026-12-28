@@ -265,6 +265,21 @@ describe("what the builder and the checker are told", () => {
     expect(inCopy).not.toContain('"outside"');
   });
 
+  it("tells the checker to read the files the run was given, as its task's statement of the work (TASK-4087)", () => {
+    const of = (given?: Parameters<typeof checkerTask>[0]["given"], task = "Build what BRIEF.md says") =>
+      checkerTask({ runId: "run-abcd1234", task, checks: checks().slice(0, 1), files: [], place: { folder: "/p", checkout: null, copyOf: "/q" }, given });
+    const task = of({ files: ["BRIEF.md", "rules.md"], refused: ["logo.png"] });
+    expect(task).toContain("The run was given these files: BRIEF.md, rules.md. They are in your $CLAWBOX_RUN_INPUTS_DIR: read them before you judge — with the task below they are the statement of the work.");
+    expect(task).toContain("One that is not there is no fault of the run: say so in the evidence.");
+    expect(task).toContain("The device could not hand the run logo.png: what only that file says is no fault of the run either.");
+    expect(task).toMatch(/The run's task:\nBuild what BRIEF\.md says$/);
+    // Given nothing: not a word about files.
+    expect(of()).not.toContain("CLAWBOX_RUN_INPUTS_DIR");
+    expect(of({ files: [], refused: [] })).not.toContain("CLAWBOX_RUN_INPUTS_DIR");
+    // A task longer than what is quoted says that it is cut.
+    expect(of(undefined, "x".repeat(5_000))).toContain("The run's task, its first 4000 characters:\nxxx");
+  });
+
   it("asks for unverified, with the proof, only for a failure SHOWN not to be the run's: every other one stays fail (TASK-4084)", () => {
     const of = (place: Parameters<typeof checkerTask>[0]["place"], base: string | null) => checkerTask({ runId: "run-abcd1234", task: "t", checks: checks().slice(0, 1), files: [], place, base });
     const checkout = { folder: "/p/.clawbox/worktrees/check-1", checkout: { branch: "clawbox/run-abcd1234", project: "/p" } };
