@@ -1086,8 +1086,8 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     const startX = clampTo(lane, xRef.current)
     const end = clampTo(lane, target)
     if (Math.abs(end - startX) < 0.2) {
-      // Let go past this very end: it steps back onto it.
-      if (Math.abs(end - xRef.current) >= 0.2) setX(end)
+      // Let go past this very end, however little: it steps back onto it.
+      if (xRef.current !== startX) setX(end)
       return 0
     }
     // Facing follows the actual travel, not the intent.

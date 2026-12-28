@@ -858,19 +858,20 @@ describe("sent by the assistant", () => {
   });
 
   it("goes to the nearest end of the lane from outside it", async () => {
-    for (const [from, to, end] of [[2, "left", 5], [97, "right", 88]] as const) {
+    for (const [from, to, end] of [[2, "left", 5], [4.9, "left", 5], [88.1, "right", 88], [91, "right", 88]] as const) {
       kvState.store.set(POS_KEY, JSON.stringify({ x: from }));
       const { container, unmount } = await mount();
       advance(3000);
       const el = root(container)!;
       // Let go past the end, at rest: dropped where the drag left it.
-      const px = (from / 100) * window.innerWidth;
+      // (jsdom has the body at 0, so the grab at 400 stays 400 off it.)
+      const px = 400 + (from / 100) * window.innerWidth;
       const y = window.innerHeight - 28;
       fireEvent.pointerDown(el, { button: 0, pointerId: 1, clientX: 400, clientY: y });
       for (let i = 0; i < 3; i++) { advance(20); fireEvent.pointerMove(el, { pointerId: 1, clientX: px, clientY: y }); }
       fireEvent.pointerUp(el, { pointerId: 1, clientX: px, clientY: y });
       for (let i = 0; i < 1000 && frames.size > 0; i++) { clock += 16; runFrame(clock); }
-      expect(Math.abs(drawnX(container) - end)).toBeGreaterThan(1); // outside, or this proves nothing
+      expect(drawnX(container)).toBeCloseTo(from, 6); // outside, or this proves nothing
       expect(order(to)).toBe("done");
       if (animations.some((a) => !a.cancelled)) liveStroll().finish();
       expect(drawnX(container)).toBeCloseTo(end, 6);
