@@ -1118,6 +1118,7 @@ export async function deleteProject(input: {
   // while the checks below are running — see `beginProjectRemoval`. Everything
   // from here to the move is inside the claim.
   const release = beginProjectRemoval(target.real);
+  let writtenDown = false;
   try {
     assertNobodyWorkingIn(target);
 
@@ -1142,6 +1143,7 @@ export async function deleteProject(input: {
     const proofKept = (err: unknown) => console.error("[coding-project-delete] a deleted project's proof pack settings could not be removed:", err instanceof Error ? err.message : err);
     await markProjectProofPackRemoved(proofProject).catch(proofKept);
     // Its instructions are kept by name too: written down the same way.
+    writtenDown = true;
     await markProjectInstructionsRemoved({ kind: target.kind, name: target.folder }, target.real);
 
     // THE LAST LOOK, immediately before the move and after every await above.
@@ -1151,6 +1153,7 @@ export async function deleteProject(input: {
 
     const runsKept = listRuns().filter((run) => belongsToProject(run, target)).length;
     const { trashPath, trashName } = await moveProjectToTrash(target.real, target.root, deletedAt);
+    writtenDown = false;
 
     // ONLY AFTER THE MOVE LANDED. The link and the secrets are the folder's
     // references, and taking them down first would leave a project that is still
@@ -1204,6 +1207,8 @@ export async function deleteProject(input: {
     };
   } finally {
     release();
+    // Refused or not moved after all: what was written down of it goes again.
+    if (writtenDown) await deleteProjectInstructions({ kind: target.kind, name: target.folder });
   }
 }
 

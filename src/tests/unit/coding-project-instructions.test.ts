@@ -440,8 +440,26 @@ describe("the store", () => {
     expect(await store.readProjectInstructions(folder("shop"))).toBe("Of the new one.");
   });
 
+  it("forgets a removal that did not come about: the project keeps its text, also when its folder is another one later", async () => {
+    const shop = makeProject("shop"), of = () => store.instructionsForRun({ directory: shop });
+    const again = (n: number) => { fs.renameSync(shop, path.join(base, `replaced-${n}`)); makeProject("shop"); };
+    const { deleteProject } = await import("@/lib/coding-project-delete");
+    await store.setProjectInstructions(folder("shop"), "Kept.");
+    const stuck = vi.spyOn(fs.promises, "rename").mockRejectedValue(new Error("read-only file system"));
+    await expect(deleteProject({ folder: "shop", kind: "folder", confirm: "shop", force: true })).rejects.toThrow();
+    stuck.mockRestore();
+    again(1);
+    expect([of(), await store.readProjectInstructions(folder("shop"))]).toEqual(["Kept.", "Kept."]);
+    // The box stopped between the record and the move, and the owner went on with the project.
+    await store.markProjectInstructionsRemoved(folder("shop"), shop);
+    await restart();
+    await store.setProjectInstructions(folder("shop"), "Changed since.");
+    again(2);
+    expect([of(), await store.readProjectInstructions(folder("shop"))]).toEqual(["Changed since.", "Changed since."]);
+  });
+
   it("keeps the record of a removal whose folder goes while the store is being looked through", async () => {
-    const shop = makeProject("shop");
+    const shop = makeProject("shop"), { beginProjectRemoval } = await import("@/lib/coding-project-removal-lock"), release = beginProjectRemoval(shop);
     await store.setProjectInstructions(folder("shop"), "Of the old one.");
     await store.markProjectInstructionsRemoved(folder("shop"), shop);
     const stat = fs.statSync.bind(fs);
@@ -452,6 +470,7 @@ describe("the store", () => {
     }) as never);
     await store.setProjectInstructions(folder("other"), "Of another one.");
     // Cut off here: the removal never came to its own clearing up.
+    release();
     await restart();
     makeProject("shop");
     expect(store.instructionsForRun({ directory: shop })).toBe("");

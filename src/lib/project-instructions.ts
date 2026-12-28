@@ -19,6 +19,7 @@ import fs from "fs";
 import path from "@/lib/runtime-path";
 import { DATA_DIR, getKnown, getKnownSync, set } from "@/lib/config-store";
 import { classifyFolders, MAX_CLASSIFIED_FOLDERS } from "@/lib/coding-folder-kind";
+import { isProjectBeingRemoved } from "@/lib/coding-project-removal-lock";
 import { redactCredentialShapes } from "@/lib/incident-sanitize";
 import { processStore } from "@/lib/process-store";
 import { PROJECT_FOLDER_CONFIG_KEY, projectFolderFrom } from "@/lib/project-folder";
@@ -113,10 +114,12 @@ function change(edit: (map: Record<string, string>) => void): Promise<void> {
     // Looked at once: a folder that goes meanwhile stays owed, with its text, for the next change.
     const late = [...owed().keys()].filter(isGone), map = storedMap(value, (key) => late.includes(key));
     const save = () => set(PROJECT_INSTRUCTIONS_KEY, Object.keys(map).length > 0 ? map : undefined);
-    if (late.length > 0) {
+    // Still there and nobody is removing it: that removal did not come about, and its record would take the project's text one day.
+    const settled = [...owed()].filter(([key, was]) => late.includes(key) || !isProjectBeingRemoved(was.directory)).map(([key]) => key);
+    if (settled.length > 0) {
       // What is owed first, the entry and then its record: a record left behind would take what is saved under that name now.
       if (late.some((key) => key in Object(value))) await save();
-      writeOwed(new Map([...owed()].filter(([key]) => !late.includes(key))));
+      writeOwed(new Map([...owed()].filter(([key]) => !settled.includes(key))));
     }
     const before = JSON.stringify(map);
     edit(map);
