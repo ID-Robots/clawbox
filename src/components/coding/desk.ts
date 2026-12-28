@@ -75,7 +75,9 @@ export function turnsOf(items: readonly Item[], said: readonly Said[], nameOf: (
 /** What came of a finished job, in its own first words: a report's first line that is no heading, without its marks. */
 function outcome(item: Item): string | null {
   const says = item.kind === "run" ? (isLive(item.run.status) ? null : item.run.summary) : item.team.finalReview?.notes;
-  const line = (says ?? "").split("\n").map((one) => one.trim()).find((one) => /\p{L}/u.test(one) && !/^(#|\||```)/.test(one));
+  // What stands between two fences is code or output; one that never closes runs to the end.
+  const prose = (says ?? "").replace(/^[ \t]*(```|~~~)[^\n]*(?:\n(?![ \t]*\1)[^\n]*)*(?:\n[ \t]*\1[^\n]*)?/gm, "");
+  const line = prose.split("\n").map((one) => one.trim()).find((one) => /\p{L}/u.test(one) && !/^[#|]/.test(one));
   return line ? taskTitle(line.replace(/^(?:[-*•]|\d+[.)])\s+/, "").replace(/\*\*|__|`/g, ""), 220) : null;
 }
 

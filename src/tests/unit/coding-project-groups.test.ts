@@ -125,6 +125,10 @@ describe("the talk", () => {
   it("tells what came of a finished job by its report's first sentence, without its marks", () => {
     const of = (summary: string | null, more = {}) => (turnsOf([item(run("run-a", { summary, ...more }))], [], () => "")[0] as { text: string | null }).text;
     expect(of("# Result\n\n- **The toggle** is in the `header`.\nMore.")).toBe("The toggle is in the header.");
+    // What stands in a fence is code or output, not a sentence of the report.
+    expect(of("# Result\n```bash\nbun run test\n```\nAll tests pass.")).toBe("All tests pass.");
+    expect(of("~~~\nconst a = 1;\n```\nmore code\n~~~\nThe sum is right.")).toBe("The sum is right.");
+    expect(of("```\nnever closed")).toBeNull();
     expect(of(null)).toBeNull();
     expect(of("half done", { status: "running" })).toBeNull();
   });
