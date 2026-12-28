@@ -7,12 +7,15 @@ import { FakeClawboxAiLive, LIVE_BASE } from "@/tests/helpers/fake-clawbox-ai-li
 const TOKEN = "claw_box_token_for_tests";
 const OFFER = "v=0\r\no=- 1 2 IN IP4 192.0.2.7\r\ns=private-sdp\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
 
-const owner = vi.fn();
+const OWNER = { username: "clawbox", isOwner: true };
+const ALICE = { username: "alice", isOwner: false };
+const BOB = { username: "bob", isOwner: false };
+const person = vi.fn();
 const token = vi.fn();
 const store = new Map<string, unknown>();
 /** A test makes one read of the lock slow. */
 const lockRead = vi.fn(async () => {});
-vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: async () => owner() }));
+vi.mock("@/lib/chat-scope-server", () => ({ callPrincipalOf: async () => person() }));
 vi.mock("@/lib/harness/credentials", () => ({ resolveClawaiEntitlementToken: async () => token() }));
 vi.mock("@/lib/config-store", () => ({
   get: async (key: string) => store.get(key),
@@ -66,7 +69,7 @@ beforeEach(() => {
   store.clear();
   lockRead.mockClear();
   said.length = 0;
-  owner.mockReturnValue(true);
+  person.mockReturnValue(OWNER);
   token.mockReturnValue(TOKEN);
   service = new FakeClawboxAiLive(TOKEN);
   vi.stubGlobal("fetch", vi.fn(service.fetch));
@@ -91,10 +94,10 @@ afterEach(() => {
 });
 
 describe("who may ask", () => {
-  it("is the owner on this box's own page, for all three", async () => {
-    owner.mockReturnValue(false);
+  it("is whoever may call, on this box's own page, for all three", async () => {
+    person.mockReturnValue(null);
     for (const res of [await start(), await end("lc_1"), await state()]) expect(res.status).toBe(403);
-    owner.mockReturnValue(true);
+    person.mockReturnValue(OWNER);
     const elsewhere = { origin: "https://evil.example" };
     for (const res of [await start(OFFER, elsewhere), await end("lc_1", elsewhere), await state(undefined, elsewhere)]) expect(res.status).toBe(403);
     expect(service.requests).toEqual([]);
@@ -113,6 +116,37 @@ describe("who may ask", () => {
     store.set("ai_cloud_lock", true);
     expect((await start()).status).toBe(409);
     expect(service.requests).toEqual([]);
+  });
+});
+
+describe("a call of a user of the box (TASK-4077)", () => {
+  it("is theirs alone: nobody else ends it, keeps it up or is told its id", async () => {
+    person.mockReturnValue(ALICE);
+    expect((await start()).status).toBe(201);
+    for (const other of [BOB, OWNER]) {
+      person.mockReturnValue(other);
+      for (const res of [await end("lc_1"), await state("lc_1")]) expect([res.status, (await res.json()).code]).toEqual([403, "not_your_call"]);
+      expect((await (await state()).json()).live).toMatchObject({ call: null });
+    }
+    expect(service.ends).toEqual([]);
+    person.mockReturnValue(ALICE);
+    expect((await (await state("lc_1")).json()).live.call).toMatchObject({ id: "lc_1" });
+    expect((await end("lc_1")).status).toBe(200);
+  });
+
+  it("stays theirs over a restart of the box's server: the page that still asks about it", async () => {
+    person.mockReturnValue(ALICE);
+    await start();
+    resetClawboxAiLive();
+    expect((await (await state("lc_1")).json()).live.call).toMatchObject({ id: "lc_1" });
+    person.mockReturnValue(BOB);
+    expect((await end("lc_1")).status).toBe(403);
+  });
+
+  it("is not placed once their right to call is gone while the offer was arriving", async () => {
+    person.mockReturnValueOnce(ALICE).mockReturnValue(null);
+    expect((await start()).status).toBe(403);
+    expect(service.starts).toEqual([]);
   });
 });
 

@@ -59,9 +59,14 @@ export interface CallHost {
    * their choice cannot be used: it is never swapped for another engine. Null
    * when the box does not say, no `engine` while it has not picked one: the
    * engine on the button is tried. `left`: the live seconds the plan has.
-   * `session`: OpenClaw's id of the conversation as it is now.
    */
-  engineNow?(sessionKey: string): Promise<{ engine?: CallEngineId; voice: CallVoice; clears?: number; session?: string; left?: number } | { refused: CallErrorCode; detail?: string } | null>;
+  engineNow?(sessionKey: string): Promise<{ engine?: CallEngineId; voice: CallVoice; clears?: number; left?: number } | { refused: CallErrorCode; detail?: string } | null>;
+  /**
+   * On OpenClaw: which conversation `sessionKey` stands for now. Another answer
+   * after a reset, which keeps the session's id, so its `lifecycleRevision` is
+   * in it. Undefined where `clears` says it, null when nobody could tell.
+   */
+  conversationNow?(sessionKey: string): Promise<string | null | undefined>;
   /**
    * Lets the box know that this call is up, until the returned function says
    * that it is over. `onEndAsked`: the assistant was asked to end it; false
@@ -375,6 +380,9 @@ export function useCall(options: UseCallOptions): CallControls {
     });
     if (letGo) call.cleanups.push(letGo);
     const asked = host.engineNow?.(call.sessionKey).catch(() => null) ?? null;
+    const conversationNow = async () => host.conversationNow?.(call.sessionKey).catch(() => null);
+    /** The conversation the call is in. Nobody waits for it but a turn that goes out after the hang-up. */
+    let conversation = conversationNow();
     void (async () => {
       let mic: MediaStream;
       try {
@@ -425,12 +433,20 @@ export function useCall(options: UseCallOptions): CallControls {
             sendTurn: async (turn) => {
               // Hung up, and only now sent: not into the conversation that came after this one,
               // nor when the box never said which one this is.
-              if (!mine() && (!now || clearedRef.current.get(call.sessionKey) !== cleared)) throw new HarnessError("cleared", "The call's conversation is gone.");
+              const gone = () => !now || clearedRef.current.get(call.sessionKey) !== cleared;
+              if (!mine()) {
+                // The gateway cannot be told "only if it was not reset": it is asked right before.
+                const [then, today] = gone() ? [null, null] : await Promise.all([conversation, conversationNow()]);
+                if (then === null || then !== today || gone()) throw new HarnessError("cleared", "The call's conversation is gone.");
+              }
               const first = untold ? { rangAbout: untold } : {};
               untold = undefined;
-              // In the call it follows its conversation through a reset, as typing does; after it, it does not.
-              const only = !mine() && now?.session ? { onlySession: now.session } : {};
-              return host.sendTurn({ ...turn, clears: now?.clears, ...only, ...first }).catch((err: unknown) => {
+              const live = mine();
+              return host.sendTurn({ ...turn, clears: now?.clears, ...first }).then((taken) => {
+                // In the call it follows its conversation, as typing does: also into the one this turn began.
+                if (live) conversation = conversationNow();
+                return taken;
+              }, (err: unknown) => {
                 // Not told after all: the next turn says it.
                 untold ??= first.rangAbout;
                 // Another window or device cleared the conversation: THIS call is over, not one placed since.

@@ -4,7 +4,7 @@ import { boundedBody } from "@/lib/bounded-body";
 import { startClawboxAiCall } from "@/lib/call/clawbox-ai-live";
 import type { CallErrorCode } from "@/lib/call/engine";
 import { readCallSettings } from "@/lib/call/settings";
-import { hasOwnerSession } from "@/lib/owner-session";
+import { callPrincipalOf } from "@/lib/chat-scope-server";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 export const dynamic = "force-dynamic";
@@ -29,10 +29,11 @@ function refuse(error: string, code: string, status: number, detail?: string) {
 /**
  * POST /setup-api/call/clawbox-ai/start, `application/sdp` → 201 `{ id, sdp }`:
  * the page's offer for a live call on the box's ClawBox AI plan. The box sends
- * it on with its own token, once (`clawbox-ai-live.ts`).
+ * it on with its own token, once (`clawbox-ai-live.ts`). Whoever may call may
+ * use the plan's minutes, as typed messages use the plan (TASK-4077).
  */
 export async function POST(request: NextRequest) {
-  if (!(await hasOwnerSession(request))) return refuse("Only the owner can call the assistant.", "owner_only", 403);
+  if (!(await callPrincipalOf(request))) return refuse("Calls are not available to you on this ClawBox.", "not_allowed", 403);
   if (!isSameOriginRequest(request)) return refuse("Calls only work from this ClawBox's own pages.", "cross_origin", 403);
   // The last door before a microphone reaches the provider, as on the way through ChatGPT.
   const { preference } = await readCallSettings();
@@ -53,10 +54,13 @@ export async function POST(request: NextRequest) {
       : refuse("The call offer did not arrive.", "bad_offer", 400);
   }
   if (!offer.startsWith("v=0")) return refuse("A call offer has to be SDP.", "bad_offer", 400);
-  // Asked last: the mode can have gone on while the offer was arriving.
+  // Asked last: the mode can have gone on, or the caller's right to call gone, while the offer was arriving.
   if (await isCloudAiLocked()) return refuse(CLOUD_AI_LOCKED_MESSAGE, CLOUD_AI_LOCKED_CODE, 409);
 
-  const started = await startClawboxAiCall(offer, request.signal);
+  const principal = await callPrincipalOf(request);
+  if (!principal) return refuse("Calls are not available to you on this ClawBox.", "not_allowed", 403);
+
+  const started = await startClawboxAiCall(offer, request.signal, principal.username);
   if (!started.ok) return refuse("ClawBox AI did not start the call.", started.code, STATUS[started.code] ?? 503, started.detail);
   return NextResponse.json({ id: started.id, sdp: started.sdp }, { status: 201, headers: { "Cache-Control": "no-store" } });
 }

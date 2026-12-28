@@ -53,6 +53,8 @@ interface Service {
 interface HeldCall {
   /** A call belongs to the token that opened it: a new sign-in does not end the old one's. */
   token: string;
+  /** Who placed it (TASK-4077). Null for one found at the service: its page is the first to name its id. */
+  user: string | null;
   seenAt: number;
   claimed: boolean;
 }
@@ -208,9 +210,9 @@ export async function readClawboxAiLive({ fresh = false, maxAgeMs = Infinity, wa
 
 /* ── A call the box opened ─────────────────────────────────────────────── */
 
-function hold(id: string, token: string, claimed: boolean): void {
+function hold(id: string, token: string, claimed: boolean, user: string | null = null): void {
   const mine = memory();
-  mine.held.set(id, { token, seenAt: Date.now(), claimed });
+  mine.held.set(id, { token, user, seenAt: Date.now(), claimed });
   if (mine.watch) return;
   mine.watch = setInterval(() => void endAbandoned(), WATCH_MS);
   mine.watch.unref?.();
@@ -221,10 +223,10 @@ function hold(id: string, token: string, claimed: boolean): void {
  * this server was restarted, or from a start whose answer was lost. Its page has
  * the usual time to ask about it, then it is ended.
  */
-function adopt(id: string, token: string): void {
+function adopt(id: string, token: string, user: string | null = null): void {
   const mine = memory();
   if (mine.starting || mine.lostStart || mine.held.has(id) || mine.ending.has(id)) return;
-  hold(id, token, true);
+  hold(id, token, true, user);
 }
 
 async function endAbandoned(): Promise<void> {
@@ -240,17 +242,29 @@ async function endAbandoned(): Promise<void> {
   }
 }
 
+/** Nobody sees or ends a call that another person of the box placed. */
+export function isSomeoneElsesCall(id: string, user: string): boolean {
+  const placedBy = memory().held.get(id)?.user ?? null;
+  return placedBy !== null && placedBy !== user;
+}
+
+/** What the service says, for that person's page: the id of a call is what ends it, so it goes to nobody but its caller. */
+export function withoutOthersCall(live: ClawboxAiLive, user: string): ClawboxAiLive {
+  return live.call && memory().held.get(live.call.id)?.user !== user ? { ...live, call: null } : live;
+}
+
 /** The page is still in this call. One from before a restart is taken up again. */
-export async function claimClawboxAiCall(id: string): Promise<void> {
+export async function claimClawboxAiCall(id: string, user: string): Promise<void> {
   const mine = memory();
   const call = mine.held.get(id);
   if (call) {
     call.seenAt = Date.now();
     call.claimed = true;
+    call.user ??= user;
     return;
   }
   const token = await boxToken();
-  if (token) adopt(id, token);
+  if (token) adopt(id, token, user);
 }
 
 export type StartResult =
@@ -258,7 +272,7 @@ export type StartResult =
   | { ok: false; code: CallErrorCode; /** `limit`: when the minutes come back. */ detail?: string };
 
 /** `gone`: the page that made the offer. The start itself is never cut short: whether it opened a call has to be known. */
-export async function startClawboxAiCall(offer: string, gone: AbortSignal): Promise<StartResult> {
+export async function startClawboxAiCall(offer: string, gone: AbortSignal, user: string): Promise<StartResult> {
   const mine = memory();
   if (mine.lostStart) await Promise.race([mine.lostStart, sleep(LOST_START_WAIT_MS)]);
   const token = await boxToken();
@@ -286,7 +300,7 @@ export async function startClawboxAiCall(offer: string, gone: AbortSignal): Prom
   const code = record(answer?.body.error).code;
   if (answer?.status === 201 && isClawboxAiCallId(answer.body.id)) {
     const { id, sdp } = answer.body;
-    hold(id, token, false);
+    hold(id, token, false, user);
     // The lock can have been turned on while the service answered: then no page gets a line to it.
     if (await isCloudAiLocked()) {
       void endClawboxAiCall(id);

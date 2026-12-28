@@ -809,7 +809,7 @@ describe("Settings → Voice → Calls", () => {
   });
 });
 
-it("a request still on its way when the owner hangs up goes only to the conversation as it was at the press", async () => {
+it.each([["is reset by another window", "r2", 0], ["is still the same", "r1", 1]])("a request still on its way when the owner hangs up, and the conversation %s", async (_what, revision, sent) => {
   readiness = { engine: "clawbox-ai-live" };
   const usual = doFetch.getMockImplementation()!;
   doFetch.mockImplementation(async (url: URL | string, init?: RequestInit) => {
@@ -818,13 +818,19 @@ it("a request still on its way when the owner hangs up goes only to the conversa
     return path.includes("/clawbox-ai/") ? Response.json({}) : usual(url, init);
   });
   const sendTurn = vi.fn(async () => ({ text: "", acknowledgedOnly: true }));
-  const request = async (method: string, params: unknown) => (method === "sessions.describe" ? { session: { key: (params as { key: string }).key, sessionId: "s-1" } } : {});
+  // As the gateway does it: a reset keeps the session's id.
+  let lifecycleRevision = "r1";
+  const request = vi.fn(async (method: string) => (method === "chat.history" ? { sessionId: "s-1", sessionInfo: { lifecycleRevision }, messages: [] } : {}));
   const chat = mountChat({ adapter: { sendTurn } as unknown as HarnessAdapter, request });
   await chat.call();
+  expect(request).toHaveBeenCalledWith("chat.history", { sessionKey: KEY, limit: 1 });
+  lifecycleRevision = revision;
   act(() => {
     peers[0].event({ type: "session.input_transcript.delta", delta: "How much space is left on the disk of this computer?", start_ms: 0, end_ms: 900 });
     peers[0].event({ type: "session.delegation.created", delegation: { id: "d1", target: "client" } });
   });
   fireEvent.click(screen.getByTestId("call-end"));
-  await waitFor(() => expect(sendTurn).toHaveBeenCalledWith(expect.objectContaining({ sessionKey: KEY, onlySession: "s-1" })), { timeout: 4_000 });
+  await waitFor(() => expect(request.mock.calls.filter(([method]) => method === "chat.history").length).toBeGreaterThan(1), { timeout: 4_000 });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+  expect(sendTurn).toHaveBeenCalledTimes(sent);
 });

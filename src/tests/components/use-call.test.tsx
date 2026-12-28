@@ -343,16 +343,18 @@ describe("a call that is up", () => {
 
 describe("two calls in one conversation, one after the other", () => {
   /** Calls whose engine is only the way to say something, and a box that answers when told to. */
-  function rig() {
+  function rig(conversations?: (string | null)[]) {
     const say: CallHost["sendTurn"][] = [];
-    const box: ((answer: { voice: "cove"; clears?: number; session?: string } | null) => void)[] = [];
+    const box: ((answer: { voice: "cove"; clears?: number } | null) => void)[] = [];
     const sendTurn = vi.fn<CallHost["sendTurn"]>();
     const createEngine: UseCallOptions["createEngine"] = (_id, parts) => {
       say.push(parts.host.sendTurn);
       return { id: "simple", fullDuplex: false, start: async () => {}, setMuted() {}, interrupt() {}, outputLevel: () => 0, stop: async () => {} };
     };
+    /** What the gateway says, one answer after the other; past them, none ever comes. */
+    const conversationNow = () => (conversations?.length ? Promise.resolve(conversations.shift()) : new Promise<string>(() => {}));
     const base = setup({ engine: "simple", createEngine });
-    base.rerender({ ...base.options, host: { ...base.host, sendTurn, engineNow: () => new Promise((resolve) => { box.push(resolve); }) } });
+    base.rerender({ ...base.options, host: { ...base.host, sendTurn, engineNow: () => new Promise((resolve) => { box.push(resolve); }), ...(conversations ? { conversationNow } : {}) } });
     return { ...base, say, box, sendTurn };
   }
   const turn = { text: "hello", idempotencyKey: "k", sessionKey: "agent:main:main" };
@@ -409,16 +411,35 @@ describe("two calls in one conversation, one after the other", () => {
     expect(sendTurn).toHaveBeenCalledTimes(1);
   });
 
-  it("on OpenClaw what goes out after hanging up is only for the conversation as it was at the press", async () => {
-    const { result, press, say, box, sendTurn } = rig();
+  it.each([
+    ["the same conversation", ["s r1", "s r1", "s r1"], true],
+    ["one its own turn began", ["", "s r1", "s r1"], true],
+    ["one that was reset, by whichever window", ["s r1", "s r1", "s r2"], false],
+    ["one the gateway did not name", ["s r1", null, "s r1"], false],
+    ["one it does not name now", ["s r1", "s r1", null], false],
+  ])("on OpenClaw what goes out after hanging up asks first which conversation it is: %s", async (_what, answers, goes) => {
+    const { result, press, say, box, sendTurn } = rig(answers);
     sendTurn.mockResolvedValue({ acknowledged: true });
     await press();
-    box[0]({ voice: "cove", session: "s-1" });
+    box[0]({ voice: "cove" });
     await settle();
     await say[0](turn);
     act(() => result.current.hangUp());
+    const late = say[0](turn);
+    if (goes) await late;
+    else await expect(late).rejects.toMatchObject({ code: "cleared" });
+    expect(sendTurn).toHaveBeenCalledTimes(goes ? 2 : 1);
+  });
+
+  it("a gateway that never names the conversation holds up no call and no turn in it", async () => {
+    const { result, press, say, box, sendTurn } = rig([]);
+    sendTurn.mockResolvedValue({ acknowledged: true });
+    await press();
+    box[0]({ voice: "cove" });
+    await settle();
+    expect(result.current.state.phase).toBe("listening");
     await say[0](turn);
-    expect(sendTurn.mock.calls.map(([sent]) => sent.onlySession)).toEqual([undefined, "s-1"]);
+    expect(sendTurn).toHaveBeenCalledTimes(1);
   });
 
   it("nothing goes out after hanging up when the box had not said which conversation it was", async () => {

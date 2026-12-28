@@ -145,21 +145,19 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     isMain: (sessionKey) => optionsRef.current.isMain?.(sessionKey) ?? false,
     socket: () => optionsRef.current.socket(),
     request: (method, params) => optionsRef.current.request(method, params),
-    sendTurn: async ({ text, idempotencyKey, sessionKey, clears, onlySession, rangAbout }) => {
+    sendTurn: async ({ text, idempotencyKey, sessionKey, clears, rangAbout }) => {
       // The header's picks are the conversation's on screen: once the owner has
       // moved on, the call's own goes by what its session already holds.
       const onScreen = optionsRef.current.sessionKey() === sessionKey;
       const picks = onScreen ? optionsRef.current.turnOptions?.() : undefined;
       if (onScreen) optionsRef.current.scrollToBottom();
-      const result = await optionsRef.current.adapter.sendTurn({ text, attachments: [], idempotencyKey, sessionKey, ownRun: true, callerSpeaks: true, rangAbout, clears, onlySession, ...picks });
+      const result = await optionsRef.current.adapter.sendTurn({ text, attachments: [], idempotencyKey, sessionKey, ownRun: true, callerSpeaks: true, rangAbout, clears, ...picks });
       return result.acknowledgedOnly ? { acknowledged: true } : { acknowledged: false, text: result.text };
     },
     engineNow: async (sessionKey) => {
       const stop = new AbortController();
       const timer = setTimeout(() => stop.abort(), ENGINE_NOW_MS);
       try {
-        const { socket, request } = optionsRef.current;
-        const describing = socket() ? request("sessions.describe", { key: sessionKey }).catch(() => null) : null;
         const now = await askCallReadiness(sessionKey, { signal: stop.signal });
         if (!now) return null;
         if (now.limit) return { refused: "chat_limit", detail: now.limit };
@@ -167,10 +165,15 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
         if (!now.engine && now.reason) return { refused: now.reason, detail: clawboxAi?.resetsAt ?? undefined };
         // Still asking its gateway: an engine chosen by name is the one to try.
         const engine = now.engine ?? (now.preference === "auto" ? undefined : now.preference);
-        const described = await Promise.race([describing, new Promise<null>((resolve) => { stop.signal.addEventListener("abort", () => resolve(null), { once: true }); })]);
-        const session = (described as { session?: { sessionId?: string } | null } | null)?.session?.sessionId;
-        return { engine, voice: now.voice, clears: now.clears, session, ...(engine === "clawbox-ai-live" && clawboxAi ? { left: clawboxAi.nextCallSeconds } : {}) };
+        return { engine, voice: now.voice, clears: now.clears, ...(engine === "clawbox-ai-live" && clawboxAi ? { left: clawboxAi.nextCallSeconds } : {}) };
       } finally { clearTimeout(timer); }
+    },
+    // `chat.history` and not `sessions.describe`: a user's page may ask it of their own conversation.
+    conversationNow: async (sessionKey) => {
+      const { socket, request } = optionsRef.current;
+      if (!socket()) return undefined;
+      const history = (await request("chat.history", { sessionKey, limit: 1 })) as { sessionId?: string; sessionInfo?: { lifecycleRevision?: string } } | null;
+      return history ? `${history.sessionId ?? ""} ${history.sessionInfo?.lifecycleRevision ?? ""}` : null;
     },
     holdLine: holdCallLine,
     // Only the conversation on screen is read again; another one is read when it is opened.

@@ -299,11 +299,6 @@ export interface TurnRequest {
    * been cleared or deleted since, by whichever window or device.
    */
   readonly clears?: number;
-  /**
-   * OpenClaw's counterpart: the id of the session behind `sessionKey` that this
-   * turn is for. The gateway refuses it once that session was reset or deleted.
-   */
-  readonly onlySession?: string;
   /** Whose chat `sessionKey` was when the turn was typed, for an agent role's tab on Hermes. */
   readonly role?: RoleTabIdentity;
 }

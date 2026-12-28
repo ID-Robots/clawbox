@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { isCloudAiLocked } from "@/lib/ai-cloud-lock";
-import { claimClawboxAiCall, isClawboxAiCallId, readClawboxAiLive } from "@/lib/call/clawbox-ai-live";
+import { claimClawboxAiCall, isClawboxAiCallId, isSomeoneElsesCall, readClawboxAiLive, withoutOthersCall } from "@/lib/call/clawbox-ai-live";
 import { CLAWBOX_AI_CALL_POLL_MS } from "@/lib/call/engine";
-import { hasOwnerSession } from "@/lib/owner-session";
+import { callPrincipalOf } from "@/lib/chat-scope-server";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 export const dynamic = "force-dynamic";
@@ -18,8 +18,9 @@ const WAIT_MS = 5_000;
  * fifteen seconds, and that is also how the box knows the page is still there.
  */
 export async function GET(request: Request) {
-  if (!(await hasOwnerSession(request))) {
-    return NextResponse.json({ error: "Only the owner can call the assistant.", code: "owner_only" }, { status: 403, headers: NO_STORE });
+  const principal = await callPrincipalOf(request);
+  if (!principal) {
+    return NextResponse.json({ error: "Calls are not available to you on this ClawBox.", code: "not_allowed" }, { status: 403, headers: NO_STORE });
   }
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "Calls only work from this ClawBox's own pages.", code: "cross_origin" }, { status: 403, headers: NO_STORE });
@@ -28,10 +29,13 @@ export async function GET(request: Request) {
   if (call !== null && !isClawboxAiCallId(call)) {
     return NextResponse.json({ error: "Invalid call.", code: "bad_request" }, { status: 400, headers: NO_STORE });
   }
-  if (call !== null) await claimClawboxAiCall(call);
+  if (call !== null && isSomeoneElsesCall(call, principal.username)) {
+    return NextResponse.json({ error: "That call belongs to someone else on this ClawBox.", code: "not_your_call" }, { status: 403, headers: NO_STORE });
+  }
+  if (call !== null) await claimClawboxAiCall(call, principal.username);
   // The page hangs up by itself: the sound does not run through this box.
   if (await isCloudAiLocked()) return NextResponse.json({ live: null, locked: true }, { headers: NO_STORE });
   // A shade under the page's own pace, so that every question gets a new count.
   const live = await readClawboxAiLive({ maxAgeMs: CLAWBOX_AI_CALL_POLL_MS - 5_000, waitMs: WAIT_MS }).catch(() => null);
-  return NextResponse.json({ live: live ?? null }, { headers: NO_STORE });
+  return NextResponse.json({ live: live ? withoutOthersCall(live, principal.username) : null }, { headers: NO_STORE });
 }

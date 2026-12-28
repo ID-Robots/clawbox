@@ -51,10 +51,10 @@ const END_RETRY_MS = [1_000, 3_000, 9_000, 27_000];
 /** The last count is up to a question old: this near to nothing left, that is why the call was closed. */
 const RAN_OUT_SECONDS = 20;
 
-/** For the voice to put into the owner's language, not to read out. */
-const NOT_HEARD = "The request was not understood. Ask the owner to say it again.";
-const NO_ANSWER = "The assistant has not answered yet. Tell the owner that its answer will be in the chat.";
-const FAILED = "The assistant could not take this request. Tell the owner that it did not work and that they can try again.";
+/** For the voice to put into the caller's language, not to read out. */
+const NOT_HEARD = "The request was not understood. Ask the user to say it again.";
+const NO_ANSWER = "The assistant has not answered yet. Tell the user that its answer will be in the chat.";
+const FAILED = "The assistant could not take this request. Tell the user that it did not work and that they can try again.";
 const REST_IN_CHAT = " (The rest of the answer is in the chat.)";
 
 export interface ClawboxAiLiveOptions extends Pick<SimpleCallOptions, "sendTurn" | "gateway" | "onTurnSettled" | "newId"> {
