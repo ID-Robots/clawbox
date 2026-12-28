@@ -2033,6 +2033,41 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     expect(lib.getRun(id)?.asks).toMatchObject([{ text: "Which font?", told: true }]);
   });
 
+  it("the assistant's answer reaches a run that ended its turn while it waited, once; the owner's run is not its to carry on (TASK-4088)", async () => {
+    const { POST } = await import("@/app/setup-api/coding-agent/message/route");
+    const { ensureMcpRunTokenFile } = await import("@/lib/mcp-token");
+    const answer = (runId: string, bearer = process.env.CLAWBOX_MCP_TOKEN) => POST(new Request("http://127.0.0.1/setup-api/coding-agent/message", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${bearer}` },
+      body: JSON.stringify({ runId, text: "Blue." }),
+    }));
+    const asked = async (source: "agent" | "owner") => {
+      const { id } = await lib.startRun({ task: "build", projectId: "site", source });
+      expect((await settledForGood(id)).status).toBe("completed");
+      lib.noteAssistantAsked(id, "Which colour?", true);
+      return id;
+    };
+    const id = await asked("agent");
+    // A coding run's own token carries nothing on.
+    expect((await answer(id, fs.readFileSync(ensureMcpRunTokenFile(), "utf-8").trim())).status).toBe(409);
+    const [first, second] = await Promise.all([answer(id), answer(id)]);
+    expect([first.status, second.status]).toEqual([200, 409]);
+    expect(await first.json()).toMatchObject({ queued: true, delivery: "follow_up" });
+    expect(lib.getRun(id)?.asks ?? []).toEqual([]);
+    const next = lib.listRuns().filter((r) => r.resumedFrom === id);
+    expect(next).toEqual([expect.objectContaining({ source: "agent", task: expect.stringContaining("Answer to your question, from the assistant:\n\nBlue.") })]);
+    await settledForGood(next[0].id);
+
+    const owners = await asked("owner");
+    const refused = await answer(owners);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ code: "answer_refused", error: expect.stringContaining("only the owner can carry it on") });
+    // Still there to hand over, and the owner's card takes it.
+    expect(lib.getRun(owners)?.asks).toMatchObject([{ text: "Which colour?" }]);
+    expect((await help(owners, { askOwner: true })).status).toBe(200);
+    expect(await entries()).toEqual([expect.objectContaining({ reason: "runQuestion", runId: owners, status: "open" })]);
+  });
+
   it.each([
     ["said there is nothing to fix", "The checker reads the wrong file; there is nothing to fix.", "assistant"],
     ["said a check cannot be met", "c2 cannot be met: this box has no network.", "assistant"],

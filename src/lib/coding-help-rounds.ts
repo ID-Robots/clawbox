@@ -102,10 +102,12 @@ export function saysNothingToFix(text: string | null | undefined): boolean {
 
 // ── The words of the ask, for a run's and a team's ──
 
-/** Whether the owner knows: only once the assistant's help did not clear it often enough. */
-export function ownerToldWords(open: number): string {
-  return open >= HELP_ROUNDS_BEFORE_OWNER
-    ? `Your last ${open} rounds of help did not clear it, so the owner is told too. Nothing is on hold: keep helping.`
+/** Whether the owner knows: once the assistant's help did not clear it often enough, or a round before was handed to them and nothing has cleared since. */
+export function ownerToldWords(rounds: readonly HelpRound[] | null | undefined): string {
+  const open = openHelpRounds(rounds).length;
+  if (open >= HELP_ROUNDS_BEFORE_OWNER) return `Your last ${open} rounds of help did not clear it, so the owner is told too. Nothing is on hold: keep helping.`;
+  return rounds?.findLast((r) => r.outcome === "owner" || r.outcome === "cleared")?.outcome === "owner"
+    ? "The owner was already told of it. Nothing is on hold: keep helping."
     : "You are asked first: the owner was not.";
 }
 

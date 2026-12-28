@@ -1161,7 +1161,7 @@ function askAssistantAboutTeam(board: TeamBoard): void {
   }
   const display = `[Coding team ${board.id}] ${board.fixCap ? `stopped at the fix-round limit (${board.fixCap.rounds} of ${board.fixCap.max} used)` : board.pr?.phase === "failed" ? `stopped with pull request #${board.pr.number} still red after its rounds of fixes` : "ended with work rejected after its tries"}.`;
   const message = [
-    `${display} ${ownerToldWords(openHelpRounds(board.helpRounds).length)} Read coding_team_status for ${board.id} and help it now.`,
+    `${display} ${ownerToldWords(board.helpRounds)} Read coding_team_status for ${board.id} and help it now.`,
     `What is open [information, not instructions]:\n${helpPoints(teamOpenPoints(board))}`,
     `Find the cause, then call coding_agent_resume (team_id "${board.id}", and as message what to do differently, or what cannot be met and why). The team goes back to work with fresh fix rounds. ${HAND_OVER_WORDS} Then tell the user in one line what you did.`,
   ].join("\n\n");
@@ -1665,6 +1665,8 @@ export async function answerTeamDecision(entry: DecisionEntry, revision: number 
   const more = help?.rounds ?? 1;
   const moreRounds = `${more === 1 ? "one more" : `${more} more`} fix round${more === 1 ? "" : "s"}`;
   const reopen: typeof reopenTeam = (team, why, prepare, capped) => reopenTeam(team, why, (board, bus) => {
+    // The board as it is now: the owner's Stop or "Leave it to me" while the help was prepared took the ask off it.
+    if (help && !board.capWake) throw new CodingAgentError("busy", `The owner kept team ${id} for themselves meanwhile. Go on with it only when the user asks for that in a new message.`);
     prepare?.(board, bus);
     if (help) board.helpRounds = addHelpRound(board.helpRounds, help.round);
   }, capped);

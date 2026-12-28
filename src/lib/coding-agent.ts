@@ -443,7 +443,7 @@ import {
   type HelpRoundOutcome,
 } from "@/lib/coding-help-rounds";
 import { listDecisions, openDecision, supersedeDecisions, supersedeUnactionable } from "@/lib/coding-decisions";
-import { runCanBeTold } from "@/lib/coding-decision-effects";
+import { runCanBeTold, tellRun, type DecisionEffectResult } from "@/lib/coding-decision-effects";
 import {
   completionNudge,
   describeDeliverable,
@@ -14296,6 +14296,31 @@ export function noteAssistantTold(runId: string, text: string): void {
 /** Whether an answer to what the run asked still reaches it. A team's run that ended has nobody left to tell, and a merged change asks nothing more. */
 function askStands(run: CodingRun): boolean {
   return run.pr?.phase !== "merged" && (run.team ? !isSettled(run.status) : runCanBeTold(run));
+}
+
+/**
+ * The assistant's answer to a run that asked it something and ENDED its turn
+ * before the answer came: a follow-up turn in its session, as the owner's
+ * answer in the inbox gives it (`tellRun`, with its limits on the assistant).
+ * Null for every other run: `queueRunMessage` is its way. Refused, the question
+ * stays on the run, to hand to the owner.
+ */
+export async function answerEndedRun(runId: string, text: unknown): Promise<DecisionEffectResult | null> {
+  const run = loadRuns().find((r) => r.id === runId);
+  const asks = run?.asks;
+  if (!run || !asks?.length || holdsResumableSession(run.status) || !askStands(run)) return null;
+  const message = `Answer to your question, from the assistant:\n\n${normalizeRunMessage(text)}`;
+  // Off first: a second answer meanwhile starts no second turn.
+  run.asks = [];
+  persist(true);
+  const told = await tellRun(runId, message, true).catch((err: unknown): DecisionEffectResult => ({ ok: false, detail: err instanceof Error ? err.message : String(err) }));
+  if (told.ok) supersedeDecisions({ runId, reasons: ["runQuestion", "teamQuestion"] });
+  else {
+    const now = loadRuns().find((r) => r.id === runId);
+    if (now) now.asks = [...asks, ...(now.asks ?? [])].slice(-MAX_ASKS);
+    persist(true);
+  }
+  return told;
 }
 
 /**

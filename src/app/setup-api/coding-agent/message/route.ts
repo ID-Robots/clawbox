@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { awaitRunMessageDelivery, getRun, queueRunMessage } from "@/lib/coding-agent";
+import { answerEndedRun, awaitRunMessageDelivery, getRun, queueRunMessage } from "@/lib/coding-agent";
 import { runLifecycleRoute } from "@/lib/coding-agent-route";
+import { verifyAssistantMcpBearer } from "@/lib/mcp-token";
 import { hasPersonSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import {
@@ -43,6 +44,11 @@ const STATUS_FOR: Record<RunMessageRefusal, number> = {
  * again — but at the fix-round cap, where the questions stay until the run is
  * back at work. A coding run's own token is never let through.
  *
+ * A run that asked the assistant and ended its turn before the answer came gets
+ * it as a follow-up turn in its session (`delivery: "follow_up"`). Where that
+ * may not be — the owner's run, or work they stopped — it is 409 `code:
+ * "answer_refused"`, and the question stays, to hand to the owner.
+ *
  * The answer says how the message reaches the run, because the ways mean
  * different things to whoever is waiting (`delivery`, coding-run-messages.ts):
  * `delivered` — the harness has it, mid-turn after a tool call or as its next
@@ -83,7 +89,14 @@ export const POST = runLifecycleRoute({
     }
     const text = (body as { text?: unknown } | null)?.text;
     try {
-      const queued = queueRunMessage(id, text, { fromAssistant: !(await hasPersonSession(request)) });
+      const fromAssistant = !(await hasPersonSession(request));
+      const followUp = fromAssistant && verifyAssistantMcpBearer(request.headers.get("authorization")) ? await answerEndedRun(id, text) : null;
+      if (followUp) {
+        return followUp.ok
+          ? NextResponse.json({ queued: true, delivered: false, delivery: "follow_up", detail: followUp.detail, run: getRun(id) })
+          : NextResponse.json({ error: followUp.detail, code: "answer_refused" }, { status: 409 });
+      }
+      const queued = queueRunMessage(id, text, { fromAssistant });
       let { run, delivery } = queued;
       if (delivery === "after_tool_call") {
         const taken = await awaitRunMessageDelivery(id, queued.messageId, DELIVERY_WAIT_MS);

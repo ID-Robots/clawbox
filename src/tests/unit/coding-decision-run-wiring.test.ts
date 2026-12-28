@@ -405,6 +405,40 @@ describe("a review loop that ends waiting on the owner", () => {
     expect(`${entry.ask} ${entry.unblocks}`).not.toContain("SECRET_WORDS");
   });
 
+  /** The loop's own cap stop, two rounds spent, the assistant asked about it. */
+  function askedAtLoopCap(state: string): void {
+    const rec = record({ round: 2, maxRounds: 2 }) as Record<string, unknown>;
+    rec.review = { ...(rec.review as Record<string, unknown>), state };
+    rec.fixRounds = { used: 2, max: 2, bySource: { review_loop: 2 }, stop: { source: "review_loop", rounds: 2, max: 2, openPoint: "the build is red", taskId: null, at: Date.now() } };
+    rec.capWake = { at: Date.now(), told: true };
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([rec]));
+  }
+
+  it("the assistant's help at the loop's cap gives as many rounds as the setting, each told its guidance (TASK-4088)", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap({ checks: [{ name: "build", state: "fail", url: null }] }));
+    await boot({ coding_agent_review_rounds: 3 });
+    installRoundHarness();
+    askedAtLoopCap("needs_owner");
+    const helped = await lib.helpCappedRun(RUN_ID, "The build needs the lock file.");
+    expect(helped).toMatchObject({ review: { state: "polling", round: 0, maxRounds: 3 }, fixRounds: { used: 0, max: 3, stop: null } });
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.fixRounds?.stop).toMatchObject({ source: "review_loop", rounds: 3, max: 3 }); }, { timeout: 25_000, interval: 50 });
+    const rounds = lib.listRuns().filter((r) => r.reviewLoopOf === RUN_ID);
+    expect(rounds).toHaveLength(3);
+    for (const r of rounds) expect(r.task).toContain("The build needs the lock file.");
+    // The assistant is out of reach here, so the round that did not clear it ends with the owner's card.
+    await vi.waitFor(() => { expect(open()).toHaveLength(1); });
+    expect(lib.getRun(RUN_ID)?.helpRounds).toMatchObject([{ guidance: "The build needs the lock file.", outcome: "owner" }]);
+  });
+
+  it("a help the loop refuses leaves its stop, its count and its record as they were (TASK-4088)", async () => {
+    await boot({ coding_agent_review_rounds: 3 });
+    askedAtLoopCap("merged");
+    const before = lib.getRun(RUN_ID)!;
+    await expect(lib.helpCappedRun(RUN_ID, "Go on.")).rejects.toThrow(/already merged/);
+    const { fixRounds, review: loop, capWake, helpRounds } = lib.getRun(RUN_ID)!;
+    expect({ fixRounds, loop, capWake, helpRounds }).toEqual({ fixRounds: before.fixRounds, loop: before.review, capWake: before.capWake, helpRounds: before.helpRounds });
+  });
+
   it("the loop's cap card that could not be written is not taken for asked: the next sweep asks again (TASK-4088)", async () => {
     await boot();
     const rec = record({ round: 2, maxRounds: 2 }) as Record<string, unknown>;

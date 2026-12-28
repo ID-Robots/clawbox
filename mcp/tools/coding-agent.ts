@@ -392,6 +392,13 @@ const MESSAGE_RULES: ErrorRule[] = [
   },
   {
     status: 409,
+    match: /"code":\s*"answer_refused"/,
+    code: "CONFLICT",
+    message: "That run ended its turn before your answer came, and it is not yours to carry on.",
+    next: "Do not retry and start no new run for it. Hand its question to the owner: coding_agent_resume with run_id and ask_owner true.",
+  },
+  {
+    status: 409,
     match: /"code":\s*"queue_full"/,
     code: "CONFLICT",
     message: `That run already has ${MAX_QUEUED_RUN_MESSAGES} messages waiting for it.`,
@@ -2180,7 +2187,7 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
     },
     { editions: ["openclaw", "hermes"], readOnly: false },
     async ({ run_id, text: message }: { run_id: string; text: string }) => {
-      const res = await apiPost<{ queued?: boolean; delivered?: boolean; delivery?: "delivered" | "after_tool_call" | "next_start" }>(
+      const res = await apiPost<{ queued?: boolean; delivered?: boolean; delivery?: "delivered" | "after_tool_call" | "next_start" | "follow_up"; detail?: string }>(
         "/setup-api/coding-agent/message",
         { runId: run_id, text: message },
         { timeoutMs: 15_000, rules: MESSAGE_RULES },
@@ -2197,6 +2204,9 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       // with when. An older server answers only the boolean.
       if (res.delivered || res.delivery === "delivered") {
         return text(`Delivered: run ${run_id} has the message and is taking it into account in its current session. Tell the user it is passed on, then stop — do not poll for a reaction.`);
+      }
+      if (res.delivery === "follow_up") {
+        return text(`Passed on: run ${run_id} had ended its turn while it waited for your answer. ${res.detail ?? ""} Tell the user that, and do not send it again.`);
       }
       return res.delivery === "after_tool_call"
         ? text(`Queued: the message is in run ${run_id}'s inbox and is handed to it mid-turn, the moment the tool call it is running now ends (a long build or test can take a few minutes). Tell the user it is on its way, and do not send it again.`)

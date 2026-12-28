@@ -4,7 +4,7 @@
  * run's own words say that another round cannot help.
  */
 import { describe, expect, it } from "vitest";
-import { addHelpRound, endHelpRound, handHelpToOwner, HELP_ROUNDS_BEFORE_OWNER, openHelpRounds, parseHelpRounds, saysNothingToFix, type HelpRound } from "@/lib/coding-help-rounds";
+import { addHelpRound, endHelpRound, handHelpToOwner, HELP_ROUNDS_BEFORE_OWNER, openHelpRounds, ownerToldWords, parseHelpRounds, saysNothingToFix, type HelpRound } from "@/lib/coding-help-rounds";
 import { fixRoundsOutDecision, normalizeOpenDecision, parseDecisionEntry, withHelp } from "@/lib/coding-decision-state";
 
 const round = (at: number, over: Partial<HelpRound> = {}) => ({ at, open: "GET /health answers 404.", guidance: "Mount the route.", outcome: "working" as const, ...over });
@@ -44,6 +44,14 @@ describe("the record of a help round", () => {
     expect(told.map((r) => r.outcome)).toEqual(["open", "open", "owner"]);
     expect(openHelpRounds(endHelpRound(addHelpRound(told, round(9)), "open"))).toHaveLength(1);
     expect(openHelpRounds(endHelpRound(addHelpRound(rounds, round(9)), "cleared"))).toEqual([]);
+  });
+
+  it("says the owner was not told only while that is true: not after their alert, until the change clears", () => {
+    const after = (outcomes: HelpRound["outcome"][]) => ownerToldWords(outcomes.map((outcome, at) => round(at, { outcome })));
+    const first = "You are asked first: the owner was not.";
+    expect([after([]), after(["open", "open"]), after(["owner", "cleared", "open"])]).toEqual([first, first, first]);
+    expect(after(["open", "open", "open"])).toMatch(/^Your last 3 rounds of help did not clear it, so the owner is told too\./);
+    for (const told of [after(["open", "open", "owner", "open"]), after(["owner"])]) expect(told).toMatch(/^The owner was already told of it\./);
   });
 });
 

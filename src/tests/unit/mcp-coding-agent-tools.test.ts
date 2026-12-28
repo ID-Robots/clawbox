@@ -677,6 +677,19 @@ describe("coding_run_message", () => {
     expect(out.text).toMatch(/do not send it again/i);
   });
 
+  it("says a run that had ended its turn goes on with the answer, or whose it is to carry on (TASK-4088)", async () => {
+    apiPost.mockResolvedValue({ queued: true, delivered: false, delivery: "follow_up", detail: "Started a follow-up turn of run run-k3x9q2ab as run-next0001." });
+    const out = await harness().call("coding_run_message", { run_id: "run-k3x9q2ab", text: "blue" });
+    expect(out.isError).toBe(false);
+    if (out.isError) return;
+    expect(out.text).toContain("as run-next0001.");
+    apiPost.mockRejectedValue(new ApiError(409, JSON.stringify({ error: "the owner's", code: "answer_refused" })));
+    const refused = await harness().call("coding_run_message", { run_id: "run-k3x9q2ab", text: "blue" });
+    expect(refused.isError).toBe(true);
+    if (!refused.isError) return;
+    expect(refused.error.next).toMatch(/start no new run.*ask_owner true/);
+  });
+
   it("reads an older device's answer, which has only the boolean", async () => {
     apiPost.mockResolvedValue({ queued: true, delivered: false });
     const out = await harness().call("coding_run_message", { run_id: "run-k3x9q2ab", text: "use tabs" });

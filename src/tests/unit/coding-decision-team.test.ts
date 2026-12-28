@@ -973,6 +973,24 @@ describe("the assistant helps a team its cap stopped (TASK-4088)", () => {
     expect(team.getTeam(capped)!.status).toBe("stopped");
   });
 
+  it.each(["stopTeam", "leaveTeamToOwner"] as const)("the owner's %s while a help is being prepared holds: the team stays stopped, no round is kept", async (act) => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    const id = await start("Build the site");
+    await askedAgain(id, 1);
+    const workers = workersOf("t1").length;
+    let go!: (rounds: number) => void;
+    runner.getFixRoundsFor.mockReturnValueOnce(new Promise<number>((resolve) => { go = resolve; }));
+    const helping = team.helpTeam(id, "Go on.", false);
+    team[act](id);
+    go(1);
+    await expect(helping).rejects.toMatchObject({ kind: "busy", message: expect.stringContaining("The owner kept team") });
+    expect(team.getTeam(id)!.status).toBe("stopped");
+    expect(team.getTeam(id)!.helpRounds ?? []).toEqual([]);
+    expect(workersOf("t1")).toHaveLength(workers);
+  });
+
   it("an ask a restart cut off, or one not acted on within the hour, goes to the owner", async () => {
     runner.getFixRoundsFor.mockResolvedValue(1);
     outcomes = [{ summary: PLAN }];
