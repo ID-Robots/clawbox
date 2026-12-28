@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { EventEmitter } from "events";
 import os from "os";
 import path from "path";
 import fs from "fs/promises";
@@ -77,6 +78,47 @@ describe("approveTelegramPairing", () => {
     await expect(approveTelegramPairing("bad")).rejects.toThrow("Invalid pairing code format");
     await expect(approveTelegramPairing("FQL2A98")).rejects.toThrow(); // 7 chars
     await expect(approveTelegramPairing("fql2a98k!")).rejects.toThrow(); // 9 + symbol
+  });
+
+  // 2026.12.11 made "the first approved sender becomes the command owner" a
+  // flag; an older core did it unasked and refuses the flag.
+  it.each([
+    ["2026.12.6", []],
+    ["2026.12.11", ["--owner"]],
+    ["2026.12.22", ["--owner"]],
+    [null, []],
+  ])("asks for the first command owner in the installed core's own way (%s)", async (version, owner) => {
+    vi.resetModules();
+    const argsSeen: string[][] = [];
+    vi.doMock("child_process", async (importOriginal) => ({
+      ...(await importOriginal<typeof import("child_process")>()),
+      spawn: (_bin: string, args: string[]) => {
+        argsSeen.push(args);
+        const child = Object.assign(new EventEmitter(), {
+          stdout: new EventEmitter(),
+          stderr: new EventEmitter(),
+          kill: () => true,
+        });
+        queueMicrotask(() => child.emit("close", 0));
+        return child;
+      },
+    }));
+    vi.doMock("@/lib/openclaw-core-generation", async (importOriginal) => {
+      const real = await importOriginal<typeof import("@/lib/openclaw-core-generation")>();
+      return {
+        ...real,
+        installedOpenclawCoreAtLeast: async (year: number, month: number, patch?: number) =>
+          real.coreVersionAtLeast(version, year, month, patch) === true,
+      };
+    });
+    try {
+      const { approveTelegramPairing } = await import("@/lib/openclaw-config");
+      await approveTelegramPairing("fql2a98k");
+      expect(argsSeen).toEqual([["pairing", "approve", "telegram", "FQL2A98K", "--notify", ...owner]]);
+    } finally {
+      vi.doUnmock("child_process");
+      vi.doUnmock("@/lib/openclaw-core-generation");
+    }
   });
 });
 

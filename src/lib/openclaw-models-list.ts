@@ -3,16 +3,16 @@
  *
  * With a gateway running, the pinned CLI's `models list --provider <p> --all
  * --json` sends that gateway ONE `models.list` (`view: "all"`, the provider,
- * `includeDetails: true`) and prints its rows through `toCliModelRow` and
- * `modelKey`. The catalogue now sends the same request over the gateway socket
+ * `includeDetails: true`) and prints its rows, keyed by `buildModelCatalogRef`.
+ * The catalogue now sends the same request over the gateway socket
  * itself, and this turns the answer into the very JSON the CLI would have
  * printed, so the route reads it with the parser it already has for the CLI's
  * stdout and nothing downstream can tell the two transports apart.
  *
  * Copied from the OpenClaw version in `MODELS_LIST_CHECKED_AT` (its
- * `src/commands/models/list.list-command.ts`: the request, `toCliModelRow`,
- * the stderr warnings; `list.table.ts`: `printModelTable`; `src/shared/model-key.ts`:
- * `modelKey`). `src/tests/unit/harness-pins.test.ts` fails when the pin moves
+ * `src/commands/models/list.list-command.ts`: the request, the row mapping,
+ * the stderr warnings; `model-catalog-refs`: `buildModelCatalogRef`).
+ * `src/tests/unit/harness-pins.test.ts` fails when the pin moves
  * past that version, so a bump re-checks all of it against the new CLI. A
  * payload whose shape the CLI could not print throws here exactly where the
  * CLI would crash, so a changed shape marks the provider stale (and its next
@@ -23,24 +23,29 @@
  */
 
 /** The OpenClaw version every copy in this module was checked against. */
-export const MODELS_LIST_CHECKED_AT = "2026.12.6";
+export const MODELS_LIST_CHECKED_AT = "2026.12.22";
 
 /**
  * What `openclaw models list --provider <p> --all --json [--refresh]` sends a
  * running gateway: the params, the CLI's deadline for them (`callGateway`'s
  * default, `MODEL_CATALOG_REFRESH_TIMEOUT_MS` with `--refresh`) and the
  * capability it requires of the gateway first
- * (`GATEWAY_SERVER_CAPS.PUBLISHED_MODEL_CATALOG`). No field is ClawBox's own.
+ * (`GATEWAY_SERVER_CAPS.PUBLISHED_MODEL_CATALOG`). `caps` is the client capability
+ * it connects with for `--refresh` (`GATEWAY_CLIENT_CAPS.MODEL_CATALOG_REFRESH_WAIT`):
+ * without it a 2026.12.22 gateway answers before the discovery is done. No field is
+ * ClawBox's own.
  */
 export function modelsListRequest(provider: string, refresh: boolean): {
   params: Record<string, unknown>;
   timeoutMs: number;
   requiredCapabilities: string[];
+  caps?: string[];
 } {
   return {
     params: { view: "all", provider, includeDetails: true, ...(refresh ? { refresh: true } : {}) },
     timeoutMs: refresh ? 210_000 : 10_000,
     requiredCapabilities: ["published-model-catalog"],
+    ...(refresh ? { caps: ["model-catalog-refresh-wait"] } : {}),
   };
 }
 
@@ -62,17 +67,12 @@ export interface CliModelsListJson {
 }
 
 /**
- * The core's `modelKey`: trimmed parts, an id that already names its provider kept as it
- * is — except for ollama, whose model names may themselves start with `ollama/`, so from
- * 2026.12.2 (`hasRedundantProviderPrefix`) an ollama id always gets the provider in front.
+ * The core's `buildModelCatalogRef`: the provider, trimmed and lowercased, in front of the
+ * id as it is — also of an id that already starts with it (`openrouter/openrouter/auto`),
+ * where the `modelKey` the CLI used up to 2026.12.6 kept one prefix.
  */
-function modelKey(provider: string, model: string): string {
-  const providerId = provider.trim();
-  const modelId = model.trim();
-  if (!providerId) return modelId;
-  if (!modelId) return providerId;
-  const lower = providerId.toLowerCase();
-  return lower !== "ollama" && modelId.toLowerCase().startsWith(`${lower}/`) ? modelId : `${providerId}/${modelId}`;
+function modelCatalogRef(provider: string, model: string): string {
+  return `${provider.trim().toLowerCase()}/${model}`;
 }
 
 function asRecord(value: unknown, what: string): Record<string, unknown> {
@@ -89,7 +89,7 @@ function toCliModelRow(value: unknown): CliModelRow {
   }
   if (input != null && !Array.isArray(input)) throw new Error("models.list answered a row whose input is not a list");
   return {
-    key: modelKey(provider, id),
+    key: modelCatalogRef(provider, id),
     name: model.name,
     input: (input as unknown[] | null | undefined)?.join("+") || "-",
     contextWindow: model.contextWindow ?? null,
@@ -164,10 +164,11 @@ function terminalSafe(value: unknown): string {
  * not list (from 2026.11.3) or one sentence for a provider whose discovery is
  * not ready, then the refresh warning (2026.11.12's `getModelCatalogWarnings`,
  * which took the not-ready sentences into the same list and points them at
- * `openclaw models list --refresh`). "" when there is none. Only the
+ * `openclaw models list --refresh`), and for a `--refresh` whose discovery is
+ * still running the line that says so. "" when there is none. Only the
  * catalogue's log line reads it, as it read the CLI's stderr.
  */
-export function cliDiagnosticFromModelsList(payload: Record<string, unknown>): string {
+export function cliDiagnosticFromModelsList(payload: Record<string, unknown>, refresh = false): string {
   const lines: string[] = [];
   for (const outcome of outcomesOf(payload)) {
     if (outcome.status === "ready") {
@@ -180,7 +181,11 @@ export function cliDiagnosticFromModelsList(payload: Record<string, unknown>): s
     const label = `${terminalSafe(outcome.provider)}${outcome.profileId ? ` (profile ${terminalSafe(outcome.profileId)})` : ""}`;
     lines.push(outcome.status === "auth-rejected"
       ? `Model discovery authentication was rejected for ${label}. Open Models in the Control UI to check sign-in and catalog access, then run openclaw models list --refresh.`
-      : `Model discovery is unavailable for ${label}. Run openclaw models list --refresh; if it still fails, check the provider in Models in the Control UI.`);
+      : `Model discovery is unavailable for ${label}. Check provider credentials and models.providers.${terminalSafe(outcome.provider)}.baseUrl on the selected Gateway, then run openclaw models list --refresh.`);
+  }
+  const pending = Array.isArray(payload.pendingProviders) ? payload.pendingProviders : [];
+  if (refresh && pending.length) {
+    lines.push(`Model discovery did not finish for ${terminalSafe(pending.join(", "))}. This list may be incomplete. Run openclaw models list again in a moment.`);
   }
   if (payload.refreshFailed) {
     lines.push("Model discovery could not refresh all providers. Showing the available published model list.");

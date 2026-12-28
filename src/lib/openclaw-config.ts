@@ -4000,6 +4000,9 @@ export async function readTelegramPairingRequests(account?: string): Promise<Tel
  * Approve a pending pairing code and notify the requester on Telegram
  * (`openclaw pairing approve telegram <CODE> --notify`). The `--notify` flag
  * makes OpenClaw send the "you're approved" confirmation to the user itself.
+ * `--owner` makes the first sender approved on a box with no command owner that
+ * owner (owner commands, approval prompts in the chat). Every core before
+ * 2026.12.11 did it unasked and refuses the flag; since then it is opt-in.
  * Throws on an invalid format or a non-zero CLI exit (e.g. expired/unknown code).
  */
 export async function approveTelegramPairing(code: string): Promise<void> {
@@ -4007,7 +4010,10 @@ export async function approveTelegramPairing(code: string): Promise<void> {
   if (!PAIRING_CODE_RE.test(normalized)) {
     throw new Error("Invalid pairing code format");
   }
-  await spawnOpenclaw(["pairing", "approve", "telegram", normalized, "--notify"]);
+  // Loaded here: openclaw-core-generation imports this module.
+  const { installedOpenclawCoreAtLeast } = await import("@/lib/openclaw-core-generation");
+  const owner = (await installedOpenclawCoreAtLeast(2026, 12, 11)) ? ["--owner"] : [];
+  await spawnOpenclaw(["pairing", "approve", "telegram", normalized, "--notify", ...owner]);
 }
 
 /**

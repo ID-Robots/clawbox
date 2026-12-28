@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import { RUN_STATUSES } from "@/lib/coding-agent-status";
 import { testEnv } from "@/tests/helpers/env";
@@ -757,6 +758,10 @@ describe("gateway memory recycle — when the box is idle and the gateway holds 
   it.each([
     ["no agent database", () => fs.rmSync(path.join(state, "agents"), { recursive: true }), /no OpenClaw agent database to read/],
     ["an agent database that is not one", () => fs.writeFileSync(path.join(state, "agents", "main", "agent", "openclaw-agent.sqlite"), "garbage"), /an OpenClaw agent database could not be read/],
+    ["an agent database whose turns table is damaged", () => sqlite(
+      path.join(state, "agents", "main", "agent", "openclaw-agent.sqlite"),
+      "PRAGMA writable_schema = ON; UPDATE sqlite_master SET sql = 'CREATE TABLE session_windows (' WHERE name = 'session_windows';",
+    ), /an OpenClaw agent database could not be read/],
     ["no cron store", () => fs.rmSync(path.join(state, "state"), { recursive: true }), /the OpenClaw cron store could not be read/],
     ["a cron store of another shape", () => sqlite(path.join(state, "state", "openclaw.sqlite"), "CREATE TABLE jobs (x TEXT);"), /the OpenClaw cron store could not be read/],
     ["a Coding Agent run list that is not JSON", () => setRuns("{not json"), /the Coding Agent run list could not be read/],
@@ -808,6 +813,16 @@ describe("gateway memory recycle — when the box is idle and the gateway holds 
     secondAgent(50);
     quietAt(MT);
     expect(memoryRecycles()).toHaveLength(1);
+    expect(memoryRecycles()[0]).toMatch(/box idle for 45 min/);
+  });
+
+  // As agent schema 48's `->>` index is to the box's Python (SQLite 3.37): the digit
+  // separator needs SQLite 3.46.
+  it("reads an agent database whose schema has an index this Python's SQLite cannot parse", () => {
+    const db = new DatabaseSync(path.join(state, "agents", "main", "agent", "openclaw-agent.sqlite"));
+    db.exec("CREATE INDEX newer ON session_windows(session_id) WHERE transcript_updated_at > 1_000");
+    db.close();
+    quietAt(MT);
     expect(memoryRecycles()[0]).toMatch(/box idle for 45 min/);
   });
 
