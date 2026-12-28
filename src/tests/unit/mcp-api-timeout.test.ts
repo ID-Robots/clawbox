@@ -166,6 +166,7 @@ describe("a desktop command nobody heard back about", () => {
   it.each([
     ["no answer in time", async () => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); }, "TIMEOUT"],
     ["an answer that cannot be read", async () => new Response("<html>", { status: 200 }), "ENDPOINT_DOWN"],
+    ["a connection that broke", async () => { throw new TypeError("fetch failed"); }, "ENDPOINT_DOWN"],
     ["a server error", async () => new Response(JSON.stringify({ error: "Internal error" }), { status: 500 }), "ENDPOINT_DOWN"],
     ["a server error from in between", async () => new Response("<html>", { status: 502 }), "ENDPOINT_DOWN"],
   ])("%s: says it is not known, and to look before trying again", async (_what, answer, code) => {
@@ -174,5 +175,11 @@ describe("a desktop command nobody heard back about", () => {
     const error = await askDesktop({ action: "window_new", target: "files" }).then(() => null, (err: unknown) => err as InstanceType<typeof ToolError>);
     expect(error).toMatchObject({ code, message: expect.stringContaining("whether it changed is not known"), next: expect.stringMatching(/^Call ui_desktop_state .*before you try again/) });
     expect(error!.next).not.toMatch(/retry once/i);
+  });
+
+  it("simply asks again when only a look failed: nothing could have changed", async () => {
+    globalThis.fetch = vi.fn(async () => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); }) as unknown as typeof fetch;
+    const { askDesktop } = await import("../../../mcp/lib/desktop");
+    await expect(askDesktop({ action: "look" })).rejects.toMatchObject({ code: "TIMEOUT", message: expect.not.stringContaining("whether it changed"), next: expect.stringMatching(/^Retry once/) });
   });
 });
