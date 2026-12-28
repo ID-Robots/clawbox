@@ -260,6 +260,19 @@ describe("whose instructions a run gets", () => {
     expect([row.worktrees, row.copies?.map((x) => x.folder), row.latestRun?.task]).toEqual([[beside("harbour")], ["shop-copy"], "Add a page"]);
   });
 
+  it("gives a copy that has a row of its own its own text, where its original is only a link in the project folder", async () => {
+    const beside = (name: string) => path.join(projects, name), shop = makeProject("shop"), copy = beside("shop-copy");
+    git(shop, "remote", "add", "origin", "https://github.com/owner/shop.git");
+    execFileSync("cp", ["-r", shop, copy]);
+    git(copy, "checkout", "--quiet", "-b", "clawbox/run-x");
+    fs.renameSync(shop, path.join(base, "elsewhere"));
+    fs.symlinkSync(path.join(base, "elsewhere"), shop);
+    await store.setProjectInstructions(folder("shop"), "Of the original.");
+    await store.setProjectInstructions(folder("shop-copy"), "Of the copy.");
+    expect((await agent.listProjects()).projects.map((x) => x.folder)).toEqual(["shop-copy"]);
+    expect(store.instructionsForRun({ directory: copy })).toBe("Of the copy.");
+  });
+
   it("takes a code project's folder for the code project it is, wherever the owner's project folder is", async () => {
     const { set } = await import("@/lib/config-store");
     const codeProjects = path.join(root, "data", "code-projects"), checkout = path.join(codeProjects, "calc", ".clawbox", "worktrees", "x");
@@ -287,7 +300,7 @@ describe("the store", () => {
     expect(config().coding_agent_project_instructions).toEqual({ "folder:shop": "One\nTwo", "folder:other": "Three" });
     expect(await store.setProjectInstructions(folder("shop"), "  ")).toBe("");
     expect(await store.readProjectInstructions(folder("shop"))).toBe("");
-    await store.deleteProjectInstructions(folder("other"), path.join(projects, "other"));
+    await store.setProjectInstructions(folder("other"), "");
     expect("coding_agent_project_instructions" in config()).toBe(false);
   });
 
@@ -412,8 +425,37 @@ describe("the store", () => {
     fs.renameSync(shop, path.join(base, "trashed"));
     makeProject("shop");
     await store.setProjectInstructions(folder("shop"), "Of the new one.");
-    await store.deleteProjectInstructions(folder("shop"), shop);
+    await store.deleteProjectInstructions(folder("shop"));
     expect(await store.readProjectInstructions(folder("shop"))).toBe("Of the new one.");
+  });
+
+  it("leaves what was saved for a project of that name in another project folder while the old one's removal was still clearing up", async () => {
+    const shop = makeProject("shop");
+    await store.setProjectInstructions(folder("shop"), "Of the old one.");
+    await store.markProjectInstructionsRemoved(folder("shop"), shop);
+    fs.renameSync(shop, path.join(base, "trashed"));
+    // The owner's project folder is another one by now: nothing stands where the old one was.
+    await store.setProjectInstructions(folder("shop"), "Of the new one.");
+    await store.deleteProjectInstructions(folder("shop"));
+    expect(await store.readProjectInstructions(folder("shop"))).toBe("Of the new one.");
+  });
+
+  it("keeps the record of a removal whose folder goes while the store is being looked through", async () => {
+    const shop = makeProject("shop");
+    await store.setProjectInstructions(folder("shop"), "Of the old one.");
+    await store.markProjectInstructionsRemoved(folder("shop"), shop);
+    const stat = fs.statSync.bind(fs);
+    const moving = vi.spyOn(fs, "statSync").mockImplementation(((at: string) => {
+      const was = stat(at);
+      if (at === shop) { moving.mockRestore(); fs.renameSync(shop, path.join(base, "trashed")); }
+      return was;
+    }) as never);
+    await store.setProjectInstructions(folder("other"), "Of another one.");
+    // Cut off here: the removal never came to its own clearing up.
+    await restart();
+    makeProject("shop");
+    expect(store.instructionsForRun({ directory: shop })).toBe("");
+    expect(await store.readProjectInstructions(folder("shop"))).toBe("");
   });
 
   it("keeps both of two changes made at the same moment", async () => {

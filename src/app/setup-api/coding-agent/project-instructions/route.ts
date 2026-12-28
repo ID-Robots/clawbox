@@ -18,8 +18,8 @@ import { isSameOriginRequest } from "@/lib/same-origin";
  * `kind` is the projects listing's, "folder" or "codeProject": the two may
  * share a name, and never their instructions.
  *
- * The gates are the run notes' (../run-notes): reading takes a session, writing
- * a PERSON's — never the MCP bearer. The text is in every future run's system
+ * Both take a PERSON's session, never the MCP bearer: only the page reads it here
+ * (a run is handed its own project's text when it starts). The text is in every future run's system
  * prompt, so a prompt-injected agent must not be able to write orders there.
  */
 
@@ -43,6 +43,7 @@ function refusal(err: unknown): NextResponse {
 export async function GET(request: Request) {
   const unauthorized = await requireSession(request);
   if (unauthorized) return unauthorized;
+  if (!(await hasPersonSession(request))) return refuse(403, "owner_only", "Reading a project's instructions needs a signed-in browser session.");
   const query = new URL(request.url).searchParams, project = query.get("project") ?? "";
   try {
     return answer(project, await readProjectInstructions({ kind: query.get("kind"), name: project }));

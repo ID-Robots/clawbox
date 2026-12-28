@@ -367,7 +367,7 @@ import {
   type MergeHomeBlocker,
 } from "@/lib/coding-run-worktree";
 import { toFolderPaths, worktreeHintFor, worktreeHintText, worktreeProject } from "@/lib/coding-worktree-paths";
-import { classifyFolders } from "@/lib/coding-folder-kind";
+import { classifyFolders, MAX_CLASSIFIED_FOLDERS } from "@/lib/coding-folder-kind";
 import {
   countFixRound,
   decideFixRound,
@@ -4616,9 +4616,6 @@ export interface ProjectCopy {
   directory: string;
   branch: string | null;
 }
-
-/** How many folders the listing classifies before it keeps its hundred projects. */
-const MAX_CLASSIFIED_FOLDERS = 2_000;
 
 /**
  * The listing's classification, kept for a short while: the app polls the

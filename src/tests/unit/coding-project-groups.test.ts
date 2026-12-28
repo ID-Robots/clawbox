@@ -180,6 +180,10 @@ describe("what a message is", () => {
       ["Vorrei aggiungere una pagina prezzi", "Per favore, vorrei aggiungere un modulo"], ["Graag een nieuwe prijspagina maken", "Kun je graag een nieuwe kaart maken"], ["Snälla skapa en prissida", "Kan du snälla skapa ett formulär"],
     ]) expect(aboutJob(said, at(task)), said).toBeNull();
     expect(aboutJob("Bitte das Kontaktformular größer machen", at("Bitte erstelle ein Kontaktformular"))?.id).toBe("run-a");
+    // A name that begins with the thing: it is the first word of both only where both say the same to do.
+    expect(aboutJob("Make the harbour larger", at("Harbour map"))?.id).toBe("run-a");
+    expect(aboutJob("Could you translate the pricing page", at("Translate the menu"))).toBeNull();
+    expect(aboutJob("Моля те, преведи страницата с цени", at("Преведи менюто"))).toBeNull();
     // The thing itself still finds its job, also after such a word.
     expect(aboutJob("Create a larger contact form", at("Create a contact form"))?.id).toBe("run-a");
     expect(aboutJob("Направи формата за контакт по-голяма", at("Създай форма за контакт"))?.id).toBe("run-a");

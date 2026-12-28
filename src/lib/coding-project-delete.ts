@@ -1175,7 +1175,7 @@ export async function deleteProject(input: {
     // kind: each kind has a row of its own.
     await deleteProjectProofPack(proofProject).catch(proofKept);
     // …and its instructions, which are kept by kind too.
-    await deleteProjectInstructions({ kind: target.kind, name: target.folder }, target.real);
+    await deleteProjectInstructions({ kind: target.kind, name: target.folder });
     // …and its folder list, when it was a multi-folder project (TASK-2757).
     // Not held back by a code project of the same name: only a folder project has a list.
     if (target.kind === "folder") await deleteProjectFolders(target.folder);

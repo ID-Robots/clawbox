@@ -66,9 +66,11 @@ describe("a project's instructions over HTTP", () => {
     expect(await (await get("kind=codeProject&project=shop")).json()).toMatchObject({ instructions: "For the app." });
   });
 
-  it("takes a session to read, and a person's — not the assistant's — to write, from this box's own pages", async () => {
+  it("takes a person's session — not the assistant's — to read and to write, and writes from this box's own pages only", async () => {
     requireSession.mockResolvedValueOnce(new Response(null, { status: 401 }));
     expect((await get("kind=folder&project=shop")).status).toBe(401);
+    hasPersonSession.mockResolvedValueOnce(false);
+    expect((await get("kind=folder&project=shop")).status).toBe(403);
     hasPersonSession.mockResolvedValueOnce(false);
     const bearer = await put({ kind: "folder", project: "shop", instructions: "x" });
     expect(bearer.status).toBe(403);

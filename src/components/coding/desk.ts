@@ -100,12 +100,17 @@ const ANY_JOB = new Set(("about after again before being below above build chang
   + "favore vorrei creare aggiungi aggiungere cambiare dovrebbe della delle degli nella quando anche tutti tutte questo questa nuovo nuova "
   + "graag alstublieft maken toevoegen verander veranderen moeten tussen wanneer nieuwe andere "
   + "snälla skapa lägga ändra skulle måste denna detta mellan också andra").split(" "));
-/** The job at work a sentence is about: one of its longer words is in the name, past the first, which says what to do. A word of the project's own name says nothing. */
+/** The first word of a sentence, past what only asks for it: "Could you translate …" begins with "translate". */
+const begins = (of: string) => /^\P{L}*(?:(?:please|can|could|would|will|you|we|i|want|to|now|моля|те|ви|искам|може|можеш|можете|ли|да|сега)\P{L}+)*(\p{L}+)/u.exec(of.toLocaleLowerCase())?.[1];
+/** The job at work a sentence is about: one of its longer words is in the name. Not the one both begin with, which says what to do. A word of the project's own name says nothing. */
 export function aboutJob(text: string, runs: readonly Run[], project = ""): Run | null {
   const longer = (of: string) => new Set(of.toLocaleLowerCase().match(/\p{L}{5,}/gu) ?? []);
   const words = longer(text);
   for (const word of [...longer(project), ...ANY_JOB]) words.delete(word);
-  return runs.find((run) => [...longer(taskTitle(run.task, 120).replace(/^\P{L}*\p{L}+/u, ""))].some((word) => words.has(word))) ?? null;
+  return runs.find((run) => {
+    const name = taskTitle(run.task, 120), same = begins(name) === begins(text) ? begins(name) : null;
+    return [...longer(name)].some((word) => words.has(word) && word !== same);
+  }) ?? null;
 }
 
 export type Asked = "tokens" | "waits" | "works" | "ready";

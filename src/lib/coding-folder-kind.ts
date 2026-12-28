@@ -201,6 +201,9 @@ export function hasLinkedWorktrees(gitDir: string): boolean {
   return false;
 }
 
+/** How many folders of the project folder are classified at most, by name: the same ones for the listing and for whose a run is. */
+export const MAX_CLASSIFIED_FOLDERS = 2_000;
+
 /** One top-level folder, classified. */
 export interface FolderKind {
   name: string;

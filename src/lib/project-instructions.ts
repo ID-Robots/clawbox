@@ -18,7 +18,7 @@
 import fs from "fs";
 import path from "@/lib/runtime-path";
 import { DATA_DIR, getKnown, getKnownSync, set } from "@/lib/config-store";
-import { classifyFolders } from "@/lib/coding-folder-kind";
+import { classifyFolders, MAX_CLASSIFIED_FOLDERS } from "@/lib/coding-folder-kind";
 import { redactCredentialShapes } from "@/lib/incident-sanitize";
 import { processStore } from "@/lib/process-store";
 import { PROJECT_FOLDER_CONFIG_KEY, projectFolderFrom } from "@/lib/project-folder";
@@ -83,13 +83,13 @@ function writeOwed(next: Map<string, Owed>): void {
 }
 
 /** The stored map, as far as it is one. */
-function storedMap(value: unknown): Record<string, string> {
+function storedMap(value: unknown, gone: (key: string) => boolean = isGone): Record<string, string> {
   const out: Record<string, string> = {};
   if (!value || typeof value !== "object" || Array.isArray(value)) return out;
   for (const [key, text] of Object.entries(value as Record<string, unknown>)) {
     // Cut as well as refused at the save: a hand-edited file must not fill a prompt.
     const kept = SECRET_SCOPE_RE.test(/^(?:code|folder):(.+)$/.exec(key)?.[1] ?? "") && typeof text === "string" ? tidy(text).slice(0, MAX_PROJECT_INSTRUCTIONS_CHARS) : "";
-    if (kept && !isGone(key)) out[key] = kept;
+    if (kept && !gone(key)) out[key] = kept;
   }
   return out;
 }
@@ -110,7 +110,8 @@ function change(edit: (map: Record<string, string>) => void): Promise<void> {
   const next = chain.then(async () => {
     const { value, known } = await getKnown(PROJECT_INSTRUCTIONS_KEY);
     if (!known) throw new ProjectInstructionsError("store_unreadable", "This ClawBox could not read its settings file, so nothing was changed.");
-    const map = storedMap(value), late = [...owed().keys()].filter(isGone);
+    // Looked at once: a folder that goes meanwhile stays owed, with its text, for the next change.
+    const late = [...owed().keys()].filter(isGone), map = storedMap(value, (key) => late.includes(key));
     const save = () => set(PROJECT_INSTRUCTIONS_KEY, Object.keys(map).length > 0 ? map : undefined);
     if (late.length > 0) {
       // What is owed first, the entry and then its record: a record left behind would take what is saved under that name now.
@@ -152,10 +153,10 @@ export async function markProjectInstructionsRemoved(project: NamedProject, dire
 }
 
 /** A deleted project's instructions go with it, the way its secrets do. Never throws: `markProjectInstructionsRemoved` holds where the store does not take it. */
-export async function deleteProjectInstructions(project: NamedProject, directory: string): Promise<void> {
+export async function deleteProjectInstructions(project: NamedProject): Promise<void> {
   if (!isProject(project)) return;
-  // A folder there by now is a new project's: the old text went as owed, what is kept is its own.
-  await change((map) => { if (!instanceAt(directory)) delete map[keyOf(project)]; }).catch((err) => {
+  // Only what is owed: once that is put away, what is kept under this name was saved for another project.
+  await change(() => {}).catch((err) => {
     console.error("[project-instructions] a deleted project's instructions could not be removed:", err instanceof Error ? err.message : err);
   });
 }
@@ -197,7 +198,8 @@ export function projectNamer(originals?: ReadonlySet<string>): (run: RunPlace) =
     const dir = path.join(root, name), known = parents.get(dir);
     if (known !== undefined) return known;
     let names: string[] = [];
-    try { names = fs.readdirSync(root); } catch { /* not there: nothing beside it */ }
+    // The folders the listing looks at (`readFolderNames` in coding-agent.ts), no link among them.
+    try { names = fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name).sort().slice(0, MAX_CLASSIFIED_FOLDERS); } catch { /* not there: nothing beside it */ }
     // A copy without a mark of its own is named after what it copies: only those can be its original.
     const kindOf = (one: string) => classifyFolders(root, names.filter((n) => one.startsWith(n)), originals).get(one);
     const own = kindOf(name), parent = own?.parent ? path.resolve(own.parent) : null;
