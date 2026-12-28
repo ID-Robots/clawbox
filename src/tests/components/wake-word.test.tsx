@@ -2,13 +2,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CallSettings from "@/components/CallSettings";
 import { useChatCall } from "@/components/ChatCall";
-import WakeWord, { WAKE_COOLDOWN_MS } from "@/components/WakeWord";
-import { claimCallLine, isCallLineTaken, WAKE_LOCK } from "@/lib/call/call-state";
+import WakeWord from "@/components/WakeWord";
+import { CALL_LOCK, claimCallLine, isCallLineTaken, WAKE_LOCK } from "@/lib/call/call-state";
 import { CALL_REQUEST_MS } from "@/lib/ui-events";
 import type { CallEngine } from "@/lib/call/engine";
 import type { CallReadiness } from "@/lib/call/pick";
 import { WAKE_CHUNK } from "@/lib/call/wake-detector";
-import { setWakePage, switchWakeWord } from "@/lib/call/wake-listen";
+import { listenForPhrase, setWakePage, switchWakeWord, WAKE_COOLDOWN_MS } from "@/lib/call/wake-listen";
 import type { WakeStatus } from "@/lib/call/wake-store";
 import type { WakeWorkerAnswer, WakeWorkerRequest } from "@/lib/call/wake-worker";
 import type { HarnessAdapter } from "@/lib/harness/transport";
@@ -56,24 +56,47 @@ class FakeWorker {
   hear() { act(() => this.say({ t: "heard", pcm: new ArrayBuffer(8) })); }
 }
 
-/** One lock, as the browser keeps it for all its tabs. */
+/** Web Locks, as the browser keeps them for all its tabs: in line, one holder or several that share. */
 class FakeLocks {
-  holder: { drop: () => void } | null = null;
-  line: (() => void)[] = [];
-  async request(name: string, options: { signal?: AbortSignal; steal?: boolean }, work: () => Promise<void>) {
-    expect(name).toBe(WAKE_LOCK);
-    if (options.steal) this.holder?.drop();
-    while (this.holder) await new Promise<void>((go) => { this.line.push(go); });
-    if (options.signal?.aborted) throw new DOMException("gone", "AbortError");
-    let drop = () => {};
-    const stolen = new Promise<never>((_, no) => { drop = () => no(new DOMException("stolen", "AbortError")); });
-    const mine = { drop };
-    this.holder = mine;
-    try { await Promise.race([work(), stolen]); } finally {
-      if (this.holder === mine) this.holder = null;
-      for (const go of this.line.splice(0)) go();
+  held: { name: string; shared: boolean; drop: () => void }[] = [];
+  line: { name: string; shared: boolean; go: () => void }[] = [];
+  request(name: string, options: { signal?: AbortSignal; steal?: boolean; mode?: string }, work: () => unknown) {
+    return new Promise<void>((resolve, reject) => {
+      const shared = options.mode === "shared";
+      const mine = { name, shared, drop: () => reject(new DOMException("stolen", "AbortError")) };
+      const free = () => { this.held = this.held.filter((one) => one !== mine); this.next(); };
+      const go = () => { this.held.push(mine); void Promise.resolve().then(work).then(() => resolve(), reject).finally(free); };
+      if (options.steal) {
+        const robbed = this.held.filter((one) => one.name === name);
+        this.held = this.held.filter((one) => one.name !== name);
+        for (const one of robbed) one.drop();
+        go();
+        return;
+      }
+      const waiting = { name, shared, go };
+      const leave = () => { this.line = this.line.filter((one) => one !== waiting); reject(new DOMException("gone", "AbortError")); this.next(); };
+      if (options.signal?.aborted) { leave(); return; }
+      options.signal?.addEventListener("abort", () => { if (this.line.includes(waiting)) leave(); });
+      this.line.push(waiting);
+      this.next();
+    });
+  }
+  next() {
+    const blocked = new Set<string>();
+    for (const one of [...this.line]) {
+      const holders = this.held.filter((other) => other.name === one.name);
+      if (blocked.has(one.name) || holders.some((other) => !other.shared || !one.shared)) { blocked.add(one.name); continue; }
+      this.line = this.line.filter((other) => other !== one);
+      one.go();
     }
   }
+}
+/** What a call does to the locks, from a tab of its own. */
+function callInAnotherTab() {
+  let over = () => {};
+  void navigator.locks.request(CALL_LOCK, { mode: "shared" }, () => new Promise<void>((done) => { over = done; }));
+  void navigator.locks.request(WAKE_LOCK, { steal: true }, () => {}).catch(() => {});
+  return () => over();
 }
 
 const READY: CallReadiness = {
@@ -127,9 +150,9 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 /** The desktop, reduced to the listener and the chat that answers it. */
-function Desktop({ ready = true }: { ready?: boolean }) {
+function Desktop({ ready = true, open = true }: { ready?: boolean; open?: boolean }) {
   const call = useChatCall({
-    isOwner: true, ready, activeKey: "main", messages: [], adapter: {} as HarnessAdapter, answersRequests: true,
+    isOwner: true, ready, activeKey: "main", messages: [], adapter: {} as HarnessAdapter, answersRequests: true, open,
     sessionKey: () => "main", socket: () => null, request: async () => ({}), reload: () => {}, scrollToBottom: () => {},
   });
   return <><WakeWord />{call.view}</>;
@@ -189,13 +212,46 @@ describe("the wake phrase", () => {
     act(() => line!.release());
     await listening(2);
 
-    let over = () => {};
-    void navigator.locks.request(WAKE_LOCK, { steal: true }, () => new Promise<void>((done) => { over = done; }));
+    const over = callInAnotherTab();
     await waitFor(() => expect(wakeMics[1].live).toBe(false));
     await act(async () => {});
     expect(wakeMics).toHaveLength(2);
     over();
     await listening(3);
+  });
+
+  it("waits for the last of several calls, whichever of them ends first", async () => {
+    render(<Desktop />);
+    act(() => switchWakeWord(true));
+    await listening();
+    const calls = [callInAnotherTab(), callInAnotherTab(), callInAnotherTab()];
+    await waitFor(() => expect(wakeMics[0].live).toBe(false));
+    for (const over of [calls[2], calls[0]]) {
+      over();
+      await act(() => new Promise((done) => setTimeout(done, 20)));
+      expect(wakeMics).toHaveLength(1);
+    }
+    calls[1]();
+    await listening(2);
+  });
+
+  it("no other tab listens between the phrase and the call it starts", async () => {
+    const view = render(<Desktop ready={false} />);
+    act(() => switchWakeWord(true));
+    const worker = await listening();
+    const other = new AbortController();
+    const heardThere = vi.fn();
+    void listenForPhrase(other.signal, heardThere);
+    worker.hear();
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(wakeMics).toHaveLength(1);
+    view.rerender(<Desktop />);
+    await inCall();
+    expect(wakeMics).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("call-end"));
+    await waitFor(() => expect(wakeMics).toHaveLength(2));
+    other.abort();
+    expect(heardThere).not.toHaveBeenCalled();
   });
 
   it("said while the chat is still connecting, waits for it and calls once", async () => {
@@ -224,6 +280,35 @@ describe("the wake phrase", () => {
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     expect(wakeMics).toHaveLength(2);
     expect(engineStarts).not.toHaveBeenCalled();
+  });
+
+  it("closing the chat takes back a call that was still waiting for it", async () => {
+    const view = render(<Desktop />);
+    await waitFor(() => expect(asked.some((one) => one.path.includes("readiness"))).toBe(true));
+    view.rerender(<Desktop ready={false} />);
+    act(() => switchWakeWord(true));
+    const worker = await listening();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    worker.hear();
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    view.rerender(<Desktop ready={false} open={false} />);
+    await act(() => vi.advanceTimersByTimeAsync(CALL_REQUEST_MS));
+    expect(screen.queryByTestId("call-card")).toBeNull();
+    expect(callMics).toHaveLength(0);
+  });
+
+  it("does not call on the strength of an answer from before the chat lost its connection", async () => {
+    const view = render(<Desktop />);
+    await waitFor(() => expect(asked.some((one) => one.path.includes("readiness"))).toBe(true));
+    await act(async () => {});
+    view.rerender(<Desktop ready={false} />);
+    act(() => switchWakeWord(true));
+    const worker = await listening();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    worker.hear();
+    await act(() => vi.advanceTimersByTimeAsync(CALL_REQUEST_MS + 100));
+    expect(screen.getByTestId("call-error")).toBeTruthy();
+    expect(callMics).toHaveLength(0);
   });
 
   it("where a call cannot start, shows the reason the call itself has", async () => {
@@ -270,6 +355,31 @@ describe("the wake phrase", () => {
     fireEvent.pointerDown(document.body);
     await waitFor(() => expect(screen.getByTestId("wake-word-sign").textContent).toContain("Listening for"));
   });
+
+  it("that press may be on the sign itself: it starts the listening, and only the next one stops it", async () => {
+    waiting = true;
+    render(<Desktop />);
+    act(() => switchWakeWord(true));
+    await waitFor(() => expect(screen.getByTestId("wake-word-sign").dataset.state).toBe("press"));
+    const press = () => { fireEvent.pointerDown(screen.getByTestId("wake-word-sign")); fireEvent.click(screen.getByTestId("wake-word-sign")); };
+    press();
+    await waitFor(() => expect(screen.getByTestId("wake-word-sign").dataset.state).toBe("listening"));
+    expect(wakeMics[0].live).toBe(true);
+    press();
+    expect(screen.queryByTestId("wake-word-sign")).toBeNull();
+    expect(wakeMics[0].live).toBe(false);
+  });
+
+  it("does not say that it listens before the microphone is open", async () => {
+    let open = () => {};
+    opening = () => new Promise<void>((done) => { open = done; });
+    render(<Desktop />);
+    act(() => switchWakeWord(true));
+    await waitFor(() => expect(wakeMics).toHaveLength(1));
+    expect(screen.queryByTestId("wake-word-sign")).toBeNull();
+    open();
+    expect((await screen.findByTestId("wake-word-sign")).textContent).toContain("Listening for");
+  });
 });
 
 describe("Settings → Voice → Calls → the wake phrase", () => {
@@ -309,6 +419,8 @@ describe("Settings → Voice → Calls → the wake phrase", () => {
     await waitFor(() => expect(screen.getByTestId("wake-word-samples").textContent).toContain("Trained: 10 recordings"));
     expect(wakeMics[1].live).toBe(false);
     expect(asked.filter((one) => one.method === "POST")).toHaveLength(10);
+    // The box is told what it was trained from.
+    expect((status.check as unknown as { samples: string[] }).samples).toEqual(status.samples.map((one) => one.id));
     // Listening starts anew, with what was learned.
     const worker = await listening(3);
     await waitFor(() => expect(worker.asked.at(-1)).toMatchObject({ t: "listen", check: CHECK }));
@@ -324,6 +436,19 @@ describe("Settings → Voice → Calls → the wake phrase", () => {
     await waitFor(() => expect(wakeMics[0]?.live).toBe(false));
     await waitFor(() => expect(screen.queryByTestId("wake-word-doing")).toBeNull());
     expect(isCallLineTaken()).toBe(false);
+    expect(asked.some((one) => one.method === "POST")).toBe(false);
+  });
+
+  it("Stop does not wait for the browser's question about the microphone", async () => {
+    let allow = () => {};
+    opening = () => new Promise<void>((done) => { allow = done; });
+    render(<CallSettings />);
+    fireEvent.click(await screen.findByTestId("wake-word-record"));
+    fireEvent.click(await screen.findByText("Stop"));
+    await waitFor(() => expect(screen.queryByTestId("wake-word-doing")).toBeNull());
+    expect(isCallLineTaken()).toBe(false);
+    allow();
+    await waitFor(() => expect(wakeMics[0].live).toBe(false));
     expect(asked.some((one) => one.method === "POST")).toBe(false);
   });
 

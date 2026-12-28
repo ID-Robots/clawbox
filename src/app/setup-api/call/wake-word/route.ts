@@ -60,8 +60,8 @@ export async function GET(request: Request) {
     if (!model && sample === null) return status();
     const bytes = model ? await readWakeModel(model) : await readWakeSample(sample!);
     if (!bytes) return refuse("Not found", "not_found", 404);
-    // The page asks for a model by its version, so the browser may keep it.
-    const cache = model ? "private, max-age=2592000, immutable" : "no-store";
+    // The page asks for a model by its version, so the browser may keep it: unless the files changed since.
+    const cache = model && query.get("v") === (await readWakeStatus()).version ? "private, max-age=2592000, immutable" : "no-store";
     return new Response(new Uint8Array(bytes), { headers: { "Content-Type": "application/octet-stream", "Cache-Control": cache } });
   });
 }

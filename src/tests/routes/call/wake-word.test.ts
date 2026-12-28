@@ -54,6 +54,14 @@ describe("the models", () => {
     for (const which of ["mel", "embedding", "word"]) expect(await (await call(GET, "GET", `?model=${which}`)).text()).toBe(which);
   });
 
+  it("may be kept by the browser only as the version they are", async () => {
+    const { version } = await (await call(GET, "GET")).json();
+    const cached = async () => (await call(GET, "GET", `?model=word&v=${encodeURIComponent(version)}`)).headers.get("cache-control");
+    expect(await cached()).toContain("immutable");
+    writeFileSync(join(root(), "word", "hey_mycroft_v0.1.onnx"), "another word");
+    expect(await cached()).toBe("no-store");
+  });
+
   it.each(["melspectrogram.onnx", "embedding_model.onnx", "word"])("without %s there is no wake phrase", async (missing) => {
     rmSync(join(root(), missing), { recursive: true });
     expect((await (await call(GET, "GET")).json()).phrase).toBeNull();
@@ -83,21 +91,46 @@ describe("the owner's recordings", () => {
   it("are kept for them alone, trained from, and gone with everything learned from them", async () => {
     const pcm = sound();
     const added = await (await call(POST, "POST", "?kind=phrase", pcm)).json();
-    await call(POST, "POST", "?kind=other", sound(10));
+    const { samples } = await (await call(POST, "POST", "?kind=other", sound(10))).json();
+    const trained = JSON.stringify({ ...CHECK, samples: samples.map((one: { id: string }) => one.id) });
     expect(added.samples).toEqual([{ id: expect.stringMatching(/^phrase-\d+$/), kind: "phrase" }]);
     const back = await call(GET, "GET", `?sample=${added.samples[0].id}`);
     expect(new Uint8Array(await back.arrayBuffer())).toEqual(pcm);
     expect(back.headers.get("cache-control")).toBe("no-store");
 
-    expect((await (await call(PUT, "PUT", "", JSON.stringify(CHECK))).json()).check).toEqual(CHECK);
+    expect((await (await call(PUT, "PUT", "", trained)).json()).check).toEqual(CHECK);
     for (const name of readdirSync(voice())) expect(statSync(join(voice(), name)).mode & 0o077).toBe(0);
     expect(statSync(voice()).mode & 0o077).toBe(0);
 
     expect(await (await call(DELETE, "DELETE")).json()).toMatchObject({ phrase: "Hey Mycroft", samples: [], check: null });
     expect(readdirSync(root())).not.toContain("voice");
     // A tab that was still learning from them comes too late.
-    expect((await call(PUT, "PUT", "", JSON.stringify(CHECK))).status).toBe(400);
+    expect((await call(PUT, "PUT", "", trained)).status).toBe(400);
     expect(readdirSync(root())).not.toContain("voice");
+  });
+
+  it("a training from deleted recordings is not saved, new recordings or not", async () => {
+    const { samples } = await (await call(POST, "POST", "?kind=phrase", sound())).json();
+    await call(DELETE, "DELETE");
+    const { samples: anew } = await (await call(POST, "POST", "?kind=phrase", sound())).json();
+    const save = (from: { id: string }[]) => call(PUT, "PUT", "", JSON.stringify({ ...CHECK, samples: from.map((one) => one.id) }));
+    expect((await save([...samples, ...anew])).status).toBe(400);
+    expect((await save([])).status).toBe(400);
+    expect((await call(PUT, "PUT", "", JSON.stringify(CHECK))).status).toBe(400);
+    expect(readdirSync(voice())).not.toContain("check.json");
+    expect((await save(anew)).status).toBe(200);
+  });
+
+  it("two browsers at once: every recording and every training is whole, and the limit holds", async () => {
+    const answers = await Promise.all(Array.from({ length: WAKE_SAMPLES_MAX + 5 }, () => call(POST, "POST", "?kind=phrase", sound(1))));
+    expect(answers.every((one) => one.status === 200)).toBe(true);
+    const { samples } = await (await call(GET, "GET")).json();
+    expect(samples).toHaveLength(WAKE_SAMPLES_MAX);
+    const ids = samples.map((one: { id: string }) => one.id);
+    const saves = await Promise.all([0.1, 0.2, 0.3].map((bias) => call(PUT, "PUT", "", JSON.stringify({ ...CHECK, bias, samples: ids }))));
+    expect(saves.map((one) => one.status)).toEqual([200, 200, 200]);
+    expect((await (await call(GET, "GET")).json()).check.bias).toBe(0.3);
+    expect(readdirSync(voice()).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
   it("are limited in length and number: the oldest makes room", async () => {

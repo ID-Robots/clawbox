@@ -58,6 +58,8 @@ export interface ChatCallOptions {
   scrollToBottom: () => void;
   /** This chat answers the wake phrase (CALL_REQUEST_EVENT): one per page, or one phrase would be several calls. */
   answersRequests?: boolean;
+  /** The chat is on screen; `ready` is also false while it is only reconnecting. */
+  open?: boolean;
   /** What the chat's own turns go out with (provider, model, reasoning), read when a turn of the call is sent. */
   turnOptions?: () => Pick<TurnRequest, "provider" | "model" | "reasoning">;
 }
@@ -97,7 +99,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
   const tr = useTr();
   const optionsRef = useRef(options);
   useLayoutEffect(() => { optionsRef.current = options; });
-  const { isOwner, ready, activeKey, messages, answersRequests = false } = options;
+  const { isOwner, ready, activeKey, messages, answersRequests = false, open = true } = options;
 
   const canCall = useSyncExternalStore(noSubscription, readCanCall, () => false);
   const phone = useSyncExternalStore(subscribePhone, readPhone, () => false);
@@ -143,9 +145,10 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
 
   const call = useCall({
     allowed: isOwner,
-    engine: readiness?.engine ?? null,
+    // The last answer is kept while the chat reconnects, but no call starts from it: the wake phrase can ask then.
+    engine: ready ? readiness?.engine ?? null : null,
     // No answer yet: the box or its gateway cannot be reached.
-    reason: readiness ? readiness.reason : "network",
+    reason: ready && readiness ? readiness.reason : "network",
     voice: readiness?.voice ?? DEFAULT_CALL_VOICE,
     host,
   });
@@ -174,6 +177,8 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     window.addEventListener(CALL_REQUEST_EVENT, onRequest);
     return () => window.removeEventListener(CALL_REQUEST_EVENT, onRequest);
   }, [answersRequests]);
+  // Closing the chat takes back what was still waiting for it.
+  useEffect(() => (open ? () => setRequestedAt(null) : undefined), [open]);
   const decided = ready && Boolean(readiness && (readiness.engine || !readiness.pending));
   useEffect(() => {
     if (requestedAt === null) return;

@@ -116,6 +116,12 @@ export function createWakeDetector(models: WakeModels, options: { check?: WakeCh
   };
 
   return {
+    /** What comes next is not next to what was heard: sound in between was let go. The room's noise is still the room's. */
+    skip() {
+      queue = [];
+      tail = new Float32Array(MEL_CONTEXT);
+      mel = features = new Float32Array(0);
+    },
     /** Chunks go in one after the other: wait for the answer before the next. */
     async push(chunk: Float32Array): Promise<WakeFrame> {
       queue.push(chunk);

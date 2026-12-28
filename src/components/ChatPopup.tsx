@@ -7908,6 +7908,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     messages,
     adapter,
     answersRequests: !pinned,
+    open: isOpen,
     sessionKey: () => sessionKeyRef.current,
     socket: () => wsRef.current,
     request: wsRequest,

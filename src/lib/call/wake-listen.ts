@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { readCaptureAvailability } from "@/lib/chat-voice-input";
-import { WAKE_LOCK } from "./call-state";
+import { CALL_REQUEST_MS } from "@/lib/ui-events";
+import { CALL_LOCK, WAKE_LOCK } from "./call-state";
 import { openWakeMic, type WakeMic } from "./wake-mic";
 import type { WakeStatus } from "./wake-store";
 import type { WakeWorkerAnswer, WakeWorkerRequest } from "./wake-worker";
@@ -25,6 +26,9 @@ export interface WakePage {
   /** The last sound that opened a call, until the page closes: the owner may say it was a mistake. */
   heard: ArrayBuffer | null;
 }
+
+/** After a start, the same words again are the same phrase; and until the chat has called, or said why not, nobody listens. */
+export const WAKE_COOLDOWN_MS = CALL_REQUEST_MS + 1_000;
 
 const ON_KEY = "clawbox-wake-word";
 const readOn = () => { try { return window.localStorage.getItem(ON_KEY) === "on"; } catch { return false; } };
@@ -115,8 +119,8 @@ async function listenOnce(signal: AbortSignal, heard: (pcm: ArrayBuffer) => void
 
 /**
  * Listen until the phrase is said (`heard`) or `signal` ends it. Of all the
- * tabs of a browser one listens; the others wait for it to stop, and so does
- * this one while there is a call in another tab.
+ * tabs of a browser one listens; the others wait for it to stop, and all of
+ * them for the calls of every tab to be over.
  */
 export async function listenForPhrase(signal: AbortSignal, heard: (pcm: ArrayBuffer) => void): Promise<void> {
   if (readCaptureAvailability() === "insecure") { setWakePage({ listening: "insecure" }); return; }
@@ -125,10 +129,16 @@ export async function listenForPhrase(signal: AbortSignal, heard: (pcm: ArrayBuf
     const stop = () => mine.abort();
     signal.addEventListener("abort", stop, { once: true });
     try {
-      await navigator.locks.request(WAKE_LOCK, { signal }, () => listenOnce(mine.signal, heard));
+      await navigator.locks.request(WAKE_LOCK, { signal }, async () => {
+        await navigator.locks.request(CALL_LOCK, { signal: mine.signal }, () => {});
+        let said = false;
+        await listenOnce(mine.signal, (pcm) => { said = true; heard(pcm); });
+        // The other tabs rest as well, until the call takes the lock away.
+        if (said) await new Promise((done) => setTimeout(done, WAKE_COOLDOWN_MS));
+      });
       return;
     } catch (err) {
-      // The lock was taken for a call in another tab: stand in line for it again.
+      // The lock was taken for a call: stand in line for it again.
       if (!(err instanceof DOMException && err.name === "AbortError")) {
         if (!signal.aborted) setWakePage({ listening: "failed" });
         return;

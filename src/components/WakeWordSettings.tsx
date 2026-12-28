@@ -8,6 +8,7 @@ import { claimCallLine, isCallLineTaken, watchCallLine } from "@/lib/call/call-s
 import { toPcm, WAKE_CHUNK, WAKE_RATE } from "@/lib/call/wake-detector";
 import { micTrouble, readWakeWord, setWakePage, startWakeWorker, switchWakeWord, useWakePage } from "@/lib/call/wake-listen";
 import { openWakeMic } from "@/lib/call/wake-mic";
+import type { WakeCheck } from "@/lib/call/wake-check";
 import type { WakeSampleKind, WakeStatus } from "@/lib/call/wake-store";
 import type { WakeWorkerAnswer, WakeWorkerRequest } from "@/lib/call/wake-worker";
 import { useTr } from "@/lib/i18n-floor";
@@ -30,7 +31,14 @@ async function send(query: string, method: string, body?: BodyInit): Promise<Wak
 /** Record `count` pieces one after the other, so that each has the two seconds before it. Aborted, it keeps what is whole. */
 async function record(count: number, chunks: number, signal: AbortSignal, onPiece: (index: number) => void): Promise<ArrayBuffer[]> {
   const stopped = new AbortController();
-  const mic = await openWakeMic(() => stopped.abort());
+  const opening = openWakeMic(() => stopped.abort());
+  const given = await Promise.race([opening, new Promise<null>((none) => signal.addEventListener("abort", () => none(null), { once: true }))]);
+  if (!given) {
+    // Stopped while the browser was still asking: a microphone allowed later is let go.
+    void opening.then((late) => late.stop(), () => {});
+    return [];
+  }
+  const mic = given;
   const pieces: ArrayBuffer[] = [];
   try {
     void mic.resume();
@@ -67,7 +75,7 @@ async function train(status: WakeStatus): Promise<boolean> {
   const [phrase, other] = [await load("phrase"), await load("other")];
   const worker = startWakeWorker();
   try {
-    const check = await new Promise<unknown>((resolve, reject) => {
+    const check = await new Promise<WakeCheck | null>((resolve, reject) => {
       const tell = (request: WakeWorkerRequest) => worker.postMessage(request);
       worker.onerror = () => reject(new Error("worker"));
       worker.onmessage = ({ data }: MessageEvent<WakeWorkerAnswer>) => {
@@ -78,7 +86,7 @@ async function train(status: WakeStatus): Promise<boolean> {
       tell({ t: "load", version: status.version });
     });
     if (!check) return false;
-    await send("", "PUT", JSON.stringify(check));
+    await send("", "PUT", JSON.stringify({ ...check, samples: status.samples.map(({ id }) => id) }));
     return true;
   } finally {
     worker.terminate();

@@ -54,13 +54,22 @@ function listen(models: WakeModels, { chunks, check }: Extract<WakeWorkerRequest
   const recent: Float32Array[] = [];
   let busy = false;
   let heard = false;
+  let skipped = false;
   chunks.onmessage = async (event: MessageEvent<Float32Array>) => {
     waiting.push(event.data);
-    if (waiting.length > BACKLOG_CHUNKS) waiting.shift();
+    if (waiting.length > BACKLOG_CHUNKS) {
+      waiting.shift();
+      skipped = true;
+    }
     if (busy || heard) return;
     busy = true;
     try {
       for (let chunk = waiting.shift(); chunk && !heard; chunk = waiting.shift()) {
+        if (skipped) {
+          skipped = false;
+          detector.skip();
+          recent.length = 0;
+        }
         recent.push(chunk);
         if (recent.length > CLIP_CHUNKS) recent.shift();
         // Once per phrase: the page takes the microphone away and asks again when it wants to.

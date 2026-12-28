@@ -101,7 +101,15 @@ export async function readWakeStatus(): Promise<WakeStatus> {
   };
 }
 
-/** Whole or not at all, and nobody else's to read. */
+/** One change after the other: two browsers of the owner's may record, train or delete at once. */
+let last: Promise<unknown> = Promise.resolve();
+function inTurn<T>(change: () => Promise<T>): Promise<T> {
+  const mine = last.then(change);
+  last = mine.catch(() => {});
+  return mine;
+}
+
+/** Whole or not at all, and nobody else's to read. Only ever in turn. */
 async function writePrivate(dir: string, name: string, data: Uint8Array | string): Promise<void> {
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   const half = path.join(dir, `${name}.tmp`);
@@ -109,7 +117,7 @@ async function writePrivate(dir: string, name: string, data: Uint8Array | string
   await fs.rename(half, path.join(dir, name));
 }
 
-export async function addWakeSample(kind: WakeSampleKind, pcm: Uint8Array): Promise<"added" | "bad_sample" | "not_installed"> {
+export const addWakeSample = (kind: WakeSampleKind, pcm: Uint8Array) => inTurn(async (): Promise<"added" | "bad_sample" | "not_installed"> => {
   if (pcm.byteLength < WAKE_SAMPLE_MIN_BYTES || pcm.byteLength > WAKE_SAMPLE_MAX_BYTES || pcm.byteLength % 2) return "bad_sample";
   const dir = await voiceDir();
   if (!dir) return "not_installed";
@@ -118,25 +126,26 @@ export async function addWakeSample(kind: WakeSampleKind, pcm: Uint8Array): Prom
   await writePrivate(dir, `${kind}-${Math.max(Date.now(), last + 1)}.pcm`, pcm);
   for (const { id } of mine.slice(0, Math.max(0, mine.length + 1 - WAKE_SAMPLES_MAX))) await fs.rm(path.join(dir, sampleFile(id)!), { force: true });
   return "added";
-}
+});
 
 export async function readWakeSample(id: string): Promise<Buffer | null> {
   const [dir, file] = [await voiceDir(), sampleFile(id)];
   return dir && file ? fs.readFile(path.join(dir, file)).catch(() => null) : null;
 }
 
-export async function writeWakeCheck(value: unknown): Promise<"saved" | "bad_check" | "not_installed"> {
+/** `value.samples`: the ids of the recordings it was trained from. */
+export const writeWakeCheck = (value: unknown) => inTurn(async (): Promise<"saved" | "bad_check" | "not_installed"> => {
   const check = parseWakeCheck(value, WAKE_FEATURES);
   if (!check) return "bad_check";
   const dir = await voiceDir();
   if (!dir) return "not_installed";
-  // Deleted in another tab while this one was learning from them.
-  if (!(await listSamples(dir)).length) return "bad_check";
+  // Deleted while this browser was learning from them: nothing of them comes back, new recordings or not.
+  const { samples } = value as { samples?: unknown };
+  const kept = new Set<unknown>((await listSamples(dir)).map(({ id }) => id));
+  if (!Array.isArray(samples) || !samples.length || !samples.every((id) => kept.has(id))) return "bad_check";
   await writePrivate(dir, "check.json", JSON.stringify(check));
   return "saved";
-}
+});
 
 /** Every recording and everything learned from them, of every phrase there ever was. */
-export async function deleteWakeVoice(): Promise<void> {
-  await fs.rm(VOICE, { recursive: true, force: true });
-}
+export const deleteWakeVoice = () => inTurn(() => fs.rm(VOICE, { recursive: true, force: true }));

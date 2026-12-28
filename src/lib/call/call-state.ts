@@ -132,14 +132,18 @@ export function watchCallLine(watcher: () => void): () => void {
 
 /**
  * Whoever holds this lock may listen for the wake phrase: one tab of a browser,
- * however many are open. A call takes it away from that tab and keeps it, so
- * nothing said in a call can start another one (`wake-listen.ts`).
+ * however many are open, and only once nobody holds `CALL_LOCK` (`wake-listen.ts`).
  */
 export const WAKE_LOCK = "clawbox-wake-word";
+/** Every call of the browser holds this one, side by side, so listening waits for the last of them to end. */
+export const CALL_LOCK = "clawbox-call";
 function silenceWakeWord(): () => void {
   let release = () => {};
   const over = new Promise<void>((done) => { release = done; });
-  void globalThis.navigator?.locks?.request(WAKE_LOCK, { steal: true }, () => over).catch(() => {});
+  const locks = globalThis.navigator?.locks;
+  void locks?.request(CALL_LOCK, { mode: "shared" }, () => over).catch(() => {});
+  // In this order: whoever listens now is stopped, and finds the call in its way.
+  void locks?.request(WAKE_LOCK, { steal: true }, () => {}).catch(() => {});
   return release;
 }
 

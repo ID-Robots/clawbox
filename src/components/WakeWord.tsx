@@ -1,15 +1,13 @@
 "use client";
 
-import { useEffect, useReducer, useState, useSyncExternalStore } from "react";
+import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { CALL_ERROR_TEXTS } from "@/components/CallParts";
 import { isCallLineTaken, watchCallLine } from "@/lib/call/call-state";
-import { listenForPhrase, setWakePage, switchWakeWord, useWakePage, type WakeListening } from "@/lib/call/wake-listen";
+import { listenForPhrase, setWakePage, switchWakeWord, useWakePage, WAKE_COOLDOWN_MS, type WakeListening } from "@/lib/call/wake-listen";
 import { useTr } from "@/lib/i18n-floor";
-import { CALL_REQUEST_EVENT, CALL_REQUEST_MS } from "@/lib/ui-events";
+import { CALL_REQUEST_EVENT } from "@/lib/ui-events";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
 
-/** After a start, the same words again are the same phrase; and until the chat has called, or said why not, nobody listens. */
-export const WAKE_COOLDOWN_MS = CALL_REQUEST_MS + 1_000;
 /** What went wrong may be over by then: the box was restarting. */
 const RETRY_MS = 60_000;
 
@@ -49,6 +47,9 @@ export default function WakeWord() {
   const taken = useSyncExternalStore(watchCallLine, isCallLineTaken, () => false);
   const [resting, setResting] = useState(false);
   const [attempt, retry] = useReducer((n: number) => n + 1, 0);
+  /** The press on the sign is the one the browser waited for: it starts the listening and does not switch it off. */
+  const starts = useRef(false);
+  const onPress = () => { starts.current = listening === "press"; };
 
   const listen = on && !taken && !resting;
   useEffect(() => {
@@ -81,14 +82,16 @@ export default function WakeWord() {
     return () => navigator.mediaDevices.removeEventListener("devicechange", retry);
   }, [listening]);
 
-  if (!on || (listening === "off" && !trouble)) return null;
+  if (!on || listening === "off" || listening === "starting") return null;
   const said = trouble ?? (listening === "press"
     ? tr("call.wake.press", "Click anywhere, and ClawBox listens for “{phrase}”", { phrase })
     : tr("call.wake.listening", "Listening for “{phrase}”", { phrase }));
   return (
     <button
       type="button"
-      onClick={() => switchWakeWord(false)}
+      onPointerDown={onPress}
+      onKeyDown={onPress}
+      onClick={() => { if (!starts.current) switchWakeWord(false); starts.current = false; }}
       title={tr("call.wake.stop", "Stop listening")}
       aria-label={`${said}. ${tr("call.wake.stop", "Stop listening")}`}
       data-testid="wake-word-sign"

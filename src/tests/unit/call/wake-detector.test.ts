@@ -62,6 +62,20 @@ describe("listening for the phrase", () => {
     expect((await hits(clip(0.05, 0.4, 2), models)).heard).toBe(false);
   });
 
+  it("does not join what it heard before a gap to what comes after it", async () => {
+    const { models } = fakeModels();
+    const sound = clip(0.4, 0.1, 1);
+    const detector = createWakeDetector(models, { gate: false });
+    for (const chunk of sound.slice(0, 30)) await detector.push(chunk);
+    detector.skip();
+    // A full window again takes 25 chunks: until then there is nothing to score.
+    const after = [];
+    for (const chunk of [...sound.slice(30), ...quiet(20)]) after.push(await detector.push(chunk));
+    expect(after.slice(0, 24).every((frame) => frame.features === null)).toBe(true);
+    expect(after.at(-1)!.features).not.toBeNull();
+    expect(after.some((frame) => frame.hit)).toBe(false);
+  });
+
   it("lets the models rest in a quiet room, however long", async () => {
     const { models, calls } = fakeModels();
     await hits(quiet(400, dice(3)), models);
