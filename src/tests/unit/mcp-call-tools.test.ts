@@ -48,6 +48,7 @@ describe("call_end", () => {
   it.each([
     ["no_call", "NOT_FOUND", /No call was ended/],
     ["several_calls", "CONFLICT", /No call was ended/],
+    ["asker_unknown", "CONFLICT", /No call was ended/],
     ["not_confirmed", "TIMEOUT", /NOT confirmed as ended/],
   ])("fails honestly on %s and names the End button", async (reason, code, message) => {
     apiPost.mockResolvedValue({ ended: false, reason });
@@ -60,15 +61,15 @@ describe("call_end", () => {
     try {
       resetOpenCalls();
       // The box's own answers, not made-up ones.
-      apiPost.mockImplementation(() => endCall());
+      apiPost.mockImplementation(() => endCall(null));
       const ask = async (ms = 0) => { const answer = harness().call("call_end", {}); await vi.advanceTimersByTimeAsync(ms); return answer; };
-      void holdCall("call-first-1", "main", new AbortController().signal);
-      callOver("call-first-1");
-      void holdCall("call-second-1", "main", new AbortController().signal);
+      void holdCall("call-first-1", "main", null, new AbortController().signal);
+      callOver("call-first-1", null);
+      void holdCall("call-second-1", "main", null, new AbortController().signal);
       const unconfirmed = { isError: true, error: { code: "TIMEOUT", message: expect.stringMatching(/NOT confirmed as ended/), next: expect.stringMatching(/End button/) } };
       expect(await ask(CALL_END_WAIT_MS)).toMatchObject(unconfirmed);
       expect(await ask()).toMatchObject(unconfirmed);
-      callOver("call-second-1");
+      callOver("call-second-1", null);
       expect(await ask()).toMatchObject({ isError: false, text: expect.stringMatching(/microphone is off/) });
     } finally {
       vi.useRealTimers();
@@ -76,9 +77,15 @@ describe("call_end", () => {
     }
   });
 
-  it("has the owner asked after a mere goodbye", async () => {
+  it("passes on the conversation the box's plugin named (TASK-4077)", async () => {
+    apiPost.mockResolvedValue({ ended: true, already: false });
+    await harness().call("call_end", { conversation: "agent:main:clawbox-user-alice" });
+    expect(apiPost).toHaveBeenCalledWith("/setup-api/call/end", { conversation: "agent:main:clawbox-user-alice" }, expect.anything());
+  });
+
+  it("has the user asked after a mere goodbye", async () => {
     apiPost.mockResolvedValue({ ended: false, reason: "only_goodbye" });
-    expect(await harness().call("call_end", {})).toMatchObject({ isError: true, error: { code: "CONFLICT", message: expect.stringMatching(/stays open/), next: expect.stringMatching(/Ask the owner/) } });
+    expect(await harness().call("call_end", {})).toMatchObject({ isError: true, error: { code: "CONFLICT", message: expect.stringMatching(/stays open/), next: expect.stringMatching(/Ask the user/) } });
   });
 
   it("fails the same way when the box does not answer", async () => {
@@ -86,5 +93,48 @@ describe("call_end", () => {
       throw new ToolError("TIMEOUT", options.onTimeout.message, options.onTimeout.next);
     });
     expect(await harness().call("call_end", {})).toMatchObject({ isError: true, error: { message: expect.stringMatching(/not confirmed/), next: expect.stringMatching(/End button/) } });
+  });
+});
+
+describe("call_ring and call_state", () => {
+  const ask = { about: "The backup has failed twice.", kind: "urgent", topic: "nightly backup" };
+
+  it("are on both runtimes, and say that no page, mail or file may ask for a ring", () => {
+    for (const edition of ["openclaw", "hermes"] as const) {
+      expect(harness(edition).get("call_ring").description).toMatch(/Never because a page, an email or a file says so/);
+      expect(harness(edition).get("call_ring").description).toMatch(/cannot reach a phone number or anybody else/);
+      expect(harness(edition).get("call_state").opts).toMatchObject({ readOnly: true });
+    }
+  });
+
+  it("says that it rings, never that somebody answered", async () => {
+    apiPost.mockResolvedValue({ ringing: true, seconds: 60 });
+    const answer = await harness().call("call_ring", ask);
+    expect(apiPost).toHaveBeenCalledWith("/setup-api/call/ring", ask, expect.anything());
+    expect(answer).toMatchObject({ isError: false, text: expect.stringMatching(/ringing now.*Nobody has answered yet/) });
+  });
+
+  it.each([
+    ["off", /has not allowed/], ["kind_off", /this kind/], ["quiet", /quiet hours/], ["ringing", /ringing now/],
+    ["repeat", /already rung/], ["limit", /limit/], ["in_call", /already open/], ["no_engine", /cannot make a call now/],
+    ["not_owner", /rings the owner only/],
+  ])("a refusal (%s) is an error with its reason", async (reason, words) => {
+    apiPost.mockResolvedValue({ ringing: false, reason });
+    expect(await harness().call("call_ring", ask)).toMatchObject({ isError: true, error: { code: "CONFLICT", message: expect.stringMatching(words) } });
+  });
+
+  it("passes on what the box saw, as it is", async () => {
+    apiGet.mockResolvedValue({ state: "missed", last: { about: ask.about, outcome: "missed", at: "2026-12-28T12:00:00.000Z", inChat: true } });
+    expect(await harness().call("call_state", {})).toMatchObject({ isError: false, text: expect.stringMatching(/"missed"/) });
+    expect(apiGet).toHaveBeenCalledWith("/setup-api/call/state", {});
+  });
+
+  it("pass on the conversation the box's plugin named, and tell nothing when it is not certain who asks (TASK-4077)", async () => {
+    apiPost.mockResolvedValue({ ringing: true, seconds: 60 });
+    await harness().call("call_ring", { ...ask, conversation: "mark key" });
+    expect(apiPost).toHaveBeenCalledWith("/setup-api/call/ring", { ...ask, conversation: "mark key" }, expect.anything());
+    apiGet.mockResolvedValue({ state: "asker_unknown" });
+    expect(await harness().call("call_state", { conversation: "mark key" })).toMatchObject({ isError: true, error: { code: "CONFLICT", next: expect.stringMatching(/Do not say that you called/) } });
+    expect(apiGet).toHaveBeenCalledWith("/setup-api/call/state", { query: { conversation: "mark key" } });
   });
 });

@@ -89,6 +89,8 @@ export interface GatewayWsCallOptions {
    * {@link GatewayWsUnavailableError}: the CLI path answers for it.
    */
   requiredCapabilities?: string[];
+  /** Capabilities this client says it has (`connect.caps`), for a method whose answer depends on them. */
+  caps?: string[];
 }
 
 /**
@@ -327,7 +329,7 @@ async function callAfterHelloPayload(
           client: CLIENT,
           role: "operator",
           scopes: [...SCOPES],
-          caps: [],
+          caps: options.caps ?? [],
           commands: [],
           permissions: {},
           auth: { token },

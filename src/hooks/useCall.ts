@@ -29,6 +29,7 @@ import { createSimpleCallEngine } from "@/lib/call/engine-simple";
 import { asksToEndCall, saysOnlyGoodbye, speaksOfEndingCall } from "@/lib/call/end-request";
 import { createCallTones, type CallTones } from "@/lib/call/tones";
 import type { EndedCall } from "@/lib/call/ended-call";
+import { userChatLimitSentence } from "@/lib/chat-error-text";
 import { uuid } from "@/lib/chat-history-cache";
 import { readCaptureAvailability } from "@/lib/chat-voice-input";
 import { HarnessError } from "@/lib/harness/transport";
@@ -58,20 +59,22 @@ export interface CallHost {
    * when the box does not say, no `engine` while it has not picked one: the
    * engine on the button is tried.
    */
-  engineNow?(sessionKey: string): Promise<{ engine?: CallEngineId; voice: CallVoice; clears?: number } | { refused: CallErrorCode } | null>;
+  engineNow?(sessionKey: string): Promise<{ engine?: CallEngineId; voice: CallVoice; clears?: number } | { refused: CallErrorCode; detail?: string } | null>;
   /**
    * Lets the box know that this call is up, until the returned function says
    * that it is over. `onEndAsked`: the assistant was asked to end it; false
    * when the call goes on.
    */
   holdLine?(call: { callId: string; sessionKey: string }, onEndAsked: () => boolean): () => void;
+  /** Whether it is the owner's main conversation, where the box itself puts what the assistant rang about. */
+  isMain?(sessionKey: string): boolean;
   /** A turn the call sent has settled in `sessionKey`. */
   onTurnSettled?(sessionKey: string): void;
   onEnded(call: EndedCall): void;
 }
 
 export interface UseCallOptions {
-  /** The owner's session, and nothing else: false ends a call that is up. */
+  /** The session of the person whose chat this is: false ends a call that is up. */
   allowed: boolean;
   engine: CallEngineId | null;
   voice: CallVoice;
@@ -96,8 +99,11 @@ export interface CallControls {
   sayHello: boolean;
   /** The last failure, until the owner closes it or calls again: 1.5 s is no time to read a sentence. */
   failure: { code: CallErrorCode; detail?: string } | null;
+  /** What the assistant rang about, while the call it was answered with is up. */
+  about: string | null;
   dismissFailure(): void;
-  start(): void;
+  /** `about`: the owner has answered a call of the assistant's, which was about this. */
+  start(about?: string): void;
   hangUp(): void;
   /** That conversation is being deleted: a call placed in it ends, any other goes on. */
   hangUpIn(sessionKey: string): void;
@@ -197,6 +203,7 @@ export function useCall(options: UseCallOptions): CallControls {
   const [fullDuplex, setFullDuplex] = useState(true);
   const [sayHello, setSayHello] = useState(false);
   const [failure, setFailure] = useState<CallControls["failure"]>(null);
+  const [about, setAbout] = useState<string | null>(null);
   const callRef = useRef<LiveCall | null>(null);
   const phaseRef = useRef(state.phase);
   const optionsRef = useRef(options);
@@ -209,6 +216,7 @@ export function useCall(options: UseCallOptions): CallControls {
     const call = callRef.current;
     if (!call) return;
     callRef.current = null;
+    setAbout(null);
     // The order is the contract: the microphone, the line, the sound, and only
     // then the goodbye to the gateway, which `stop` sends and nothing waits for.
     for (const track of call.mic?.getTracks() ?? []) track.stop();
@@ -268,7 +276,7 @@ export function useCall(options: UseCallOptions): CallControls {
     dispatch({ type: "fail", at, code });
   }, []);
 
-  const start = useCallback(() => {
+  const start = useCallback((rangAbout?: string) => {
     if (callRef.current || phaseRef.current !== "idle") return;
     const { allowed, engine: engineId, host, voice, createEngine } = optionsRef.current;
     if (!allowed) return;
@@ -278,6 +286,7 @@ export function useCall(options: UseCallOptions): CallControls {
     if (typeof navigator.mediaDevices?.getUserMedia !== "function") { refuse("mic_denied"); return; }
     const line = claimCallLine();
     if (!line) { refuse("busy"); return; }
+    setAbout(rangAbout ?? null);
 
     const startedAt = Date.now();
     const output = new Audio();
@@ -334,7 +343,10 @@ export function useCall(options: UseCallOptions): CallControls {
           if (event.final && event.role === "user" && asksToEndCall(event.text)) leave();
           return;
         case "greeting": setSayHello(!event.spoken); return;
-        case "error": finish({ code: event.code, detail: event.detail }); return;
+        case "error":
+          // "End the call" may itself be one sentence too many: the call still ends as it was asked to.
+          finish(call.leaving && event.code === "chat_limit" ? { reason: "hangup" } : { code: event.code, detail: event.detail });
+          return;
         case "closed": finish({ reason: "closed" }); return;
         case "usage": return;
       }
@@ -376,7 +388,7 @@ export function useCall(options: UseCallOptions): CallControls {
       // Nothing has left the page yet: the engine that hears it is decided here.
       const now = await asked;
       if (!mine()) return;
-      if (now && "refused" in now) { finish({ code: now.refused }); return; }
+      if (now && "refused" in now) { finish({ code: now.refused, detail: now.detail }); return; }
       if (now?.engine) {
         call.engineId = now.engine;
         setEngine(now.engine);
@@ -390,16 +402,25 @@ export function useCall(options: UseCallOptions): CallControls {
           call.cleanups.push(() => socket.removeEventListener("close", onLost));
         }
         const gateway = socket ? gatewayFromSocket(socket, (method, params) => host.request(method, params)) : null;
+        let untold = rangAbout;
         const built = (createEngine ?? defaultEngine)(call.engineId, {
           gateway,
           voice: now?.voice ?? voice,
           host: {
             ...host,
-            sendTurn: (turn) => host.sendTurn({ ...turn, clears: now?.clears }).catch((err: unknown) => {
-              // Another window or device cleared the conversation: THIS call is over, not one placed since.
-              if (err instanceof HarnessError && err.code === "cleared") stopIf({ reason: "hangup" });
-              throw err;
-            }),
+            sendTurn: (turn) => {
+              const first = untold ? { rangAbout: untold } : {};
+              untold = undefined;
+              return host.sendTurn({ ...turn, clears: now?.clears, ...first }).catch((err: unknown) => {
+                // Not told after all: the next turn says it.
+                untold ??= first.rangAbout;
+                // Another window or device cleared the conversation: THIS call is over, not one placed since.
+                if (err instanceof HarnessError && err.code === "cleared") stopIf({ reason: "hangup" });
+                const limit = userChatLimitSentence(err instanceof Error ? err.message : "");
+                if (limit) stopIf({ code: "chat_limit", detail: limit });
+                throw err;
+              });
+            },
           },
         });
         call.engine = built;
@@ -411,6 +432,8 @@ export function useCall(options: UseCallOptions): CallControls {
           mic,
           output,
           signal: call.abort.signal,
+          opening: rangAbout,
+          openingInChat: host.isMain?.(call.sessionKey),
           on: (event) => {
             // The engine says "listening" a moment before `start` resolves;
             // the phases leave `connecting` through `ready` alone.
@@ -457,7 +480,7 @@ export function useCall(options: UseCallOptions): CallControls {
     dispatch({ type: "settle" });
   }, []);
 
-  // The owner signed out, or somebody else signed in: their call is over.
+  // The caller signed out, or somebody else signed in: their call is over.
   useEffect(() => {
     // At once and not a render later: their microphone is still open.
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -492,9 +515,9 @@ export function useCall(options: UseCallOptions): CallControls {
 
   return useMemo(
     () => ({
-      state, engine, fullDuplex, sayHello, failure,
+      state, engine, fullDuplex, sayHello, failure, about,
       dismissFailure, start, hangUp, hangUpIn, toggleMute, setMinimised, interrupt, outputLevel, output,
     }),
-    [state, engine, fullDuplex, sayHello, failure, dismissFailure, start, hangUp, hangUpIn, toggleMute, setMinimised, interrupt, outputLevel, output],
+    [state, engine, fullDuplex, sayHello, failure, about, dismissFailure, start, hangUp, hangUpIn, toggleMute, setMinimised, interrupt, outputLevel, output],
   );
 }

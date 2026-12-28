@@ -369,6 +369,21 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
     }
   };
 
+  /** The assistant's own first words, when it was the one that rang. The owner may talk over them. */
+  const sayOpening = async (words: string) => {
+    ears = "busy";
+    const mine = new AbortController();
+    exchange = mine;
+    emit({ t: "transcript", role: "assistant", text: words, final: true });
+    emit({ t: "state", s: "working" });
+    try {
+      await speak(speechTextFor(words), mine.signal);
+    } catch { /* not heard, but on the screen: the owner speaks first after all */ }
+    if (exchange !== mine) return;
+    exchange = null;
+    if (!mine.signal.aborted) listen();
+  };
+
   const onLevel = (rms: number, at: number) => {
     if (stopped || muted || ears === "busy" || !call) return;
     const heard = vad.push(rms, at);
@@ -411,7 +426,8 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
         throw new CallError("mic_lost", err instanceof Error ? err.message : undefined);
       }
       listen();
-      emit({ t: "greeting", spoken: false });
+      emit({ t: "greeting", spoken: Boolean(startOptions.opening) });
+      if (startOptions.opening) void sayOpening(startOptions.opening);
     },
     setMuted(on) {
       muted = on;

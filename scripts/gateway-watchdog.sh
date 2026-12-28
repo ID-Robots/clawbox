@@ -554,7 +554,12 @@ def ms(value, what):
     return value
 
 def ro(path):
-    return sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(path), uri=True, timeout=5)
+    c = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(path), uri=True, timeout=5)
+    # Skip an index this SQLite cannot parse: agent schema 48 has one (connect_ro in
+    # openclaw-db-maintenance.py). Read-only still, and a table asked for below that
+    # does not parse is missing, so its query fails: busy.
+    c.execute("PRAGMA writable_schema = ON")
+    return c
 
 # Each agent's database, looked for one agent at a time: a glob skips an agent
 # directory it cannot search without a word, and that agent's activity with it.

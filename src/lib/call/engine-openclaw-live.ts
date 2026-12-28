@@ -10,6 +10,7 @@ import {
   type CallStartOptions,
   type CallVoice,
 } from "./engine";
+import { userChatLimitSentence } from "@/lib/chat-error-text";
 
 /**
  * GPT-Live through OpenClaw Talk: the gateway opens the session on the owner's
@@ -54,6 +55,7 @@ const words = (value: unknown): string => (typeof value === "string" ? value.tri
 
 /** What a refusal of the gateway, or of the provider behind it, means to the owner. */
 export function liveErrorCode(message: string, status?: number): CallErrorCode {
+  if (userChatLimitSentence(message)) return "chat_limit";
   if (/requires? chatgpt sign-in|chatgpt sign-in (?:is )?required/i.test(message)) return "chatgpt_required";
   // This box's own offer route: the owner has chosen against live calls.
   if (/"(engine_off|cloud_ai_locked)"/.test(message)) return "no_engine";
@@ -121,7 +123,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
   };
 
   /** The gateway hears nothing of this call unless the page files it. */
-  const file = (role: "user" | "assistant", text: string) => {
+  const file = (role: "user" | "assistant", text: string, onFail = () => fail("network", "transcript")) => {
     if (!call) return;
     const params = {
       sessionKey: call.sessionKey,
@@ -134,8 +136,10 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     writes = writes.then(async () => {
       try {
         await gateway.request("talk.client.transcript", params);
-      } catch {
-        fail("network", "transcript");
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "";
+        if (liveErrorCode(message) === "chat_limit") fail("chat_limit", message);
+        else onFail();
       }
     });
   };
@@ -328,6 +332,8 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     await pc.setRemoteDescription({ type: "answer", sdp: await answer.text() });
     await opened;
     assertRunning();
+    // The voice cannot open with it, but the agent behind it reads this conversation, which may not be the one that rang.
+    if (call.opening && !call.openingInChat) file("assistant", call.opening, () => { /* the owner reads it on the screen: no reason to end the call */ });
     watchLevel(pc);
   };
 

@@ -145,6 +145,14 @@ describe("gatewayWsCall", () => {
     expect(seen.map((s) => s.method)).toEqual(["connect", "models.list"]);
   });
 
+  it("connects with the client capabilities the caller names, and with none otherwise", async () => {
+    const port = await fakeGateway(() => ({ ok: true, payload: { models: [] } }));
+    await load(port);
+    await lib.gatewayWsCall("models.list", { refresh: true }, { caps: ["model-catalog-refresh-wait"] });
+    await lib.gatewayWsCall("models.list", {});
+    expect(seen.filter((s) => s.method === "connect").map((s) => s.connect?.caps)).toEqual([["model-catalog-refresh-wait"], []]);
+  });
+
   it("checks no capability for a caller that names none, as before", async () => {
     const port = await fakeGateway(() => ({ ok: true, payload: { ok: true } }));
     await load(port);

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CallSettings from "@/components/CallSettings";
-import { CallButton, placeEndedCalls, useChatCall, type ChatCallOptions } from "@/components/ChatCall";
+import { CallButton, mayCallFrom, placeEndedCalls, useChatCall, type ChatCallOptions } from "@/components/ChatCall";
 import type { CallReadiness } from "@/lib/call/pick";
 import { callLinesFromHistory, type EndedCall } from "@/lib/call/ended-call";
 import type { CallEngine } from "@/lib/call/engine";
@@ -75,7 +75,7 @@ function mountChat(overrides: Partial<ChatCallOptions> = {}, messages: ChatMessa
   const request = async (method: string, params: unknown) => (method === "chat.history" ? { messages: chat.history } : gateway.request(method, params));
   function Chat({ activeKey }: { activeKey: string }) {
     const call = useChatCall({
-      isOwner: true, ready: true, activeKey, messages, adapter: {} as HarnessAdapter,
+      mayCall: true, isOwner: true, ready: true, activeKey, messages, adapter: {} as HarnessAdapter,
       sessionKey: () => chat.active, socket: () => socket as unknown as WebSocket, request, reload: () => {}, scrollToBottom: () => {}, ...overrides,
     });
     return (
@@ -101,6 +101,18 @@ function mountChat(overrides: Partial<ChatCallOptions> = {}, messages: ChatMessa
   };
 }
 
+it.each([
+  ["the owner, in their own chat", { username: "clawbox", isOwner: true }, null, true],
+  ["the owner of an organisation box", { username: "clawbox", isOwner: true, orgMode: true }, null, true],
+  ["a user, in their own chat", { username: "alice", isOwner: false }, "alice", true],
+  ["a user, in the owner's chat", { username: "alice", isOwner: false }, null, false],
+  ["a user, in another user's chat", { username: "alice", isOwner: false }, "bob", false],
+  ["a member of staff", { username: "alice", isOwner: false, orgMode: true }, "alice", false],
+  ["nobody the box has named", null, null, false],
+])("%s: may call or not (TASK-4077)", (_who, viewer, chatUser, may) => {
+  expect(mayCallFrom(viewer && { multiUser: true, openclawShared: false, orgMode: false, ...viewer }, chatUser)).toBe(may);
+});
+
 describe("the Call button", () => {
   it("names the assistant, and nothing is asked of the microphone until it is pressed", async () => {
     mountChat();
@@ -109,7 +121,7 @@ describe("the Call button", () => {
   });
 
   it.each([
-    ["for anyone but the owner", () => mountChat({ isOwner: false })],
+    ["for somebody who may not call", () => mountChat({ mayCall: false })],
     ["on a page that is not secure", () => { insecurePage(); mountChat(); }],
   ])("is not there %s, and the box is not even asked", async (_who, mount) => {
     mount();
