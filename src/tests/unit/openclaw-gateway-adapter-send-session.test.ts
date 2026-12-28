@@ -48,11 +48,12 @@ describe("OpenClawGatewayAdapter.sendTurn session", () => {
     const l = link("agent:main:main");
     const adapter = new OpenClawGatewayAdapter({} as HarnessCapabilities, l);
     await adapter.sendTurn({ text: "typed", attachments: [], idempotencyKey: "k5" });
-    await adapter.sendTurn({ text: "you may disconnect us", attachments: [], idempotencyKey: "k6", callerSpeaks: true });
+    await adapter.sendTurn({ text: "you may disconnect us", attachments: [], idempotencyKey: "k6", callerSpeaks: true, rangAbout: `"${"é".repeat(200)}"` });
     const [typed, said] = l.request.mock.calls.map(([, params]) => params as { message: string; workContext?: { page: string; detail: Record<string, string> } });
     expect(typed).not.toHaveProperty("workContext");
     expect(said.message).toBe("you may disconnect us");
     expect(said.workContext!.detail.ending).toContain("call_end");
+    expect(said.workContext!.detail.youRangTheOwnerAbout).toMatch(/^"é{100}/);
     // OpenClaw 2026.12.6 refuses the whole turn past these, and cuts what is longer once quoted.
     expect(said.workContext!.page.length).toBeLessThanOrEqual(64);
     expect(Object.keys(said.workContext!.detail).length).toBeLessThanOrEqual(4);

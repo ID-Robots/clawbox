@@ -416,9 +416,19 @@ def header_facts(path):
     }
 
 
+def connect_ro(path):
+    """A read-only connection that skips a schema entry this Python's SQLite cannot
+    parse. Agent schema 48 (OpenClaw 2026.12.22) has an index on ``->>``, which
+    SQLite 3.37 (Ubuntu 22.04) does not know: every read of that database failed
+    with "malformed database schema". Nothing is written, the file is mode=ro. Not
+    for an integrity check: the skipped index's pages would count as lost."""
+    con = sqlite3.connect("file:" + urllib.parse.quote(path) + "?mode=ro", uri=True, timeout=2)
+    con.execute("PRAGMA writable_schema = ON")
+    return con
+
+
 def sqlite_facts(path):
-    uri = "file:" + urllib.parse.quote(path) + "?mode=ro"
-    con = sqlite3.connect(uri, uri=True, timeout=2)
+    con = connect_ro(path)
     try:
         def one(pragma):
             return con.execute("PRAGMA " + pragma).fetchone()[0]
@@ -441,7 +451,7 @@ def memory_index_built(path):
     None when there is no such row to read. A core built with no embedder
     writes model ``fts-only`` and provider ``none``: text chunks, no vectors."""
     try:
-        con = sqlite3.connect("file:" + urllib.parse.quote(path) + "?mode=ro", uri=True, timeout=2)
+        con = connect_ro(path)
         try:
             row = con.execute("SELECT value FROM memory_index_meta WHERE key = 'memory_index_meta_v1'").fetchone()
         finally:
@@ -972,18 +982,22 @@ def migration_verified(dbs, core, status):
 # foreign-key check (pinned docs, docs/cli/doctor/running.md), and it has no
 # check-only command for every database (`--state-sqlite` has only `compact`),
 # so the clean-up asks SQLite the same two questions. In a child process, so
-# the start's deadline can stop it on any SQLite version.
-INTEGRITY_CHECK_PY = (
-    "import sqlite3, sys, urllib.parse\n"
-    "con = sqlite3.connect('file:' + urllib.parse.quote(sys.argv[1]) + '?mode=ro', uri=True, timeout=2)\n"
-    "row = con.execute('PRAGMA quick_check(1)').fetchone()\n"
-    "if not row or row[0] != 'ok':\n"
-    "    sys.exit('quick_check: %s' % (' '.join(str(row[0]).split()) if row else 'no answer'))\n"
-    "row = con.execute('PRAGMA foreign_key_check').fetchone()\n"
-    "if row:\n"
-    "    sys.exit('foreign_key_check: a %s row refers to a missing %s row' % (row[0], row[2]))\n"
-    "print('ok')\n"
-)
+# the start's deadline can stop it on any SQLite version, and in Node, which
+# runs the core: its SQLite knows the core's schema, Python's may not (connect_ro).
+INTEGRITY_CHECK_JS = """
+const fail = (why) => { console.error(why); process.exit(1); };
+try {
+  const { DatabaseSync } = require("node:sqlite");
+  const db = new DatabaseSync(process.argv[1], { readOnly: true, timeout: 2000 });
+  const quick = db.prepare("PRAGMA quick_check(1)").get()?.quick_check;
+  if (quick !== "ok") fail("quick_check: " + String(quick ?? "no answer").trim().split(/\\s+/).join(" "));
+  const row = db.prepare("PRAGMA foreign_key_check").get();
+  if (row) fail(`foreign_key_check: a ${row.table} row refers to a missing ${row.parent} row`);
+  console.log("ok");
+} catch (err) {
+  fail(String(err?.message ?? err));
+}
+"""
 
 
 INTEGRITY_RETRY_S = 24 * 3600
@@ -1025,7 +1039,7 @@ def integrity_problem(db, deadline, record, check=True):
             at = deferred[db["path"]] = now
             db["integrityProblem"] = "no time left in this gateway start for its integrity check"
         else:
-            rc, out, err = _run(sys.executable or "python3", ["-I", "-c", INTEGRITY_CHECK_PY, db["path"]], left)
+            rc, out, err = _run("node", ["--no-warnings", "-e", INTEGRITY_CHECK_JS, db["path"]], left)
             deferred.pop(db["path"], None)
             if rc == 0 and out.strip() == "ok":
                 failed.pop(db["path"], None)

@@ -62,7 +62,7 @@ const WORKER_INSERT =
 // 2. The input actor's user-turn commit (acceptInput for a new session, adoptRun after).
 // The same code in every verified version; only the minifier's names moved
 // (2026.11.12 → 2026.12.2: phase s→i, command u→o, outcome d→s, actor O→D, authority r→n, turn D→E;
-// 2026.12.6 keeps 2026.12.2's names).
+// 2026.12.6 keeps 2026.12.2's names; 2026.12.6 → 2026.12.22: actor D→E, turn E→T).
 function inputHunk({ phase, command, outcome, actor, authority, turn }) {
   const before = `const ${command}={commandId:randomUUID(),phaseId:\`\${${phase}}:\${a.expectedSessionId}\`,expectedState:a.expectedSessionState,lifecycle:{},turn:${turn}};`;
   const issue = (cmd) =>
@@ -88,6 +88,7 @@ export const HUNKS_BY_VERSION = {
   "2026.11.12": [WORKER_HUNK, inputHunk({ phase: "s", command: "u", outcome: "d", actor: "O", authority: "r", turn: "D" })],
   "2026.12.2": [WORKER_HUNK, inputHunk({ phase: "i", command: "o", outcome: "s", actor: "D", authority: "n", turn: "E" })],
   "2026.12.6": [WORKER_HUNK, inputHunk({ phase: "i", command: "o", outcome: "s", actor: "D", authority: "n", turn: "E" })],
+  "2026.12.22": [WORKER_HUNK, inputHunk({ phase: "i", command: "o", outcome: "s", actor: "E", authority: "n", turn: "T" })],
 };
 
 /** OpenClaw versions this was verified on, against the published package. */

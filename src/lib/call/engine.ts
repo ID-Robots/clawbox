@@ -21,6 +21,8 @@ export type CallErrorCode =
   | "chatgpt_required"
   | "auth_failed"
   | "limit"
+  /** The owner's chat limit for this user (scripts/user-limits.js); the detail is its sentence. */
+  | "chat_limit"
   | "busy"
   | "network";
 
@@ -43,6 +45,14 @@ export interface CallStartOptions {
   output: HTMLAudioElement;
   signal: AbortSignal;
   on: (event: CallEvent) => void;
+  /**
+   * What the assistant rang about: an engine that speaks given words opens the
+   * call with it. GPT-Live cannot: there the owner speaks first and reads it,
+   * and it is filed as the call's first line for the agent.
+   */
+  opening?: string;
+  /** The box has put `opening` into this very conversation already. */
+  openingInChat?: boolean;
 }
 
 export interface CallEngine {
@@ -93,6 +103,8 @@ export interface CallTurn {
   sessionKey: string;
   /** `CallReadiness.clears` when this call was placed. The shell adds it. */
   clears?: number;
+  /** The first turn after the assistant rang: what it rang about (`CallStartOptions.opening`). The shell adds it. */
+  rangAbout?: string;
 }
 
 /**
@@ -103,11 +115,23 @@ export interface CallTurn {
  * each, never shown in the chat); Hermes has one prompt and gets them ahead of it.
  */
 export const SPOKEN_TURN_FACTS = {
-  spoken: "The owner said this aloud in a voice call that is open now. The answer is read out to them.",
-  ending: "Only if the owner asks you to end the call: use the tool call_end (tool_search finds it) first, words do not close it.",
-  goodbye: "A bye is not such a request, it may be meant for somebody in the room: the call stays open. If unsure, ask the owner.",
+  spoken: "The user said this aloud in a voice call that is open now. The answer is read out to them.",
+  ending: "Only if the user asks you to end the call: use the tool call_end (tool_search finds it) first, words do not close it.",
+  goodbye: "A bye is not such a request, it may be meant for somebody in the room: the call stays open. If unsure, ask the user.",
 } as const;
-export const SPOKEN_TURN_NOTE = "[Said aloud by the owner in a voice call that is open now; the answer is read out. Only if the owner asks you to end the call: use the call_end tool first, words do not close it. A bye is not such a request, it may be meant for somebody in the room: the call stays open. If unsure, ask the owner.]";
+export const SPOKEN_TURN_NOTE = "[Said aloud by the user in a voice call that is open now; the answer is read out. Only if the user asks you to end the call: use the call_end tool first, words do not close it. A bye is not such a request, it may be meant for somebody in the room: the call stays open. If unsure, ask the user.]";
+/**
+ * Beside the first turn of a call the assistant rang for: it may have rung from
+ * another conversation, and this one has to know what the owner is answering.
+ */
+export const spokenTurnFacts = (rangAbout?: string) => ({ ...SPOKEN_TURN_FACTS, ...(rangAbout ? { youRangTheOwnerAbout: fact(rangAbout) } : {}) });
+export const spokenTurnNote = (rangAbout?: string) => (rangAbout ? `${SPOKEN_TURN_NOTE}\n\n[You rang the owner, they answered, and you opened the call with: ${JSON.stringify(rangAbout)}. Asked what the call is about, answer from that line at once, without looking anything up first: while you work the owner cannot be heard.]` : SPOKEN_TURN_NOTE);
+/** At most 128 characters once quoted, or OpenClaw cuts it in the middle. */
+function fact(text: string): string {
+  let kept = text;
+  while (JSON.stringify(kept).length > 128) kept = kept.slice(0, -1);
+  return kept;
+}
 
 /** `acknowledged`: the turn was only accepted; its answer comes over the gateway socket. */
 export type CallTurnAnswer = { acknowledged: true } | { acknowledged: false; text: string };

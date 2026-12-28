@@ -95,4 +95,6 @@ export interface CallReadiness {
   assistantName: string | null;
   /** Hermes: how often the conversation has been cleared (`transcriptClears`), for the turns of a call placed now. */
   clears?: number;
+  /** The caller has used up the owner's chat limit for them: the sentence a new call is refused with. */
+  limit?: string;
 }

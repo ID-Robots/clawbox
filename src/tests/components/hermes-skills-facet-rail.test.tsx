@@ -43,9 +43,9 @@ const CATALOGUE = buildCatalogState({
   skills: [
     { name: "Official Alpha", identifier: "official/alpha", source: "official", trust_level: "builtin", tags: [], extra: { category: "Developer Tools" } },
     { name: "Trusted Bravo", identifier: "NVIDIA/bravo", source: "github", trust_level: "trusted", tags: [], extra: { provider: "NVIDIA", category: "developer-tools" } },
-    { name: "Community Charlie", identifier: "clawhub/charlie", source: "clawhub", trust_level: "community", tags: [], extra: {} },
-    { name: "Community Delta", identifier: "clawhub/delta", source: "clawhub", trust_level: "community", tags: [], extra: { category: "finance" } },
-    { name: "Community Echo", identifier: "skills-sh/echo", source: "skills.sh", trust_level: "community", tags: [], extra: {} },
+    { name: "Community Charlie", identifier: "lobehub/charlie", source: "lobehub", trust_level: "community", tags: [], extra: {} },
+    { name: "Community Delta", identifier: "lobehub/delta", source: "lobehub", trust_level: "community", tags: [], extra: { category: "finance" } },
+    { name: "Community Echo", identifier: "browse-sh/echo", source: "browse-sh", trust_level: "community", tags: [], extra: {} },
   ],
 });
 
@@ -154,7 +154,7 @@ describe("Browse: the facet rail filters the grid", () => {
     await openStore("browse");
     expect(facetBox("trust", "official")).toBeTruthy();
     expect(facetBox("trust", "community")).toBeTruthy();
-    expect(facetBox("source", "clawhub")).toBeTruthy();
+    expect(facetBox("source", "lobehub")).toBeTruthy();
     expect(facetBox("category", "developer-tools")).toBeTruthy();
 
     // The count beside a value is what ticking it would reach.
@@ -206,11 +206,11 @@ describe("Browse: the active filters above the grid", () => {
   it("puts a chip up for every ticked value", async () => {
     await openStore("browse");
     await tick("trust", "community");
-    await waitFor(() => expect(facetBox("source", "clawhub")).toBeTruthy());
-    await tick("source", "clawhub");
+    await waitFor(() => expect(facetBox("source", "lobehub")).toBeTruthy());
+    await tick("source", "lobehub");
 
     await waitFor(() => expect(screen.getByTestId("hs-chip-trust-community")).toBeTruthy());
-    expect(screen.getByTestId("hs-chip-source-clawhub")).toBeTruthy();
+    expect(screen.getByTestId("hs-chip-source-lobehub")).toBeTruthy();
   });
 
   it("a chip removes its OWN filter and leaves the rest applied", async () => {

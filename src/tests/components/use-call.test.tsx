@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useCall, type CallHost, type EngineNow, type UseCallOptions } from "@/hooks/useCall";
 import { HarnessError } from "@/lib/harness/transport";
 import { createOpenclawLiveEngine, LIVE_GOODBYE_LEAD_MS } from "@/lib/call/engine-openclaw-live";
+import { CallError } from "@/lib/call/engine";
 import { CALL_CONNECT_TIMEOUT_MS, CALL_GOODBYE_MS, CALL_LIVE_AGAIN_MS, CALL_LIVE_GIVE_UP_MS, CALL_MAX_MS, CALL_SETTLE_MS } from "@/lib/call/call-state";
 import { CALL_TONES } from "@/lib/call/tones";
 import type { EndedCall } from "@/lib/call/ended-call";
@@ -375,6 +376,22 @@ describe("on Automatic, a live call that does not connect", () => {
     expect(call.leftOpen()).toBe(0);
   });
 
+  it("answered on the assistant's ring: what it rang about goes along with every try, and with the simple call after them", async () => {
+    const start = vi.fn(async ({ opening }: { opening?: string }) => { void opening; });
+    const rung = setup({ createEngine: (id) => ({
+      id, fullDuplex: false, setMuted() {}, interrupt() {}, outputLevel: () => 0, stop: async () => {},
+      start: async (options) => { await start(options); if (id === "openclaw-live") throw new CallError("network", "offer 502"); },
+    }) });
+    rung.host.engineNow = async () => ({ engine: "openclaw-live", voice: "cove", automatic: { simple: true } });
+    act(() => rung.result.current.start("the backup failed"));
+    await pass(CALL_LIVE_AGAIN_MS);
+    expect(rung.result.current.state.phase).toBe("listening");
+    expect(rung.result.current.engine).toBe("simple");
+    expect(rung.result.current.about).toBe("the backup failed");
+    expect(start.mock.calls.length).toBeGreaterThan(2);
+    expect(start.mock.calls.every(([options]) => options.opening === "the backup failed")).toBe(true);
+  });
+
   it("becomes a simple call ten seconds after the press, with the reason told and no live session left", async () => {
     answerOffer = refused(502);
     const call = rig();
@@ -561,6 +578,76 @@ describe("two calls in one conversation, one after the other", () => {
 });
 
 // TASK-4052, point 11.
+describe("a user at the owner's chat limit (TASK-4077)", () => {
+  const SENTENCE = "You have reached your chat limit on this ClawBox: 2 messages a minute. Try again in 42 seconds.";
+  const OVER = { phase: "error", failure: { code: "chat_limit", detail: SENTENCE } };
+  const shown = (rig: ReturnType<typeof setup>) => ({ phase: rig.result.current.state.phase, failure: rig.result.current.failure });
+  /** The gateway's answer, once the relay refuses `method`. */
+  const refuse = (rig: ReturnType<typeof setup>, method: string) => {
+    const answer = rig.gateway.request.getMockImplementation()!;
+    rig.gateway.request.mockImplementation(async (asked, params) => {
+      if (asked === method) throw new Error(SENTENCE);
+      return answer(asked, params);
+    });
+  };
+  const says = (text: string) => peers[0].event({ type: "turn.done", turn: { role: "user", transcript: text } });
+
+  it("is told so instead of being connected, by the relay or by the box at the press", async () => {
+    const rig = setup();
+    refuse(rig, "talk.client.create");
+    await rig.press();
+    expect(shown(rig)).toEqual(OVER);
+    cleanup();
+    const asked = setup();
+    asked.host.engineNow = async () => ({ refused: "chat_limit", detail: SENTENCE });
+    await asked.press();
+    expect(shown(asked)).toEqual(OVER);
+    expect(asked.gateway.calls).toEqual([]);
+    expect(liveTracks()).toHaveLength(0);
+  });
+
+  it("has a live call ended with the sentence when its next question is refused, or its run is stopped", async () => {
+    const rig = setup();
+    await rig.press();
+    refuse(rig, "talk.client.transcript");
+    act(() => says("what is on today?"));
+    await settle();
+    expect(shown(rig)).toEqual(OVER);
+    cleanup();
+    const stopped = setup();
+    await stopped.press();
+    for (const talkEvent of [{ type: "session.error", payload: { message: SENTENCE } }, { type: "session.closed", payload: {} }]) {
+      act(() => stopped.socket.frame("talk.event", { voiceSessionId: "vs-1", talkEvent }));
+    }
+    expect(shown(stopped)).toEqual(OVER);
+    expect(liveTracks()).toHaveLength(0);
+  });
+
+  it("still ends the call as asked when \"end the call\" is the sentence too many", async () => {
+    const rig = setup();
+    await rig.press();
+    refuse(rig, "talk.client.transcript");
+    act(() => says("End the call, please."));
+    await settle();
+    expect(shown(rig)).toEqual({ phase: "ended", failure: null });
+  });
+
+  it("has a simple call ended with the sentence at the first refused question, not after a silence", async () => {
+    let turn: ((text: string) => Promise<unknown>) | undefined;
+    const rig = setup({
+      engine: "simple",
+      createEngine: (_id, { host }) => {
+        turn = (text) => host.sendTurn({ text, idempotencyKey: "k", sessionKey: "agent:main:main" });
+        return { id: "simple", fullDuplex: false, start: async ({ on }) => on({ t: "state", s: "listening" }), setMuted() {}, interrupt() {}, outputLevel: () => 0, stop: async () => {} };
+      },
+    });
+    vi.mocked(rig.host.sendTurn).mockRejectedValue(new HarnessError("upstream", SENTENCE));
+    await rig.press();
+    await act(async () => { await turn!("what is on today?").catch(() => {}); });
+    expect(shown(rig)).toEqual(OVER);
+  });
+});
+
 describe("the call's sounds", () => {
   const heard: string[] = [];
   class FakeAudioContext {

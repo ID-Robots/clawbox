@@ -56,8 +56,9 @@ USERNAME="${HERMES_DASH_USERNAME:-clawbox}"
 # One lock file, next to the config, shared by every ClawBox writer of
 # ~/.hermes/config.yaml (this script + register-mcp.sh). A writer computes it
 # from the SAME HERMES_CONFIG path it is about to touch, so both land on the
-# same file without a hard-coded absolute path.
-CONFIG_LOCK="${HERMES_CONFIG}.lock"
+# same file without a hard-coded absolute path. Not "${HERMES_CONFIG}.lock":
+# that one is Hermes' own (see register-mcp.sh).
+CONFIG_LOCK="${HERMES_CONFIG}.clawbox.lock"
 
 log() { echo "[hermes-dash-auth] $*"; }
 

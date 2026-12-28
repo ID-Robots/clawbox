@@ -15,7 +15,9 @@
 //      `/avatar`, the catch-all pages), and the Hermes dashboard (its own
 //      proxy, scripts/hermes-dashboard-proxy.js). A user's chat still reaches
 //      the pictures the agent sent in THEIR conversation
-//      (`/api/chat/media/outgoing/<their key>/…`).
+//      (`/api/chat/media/outgoing/<their key>/…`), and the offer of their own
+//      voice call goes to ClawBox's own route at `/plugins/openai/realtime/calls`,
+//      which checks whose call it is.
 //   2. Secrets in clear. The gateway's shared token is never handed to a user
 //      (`/setup-api/gateway` injects it into the Control UI page;
 //      `gateway/ws-config` answers a user without it), and the routes that
@@ -68,6 +70,7 @@
 // Pure (no `fs`, no Next) so middleware.test.ts and non-owner-scope.test.ts
 // judge exactly the table middleware uses.
 
+import { CALL_OFFER_PATH } from "./call/engine";
 import { mayUseChatKey } from "./chat-scope";
 import { orgMemberVerdict } from "./org-mode";
 
@@ -363,6 +366,8 @@ export function nonOwnerVerdict(req: NonOwnerRequest): NonOwnerVerdict {
   if (OWNER_ONLY_PAGES.has(canon)) return shared && canon === SHARED_OPENCLAW_PAGE ? "allow" : ownerPage(req);
 
   if (underPrefix(pathname, "/setup-api")) return "allow";
+  // As typed: another spelling is the gateway's catch-all, not ClawBox's route.
+  if (pathname === CALL_OFFER_PATH && method === "POST") return "allow";
 
   if (pathname === "/" || CLAWBOX_PAGE_PREFIXES.some((p) => underPrefix(pathname, p))) return "allow";
 

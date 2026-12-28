@@ -291,6 +291,8 @@ export interface TurnRequest {
    * turn was spoken in an open call (`SPOKEN_TURN_FACTS`).
    */
   readonly callerSpeaks?: boolean;
+  /** With `callerSpeaks`: the call is one the assistant rang for, and this is what about. */
+  readonly rangAbout?: string;
   /**
    * How often the conversation had been cleared when the caller began
    * (`CallReadiness.clears`): Hermes refuses the turn with `cleared` when it has

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "events";
 import fs from "fs";
 import path from "path";
-import { CLI_STDOUT, GATEWAY_ANSWER } from "../../fixtures/openclaw-models-list-2026.12.6";
+import { CLI_STDOUT, GATEWAY_ANSWER } from "../../fixtures/openclaw-models-list-2026.12.22";
 
 // ON A JETSON THE CATALOGUE ASKS THE RUNNING GATEWAY, AND THE CLI WHEN IT MUST.
 //
@@ -352,7 +352,7 @@ describe("catalog — an enumeration with no change pending asks the running gat
     expect(gatewayCall).toHaveBeenCalledWith(
       "models.list",
       { view: "all", provider: "xai", includeDetails: true, refresh: true },
-      { timeoutMs: 210_000, requiredCapabilities: ["published-model-catalog"] },
+      { timeoutMs: 210_000, requiredCapabilities: ["published-model-catalog"], caps: ["model-catalog-refresh-wait"] },
     );
     expect(cachedIds("xai")).toEqual(["grok-4.6", "grok-4.7"]);
   });

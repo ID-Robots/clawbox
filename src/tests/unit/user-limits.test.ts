@@ -89,6 +89,13 @@ describe("chat turns per user", () => {
     expect(admitChatRequest("ivan", limits, t0 + MIN + 1).ok).toBe(true);
   });
 
+  it("answers a mere look without counting it (TASK-4077)", () => {
+    const limits = { chatPerMinute: 1, chatPerHour: 0 };
+    for (let i = 0; i < 5; i++) expect(admitChatRequest("ivan", limits, 1000, true).ok).toBe(true);
+    expect(admitChatRequest("ivan", limits, 1000).ok).toBe(true);
+    expect(admitChatRequest("ivan", limits, 1000, true)).toEqual({ ok: false, window: "minute", limit: 1, retryAfterSeconds: 60 });
+  });
+
   it("holds the hourly limit across minutes", () => {
     const limits = { chatPerMinute: 0, chatPerHour: 4 };
     const t0 = 9_000_000;
