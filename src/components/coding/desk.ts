@@ -101,7 +101,7 @@ const ANY_JOB = new Set(("about after again before being below above build chang
   + "graag alstublieft maken toevoegen verander veranderen moeten tussen wanneer nieuwe andere "
   + "snälla skapa lägga ändra skulle måste denna detta mellan också andra").split(" "));
 /** The first word of a sentence, past what only asks for it: "Could you translate …" begins with "translate". */
-const begins = (of: string) => /^\P{L}*(?:(?:please|can|could|would|will|you|we|i|want|to|now|моля|те|ви|искам|може|можеш|можете|ли|да|сега)\P{L}+)*(\p{L}+)/u.exec(of.toLocaleLowerCase())?.[1];
+const begins = (of: string) => /^\P{L}*(?:(?:please|can|could|would|will|you|we|us|i|d|ll|s|m|want|need|like|to|let|lets|now|next|then|also|just|and|so|ok|okay|hey|hi|моля|те|ви|ми|бих|искам|искал|искала|трябва|може|можеш|можете|ли|да|нека|хайде|сега|после|също|само|и|а|ок|здравей)\P{L}+)*(\p{L}+)/u.exec(of.toLocaleLowerCase())?.[1];
 /** The job at work a sentence is about: one of its longer words is in the name. Not the one both begin with, which says what to do. A word of the project's own name says nothing. */
 export function aboutJob(text: string, runs: readonly Run[], project = ""): Run | null {
   const longer = (of: string) => new Set(of.toLocaleLowerCase().match(/\p{L}{5,}/gu) ?? []);

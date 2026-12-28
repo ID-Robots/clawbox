@@ -219,7 +219,8 @@ async function tokensOf(project: Project): Promise<number | null> {
 /** An answer from the records, with nothing guessed: null when they do not hold one. */
 async function answerFrom(t: ReturnType<typeof useT>["t"], locale: string, question: string, app: App, project: Project, groups: Groups): Promise<string | null> {
   const name = (run: Run) => t("codingAgent.app.quoted", { name: runTitle(t, run, app.c.runs, 80) }), goal = (team: TeamView) => t("codingAgent.app.quoted", { name: taskTitle(team.goal, 80) });
-  const list = (names: string[]) => new Intl.ListFormat(locale, { type: "conjunction" }).format(names.slice(0, 5));
+  // Five by name, and how many there are besides.
+  const list = (names: string[]) => names.length > 5 ? `${names.slice(0, 5).join(", ")} ${t("codingAgent.proof.more", { n: names.length - 5 })}` : new Intl.ListFormat(locale, { type: "conjunction" }).format(names);
   switch (askedAbout(question)) {
     case "tokens": { const used = await tokensOf(project); return used === null ? t("codingAgent.app.tokensUnread") : used > 0 ? t("codingAgent.app.answerTokens", { n: tokens(used) }) : t("codingAgent.app.tokensNone"); }
     case "waits": return groups.waiting.length ? t("codingAgent.app.answerWaits", { n: groups.waiting.length }) : t("codingAgent.decisions.noneOpen");

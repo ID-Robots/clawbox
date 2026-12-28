@@ -176,6 +176,15 @@ describe("the message box: what is said there starts over the route that was alw
     expect(within(screen.getByTestId("coding-write-pictures")).getAllByRole("listitem")).toHaveLength(1);
   });
 
+  it.each([[5, "“Page 1”, “Page 2”, “Page 3”, “Page 4”, and “Page 5”."], [7, "“Page 1”, “Page 2”, “Page 3”, “Page 4”, “Page 5” and 2 more."]])("says how many more are ready past the ones it names: %i", async (n, names) => {
+    stubBox({ runs: Array.from({ length: n }, (_, i) => ({ ...RUN, id: `run-page000${i}`, task: `Page ${i + 1}`, completedAt: NOW - (i + 1) * 60_000, finishSteps: { verdict: "passed", steps: [] } })) });
+    render(<CodingAgentApp />);
+    await open();
+    write("What is ready?");
+    send();
+    expect(await talk().findByText(t("codingAgent.app.answerReady", { tasks: "" }).replace(/\.$/, "") + names)).toBeInTheDocument();
+  });
+
   it("starts a team where a team is chosen", async () => {
     stubBox();
     render(<CodingAgentApp />);
