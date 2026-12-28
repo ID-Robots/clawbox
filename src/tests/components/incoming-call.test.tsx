@@ -67,13 +67,13 @@ async function mountChat(overrides: Partial<ChatCallOptions> = {}) {
   function Chat() {
     const call = useChatCall({
       isOwner: true, ready, activeKey: "main", messages: [], adapter: { sendTurn: spies.sendTurn } as unknown as HarnessAdapter,
-      sessionKey: () => "main", socket: () => null, request: async () => ({}), reload: spies.reload, scrollToBottom() {}, openToAnswer: spies.opened, ...overrides,
+      sessionKey: () => "main", isMain: (key) => key === "main", socket: () => null, request: async () => ({}), reload: spies.reload, scrollToBottom() {}, openToAnswer: spies.opened, ...overrides,
     });
     return <>{call.view}</>;
   }
   const view = render(<Chat />);
   await pass();
-  return { ...spies, open: async () => { ready = true; view.rerender(<Chat />); await pass(); } };
+  return { ...spies, leave: view.unmount, open: async () => { ready = true; view.rerender(<Chat />); await pass(); } };
 }
 
 describe.each([["phone", true], ["desktop", false]])("an incoming call on a %s", (_where, small) => {
@@ -107,7 +107,7 @@ describe.each([["phone", true], ["desktop", false]])("an incoming call on a %s",
     expect(getUserMedia, "the chat is not there yet").not.toHaveBeenCalled();
     await chat.open();
     expect(getUserMedia).toHaveBeenCalledTimes(1);
-    expect(started?.opening).toBe(RING.about);
+    expect(started).toMatchObject({ opening: RING.about, openingInChat: true });
     expect(screen.getByTestId("call-about").textContent).toBe(RING.about);
     expect(screen.queryByRole("alertdialog")).toBeNull();
     // The conversation it was answered in learns what it is about, once, and with the next turn when the first did not get through.
@@ -194,6 +194,21 @@ describe("when it is not to be answered any more", () => {
     await pass(RING_POLL_MS);
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(replies).toEqual([{ id: RING.id, reply: "failed" }]);
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the page goes", async (chat: Awaited<ReturnType<typeof mountChat>>) => { chat.leave(); }],
+    ["Later is pressed then, and the box says it is over", async () => { box.replyStatus = 409; fireEvent.click(screen.getByTestId("ring-later")); }],
+    ["Later is pressed then and lost too", async () => { doFetch.mockRejectedValueOnce(new TypeError("offline")); fireEvent.click(screen.getByTestId("ring-later")); await pass(); box.ring = null; await pass(RING_POLL_MS); }],
+  ])("and also when %s", async (_why, then) => {
+    const chat = await mountChat({ ready: true });
+    doFetch.mockRejectedValueOnce(new TypeError("offline"));
+    fireEvent.click(screen.getByTestId("ring-answer"));
+    await pass();
+    await then(chat);
+    await pass();
+    expect(replies.at(-1)).toEqual({ id: RING.id, reply: "failed" });
     expect(getUserMedia).not.toHaveBeenCalled();
   });
 

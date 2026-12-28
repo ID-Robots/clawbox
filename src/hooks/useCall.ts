@@ -65,6 +65,8 @@ export interface CallHost {
    * when the call goes on.
    */
   holdLine?(call: { callId: string; sessionKey: string }, onEndAsked: () => boolean): () => void;
+  /** Whether it is the owner's main conversation, where the box itself puts what the assistant rang about. */
+  isMain?(sessionKey: string): boolean;
   /** A turn the call sent has settled in `sessionKey`. */
   onTurnSettled?(sessionKey: string): void;
   onEnded(call: EndedCall): void;
@@ -424,6 +426,7 @@ export function useCall(options: UseCallOptions): CallControls {
           output,
           signal: call.abort.signal,
           opening: rangAbout,
+          openingInChat: host.isMain?.(call.sessionKey),
           on: (event) => {
             // The engine says "listening" a moment before `start` resolves;
             // the phases leave `connecting` through `ready` alone.

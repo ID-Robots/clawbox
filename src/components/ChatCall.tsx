@@ -59,6 +59,8 @@ export interface ChatCallOptions {
   messages: readonly ChatMessage[];
   adapter: HarnessAdapter;
   sessionKey: () => string;
+  /** Whether it is the owner's main conversation. */
+  isMain?: (sessionKey: string) => boolean;
   socket: () => WebSocket | null;
   request: (method: string, params: unknown) => Promise<unknown>;
   /** Read the conversation again: a turn of the call has settled in it. */
@@ -122,6 +124,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
 
   const host = useMemo<CallHost>(() => ({
     sessionKey: () => optionsRef.current.sessionKey(),
+    isMain: (sessionKey) => optionsRef.current.isMain?.(sessionKey) ?? false,
     socket: () => optionsRef.current.socket(),
     request: (method, params) => optionsRef.current.request(method, params),
     sendTurn: async ({ text, idempotencyKey, sessionKey, clears, rangAbout }) => {

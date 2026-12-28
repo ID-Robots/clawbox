@@ -48,7 +48,7 @@ describe("OpenClawGatewayAdapter.sendTurn session", () => {
     const l = link("agent:main:main");
     const adapter = new OpenClawGatewayAdapter({} as HarnessCapabilities, l);
     await adapter.sendTurn({ text: "typed", attachments: [], idempotencyKey: "k5" });
-    await adapter.sendTurn({ text: "you may disconnect us", attachments: [], idempotencyKey: "k6", callerSpeaks: true, rangAbout: `"${"é".repeat(118)}"` });
+    await adapter.sendTurn({ text: "you may disconnect us", attachments: [], idempotencyKey: "k6", callerSpeaks: true, rangAbout: `"${"é".repeat(200)}"` });
     const [typed, said] = l.request.mock.calls.map(([, params]) => params as { message: string; workContext?: { page: string; detail: Record<string, string> } });
     expect(typed).not.toHaveProperty("workContext");
     expect(said.message).toBe("you may disconnect us");

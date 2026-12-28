@@ -329,7 +329,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     await opened;
     assertRunning();
     // The voice cannot open with it, but the agent behind it reads this conversation, which may not be the one that rang.
-    if (call.opening) file("assistant", call.opening);
+    if (call.opening && !call.openingInChat) file("assistant", call.opening);
     watchLevel(pc);
   };
 

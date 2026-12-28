@@ -2238,6 +2238,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     messages,
     adapter,
     sessionKey: () => sessionKeyRef.current,
+    // This page shows no other.
+    isMain: () => true,
     socket: () => wsRef.current,
     request: wsRequest,
     reload: () => { void loadHistory() },

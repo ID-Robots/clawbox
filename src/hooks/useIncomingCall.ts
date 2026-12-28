@@ -90,6 +90,7 @@ export function useIncomingCall({ enabled, onAnswered, onOver }: {
       gone = true;
       clearTimeout(timer);
       window.removeEventListener(CALL_SETTINGS_CHANGED_EVENT, now);
+      if (shown.current && shown.current === unheard.current) ringNotOpened(shown.current);
       shown.current = null;
       setRing(null);
     };
@@ -111,6 +112,7 @@ export function useIncomingCall({ enabled, onAnswered, onOver }: {
   const reply = useCallback(async (said: RingReply) => {
     if (!id || busy) return;
     setBusy(true);
+    const wasUnheard = unheard.current === id;
     unheard.current = null;
     let status = 0;
     let about = ring?.about ?? "";
@@ -121,7 +123,7 @@ export function useIncomingCall({ enabled, onAnswered, onOver }: {
     } catch { /* not taken: it goes on ringing, and can be pressed again */ }
     setBusy(false);
     if (status !== 200 && status !== 409) {
-      if (said !== "answer") return;
+      if (said !== "answer" && !wasUnheard) return;
       // Gone from the screen while the box was asked: nothing is left to press again.
       if (shown.current === id) unheard.current = id;
       else ringNotOpened(id);
@@ -130,6 +132,8 @@ export function useIncomingCall({ enabled, onAnswered, onOver }: {
     settled.current++;
     shown.current = null;
     setRing(null);
+    // The box had that earlier Answer, and there will be no call.
+    if (status === 409 && wasUnheard) ringNotOpened(id);
     if (status === 200 && said === "answer") handlers.current.onAnswered({ id, about });
     else handlers.current.onOver();
   }, [id, busy, ring]);

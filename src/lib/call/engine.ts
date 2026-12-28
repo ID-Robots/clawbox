@@ -49,6 +49,8 @@ export interface CallStartOptions {
    * and it is filed as the call's first line for the agent.
    */
   opening?: string;
+  /** The box has put `opening` into this very conversation already. */
+  openingInChat?: boolean;
 }
 
 export interface CallEngine {

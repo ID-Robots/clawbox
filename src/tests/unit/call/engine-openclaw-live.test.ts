@@ -28,8 +28,8 @@ function rig(options: { answers?: (() => Response)[] } = {}) {
     fetch: doFetch as unknown as typeof fetch,
   });
   const mic = new FakeMic();
-  const start = (opening?: string) => engine.start({
-    opening,
+  const start = (opening?: string, openingInChat?: boolean) => engine.start({
+    opening, openingInChat,
     sessionKey: KEY, mic: mic as unknown as MediaStream, output: output as unknown as HTMLAudioElement, signal: abort.signal, on: (event) => events.push(event),
   });
   const states = () => events.flatMap((event) => (event.t === "state" ? [event.s] : []));
@@ -72,6 +72,11 @@ describe("opening the line", () => {
     await call.start("The backup has failed twice.");
     await vi.advanceTimersByTimeAsync(0);
     expect(call.gateway.of("talk.client.transcript")).toMatchObject([{ sessionKey: KEY, voiceSessionId: "vs-1", role: "assistant", text: "The backup has failed twice." }]);
+    // In the main one the box has put it.
+    const main = rig();
+    await main.start("The backup has failed twice.", true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(main.gateway.of("talk.client.transcript")).toEqual([]);
   });
 
   it("sends the secret to this ClawBox and nowhere else", async () => {
