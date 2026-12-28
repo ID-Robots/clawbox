@@ -25,7 +25,7 @@ export const LINE_GRACE_MS = 5_000;
 export const HIDDEN_GRACE_MS = 75_000;
 /** A page that has not said by then what became of a command is not known to have done it (SETTLE_MS in desktop-hands.ts). */
 export const ANSWER_WAIT_MS = 9_000;
-/** A few people with a few screens each; more is a page gone wrong. */
+/** Of one person: a few screens; more is a page gone wrong. */
 const MAX_DESKS = 24;
 
 export interface LineHello extends DesktopSeen {
@@ -86,7 +86,7 @@ function openDesks(): Desk[] {
  * again with `done`.
  */
 export function holdLine(user: string | null, hello: LineHello, signal: AbortSignal, waitMs = LINE_HOLD_MS): Promise<HandedCommand | null> {
-  const count = openDesks().length;
+  const count = openDesks().filter((one) => one.user === user).length;
   let desk: Desk | undefined = book.desks.get(hello.desk);
   // The id is the page's own: one that is another person's desktop is not this one's to answer for.
   if (desk && desk.user !== user) return Promise.resolve(null);

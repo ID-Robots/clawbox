@@ -49,6 +49,13 @@ describe("the desktops of this box", () => {
     await expect(maria).resolves.toMatchObject({ command: { action: "chat_open" } });
   });
 
+  it("is not kept off the box by another person's many tabs", async () => {
+    for (let tab = 0; tab < 24; tab++) void open("maria", `desk-maria-${tab}`, { hidden: true });
+    const page = open(null, "desk-one");
+    void askDesktop(null, { action: "chat_open" });
+    await expect(page).resolves.toMatchObject({ command: { action: "chat_open" } });
+  });
+
   it("says when no desktop is open, and when it is open only in the background", async () => {
     await expect(askDesktop(null, { action: "look" })).resolves.toEqual({ heard: false, reason: "no_desktop" });
     await expect(open(null, "desk-one", { hidden: true })).resolves.toBeNull();
