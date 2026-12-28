@@ -304,6 +304,7 @@ describe("the wake phrase", () => {
   it.each<[string, () => void]>([
     ["switching the wake phrase off", () => switchWakeWord(false)],
     ["going to another conversation", () => chatCall.dropRequest()],
+    ["starting the conversation anew", () => { chatCall.hangUpIn("main", true); }],
   ])("%s takes back a call that was still waiting for the chat", async (_, change) => {
     const view = render(<Desktop ready={false} />);
     act(() => switchWakeWord(true));
@@ -595,6 +596,18 @@ describe("Settings → Voice → Calls → the wake phrase", () => {
     expect(asked.some((one) => one.method === "POST")).toBe(false);
   });
 
+  it("Stop before the box has answered: no microphone, no message, and the line is free", async () => {
+    render(<CallSettings />);
+    const button = await screen.findByTestId("wake-word-record");
+    statusRead = (signal) => new Promise((_, refuse) => { signal?.addEventListener("abort", () => refuse(new DOMException("gone", "AbortError"))); });
+    fireEvent.click(button);
+    fireEvent.click(await screen.findByText("Stop"));
+    await waitFor(() => expect(screen.queryByTestId("wake-word-doing")).toBeNull());
+    expect(isCallLineTaken()).toBe(false);
+    expect(wakeMics).toHaveLength(0);
+    expect(screen.queryByTestId("wake-word-said")).toBeNull();
+  });
+
   it("Stop does not wait for the browser's question about the microphone", async () => {
     let allow = () => {};
     opening = () => new Promise<void>((done) => { allow = done; });
@@ -610,11 +623,13 @@ describe("Settings → Voice → Calls → the wake phrase", () => {
 
   it("takes back a start that was a mistake, and deletes everything after asking once", async () => {
     status = { ...status, samples: [{ id: "phrase-1", kind: "phrase" }, { id: "other-2", kind: "other" }], check: CHECK };
-    setWakePage({ heard: new ArrayBuffer(8) });
+    setWakePage({ heard: { pcm: new ArrayBuffer(8), voice: "v0" } });
     render(<CallSettings />);
     fireEvent.click(await screen.findByTestId("wake-word-mistake"));
     await waitFor(() => expect(screen.getByTestId("wake-word-samples").textContent).toContain("2 of other talk"));
     expect(screen.queryByTestId("wake-word-mistake")).toBeNull();
+    // As a sound from when the listening began, not from now.
+    expect(asked.filter((one) => one.method === "POST").map((one) => one.path)).toEqual(["/setup-api/call/wake-word?kind=other&voice=v0"]);
     fireEvent.click(screen.getByTestId("wake-word-delete"));
     expect(asked.some((one) => one.method === "DELETE")).toBe(false);
     fireEvent.click(screen.getByTestId("wake-word-delete"));
@@ -625,7 +640,7 @@ describe("Settings → Voice → Calls → the wake phrase", () => {
   it("says so when the recordings do not hold the phrase", async () => {
     trained = null;
     status = { ...status, samples: [{ id: "phrase-1", kind: "phrase" }] };
-    setWakePage({ heard: new ArrayBuffer(8) });
+    setWakePage({ heard: { pcm: new ArrayBuffer(8), voice: "v0" } });
     render(<CallSettings />);
     fireEvent.click(await screen.findByTestId("wake-word-mistake"));
     expect((await screen.findByTestId("wake-word-said")).textContent).toContain("Too few recordings");

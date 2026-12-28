@@ -24,8 +24,11 @@ export interface WakePage {
   listening: WakeListening;
   phrase: string;
   /** The last sound that opened a call, until the page closes: the owner may say it was a mistake. */
-  heard: ArrayBuffer | null;
+  heard: WakeHeard | null;
 }
+
+/** With the `voice` of the box when the listening began: recordings deleted since take it with them. */
+export interface WakeHeard { pcm: ArrayBuffer; voice: string }
 
 /** After a start, the same words again are the same phrase; and until the chat has called, or said why not, nobody listens. */
 export const WAKE_COOLDOWN_MS = CALL_REQUEST_MS + 1_000;
@@ -74,7 +77,7 @@ export function micTrouble(err: unknown): Extract<WakeListening, "denied" | "no_
 const PRESSES = ["pointerdown", "pointerup", "keydown"] as const;
 
 /** From the models to the phrase, or to `signal`. The microphone is the last thing opened and the first closed. */
-async function listenOnce(signal: AbortSignal, heard: (pcm: ArrayBuffer) => void): Promise<void> {
+async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void): Promise<void> {
   setWakePage({ listening: "starting" });
   // Given up with the listening: the wait for it would keep the lock from the next one.
   const status = await readWakeWord(signal);
@@ -101,7 +104,7 @@ async function listenOnce(signal: AbortSignal, heard: (pcm: ArrayBuffer) => void
     worker.onmessage = async ({ data }: MessageEvent<WakeWorkerAnswer>) => {
       if (over) return;
       if (data.t === "failed") end("failed");
-      if (data.t === "heard") { end("off"); heard(data.pcm); }
+      if (data.t === "heard") { end("off"); heard({ pcm: data.pcm, voice: status.voice }); }
       if (data.t !== "loaded") return;
       try {
         const opened = await openWakeMic(() => end("no_mic"));
@@ -127,7 +130,7 @@ async function listenOnce(signal: AbortSignal, heard: (pcm: ArrayBuffer) => void
  * tabs of a browser one listens; the others wait for it to stop, and all of
  * them for the calls of every tab to be over.
  */
-export async function listenForPhrase(signal: AbortSignal, heard: (pcm: ArrayBuffer) => void): Promise<void> {
+export async function listenForPhrase(signal: AbortSignal, heard: (sound: WakeHeard) => void): Promise<void> {
   if (readCaptureAvailability() === "insecure") { setWakePage({ listening: "insecure" }); return; }
   while (!signal.aborted) {
     const mine = new AbortController();
@@ -137,7 +140,7 @@ export async function listenForPhrase(signal: AbortSignal, heard: (pcm: ArrayBuf
       await navigator.locks.request(WAKE_LOCK, { signal }, async () => {
         await navigator.locks.request(CALL_LOCK, { signal: mine.signal }, () => {});
         let said = false;
-        await listenOnce(mine.signal, (pcm) => { said = true; heard(pcm); });
+        await listenOnce(mine.signal, (sound) => { said = true; heard(sound); });
         // The other tabs rest as well, until the call takes the lock away.
         if (said) await new Promise((done) => setTimeout(done, WAKE_COOLDOWN_MS));
       });

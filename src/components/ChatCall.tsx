@@ -280,9 +280,11 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
 
   const endIn = useCallback((key: string, keepCards = false) => {
     hangUpIn(key);
+    // Closed or started anew: a wake phrase that still waits was not said to what comes next.
+    if (optionsRef.current.sessionKey() === key) dropRequest();
     if (!keepCards) setEnded((prev) => prev.filter((one) => one.sessionKey !== key));
     return calledIn.current.has(key);
-  }, [hangUpIn]);
+  }, [hangUpIn, dropRequest]);
   const places = useMemo(
     () => placeEndedCalls(messages, ended.filter((one) => one.sessionKey === activeKey)),
     [messages, ended, activeKey],

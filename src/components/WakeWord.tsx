@@ -55,8 +55,8 @@ export default function WakeWord() {
   useEffect(() => {
     if (!listen) return;
     const over = new AbortController();
-    void listenForPhrase(over.signal, (pcm) => {
-      setWakePage({ heard: pcm });
+    void listenForPhrase(over.signal, (heard) => {
+      setWakePage({ heard });
       setResting(true);
       window.dispatchEvent(new Event(CALL_REQUEST_EVENT));
     });

@@ -154,12 +154,14 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
   };
   const add = (kind: WakeSampleKind, pieces: number) => change(async (signal) => {
     setDoing({ t: "ready" });
-    const { voice } = await readWakeWord();
+    const held = await readWakeWord(signal).catch((err) => { if (signal.aborted) return null; throw err; });
+    // Stopped before the microphone was asked for: it is not.
+    if (!held || signal.aborted) return null;
     const chunks = kind === "phrase" ? PHRASE_CHUNKS : TALK_CHUNKS;
     const recorded = await record(pieces, chunks, signal, (at) => setDoing(kind === "phrase" ? { t: "phrase", at: at + 1, of: pieces } : { t: "talk", at: at + 1 }));
     let latest: WakeStatus | null = null;
     // Shown one by one: if the next one fails, these are on the box all the same.
-    for (const pcm of recorded) setStatus(latest = await addSample(kind, pcm, voice));
+    for (const pcm of recorded) setStatus(latest = await addSample(kind, pcm, held.voice));
     return latest;
   });
 
@@ -204,9 +206,8 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
             <Button small icon="mic" disabled={busy} testId="wake-word-record-talk" onClick={() => void add("other", TALKS)}>{tr("call.wake.recordTalk", "Record ordinary talk")}</Button>
             {heard && (
               <Button small disabled={busy} testId="wake-word-mistake" onClick={() => void change(async () => {
-                const changed = await addSample("other", heard, (await readWakeWord()).voice);
-                setWakePage({ heard: null });
-                return changed;
+                // Taken or not, it is offered once: after a delete the box refuses it for good.
+                try { return await addSample("other", heard.pcm, heard.voice); } finally { setWakePage({ heard: null }); }
               })}>{tr("call.wake.mistake", "The last start was a mistake")}</Button>
             )}
             {samples.length > 0 && (
