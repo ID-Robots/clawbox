@@ -151,6 +151,10 @@ describe("access log — path sanitising", () => {
     expect(sanitizePath("/x?tab=chat&t2=v&at=1")).toBe("/x?tab=chat&t2=v&at=1");
   });
 
+  it("hides a voice call's id", () => {
+    expect(sanitizePath("/setup-api/call/live?callId=0b1c-2d")).toBe("/setup-api/call/live?callId=REDACTED");
+  });
+
   it("redacts a percent-encoded parameter name too", () => {
     expect(sanitizePath("/x?%74oken=secretvalue")).toBe("/x?%74oken=REDACTED");
   });
