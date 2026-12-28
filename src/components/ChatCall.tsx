@@ -194,6 +194,10 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     onOver: () => { setTimeout(() => { if (optionsRef.current.ready) optionsRef.current.reload(); }, RING_IN_CHAT_MS); },
   });
   useEffect(() => { if (incoming.ring) incomingName.current = incoming.ring.name ?? "ClawBox"; }, [incoming.ring]);
+  const isStale = Boolean(incoming.ring && answered?.failed);
+  // What is left on the screen of an earlier call must not hide the buttons of this one.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { if (isStale) setAnswered(null); }, [isStale]);
   const canPlace = isOwner && ready && canCall && Boolean(readiness?.engine) && call.state.phase === "idle";
   useEffect(() => {
     if (!answered || answered.failed) return;

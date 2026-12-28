@@ -167,6 +167,19 @@ describe("when it is not to be answered any more", () => {
     expect(getUserMedia).not.toHaveBeenCalled();
   });
 
+  it("a new ring takes the place of an earlier one's failure", async () => {
+    await mountChat();
+    fireEvent.click(screen.getByTestId("ring-answer"));
+    await pass();
+    await pass(RING_OPEN_MS);
+    expect(screen.getByRole("alertdialog").dataset.stage).toBe("failed");
+    box.ring = { ...RING, id: "ring-2", about: "The disk is full." };
+    await pass(RING_POLL_MS);
+    expect(screen.getByRole("alertdialog").dataset.stage).toBe("ringing");
+    expect(screen.getByTestId("ring-about").textContent).toBe("The disk is full.");
+    expect(screen.getByTestId("ring-answer")).toBeTruthy();
+  });
+
   it("an Answer whose yes was lost is taken back when the ring goes without a call", async () => {
     await mountChat({ ready: true });
     doFetch.mockRejectedValueOnce(new TypeError("offline"));
