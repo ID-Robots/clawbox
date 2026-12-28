@@ -34,6 +34,7 @@ const heldAnswers: (() => void)[] = [];
 let foregroundAsked = 0;
 /** What the box knows of each shell's prompt: it outlives the page. */
 const prompts = new Map<string, ReturnType<typeof unsentAfter>>();
+const EMPTY = { words: false, literal: false };
 const SAVED = "/home/clawbox/.cache/clawbox/terminal-paste/paste-20261011-193355-1a2b3c4d.png";
 
 interface FakeTerm {
@@ -138,13 +139,13 @@ beforeEach(() => {
       send: (raw: string) => {
         const frame = JSON.parse(raw) as Frame & { id?: number };
         sent.push(frame);
-        if (frame.type === "input" && !frame.reply) prompts.set(shell, unsentAfter(prompts.get(shell) ?? null, frame.data ?? ""));
+        if (frame.type === "input" && !frame.reply) prompts.set(shell, unsentAfter(prompts.get(shell) ?? EMPTY, frame.data ?? ""));
         // The PTY server's side of the `foreground` question.
         if (frame.type !== "foreground") return;
         foregroundAsked++;
         if (foreground === undefined) return;
         const taker = foreground;
-        const unsent = Boolean(prompts.get(shell));
+        const unsent = prompts.get(shell)?.words ?? false;
         const reply = () => socket.onmessage?.({ data: JSON.stringify({ type: "foreground", id: frame.id, taker, name: "x", unsent }) });
         if (holdForeground) heldAnswers.push(reply);
         else queueMicrotask(reply);
@@ -185,7 +186,7 @@ describe("what closing this Terminal would end", () => {
   it("holds words typed or pasted at the prompt until they are sent or cleared", async () => {
     const { term, held } = await shell();
     await expect(held()).resolves.toBeNull();
-    for (const [words, gone] of [["rm -r old", "\r"], ["ls", "\x15"], ["ls", "\x03"], [asPaste("one\rtwo"), "\r"], ["first\rsecond", "\r"]]) {
+    for (const [words, gone] of [["rm -r old", "\r"], ["ls", "\x03"], [asPaste("one\rtwo"), "\r"], ["first\rsecond", "\r"]]) {
       term.type(words);
       await expect(held()).resolves.toBe("prompt");
       term.type(gone);
@@ -196,7 +197,7 @@ describe("what closing this Terminal would end", () => {
     await expect(held()).resolves.toBeNull();
   });
 
-  it.each([["Ctrl+A", "\x01"], ["an arrow", "\x1b[D"]])("holds what Ctrl+U leaves behind the cursor after %s", async (_what, key) => {
+  it.each([["Ctrl+A", "\x01"], ["an arrow", "\x1b[D"], ["Ctrl+V", "\x16"]])("holds what Ctrl+U leaves at the prompt after %s", async (_what, key) => {
     const session = "11111111-2222-4333-8444-666666666666";
     const first = await shell({ persist: true, session });
     for (const typed of ["rm -r old", key, "\x15"]) first.term.type(typed);
@@ -228,7 +229,7 @@ describe("what closing this Terminal would end", () => {
     terms.length = sockets.length = 0;
     const back = await shell({ persist: true, session });
     await expect(back.held()).resolves.toBe("prompt");
-    back.term.type("\x15");
+    back.term.type("\x03");
     await expect(back.held()).resolves.toBeNull();
   });
 
@@ -273,7 +274,7 @@ describe("what closing this Terminal would end", () => {
     const { held } = await shell({ persist: true, session });
     await expect(held()).resolves.toBeNull();
     // Not this page's input, so nothing here has counted it.
-    prompts.set(session, unsentAfter(null, "half a comm"));
+    prompts.set(session, unsentAfter(EMPTY, "half a comm"));
     await expect(held()).resolves.toBe("prompt");
     // Nor a program it started, while an earlier question is still out.
     prompts.clear();

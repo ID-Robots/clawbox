@@ -354,17 +354,35 @@ describe("the `foreground` question", () => {
     const second = connect(`session=${id}`);
     expect(unsent(second)).toBe(true);
     const third = connect(`session=${id}`);
-    type(third, "\x15");
-    expect(unsent(second)).toBe(false);
-    // Ctrl+U takes only what stands before the cursor.
-    for (const key of ["ls", "\x01", "\x15"]) type(second, key);
-    expect(unsent(third)).toBe(true);
-    type(second, "\x03");
-    // The terminal's own answer to a query, and a ^V, are no words.
+    type(third, "\x03");
+    // The terminal's own answer to a query, and a ^V alone, are no words.
     second.message({ type: "input", data: "\x1b[?1;2c", reply: true });
     type(second, "\x16");
     expect(unsent(second)).toBe(false);
     expect(ptys[0].written.slice(-2)).toEqual(["\x1b[?1;2c", "\x16"]);
+    // …but the next key, even another page's, is text.
+    type(third, "\r");
+    expect(unsent(second)).toBe(true);
+  });
+
+  // Each key in a message of its own, as a keyboard sends them.
+  it.each([
+    ["Enter", ["\r"], false],
+    ["Ctrl+C", ["\x03"], false],
+    ["Ctrl+U: it takes only what stands before the cursor", ["\x15"], true],
+    ["Ctrl+V, Ctrl+U", ["\x16", "\x15"], true],
+    ["Ctrl+V, Enter", ["\x16", "\r"], true],
+    ["Ctrl+V, Ctrl+C", ["\x16", "\x03"], true],
+    ["Ctrl+Q, Enter", ["\x11", "\r"], true],
+    ["Alt+Enter", ["\x1b\r"], true],
+    ["Ctrl+V, Enter, Enter", ["\x16", "\r", "\r"], false],
+    ["Ctrl+V, Ctrl+V, Ctrl+C", ["\x16", "\x16", "\x03"], false],
+  ])("words at the prompt, then %s", (_keys, keys, left) => {
+    const { connect } = connectWith({ taker: "shell", name: "bash" });
+    const ws = connect("session=new");
+    for (const data of ["echo unsent", ...keys]) ws.message({ type: "input", data });
+    ws.message({ type: "foreground", id: 1 });
+    expect(ws.sent.at(-1)!.unsent).toBe(left);
   });
 
   it("hands back no id it was not given as a number", () => {

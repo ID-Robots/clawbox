@@ -113,35 +113,37 @@ export class Scrollback {
 }
 
 /**
- * Words at a prompt, not sent: `moved` once a key may have taken the cursor
- * away from their end.
+ * The line at a shell's prompt: words stand there unsent; the next key is text,
+ * whatever it does otherwise.
  *
- * @typedef {"typed" | "moved" | null} Unsent
+ * @typedef {{ words: boolean, literal: boolean }} Prompt
  */
 
 /**
- * What stands unsent at the prompt after one more piece of input (TASK-4062):
- * closing the window would lose it. Kept here because the shell, and the words
- * in it, outlive the page that typed them. Enter and Ctrl+C empty a prompt;
- * what else does is not known, so this may say yes too often.
+ * The prompt after one more piece of input (TASK-4062): closing the window would
+ * lose its words. Kept here because the shell, and the words in it, outlive the
+ * page that typed them. Only Enter and Ctrl+C count as emptying it. Everything
+ * else may leave words behind, so this says yes too often rather than once too
+ * seldom.
  *
- * @param {Unsent} unsent
+ * @param {Prompt} prompt
  * @param {string} data
- * @returns {Unsent}
+ * @returns {Prompt}
  */
-export function unsentAfter(unsent, data) {
+export function unsentAfter({ words, literal }, data) {
   // The line ends inside a bracketed paste send nothing.
-  if (data.includes("\x1b[200~")) return unsent ?? "typed";
-  // A ^V alone writes nothing: it is what a pasted picture leaves behind.
-  if (data === "\x16") return unsent;
+  if (data.includes("\x1b[200~")) return { words: true, literal: false };
   for (const key of data) {
-    if (key === "\r" || key === "\x03") unsent = null;
-    // Ctrl+U takes only what stands before the cursor.
-    else if (key === "\x15") unsent = unsent === "moved" ? unsent : null;
-    else if (key < " " && key !== "\t") unsent = "moved";
-    else unsent ??= "typed";
+    if (literal) {
+      words = true;
+      literal = false;
+    } else if ("\x16\x11\x1b".includes(key)) {
+      // Ctrl+V and Ctrl+Q quote the next key, and Alt sends its key after an
+      // Escape: that Enter or Ctrl+C is not one. It may be in the next message.
+      literal = true;
+    } else words = key !== "\r" && key !== "\x03";
   }
-  return unsent;
+  return { words, literal };
 }
 
 /**
@@ -170,7 +172,7 @@ export function unsentAfter(unsent, data) {
  * @property {boolean} claimed                      a client has spoken on it — see `detach`
  * @property {Set<SessionClient>} clients
  * @property {Scrollback} scrollback
- * @property {Unsent} unsent                       words at its prompt, from any client
+ * @property {Prompt} prompt                       after every client's input
  * @property {{ code: number } | null} exited
  * @property {number} createdAt
  * @property {number | null} detachedAt
@@ -282,7 +284,7 @@ export function createSessionRegistry(opts = {}) {
         claimed: false,
         clients: new Set(),
         scrollback: new Scrollback(scrollbackChars),
-        unsent: null,
+        prompt: { words: false, literal: false },
         exited: null,
         createdAt: now(),
         detachedAt: null,
@@ -490,7 +492,7 @@ export function handleConnection(registry, ws, { owner, params, spawn, log = () 
     try {
       if (msg?.type === "input" && typeof msg.data === "string") {
         // `reply`: the terminal answering the shell by itself, nobody's typing.
-        if (msg.reply !== true) session.unsent = unsentAfter(session.unsent, msg.data);
+        if (msg.reply !== true) session.prompt = unsentAfter(session.prompt, msg.data);
         session.pty.write(msg.data);
       } else if (msg?.type === "resize") {
         const cols = Number(msg.cols);
@@ -507,7 +509,7 @@ export function handleConnection(registry, ws, { owner, params, spawn, log = () 
         // asker's, handed back so it can tell its answers apart.
         const id = Number.isSafeInteger(msg.id) ? msg.id : null;
         const { taker, name } = foreground(session.pty);
-        client.send(JSON.stringify({ type: "foreground", id, taker, name, unsent: session.unsent !== null }));
+        client.send(JSON.stringify({ type: "foreground", id, taker, name, unsent: session.prompt.words }));
       }
     } catch (err) {
       // A write to a PTY that is exiting under us.
