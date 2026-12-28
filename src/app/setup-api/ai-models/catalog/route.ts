@@ -1198,16 +1198,12 @@ interface CatalogFetchResult {
   emptyIsAnswer: boolean;
   /** The running gateway answered over the socket (no CLI ran). Names the source in the log. */
   fromGateway?: true;
-  /** Answered before the discovery was done (from 2026.12.22, socket and CLI alike): the list may lack models. */
-  incomplete?: true;
 }
 
 function toFetchResult(
   provider: string,
   parsed: OpenclawListResponse,
   stderr: string,
-  // The core's own line for an unfinished discovery (from 2026.12.22), on stderr ahead of the JSON.
-  incomplete = /^Model discovery did not finish/m.test(stderr),
 ): CatalogFetchResult {
   // `Array.isArray`, not `?? []`: the type says this is a list, the JSON on the
   // other side is whatever the CLI printed, and a non-array here would be
@@ -1280,11 +1276,10 @@ function toFetchResult(
   const noRowsAtAll = Array.isArray(parsed.models) && rows.length === 0 && parsed.count === 0;
   const noRoutableRows = rows.length > 0 && availableRows === 0;
   const emptyIsAnswer = models.length === 0
-    && !incomplete
     && parsed.ok !== false
     && !refusal
     && (noRowsAtAll || noRoutableRows);
-  return { models, diagnostic, emptyIsAnswer, ...(incomplete ? { incomplete } : {}) };
+  return { models, diagnostic, emptyIsAnswer };
 }
 
 /**
@@ -1358,13 +1353,7 @@ async function fetchOpenclawCatalogViaGateway(provider: string, timeoutMs: numbe
     return fetchOpenclawCatalogOnce(provider, timeoutMs);
   }
   return {
-    ...toFetchResult(
-      provider,
-      cliJsonFromModelsList(payload) as OpenclawListResponse,
-      cliDiagnosticFromModelsList(payload, request.params.refresh === true),
-      // Read off the answer: the line is printed for a refresh only, the gateway says it for any ask.
-      Array.isArray(payload.pendingProviders) && payload.pendingProviders.length > 0,
-    ),
+    ...toFetchResult(provider, cliJsonFromModelsList(payload) as OpenclawListResponse, cliDiagnosticFromModelsList(payload, request.params.refresh === true)),
     fromGateway: true,
   };
 }
@@ -1783,7 +1772,7 @@ export function refreshInBackground(
   };
 
   fetcher
-    .then(async ({ models, diagnostic, emptyIsAnswer, fromGateway, incomplete }) => {
+    .then(async ({ models, diagnostic, emptyIsAnswer, fromGateway }) => {
       if (models.length === 0) {
         // NOT a success, and every line of beta's handling stands: nothing is
         // published, the previous catalogue is kept, and `markStale` records
@@ -1813,21 +1802,9 @@ export function refreshInBackground(
         markStale();
         return;
       }
-      if (incomplete && publishedIsCurrent(provider)) {
-        // An unfinished list never replaces a longer one this same box already gave.
-        const previous = memCache.get(provider) ?? await readDiskCache(provider);
-        if (previous && previous.models.length > buildPayload(provider, models, null, Date.now()).models.length) {
-          console.warn(`[catalog] ${provider}: model discovery is not finished, keeping the previous catalogue`);
-          markStale();
-          return;
-        }
-      }
       await publish(models, null);
       const surfaceIds = await surface;
       if (surfaceIds) await publish(models, surfaceIds);
-      // Served, but asked again after the backoff instead of standing as fresh for hours.
-      // An answer `publish` discarded records nothing: its replacement must start at once.
-      if (incomplete && forkSeq >= currentSeq(provider)) markStale();
     })
     .catch((err: unknown) => {
       console.error(`[catalog] refresh failed for ${provider}:`, err instanceof Error ? err.message : err);
