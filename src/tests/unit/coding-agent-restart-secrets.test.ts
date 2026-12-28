@@ -1047,10 +1047,8 @@ describe("a web server restart under a live checker", () => {
     return { checkerId, left };
   }
 
-  it.each([
-    ["", false],
-    [", also when the owner clears the history while it is opened", true],
-  ])("opens the pull request of a run whose checker's answer was not read as not reviewed: nothing merges it%s (TASK-3912)", async (_case, clears) => {
+  /** As checkerLive, for a builder whose committed work gets its pull request once the checker has answered. */
+  async function shippedWithCheckerLive() {
     await withSecrets(false);
     writeConfig({ coding_agent_inject_secrets: true, coding_agent_auto_pr: true });
     commit.sha = "abc1234";
@@ -1063,6 +1061,14 @@ describe("a web server restart under a live checker", () => {
     hold("checker", 1);
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
     const { checkerId, left } = await checkerLive(started.id);
+    return { started, checkerId, left };
+  }
+
+  it.each([
+    ["", false],
+    [", also when the owner clears the history while it is opened", true],
+  ])("opens the pull request of a run whose checker's answer was not read as not reviewed: nothing merges it%s (TASK-3912)", async (_case, clears) => {
+    const { started, checkerId, left } = await shippedWithCheckerLive();
 
     await restart({ runs: left.runs, secrets: "not json" }, checkerId);
     let unread: boolean | undefined;
@@ -1083,18 +1089,7 @@ describe("a web server restart under a live checker", () => {
   });
 
   it("keeps the merge hold when the owner clears the history while the unread checker is cleaned up and the web server restarts before that ends (TASK-3912)", async () => {
-    await withSecrets(false);
-    writeConfig({ coding_agent_inject_secrets: true, coding_agent_auto_pr: true });
-    commit.sha = "abc1234";
-    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([
-      init("sess-builder"),
-      { type: "assistant", message: { content: [{ type: "tool_use", id: "w-1", name: "Write", input: { file_path: path.join(root, "data", "code-projects", "site", "index.html") } }] } },
-      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "w-1", content: "ok" }] } },
-      result("Done."),
-    ]));
-    hold("checker", 1);
-    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
-    const { checkerId, left } = await checkerLive(started.id);
+    const { started, checkerId, left } = await shippedWithCheckerLive();
     // A checkout of its own on the record: its settle waits for the checker's cleanup before it is put away.
     const project = path.join(root, "data", "code-projects", "site");
     const checkout = { project, path: path.join(project, ".clawbox", "worktrees", `check-${started.id}-1`) };
