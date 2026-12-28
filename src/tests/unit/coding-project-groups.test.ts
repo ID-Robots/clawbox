@@ -140,6 +140,9 @@ describe("what a message is", () => {
     expect(["Какво правиш?", "Кои работят?", "Аз ли решавам?"].map(askedAbout)).toEqual(["works", "works", "waits"]);
     // The same letters inside another word are another word.
     expect(["Можеш ли да направиш бутона по-голям?", "Може ли да махнеш бутона от менюто?", "Какви са правилата?", "Можеш ли да изработиш лого?", "Ще разрешиш ли бисквитките?", "Има ли подготовка?"].map(askedAbout)).toEqual([null, null, null, null, null, null]);
+    // Asked to do something, not to say something.
+    for (const text of ["Can you add a status page?", "Can you remove the review section?", "Could you please finish the running text?", "Can we add a token counter?", "Можеш ли да добавиш преглед на поръчките?", "Може ли да смениш думата готово?"]) expect(askedAbout(text), text).toBeNull();
+    expect(["Can you tell me what is working?", "Could you please show what is ready?", "Can I see what is ready?", "Можеш ли да ми кажеш какво работи?", "Може ли да видя кое е готово?"].map(askedAbout)).toEqual(["works", "ready", "ready", "works", "ready"]);
     // A long sentence is not a question to the records, whatever words are in it.
     expect(askedAbout("Can you make the page that is ready for the shop look a little warmer?")).toBeNull();
   });

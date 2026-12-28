@@ -101,9 +101,11 @@ export function aboutJob(text: string, runs: readonly Run[], project = ""): Run 
 }
 
 export type Asked = "tokens" | "waits" | "works" | "ready";
+/** "Can you add …?": something to do, unless it is to tell or to show. */
+const TO_DO = /^\s*(?:please\s+)?(?:can|could|would|will)\s+(?:you|we|i)\s+(?!(?:please\s+)?(?:tell|show|say|list|see)\b)|^\s*(?:моля\s+)?(?:може|можеш|можете|можем|би|бихте)\s+ли\s+(?!(?:да\s+)?(?:ми\s+)?(?:каж|покаж|изброи|видя))/i;
 /** What a short question asks of the records, in English or Bulgarian; null when they hold no answer to it. */
 export function askedAbout(text: string): Asked | null {
-  if (text.trim().split(/\s+/).length > 9) return null;
+  if (text.trim().split(/\s+/).length > 9 || TO_DO.test(text)) return null;
   if (/\b(tokens?|spen[dt]|costs?)\b|(?:^|\P{L})(?:токен|похарч|струва)/iu.test(text)) return "tokens";
   if (/\bwait(s|ing)?\b|\bneeds?\b.*\bme\b|\bdecide\b|(?:^|\P{L})(?:чака|от мен(?!\p{L})|реш[аи])/iu.test(text)) return "waits";
   if (/\b(working|running|doing|progress|status|going)\b|(?:^|\P{L})(?:(?:работ|прав)(?:и|иш|ите|ят)(?!\p{L})|върви|докъде|напредва)/iu.test(text)) return "works";
