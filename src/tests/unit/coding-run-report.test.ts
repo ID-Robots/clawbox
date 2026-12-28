@@ -217,6 +217,6 @@ describe("a run with no chat to tell (TASK-3449)", () => {
     expect(told).toHaveBeenCalledWith(RUN, "Which port?");
     expect(askOwner).not.toHaveBeenCalled();
     ended!(false);
-    expect(askOwner).toHaveBeenCalledWith(RUN);
+    expect(askOwner).toHaveBeenCalledWith(RUN, "Which port?");
   });
 });

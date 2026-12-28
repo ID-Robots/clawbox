@@ -837,13 +837,18 @@ describe("the assistant helps a team its cap stopped (TASK-4088)", () => {
     runner.getFixRoundsFor.mockResolvedValue(3);
     reviews = [REJECT, REJECT];
     const before = workersOf("t1").length;
-    const helped = await team.helpTeam(id, "Put a <title> in the head.", false);
+    // Longer than the record keeps: the worker still reads all of it.
+    const more = `${"Look at the head again. ".repeat(60)}Then stop.`;
+    const helped = await team.helpTeam(id, `Put a <title> in the head. ${more}`, false);
     expect(helped.capWake ?? null).toBeNull();
     const done = await finished(id);
     expect(done.status).toBe("done");
     expect(workersOf("t1")).toHaveLength(before + 3);
-    expect(String(workersOf("t1")[before].task)).toContain("The assistant's guidance for this round: Put a <title> in the head.");
-    expect(done.helpRounds).toEqual([{ at: expect.any(Number), open: "t1: No <title>.", guidance: "Put a <title> in the head.", outcome: "cleared" }]);
+    expect(String(workersOf("t1")[before].task)).toContain(`The assistant's guidance for this round: Put a <title> in the head. ${more}`);
+    expect(done.helpRounds).toEqual([{ at: expect.any(Number), open: "t1: No <title>.", guidance: expect.stringMatching(/^Put a <title> in the head\. .*…$/), outcome: "cleared" }]);
+    // On disk too: no later worker is handed it.
+    const { loadBoard } = await import("@/lib/coding-team-board");
+    expect(loadBoard(id)!.helpRounds?.map((r) => r.outcome)).toEqual(["cleared"]);
     expect(openEntries()).toEqual([]);
   });
 
@@ -1006,6 +1011,48 @@ describe("the assistant helps a team its cap stopped (TASK-4088)", () => {
     team.askOwnerAboutTeams();
     expect(openEntries()).toHaveLength(1);
     expect(team.getTeam(id)!.capWake ?? null).toBeNull();
+  });
+
+  it("the owner's alert that could not be written at the third round is tried again by the next sweep, not after an hour", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = Array.from({ length: 5 }, () => REJECT);
+    const file = path.join(root, "data", "coding-decisions.json");
+    const id = await start("Build the site");
+    for (let round = 1; round <= 3; round++) {
+      await askedAgain(id, round);
+      team.askOwnerAboutTeams();
+      expect(openEntries()).toEqual([]);
+      if (round === 3) fs.mkdirSync(file, { recursive: true });
+      await team.helpTeam(id, `Try ${round}.`, false);
+    }
+    expect((await askedAgain(id, 4)).capWake?.owner).toBeUndefined();
+    fs.rmSync(file, { recursive: true });
+    team.askOwnerAboutTeams();
+    team.askOwnerAboutTeams();
+    expect(openEntries()).toEqual([expect.objectContaining({ reason: "teamFixRoundsOut", params: expect.objectContaining({ help: 3 }) })]);
+    expect(team.getTeam(id)!.capWake).toMatchObject({ told: true, owner: true });
+  });
+
+  it("an ask the board could not keep goes to the owner, and the assistant is not told: its help would be refused", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    // The board's file takes every write but the one that says the assistant is asked.
+    const rename = fs.renameSync;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (/coding-team\/team-\w+\.json$/.test(String(to)) && JSON.parse(fs.readFileSync(from, "utf8")).capWake) throw new Error("ENOSPC: no space left on device");
+      rename(from, to);
+    });
+    const id = await start("Build the site");
+    try {
+      await until(() => openEntries().length > 0, "the owner's card");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(openEntries()).toEqual([expect.objectContaining({ reason: "teamFixRoundsOut", teamId: id })]);
+    expect(notify.announceCodingTeam).toHaveBeenCalledTimes(1);
+    expect(asks()).toBe(0);
   });
 
   it("a question of a team's run stays with the assistant: kept on the run, no owner card", async () => {

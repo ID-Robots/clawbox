@@ -1066,9 +1066,14 @@ function launchTeam(board: TeamBoard, resumed = false, reopened = false): void {
 function announceTeamSettled(board: TeamBoard): void {
   // A cap ran out: the assistant is asked first, and the owner only when it could not be told (TASK-4088) or they kept it.
   const capped = !board.ownerLeft && cappedWait(board) !== null;
-  if (board.ownerLeft) {
+  // The help round at work is over with the team: its guidance is for no later worker.
+  if (board.helpRounds?.some((r) => r.outcome === "working")) {
     board.helpRounds = endHelpRound(board.helpRounds, teamHelpOutcome(board));
-    saveBoard(board);
+    try {
+      saveBoard(board);
+    } catch (err) {
+      console.error(`[coding-team] could not keep how the help for ${board.id} ended:`, err instanceof Error ? err.message : err);
+    }
   }
   if (!capped) noteTeamDecisions(board);
   // The team's step on the progress card of the chat that delegated it, ticked
@@ -1149,6 +1154,10 @@ function askAssistantAboutTeam(board: TeamBoard): void {
     saveBoard(board);
   } catch (err) {
     console.error(`[coding-team] could not keep who ${board.id} asks:`, err instanceof Error ? err.message : err);
+    // Nothing on disk says the assistant was asked, so its help would be refused: the owner is asked.
+    noteTeamDecisions(board);
+    tellOwnerTeamEnded(board);
+    return;
   }
   const display = `[Coding team ${board.id}] ${board.fixCap ? `stopped at the fix-round limit (${board.fixCap.rounds} of ${board.fixCap.max} used)` : board.pr?.phase === "failed" ? `stopped with pull request #${board.pr.number} still red after its rounds of fixes` : "ended with work rejected after its tries"}.`;
   const message = [
@@ -1195,7 +1204,8 @@ export function askOwnerAboutTeams(boot = false): void {
       continue;
     }
     const wait = cappedWait(board);
-    if (wake.owner || !wait || Date.now() - wake.at <= ASSISTANT_ANSWER_MS) continue;
+    // At the threshold the owner's card is due already: only its write failed.
+    if (wake.owner || !wait || (Date.now() - wake.at <= ASSISTANT_ANSWER_MS && openHelpRounds(board.helpRounds).length < HELP_ROUNDS_BEFORE_OWNER)) continue;
     try {
       if (!tellOwnerOfTeamCap(board, wait)) continue;
       board.capWake = { ...wake, owner: true };
@@ -2252,7 +2262,7 @@ export async function sendTeamMessage(input: TeamMessageInput): Promise<TeamMess
       }
     } else if (target === "owner_agent") {
       revisionBefore = runMessageRevision(fromRunId);
-      const posted = await postToOwnerAgent(teamId, sender, fromRunId, text, (ok) => { arrived = ok; if (ok) noteAssistantTold(fromRunId, text); else askOwnerUndelivered(fromRunId); });
+      const posted = await postToOwnerAgent(teamId, sender, fromRunId, text, (ok) => { arrived = ok; if (ok) noteAssistantTold(fromRunId, text); else askOwnerUndelivered(fromRunId, text); });
       if (posted.ok) sessionKey = posted.sessionKey;
       else undelivered = posted;
     }
@@ -2296,7 +2306,7 @@ export async function sendTeamMessage(input: TeamMessageInput): Promise<TeamMess
     delivered = false;
   } else if (waits) {
     noteAssistantAsked(fromRunId, text, !!sessionKey || arrived === true);
-    if (arrived === false) askOwnerUndelivered(fromRunId);
+    if (arrived === false) askOwnerUndelivered(fromRunId, text);
   }
 
   // …and on the sender's own feed, so its page shows what it said.

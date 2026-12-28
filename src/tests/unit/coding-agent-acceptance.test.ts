@@ -53,6 +53,20 @@ vi.mock("@/lib/coding-git", async (importOriginal) => {
     },
   };
 });
+// Called once while a run's launch is prepared, before its record is flipped to running.
+const duringPreparation = vi.hoisted(() => ({ hook: null as null | (() => void) }));
+vi.mock("@/lib/coding-git-identity", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/coding-git-identity")>();
+  return {
+    ...actual,
+    resolveCodingGitIdentity: async (dir: string) => {
+      const hook = duringPreparation.hook;
+      duringPreparation.hook = null;
+      hook?.();
+      return actual.resolveCodingGitIdentity(dir);
+    },
+  };
+});
 const openPullRequest = vi.hoisted(() => vi.fn());
 // The chain's look for a pull request on a run's branch it did not open: held
 // once by `hook` when a case sets one, and answered "none" meanwhile.
@@ -2004,16 +2018,19 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     const { id } = await capped("agent");
     await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
     // Answered: nothing left to ask, and the cap stop is not asked in its place.
-    lib.askOwnerUndelivered(id);
+    lib.askOwnerUndelivered(id, "Which colour?");
     expect(await entries()).toEqual([]);
     lib.noteAssistantAsked(id, "Which colour?", false);
     const file = path.join(root, "data", "coding-decisions.json");
     fs.mkdirSync(file, { recursive: true });
-    lib.askOwnerUndelivered(id);
+    lib.askOwnerUndelivered(id, "Which colour?");
     expect(lib.getRun(id)?.asks).toMatchObject([{ text: "Which colour?" }]);
     fs.rmSync(file, { recursive: true });
-    lib.askOwnerUndelivered(id);
+    // Another one the assistant did get stays its to answer.
+    lib.noteAssistantAsked(id, "Which font?", true);
+    lib.askOwnerUndelivered(id, "Which colour?");
     expect(await entries()).toEqual([expect.objectContaining({ reason: "runQuestion", ask: "Which colour?" })]);
+    expect(lib.getRun(id)?.asks).toMatchObject([{ text: "Which font?", told: true }]);
   });
 
   it.each([
@@ -2105,7 +2122,63 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     expect(lib.getRun(id)?.asks).toMatchObject([{ told: false }]);
     lib.noteAssistantTold(id, "Which colour?");
     expect(lib.getRun(id)?.asks).toMatchObject([{ text: "Which colour?", told: true }]);
+    // The restart cut this one's turn off: only it goes to the owner.
+    lib.noteAssistantAsked(id, "Which font?", false);
+    await lib._resetCodingAgentStateForTests();
+    lib.watchStaleDecisions();
+    expect((await entries()).filter((e) => e.reason === "runQuestion").map((e) => e.ask)).toEqual(["Which font?"]);
+    expect(lib.getRun(id)?.asks).toMatchObject([{ text: "Which colour?", told: true }]);
   });
+
+  it("two helps at once are one round: the second is refused and leaves nothing on the run (TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    checkerAnswers(3, { c1: "pass", c2: "fail" });
+    const answers = await Promise.all([help(id, { message: "Mount the route." }), help(id, { message: "Mount the route, please." })]);
+    expect(answers.map((r) => r.status).sort()).toEqual([202, 409]);
+    const run = await reaches(id, { status: "gave_up", fixRounds: { stop: { source: "checker" } } });
+    expect(run.helpRounds).toHaveLength(1);
+    expect(run.messages).toHaveLength(1);
+    expect(builderTurns()).toHaveLength(3);
+  });
+
+  it.each(["agent", "owner"] as const)("the owner's Stop while the assistant's help is being prepared holds: nothing starts, and no round is left behind (the %s's run, TASK-4088)", async (source) => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped(source);
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    const { fixRounds } = lib.getRun(id)!;
+    duringPreparation.hook = () => { lib.stopRun(id); };
+    expect((await help(id, { message: "Mount the route." })).status).toBe(409);
+    expect(duringPreparation.hook).toBeNull();
+    const run = lib.getRun(id)!;
+    expect(run).toMatchObject({ status: "gave_up", fixRounds: { ...fixRounds, stop: { ...fixRounds!.stop, ownerLeft: true } }, messages: [] });
+    expect(run.capWake ?? null).toBeNull();
+    expect(run.helpRounds ?? []).toEqual([]);
+    expect(builderTurns()).toHaveLength(2);
+    expect((await help(id, { message: "Go on." })).status).toBe(source === "owner" ? 403 : 409);
+  });
+
+  it("the owner's alert that could not be written at the third round is tried again by the next sweep, not after an hour (TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    for (let n = 3; n <= 5; n++) checkerAnswers(n, { c1: "pass", c2: "fail" });
+    const file = path.join(root, "data", "coding-decisions.json");
+    for (let round = 1; round <= 3; round++) {
+      await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+      expect(await entries()).toEqual([]);
+      const dbg = await help(id, { message: `Try ${round}.` });
+      expect([round, dbg.status, await dbg.text()]).toEqual([round, 202, expect.anything()]);
+      if (round === 3) fs.mkdirSync(file, { recursive: true });
+      await reaches(id, { status: "gave_up", fixRounds: { stop: { source: "checker" } } });
+    }
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    expect(lib.getRun(id)?.capWake?.owner).toBeUndefined();
+    fs.rmSync(file, { recursive: true });
+    lib.watchStaleDecisions();
+    expect(await entries()).toEqual([expect.objectContaining({ status: "open", reason: "fixRoundsOut", runId: id, params: expect.objectContaining({ help: 3 }) })]);
+    expect(lib.getRun(id)?.capWake).toMatchObject({ told: true, owner: true });
+  }, 60_000);
 
   it("only the question the assistant left for an hour goes to the owner, not one just asked (TASK-4088)", async () => {
     announceCodingAgent.mockResolvedValue(true);

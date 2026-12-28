@@ -97,7 +97,7 @@ export interface RunReportDeps {
   /** The background turn that carried it arrived (coding-agent.ts `noteAssistantTold`). */
   told?: (runId: string, text: string) => void;
   /** The background turn that carried it did not arrive: the owner is asked (coding-agent.ts `askOwnerUndelivered`). */
-  askOwner?: (runId: string) => unknown;
+  askOwner?: (runId: string, text: string) => unknown;
   /**
    * How many messages the owner or the assistant has sent the run so far
    * (coding-agent.ts `runMessageRevision`). Such a message closes the run's
@@ -157,7 +157,7 @@ export async function reportToAssistant(
   reserved.set(runId, inFlight + 1);
   try {
     try {
-      delivered = await deps.deliver(runId, runReportMessage(runId, kind, text), asks ? (ok) => { arrived = ok; if (ok) deps.told?.(runId, text); else deps.askOwner?.(runId); } : undefined);
+      delivered = await deps.deliver(runId, runReportMessage(runId, kind, text), asks ? (ok) => { arrived = ok; if (ok) deps.told?.(runId, text); else deps.askOwner?.(runId, text); } : undefined);
     } catch (err) {
       // The assistant cannot be told: a question or a blocker waits on the
       // owner instead. A milestone's refusal goes out as it came.
@@ -194,7 +194,7 @@ export async function reportToAssistant(
   if (asks && delivered !== "inbox" && (revision === undefined || deps.messageRevision?.(runId) === revision) && answerReaches(deps.getRun(runId))) {
     try {
       deps.asked?.(runId, text, delivered !== "queued" || arrived === true);
-      if (arrived === false) deps.askOwner?.(runId);
+      if (arrived === false) deps.askOwner?.(runId, text);
     } catch {
       // The chat has it; the record's copy is best effort.
     }

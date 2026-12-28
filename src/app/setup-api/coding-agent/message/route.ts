@@ -37,7 +37,11 @@ const STATUS_FOR: Record<RunMessageRefusal, number> = {
  * started answering 403 to the MCP bearer whatever state it is in — the same
  * gating starting and stopping a run have, and for the same reason. A
  * prompt-injected "tell that run to delete the tests" must not reach work the
- * person at the desk asked for.
+ * person at the desk asked for. ONE exception (TASK-4088): while the owner's run
+ * itself waits on an answer from the assistant (`run.asks`), the bearer may
+ * send it one. That message clears what the run asked, so the next is refused
+ * again — but at the fix-round cap, where the questions stay until the run is
+ * back at work. A coding run's own token is never let through.
  *
  * The answer says how the message reaches the run, because the ways mean
  * different things to whoever is waiting (`delivery`, coding-run-messages.ts):

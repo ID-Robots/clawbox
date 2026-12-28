@@ -14159,8 +14159,31 @@ export function assistantAskedAtCap(run: CodingRun): boolean {
  * were. A run that waits at no cap is resumed as it always was.
  */
 export async function helpCappedRun(runId: string, guidance: string): Promise<CodingRun> {
+  if (capHelpStarting.has(runId)) throw new CodingAgentError("busy", `Run ${runId} is already going back to work on your help.`);
+  capHelpStarting.add(runId);
+  try {
+    return await helpCappedRunOnce(runId, guidance);
+  } finally {
+    capHelpStarting.delete(runId);
+  }
+}
+
+/** Runs whose help round is on its way in: a second one meanwhile would count as a round of its own. */
+const capHelpStarting = new Set<string>();
+
+/** Whether the owner took a cap stop back (Stop, "Leave it to me") since `stop` was read: each such act writes a stop of its own. */
+function ownerLeftSince(run: CodingRun | undefined, stop: FixCapStop | null | undefined): boolean {
+  const now = run?.fixRounds?.stop;
+  return !!now?.ownerLeft && now !== stop;
+}
+
+const ownerKeptError = (runId: string) => new CodingAgentError("busy", `The owner kept run ${runId} for themselves meanwhile. Go on with it only when the user asks for that in a new message.`);
+
+async function helpCappedRunOnce(runId: string, guidance: string): Promise<CodingRun> {
+  const read = loadRuns().find((r) => r.id === runId)?.fixRounds?.stop;
   const setting = await getFixRoundsFor(getRun(runId) ?? { projectId: null, directory: "" });
   const run = loadRuns().find((r) => r.id === runId);
+  if (ownerLeftSince(run, read)) throw ownerKeptError(runId);
   const stop = run?.fixRounds?.stop;
   if (!run || !stop || !capStopIsAssistants(run)) {
     if (guidance) queueRunMessage(runId, guidance, { fromAssistant: true });
@@ -14188,11 +14211,15 @@ export async function helpCappedRun(runId: string, guidance: string): Promise<Co
       return cloneRun(run);
     }
     const resume = () => resumeRun(runId, { answerer: ASSISTANT });
-    return await (run.capWake ? resume() : launchOrPutBack(run, resume));
+    const resumed = await (run.capWake ? resume() : launchOrPutBack(run, resume));
+    if (ownerLeftSince(loadRuns().find((r) => r.id === runId), stop)) throw ownerKeptError(runId);
+    return resumed;
   } catch (err) {
     const current = loadRuns().find((r) => r.id === runId);
     if (current && current.helpRounds?.at(-1)?.at === at) {
-      Object.assign(current, before);
+      // What the owner said meanwhile stays said.
+      const kept = ownerLeftSince(current, stop) ? current.fixRounds!.stop : stop;
+      Object.assign(current, before, { fixRounds: { ...before.fixRounds, stop: kept } });
       if (message) current.messages = current.messages.filter((m) => m.id !== message);
       persist(true);
     }
@@ -14307,15 +14334,16 @@ export function askOwner(runId: string, question = "", due: (a: AssistantAsk) =>
 }
 
 /**
- * What a run asked goes to the owner after the turn that carried it did not
- * reach the assistant. Answered meanwhile, there is nothing left to ask. Never
+ * A question goes to the owner after the turn that carried it did not reach
+ * the assistant; the run's others stay the assistant's. Answered meanwhile, there is nothing left to ask. Never
  * throws: what could not be written stays on the run, for the sweep to ask.
  */
-export function askOwnerUndelivered(runId: string): void {
+export function askOwnerUndelivered(runId: string, text: string): void {
   const run = loadRuns().find((r) => r.id === runId);
-  if (!run?.asks?.length || !askStands(run)) return;
+  const due = (a: AssistantAsk) => a.text === text;
+  if (!run?.asks?.some(due) || !askStands(run)) return;
   try {
-    askOwner(runId);
+    askOwner(runId, "", due);
   } catch (err) {
     console.error(`[coding-agent] the owner could not be asked about ${runId}:`, err instanceof Error ? err.message : err);
   }
@@ -14346,7 +14374,8 @@ function askOwnerWhereUnanswered(boot = false): void {
       const wake = run.capWake;
       // One this process sent is settled by its own announce, and here once that ended untold with no card written.
       if (wake && !wake.told && (boot ? !capWakesHere.has(run.id) : capWakesHere.get(run.id)?.told === false)) settleCapWake(run.id, wake.at, false);
-      else if (wake?.told && !wake.owner && late(wake.at) && assistantAskedAtCap(run) && !runFolderGone(run) && tellOwnerOfCap(run)) {
+      // At the threshold the owner's card is due already: only its write failed.
+      else if (wake?.told && !wake.owner && (late(wake.at) || openHelpRounds(run.helpRounds).length >= HELP_ROUNDS_BEFORE_OWNER) && assistantAskedAtCap(run) && !runFolderGone(run) && tellOwnerOfCap(run)) {
         run.capWake = { ...wake, owner: true };
         persist(true);
       }
@@ -20511,6 +20540,7 @@ function resumableInPlace(status: CodingRunStatus, acceptanceRound: boolean): bo
  * inbox resumed it, as the run is told.
  */
 async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRound | null = null, answerer = "the owner"): Promise<CodingRun> {
+  const capStop = loadRuns().find((r) => r.id === id)?.fixRounds?.stop;
   // The pause's own settle first — its commit and what it decides about the
   // worktree — for the reason `startRun` waits for a resumed run's (see there).
   if (!(await waitForRunSettled(id))) throw stillSettlingError();
@@ -20607,8 +20637,9 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     // left, instead of being revived as running with a process behind it
     // (TASK-2501 PR-E, CodeRabbit's finding on #1511). Checked synchronously here,
     // with nothing awaited before the flip below, so no Stop can land in between.
+    // A run at its cap keeps its status over the owner's Stop: its stop says it.
     const live = loadRuns().find((r) => r.id === id);
-    if (!live || live !== run || !resumable(run.status)) {
+    if (!live || live !== run || !resumable(run.status) || ownerLeftSince(run, capStop)) {
       dropRunSecrets(run.id);
       forgetRemoteSpawn(run.id);
       runSecretScopes.delete(run.id);

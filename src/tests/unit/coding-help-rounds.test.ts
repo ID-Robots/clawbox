@@ -10,12 +10,23 @@ import { fixRoundsOutDecision, normalizeOpenDecision, parseDecisionEntry, withHe
 const round = (at: number, over: Partial<HelpRound> = {}) => ({ at, open: "GET /health answers 404.", guidance: "Mount the route.", outcome: "working" as const, ...over });
 
 describe("the record of a help round", () => {
-  it("keeps when, the open point in one sentence, the guidance redacted and bounded, and how it ended", () => {
+  it("keeps when, the open point in one sentence, the guidance redacted, and how it ended", () => {
     const [kept] = addHelpRound([], round(5, { open: "GET /health answers 404. The log is long.\nAnd more.", guidance: `Use sk-live-abcdefghijkl. ${"x".repeat(2_000)}` }));
     expect(kept).toMatchObject({ at: 5, outcome: "working" });
     expect(kept.open).not.toContain("\n");
     expect(kept.guidance).not.toContain("sk-live-abcdefghijkl");
-    expect(kept.guidance).toHaveLength(1_000);
+    // Whole while its round is at work: a team's workers and a review loop's fix run read it there.
+    expect(kept.guidance).toMatch(/x{2000}$/);
+    expect(parseHelpRounds([kept])).toEqual([kept]);
+    // Cut for the record once the round is over.
+    expect(endHelpRound([kept], "open")[0].guidance).toHaveLength(1_000);
+    expect(addHelpRound([], round(6, { guidance: "x".repeat(2_000), outcome: "owner" }))[0].guidance).toHaveLength(1_000);
+  });
+
+  it("takes a credential out of the open point before it is cut to one sentence", () => {
+    // The cut at 240 characters falls inside the key.
+    const [kept] = addHelpRound([], round(5, { open: `${"x".repeat(230)} sk-live-abcdefghijkl` }));
+    expect(kept.open).not.toContain("sk-l");
   });
 
   it("ends the round at work when the next one starts, and reads back what it stored", () => {
@@ -43,9 +54,10 @@ describe("a run that says another round cannot help", () => {
     "Cannot be met: c2, this box has no network.",
     "Check c2 can't be satisfied as written.",
     "No code changes are needed.",
+    "Tried two more texts.\n\nCannot be met: c1, no such text can be found by hand.\n",
   ])("%s", (text) => expect(saysNothingToFix(text)).toBe(true));
 
-  it.each(["Fixed the route; it answers 200 now.", "Done.", "", null])("not: %s", (text) => expect(saysNothingToFix(text)).toBe(false));
+  it.each(["Fixed the route; it answers 200 now.", "Done.", "", null, "The format check says nothing to fix.\nThe integration test still needs a migration."])("not: %s", (text) => expect(saysNothingToFix(text)).toBe(false));
 
   it("is never told to try again: the card recommends the assistant and says why in one line", () => {
     const base = fixRoundsOutDecision({ runId: "run-ab12cd34", projectId: null, rounds: 2, max: 2 });

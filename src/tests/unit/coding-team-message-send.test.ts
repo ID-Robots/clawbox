@@ -229,7 +229,7 @@ describe("when the box cannot hand it on", () => {
     expect(runner.noteAssistantTold).toHaveBeenCalledWith(planner, "Stripe or PayPal?");
     expect(runner.askOwnerUndelivered).not.toHaveBeenCalled();
     ended(false);
-    expect(runner.askOwnerUndelivered).toHaveBeenCalledWith(planner);
+    expect(runner.askOwnerUndelivered).toHaveBeenCalledWith(planner, "Stripe or PayPal?");
   });
 
   it("asks the owner when there is no gateway session to post into: one inbox entry, recorded as undelivered (TASK-4088)", async () => {

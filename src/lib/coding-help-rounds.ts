@@ -10,13 +10,14 @@
  * asked at every stop after it.
  */
 import { oneSentence } from "./coding-fix-rounds";
+import { MAX_RUN_MESSAGE_CHARS } from "./coding-run-messages";
 import { redactCredentialShapes } from "./incident-sanitize";
 
 /** Rounds of the assistant's help that did not clear a change before the owner is told once. */
 export const HELP_ROUNDS_BEFORE_OWNER = 3;
 /** Help rounds one change keeps, the newest. */
 const MAX_HELP_ROUNDS_KEPT = 30;
-/** The assistant's guidance as the record keeps it. */
+/** The assistant's guidance as the record keeps it once its round is over; the round at work keeps it whole, for the workers and fix runs that read it there. */
 const MAX_HELP_GUIDANCE_CHARS = 1_000;
 /** One open point as the ask carries it. */
 const MAX_HELP_POINT_CHARS = 400;
@@ -45,16 +46,20 @@ export interface AssistantWake {
 
 /** The rounds with the one at work ended as `outcome`; the same list when none is. */
 export function endHelpRound(rounds: readonly HelpRound[] | null | undefined, outcome: HelpRoundOutcome): HelpRound[] {
-  return (rounds ?? []).map((r) => (r.outcome === "working" ? { ...r, outcome } : r));
+  return (rounds ?? []).map((r) => (r.outcome === "working" ? { ...r, guidance: keptGuidance(r.guidance, outcome), outcome } : r));
+}
+
+function keptGuidance(text: string, outcome: HelpRoundOutcome): string {
+  const max = outcome === "working" ? MAX_RUN_MESSAGE_CHARS : MAX_HELP_GUIDANCE_CHARS;
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
 /** The rounds with one more on them. Credentials by shape are taken out here; what the run was handed, by the caller. */
 export function addHelpRound(rounds: readonly HelpRound[] | null | undefined, round: { at: number; open: string; guidance: string; outcome: HelpRoundOutcome }): HelpRound[] {
-  const guidance = redactCredentialShapes(round.guidance).trim();
   return [...endHelpRound(rounds, "open"), {
     at: round.at,
-    open: redactCredentialShapes(oneSentence(round.open)),
-    guidance: guidance.length > MAX_HELP_GUIDANCE_CHARS ? `${guidance.slice(0, MAX_HELP_GUIDANCE_CHARS - 1)}…` : guidance,
+    open: oneSentence(redactCredentialShapes(round.open)),
+    guidance: keptGuidance(redactCredentialShapes(round.guidance).trim(), round.outcome),
     outcome: round.outcome,
   }].slice(-MAX_HELP_ROUNDS_KEPT);
 }
@@ -76,7 +81,7 @@ export function parseHelpRounds(raw: unknown): HelpRound[] {
   return raw.flatMap((r): HelpRound[] => {
     const v = r as Partial<HelpRound> | null;
     if (!v || typeof v.at !== "number" || !Number.isFinite(v.at) || !(HELP_ROUND_OUTCOMES as readonly unknown[]).includes(v.outcome)) return [];
-    return [{ at: v.at, open: typeof v.open === "string" ? v.open.slice(0, 300) : "", guidance: typeof v.guidance === "string" ? v.guidance.slice(0, MAX_HELP_GUIDANCE_CHARS) : "", outcome: v.outcome! }];
+    return [{ at: v.at, open: typeof v.open === "string" ? v.open.slice(0, 300) : "", guidance: typeof v.guidance === "string" ? keptGuidance(v.guidance, v.outcome!) : "", outcome: v.outcome! }];
   }).slice(-MAX_HELP_ROUNDS_KEPT);
 }
 
@@ -89,9 +94,10 @@ export function parseAssistantWake(raw: unknown): AssistantWake | null {
 /** What a builder is asked to say, and `saysNothingToFix` reads, when another round cannot help. */
 export const NOTHING_TO_FIX_ASK = 'If there is nothing to fix, or a check cannot be met as it is written, change nothing for it and say so in your last line: "Nothing to fix: <why>" or "Cannot be met: <which check, and why>".';
 
-/** Whether a run's own closing words say another round would not help: nothing to fix, or a check that cannot be met. */
+/** Whether a run's own closing words — its last line — say another round would not help: nothing to fix, or a check that cannot be met. */
 export function saysNothingToFix(text: string | null | undefined): boolean {
-  return /\bnothing (?:left |more |else )?to fix\b|\bno (?:code )?(?:fix|change)(?:es|s)? (?:is |are |was |were )?(?:needed|required|possible)\b|\b(?:can ?not|can['’]t|could not) (?:possibly )?be (?:met|satisfied|passed)\b/i.test(text ?? "");
+  const last = (text ?? "").trimEnd().split("\n").at(-1)!;
+  return /\bnothing (?:left |more |else )?to fix\b|\bno (?:code )?(?:fix|change)(?:es|s)? (?:is |are |was |were )?(?:needed|required|possible)\b|\b(?:can ?not|can['’]t|could not) (?:possibly )?be (?:met|satisfied|passed)\b/i.test(last);
 }
 
 // ── The words of the ask, for a run's and a team's ──
