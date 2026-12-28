@@ -352,6 +352,21 @@ afterEach(async () => {
 });
 
 describe("a web server restart under a live builder", () => {
+  it("still takes the name it was asked for, when it had said nothing before the restart (TASK-4089)", async () => {
+    makeProject("site");
+    hold("builder", 1);
+    if (!fs.existsSync(secretsFile())) fs.writeFileSync(secretsFile(), "{}");
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && r.nameAsked === true && turns("builder") === 1);
+    await restart(left, started.id);
+    await printsThenEnds(started.id, [init("sess-builder"), said("Title: The shop opens\nSubtitle: People can buy\n\nI start with the basket."), result("The basket works.")]);
+    const done = await settled(started.id);
+    expect(done).toMatchObject({ title: "The shop opens", subtitle: "People can buy", summary: "The basket works." });
+    expect(done.nameAsked).toBeUndefined();
+    expect(done.progress).toContain("I start with the basket.");
+    expect(done.progress.join("\n")).not.toContain("Title:");
+  });
+
   it("puts a stored secret back before a line is read: what the builder and then its checker print is masked in progress, summary and report.md", async () => {
     await withSecrets(false);
     hold("builder", 1);

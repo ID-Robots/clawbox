@@ -43,23 +43,27 @@ export interface WorkName { title?: string; subtitle?: string }
 const cut = (line: string, max: number): string =>
   max < 1 ? "" : line.length > max ? `${line.slice(0, max - 1).replace(/[\ud800-\udbff]$/, "").trimEnd()}…` : line;
 
-const CARD = "(?:TASK|CARD|TICKET|ISSUE|BUG|STORY|EPIC)-\\d+";
+const CARD = "(?:TASK|CARD|TICKET|ISSUE|BUG|STORY|EPIC|task|card|ticket|issue|bug|story|epic)-\\d+";
 const JOINED = "\\s*(?:,|/|&|\\+|\\band\\b)\\s*";
-/** Card numbers, addresses, and repository, branch and commit names. A word that only looks like one (`UTF-8`, `src/lib`, `and/or`) is not. */
+/** A branch by its look: a remote's or a kind's prefix, and for a kind a tail a branch has and a word does not ("fix/improve the page" is a sentence). */
+const BRANCH = "(?:(?:origin|upstream)/(?:main|master|beta|dev|develop|development|(?=[\\w./-]*[\\d_/-])[\\w./-]+)|(?:feat|feature|fix|bugfix|hotfix|chore)/(?=[\\w./-]*[\\d_-])[\\w./-]+)(?![\\w/-])";
+/**
+ * Card numbers, links to a page, and repository, branch and commit names. A
+ * title somebody wrote is read by these too, so each asks for more than a
+ * slash: `report/invoice`, `UTF-8`, `src/lib` and `and/or` are words.
+ */
 const REFS = [
-  `(?:\\b(?:card|task|ticket|issue)\\s+)?\\b${CARD}(?:${JOINED}${CARD})*\\b`,
-  "https?://\\S+",
-  "\\b(?:in|on|of|for|from)?\\s*\\b(?:the\\s+)?repo(?:sitory)?\\s*[:=]?\\s*[\\w.-]+/[\\w.-]+",
-  "\\b(?:(?:base|target)\\s+branch|base|branch)\\s*[:=]?\\s*(?:[\\w.-]+/[\\w./-]+|(?:main|master|beta|develop)(?=\\s*(?:[,;.()]|$)))",
-  "\\borigin/[\\w./-]+",
-  // Only with a tail a branch has and a word does not: "Fix/improve the page" is a sentence.
-  "\\b(?:feat|feature|fix|bugfix|hotfix|chore)/(?=[\\w./-]*[\\d_/-])[\\w./-]+",
-  "\\b(?:tip|commit|sha)\\s+[0-9a-f]{7,40}\\b(?:\\s+or\\s+newer)?",
+  `(?:\\b(?:[Cc]ard|[Tt]ask|[Tt]icket|[Ii]ssue)\\s+)?\\b${CARD}(?:${JOINED}${CARD})*\\b`,
+  "https?://[^\\s/]+/\\S+",
+  "\\b(?:in|on|of|for|from)?\\s*\\b(?:[Tt]he\\s+)?[Rr]epo(?:sitory)?\\b\\s*[:=]?\\s*[\\w.-]+/[\\w.-]+",
+  `\\b(?:(?:[Bb]ase|[Tt]arget)\\s+branch|[Bb]ase|[Bb]ranch)\\b\\s*[:=]?\\s*(?:${BRANCH}|[\\w.-]+/(?=[\\w./-]*[\\d_-])[\\w./-]*[\\w-]|(?:main|master|beta|develop)(?=\\s*(?:[,;.()]|$)))`,
+  `\\b${BRANCH}`,
+  "\\b(?:[Tt]ip(?=\\s+(?:[0-9]*[a-f]|[0-9]+\\s+or\\s+newer))|[Cc]ommit|[Ss]ha|SHA)\\s+[0-9a-f]{7,40}\\b(?:\\s+or\\s+newer)?",
   "(?<![\\w#-])(?=[0-9]*[a-f])(?=[a-f]*[0-9])[0-9a-f]{7,40}(?![\\w-])",
 ].join("|");
-const ONE_REF = new RegExp(REFS, "i"), EVERY_REF = new RegExp(REFS, "gi"), LAST_REF = new RegExp(`(?:${REFS})[^\\p{L}\\p{N}]*$`, "iu");
+const ONE_REF = new RegExp(REFS), EVERY_REF = new RegExp(REFS, "g"), LAST_REF = new RegExp(`(?:${REFS})[^\\p{L}\\p{N}]*$`, "u");
 /** Another tracker's key (`ABC-123: …`), only where it opens the line: anywhere else it may be `UTF-16`. */
-const OPENING_KEY = /^[[(]?[A-Z][A-Z0-9]{1,9}-\d+[\])]?\s*(?:[:,–—|]|-\s)\s*/;
+const OPENING_KEY = /^[[(]?(?!(?:UTF|ISO|SHA|RFC)-)[A-Z][A-Z0-9]{1,9}-\d+[\])]?\s*(?:[:,–—|]|-\s)\s*/;
 
 /** A line without what only a tracker or git reads, and without the crumbs taking it out leaves. */
 function withoutRefs(line: string): string {
@@ -73,7 +77,7 @@ function withoutRefs(line: string): string {
     .replace(/(^|[,;])\s*owner:?\s+[\p{L}.-]+\s*(?=[,;.]|$)/giu, "$1")
     .replace(/\s+/g, " ")
     .replace(/\s+([,;:.!?])/g, "$1")
-    .replace(/[,;:](?=[,;:.])/g, "")
+    .replace(/[,;:](?=[,;:.])|(?<!\.)\.(?=\.(?!\.))/g, "")
     .replace(/^[\s,;:.|/&+–—-]+|[\s,;:|/&+–—-]+$/g, "");
   // The word that led to one, only where one closed the line: "Let people sign in" keeps its own.
   return (LAST_REF.test(bare) ? kept.replace(/\s+(?:on|in|for|of|to|from|at|with|and|by|onto|into|against)\.?$/i, "") : kept).trim();

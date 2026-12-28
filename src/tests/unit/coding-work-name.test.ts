@@ -151,15 +151,6 @@ describe("a run nobody named", () => {
     expect(done).toMatchObject({ title: "Login remembers you", summary: "It already did; nothing to change." });
   });
 
-  it("is still asked after a restart of the server before its first word", async () => {
-    fs.rmSync(flag);
-    const { run } = await start();
-    await vi.waitFor(() => expect(lib.getRun(run.id)?.nameAsked).toBe(true));
-    await vi.waitFor(() => expect(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf-8")).toContain('"nameAsked"'), { timeout: 10_000 });
-    fs.writeFileSync(flag, "go");
-    expect((await ended(run.id)).nameAsked).toBeUndefined();
-  });
-
   it("keeps a subtitle it was given when it says its own", async () => {
     script("Title: Login remembers you\nSubtitle: Something else\n\nOn it.", "All done.");
     const done = await ended((await start({ subtitle: "So nobody types a password" })).run.id);

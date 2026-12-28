@@ -52,6 +52,10 @@ describe("readableTitle, for a brief nobody named", () => {
     ["Merge commit a03209764 into the release", "Merge into the release"],
     ["# Paginate the inventory API\n\nDetails", "Paginate the inventory API"],
     ["Merge fix/login-page and feat/task-12 first", "Merge and first"],
+    ["Finish the login page on branch clawbox/run-bc6o6sy2", "Finish the login page"],
+    ["The header is fixed, commit 89248673", "The header is fixed"],
+    ["Answer the review, https://github.com/acme/shop/pull/12", "Answer the review"],
+    ["Start from origin/beta. Keep the header. Base branch: origin/beta.", "Start from. Keep the header."],
     ["TASK-12: Let people sign in", "Let people sign in"],
     ["Let people sign in (TASK-12)", "Let people sign in"],
     ["TASK-9: Turn the lights on.", "Turn the lights on."],
@@ -62,7 +66,7 @@ describe("readableTitle, for a brief nobody named", () => {
     expect(readableTitle(brief, 120)).toBe(title);
   });
 
-  it.each(["Switch every file to UTF-8", "Update docs/agents/coding-agent.md and/or src/lib", "Use base colors and the main menu", "Color #a03209ff on the button", "Fix the target src/app/page.tsx", "Fix/improve the login page", "Feature/bug triage board"])("leaves a brief that only looks like one alone: %j", (brief) => {
+  it.each(["Switch every file to UTF-8", "Update docs/agents/coding-agent.md and/or src/lib", "Use base colors and the main menu", "Color #a03209ff on the button", "Fix the target src/app/page.tsx", "Fix/improve the login page", "Feature/bug triage board", "Fix the report/invoice page", "Compare baseline/target numbers", "Base price/discount shown together", "Show the branch office/shop hours", "Show origin/destination on the map", "Make https://clawbox.com faster", "Tip 1234567 people at once", "UTF-8: every file is readable"])("leaves a brief that only looks like one alone: %j", (brief) => {
     expect(readableTitle(brief, 120)).toBe(brief);
   });
 
